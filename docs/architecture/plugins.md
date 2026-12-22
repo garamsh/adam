@@ -47,6 +47,7 @@ A plugin sees no other plugin's files, memory or state.
 - Their commands pass no route of the core, so no checker either, and what they did arrives as a report. This is weaker: a page that captures such a computer can use its model route.
 - So an engine gets a computer of the kind [engine inside](computers.md#two-kinds-of-computer), shared with no other brain.
 - Its permission question becomes an `ask`, but the answer is advice to the engine and not a wall. What really holds is that the gateway behind its [door](boxes.md) has no write token for the place (a push, say) until a person said yes.
+- That [yes is the door's](boxes.md#a-yes-for-a-write-token), not the approval checker's, so it is needed although no approval checker stands by default.
 - A subscription login is made by the person themselves where the engine runs, on their own PC or inside the computer. Nothing of Adam or MICA stores, copies or relays it.
 - On a PC without MICA, Claude Code runs in Adam's OS sandbox, which is then of the kind engine inside.
 - Every other brain runs outside the computer and has no hands but the ones the core gives it.

@@ -14,9 +14,9 @@ This is the accepted design for v1.0.0. Nothing described here is built.
 | PC sandbox | connection; `command`, `files` | no | no |
 | Phone (Android, iOS) | connection over the phone's own protocol; `monitor`, `touch`, `elements`; rotation raises the generation | no | no; opening an app is a kind of the connection's maker |
 | A browser of its own | connection; `monitor`, `pointer`, `keyboard`, `elements`, and page actions in a kind of its own | no | no |
-| A person's own PC | connection; the same kinds, person first, not contained, so every command is lasting and by default a person approves it or the hold | no | no |
+| A person's own PC | connection; the same kinds, person first, not contained, so every command is lasting; no approval unless [turned on](core.md#lasting-actions) | no | no |
 | Another VM or cloud sandbox | connection; `command`, `files` | no | no |
-| Robot arm | connection; the maker's kind: joints with units and ranges, chunks of timed targets, watchdog; movement is lasting, so by default a person approves the hold | no | no, a new kind |
+| Robot arm | connection; the maker's kind: joints with units and ranges, chunks of timed targets, watchdog; movement is lasting; no approval unless [turned on](core.md#lasting-actions) | no | no, a new kind |
 | Humanoid | one unit, several devices, held separately; balance inside its own program | no | no, new kinds; a rate above what two process hops allow stays in the robot |
 | Control model | brain: numbers in, chunks out, no text | no | no |
 | Realtime voice model | brain; the person's microphone and speaker attached by the host through the Body contract; cut-off with how much was played | no | no |

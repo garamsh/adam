@@ -17,7 +17,7 @@ This is the accepted design for v1.0.0. Nothing described here is built.
 
 - Dependencies go one way: garam uses Adam, and Adam uses MICA's published contract. MICA and Adam each include sluice. MICA knows nothing of garam or Adam.
 - Each works alone: Adam on one PC with no garam and no MICA, MICA with a person or a script and no Adam.
-- No check is required of every action. A [checker](core.md#routes-and-checkers) stands only on the routes that need one, by default for actions that cannot be taken back.
+- No check is required of every action. A [checker](core.md#routes-and-checkers) stands only where the body's spec puts one. No approval is asked by default, also for actions that cannot be taken back.
 - Inputs, brains and outputs are plugins on a versioned contract. The body is asynchronous and event driven, and the user turns devices on.
 
 ### The four contracts
@@ -48,6 +48,7 @@ Each project has one outer contract, for whoever uses it, and one inner contract
 ## Rationale
 
 - [ADR 0005](adr/0005-a-checker-stands-on-a-route-and-no-check-is-required-of-every-action.md): routes and checkers.
+- [ADR 0013](adr/0013-no-approval-stands-by-default-also-for-lasting-actions.md): no approval stands by default.
 - One contract for everything was rejected: a computer is reached over a network by several clients with tokens, and a plugin is a local child process that its body starts and confines. One contract would carry both sets of needs.
 - [ADR 0001](adr/0001-one-body-is-one-process-with-a-core-in-rust.md): one body, one process, and the languages.
 - Body and computer are not one repository: MICA serves people and programs that use no AI, and the two have their own release rhythms and security boundaries.
