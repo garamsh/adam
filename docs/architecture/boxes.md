@@ -13,7 +13,7 @@ A **box** is something we close: nothing in it reaches a network except through 
 | Box | What runs in it | How it is closed | Its door |
 |---|---|---|---|
 | MICA computer | the computer's programs, and an engine of the kind [engine inside](computers.md#two-kinds-of-computer) | the VM; the node sends its traffic to the gateway and drops the rest | MICA's sluice |
-| OS sandbox on a PC | one plugin (a brain, a connection), or the commands of the PC sandbox | bubblewrap or Seatbelt: no network; only the sockets and local endpoints the launcher puts there | Adam's sluice |
+| OS sandbox on a PC | one plugin (a brain, a connection), or the commands of the PC sandbox | bubblewrap or Seatbelt: no network, one gateway socket at most | Adam's sluice |
 | Plugin container in a cluster | one plugin | a container with no added rights in the body's Pod; the Pod's network policy lets it reach only the node's gateway, which refuses whoever shows no identity | the node's sluice, through a Unix socket mounted only in that container |
 
 - A brain plugin for an LLM API calls its model from its own box, and the key is put in at that box's door. The core has no door and needs none.
