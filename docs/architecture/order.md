@@ -53,7 +53,7 @@ ADR numbers here are MICA's, at commit `829d084dc7debe4b6e2773e2317cbaca23de4533
 | ADR 0123: engine tools through a "workspace MCP" | an MCP adapter at the Computer contract's edge, if a client wants one |
 | `bot/` ADR 0059: memory on the computer's disk | in the body |
 
-Items 2 and 3 of decision A of that garam ADR, the high-level versioned MCP tools and the one "target with a screen", are not replaced now. They stand until garam moves over in [step 6](#the-steps). From then on, the browser connection and the brain that uses it own how a screen is offered to a model.
+Items 2 and 3 of decision A of garam ADR 0366, the high-level versioned MCP tools and the one "target with a screen", are not replaced now. They stand until garam moves over in [step 6](#the-steps). From then on, the browser connection and the brain that uses it own how a screen is offered to a model.
 
 ## Rationale
 
