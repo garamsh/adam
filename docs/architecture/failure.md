@@ -11,7 +11,7 @@ This is the accepted design for v1.0.0. Nothing described here is built.
 | Body idle | brain state and cursor are saved and the process may end; the host starts it at the next input |
 | Computer idle | it sleeps by its own rule; a watch alone does not keep it awake (written into the capability, since garam's node API v1 counts every call as use). an open `ask` does not either. `acquire`, a look and the base calls wake it; a device action on a sleeping computer is refused as `asleep` |
 | Computer wakes or is copied | the generation is raised, streams are reopened and the first frame is sent; the brain looks before it acts |
-| Connection dies, or its thing is unplugged | its devices go neutral and their numbers are dead, running actions are `uncertain`; it restarts with growing delay and registers again under the same names, with new numbers and the same routes |
+| Connection dies, or its thing is unplugged | its devices go neutral and their numbers are dead, running actions are `uncertain`; it restarts with growing delay and registers again under the same names, with new numbers and the same routes; an approval is void if the thing now behind a name has another identity, or gives none |
 | A checker dies | its routes refuse until it is back; other routes go on |
 | Brain dies | devices go neutral; it restarts from its last state with the inputs since then |
 | Core dies | leases run out in the devices; on start, intents without an end are `uncertain` |

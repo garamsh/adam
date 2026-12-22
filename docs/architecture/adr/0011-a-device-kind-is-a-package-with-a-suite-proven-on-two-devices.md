@@ -19,7 +19,7 @@ Devices register by kind ([ADR 0006](0006-devices-register-by-kind-a-connection-
 
 ## Decision
 
-A kind is a package: messages, units and ranges, delivery class of each stream, what halt and neutral mean, the ends an action can have, and a test suite with a fake. Its name holds its owner's domain and its major version. Common kinds are Adam's; anyone else defines a kind under their own domain and asks nothing of Adam. A kind stays an alpha until its suite has passed on two devices that differ in nature.
+A kind is a package: messages, units and ranges, delivery class of each stream, what halt and neutral mean, the ends an action can have, whether each action type is lasting (always, never or unless contained), and a test suite with a fake. Its name holds its owner's domain and its major version. Common kinds are Adam's; anyone else defines a kind under their own domain and asks nothing of Adam. A kind stays an alpha until its suite has passed on two devices that differ in nature.
 
 The hardening is at four places: the core refuses at registration a definition whose digest differs from the installed package, values outside the kind's declaration, or an unknown kind with no package in the body's spec; a brain states the kinds it can use and is given no other; the receiver's code in the SDK, made from the kind, checks form, ranges, expiry and the named observation before the connection's own code runs; and anyone can run the suite, with no account and no hardware for the fakes.
 

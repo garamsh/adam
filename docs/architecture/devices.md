@@ -13,11 +13,11 @@ This is the accepted design for v1.0.0. Nothing described here is built.
 
 ### Registration
 
-A connection registers a **unit** (one computer, one phone, one arm) with all its devices at once, so a brain never sees a pointer without its screen. For each device it gives:
+A connection registers a **unit** (one computer, one phone, one arm) with all its devices at once, so a brain never sees a pointer without its screen. It registers the unit with the identity of the thing behind it, such as a computer's UID or a serial number, to which [approvals](core.md#asking-a-person) are bound. For each device it gives:
 
 - a name that does not change, under the connection's own name in the body's spec (`desk.monitor`); a connection cannot take a name outside its own;
 - the kind and version it follows, and the values the kind leaves open: size, format, rate, units, ranges;
-- its limits, and which of its actions are *lasting*, which means they cannot be taken back;
+- its limits, and any action it declares [lasting](core.md#lasting-actions) beyond what the kind says;
 - what it is seen on: a pointer names its monitor, so a click can name the picture it was decided from.
 
 A unit can have several devices that brains hold separately, such as the parts of a humanoid.
@@ -26,11 +26,11 @@ A unit can have several devices that brains hold separately, such as the parts o
 
 - The core answers a registration with a number for each device. A brain gets the list, and every change of it, as a state stream, and sends to a number.
 - A number belongs to one run of the core and is never given out twice. A device taken out and put back gets a new one, and an action to an old number is refused as `gone`.
-- Configuration, routes, approvals and the journal use the name, never the number.
+- Configuration, routes, approvals and the journal use the name, never the number. An approval is also bound to the unit's identity.
 
 ### Kinds
 
-A kind is a small package: the messages, units and ranges, the delivery class of each stream, what halt and neutral mean, the ends an action can have, and a test suite with a fake. Its name holds its owner's domain and its major version.
+A kind is a small package: the messages, units and ranges, the delivery class of each stream, what halt and neutral mean, the ends an action can have, whether each action type is lasting (`always`, `never` or `unless contained`), and a test suite with a fake. Its name holds its owner's domain and its major version.
 
 - The **common kinds** are Adam's: `text`, `monitor`, `pointer`, `keyboard`, `touch`, `speaker`, `microphone`, `elements`, `command`, `files`, `memory`. v1.0.0 builds all but `touch`.
 - Anyone else defines a kind under their own domain (`acme.example/arm`) and ships its messages and suite with it. Nothing is asked of Adam. When two unrelated makers use one, it is looked at for the common set.

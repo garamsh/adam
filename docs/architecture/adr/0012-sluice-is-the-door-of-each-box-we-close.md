@@ -24,12 +24,15 @@ sluice is the door built into each box we close, a MICA computer or an OS sandbo
 
 In a cluster each plugin is a container with no added rights in the body's Pod. The Pod's network policy lets it reach only the node's gateway, and the body's launcher, which holds the Pod's identity, gives each plugin container its own socket on a volume no other container mounts. What a plugin may reach is decided by its socket, and a plugin that goes to the gateway by the network instead is refused.
 
+A plugin's box holds only what the launcher put there: the core's sockets, at most one gateway socket and the local endpoints its spec names. A connection to something outside has a door for exactly the address its spec names, which carries HTTP, WebSocket and any TCP protocol through a tunnel, and no UDP or local discovery in v1.0.0.
+
 One process for each product on a machine serves all its boxes, each with its own socket or VM address, rules, keys and records. On a cluster the body's boxes use the node's sluice, installed by MICA's chart, or by Adam's own without MICA.
 
 What is not in a box has no sluice: a phone's or a robot's own network use, and that of a person's own PC outside the sandbox.
 
 ## Consequences
 
+- A device that speaks UDP or is found by discovery on a local network cannot be attached in v1.0.0.
 - A user installs one product with a door, not a gateway.
 - A fault or a break-in in the shared process touches all boxes of that machine. That is the price of sharing it.
 - While a product's sluice is down, nothing leaves its boxes on that machine, so brains that call a model wait; the product starts it again.

@@ -8,7 +8,7 @@ This is the accepted design for v1.0.0. Nothing described here is built.
 
 - The contract is gRPC with an event stream. A push with a cursor replaces the long polls that garam uses today.
 - A host can:
-  - give the body its spec: plugins and kind packages by digest, connections, routes and their checkers, limits;
+  - give the body its spec: plugins and kind packages by digest, connections, which units are [contained](core.md#lasting-actions), routes and their checkers, limits;
   - `say`: text or data with its source (person, garam, web);
   - attach a device of the host's own, such as a person's microphone, speaker or camera, as devices of the [common kinds](devices.md#kinds);
   - subscribe to events from a cursor;

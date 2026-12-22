@@ -27,6 +27,7 @@ The limits a device declares are under [devices](devices.md#limits-a-device-decl
 The core starts every plugin through a launcher.
 
 - On a PC: in the [PC sandbox](computers.md#the-pcs-own-sandbox), with its own files, no network, and a gateway socket of its own if its spec lists hosts.
+- Its box holds only what the launcher put there ([boxes](boxes.md#what-a-plugins-box-holds)); for the MICA connection that includes MICA's socket.
 - In a cluster: as a container of its own in the body's Pod, with the same limits ([boxes](boxes.md#boxes-and-their-door)).
 
 A plugin sees no other plugin's files, memory or state.

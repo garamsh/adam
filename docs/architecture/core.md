@@ -52,21 +52,32 @@ This is the accepted design for v1.0.0. Nothing described here is built.
 
 ### Routes and checkers
 
-The body's spec says which connection's devices go to which brain, and which checkers stand between, in order. Most routes have none: a click in a computer that can be thrown away goes straight through.
+The body's spec says which connection's devices go to which brain, and which checkers stand between, in order. Most routes have none: a click in a [contained](#lasting-actions) computer goes straight through.
 
-- **No way around.** A plugin has one socket, to the core, and no network of its own ([launcher](plugins.md#launcher)). A brain names only a device; the core sends the action to the checker first. A checker sees the exact bytes and answers with a verdict: allow, deny or ask. It cannot change them, and the core forwards the bytes it held. Only the host above the body changes routes, never a brain or a plugin.
+- **No way around.** A plugin's box holds only what the launcher put there: the core's sockets, at most one gateway socket, and the local endpoints its spec names ([boxes](boxes.md#what-a-plugins-box-holds)). It has no network and no path to another plugin. A brain names only a device; the core sends the action to the checker first. A checker sees the exact bytes and answers with a verdict: allow, deny or ask. It cannot change them, and the core forwards the bytes it held. Only the host above the body changes routes, never a brain or a plugin.
 - **A checker covers a unit, unless the spec names single devices.** One computer has many hands: a rule on its pointer alone is passed by typing a command. What must hold whatever the hand is belongs at the box's [door](boxes.md), whose gateway gives no write token without a yes. A phone or a robot has no door.
 - **No answer in time, or a dead checker, is a refusal.** Several run at once where the spec allows.
-- **On by default for lasting actions.** A device declares which of its actions cannot be taken back: pay, send, delete, move an arm. A kind can declare them for all its devices. If the spec names no checker for such a device, the core puts the approval checker there, and the spec turns it off only by saying so.
-- The declaration is about effect, not type: a command in a computer made for one task is not lasting, the same command on a person's own PC is. A click whose effect nobody can tell, such as a "pay" button on a web page, is not caught by this, and the documents for users have to say so.
-
 Two checkers ship with Adam: **rules** (allow, deny or ask by device, action type, argument pattern and taint, compiled at start) and **approval** (asks a person).
+
+### Lasting actions
+
+- An action is **lasting** when it cannot be taken back.
+- The [kind](devices.md#kinds) says for each action type: `always` (pay, move an arm), `never` (look at a screen), or `unless contained` (a command, a file written, a click).
+- The body's spec says whether a unit is `contained`: made for this agent, so that what happens inside stays inside. Without that word a unit is not contained.
+- A connection may declare more actions lasting than its kind, never fewer. It cannot declare itself contained: only the host that made the computer knows.
+- **A device with lasting actions gets the approval checker.** Other checkers in the spec stand beside it and do not remove it. Only the spec can, by saying so for that device.
+- An action whose effect nobody can tell, such as a click on a web page's "pay" button inside a contained computer, is not caught by this, and the documents for users have to say so.
 
 ### Asking a person
 
 - On `ask` the core stores the held action in its journal with a lifetime of its own (days, not the action's seconds), tells the host, and the held action survives sleep and restart.
-- The approval names that stored action and works once. After a yes, an action with no observation runs as stored; an action on a screen goes back to the brain with the approval, to look again and do that one thing.
-- A person can also approve that a brain *holds* a device, for a stated time and within stated ranges or patterns. Inside that no question is asked, and outside it each action asks again. The journal then has one intent for the hold. `halt`, a person's touch or the end of the time ends the approval.
+- The approval names that stored action and works once.
+- An approval, of an action or of a hold, is bound to the thing behind the device: a connection registers its unit with an [identity](devices.md#registration). The approval is void when the device comes back with another identity, or has none to give.
+- After a yes, an action with no observation runs as stored; an action on a screen goes back to the brain with the approval, to look again and do that one thing.
+- A person can also approve that a brain *holds* a device, for a stated time and within stated ranges or patterns. Inside that no question is asked, and outside it each action asks again.
+- During a hold the approval checker stays on the route and compares each action with what was approved, and the device's own limits hold beside it.
+- The core ends a hold and tells the route's checkers, as it tells the brain. `halt`, a person's touch or the end of the time ends the approval.
+- The journal then has one intent for the hold.
 
 ### What stays in the core on every route
 

@@ -13,11 +13,15 @@ A **box** is something we close: nothing in it reaches a network except through 
 | Box | What runs in it | How it is closed | Its door |
 |---|---|---|---|
 | MICA computer | the computer's programs, and an engine of the kind [engine inside](computers.md#two-kinds-of-computer) | the VM; the node sends its traffic to the gateway and drops the rest | MICA's sluice |
-| OS sandbox on a PC | one plugin (a brain, a connection), or the commands of the PC sandbox | bubblewrap or Seatbelt: no network, one Unix socket | Adam's sluice |
+| OS sandbox on a PC | one plugin (a brain, a connection), or the commands of the PC sandbox | bubblewrap or Seatbelt: no network; only the sockets and local endpoints the launcher puts there | Adam's sluice |
 | Plugin container in a cluster | one plugin | a container with no added rights in the body's Pod; the Pod's network policy lets it reach only the node's gateway, which refuses whoever shows no identity | the node's sluice, through a Unix socket mounted only in that container |
 
 - A brain plugin for an LLM API calls its model from its own box, and the key is put in at that box's door. The core has no door and needs none.
 - In a cluster the containers of one Pod share a network, so the network policy alone cannot tell plugins apart. The body's launcher holds the Pod's identity and gives each plugin container its own socket, on a volume that no other container mounts. What a plugin may reach is decided by its socket. A plugin that goes to the gateway by the network instead is refused.
+
+### What a plugin's box holds
+
+A plugin's box holds only what the launcher put there: the core's sockets, at most one gateway socket, and the local endpoints its spec names, such as MICA's socket for the MICA connection or a USB device. The launcher puts MICA's socket into the MICA connection's box. A plugin has no network and no path to another plugin.
 
 ### One process for each product on a machine
 
@@ -31,7 +35,7 @@ No key is in a body, plugin or computer: the box's sluice puts it in. The [subsc
 
 ### A connection to something outside
 
-A connection to a phone, a robot or a remote computer runs in a box of ours. It has a door for exactly the address its spec names, a private one only if named in full. The launcher hands a USB device in.
+A connection to a phone, a robot or a remote computer runs in a box of ours. It has a door for exactly the address its spec names, a private one only if named in full. sluice carries HTTP, WebSocket and any TCP protocol through a tunnel to that address. UDP and discovery on a local network are not carried in v1.0.0. The launcher hands a USB device in.
 
 ### What is not in a box
 
@@ -49,4 +53,5 @@ What is not in a box has no sluice. A phone's or a robot's own network use, and 
 
 ## Open questions
 
+- How a device that speaks UDP or is found on a local network is reached: settled when the first phone or robot needs it, after v1.0.0.
 - The work sluice needs is in [steps 2 and 7](order.md#the-steps).

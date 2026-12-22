@@ -48,7 +48,7 @@ ADR numbers here are MICA's, at commit `829d084dc7debe4b6e2773e2317cbaca23de4533
 |---|---|
 | ADR 0118 item 5: on a PC, serve the Kubernetes resources without Kubernetes, over a single-host store | one host serves the Computer contract and takes a `Sandbox` object, with no Kubernetes imitation |
 | ADR 0194 erratum of 2026-12-21: garam keeps the capabilities spec | it moves to MICA, its main user and implementer |
-| garam ADR 0366 decision A, where it makes other machines implement MICA's computer contract | each keeps its own protocol behind a [connection](devices.md#connections) |
+| [garam ADR 0366](https://github.com/garamsh/garam/blob/146133dfd475e258403781fb8fc60a70da07e1cf/docs/architecture/adr/0366-a-bot-works-a-browser-a-phone-or-a-desktop-through-one-versioned-set-of-screen-tools-and-this-desktop-is-a-target-its-owner-turns-on-with-a-visible-stop.md) decision A, item 4: "The browser, android and ios capabilities go into sandbox-capabilities v1" | each keeps its own protocol behind a [connection](devices.md#connections) |
 | ADR 0124 items 2 and 7, and `bot/` ADR 0099: the desktop sandbox is garam's | it is Adam's, for engines and for plugins |
 | ADR 0123: engine tools through a "workspace MCP" | an MCP adapter at the Computer contract's edge, if a client wants one |
 | `bot/` ADR 0059: memory on the computer's disk | in the body |
@@ -66,6 +66,7 @@ ADR numbers here are MICA's, at commit `829d084dc7debe4b6e2773e2317cbaca23de4533
 |---|---|
 | p99 on a quiet machine, first frame after a wake, 1, 4 and 8 copies, element tree, microphone | the prepared tests on the branches `spike/fast-path` (this repository, see [Resume](evidence/fast-path.md#resume)) and `spike/drivers` (MICA), about an hour of a quiet PC |
 | The exact fields of each contract | step 1, against the fakes |
+| How a device that speaks UDP or is found on a local network is reached | when the first one is attached, after v1.0.0 |
 | How the cluster's RBAC tells the roles person and agent apart with no policy server | step 1: the role is asked for as a resource of its own at `acquire` |
 | The price of the MICA connection and of a checker on a route | step 4 and step 2 |
 | How an element tree and a screen are joined under one observation | with the `elements` driver, step 7 |

@@ -21,7 +21,7 @@ A body's outputs and inputs belong to things of different makers: a MICA compute
 
 ## Decision
 
-A connection plugin joins each thing, in that thing's own protocol, and registers one unit with all its devices at once, each with a name, a kind and version, and its limits. Adam knows devices by their kind. The core gives each device a number that belongs to one run of the core and is never given out twice. Configuration, routes, approvals and the journal use the name.
+A connection plugin joins each thing, in that thing's own protocol, and registers one unit with all its devices at once, each with a name, a kind and version, and its limits. Adam knows devices by their kind. The core gives each device a number that belongs to one run of the core and is never given out twice. Configuration, routes, approvals and the journal use the name. The unit is registered with the identity of the thing behind it, and an approval is bound to that too.
 
 Adam's kinds and MICA's devices are two sets of messages. Three rules keep the price low:
 
