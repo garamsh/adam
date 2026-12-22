@@ -95,7 +95,8 @@ pub fn role(args: &[String]) -> Command {
 macro_rules! args { ($($x:expr),* $(,)?) => { vec![$($x.to_string()),*] } }
 
 /// 12 busy threads (one per CPU), each walking 1 MiB, as "other CPU load".
-pub fn burn() {
+pub fn burn(nice: i32) {
+    unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, nice) };
     let hs: Vec<_> = (0..12)
         .map(|_| {
             std::thread::spawn(|| {
@@ -133,7 +134,9 @@ fn host_stat() -> (u64, u64) {
 }
 impl Meter {
     pub fn start(load: bool) -> Meter {
-        let burner = load.then(|| role(&args!["burn"]).spawn().unwrap());
+        // FP_BURN_NICE=19 stands for a deployment that gives the fast path a higher CPU weight.
+        let nice: i32 = std::env::var("FP_BURN_NICE").map_or(0, |v| v.parse().unwrap());
+        let burner = load.then(|| role(&args!["burn", nice]).spawn().unwrap());
         if load {
             std::thread::sleep(std::time::Duration::from_millis(300));
         }

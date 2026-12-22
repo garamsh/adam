@@ -202,8 +202,8 @@ pub fn stream_output(rounds: u64, play_us: u64, inp: RawFd, ctl: RawFd) {
 }
 pub fn stream(cancel: bool, gap_us: u64, play_us: u64, rounds: u64, load: bool) -> serde_json::Value {
     let mut out = serde_json::json!({"bench": "stream", "kind": if cancel { "cancel" } else { "stop-sending" }, "gap_us": gap_us, "play_us": play_us});
+    let m = Meter::start(load); // before the sockets exist, or the load process would inherit them
     let ((a, b), (c, d), (e, f)) = (socketpair(), socketpair(), socketpair());
-    let m = Meter::start(load);
     // The brain's exit must close the piece socket, so nobody else may keep its ends open.
     let cx = |fds: &[RawFd], on: bool| fds.iter().for_each(|&x| { unsafe { libc::fcntl(x, libc::F_SETFD, if on { libc::FD_CLOEXEC } else { 0 }) }; });
     let all = [a, b, c, d, e, f];

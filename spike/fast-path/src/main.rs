@@ -17,7 +17,7 @@ fn main() {
     if a.is_empty() { panic!("see run.sh"); }
     if !matches!(s(0), "burn" | "loop" | "frame" | "stop" | "stream") { common::apply_slice(); }
     match s(0) {
-        "burn" => common::burn(),
+        "burn" => common::burn(n(1) as i32),
         // loop <kind> <size> <rate> <seconds or saturation events> <load 0|1> <rec> <dir>
         "loop" => {
             let (rate, len) = (n(3), n(4));

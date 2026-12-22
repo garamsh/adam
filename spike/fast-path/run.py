@@ -19,12 +19,11 @@ def plan():
          "ring-futex", "ring-eventfd", "ring-spin50", "iox"]
     loop = lambda k, size, rate, n, load, rec="none": ["loop", k, size, rate, n, load, rec, scratch]
     for load in (0, 1):
-        for size in (200, 4096):
+        for size in (200,) if load else (200, 4096):
             for k in L:
                 yield loop(k, size, 2000, 5, load), {}
                 n = 1_000_000 if k in ("chan", "tokio-chan") or k[:4] in ("ring", "iox") else 400_000 if k[:4] == "sock" else 150_000
-                if not load or size == 200:
-                    yield loop(k, size, 0, n // (4 if load else 1), load), {}
+                yield loop(k, size, 0, n // (4 if load else 1), load), {}
         for k in ("sock-hub", "ring-futex-hub", "ring-spinall"):
             yield loop(k, 200, 2000, 5, load), {}
         for k in ("sock", "ring-futex"):
@@ -33,7 +32,7 @@ def plan():
         # Two fdatasync calls per event cannot keep up with 2,000/s.
         yield loop("sock", 200, 60, 10, load, "inline-sync"), {}
         for k in ("copy", "shm-copy", "shm-ref", "shm-ref-sock", "dmabuf", "perframe"):
-            for fps in (30, 60):
+            for fps in (60,) if load else (30, 60):
                 yield ["frame", k, fps, 7, 0, load], {}
         for k in ("fifo", "socket", "shm", "drain", "credit"):
             yield ["stop", k, 100, 30 if k == "fifo" else 300, load], {}
@@ -45,6 +44,7 @@ def plan():
         yield loop(k, 200, 60, 10, 0), {}
     for k in ("sock", "ring-futex", "sock-tokio"):
         yield loop(k, 200, 2000, 5, 1), {"FP_SLICE_US": "100"}
+        yield loop(k, 200, 2000, 5, 1), {"FP_BURN_NICE": "19"}
     for k in ("copy", "shm-copy", "shm-ref", "shm-ref-sock", "dmabuf", "perframe", "nohold"):
         yield ["frame", k, 60, 7, 50, 0], {}
     for r in (0, 1):
@@ -59,7 +59,7 @@ def others(sec=0.7):
     return 12 * (b[0] - a[0]) / (b[1] - a[1])
 
 key = lambda cmd, env: " ".join(map(str, (c for c in cmd if c != scratch))) + "".join(f" {k}={v}" for k, v in env.items())
-done = collections.Counter()
+done, failed = collections.Counter(), set()
 if os.path.exists(res):
     for l in open(res):
         r = json.loads(l)
@@ -70,9 +70,9 @@ assert len({p[0] for p in P}) == len(P)
 quiet_kind = lambda c: c[0] == "crash" or c[0] == "wasm" and c[2] == 0 or c[0] == "loop" and c[5] == 0 or c[0] in ("frame", "stream") and c[5] == 0 or c[0] == "stop" and c[4] == 0
 with open(res, "a") as f:
     while time.time() < end:
-        todo = [p for p in P if done[p[0]] < REPS]
+        todo = [p for p in P if done[p[0]] < REPS and p[0] not in failed]
         if not todo:
-            sys.exit(0)
+            break
         low = min(done[p[0]] for p in todo)
         quiet = others() <= QUIET
         # Loaded runs do not need a quiet PC, so they fill the time while it is busy.
@@ -84,13 +84,13 @@ with open(res, "a") as f:
         k, cmd, env = min(pick, key=lambda p: done[p[0]])
         t = time.time()
         try:
-            p = subprocess.run([exe, *map(str, cmd)], env={**os.environ, **env}, capture_output=True, text=True, timeout=60)
+            p = subprocess.run([exe, *map(str, cmd)], env={**os.environ, **env}, capture_output=True, text=True, timeout=40)
             error = p.returncode and p.stderr[-2000:]
         except subprocess.TimeoutExpired:
-            error = "no end after 60 s"
+            error = "no end after 40 s"
         if error:
             print(f"FAILED {k}\n{error}", file=sys.stderr)
-            P.remove(next(x for x in P if x[0] == k)) # not again in this chunk
+            failed.add(k) # not again in this chunk
             continue
         r = json.loads(p.stdout.strip().splitlines()[-1])
         r.update(key=k, at=int(t), wall=round(time.time() - t, 2), env=env)
