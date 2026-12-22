@@ -24,17 +24,19 @@ The limits a device declares are under [devices](devices.md#limits-a-device-decl
 
 ### Launcher
 
-The core starts every plugin through a launcher.
+The launcher is a process of its own beside the core, in no box.
 
-- On a PC: in the [PC sandbox](computers.md#the-pcs-own-sandbox), with its own files, no network, and a gateway socket of its own if its spec lists hosts.
+- On a PC: the core starts every plugin through it, in the [PC sandbox](computers.md#the-pcs-own-sandbox), with its own files, no network, and a gateway socket of its own if its spec lists hosts. The PC sandbox connection asks it to open a box with the files the spec names.
 - Its box holds only what the launcher put there ([boxes](boxes.md#what-a-plugins-box-holds)); for the MICA connection that includes MICA's socket.
-- In a cluster: as a container of its own in the body's Pod, with the same limits ([boxes](boxes.md#boxes-and-their-door)).
+- In a cluster: the host makes the Pod from the spec, each plugin a container of its own, started through a [wrapper](boxes.md#plugin-containers-in-a-cluster), and the plugins connect to the core. A changed set of plugins is a new Pod.
 
 A plugin sees no other plugin's files, memory or state.
 
 ### Brains
 
-- Exactly one brain holds each device at a time. Others watch, and send `propose` to the holder. The holder, or the host above the body, may `hand over`.
+- Exactly one brain holds each device at a time. Others watch, and send `propose` to the holder. The holder, or the host above the body, may `hand over`, only to a brain that is on that route. A `hand over` ends the approvals that name the old holder.
+- An action that the kind marks as needing no hold, such as `recall` or reading a file, a watching brain may send too.
+- Give a brain's door model hosts only. Any other host in it is a hand that no checker sees.
 - A brain's working state is an opaque blob of any size that the core stores and gives back.
 - A brain that says nothing is normal, and the body never waits for it.
 - A brain outside the computer has no hands but the ones it is given through the core.
@@ -46,11 +48,12 @@ A plugin sees no other plugin's files, memory or state.
 - So an engine gets a computer of the kind [engine inside](computers.md#two-kinds-of-computer), shared with no other brain.
 - Its permission question becomes an `ask`, but the answer is advice to the engine and not a wall. What really holds is that the gateway behind its [door](boxes.md) has no write token for the place (a push, say) until a person said yes.
 - A subscription login is made by the person themselves where the engine runs, on their own PC or inside the computer. Nothing of Adam or MICA stores, copies or relays it.
+- On a PC without MICA, Claude Code runs in Adam's OS sandbox, which is then of the kind engine inside.
 - Every other brain runs outside the computer and has no hands but the ones the core gives it.
 
 ### Memory
 
-Long-term memory belongs to the body, not to a brain. It is a device of the kind `memory`, with `remember` and `recall`, so a brain can be replaced and the memory stays.
+Long-term memory belongs to the body, not to a brain. It is a device of the kind `memory`, with `remember` and `recall`, so a brain can be replaced and the memory stays. An entry carries the [taint mark](core.md#what-stays-in-the-core-on-every-route) of the brain that wrote it.
 
 ### Languages
 

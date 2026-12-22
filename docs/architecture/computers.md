@@ -12,6 +12,7 @@ The Computer contract, which is MICA's own for a person's program as much as for
 
 A body reaches a MICA computer through a [connection](devices.md#connections) that speaks MICA's Computer contract and registers `monitor`, `pointer`, `keyboard`, sound, `elements`, `command` and `files`. MICA's session has devices of its own, and the connection translates.
 
+- The connection gets a credential, or on one host a socket of its own, that opens only the computers its spec names, in the role agent only. MICA's side of this is in [its design's pull request](https://github.com/garamsh/mica/pull/1378).
 - Both sides use the same outside standards: pixels of a named picture, evdev key codes with the text beside them, nanoseconds, PCM. So translating is renaming, not computing.
 - Frames are not copied. MICA hands its sealed, read-only slots as descriptors on its Unix socket; the connection hands the same descriptors on, and gives a slot back to MICA when Adam's last reader is done. This holds when the format is one that the kind lists; otherwise, and over a network where the picture must be decoded, the connection writes into slots of its own.
 - Drift is caught in this repository, since MICA knows nothing of Adam: the connection's tests run the `monitor`, `pointer` and other suites through the real connection against MICA's published fake, for the pinned MICA release and, every night, for its latest.
@@ -35,14 +36,15 @@ The body and its computer are two identities with separate rights. The body may 
 | Login of a subscription | never | only one the person makes there themselves |
 | If a page captures it | it gains no model and no other computer | it can spend on that route up to the limit; accepted |
 
-A computer of the kind engine inside is shared with no other brain.
+A computer of the kind engine inside is shared with no other brain. On a PC without MICA it is Adam's OS sandbox.
 
 ### The PC's own sandbox
 
 - A light computer without a VM: bubblewrap on Linux, Seatbelt on macOS. It cannot sleep: there is no VM to keep, and an idle sandbox is ended and started again.
 - It is Adam's default computer and lives in this repository, so Adam alone runs on a PC.
 - It starts from garam's `hostworkspace`.
-- It is a [connection](devices.md#connections) that registers `command` and `files`. It does not serve MICA's Computer contract and needs no protocol of its own on the wire.
+- It is a [connection](devices.md#connections) that registers `command` and `files`. It does not serve MICA's Computer contract and needs no protocol of its own on the wire. It asks the [launcher](plugins.md#launcher) to open a box with the files the spec names.
+- It is [contained](core.md#lasting-actions) only with a folder made for the agent. With a person's own folder it is not, and the command line then asks once for a hold with patterns.
 
 ### Identity
 

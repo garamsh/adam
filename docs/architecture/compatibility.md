@@ -31,7 +31,8 @@ What this shape does badly: a brain must know a kind to use it. A brain made for
 ### How the contracts change
 
 - They are protobuf, with a breaking-change check in CI.
-- Unknown fields and names are ignored.
+- An unknown field is ignored in an observation and refused in an action, by checkers and receivers alike.
+- A kind of device has a major and a minor version; a registration states the exact one, and a route whose checker does not know it refuses.
 - Each capability has its own version.
 - After v1.0.0, a new version stands beside the old for two minor releases.
 - A black-box conformance suite is published for each contract, with a fake of the other side.

@@ -19,7 +19,7 @@ A brain can be replaced. What an agent remembers should survive that. garam's `b
 
 ## Decision
 
-Long-term memory belongs to the body, as a device of the kind `memory`, with `remember` and `recall`. A brain's own working state is a separate opaque blob that the core stores and gives back.
+Long-term memory belongs to the body, as a device of the kind `memory`, with `remember` and `recall`. A brain's own working state is a separate opaque blob that the core stores and gives back. Memory entries and that blob carry the taint mark, or a replaced brain would take in as trusted what an earlier one read.
 
 ## Consequences
 

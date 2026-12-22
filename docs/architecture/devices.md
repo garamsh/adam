@@ -13,10 +13,10 @@ This is the accepted design for v1.0.0. Nothing described here is built.
 
 ### Registration
 
-A connection registers a **unit** (one computer, one phone, one arm) with all its devices at once, so a brain never sees a pointer without its screen. It registers the unit with the identity of the thing behind it, such as a computer's UID or a serial number, to which [approvals](core.md#asking-a-person) are bound. For each device it gives:
+A connection registers a **unit** (one computer, one phone, one arm) with all its devices at once, so a brain never sees a pointer without its screen. It registers the unit with the identity of the thing behind it, such as a computer's UID or a serial number, to which [approvals](core.md#asking-a-person) and [`contained`](core.md#lasting-actions) are bound. The identity is the connection's own word: it protects against a swap, not against a hostile connection. For each device it gives:
 
 - a name that does not change, under the connection's own name in the body's spec (`desk.monitor`); a connection cannot take a name outside its own;
-- the kind and version it follows, and the values the kind leaves open: size, format, rate, units, ranges;
+- the kind and its exact version, major and minor, and and the values the kind leaves open: size, format, rate, units, ranges;
 - its limits, and any action it declares [lasting](core.md#lasting-actions) beyond what the kind says;
 - what it is seen on: a pointer names its monitor, so a click can name the picture it was decided from.
 
@@ -25,12 +25,16 @@ A unit can have several devices that brains hold separately, such as the parts o
 ### Numbers
 
 - The core answers a registration with a number for each device. A brain gets the list, and every change of it, as a state stream, and sends to a number.
-- A number belongs to one run of the core and is never given out twice. A device taken out and put back gets a new one, and an action to an old number is refused as `gone`.
+- A number belongs to one run of the core and is never given out twice. An action's envelope carries the run id, and the core refuses another run's. A device taken out and put back gets a new one, and an action to an old number is refused as `gone`.
 - Configuration, routes, approvals and the journal use the name, never the number. An approval is also bound to the unit's identity.
 
 ### Kinds
 
-A kind is a small package: the messages, units and ranges, the delivery class of each stream, what halt and neutral mean, the ends an action can have, whether each action type is lasting (`always`, `never` or `unless contained`), and a test suite with a fake. Its name holds its owner's domain and its major version.
+A kind is a small package: the messages, units and ranges, the delivery class of each stream, what halt and neutral mean, the ends an action can have, and a test suite with a fake. For each action type it says whether it is lasting (`always`, `never` or `unless contained`), whether it needs an observation, and whether it needs no hold (`recall`, reading a file). Its name holds its owner's domain and its major version.
+
+- A kind has a major and a minor version. Several may be installed, and CI holds the minors of a major compatible.
+- A brain sends only what the version a device registered knows.
+- An unknown field is ignored in an observation and refused in an action, by checkers and receivers alike.
 
 - The **common kinds** are Adam's: `text`, `monitor`, `pointer`, `keyboard`, `touch`, `speaker`, `microphone`, `elements`, `command`, `files`, `memory`. v1.0.0 builds all but `touch`.
 - Anyone else defines a kind under their own domain (`acme.example/arm`) and ships its messages and suite with it. Nothing is asked of Adam. When two unrelated makers use one, it is looked at for the common set.
@@ -38,9 +42,9 @@ A kind is a small package: the messages, units and ranges, the delivery class of
 
 What makes a kind strong, though the core reads none of it:
 
-1. At registration the core compares the message definitions by digest with the package installed for that kind, and checks the values given against the kind's declaration. A mismatch, or an unknown kind with no package in the body's spec, is refused with the reason.
+1. At registration the core compares the message definitions by digest with the package of exactly that version, and checks the values given against the kind's declaration. A mismatch, or an unknown kind with no package in the body's spec, is refused with the reason.
 2. A brain states the kinds and versions it can use, and is not given a device it cannot.
-3. The receiver checks every action, in the SDK's code made from the kind, before the connection's own code runs: form, ranges, expiry, and whether the observation it names is still the present one. The SDK is the only supported way to receive, and the suite sends malformed, late and stale actions to prove it.
+3. The receiver checks every action, in the SDK's code made from the kind, before the connection's own code runs: form, ranges, expiry, whether an observation that the action type needs is named, and whether it is still the present one. The SDK is the only supported way to receive, and the suite sends malformed, late and stale actions to prove it.
 4. Anyone can run the suite against their device or brain, with no account and no hardware for the fakes.
 
 ### Limits a device declares

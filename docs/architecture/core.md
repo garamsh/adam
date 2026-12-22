@@ -10,11 +10,12 @@ This is the accepted design for v1.0.0. Nothing described here is built.
 
 - The core is written in Rust. It keeps the list of [devices](devices.md), sends each event along its declared route, and halts.
 - Around that: queues, who holds a device, the journal and the supervision of plugins.
+- It renews a lease with each connection by heartbeat. A connection that loses the core makes its devices neutral and stops renewing its leases outside.
 - It knows no AI, MICA, screen or robot, and it does not read an action's content.
 
 ### Events
 
-- What a screen, page or file says is marked untrusted from source to brain.
+- The body's spec says for each stream whether it is trusted, never a connection. Without a word a stream is untrusted, and the output of `command` is untrusted. What is untrusted stays marked from source to brain ([taint](#what-stays-in-the-core-on-every-route)).
 - Every event carries: stream, sequence number, when it happened, when it arrived, clock, generation, cause (the events that led to it), source and trust.
 - A client sees a gap from the sequence number.
 - Exported events use CloudEvents names. The inside does not carry that envelope.
@@ -25,9 +26,9 @@ This is the accepted design for v1.0.0. Nothing described here is built.
 | Class | Rule when the reader is slow | Example |
 |---|---|---|
 | stop | never queued, own channel | halt, release |
-| control | first, never dropped | lease lost, plugin gone |
-| action, result | in order per device, never dropped, sender is told to wait | click, command, its end |
-| state | latest value only | pointer position, joint angle, screen frame reference |
+| control | first; only the latest for each device or lease is kept, so it is bounded | lease lost, plugin gone |
+| action, result | in order per device, never dropped, sender is told to wait | click, command, its end, `ask`, `say`, `propose`, `hand over` |
+| state | latest value only | pointer position, joint angle, screen frame reference, progress of an action |
 | stream | in order, bounded, a gap is marked | sound, command output |
 | log | dropped first, counted | trace |
 
@@ -39,24 +40,40 @@ This is the accepted design for v1.0.0. Nothing described here is built.
 
 ### Actions
 
-- An action names its device, type and arguments, the observation it was decided from if there was one, how long it is valid, a key that makes a repeat harmless, and the epoch of its output.
+An action has two parts.
+
+| Part | Holds | Changes |
+|---|---|---|
+| content | device name, type, arguments, the observation it was decided from | never. It is what a checker sees and what is approved |
+| envelope | run id, device number, epoch, how long it is valid, a key that makes a repeat harmless | written anew by the core when it releases an approved action |
+
 - An epoch belongs to one output: new input that cuts off speech voids the speech, not the work of a slower brain on another device.
-- The answer is accepted or refused, then progress, then one end: done (with what was really applied), failed, cancelled, expired, `gone` or `uncertain`.
+- The answer is accepted, `held` or refused, then progress, then one end: done (with what was really applied), failed, cancelled, expired, `gone` or `uncertain`.
 - An `uncertain` action is never repeated. The brain looks again.
+
+### Queues and limits
+
+- A held action leaves the queue and is answered `held`. Later actions go on unless they name it as `after`.
+- A brain has a limit of waiting asks, 16 unless the spec says otherwise. More are refused as `busy`.
+- The core never blocks on a write. Actions in flight are limited for each brain and device, and room for their results is kept.
+- A plugin must always go on reading, and one that does not is ended.
+- Events are kept for a stated size and time. A cursor older than that is answered `expired`, with the present state.
 
 ### Who looks at an action
 
-1. **The core, for every action**: is the number alive, does this brain hold the device, is the epoch current, has it expired in the queue. This is part of finding the way, not a check of content.
+1. **The core, for every action**: is the run id its own, is the number alive, does this brain hold the device (unless the kind marks the action as [needing no hold](devices.md#kinds)), is the epoch current, has it expired in the queue. This is part of finding the way, not a check of content.
 2. **A checker, only on routes that have one.**
-3. **The receiver, for every action**: form, ranges, expiry, and the observation's generation, which a resize, a wake or a person's touch raises; where the device supports it, that the target region has not changed since.
+3. **The receiver, for every action**: form, ranges, expiry, that an action type which needs an observation names one, and the observation's generation, which a resize, a wake or a person's touch raises; where the device supports it, that the target region has not changed since. An unknown field in an action is refused.
 
 ### Routes and checkers
 
 The body's spec says which connection's devices go to which brain, and which checkers stand between, in order. Most routes have none: a click in a [contained](#lasting-actions) computer goes straight through.
 
-- **No way around.** A plugin's box holds only what the launcher put there: the core's sockets, at most one gateway socket, and the local endpoints its spec names ([boxes](boxes.md#what-a-plugins-box-holds)). It has no network and no path to another plugin. A brain names only a device; the core sends the action to the checker first. A checker sees the exact bytes and answers with a verdict: allow, deny or ask. It cannot change them, and the core forwards the bytes it held. Only the host above the body changes routes, never a brain or a plugin.
+- **No way around.** A plugin's box holds only what the launcher put there: the core's sockets, at most one gateway socket, and the local endpoints its spec names ([boxes](boxes.md#what-a-plugins-box-holds)). It has no network and no path to another plugin. A brain names only a device; the core sends the action to the checker first. A checker sees the exact bytes of the content and answers with a verdict: allow, deny or ask. It cannot change them, and the core forwards the content it held. Only the host above the body changes routes, never a brain or a plugin.
 - **A checker covers a unit, unless the spec names single devices.** One computer has many hands: a rule on its pointer alone is passed by typing a command. What must hold whatever the hand is belongs at the box's [door](boxes.md), whose gateway gives no write token without a yes. A phone or a robot has no door.
-- **No answer in time, or a dead checker, is a refusal.** Several run at once where the spec allows.
+- **No answer in time, or a dead checker, is a refusal.** Several run at once where the spec allows, and `deny` wins over `ask`, which wins over `allow`.
+- **A checker refuses what it does not know**: an unknown field in an action, or a [version](devices.md#kinds) of the kind that it does not know.
+
 Two checkers ship with Adam: **rules** (allow, deny or ask by device, action type, argument pattern and taint, compiled at start) and **approval** (asks a person).
 
 ### Lasting actions
@@ -64,6 +81,7 @@ Two checkers ship with Adam: **rules** (allow, deny or ask by device, action typ
 - An action is **lasting** when it cannot be taken back.
 - The [kind](devices.md#kinds) says for each action type: `always` (pay, move an arm), `never` (look at a screen), or `unless contained` (a command, a file written, a click).
 - The body's spec says whether a unit is `contained`: made for this agent, so that what happens inside stays inside. Without that word a unit is not contained.
+- `contained` is given together with the [identity](devices.md#registration) of the unit, which the host knows because it made the computer. A unit with another identity, or none, is not contained.
 - A connection may declare more actions lasting than its kind, never fewer. It cannot declare itself contained: only the host that made the computer knows.
 - **A device with lasting actions gets the approval checker.** Other checkers in the spec stand beside it and do not remove it. Only the spec can, by saying so for that device.
 - An action whose effect nobody can tell, such as a click on a web page's "pay" button inside a contained computer, is not caught by this, and the documents for users have to say so.
@@ -71,18 +89,25 @@ Two checkers ship with Adam: **rules** (allow, deny or ask by device, action typ
 ### Asking a person
 
 - On `ask` the core stores the held action in its journal with a lifetime of its own (days, not the action's seconds), tells the host, and the held action survives sleep and restart.
-- The approval names that stored action and works once.
-- An approval, of an action or of a hold, is bound to the thing behind the device: a connection registers its unit with an [identity](devices.md#registration). The approval is void when the device comes back with another identity, or has none to give.
-- After a yes, an action with no observation runs as stored; an action on a screen goes back to the brain with the approval, to look again and do that one thing.
-- A person can also approve that a brain *holds* a device, for a stated time and within stated ranges or patterns. Inside that no question is asked, and outside it each action asks again.
+- The person is shown a text and a picture made from the content and the kind. The brain's own words may stand beside them, marked as the brain's.
+- An approval works once. It names the stored action and the brain that sent it. `hand over` ends it.
+- An approval, of an action or of a hold, is bound to the thing behind the device: a connection registers its unit with an [identity](devices.md#registration). The approval is void when the device comes back with another identity, or gives none.
+- An action type that needs no observation runs as stored after a yes, in a new envelope.
+- An action type that needs an observation never runs as stored. The brain sends a new action with the approval, and the approval checker compares device identity, type and target: the same element, or the same region of the picture, by the kind's rule. A difference asks again.
+- `halt` voids every waiting `ask` and every approval not yet used. After `resume` the brain asks again.
+
+### Approval of a hold
+
+- A person can approve that a brain *holds* a device, for a stated time and within stated ranges or patterns. Inside that no question is asked, and outside it each action asks again.
 - During a hold the approval checker stays on the route and compares each action with what was approved, and the device's own limits hold beside it.
-- The core ends a hold and tells the route's checkers, as it tells the brain. `halt`, a person's touch or the end of the time ends the approval.
-- The journal then has one intent for the hold.
+- The core ends a hold and tells the route's checkers, as it tells the brain. `halt`, `hand over`, a person's touch or the end of the time ends it.
 
 ### What stays in the core on every route
 
-- **The taint mark.** The core delivered everything a brain has read, so only it can say whether something untrusted came since the last trusted input. It stamps that on each action; what to do about it is the checker's.
-- **The journal of lasting actions.** The intent is written before the action leaves, so a crash leaves a record and the end can be called `uncertain`. This is about recovery, and is needed where nobody checks.
+- **The taint mark** says that a brain has read something untrusted. It is a hint for rules, not a wall. The core delivered everything a brain has read, so it stamps the mark on each action; what to do about it is the checker's.
+- New trusted input does not clear the mark. Only a brain started without its old state does. The mark goes along into memory entries, the state blob and proposals.
+- A brain with a door to anything but a model that brings in no outside content is always marked.
+- **The journal of lasting actions.** Every single lasting action has its own intent, written before it leaves, inside a hold too. Only a continuous stream has one intent for the whole hold. A crash so leaves a record and the end can be called `uncertain`. This is about recovery, and is needed where nobody checks.
 - Reads and pointer moves are not journalled one by one.
 
 ### Stop
@@ -99,9 +124,12 @@ A person at the computer [takes precedence](computers.md#a-person-at-the-compute
 - [ADR 0002](adr/0002-a-plugin-is-a-process-speaking-protobuf-over-a-unix-socket.md): halt has a socket of its own and actions carry an epoch.
 - [ADR 0004](adr/0004-events-are-delivered-by-class-and-time-comes-from-the-body.md): delivery classes, the body's clock, sequence numbers, no recorder.
 - An `uncertain` action is not repeated, because a send or a payment could happen twice.
-- [ADR 0005](adr/0005-a-checker-stands-on-a-route-and-no-check-is-required-of-every-action.md): routes, checkers, approval, and what stays in the core.
+- [ADR 0005](adr/0005-a-checker-stands-on-a-route-and-no-check-is-required-of-every-action.md): content and envelope, routes, checkers, approval, and what stays in the core.
+- [ADR 0003](adr/0003-one-brain-holds-a-device.md): holding, and the heartbeat of a connection.
+- [ADR 0006](adr/0006-devices-register-by-kind-a-connection-translates-and-numbers-live-for-one-run.md): the run id.
 
 ## Open questions
 
-- The exact fields of events and actions: [step 1](order.md#the-steps).
+- The exact fields of events and actions: [step 1](order.md#the-steps), among them where `after` stands and how it names a held action, and how a kind marks a continuous stream.
+- The comparison of a new action with an approval names device identity, type and target, not the arguments: the same element could so be given other text under one approval ([step 1](order.md#the-steps)).
 - What recording costs on an idle machine has not been [measured](evidence/fast-path.md#6-recording-every-event).

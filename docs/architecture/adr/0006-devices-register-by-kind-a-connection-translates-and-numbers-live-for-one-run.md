@@ -18,10 +18,14 @@ A body's outputs and inputs belong to things of different makers: a MICA compute
 | Kinds and devices defined once, owned by one project | MICA would follow an AI project's releases, or Adam's meaning of a device would be MICA's |
 | A core that carries any event with no kinds | nothing would be refused before it reached a device, and each brain would need code for each device |
 | Numbers as lasting names | after a replug an old action could reach another device |
+| A number without the run id | after a restart an old action could match a new number |
+| The MICA connection holding whatever credential its user has | a fault in it would open every computer of that user, in any role |
 
 ## Decision
 
-A connection plugin joins each thing, in that thing's own protocol, and registers one unit with all its devices at once, each with a name, a kind and version, and its limits. Adam knows devices by their kind. The core gives each device a number that belongs to one run of the core and is never given out twice. Configuration, routes, approvals and the journal use the name. The unit is registered with the identity of the thing behind it, and an approval is bound to that too.
+A connection plugin joins each thing, in that thing's own protocol, and registers one unit with all its devices at once, each with a name, a kind and version, and its limits. Adam knows devices by their kind. The core gives each device a number that belongs to one run of the core and is never given out twice. Configuration, routes, approvals and the journal use the name. An action's envelope carries the run id, and the core refuses another run's. The unit is registered with the identity of the thing behind it, and an approval and `contained` are bound to that too. Identity is the connection's own word: it protects against a swap, not against a hostile connection.
+
+The MICA connection gets a credential, or on one host a socket of its own, that opens only the computers its spec names, in the role agent only.
 
 Adam's kinds and MICA's devices are two sets of messages. Three rules keep the price low:
 

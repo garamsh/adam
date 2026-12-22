@@ -16,11 +16,13 @@ Claude Code and Codex have their own hands: they run commands where they are, no
 | Treating the engine's permission question as the wall | the answer is advice to the engine, which holds its own hands |
 | An engine in a computer shared with other brains | a captured engine would reach their work |
 | An API key or a token in that computer for the model or for a write | a page that captures the computer would have it |
+| Running Claude Code on a PC only where MICA is | Adam alone on a PC has to work, and its OS sandbox can hold the engine |
+| The yes for a write passing through the body | the body holds the engine's brain plugin, which must not be able to say yes for a person |
 | Storing, copying or relaying a person's subscription login | the person makes it themselves where the engine runs, under [MICA's ADR 0119](https://github.com/garamsh/mica/blob/829d084dc7debe4b6e2773e2317cbaca23de4533/docs/architecture/adr/0119-an-organizations-bot-uses-claude-with-an-api-key-by-default-and-a-subscription-only-through-a-sign-in-inside-its-workspace-and-a-desktop-personal-bots-login-is-being-checked-amending-adr-0118-item-11.md) |
 
 ## Decision
 
-Such an engine runs inside a computer behind a brain plugin that declares `acts-alone`. Its commands pass no route of the core, so no checker either, and what it did arrives as a report. It gets a computer of the kind [engine inside](../computers.md#two-kinds-of-computer), shared with no other brain. Its permission question becomes an `ask`, and the gateway holds no write token for a place until a person said yes. A subscription login is made by the person themselves where the engine runs, on their own PC or inside the computer.
+Such an engine runs inside a computer behind a brain plugin that declares `acts-alone`. Its commands pass no route of the core, so no checker either, and what it did arrives as a report. It gets a computer of the kind [engine inside](../computers.md#two-kinds-of-computer), shared with no other brain. Its permission question becomes an `ask`, and the gateway holds no write token for a place until a person said yes. The yes is given to the host above the body, which tells sluice through sluice's own interface; the body is not on that path. On a PC without MICA, Claude Code runs in Adam's OS sandbox, of the kind engine inside. A subscription login is made by the person themselves where the engine runs, on their own PC or inside the computer.
 
 ## Consequences
 

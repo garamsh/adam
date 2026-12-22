@@ -20,11 +20,15 @@ garam or any host drives one body: it gives a spec and input, and reads events. 
 | Long polls as today | up to 50 s of delay and no ordering of stop |
 | One contract shared with plugins and computers | it would carry the needs of network clients and of local child processes at once |
 | A second server built to satisfy the rule | it would not be a production implementation anyone runs |
+| Trusting whoever can reach the socket | a box that reached it could answer its own `ask` |
+| One right for every caller | whoever may read events could approve or reconfigure |
 | Dropping the rule of two | the rule stays for the other contracts and catches a contract shaped by one side |
 
 ## Decision
 
 The Body contract is gRPC with an event stream that a host reads from a cursor. MCP, A2A and ACP stay adapters at this edge.
+
+Every caller is authenticated, by the peer identity of a socket that is in no box, or by a token or client certificate over a network, and no box can reach the contract. The rights to read events, say, answer an ask, configure and resume are separate, and whoever has any of them may halt, since a halt only takes away. An answer records who gave it.
 
 The rule of two production implementations stays, and the Body and Computer contracts are exceptions to it. For each, the risk it covers is answered by a fake server that passes the conformance suite, a suite that is black-box, and at least two independent production callers: the command line and garam for the Body contract; the `mica` command, garam's screen page and Adam's MICA connection for the Computer contract.
 

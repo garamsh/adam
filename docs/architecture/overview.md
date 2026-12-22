@@ -22,7 +22,7 @@ This is the accepted design for v1.0.0. Nothing described here is built.
 
 ### The four contracts
 
-Each project has one outer contract, for whoever uses it, and one inner contract, for whoever extends it. There are four and no more.
+Each project has one outer contract, for whoever uses it, and one inner contract, for whoever extends it. Between garam, Adam and MICA there are four and no more. sluice's own versioned [interface](boxes.md#a-yes-for-a-write-token), which sluice owns, stands beside them.
 
 | Contract | Owner | Between | Form |
 |---|---|---|---|

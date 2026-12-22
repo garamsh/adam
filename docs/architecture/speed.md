@@ -32,7 +32,7 @@ The raw results and every table are in the [fast-path report](evidence/fast-path
 - **Frames by reference** from a pool of memfd slots passed once: 13 µs against 3.9 ms for pixels through the socket and 0.5 ms for a copy into a slot (busy, p50). The slots are the readers plus two, and each hold is under the reader's name, so a dead or slow reader costs nothing.
 - **Halt on its own socket, with an epoch number on every action**: 0.95 ms against 142 ms behind 1,000 queued actions (busy, p50). The same number voids stale speech.
 - **Priority matters more than transport on a busy machine**: with the other load at the lowest priority, the socket's loop p99 fell from 3.4 ms to 0.03 ms (two runs). No CPU weight was set in that run. The launcher sets CPU weights on a PC; in a cluster the Pod's CPU request does.
-- **Never wait for the disk on the path**, with one exception on purpose: the intent of a lasting action, worth about 4 ms. It is rare where units are contained; elsewhere a hold has one intent, not one for each action.
+- **Never wait for the disk on the path**, with one exception on purpose: the intent of a lasting action, worth about 4 ms. It is rare where units are contained. Elsewhere every lasting action pays it, inside a hold too; only a continuous stream has one for the hold.
 - WebAssembly (1.4 µs a call, busy) suits small reflexes and checkers later. It is not in v1.0.0.
 
 ### How it is measured

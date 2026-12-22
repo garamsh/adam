@@ -15,13 +15,16 @@ Devices register by kind ([ADR 0006](0006-devices-register-by-kind-a-connection-
 |---|---|
 | Kinds only Adam defines | every new maker would wait for Adam |
 | A kind that is v1 once written | it would take the shape of its one device |
+| Ignoring unknown fields in actions | a checker would pass what it did not read and the device might act on it |
+| Only a major version | a receiver and a checker could read one name in two ways after a field was added |
+| Each connection saying which actions need an observation or a hold | it is part of what an action type means, and the same for every device of the kind |
 | Form and freshness checked by each connection's own code | a mistake there would let a bad or stale action through, and nothing would show it |
 
 ## Decision
 
-A kind is a package: messages, units and ranges, delivery class of each stream, what halt and neutral mean, the ends an action can have, whether each action type is lasting (always, never or unless contained), and a test suite with a fake. Its name holds its owner's domain and its major version. Common kinds are Adam's; anyone else defines a kind under their own domain and asks nothing of Adam. A kind stays an alpha until its suite has passed on two devices that differ in nature.
+A kind is a package: messages, units and ranges, delivery class of each stream, what halt and neutral mean, the ends an action can have, and a test suite with a fake. For each action type it says whether it is lasting (always, never or unless contained), whether it needs an observation, and whether it needs no hold. It has a major and a minor version: the name holds the owner's domain and the major, a registration states the exact version, several may be installed, and CI holds the minors of a major compatible. An unknown field is ignored in an observation and refused in an action, by checkers and receivers alike; a brain sends only what the version a device registered knows, and a route whose checker does not know that version refuses. Common kinds are Adam's; anyone else defines a kind under their own domain and asks nothing of Adam. A kind stays an alpha until its suite has passed on two devices that differ in nature.
 
-The hardening is at four places: the core refuses at registration a definition whose digest differs from the installed package, values outside the kind's declaration, or an unknown kind with no package in the body's spec; a brain states the kinds it can use and is given no other; the receiver's code in the SDK, made from the kind, checks form, ranges, expiry and the named observation before the connection's own code runs; and anyone can run the suite, with no account and no hardware for the fakes.
+The hardening is at four places: the core refuses at registration a definition whose digest differs from the package of exactly the stated version, values outside the kind's declaration, or an unknown kind with no package in the body's spec; a brain states the kinds it can use and is given no other; the receiver's code in the SDK, made from the kind, checks form, ranges, expiry and the named observation before the connection's own code runs; and anyone can run the suite, with no account and no hardware for the fakes.
 
 ## Consequences
 
