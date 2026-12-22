@@ -2,7 +2,7 @@
 
 Governs what the system does on sleep, wake and failure.
 
-This is the accepted design for v1.0.0. Nothing described here is built.
+This is the accepted design for Adam v0.1.0. Nothing described here is built.
 
 ## Current decisions
 

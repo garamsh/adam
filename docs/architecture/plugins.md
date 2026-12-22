@@ -2,7 +2,7 @@
 
 Governs what a plugin is: manifest, roles, the launcher, brains, memory and the languages they are written in.
 
-This is the accepted design for v1.0.0. Nothing described here is built.
+This is the accepted design for Adam v0.1.0. Nothing described here is built.
 
 ## Current decisions
 
@@ -65,7 +65,7 @@ Long-term memory belongs to the body, not to a brain. It is a device of the kind
 | Brain plugins for LLM APIs, Claude Code and Codex; PC sandbox and approval checker; MCP and A2A edges | Go | they wait on the network, and code to start from exists in Go |
 | Plugin SDKs | Rust, Go, Python | Python because control and speech models live there |
 
-MICA's languages are in [its document](https://github.com/garamsh/mica/blob/dev/docs/architecture/v1.md).
+MICA's languages are in [its document](https://github.com/garamsh/mica/blob/dev/docs/architecture/target.md).
 
 ## Rationale
 

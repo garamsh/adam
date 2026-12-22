@@ -2,7 +2,7 @@
 
 Governs the boxes a body closes, the door to the network in each, the keys that stay outside them, and what is not in a box.
 
-This is the accepted design for v1.0.0. Nothing described here is built.
+This is the accepted design for Adam v0.1.0. Nothing described here is built.
 
 ## Current decisions
 
@@ -23,7 +23,7 @@ A **box** is something we close: nothing in it reaches a network except through 
 - The containers of one Pod share a network, so the network policy alone cannot tell plugins apart.
 - Every plugin container starts through a small wrapper of ours. Without added rights it forbids IP sockets (seccomp) and abstract Unix sockets outside the container's own box (Landlock scoping, Linux 6.12 or later), then runs the plugin.
 - All that a plugin needs goes through its mounted sockets. The launcher holds the Pod's identity and gives each plugin container its own socket, on a volume that no other container mounts. What a plugin may reach is decided by its socket, and one that goes to the gateway by the network instead is refused.
-- A plugin that needs an IP network inside its own box cannot run in a cluster in v1.0.0.
+- A plugin that needs an IP network inside its own box cannot run in a cluster in v0.1.0.
 - None of this is tested. Until its cluster tests in [step 5](order.md#the-steps) pass ([adam#7](https://github.com/garamsh/adam/issues/7)), isolation between plugins is claimed for a PC only.
 
 ### What a plugin's box holds
@@ -51,7 +51,7 @@ This yes is the door's, not the [approval checker](core.md#lasting-actions)'s: a
 
 ### A connection to something outside
 
-A connection to a phone, a robot or a remote computer runs in a box of ours. It has a door for exactly the address its spec names, a private one only if named in full. sluice carries HTTP, WebSocket and any TCP protocol through a tunnel to that address. UDP and discovery on a local network are not carried in v1.0.0. The launcher hands a USB device in.
+A connection to a phone, a robot or a remote computer runs in a box of ours. It has a door for exactly the address its spec names, a private one only if named in full. sluice carries HTTP, WebSocket and any TCP protocol through a tunnel to that address. UDP and discovery on a local network are not carried in v0.1.0. The launcher hands a USB device in.
 
 ### What is not in a box
 
@@ -82,5 +82,5 @@ And in [sluice#52](https://github.com/garamsh/sluice/issues/52):
 ## Open questions
 
 - Whether plugin containers in a cluster are isolated from each other: the tests of [step 5](order.md#the-steps).
-- How a device that speaks UDP or is found on a local network is reached: settled when the first phone or robot needs it, after v1.0.0.
+- How a device that speaks UDP or is found on a local network is reached: settled when the first phone or robot needs it, after v0.1.0.
 - The work sluice needs is in [steps 2 and 7](order.md#the-steps).

@@ -1,6 +1,6 @@
 # Prior art: contracts between an AI, its body and a computer
 
-Records the research of 2026-12-22 on existing contracts and their sources. It is not kept current, and its recommendations came before the design: where they differ, the [responsibility documents](../README.md#index) win. MICA's screen latency, unmeasured here, was [measured later](https://github.com/garamsh/mica/blob/dev/docs/architecture/v1.md).
+Records the research of 2026-12-22 on existing contracts and their sources. It is not kept current, and its recommendations came before the design: where they differ, the [responsibility documents](../README.md#index) win. MICA's screen latency, unmeasured here, was [measured later](https://github.com/garamsh/mica/blob/dev/docs/architecture/target.md).
 
 **Scope (owner's decision, 2026-12-22).** Adam is for agents only; training happens elsewhere. Time control, record and replay, and reset are kept only for tests, tracing a problem and recovery. Reward and end signals and batches of bodies are left out.
 
@@ -65,7 +65,7 @@ Define our own four small contracts and borrow their shapes. No source I read co
 | Realtime voice or LLM brain | Provider API inside a brain plugin | Each provider differs |
 | Robot middleware | ROS 2, Zenoh or dora as bridge or transport | Using one as the contract ties us to it |
 
-### Before freezing v1.0.0
+### Before freezing v0.1.0
 
 1. Prove the path with an empty brain: p50 and p99 latency and throughput. The earlier targets (dispatch 5 ms, screen to brain 50 ms, action to input 10 ms, stop 10 ms, under 100 ms added) are design targets, not measurements.
 2. Ship a black-box **conformance suite**, versioned with the spec, with a profile per capability and an expected-failures list. Include stale observation, stop mid-batch, disconnect with a key held, and restore.
@@ -84,7 +84,7 @@ Define our own four small contracts and borrow their shapes. No source I read co
 | Realtime voice model | Duplex audio, interruption, "how much was actually played", non-blocking tools | Interruptible flag, playback position in the speaker result, async actions |
 | Outside training system | Nothing of its own. It attaches through the public contract like any other program | See below |
 
-**Does anything block an outside training system? Nothing found (inferred, not tested).** It can observe, act, record and, where offered, restore. It keeps its own reward and end signals as its own events or outside the protocol, and runs many copies by running many computers. One limit: it runs at the computer's own speed, because v1.0.0 promises no step mode. A later named capability could add one without changing the contract.
+**Does anything block an outside training system? Nothing found (inferred, not tested).** It can observe, act, record and, where offered, restore. It keeps its own reward and end signals as its own events or outside the protocol, and runs many copies by running many computers. One limit: it runs at the computer's own speed, because v0.1.0 promises no step mode. A later named capability could add one without changing the contract.
 
 ## Evidence
 
