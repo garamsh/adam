@@ -1,0 +1,20 @@
+syntax = "proto3";
+package fastpath;
+option go_package = "fastpath/pb;pb";
+
+// One message for inputs and actions: the spike measures transports, not the contract.
+message Event {
+  uint64 seq = 1;
+  fixed64 t0 = 2; // input leaves the input plugin (CLOCK_MONOTONIC ns)
+  fixed64 t1 = 3; // input decoded in the brain
+  fixed64 t2 = 4; // action leaves the brain
+  uint32 kind = 5; // 0 event, 1 end
+  uint64 epoch = 6;
+  bytes payload = 7;
+}
+message Empty {}
+
+service Brain {
+  rpc Inputs(stream Event) returns (Empty);
+  rpc Actions(Empty) returns (stream Event);
+}

@@ -1,0 +1,5 @@
+package fastpath:plugin;
+world plugin {
+  export handle: func(event: list<u8>) -> list<u8>;
+  export spin: func();
+}
