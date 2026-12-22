@@ -3,8 +3,6 @@ use std::os::fd::RawFd;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::AtomicU32;
 
-pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
-
 /// CLOCK_MONOTONIC in ns: one clock for every process on the host, read through the vDSO.
 pub fn now() -> u64 {
     let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
@@ -81,9 +79,16 @@ pub fn apply_slice() {
     assert_eq!(r, 0, "sched_setattr: {}", std::io::Error::last_os_error());
 }
 
+/// A role must not outlive its launcher, or a failed run would leave the others waiting.
+pub fn die_with_parent(c: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    unsafe { c.pre_exec(|| { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL); Ok(()) }) };
+}
+
 pub fn role(args: &[String]) -> Command {
     let mut c = Command::new(std::env::current_exe().unwrap());
     c.args(args).stdout(Stdio::piped());
+    die_with_parent(&mut c);
     c
 }
 

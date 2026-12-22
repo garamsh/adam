@@ -101,7 +101,11 @@ pub fn writer(mode: &str, fps: u64, n: u64, s: RawFd, c: RawFd, bell: RawFd) {
     let mem = if pooled { memfd(FRAME * SLOTS) } else { -1 };
     let pool = if pooled { map(mem, FRAME * SLOTS, true) } else { std::ptr::null_mut() };
     if pooled {
-        unsafe { libc::fcntl(mem, libc::F_ADD_SEALS, 0x10 /* F_SEAL_FUTURE_WRITE */) };
+        // After this seal nobody can map the pool writable again, so a reader cannot draw in it.
+        // /dev/udmabuf refuses a pool that has it (EINVAL), so the dma-buf way goes without.
+        if mode != "dmabuf" || std::env::var("FP_SEAL").is_ok() {
+            assert_eq!(unsafe { libc::fcntl(mem, libc::F_ADD_SEALS, 0x10 /* F_SEAL_FUTURE_WRITE */) }, 0);
+        }
         if mode == "dmabuf" {
             for i in 0..SLOTS { assert!(send_fd(&s, &[0], udmabuf(mem, i * FRAME))); }
         } else {
@@ -216,7 +220,8 @@ pub fn reader(mode: &str, fps: u64, n: u64, slow_ms: u64, s: RawFd, c: RawFd, be
             }
         }
         let t3 = now();
-        if seq > fps {
+        // Not the last frame either: nothing newer follows it, so a slow reader would see it age.
+        if seq > fps && seq < n {
             got.push(t1 as i64 - t0 as i64);
             read.push((t3 - t2) as i64);
             torn += !ok as u64;
@@ -235,7 +240,7 @@ pub fn launch(mode: &str, fps: u64, secs: u64, slow_ms: u64, load: bool) -> serd
     let m = Meter::start(load);
     let r = role(&args!["frame-reader", mode, fps, n, slow_ms, b, c, e]).spawn().unwrap();
     let w = role(&args!["frame-writer", mode, fps, n, a, c, e]).spawn().unwrap();
-    [a, b, c, e].map(close);
+    [a, b, c, e].into_iter().for_each(close);
     finish(vec![w, r], &mut out);
     m.stop(&mut out);
     out

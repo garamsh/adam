@@ -68,7 +68,7 @@ pub fn stop_brain(mode: &str, stops: u64, act: RawFd, ctl: RawFd, shm: RawFd) {
 
 pub fn stop_output(mode: &str, exec_us: u64, act: RawFd, ctl: RawFd, shm: RawFd) {
     let mut back = SockTx::new(unsafe { libc::dup(act) });
-    let mut rx = SockRx::new(act);
+    let rx = SockRx::new(act);
     set_nonblock(ctl);
     let mut ctl_rx = SockRx::new(ctl);
     let word = unsafe { &*(map(shm, 4096, true) as *const [AtomicU64; 2]) };
@@ -136,7 +136,7 @@ pub fn stop(mode: &str, exec_us: u64, stops: u64, load: bool) -> serde_json::Val
     let meter = Meter::start(load);
     let o = role(&args!["stop-output", mode, exec_us, b, d, m]).spawn().unwrap();
     let k = role(&args!["stop-brain", mode, stops, a, c, m]).spawn().unwrap();
-    [a, b, c, d, m].map(close);
+    [a, b, c, d, m].into_iter().for_each(close);
     finish(vec![o, k], &mut out);
     meter.stop(&mut out);
     out
@@ -216,7 +216,7 @@ pub fn stream(cancel: bool, gap_us: u64, play_us: u64, rounds: u64, load: bool) 
     cx(&all, true);
     cx(&[a], false);
     let i = role(&args!["stream-input", rounds, a]).spawn().unwrap();
-    all.map(close);
+    all.into_iter().for_each(close);
     finish(vec![o, k, i], &mut out);
     m.stop(&mut out);
     out

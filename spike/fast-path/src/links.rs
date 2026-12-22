@@ -2,6 +2,7 @@
 //! same protobuf bytes, so only the transport differs.
 use crate::common::*;
 use crate::pb::Event;
+use iceoryx2::port::update_connections::UpdateConnections;
 use iceoryx2::prelude::*;
 use prost::Message;
 use std::io::{BufReader, Read, Write};

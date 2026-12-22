@@ -254,7 +254,7 @@ pub fn grpc_input(p: Plan, path: String) {
         tokio::task::LocalSet::new().run_until(async move {
             tokio::task::spawn_local(async move {
                 let fd = unsafe { OwnedFd::from_raw_fd(libc::timerfd_create(libc::CLOCK_MONOTONIC, libc::TFD_NONBLOCK)) };
-                let fd = tokio::io::unix::AsyncFd::new(fd).unwrap();
+                let fd = unsafe { tokio::io::unix::AsyncFd::register(fd) }.unwrap();
                 let start = now() + 1_000_000;
                 let payload = vec![7u8; p.size];
                 for seq in 0..p.n {
@@ -296,6 +296,7 @@ pub fn launch(kind: &str, p: Plan, load: bool, rec: &str, dir: &str) -> serde_js
     let go = |a: &[String]| {
         let exe = std::env::var("FP_GO").unwrap_or("go/go-plugin".into());
         let mut c = std::process::Command::new(exe);
+        die_with_parent(&mut c);
         c.args([a.to_vec(), plan.clone()].concat()).stdout(std::process::Stdio::piped()).spawn().unwrap()
     };
     let m = Meter::start(load);
@@ -325,7 +326,7 @@ pub fn launch(kind: &str, p: Plan, load: bool, rec: &str, dir: &str) -> serde_js
             } else {
                 vec![go(&args!["sock-output", d]), r("brain", &args![format!("sock:{b}"), format!("sock:{c}"), "none", "-"]), go(&args!["sock-input", a])]
             };
-            [a, b, c, d].map(close);
+            [a, b, c, d].into_iter().for_each(close);
             finish(kids, &mut out);
         }
         _ => {

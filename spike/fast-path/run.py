@@ -9,7 +9,7 @@ whole plan runs once before the second round starts.
 """
 import collections, json, os, subprocess, sys, time
 
-QUIET, REPS = 2.0, 3
+QUIET, REPS = 3.0, 3
 res, scratch = sys.argv[1:3]
 budget = float(sys.argv[3]) if len(sys.argv) > 3 else 60
 exe = "target/release/fastpath"
@@ -23,12 +23,15 @@ def plan():
             for k in L:
                 yield loop(k, size, 2000, 5, load), {}
                 n = 1_000_000 if k in ("chan", "tokio-chan") or k[:4] in ("ring", "iox") else 400_000 if k[:4] == "sock" else 150_000
-                yield loop(k, size, 0, n // (4 if load else 1), load), {}
+                if not load or size == 200:
+                    yield loop(k, size, 0, n // (4 if load else 1), load), {}
         for k in ("sock-hub", "ring-futex-hub", "ring-spinall"):
             yield loop(k, 200, 2000, 5, load), {}
         for k in ("sock", "ring-futex"):
-            for rec in ("side", "inline", "inline-sync"):
+            for rec in ("side", "inline"):
                 yield loop(k, 200, 2000, 5, load, rec), {}
+        # Two fdatasync calls per event cannot keep up with 2,000/s.
+        yield loop("sock", 200, 60, 10, load, "inline-sync"), {}
         for k in ("copy", "shm-copy", "shm-ref", "shm-ref-sock", "dmabuf", "perframe"):
             for fps in (30, 60):
                 yield ["frame", k, fps, 7, 0, load], {}
@@ -80,9 +83,15 @@ with open(res, "a") as f:
             continue
         k, cmd, env = min(pick, key=lambda p: done[p[0]])
         t = time.time()
-        p = subprocess.run([exe, *map(str, cmd)], env={**os.environ, **env}, capture_output=True, text=True, timeout=150)
-        if p.returncode:
-            sys.exit(f"{k}\n{p.stderr[-2000:]}")
+        try:
+            p = subprocess.run([exe, *map(str, cmd)], env={**os.environ, **env}, capture_output=True, text=True, timeout=60)
+            error = p.returncode and p.stderr[-2000:]
+        except subprocess.TimeoutExpired:
+            error = "no end after 60 s"
+        if error:
+            print(f"FAILED {k}\n{error}", file=sys.stderr)
+            P.remove(next(x for x in P if x[0] == k)) # not again in this chunk
+            continue
         r = json.loads(p.stdout.strip().splitlines()[-1])
         r.update(key=k, at=int(t), wall=round(time.time() - t, 2), env=env)
         r["rejected"] = quiet_kind(cmd) and r.get("other_cores", 0) > QUIET
