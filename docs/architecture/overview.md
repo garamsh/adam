@@ -11,13 +11,13 @@ This is the accepted design for v1.0.0. Nothing described here is built.
 | Project | Is | Does not |
 |---|---|---|
 | garam | manages many agents: who they are, what they may do, their work, conversations, people's approvals | run a brain loop, touch a device |
-| Adam | one body for one agent: senses, brain, hands | manage many agents, make computers, hold keys, train, know garam |
+| Adam | one body for one agent: senses, brain, hands, and the checkers on its routes | manage many agents, make computers, hold keys, train, know garam |
 | [MICA](https://github.com/garamsh/mica/blob/dev/docs/architecture/v1.md) | makes computers and gives access to them: commands, files, chosen devices, sleep, wake, copy | hold a brain, know what uses it, decide what a user may do beyond asking the policy server |
 | sluice | the only way out to the network: allowed hosts, keys put in outside, records | see commands or clicks |
 
 - Dependencies go one way: garam uses Adam, and Adam uses MICA's published contract. MICA imports nothing of the others.
 - Each works alone: Adam on one PC with no garam and no MICA, MICA with a person or a script and no Adam.
-- How an action is checked before it reaches the hands: This part is being decided.
+- No check is required of every action. A [checker](core.md#routes-and-checkers) stands only on the routes that need one, by default for actions that cannot be taken back.
 - Inputs, brains and outputs are plugins on a versioned contract. The body is asynchronous and event driven, and the user turns devices on.
 
 ### The four contracts
@@ -26,26 +26,28 @@ Each project has one outer contract, for whoever uses it, and one inner contract
 
 | Contract | Owner | Between | Form |
 |---|---|---|---|
-| Computer | MICA | any client and a computer | HTTP for calls, a session for devices and processes |
+| Computer | MICA | any client and a MICA computer | HTTP for calls, a session for devices and processes |
 | Driver | MICA | MICA and a device's program | declaration in the plugin config, protobuf stream |
 | [Body](body-contract.md) | Adam | garam or any host and one body | gRPC with an event stream |
-| [Plugin](plugins.md) | Adam | the core and a device or brain | protobuf over a Unix socket, large data by file descriptor |
+| [Plugin](plugins.md) | Adam | the core and a connection, brain or checker; with it the [kinds of device](devices.md#kinds) | protobuf over a Unix socket, large data by file descriptor |
 
 - The present Computer contract is `specs/sandbox-capabilities` in garam. It moves to MICA and keeps the name `sandbox.garam.sh`, as decided on 2026-12-20. Devices are new capabilities in it, so v1 clients go on working.
-- The device messages (frame, pointer, key, sound) are defined once, in the Computer contract, and the Plugin contract imports them.
-- How outputs meet computers (MICA, the PC sandbox, a phone, another VM, a robot): This part is being decided.
+- Adam's kinds of device and MICA's devices are defined twice. Adam says what a screen or a pointer is to a brain, whatever stands behind it; MICA says how its own computers are used, by anyone. The price is a second set of messages and a translation ([ADR 0006](adr/0006-devices-register-by-kind-a-connection-translates-and-numbers-live-for-one-run.md)).
+- A MICA computer, the PC sandbox, a phone, a robot and another VM each keep their own protocol and are joined to Adam by a [connection](devices.md#connections) plugin that speaks it.
 
 ### The shape of one body
 
 - One process per body, so one agent's fault, memory and rights never reach another. A cluster runs it as a Pod, a PC as a process.
 - Adam has no operator and no multi-body daemon: starting many bodies is garam's work.
-- Senses send observations to the core, and the core passes them to the brain.
-- The brain sends actions to the core, and the core passes them to the hands. [The check](core.md#the-check) between them is being decided.
-- Results go back to the core from the hands.
-- `halt` and `cancel` go from the core to the hands and never pass through the brain.
+- The core keeps the list of devices, sends each event along its declared route, and halts.
+- Connections send observations to the core, and the core passes them to the brain.
+- The brain sends actions to the core, and the core passes them to the connection, through a checker where the route has one.
+- Results go back to the core from the connection.
+- `halt` and `cancel` go from the core to the devices and pass neither brain nor checkers.
 
 ## Rationale
 
+- [ADR 0005](adr/0005-a-checker-stands-on-a-route-and-no-check-is-required-of-every-action.md): routes and checkers.
 - One contract for everything was rejected: a computer is reached over a network by several clients with tokens, and a plugin is a local child process that its body starts and confines. One contract would carry both sets of needs.
 - [ADR 0001](adr/0001-one-body-is-one-process-with-a-core-in-rust.md): one body, one process, and the languages.
 - Body and computer are not one repository: MICA serves people and programs that use no AI, and the two have their own release rhythms and security boundaries.

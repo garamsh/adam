@@ -20,12 +20,12 @@ A body may run several brains, fast and slow, and reflexes beside them. Two writ
 
 ## Decision
 
-Exactly one brain holds each device at a time; others `propose` to the holder, and the holder or the host may `hand over`. `halt` and `cancel` are rights any plugin may be given, not a role, and each device declares limits that its own program enforces: the longest time without a fresh command while moving, what each continuous value does then, and whether it must be re-armed.
+Exactly one brain holds each device at a time; others `propose` to the holder, and the holder or the host may `hand over`. `halt` and `cancel` are rights any plugin may be given, not a role, and each device declares limits that its connection or the thing itself enforces: the longest time without a fresh command while moving, what each continuous value does then, and whether it must be re-armed.
 
 ## Consequences
 
-- A reflex does not pass through the brain, which is acceptable because it can only take away.
-- Every device program carries a watchdog.
+- A reflex passes neither brain nor checkers, which is acceptable because it can only take away.
+- Every connection, or the thing behind it, carries a watchdog.
 - A machine that must be safe without its program needs that in its hardware.
 - The conformance suite has to kill the brain, the core and the plugin program in turn.
 

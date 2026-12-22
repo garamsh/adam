@@ -34,7 +34,7 @@ Each plugin is its own process and speaks protobuf over a Unix stream socket. Fr
 - A process hop costs a few microseconds.
 - The slots are the readers plus two, and each hold is stored under its reader's name, so a dead or slow reader costs nothing.
 - A pool sealed against new writable mappings cannot also be a dma-buf.
-- A rate above what a process hop allows has to stay inside a driver.
+- A rate above what a process hop allows has to stay inside the thing itself.
 - On a busy PC, CPU priority matters more than the transport, so the launcher has to set it.
 
 ## Signs the decision was wrong

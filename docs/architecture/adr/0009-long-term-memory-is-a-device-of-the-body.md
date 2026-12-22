@@ -19,12 +19,13 @@ A brain can be replaced. What an agent remembers should survive that. garam's `b
 
 ## Decision
 
-Long-term memory belongs to the body, as a device with `remember` and `recall`. A brain's own working state is a separate opaque blob that the core stores and gives back.
+Long-term memory belongs to the body, as a device of the kind `memory`, with `remember` and `recall`. A brain's own working state is a separate opaque blob that the core stores and gives back.
 
 ## Consequences
 
 - A brain can be replaced and the memory stays.
 - garam's `bot/` ADR 0059 is replaced for memory.
+- The kind `memory` stays an alpha until a second store exists.
 
 ## Signs the decision was wrong
 

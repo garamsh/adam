@@ -8,21 +8,21 @@ This is the accepted design for v1.0.0. Nothing described here is built.
 
 - The contract is gRPC with an event stream. A push with a cursor replaces the long polls that garam uses today.
 - A host can:
-  - give the body its spec: plugins by digest, computers, limits;
+  - give the body its spec: plugins and kind packages by digest, connections, routes and their checkers, limits;
   - `say`: text or data with its source (person, garam, web);
-  - attach a device of the host's own, such as a person's microphone, speaker or camera, with the same device messages as a computer's;
+  - attach a device of the host's own, such as a person's microphone, speaker or camera, as devices of the [common kinds](devices.md#kinds);
   - subscribe to events from a cursor;
   - `halt` and `resume`;
+  - answer an [`ask`](core.md#asking-a-person);
   - read status and take a checkpoint.
-- Rules for actions in the spec, and approvals by a person: This part is being decided.
 - garam sends work as input, and reads speech and results as events.
 - MCP, A2A and ACP are adapters at this edge, never the inside.
-- The contract has one server, Adam's core. This is an exception to the rule of two production implementations. In its place v1.0.0 has two independent production callers (the command line and garam), a fake server that passes the conformance suite, and a suite that is black-box.
+- The contract has one server, Adam's core. This is an exception to the rule of two production implementations. In its place v1.0.0 has two independent production callers (the command line and garam), a fake server that passes the conformance suite, and a suite that is black-box. MICA's Computer contract has the same exception.
 
 ## Rationale
 
 - [ADR 0008](adr/0008-the-body-contract-is-grpc-with-an-event-stream.md): the choice and the rejected options.
-- A realtime voice model needs the person's microphone and speaker, which belong to no computer. That is why a host attaches devices.
+- A realtime voice model needs the person's microphone and speaker, which belong to no connected thing. That is why a host attaches devices.
 
 ## Open questions
 

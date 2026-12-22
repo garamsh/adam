@@ -30,15 +30,16 @@ Structural rules that read the same whatever the unit is, so no candidate under 
 
 ## Index
 
-The v1.0.0 design is accepted and nothing is built. Two parts are being decided: the action check, and how outputs meet computers.
+The v1.0.0 design is accepted and nothing is built.
 
 Responsibility documents:
 
 - [overview.md](overview.md): the four projects and four contracts, what Adam does and does not do.
-- [core.md](core.md): events, delivery classes, time, actions, stop, the journal; the action check is being decided.
-- [plugins.md](plugins.md): roles, device limits, the launcher, brains, memory, languages.
+- [core.md](core.md): events, delivery classes, time, actions, routes and checkers, approvals, the journal, stop.
+- [devices.md](devices.md): connections, registration, numbers, kinds and device limits.
+- [plugins.md](plugins.md): roles, the launcher, brains, memory, languages.
 - [body-contract.md](body-contract.md): the contract between a host and a body, and the adapters at its edge.
-- [computers.md](computers.md): how a body uses computers, the two kinds, the PC sandbox, identity, secrets and network.
+- [computers.md](computers.md): the MICA connection, the PC sandbox, the two kinds of computer, identity, secrets and network.
 - [failure.md](failure.md): sleep, wake and failure.
 - [speed.md](speed.md): targets, what was measured, how it is measured.
 - [compatibility.md](compatibility.md): what attaches later and how the contracts change.
@@ -50,12 +51,13 @@ ADRs:
 - [0002](adr/0002-a-plugin-is-a-process-speaking-protobuf-over-a-unix-socket.md): a plugin is a process speaking protobuf over a Unix socket.
 - [0003](adr/0003-one-brain-holds-a-device.md): one brain holds a device.
 - [0004](adr/0004-events-are-delivered-by-class-and-time-comes-from-the-body.md): events are delivered by class, and time comes from the body.
-- 0005, the action check: this part is being decided.
-- 0006, how outputs meet computers: this part is being decided.
-- 0007, engines that act by themselves: this part is being decided.
+- [0005](adr/0005-a-checker-stands-on-a-route-and-no-check-is-required-of-every-action.md): a checker stands on a route, and no check is required of every action.
+- [0006](adr/0006-devices-register-by-kind-a-connection-translates-and-numbers-live-for-one-run.md): devices register by kind, a connection translates, and numbers live for one run.
+- [0007](adr/0007-an-engine-that-acts-by-itself-runs-behind-a-brain-plugin-outside-every-route.md): an engine that acts by itself runs behind a brain plugin, outside every route.
 - [0008](adr/0008-the-body-contract-is-grpc-with-an-event-stream.md): the Body contract is gRPC with an event stream.
 - [0009](adr/0009-long-term-memory-is-a-device-of-the-body.md): long-term memory is a device of the body.
 - [0010](adr/0010-adam-trains-nothing-and-v1-covers-a-pc-agent.md): Adam trains nothing, and v1.0.0 covers a PC agent.
+- [0011](adr/0011-a-device-kind-is-a-package-with-a-suite-proven-on-two-devices.md): a device kind is a package with a suite, proven on two devices that differ in nature.
 
 Evidence, the reports the design rests on. They record what was known on their date and are not kept current:
 

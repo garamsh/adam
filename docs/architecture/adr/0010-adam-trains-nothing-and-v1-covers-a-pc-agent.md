@@ -20,14 +20,14 @@ Brains that are not LLMs ask for seeded reset, stepping and reward channels when
 
 ## Decision
 
-Adam does no training, now or later: an outside system attaches by the same contracts. v1.0.0 has commands, files, screen, pointer, keyboard, sound, browser and the element tree; a phone, a real robot and a camera come later without a contract change, and a simulated arm proves the Plugin contract. The owner decided both.
+Adam does no training, now or later: an outside system attaches by the same contracts. v1.0.0 has commands, files, screen, pointer, keyboard, sound, browser and the element tree; a phone, a real robot and a camera come later without a change to the core or to a common kind, and a simulated arm proves the Plugin contract. The owner decided both.
 
 ## Consequences
 
 - There is no step mode, so an outside system runs at the computer's own speed.
-- The names `touch`, `camera` and `clipboard` are kept for later.
+- `touch` is a common kind that v1.0.0 does not build; `camera` and `clipboard` are names kept for later in MICA's contract.
 
 ## Signs the decision was wrong
 
 - An outside training system cannot work through the public contracts.
-- Adding the phone or the real robot needs a change to a contract.
+- Adding the phone or the real robot needs a change to the core or to a common kind.

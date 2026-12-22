@@ -1,0 +1,65 @@
+# Devices
+
+Governs devices, their kinds, the connections that join them and the numbers the core gives them.
+
+This is the accepted design for v1.0.0. Nothing described here is built.
+
+## Current decisions
+
+### Connections
+
+- A **connection** is the plugin that joins something outside: a MICA computer, the PC sandbox, a phone, a robot, another VM. Each keeps its own protocol. None has to know Adam, and the core knows none of them.
+- A connection carries that thing's observations, actions, results and stop together, because they belong together and end together.
+
+### Registration
+
+A connection registers a **unit** (one computer, one phone, one arm) with all its devices at once, so a brain never sees a pointer without its screen. For each device it gives:
+
+- a name that does not change, under the connection's own name in the body's spec (`desk.monitor`); a connection cannot take a name outside its own;
+- the kind and version it follows, and the values the kind leaves open: size, format, rate, units, ranges;
+- its limits, and which of its actions are *lasting*, which means they cannot be taken back;
+- what it is seen on: a pointer names its monitor, so a click can name the picture it was decided from.
+
+A unit can have several devices that brains hold separately, such as the parts of a humanoid.
+
+### Numbers
+
+- The core answers a registration with a number for each device. A brain gets the list, and every change of it, as a state stream, and sends to a number.
+- A number belongs to one run of the core and is never given out twice. A device taken out and put back gets a new one, and an action to an old number is refused as `gone`.
+- Configuration, routes, approvals and the journal use the name, never the number.
+
+### Kinds
+
+A kind is a small package: the messages, units and ranges, the delivery class of each stream, what halt and neutral mean, the ends an action can have, and a test suite with a fake. Its name holds its owner's domain and its major version.
+
+- The **common kinds** are Adam's: `text`, `monitor`, `pointer`, `keyboard`, `touch`, `speaker`, `microphone`, `elements`, `command`, `files`, `memory`. v1.0.0 builds all but `touch`.
+- Anyone else defines a kind under their own domain (`acme.example/arm`) and ships its messages and suite with it. Nothing is asked of Adam. When two unrelated makers use one, it is looked at for the common set.
+- A kind stays an alpha until its suite has passed on two devices that differ in nature. Only then is it v1. [Compatibility](compatibility.md#two-devices-for-each-kind) names them.
+
+What makes a kind strong, though the core reads none of it:
+
+1. At registration the core compares the message definitions by digest with the package installed for that kind, and checks the values given against the kind's declaration. A mismatch, or an unknown kind with no package in the body's spec, is refused with the reason.
+2. A brain states the kinds and versions it can use, and is not given a device it cannot.
+3. The receiver checks every action, in the SDK's code made from the kind, before the connection's own code runs: form, ranges, expiry, and whether the observation it names is still the present one. The SDK is the only supported way to receive, and the suite sends malformed, late and stale actions to prove it.
+4. Anyone can run the suite against their device or brain, with no account and no hardware for the fakes.
+
+### Limits a device declares
+
+Its connection, or the thing itself, enforces them:
+
+- the longest time without a fresh command while it moves;
+- what each continuous value does then: hold, zero, or a named safe state;
+- whether it must be re-armed afterwards.
+
+A brain that hangs is caught by this, not only one that dies. A machine that must be safe without its program needs that in its hardware.
+
+## Rationale
+
+- [ADR 0006](adr/0006-devices-register-by-kind-a-connection-translates-and-numbers-live-for-one-run.md): connections, registration, numbers, and why Adam's kinds and MICA's devices are defined twice.
+- [ADR 0011](adr/0011-a-device-kind-is-a-package-with-a-suite-proven-on-two-devices.md): what a kind is and what hardens it.
+- [ADR 0003](adr/0003-one-brain-holds-a-device.md): holding and limits.
+
+## Open questions
+
+- The exact fields of each kind: [step 1](order.md#the-steps), against the fakes.
+- A rate above what two process hops allow stays in the thing itself. Where that line lies has not been measured.

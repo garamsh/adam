@@ -9,7 +9,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 garam or any host drives one body: it gives a spec and input, and reads events. garam's present engine contract uses long polls ([code map](../evidence/garam-code-map.md)). External protocols for agents exist and change on their own schedules ([prior art](../evidence/prior-art.md#3-agents-and-events)).
 
-[Interface conventions](../../convention/interfaces.md) ask two production implementations of a boundary for v1. This contract has one server by nature, Adam's core. What the rule protects against is a contract shaped by one side.
+[Interface conventions](../../convention/interfaces.md) ask two production implementations of a boundary for v1. This contract has one server by nature, Adam's core, and MICA's Computer contract has one server by nature, MICA. What the rule protects against is a contract shaped by one side.
 
 ### Options rejected
 
@@ -26,7 +26,7 @@ garam or any host drives one body: it gives a spec and input, and reads events. 
 
 The Body contract is gRPC with an event stream that a host reads from a cursor. MCP, A2A and ACP stay adapters at this edge.
 
-The rule of two production implementations stays, and this contract is an exception to it. The risk it covers is answered by two independent production callers (the command line and garam), a fake server that passes the conformance suite, and a suite that is black-box.
+The rule of two production implementations stays, and the Body and Computer contracts are exceptions to it. For each, the risk it covers is answered by a fake server that passes the conformance suite, a suite that is black-box, and at least two independent production callers: the command line and garam for the Body contract; the `mica` command, garam's screen page and Adam's MICA connection for the Computer contract.
 
 ## Consequences
 
@@ -38,4 +38,4 @@ The rule of two production implementations stays, and this contract is an except
 
 - Hosts mostly speak one of the adapter protocols and the adapter loses what they need.
 - The main host cannot use gRPC.
-- A caller needs something that only Adam's core can answer.
+- A caller needs something that only the one server can answer.

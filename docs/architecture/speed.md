@@ -14,11 +14,12 @@ T is a target and M is measured. The targets hold on one machine with the PC oth
 |---|---|---|
 | Input to brain, small event | 10 / 50 µs | 3.4 / 15 µs, one idle run |
 | Brain to output | 10 / 50 µs | 3.0 / 12 µs, one idle run |
-| Core loop with an empty brain | 20 / 100 µs | 6.5 / 24 µs, one idle run |
+| Core loop with an empty brain, no checker on the route | 20 / 100 µs | 6.5 / 24 µs, one idle run |
 | Halt to the device having it, beyond the running action | 0.1 / 1 ms | 0.95 / 4.7 ms, busy PC |
 | New input to the last stale piece of an answer | 0.1 / 1 ms | busy p99 3.2 ms |
 | Whole path on one host: brain, core, session, MICA, driver and back | 5 / 25 ms | not measured |
 
+- A route with a checker adds one more plugin in and out, about the same again as the core loop (expected, not measured).
 - A model's own thinking comes on top and is far larger.
 - The whole path is also not measured over a network, and no target is set there.
 - The targets and numbers inside a computer (pixel change, click, redraw, first frame after a wake) are [MICA's](https://github.com/garamsh/mica/blob/dev/docs/architecture/v1.md).
@@ -32,7 +33,7 @@ The raw results and every table are in the [fast-path report](evidence/fast-path
 - **Halt on its own socket, with an epoch number on every action**: 0.95 ms against 142 ms behind 1,000 queued actions (busy, p50). The same number voids stale speech.
 - **Priority matters more than transport on a busy machine**: with the other load at the lowest priority, the socket's loop p99 fell from 3.4 ms to 0.03 ms (two runs). No CPU weight was set in that run. The launcher sets CPU weights on a PC; in a cluster the Pod's CPU request does.
 - **Never wait for the disk on the path**, with one exception on purpose: the intent of a lasting action, which is rare and worth about 4 ms.
-- WebAssembly (1.4 µs a call, busy) suits small reflexes later. It is not in v1.0.0.
+- WebAssembly (1.4 µs a call, busy) suits small reflexes and checkers later. It is not in v1.0.0.
 
 ### How it is measured
 
@@ -47,4 +48,5 @@ The raw results and every table are in the [fast-path report](evidence/fast-path
 ## Open questions
 
 - Repeats on a quiet machine: idle p99, idle frames, events per second at saturation and recording cost. The [report](evidence/fast-path.md#resume) says how to finish them.
+- The price of the MICA connection and of a checker on a route: [steps 4 and 2](order.md#the-steps).
 - Halt has no idle p99 and no run with a CPU weight. Its target depends on both.

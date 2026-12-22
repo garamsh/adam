@@ -19,12 +19,12 @@ One agent's fault, memory and rights must not reach another. Every event of a bo
 
 ## Decision
 
-One body is one process: a Pod in a cluster, a process on a PC. The core is in Rust and knows no AI, screen or robot; brain plugins for LLM APIs, the PC sandbox and the edges are in Go, and plugin SDKs are in Rust, Go and Python.
+One body is one process: a Pod in a cluster, a process on a PC. The core is in Rust and knows no AI, MICA, screen or robot; the MICA connection and the rules checker are in Rust; brain plugins for LLM APIs, the PC sandbox, the approval checker and the edges are in Go, and plugin SDKs are in Rust, Go and Python.
 
 ## Consequences
 
 - Adam has no operator and no multi-body daemon.
-- The core handles only streams and action types that plugins declare, so a new device does not change it.
+- The core does not read an action's content, so a new [kind of device](0011-a-device-kind-is-a-package-with-a-suite-proven-on-two-devices.md) does not change it.
 - The project builds and keeps more than one language.
 
 ## Signs the decision was wrong

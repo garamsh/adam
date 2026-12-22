@@ -1,6 +1,6 @@
 # Plugins
 
-Governs what a plugin is: manifest, roles, device limits, the launcher, brains, memory and the languages they are written in.
+Governs what a plugin is: manifest, roles, the launcher, brains, memory and the languages they are written in.
 
 This is the accepted design for v1.0.0. Nothing described here is built.
 
@@ -9,26 +9,18 @@ This is the accepted design for v1.0.0. Nothing described here is built.
 ### Manifest
 
 - A plugin is one process. It speaks protobuf over a Unix socket, and large data passes by file descriptor.
-- Its manifest declares: name, version, contract version, roles, streams it gives, action types it takes, settings, and for each stream and action type its schema, unit, range, highest rate and delivery class.
+- Its manifest declares: name, version, contract version, roles, the [kinds](devices.md#kinds) it offers or uses, and settings.
 - Streams may appear and go while running (a monitor turned on, a USB arm unplugged). Nothing assumes text, a fixed step, a fixed number of channels, or one answer per request.
 
 ### Roles
 
-- **device**: gives observations, takes actions, or both. A sense gives only, a hand takes only. What is seen and touched together (a browser, a computer, a robot) is one device, so its actions name its own observations.
+- **connection**: registers [devices](devices.md). A sense gives only, a hand takes only.
 - **brain**: takes observations and gives actions.
-- A role for checking actions: This part is being decided.
+- **checker**: answers allow, deny or ask for an action on a [route](core.md#routes-and-checkers) it was put in.
 
-Any plugin may be given the right to `halt` or `cancel`. That is the reflex path: a voice plugin that hears "stop", a sensor that sees a collision. It does not pass through the brain, because it can only take away.
+Any plugin may be given the right to `halt` or `cancel`. That is the reflex path: a voice plugin that hears "stop", a sensor that sees a collision. It passes neither brain nor checkers, because it can only take away.
 
-### Limits a device declares
-
-The device's own program enforces them:
-
-- the longest time without a fresh command while it moves;
-- what each continuous value does then: hold, zero, or a named safe state;
-- whether it must be re-armed afterwards.
-
-A brain that hangs is caught by this, not only one that dies. A machine that must be safe without its program needs that in its hardware.
+The limits a device declares are under [devices](devices.md#limits-a-device-declares).
 
 ### Launcher
 
@@ -48,18 +40,24 @@ A plugin sees no other plugin's files, memory or state.
 
 ### Engines that act by themselves
 
-Claude Code and Codex have their own hands. How they run in a body: This part is being decided.
+- Claude Code and Codex have their own hands. They run inside the computer behind a brain plugin that declares `acts-alone`.
+- Their commands pass no route of the core, so no checker either, and what they did arrives as a report. This is weaker: a page that captures such a computer can use its model route.
+- So an engine gets a computer of the kind [engine inside](computers.md#two-kinds-of-computer), shared with no other brain.
+- Its permission question becomes an `ask`, but the answer is advice to the engine and not a wall. What really holds is that the gateway has no write token for the place (a push, say) until a person said yes.
+- A subscription login is made by the person themselves where the engine runs, on their own PC or inside the computer. Nothing of Adam or MICA stores, copies or relays it.
+- Every other brain runs outside the computer and has no hands but the ones the core gives it.
 
 ### Memory
 
-Long-term memory belongs to the body, not to a brain. It is a device with `remember` and `recall`, so a brain can be replaced and the memory stays.
+Long-term memory belongs to the body, not to a brain. It is a device of the kind `memory`, with `remember` and `recall`, so a brain can be replaced and the memory stays.
 
 ### Languages
 
 | Part | Language | Why |
 |---|---|---|
 | Adam core, the plugin SDK's transport | Rust | every event passes it; no garbage collector, so its worst case is ours to control |
-| Brain plugins for LLM APIs, Claude Code and Codex; PC sandbox; MCP and A2A edges | Go | they wait on the network, and code to start from exists in Go |
+| MICA connection, rules checker | Rust | on the path of every frame, or of every checked action |
+| Brain plugins for LLM APIs, Claude Code and Codex; PC sandbox and approval checker; MCP and A2A edges | Go | they wait on the network, and code to start from exists in Go |
 | Plugin SDKs | Rust, Go, Python | Python because control and speech models live there |
 
 MICA's languages are in [its document](https://github.com/garamsh/mica/blob/dev/docs/architecture/v1.md).
@@ -69,12 +67,11 @@ MICA's languages are in [its document](https://github.com/garamsh/mica/blob/dev/
 - [ADR 0001](adr/0001-one-body-is-one-process-with-a-core-in-rust.md): languages.
 - [ADR 0002](adr/0002-a-plugin-is-a-process-speaking-protobuf-over-a-unix-socket.md): process and transport.
 - [ADR 0003](adr/0003-one-brain-holds-a-device.md): holding, `propose`, `hand over`, rights and limits.
+- [ADR 0005](adr/0005-a-checker-stands-on-a-route-and-no-check-is-required-of-every-action.md): checkers.
 - The launcher confines each plugin because, trusted only for being started by the body, one plugin could read another's state or use its model route.
-- The ADR on engines that act by themselves has the number 0007 kept for it. This part is being decided.
+- [ADR 0007](adr/0007-an-engine-that-acts-by-itself-runs-behind-a-brain-plugin-outside-every-route.md): engines that act by themselves.
 - [ADR 0009](adr/0009-long-term-memory-is-a-device-of-the-body.md): memory.
 
 ## Open questions
 
 - How long Claude Code itself lets a permission question wait was not checked. The brain plugin of [step 5](order.md#the-steps) has to find out.
-- Plugins that hold computers: This part is being decided.
-- A rate above what a process hop allows stays inside a driver. Where that line lies has not been measured.

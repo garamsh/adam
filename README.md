@@ -5,13 +5,13 @@ The body for an AI. Adam connects what an AI senses, the brain that decides, and
 ## What Adam is not
 
 - Not an agent manager: [garam](https://github.com/garamsh/garam) manages many agents.
-- Not a maker of computers: [MICA](https://github.com/garamsh/mica) makes them, and Adam uses them.
+- Not a maker of computers: [MICA](https://github.com/garamsh/mica) makes them, and Adam uses them through a connection plugin.
 - Not a holder of keys: the network gateway, sluice, puts them in.
 - Not a trainer: training happens elsewhere.
 
 ## State
 
-The v1.0.0 design is accepted, except two parts that are being decided: the action check, and how outputs meet computers. Nothing is built: this repository holds documents, and there is no code to run. A throwaway benchmark is on the branch `spike/fast-path`.
+The v1.0.0 design is accepted. Nothing is built: this repository holds documents, and there is no code to run. A throwaway benchmark is on the branch `spike/fast-path`.
 
 There is no licence yet. It is chosen in [step 1](docs/architecture/order.md#the-steps).
 
