@@ -54,7 +54,7 @@ An action has two parts.
 ### Queues and limits
 
 - A held action leaves the queue and is answered `held`. Later actions go on unless they name it as `after`.
-- `after` names the first action's repeat key. It is satisfied when the approved action ends, or its `ask` is refused or voided, whatever key a new action for it has. That new action names the approval.
+- `after` names the first action's repeat key. The waiting action goes on only when the first ended `done`, under whatever key a new action for it has; that new action names the approval. In every other case (refused, voided, failed, cancelled, expired, `gone`, `uncertain`) the waiting action ends `cancelled`.
 - A brain has a limit of waiting asks, 16 unless the spec says otherwise. More are refused as `busy`.
 - The core never blocks on a write. Actions in flight are limited for each brain and device, and room for their results is kept.
 - A plugin must always go on reading, and one that does not is ended.

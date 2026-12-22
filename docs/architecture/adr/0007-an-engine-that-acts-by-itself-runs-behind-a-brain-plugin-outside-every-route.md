@@ -26,7 +26,7 @@ Such an engine runs inside a computer behind a brain plugin that declares `acts-
 
 ## Consequences
 
-- On a PC a captured engine also holds the person's login, which has no limit of ours and can be sent to any host its door allows. It can change or delete the folder it was given with no checker asked, so it gets a folder made for the agent unless the person chooses their own.
+- Wherever a person signed in, in a MICA computer as on a PC, a captured engine also holds the person's login, which has no limit of ours and can be sent to any host its door allows. On a PC it can change or delete the folder it was given with no checker asked, so it gets a folder made for the agent unless the person chooses their own.
 - This is weaker than a brain outside the computer, and the documents say so.
 - A page that captures such a computer can spend on its model route up to the limit, which is accepted.
 - What the engine did is known from its own report.
