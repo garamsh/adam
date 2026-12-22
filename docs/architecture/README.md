@@ -6,6 +6,7 @@ Current architecture of the system and the decisions behind it. This file is the
 
 - **Responsibility documents** (one `.md` per domain or concern, e.g. `memory.md`, `gateway.md`) — the single source of truth for how the system is shaped *now*. To know the current state, read only these.
 - **`adr/`** — the record of individual decisions: direction taken, context, rejected alternatives.
+- **`evidence/`** — dated reports that a decision rests on. They are not kept current.
 - **`structures/`** — one file per candidate architecture, read side by side at bootstrap to choose the shape the system takes. These are input to that decision and not a record of it: the choice is recorded as an ADR carrying the chosen file's `docs/architecture/structures/` §Signs the choice was wrong, that file's `docs/architecture/structures/` §Boundaries and dependency direction becomes `structure.md` (rules 6 and 7) beside `docs/architecture/README.md` §Shape rules every project carries, and bootstrap deletes this folder once both have landed, or, in a project that writes no `structure.md`, without waiting for them.
 
 ## Rules
@@ -14,7 +15,7 @@ Current architecture of the system and the decisions behind it. This file is the
 2. **ADRs are append-only.** Once merged, the body is frozen. Exceptions: updating the status field (`accepted` → `superseded by ADR-XXXX`), fixing typos or broken links, and appending a dated entry under `## Errata` when the decision stands but a fact supporting it was wrong — the erratum names what falsified it, and the original text stays intact. A changed decision means a new ADR that supersedes the old one — never an edit. An ADR number is never reused or renumbered. An ADR whose subject was removed is not deleted: its status changes, under the status-field exception above, to `retired by PR #N: <reason>`, naming the pull request that removed the subject and why. A deleted or renumbered ADR breaks every citation of it, in this repository and in others.
 3. **Decisions land in pairs.** A PR that adds or supersedes an ADR must update the affected responsibility documents in the same PR. A PR with only one of the two is rejected — the final state must always live in the responsibility documents.
 4. Keep this index current: every responsibility document and every ADR is listed here. `structures/` is not — bootstrap deletes it, and an entry for a file that is about to go leaves the index wrong. An ADR covers a decision that changes a project rule — a settled choice that does not affect the rules does not earn one. A retired ADR stays listed, marked retired. A project that already deleted ADRs restores nothing: it lists each deleted number as removed, with the reason, so the number stays visibly taken.
-5. **Every domain or concern has a responsibility document.** The PR that introduces one adds its document; the PR that removes one deletes it. A system with no code yet has no more than `structure.md` (rule 6), and that is the correct state.
+5. **Every domain or concern has a responsibility document.** The PR that introduces one adds its document; the PR that removes one deletes it. A system with no code yet has no more than `structure.md` (rule 6), and that is the correct state, with one case beside it: an accepted design may be written before its code, if every such document says at its top that nothing of it is built. The pull request that builds a part removes that line for it.
 6. **Structural rules live in `structure.md`.** The shape chosen at bootstrap imposes rules — what the unit is, what may reference what, when a new one is earned — and they belong in the responsibility document for that concern, where a reviewer cites one by line and a correction is an ordinary edit. Not the ADR: rule 2 freezes that body, so superseding the choice of shape would be the price of fixing a rule's wording.
 7. **A point the structural rules leave to the project is settled in an ADR** — the one recording the shape where the question is met at bootstrap, a later one where it is met later. Which side is taken decides what counts as a defect, so it is a decision under rule 4, and the ADR still holds the record after bootstrap. Nothing obliges a project to settle a question it has not met: until then the point waits under `structure.md`'s open questions, where it binds nothing, and moves into that document's current decisions when the project takes a side.
 8. **Structural rules yield only to what a framework imposes.** Where `structure.md` and a convention file decide the same case differently, `structure.md` governs, unless the stack-specific file that applies decides it as its framework imposes it — the alternative fails to build or run, so the project cannot restate it. A stack file's spelling of a structural rule is not that: the rule it spells is `structure.md`'s. The shape chosen at bootstrap is this project's own refinement of what a stack-neutral file states for every project. A project with no `structure.md` meets no such conflict, and this rule asks nothing of it.
@@ -29,4 +30,40 @@ Structural rules that read the same whatever the unit is, so no candidate under 
 
 ## Index
 
-No responsibility documents or ADRs yet: the v1.0.0 architecture is being designed.
+The v1.0.0 design is accepted and nothing is built.
+
+Responsibility documents:
+
+- [overview.md](overview.md): the four projects and four contracts, what Adam does and does not do.
+- [core.md](core.md): events, delivery classes, time, actions, routes and checkers, approvals, the journal, stop.
+- [devices.md](devices.md): connections, registration, numbers, kinds and device limits.
+- [plugins.md](plugins.md): roles, the launcher, brains, memory, languages.
+- [body-contract.md](body-contract.md): the contract between a host and a body, and the adapters at its edge.
+- [computers.md](computers.md): the MICA connection, the PC sandbox, the two kinds of computer and identity.
+- [boxes.md](boxes.md): boxes and their door, keys, what is not in a box.
+- [failure.md](failure.md): sleep, wake and failure.
+- [speed.md](speed.md): targets, what was measured, how it is measured.
+- [compatibility.md](compatibility.md): what attaches later and how the contracts change.
+- [order.md](order.md): what moves from where, steps 0 to 8, open points.
+
+ADRs:
+
+- [0001](adr/0001-one-body-is-one-process-with-a-core-in-rust.md): one body is one process, with a core in Rust.
+- [0002](adr/0002-a-plugin-is-a-process-speaking-protobuf-over-a-unix-socket.md): a plugin is a process speaking protobuf over a Unix socket.
+- [0003](adr/0003-one-brain-holds-a-device.md): one brain holds a device.
+- [0004](adr/0004-events-are-delivered-by-class-and-time-comes-from-the-body.md): events are delivered by class, and time comes from the body.
+- [0005](adr/0005-a-checker-stands-on-a-route-and-no-check-is-required-of-every-action.md): a checker stands on a route, and no check is required of every action.
+- [0006](adr/0006-devices-register-by-kind-a-connection-translates-and-numbers-live-for-one-run.md): devices register by kind, a connection translates, and numbers live for one run.
+- [0007](adr/0007-an-engine-that-acts-by-itself-runs-behind-a-brain-plugin-outside-every-route.md): an engine that acts by itself runs behind a brain plugin, outside every route.
+- [0008](adr/0008-the-body-contract-is-grpc-with-an-event-stream.md): the Body contract is gRPC with an event stream.
+- [0009](adr/0009-long-term-memory-is-a-device-of-the-body.md): long-term memory is a device of the body.
+- [0010](adr/0010-adam-trains-nothing-and-v1-covers-a-pc-agent.md): Adam trains nothing, and v1.0.0 covers a PC agent.
+- [0011](adr/0011-a-device-kind-is-a-package-with-a-suite-proven-on-two-devices.md): a device kind is a package with a suite, proven on two devices that differ in nature.
+- [0012](adr/0012-sluice-is-the-door-of-each-box-we-close.md): sluice is the door of each box we close.
+
+Evidence, the reports the design rests on. They record what was known on their date and are not kept current:
+
+- [evidence/fast-path.md](evidence/fast-path.md): measurements of the inner path, with raw results.
+- [evidence/prior-art.md](evidence/prior-art.md): existing contracts and their sources.
+- [evidence/garam-code-map.md](evidence/garam-code-map.md): what in garam belongs to Adam or MICA.
+- [evidence/brain-needs.md](evidence/brain-needs.md): what a brain that is not an LLM asks of the contract.
