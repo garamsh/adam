@@ -1,0 +1,16 @@
+# GitHub reads this file from the default branch. Each language's ecosystem joins with its first
+# manifest.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories:
+      - /
+    target-branch: dev
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+    # One pull request a week: each run is billed.
+    groups:
+      actions:
+        patterns: ["*"]
