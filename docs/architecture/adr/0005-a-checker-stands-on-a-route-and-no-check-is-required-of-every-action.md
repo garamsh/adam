@@ -14,7 +14,7 @@ Until 2026-12-22 the design had one check in the core that every action passed. 
 | Option | Why not |
 |---|---|
 | A check that every action passes in the core | most actions happen in a computer that can be thrown away, and the core had to know rules, people and the meaning of actions. Form and freshness are better known by the receiver, rules by a checker on the few routes that need one |
-| Brain and checkers inside the computer | what runs in the computer could change them, and the computer would have to be awake to think. Anthropic split the two and reports a much shorter first answer |
+| Brain and checkers inside the computer | what runs in the computer could change them, and the computer would have to be awake to think. Anthropic split the two and reports a much shorter first answer ([its post of 2026-04-08](https://www.anthropic.com/engineering/managed-agents); not reproduced here) |
 | No checker unless the body's spec names one | an action that cannot be taken back would run unasked because nobody thought of it |
 | Asking a person for each action of a fast or constant stream | fifty motor commands a second, or every command on a person's own PC, would make the device and the asking useless |
 
