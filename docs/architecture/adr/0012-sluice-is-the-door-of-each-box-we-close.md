@@ -40,7 +40,7 @@ What is not in a box has no sluice: a phone's or a robot's own network use, and 
 ## Consequences
 
 - A plugin that needs an IP network inside its own box cannot run in a cluster in v1.0.0.
-- The isolation of plugin containers is not tested. Until the tests of step 2 pass, it is claimed for a PC only.
+- The isolation of plugin containers is not tested. Until its cluster tests in step 5 pass ([adam#7](https://github.com/garamsh/adam/issues/7)), it is claimed for a PC only.
 - A device that speaks UDP or is found by discovery on a local network cannot be attached in v1.0.0.
 - A user installs one product with a door, not a gateway.
 - A fault or a break-in in the shared process touches all boxes of that machine. That is the price of sharing it.

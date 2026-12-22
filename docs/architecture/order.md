@@ -35,7 +35,7 @@ Each step ends with something that runs, and garam works after each. garam 0.1.0
 | 2 | Adam on one PC: core with device list, routes and halt, an empty brain, a simulated arm with a kind of its own, and the speed benchmark; launcher and PC sandbox connection; the approval checker, since lasting actions have it by default; sluice as a part of Adam, with a box for each plugin; an LLM brain; the command line and `memory` | an agent does command-line work on one PC | [adam#3](https://github.com/garamsh/adam/issues/3), [adam#4](https://github.com/garamsh/adam/issues/4), [sluice#51](https://github.com/garamsh/sluice/issues/51), [adam#5](https://github.com/garamsh/adam/issues/5) |
 | 3 | MICA's session with `process`, monitor, pointer and keyboard on both VMMs, sleep and wake; tested by its own command line. `display/v1` stays. Can run beside step 2 | the session tested by MICA's own command line | [mica#1372](https://github.com/garamsh/mica/issues/1372), [mica#1373](https://github.com/garamsh/mica/issues/1373), [mica#1374](https://github.com/garamsh/mica/issues/1374) |
 | 4 | Joined: the MICA connection | the same agent works a screen, and the whole path is measured | [adam#6](https://github.com/garamsh/adam/issues/6) |
-| 5 | Claude Code and Codex brains, the rules checker, the browser connection | garam can replace its adapters | [adam#7](https://github.com/garamsh/adam/issues/7) |
+| 5 | Claude Code and Codex brains, the rules checker, the browser connection. Before garam replaces its adapters, the cluster tests of the plugin wrapper pass | garam can replace its adapters | [adam#7](https://github.com/garamsh/adam/issues/7) |
 | 6 | garam moves over: bodies in place of adapters, the screen page onto the session | garam's copies and `display/v1` are deleted | [adam#8](https://github.com/garamsh/adam/issues/8) |
 | 7 | Sound and elements, WebSocket with keys in sluice, a voice brain, copies of computers | each of these works | [mica#1375](https://github.com/garamsh/mica/issues/1375), [sluice#52](https://github.com/garamsh/sluice/issues/52), [adam#9](https://github.com/garamsh/adam/issues/9) |
 | 8 | v1.0.0: conformance as [compatibility](compatibility.md) says, the Wayland compositor as the screen driver's second implementation, restore across a VMM change, upgrade from the release before, documents | the v1.0.0 release | [mica#1376](https://github.com/garamsh/mica/issues/1376), [adam#10](https://github.com/garamsh/adam/issues/10) |
@@ -70,9 +70,8 @@ Items 2 and 3 of decision A of garam ADR 0366, the high-level versioned MCP tool
 | The exact fields of each contract | step 1, against the fakes |
 | How a device that speaks UDP or is found on a local network is reached | when the first one is attached, after v1.0.0 |
 | How the cluster's RBAC tells the roles person and agent apart with no policy server | step 1: the role is asked for as a resource of its own at `acquire` |
-| Whether plugin containers in a cluster are isolated from each other | the tests of step 2; until then isolation is claimed for a PC only |
+| Whether plugin containers in a cluster are isolated from each other | the wrapper's tests in step 5; until then isolation is claimed for a PC only |
 | Shared frames with more than one reader | step 1: the number of readers is stated at `acquire`, and a new pool is made when a reader is removed |
 | How sound crosses the Body contract, and who runs the receiver's check for a host's device | step 1: an epoch is raised by the brain that holds the output, or by a plugin with the right to cancel |
-| Whether an approval also compares the arguments of a new action | step 1 |
 | The price of the MICA connection and of a checker on a route | step 4 and step 2 |
 | How an element tree and a screen are joined under one observation | with the `elements` driver, step 7 |

@@ -26,7 +26,7 @@ Stop, commands, screen state, sound and traces have different needs when a reade
 
 Every event belongs to a delivery class (stop, control, action and result, state, stream, log) that fixes what happens when its reader is slow. Time comes from the body's clock, a client sees gaps by sequence number, and v1.0.0 has no recorder.
 
-Queues are bounded. `ask`, `say`, `propose` and `hand over` are of the class action, and progress is state. Control keeps only the latest for each device or lease. A held action leaves the queue and is answered `held`, and later actions go on unless they name it as `after`. A brain has a limit of waiting asks, 16 unless the spec says otherwise, and more are refused as `busy`. Events are kept for a stated size and time, and an older cursor is answered `expired` with the present state. The core never blocks on a write: actions in flight are limited for each brain and device with room kept for their results, and a plugin that does not go on reading is ended.
+Queues are bounded. `ask`, `say`, `propose` and `hand over` are of the class action, and progress is state. Control keeps only the latest for each device or lease. A held action leaves the queue and is answered `held`, and later actions go on unless they name it as `after`. `after` names the repeat key, which stays the same when the envelope is written anew. A brain has a limit of waiting asks, 16 unless the spec says otherwise, and more are refused as `busy`. Events are kept for a stated size and time, and an older cursor is answered `expired` with the present state. The core never blocks on a write: actions in flight are limited for each brain and device with room kept for their results, and a plugin that does not go on reading is ended.
 
 ## Consequences
 

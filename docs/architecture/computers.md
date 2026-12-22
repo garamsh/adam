@@ -44,7 +44,7 @@ A computer of the kind engine inside is shared with no other brain. On a PC with
 - It is Adam's default computer and lives in this repository, so Adam alone runs on a PC.
 - It starts from garam's `hostworkspace`.
 - It is a [connection](devices.md#connections) that registers `command` and `files`. It does not serve MICA's Computer contract and needs no protocol of its own on the wire. It asks the [launcher](plugins.md#launcher) to open a box with the files the spec names.
-- It is [contained](core.md#lasting-actions) only with a folder made for the agent. With a person's own folder it is not, and the command line then asks once for a hold with patterns.
+- It is [contained](core.md#lasting-actions) only with a folder made for the agent. It registers an identity that the launcher makes when it makes that folder. A person's own folder has none, so it is never contained, and the command line then asks once for a hold with patterns.
 
 ### Identity
 

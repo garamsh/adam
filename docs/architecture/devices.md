@@ -30,7 +30,7 @@ A unit can have several devices that brains hold separately, such as the parts o
 
 ### Kinds
 
-A kind is a small package: the messages, units and ranges, the delivery class of each stream, what halt and neutral mean, the ends an action can have, and a test suite with a fake. For each action type it says whether it is lasting (`always`, `never` or `unless contained`), whether it needs an observation, and whether it needs no hold (`recall`, reading a file). Its name holds its owner's domain and its major version.
+A kind is a small package: the messages, units and ranges, the delivery class of each stream, what halt and neutral mean, the ends an action can have, and a test suite with a fake. For each action type it says whether it is lasting (`always`, `never` or `unless contained`), whether it needs an observation, and whether it needs no hold (`recall`, reading a file). It marks which streams are continuous, and says how it can show that two positions are the same target. Its name holds its owner's domain and its major version.
 
 - A kind has a major and a minor version. Several may be installed, and CI holds the minors of a major compatible.
 - A brain sends only what the version a device registered knows.

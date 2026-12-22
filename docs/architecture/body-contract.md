@@ -16,7 +16,7 @@ This is the accepted design for v1.0.0. Nothing described here is built.
   - answer an [`ask`](core.md#asking-a-person);
   - read status and take a checkpoint.
 - Every caller is authenticated: by the peer identity of a socket that is in no box, or by a token or a client certificate over a network. No box can reach the contract.
-- The rights are separate: read events, `say`, answer an `ask`, configure, `resume`. Whoever has any of them may `halt`.
+- The rights are separate: read events, `say`, answer an `ask`, configure, `resume`. Whoever has any of them may `halt` or `cancel`. Attaching a device, taking a checkpoint and changing the spec need the right to configure.
 - An answer to an `ask` records who gave it.
 - A yes for a write token goes to the host, which tells [sluice](boxes.md#a-yes-for-a-write-token); it does not pass this contract.
 - garam sends work as input, and reads speech and results as events.
@@ -30,4 +30,4 @@ This is the accepted design for v1.0.0. Nothing described here is built.
 
 ## Open questions
 
-- The exact fields: [step 1](order.md#the-steps), among them which right covers attaching a device and taking a checkpoint.
+- The exact fields: [step 1](order.md#the-steps).

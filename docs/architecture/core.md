@@ -53,7 +53,7 @@ An action has two parts.
 
 ### Queues and limits
 
-- A held action leaves the queue and is answered `held`. Later actions go on unless they name it as `after`.
+- A held action leaves the queue and is answered `held`. Later actions go on unless they name it as `after`, which names its repeat key; the key stays the same when the envelope is written anew.
 - A brain has a limit of waiting asks, 16 unless the spec says otherwise. More are refused as `busy`.
 - The core never blocks on a write. Actions in flight are limited for each brain and device, and room for their results is kept.
 - A plugin must always go on reading, and one that does not is ended.
@@ -92,8 +92,8 @@ Two checkers ship with Adam: **rules** (allow, deny or ask by device, action typ
 - The person is shown a text and a picture made from the content and the kind. The brain's own words may stand beside them, marked as the brain's.
 - An approval works once. It names the stored action and the brain that sent it. `hand over` ends it.
 - An approval, of an action or of a hold, is bound to the thing behind the device: a connection registers its unit with an [identity](devices.md#registration). The approval is void when the device comes back with another identity, or gives none.
-- An action type that needs no observation runs as stored after a yes, in a new envelope.
-- An action type that needs an observation never runs as stored. The brain sends a new action with the approval, and the approval checker compares device identity, type and target: the same element, or the same region of the picture, by the kind's rule. A difference asks again.
+- After a yes, an action that needs no observation runs as stored, in a new envelope.
+- An action that needs an observation, or carries one, never runs as stored. The brain sends a new action with the approval, and the approval checker compares it with the approved one: device identity, type and arguments. Only the observation and the position may differ, and the position only where the kind can show that it is the same target. Any other difference asks again.
 - `halt` voids every waiting `ask` and every approval not yet used. After `resume` the brain asks again.
 
 ### Approval of a hold
@@ -130,6 +130,5 @@ A person at the computer [takes precedence](computers.md#a-person-at-the-compute
 
 ## Open questions
 
-- The exact fields of events and actions: [step 1](order.md#the-steps), among them where `after` stands and how it names a held action, and how a kind marks a continuous stream.
-- The comparison of a new action with an approval names device identity, type and target, not the arguments: the same element could so be given other text under one approval ([step 1](order.md#the-steps)).
+- The exact fields of events and actions: [step 1](order.md#the-steps).
 - What recording costs on an idle machine has not been [measured](evidence/fast-path.md#6-recording-every-event).

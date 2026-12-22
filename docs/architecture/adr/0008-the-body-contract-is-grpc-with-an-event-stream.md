@@ -28,7 +28,7 @@ garam or any host drives one body: it gives a spec and input, and reads events. 
 
 The Body contract is gRPC with an event stream that a host reads from a cursor. MCP, A2A and ACP stay adapters at this edge.
 
-Every caller is authenticated, by the peer identity of a socket that is in no box, or by a token or client certificate over a network, and no box can reach the contract. The rights to read events, say, answer an ask, configure and resume are separate, and whoever has any of them may halt, since a halt only takes away. An answer records who gave it.
+Every caller is authenticated, by the peer identity of a socket that is in no box, or by a token or client certificate over a network, and no box can reach the contract. The rights to read events, say, answer an ask, configure and resume are separate, and whoever has any of them may halt or cancel, since both only take away. Attaching a device, checkpoint and changing the spec need the right to configure, since each changes what the body is or copies it out. An answer records who gave it.
 
 The rule of two production implementations stays, and the Body and Computer contracts are exceptions to it. For each, the risk it covers is answered by a fake server that passes the conformance suite, a suite that is black-box, and at least two independent production callers: the command line and garam for the Body contract; the `mica` command, garam's screen page and Adam's MICA connection for the Computer contract.
 

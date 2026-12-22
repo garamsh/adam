@@ -24,7 +24,7 @@ A **box** is something we close: nothing in it reaches a network except through 
 - Every plugin container starts through a small wrapper of ours. Without added rights it forbids IP sockets (seccomp) and abstract Unix sockets outside the container's own box (Landlock scoping, Linux 6.12 or later), then runs the plugin.
 - All that a plugin needs goes through its mounted sockets. The launcher holds the Pod's identity and gives each plugin container its own socket, on a volume that no other container mounts. What a plugin may reach is decided by its socket, and one that goes to the gateway by the network instead is refused.
 - A plugin that needs an IP network inside its own box cannot run in a cluster in v1.0.0.
-- None of this is tested. Until the tests of [step 2](order.md#the-steps) pass, isolation between plugins is claimed for a PC only.
+- None of this is tested. Until its cluster tests in [step 5](order.md#the-steps) pass ([adam#7](https://github.com/garamsh/adam/issues/7)), isolation between plugins is claimed for a PC only.
 
 ### What a plugin's box holds
 
@@ -79,6 +79,6 @@ And in [sluice#52](https://github.com/garamsh/sluice/issues/52):
 
 ## Open questions
 
-- Whether plugin containers in a cluster are isolated from each other: the tests of [step 2](order.md#the-steps).
+- Whether plugin containers in a cluster are isolated from each other: the tests of [step 5](order.md#the-steps).
 - How a device that speaks UDP or is found on a local network is reached: settled when the first phone or robot needs it, after v1.0.0.
 - The work sluice needs is in [steps 2 and 7](order.md#the-steps).
