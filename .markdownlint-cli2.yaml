@@ -1,0 +1,16 @@
+config:
+  # A rule or a list item is one line, however long.
+  MD013: false
+  # The GitHub templates under .github/ open with an h2, under the title the forge supplies.
+  MD041: false
+  # Layout rules that the files copied verbatim from the conventions template do not follow. A copy
+  # stays byte-equal to its source, so that an update can tell what the project changed.
+  MD010: false
+  MD012: false
+  MD022: false
+  MD029: false
+  MD032: false
+  MD033: false
+  MD040: false
+  MD047: false
+  MD060: false

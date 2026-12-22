@@ -1,0 +1,5 @@
+# Run `lefthook install` once per clone.
+pre-push:
+  commands:
+    lint:
+      run: make lint
