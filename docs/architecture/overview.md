@@ -13,9 +13,9 @@ This is the accepted design for v1.0.0. Nothing described here is built.
 | garam | manages many agents: who they are, what they may do, their work, conversations, people's approvals | run a brain loop, touch a device |
 | Adam | one body for one agent: senses, brain, hands, and the checkers on its routes | manage many agents, make computers, hold keys, train, know garam |
 | [MICA](https://github.com/garamsh/mica/blob/dev/docs/architecture/v1.md) | makes computers and gives access to them: commands, files, chosen devices, sleep, wake, copy | hold a brain, know what uses it, decide what a user may do beyond asking the policy server |
-| sluice | the only way out to the network: allowed hosts, keys put in outside, records | see commands or clicks |
+| sluice | the [door](boxes.md) built into every box we close, a MICA computer or an OS sandbox: allowed hosts, keys put in outside the box, records; a part of those products, in a repository of its own | stand under everything as a layer, see commands or clicks, stop what a phone or a robot does on its own network |
 
-- Dependencies go one way: garam uses Adam, and Adam uses MICA's published contract. MICA imports nothing of the others.
+- Dependencies go one way: garam uses Adam, and Adam uses MICA's published contract. MICA and Adam each include sluice. MICA imports nothing of the others.
 - Each works alone: Adam on one PC with no garam and no MICA, MICA with a person or a script and no Adam.
 - No check is required of every action. A [checker](core.md#routes-and-checkers) stands only on the routes that need one, by default for actions that cannot be taken back.
 - Inputs, brains and outputs are plugins on a versioned contract. The body is asynchronous and event driven, and the user turns devices on.

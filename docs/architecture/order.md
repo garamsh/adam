@@ -32,7 +32,7 @@ Each step ends with something that runs, and garam works after each. garam 0.1.0
 |---|---|---|---|
 | 0 | This design, its evidence and its records in both repositories; issues rewritten; MICA's rename. No product code | the design readable from the public repositories | none |
 | 1 | Contracts: the four definitions and the common kinds, their fakes and conformance suites. The capabilities spec moves to MICA. The licence is chosen here, since others need it to use the suites | the definitions, fakes and suites | [adam#2](https://github.com/garamsh/adam/issues/2), [mica#1371](https://github.com/garamsh/mica/issues/1371) |
-| 2 | Adam on one PC: core with device list, routes and halt, an empty brain, a simulated arm with a kind of its own, and the speed benchmark; launcher and PC sandbox connection; the approval checker, since lasting actions have it by default; sluice running alone under Adam, with a body as a workspace; an LLM brain | an agent does command-line work on one PC | [adam#3](https://github.com/garamsh/adam/issues/3), [adam#4](https://github.com/garamsh/adam/issues/4), [sluice#51](https://github.com/garamsh/sluice/issues/51), [adam#5](https://github.com/garamsh/adam/issues/5) |
+| 2 | Adam on one PC: core with device list, routes and halt, an empty brain, a simulated arm with a kind of its own, and the speed benchmark; launcher and PC sandbox connection; the approval checker, since lasting actions have it by default; sluice as a part of Adam, with a box for each plugin; an LLM brain | an agent does command-line work on one PC | [adam#3](https://github.com/garamsh/adam/issues/3), [adam#4](https://github.com/garamsh/adam/issues/4), [sluice#51](https://github.com/garamsh/sluice/issues/51), [adam#5](https://github.com/garamsh/adam/issues/5) |
 | 3 | MICA's session with `process`, monitor, pointer and keyboard on both VMMs, sleep and wake; tested by its own command line. `display/v1` stays. Can run beside step 2 | the session tested by MICA's own command line | [mica#1372](https://github.com/garamsh/mica/issues/1372), [mica#1373](https://github.com/garamsh/mica/issues/1373), [mica#1374](https://github.com/garamsh/mica/issues/1374) |
 | 4 | Joined: the MICA connection | the same agent works a screen, and the whole path is measured | [adam#6](https://github.com/garamsh/adam/issues/6) |
 | 5 | Claude Code and Codex brains, the rules checker, the browser connection | garam can replace its adapters | [adam#7](https://github.com/garamsh/adam/issues/7) |
@@ -55,6 +55,7 @@ ADR numbers here are MICA's, at commit `829d084dc7debe4b6e2773e2317cbaca23de4533
 
 ## Rationale
 
+- [ADR 0012](adr/0012-sluice-is-the-door-of-each-box-we-close.md): sluice comes as a part of Adam, not as a layer under everything.
 - Contracts come first, so that both sides can be built against fakes.
 - `display/v1` stays until garam's screen page has moved, so that garam works after each step.
 - [ADR 0009](adr/0009-long-term-memory-is-a-device-of-the-body.md) gives the reason for memory in the body; [computers](computers.md) and [MICA](https://github.com/garamsh/mica/blob/dev/docs/architecture/v1.md) hold the others.

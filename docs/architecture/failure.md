@@ -16,7 +16,7 @@ This is the accepted design for v1.0.0. Nothing described here is built.
 | Brain dies | devices go neutral; it restarts from its last state with the inputs since then |
 | Core dies | leases run out in the devices; on start, intents without an end are `uncertain` |
 | Network to the computer lost | the same as a lease lost; no queued click is delivered late |
-| sluice down | nothing leaves; local work goes on |
+| A sluice down | nothing leaves the boxes of that product on that machine, so brains that call a model wait; local work goes on. The product it belongs to starts it again |
 | Disk full | lasting actions and `ask` are refused; the loop goes on |
 
 The conformance suite kills the brain, the core and the plugin program in turn.

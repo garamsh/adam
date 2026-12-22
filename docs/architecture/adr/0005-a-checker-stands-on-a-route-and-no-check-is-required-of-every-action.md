@@ -38,7 +38,7 @@ The body's spec says which checkers stand on which route, and most routes have n
 - A click in a computer that can be thrown away goes straight to it.
 - A route with a checker adds one plugin in and out, about the same again as the core loop (expected, not measured).
 - A click whose effect nobody can tell, such as a "pay" button on a web page, is not caught by the default. The documents for users have to say so.
-- What must hold whatever the hand is belongs at the gateway, which gives no write token without a yes.
+- What must hold whatever the hand is belongs at the door of a [box](0012-sluice-is-the-door-of-each-box-we-close.md), whose gateway gives no write token without a yes. A phone or a robot has no door.
 - The default rests on what a device declares, so a device that declares too little is not asked about.
 
 ## Signs the decision was wrong

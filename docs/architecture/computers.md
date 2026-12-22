@@ -1,6 +1,6 @@
 # Computers
 
-Governs how a body uses computers: the MICA connection, the PC sandbox, the two kinds of computer, identity, secrets and network.
+Governs how a body uses computers: the MICA connection, the PC sandbox, the two kinds of computer and identity.
 
 This is the accepted design for v1.0.0. Nothing described here is built.
 
@@ -44,19 +44,13 @@ A computer of the kind engine inside is shared with no other brain.
 - It starts from garam's `hostworkspace`.
 - It is a [connection](devices.md#connections) that registers `command` and `files`. It does not serve MICA's Computer contract and needs no protocol of its own on the wire.
 
-### Identity, secrets and network
+### Identity
 
 - A token names the owner (`sub`) and the agent acting (`act`), for one audience, for 10 minutes, bound to a key the gateway holds (garam's bot identity standard, of 2026-12-21).
 - Alone, Adam and MICA use a local socket's peer identity or an operator's certificate authority.
 - Rights are decided when a device is acquired, not per click, by the policy server (OpenID AuthZEN), or by the cluster's RBAC or the built-in rule where there is none.
 - Each renewal of a lease carries a fresh token. The computer checks the token's binding to its key and asks the policy again, so a lost right ends the lease within one renewal.
-- No key is in a body, plugin or computer: sluice puts it in. The subscription login above is the one exception.
-
-### What sluice needs
-
-- A body as a workspace of its own.
-- A WebSocket with a key put in. In sluice at commit `48a01c7d7e2a4a0e660a4faafdc30a0d0dee250b`, `internal/gateway/substitute.go` answers 501 to a request to change protocol that the gateway has to put a key into, and realtime models need one.
-- Running alone under Adam, which then writes its table and seals its keys.
+- Keys, the network and what sluice needs are under [boxes](boxes.md).
 
 ## Rationale
 

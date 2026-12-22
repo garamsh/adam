@@ -39,7 +39,8 @@ Responsibility documents:
 - [devices.md](devices.md): connections, registration, numbers, kinds and device limits.
 - [plugins.md](plugins.md): roles, the launcher, brains, memory, languages.
 - [body-contract.md](body-contract.md): the contract between a host and a body, and the adapters at its edge.
-- [computers.md](computers.md): the MICA connection, the PC sandbox, the two kinds of computer, identity, secrets and network.
+- [computers.md](computers.md): the MICA connection, the PC sandbox, the two kinds of computer and identity.
+- [boxes.md](boxes.md): boxes and their door, keys, what is not in a box.
 - [failure.md](failure.md): sleep, wake and failure.
 - [speed.md](speed.md): targets, what was measured, how it is measured.
 - [compatibility.md](compatibility.md): what attaches later and how the contracts change.
@@ -58,6 +59,7 @@ ADRs:
 - [0009](adr/0009-long-term-memory-is-a-device-of-the-body.md): long-term memory is a device of the body.
 - [0010](adr/0010-adam-trains-nothing-and-v1-covers-a-pc-agent.md): Adam trains nothing, and v1.0.0 covers a PC agent.
 - [0011](adr/0011-a-device-kind-is-a-package-with-a-suite-proven-on-two-devices.md): a device kind is a package with a suite, proven on two devices that differ in nature.
+- [0012](adr/0012-sluice-is-the-door-of-each-box-we-close.md): sluice is the door of each box we close.
 
 Evidence, the reports the design rests on. They record what was known on their date and are not kept current:
 

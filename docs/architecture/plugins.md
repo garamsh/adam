@@ -27,7 +27,7 @@ The limits a device declares are under [devices](devices.md#limits-a-device-decl
 The core starts every plugin through a launcher.
 
 - On a PC: in the [PC sandbox](computers.md#the-pcs-own-sandbox), with its own files, no network, and a gateway socket of its own if its spec lists hosts.
-- In a cluster: as a container of its own in the body's Pod, whose network policy lets nothing out but the gateway.
+- In a cluster: as a container of its own in the body's Pod, with the same limits ([boxes](boxes.md#boxes-and-their-door)).
 
 A plugin sees no other plugin's files, memory or state.
 
@@ -43,7 +43,7 @@ A plugin sees no other plugin's files, memory or state.
 - Claude Code and Codex have their own hands. They run inside the computer behind a brain plugin that declares `acts-alone`.
 - Their commands pass no route of the core, so no checker either, and what they did arrives as a report. This is weaker: a page that captures such a computer can use its model route.
 - So an engine gets a computer of the kind [engine inside](computers.md#two-kinds-of-computer), shared with no other brain.
-- Its permission question becomes an `ask`, but the answer is advice to the engine and not a wall. What really holds is that the gateway has no write token for the place (a push, say) until a person said yes.
+- Its permission question becomes an `ask`, but the answer is advice to the engine and not a wall. What really holds is that the gateway behind its [door](boxes.md) has no write token for the place (a push, say) until a person said yes.
 - A subscription login is made by the person themselves where the engine runs, on their own PC or inside the computer. Nothing of Adam or MICA stores, copies or relays it.
 - Every other brain runs outside the computer and has no hands but the ones the core gives it.
 

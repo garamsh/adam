@@ -1,0 +1,43 @@
+# ADR 0012: sluice is the door of each box we close
+
+> Status: accepted
+> Date: 2026-12-22
+
+Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
+
+## Context
+
+A plugin, an engine or a command must reach only the hosts its spec allows, and must never hold a key. A body also drives things that are not ours to close: a phone, a robot, a person's own PC. In a cluster the containers of one Pod share a network. The owner decided on 2026-12-22.
+
+### Options rejected
+
+| Option | Why not |
+|---|---|
+| sluice as a layer under everything | it promised what it cannot do for a phone or a robot, and made one more product to install |
+| One sluice process for each box | the same keys would be held many times, and every idle box would cost memory |
+| One sluice on a PC shared by Adam and MICA | their versions, keys and restarts would depend on each other |
+| Telling a Pod's plugins apart by network policy alone | the containers of one Pod share a network |
+
+## Decision
+
+sluice is the door built into each box we close, a MICA computer or an OS sandbox, and a plugin container in a cluster. It is a part of MICA and of Adam, in a repository of its own. Nothing in a box reaches a network except through its sluice, which puts keys in outside the box and keeps records.
+
+In a cluster each plugin is a container with no added rights in the body's Pod. The Pod's network policy lets it reach only the node's gateway, and the body's launcher, which holds the Pod's identity, gives each plugin container its own socket on a volume no other container mounts. What a plugin may reach is decided by its socket, and a plugin that goes to the gateway by the network instead is refused.
+
+One process for each product on a machine serves all its boxes, each with its own socket or VM address, rules, keys and records. On a cluster the body's boxes use the node's sluice, installed by MICA's chart, or by Adam's own without MICA.
+
+What is not in a box has no sluice: a phone's or a robot's own network use, and that of a person's own PC outside the sandbox.
+
+## Consequences
+
+- A user installs one product with a door, not a gateway.
+- A fault or a break-in in the shared process touches all boxes of that machine. That is the price of sharing it.
+- While a product's sluice is down, nothing leaves its boxes on that machine, so brains that call a model wait; the product starts it again.
+- What a phone or a robot does on its own network is not limited, seen or recorded, and the documents for users say so where such a device is attached.
+- What must hold whatever the hand is, such as no write without a yes, can be held at a door only for what is in a box.
+
+## Signs the decision was wrong
+
+- Harm comes through a device outside every box that users believed to be limited.
+- A fault in the shared process takes down many boxes often enough to matter.
+- A plugin in a cluster reaches the gateway as another plugin.
