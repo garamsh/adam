@@ -52,7 +52,7 @@ ADRs:
 - [0002](adr/0002-a-plugin-is-a-process-speaking-protobuf-over-a-unix-socket.md): a plugin is a process speaking protobuf over a Unix socket.
 - [0003](adr/0003-one-brain-holds-a-device.md): one brain holds a device.
 - [0004](adr/0004-events-are-delivered-by-class-and-time-comes-from-the-body.md): events are delivered by class, and time comes from the body.
-- [0005](adr/0005-a-checker-stands-on-a-route-and-no-check-is-required-of-every-action.md): a checker stands on a route, and no check is required of every action.
+- [0005](adr/0005-a-checker-stands-on-a-route-and-no-check-is-required-of-every-action.md): a checker stands on a route, and no check is required of every action. Its default for the approval checker is superseded by 0013.
 - [0006](adr/0006-devices-register-by-kind-a-connection-translates-and-numbers-live-for-one-run.md): devices register by kind, a connection translates, and numbers live for one run.
 - [0007](adr/0007-an-engine-that-acts-by-itself-runs-behind-a-brain-plugin-outside-every-route.md): an engine that acts by itself runs behind a brain plugin, outside every route.
 - [0008](adr/0008-the-body-contract-is-grpc-with-an-event-stream.md): the Body contract is gRPC with an event stream.
@@ -60,6 +60,7 @@ ADRs:
 - [0010](adr/0010-adam-trains-nothing-and-v1-covers-a-pc-agent.md): Adam trains nothing, and v1.0.0 covers a PC agent.
 - [0011](adr/0011-a-device-kind-is-a-package-with-a-suite-proven-on-two-devices.md): a device kind is a package with a suite, proven on two devices that differ in nature.
 - [0012](adr/0012-sluice-is-the-door-of-each-box-we-close.md): sluice is the door of each box we close.
+- [0013](adr/0013-no-approval-stands-by-default-also-for-lasting-actions.md): no approval stands by default, also for lasting actions.
 
 Evidence, the reports the design rests on. They record what was known on their date and are not kept current:
 

@@ -84,8 +84,10 @@ Two checkers ship with Adam: **rules** (allow, deny or ask by device, action typ
 - The body's spec says whether a unit is `contained`: made for this agent, so that what happens inside stays inside. Without that word a unit is not contained.
 - `contained` is given together with the [identity](devices.md#registration) of the unit, which the host knows because it made the computer. A unit with another identity, or none, is not contained.
 - A connection may declare more actions lasting than its kind, never fewer. It cannot declare itself contained: only the host that made the computer knows.
-- **A device with lasting actions gets the approval checker.** Other checkers in the spec stand beside it and do not remove it. Only the spec can, by saying so for that device.
-- An action whose effect nobody can tell, such as a click on a web page's "pay" button inside a contained computer, is not caught by this, and the documents for users have to say so.
+- **No device gets the approval checker by itself**, not even one with lasting actions. It stands on a device or a route only where the body's spec puts it there.
+- Turning it on takes one line in the spec, for a device or a route, or one option of Adam's command line.
+- **Without it, a brain's lasting action goes straight through**, on a person's own PC and on a robot arm too. What remains is the folder limits of the [PC sandbox](computers.md#the-pcs-own-sandbox) where the brain works through it, the [limits a device declares](devices.md#limits-a-device-declares), [halt](#stop) and the [journal of lasting actions](#what-stays-in-the-core-on-every-route).
+- With it, an action whose effect nobody can tell, such as a click on a web page's "pay" button inside a contained computer, is still not asked about, and the documents for users have to say so.
 
 ### Asking a person
 
@@ -126,6 +128,7 @@ A person at the computer [takes precedence](computers.md#a-person-at-the-compute
 - [ADR 0004](adr/0004-events-are-delivered-by-class-and-time-comes-from-the-body.md): delivery classes, the body's clock, sequence numbers, no recorder.
 - An `uncertain` action is not repeated, because a send or a payment could happen twice.
 - [ADR 0005](adr/0005-a-checker-stands-on-a-route-and-no-check-is-required-of-every-action.md): content and envelope, routes, checkers, approval, and what stays in the core.
+- [ADR 0013](adr/0013-no-approval-stands-by-default-also-for-lasting-actions.md): no approval stands by default.
 - [ADR 0003](adr/0003-one-brain-holds-a-device.md): holding, and the heartbeat of a connection.
 - [ADR 0006](adr/0006-devices-register-by-kind-a-connection-translates-and-numbers-live-for-one-run.md): the run id.
 

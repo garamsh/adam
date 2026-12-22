@@ -47,6 +47,8 @@ No key is in a body, plugin or computer: the box's sluice puts it in. There are 
 
 The yes is given to the host above the body: garam, or the command line on a PC. The host tells sluice through sluice's own versioned interface, which sluice owns. The body is not on that path. The question shows the place and the right as sluice states them, and the person answers once, at the host.
 
+This yes is the door's, not the [approval checker](core.md#lasting-actions)'s: a write token needs it whether or not the approval checker is on.
+
 ### A connection to something outside
 
 A connection to a phone, a robot or a remote computer runs in a box of ours. It has a door for exactly the address its spec names, a private one only if named in full. sluice carries HTTP, WebSocket and any TCP protocol through a tunnel to that address. UDP and discovery on a local network are not carried in v1.0.0. The launcher hands a USB device in.
