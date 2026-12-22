@@ -2,7 +2,7 @@
 
 Governs the outer contract of Adam, between a host (garam or any other) and one body, and the adapters at that edge.
 
-This is the accepted design for v1.0.0. Nothing described here is built.
+This is the accepted design for Adam v0.1.0. Nothing described here is built.
 
 ## Current decisions
 
@@ -21,7 +21,7 @@ This is the accepted design for v1.0.0. Nothing described here is built.
 - A yes for a write token goes to the host, which tells [sluice](boxes.md#a-yes-for-a-write-token); it does not pass this contract.
 - garam sends work as input, and reads speech and results as events.
 - MCP, A2A and ACP are adapters at this edge, never the inside.
-- The contract has one server, Adam's core. This is an exception to the rule of two production implementations. In its place v1.0.0 has two independent production callers (the command line and garam), a fake server that passes the conformance suite, and a suite that is black-box. MICA's Computer contract has the same exception.
+- The contract has one server, Adam's core. This is an exception to the rule of two production implementations. In its place v0.1.0 has two independent production callers (the command line and garam), a fake server that passes the conformance suite, and a suite that is black-box. MICA's Computer contract has the same exception.
 
 ## Rationale
 

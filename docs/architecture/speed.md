@@ -2,7 +2,7 @@
 
 Governs the latency targets of a body, what has been measured, and how it is measured.
 
-This is the accepted design for v1.0.0. Nothing described here is built; the measurements come from a throwaway benchmark.
+This is the accepted design for Adam v0.1.0. Nothing described here is built; the measurements come from a throwaway benchmark.
 
 ## Current decisions
 
@@ -22,7 +22,7 @@ T is a target and M is measured. The targets hold on one machine with the PC oth
 - A route with a checker adds one more plugin in and out, about the same again as the core loop (expected, not measured).
 - A model's own thinking comes on top and is far larger.
 - The whole path is also not measured over a network, and no target is set there.
-- The targets and numbers inside a computer (pixel change, click, redraw, first frame after a wake) are [MICA's](https://github.com/garamsh/mica/blob/dev/docs/architecture/v1.md).
+- The targets and numbers inside a computer (pixel change, click, redraw, first frame after a wake) are [MICA's](https://github.com/garamsh/mica/blob/dev/docs/architecture/target.md).
 
 ### What the measurements decided
 
@@ -33,7 +33,7 @@ The raw results and every table are in the [fast-path report](evidence/fast-path
 - **Halt on its own socket, with an epoch number on every action**: 0.95 ms against 142 ms behind 1,000 queued actions (busy, p50). The same number voids stale speech.
 - **Priority matters more than transport on a busy machine**: with the other load at the lowest priority, the socket's loop p99 fell from 3.4 ms to 0.03 ms (two runs). No CPU weight was set in that run. The launcher sets CPU weights on a PC; in a cluster the Pod's CPU request does.
 - **Never wait for the disk on the path**, with one exception on purpose: the intent of a lasting action, worth about 4 ms. It is rare where units are contained. Elsewhere every lasting action pays it, inside a hold too; only a continuous stream has one for the hold.
-- WebAssembly (1.4 µs a call, busy) suits small reflexes and checkers later. It is not in v1.0.0.
+- WebAssembly (1.4 µs a call, busy) suits small reflexes and checkers later. It is not in v0.1.0.
 
 ### How it is measured
 

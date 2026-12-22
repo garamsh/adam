@@ -30,7 +30,7 @@ Structural rules that read the same whatever the unit is, so no candidate under 
 
 ## Index
 
-The v1.0.0 design is accepted and nothing is built.
+The design of Adam v0.1.0 is accepted and nothing is built.
 
 Responsibility documents:
 
@@ -57,10 +57,11 @@ ADRs:
 - [0007](adr/0007-an-engine-that-acts-by-itself-runs-behind-a-brain-plugin-outside-every-route.md): an engine that acts by itself runs behind a brain plugin, outside every route.
 - [0008](adr/0008-the-body-contract-is-grpc-with-an-event-stream.md): the Body contract is gRPC with an event stream.
 - [0009](adr/0009-long-term-memory-is-a-device-of-the-body.md): long-term memory is a device of the body.
-- [0010](adr/0010-adam-trains-nothing-and-v1-covers-a-pc-agent.md): Adam trains nothing, and v1.0.0 covers a PC agent.
+- [0010](adr/0010-adam-trains-nothing-and-v1-covers-a-pc-agent.md): Adam trains nothing, and v0.1.0 covers a PC agent.
 - [0011](adr/0011-a-device-kind-is-a-package-with-a-suite-proven-on-two-devices.md): a device kind is a package with a suite, proven on two devices that differ in nature.
 - [0012](adr/0012-sluice-is-the-door-of-each-box-we-close.md): sluice is the door of each box we close.
 - [0013](adr/0013-no-approval-stands-by-default-also-for-lasting-actions.md): no approval stands by default, also for lasting actions.
+- [0014](adr/0014-a-contracts-name-carries-its-stage-and-the-target-called-v1-0-0-is-adam-v0-1-0.md): a contract's name carries its stage, and the target called v1.0.0 is Adam v0.1.0.
 
 Evidence, the reports the design rests on. They record what was known on their date and are not kept current:
 

@@ -2,9 +2,9 @@
 
 Governs how a body uses computers: the MICA connection, the PC sandbox, the two kinds of computer and identity.
 
-This is the accepted design for v1.0.0. Nothing described here is built.
+This is the accepted design for Adam v0.1.0. Nothing described here is built.
 
-The Computer contract, which is MICA's own for a person's program as much as for Adam, its devices and MICA's drivers are [MICA's design](https://github.com/garamsh/mica/blob/dev/docs/architecture/v1.md).
+The Computer contract, which is MICA's own for a person's program as much as for Adam, its devices and MICA's drivers are [MICA's design](https://github.com/garamsh/mica/blob/dev/docs/architecture/target.md).
 
 ## Current decisions
 

@@ -2,7 +2,7 @@
 
 Governs devices, their kinds, the connections that join them and the numbers the core gives them.
 
-This is the accepted design for v1.0.0. Nothing described here is built.
+This is the accepted design for Adam v0.1.0. Nothing described here is built.
 
 ## Current decisions
 
@@ -36,9 +36,9 @@ A kind is a small package: the messages, units and ranges, the delivery class of
 - A brain sends only what the version a device registered knows.
 - An unknown field is ignored in an observation and refused in an action, by checkers and receivers alike.
 
-- The **common kinds** are Adam's: `text`, `monitor`, `pointer`, `keyboard`, `touch`, `speaker`, `microphone`, `elements`, `command`, `files`, `memory`. v1.0.0 builds all but `touch`.
+- The **common kinds** are Adam's: `text`, `monitor`, `pointer`, `keyboard`, `touch`, `speaker`, `microphone`, `elements`, `command`, `files`, `memory`. v0.1.0 builds all but `touch`.
 - Anyone else defines a kind under their own domain (`acme.example/arm`) and ships its messages and suite with it. Nothing is asked of Adam. When two unrelated makers use one, it is looked at for the common set.
-- A kind stays an alpha until its suite has passed on two devices that differ in nature. Only then is it v1. [Compatibility](compatibility.md#two-devices-for-each-kind) names them.
+- A kind stays an alpha until its suite has passed on two devices that differ in nature. Only then can it be a beta, and `v1` from 1.0.0 ([how the contracts change](compatibility.md#how-the-contracts-change)). [Compatibility](compatibility.md#two-devices-for-each-kind) names them.
 
 What makes a kind strong, though the core reads none of it:
 

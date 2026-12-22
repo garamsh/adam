@@ -9,7 +9,7 @@ Read at `dev`: garam `07248f8b7c12f941afa89f10f5812cb2bc800811`, garam-server `1
 ## 1. Conclusion
 
 - **Very little garam code moves as it is.** The seed of Adam is `bot/pkg/screen` + `bot/pkg/browserpin` (eyes and hands) and the two harness adapters with `api/agent` (a brain plugin). Most of `bot/` is garam's way of managing many agents (mailbox, hosting, declarations, tokens, tool proxy, operator) and stays.
-- **MICA's code is already in mica.** garam holds only its callers (`sandboxworkspace`, live channel, EgressPolicy) and its contract, `specs/sandbox-capabilities`. That spec should move to mica, but keep the group name `sandbox.garam.sh` for v1.0.0, since renaming it breaks callers.
+- **MICA's code is already in mica.** garam holds only its callers (`sandboxworkspace`, live channel, EgressPolicy) and its contract, `specs/sandbox-capabilities`. That spec should move to mica, but keep the group name `sandbox.garam.sh` for v0.1.0, since renaming it breaks callers.
 - **The monitor, mouse and keyboard driver has a start** (mica `plugins/display`: Xvfb, x11vnc, websockify). I found no speaker or microphone anywhere.
 - **sluice is neither.** It imports no garam code and says it knows none of its callers. It stays its own project; a brain outside the computer needs its own workspace entry there.
 - **The bot module imports nothing of garam outside `bot/`** (ADR-0218), so what moves can be cut out cleanly. garam and Adam are both public.

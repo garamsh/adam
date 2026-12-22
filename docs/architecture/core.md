@@ -2,7 +2,7 @@
 
 Governs the core of a body: events, delivery classes, time, actions, routes and checkers, approvals, the journal and stop.
 
-This is the accepted design for v1.0.0. Nothing described here is built.
+This is the accepted design for Adam v0.1.0. Nothing described here is built.
 
 ## Current decisions
 
@@ -35,7 +35,7 @@ This is the accepted design for v1.0.0. Nothing described here is built.
 ### Time and recording
 
 - Time comes from the body's clock, not the wall clock, so a test can drive it.
-- v1.0.0 has no recorder. A recorder is one more subscriber of the events, and the format to write is MCAP.
+- v0.1.0 has no recorder. A recorder is one more subscriber of the events, and the format to write is MCAP.
 - An outside program, a training system included, attaches by these same contracts. Nothing is reserved for it.
 
 ### Actions

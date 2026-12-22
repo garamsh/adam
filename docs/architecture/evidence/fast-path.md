@@ -208,7 +208,7 @@ A call needs no wake-up, so it beats every process transport. It must copy a fra
 - **memfd → dma-buf:** when MICA's monitor or a GPU hands over dma-bufs. Arrival cost is the same; only the seal is lost.
 - **Separate processes → in-process:** nothing measured points there.
 
-## Targets for v1.0.0 (provisional)
+## Targets for v0.1.0 (provisional)
 
 These are the report's proposal. The accepted targets are in [speed.md](../speed.md).
 

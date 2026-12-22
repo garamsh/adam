@@ -2,7 +2,7 @@
 
 Governs what moves from where, the order of the work, and the points still open.
 
-This is the accepted design for v1.0.0. Nothing described here is built.
+This is the accepted design for Adam v0.1.0. Nothing described here is built.
 
 ## Current decisions
 
@@ -38,7 +38,7 @@ Each step ends with something that runs, and garam works after each. garam 0.1.0
 | 5 | Claude Code and Codex brains, the rules checker, the browser connection. Before garam replaces its adapters, the cluster tests of the plugin wrapper pass | garam can replace its adapters | [adam#7](https://github.com/garamsh/adam/issues/7) |
 | 6 | garam moves over: bodies in place of adapters, the screen page onto the session | garam's copies and `display/v1` are deleted | [adam#8](https://github.com/garamsh/adam/issues/8) |
 | 7 | Sound and elements, WebSocket with keys in sluice, a voice brain, copies of computers | each of these works | [mica#1375](https://github.com/garamsh/mica/issues/1375), [sluice#52](https://github.com/garamsh/sluice/issues/52), [adam#9](https://github.com/garamsh/adam/issues/9) |
-| 8 | v1.0.0: conformance as [compatibility](compatibility.md) says, the Wayland compositor as the screen driver's second implementation, restore across a VMM change, upgrade from the release before, documents | the v1.0.0 release | [mica#1376](https://github.com/garamsh/mica/issues/1376), [adam#10](https://github.com/garamsh/adam/issues/10) |
+| 8 | Adam v0.1.0 and MICA v0.4.0: conformance as [compatibility](compatibility.md) says, the Wayland compositor as the screen driver's second implementation, restore across a VMM change, upgrade from the release before, documents | the two releases | [mica#1376](https://github.com/garamsh/mica/issues/1376), [adam#10](https://github.com/garamsh/adam/issues/10) |
 
 ### Decisions elsewhere that this replaces
 
@@ -60,7 +60,7 @@ Items 2 and 3 of decision A of garam ADR 0366, the high-level versioned MCP tool
 - [ADR 0012](adr/0012-sluice-is-the-door-of-each-box-we-close.md): sluice comes as a part of Adam, not as a layer under everything.
 - Contracts come first, so that both sides can be built against fakes.
 - `display/v1` stays until garam's screen page has moved, so that garam works after each step.
-- [ADR 0009](adr/0009-long-term-memory-is-a-device-of-the-body.md) gives the reason for memory in the body; [computers](computers.md) and [MICA](https://github.com/garamsh/mica/blob/dev/docs/architecture/v1.md) hold the others.
+- [ADR 0009](adr/0009-long-term-memory-is-a-device-of-the-body.md) gives the reason for memory in the body; [computers](computers.md) and [MICA](https://github.com/garamsh/mica/blob/dev/docs/architecture/target.md) hold the others.
 
 ## Open questions
 
@@ -68,7 +68,7 @@ Items 2 and 3 of decision A of garam ADR 0366, the high-level versioned MCP tool
 |---|---|
 | p99 on a quiet machine, first frame after a wake, 1, 4 and 8 copies, element tree, microphone | the prepared tests on the branches `spike/fast-path` (this repository, see [Resume](evidence/fast-path.md#resume)) and `spike/drivers` (MICA), about an hour of a quiet PC |
 | The exact fields of each contract | step 1, against the fakes |
-| How a device that speaks UDP or is found on a local network is reached | when the first one is attached, after v1.0.0 |
+| How a device that speaks UDP or is found on a local network is reached | when the first one is attached, after v0.1.0 |
 | How the cluster's RBAC tells the roles person and agent apart with no policy server | step 1: the role is asked for as a resource of its own at `acquire` |
 | Whether plugin containers in a cluster are isolated from each other | the wrapper's tests in step 5; until then isolation is claimed for a PC only |
 | Shared frames with more than one reader | step 1: the number of readers is stated at `acquire`, and a new pool is made when a reader is removed |

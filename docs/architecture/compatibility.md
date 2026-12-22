@@ -2,7 +2,7 @@
 
 Governs how the contracts hold for bodies and brains that come later, and how they change.
 
-This is the accepted design for v1.0.0. Nothing described here is built.
+This is the accepted design for Adam v0.1.0. Nothing described here is built.
 
 ## Current decisions
 
@@ -30,23 +30,33 @@ What this shape does badly: a brain must know a kind to use it. A brain made for
 
 ### How the contracts change
 
-- They are protobuf, with a breaking-change check in CI.
+- They are protobuf, with a breaking-change check in CI that blocks a break in beta and `v1` names, and for alpha names runs and reports without blocking.
+- A name carries its stage ([ADR 0014](adr/0014-a-contracts-name-carries-its-stage-and-the-target-called-v1-0-0-is-adam-v0-1-0.md)). A new contract, capability or kind begins as `v1alpha1`, becomes `v1beta1` in the target release (Adam v0.1.0, MICA v0.4.0) and `v1` in 1.0.0. MICA's session is `session/v1alpha1` while it is built and `session/v1beta1` in MICA v0.4.0. The packages of the Driver, Computer, Body and Plugin contracts and the common kinds are named the same way.
 - An unknown field is ignored in an observation and refused in an action, by checkers and receivers alike.
 - A kind of device has a major and a minor version; a registration states the exact one, and a route whose checker does not know it refuses.
 - Each capability has its own version.
-- After v1.0.0, a new version stands beside the old for two minor releases.
 - A black-box conformance suite is published for each contract, with a fake of the other side.
 
-### Implementations before v1.0.0
-
-| Contract | Implementations or callers |
+| Name | What may change |
 |---|---|
-| Driver | two implementations: Xvfb and a Wayland compositor (built in [step 8](order.md#the-steps)) |
-| Plugin | the connections above, two brains and two checkers |
-| Body | one server by nature, Adam; a fake that passes the suite, and two callers: the command line and garam |
-| Computer | one server by nature, MICA; a fake that passes the suite, and the `mica` command, garam's screen page and Adam's connection as callers |
+| alpha | anything, and the name may go, in any release, with no overlap; both sides pin the exact release. A kind without two devices that differ in nature stays an alpha, in the target release too |
+| beta, from the target release through 0.x | what would break a caller gets a new name (`v1beta2`), and the old name works beside it for one minor release; the release notes name each such change and what a caller does |
+| `v1`, from 1.0.0 | contracts proven in use become `v1`, and their last beta names work beside them for two minor releases; from then on a new version stands beside the old for two minor releases. A contract not yet proven stays a beta and says so |
 
-One server for the Body and Computer contracts is an exception to the rule of two production implementations ([ADR 0008](adr/0008-the-body-contract-is-grpc-with-an-event-stream.md)).
+- Within one beta or `v1` name, only what these compatibility rules call compatible changes.
+- What is `v1` today keeps its name and its promise: the capabilities garam's connector uses now (`node-api/v1`, `suspend-memory/v1`, `claim-volume/v1` and the others of sandbox-capabilities). The objects of `sandbox.garam.sh` keep their names and their promise too. `display/v1` still ends as [order](order.md#the-steps) says, after garam's screen page has moved.
+- An upgrade in 0.x is from the minor release before, as MICA's [cluster-upgrade.md](https://github.com/garamsh/mica/blob/dev/docs/operations/cluster-upgrade.md) says, and files in volumes are kept. This does not promise that the memory of a suspended computer outlives an upgrade ([mica#1364](https://github.com/garamsh/mica/issues/1364)).
+
+### Implementations and callers
+
+| Contract | Implementations or callers | Needed by |
+|---|---|---|
+| Driver | two implementations: Xvfb and a Wayland compositor (built in [step 8](order.md#the-steps)) | MICA v0.4.0 |
+| Plugin | the connections [the steps](order.md#the-steps) build, two brains and two checkers | Adam v0.1.0 |
+| Body | one server by nature, Adam; a fake that passes the suite, and two callers: the command line and garam | Adam v0.1.0 |
+| Computer | one server by nature, MICA; a fake that passes the suite, and the `mica` command, garam's screen page and Adam's connection as callers | MICA v0.4.0 |
+
+The rule of two production implementations before a stable v1 ([interfaces.md](../convention/interfaces.md)) belongs to 1.0.0. One server for the Body and Computer contracts is an exception to it ([ADR 0008](adr/0008-the-body-contract-is-grpc-with-an-event-stream.md)).
 
 ### Two devices for each kind
 
@@ -58,13 +68,14 @@ One server for the Body and Computer contracts is an exception to the rule of tw
 | `speaker`, `microphone` | MICA computer | a person's own, attached by the host |
 | `text` | command line | garam |
 | `memory` | the built-in store | a second store; until there is one it stays an alpha |
-| an arm (a maker's kind, not common) | simulated arm | not needed before v1.0.0; it stays an alpha and proves that a foreign kind registers |
+| an arm (a maker's kind, not common) | simulated arm | not needed for v0.1.0; it stays an alpha and proves that a foreign kind registers |
 
 ## Rationale
 
 - MCP as the inner contract was rejected: requests and answers in text, with no stop, frames or order.
 - [ADR 0008](adr/0008-the-body-contract-is-grpc-with-an-event-stream.md) and [ADR 0002](adr/0002-a-plugin-is-a-process-speaking-protobuf-over-a-unix-socket.md): protobuf contracts.
 - [ADR 0006](adr/0006-devices-register-by-kind-a-connection-translates-and-numbers-live-for-one-run.md) and [ADR 0011](adr/0011-a-device-kind-is-a-package-with-a-suite-proven-on-two-devices.md): connections and kinds.
+- [ADR 0014](adr/0014-a-contracts-name-carries-its-stage-and-the-target-called-v1-0-0-is-adam-v0-1-0.md): the stages in names and what each promises.
 - [ADR 0010](adr/0010-adam-trains-nothing-and-v1-covers-a-pc-agent.md): what is left for later without a contract change.
 
 ## Open questions
