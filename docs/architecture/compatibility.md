@@ -30,7 +30,7 @@ What this shape does badly: a brain must know a kind to use it. A brain made for
 
 ### How the contracts change
 
-- They are protobuf, with a breaking-change check in CI.
+- They are protobuf, with a breaking-change check in CI that blocks a break in beta and `v1` names, and for alpha names runs and reports without blocking.
 - A name carries its stage ([ADR 0014](adr/0014-a-contracts-name-carries-its-stage-and-the-target-called-v1-0-0-is-adam-v0-1-0.md)). A new contract, capability or kind begins as `v1alpha1`, becomes `v1beta1` in the target release (Adam v0.1.0, MICA v0.4.0) and `v1` in 1.0.0. MICA's session is `session/v1alpha1` while it is built and `session/v1beta1` in MICA v0.4.0. The packages of the Driver, Computer, Body and Plugin contracts and the common kinds are named the same way.
 - An unknown field is ignored in an observation and refused in an action, by checkers and receivers alike.
 - A kind of device has a major and a minor version; a registration states the exact one, and a route whose checker does not know it refuses.
