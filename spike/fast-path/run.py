@@ -22,7 +22,8 @@ def plan():
         for size in (200,) if load else (200, 4096):
             for k in L:
                 yield loop(k, size, 2000, 5, load), {}
-                n = 1_000_000 if k in ("chan", "tokio-chan") or k[:4] in ("ring", "iox") else 400_000 if k[:4] == "sock" else 150_000
+                # Long enough for a second or more; the first day's runs were 3 to 30 times shorter.
+                n = 10_000_000 if k in ("chan", "tokio-chan") or k[:4] in ("ring", "iox") else 5_000_000
                 yield loop(k, size, 0, n // (4 if load else 1), load), {}
         for k in ("sock-hub", "ring-futex-hub", "ring-spinall"):
             yield loop(k, 200, 2000, 5, load), {}

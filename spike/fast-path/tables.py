@@ -35,9 +35,10 @@ table("Paced at 2,000/s (us)", LH, [lrow(*x) for x in S(rows(lambda r: loop(r) a
 table("Paced at 60/s, idle (us)", LH, [lrow(*x) for x in rows(lambda r: loop(r) and r["rate"] == 60 and r["rec"] == "none")])
 ENV = {"FP_SLICE_US": ", 100 us slice", "FP_BURN_NICE": ", load at nice 19"}
 table("Two ways to stay fast on a busy PC, 2,000/s (us)", LH, [lrow(*x, ENV[next(iter(x[0]["env"]))]) for x in rows(lambda r: loop(r) and r["env"])])
+# The first day's runs had at most 800,000 events and lasted under a second: left out.
 table("Saturation", ["transport", "size", "PC", "reps", "events/s (range)", "cores", "CPU us/event"],
       [[r["kind"], r["size"], ld(r), len(rs), f"{med(rs,'eps')} ({f(min(vals(rs,'eps')))}-{f(max(vals(rs,'eps')))})", cores(rs),
-        f(st.median(x["cpu_s"] * 1e6 / (x["loop"]["n"] * 1.25) for x in rs))] for r, rs in S(rows(lambda r: loop(r) and r["rate"] == 0))])
+        f(st.median(x["cpu_s"] * 1e6 / (x["loop"]["n"] * 1.25) for x in rs))] for r, rs in S(rows(lambda r: loop(r) and r["rate"] == 0 and r["loop"]["n"] >= 1_000_000))])
 table("Recording, 200 B (us)", ["transport", "recording", "per second", "PC", "reps", "loop p50 / p99 / p99.9 / max", "loop p99 range", "dropped"],
       [[r["kind"], r["rec"], r["rate"], ld(r), len(rs), q4(rs, "loop"), rng(rs, "loop", "p99"), med(rs, "rec_dropped")]
        for r, rs in sorted(rows(lambda r: loop(r) and (r["rate"] == 2000 or r["rec"] == "inline-sync") and r["size"] == 200 and r["kind"] in ("sock", "ring-futex") and not r["env"]), key=lambda x: (x[0]["load"], x[0]["kind"]))])
