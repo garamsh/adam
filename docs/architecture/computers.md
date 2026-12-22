@@ -38,6 +38,8 @@ The body and its computer are two identities with separate rights. The body may 
 
 A computer of the kind engine inside is shared with no other brain. On a PC without MICA it is Adam's OS sandbox.
 
+On a PC a captured engine also holds the person's login. We set no limit on that login, and it can be sent to any host the engine's door allows. The engine can also change or delete the folder it was given, with no checker asked. It gets a folder made for the agent unless the person chooses their own.
+
 ### The PC's own sandbox
 
 - A light computer without a VM: bubblewrap on Linux, Seatbelt on macOS. It cannot sleep: there is no VM to keep, and an idle sandbox is ended and started again.

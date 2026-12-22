@@ -28,7 +28,7 @@ A **box** is something we close: nothing in it reaches a network except through 
 
 ### What a plugin's box holds
 
-A plugin's box holds only what the launcher put there: the core's sockets, at most one gateway socket, and the local endpoints its spec names, such as MICA's socket for the MICA connection or a USB device. The launcher puts MICA's socket into the MICA connection's box. A plugin has no network and no path to another plugin, which is claimed for a PC only until the cluster's tests pass.
+A plugin's box holds only what the launcher put there: the core's sockets, at most one gateway socket, and the local endpoints its spec names, such as MICA's socket for the MICA connection or a USB device. There is one exception: the PC sandbox connection's box also holds the [launcher](plugins.md#launcher)'s socket, and the launcher opens only boxes and files that the spec names. The launcher puts MICA's socket into the MICA connection's box. A plugin has no network and no path to another plugin, which is claimed for a PC only until the cluster's tests pass.
 
 ### One process for each product on a machine
 
@@ -45,7 +45,7 @@ No key is in a body, plugin or computer: the box's sluice puts it in. There are 
 
 ### A yes for a write token
 
-The yes is given to the host above the body: garam, or the command line on a PC. The host tells sluice through sluice's own versioned interface, which sluice owns. The body is not on that path.
+The yes is given to the host above the body: garam, or the command line on a PC. The host tells sluice through sluice's own versioned interface, which sluice owns. The body is not on that path. The question shows the place and the right as sluice states them, and the person answers once, at the host.
 
 ### A connection to something outside
 

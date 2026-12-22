@@ -22,10 +22,11 @@ Claude Code and Codex have their own hands: they run commands where they are, no
 
 ## Decision
 
-Such an engine runs inside a computer behind a brain plugin that declares `acts-alone`. Its commands pass no route of the core, so no checker either, and what it did arrives as a report. It gets a computer of the kind [engine inside](../computers.md#two-kinds-of-computer), shared with no other brain. Its permission question becomes an `ask`, and the gateway holds no write token for a place until a person said yes. The yes is given to the host above the body, which tells sluice through sluice's own interface; the body is not on that path. On a PC without MICA, Claude Code runs in Adam's OS sandbox, of the kind engine inside. A subscription login is made by the person themselves where the engine runs, on their own PC or inside the computer.
+Such an engine runs inside a computer behind a brain plugin that declares `acts-alone`. Its commands pass no route of the core, so no checker either, and what it did arrives as a report. It gets a computer of the kind [engine inside](../computers.md#two-kinds-of-computer), shared with no other brain. Its permission question becomes an `ask`, and the gateway holds no write token for a place until a person said yes. The yes is given to the host above the body, which tells sluice through sluice's own interface; the body is not on that path. The question shows the place and the right as sluice states them, and the person answers once, at the host. On a PC without MICA, Claude Code runs in Adam's OS sandbox, of the kind engine inside. A subscription login is made by the person themselves where the engine runs, on their own PC or inside the computer.
 
 ## Consequences
 
+- On a PC a captured engine also holds the person's login, which has no limit of ours and can be sent to any host its door allows. It can change or delete the folder it was given with no checker asked, so it gets a folder made for the agent unless the person chooses their own.
 - This is weaker than a brain outside the computer, and the documents say so.
 - A page that captures such a computer can spend on its model route up to the limit, which is accepted.
 - What the engine did is known from its own report.

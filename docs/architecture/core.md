@@ -11,7 +11,7 @@ This is the accepted design for v1.0.0. Nothing described here is built.
 - The core is written in Rust. It keeps the list of [devices](devices.md), sends each event along its declared route, and halts.
 - Around that: queues, who holds a device, the journal and the supervision of plugins.
 - It renews a lease with each connection by heartbeat. A connection that loses the core makes its devices neutral and stops renewing its leases outside.
-- It knows no AI, MICA, screen or robot, and it does not read an action's content.
+- It knows no AI, MICA, screen or robot, and of an action's content it reads the device name and the action type, never the arguments.
 
 ### Events
 
@@ -44,7 +44,7 @@ An action has two parts.
 
 | Part | Holds | Changes |
 |---|---|---|
-| content | device name, type, arguments, the observation it was decided from | never. It is what a checker sees and what is approved |
+| content | device name, type, arguments, the observation it was decided from | never. It is what a checker sees and what is approved. The core reads only the device name and the action type |
 | envelope | run id, device number, epoch, how long it is valid, a key that makes a repeat harmless | written anew by the core when it releases an approved action |
 
 - An epoch belongs to one output: new input that cuts off speech voids the speech, not the work of a slower brain on another device.
@@ -53,7 +53,8 @@ An action has two parts.
 
 ### Queues and limits
 
-- A held action leaves the queue and is answered `held`. Later actions go on unless they name it as `after`, which names its repeat key; the key stays the same when the envelope is written anew.
+- A held action leaves the queue and is answered `held`. Later actions go on unless they name it as `after`.
+- `after` names the first action's repeat key. It is satisfied when the approved action ends, or its `ask` is refused or voided, whatever key a new action for it has. That new action names the approval.
 - A brain has a limit of waiting asks, 16 unless the spec says otherwise. More are refused as `busy`.
 - The core never blocks on a write. Actions in flight are limited for each brain and device, and room for their results is kept.
 - A plugin must always go on reading, and one that does not is ended.
@@ -61,7 +62,7 @@ An action has two parts.
 
 ### Who looks at an action
 
-1. **The core, for every action**: is the run id its own, is the number alive, does this brain hold the device (unless the kind marks the action as [needing no hold](devices.md#kinds)), is the epoch current, has it expired in the queue. This is part of finding the way, not a check of content.
+1. **The core, for every action**: is the run id its own, is the number alive, is the device name in the content that number's device, does this brain hold the device (unless the kind marks the action as [needing no hold](devices.md#kinds)), is the epoch current, has it expired in the queue. This is part of finding the way: the core reads the device name and the action type, never the arguments.
 2. **A checker, only on routes that have one.**
 3. **The receiver, for every action**: form, ranges, expiry, that an action type which needs an observation names one, and the observation's generation, which a resize, a wake or a person's touch raises; where the device supports it, that the target region has not changed since. An unknown field in an action is refused.
 
@@ -69,7 +70,7 @@ An action has two parts.
 
 The body's spec says which connection's devices go to which brain, and which checkers stand between, in order. Most routes have none: a click in a [contained](#lasting-actions) computer goes straight through.
 
-- **No way around.** A plugin's box holds only what the launcher put there: the core's sockets, at most one gateway socket, and the local endpoints its spec names ([boxes](boxes.md#what-a-plugins-box-holds)). It has no network and no path to another plugin. A brain names only a device; the core sends the action to the checker first. A checker sees the exact bytes of the content and answers with a verdict: allow, deny or ask. It cannot change them, and the core forwards the content it held. Only the host above the body changes routes, never a brain or a plugin.
+- **No way around.** A plugin's box holds only what the launcher put there: the core's sockets, at most one gateway socket, the local endpoints its spec names and, for the PC sandbox connection alone, the launcher's socket ([boxes](boxes.md#what-a-plugins-box-holds)). It has no network and no path to another plugin, which is claimed for a PC only until the cluster's tests pass. A brain names only a device; the core sends the action to the checker first. A checker sees the exact bytes of the content and answers with a verdict: allow, deny or ask. It cannot change them, and the core forwards the content it held. Only the host above the body changes routes, never a brain or a plugin.
 - **A checker covers a unit, unless the spec names single devices.** One computer has many hands: a rule on its pointer alone is passed by typing a command. What must hold whatever the hand is belongs at the box's [door](boxes.md), whose gateway gives no write token without a yes. A phone or a robot has no door.
 - **No answer in time, or a dead checker, is a refusal.** Several run at once where the spec allows, and `deny` wins over `ask`, which wins over `allow`.
 - **A checker refuses what it does not know**: an unknown field in an action, or a [version](devices.md#kinds) of the kind that it does not know.
@@ -93,7 +94,7 @@ Two checkers ship with Adam: **rules** (allow, deny or ask by device, action typ
 - An approval works once. It names the stored action and the brain that sent it. `hand over` ends it.
 - An approval, of an action or of a hold, is bound to the thing behind the device: a connection registers its unit with an [identity](devices.md#registration). The approval is void when the device comes back with another identity, or gives none.
 - After a yes, an action that needs no observation runs as stored, in a new envelope.
-- An action that needs an observation, or carries one, never runs as stored. The brain sends a new action with the approval, and the approval checker compares it with the approved one: device identity, type and arguments. Only the observation and the position may differ, and the position only where the kind can show that it is the same target. Any other difference asks again.
+- An action that needs an observation, or carries one, never runs as stored. The brain sends a new action with the approval, and the approval checker compares it with the approved one: device identity, type and arguments. Only the observation and the position may differ. The kind's rule must also show the same target: the region of the picture, the element, or the focus for keys. It must do so even when position and arguments are equal. Any other difference, or a target it cannot show to be the same, asks again.
 - `halt` voids every waiting `ask` and every approval not yet used. After `resume` the brain asks again.
 
 ### Approval of a hold

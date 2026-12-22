@@ -16,7 +16,7 @@ This is the accepted design for v1.0.0. Nothing described here is built.
 A connection registers a **unit** (one computer, one phone, one arm) with all its devices at once, so a brain never sees a pointer without its screen. It registers the unit with the identity of the thing behind it, such as a computer's UID or a serial number, to which [approvals](core.md#asking-a-person) and [`contained`](core.md#lasting-actions) are bound. The identity is the connection's own word: it protects against a swap, not against a hostile connection. For each device it gives:
 
 - a name that does not change, under the connection's own name in the body's spec (`desk.monitor`); a connection cannot take a name outside its own;
-- the kind and its exact version, major and minor, and and the values the kind leaves open: size, format, rate, units, ranges;
+- the kind and its exact version, major and minor, and the values the kind leaves open: size, format, rate, units, ranges;
 - its limits, and any action it declares [lasting](core.md#lasting-actions) beyond what the kind says;
 - what it is seen on: a pointer names its monitor, so a click can name the picture it was decided from.
 
@@ -30,7 +30,7 @@ A unit can have several devices that brains hold separately, such as the parts o
 
 ### Kinds
 
-A kind is a small package: the messages, units and ranges, the delivery class of each stream, what halt and neutral mean, the ends an action can have, and a test suite with a fake. For each action type it says whether it is lasting (`always`, `never` or `unless contained`), whether it needs an observation, and whether it needs no hold (`recall`, reading a file). It marks which streams are continuous, and says how it can show that two positions are the same target. Its name holds its owner's domain and its major version.
+A kind is a small package: the messages, units and ranges, the delivery class of each stream, what halt and neutral mean, the ends an action can have, and a test suite with a fake. For each action type it says whether it is lasting (`always`, `never` or `unless contained`), whether it needs an observation, and whether it needs no hold (`recall`, reading a file). It marks which streams are continuous, and says how it shows that a new action has the same target as an approved one. Its name holds its owner's domain and its major version.
 
 - A kind has a major and a minor version. Several may be installed, and CI holds the minors of a major compatible.
 - A brain sends only what the version a device registered knows.

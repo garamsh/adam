@@ -24,7 +24,7 @@ One body is one process: a Pod in a cluster, a process on a PC. The core is in R
 ## Consequences
 
 - Adam has no operator and no multi-body daemon.
-- The core does not read an action's content, so a new [kind of device](0011-a-device-kind-is-a-package-with-a-suite-proven-on-two-devices.md) does not change it.
+- Of an action's content the core reads the device name and the action type, never the arguments, so a new [kind of device](0011-a-device-kind-is-a-package-with-a-suite-proven-on-two-devices.md) does not change it.
 - The project builds and keeps more than one language.
 
 ## Signs the decision was wrong
