@@ -33,7 +33,8 @@ loop = lambda r: r["bench"] == "loop"
 S = lambda it: sorted(it, key=lambda x: (x[0]["size"], x[0]["load"]))
 table("Paced at 2,000/s (us)", LH, [lrow(*x) for x in S(rows(lambda r: loop(r) and r["rate"] == 2000 and r["rec"] == "none" and not r["env"]))])
 table("Paced at 60/s, idle (us)", LH, [lrow(*x) for x in rows(lambda r: loop(r) and r["rate"] == 60 and r["rec"] == "none")])
-table("Shorter scheduler slice (100 us), 2,000/s, busy (us)", LH, [lrow(*x) for x in rows(lambda r: loop(r) and r["env"])])
+ENV = {"FP_SLICE_US": ", 100 us slice", "FP_BURN_NICE": ", load at nice 19"}
+table("Two ways to stay fast on a busy PC, 2,000/s (us)", LH, [lrow(*x, ENV[next(iter(x[0]["env"]))]) for x in rows(lambda r: loop(r) and r["env"])])
 table("Saturation", ["transport", "size", "PC", "reps", "events/s (range)", "cores", "CPU us/event"],
       [[r["kind"], r["size"], ld(r), len(rs), f"{med(rs,'eps')} ({f(min(vals(rs,'eps')))}-{f(max(vals(rs,'eps')))})", cores(rs),
         f(st.median(x["cpu_s"] * 1e6 / (x["loop"]["n"] * 1.25) for x in rs))] for r, rs in S(rows(lambda r: loop(r) and r["rate"] == 0))])
