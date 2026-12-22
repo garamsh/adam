@@ -1,0 +1,70 @@
+# Order
+
+Governs what moves from where, the order of the work, and the points still open.
+
+This is the accepted design for v1.0.0. Nothing described here is built.
+
+## Current decisions
+
+### What moves
+
+| From | To |
+|---|---|
+| garam `specs/sandbox-capabilities` | MICA, history kept |
+| garam `pkg/screen`, `browserpin`, `bot/browser` | Adam, the browser |
+| garam `claudeadapter`, `acpadapter`, `agentserver`, `agenthome`, `harnessproxy`, `api/agent` | Adam, brain plugins; `api/agent` is the start of the Body contract |
+| garam `pkg/hostworkspace` | Adam, the PC sandbox |
+| MICA `plugins/engines` | Adam's images |
+| garam `internal/memory` | dropped, no user |
+| garam: mailbox, hosting, declarations, tokens, tool proxy, operator, `podworkspace`, `containerworkspace` | stay; garam may drop the two workspace kinds later |
+| MICA `plugins/display` | removed after garam-server's screen page has moved to the session |
+| garam-server's screen page and terminal path | stay, and become clients of the session |
+
+As what the browser and the computers attach to a body: This part is being decided.
+
+The [garam code map](evidence/garam-code-map.md) says what each package does. It was written before the design, and this table wins where they differ.
+
+### The steps
+
+Each step ends with something that runs, and garam works after each. garam 0.1.0, codehub and the move to our own service come before implementation starts.
+
+| Step | Work | Ends with |
+|---|---|---|
+| 0 | This design, its evidence and its records in both repositories; issues rewritten; MICA's rename. No product code | the design readable from the public repositories |
+| 1 | Contracts: the four definitions, their fakes and conformance suites. The capabilities spec moves to MICA. The licence is chosen here, since others need it to use the suites | the definitions, fakes and suites |
+| 2 | Adam on one PC: core with an empty brain, a simulated arm and the speed benchmark; launcher and PC sandbox; `process`; sluice running alone under Adam, with a body as a workspace; an LLM brain | an agent does command-line work on one PC |
+| 3 | MICA's session with `process`, monitor, pointer and keyboard on both VMMs, sleep and wake. `display/v1` stays. Can run beside step 2 | the session tested by MICA's own command line |
+| 4 | Joined: Adam uses a MICA computer | the same agent works a screen, and the whole path is measured |
+| 5 | Claude Code and Codex brains, checkers, a person's approval, the browser | garam can replace its adapters |
+| 6 | garam moves over: bodies in place of adapters, the screen page onto the session | garam's copies and `display/v1` are deleted |
+| 7 | Sound and elements, WebSocket with keys in sluice, a voice brain, copies of computers | each of these works |
+| 8 | v1.0.0: conformance as [compatibility](compatibility.md) says, restore across a VMM change, upgrade from the release before, documents | the v1.0.0 release |
+
+Checkers and a person's approval in step 5: This part is being decided.
+
+### Decisions elsewhere that this replaces
+
+ADR numbers here are MICA's, at commit `829d084dc7debe4b6e2773e2317cbaca23de4533`, unless they name garam's `bot/` module. Each repository records its own supersession; this table only says what changes.
+
+| Decision in force | Now |
+|---|---|
+| ADR 0118 item 5: on a PC, serve the Kubernetes resources without Kubernetes, over a single-host store | one host serves the Computer contract and takes a `Sandbox` object, with no Kubernetes imitation |
+| ADR 0194 erratum of 2026-12-21: garam keeps the capabilities spec | it moves to MICA, its main user and implementer |
+| ADR 0124 items 2 and 7, and `bot/` ADR 0099: the desktop sandbox is garam's | it is Adam's, for engines and for plugins |
+| ADR 0123: engine tools through a "workspace MCP" | an MCP adapter at the Computer contract's edge, if a client wants one |
+| `bot/` ADR 0059: memory on the computer's disk | in the body |
+
+## Rationale
+
+- Contracts come first, so that both sides can be built against fakes.
+- `display/v1` stays until garam's screen page has moved, so that garam works after each step.
+- [ADR 0009](adr/0009-long-term-memory-is-a-device-of-the-body.md) gives the reason for memory in the body; [computers](computers.md) and [MICA](https://github.com/garamsh/mica/blob/dev/docs/architecture/v1.md) hold the others.
+
+## Open questions
+
+| Question | Answered by |
+|---|---|
+| p99 on a quiet machine, first frame after a wake, 1, 4 and 8 copies, element tree, microphone | the prepared tests on the branches `spike/fast-path` (this repository, see [Resume](evidence/fast-path.md#resume)) and `spike/drivers` (MICA), about an hour of a quiet PC |
+| The exact fields of each contract | step 1, against the fakes |
+| The action check, and how outputs meet computers | the owner; this part is being decided |
+| How an element tree and a screen are joined under one observation | with the `elements` driver, step 7 |

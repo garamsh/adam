@@ -1,0 +1,33 @@
+# ADR 0010: Adam trains nothing, and v1.0.0 covers a PC agent
+
+> Status: accepted
+> Date: 2026-12-22
+
+Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
+
+## Context
+
+Brains that are not LLMs ask for seeded reset, stepping and reward channels when they train ([brain needs](../evidence/brain-needs.md)). Phones and robots are future bodies. The first version has to be finished.
+
+### Options rejected
+
+| Option | Why not |
+|---|---|
+| Training in Adam | the owner decided that training happens elsewhere |
+| Fields reserved for training | an outside system attaches by the same contracts and keeps its reward and end signals as its own events |
+| A phone, a real robot or a camera in v1.0.0 | they can be added later without a contract change |
+| A Plugin contract proven only by computers | it would take the shape of a desktop |
+
+## Decision
+
+Adam does no training, now or later: an outside system attaches by the same contracts. v1.0.0 has commands, files, screen, pointer, keyboard, sound, browser and the element tree; a phone, a real robot and a camera come later without a contract change, and a simulated arm proves the Plugin contract. The owner decided both.
+
+## Consequences
+
+- There is no step mode, so an outside system runs at the computer's own speed.
+- The names `touch`, `camera` and `clipboard` are kept for later.
+
+## Signs the decision was wrong
+
+- An outside training system cannot work through the public contracts.
+- Adding the phone or the real robot needs a change to a contract.

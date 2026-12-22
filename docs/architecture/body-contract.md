@@ -1,0 +1,29 @@
+# Body contract
+
+Governs the outer contract of Adam, between a host (garam or any other) and one body, and the adapters at that edge.
+
+This is the accepted design for v1.0.0. Nothing described here is built.
+
+## Current decisions
+
+- The contract is gRPC with an event stream. A push with a cursor replaces the long polls that garam uses today.
+- A host can:
+  - give the body its spec: plugins by digest, computers, limits;
+  - `say`: text or data with its source (person, garam, web);
+  - attach a device of the host's own, such as a person's microphone, speaker or camera, with the same device messages as a computer's;
+  - subscribe to events from a cursor;
+  - `halt` and `resume`;
+  - read status and take a checkpoint.
+- Rules for actions in the spec, and approvals by a person: This part is being decided.
+- garam sends work as input, and reads speech and results as events.
+- MCP, A2A and ACP are adapters at this edge, never the inside.
+
+## Rationale
+
+- [ADR 0008](adr/0008-the-body-contract-is-grpc-with-an-event-stream.md): the choice and the rejected options.
+- A realtime voice model needs the person's microphone and speaker, which belong to no computer. That is why a host attaches devices.
+
+## Open questions
+
+- The exact fields: [step 1](order.md#the-steps).
+- Before v1.0.0 the contract has two callers (the command line and garam) and one implementation. See [compatibility](compatibility.md#open-questions).

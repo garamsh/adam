@@ -1,0 +1,34 @@
+# ADR 0001: One body is one process, with a core in Rust
+
+> Status: accepted
+> Date: 2026-12-22
+
+Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
+
+## Context
+
+One agent's fault, memory and rights must not reach another. Every event of a body passes its core, so the core's worst case matters. Much of the rest of a body waits on the network. The owner decided Rust where speed needs it and Go elsewhere.
+
+### Options rejected
+
+| Option | Why not |
+|---|---|
+| An operator or a daemon that runs many bodies | starting many is garam's work, and one process per body keeps faults and rights apart |
+| Everything in Go | the core's worst case matters and a garbage collector is not ours to control. Go plugins over a socket had a p99.9 of 2.4 ms against 0.05 ms in Rust: one run, cause not shown, and gRPC with Go plugins had a better p99.9 than gRPC in Rust, so this is weak evidence |
+| Everything in Rust | Rust gains nothing where the wait is the network |
+
+## Decision
+
+One body is one process: a Pod in a cluster, a process on a PC. The core is in Rust and knows no AI, screen or robot; brain plugins for LLM APIs, the PC sandbox and the edges are in Go, and plugin SDKs are in Rust, Go and Python.
+
+## Consequences
+
+- Adam has no operator and no multi-body daemon.
+- The core handles only streams and action types that plugins declare, so a new device does not change it.
+- The project builds and keeps more than one language.
+
+## Signs the decision was wrong
+
+- Hosts need many bodies that cost too much as separate processes.
+- The core needs knowledge of a specific device or model to work.
+- A core in Go, measured on the same plan, meets the targets of the worst case.

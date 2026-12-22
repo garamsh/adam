@@ -1,0 +1,34 @@
+# Failure
+
+Governs what the system does on sleep, wake and failure.
+
+This is the accepted design for v1.0.0. Nothing described here is built.
+
+## Current decisions
+
+| What happens | What the system does |
+|---|---|
+| Body idle | brain state and cursor are saved and the process may end; the host starts it at the next input |
+| Computer idle | it sleeps by its own rule; a watch alone does not keep it awake (written into the capability, since garam's node API v1 counts every call as use). `acquire`, a look and the base calls wake it; a device action on a sleeping computer is refused as `asleep` |
+| Computer wakes or is copied | the generation is raised, streams are reopened and the first frame is sent; the brain looks before it acts |
+| Device plugin dies | the device goes neutral, running actions are `uncertain`, restart with growing delay |
+| Brain dies | devices go neutral; it restarts from its last state with the inputs since then |
+| Core dies | leases run out in the devices; on start, intents without an end are `uncertain` |
+| Network to the computer lost | the same as a lease lost; no queued click is delivered late |
+| sluice down | nothing leaves; local work goes on |
+| Disk full | lasting actions are refused; the loop goes on |
+
+What a waiting approval does when idle or on a full disk: This part is being decided.
+
+The conformance suite kills the brain, the core and the plugin program in turn.
+
+## Rationale
+
+- [ADR 0004](adr/0004-events-are-delivered-by-class-and-time-comes-from-the-body.md): a lost connection shows as a gap and never replays a click.
+- An outcome that cannot be known is `uncertain` and is not repeated ([core](core.md#actions)).
+- [ADR 0003](adr/0003-one-brain-holds-a-device.md): the device's own limits cover a hung brain.
+
+## Open questions
+
+- A restore across a change of VMM is tested in [step 8](order.md#the-steps).
+- The time to the first whole frame after a wake has [not been measured](speed.md).
