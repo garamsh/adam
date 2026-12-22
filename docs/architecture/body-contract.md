@@ -17,6 +17,7 @@ This is the accepted design for v1.0.0. Nothing described here is built.
 - Rules for actions in the spec, and approvals by a person: This part is being decided.
 - garam sends work as input, and reads speech and results as events.
 - MCP, A2A and ACP are adapters at this edge, never the inside.
+- The contract has one server, Adam's core. This is an exception to the rule of two production implementations. In its place v1.0.0 has two independent production callers (the command line and garam), a fake server that passes the conformance suite, and a suite that is black-box.
 
 ## Rationale
 
@@ -26,4 +27,3 @@ This is the accepted design for v1.0.0. Nothing described here is built.
 ## Open questions
 
 - The exact fields: [step 1](order.md#the-steps).
-- Before v1.0.0 the contract has two callers (the command line and garam) and one implementation. See [compatibility](compatibility.md#open-questions).

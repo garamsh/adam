@@ -12,7 +12,7 @@ The Computer contract itself, its devices and MICA's drivers are [MICA's design]
 
 - How a body is connected to a computer: This part is being decided.
 - The one call every computer has is `describe`. A client needs a URL and a credential.
-- The base capabilities, which MICA and the PC sandbox always have, are `exec`, `terminal`, `files`, `ports` and `sleep` (wake and pause).
+- The base capabilities are `exec`, `terminal`, `files` and `ports`, which MICA and the PC sandbox always have, and `sleep` (wake and pause), which MICA has.
 - A `session` gives devices under a lease. v1.0.0 builds `monitor`, `pointer`, `keyboard`, `speaker`, `microphone` and `elements` (the tree of buttons and text).
 - The main hand of a brain that works by commands is `process` in the session: it starts with a key and can be attached again after a lost connection. `exec` stays as the short form.
 - A position is in pixels of a named observation. The computer converts, so scaling never reaches the brain.
@@ -38,7 +38,7 @@ A computer of the kind engine inside is shared with no other brain.
 
 ### The PC's own sandbox
 
-- A light computer without a VM: bubblewrap on Linux, Seatbelt on macOS. Base capabilities only.
+- A light computer without a VM: bubblewrap on Linux, Seatbelt on macOS. Base capabilities only, without `sleep`: there is no VM to keep, and an idle sandbox is ended and started again.
 - It is Adam's default computer and lives in this repository, so Adam alone runs on a PC.
 - It starts from garam's `hostworkspace`.
 - How it is attached to a body: This part is being decided.
@@ -68,4 +68,3 @@ A computer of the kind engine inside is shared with no other brain.
 
 - How an element tree and a screen are joined under one observation is answered with the `elements` driver ([step 7](order.md#the-steps)).
 - The macOS sandbox has not been tried.
-- `sleep` is a base capability that the PC sandbox has, and what sleep does there is not decided. [Step 1](order.md#the-steps) settles it with the contract's fields.

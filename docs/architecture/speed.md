@@ -38,7 +38,7 @@ The raw results and every table are in the [fast-path report](evidence/fast-path
 
 - Every loop is one OpenTelemetry trace with a span per part.
 - A benchmark with an empty brain runs in CI to catch regressions, and on a fixed machine for the numbers.
-- The whole path is measured when Adam first uses a MICA computer, in [step 4](order.md#the-steps).
+- The whole path is measured when Adam first uses a MICA computer: that measurement ends [step 4](order.md#the-steps).
 
 ## Rationale
 
@@ -48,4 +48,3 @@ The raw results and every table are in the [fast-path report](evidence/fast-path
 
 - Repeats on a quiet machine: idle p99, idle frames, events per second at saturation and recording cost. The [report](evidence/fast-path.md#resume) says how to finish them.
 - Halt has no idle p99 and no run with a CPU weight. Its target depends on both.
-- The accepted design names step 3 for the whole-path measurement in one place and step 4 in another. Step 3 has no brain, so this document takes step 4.

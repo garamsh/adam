@@ -35,10 +35,11 @@ These rows are what the design intends. None has been tried. Which contract each
 
 | Contract | Implementations or callers |
 |---|---|
-| Computer | two implementations: MICA, the PC sandbox |
-| Driver | two implementations: Xvfb and a Wayland compositor |
+| Computer, base | two implementations: MICA, the PC sandbox |
+| Computer, devices | MICA, and the browser as a computer of its own ([step 5](order.md#the-steps)) if it serves them. If it does not, devices have one implementation and are marked so |
+| Driver | two implementations: Xvfb and a Wayland compositor (built in [step 8](order.md#the-steps)) |
 | Plugin | at least a computer, a simulated arm and two brains |
-| Body | two callers: the command line and garam |
+| Body | one server, Adam's core, and two callers: the command line and garam ([ADR 0008](adr/0008-the-body-contract-is-grpc-with-an-event-stream.md)) |
 
 ## Rationale
 
@@ -48,6 +49,5 @@ These rows are what the design intends. None has been tried. Which contract each
 
 ## Open questions
 
-- [Interface conventions](../convention/interfaces.md) ask two production implementations of a boundary for v1. The Body contract has one, and the PC sandbox covers only the base of the Computer contract. Both are to be settled before [step 8](order.md#the-steps).
-- The order builds no Wayland compositor, though the Driver contract counts it as the second implementation.
+- Whether the browser serves the devices of the Computer contract: [step 5](order.md#the-steps).
 - How a caller learns which elements a peer supports in the Plugin and Body contracts is not decided: [step 1](order.md#the-steps).

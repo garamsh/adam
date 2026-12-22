@@ -9,6 +9,8 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 garam or any host drives one body: it gives a spec and input, and reads events. garam's present engine contract uses long polls ([code map](../evidence/garam-code-map.md)). External protocols for agents exist and change on their own schedules ([prior art](../evidence/prior-art.md#3-agents-and-events)).
 
+[Interface conventions](../../convention/interfaces.md) ask two production implementations of a boundary for v1. This contract has one server by nature, Adam's core. What the rule protects against is a contract shaped by one side.
+
 ### Options rejected
 
 | Option | Why not |
@@ -17,10 +19,14 @@ garam or any host drives one body: it gives a spec and input, and reads events. 
 | A2A or ACP as the contract | task-level or editor-turn messages |
 | Long polls as today | up to 50 s of delay and no ordering of stop |
 | One contract shared with plugins and computers | it would carry the needs of network clients and of local child processes at once |
+| A second server built to satisfy the rule | it would not be a production implementation anyone runs |
+| Dropping the rule of two | the rule stays for the other contracts and catches a contract shaped by one side |
 
 ## Decision
 
 The Body contract is gRPC with an event stream that a host reads from a cursor. MCP, A2A and ACP stay adapters at this edge.
+
+The rule of two production implementations stays, and this contract is an exception to it. The risk it covers is answered by two independent production callers (the command line and garam), a fake server that passes the conformance suite, and a suite that is black-box.
 
 ## Consequences
 
@@ -32,3 +38,4 @@ The Body contract is gRPC with an event stream that a host reads from a cursor. 
 
 - Hosts mostly speak one of the adapter protocols and the adapter loses what they need.
 - The main host cannot use gRPC.
+- A caller needs something that only Adam's core can answer.

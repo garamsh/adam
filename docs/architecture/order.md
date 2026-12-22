@@ -26,19 +26,21 @@ The [garam code map](evidence/garam-code-map.md) says what each package does. It
 
 ### The steps
 
+The goal is [adam#11](https://github.com/garamsh/adam/issues/11).
+
 Each step ends with something that runs, and garam works after each. garam 0.1.0, codehub and the move to our own service come before implementation starts.
 
-| Step | Work | Ends with |
-|---|---|---|
-| 0 | This design, its evidence and its records in both repositories; issues rewritten; MICA's rename. No product code | the design readable from the public repositories |
-| 1 | Contracts: the four definitions, their fakes and conformance suites. The capabilities spec moves to MICA. The licence is chosen here, since others need it to use the suites | the definitions, fakes and suites |
-| 2 | Adam on one PC: core with an empty brain, a simulated arm and the speed benchmark; launcher and PC sandbox; `process`; sluice running alone under Adam, with a body as a workspace; an LLM brain | an agent does command-line work on one PC |
-| 3 | MICA's session with `process`, monitor, pointer and keyboard on both VMMs, sleep and wake. `display/v1` stays. Can run beside step 2 | the session tested by MICA's own command line |
-| 4 | Joined: Adam uses a MICA computer | the same agent works a screen, and the whole path is measured |
-| 5 | Claude Code and Codex brains, checkers, a person's approval, the browser | garam can replace its adapters |
-| 6 | garam moves over: bodies in place of adapters, the screen page onto the session | garam's copies and `display/v1` are deleted |
-| 7 | Sound and elements, WebSocket with keys in sluice, a voice brain, copies of computers | each of these works |
-| 8 | v1.0.0: conformance as [compatibility](compatibility.md) says, restore across a VMM change, upgrade from the release before, documents | the v1.0.0 release |
+| Step | Work | Ends with | Issues |
+|---|---|---|---|
+| 0 | This design, its evidence and its records in both repositories; issues rewritten; MICA's rename. No product code | the design readable from the public repositories | none |
+| 1 | Contracts: the four definitions, their fakes and conformance suites. The capabilities spec moves to MICA. The licence is chosen here, since others need it to use the suites | the definitions, fakes and suites | [adam#2](https://github.com/garamsh/adam/issues/2), [mica#1371](https://github.com/garamsh/mica/issues/1371) |
+| 2 | Adam on one PC: core with an empty brain, a simulated arm and the speed benchmark; launcher and PC sandbox; `process`; sluice running alone under Adam, with a body as a workspace; an LLM brain | an agent does command-line work on one PC | [adam#3](https://github.com/garamsh/adam/issues/3), [adam#4](https://github.com/garamsh/adam/issues/4), [sluice#51](https://github.com/garamsh/sluice/issues/51), [adam#5](https://github.com/garamsh/adam/issues/5) |
+| 3 | MICA's session with `process`, monitor, pointer and keyboard on both VMMs, sleep and wake. `display/v1` stays. Can run beside step 2 | the session tested by MICA's own command line | [mica#1372](https://github.com/garamsh/mica/issues/1372), [mica#1373](https://github.com/garamsh/mica/issues/1373), [mica#1374](https://github.com/garamsh/mica/issues/1374) |
+| 4 | Joined: Adam uses a MICA computer | the same agent works a screen, and the whole path is measured | [adam#6](https://github.com/garamsh/adam/issues/6) |
+| 5 | Claude Code and Codex brains, checkers, a person's approval, the browser | garam can replace its adapters | [adam#7](https://github.com/garamsh/adam/issues/7) |
+| 6 | garam moves over: bodies in place of adapters, the screen page onto the session | garam's copies and `display/v1` are deleted | [adam#8](https://github.com/garamsh/adam/issues/8) |
+| 7 | Sound and elements, WebSocket with keys in sluice, a voice brain, copies of computers | each of these works | [mica#1375](https://github.com/garamsh/mica/issues/1375), [sluice#52](https://github.com/garamsh/sluice/issues/52), [adam#9](https://github.com/garamsh/adam/issues/9) |
+| 8 | v1.0.0: conformance as [compatibility](compatibility.md) says, the Wayland compositor as the screen driver's second implementation, restore across a VMM change, upgrade from the release before, documents | the v1.0.0 release | [mica#1376](https://github.com/garamsh/mica/issues/1376), [adam#10](https://github.com/garamsh/adam/issues/10) |
 
 Checkers and a person's approval in step 5: This part is being decided.
 
