@@ -28,13 +28,13 @@ v0.1.0 is the first version. It runs our cluster bots on Adam, by commands and f
 
 | Part | In v0.1.0 | Later |
 |---|---|---|
-| Core | devices and their numbers, holding, routes without a checker, queues by delivery class, epochs, halt and cancel, the journal, supervision of plugins | checkers, `ask` and approvals, `held` and `after`, `propose` and `hand over`, the taint mark on actions |
+| Core | devices and their numbers, holding, routes without a checker, queues by delivery class, epochs, halt and cancel, the journal, the asking for open actions with a unit's identity, supervision of plugins | checkers, `ask` and approvals, `held` and `after`, `propose` and `hand over`, the taint mark on actions |
 | Kinds | `text`, `command`, `files`, `tools`; `speaker`, `microphone` and the arm's own kind for the [trial](#the-trial-before-the-contracts-settle) only | `monitor`, `pointer`, `keyboard`, `elements`, `memory`, `touch` |
 | Connections | PC sandbox, MICA computer (`command` and `files`), [tool servers](brain.md#tool-servers) | screen and sound of a MICA computer, browser |
 | Brains | the [LLM brain](brain.md); a voice brain and a scripted one for the trial only | Claude Code and Codex, the voice brain on real sound |
 | Body contract | spec, `say`, events from a cursor, `halt` and `resume`, status; attaching a device, for the trial | answering an `ask`, checkpoint on request |
 | SDK | Rust and Go | Python; frames by file descriptor |
-| Boxes | the launcher, a box for each plugin on a PC and in a cluster | what an [engine inside](computers.md#two-kinds-of-computer) needs |
+| Boxes | the launcher and its messages, a box for each plugin on a PC and in a cluster | what an [engine inside](computers.md#two-kinds-of-computer) needs |
 
 - A spec that names a later part is refused with its name. It is never ignored: a spec that asks for a checker must not run without one.
 - Until `memory` is built, a bot keeps its notes as files on its computer, as it does today.
@@ -49,13 +49,13 @@ v0.1.0:
 
 | Step | Work | Ends with | Issues |
 |---|---|---|---|
-| 1 | Contracts: the parts of the Plugin and Body contracts and the kinds named above, as alphas, with fakes and conformance suites. The licence is chosen here, since others need it to use the suites | the definitions, fakes and suites | [adam#2](https://github.com/garamsh/adam/issues/2) |
+| 1 | Contracts: the parts of the Plugin and Body contracts and the kinds named above, as alphas, with fakes and conformance suites, and the [messages between core and launcher](plugins.md#launcher) | the definitions, fakes and suites | [adam#2](https://github.com/garamsh/adam/issues/2) |
 | 2 | Adam on one PC: core, launcher, PC sandbox, LLM brain, command line, sluice as a part of Adam with a box for each plugin | an agent does command-line work on one PC, and the [stability tests](failure.md#what-has-to-pass) pass, except the one on a real bot | [adam#3](https://github.com/garamsh/adam/issues/3), [adam#4](https://github.com/garamsh/adam/issues/4), [adam#5](https://github.com/garamsh/adam/issues/5), [sluice#51](https://github.com/garamsh/sluice/issues/51) |
 | 3 | One bot: the MICA connection, tool servers, the tests of the [plugin containers](boxes.md#plugin-containers-in-a-cluster), and garam starting a body for a bot chosen by a setting | one cluster bot does its daily work on Adam for the 7 days of the last stability test, and the setting takes it back | [adam#6](https://github.com/garamsh/adam/issues/6), [adam#8](https://github.com/garamsh/adam/issues/8) |
 | 4 | The [comparison](comparison.md) of Claude Code and Adam on the same work | a result, and a yes or no by the rule written before the run | a new issue |
 | 5 | The cluster bots move one after another, by the [rule for moving](comparison.md#moving-the-bots) | no bot that works by commands runs on an adapter, and the way a cluster [swaps a model's key in](boxes.md#the-key-of-a-model-api) at the gateway is deleted | [adam#8](https://github.com/garamsh/adam/issues/8) |
 | 6 | The [trial](#the-trial-before-the-contracts-settle). It needs step 2 only and can run beside steps 3 to 5 | an LLM, a realtime voice API and a simulated arm attach with no change to the core | [adam#16](https://github.com/garamsh/adam/issues/16), the tunnel test of [sluice#52](https://github.com/garamsh/sluice/issues/52) |
-| 7 | Release v0.1.0: conformance as [compatibility](compatibility.md) says, signed images, documents | the release | [adam#10](https://github.com/garamsh/adam/issues/10) |
+| 7 | Release v0.1.0: conformance as [compatibility](compatibility.md) says, signed images, documents, and the licence, which the owner chooses and others need to use the suites. No other step waits for it | the release | [adam#10](https://github.com/garamsh/adam/issues/10) |
 
 The next version:
 

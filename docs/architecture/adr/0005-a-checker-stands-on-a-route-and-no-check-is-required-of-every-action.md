@@ -1,6 +1,6 @@
 # ADR 0005: A checker stands on a route, and no check is required of every action
 
-> Status: accepted; the default of the approval checker, with the rejected options, consequences and sign that rest on it, is superseded by [ADR 0013](0013-no-approval-stands-by-default-also-for-lasting-actions.md); what a plugin's box holds is amended for the key of a model API by [ADR 0015](0015-a-brain-that-calls-a-model-api-holds-its-key.md)
+> Status: accepted; the default of the approval checker, with the rejected options, consequences and sign that rest on it, is superseded by [ADR 0013](0013-no-approval-stands-by-default-also-for-lasting-actions.md); what a plugin's box holds is amended for the key of a model API by [ADR 0015](0015-a-brain-that-calls-a-model-api-holds-its-key.md); which actions have an intent in the journal is widened by [ADR 0018](0018-an-action-that-is-not-safe-to-repeat-is-written-down-before-it-is-sent.md)
 > Date: 2026-12-22
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

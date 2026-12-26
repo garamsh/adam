@@ -13,7 +13,7 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 
 ### Registration
 
-A connection registers a **unit** (one computer, one phone, one arm) with all its devices at once, so a brain never sees a pointer without its screen. It registers the unit with the identity of the thing behind it, such as a computer's UID or a serial number, to which [approvals](core.md#asking-a-person) and [`contained`](core.md#lasting-actions) are bound. The identity is the connection's own word: it protects against a swap, not against a hostile connection. For each device it gives:
+A connection registers a **unit** (one computer, one phone, one arm) with all its devices at once, so a brain never sees a pointer without its screen. It registers the unit with the identity of the thing behind it, such as a computer's UID or a serial number, to which [approvals](core.md#asking-a-person), [`contained`](core.md#lasting-actions) and the [asking for open actions](core.md#open-actions-after-a-loss) are bound. The identity is the connection's own word: it protects against a swap, not against a hostile connection. For each device it gives:
 
 - a name that does not change, under the connection's own name in the body's spec (`desk.monitor`); a connection cannot take a name outside its own;
 - the kind and its exact version, major and minor, and the values the kind leaves open: size, format, rate, units, ranges;
@@ -30,7 +30,7 @@ A unit can have several devices that brains hold separately, such as the parts o
 
 ### Kinds
 
-A kind is a small package: the messages, units and ranges, the delivery class of each stream, what halt and neutral mean, the ends an action can have, and a test suite with a fake. For each action type it says whether it is lasting (`always`, `never` or `unless contained`), whether it needs an observation, and whether it needs no hold (`recall`, reading a file). It marks which streams are continuous, and says how it shows that a new action has the same target as an approved one. Its name holds its owner's domain and its major version.
+A kind is a small package: the messages, units and ranges, the delivery class of each stream, what halt and neutral mean, the ends an action can have, and a test suite with a fake. For each action type it says whether it is lasting (`always`, `never` or `unless contained`), whether it needs an observation, whether it needs no hold (`recall`, reading a file), whether it is [safe to repeat](#safe-to-repeat), and whether its end can be [looked up by the repeat key](core.md#open-actions-after-a-loss). It marks which streams are continuous, and says how it shows that a new action has the same target as an approved one. Its name holds its owner's domain and its major version.
 
 - A kind has a major and a minor version. Several may be installed, and CI holds the minors of a major compatible.
 - A brain sends only what the version a device registered knows.
@@ -39,6 +39,14 @@ A kind is a small package: the messages, units and ranges, the delivery class of
 - The **common kinds** are Adam's: `text`, `monitor`, `pointer`, `keyboard`, `touch`, `speaker`, `microphone`, `elements`, `command`, `files`, `memory`, `tools`. A `tools` device is one [tool server](brain.md#tool-servers): its list of tools is a state stream, and `call` is its one action.
 - Anyone else defines a kind under their own domain (`acme.example/arm`) and ships its messages and suite with it. Nothing is asked of Adam. When two unrelated makers use one, it is looked at for the common set.
 - A kind stays an alpha until its suite has passed on two devices that differ in nature. Only then can it be a beta, and `v1` from 1.0.0 ([how the contracts change](compatibility.md#how-the-contracts-change)). [Compatibility](compatibility.md#two-devices-for-each-kind) names them.
+
+#### Safe to repeat
+
+An action type is safe to repeat when a second run leaves the same state as one run and does nothing else outside. Without the mark it is not, and the core [writes its intent down](core.md#what-stays-in-the-core-on-every-route) before it is sent.
+
+- Safe: a read, a look, a pointer moved to a position, and a write or removal in `files`.
+- Not safe: a command, a click, a key, a `call` of a tool server.
+- A write in `files` names the digest of the content it replaces, or `absent` when no file may be there, and the digest of the content it wants. The receiver changes the file only from the first to the second, and answers `done` when the second is already there. A removal names the digest of what it removes, and is `done` when nothing is there. This is what makes them safe.
 
 What makes a kind strong, though the core reads none of it:
 

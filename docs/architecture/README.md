@@ -67,6 +67,7 @@ ADRs:
 - [0015](adr/0015-a-brain-that-calls-a-model-api-holds-its-key.md): a brain that calls a model API holds its key. It supersedes 0012 for such a key.
 - [0016](adr/0016-the-contracts-settle-only-after-an-llm-a-realtime-voice-api-and-a-simulated-arm-attach.md): the contracts settle only after an LLM, a realtime voice API and a simulated arm attach.
 - [0017](adr/0017-the-first-version-runs-the-cluster-bots-on-commands-and-files.md): the first version runs the cluster bots on commands and files. It narrows 0010 and 0014 and moves the trial of 0016.
+- [0018](adr/0018-an-action-that-is-not-safe-to-repeat-is-written-down-before-it-is-sent.md): an action that is not safe to repeat is written down before it is sent. It widens the journal of 0005.
 
 Evidence, the reports the design rests on. They record what was known on their date and are not kept current:
 

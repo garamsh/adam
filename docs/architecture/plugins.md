@@ -33,13 +33,28 @@ The launcher is a process of its own beside the core, in no box.
 
 A plugin sees no other plugin's files, memory or state.
 
+What the core and the launcher say to each other is a protobuf contract of its own, over a Unix socket. It is internal: both ends are in this repository and are released together, so it carries no promise to others. It has these parts:
+
+| Call or event | From | Meaning |
+|---|---|---|
+| start a plugin | core | which program by digest, its files, its door, its limits. The core's sockets, the settings and a model API's key reach the plugin as inherited descriptors |
+| end a plugin | core | a request to stop, then `SIGKILL` to all its processes after the time the call gives |
+| ended | launcher | which plugin, with its exit status or signal, or that its box was lost |
+| open a box | PC sandbox connection | a box for one command under a name, with files the spec names. A name is opened once; a second time is refused as "exists", until the box is forgotten |
+| signal, look at, forget a box | PC sandbox connection | by its name: signal its processes; running, ended with its exit status, or unknown; delete what is kept of it |
+| list | core, PC sandbox connection | what runs, asked for after a restart of either side |
+
+- **The core decides, the launcher does.** The core notices that a plugin hangs, by its heartbeat, and asks for its end; it also decides when to start it again. The launcher kills and reports.
+- What the launcher keeps of a box (its name, that it was started, its exit status) is on the disk before it answers, so it outlives the launcher.
+- In a cluster the launcher runs in the body's Pod, and the [wrapper](boxes.md#plugin-containers-in-a-cluster) in each plugin container starts and kills the plugin when the launcher says so. The calls are the same, without those for a box.
+
 ### Brains
 
 - Exactly one brain holds each device at a time. Others watch, and send `propose` to the holder. The holder, or the host above the body, may `hand over`, only to a brain that is on that route. A `hand over` ends the approvals that name the old holder.
 - An action that the kind marks as needing no hold, such as `recall` or reading a file, a watching brain may send too.
 - A brain that calls a model API holds [that API's key](boxes.md#the-key-of-a-model-api), and so has no tool of its own that runs commands or reads files.
 - Give a brain's door model hosts only. Any other host in it is a hand that no checker sees.
-- A brain's working state is opaque and of any size. The core [stores it](core.md#what-stays-in-the-core-on-every-route) and gives it back.
+- A brain's working state is opaque and of any size. The core [stores it](core.md#inputs-and-the-brains-state) and gives it back.
 - How the brain for LLM APIs works is in [its own document](brain.md).
 - A brain that says nothing is normal, and the body never waits for it.
 - A brain outside the computer has no hands but the ones it is given through the core.

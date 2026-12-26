@@ -50,6 +50,7 @@ An action has two parts.
 - An epoch belongs to one output: new input that cuts off speech voids the speech, not the work of a slower brain on another device.
 - The answer is accepted, `held` or refused, then progress, then one end: done (with what was really applied), failed, cancelled, expired, `gone` or `uncertain`.
 - An `uncertain` action is never repeated. The brain looks again.
+- `uncertain` is an end like the others, so it is written last: only when [nobody can tell](#open-actions-after-a-loss) how the action ended. A report that comes after it is kept as an event and changes no end.
 
 ### An output that flows
 
@@ -100,7 +101,7 @@ Two checkers ship with Adam: **rules** (allow, deny or ask by device, action typ
 - A connection may declare more actions lasting than its kind, never fewer. It cannot declare itself contained: only the host that made the computer knows.
 - **No device gets the approval checker by itself**, not even one with lasting actions. It stands on a device or a route only where the body's spec puts it there.
 - Turning it on takes one line in the spec, for a device or a route, or one option of Adam's command line.
-- **Without it, a brain's lasting action goes straight through**, on a person's own PC and on a robot arm too. What remains is the folder limits of the [PC sandbox](computers.md#the-pcs-own-sandbox) where the brain works through it, the [limits a device declares](devices.md#limits-a-device-declares), [halt](#stop) and the [journal of lasting actions](#what-stays-in-the-core-on-every-route).
+- **Without it, a brain's lasting action goes straight through**, on a person's own PC and on a robot arm too. What remains is the folder limits of the [PC sandbox](computers.md#the-pcs-own-sandbox) where the brain works through it, the [limits a device declares](devices.md#limits-a-device-declares), [halt](#stop) and the [journal](#what-stays-in-the-core-on-every-route).
 - With it, an action whose effect nobody can tell, such as a click on a web page's "pay" button inside a contained computer, is still not asked about, and the documents for users have to say so.
 
 ### Asking a person
@@ -124,10 +125,36 @@ Two checkers ship with Adam: **rules** (allow, deny or ask by device, action typ
 - **The taint mark** says that a brain has read something untrusted. It is a hint for rules, not a wall. The core delivered everything a brain has read, so it stamps the mark on each action; what to do about it is the checker's.
 - New trusted input does not clear the mark. Only a brain started without its old state does. The mark goes along into memory entries, the state blob and proposals.
 - A brain with a door to anything but a model that brings in no outside content is always marked.
-- **The journal of lasting actions.** Every single lasting action has its own intent, written before it leaves, inside a hold too. Only a continuous stream has one intent for the whole hold. A crash so leaves a record and the end can be called `uncertain`. This is about recovery, and is needed where nobody checks.
-- Reads and pointer moves are not journalled one by one.
-- **Inputs and the brain's state.** An input is accepted only when it is on the disk, and is kept until the brain's state holds it. The state is a snapshot and the records after it. The core answers a write of it only when it is on the disk, and never reads it.
-- **The end of an action can be asked for by its repeat key**: the end, still running, never seen, or `uncertain`. The core keeps an end until the brain's state holds it.
+- **The journal of actions.** The intent of an action is on the disk before the action leaves the core, unless its kind marks the action type as [safe to repeat](devices.md#kinds). Whether the unit is contained does not matter here: a command that runs twice does harm in a contained computer too.
+- A [lasting](#lasting-actions) action always has its own intent, inside a hold too. Only a continuous stream has one intent for the whole hold.
+- So a crash leaves a record of all that may have happened. This is about recovery, and is needed where nobody checks.
+- Reads and pointer moves are safe to repeat and are not journalled one by one.
+
+### Inputs and the brain's state
+
+- An input is accepted only when it is on the disk, and is kept until the brain's state holds it.
+- The state is a snapshot and the records after it. The core answers a write of it only when it is on the disk.
+- **The core never reads what a record says. The envelope of the write tells it what it has to know**: the number of the record, the numbers of the inputs in it, and the repeat keys of the ends in it. The core stores the record and drops those inputs and ends in one write to the disk, so no crash falls between the two.
+- Record numbers go on after a snapshot and after a restart, and none is given twice, because repeat keys are made from them. A write that comes again with the same number and the same content is one record; with other content it is refused.
+- A snapshot names the last record it stands for. When the snapshot is on the disk, the core deletes the records up to that one and the snapshot before it.
+- A brain's `say` has a repeat key too. It ends `done` when it is on the disk; a host reads it by its cursor, so a `say` that is sent again under the same key is one text.
+
+### Open actions after a loss
+
+An action is open when it has an intent, or was accepted, and has no end.
+
+- **The core asks before it gives up.** When a connection registers, after its own restart or the core's, the core sends it the repeat keys of its unit's open actions. The connection answers for each:
+
+| Answer | What the core does |
+|---|---|
+| ended, with the end | writes the end |
+| running | the action stays open, and its output goes on from where the core stopped |
+| never seen | the action did not start. The brain may send it again under the same key |
+| unknown | writes `uncertain` |
+
+- The core also writes `uncertain` when no answer comes within 30 s of the registration, when the unit has not come back within 15 minutes or the time the spec gives, when the unit comes back with another [identity](devices.md#registration), or with none where it had one, and at once when the kind says that its ends cannot be looked up.
+- **A brain asks the core for an end by its repeat key.** The answer is the end, still running, never seen, or not known yet while the core itself still asks. "Never seen" means that no intent is on the disk or that the connection said so. For an action type that is safe to repeat it may be said of one that did run.
+- The core keeps an end until the brain's state holds it. Then it tells the connection, which may forget the key.
 
 ### Stop
 
@@ -143,6 +170,7 @@ A person at the computer [takes precedence](computers.md#a-person-at-the-compute
 - [ADR 0002](adr/0002-a-plugin-is-a-process-speaking-protobuf-over-a-unix-socket.md): halt has a socket of its own and actions carry an epoch.
 - [ADR 0004](adr/0004-events-are-delivered-by-class-and-time-comes-from-the-body.md): delivery classes, the body's clock, sequence numbers, no recorder.
 - An `uncertain` action is not repeated, because a send or a payment could happen twice.
+- [ADR 0018](adr/0018-an-action-that-is-not-safe-to-repeat-is-written-down-before-it-is-sent.md): which actions have an intent, what the envelope of a record says, and why the core asks before it writes `uncertain`.
 - [ADR 0005](adr/0005-a-checker-stands-on-a-route-and-no-check-is-required-of-every-action.md): content and envelope, routes, checkers, approval, and what stays in the core.
 - [ADR 0013](adr/0013-no-approval-stands-by-default-also-for-lasting-actions.md): no approval stands by default.
 - [ADR 0003](adr/0003-one-brain-holds-a-device.md): holding, and the heartbeat of a connection.

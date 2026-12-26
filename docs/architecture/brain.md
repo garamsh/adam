@@ -27,12 +27,15 @@ One step of the brain:
 3. Write the model's whole answer to the log, tool calls and [use](boxes.md#the-key-of-a-model-api) included.
 4. Send the actions the answer asks for.
 
-- **The log is the brain's state.** It only grows, by records. The core keeps it as a snapshot and the records after it, never reads them, and answers a write only when it is on the disk. The brain waits for that answer before the next part of the step.
+- **The log is the brain's state**: a snapshot and the numbered records after it. The core [keeps it](core.md#inputs-and-the-brains-state), never reads what a record says, and answers a write only when it is on the disk. The brain waits for that answer before the next part of the step.
+- With each record the brain names the inputs and the ends it holds, so that the core can let go of them.
+- What is written: inputs, the model's answers, what the brain is about to do to a file, the results the model gets, and each reason for which a task stopped.
+- The brain writes a snapshot with each [summary](#long-conversations) and at the end of a task. It holds all that the next request is built from, and the core deletes what it stands for. So the log does not grow for ever. Who wants the whole history subscribes to the body's events.
 - A record holds the provider's answer as it came. Some providers refuse an answer that was changed when it is sent back.
 - The key of an API and the text of an authentication error are never written.
-- New input during a model call waits for the next step. `cancel` and `halt` end the call at once, and the answer is not used.
-- Text goes out as `say` only from a whole answer. A brain that speaks is another brain.
-- A task ends when the model answers without a tool call, or at a limit of the spec: steps, cost or time. At a limit the brain reports what is done and what is left.
+- New input during a model call waits for the next step. `cancel` and `halt` end the call at once, the answer is not used, and a record says so.
+- Text goes out as `say` only from a whole answer. It is an action with a repeat key like the others. A brain that speaks is another brain.
+- A task ends when the model answers without a tool call, or at a limit of the spec: steps, cost or time. At a limit the brain writes it to the log and reports what is done and what is left.
 
 ## Resuming work
 
@@ -40,16 +43,19 @@ One step of the brain:
 
 | Last record | What the brain does |
 |---|---|
-| input, or the end of the last open action | asks the model |
-| nothing after a request was sent | asks again. The lost answer is paid twice, and nothing was done twice |
-| an answer whose actions have no end yet | asks the core for the end of each action by its repeat key |
+| input, or the last result of an answer | asks the model. If it had asked before it died, the lost answer is paid twice, and nothing was done twice |
+| a snapshot made by a summary | asks the model, with the request built from it |
+| an answer with tool calls, of which none, some or all have a result | takes the calls in their order: a result in the log stands; for each other call it asks the core for the end by the repeat key; then it asks the model |
+| an answer with no tool call | asks the core for the end of its `say`, and sends it when it was never seen. Then the task is ended |
+| `cancel`, `halt`, a limit, or a stop with a report | makes sure in the same way that the report went out, takes the ends of open actions into the log, and waits for new input. It does not go on with the stopped task by itself, after `resume` neither |
 
-- The repeat key of an action comes from the number of its record and its place in the answer, so it is the same after a restart.
-- The core answers with the end it knows, "still running", "never seen" or `uncertain`. "Still running" goes on. "Never seen" is sent now, under the same key.
-- **An `uncertain` action is never sent again by the brain.** The model is told: this may have run, here is what it printed, look before you repeat it.
-- The core stores an input before it accepts it, and drops it only when the brain's log holds it.
+- **The repeat key** of an action is made from the number of the answer's record, the place of the call in the answer, and the step inside the call, since one `edit` is a read and a write. So it is the same after a restart.
+- The core's [answer](core.md#open-actions-after-a-loss) is the end, "still running", "not known yet" or "never seen". The first is taken, the next two are waited for as in a run without a crash, and "never seen" is sent now, under the same key.
+- **One call that is not `done` stops the ones after it.** An answer has calls A, B and C, and A ends `uncertain`, or in any other way than `done`: B and C are not sent. The model gets A's end and, for B and C, "not run". A command that ends with an error status is `done`.
+- **A write to a file is looked up in the file, not in the journal.** It is [safe to repeat](devices.md#safe-to-repeat), and the journal need not hold it. The brain writes both digests to its log before it sends the write. After a restart, or when such a write ends `uncertain`, it reads the file: the wanted digest means `done`; the old one, that the write is sent again; any other, that the model is told that the file changed and may hold the edit already.
+- **Any other `uncertain` action is never sent again by the brain.** The model is told: this may have run, here is what it printed, look before you repeat it.
 
-**Why.** Work is lost or done twice between two moments: something happened, and it was written down. Here the intent is written first, and the end can be asked for by its key.
+**Why.** Work is lost or done twice between two moments: something happened, and it was written down. Here the intent is written first, and the end can be asked for by its key ([ADR 0018](adr/0018-an-action-that-is-not-safe-to-repeat-is-written-down-before-it-is-sent.md)).
 
 **Rejected.**
 
@@ -62,7 +68,7 @@ One step of the brain:
 
 **When it fails.** A record that cannot be written stops the brain before it acts, and the body reports it. A log whose last record is cut off drops that record; any other damage stops the body, and it is not repaired by guessing. A brain that dies five times at the same record stops and reports it.
 
-**Test.** The [kill tests](failure.md#what-has-to-pass). In addition, the brain is stopped after each single write of a fixed script, and each run ends with the same files and the same requests.
+**Test.** The [kill tests](failure.md#what-has-to-pass). In addition, the brain is stopped before and after each single write of a fixed script that meets every row of the table above. Each run ends with the same files, and each `say` is there once. Where no action ended `uncertain`, the requests are the same too. One case has three calls of which the first is `uncertain`.
 
 ## Long conversations
 
@@ -74,7 +80,7 @@ One step of the brain:
 
 - The summary says: the goal, what was decided and why, what was tried and failed, what is left, and the next step.
 - Between two summaries the start of the request never changes, so the provider's cache holds.
-- The log keeps everything. A summary is a record that says from where the next request is built.
+- A summary is written as a [snapshot](#the-loop-and-the-log), and the records before it are deleted.
 
 **Why.** Every agent we read keeps a summary and a recent part. What gets lost is an early instruction, so those are copied and not summarised. 80% leaves room for one large step before the window is full.
 
@@ -86,7 +92,7 @@ One step of the brain:
 | Starting to summarise at half of the window | more summaries, each one a loss and a cost |
 | Always the largest window, with no summary | dear, and quality falls as a conversation grows, by the provider's own words |
 | A cheaper model for the summary | it reads the whole conversation without the cache, and its mistakes stay |
-| A search index over the old conversation | one more part to run; the files and the log are there |
+| A search index over the old conversation | one more part to run; what matters is copied, and the files are there |
 
 **When it fails.** If no summary comes after two tries, the brain drops old tool outputs, oldest first, and keeps the calls. If the provider says the request is too long, the brain summarises once and asks again. Two summaries with less than 10% gained between them stop the task with a report, so that it does not go round for ever.
 

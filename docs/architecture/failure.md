@@ -11,14 +11,15 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 | Body idle | brain state and cursor are saved and the process may end; the host starts it at the next input |
 | Computer idle | it sleeps by its own rule; a watch alone does not keep it awake (written into the capability, since garam's node API v1 counts every call as use). An open `ask` does not either. `acquire`, a look and the base calls wake it; a device action on a sleeping computer is refused as `asleep` |
 | Computer wakes or is copied | the generation is raised, streams are reopened and the first frame is sent; the brain looks before it acts |
-| Connection dies, or its thing is unplugged | its devices go neutral and their numbers are dead, running actions are `uncertain`; it restarts with growing delay and registers again under the same names, with new numbers and the same routes; an approval is void if the thing now behind a name has another identity, or gives none |
+| Connection dies, or its thing is unplugged | its devices go neutral and their numbers are dead, it restarts with growing delay and registers again under the same names, with new numbers and the same routes; the core then [asks it for its open actions](core.md#open-actions-after-a-loss), which are `uncertain` only when it cannot tell; an approval is void if the thing now behind a name has another identity, or gives none |
 | Halt | every waiting `ask` and unused approval is void |
 | A plugin stops reading | it is ended |
 | A cursor older than the events kept | answered `expired`, with the present state |
 | A checker dies | its routes refuse until it is back; other routes go on |
 | Brain dies | devices go neutral; it restarts from its last state with the inputs since then |
-| Core dies, or a connection loses it | the connection makes its devices neutral and stops renewing outside; leases run out in the devices; on start, intents without an end are `uncertain` |
-| Network to the computer lost | the same as a lease lost; no queued click is delivered late |
+| Core dies, or a connection loses it | the connection makes its devices neutral and stops renewing outside; leases run out in the devices; on start, intents without an end stay open, and the core [asks each connection](core.md#open-actions-after-a-loss) for them when it registers |
+| Network to the computer lost | the same as a lease lost; no queued click is delivered late. A command that runs stays open until the computer answers again, or the time for that is over |
+| Launcher dies | whoever started it starts it again; it reports what still runs and what ended meanwhile |
 | A sluice down | nothing leaves the boxes of that product on that machine, so brains that call a model wait; local work goes on. The product it belongs to starts it again |
 | A device that can act outside a box is on the machine of a brain that [holds a key](boxes.md#the-key-of-a-model-api) | the launcher refuses the start of the body, or the device when it is added later |
 | A brain is asked for a model its spec does not list | the brain plugin refuses before any request leaves |
@@ -52,7 +53,7 @@ These tests block the release of v0.1.0 and the move of the cluster bots ([order
 ## Rationale
 
 - [ADR 0004](adr/0004-events-are-delivered-by-class-and-time-comes-from-the-body.md): a lost connection shows as a gap and never replays a click.
-- An outcome that cannot be known is `uncertain` and is not repeated ([core](core.md#actions)).
+- An outcome that cannot be known is `uncertain` and is not repeated ([core](core.md#open-actions-after-a-loss)).
 - [ADR 0003](adr/0003-one-brain-holds-a-device.md): the device's own limits cover a hung brain.
 
 ## Open questions
