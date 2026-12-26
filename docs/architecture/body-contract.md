@@ -2,7 +2,7 @@
 
 Governs the outer contract of Adam, between a host (garam or any other) and one body, and the adapters at that edge.
 
-This is the accepted design for Adam v0.1.0. Nothing described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built.
 
 ## Current decisions
 
@@ -31,4 +31,4 @@ This is the accepted design for Adam v0.1.0. Nothing described here is built.
 ## Open questions
 
 - The exact fields: [step 1](order.md#the-steps).
-- An [output that flows](core.md#an-output-that-flows) to a device the host attached. The contract lets a host attach a speaker and names nothing that goes to it. It lacks the way there for pieces, for a cut-off that does not wait behind queued sound, and the way back for how far the output got: [step 1](order.md#the-steps), tried when the command line attaches the [fake sound devices](order.md#the-trial-before-the-contracts-settle).
+- An [output that flows](core.md#an-output-that-flows) to a device the host attached. The contract lets a host attach a speaker and names nothing that goes to it. It lacks the way there for pieces, for a cut-off that does not wait behind queued sound, and the way back for how far the output got: [step 6](order.md#the-steps), tried when the command line attaches the [fake sound devices](order.md#the-trial-before-the-contracts-settle).

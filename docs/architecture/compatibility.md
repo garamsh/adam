@@ -2,7 +2,7 @@
 
 Governs how the contracts hold for bodies and brains that come later, and how they change.
 
-This is the accepted design for Adam v0.1.0. Nothing described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built.
 
 ## Current decisions
 
@@ -40,7 +40,7 @@ What this shape does badly: a brain must know a kind to use it. A brain made for
 ### How the contracts change
 
 - They are protobuf, with a breaking-change check in CI that blocks a break in beta and `v1` names, and for alpha names runs and reports without blocking.
-- A name carries its stage ([ADR 0014](adr/0014-a-contracts-name-carries-its-stage-and-the-target-called-v1-0-0-is-adam-v0-1-0.md)). A new contract, capability or kind begins as `v1alpha1`, becomes `v1beta1` in the target release (Adam v0.1.0, MICA v0.5.0) and `v1` in 1.0.0. MICA's session is `session/v1alpha1` while it is built and `session/v1beta1` in MICA v0.5.0. The packages of the Driver, Computer, Body and Plugin contracts and the common kinds are named the same way.
+- A name carries its stage ([ADR 0014](adr/0014-a-contracts-name-carries-its-stage-and-the-target-called-v1-0-0-is-adam-v0-1-0.md)). A new contract, capability or kind begins as `v1alpha1`, becomes `v1beta1` in the target release (Adam v0.1.0, MICA v0.5.0; a part that Adam v0.1.0 does not build, in the release that builds it) and `v1` in 1.0.0. MICA's session is `session/v1alpha1` while it is built and `session/v1beta1` in MICA v0.5.0. The packages of the Driver, Computer, Body and Plugin contracts and the common kinds are named the same way.
 - An unknown field is ignored in an observation and refused in an action, by checkers and receivers alike.
 - A kind of device has a major and a minor version; a registration states the exact one, and a route whose checker does not know it refuses.
 - Each capability has its own version.
@@ -60,8 +60,8 @@ What this shape does badly: a brain must know a kind to use it. A brain made for
 
 | Contract | Implementations or callers | Needed by |
 |---|---|---|
-| Driver | two implementations: Xvfb and a Wayland compositor (built in [step 8](order.md#the-steps)) | MICA v0.5.0 |
-| Plugin | the connections [the steps](order.md#the-steps) build, two brains and two checkers | Adam v0.1.0 |
+| Driver | two implementations: Xvfb and a Wayland compositor (built in [step 13](order.md#the-steps)) | MICA v0.5.0 |
+| Plugin | the PC sandbox and MICA connections, and the LLM brain; the voice brain and the simulated arm of the [trial](order.md#the-trial-before-the-contracts-settle). Two checkers in the next version | Adam v0.1.0 |
 | Body | one server by nature, Adam; a fake that passes the suite, and two callers: the command line and garam | Adam v0.1.0 |
 | Computer | one server by nature, MICA; a fake that passes the suite, and the `mica` command, garam's screen page and Adam's connection as callers | MICA v0.5.0 |
 
@@ -76,6 +76,7 @@ The rule of two production implementations before a stable v1 ([interfaces.md](.
 | `command`, `files` | PC sandbox | MICA computer |
 | `speaker`, `microphone` | MICA computer | a person's own, attached by the host |
 | `text` | command line | garam |
+| `tools` | a tool server over HTTP | one of another protocol; until there is one it stays an alpha |
 | `memory` | the built-in store | a second store; until there is one it stays an alpha |
 | an arm (a maker's kind, not common) | simulated arm | not needed for v0.1.0; it stays an alpha and proves that a foreign kind registers |
 

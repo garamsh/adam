@@ -2,7 +2,7 @@
 
 Governs what the system does on sleep, wake and failure.
 
-This is the accepted design for Adam v0.1.0. Nothing described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built.
 
 ## Current decisions
 
@@ -27,6 +27,26 @@ This is the accepted design for Adam v0.1.0. Nothing described here is built.
 
 The conformance suite kills the brain, the core and the plugin program in turn.
 
+### What has to pass
+
+These tests block the release of v0.1.0 and the move of any cluster bot ([order](order.md#what-blocks-a-release)). They use a fake model that replays a fixed script, so a failure is Adam's and not the model's. The script takes 50 inputs, runs commands that each add one line to a file, and edits files.
+
+| What | Test | Passes when |
+|---|---|---|
+| Restart, no loss | `kill -9` at a random moment: brain, core, launcher, each connection, and the whole body at once, 300 kills in all | every input is answered once, every end is in the brain's log, and the final files are the ones of a run without a kill |
+| No action twice | the same run counts the lines each command added | no command ran twice by itself; each end that could not be known is `uncertain` and was told to the brain |
+| A plugin hangs | `SIGSTOP` to each plugin in turn, 20 times each | it is ended within 10 s, its devices are neutral, it is started again and the work goes on; other plugins never wait for it |
+| The core hangs | `SIGSTOP` to the core, 20 times | whoever started the body ends and starts it again within 30 s, and nothing is lost |
+| Halt | `halt` during a command, with 1,000 events queued, 100 times | the command's group is signalled within 1 s, and nothing starts until `resume` |
+| The model's API fails | the fake API gives 429, 500, 529, a stream cut in the middle and no answer | the work goes on when the API is back, and no action was sent from a cut answer |
+| The network is cut | the link to the computer is cut for 5 s, 60 s and 10 min during a command | the end of the command is known, or it is `uncertain`; it did not run twice |
+| Disk full | the body's disk is filled, then freed | nothing that was accepted is lost; new input is refused while the disk is full |
+| Long run | 72 h of the script, with an idle body stopped and started every hour | memory, open files and disk use level off, and no process is left over |
+| A real bot | one cluster bot for 7 days with a real model | no person had to restart it, and no work was lost |
+
+- 300 kills with no failure mean that the true rate is under 1% with 95% confidence (3 / 300).
+- CI runs each test in a short form for every pull request that touches code. The full numbers are run on the commit that is released.
+
 ## Rationale
 
 - [ADR 0004](adr/0004-events-are-delivered-by-class-and-time-comes-from-the-body.md): a lost connection shows as a gap and never replays a click.
@@ -35,5 +55,5 @@ The conformance suite kills the brain, the core and the plugin program in turn.
 
 ## Open questions
 
-- A restore across a change of VMM is tested in [step 8](order.md#the-steps).
+- A restore across a change of VMM is tested in [step 13](order.md#the-steps).
 - The time to the first whole frame after a wake has [not been measured](speed.md).

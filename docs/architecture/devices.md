@@ -2,7 +2,7 @@
 
 Governs devices, their kinds, the connections that join them and the numbers the core gives them.
 
-This is the accepted design for Adam v0.1.0. Nothing described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built.
 
 ## Current decisions
 
@@ -36,7 +36,7 @@ A kind is a small package: the messages, units and ranges, the delivery class of
 - A brain sends only what the version a device registered knows.
 - An unknown field is ignored in an observation and refused in an action, by checkers and receivers alike.
 
-- The **common kinds** are Adam's: `text`, `monitor`, `pointer`, `keyboard`, `touch`, `speaker`, `microphone`, `elements`, `command`, `files`, `memory`. v0.1.0 builds all but `touch`.
+- The **common kinds** are Adam's: `text`, `monitor`, `pointer`, `keyboard`, `touch`, `speaker`, `microphone`, `elements`, `command`, `files`, `memory`, `tools`. A `tools` device is one [tool server](brain.md#tool-servers): its list of tools is a state stream, and `call` is its one action.
 - Anyone else defines a kind under their own domain (`acme.example/arm`) and ships its messages and suite with it. Nothing is asked of Adam. When two unrelated makers use one, it is looked at for the common set.
 - A kind stays an alpha until its suite has passed on two devices that differ in nature. Only then can it be a beta, and `v1` from 1.0.0 ([how the contracts change](compatibility.md#how-the-contracts-change)). [Compatibility](compatibility.md#two-devices-for-each-kind) names them.
 
@@ -66,5 +66,5 @@ A brain that hangs is caught by this, not only one that dies. A machine that mus
 ## Open questions
 
 - The exact fields of each kind: [step 1](order.md#the-steps), against the fakes.
-- What a kind says of an [output that flows](core.md#an-output-that-flows): the unit of its position, how far ahead it takes pieces, and what a cut-off does to those it has taken: [step 1](order.md#the-steps).
+- What a kind says of an [output that flows](core.md#an-output-that-flows): the unit of its position, how far ahead it takes pieces, and what a cut-off does to those it has taken: [step 6](order.md#the-steps).
 - A rate above what two process hops allow stays in the thing itself. Where that line lies has not been measured.

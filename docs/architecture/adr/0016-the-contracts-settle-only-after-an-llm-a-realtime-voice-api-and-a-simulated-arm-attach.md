@@ -1,6 +1,6 @@
 # ADR 0016: The contracts settle only after an LLM, a realtime voice API and a simulated arm attach
 
-> Status: accepted
+> Status: accepted; the place of the trial is changed by [ADR 0017](0017-the-first-version-runs-the-cluster-bots-on-commands-and-files.md)
 > Date: 2026-12-26
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

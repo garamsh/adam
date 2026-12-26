@@ -2,7 +2,7 @@
 
 Governs how a body uses computers: the MICA connection, the PC sandbox, the two kinds of computer and identity.
 
-This is the accepted design for Adam v0.1.0. Nothing described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built.
 
 The Computer contract, which is MICA's own for a person's program as much as for Adam, its devices and MICA's drivers are [MICA's design](https://github.com/garamsh/mica/blob/dev/docs/architecture/target.md).
 
@@ -16,9 +16,20 @@ A body reaches a MICA computer through a [connection](devices.md#connections) th
 - Both sides use the same outside standards: pixels of a named picture, evdev key codes with the text beside them, nanoseconds, PCM. So translating is renaming, not computing.
 - Frames are not copied. MICA hands its sealed, read-only slots as descriptors on its Unix socket; the connection hands the same descriptors on, and gives a slot back to MICA when Adam's last reader is done. This holds when the format is one that the kind lists; otherwise, and over a network where the picture must be decoded, the connection writes into slots of its own.
 - Drift is caught in this repository, since MICA knows nothing of Adam: the connection's tests run the `monitor`, `pointer` and other suites through the real connection against MICA's published fake, for the pinned MICA release and, every night, for its latest.
-- The cost is one more process on the path: expected about 10 µs each way from the [measurements](speed.md), and measured in [step 4](order.md#the-steps).
+- The cost is one more process on the path: expected about 10 µs each way from the [measurements](speed.md), and measured in [step 9](order.md#the-steps).
 
 A position is in pixels of a named observation. The computer converts, so scaling never reaches the brain.
+
+### Commands and files in v0.1.0
+
+Until MICA has its session, the MICA connection registers `command` and `files` only and uses MICA's node API v1: `exec`, and file read, write, patch, remove, list and search.
+
+- **A command survives a lost connection.** `exec` cannot be attached to again. So the connection starts each command through a small shell wrapper that makes a folder named by the action's repeat key in the computer, and writes the output and the exit status there. Making the folder is the first step and fails if it exists, so a repeat never starts the command twice. After a loss the connection reads the output from where it stopped.
+- **A folder with no exit status and no living process** means that the end is `uncertain`.
+- **A file changes only from the content the brain saw.** The connection sends MICA's `patch` with the digest of the old and of the new content. A repeat finds the new content and succeeds; a file that someone else changed is refused.
+- What a command reports is the guest's word, not proof.
+- The node API wakes a sleeping computer at each call, so the refusal as `asleep` ([failure](failure.md)) comes with the session.
+- In the next version `process` replaces `exec` and the folder. The kinds do not change.
 
 ### A person at the computer
 
@@ -67,6 +78,6 @@ Wherever a person signed in, in a MICA computer as on a PC, a captured engine al
 
 ## Open questions
 
-- How an element tree and a screen are joined under one observation is answered with the `elements` driver ([step 7](order.md#the-steps)).
+- How an element tree and a screen are joined under one observation is answered with the `elements` driver ([step 12](order.md#the-steps)).
 - The macOS sandbox has not been tried.
-- How the cluster's RBAC tells the roles person and agent apart when there is no policy server: the role is asked for as a resource of its own at `acquire`, and the exact names are settled in [step 1](order.md#the-steps).
+- How the cluster's RBAC tells the roles person and agent apart when there is no policy server: the role is asked for as a resource of its own at `acquire`, and the exact names are settled in [step 8](order.md#the-steps).

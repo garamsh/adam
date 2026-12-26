@@ -2,7 +2,7 @@
 
 Governs the core of a body: events, delivery classes, time, actions, routes and checkers, approvals, the journal and stop.
 
-This is the accepted design for Adam v0.1.0. Nothing described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built.
 
 ## Current decisions
 
@@ -149,7 +149,7 @@ A person at the computer [takes precedence](computers.md#a-person-at-the-compute
 ## Open questions
 
 - The exact fields of events and actions: [step 1](order.md#the-steps).
-- What an [output that flows](#an-output-that-flows) lacks, and whether the proposal below closes it: [step 1](order.md#the-steps), tried by the [trial](order.md#the-trial-before-the-contracts-settle). The proposal, not decided:
+- What an [output that flows](#an-output-that-flows) lacks, and whether the proposal below closes it: [step 6](order.md#the-steps), by the [trial](order.md#the-trial-before-the-contracts-settle). The proposal, not decided:
   - One output is one long action. Its content opens it, and its repeat key names it.
   - Its pieces are of the class action: in order, never dropped, numbered under that key. The class `stream` is narrowed to what flows in, such as sound from a microphone and command output. The device says how much more it takes, and the brain waits.
   - The last piece says that it is the last.

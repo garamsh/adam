@@ -2,7 +2,7 @@
 
 Governs the latency targets of a body, what has been measured, and how it is measured.
 
-This is the accepted design for Adam v0.1.0. Nothing described here is built; the measurements come from a throwaway benchmark.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built; the measurements come from a throwaway benchmark.
 
 ## Current decisions
 
@@ -19,6 +19,7 @@ T is a target and M is measured. The targets hold on one machine with the PC oth
 | New input to the last stale piece of an answer | 0.1 / 1 ms | busy p99 3.2 ms |
 | Whole path on one host: brain, core, session, MICA, driver and back | 5 / 25 ms | not measured |
 
+- The targets do not block v0.1.0 ([order](order.md#what-blocks-a-release)). CI runs the benchmark and reports a change, and the release notes give the numbers of the fixed machine, met or not.
 - A route with a checker adds one more plugin in and out, about the same again as the core loop (expected, not measured).
 - A model's own thinking comes on top and is far larger.
 - The whole path is also not measured over a network, and no target is set there.
@@ -39,7 +40,7 @@ The raw results and every table are in the [fast-path report](evidence/fast-path
 
 - Every loop is one OpenTelemetry trace with a span per part.
 - A benchmark with an empty brain runs in CI to catch regressions, and on a fixed machine for the numbers.
-- The whole path is measured when Adam first uses a MICA computer: that measurement ends [step 4](order.md#the-steps).
+- The whole path is measured when Adam first uses a MICA computer: that measurement ends [step 9](order.md#the-steps).
 
 ## Rationale
 
@@ -48,5 +49,5 @@ The raw results and every table are in the [fast-path report](evidence/fast-path
 ## Open questions
 
 - Repeats on a quiet machine: idle p99, idle frames, events per second at saturation and recording cost. The [report](evidence/fast-path.md#resume) says how to finish them.
-- The price of the MICA connection and of a checker on a route: [steps 4 and 2](order.md#the-steps).
+- The price of the MICA connection and of a checker on a route: [steps 9 and 10](order.md#the-steps).
 - Halt has no idle p99 and no run with a CPU weight. Its target depends on both.
