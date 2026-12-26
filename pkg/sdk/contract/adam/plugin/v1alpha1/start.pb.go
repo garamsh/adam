@@ -215,6 +215,7 @@ type BrainSettings struct {
 	// When a task ends.
 	Limits *TaskLimits `protobuf:"bytes,3,opt,name=limits,proto3" json:"limits,omitempty"`
 	// While true, no tool that runs at the model's provider is turned on.
+	// The core sets it from Spec.internet_limited; a spec that sets it here is refused.
 	InternetLimited bool `protobuf:"varint,4,opt,name=internet_limited,json=internetLimited,proto3" json:"internet_limited,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache

@@ -52,6 +52,7 @@ message BrainSettings {
   // When a task ends.
   TaskLimits limits = 3;
   // While true, no tool that runs at the model's provider is turned on.
+  // The core sets it from Spec.internet_limited; a spec that sets it here is refused.
   bool internet_limited = 4;
 }
 
