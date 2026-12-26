@@ -44,7 +44,7 @@ Responsibility documents:
 - [failure.md](failure.md): sleep, wake and failure.
 - [speed.md](speed.md): targets, what was measured, how it is measured.
 - [compatibility.md](compatibility.md): what attaches later and how the contracts change.
-- [order.md](order.md): what moves from where, steps 0 to 8, open points.
+- [order.md](order.md): what moves from where, steps 0 to 8, the trial before the contracts settle, open points.
 
 ADRs:
 
@@ -62,6 +62,8 @@ ADRs:
 - [0012](adr/0012-sluice-is-the-door-of-each-box-we-close.md): sluice is the door of each box we close.
 - [0013](adr/0013-no-approval-stands-by-default-also-for-lasting-actions.md): no approval stands by default, also for lasting actions.
 - [0014](adr/0014-a-contracts-name-carries-its-stage-and-the-target-called-v1-0-0-is-adam-v0-1-0.md): a contract's name carries its stage, and the target called v1.0.0 is Adam v0.1.0.
+- [0015](adr/0015-a-brain-that-calls-a-model-api-holds-its-key.md): a brain that calls a model API holds its key. It supersedes 0012 for such a key.
+- [0016](adr/0016-the-contracts-settle-only-after-an-llm-a-realtime-voice-api-and-a-simulated-arm-attach.md): the contracts settle only after an LLM, a realtime voice API and a simulated arm attach.
 
 Evidence, the reports the design rests on. They record what was known on their date and are not kept current:
 

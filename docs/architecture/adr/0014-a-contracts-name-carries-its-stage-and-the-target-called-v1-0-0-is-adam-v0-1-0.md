@@ -1,6 +1,6 @@
 # ADR 0014: A contract's name carries its stage, and the target called v1.0.0 is Adam v0.1.0
 
-> Status: accepted
+> Status: accepted; "MICA v0.4.0" in it means MICA v0.5.0 ([order](../order.md#the-steps)); a condition is added to item 2 by [ADR 0016](0016-the-contracts-settle-only-after-an-llm-a-realtime-voice-api-and-a-simulated-arm-attach.md)
 > Date: 2026-12-23
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

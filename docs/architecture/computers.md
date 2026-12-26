@@ -32,7 +32,7 @@ The body and its computer are two identities with separate rights. The body may 
 | | plain | engine inside |
 |---|---|---|
 | For | every brain outside the computer | Claude Code, Codex |
-| Model hosts | none | one named route, with a list of models and a spending limit |
+| Model hosts | none | one named route, with a list of models and a spending limit; in a cluster, [open](order.md#open-questions) |
 | Login of a subscription | never | only one the person makes there themselves |
 | If a page captures it | it gains no model and no other computer | it can spend on that route up to the limit; accepted |
 

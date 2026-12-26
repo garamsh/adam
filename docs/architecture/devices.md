@@ -66,4 +66,5 @@ A brain that hangs is caught by this, not only one that dies. A machine that mus
 ## Open questions
 
 - The exact fields of each kind: [step 1](order.md#the-steps), against the fakes.
+- What a kind says of an [output that flows](core.md#an-output-that-flows): the unit of its position, how far ahead it takes pieces, and what a cut-off does to those it has taken: [step 1](order.md#the-steps).
 - A rate above what two process hops allow stays in the thing itself. Where that line lies has not been measured.

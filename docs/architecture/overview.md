@@ -11,9 +11,9 @@ This is the accepted design for Adam v0.1.0. Nothing described here is built.
 | Project | Is | Does not |
 |---|---|---|
 | garam | manages many agents: who they are, what they may do, their work, conversations, people's approvals | run a brain loop, touch a device |
-| Adam | one body for one agent: a core that keeps devices, routes events and halts, with brains, connections and checkers as plugins | manage many agents, make computers, hold keys, train, know garam |
+| Adam | one body for one agent: a core that keeps devices, routes events and halts, with brains, connections and checkers as plugins | manage many agents, make computers, hold a key outside the [brain that uses it](boxes.md#keys), train, know garam |
 | [MICA](https://github.com/garamsh/mica/blob/dev/docs/architecture/target.md) | makes computers and gives access to them: commands, files, chosen devices, sleep, wake, copy | hold a brain, know what uses it, decide what a user may do beyond asking the policy server |
-| sluice | the [door](boxes.md) built into every box we close, a MICA computer or an OS sandbox: allowed hosts, keys put in outside the box, records; a part of those products, in a repository of its own | stand under everything as a layer, see commands or clicks, stop what a phone or a robot does on its own network |
+| sluice | the [door](boxes.md) built into every box we close, a MICA computer or an OS sandbox: allowed hosts, records, and [keys](boxes.md#keys) put in outside the box where no brain holds them; a part of those products, in a repository of its own | stand under everything as a layer, see commands or clicks, stop what a phone or a robot does on its own network |
 
 - Dependencies go one way: garam uses Adam, and Adam uses MICA's published contract. MICA and Adam each include sluice. MICA knows nothing of garam or Adam.
 - Each works alone: Adam on one PC with no garam and no MICA, MICA with a person or a script and no Adam.
@@ -53,6 +53,8 @@ Each project has one outer contract, for whoever uses it, and one inner contract
 - [ADR 0001](adr/0001-one-body-is-one-process-with-a-core-in-rust.md): one body, one process, and the languages.
 - Body and computer are not one repository: MICA serves people and programs that use no AI, and the two have their own release rhythms and security boundaries.
 - [ADR 0010](adr/0010-adam-trains-nothing-and-v1-covers-a-pc-agent.md): no training, and what v0.1.0 covers.
+- [ADR 0015](adr/0015-a-brain-that-calls-a-model-api-holds-its-key.md): the brain that calls a model API holds its key.
+- [ADR 0016](adr/0016-the-contracts-settle-only-after-an-llm-a-realtime-voice-api-and-a-simulated-arm-attach.md): what attaches before the contracts settle.
 - The owner decided the split of garam, Adam, MICA and sluice, plugins on a versioned contract, event-driven operation, devices the user turns on, MICA not being for AI only, Rust where speed needs it with Go elsewhere, and Adam being for agents with training elsewhere.
 
 ## Open questions
