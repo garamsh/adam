@@ -152,7 +152,7 @@ An action is open when it has an intent, or was accepted, and has no end.
 | never seen | the action did not start. The brain may send it again under the same key |
 | unknown | writes `uncertain` |
 
-- The core also writes `uncertain` when no answer comes within 30 s of the registration, when the unit has not come back within 15 minutes or the time the spec gives, when the unit comes back with another [identity](devices.md#registration), or with none where it had one, and at once when the kind says that its ends cannot be looked up.
+- The core also writes `uncertain` when no answer comes within 30 s of the registration, when the unit has been away or out of reach for 15 minutes or the time the spec gives, when the unit comes back with another [identity](devices.md#registration), or with none where it had one, and at once when the kind says that its ends cannot be looked up.
 - **A brain asks the core for an end by its repeat key.** The answer is the end, still running, never seen, or not known yet while the core itself still asks. "Never seen" means that no intent is on the disk or that the connection said so. For an action type that is safe to repeat it may be said of one that did run.
 - The core keeps an end until the brain's state holds it. Then it tells the connection, which may forget the key.
 
@@ -185,6 +185,6 @@ A person at the computer [takes precedence](computers.md#a-person-at-the-compute
   - The last piece says that it is the last.
   - Every end that the receiver reports, not only `done`, says what was really applied, in a unit the kind names: samples played, or the last target reached. An `uncertain` end has no such report, so the brain has only the position of the last progress.
   - Each piece passes the route's checkers and the receiver's check as an action does. Otherwise an output opened with a harmless action would carry anything past a checker.
-  - An output of a lasting kind has one intent in the journal, written before it opens, and none for each piece.
+  - An output that is lasting or not safe to repeat has one intent in the journal, written before it opens, and none for each piece.
   - The core still reads no arguments: it knows the action, the numbers of its pieces and its end.
 - What recording costs on an idle machine has not been [measured](evidence/fast-path.md#6-recording-every-event).

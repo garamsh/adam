@@ -24,12 +24,33 @@ A position is in pixels of a named observation. The computer converts, so scalin
 
 Until MICA has its session, the MICA connection registers `command` and `files` only and uses MICA's node API v1: `exec`, and file read, write, patch, remove, list and search.
 
-- **A command survives a lost connection.** `exec` cannot be attached to again. So the connection starts each command through a small shell wrapper that makes a folder named by the action's repeat key in the computer, and writes the output and the exit status there. Making the folder is the first step and fails if it exists, so a repeat never starts the command twice. After a loss the connection reads the output from where it stopped.
-- **A folder with no exit status and no living process** means that the end is `uncertain`.
-- **A file changes only from the content the brain saw.** The connection sends MICA's `patch` with the digest of the old and of the new content. A repeat finds the new content and succeeds; a file that someone else changed is refused.
-- What a command reports is the guest's word, not proof.
-- The node API wakes a sleeping computer at each call, so the refusal as `asleep` ([failure](failure.md)) comes with the session.
-- In the next version `process` replaces `exec` and the folder. The kinds do not change.
+What follows was read in MICA's source at commit `a9ba9847023499b5215c592aaf834fdb73860608`. The ways built on it have not been run. **Trying them on a real MICA computer is the first piece of work on this connection** ([step 3](order.md#the-steps)), before anything else of it is built.
+
+**A command outlives the connection.** MICA kills the process of an `exec` when nobody reads its output any more, and an `exec` cannot be attached to again. So the command does not run in the `exec`:
+
+1. The `exec` runs a small shell script. It makes a folder named by the action's repeat key, with the command in it, and brings the folder to the disk. Making it fails if it exists, so a repeat never starts the command twice.
+2. The script starts a supervisor in a session of its own, with no open descriptor of the `exec`, and ends. The `exec` ends with it.
+3. The supervisor writes down who it is, starts the command in a process group of its own, and lets it write its output into the folder.
+4. When the command ends, the supervisor writes the exit status to a new file and renames it, so that a status is there whole or not at all.
+
+- **Following it.** The connection reads the output and the status from the folder, from where it stopped, and does the same after a loss. A signal goes to the command's whole group.
+- **Is it alive?** The supervisor writes its process number, its start time and the computer's boot id. Only all three together count, since process numbers are used again.
+- **What the connection answers** when the core [asks for an open action](core.md#open-actions-after-a-loss): a status in the folder is the end; a living supervisor is "running"; no folder is "never seen"; a folder with neither, a few seconds after it was made, is "unknown", which makes the end `uncertain`.
+- **Where the folder is.** On a disk of the computer that stays over a restart, never on one in memory: with the folders gone, a repeat would run a command again. The connection checks this when it registers the computer and refuses one without such a place, or without `sh` and `setsid`.
+- **While the computer cannot be reached** the action stays open. The connection registers a computer only when it can reach it, so the core asks when there can be an answer. After [15 minutes](core.md#open-actions-after-a-loss) the end is `uncertain`.
+- **When it is deleted.** Not before the core has [let go of the end](core.md#open-actions-after-a-loss). After that the output stays for the model for 7 days, or until all of them hold more than 1 GB, the oldest first.
+- **While nobody is connected** MICA does not count the computer as in use, and may pause it with the command in it. The command then stands still and goes on at the next call. It is not lost, but it takes longer.
+- The end of the action names the path of the output. What a command reports is the guest's word, not proof.
+
+**A file changes only from the content the brain saw.**
+
+- To change a file the connection sends MICA's `patch` with the digest of the old and of the new content. A repeat finds the new content and succeeds; a file with any other content is refused.
+- `patch` opens only a file that exists, and MICA's whole-file write replaces whatever is there. So **a new file** is written whole under a temporary name in the same folder, and an `exec` then gives it its real name by a hard link, which fails if that name exists, and removes the temporary one. When the name exists, the digest decides: the wanted content is `done`, any other is refused.
+- To remove a file, an `exec` compares its digest and removes it. A program in the computer could change the file between the two. The same small gap is in `patch`, which keeps out only other calls of MICA.
+- A new file and each new folder on its path get the user that commands run as. Without a named owner MICA gives them to root, and a new folder is closed to all others.
+- MICA refuses to read or patch a path that passes a symbolic link. The connection answers with where the link leads. The [PC sandbox](#the-pcs-own-sandbox) does the same, so that a brain meets one rule.
+
+The node API wakes a sleeping computer at each call, so the refusal as `asleep` ([failure](failure.md)) comes with the session. In the next version `process` replaces `exec` and the folder. The kinds do not change.
 
 ### A person at the computer
 
@@ -56,7 +77,7 @@ Wherever a person signed in, in a MICA computer as on a PC, a captured engine al
 - A light computer without a VM: bubblewrap on Linux, Seatbelt on macOS. It cannot sleep: there is no VM to keep, and an idle sandbox is ended and started again.
 - It is Adam's default computer and lives in this repository, so Adam alone runs on a PC.
 - It starts from garam's `hostworkspace`.
-- It is a [connection](devices.md#connections) that registers `command` and `files`. It does not serve MICA's Computer contract and needs no protocol of its own on the wire. It asks the [launcher](plugins.md#launcher) to open a box with the files the spec names.
+- It is a [connection](devices.md#connections) that registers `command` and `files`. It does not serve MICA's Computer contract and needs no protocol of its own on the wire. It asks the [launcher](plugins.md#launcher) to open a box with the files the spec names, one for each command, under the action's repeat key. The launcher keeps the output and the end by the same rules as the folder above, where commands can read the output, so a command outlives the connection here too.
 - It is [contained](core.md#lasting-actions) only with a folder made for the agent. It registers an identity that the launcher makes when it makes that folder. A person's own folder has none, so it is never contained.
 - The [approval checker](core.md#lasting-actions) is off until it is turned on: by one line in the body's spec, or by one option of the command line on a PC. With it on and a person's own folder, the command line asks once for a hold with patterns.
 
