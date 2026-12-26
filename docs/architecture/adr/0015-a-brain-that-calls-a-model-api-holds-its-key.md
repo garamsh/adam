@@ -20,15 +20,15 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Decision
 
-The process of a brain plugin that calls an LLM API or a realtime API holds that API's key. This amends ADR 0012, whose sentence "No key is in a body, plugin or computer" no longer holds for such a key. Its list of what the launcher puts in a plugin's box gains one thing: the key of a model API, in the box of the brain that calls it.
+The process of a brain plugin that calls an LLM API or a realtime API holds that API's key. This amends ADR 0012, whose sentence "No key is in a body, plugin or computer" no longer holds for such a key. Its list of what the launcher puts in a plugin's box gains one thing: the key of a model API, in the box of the brain that calls it. [ADR 0005](0005-a-checker-stands-on-a-route-and-no-check-is-required-of-every-action.md) repeats that list, and it gains the same.
 
 - **Only that process holds it.** The key is in no other plugin's box, in no child process, in no crash dump, in no text that goes to the model, in no error or record, and in neither the journal nor any saved state, a brain's state blob and a checkpoint included. The body's spec names the key and never contains it. The key is not given by an environment variable or on a command line.
 - **The brain plugin checks the model before it calls.** It calls only a model that the body's spec lists, and refuses any other without a request.
-- **It rests on one condition: nothing the model can ask for reads the brain's process or its files.** It does not hold when a brain plugin has a tool of its own that runs commands or reads files, or when any device, of this body or another, can act outside a box on the machine the brain runs on: by commands or files, by a screen with a keyboard or pointer, or by a browser. This way of holding a key cannot be used there. The launcher refuses such a device and such a brain on one machine: it checks when a body starts and when a device is added.
+- **It rests on one condition: nothing the model can ask for reads the brain's process or its files.** It does not hold when a brain plugin has a tool of its own that runs commands or reads files, or when any device, of this body or another, can act outside a box on the machine the brain runs on: by commands or files, by a screen with a keyboard or pointer, or by a browser. This way of holding a key cannot be used there. Adam refuses such a device and such a brain on one machine, when a body starts and when a device is added.
 - **It is not for an engine that acts by itself** ([ADR 0007](0007-an-engine-that-acts-by-itself-runs-behind-a-brain-plugin-outside-every-route.md)). ADR 0007 stands: no API key is in the computer such an engine runs in.
 - **All cluster bots move to Adam in the round that builds it**, and the way a cluster swaps a model's key in at the gateway is removed when they have moved. Whether Claude Code and Codex stay among the cluster bots is not decided here.
 - **Where an organisation limits internet access, the limit is held at the computer**, on MICA's side. The brain plugin then turns on no tool that runs at the model's provider, such as web search, fetching an address or an MCP server the provider calls, since the provider would open what the computer may not.
-- **The host sets a limit on use, and the brain reports what it used.** For the cluster bots the host is garam. Who stops a brain that is over its limit is not decided here.
+- **The host sets a limit on use, and the brain reports what it used, where the API tells it.** For the cluster bots the host is garam. Who stops a brain that is over its limit is not decided here.
 
 The rest of ADR 0012 stands: sluice is the door of each box, with allowed hosts and records, a brain's door is given model hosts only, and a write token needs a person's yes.
 
@@ -37,7 +37,7 @@ The rest of ADR 0012 stands: sluice is the door of each box, with allowed hosts 
 - A realtime API's WebSocket passes sluice as a tunnel, and sluice needs no code for its handshake.
 - In a tunnel sluice reads nothing, so it records the connection and not the model or the tokens. Checking the model and reporting use are the plugin's work.
 - A fault in a brain plugin can now leak a key, so its errors, records, saved state, child processes and crash dumps are tested for it.
-- A person's own PC, used outside a box, needs its brain on another machine if that brain calls a model API.
+- A brain that calls a model API cannot, by this decision, run on a person's own PC while a device acts outside a box there. Another way for that setup is settled before the first such device is attached.
 - That no other plugin reaches the key rests on the isolation between plugins, which in a cluster is not claimed until its tests in step 5 pass.
 - A brain plugin by a third party that calls an API is trusted with the key it is given.
 
