@@ -20,6 +20,7 @@ This is the accepted design for Adam v0.1.0. Nothing described here is built.
 | Core dies, or a connection loses it | the connection makes its devices neutral and stops renewing outside; leases run out in the devices; on start, intents without an end are `uncertain` |
 | Network to the computer lost | the same as a lease lost; no queued click is delivered late |
 | A sluice down | nothing leaves the boxes of that product on that machine, so brains that call a model wait; local work goes on. The product it belongs to starts it again |
+| A device that can act outside a box is on the machine of a brain that [holds a key](boxes.md#the-key-of-a-model-api) | the launcher refuses the start of the body, or the device when it is added later |
 | A brain is asked for a model its spec does not list | the brain plugin refuses before any request leaves |
 | A model API refuses the key, or its connection ends | the brain plugin reports it, and the report does not hold the key |
 | Disk full | lasting actions and `ask` are refused; the loop goes on |

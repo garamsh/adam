@@ -14,7 +14,7 @@ This is the accepted design for Adam v0.1.0. Nothing described here is built.
 | PC sandbox | connection; `command`, `files` | no | no |
 | Phone (Android, iOS) | connection over the phone's own protocol; `monitor`, `touch`, `elements`; rotation raises the generation | no | no; opening an app is a kind of the connection's maker |
 | A browser of its own | connection; `monitor`, `pointer`, `keyboard`, `elements`, and page actions in a kind of its own | no | no |
-| A person's own PC | connection; the same kinds, person first, not contained, so every command is lasting; no approval unless [turned on](core.md#lasting-actions) | no | no |
+| A person's own PC | connection; the same kinds, person first, not contained, so every command is lasting; no approval unless [turned on](core.md#lasting-actions); a brain that holds a model API's key [cannot run on that PC](boxes.md#the-key-of-a-model-api) | no | no |
 | Another VM or cloud sandbox | connection; `command`, `files` | no | no |
 | Robot arm | connection; the maker's kind: joints with units and ranges, chunks of timed targets, watchdog; movement is lasting; no approval unless [turned on](core.md#lasting-actions) | no | no, a new kind |
 | Humanoid | one unit, several devices, held separately; balance inside its own program | no | no, new kinds; a rate above what two process hops allow stays in the robot |

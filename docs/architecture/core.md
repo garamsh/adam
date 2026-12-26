@@ -58,20 +58,12 @@ Speech and the moves of an arm flow out as sound flows in. An output of this kin
 | Needed | Given now | Lacking |
 |---|---|---|
 | Open | in part. "Exactly one brain holds each device at a time" ([plugins](plugins.md#brains)), the device's registration states format, rate and units, and "an epoch belongs to one output" ([actions](#actions)) | nothing starts one output and names it, so its pieces, its end and its position have nothing to refer to |
-| Send | in part. Actions go "in order per device, never dropped, sender is told to wait" ([delivery classes](#delivery-classes)) | which class a piece of output has. `stream` marks a gap when the reader is slow, which would lose words of an answer made faster than it is played. How far ahead of the output a brain may send is not said |
+| Send | in part. Actions go "in order per device, never dropped, sender is told to wait" ([delivery classes](#delivery-classes)) | which class a piece of output has: the table gives sound as an example of `stream` and does not say in which direction. `stream` marks a gap when the reader is slow, which would lose words of an answer made faster than it is played. How far ahead of the output a brain may send is not said |
 | End | no. "One end" ([actions](#actions)) is what the receiver answers, not what the brain says | the brain cannot say that no more comes, so a device cannot tell a finished output from a late brain, and its [limit](devices.md#limits-a-device-declares) on time without a command would fire |
-| Cut off | yes. "New input that cuts off speech voids the speech, not the work of a slower brain on another device" ([actions](#actions)), and `cancel` and `halt` ([stop](#stop)) | who raises the epoch is [open](order.md#open-questions). A kind says what halt and neutral mean, but not what a cut-off does to what the device has already taken |
-| Say how far it got | in part. "Progress", whose class is `state`, and `done` "with what was really applied" ([actions](#actions)) | the position is promised for `done` only. A cut-off ends in `cancelled`, where the brain needs it most. The unit of the position is not said |
+| Cut off | in part. "New input that cuts off speech voids the speech, not the work of a slower brain on another device" ([actions](#actions)), and `cancel` and `halt` ([stop](#stop)) | who raises the epoch is [open](order.md#open-questions). A kind says what halt and neutral mean, but not what a cut-off does to what the device has already taken. With which end an output answers when a new epoch voids it is not said |
+| Say how far it got | in part. "Progress", whose class is `state`, and `done` "with what was really applied" ([actions](#actions)) | the position is promised for `done` only, and the brain needs it most at a cut-off. The unit of the position is not said |
 
-Proposed for [step 1](order.md#the-steps), not decided:
-
-- One output is one long action. Its content opens it, and its repeat key names it.
-- Its pieces are of the class action: in order, never dropped, numbered under that key. The device says how much more it takes, and the brain waits.
-- The last piece says that it is the last.
-- Every end of an action, not only `done`, says what was really applied, in a unit the kind names: samples played, or the last target reached.
-- Each piece passes the route's checkers and the receiver's check as an action does. Otherwise an output opened with a harmless action would carry anything past a checker.
-
-The core still reads no arguments: it knows the action, its number of pieces and its end.
+A proposal that would close these is under [open questions](#open-questions).
 
 ### Queues and limits
 
@@ -92,7 +84,7 @@ The core still reads no arguments: it knows the action, its number of pieces and
 
 The body's spec says which connection's devices go to which brain, and which checkers stand between, in order. Most routes have none: a click in a [contained](#lasting-actions) computer goes straight through.
 
-- **No way around.** A plugin's box holds only what the launcher put there: the core's sockets, at most one gateway socket, the local endpoints its spec names and, for the PC sandbox connection alone, the launcher's socket ([boxes](boxes.md#what-a-plugins-box-holds)). It has no network and no path to another plugin, which is claimed for a PC only until the cluster's tests pass. A brain names only a device; the core sends the action to the checker first. A checker sees the exact bytes of the content and answers with a verdict: allow, deny or ask. It cannot change them, and the core forwards the content it held. Only the host above the body changes routes, never a brain or a plugin.
+- **No way around.** A plugin's box holds only [what the launcher put there](boxes.md#what-a-plugins-box-holds). It has no network and no path to another plugin, which is claimed for a PC only until the cluster's tests pass. A brain names only a device; the core sends the action to the checker first. A checker sees the exact bytes of the content and answers with a verdict: allow, deny or ask. It cannot change them, and the core forwards the content it held. Only the host above the body changes routes, never a brain or a plugin.
 - **A checker covers a unit, unless the spec names single devices.** One computer has many hands: a rule on its pointer alone is passed by typing a command. What must hold whatever the hand is belongs at the box's [door](boxes.md), whose gateway gives no write token without a yes. A phone or a robot has no door.
 - **No answer in time, or a dead checker, is a refusal.** Several run at once where the spec allows, and `deny` wins over `ask`, which wins over `allow`.
 - **A checker refuses what it does not know**: an unknown field in an action, or a [version](devices.md#kinds) of the kind that it does not know.
@@ -157,5 +149,12 @@ A person at the computer [takes precedence](computers.md#a-person-at-the-compute
 ## Open questions
 
 - The exact fields of events and actions: [step 1](order.md#the-steps).
-- What an [output that flows](#an-output-that-flows) lacks, and whether the proposal there closes it: [step 1](order.md#the-steps), tried by the [trial](order.md#the-trial-before-the-contracts-settle).
+- What an [output that flows](#an-output-that-flows) lacks, and whether the proposal below closes it: [step 1](order.md#the-steps), tried by the [trial](order.md#the-trial-before-the-contracts-settle). The proposal, not decided:
+  - One output is one long action. Its content opens it, and its repeat key names it.
+  - Its pieces are of the class action: in order, never dropped, numbered under that key. The class `stream` is narrowed to what flows in, such as sound from a microphone and command output. The device says how much more it takes, and the brain waits.
+  - The last piece says that it is the last.
+  - Every end that the receiver reports, not only `done`, says what was really applied, in a unit the kind names: samples played, or the last target reached. An `uncertain` end has no such report, so the brain has only the position of the last progress.
+  - Each piece passes the route's checkers and the receiver's check as an action does. Otherwise an output opened with a harmless action would carry anything past a checker.
+  - An output of a lasting kind has one intent in the journal, written before it opens, and none for each piece.
+  - The core still reads no arguments: it knows the action, the numbers of its pieces and its end.
 - What recording costs on an idle machine has not been [measured](evidence/fast-path.md#6-recording-every-event).

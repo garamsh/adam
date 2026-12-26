@@ -28,7 +28,7 @@ A **box** is something we close: nothing in it reaches a network except through 
 
 ### What a plugin's box holds
 
-A plugin's box holds only what the launcher put there: the core's sockets, at most one gateway socket, and the local endpoints its spec names, such as MICA's socket for the MICA connection or a USB device. There is one exception: the PC sandbox connection's box also holds the [launcher](plugins.md#launcher)'s socket, and the launcher opens only boxes and files that the spec names. The launcher puts MICA's socket into the MICA connection's box. A plugin has no network and no path to another plugin, which is claimed for a PC only until the cluster's tests pass.
+A plugin's box holds only what the launcher put there: the core's sockets, at most one gateway socket, and the local endpoints its spec names, such as MICA's socket for the MICA connection or a USB device. The box of a brain that calls a model API also holds [that API's key](#the-key-of-a-model-api). There is one more exception: the PC sandbox connection's box also holds the [launcher](plugins.md#launcher)'s socket, and the launcher opens only boxes and files that the spec names. The launcher puts MICA's socket into the MICA connection's box. A plugin has no network and no path to another plugin, which is claimed for a PC only until the cluster's tests pass.
 
 ### One process for each product on a machine
 
@@ -48,21 +48,27 @@ No key is in a body, plugin or computer: the box's sluice puts it in. There are 
 
 The process of a brain plugin that calls an LLM API or a realtime API holds that API's key. The brain, the computer and the outputs are apart, so the model has no way to read the inside of its own brain.
 
-- **Only that process holds it.** The key is not in another plugin's box, text that goes to the model, an error, a record, the journal, or a saved state, a brain's state blob and a checkpoint included.
-- The body's spec names the key and never contains it. Whoever starts the process gives it the key: the launcher on a PC, the host that makes the Pod in a cluster.
+- **Only that process holds it.** The key is not in another plugin's box, a child process, a crash dump, text that goes to the model, an error, a record, the journal, or a saved state, a brain's state blob and a checkpoint included.
+- The body's spec names the key and never contains it. Whoever starts the process gives it the key: the launcher on a PC, the host that makes the Pod in a cluster. It is not given by an environment variable or on a command line.
 - The plugin checks the model before it calls: one that the body's spec does not list is refused without a request.
 - That no other plugin reaches the key is claimed for a PC only until the [cluster's tests](#plugin-containers-in-a-cluster) pass.
 
 This rests on nothing the model can ask for reading the brain's process or its files. It cannot be used where that fails:
 
-- a brain plugin with a tool of its own that runs commands or reads files. Claude Code and Codex are such engines, and [no API key is in their computer](plugins.md#engines-that-act-by-themselves);
-- a device that runs commands or reads files outside a box on the machine the brain runs on, such as a person's own PC with the brain on it.
+- when a brain plugin has a tool of its own that runs commands or reads files. Claude Code and Codex are such engines, and [no API key is in their computer](plugins.md#engines-that-act-by-themselves);
+- when any device, of this body or another, can act outside a box on the machine the brain runs on: by commands or files, by a screen with a keyboard or pointer, or by a browser. A person's own PC with the brain on it is such a case.
 
-All cluster bots move to Adam in [the round that builds it](order.md#the-steps). The way a cluster swaps a model's key in at the gateway is then removed. sluice's other work stays: allowed hosts, records and the door of the computer.
+The launcher refuses such a device and a brain with a key on one machine: it checks when a body starts and when a device is added.
+
+All cluster bots move to Adam in [the round that builds it](order.md#the-steps). The way a cluster swaps a model's key in at the gateway is then removed. sluice's other work stays: allowed hosts, records, the door of the computer, [write tokens](#a-yes-for-a-write-token), and keys that are not a model's.
+
+The host sets a limit on use, garam for the cluster bots, and the brain reports what it used, where the API tells it.
 
 ### An organisation's limit on internet access
 
 Where an organisation turns on a limit on internet access, it is held at the computer, on MICA's side, by the computer's door. A brain's door is not a part of that setting: it has model hosts only, always.
+
+While the limit is on, a brain plugin turns on no tool that runs at the model's provider: web search, fetching an address, or an MCP server the provider calls. The provider would open what the computer may not, and the brain's door would see only the model's host. The body's spec says that the limit is on.
 
 ### A yes for a write token
 
@@ -95,7 +101,7 @@ And in [sluice#52](https://github.com/garamsh/sluice/issues/52), for the WebSock
 - a test that a realtime session runs through that tunnel in both directions, with the delay it adds measured;
 - an open connection closed when the right to its host is taken away.
 
-sluice cannot count use inside a tunnel. The brain plugin can, where the API reports it.
+sluice cannot count use inside a tunnel, so the brain [reports it](#the-key-of-a-model-api).
 
 ## Rationale
 
@@ -104,9 +110,10 @@ sluice cannot count use inside a tunnel. The brain plugin can, where the API rep
 
 ## Open questions
 
-- Where a person's key rests on a PC before the launcher gives it to the brain, so that no box can read it: [step 2](order.md#the-steps).
-- Who holds a spending limit for a brain that has its own key, since sluice sees no use in a tunnel: [step 2](order.md#the-steps).
-- How a brain calls a model API when a device of its body works outside a box on the same machine: before the first such device is attached.
+- Where a person's key rests on a PC before the launcher gives it to the brain, so that no box can read it, and by which way it is given, on a PC and in a cluster: [step 2](order.md#the-steps).
+- Who stops a brain that is over the limit on use the host set, since sluice sees no use in a tunnel: [step 2](order.md#the-steps).
+- How the launcher knows of another body on the same PC, whose device could act outside a box there: [step 2](order.md#the-steps).
+- How a brain calls a model API on a machine where a device acts outside a box: before the first such device is attached.
 - Whether plugin containers in a cluster are isolated from each other: the tests of [step 5](order.md#the-steps).
 - How a device that speaks UDP or is found on a local network is reached: settled when the first phone or robot needs it, after v0.1.0.
 - The work sluice needs is in [steps 2 and 7](order.md#the-steps).

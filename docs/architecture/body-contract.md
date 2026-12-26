@@ -8,7 +8,7 @@ This is the accepted design for Adam v0.1.0. Nothing described here is built.
 
 - The contract is gRPC with an event stream. A push with a cursor replaces the long polls that garam uses today.
 - A host can:
-  - give the body its spec: plugins and kind packages by digest, connections, which units are [contained](core.md#lasting-actions) and their identities, which streams are trusted, routes and their checkers, limits, the models a brain may call and the name of its [key](boxes.md#the-key-of-a-model-api), never the key;
+  - give the body its spec: plugins and kind packages by digest, connections, which units are [contained](core.md#lasting-actions) and their identities, which streams are trusted, routes and their checkers, limits, the models a brain may call and the name of its [key](boxes.md#the-key-of-a-model-api), never the key, and whether an [organisation's limit](boxes.md#an-organisations-limit-on-internet-access) on internet access is on;
   - `say`: text or data with its source (person, garam, web);
   - attach a device of the host's own, such as a person's microphone, speaker or camera, as devices of the [common kinds](devices.md#kinds);
   - subscribe to events from a cursor;
@@ -19,7 +19,7 @@ This is the accepted design for Adam v0.1.0. Nothing described here is built.
 - The rights are separate: read events, `say`, answer an `ask`, configure, `resume`. Whoever has any of them may `halt` or `cancel`. Attaching a device, taking a checkpoint and changing the spec need the right to configure.
 - An answer to an `ask` records who gave it.
 - A yes for a write token goes to the host, which tells [sluice](boxes.md#a-yes-for-a-write-token); it does not pass this contract.
-- garam sends work as input, and reads speech and results as events.
+- garam sends work as input, and reads speech, results and the [use](boxes.md#the-key-of-a-model-api) a brain reports as events.
 - MCP, A2A and ACP are adapters at this edge, never the inside.
 - The contract has one server, Adam's core. This is an exception to the rule of two production implementations. In its place v0.1.0 has two independent production callers (the command line and garam), a fake server that passes the conformance suite, and a suite that is black-box. MICA's Computer contract has the same exception.
 

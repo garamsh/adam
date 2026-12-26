@@ -52,9 +52,9 @@ Three things that differ in nature attach before the Body and Plugin contracts [
 
 The fake sound devices need no driver and no hardware:
 
-- the `microphone` plays a recording into the body at its real pace, by the body's clock. The recording holds a second utterance that begins a stated time after the first answer starts to sound, so that it cuts the answer off;
+- the `microphone` plays two recordings into the body at their real pace, by the body's clock, with silence between them. The second starts a stated time after the fake speaker plays the first sound of the answer, whenever the API begins it, so that it cuts the answer off;
 - the `speaker` takes sound at the pace it would be played, writes what it played to a file, reports how far it got, and drops the rest at a cut-off;
-- they are attached in two ways: by a connection plugin, and by the command line through the Body contract, as a host attaches a person's own.
+- they are attached in two ways: by a connection plugin, and by the command line through the Body contract, as a host attaches a person's own. In both, one program holds the two devices, so the start of the second recording needs nothing from the contracts.
 
 A run passes when the file holds nothing of the old answer after the cut-off, and the position the brain was told is the length of that answer in the file. CI runs it against a fake API that replays a recorded session, with no key and no network. The run against the real API is made by hand, and its result is in the pull request that closes the trial.
 
@@ -101,7 +101,7 @@ Items 2 and 3 of decision A of garam ADR 0366, the high-level versioned MCP tool
 | Whether plugin containers in a cluster are isolated from each other | the wrapper's tests in step 5; until then isolation is claimed for a PC only |
 | Shared frames with more than one reader | step 1: the number of readers is stated at `acquire`, and a new pool is made when a reader is removed |
 | Whether Claude Code and Codex stay among the cluster bots. They run commands themselves, so [the brain holding the key](boxes.md#the-key-of-a-model-api) does not fit them, and the cluster's way of swapping a model's key in is removed in step 6 | the owner, when the next round starts |
-| What an [output that flows](core.md#an-output-that-flows) lacks: a start, a pace, an end, and the position at every end | step 1, and the trial at the end of step 2 |
+| What an [output that flows](core.md#an-output-that-flows) lacks: a start, a pace, an end, and the position at every end the receiver reports | step 1, and the trial at the end of step 2 |
 | How sound crosses the Body contract, and who runs the receiver's check for a host's device | step 1: an epoch is raised by the brain that holds the output, or by a plugin with the right to cancel |
 | The price of the MICA connection and of a checker on a route | step 4 and step 2 |
 | How an element tree and a screen are joined under one observation | with the `elements` driver, step 7 |

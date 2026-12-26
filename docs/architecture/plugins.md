@@ -29,6 +29,7 @@ The launcher is a process of its own beside the core, in no box.
 - On a PC: the core starts every plugin through it, in the [PC sandbox](computers.md#the-pcs-own-sandbox), with its own files, no network, and a gateway socket of its own if its spec lists hosts. The PC sandbox connection asks it to open a box with the files the spec names.
 - Its box holds only what the launcher put there ([boxes](boxes.md#what-a-plugins-box-holds)); for the MICA connection that includes MICA's socket.
 - In a cluster: the host makes the Pod from the spec, each plugin a container of its own, started through a [wrapper](boxes.md#plugin-containers-in-a-cluster), and the plugins connect to the core. A changed set of plugins is a new Pod.
+- It refuses a brain that holds a model API's key on a machine where a device can [act outside a box](boxes.md#the-key-of-a-model-api). It checks when a body starts and when a device is added.
 
 A plugin sees no other plugin's files, memory or state.
 
