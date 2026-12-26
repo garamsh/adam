@@ -2,7 +2,7 @@
 
 Governs the boxes a body closes, the door to the network in each, where keys are, and what is not in a box.
 
-This is the accepted design for Adam v0.1.0. Nothing described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built.
 
 ## Current decisions
 
@@ -24,7 +24,7 @@ A **box** is something we close: nothing in it reaches a network except through 
 - Every plugin container starts through a small wrapper of ours. Without added rights it forbids IP sockets (seccomp) and abstract Unix sockets outside the container's own box (Landlock scoping, Linux 6.12 or later), then runs the plugin.
 - All that a plugin needs goes through its mounted sockets. The launcher holds the Pod's identity and gives each plugin container its own socket, on a volume that no other container mounts. What a plugin may reach is decided by its socket, and one that goes to the gateway by the network instead is refused.
 - A plugin that needs an IP network inside its own box cannot run in a cluster in v0.1.0.
-- None of this is tested. Until its cluster tests in [step 5](order.md#the-steps) pass ([adam#7](https://github.com/garamsh/adam/issues/7)), isolation between plugins is claimed for a PC only.
+- None of this is tested. Until its cluster tests in [step 3](order.md#the-steps) pass ([adam#4](https://github.com/garamsh/adam/issues/4)), isolation between plugins is claimed for a PC only.
 
 ### What a plugin's box holds
 
@@ -60,7 +60,7 @@ This rests on nothing the model can ask for reading the brain's process or its f
 
 The launcher refuses such a device and a brain with a key on one machine: it checks when a body starts and when a device is added.
 
-All cluster bots move to Adam in [the round that builds it](order.md#the-steps). The way a cluster swaps a model's key in at the gateway is then removed. sluice's other work stays: allowed hosts, records, the door of the computer, [write tokens](#a-yes-for-a-write-token), and keys that are not a model's.
+The cluster bots that work by commands move to Adam in [step 5](order.md#the-steps), the others in step 11. The present engines get their key at the gateway, so the way a cluster swaps a model's key in there stays until the last bot on such an engine has moved, and is removed then. sluice's other work stays: allowed hosts, records, the door of the computer, [write tokens](#a-yes-for-a-write-token), and keys that are not a model's.
 
 The host sets a limit on use, garam for the cluster bots, and the brain reports what it used, where the API tells it.
 
@@ -110,10 +110,10 @@ sluice cannot count use inside a tunnel, so the brain [reports it](#the-key-of-a
 
 ## Open questions
 
-- Where a person's key rests on a PC before the launcher gives it to the brain, so that no box can read it, and by which way it is given, on a PC and in a cluster: [step 2](order.md#the-steps).
+- Where a person's key rests on a PC before the launcher gives it to the brain, so that no box can read it: [step 2](order.md#the-steps). By which way it is given, on a PC and in a cluster: [step 1](order.md#the-steps).
 - Who stops a brain that is over the limit on use the host set, since sluice sees no use in a tunnel: [step 2](order.md#the-steps).
 - How the launcher learns of a device that is added, since devices register with the core, that it acts outside a box on this machine, and of the devices of another body there: [step 2](order.md#the-steps).
 - How a brain calls a model API on a machine where a device acts outside a box: before the first such device is attached.
-- Whether plugin containers in a cluster are isolated from each other: the tests of [step 5](order.md#the-steps).
+- Whether plugin containers in a cluster are isolated from each other: the tests of [step 3](order.md#the-steps).
 - How a device that speaks UDP or is found on a local network is reached: settled when the first phone or robot needs it, after v0.1.0.
-- The work sluice needs is in [steps 2 and 7](order.md#the-steps).
+- The work sluice needs is in [steps 2, 3, 6 and 12](order.md#the-steps).

@@ -2,7 +2,7 @@
 
 Governs what Adam is, what it is not, and how it stands to the other projects and contracts.
 
-This is the accepted design for Adam v0.1.0. Nothing described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built.
 
 ## Current decisions
 
@@ -52,7 +52,8 @@ Each project has one outer contract, for whoever uses it, and one inner contract
 - One contract for everything was rejected: a computer is reached over a network by several clients with tokens, and a plugin is a local child process that its body starts and confines. One contract would carry both sets of needs.
 - [ADR 0001](adr/0001-one-body-is-one-process-with-a-core-in-rust.md): one body, one process, and the languages.
 - Body and computer are not one repository: MICA serves people and programs that use no AI, and the two have their own release rhythms and security boundaries.
-- [ADR 0010](adr/0010-adam-trains-nothing-and-v1-covers-a-pc-agent.md): no training, and what v0.1.0 covers.
+- [ADR 0010](adr/0010-adam-trains-nothing-and-v1-covers-a-pc-agent.md): no training, and what the design covers.
+- [ADR 0017](adr/0017-the-first-version-runs-the-cluster-bots-on-commands-and-files.md): what v0.1.0 builds of it.
 - [ADR 0015](adr/0015-a-brain-that-calls-a-model-api-holds-its-key.md): the brain that calls a model API holds its key.
 - [ADR 0016](adr/0016-the-contracts-settle-only-after-an-llm-a-realtime-voice-api-and-a-simulated-arm-attach.md): what attaches before the contracts settle.
 - The owner decided the split of garam, Adam, MICA and sluice, plugins on a versioned contract, event-driven operation, devices the user turns on, MICA not being for AI only, Rust where speed needs it with Go elsewhere, and Adam being for agents with training elsewhere.

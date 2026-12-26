@@ -2,7 +2,7 @@
 
 Governs how a body uses computers: the MICA connection, the PC sandbox, the two kinds of computer and identity.
 
-This is the accepted design for Adam v0.1.0. Nothing described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built.
 
 The Computer contract, which is MICA's own for a person's program as much as for Adam, its devices and MICA's drivers are [MICA's design](https://github.com/garamsh/mica/blob/dev/docs/architecture/target.md).
 
@@ -16,9 +16,45 @@ A body reaches a MICA computer through a [connection](devices.md#connections) th
 - Both sides use the same outside standards: pixels of a named picture, evdev key codes with the text beside them, nanoseconds, PCM. So translating is renaming, not computing.
 - Frames are not copied. MICA hands its sealed, read-only slots as descriptors on its Unix socket; the connection hands the same descriptors on, and gives a slot back to MICA when Adam's last reader is done. This holds when the format is one that the kind lists; otherwise, and over a network where the picture must be decoded, the connection writes into slots of its own.
 - Drift is caught in this repository, since MICA knows nothing of Adam: the connection's tests run the `monitor`, `pointer` and other suites through the real connection against MICA's published fake, for the pinned MICA release and, every night, for its latest.
-- The cost is one more process on the path: expected about 10 µs each way from the [measurements](speed.md), and measured in [step 4](order.md#the-steps).
+- The cost is one more process on the path: expected about 10 µs each way from the [measurements](speed.md), and measured in [step 9](order.md#the-steps).
 
 A position is in pixels of a named observation. The computer converts, so scaling never reaches the brain.
+
+### Commands and files in v0.1.0
+
+Until MICA has its session, the MICA connection registers `command` and `files` only and uses MICA's node API v1: `exec`, and file read, write, patch, remove, list and search.
+
+What follows was read in MICA's source at commit `a9ba9847023499b5215c592aaf834fdb73860608`. The ways built on it have not been run. **Trying them on a real MICA computer is the first piece of work on this connection** ([step 3](order.md#the-steps)), before anything else of it is built.
+
+**A command outlives the connection.** MICA kills the process of an `exec` when nobody reads its output any more, and an `exec` cannot be attached to again. So the command does not run in the `exec`:
+
+1. The `exec` runs a small shell script. It makes a folder named by the action's repeat key and [sending number](core.md#open-actions-after-a-loss), and brings it to the disk. If the folder exists, the script ends and starts nothing.
+2. The script starts a supervisor in a session of its own, with no open descriptor of the `exec`, and ends. The `exec` ends with it.
+3. The supervisor writes down who it is. Then it makes the **start mark** in the folder: one name that only one can make, with the maker in it, brought to the disk. Only if it made the mark does it start the command, in a process group of its own, with the output going into the folder. If the mark is there, it ends.
+4. When the command ends, the supervisor writes the exit status to a new file and renames it, so that a status is there whole or not at all.
+
+- **Following it.** The connection reads the output and the status from the folder, from where it stopped, and does the same after a loss. A signal goes to the command's whole group.
+- **Is it alive?** The supervisor writes its process number, its start time and the computer's boot id. Only all three together count, since process numbers are used again.
+- **What the connection answers** when the core [asks for an open action](core.md#open-actions-after-a-loss), and how it finds out itself when an `exec` gave no clear answer:
+  1. If there is no folder, it makes the folder, so that an `exec` still on its way starts nothing.
+  2. If there is no status, it tries to make the start mark itself. If it made it, now or at an earlier asking, no supervisor can start the command any more, and the answer is "not started".
+  3. If the supervisor made it: a status is the end; a living supervisor is "running". With neither it looks for the status once more, since the supervisor may have ended just then, and only then answers "unknown", which makes the end `uncertain`.
+- **Where the folder is.** On a disk of the computer that stays over a restart, never on one in memory: with the folders gone, a repeat would run a command again. The random mark of the computer's [identity](devices.md#registration) is in the same place. The connection checks the place when it registers the computer and refuses one without it, or without `sh`, `setsid` and an `ln` that knows `-T`.
+- **While the computer cannot be reached** the action stays open. The connection registers a computer only when it can reach it, so the core asks when there can be an answer. After [15 minutes](core.md#open-actions-after-a-loss) the end is `uncertain`, and the core takes the computer out. The command may still run. When the computer is back, the core asks once more, before it sends anything new there, and the brain hears what came of it.
+- **A disk set back to an older state** has the same mark but has lost newer folders. The core then writes `uncertain` for every action it had heard of. One gap is left: a command that ran and of which nothing had been heard before the disk was set back. Whoever sets a disk back stops the body first.
+- **When it is deleted.** Not before the core has [let go of the end](core.md#open-actions-after-a-loss). After that the output stays for the model for 7 days, or until all of them hold more than 1 GB, the oldest first. The folder itself stays, empty, for the 7 days, against an `exec` that comes very late.
+- **While nobody is connected** MICA does not count the computer as in use, and may pause it with the command in it. The command then stands still and goes on at the next call. It is not lost, but it takes longer.
+- The end of the action names the path of the output. What a command reports is the guest's word, not proof.
+
+**A file changes only from the content the brain saw.**
+
+- To change a file the connection sends MICA's `patch` with the digest of the old and of the new content. A repeat finds the new content and succeeds; a file with any other content is refused.
+- `patch` opens only a file that exists, and MICA's whole-file write replaces whatever is there. So **a new file** is written whole under a temporary name in the same folder, made from the repeat key, and an `exec` then gives it its real name by a hard link and removes the temporary one. The link is made with `ln -T`, which fails if the name exists, also when it is a folder; without `-T` it would be made inside that folder. A temporary file left by a crash is removed when the action is asked for or sent again, or its key is settled. When the name exists, the digest decides: the wanted content is `done`, any other is refused.
+- To remove a file, an `exec` compares its digest and removes it. A program in the computer could change the file between the two. The same small gap is in `patch`, which keeps out only other calls of MICA.
+- A new file and each new folder on its path get the user that commands run as. Without a named owner MICA gives them to root, and a new folder is closed to all others.
+- MICA refuses to read or patch a path that passes a symbolic link. The connection answers with where the link leads. The [PC sandbox](#the-pcs-own-sandbox) does the same, so that a brain meets one rule.
+
+The node API wakes a sleeping computer at each call, so the refusal as `asleep` ([failure](failure.md)) comes with the session. In the next version `process` replaces `exec` and the folder. The kinds do not change.
 
 ### A person at the computer
 
@@ -45,7 +81,7 @@ Wherever a person signed in, in a MICA computer as on a PC, a captured engine al
 - A light computer without a VM: bubblewrap on Linux, Seatbelt on macOS. It cannot sleep: there is no VM to keep, and an idle sandbox is ended and started again.
 - It is Adam's default computer and lives in this repository, so Adam alone runs on a PC.
 - It starts from garam's `hostworkspace`.
-- It is a [connection](devices.md#connections) that registers `command` and `files`. It does not serve MICA's Computer contract and needs no protocol of its own on the wire. It asks the [launcher](plugins.md#launcher) to open a box with the files the spec names.
+- It is a [connection](devices.md#connections) that registers `command` and `files`. It does not serve MICA's Computer contract and needs no protocol of its own on the wire. It asks the [launcher](plugins.md#launcher) to open a box with the files the spec names, one for each command, under the action's repeat key. The launcher goes by the same steps as above, with the folder on the PC's disk, a supervisor in the box and the same start mark. So a command outlives the connection and the launcher here too, and is not started twice.
 - It is [contained](core.md#lasting-actions) only with a folder made for the agent. It registers an identity that the launcher makes when it makes that folder. A person's own folder has none, so it is never contained.
 - The [approval checker](core.md#lasting-actions) is off until it is turned on: by one line in the body's spec, or by one option of the command line on a PC. With it on and a person's own folder, the command line asks once for a hold with patterns.
 
@@ -67,6 +103,6 @@ Wherever a person signed in, in a MICA computer as on a PC, a captured engine al
 
 ## Open questions
 
-- How an element tree and a screen are joined under one observation is answered with the `elements` driver ([step 7](order.md#the-steps)).
+- How an element tree and a screen are joined under one observation is answered with the `elements` driver ([step 12](order.md#the-steps)).
 - The macOS sandbox has not been tried.
-- How the cluster's RBAC tells the roles person and agent apart when there is no policy server: the role is asked for as a resource of its own at `acquire`, and the exact names are settled in [step 1](order.md#the-steps).
+- How the cluster's RBAC tells the roles person and agent apart when there is no policy server: the role is asked for as a resource of its own at `acquire`, and the exact names are settled in [step 8](order.md#the-steps).

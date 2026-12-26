@@ -2,7 +2,7 @@
 
 Governs what a plugin is: manifest, roles, the launcher, brains, memory and the languages they are written in.
 
-This is the accepted design for Adam v0.1.0. Nothing described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built.
 
 ## Current decisions
 
@@ -33,13 +33,30 @@ The launcher is a process of its own beside the core, in no box.
 
 A plugin sees no other plugin's files, memory or state.
 
+What the core and the launcher say to each other is a protobuf contract of its own, over a Unix socket. It is internal: both ends are in this repository and are released together, so it carries no promise to others. It has these parts:
+
+| Call or event | From | Meaning |
+|---|---|---|
+| start a plugin | core | which program by digest, its files, its door, its limits. The core's sockets, the settings and a model API's key reach the plugin as inherited descriptors |
+| end a plugin | core | a request to stop, then `SIGKILL` to all its processes after the time the call gives |
+| ended | launcher | which plugin, with its exit status or signal, or that its box was lost |
+| open a box | PC sandbox connection | a box for one command under a name, the repeat key and sending number, with files the spec names. A name is opened once; a second time is refused as "exists", until the box is forgotten |
+| signal, look at, forget a box | PC sandbox connection | by its name: signal its processes; running, ended with its exit status, not started, or unknown; delete what is kept of it |
+| list | core, PC sandbox connection | what runs, asked for after a restart of either side |
+
+- **The core decides, the launcher does.** The core notices that a plugin hangs, by its heartbeat, and asks for its end; it also decides when to start it again. The launcher kills and reports.
+- **The name of a box is on the disk before anything of the box is started**, and its exit status before it is told. The command starts only behind the [start mark](computers.md#commands-and-files-in-v010).
+- So a launcher that died at any moment and is asked for a name finds out like the MICA connection: it takes the name if it is not there, and the mark if it is free, and then answers "not started", which is final. If the supervisor has the mark, the answer is "running", the end, or "unknown". It never opens a box again whose name it knows.
+- In a cluster the launcher runs in the body's Pod, and the [wrapper](boxes.md#plugin-containers-in-a-cluster) in each plugin container starts and kills the plugin when the launcher says so. The calls are the same, without those for a box.
+
 ### Brains
 
 - Exactly one brain holds each device at a time. Others watch, and send `propose` to the holder. The holder, or the host above the body, may `hand over`, only to a brain that is on that route. A `hand over` ends the approvals that name the old holder.
 - An action that the kind marks as needing no hold, such as `recall` or reading a file, a watching brain may send too.
 - A brain that calls a model API holds [that API's key](boxes.md#the-key-of-a-model-api), and so has no tool of its own that runs commands or reads files.
 - Give a brain's door model hosts only. Any other host in it is a hand that no checker sees.
-- A brain's working state is an opaque blob of any size that the core stores and gives back.
+- A brain's working state is opaque and of any size. The core [stores it](core.md#inputs-and-the-brains-state) and gives it back.
+- How the brain for LLM APIs works is in [its own document](brain.md).
 - A brain that says nothing is normal, and the body never waits for it.
 - A brain outside the computer has no hands but the ones it is given through the core.
 
@@ -61,12 +78,16 @@ Long-term memory belongs to the body, not to a brain. It is a device of the kind
 
 ### Languages
 
+The rule: what every event passes, and a connection that itself handles a stream of frames, sound or timed targets, is in Rust. What waits on the network, or starts processes and passes their text on, is in Go.
+
 | Part | Language | Why |
 |---|---|---|
 | Adam core, the plugin SDK's transport | Rust | every event passes it; no garbage collector, so its worst case is ours to control |
-| MICA connection, rules checker | Rust | on the path of every frame, or of every checked action |
-| Brain plugins for LLM APIs, Claude Code and Codex; PC sandbox and approval checker; MCP and A2A edges | Go | they wait on the network, and code to start from exists in Go |
-| Plugin SDKs | Rust, Go, Python | Python because control and speech models live there |
+| MICA connection; later the browser connection and any that carries frames or sound; the simulated arm and the fake sound devices | Rust | on the path of every frame, sample or target |
+| Rules checker | Rust | on the path of every checked action |
+| Brain plugins for LLM APIs, realtime APIs, Claude Code and Codex; the tool server connection; MCP and A2A edges | Go | they wait on the network, and libraries exist in Go |
+| Launcher, PC sandbox, approval checker, command line | Go | they start processes, pass text on or ask a person, and garam's PC sandbox to start from is in Go |
+| Plugin SDKs | Rust and Go; Python later | the transport and the receiver's check are written once, in Rust; Go and Python bind to them. Python because control and speech models live there |
 
 MICA's languages are in [its document](https://github.com/garamsh/mica/blob/dev/docs/architecture/target.md).
 
@@ -83,4 +104,4 @@ MICA's languages are in [its document](https://github.com/garamsh/mica/blob/dev/
 
 ## Open questions
 
-- How long Claude Code itself lets a permission question wait was not checked. The brain plugin of [step 5](order.md#the-steps) has to find out.
+- How long Claude Code itself lets a permission question wait was not checked. The brain plugin of [step 10](order.md#the-steps) has to find out.

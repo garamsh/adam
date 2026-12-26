@@ -30,7 +30,7 @@ Structural rules that read the same whatever the unit is, so no candidate under 
 
 ## Index
 
-The design of Adam v0.1.0 is accepted and nothing is built.
+The design of Adam is accepted and nothing is built. v0.1.0 builds [a part of it](order.md#what-v010-builds).
 
 Responsibility documents:
 
@@ -41,10 +41,12 @@ Responsibility documents:
 - [body-contract.md](body-contract.md): the contract between a host and a body, and the adapters at its edge.
 - [computers.md](computers.md): the MICA connection, the PC sandbox, the two kinds of computer and identity.
 - [boxes.md](boxes.md): boxes and their door, keys, what is not in a box.
-- [failure.md](failure.md): sleep, wake and failure.
+- [failure.md](failure.md): sleep, wake and failure, and the stability tests that block a release.
+- [brain.md](brain.md): how the LLM brain works: long conversations, edits, retries, tools, resuming, tool servers.
+- [comparison.md](comparison.md): how Adam is compared with Claude Code, and when a bot may move.
 - [speed.md](speed.md): targets, what was measured, how it is measured.
 - [compatibility.md](compatibility.md): what attaches later and how the contracts change.
-- [order.md](order.md): what moves from where, steps 0 to 8, the trial before the contracts settle, open points.
+- [order.md](order.md): what v0.1.0 builds, what moves from where, the steps, what blocks a release, the trial before the contracts settle, open points.
 
 ADRs:
 
@@ -64,6 +66,8 @@ ADRs:
 - [0014](adr/0014-a-contracts-name-carries-its-stage-and-the-target-called-v1-0-0-is-adam-v0-1-0.md): a contract's name carries its stage, and the target called v1.0.0 is Adam v0.1.0.
 - [0015](adr/0015-a-brain-that-calls-a-model-api-holds-its-key.md): a brain that calls a model API holds its key. It supersedes 0012 for such a key.
 - [0016](adr/0016-the-contracts-settle-only-after-an-llm-a-realtime-voice-api-and-a-simulated-arm-attach.md): the contracts settle only after an LLM, a realtime voice API and a simulated arm attach.
+- [0017](adr/0017-the-first-version-runs-the-cluster-bots-on-commands-and-files.md): the first version runs the cluster bots on commands and files. It narrows 0010 and 0014 and moves the trial of 0016.
+- [0018](adr/0018-an-action-that-is-not-safe-to-repeat-is-written-down-before-it-is-sent.md): an action that is not safe to repeat is written down before it is sent. It widens the journal of 0005.
 
 Evidence, the reports the design rests on. They record what was known on their date and are not kept current:
 
