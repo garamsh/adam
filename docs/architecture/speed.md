@@ -40,7 +40,7 @@ The raw results and every table are in the [fast-path report](evidence/fast-path
 
 - Every loop is one OpenTelemetry trace with a span per part.
 - A benchmark with an empty brain runs in CI to catch regressions, and on a fixed machine for the numbers.
-- The whole path is measured when Adam first uses a MICA computer: that measurement ends [step 9](order.md#the-steps).
+- The whole path is measured when Adam first works the screen of a MICA computer: that measurement ends [step 9](order.md#the-steps).
 
 ## Rationale
 
