@@ -44,6 +44,7 @@ What this shape does badly: a brain must know a kind to use it. A brain made for
 - An unknown field is ignored in an observation and refused in an action, by checkers and receivers alike.
 - A kind of device has a major and a minor version; a registration states the exact one, and a route whose checker does not know it refuses.
 - Each capability has its own version.
+- **What a peer supports, it says first.** The Plugin contract's first message each way, and the Body contract's `GetInfo`, name the contract and the additions to it that the side understands. A side sends what a later release added only when the other named it.
 - A black-box conformance suite is published for each contract, with a fake of the other side.
 
 | Name | What may change |
@@ -91,4 +92,4 @@ The rule of two production implementations before a stable v1 ([interfaces.md](.
 
 ## Open questions
 
-- How a caller learns which elements a peer supports in the Plugin and Body contracts is not decided: [step 1](order.md#the-steps).
+None.

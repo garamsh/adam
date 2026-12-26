@@ -1,0 +1,95 @@
+syntax = "proto3";
+
+package adam.core.v1alpha1;
+
+// The exact version of a kind.
+message KindVersion {
+  // As in KindRule.name.
+  string name = 1;
+  // As in KindRule.minor.
+  uint32 minor = 2;
+  // SHA-256 of the kind's package, 32 bytes.
+  bytes digest = 3;
+}
+
+// Which thing is behind a unit. Two identities are the same when both parts are equal.
+message Identity {
+  // The thing's own, such as a computer's UID. Empty where it has none, as a person's own folder.
+  // A unit without it is never contained.
+  string own = 1;
+  // At least 16 random bytes. The connection makes them once and keeps them on the disk that holds
+  // the thing's memory of past actions. Empty where it has no such memory: then no end of the unit
+  // can be looked up.
+  bytes mark = 2;
+}
+
+// What a device can be asked at once, and what it does when nobody is at the other end.
+message DeviceLimits {
+  // Longest time without a fresh command while it moves. 0: it does not move.
+  uint64 watchdog_ms = 1;
+  // What the device does then, in the kind's words.
+  string neutral = 2;
+  // It has to be armed again afterwards.
+  bool must_rearm = 3;
+  // Most open actions on it. 0: 64. The core refuses one more as REFUSAL_TOO_MANY_OPEN.
+  uint32 max_open_actions = 4;
+}
+
+// One device as a brain and a host see it.
+message Device {
+  // Lives for one run of the core and is never given out twice. 0 is no device.
+  uint64 number = 1;
+  // `<connection>.<device>`, or `<connection>.<unit>.<device>`. Does not change.
+  string name = 2;
+  // The unit it belongs to: the name without its last part.
+  string unit = 3;
+  // Its kind.
+  KindVersion kind = 4;
+  // The kind's values message, serialized.
+  bytes values = 5;
+  // Its limits.
+  DeviceLimits limits = 6;
+  // Action types lasting on this device beyond what the kind says.
+  repeated string more_lasting = 7;
+  // Name of the device it is seen on, as a pointer on a monitor.
+  string seen_on = 8;
+  // The present epoch. An action with an older one is refused.
+  uint64 epoch = 9;
+  // The connection reaches the unit, and the core has its answers about open actions. While false, a
+  // new action is refused as REFUSAL_AWAY.
+  bool reachable = 10;
+}
+
+// One event of a stream of a device.
+message StreamEvent {
+  // Number of the device.
+  uint64 device_number = 1;
+  // The kind's name for the stream.
+  string stream = 2;
+  // One more with each event of this stream. A reader sees a gap from it.
+  uint64 sequence = 3;
+  // When it happened.
+  int64 happened_ns = 4;
+  // When the core got it. Set by the core.
+  int64 arrived_ns = 5;
+  // Name of the clock `happened_ns` is on. Empty: the body's.
+  string clock = 6;
+  // Raised when what was seen before no longer holds: a resize, a wake.
+  uint64 generation = 7;
+  // The actions and inputs that led to it, where known: a repeat key, or `input:<number>`.
+  repeated string causes = 8;
+  // From the spec. Set by the core; a connection's word on it is dropped.
+  Trust trust = 9;
+  // The kind's message for the stream, serialized.
+  bytes data = 10;
+}
+
+// Whether what a stream brings may be an instruction. The spec says it, never a connection.
+enum Trust {
+  // Not said. Counts as untrusted.
+  TRUST_UNSPECIFIED = 0;
+  // Named in the spec's list of trusted streams.
+  TRUST_TRUSTED = 1;
+  // Everything else, the output of commands always.
+  TRUST_UNTRUSTED = 2;
+}

@@ -1,0 +1,46 @@
+//! Makes the Rust types and a descriptor set from the .proto files in `proto/`.
+
+use std::error::Error;
+use std::path::{Path, PathBuf};
+use std::{env, fs};
+
+use prost::Message;
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let root = Path::new(&env::var("CARGO_MANIFEST_DIR")?).join("../../proto");
+    println!("cargo::rerun-if-changed={}", root.display());
+
+    let mut files = Vec::new();
+    collect(&root, &mut files)?;
+    files.sort();
+    let mut compiler = protox::Compiler::new([&root])?;
+    compiler.include_imports(true).open_files(files)?;
+
+    let out = PathBuf::from(env::var("OUT_DIR")?);
+    // Encoded by protox itself, since prost's types drop the options of our own.
+    fs::write(
+        out.join("contract.binpb"),
+        compiler.encode_file_descriptor_set(),
+    )?;
+
+    let set = prost_types::FileDescriptorSet::decode(
+        compiler.file_descriptor_set().encode_to_vec().as_slice(),
+    )?;
+    tonic_prost_build::configure()
+        .bytes(".")
+        .include_file("contract.rs")
+        .compile_fds(set)?;
+    Ok(())
+}
+
+fn collect(folder: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            collect(&path, files)?;
+        } else if path.extension().is_some_and(|e| e == "proto") {
+            files.push(path);
+        }
+    }
+    Ok(())
+}

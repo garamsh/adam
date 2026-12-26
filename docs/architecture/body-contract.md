@@ -2,7 +2,7 @@
 
 Governs the outer contract of Adam, between a host (garam or any other) and one body, and the adapters at that edge.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`, and nothing speaks them yet.
 
 ## Current decisions
 
@@ -20,6 +20,9 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 - An answer to an `ask` records who gave it.
 - A yes for a write token goes to the host, which tells [sluice](boxes.md#a-yes-for-a-write-token); it does not pass this contract.
 - garam sends work as input, and reads speech, results and the [use](boxes.md#the-key-of-a-model-api) a brain reports as events.
+- Every call can be sent again without harm, so a caller that got no answer sends it again.
+- The spec crosses the contract as bytes, so that the core sees a field it does not know and refuses it.
+- Whoever started the body asks for its status every 5 s. The core answers from its own loop, so one that gives no answer for 15 s hangs and is started again.
 - MCP, A2A and ACP are adapters at this edge, never the inside.
 - The contract has one server, Adam's core. This is an exception to the rule of two production implementations. In its place v0.1.0 has two independent production callers (the command line and garam), a fake server that passes the conformance suite, and a suite that is black-box. MICA's Computer contract has the same exception.
 
@@ -30,5 +33,4 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 
 ## Open questions
 
-- The exact fields: [step 1](order.md#the-steps).
 - An [output that flows](core.md#an-output-that-flows) to a device the host attached. The contract lets a host attach a speaker and names nothing that goes to it. It lacks the way there for pieces, for a cut-off that does not wait behind queued sound, and the way back for how far the output got: [step 6](order.md#the-steps), tried when the command line attaches the [fake sound devices](order.md#the-trial-before-the-contracts-settle).

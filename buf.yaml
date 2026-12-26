@@ -1,0 +1,21 @@
+version: v2
+modules:
+  - path: proto
+lint:
+  use:
+    - STANDARD
+    - COMMENT_ENUM
+    - COMMENT_ENUM_VALUE
+    - COMMENT_FIELD
+    - COMMENT_MESSAGE
+    - COMMENT_RPC
+    - COMMENT_SERVICE
+  # The members of a `oneof message` or `oneof request` that only lists the messages of a socket. The
+  # message of each says what it is.
+  ignore_only:
+    COMMENT_FIELD:
+      - proto/adam/plugin/v1alpha1/plugin.proto
+      - proto/adam/launcher/v1alpha1/launcher.proto
+breaking:
+  use:
+    - FILE

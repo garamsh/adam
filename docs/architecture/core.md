@@ -2,7 +2,7 @@
 
 Governs the core of a body: events, delivery classes, time, actions, routes and checkers, approvals, the journal and stop.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`, and nothing speaks them yet.
 
 ## Current decisions
 
@@ -49,6 +49,9 @@ An action has two parts.
 
 - An epoch belongs to one output: new input that cuts off speech voids the speech, not the work of a slower brain on another device.
 - The answer is accepted, `held` or refused, then progress, then one end: done (with what was really applied), failed, cancelled, expired, `gone` or `uncertain`.
+- The content travels as the exact bytes the brain made, so what a checker sees and what is sent are the same.
+- **A repeat key names one action for good**, also in the folders of a computer. It begins with a prefix the core gives the brain: random, made with the brain's empty state and kept as long as that state. So a body with a new state, or a second body on the same computer, never meets a folder an older one left under the same key.
+- An action the core refuses was not sent and is not open. It has no end, and its key may be used again. What the receiver refuses has an end: `failed`, `expired`, `cancelled` for an old epoch, or `gone`.
 - An `uncertain` action is never repeated. The brain looks again.
 - `uncertain` is an end like the others, so it is written last: only when [nobody can tell](#open-actions-after-a-loss) how the action ended. A report that comes after it is kept as an event and changes no end.
 
@@ -160,12 +163,12 @@ An action is open when it has an intent, or was accepted, and has no end. The co
 - **`uncertain` for want of an answer is asked about once more.** When it was written because time ran out, the command may still run. The core keeps such a key and asks again when the unit registers. The brain gets the answer as an input: ended, with the end; running, and later its end; or not started. The end that was written stays `uncertain`. The key is dropped when the end is known, when the answer is "not started" or "unknown", or when the unit comes back with another identity.
 - A connection says when it does not reach a unit. When the time is over, the core takes the unit out, and the connection registers it again when it reaches it. So the asking comes before any new action.
 - **A brain asks the core for an end by its repeat key.** The answer is the end, still running, not started, or not known yet while the core itself still asks. "Not started" means that no intent is on the disk or that the connection said so. For an action type that is safe to repeat it may be said of one that did run.
-- The core keeps an end until the brain's state holds it. Then the key is settled: the core tells the connection, which may forget the key. **A brain never asks for a settled key and never sends under one**, since the core no longer knows it and would say "not started".
+- The core keeps an end until the brain's state holds it. Then the key is settled: the core tells the connection, which may forget the key, and tells it again after each registration until the connection has answered. A key that is to be [asked about once more](#open-actions-after-a-loss) is told only after that. **A brain never asks for a settled key and never sends under one**, since the core no longer knows it and would say "not started".
 
 ### Stop
 
 - **Cancel** stops one action. It may be refused or come too late.
-- **Halt** stops the body: queues are emptied, every device goes neutral (keys and buttons up, command groups signalled, motors as their driver defines), and it stays halted until `resume`. The core halts at once, then writes the state to the disk, and answers the caller only after that. A core that starts and finds it stays halted, and a caller without an answer halts again.
+- **Halt** stops the body: queues are emptied, every device goes neutral (keys and buttons up, command groups signalled, motors as their driver defines), and it stays halted until `resume`. The core halts at once, then writes the state to the disk, and answers the caller only after that. A core that starts and finds it stays halted, and a caller without an answer halts again. When a connection then says of an open action that it runs, the core stops it: the crash may have come before the halt reached it.
 - **Watchdog in the device**: a lease that is not renewed makes the device neutral by itself. It works with brain, core and network dead.
 - A software stop is not a safety-rated emergency stop. A machine that can hurt someone needs its own.
 
@@ -184,7 +187,6 @@ A person at the computer [takes precedence](computers.md#a-person-at-the-compute
 
 ## Open questions
 
-- The exact fields of events and actions: [step 1](order.md#the-steps).
 - What an [output that flows](#an-output-that-flows) lacks, and whether the proposal below closes it: [step 6](order.md#the-steps), by the [trial](order.md#the-trial-before-the-contracts-settle). The proposal, not decided:
   - One output is one long action. Its content opens it, and its repeat key names it.
   - Its pieces are of the class action: in order, never dropped, numbered under that key. The class `stream` is narrowed to what flows in, such as sound from a microphone and command output. The device says how much more it takes, and the brain waits.

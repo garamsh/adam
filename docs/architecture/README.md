@@ -30,7 +30,7 @@ Structural rules that read the same whatever the unit is, so no candidate under 
 
 ## Index
 
-The design of Adam is accepted and nothing is built. v0.1.0 builds [a part of it](order.md#what-v010-builds).
+The design of Adam is accepted. The contracts are defined in `proto/`, and nothing else is built. v0.1.0 builds [a part of it](order.md#what-v010-builds).
 
 Responsibility documents:
 

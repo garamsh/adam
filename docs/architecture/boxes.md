@@ -49,7 +49,7 @@ No key is in a body, plugin or computer: the box's sluice puts it in. There are 
 The process of a brain plugin that calls an LLM API or a realtime API holds that API's key. The brain, the computer and the outputs are apart, so the model has no way to read the inside of its own brain.
 
 - **Only that process holds it.** The key is not in another plugin's box, a child process, a crash dump, text that goes to the model, an error, a record, the journal, or a saved state, a brain's state blob and a checkpoint included.
-- The body's spec names the key and never contains it. Whoever starts the process gives it the key: the launcher on a PC, the host that makes the Pod in a cluster. It is not given by an environment variable or on a command line.
+- The body's spec names the key and never contains it. Whoever starts the process gives it the key: the launcher on a PC, the host that makes the Pod in a cluster. It is given as an open file that only this process inherits, never by an environment variable or on a command line. [Plugins](plugins.md#how-a-body-is-started) says how it gets to the launcher or the wrapper.
 - The plugin checks the model before it calls: one that the body's spec does not list is refused without a request.
 - That no other plugin reaches the key is claimed for a PC only until the [cluster's tests](#plugin-containers-in-a-cluster) pass.
 
@@ -110,9 +110,9 @@ sluice cannot count use inside a tunnel, so the brain [reports it](#the-key-of-a
 
 ## Open questions
 
-- Where a person's key rests on a PC before the launcher gives it to the brain, so that no box can read it: [step 2](order.md#the-steps). By which way it is given, on a PC and in a cluster: [step 1](order.md#the-steps).
+- Where a person's key rests on a PC before the launcher gives it to the brain, so that no box can read it: [step 2](order.md#the-steps).
 - Who stops a brain that is over the limit on use the host set, since sluice sees no use in a tunnel: [step 2](order.md#the-steps).
-- How the launcher learns of a device that is added, since devices register with the core, that it acts outside a box on this machine, and of the devices of another body there: [step 2](order.md#the-steps).
+- How the launcher learns of the devices of another body on its machine: [step 2](order.md#the-steps). For those of its own body, a registration says where the unit acts, the spec can say it too, and the core asks the launcher with the wider of the two before it answers the registration.
 - How a brain calls a model API on a machine where a device acts outside a box: before the first such device is attached.
 - Whether plugin containers in a cluster are isolated from each other: the tests of [step 3](order.md#the-steps).
 - How a device that speaks UDP or is found on a local network is reached: settled when the first phone or robot needs it, after v0.1.0.

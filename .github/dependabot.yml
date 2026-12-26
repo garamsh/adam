@@ -1,5 +1,4 @@
-# GitHub reads this file from the default branch. Each language's ecosystem joins with its first
-# manifest.
+# GitHub reads this file from the default branch.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -13,4 +12,38 @@ updates:
     # One pull request a week: each run is billed.
     groups:
       actions:
+        patterns: ["*"]
+  - package-ecosystem: gomod
+    directories:
+      - /
+      - /tools
+    target-branch: dev
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+    groups:
+      go:
+        patterns: ["*"]
+  - package-ecosystem: cargo
+    directories:
+      - /
+    target-branch: dev
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+    groups:
+      crates:
+        patterns: ["*"]
+  - package-ecosystem: rust-toolchain
+    directories:
+      - /
+    target-branch: dev
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+    groups:
+      rust:
         patterns: ["*"]

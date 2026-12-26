@@ -1,0 +1,794 @@
+syntax = "proto3";
+
+// The Plugin contract: what the core and one plugin say to each other.
+//
+// Framing. Each message is a length of 4 bytes, big-endian, and that many bytes of protobuf. At most
+// 16 MiB. A longer frame, or one that is not a message, ends the connection. On the main socket the
+// core sends CoreToPlugin and the plugin PluginToCore. On the halt socket the core sends
+// HaltToPlugin and the plugin HaltToCore. Both sides always go on reading: a plugin that does not is
+// ended.
+//
+// Start. The plugin sends Hello, and the core answers Welcome or HelloRefused.
+//
+// A connection then sends RegisterUnit for each unit it reaches. The core answers UnitRegistered or
+// UnitRefused. After UnitRegistered it asks for the unit's open actions (AskOpen), and only when all
+// are answered, or 30 s are over, it sends the unit a new Act.
+//
+// A brain then gets, in this order: BrainStart, its state (StateSnapshot, StateRecord), BodyState,
+// DeviceList, the latest StreamEvent of each state stream of its devices, every Input and ActionEnd
+// that its state does not hold, and CaughtUp. After that everything comes as it happens.
+//
+// An action. The brain sends SendAction. The core checks it and answers ActionAccepted or
+// ActionRefused. Before Act leaves the core, the intent is on the disk, unless the kind says that
+// the action is safe to repeat and not lasting. The connection's receiver checks the action and
+// reports Running, OutputPiece and one End (ActionReport). The core stores the end before it sends ActionEnd. The
+// brain names the key as settled in the record that holds the end (StateWrite.settled_keys). The
+// core then tells the connection to forget it (ForgetActions).
+//
+// Unknown fields. Refused in ActionContent.arguments, ignored everywhere else. A side sends what a
+// later release added only when the other named its feature (Hello.features, Welcome.features).
+package adam.plugin.v1alpha1;
+
+import "adam/core/v1alpha1/action.proto";
+import "adam/core/v1alpha1/device.proto";
+import "adam/core/v1alpha1/use.proto";
+import "adam/text/v1alpha1/text.proto";
+
+// Main socket, plugin to core.
+message PluginToCore {
+  oneof message {
+    Hello hello = 1;
+    Pong pong = 2;
+
+    RegisterUnit register_unit = 10;
+    UnitReach unit_reach = 11;
+    WithdrawUnit withdraw_unit = 12;
+    StreamPiece stream_piece = 13;
+    OpenAnswer open_answer = 14;
+    ActionReport action_report = 15;
+    ActionsForgotten actions_forgotten = 16;
+
+    SendAction send_action = 30;
+    CancelAction cancel_action = 31;
+    AskAction ask_action = 32;
+    StateWrite state_write = 33;
+    BrainReport brain_report = 34;
+    ModelUseReport model_use_report = 35;
+  }
+}
+
+// Main socket, core to plugin.
+message CoreToPlugin {
+  oneof message {
+    Welcome welcome = 1;
+    HelloRefused hello_refused = 2;
+    Ping ping = 3;
+
+    UnitRegistered unit_registered = 10;
+    UnitRefused unit_refused = 11;
+    UnitTakenOut unit_taken_out = 12;
+    AskOpen ask_open = 13;
+    Act act = 14;
+    CancelSending cancel_sending = 15;
+    FollowOutput follow_output = 16;
+    ForgetActions forget_actions = 17;
+
+    BrainStart brain_start = 30;
+    StateSnapshot state_snapshot = 31;
+    StateRecord state_record = 32;
+    BodyState body_state = 33;
+    DeviceList device_list = 34;
+    adam.core.v1alpha1.StreamEvent stream_event = 35;
+    Input input = 36;
+    CaughtUp caught_up = 37;
+    ActionAccepted action_accepted = 38;
+    ActionRefused action_refused = 39;
+    ActionState action_state = 40;
+    ActionOutput action_output = 41;
+    ActionEnd action_end = 42;
+    StateStored state_stored = 43;
+    StateRefused state_refused = 44;
+  }
+}
+
+// Halt socket, core to plugin.
+message HaltToPlugin {
+  oneof message {
+    Halt halt = 1;
+    Release release = 2;
+  }
+}
+
+// Halt socket, plugin to core.
+message HaltToCore {
+  oneof message {
+    HaltDone halt_done = 1;
+    RequestHalt request_halt = 2;
+  }
+}
+
+// Every role.
+
+// Plugin, first message, within 10 s of its start.
+message Hello {
+  // `adam.plugin.v1alpha1`. The core refuses a contract it does not speak.
+  string contract = 1;
+  // The plugin's own name and version, for logs.
+  string program = 2;
+  // Version of the program.
+  string version = 3;
+  // What it is. Has to be the role the spec gives it.
+  Role role = 4;
+  // A connection: the kinds it may register. A brain: the kinds it can use; it is not given a device
+  // of another. The same major name, and for a brain the highest minor it knows.
+  repeated adam.core.v1alpha1.KindVersion kinds = 5;
+  // Names of additions to this contract that it understands. None in the first release.
+  repeated string features = 6;
+}
+
+// What a plugin is.
+enum Role {
+  // Refused.
+  ROLE_UNSPECIFIED = 0;
+  // Joins something outside and registers its devices.
+  ROLE_CONNECTION = 1;
+  // Takes observations and gives actions.
+  ROLE_BRAIN = 2;
+}
+
+// Core, answer to a Hello it takes.
+message Welcome {
+  // Names this run of the core. In every envelope. Another run's is refused.
+  string run_id = 1;
+  // The body's clock now.
+  int64 now_ns = 2;
+  // A Ping comes this often. 2 s.
+  uint32 ping_every_ms = 3;
+  // After this long without a Pong the core has the plugin ended. After this long without a Ping the
+  // plugin takes the core as lost: it makes its devices neutral and ends. 8 s.
+  uint32 lost_after_ms = 4;
+  // As in Hello.features, of the core.
+  repeated string features = 5;
+}
+
+// Core, answer to a Hello it does not take. It then closes the sockets.
+message HelloRefused {
+  // One plain sentence.
+  string reason = 1;
+}
+
+// Core, every Welcome.ping_every_ms. It renews the leases of a connection's devices.
+message Ping {
+  // One more each time.
+  uint64 number = 1;
+  // The body's clock now.
+  int64 now_ns = 2;
+}
+
+// Plugin, at once, from the loop that does its work and not from a thread of its own, so that a
+// plugin that hangs does not answer.
+message Pong {
+  // Of the Ping.
+  uint64 number = 1;
+}
+
+// Core, on the halt socket, for a halt of the body. Never behind anything else. Every device of the
+// connection now has this epoch: the plugin drops each Act with an older one, also when it comes
+// later on the main socket, and ends it `cancelled` with END_REASON_HALT. It stops what the kind
+// says a halt stops and reports those ends on the main socket. It answers HaltDone.
+// A brain ends its model call at once. The halt also reaches it as an Input, which it writes down.
+// There is no message for `resume`: the core sends no action until then.
+message Halt {
+  // The new epoch. Higher than every one before it in this run.
+  uint64 epoch = 1;
+}
+
+// Core, on the halt socket: the brain that held these devices is gone. They have this epoch now and
+// go neutral as their kind says. An Act for them with an older epoch that has not started is dropped
+// and reported as NotStarted, not as cancelled: the brain still wants it, and sends it again when it
+// is back. What runs goes on where the kind says so. Answered by HaltDone.
+message Release {
+  // Numbers of the devices.
+  repeated uint64 device_numbers = 1;
+  // Their new epoch.
+  uint64 epoch = 2;
+}
+
+// Plugin, on the halt socket, when every device has been told to stop. It does not wait until all
+// have stopped.
+message HaltDone {
+  // Of the Halt or Release.
+  uint64 epoch = 1;
+}
+
+// Plugin, on the halt socket, where the spec gives it the right to halt. The core halts the body.
+// Without the right the core ignores it and reports it.
+message RequestHalt {
+  // One plain sentence.
+  string reason = 1;
+}
+
+// Connections.
+
+// Connection, for a unit it can reach now and whose memory of past actions it has checked. With all
+// devices at once. Sent again for the same unit, it replaces the registration: all numbers are new.
+// The core checks the names, the kinds by digest and the values, and asks the launcher whether the
+// unit may be here (adam.launcher.v1alpha1.CheckUnit).
+message RegisterUnit {
+  // The plugin's name in the spec, or `<plugin>.<unit>` when it has several.
+  string unit = 1;
+  // Which thing it is.
+  adam.core.v1alpha1.Identity identity = 2;
+  // Its devices.
+  repeated DeviceOffer devices = 3;
+  // Where its actions have their effect.
+  Reach reach = 4;
+}
+
+// Where the actions of a unit have their effect.
+enum Reach {
+  // Refused.
+  REACH_UNSPECIFIED = 0;
+  // Only in a box, or a computer with a kernel of its own, on this machine.
+  REACH_IN_BOX = 1;
+  // On another machine or a server.
+  REACH_ELSEWHERE = 2;
+  // On this machine and in no box. Refused beside a brain that holds a key.
+  REACH_THIS_MACHINE = 3;
+}
+
+// One device of a registration.
+message DeviceOffer {
+  // `<unit>.<device>`.
+  string name = 1;
+  // Its kind.
+  adam.core.v1alpha1.KindVersion kind = 2;
+  // The kind's values message, serialized.
+  bytes values = 3;
+  // Its limits.
+  adam.core.v1alpha1.DeviceLimits limits = 4;
+  // Action types lasting here beyond what the kind says. Never fewer.
+  repeated string more_lasting = 5;
+  // Name of the device it is seen on.
+  string seen_on = 6;
+  // Raised by a resize or a wake.
+  uint64 generation = 7;
+}
+
+// Core, when the registration holds. Followed by AskOpen.
+message UnitRegistered {
+  // Of the RegisterUnit.
+  string unit = 1;
+  // The numbers of its devices, in the order they were offered.
+  repeated uint64 device_numbers = 2;
+  // Their epoch.
+  uint64 epoch = 3;
+}
+
+// Core, when it does not. The connection may send another.
+message UnitRefused {
+  // Of the RegisterUnit.
+  string unit = 1;
+  // Why.
+  UnitRefusal refusal = 2;
+  // One plain sentence.
+  string reason = 3;
+}
+
+// Why a registration was refused.
+enum UnitRefusal {
+  // None of the below.
+  UNIT_REFUSAL_UNSPECIFIED = 0;
+  // A name outside the connection's own, or twice the same.
+  UNIT_REFUSAL_NAME = 1;
+  // A kind that is not known, or whose digest is not that of the package of its version.
+  UNIT_REFUSAL_KIND = 2;
+  // Values that the kind's message cannot hold.
+  UNIT_REFUSAL_VALUES = 3;
+  // It acts on this machine outside a box, and a brain here holds a key.
+  UNIT_REFUSAL_REACH = 4;
+}
+
+// Connection, when it stops or starts again to reach a registered unit. While away, the unit's
+// actions stay open and the core sends no new one. The connection goes on trying. When the unit is
+// back in time, the connection reports what it missed, by itself.
+message UnitReach {
+  // Which unit.
+  string unit = 1;
+  // Whether it is reached.
+  bool reachable = 2;
+}
+
+// Core, when the unit was away for longer than the spec allows, 15 minutes unless it says otherwise.
+// Its numbers are dead and its open actions `uncertain`. The connection registers it again when it
+// reaches it.
+message UnitTakenOut {
+  // Which unit.
+  string unit = 1;
+}
+
+// Connection, when the unit is gone for good or its set of devices ends. Its numbers are dead. Open
+// actions wait for a new registration for as long as after a loss.
+message WithdrawUnit {
+  // Which unit.
+  string unit = 1;
+  // One plain sentence.
+  string reason = 2;
+}
+
+// Connection, an event of a stream that belongs to a device and not to one action, such as the
+// tools of a server. The core sets `arrived_ns` and `trust` and sends it on as a StreamEvent.
+message StreamPiece {
+  // The event.
+  adam.core.v1alpha1.StreamEvent event = 1;
+}
+
+// Core, right after UnitRegistered, also when there is nothing to ask. Each entry is answered by one
+// OpenAnswer. Before the answers no new Act comes, but CancelSending and Halt may.
+message AskOpen {
+  // Which unit.
+  string unit = 1;
+  // Its actions without an end, and those whose end is `uncertain` only because time ran out. None of
+  // a type whose end cannot be looked up: those the core has ended `uncertain` by itself.
+  repeated OpenSending sendings = 2;
+}
+
+// One sending the core asks about.
+message OpenSending {
+  // The action's key.
+  string repeat_key = 1;
+  // The sending's number.
+  uint32 sending = 2;
+  // The device's name.
+  string device = 3;
+  // The action's type.
+  string type = 4;
+  // Where the core's knowledge of the output ends. When the answer is running, the connection sends
+  // the output from here on.
+  uint64 output_from = 5;
+}
+
+// Connection, one for each entry of AskOpen, in any order, within 30 s.
+message OpenAnswer {
+  // Of the OpenSending.
+  string repeat_key = 1;
+  // Of the OpenSending.
+  uint32 sending = 2;
+  // What it knows.
+  oneof answer {
+    // It ended.
+    adam.core.v1alpha1.End ended = 3;
+    // It runs. The end comes later as an ActionReport.
+    Running running = 4;
+    // It did not start, and the connection has made sure that this sending never can, also when its
+    // message or program is still on the way. Where it cannot make sure, it says unknown.
+    NotStarted not_started = 5;
+    // It cannot tell. The core writes `uncertain`.
+    Unknown unknown = 6;
+  }
+}
+
+// Says that something was not started.
+message NotStarted {}
+
+// Says that something cannot be known.
+message Unknown {}
+
+// Core, one action. The receiver's check comes before the connection's own code: a dead number is
+// `gone`, an epoch older than the last Halt `cancelled`, one older than the last Release NotStarted, a
+// time that is over `expired`, and a bad form, a value out of range or an unknown field `failed` with
+// END_REASON_INVALID. In all of these nothing starts.
+// Actions of one device come in the order they were sent; one that runs does not hold up the next.
+message Act {
+  // ActionContent, the exact bytes the brain sent.
+  bytes content = 1;
+  // What changes with each sending.
+  Envelope envelope = 2;
+}
+
+// The part of an action the core writes.
+message Envelope {
+  // The run that sent it.
+  string run_id = 1;
+  // The device.
+  uint64 device_number = 2;
+  // The device's epoch when it was sent.
+  uint64 epoch = 3;
+  // It may start until then.
+  int64 expires_ns = 4;
+  // The action's key.
+  string repeat_key = 5;
+  // The sending's number.
+  uint32 sending = 6;
+}
+
+// Core: stop this sending. The kind says how. The connection answers with the end, which says
+// whether the cancel came in time. For a sending it does not know it does nothing.
+//
+// A core that was killed during a halt starts halted. It sends this, with `halt`, for each sending of
+// which the connection answers that it runs.
+message CancelSending {
+  // The action's key.
+  string repeat_key = 1;
+  // The sending's number.
+  uint32 sending = 2;
+  // It is a halt that stops it. The end says END_REASON_HALT in place of END_REASON_CANCEL.
+  bool halt = 3;
+}
+
+// Core: send the output of a running or ended sending again from this offset, since a brain that was
+// started anew asked for it. The core keeps no output on the disk.
+message FollowOutput {
+  // The action's key.
+  string repeat_key = 1;
+  // The sending's number.
+  uint32 sending = 2;
+  // First byte wanted.
+  uint64 from_offset = 3;
+}
+
+// Connection, about one sending: Running at most once, any number of OutputPiece, and one End or
+// NotStarted. What it
+// tells it has on its own disk before, where it has one, so that it says the same after a loss. The
+// core notes on its disk that it heard Running or an OutputPiece, once, before it passes it on.
+message ActionReport {
+  // The action's key.
+  string repeat_key = 1;
+  // The sending's number.
+  uint32 sending = 2;
+  // What happened.
+  oneof report {
+    // It started. For an action type that ends at once it may be left out.
+    Running running = 3;
+    // A piece of output.
+    OutputPiece output = 4;
+    // It ended. All of its output that is sent at all is sent before.
+    adam.core.v1alpha1.End ended = 5;
+    // A Release came before it started, and it never can. The action has no end; the core tells the
+    // brain with an ActionState.
+    NotStarted not_started = 6;
+  }
+}
+
+// Says that a sending runs.
+message Running {
+  // The kind's message, serialized: ActionRule.running.
+  bytes detail = 1;
+}
+
+// A piece of a stream that belongs to one action.
+message OutputPiece {
+  // The kind's name for the stream.
+  string stream = 1;
+  // Offset of the first byte. A higher one than expected is a gap.
+  uint64 offset = 2;
+  // The kind's message for the stream, serialized.
+  bytes data = 3;
+}
+
+// Core, when the brain's state holds the ends of these actions, or the brain gave them up. Not for a
+// key the core still has to ask about. The core keeps the keys on its disk and sends them again
+// after a registration until they are answered. The connection may then delete what it kept.
+message ForgetActions {
+  // The keys, for all their sendings.
+  repeated string repeat_keys = 1;
+}
+
+// Connection, when it has noted that on its disk. For a key it never knew too.
+message ActionsForgotten {
+  // Of the ForgetActions.
+  repeated string repeat_keys = 1;
+}
+
+// Brains.
+
+// Core, right after Welcome.
+message BrainStart {
+  // Every repeat key of the brain starts with it. 12 random characters `[a-z0-9]` and `-`. The core
+  // makes it with the brain's empty state and keeps it as long as the state, so that a body with a
+  // new state never meets a folder an older one left on the same computer.
+  string key_prefix = 1;
+  // The number the next record has to have. 1 for an empty state.
+  uint64 next_record = 2;
+}
+
+// Core: the brain's snapshot. None when there is no snapshot.
+message StateSnapshot {
+  // The last record it stands for.
+  uint64 last_record = 1;
+  // A part of it.
+  StatePart part = 2;
+}
+
+// Core: one record after the snapshot, in the order of the numbers.
+message StateRecord {
+  // Its number.
+  uint64 number = 1;
+  // A part of it.
+  StatePart part = 2;
+}
+
+// A part of a state that may be larger than a frame. The parts of one follow each other with nothing
+// of the state in between.
+message StatePart {
+  // At most 8 MiB.
+  bytes data = 1;
+  // No more parts follow.
+  bool last = 2;
+}
+
+// Core, at the start and with each change.
+message BodyState {
+  // While true every SendAction is refused as REFUSAL_HALTED. A brain sends nothing and waits.
+  bool halted = 1;
+}
+
+// Core, at the start and with each change: all devices of the brain's routes whose kind it can use.
+// The one before it no longer holds. A number that is missing is dead.
+message DeviceList {
+  // The devices.
+  repeated adam.core.v1alpha1.Device devices = 1;
+}
+
+// Core: all that was kept for the brain has been sent. The brain now takes up its open calls.
+message CaughtUp {}
+
+// Core: something the brain has to write down. It is on the core's disk before it is sent and stays
+// there until a record of the brain names it (StateWrite.held_inputs). A brain that dies before gets
+// it again.
+message Input {
+  // One more with each input of this brain, also after a restart. The order they came in.
+  uint64 number = 1;
+  // When it was accepted.
+  int64 at_ns = 2;
+  // What it is.
+  oneof what {
+    // The host said something.
+    HostSaid said = 3;
+    // The host asks to stop the present task. Sent also when there is none.
+    HostCancel cancel = 4;
+    // The body was halted. The first word of it comes on the halt socket.
+    BodyHalted halted = 5;
+    // What became of an action that ended `uncertain` because time ran out.
+    LateAnswer late_answer = 6;
+  }
+}
+
+// Something the host said.
+message HostSaid {
+  // Who it comes from, in the host's words, such as `person`, `garam` or `web`.
+  string source = 1;
+  // From the spec, by the stream name `host.text/<source>`.
+  adam.core.v1alpha1.Trust trust = 2;
+  // What was said.
+  adam.text.v1alpha1.Heard heard = 3;
+}
+
+// A cancel by the host.
+message HostCancel {
+  // One plain sentence, if the host gave one.
+  string reason = 1;
+}
+
+// A halt of the body.
+message BodyHalted {
+  // Who halted: `host`, or the name of a plugin.
+  string by = 1;
+  // One plain sentence, if there is one.
+  string reason = 2;
+}
+
+// What became of an `uncertain` action. Its end stays as it is. Nothing is sent when the connection
+// cannot tell either.
+message LateAnswer {
+  // The action's key, settled or not.
+  string repeat_key = 1;
+  // What is known now.
+  oneof answer {
+    // It ended.
+    adam.core.v1alpha1.End ended = 2;
+    // It runs. Its end comes later as another LateAnswer. The brain may cancel it.
+    Running running = 3;
+    // It never started and never will.
+    NotStarted not_started = 4;
+  }
+}
+
+// Brain: do this. It has the call in its state before, so that it asks for it after a restart. For a
+// key that is open or has an end, the core sends nothing and answers ActionState instead, so a
+// repeat does no harm. A key that was not started may be sent again and gets the next sending
+// number. A key that is settled is never sent.
+message SendAction {
+  // ActionContent, serialized. The same bytes for the same key.
+  bytes content = 1;
+  // The run the brain is in.
+  string run_id = 2;
+  // The device's number.
+  uint64 device_number = 3;
+  // The device's epoch, from the DeviceList the brain decided by.
+  uint64 epoch = 4;
+  // It may start until this long after the core got it. 1 to 600,000.
+  uint32 valid_for_ms = 5;
+  // Its key.
+  string repeat_key = 6;
+}
+
+// Core: the action has passed the core's check and is on its way. For one that needs an intent, the
+// intent is on the disk. One ActionEnd or an ActionState follows.
+message ActionAccepted {
+  // Its key.
+  string repeat_key = 1;
+  // The number of this sending.
+  uint32 sending = 2;
+}
+
+// Core: the action was not sent and is not open. It has no end, and the same key may be sent again.
+message ActionRefused {
+  // Its key.
+  string repeat_key = 1;
+  // Why.
+  Refusal refusal = 2;
+  // One plain sentence.
+  string reason = 3;
+}
+
+// Why the core did not take an action.
+enum Refusal {
+  // None of the below.
+  REFUSAL_UNSPECIFIED = 0;
+  // Another run's id, or a key without the brain's prefix or with other characters.
+  REFUSAL_INVALID = 1;
+  // The number is dead, or its device is not the one in the content. After a connection was started
+  // anew, the device is back in the DeviceList under a new number within seconds, and the brain sends
+  // the same key there.
+  REFUSAL_GONE = 2;
+  // The epoch is older than the device's.
+  REFUSAL_OLD_EPOCH = 3;
+  // The brain does not hold the device, and the kind asks for it.
+  REFUSAL_NOT_HELD = 4;
+  // The device's kind has no such action type.
+  REFUSAL_NO_SUCH_TYPE = 5;
+  // The body is halted.
+  REFUSAL_HALTED = 6;
+  // The unit is away, or the core still asks it for its open actions. The brain waits for a change of
+  // the DeviceList, or tries again.
+  REFUSAL_AWAY = 7;
+  // As many actions are open on the device as its limit allows. The brain waits for an end.
+  REFUSAL_TOO_MANY_OPEN = 8;
+  // The intent cannot be written. The brain waits and tries again.
+  REFUSAL_DISK_FULL = 9;
+  // The key was used for other content.
+  REFUSAL_KEY_USED = 10;
+}
+
+// Brain: stop this action. One that has not left the core ends `cancelled` there. The end comes as
+// for every action. For an action with an end nothing happens. Allowed too for a key of which a
+// LateAnswer said that it runs. Allowed while the body is halted.
+message CancelAction {
+  // Its key.
+  string repeat_key = 1;
+}
+
+// Brain: what became of this action? Never for a settled key. Answered by one ActionState.
+message AskAction {
+  // Its key.
+  string repeat_key = 1;
+  // When it runs, its output is sent from this offset on.
+  uint64 output_from = 2;
+}
+
+// Core: the answer to an AskAction or to a SendAction that came again. Also sent unasked when a
+// connection that was asked says that a sending did not start, and when an action starts to run.
+message ActionState {
+  // Its key.
+  string repeat_key = 1;
+  // What is known.
+  oneof state {
+    // It ended.
+    adam.core.v1alpha1.End ended = 2;
+    // It runs. An ActionEnd follows.
+    Running running = 3;
+    // The core has sent it, or still asks the connection. Another ActionState or an ActionEnd
+    // follows.
+    NotKnownYet not_known_yet = 4;
+    // It never left the core, or the connection said so. The brain may send it. For an action type
+    // that is safe to repeat it may be said of one that ran.
+    NotStarted not_started = 5;
+  }
+}
+
+// Says that something is not known yet.
+message NotKnownYet {}
+
+// Core: a piece of the output of a running action. Pieces may be missing when the brain is slow; the
+// end says what counts.
+message ActionOutput {
+  // The action's key.
+  string repeat_key = 1;
+  // The piece. A brain that has an offset already drops it.
+  OutputPiece piece = 2;
+}
+
+// Core: the end of an action. It is on the core's disk before it is sent, and stays there until the
+// brain settles the key. Sent again after a restart of the brain.
+message ActionEnd {
+  // Its key.
+  string repeat_key = 1;
+  // The end.
+  adam.core.v1alpha1.End end = 2;
+}
+
+// Brain: write this to my state. Answered by one StateStored or StateRefused. The brain waits for
+// the answer before it does what the record is about, and sends no other write before.
+message StateWrite {
+  // What is written.
+  oneof what {
+    // A record: BrainStart.next_record, and one more each time, also after a snapshot. The same
+    // number with the same content is one record.
+    uint64 record = 1;
+    // A snapshot that stands for all records up to this one, which has to be the last one stored.
+    // The core deletes them, and the snapshot before, when this one is on the disk.
+    uint64 snapshot_up_to = 2;
+  }
+  // A part of the content.
+  StatePart part = 3;
+  // With the last part of a record: the inputs that it holds. The core drops them in the same write
+  // to the disk.
+  repeated uint64 held_inputs = 4;
+  // With the last part of a record: the keys whose end it holds, and those the brain gives up without
+  // sending. Dropped in the same write. The brain never sends or asks for them again.
+  repeated string settled_keys = 5;
+}
+
+// Core: the write is on the disk.
+message StateStored {
+  // Which.
+  oneof what {
+    // The record.
+    uint64 record = 1;
+    // The snapshot.
+    uint64 snapshot_up_to = 2;
+  }
+}
+
+// Core: the write is not on the disk, and nothing of it was kept.
+message StateRefused {
+  // Which.
+  oneof what {
+    // The record.
+    uint64 record = 1;
+    // The snapshot.
+    uint64 snapshot_up_to = 2;
+  }
+  // Why.
+  StateRefusal refusal = 3;
+  // One plain sentence.
+  string reason = 4;
+}
+
+// Why a write to the state was refused.
+enum StateRefusal {
+  // None of the below.
+  STATE_REFUSAL_UNSPECIFIED = 0;
+  // No room. The brain sends the same write again after a while and does nothing else meanwhile.
+  STATE_REFUSAL_DISK_FULL = 1;
+  // The number was used for other content, or is not the next. A fault of the brain; it ends.
+  STATE_REFUSAL_NUMBER = 2;
+}
+
+// Brain, with each change: what it is doing. The host sees it, and knows from it when the body is
+// idle.
+message BrainReport {
+  // What it does.
+  adam.core.v1alpha1.BrainActivity activity = 1;
+  // One plain sentence. Holds no key.
+  string message = 2;
+}
+
+// Brain, after the record that holds the answer of a model call is stored. The core keeps it as an
+// event for the host. A brain that finds, after a restart, that it may not have sent one sends it
+// again: ModelUse.call tells the host.
+message ModelUseReport {
+  // The use of one call.
+  adam.core.v1alpha1.ModelUse use = 1;
+}

@@ -1,0 +1,63 @@
+syntax = "proto3";
+
+package adam.core.v1alpha1;
+
+// A program.
+message Program {
+  // Absolute path of the executable on the machine, or in the image of the plugin's container.
+  string path = 1;
+  // SHA-256 of the executable, 32 bytes. The launcher starts nothing else. Empty only in a cluster,
+  // where the image is named by digest.
+  bytes digest = 2;
+  // Arguments after the program's name.
+  repeated string arguments = 3;
+}
+
+// What a box holds. It holds nothing that is not named here, and has no network.
+message Box {
+  // Folders put into it.
+  repeated Folder folders = 1;
+  // Unix sockets of the machine put into it, such as MICA's. The plugin finds them as endpoints.
+  repeated LocalSocket sockets = 2;
+  // Hosts its gateway lets it reach, `<host>:<port>`. A private address counts only when it is
+  // written here in full. Empty: it has no gateway.
+  repeated string hosts = 3;
+  // Memory. 0: no limit.
+  uint64 max_memory_bytes = 4;
+  // Share of the processor against other boxes, 1 to 10,000. 0: 100.
+  uint32 cpu_weight = 5;
+}
+
+// A folder in a box.
+message Folder {
+  // On the machine, absolute. Empty: the one folder that the launcher makes for the agent, in the
+  // body's folder. It is the same in every box of the body and has an identity of its own.
+  string source = 1;
+  // In the box, absolute.
+  string target = 2;
+  // The box may change it.
+  bool writable = 3;
+}
+
+// A Unix socket in a box.
+message LocalSocket {
+  // Name of the endpoint.
+  string name = 1;
+  // On the machine, absolute.
+  string source = 2;
+}
+
+// How a process ended.
+message ProcessEnd {
+  oneof how {
+    // It exited.
+    int32 exit_status = 1;
+    // A signal ended it.
+    int32 signal = 2;
+    // Its box is gone, and nobody saw the end.
+    Lost lost = 3;
+  }
+}
+
+// Says that nobody saw an end.
+message Lost {}

@@ -1,0 +1,146 @@
+syntax = "proto3";
+
+// The kind `command`: programs run by a shell on a computer. A command outlives the connection.
+//
+// Cancel: SIGTERM to the command's whole process group, and SIGKILL to what is left of it 10 s
+// later. The end is `cancelled`, with StartEnd, or `done` when the command had ended before.
+// Halt: the same for every command of the device, the first signal within 1 s. The device refuses
+// `start` with an older epoch.
+// Neutral, after the loss of a brain or the core: no new command starts. One that runs goes on.
+package adam.command.v1alpha1;
+
+import "adam/kind/v1alpha1/kind.proto";
+
+option (adam.kind.v1alpha1.kind) = {
+  name: "adam.garam.sh/command/v1alpha1"
+  minor: 0
+  values: "adam.command.v1alpha1.Values"
+};
+
+// What a `command` device says of itself at registration.
+message Values {
+  // `linux` or `darwin`.
+  string os = 1;
+  // Absolute path of the shell that runs scripts. It takes `-c`.
+  string shell = 2;
+  // Where a command starts when it names no folder. Absolute.
+  string folder = 3;
+  // The user commands run as.
+  string user = 4;
+  // Most bytes kept of one command's output. What comes after is dropped, and the end says so.
+  uint64 max_output_bytes = 5;
+}
+
+// The action `start`. It is open until the command ends. Its validity says until when it may start,
+// not how long it may run: the brain stops one that takes too long. Its input is empty.
+message Start {
+  option (adam.kind.v1alpha1.action) = {
+    type: "start"
+    end: "adam.command.v1alpha1.StartEnd"
+    failure: "adam.command.v1alpha1.StartFailure"
+    running: "adam.command.v1alpha1.StartRunning"
+    end_can_be_looked_up: true
+    lasting: LASTING_UNLESS_CONTAINED
+  };
+  // Given to the shell with `-c`.
+  string script = 1 [(adam.kind.v1alpha1.field) = {
+    required: true
+    max_bytes: 1048576
+  }];
+  // Absolute, or relative to Values.folder. Empty: Values.folder.
+  string folder = 2 [(adam.kind.v1alpha1.field) = {max_bytes: 4096}];
+  // Added to the environment of the device. Holds no secret.
+  map<string, string> environment = 3 [(adam.kind.v1alpha1.field) = {max_items: 256}];
+}
+
+// In Running.detail: sent when the connection sees the start mark made by the supervisor.
+message StartRunning {
+  // The file that gets the whole output, as commands and `files` of the same unit see it.
+  string output_path = 1;
+}
+
+// In End.detail: the command ended, by itself or by a cancel. Read from the computer, so it is the
+// same however often it is asked for, and needs no output that was streamed before.
+message StartEnd {
+  // How it ended.
+  oneof how {
+    // It exited.
+    int32 exit_status = 1;
+    // A signal ended it.
+    int32 signal = 2;
+  }
+  // As in StartRunning.
+  string output_path = 3;
+  // Bytes in that file.
+  uint64 output_bytes = 4;
+  // The first bytes of the output, at most 16 KiB.
+  bytes head = 5;
+  // The last bytes of the output, at most 24 KiB. Head and tail overlap when the output is short.
+  bytes tail = 6;
+  // Bytes dropped because of Values.max_output_bytes.
+  uint64 dropped_bytes = 7;
+}
+
+// In End.detail when the outcome is failed: the command did not start.
+message StartFailure {
+  // Why.
+  StartFailureReason reason = 1;
+}
+
+// Why a command did not start.
+enum StartFailureReason {
+  // None of the below; End.message says it.
+  START_FAILURE_REASON_UNSPECIFIED = 0;
+  // The folder is not there or cannot be entered.
+  START_FAILURE_REASON_FOLDER = 1;
+  // No room, no process or no memory for it.
+  START_FAILURE_REASON_NO_ROOM = 2;
+}
+
+// The stream `output` of a running `start`: standard output and standard error as one, in the order
+// they were written. ActionOutput.offset is the offset of the first byte of `data` in the file at
+// `output_path`.
+message Output {
+  option (adam.kind.v1alpha1.stream) = {
+    name: "output"
+    delivery: DELIVERY_CLASS_STREAM
+  };
+  // At most 64 KiB. Not cut at characters.
+  bytes data = 1;
+}
+
+// The action `signal`: a signal to the process group of a running command. To stop a command, a
+// brain cancels its `start` instead.
+message Signal {
+  option (adam.kind.v1alpha1.action) = {
+    type: "signal"
+    failure: "adam.command.v1alpha1.SignalFailure"
+    lasting: LASTING_UNLESS_CONTAINED
+  };
+  // Repeat key of the `start`.
+  string start_key = 1 [(adam.kind.v1alpha1.field) = {
+    required: true
+    max_bytes: 64
+  }];
+  // The name without `SIG`, such as `INT` or `HUP`.
+  string signal = 2 [(adam.kind.v1alpha1.field) = {
+    required: true
+    max_bytes: 16
+  }];
+}
+
+// In End.detail when a `signal` failed.
+message SignalFailure {
+  // Why.
+  SignalFailureReason reason = 1;
+}
+
+// Why a signal was not sent.
+enum SignalFailureReason {
+  // None of the below; End.message says it.
+  SIGNAL_FAILURE_REASON_UNSPECIFIED = 0;
+  // No command runs under that key.
+  SIGNAL_FAILURE_REASON_NOT_RUNNING = 1;
+  // The system knows no such signal.
+  SIGNAL_FAILURE_REASON_UNKNOWN_SIGNAL = 2;
+}

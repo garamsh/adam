@@ -1,0 +1,25 @@
+syntax = "proto3";
+
+// A kind that belongs to nobody here, to show that one can be read without a change to this crate.
+package acme.arm.v1alpha1;
+
+import "adam/kind/v1alpha1/kind.proto";
+
+option (adam.kind.v1alpha1.kind) = {
+  name: "acme.example/arm/v1alpha1"
+  minor: 2
+};
+
+// Moves a joint.
+message Move {
+  option (adam.kind.v1alpha1.action) = {type: "move" lasting: LASTING_ALWAYS};
+  // Radians.
+  double angle = 1;
+}
+
+// Where the joint is.
+message Position {
+  option (adam.kind.v1alpha1.stream) = {name: "position" delivery: DELIVERY_CLASS_STATE};
+  // Radians.
+  double angle = 1;
+}

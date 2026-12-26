@@ -26,7 +26,7 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 | A model API refuses the key, or its connection ends | the brain plugin reports it, and the report does not hold the key |
 | Disk full | new inputs, `ask` and every action that needs an [intent](core.md#what-stays-in-the-core-on-every-route) are refused. The LLM brain waits, since it cannot write its next record. The core's own loop goes on: events, `cancel` and `halt`. For the ends of open actions the core has set room aside beforehand, so they are kept; when there is room again, all goes on by itself |
 
-For a `command` device, neutral after the loss of a brain or of the core means that no new command starts. One that runs goes on, and its output is kept for the brain that comes back. `halt` signals it.
+For a `command` device, neutral after the loss of a brain or of the core means that no new command starts. One that had not started yet is closed as "not started", not as cancelled, so that the brain that comes back sends it again. One that runs goes on, and its output is kept for the brain that comes back. `halt` signals it.
 
 The conformance suite kills the brain, the core and the plugin program in turn.
 

@@ -2,7 +2,7 @@
 
 Governs devices, their kinds, the connections that join them and the numbers the core gives them.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`, and nothing speaks them yet.
 
 ## Current decisions
 
@@ -13,7 +13,7 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 
 ### Registration
 
-A connection registers a **unit** (one computer, one phone, one arm) with all its devices at once, so a brain never sees a pointer without its screen. It registers the unit with the identity of the thing behind it, such as a serial number, to which [approvals](core.md#asking-a-person), [`contained`](core.md#lasting-actions) and the [asking for open actions](core.md#open-actions-after-a-loss) are bound. A thing whose memory of past actions is on a disk has an identity of two parts: its own, such as a computer's UID, and a random mark that the connection makes once and keeps on the same disk. A computer that gets a new disk under its old UID so has another identity. The identity is the connection's own word: it protects against a swap, not against a hostile connection. For each device it gives:
+A connection registers a **unit** (one computer, one phone, one arm) with all its devices at once, so a brain never sees a pointer without its screen. It registers the unit with the identity of the thing behind it, such as a serial number, to which [approvals](core.md#asking-a-person), [`contained`](core.md#lasting-actions) and the [asking for open actions](core.md#open-actions-after-a-loss) are bound. A thing whose memory of past actions is on a disk has an identity of two parts: its own, such as a computer's UID, and a random mark that the connection makes once and keeps on the same disk. A computer that gets a new disk under its old UID so has another identity. Two identities are the same when both parts are. A thing without one of its own, such as a person's own folder, still gives the mark, so that its open actions can be asked for; it is never contained. A thing without such a memory gives no mark, and none of its ends can be looked up. The identity is the connection's own word: it protects against a swap, not against a hostile connection. For each device it gives:
 
 - a name that does not change, under the connection's own name in the body's spec (`desk.monitor`); a connection cannot take a name outside its own;
 - the kind and its exact version, major and minor, and the values the kind leaves open: size, format, rate, units, ranges;
@@ -30,7 +30,9 @@ A unit can have several devices that brains hold separately, such as the parts o
 
 ### Kinds
 
-A kind is a small package: the messages, units and ranges, the delivery class of each stream, what halt and neutral mean, the ends an action can have, and a test suite with a fake. For each action type it says whether it is lasting (`always`, `never` or `unless contained`), whether it needs an observation, whether it needs no hold (`recall`, reading a file), whether it is [safe to repeat](#safe-to-repeat), and whether its end can be [looked up by the repeat key](core.md#open-actions-after-a-loss). It marks which streams are continuous, and says how it shows that a new action has the same target as an approved one. Its name holds its owner's domain and its major version.
+A kind is a small package: the messages, units and ranges, the delivery class of each stream, what halt and neutral mean, the ends an action can have, and a test suite with a fake. For each action type it says whether it is lasting (`always`, `never` or `unless contained`), whether it needs an observation, whether it needs no hold (`recall`, reading a file), whether it is [safe to repeat](#safe-to-repeat), and whether its end can be [looked up by the repeat key](core.md#open-actions-after-a-loss). It marks which streams are continuous, and says how it shows that a new action has the same target as an approved one. Its name holds its owner's domain and its major version with the stage: `adam.garam.sh/command/v1alpha1`.
+
+The kind says all of this in options on its messages (`proto/adam/kind/`). Its package is the set of descriptors of its messages, as protobuf serializes it, and its digest is the SHA-256 of those bytes. The packages of the common kinds are in `proto/kindpkg/`; the package of another comes with the body's spec. So the core reads the rules of a kind it has never seen.
 
 - A kind has a major and a minor version. Several may be installed, and CI holds the minors of a major compatible.
 - A brain sends only what the version a device registered knows.
@@ -73,6 +75,5 @@ A brain that hangs is caught by this, not only one that dies. A machine that mus
 
 ## Open questions
 
-- The exact fields of each kind: [step 1](order.md#the-steps), against the fakes.
 - What a kind says of an [output that flows](core.md#an-output-that-flows): the unit of its position, how far ahead it takes pieces, and what a cut-off does to those it has taken: [step 6](order.md#the-steps).
 - A rate above what two process hops allow stays in the thing itself. Where that line lies has not been measured.

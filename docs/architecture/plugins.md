@@ -2,7 +2,7 @@
 
 Governs what a plugin is: manifest, roles, the launcher, brains, memory and the languages they are written in.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`, and nothing speaks them yet.
 
 ## Current decisions
 
@@ -28,7 +28,7 @@ The launcher is a process of its own beside the core, in no box.
 
 - On a PC: the core starts every plugin through it, in the [PC sandbox](computers.md#the-pcs-own-sandbox), with its own files, no network, and a gateway socket of its own if its spec lists hosts. The PC sandbox connection asks it to open a box with the files the spec names.
 - Its box holds only what the launcher put there ([boxes](boxes.md#what-a-plugins-box-holds)); for the MICA connection that includes MICA's socket.
-- In a cluster: the host makes the Pod from the spec, each plugin a container of its own, started through a [wrapper](boxes.md#plugin-containers-in-a-cluster), and the plugins connect to the core. A changed set of plugins is a new Pod.
+- In a cluster: the host makes the Pod from the spec, each plugin a container of its own, started through a [wrapper](boxes.md#plugin-containers-in-a-cluster), and the launcher hands it the plugin's [sockets to the core](#how-a-body-is-started). A changed set of plugins is a new Pod.
 - It refuses a brain that holds a model API's key on a machine where a device can [act outside a box](boxes.md#the-key-of-a-model-api). It checks when a body starts and when a device is added.
 
 A plugin sees no other plugin's files, memory or state.
@@ -41,13 +41,32 @@ What the core and the launcher say to each other is a protobuf contract of its o
 | end a plugin | core | a request to stop, then `SIGKILL` to all its processes after the time the call gives |
 | ended | launcher | which plugin, with its exit status or signal, or that its box was lost |
 | open a box | PC sandbox connection | a box for one command under a name, the repeat key and sending number, with files the spec names. A name is opened once; a second time is refused as "exists", until the box is forgotten |
-| signal, look at, forget a box | PC sandbox connection | by its name: signal its processes; running, ended with its exit status, not started, or unknown; delete what is kept of it |
+| signal, look at, forget a box | PC sandbox connection | by its name: signal its processes, with a word on why that is kept, so that a cancelled command is still known as such after a restart; running, ended with its exit status, not started, or unknown; delete what is kept of it |
+| may this unit be here | core | asked before a registration is answered, with where the unit acts; the launcher refuses one that acts on the machine outside a box beside a brain with a key |
+| what is this unit | PC sandbox connection | the folder, its [identity](devices.md#registration) and where the outputs are |
 | list | core, PC sandbox connection | what runs, asked for after a restart of either side |
 
 - **The core decides, the launcher does.** The core notices that a plugin hangs, by its heartbeat, and asks for its end; it also decides when to start it again. The launcher kills and reports.
 - **The name of a box is on the disk before anything of the box is started**, and its exit status before it is told. The command starts only behind the [start mark](computers.md#commands-and-files-in-v010).
 - So a launcher that died at any moment and is asked for a name finds out like the MICA connection: it takes the name if it is not there, and the mark if it is free, and then answers "not started", which is final. If the supervisor has the mark, the answer is "running", the end, or "unknown". It never opens a box again whose name it knows.
 - In a cluster the launcher runs in the body's Pod, and the [wrapper](boxes.md#plugin-containers-in-a-cluster) in each plugin container starts and kills the plugin when the launcher says so. The calls are the same, without those for a box.
+
+### How a body is started
+
+The body has one folder on its machine. No box holds it.
+
+| Program | Started by | Told on its command line |
+|---|---|---|
+| `adam-launcher` | the command line on a PC, the container in a cluster | `--dir <body folder>`; `--key <name>=<descriptor>` for each key the spec names, an open file it inherits; in a cluster `--wrappers <folder>` in place of the keys |
+| `adam-core` | the same | `--dir <body folder>`; for callers over a network `--listen <address>`, `--tls-cert`, `--tls-key`, `--client-ca` and `--grants`, each a file |
+| `adam-wrapper` | each plugin container | `--plugin <name>`, `--socket <path>`, and `--key <name>=<path>` where its plugin has one |
+| a plugin | the launcher, or the wrapper when the launcher says so | what the spec says |
+
+- `<body folder>/launcher.sock` is the launcher's, `<body folder>/body.sock` is the core's for its callers, `<body folder>/core/` holds what the core keeps and `<body folder>/launcher/` what the launcher keeps. Either may start first, and each is started again when it ends.
+- **What a plugin inherits**: the main and the halt socket, already connected; an open file with its settings; and an open file with a model API's key where it has one. The numbers of the descriptors are in `proto/adam/plugin/v1alpha1/start.proto`. In a cluster the launcher hands the two sockets to the wrapper, so a plugin sees no difference.
+- **What it finds by a path** in its box: its gateway socket, the launcher's for the PC sandbox connection, and the sockets its spec names. It connects to these many times, and again after the other side was started anew, which a descriptor cannot do.
+- **To stop a body** and go on later, whoever started it sends `SIGTERM` to the core, which ends the plugins, and then to the launcher. A command that runs goes on, and its end is there at the next start. Who wants it stopped cancels or halts first.
+- A plugin whose main socket closes ends. So a core that starts again finds no old plugin that still works; it ends what is left and starts them anew.
 
 ### Brains
 

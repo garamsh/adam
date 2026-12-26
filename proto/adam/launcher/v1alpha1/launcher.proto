@@ -1,0 +1,353 @@
+syntax = "proto3";
+
+// What the launcher says to the core, to the PC sandbox connection and to the wrappers of a cluster.
+// Internal: all are in this repository and are released together, so it promises nothing to others.
+//
+// Framing as in the Plugin contract: 4 bytes of length, big-endian, then protobuf, at most 16 MiB.
+//
+// Sockets. The launcher listens on three kinds of Unix socket and takes a new connection each time
+// the other side was started anew. The place says who is there; no box holds another's.
+//   <body folder>/launcher.sock          the core: CoreToLauncher, LauncherToCore
+//   a socket in the box of the connection that may open boxes, given to it as the endpoint `boxes`:
+//                                        SandboxToLauncher, LauncherToSandbox
+//   <wrappers folder>/<plugin>.sock      in a cluster, one for each plugin container, on a volume
+//                                        only that container mounts: WrapperToLauncher,
+//                                        LauncherToWrapper
+//
+// `id` of a request is the asker's, and the answer repeats it. Events have none.
+package adam.launcher.v1alpha1;
+
+import "adam/core/v1alpha1/box.proto";
+import "adam/core/v1alpha1/device.proto";
+import "adam/plugin/v1alpha1/plugin.proto";
+import "adam/plugin/v1alpha1/start.proto";
+import "google/protobuf/duration.proto";
+
+// Core to launcher.
+message CoreToLauncher {
+  // Repeated in the answer.
+  uint64 id = 1;
+  oneof request {
+    StartPlugin start_plugin = 2;
+    EndPlugin end_plugin = 3;
+    List list = 4;
+    CheckUnit check_unit = 5;
+  }
+}
+
+// Launcher to core.
+message LauncherToCore {
+  // Of the request. 0 for an event.
+  uint64 id = 1;
+  oneof message {
+    PluginStarted plugin_started = 2;
+    PluginNotStarted plugin_not_started = 3;
+    PluginEnded plugin_ended = 4;
+    Listing listing = 5;
+    UnitChecked unit_checked = 6;
+  }
+}
+
+// Core: start a plugin in a box of its own. The core makes two socket pairs and sends the plugin's
+// ends as two descriptors with this frame (SCM_RIGHTS), the main socket first, then the halt socket.
+// The launcher makes the other descriptors of adam.plugin.v1alpha1.StartInfo. Answered by
+// PluginStarted or PluginNotStarted. When the launcher dies before the answer, the core asks what runs
+// (List), and starts the plugin under a new instance, with new sockets, when it does not.
+message StartPlugin {
+  // The plugin's name in the spec.
+  string plugin = 1;
+  // Names this start for good. Chosen by the core.
+  string instance = 2;
+  // What runs.
+  adam.core.v1alpha1.Program program = 3;
+  // Given to the plugin on descriptor 5. The launcher adds the endpoints it makes itself: `gateway`
+  // and `boxes`.
+  adam.plugin.v1alpha1.StartInfo info = 4;
+  // What its box holds.
+  adam.core.v1alpha1.Box box = 5;
+  // Name of the model API's key the plugin gets on descriptor 6. Empty: none. The launcher has the
+  // key from whoever started it, and never sends it to the core.
+  string key = 6;
+  // Set for the one connection that may open boxes: what those boxes hold. OpenBox cannot ask for
+  // more.
+  adam.core.v1alpha1.Box command_box = 7;
+}
+
+// Launcher: the plugin runs. That is on the launcher's disk before.
+message PluginStarted {
+  // Of the StartPlugin.
+  string plugin = 1;
+  // Of the StartPlugin.
+  string instance = 2;
+}
+
+// Launcher: the plugin does not run.
+message PluginNotStarted {
+  // Of the StartPlugin.
+  string plugin = 1;
+  // Of the StartPlugin.
+  string instance = 2;
+  // One plain sentence. Holds no key.
+  string reason = 3;
+}
+
+// Core: end a plugin with all its processes: SIGTERM, and SIGKILL when the time is over. Answered by
+// PluginEnded with this id, also when it had ended before or was never there.
+message EndPlugin {
+  // Its name.
+  string plugin = 1;
+  // Which start of it.
+  string instance = 2;
+  // Time between the two signals. 0: SIGKILL at once.
+  uint32 grace_ms = 3;
+}
+
+// Launcher: a plugin ended and none of its processes is left. As an event when nobody asked.
+message PluginEnded {
+  // Its name.
+  string plugin = 1;
+  // Which start of it.
+  string instance = 2;
+  // How.
+  adam.core.v1alpha1.ProcessEnd end = 3;
+}
+
+// Core, after each connection to the launcher: what runs? A core that was started anew ends what it
+// finds, since the sockets of those plugins are gone.
+message List {}
+
+// Launcher: every plugin that runs.
+message Listing {
+  // The plugins.
+  repeated RunningPlugin plugins = 1;
+}
+
+// A plugin that runs.
+message RunningPlugin {
+  // Its name.
+  string plugin = 1;
+  // Which start of it.
+  string instance = 2;
+}
+
+// Core, before it answers a RegisterUnit: may this unit be on this machine? The launcher refuses one
+// that acts here outside a box while a brain here holds a key, of this body or another. It checks
+// StartPlugin with a key in the same way.
+message CheckUnit {
+  // The unit.
+  string unit = 1;
+  // Where it acts: the wider of what the connection said and what the spec says.
+  adam.plugin.v1alpha1.Reach reach = 2;
+}
+
+// Launcher: the answer.
+message UnitChecked {
+  // It may.
+  bool allowed = 1;
+  // One plain sentence when it may not.
+  string reason = 2;
+}
+
+// PC sandbox connection to launcher.
+message SandboxToLauncher {
+  // Repeated in the answer.
+  uint64 id = 1;
+  oneof request {
+    GetUnit get_unit = 2;
+    OpenBox open_box = 3;
+    LookAtBox look_at_box = 4;
+    SignalBox signal_box = 5;
+    ForgetBox forget_box = 6;
+    ListBoxes list_boxes = 7;
+  }
+}
+
+// Launcher to PC sandbox connection.
+message LauncherToSandbox {
+  // Of the request. 0 for an event: a BoxState when a command starts and when it ends.
+  uint64 id = 1;
+  oneof message {
+    Unit unit = 2;
+    BoxOpened box_opened = 3;
+    BoxExists box_exists = 4;
+    BoxNotOpened box_not_opened = 5;
+    BoxState box_state = 6;
+    BoxForgotten box_forgotten = 7;
+    BoxListing box_listing = 8;
+  }
+}
+
+// Sandbox: what am I the connection of? Answered by Unit.
+message GetUnit {}
+
+// Launcher: what the sandbox registers.
+message Unit {
+  // Of the folder commands start in. Identity.own only for a folder the launcher made for the agent.
+  // The mark is on the disk that holds the boxes' names.
+  adam.core.v1alpha1.Identity identity = 1;
+  // That folder, as the boxes see it.
+  string folder = 2;
+  // The folder with the outputs of all commands. It is in every command's box and in the
+  // connection's, at this path, read-only.
+  string outputs = 3;
+}
+
+// The name of a box: one sending of one action.
+message BoxName {
+  // The action's key.
+  string repeat_key = 1;
+  // The sending's number.
+  uint32 sending = 2;
+}
+
+// Sandbox: run a command in a box of its own, with what StartPlugin.command_box names. The launcher
+// writes the name to its disk, then starts a supervisor in the box; the supervisor makes the start
+// mark and only then starts the command. Answered by BoxOpened, BoxExists or BoxNotOpened.
+message OpenBox {
+  // Used once. A second time is BoxExists, until the box is forgotten.
+  BoxName name = 1;
+  // The program and its arguments.
+  repeated string command = 2;
+  // Folder it starts in, as the box sees it.
+  string folder = 3;
+  // Added to the environment.
+  map<string, string> environment = 4;
+  // Most bytes of output kept. What comes after is dropped and counted.
+  uint64 max_output_bytes = 5;
+  // The command is not started after this time from now.
+  google.protobuf.Duration start_within = 6;
+}
+
+// Launcher: the name is on the disk and the supervisor is on its way. A BoxState follows as an event
+// when the command runs.
+message BoxOpened {
+  // The box.
+  BoxName name = 1;
+  // The file that gets the whole output, below Unit.outputs. Standard output and standard error as
+  // one.
+  string output_path = 2;
+}
+
+// Launcher: the name was used before. Nothing was started. The sandbox looks at the box.
+message BoxExists {
+  // The box.
+  BoxName name = 1;
+}
+
+// Launcher: nothing was started, and the name was not used.
+message BoxNotOpened {
+  // The box.
+  BoxName name = 1;
+  // One plain sentence.
+  string reason = 2;
+}
+
+// Sandbox: what became of this box? Answered by BoxState. Asking may settle it: when no supervisor
+// has made the start mark, the launcher makes it, and the command never starts. So a name that was
+// never opened is taken by the question.
+message LookAtBox {
+  // The box.
+  BoxName name = 1;
+}
+
+// Launcher: what became of a box. The end is on its disk before it is told.
+message BoxState {
+  // The box.
+  BoxName name = 1;
+  oneof state {
+    // The command runs.
+    BoxRunning running = 2;
+    // It ended, and the output is whole.
+    adam.core.v1alpha1.ProcessEnd ended = 3;
+    // It did not start, and never will.
+    BoxNotStarted not_started = 4;
+    // It started, does not run any more, and nobody saw the end.
+    adam.core.v1alpha1.Lost lost = 5;
+  }
+  // As in BoxOpened.
+  string output_path = 6;
+  // Bytes in that file now.
+  uint64 output_bytes = 7;
+  // Bytes dropped because of OpenBox.max_output_bytes.
+  uint64 dropped_bytes = 8;
+  // The last SignalBox.why that came while the command ran.
+  string why = 9;
+}
+
+// Says that a command runs.
+message BoxRunning {}
+
+// Says that a command did not start.
+message BoxNotStarted {
+  // One plain sentence, where the start was tried and failed, such as a folder that is not there.
+  string reason = 1;
+}
+
+// Sandbox: a signal to all processes of a box. Answered by BoxState as it is after it.
+message SignalBox {
+  // The box.
+  BoxName name = 1;
+  // The number of the signal.
+  int32 signal = 2;
+  // SIGKILL to what is left after this time. 0: none. The launcher keeps the time also when the
+  // connection dies.
+  uint32 kill_after_ms = 3;
+  // Kept on the launcher's disk before the signal, when the command still runs, and told in
+  // BoxState.why. The connection writes `cancel` or `halt` here, so that after a restart it knows why
+  // a command ended. Empty for a signal that a brain asked for.
+  string why = 4;
+}
+
+// Sandbox, after ForgetActions: delete what is kept of all sendings of this action, the output 7 days
+// later. The names stay taken for those 7 days. Answered by BoxForgotten.
+message ForgetBox {
+  // The action's key.
+  string repeat_key = 1;
+}
+
+// Launcher: that is noted on its disk.
+message BoxForgotten {
+  // The action's key.
+  string repeat_key = 1;
+}
+
+// Sandbox, after a restart of either side. Answered by BoxListing.
+message ListBoxes {}
+
+// Launcher: every box that is not forgotten.
+message BoxListing {
+  // Their states.
+  repeated BoxState boxes = 1;
+}
+
+// Launcher to the wrapper of a plugin container.
+message LauncherToWrapper {
+  // Repeated in the answer.
+  uint64 id = 1;
+  oneof request {
+    // As from the core, with the same two descriptors. The wrapper makes the others, and takes the
+    // key from the file it was given for its name.
+    StartPlugin start_plugin = 2;
+    EndPlugin end_plugin = 3;
+  }
+}
+
+// The wrapper of a plugin container to the launcher.
+message WrapperToLauncher {
+  // Of the request. 0 for an event.
+  uint64 id = 1;
+  oneof message {
+    WrapperHello hello = 2;
+    PluginStarted plugin_started = 3;
+    PluginNotStarted plugin_not_started = 4;
+    PluginEnded plugin_ended = 5;
+  }
+}
+
+// Wrapper, first message of each connection, as an event.
+message WrapperHello {
+  // The plugin of its container.
+  string plugin = 1;
+  // The plugin that still runs, if one does.
+  RunningPlugin running = 2;
+}
