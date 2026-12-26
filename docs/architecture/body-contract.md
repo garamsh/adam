@@ -8,7 +8,7 @@ This is the accepted design for Adam v0.1.0. Nothing described here is built.
 
 - The contract is gRPC with an event stream. A push with a cursor replaces the long polls that garam uses today.
 - A host can:
-  - give the body its spec: plugins and kind packages by digest, connections, which units are [contained](core.md#lasting-actions) and their identities, which streams are trusted, routes and their checkers, limits;
+  - give the body its spec: plugins and kind packages by digest, connections, which units are [contained](core.md#lasting-actions) and their identities, which streams are trusted, routes and their checkers, limits, the models a brain may call and the name of its [key](boxes.md#the-key-of-a-model-api), never the key;
   - `say`: text or data with its source (person, garam, web);
   - attach a device of the host's own, such as a person's microphone, speaker or camera, as devices of the [common kinds](devices.md#kinds);
   - subscribe to events from a cursor;
@@ -31,3 +31,4 @@ This is the accepted design for Adam v0.1.0. Nothing described here is built.
 ## Open questions
 
 - The exact fields: [step 1](order.md#the-steps).
+- An [output that flows](core.md#an-output-that-flows) to a device the host attached. The contract lets a host attach a speaker and names nothing that goes to it. It lacks the way there for pieces, for a cut-off that does not wait behind queued sound, and the way back for how far the output got: [step 1](order.md#the-steps), tried when the command line attaches the [fake sound devices](order.md#the-trial-before-the-contracts-settle).

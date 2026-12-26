@@ -1,6 +1,6 @@
 # ADR 0012: sluice is the door of each box we close
 
-> Status: accepted; "v1.0.0" in it means Adam v0.1.0 ([ADR 0014](0014-a-contracts-name-carries-its-stage-and-the-target-called-v1-0-0-is-adam-v0-1-0.md))
+> Status: accepted; "v1.0.0" in it means Adam v0.1.0 ([ADR 0014](0014-a-contracts-name-carries-its-stage-and-the-target-called-v1-0-0-is-adam-v0-1-0.md)); that no key is in a plugin is superseded for the key of a model API by [ADR 0015](0015-a-brain-that-calls-a-model-api-holds-its-key.md)
 > Date: 2026-12-22
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

@@ -36,6 +36,7 @@ A plugin sees no other plugin's files, memory or state.
 
 - Exactly one brain holds each device at a time. Others watch, and send `propose` to the holder. The holder, or the host above the body, may `hand over`, only to a brain that is on that route. A `hand over` ends the approvals that name the old holder.
 - An action that the kind marks as needing no hold, such as `recall` or reading a file, a watching brain may send too.
+- A brain that calls a model API holds [that API's key](boxes.md#the-key-of-a-model-api), and so has no tool of its own that runs commands or reads files.
 - Give a brain's door model hosts only. Any other host in it is a hand that no checker sees.
 - A brain's working state is an opaque blob of any size that the core stores and gives back.
 - A brain that says nothing is normal, and the body never waits for it.
@@ -45,6 +46,7 @@ A plugin sees no other plugin's files, memory or state.
 
 - Claude Code and Codex have their own hands. They run inside the computer behind a brain plugin that declares `acts-alone`.
 - Their commands pass no route of the core, so no checker either, and what they did arrives as a report. This is weaker: a page that captures such a computer can use its model route.
+- They run commands where they are, so an API key for the model is never put into that computer. Whether they stay among the cluster bots is [open](order.md#open-questions).
 - So an engine gets a computer of the kind [engine inside](computers.md#two-kinds-of-computer), shared with no other brain.
 - Its permission question becomes an `ask`, but the answer is advice to the engine and not a wall. What really holds is that the gateway behind its [door](boxes.md) has no write token for the place (a push, say) until a person said yes.
 - That [yes is the door's](boxes.md#a-yes-for-a-write-token), not the approval checker's, so it is needed although no approval checker stands by default.
@@ -76,6 +78,7 @@ MICA's languages are in [its document](https://github.com/garamsh/mica/blob/dev/
 - The launcher confines each plugin because, trusted only for being started by the body, one plugin could read another's state or use its model route.
 - [ADR 0007](adr/0007-an-engine-that-acts-by-itself-runs-behind-a-brain-plugin-outside-every-route.md): engines that act by themselves.
 - [ADR 0009](adr/0009-long-term-memory-is-a-device-of-the-body.md): memory.
+- [ADR 0015](adr/0015-a-brain-that-calls-a-model-api-holds-its-key.md): the key of a model API.
 
 ## Open questions
 
