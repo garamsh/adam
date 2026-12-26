@@ -9,7 +9,7 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 - The contract is gRPC with an event stream. A push with a cursor replaces the long polls that garam uses today.
 - A host can:
   - give the body its spec: plugins and kind packages by digest, connections, which units are [contained](core.md#lasting-actions) and their identities, which streams are trusted, routes and their checkers, limits, the models a brain may call and the name of its [key](boxes.md#the-key-of-a-model-api), never the key, and whether an [organisation's limit](boxes.md#an-organisations-limit-on-internet-access) on internet access is on;
-  - `say`: text or data with its source (person, garam, web);
+  - `say`: text or data with its source (person, garam, web). It is accepted once it is [on the disk](core.md#what-stays-in-the-core-on-every-route), and a repeat under the same key is one input;
   - attach a device of the host's own, such as a person's microphone, speaker or camera, as devices of the [common kinds](devices.md#kinds);
   - subscribe to events from a cursor;
   - `halt` and `resume`;

@@ -39,7 +39,8 @@ A plugin sees no other plugin's files, memory or state.
 - An action that the kind marks as needing no hold, such as `recall` or reading a file, a watching brain may send too.
 - A brain that calls a model API holds [that API's key](boxes.md#the-key-of-a-model-api), and so has no tool of its own that runs commands or reads files.
 - Give a brain's door model hosts only. Any other host in it is a hand that no checker sees.
-- A brain's working state is an opaque blob of any size that the core stores and gives back.
+- A brain's working state is opaque and of any size. The core [stores it](core.md#what-stays-in-the-core-on-every-route) and gives it back.
+- How the brain for LLM APIs works is in [its own document](brain.md).
 - A brain that says nothing is normal, and the body never waits for it.
 - A brain outside the computer has no hands but the ones it is given through the core.
 

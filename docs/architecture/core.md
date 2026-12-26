@@ -126,6 +126,8 @@ Two checkers ship with Adam: **rules** (allow, deny or ask by device, action typ
 - A brain with a door to anything but a model that brings in no outside content is always marked.
 - **The journal of lasting actions.** Every single lasting action has its own intent, written before it leaves, inside a hold too. Only a continuous stream has one intent for the whole hold. A crash so leaves a record and the end can be called `uncertain`. This is about recovery, and is needed where nobody checks.
 - Reads and pointer moves are not journalled one by one.
+- **Inputs and the brain's state.** An input is accepted only when it is on the disk, and is kept until the brain's state holds it. The state is a snapshot and the records after it. The core answers a write of it only when it is on the disk, and never reads it.
+- **The end of an action can be asked for by its repeat key**: the end, still running, never seen, or `uncertain`. The core keeps an end until the brain's state holds it.
 
 ### Stop
 

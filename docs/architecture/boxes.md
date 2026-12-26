@@ -110,7 +110,7 @@ sluice cannot count use inside a tunnel, so the brain [reports it](#the-key-of-a
 
 ## Open questions
 
-- Where a person's key rests on a PC before the launcher gives it to the brain, so that no box can read it, and by which way it is given, on a PC and in a cluster: [step 2](order.md#the-steps).
+- Where a person's key rests on a PC before the launcher gives it to the brain, so that no box can read it: [step 2](order.md#the-steps). By which way it is given, on a PC and in a cluster: [step 1](order.md#the-steps).
 - Who stops a brain that is over the limit on use the host set, since sluice sees no use in a tunnel: [step 2](order.md#the-steps).
 - How the launcher learns of a device that is added, since devices register with the core, that it acts outside a box on this machine, and of the devices of another body there: [step 2](order.md#the-steps).
 - How a brain calls a model API on a machine where a device acts outside a box: before the first such device is attached.

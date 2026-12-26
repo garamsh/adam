@@ -25,11 +25,13 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 | A model API refuses the key, or its connection ends | the brain plugin reports it, and the report does not hold the key |
 | Disk full | lasting actions and `ask` are refused; the loop goes on |
 
+For a `command` device, neutral after the loss of a brain or of the core means that no new command starts. One that runs goes on, and its output is kept for the brain that comes back. `halt` signals it.
+
 The conformance suite kills the brain, the core and the plugin program in turn.
 
 ### What has to pass
 
-These tests block the release of v0.1.0 and the move of any cluster bot ([order](order.md#what-blocks-a-release)). They use a fake model that replays a fixed script, so a failure is Adam's and not the model's. The script takes 50 inputs, runs commands that each add one line to a file, and edits files.
+These tests block the release of v0.1.0 and the move of the cluster bots ([order](order.md#what-blocks-a-release)). All but the last pass before the first bot is tried, and that bot is the last one. All but the last use a fake model that replays a fixed script, so a failure is Adam's and not the model's. The script takes 50 inputs, runs commands that each add one line to a file, and edits files.
 
 | What | Test | Passes when |
 |---|---|---|
