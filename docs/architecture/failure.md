@@ -12,14 +12,14 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 | Computer idle | it sleeps by its own rule; a watch alone does not keep it awake (written into the capability, since garam's node API v1 counts every call as use). An open `ask` does not either. `acquire`, a look and the base calls wake it; a device action on a sleeping computer is refused as `asleep` |
 | Computer wakes or is copied | the generation is raised, streams are reopened and the first frame is sent; the brain looks before it acts |
 | Connection dies, or its thing is unplugged | its devices go neutral and their numbers are dead, it restarts with growing delay and registers again under the same names, with new numbers and the same routes; the core then [asks it for its open actions](core.md#open-actions-after-a-loss), which are `uncertain` only when it cannot tell; an approval is void if the thing now behind a name has another identity, or gives none |
-| Halt | every waiting `ask` and unused approval is void |
+| Halt | every waiting `ask` and unused approval is void; the halted state is on the disk and outlives the core |
 | A plugin stops reading | it is ended |
 | A cursor older than the events kept | answered `expired`, with the present state |
 | A checker dies | its routes refuse until it is back; other routes go on |
 | Brain dies | devices go neutral; it restarts from its last state with the inputs since then |
 | Core dies, or a connection loses it | the connection makes its devices neutral and stops renewing outside; leases run out in the devices; on start, intents without an end stay open, and the core [asks each connection](core.md#open-actions-after-a-loss) for them when it registers |
-| Network to the computer lost | the same as a lease lost; no queued click is delivered late. A command that runs stays open until the computer answers again, or the time for that is over |
-| Launcher dies | whoever started it starts it again; it reports what still runs and what ended meanwhile |
+| Network to the computer lost | the same as a lease lost; no queued click is delivered late. A command that runs stays open until the computer answers again, or the time for that is over; then it is `uncertain`, and the core [asks once more](core.md#open-actions-after-a-loss) when the computer is back |
+| Launcher dies | whoever started it starts it again; it reports what still runs and what ended meanwhile; a command it had not started [never starts later](plugins.md#launcher) by itself |
 | A sluice down | nothing leaves the boxes of that product on that machine, so brains that call a model wait; local work goes on. The product it belongs to starts it again |
 | A device that can act outside a box is on the machine of a brain that [holds a key](boxes.md#the-key-of-a-model-api) | the launcher refuses the start of the body, or the device when it is added later |
 | A brain is asked for a model its spec does not list | the brain plugin refuses before any request leaves |
@@ -34,19 +34,21 @@ The conformance suite kills the brain, the core and the plugin program in turn.
 
 These tests block the release of v0.1.0 and the move of the cluster bots ([order](order.md#what-blocks-a-release)). All but the last use a fake model, so a failure is Adam's and not the model's.
 
-- **When.** On one PC, with the PC sandbox, at the end of [step 2](order.md#the-steps). The parts that need the MICA connection or the tool server connection, with the row "the network is cut", come at the start of step 3, before the first bot is tried. That bot is the last row.
+- **When.** On one PC, with the PC sandbox, at the end of [step 2](order.md#the-steps). The parts that need the MICA connection or the tool server connection, with the rows "the network is cut" and "a long cut", come at the start of step 3, before the first bot is tried. That bot is the last row.
 - **The script** takes 50 inputs, runs commands that each add one line with a number of its own to a file, and edits files. One command in ten outlasts the time `run` waits.
-- **The fake model has one branch.** When a command ends `uncertain`, it looks whether that command's line is there. Only if it is not, it asks for a new command that adds it. A real model is told to do the same.
+- **The fake model has one branch.** When a command ends `uncertain`, it looks whether that command's line is there. Only if it is not, and the command does not run any more, it asks for a new command that adds it. A real model is told to do the same.
 - Each line also holds the repeat key it was written under, so a command that ran twice shows.
 
 | What | Test | Passes when |
 |---|---|---|
 | Restart, no loss | `kill -9` at a random moment, 300 times for each target: brain, core, launcher, each connection, and the whole body at once | every input is answered once, every end reached the brain, and each number is in the file once, and the edited files are those of a run without a kill |
-| Restart at each write | brain, core, launcher and each connection are stopped before and after each single write to the disk, once for each place in the code that writes | the same |
+| Restart at each write | brain, core, launcher and each connection are stopped before and after each single write to the disk, once for each place in the code that writes. The launcher is also stopped right after it has started a process, and the supervisor of a command before and after the start mark | the same |
+| A slow start | the supervisor is held before the start mark until the connection has been asked, then let go | the answer is "not started", the held supervisor starts nothing, and the command runs once |
+| A long cut | the link to the computer is cut for 20 min during a command of 30 min | the command is `uncertain`, the brain is told when the computer is back that it runs, and later its end; it is not started a second time |
 | No action twice | the same runs look at the repeat keys in the file | no key is there twice; each end that could not be known is `uncertain` and was told to the brain. A run in which nothing was `uncertain` sends the model the same requests as a run without a kill |
 | A plugin hangs | `SIGSTOP` to each plugin in turn, 20 times each | it is ended within 10 s, its devices are neutral, it is started again and the work goes on; other plugins never wait for it |
 | The core hangs | `SIGSTOP` to the core, 20 times | whoever started the body ends and starts it again within 30 s, and nothing is lost |
-| Halt | `halt` during a command, with 1,000 events queued, 100 times | the command's group is signalled within 1 s, and nothing starts until `resume` |
+| Halt | `halt` during a command, with 1,000 events queued, 100 times; in half of them the core is killed after the answer | the command's group is signalled within 1 s, and nothing starts until `resume`, nor anything of the halted task after it |
 | The model's API fails | the fake API gives 429, 500, 529, a stream cut in the middle and no answer | the work goes on when the API is back, and no action was sent from a cut answer |
 | The network is cut | the link to the computer is cut for 5 s, 60 s and 10 min during a command | the command went on, its end and all of its output arrive after the cut, and it did not run twice. `uncertain` counts as a failure here, since the computer never stopped |
 | Disk full | the body's disk is filled, then freed | nothing that was accepted is lost, the ends of the running commands neither; new input is refused, `halt` works, and the work goes on without help when there is room |

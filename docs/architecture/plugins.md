@@ -40,12 +40,13 @@ What the core and the launcher say to each other is a protobuf contract of its o
 | start a plugin | core | which program by digest, its files, its door, its limits. The core's sockets, the settings and a model API's key reach the plugin as inherited descriptors |
 | end a plugin | core | a request to stop, then `SIGKILL` to all its processes after the time the call gives |
 | ended | launcher | which plugin, with its exit status or signal, or that its box was lost |
-| open a box | PC sandbox connection | a box for one command under a name, with files the spec names. A name is opened once; a second time is refused as "exists", until the box is forgotten |
-| signal, look at, forget a box | PC sandbox connection | by its name: signal its processes; running, ended with its exit status, or unknown; delete what is kept of it |
+| open a box | PC sandbox connection | a box for one command under a name, the repeat key and sending number, with files the spec names. A name is opened once; a second time is refused as "exists", until the box is forgotten |
+| signal, look at, forget a box | PC sandbox connection | by its name: signal its processes; running, ended with its exit status, not started, or unknown; delete what is kept of it |
 | list | core, PC sandbox connection | what runs, asked for after a restart of either side |
 
 - **The core decides, the launcher does.** The core notices that a plugin hangs, by its heartbeat, and asks for its end; it also decides when to start it again. The launcher kills and reports.
-- What the launcher keeps of a box (its name, that it was started, its exit status) is on the disk before it answers, so it outlives the launcher.
+- **The name of a box is on the disk before anything of the box is started**, and its exit status before it is told. The command starts only behind the [start mark](computers.md#commands-and-files-in-v010).
+- So a launcher that died at any moment and is asked for a name finds out like the MICA connection: it takes the name if it is not there, and the mark if it is free, and then answers "not started", which is final. If the supervisor has the mark, the answer is "running", the end, or "unknown". It never opens a box again whose name it knows.
 - In a cluster the launcher runs in the body's Pod, and the [wrapper](boxes.md#plugin-containers-in-a-cluster) in each plugin container starts and kills the plugin when the launcher says so. The calls are the same, without those for a box.
 
 ### Brains

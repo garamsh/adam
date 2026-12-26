@@ -13,7 +13,7 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 
 ### Registration
 
-A connection registers a **unit** (one computer, one phone, one arm) with all its devices at once, so a brain never sees a pointer without its screen. It registers the unit with the identity of the thing behind it, such as a computer's UID or a serial number, to which [approvals](core.md#asking-a-person), [`contained`](core.md#lasting-actions) and the [asking for open actions](core.md#open-actions-after-a-loss) are bound. The identity is the connection's own word: it protects against a swap, not against a hostile connection. For each device it gives:
+A connection registers a **unit** (one computer, one phone, one arm) with all its devices at once, so a brain never sees a pointer without its screen. It registers the unit with the identity of the thing behind it, such as a serial number, to which [approvals](core.md#asking-a-person), [`contained`](core.md#lasting-actions) and the [asking for open actions](core.md#open-actions-after-a-loss) are bound. A thing whose memory of past actions is on a disk has an identity of two parts: its own, such as a computer's UID, and a random mark that the connection makes once and keeps on the same disk. A computer that gets a new disk under its old UID so has another identity. The identity is the connection's own word: it protects against a swap, not against a hostile connection. For each device it gives:
 
 - a name that does not change, under the connection's own name in the body's spec (`desk.monitor`); a connection cannot take a name outside its own;
 - the kind and its exact version, major and minor, and the values the kind leaves open: size, format, rate, units, ranges;

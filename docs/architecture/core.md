@@ -133,33 +133,39 @@ Two checkers ship with Adam: **rules** (allow, deny or ask by device, action typ
 ### Inputs and the brain's state
 
 - An input is accepted only when it is on the disk, and is kept until the brain's state holds it.
+- A host's `cancel` of what a brain is working on, and a `halt`, are inputs of the brain too, in the same order as the others. So a brain that dies before it wrote one down gets it again.
 - The state is a snapshot and the records after it. The core answers a write of it only when it is on the disk.
-- **The core never reads what a record says. The envelope of the write tells it what it has to know**: the number of the record, the numbers of the inputs in it, and the repeat keys of the ends in it. The core stores the record and drops those inputs and ends in one write to the disk, so no crash falls between the two.
+- **The core never reads what a record says. The envelope of the write tells it what it has to know**: the number of the record, the numbers of the inputs in it, and the repeat keys it settles: those whose end is in it, and those the brain gives up without sending. The core stores the record and drops those inputs and keys in one write to the disk, so no crash falls between the two.
 - Record numbers go on after a snapshot and after a restart, and none is given twice, because repeat keys are made from them. A write that comes again with the same number and the same content is one record; with other content it is refused.
 - A snapshot names the last record it stands for. When the snapshot is on the disk, the core deletes the records up to that one and the snapshot before it.
-- A brain's `say` has a repeat key too. It ends `done` when it is on the disk; a host reads it by its cursor, so a `say` that is sent again under the same key is one text.
+- A brain's `say` has a repeat key too. It ends `done` when it is on the disk; a host reads it by its cursor, so a `say` that is sent again under the same key is one text, for as long as the key is not settled.
 
 ### Open actions after a loss
 
-An action is open when it has an intent, or was accepted, and has no end.
+An action is open when it has an intent, or was accepted, and has no end. The core numbers each sending of an action, and the number is in the intent and the envelope: 1, and one more each time the action is sent again under its key.
 
-- **The core asks before it gives up.** When a connection registers, after its own restart or the core's, the core sends it the repeat keys of its unit's open actions. The connection answers for each:
+- **The core asks before it gives up.** When a connection registers, after its own restart or the core's, the core sends it the repeat keys and sending numbers of its unit's open actions. The connection answers for each:
 
 | Answer | What the core does |
 |---|---|
 | ended, with the end | writes the end |
 | running | the action stays open, and its output goes on from where the core stopped |
-| never seen | the action did not start. The brain may send it again under the same key |
+| not started | closes this sending. The brain may send the action again under the same key, with the next number |
 | unknown | writes `uncertain` |
 
+- **"Not started" is a promise, not a look.** Before a connection says it, it makes sure that this sending can never start later, also when the message is still on its way or the program that starts it is slow. Where it cannot make sure, the answer is "unknown".
+- The core notes on the disk when it first hears that a sending runs, or gets output of it. If the connection says "not started" of such a one, the thing has lost its memory, and the core writes `uncertain`.
+- While the core asks, it sends the unit no new action but `cancel` and `halt`.
 - The core also writes `uncertain` when no answer comes within 30 s of the registration, when the unit has been away or out of reach for 15 minutes or the time the spec gives, when the unit comes back with another [identity](devices.md#registration), or with none where it had one, and at once when the kind says that its ends cannot be looked up.
-- **A brain asks the core for an end by its repeat key.** The answer is the end, still running, never seen, or not known yet while the core itself still asks. "Never seen" means that no intent is on the disk or that the connection said so. For an action type that is safe to repeat it may be said of one that did run.
-- The core keeps an end until the brain's state holds it. Then it tells the connection, which may forget the key.
+- **`uncertain` for want of an answer is asked about once more.** When it was written because time ran out, the command may still run. The core keeps such a key and asks again when the unit registers. The brain gets the answer as an input: ended, with the end; running, and later its end; or not started. The end that was written stays `uncertain`. The key is dropped when the end is known, when the answer is "not started" or "unknown", or when the unit comes back with another identity.
+- A connection says when it does not reach a unit. When the time is over, the core takes the unit out, and the connection registers it again when it reaches it. So the asking comes before any new action.
+- **A brain asks the core for an end by its repeat key.** The answer is the end, still running, not started, or not known yet while the core itself still asks. "Not started" means that no intent is on the disk or that the connection said so. For an action type that is safe to repeat it may be said of one that did run.
+- The core keeps an end until the brain's state holds it. Then the key is settled: the core tells the connection, which may forget the key. **A brain never asks for a settled key and never sends under one**, since the core no longer knows it and would say "not started".
 
 ### Stop
 
 - **Cancel** stops one action. It may be refused or come too late.
-- **Halt** stops the body: queues are emptied, every device goes neutral (keys and buttons up, command groups signalled, motors as their driver defines), and it stays halted until `resume`.
+- **Halt** stops the body: queues are emptied, every device goes neutral (keys and buttons up, command groups signalled, motors as their driver defines), and it stays halted until `resume`. The core halts at once, then writes the state to the disk, and answers the caller only after that. A core that starts and finds it stays halted, and a caller without an answer halts again.
 - **Watchdog in the device**: a lease that is not renewed makes the device neutral by itself. It works with brain, core and network dead.
 - A software stop is not a safety-rated emergency stop. A machine that can hurt someone needs its own.
 

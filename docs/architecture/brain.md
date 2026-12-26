@@ -29,11 +29,11 @@ One step of the brain:
 
 - **The log is the brain's state**: a snapshot and the numbered records after it. The core [keeps it](core.md#inputs-and-the-brains-state), never reads what a record says, and answers a write only when it is on the disk. The brain waits for that answer before the next part of the step.
 - With each record the brain names the inputs and the ends it holds, so that the core can let go of them.
-- What is written: inputs, the model's answers, what the brain is about to do to a file, the results the model gets, and each reason for which a task stopped.
+- What is written: inputs, texts before they are sent, the model's answers, what the brain is about to do to a file, the results the model gets, and each reason for which a task stopped.
 - The brain writes a snapshot with each [summary](#long-conversations) and at the end of a task. It holds all that the next request is built from, and the core deletes what it stands for. So the log does not grow for ever. Who wants the whole history subscribes to the body's events.
 - A record holds the provider's answer as it came. Some providers refuse an answer that was changed when it is sent back.
 - The key of an API and the text of an authentication error are never written.
-- New input during a model call waits for the next step. `cancel` and `halt` end the call at once, the answer is not used, and a record says so.
+- New input during a model call waits for the next step. `cancel` and `halt` end the call at once, the answer is not used, and the record of the [stop](#resuming-work) says so. A command that a call still waits for gets a `cancel`; one that the model left running on purpose goes on after a `cancel`, and `halt` signals all.
 - Text goes out as `say` only from a whole answer. It is an action with a repeat key like the others. A brain that speaks is another brain.
 - A task ends when the model answers without a tool call, or at a limit of the spec: steps, cost or time. At a limit the brain writes it to the log and reports what is done and what is left.
 
@@ -52,21 +52,25 @@ One step of the brain:
 
 ## Resuming work
 
-**Method.** The log decides. After a start the brain reads it and takes the first row that fits:
+**Method.** The log decides. After a start, its own or the core's, the brain does this, in this order:
 
-| The log shows | What the brain does |
-|---|---|
-| a stop (`cancel`, `halt`, a limit, or a stop with a report) and no new input after it | makes sure, as in the third row, that the report went out, takes the ends of open actions into the log, and waits for input. It does not go on with the stopped task by itself, after `resume` neither |
-| the newest answer has tool calls, and not all have a result, whatever else came after it | takes the calls in their order: a result in the log stands, "still running" and "not run" too; for each other call it asks the core for the end by the repeat key. Then it asks the model |
-| the newest answer has no tool call | asks the core for the end of its `say`, and sends it when it was never seen. Then it asks the model if an input, or the end of a command, came after the answer, and else waits for input |
-| anything else: an input, the last result of an answer, a snapshot made by a summary | asks the model. If it had asked before it died, the lost answer is paid twice, and nothing was done twice |
+1. **Take in.** It writes to the log what the core kept for it: inputs, ends, `cancel` and `halt`. For a `cancel`, a `halt` or a limit it writes a stop. It cannot know now which calls had been sent, so it leaves them to the next step.
+2. **Calls.** For each call of the newest answer that has no result in the log, it asks the core for the end by the repeat key.
+   - No stop came after the answer: it takes the calls in their order, sends the ones that were not started, and waits for the others.
+   - A stop came after it, whatever came after the stop: it sends none. One that was not started gets the result "not run". One that still runs gets a `cancel`, and its end goes into the log.
+   - It asks for every command that the log calls "still running", too. One that was not started after all is told to the model as an input, and is not sent by the brain itself.
+3. **Texts.** For each text that is due and has no end in the log, it asks the core and sends the text when it was not started. One from before a stop is given up instead. A text whose end is in the log, or in the snapshot, is not asked about. A stop without a report gets one; after a `halt` it goes out after `resume`.
+4. **Go on.** If the log holds something after the newest answer that the model has not seen, and no stop after it, it asks the model. Otherwise it waits for an input. If it had asked before it died, the lost answer is paid twice, and nothing was done twice.
 
-- A snapshot carries the same facts as the records it stands for: whether the task has ended or was stopped, and which actions are open.
+- **A stop is a wall.** `cancel`, `halt`, a limit and a stop with a report each write one; the record that takes in a `cancel` or a `halt` is the stop. In a run without a crash the same record gives the result "not run" to every call that was not sent, and gives up every text that was not sent. Nothing from before a stop is sent after it, not after a new input, a restart or `resume` either. The model is asked again only when every call of the newest answer has a result.
+- **An answer that was cut off or refused is marked so in its own record**, which gives all its calls the result "not run". Neither its calls nor its text are ever sent. A refusal is a stop as well. After a cut-off the model is asked again.
+- **A text is due** when a whole answer has no tool call, or when the brain has written a report. A text is in the log before it is sent, and its key is made from the number of that record. The brain writes the end of a text to the log before it takes the next input.
+- **A snapshot** is written only when every call of the newest answer has a result and every text its end. It says whether the task has ended or was stopped, and which commands still run.
 - **The repeat key** of an action is made from the number of the answer's record, the place of the call in the answer, and the step inside the call, since one `edit` is a read and a write. So it is the same after a restart.
-- The core's [answer](core.md#open-actions-after-a-loss) is the end, "still running", "not known yet" or "never seen". The first is taken, the next two are waited for as in a run without a crash, and "never seen" is sent now, under the same key.
+- The core's [answer](core.md#open-actions-after-a-loss) is the end, "still running", "not known yet" or "not started". The first is taken, and the next two are waited for as in a run without a crash. "Not started" is sent now, under the same key, if no stop came after it. The brain asks only for calls and texts whose end, or "not run", is not in the log: of a [settled key](core.md#open-actions-after-a-loss) the core knows nothing any more.
 - **One call that is not `done` stops the ones after it.** An answer has calls A, B and C, and A ends `uncertain`, or in any other way than `done`, or is still running after its time: B and C are not sent. The model gets what is known of A and, for B and C, "not run". A command that ends with an error status is `done`.
-- **A write to a file is looked up in the file, not in the journal.** It is [safe to repeat](devices.md#safe-to-repeat), and the journal need not hold it. The brain writes both digests to its log before it sends the write. After a restart, or when such a write ends `uncertain`, it reads the file: the wanted digest means `done`; the old one, that the write is sent again; any other, that the model is told that the file changed and may hold the edit already.
-- **Any other `uncertain` action is never sent again by the brain.** The model is told: this may have run, here is what it printed, look before you repeat it.
+- **A write to a file is looked up in the file, not in the journal.** It is [safe to repeat](devices.md#safe-to-repeat), and the journal need not hold it. The brain writes both digests to its log before it sends the write. After a restart, or when such a write ends `uncertain`, it reads the file: the wanted digest means `done`; the old one, that the write is sent again, or is "not run" if a stop came after it; any other, that the model is told that the file changed and may hold the edit already.
+- **Any other `uncertain` action is never sent again by the brain.** The model is told: this may have run and may still be running, here is what it printed, look before you repeat it. When the core [learns more](core.md#open-actions-after-a-loss) later, the brain gets it as an input, like the end of a command that took long.
 
 **Why.** Work is lost or done twice between two moments: something happened, and it was written down. Here the intent is written first, and the end can be asked for by its key ([ADR 0018](adr/0018-an-action-that-is-not-safe-to-repeat-is-written-down-before-it-is-sent.md)).
 
@@ -81,7 +85,14 @@ One step of the brain:
 
 **When it fails.** A record that cannot be written holds the brain before it acts, and the body reports it. The brain tries the same record again and goes on when it is written; the rest of the body [works meanwhile](failure.md). A log whose last record is cut off drops that record; any other damage stops the body, and it is not repaired by guessing. A brain that dies five times at the same record stops and reports it.
 
-**Test.** The [kill tests](failure.md#what-has-to-pass). In addition, the brain is stopped before and after each single write of a fixed script that meets every row of the table above. Each run ends with the same files, and each `say` is there once. Where no action ended `uncertain`, the requests are the same too. One case has three calls of which the first is `uncertain`.
+**Test.** The [kill tests](failure.md#what-has-to-pass). In addition, the brain is stopped before and after each single write of a fixed script that meets every case above. Each run ends with the same files, and each `say` is there once. Where no action ended `uncertain`, the requests are the same too. These cases are in it:
+
+- three calls of which the first is `uncertain`;
+- `cancel` during the first of three calls, then a new input, then a kill; the same with `halt` and `resume`, and with a limit;
+- a kill between a `cancel` and the record of it;
+- a `run` with a time of 0, and a kill of the core before the command has left it;
+- an answer with calls that is cut off, then a kill; the same for one without a call, and for a refusal;
+- a kill after the end of a `say` is in the log, and one after the snapshot that follows.
 
 ## Long conversations
 
@@ -154,8 +165,8 @@ The brain reads the file, makes the new content, and sends a write to `files` th
 | A stream that breaks off, or is silent for 5 minutes | throws the part away and asks again |
 | 401, 403, a spending limit, another 4xx | does not ask again, stops the task and reports it, without the key |
 | The request is too long | [a summary](#long-conversations), once |
-| An answer cut off at the limit for its length | no call in it is sent, whole ones neither. The model is told that it was cut and to go on in smaller parts. Three in a row stop the task |
-| The model refuses, or the provider's filter stops the answer | not asked again in the same words. The task stops with a report that says so |
+| An answer cut off at the limit for its length | [marked as cut off](#resuming-work): no call in it is sent, whole ones neither, and no text. The model is told that it was cut and to go on in smaller parts. Three in a row stop the task |
+| The model refuses, or the provider's filter stops the answer | [marked as refused](#resuming-work), and not asked again in the same words. The task stops with a report that says so |
 | A tool call that cannot be read, or names no tool | the model gets the error. Three in a row stop the task |
 | A command that ends with an error | nothing: that is a result, and the model decides |
 | An action that ends `failed`, `expired` or `gone` | the model gets the end and its reason |

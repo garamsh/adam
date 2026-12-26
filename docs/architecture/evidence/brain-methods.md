@@ -111,35 +111,34 @@ We computed it on 2026-12-27 with a small simulation of the [rule](../comparison
 - each task's chance of success for Claude Code drawn from a beta distribution with mean 0.75 and weight 2; Adam's chance on the task apart from it by a random part of standard deviation 0.1, set so that the mean difference after cutting at 0 and 1 is the stated one;
 - the cost of a run log-normal, with a spread of 0.8 between tasks, 0.35 between runs and, between the agents on one task, 0.2 or 0.4, set so that the expected bill has the stated ratio.
 
-These are guesses. The pilot measures the last one, and the others are held against the first main run. An earlier version of this simulation did not correct the cutting and the mean of the cost, so its "same" Adam was in fact about 1 point worse and 2% dearer.
+These are guesses, held against the first main run. An earlier version of this simulation did not correct the cutting and the mean of the cost, so its "same" Adam was in fact about 1 point worse and 2% dearer.
 
-The share that passes success, kinds and cost together at the first attempt (bound 97.5%). "Two cost rules" is the ratio over all tasks at most 1.10 with cost for each task done at most 1.15; "one cost rule" is cost for each task done at most 1.10:
+The share that passes success, kinds and cost together at the first attempt (bound 97.5%). Cost means both rules: the ratio over all tasks, each cut to 0.25 to 4, at most 1.10, and cost for each task done at most 1.10.
 
-| Adam in truth | Spread 0.2, two cost rules | Spread 0.2, one | Spread 0.4, two | Spread 0.4, one |
+| Adam in truth | Spread 0.2 | Spread 0.4 |
+|---|---|---|
+| the same, for the same money | 93% | 86% |
+| 3 points better | 99% | 94% |
+| 3 points worse | 68% | 61% |
+| 5 points worse | 40% | 35% |
+| 10 points worse | 2.0% | 1.8% |
+| 1.1 times the cost | 45% | 51% |
+| 1.2 times the cost | 1.2% | 14% |
+| 60 points worse in one kind of five tasks | 1.5% | 1.4% |
+
+Later attempts, at a spread of 0.2:
+
+| Bound | t | The same passes all | 10 points worse passes the success rule | 10 points worse passes all |
 |---|---|---|---|---|
-| the same, for the same money | 96% | 93% | 92% | 85% |
-| 3 points better | 99.7% | 99% | 98% | 94% |
-| 3 points worse | 74% | 68% | 69% | 61% |
-| 5 points worse | 45% | 40% | 42% | 36% |
-| 10 points worse | 2.5% | 2.0% | 2.3% | 1.9% |
-| 1.1 times the cost | 62% | 50% | 69% | 51% |
-| 1.2 times the cost | 2.2% | 6.9% | 25% | 16% |
-| 60 points worse in one kind of five tasks | 1.6% | 1.5% | 1.6% | 1.4% |
-
-Later attempts, at a spread of 0.2 with the two cost rules:
-
-| Bound | t | The same passes all | 10 points worse passes the success rule |
-|---|---|---|---|
-| 95% (not used) | 1.671 | 98% | 5.2% |
-| 97.5% | 2.001 | 96% | 2.6% |
-| 98.75% | 2.300 | 94% | 1.3% |
-| 99.375% | 2.576 | 90% | 0.7% |
-| 99.6875% | 2.837 | 86% | 0.3% |
+| 95% (not used) | 1.671 | 94% | 5.2% | 3.9% |
+| 97.5% | 2.001 | 93% | 2.6% | 2.0% |
+| 98.75% | 2.300 | 91% | 1.3% | 1.1% |
+| 99.375% | 2.577 | 88% | 0.7% | 0.6% |
+| 99.6875% | 2.836 | 84% | 0.3% | 0.3% |
 
 - The true shares of the success rule lie a little above the nominal ones, so their sum over all attempts is about 5%, not exactly.
 - The bound of the sum holds for tasks that stand for the bots' work and are not fitted to. Mending the brain on the scored tasks would break it.
-- If Adam's chance also differs more from task to task (standard deviation 0.2, spread 0.4, two cost rules), the same Adam passes 85% at the first attempt, and one 10 points worse 2.3%.
-- The spread is measured on 15 practice tasks, so the choice between the cost rules can go wrong: with 4 runs for each agent a true spread of 0.2 is taken for more than 0.3 in 13% of cases, and one of 0.4 for less in 19%. With 2 runs it would be 28% and 22%.
+- If Adam's chance also differs more from task to task (standard deviation 0.2, spread 0.4), the same Adam passes 79% at the first attempt, and one 10 points worse 2.1%.
 - Of 60 tasks with 2 runs of Claude Code each, 7.5 fail both and 37.5 pass both on average. More than 10 fail both in 12% of cases, more than 45 pass both in 1.4%.
 
 ## Not verified

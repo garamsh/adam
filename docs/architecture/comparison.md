@@ -63,7 +63,7 @@ Two more tasks of each kind, 16, are a reserve, in an order fixed with the rest.
 |---|---|
 | Success rate | right runs / all runs, each task with the same weight |
 | Cost ratio of a task | the mean cost of Adam's 8 runs of the task / the mean cost of Claude Code's 8. Failed runs are in it, with all they spent; one stopped at a limit counts what it had spent by then |
-| Cost ratio over all tasks | the geometric mean of the 60 ratios, so that no dear task outweighs the others |
+| Cost ratio over all tasks | the geometric mean of the ratios, so that no dear task outweighs the others. A ratio below 0.25 counts as 0.25 and one above 4 as 4, so that one very cheap failure does not pull it down |
 | Cost for each task done | the cost of all runs, failed ones too / the number of right runs |
 | Time | from the instruction to the agent's last answer; for each task the middle value of its runs |
 | To explain a difference | model calls, tokens of each sort, share read from the cache, summaries, retries, tool errors |
@@ -92,7 +92,7 @@ Two more tasks of each kind, 16, are a reserve, in an order fixed with the rest.
 Five stages:
 
 1. **The commit that fixes everything**: the 60 tasks, the reserve and the practice tasks, the numbers of the rule, the formulas below and the code that judges. Before it, the code is tried with a fake model only. The owner can change the numbers until this commit and not after it.
-2. **Pilot, on the practice tasks only**: 15 tasks, 4 runs for each agent, 120 runs. It shows that the place works, gives Adam's cost, and measures how far the cost ratios lie apart, which decides between the [two cost rules](#the-rule).
+2. **Pilot, on the practice tasks only**: 15 tasks, one run for each agent, 30 runs. It shows that the place, the limits and the counting of tokens work, and what a run costs about. No rule depends on it, however often it is done.
 3. **Claude Code alone on the 60 scored tasks**, 2 runs each, 120 runs. They set the limits and show how hard the tasks are. They are used for nothing else and are not in the result.
 4. The owner sets the budget, from stages 2 and 3.
 5. **Main run**: 60 tasks, 8 runs for each agent, 960 runs.
@@ -106,7 +106,7 @@ What follows from the runs of stage 3, by the code of stage 1:
 
 If the code or a task turns out to be wrong during stage 2 or 3, it is mended by a new commit that says why, and stages 2 and 3 are done again. After the first run of stage 5 nothing is changed.
 
-**Chance.** Runs of one task are alike, so the task is the unit: for each task the difference of the two success rates, then the mean of these, with a one-sided lower bound from the spread between tasks (t with 59 degrees of freedom).
+**Chance.** Runs of one task are alike, so the task is the unit: for each task the difference of the two success rates, then the mean of these, with a one-sided lower bound from the spread between tasks (t with one degree of freedom less than there are tasks: 59 for all 60, fewer without the broken ones).
 
 **No looking in between.** The rule is applied once, after all runs. More runs are not added because the result is close.
 
@@ -119,22 +119,22 @@ Adam may become the default, and the bots may move, when all of these hold. The 
 | Success | the lower bound of the difference is above -10 points; 97.5% at the first attempt, [more at each later one](#after-a-failure) | "about as good" |
 | No weak kind | in no kind of task is Adam more than 30 points behind | a mean can hide a kind of work that does not go. With 8 runs an Adam that is truly as good passes this more than 99 times in 100 |
 | Cost ratio over all tasks | at most 1.10 | "about the same", not ruled by a few dear tasks |
-| Cost for each task done | at most 1.15 | what is really paid. It varies more, so it gets more room |
+| Cost for each task done | at most 1.10 | what is really paid |
 | Time | the middle of the tasks' time ratios is at most 1.5 | nobody waits at a bot's elbow, but twice as slow would be noticed |
 | Stability | every [stability test](failure.md#what-has-to-pass) passes | a lost piece of work is worse than a slow one |
 
-**If the cost ratios lie far apart.** The two cost rules hold when the pilot shows a spread of 0.3 or less. Above 0.3 one other rule stands in their place: cost for each task done at most 1.10. The spread is the standard deviation over the practice tasks of the logarithm of the cost ratio, after the part that comes from chance between runs is taken off. The reason: with a spread of 0.4 the two rules would let an Adam that costs 1.2 times as much pass 25 times in 100, and the other one 16.
+Both cost rules hold always, whatever the pilot shows.
 
 How often success, kinds and cost together are passed at the first attempt, by the [simulation](evidence/brain-methods.md#how-often-the-rule-for-moving-gives-the-right-answer):
 
 | Adam in truth | Passes |
 |---|---|
-| as good, for the same money | 96% |
-| 3 points worse | 74% |
-| 5 points worse | 45% |
-| 10 points worse | 2.5% |
-| as good, 1.1 times the cost | 62% |
-| as good, 1.2 times the cost | 2% |
+| as good, for the same money | 93% |
+| 3 points worse | 68% |
+| 5 points worse | 40% |
+| 10 points worse | 2% |
+| as good, 1.1 times the cost | 45% |
+| as good, 1.2 times the cost | 1% |
 | 60 points worse in one kind of five tasks | 2% |
 
 The result is published here with the tables, the versions and the task list, whether it passes or not. A new model or, after a pass, a new major change of the brain needs a new comparison.
@@ -146,20 +146,20 @@ The result is published here with the tables, the versions and the task list, wh
 
 | Attempt | Lower bound | As good, for the same money: passes | 10 points worse: passes |
 |---|---|---|---|
-| 1 | 97.5% | 96% | 2.5% |
-| 2 | 98.75% | 94% | 1.2% |
-| 3 | 99.375% | 90% | 0.7% |
-| 4 | 99.6875% | 86% | 0.3% |
+| 1 | 97.5% | 93% | 2.0% |
+| 2 | 98.75% | 91% | 1.1% |
+| 3 | 99.375% | 88% | 0.6% |
+| 4 | 99.6875% | 84% | 0.3% |
 
 - The count goes on until a comparison is passed. A new model, a new version of Claude Code or changed tasks do not set it back.
-- The pilot is done again before each attempt, since the brain is another one, and so the cost rule may be the other one. The limits stay.
+- The pilot is done again before each attempt, to see that the new commit runs. The limits stay.
 - After a second failure, a third of the scored tasks, drawn by lot, is replaced by new ones before the third attempt, and so before every second one after that, so that nothing is fitted to them. The new ones go through stage 3.
-- The halving bounds the success rule only. The cost rules have no such bound: an Adam at 1.2 times the cost has its 2% at each attempt.
+- The halving bounds the success rule only. The cost rules have no such bound: an Adam at 1.2 times the cost has its 1% at each attempt, and at most 14% if the cost ratios lie far apart.
 
 ## Moving the bots
 
 - **New bots.** Once the rule is passed, garam makes new cluster bots with Adam as their engine, from the release that [order](order.md#what-v010-builds) names. A new bot that needs a screen, a browser or an approval gets a present engine until Adam has these.
-- **Taking the default back.** New bots get Claude Code again, by one setting, when two bots on Adam had to go back within 14 days, when a [stability test](failure.md#what-has-to-pass) fails on the build that garam pins, or when a fault that lost work or did it twice is not mended within 7 days. Bots that work well on Adam stay. The default returns when the cause is mended and the stability tests pass.
+- **Taking the default back.** New bots get Claude Code again, by one setting, when two bots on Adam had to go back within 14 days, when a [stability test](failure.md#what-has-to-pass) fails on the build that garam pins, or **at once when it is confirmed that work was lost or done twice**. Bots that work well on Adam stay. The default returns when a build with the fault mended has passed the stability tests.
 - **Present bots** move after that. One bot first: the one of [step 3](order.md#the-steps). Then three, then groups of at most a quarter of what is left. Each group works for 7 days before the next one starts.
 - A bot moves by one setting in garam and goes back by the same one. What it has in work is finished where it was started.
 - A bot that needs a screen, a browser or an approval does not move in v0.1.0.
@@ -180,7 +180,8 @@ The result is published here with the tables, the versions and the task list, wh
 - Public results of other people were rejected as a basis: they measure another place, version and limit, and the place alone can shift a score by [6 points](evidence/brain-methods.md#comparing-agents).
 - Five runs for each task were rejected: with 8, an Adam that is as good passes more often, and one that is 10 points worse does not.
 - Limits from a person's guess of the time were rejected: a person's time says little about an agent's. Limits from the pilot were rejected: its tasks are others.
-- One cost rule, the sum of all costs over the right runs, was rejected as the only one: a few dear tasks and luck in the number of right runs decide it.
+- One cost rule alone was rejected. The sum of all costs over the right runs can hide, behind a few dear tasks, that most tasks cost more; the ratio over all tasks can be made to look good by cheap failures.
+- Choosing the cost rule by what the pilot shows was rejected: a pilot can be run again until it shows what one wants.
 - One run for each task was rejected: it cannot tell a weak agent from bad luck.
 - A model as judge was rejected: it adds its own errors, and these tasks have an end state that can be checked.
 - Public tasks may be known to the model. Both agents use the same model, so neither gains.
