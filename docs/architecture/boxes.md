@@ -60,7 +60,7 @@ This rests on nothing the model can ask for reading the brain's process or its f
 
 The launcher refuses such a device and a brain with a key on one machine: it checks when a body starts and when a device is added.
 
-The cluster bots move to Adam in [step 5](order.md#the-steps). The way a cluster swaps a model's key in at the gateway is then removed. sluice's other work stays: allowed hosts, records, the door of the computer, [write tokens](#a-yes-for-a-write-token), and keys that are not a model's.
+The cluster bots that work by commands move to Adam in [step 5](order.md#the-steps), the others in step 11. The present engines get their key at the gateway, so the way a cluster swaps a model's key in there stays until the last bot on such an engine has moved, and is removed then. sluice's other work stays: allowed hosts, records, the door of the computer, [write tokens](#a-yes-for-a-write-token), and keys that are not a model's.
 
 The host sets a limit on use, garam for the cluster bots, and the brain reports what it used, where the API tells it.
 
@@ -116,4 +116,4 @@ sluice cannot count use inside a tunnel, so the brain [reports it](#the-key-of-a
 - How a brain calls a model API on a machine where a device acts outside a box: before the first such device is attached.
 - Whether plugin containers in a cluster are isolated from each other: the tests of [step 3](order.md#the-steps).
 - How a device that speaks UDP or is found on a local network is reached: settled when the first phone or robot needs it, after v0.1.0.
-- The work sluice needs is in [steps 2, 6 and 12](order.md#the-steps).
+- The work sluice needs is in [steps 2, 3, 6 and 12](order.md#the-steps).

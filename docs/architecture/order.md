@@ -26,6 +26,9 @@ The [garam code map](evidence/garam-code-map.md) says what each package does. It
 
 v0.1.0 is the first version. It runs our cluster bots on Adam, by commands and files. The other documents describe the whole design; this table alone says which part of it v0.1.0 builds.
 
+- **Adam becomes the default engine of new cluster bots when the [comparison](comparison.md#the-rule) is passed.** If that is before garam's first release, garam's first release has it; otherwise garam's next version does. The bots that exist move after that, one after another. [Moving the bots](comparison.md#moving-the-bots) names the exceptions and what takes the default back.
+- **Neither waits for the other.** Building Adam does not wait for garam's release, and garam's release does not wait for Adam.
+
 | Part | In v0.1.0 | Later |
 |---|---|---|
 | Core | devices and their numbers, holding, routes without a checker, queues by delivery class, epochs, halt and cancel, the journal, the asking for open actions with a unit's identity, supervision of plugins | checkers, `ask` and approvals, `held` and `after`, `propose` and `hand over`, the taint mark on actions |
@@ -39,7 +42,7 @@ v0.1.0 is the first version. It runs our cluster bots on Adam, by commands and f
 - A spec that names a later part is refused with its name. It is never ignored: a spec that asks for a checker must not run without one.
 - Until `memory` is built, a bot keeps its notes as files on its computer, as it does today.
 - State that v0.1.0 saves counts as [tainted](core.md#what-stays-in-the-core-on-every-route) once the mark exists.
-- The MICA connection uses the calls MICA serves today (`exec` and files of [node API v1](https://github.com/garamsh/garam/blob/3b7f69973ab75d25e3218a711921522e03526c31/specs/sandbox-capabilities/node-api.md)), so v0.1.0 waits for no MICA release. [Computers](computers.md#commands-and-files-in-v010) says how.
+- The MICA connection uses the calls MICA serves today (`exec` and files of [node API v1](https://github.com/garamsh/garam/blob/3b7f69973ab75d25e3218a711921522e03526c31/specs/sandbox-capabilities/node-api.md)), so v0.1.0 waits for no MICA release. [Computers](computers.md#commands-and-files-in-v010) says how, and what of it has to be tried first.
 
 ### The steps
 
@@ -50,10 +53,10 @@ v0.1.0:
 | Step | Work | Ends with | Issues |
 |---|---|---|---|
 | 1 | Contracts: the parts of the Plugin and Body contracts and the kinds named above, as alphas, with fakes and conformance suites, and the [messages between core and launcher](plugins.md#launcher) | the definitions, fakes and suites | [adam#2](https://github.com/garamsh/adam/issues/2) |
-| 2 | Adam on one PC: core, launcher, PC sandbox, LLM brain, command line, sluice as a part of Adam with a box for each plugin | an agent does command-line work on one PC, and the [stability tests](failure.md#what-has-to-pass) pass, except the one on a real bot | [adam#3](https://github.com/garamsh/adam/issues/3), [adam#4](https://github.com/garamsh/adam/issues/4), [adam#5](https://github.com/garamsh/adam/issues/5), [sluice#51](https://github.com/garamsh/sluice/issues/51) |
-| 3 | One bot: the MICA connection, tool servers, the tests of the [plugin containers](boxes.md#plugin-containers-in-a-cluster), and garam starting a body for a bot chosen by a setting | one cluster bot does its daily work on Adam for the 7 days of the last stability test, and the setting takes it back | [adam#6](https://github.com/garamsh/adam/issues/6), [adam#8](https://github.com/garamsh/adam/issues/8) |
+| 2 | Adam on one PC: core, launcher, PC sandbox, LLM brain, command line, sluice as a part of Adam with a box for each plugin | an agent does command-line work on one PC, and the [stability tests](failure.md#what-has-to-pass) that need no MICA computer, tool server or real bot pass | [adam#3](https://github.com/garamsh/adam/issues/3), [adam#4](https://github.com/garamsh/adam/issues/4), [adam#5](https://github.com/garamsh/adam/issues/5), [sluice#51](https://github.com/garamsh/sluice/issues/51) |
+| 3 | One bot. First, on a real MICA computer: do the [ways to run a command and to make a file](computers.md#commands-and-files-in-v010) work? Then the MICA connection, tool servers, the rest of the stability tests, the tests of the [plugin containers](boxes.md#plugin-containers-in-a-cluster), and garam starting a body for a bot chosen by a setting | one cluster bot does its daily work on Adam for the 7 days of the last stability test, and the setting takes it back | [adam#6](https://github.com/garamsh/adam/issues/6), [adam#8](https://github.com/garamsh/adam/issues/8), the one named address of [sluice#51](https://github.com/garamsh/sluice/issues/51) |
 | 4 | The [comparison](comparison.md) of Claude Code and Adam on the same work | a result, and a yes or no by the rule written before the run | a new issue |
-| 5 | The cluster bots move one after another, by the [rule for moving](comparison.md#moving-the-bots) | no bot that works by commands runs on an adapter, and the way a cluster [swaps a model's key in](boxes.md#the-key-of-a-model-api) at the gateway is deleted | [adam#8](https://github.com/garamsh/adam/issues/8) |
+| 5 | Adam becomes the default engine of new cluster bots, and then the present ones move one after another, by the [rule for moving](comparison.md#moving-the-bots) | no bot that works by commands runs on an adapter | [adam#8](https://github.com/garamsh/adam/issues/8) |
 | 6 | The [trial](#the-trial-before-the-contracts-settle). It needs step 2 only and can run beside steps 3 to 5 | an LLM, a realtime voice API and a simulated arm attach with no change to the core | [adam#16](https://github.com/garamsh/adam/issues/16), the tunnel test of [sluice#52](https://github.com/garamsh/sluice/issues/52) |
 | 7 | Release v0.1.0: conformance as [compatibility](compatibility.md) says, signed images, documents, and the licence, which the owner chooses and others need to use the suites. No other step waits for it | the release | [adam#10](https://github.com/garamsh/adam/issues/10) |
 
@@ -64,7 +67,7 @@ The next version:
 | 8 | MICA's session with `process`, monitor, pointer and keyboard on both VMMs, sleep and wake; the capabilities spec moves to MICA; MICA on one host without Kubernetes. `display/v1` stays | the session tested by MICA's own command line | [mica#1371](https://github.com/garamsh/mica/issues/1371), [mica#1372](https://github.com/garamsh/mica/issues/1372), [mica#1373](https://github.com/garamsh/mica/issues/1373), [mica#1374](https://github.com/garamsh/mica/issues/1374), [mica#1086](https://github.com/garamsh/mica/issues/1086) |
 | 9 | The MICA connection on the session, with the screen kinds | the same agent works a screen, and the whole path is measured | the screen part of [adam#6](https://github.com/garamsh/adam/issues/6) |
 | 10 | Checkers and approvals, `memory`, Claude Code and Codex brains, the browser connection | garam can replace what is left of its adapters | [adam#7](https://github.com/garamsh/adam/issues/7) |
-| 11 | The rest of garam moves: bots that need a screen or an engine, the screen page onto the session | garam's copies and `display/v1` are deleted | the last part of [adam#8](https://github.com/garamsh/adam/issues/8) |
+| 11 | The rest of garam moves: bots that need a screen or an engine, the screen page onto the session | garam's copies and `display/v1` are deleted. When the last bot on an old engine has moved, so is the way a cluster [swaps a model's key in](boxes.md#the-key-of-a-model-api) at the gateway | the last part of [adam#8](https://github.com/garamsh/adam/issues/8) |
 | 12 | Sound and elements, the voice brain [on real sound](#what-stays-in-step-12), an open connection closed by sluice when its right is taken away, copies of computers | each of these works | [mica#1375](https://github.com/garamsh/mica/issues/1375), [sluice#52](https://github.com/garamsh/sluice/issues/52), [adam#9](https://github.com/garamsh/adam/issues/9) |
 | 13 | The release, with MICA v0.5.0: the Wayland compositor as the screen driver's second implementation, restore across a VMM change, upgrade from the release before | the two releases | [mica#1376](https://github.com/garamsh/mica/issues/1376) |
 
@@ -118,7 +121,7 @@ Items 2 and 3 of decision A of garam ADR 0366, the high-level versioned MCP tool
 ## Rationale
 
 - [ADR 0012](adr/0012-sluice-is-the-door-of-each-box-we-close.md): sluice comes as a part of Adam, not as a layer under everything.
-- [ADR 0017](adr/0017-the-first-version-runs-the-cluster-bots-on-commands-and-files.md): what v0.1.0 builds, the comparison before the move, and what blocks the release.
+- [ADR 0017](adr/0017-the-first-version-runs-the-cluster-bots-on-commands-and-files.md): what v0.1.0 builds, the comparison before the move, the default engine of new bots, and what blocks the release.
 - Contracts come first, so that both sides can be built against fakes.
 - [ADR 0016](adr/0016-the-contracts-settle-only-after-an-llm-a-realtime-voice-api-and-a-simulated-arm-attach.md): three unlike things attach before the contracts settle, and the voice part does not wait for sound drivers. ADR 0017 moves the trial from the end of step 2 to step 6.
 - [ADR 0015](adr/0015-a-brain-that-calls-a-model-api-holds-its-key.md): the brain holds its API's key, so a realtime API needs no key from sluice.
@@ -135,7 +138,7 @@ Items 2 and 3 of decision A of garam ADR 0366, the high-level versioned MCP tool
 | How the cluster's RBAC tells the roles person and agent apart with no policy server | step 8: the role is asked for as a resource of its own at `acquire` |
 | Whether plugin containers in a cluster are isolated from each other | the wrapper's tests in step 3; until then isolation is claimed for a PC only |
 | Shared frames with more than one reader | step 8: the number of readers is stated at `acquire`, and a new pool is made when a reader is removed |
-| Whether a bot may stay on Claude Code or Codex after step 5. They run commands themselves, so [the brain holding the key](boxes.md#the-key-of-a-model-api) does not fit them, and the cluster's way of swapping a model's key in is removed at the end of that step | the owner, with the result of step 4 |
+| Whether a bot may stay on Claude Code or Codex after step 11. They run commands themselves, so [the brain holding the key](boxes.md#the-key-of-a-model-api) does not fit them. Until the last of them has moved, the cluster's way of swapping a model's key in stays | the owner, before step 11 |
 | What an [output that flows](core.md#an-output-that-flows) lacks: a start, a pace, an end, and the position at every end the receiver reports | step 6 |
 | How sound crosses the Body contract, and who runs the receiver's check for a host's device | step 6: an epoch is raised by the brain that holds the output, or by a plugin with the right to cancel |
 | The price of the MICA connection and of a checker on a route | step 3 and step 9 for the connection, step 10 for a checker |

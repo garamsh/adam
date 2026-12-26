@@ -36,7 +36,11 @@ Records what public coding agents did on 2026-12-27, for the design of the [LLM 
 - The same overview says that "response quality degrades as a conversation grows".
 - Clearing old tool results breaks the cache each time: [context editing](https://platform.claude.com/docs/en/build-with-claude/context-editing).
 - Reading from the cache costs 0.1 times the input price, and 0.05 times on some models: [prices](https://platform.claude.com/docs/en/about-claude/pricing).
-- Claude Code gives the model about 30,000 characters of a command's output, and a file path for the rest: [tools](https://code.claude.com/docs/en/tools-reference).
+- Claude Code gives the model the output of a command that succeeded whole, up to about 30,000 characters. Above that it gives the path of a file and a preview of at most 2,000 characters. Of a command that failed it gives about 10,000 characters, the start and the end: [tools](https://code.claude.com/docs/en/tools-reference#timeout-and-output-limits).
+
+## Commands that take long
+
+Claude Code lets a command run for 2 minutes, or up to 10 when the model asks for it, and can move one to the background or start it there. A `claude -p` run waits for a background command of the main conversation and lets the model take one more turn with its outcome: [limits](https://code.claude.com/docs/en/tools-reference#timeout-and-output-limits), [background work at exit](https://code.claude.com/docs/en/headless#background-tasks-at-exit).
 
 ## Changing files
 
@@ -69,7 +73,7 @@ Anthropic's API names `x-should-retry` and `retry-after`; a 429 at a spending li
 
 | Agent | What it does | Source |
 |---|---|---|
-| Claude Code | writes each message, tool use and result to a file, and goes on from it under the same session | [how it works](https://code.claude.com/docs/en/how-claude-code-works#work-with-sessions) |
+| Claude Code | writes each message, tool use and result to a file, and goes on from it under the same session; with `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1` it goes on with a turn that was broken off, without a new prompt | [how it works](https://code.claude.com/docs/en/how-claude-code-works#work-with-sessions), [variables](https://code.claude.com/docs/en/env-vars) |
 | Codex | writes a session file; a call without a result is given the result "aborted" when the history is built | [file](https://github.com/openai/codex/blob/2c3aa99b28a441c46d5ccff3deb0e794d7cef93b/codex-rs/rollout/src/recorder.rs), [missing results](https://github.com/openai/codex/blob/2c3aa99b28a441c46d5ccff3deb0e794d7cef93b/codex-rs/core/src/context_manager/normalize.rs) |
 | OpenCode | after a restart goes on by itself, up to 10 times for one turn, and tells the model to go on "without repeating completed work"; in one mode a command goes on through a restart and is waited for again, else open calls count as interrupted. Its own comment calls recovery "at-least-once" | [restart](https://github.com/anomalyco/opencode/blob/781a52dfe1eb556a08b02a989c8b2ef2ac5abb1c/packages/core/src/session/execution/restart.ts) |
 | OpenHands SDK | one file for each event, with a lock; a call without a result gets an error "interrupted before completion" | [events](https://github.com/OpenHands/software-agent-sdk/blob/4e5990987e4da6fad028d9f85552cbc078bc24bd/openhands-sdk/openhands/sdk/conversation/event_store.py), [open calls](https://github.com/OpenHands/software-agent-sdk/blob/4e5990987e4da6fad028d9f85552cbc078bc24bd/openhands-sdk/openhands/sdk/conversation/impl/local_conversation.py) |
@@ -96,31 +100,47 @@ Only OpenCode's file shows a command that is found again after a restart. The [r
 - Anthropic measured a difference of 6 points on it from the memory and CPU limits alone, and advises a guaranteed amount and a higher hard limit. Differences below 3 points "deserve skepticism": [infrastructure noise](https://www.anthropic.com/engineering/infrastructure-noise).
 - Automatic checks of the end state suit coding tasks, and several runs of each task are needed: [evals for agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents).
 - The cost that Claude Code reports is its own estimate and may differ from the bill: [cost tracking](https://code.claude.com/docs/en/agent-sdk/cost-tracking).
+- The mode `bypassPermissions` asks for nothing but a few calls, which a `claude -p` run refuses in place of asking. It does not start as root on Linux and macOS: [permission modes](https://code.claude.com/docs/en/permission-modes#skip-all-checks-with-bypasspermissions-mode).
 - With an API key set, `claude -p` always uses the key and not a subscription: [variables](https://code.claude.com/docs/en/env-vars).
 
 ## How often the rule for moving gives the right answer
 
-We computed it on 2026-12-27 with a small simulation of the [rule](../comparison.md#the-rule), 4,000 comparisons for each row. It assumes: 60 tasks with 5 runs for each agent; each task's chance of success drawn from a beta distribution with mean 0.75 and weight 2; Adam's chance on each task lower by the stated difference, with a random part of standard deviation 0.1; the cost of a run log-normal, with a spread of 0.8 between tasks, 0.35 between runs and 0.2 between the agents on one task. These are guesses, to be replaced by what the first run shows.
+We computed it on 2026-12-27 with a small simulation of the [rule](../comparison.md#the-rule), 40,000 comparisons for each row. It assumes:
 
-| Adam's true success rate | Passes the rule on success |
-|---|---|
-| 3 points better | 97% |
-| the same | 87% |
-| 3 points worse | 64% |
-| 5 points worse | 40% |
-| 10 points worse | 5% |
-| 15 points worse | 0.2% |
+- 60 tasks in the kinds of the task list, 8 runs for each agent;
+- each task's chance of success for Claude Code drawn from a beta distribution with mean 0.75 and weight 2; Adam's chance on the task apart from it by a random part of standard deviation 0.1, set so that the mean difference after cutting at 0 and 1 is the stated one;
+- the cost of a run log-normal, with a spread of 0.8 between tasks, 0.35 between runs and, between the agents on one task, 0.2 or 0.4, set so that the expected bill has the stated ratio.
 
-| Adam's true cost for each task done, success being equal | Passes the rule on cost |
-|---|---|
-| 0.9 times | 99% |
-| the same | 81% |
-| 1.1 times | 30% |
-| 1.2 times | 4% |
+These are guesses. The pilot measures the last one, and the others are held against the first main run. An earlier version of this simulation did not correct the cutting and the mean of the cost, so its "same" Adam was in fact about 1 point worse and 2% dearer.
 
-The same simulation with the kinds of the task list: an Adam as good as Claude Code stays within 30 points in every kind 97% of the time, within 20 points 86%, and passes the rules on success, kinds and cost together 74%. One that is 60 points worse in one kind of five tasks passes them all 1 to 2% of the time.
+The share that passes success, kinds and cost together at the first attempt (bound 97.5%). "Two cost rules" is the ratio over all tasks at most 1.10 with cost for each task done at most 1.15; "one cost rule" is cost for each task done at most 1.10:
 
-With fewer runs an Adam as good as Claude Code passes the success rule less often: about 75% with 40 tasks and 5 runs, about half with 20 tasks and 5 runs.
+| Adam in truth | Spread 0.2, two cost rules | Spread 0.2, one | Spread 0.4, two | Spread 0.4, one |
+|---|---|---|---|---|
+| the same, for the same money | 96% | 93% | 92% | 85% |
+| 3 points better | 99.7% | 99% | 98% | 94% |
+| 3 points worse | 74% | 68% | 69% | 61% |
+| 5 points worse | 45% | 40% | 42% | 36% |
+| 10 points worse | 2.5% | 2.0% | 2.3% | 1.9% |
+| 1.1 times the cost | 62% | 50% | 69% | 51% |
+| 1.2 times the cost | 2.2% | 6.9% | 25% | 16% |
+| 60 points worse in one kind of five tasks | 1.6% | 1.5% | 1.6% | 1.4% |
+
+Later attempts, at a spread of 0.2 with the two cost rules:
+
+| Bound | t | The same passes all | 10 points worse passes the success rule |
+|---|---|---|---|
+| 95% (not used) | 1.671 | 98% | 5.2% |
+| 97.5% | 2.001 | 96% | 2.6% |
+| 98.75% | 2.300 | 94% | 1.3% |
+| 99.375% | 2.576 | 90% | 0.7% |
+| 99.6875% | 2.837 | 86% | 0.3% |
+
+- The true shares of the success rule lie a little above the nominal ones, so their sum over all attempts is about 5%, not exactly.
+- The bound of the sum holds for tasks that stand for the bots' work and are not fitted to. Mending the brain on the scored tasks would break it.
+- If Adam's chance also differs more from task to task (standard deviation 0.2, spread 0.4, two cost rules), the same Adam passes 85% at the first attempt, and one 10 points worse 2.3%.
+- The spread is measured on 15 practice tasks, so the choice between the cost rules can go wrong: with 4 runs for each agent a true spread of 0.2 is taken for more than 0.3 in 13% of cases, and one of 0.4 for less in 19%. With 2 runs it would be 28% and 22%.
+- Of 60 tasks with 2 runs of Claude Code each, 7.5 fail both and 37.5 pass both on average. More than 10 fail both in 12% of cases, more than 45 pass both in 1.4%.
 
 ## Not verified
 

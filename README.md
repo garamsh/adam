@@ -13,7 +13,7 @@ The body for an AI. Adam connects what an AI senses, the brain that decides, and
 
 The design of Adam is accepted, and v0.1.0 builds [a part of it](docs/architecture/order.md#what-v010-builds). Nothing is built yet: this repository holds documents, and there is no code to run. A throwaway benchmark is on the branch `spike/fast-path`.
 
-There is no licence yet. It is chosen in [step 1](docs/architecture/order.md#the-steps).
+There is no licence yet. The owner chooses it before the release, at the latest in [step 7](docs/architecture/order.md#the-steps).
 
 ## Where to start reading
 
