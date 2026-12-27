@@ -417,3 +417,27 @@ fn a_registration_that_says_no_reach_or_is_of_no_connection_is_refused() {
         .unwrap_err();
     assert_eq!(refused.refusal, UnitRefusal::Name);
 }
+
+#[test]
+fn what_a_connection_declares_lasting_is_told_with_the_action() {
+    let mut registry = registry();
+    let mut offered = offer("desk");
+    offered.more_lasting = vec!["start".to_owned()];
+    let registered = registry
+        .register("desk", unit("desk", vec![offered]))
+        .unwrap();
+    assert!(registry.answered("desk", "desk", registered.registration));
+    let admitted = registry
+        .admit(
+            BRAIN,
+            &content("desk.command", "start"),
+            registered.numbers[0],
+            1,
+            |_| 0,
+        )
+        .unwrap();
+    assert!(admitted.more_lasting);
+    let plain = ready(&mut registry, "pad", "pad");
+    let admitted = registry.admit("other", &content("pad.command", "start"), plain, 1, |_| 0);
+    assert!(!admitted.unwrap().more_lasting);
+}

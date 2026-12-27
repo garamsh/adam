@@ -47,7 +47,25 @@ func (w wall) open(source string, socket bool) (*os.File, error) {
 	if err := w.check(f, socket); err != nil {
 		return nil, errors.Join(fmt.Errorf("%s: %w", source, err), f.Close())
 	}
+	if err := w.checkName(source); err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
 	return f, nil
+}
+
+// checkName refuses a name that passes a link in a body's folder, since a body's commands may write in
+// some of it.
+func (w wall) checkName(source string) error {
+	bodies, err := openBehindNoLink(w.bodies)
+	if err != nil {
+		return err
+	}
+	defer bodies.Close()
+	link, err := linkIn(bodies, source)
+	if err == nil && link != "" {
+		err = fmt.Errorf("%s: it passes the link %s in the folder of the bodies", source, link)
+	}
+	return err
 }
 
 // openFolder opens a folder of a spec. One that a box may write in holds none of the programs, and
@@ -59,13 +77,13 @@ func (w wall) openFolder(source string, writable bool, programs []program) (*os.
 	}
 	var held []string
 	for _, program := range programs {
-		for _, name := range program.names {
+		for _, name := range program.Names {
 			in, err := leads(f, name)
 			if err != nil {
 				return nil, errors.Join(fmt.Errorf("%s: %w", source, err), f.Close())
 			}
 			if in {
-				held = append(held, program.of)
+				held = append(held, program.Of)
 				break
 			}
 		}
@@ -143,6 +161,8 @@ func (w wall) checkTargets(folders []*corev1alpha1.Folder, program string) error
 type mounts struct {
 	list []box.Mount
 	own  []*os.File
+	// sources say what is in list of what a spec names on the machine.
+	sources []source
 }
 
 func (m *mounts) close() {
@@ -154,6 +174,14 @@ func (m *mounts) close() {
 func (m *mounts) add(target string, f *os.File, writable bool) {
 	m.own = append(m.own, f)
 	m.list = append(m.list, box.Mount{Target: target, File: f, Writable: writable})
+}
+
+// addSource puts in something that a spec names on the machine, and that was opened by that name.
+func (m *mounts) addSource(target, name string, f *os.File, writable bool) error {
+	m.add(target, f, writable)
+	real, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", f.Fd()))
+	m.sources = append(m.sources, source{Path: name, Real: real, Writable: writable})
+	return err
 }
 
 // addOwn puts in something that the launcher made itself.
@@ -193,7 +221,9 @@ func (l *service) addFolders(m *mounts, folders []*corev1alpha1.Folder, program 
 		if err != nil {
 			return fmt.Errorf("a folder for the box: %w", err)
 		}
-		m.add(folder.GetTarget(), f, folder.GetWritable())
+		if err := m.addSource(folder.GetTarget(), folder.GetSource(), f, folder.GetWritable()); err != nil {
+			return err
+		}
 	}
 	return nil
 }

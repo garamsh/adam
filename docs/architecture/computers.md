@@ -2,7 +2,7 @@
 
 Governs how a body uses computers: the MICA connection, the PC sandbox, the two kinds of computer and identity.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The [PC's own sandbox](#the-pcs-own-sandbox) is built for Linux; nothing else described here is.
 
 The Computer contract, which is MICA's own for a person's program as much as for Adam, its devices and MICA's drivers are [MICA's design](https://github.com/garamsh/mica/blob/dev/docs/architecture/target.md).
 
@@ -94,6 +94,8 @@ Wherever a person signed in, in a MICA computer as on a PC, a captured engine al
 - It is Adam's default computer and lives in this repository, so Adam alone runs on a PC.
 - It starts from garam's `hostworkspace`.
 - It is a [connection](devices.md#connections) that registers `command` and `files`. It does not serve MICA's Computer contract and needs no protocol of its own on the wire. It asks the [launcher](plugins.md#launcher) to open a box with the files the spec names, one for each command, under the action's repeat key. The launcher goes by the same steps as above, with the folder on the PC's disk, a supervisor in the box and the same start mark. So a command outlives the connection and the launcher here too, and is not started twice.
+- `files` works from the connection's own box, which has the folders of the commands at the same places. Changes to files run one after another in the order they came, and a look at a file waits for the changes before it. None holds up a command, a cancel or a halt: one that has begun is finished, since half a write helps nobody, and one that waits ends without a change.
+- When the launcher is away, the connection keeps what comes, says that the unit is out of reach, and asks again when it is back. A cancel or a halt that comes before the launcher was asked keeps the command from being asked for.
 - It is [contained](core.md#lasting-actions) only with a folder made for the agent. It registers an identity that the launcher makes when it makes that folder. A person's own folder has only the [mark](devices.md#registration), so it is never contained.
 - The [approval checker](core.md#lasting-actions) is off until it is turned on: by one line in the body's spec, or by one option of the command line on a PC. With it on and a person's own folder, the command line asks once for a hold with patterns.
 

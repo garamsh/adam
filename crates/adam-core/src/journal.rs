@@ -10,6 +10,7 @@ pub mod brains;
 pub mod halt;
 mod reserve;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use prost::Message;
@@ -238,6 +239,8 @@ pub struct Journal {
     for_ends: Reserve,
     for_stops: Reserve,
     points: Points,
+    /// The sendings that a connection said run, since it last registered their unit.
+    answered: BTreeSet<(String, RepeatKey, u32)>,
 }
 
 impl Journal {
@@ -288,6 +291,7 @@ impl Journal {
             for_ends: Reserve::new(folder.join("reserve"), options.reserve_bytes),
             for_stops: Reserve::new(folder.join("reserve-stops"), options.stop_reserve_bytes),
             points,
+            answered: BTreeSet::new(),
         };
         // A full disk does not keep the core from starting: it still has to halt and take ends.
         match journal.take_all() {

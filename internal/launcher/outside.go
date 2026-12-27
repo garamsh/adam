@@ -9,21 +9,19 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
-
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
 )
 
 // program is one that runs outside every box. What could change what its names lead to could leave
 // every box.
 type program struct {
-	// of says whose it is.
-	of string
-	// names are the paths by which it is started, or could be the next time.
-	names []string
+	// Of says whose it is.
+	Of string `json:"of"`
+	// Names are the paths by which it is started, or could be the next time.
+	Names []string `json:"names"`
 }
 
-// programOf finds the program that a process runs: its file, and the name by which it was started.
+// programOf finds the program that a process runs: its file, and the name by which it was started. When
+// it fails for want of the name, the file is there.
 func programOf(who string, pid int) (program, error) {
 	file, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
 	if err != nil {
@@ -33,9 +31,9 @@ func programOf(who string, pid int) (program, error) {
 	file = strings.TrimSuffix(file, " (deleted)")
 	name, err := startedAs(pid, file)
 	if err != nil {
-		return program{}, fmt.Errorf("by which name %s was started is not known: %w", who, err)
+		return program{Of: who, Names: []string{file}}, fmt.Errorf("by which name %s was started is not known: %w", who, err)
 	}
-	return program{of: who, names: []string{file, name}}, nil
+	return program{Of: who, Names: []string{file, name}}, nil
 }
 
 // startedAs finds the path by which a process was started. A process can say anything of its name, so
@@ -80,9 +78,9 @@ func startedAs(pid int, file string) (string, error) {
 // ownPrograms are this program, what it starts outside a box, and that of who started it. unknown says
 // which of the first and the last is not known.
 func ownPrograms(config Config) (programs []program, unknown error) {
-	programs = []program{{of: "what the launcher starts itself", names: config.Maker.Programs()}}
+	programs = []program{{Of: "what the launcher starts itself", Names: config.Maker.Programs()}}
 	if config.Gateway != nil {
-		programs = append(programs, program{of: "the gateway", names: []string{config.Gateway.Program()}})
+		programs = append(programs, program{Of: "the gateway", Names: []string{config.Gateway.Program()}})
 	}
 	pids := map[string]int{"the launcher": os.Getpid()}
 	if config.Parent != 0 {
@@ -92,19 +90,21 @@ func ownPrograms(config Config) (programs []program, unknown error) {
 		found, err := programOf(who, pid)
 		if err != nil {
 			unknown = errors.Join(unknown, err)
-			continue
+			if len(found.Names) == 0 {
+				continue
+			}
 		}
 		programs = append(programs, found)
 	}
 	return programs, unknown
 }
 
-// CoreRuns notes which program the core is.
-func (l *service) CoreRuns(pid int) {
+func (l *service) CoreRuns(pid int) error {
 	core, err := programOf("the core", pid)
 	l.coreMu.Lock()
-	defer l.coreMu.Unlock()
 	l.core, l.coreUnknown = &core, err
+	l.coreMu.Unlock()
+	return l.machine.notePrograms(filepath.Base(l.body), func(p *bodyPrograms) { p.Core = &core })
 }
 
 // outside are the programs outside every box. It fails when one is not known of a process that is there.
@@ -122,11 +122,18 @@ func (l *service) outside() ([]program, error) {
 	return append([]program{*l.core}, l.programs...), nil
 }
 
+// step is one place on the way that a name leads.
+type step struct {
+	path string
+	// link says that what is there is one.
+	link bool
+}
+
 // trail returns the places on the way that a name leads: each link, and at the end what the name is,
 // or the first place at which nothing is. Whoever may write in the folder of one of them says what the
 // name leads to. The folder of each has no link in it.
-func trail(name string) ([]string, error) {
-	var places []string
+func trail(name string) ([]step, error) {
+	var steps []step
 	at, left := "/", strings.Split(name, "/")
 	for links := 0; len(left) > 0; {
 		part := left[0]
@@ -136,14 +143,14 @@ func trail(name string) ([]string, error) {
 			continue
 		case "..":
 			// What it leads to depends on what is here.
-			places = append(places, at)
+			steps = append(steps, step{path: at})
 			at = filepath.Dir(at)
 			continue
 		}
 		next := filepath.Join(at, part)
 		info, err := os.Lstat(next)
-		if errors.Is(err, fs.ErrNotExist) {
-			return append(places, next), nil
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ENOTDIR) {
+			return append(steps, step{path: next}), nil
 		}
 		if err != nil {
 			return nil, err
@@ -159,84 +166,42 @@ func trail(name string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		places = append(places, next)
+		steps = append(steps, step{path: next, link: true})
 		if filepath.IsAbs(to) {
 			at = "/"
 		}
 		left = append(strings.Split(to, "/"), left...)
 	}
-	return append(places, at), nil
+	return append(steps, step{path: at}), nil
 }
 
 // leads reports whether whoever writes in f says what a name leads to.
 func leads(f *os.File, name string) (bool, error) {
-	places, err := trail(name)
+	in, err := stepIn(f, name, func(step) bool { return true })
+	return in != "", err
+}
+
+// linkIn returns the first link in f that a name passes, empty when it passes none.
+func linkIn(f *os.File, name string) (string, error) {
+	return stepIn(f, name, func(s step) bool { return s.link })
+}
+
+func stepIn(f *os.File, name string, counts func(step) bool) (string, error) {
+	steps, err := trail(name)
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	for _, place := range places {
-		holds, err := holds(f, filepath.Dir(place))
-		if err != nil || holds {
-			return holds, err
-		}
-	}
-	return false, nil
-}
-
-// source is something of the machine that a box was given.
-type source struct {
-	path     string
-	writable bool
-}
-
-// sourcesOf are what a plugin's box and those of its commands get of the machine.
-func sourcesOf(start *launcherv1alpha1.StartPlugin) []source {
-	var out []source
-	for _, b := range []*corev1alpha1.Box{start.GetBox(), start.GetCommandBox()} {
-		for _, folder := range b.GetFolders() {
-			if folder.GetSource() != "" {
-				out = append(out, source{path: folder.GetSource(), writable: folder.GetWritable()})
-			}
-		}
-		for _, socket := range b.GetSockets() {
-			out = append(out, source{path: socket.GetSource()})
-		}
-	}
-	return out
-}
-
-// checkSources refuses a start with which one box could say what another one gets: by a link that it
-// puts at the place of a folder or a socket that lies where it may write. The caller holds startMu.
-func (l *service) checkSources(start *launcherv1alpha1.StartPlugin) error {
-	all := sourcesOf(start)
-	for name, others := range l.sources {
-		if name != start.GetPlugin() {
-			all = append(all, others...)
-		}
-	}
-	for _, outer := range all {
-		if !outer.writable {
+	for _, s := range steps {
+		if !counts(s) {
 			continue
 		}
-		f, err := l.wall.open(outer.path, false)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
+		in, err := holds(f, filepath.Dir(s.path))
 		if err != nil {
-			return err
+			return "", err
 		}
-		for _, inner := range all {
-			in, err := leads(f, inner.path)
-			if err == nil && in {
-				err = fmt.Errorf("%s leads through %s, where a box may write and so could put another folder at its place", inner.path, outer.path)
-			}
-			if err != nil {
-				return errors.Join(err, f.Close())
-			}
-		}
-		if err := f.Close(); err != nil {
-			return err
+		if in {
+			return s.path, nil
 		}
 	}
-	return nil
+	return "", nil
 }

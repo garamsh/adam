@@ -32,8 +32,9 @@ type Service interface {
 	// Plugins returns what runs.
 	Plugins() []*launcherv1alpha1.RunningPlugin
 
-	// CoreRuns says which process is the core, whose program no box may change.
-	CoreRuns(pid int)
+	// CoreRuns says which process is the core, whose program no box may change. It fails when one of
+	// another body may, and the core is not to be served then.
+	CoreRuns(pid int) error
 
 	// CheckUnit returns why a unit may not be on this machine, nil when it may.
 	CheckUnit(unit string, reach pluginv1alpha1.Reach) error
@@ -60,8 +61,10 @@ type Service interface {
 }
 
 type service struct {
-	config  Config
-	at      folders
+	config Config
+	at     folders
+	// body is the body's folder with no link in its path.
+	body    string
 	wall    wall
 	machine machine
 	mark    []byte
@@ -70,9 +73,6 @@ type service struct {
 	stopped sync.WaitGroup
 
 	agentMu sync.Mutex
-
-	// sources are what the last start of each plugin was given of the machine. startMu guards it.
-	sources map[string][]source
 
 	// programs run outside every box, beside the core's.
 	programs []program
@@ -119,6 +119,10 @@ func NewService(ctx context.Context, config Config) (Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	body, err := filepath.EvalSymlinks(config.Folder)
+	if err != nil {
+		return nil, err
+	}
 	if config.MaxBoxes == 0 {
 		config.MaxBoxes = DefaultMaxBoxes
 	}
@@ -127,7 +131,7 @@ func NewService(ctx context.Context, config Config) (Service, error) {
 	}
 	programs, unknown := ownPrograms(config)
 	l := &service{
-		programs: programs, unknown: unknown, sources: map[string][]source{},
+		programs: programs, unknown: unknown, body: body,
 		config: config, at: folders{config.Folder}, wall: w, machine: machine{folder: w.bodies + "/.machine"},
 		stop: make(chan struct{}), doors: map[string]Door{}, plugins: map[string]*plugin{}, units: map[string]*os.File{},
 	}
@@ -147,6 +151,9 @@ func NewService(ctx context.Context, config Config) (Service, error) {
 	}
 	if l.mark, err = l.ownMark(); err != nil {
 		return fail(fmt.Errorf("the mark: %w", err))
+	}
+	if err := l.machine.notePrograms(filepath.Base(l.body), func(p *bodyPrograms) { p.Others = programs }); err != nil {
+		return fail(err)
 	}
 	if err := l.takeUpPlugins(ctx); err != nil {
 		return fail(fmt.Errorf("take up the plugins: %w", err))
@@ -215,5 +222,15 @@ func (l *service) Close() error {
 	close(l.stop)
 	l.stopped.Wait()
 	l.ForgetUnits()
-	return l.lock.Close()
+	l.closeGiven()
+	return errors.Join(l.closeDoors(), l.lock.Close())
+}
+
+// closeGiven leaves what the plugins were given to their boxes, which hold it too.
+func (l *service) closeGiven() {
+	l.pluginsMu.Lock()
+	defer l.pluginsMu.Unlock()
+	for _, p := range l.plugins {
+		p.given.close()
+	}
 }

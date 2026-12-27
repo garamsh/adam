@@ -2,7 +2,7 @@
 
 Governs the core of a body: events, delivery classes, time, actions, routes and checkers, approvals, the journal and stop.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`, and no core speaks them yet. Of the core, the journal and the list of devices are built, in `crates/adam-core`, which is a library with no program yet.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`. Of the core, `crates/adam-core` has the journal, the list of devices, and a program that starts the plugins of a spec through the launcher, keeps their sessions, ends and starts one that hangs, and halts when a plugin asks. That program registers the units of connections once the launcher allows them, starts a brain from what is kept and stores what it writes. No action or event passes through it yet, and it serves no `Body` contract.
 
 ## Current decisions
 

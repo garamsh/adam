@@ -47,6 +47,8 @@ type plugin struct {
 	started, ended chan struct{}
 	// sockets says which file was put in for each socket of the spec, by its place on the machine.
 	sockets map[string]string
+	// given is what it has of the machine. pluginsMu guards its file.
+	given *given
 	// asked says that the core asked for the end, and so gets it as an answer.
 	asked bool
 	// takenUp says that a launcher before this one started it.
@@ -57,9 +59,6 @@ func (l *service) StartPlugin(ctx context.Context, start *launcherv1alpha1.Start
 	l.startMu.Lock()
 	defer l.startMu.Unlock()
 	if err := l.checkStart(start, sockets); err != nil {
-		return err
-	}
-	if err := l.checkSources(start); err != nil {
 		return err
 	}
 	folder := filepath.Join(l.at.plugins(), start.GetPlugin())
@@ -79,9 +78,10 @@ func (l *service) StartPlugin(ctx context.Context, start *launcherv1alpha1.Start
 	if err != nil {
 		return err
 	}
-	var commands *Opening
+	var sources []source
 	if rules := start.GetCommandBox(); rules != nil {
-		if commands, err = l.openDoor(ctx, commandsDoor, rules); err != nil {
+		commands, err := l.openDoor(ctx, commandsDoor, rules)
+		if err != nil {
 			return fmt.Errorf("the boxes of commands: %w", err)
 		}
 		// Found out now, and not at the first command.
@@ -90,6 +90,7 @@ func (l *service) StartPlugin(ctx context.Context, start *launcherv1alpha1.Start
 			return fmt.Errorf("the boxes of commands: %w", err)
 		}
 		m.close()
+		sources = m.sources
 	}
 	p := &plugin{start: start, started: make(chan struct{}), ended: make(chan struct{}), sockets: map[string]string{}}
 	m, err := l.pluginMounts(p, opening)
@@ -102,6 +103,18 @@ func (l *service) StartPlugin(ctx context.Context, start *launcherv1alpha1.Start
 		return err
 	}
 	defer closeInherited()
+	// What was opened above is what the box gets, so nothing changes between this look and the mount.
+	p.given = l.newGiven(start, append(sources, m.sources...))
+	if err := l.machine.give(l.givenName(start), p.given); err != nil {
+		return err
+	}
+	known := false
+	defer func() {
+		if !known {
+			p.given.close()
+		}
+	}()
+	held = append(held, p.given.file)
 
 	// What is left of the start before goes only now, since until now this one could be refused.
 	if err := os.RemoveAll(folder); err != nil {
@@ -131,7 +144,7 @@ func (l *service) StartPlugin(ctx context.Context, start *launcherv1alpha1.Start
 		return err
 	}
 	stop.At("plugin-name.after")
-	l.sources[start.GetPlugin()] = sourcesOf(start)
+	known = true
 	l.pluginsMu.Lock()
 	l.plugins[start.GetPlugin()] = p
 	l.pluginsMu.Unlock()
@@ -275,7 +288,9 @@ func (l *service) pluginMounts(p *plugin, opening *Opening) (_ *mounts, err erro
 		if err != nil {
 			return nil, fmt.Errorf("a socket for the box: %w", err)
 		}
-		m.add(socketsTarget+"/"+s.GetName(), f, false)
+		if err := m.addSource(socketsTarget+"/"+s.GetName(), s.GetSource(), f, false); err != nil {
+			return nil, err
+		}
 		info, err := f.Stat()
 		if err != nil {
 			return nil, err
@@ -381,6 +396,7 @@ func (l *service) forgetPlugin(p *plugin) {
 	defer l.pluginsMu.Unlock()
 	if l.plugins[p.start.GetPlugin()] == p {
 		delete(l.plugins, p.start.GetPlugin())
+		p.given.close()
 	}
 }
 
@@ -472,12 +488,37 @@ func (l *service) Plugins() []*launcherv1alpha1.RunningPlugin {
 func (l *service) commandRules() (*corev1alpha1.Box, error) {
 	l.pluginsMu.Lock()
 	defer l.pluginsMu.Unlock()
+	p, err := l.connection()
+	if err != nil {
+		return nil, err
+	}
+	return p.start.GetCommandBox(), nil
+}
+
+// connection returns the plugin that may open boxes. The caller holds pluginsMu.
+func (l *service) connection() (*plugin, error) {
 	for _, p := range l.plugins {
-		if rules := p.start.GetCommandBox(); rules != nil {
-			return rules, nil
+		if p.start.GetCommandBox() != nil {
+			return p, nil
 		}
 	}
 	return nil, ErrNoConnection
+}
+
+// commandsGiven returns what the boxes of commands hold and what they are given of the machine, with
+// the lock of one more box on that, which the caller closes.
+func (l *service) commandsGiven() (*corev1alpha1.Box, *given, error) {
+	l.pluginsMu.Lock()
+	defer l.pluginsMu.Unlock()
+	p, err := l.connection()
+	if err != nil {
+		return nil, nil, err
+	}
+	g := *p.given
+	if g.file, err = p.given.share(); err != nil {
+		return nil, nil, err
+	}
+	return p.start.GetCommandBox(), &g, nil
 }
 
 // takeUpPlugins finds the plugins of the launcher before this one.
@@ -486,7 +527,7 @@ func (l *service) takeUpPlugins(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	used := map[string]bool{}
+	used, boxes := map[string]bool{}, map[string]*corev1alpha1.Box{}
 	for _, folder := range folders {
 		files, err := os.ReadDir(filepath.Join(l.at.plugins(), folder.Name()))
 		if err != nil {
@@ -505,15 +546,14 @@ func (l *service) takeUpPlugins(ctx context.Context) error {
 				continue
 			}
 			used[hex.EncodeToString(p.start.GetProgram().GetDigest())] = true
-			if _, err := l.openDoor(ctx, "plugin-"+folder.Name(), p.start.GetBox()); err != nil {
-				l.config.Log.Error("a plugin that runs has lost its door", "plugin", folder.Name(), "error", err)
-			}
+			boxes["plugin-"+folder.Name()] = p.start.GetBox()
 			if rules := p.start.GetCommandBox(); rules != nil {
-				if _, err := l.openDoor(ctx, commandsDoor, rules); err != nil {
-					l.config.Log.Error("the commands have lost their door", "error", err)
-				}
+				boxes[commandsDoor] = rules
 			}
 		}
+	}
+	if err := l.takeUpDoors(ctx, boxes); err != nil {
+		l.config.Log.Error("the boxes that run have lost their doors", "error", err)
 	}
 	return l.dropPrograms(used)
 }
@@ -560,8 +600,10 @@ func (l *service) takeUpPlugin(folder, instance string) (*plugin, error) {
 	if err := json.Unmarshal(given, &p.sockets); err != nil {
 		return nil, err
 	}
+	if p.given, err = l.machine.takeUp(l.givenName(start), l.newGiven(start, sourcesNow(start))); err != nil {
+		return nil, err
+	}
 	l.plugins[start.GetPlugin()] = p
-	l.sources[start.GetPlugin()] = sourcesOf(start)
 	close(p.started)
 	go func() {
 		if err := p.record.Follow(func() {}); err != nil {

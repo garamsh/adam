@@ -5,10 +5,12 @@ from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 from judge.records import Agent, End, RunId
-from runner.gate import Gate
+from runner.gate import RunGate, Token
 from runner.journal import Journal, Record, run_name
+from runner.ledger import RunName, Spending
 from runner.prices import Usd
 from runner.trial import ComputerFailed, Finished, Job, Trial, end_of
 
@@ -33,9 +35,22 @@ class Stage:
     model: str
 
 
+class Gating(Protocol):
+    """The gate as the runner steers it, in this process or in its own container."""
+
+    total_limit_usd: Usd
+
+    @property
+    def ledger(self) -> Spending: ...
+
+    def open(self, run: RunName, limit_usd: Usd) -> Token: ...
+
+    def close(self, token: Token) -> RunGate: ...
+
+
 class Executor:
     def __init__(
-        self, stage: Stage, gate: Gate, journal: Journal, trial: Trial
+        self, stage: Stage, gate: Gating, journal: Journal, trial: Trial
     ) -> None:
         self.stage = stage
         self.gate = gate

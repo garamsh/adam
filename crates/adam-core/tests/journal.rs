@@ -390,6 +390,26 @@ fn what_was_said_late_to_run_is_not_then_said_not_to_have_started() {
 }
 
 #[test]
+fn what_was_said_to_run_is_not_given_up_for_want_of_an_answer() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut journal = open(folder.path());
+    let key = key(&mut journal);
+    sent(&mut journal);
+    let computer = identity("computer", b"mark");
+    journal
+        .running(UNIT, &key, 1, &Running::default(), 1)
+        .unwrap();
+    let open = [(key.clone(), 1)];
+    let effects = journal.give_up(UNIT, &open, GivenUp::NoAnswer, 2).unwrap();
+    assert_eq!(effects.ends, Vec::new());
+    assert_eq!(effects.inputs, Vec::new());
+    // It is asked again after the next registration, and silent then.
+    journal.registered(UNIT, &computer, 3).unwrap();
+    journal.give_up(UNIT, &open, GivenUp::NoAnswer, 4).unwrap();
+    assert_eq!(reason(&mut journal), EndReason::NoAnswer);
+}
+
+#[test]
 fn what_never_ran_and_ran_out_of_time_is_answered_not_started() {
     let folder = tempfile::tempdir().unwrap();
     let mut journal = open(folder.path());

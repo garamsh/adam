@@ -9,10 +9,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// machine is what the launchers of all bodies on a machine know of each other: whether a brain that
-// holds a key runs, and whether a unit acts here outside a box. Both cannot be at once.
+// machine is what the launchers of all bodies on a machine know of each other: what their boxes were
+// given of it, whether a brain that holds a key runs, and whether a unit acts here outside a box. The
+// last two cannot be at once.
 //
-// Each is a lock that many may hold. That of a brain is held by its box, which outlives the launcher;
+// Each of those is a lock that many may hold. That of a brain is held by its box, which outlives the launcher;
 // that of a unit by the launcher, which the core tells of its units again.
 type machine struct {
 	folder string
@@ -29,11 +30,7 @@ func (m machine) unitOutside() (*os.File, error) { return m.hold("outside", "key
 
 // hold takes one lock when nobody has the other.
 func (m machine) hold(own, other string, refused error) (*os.File, error) {
-	if err := os.MkdirAll(m.folder, 0o700); err != nil {
-		return nil, fmt.Errorf("the folder of what bodies share: %w", err)
-	}
-	// Two launchers do not look at the same time.
-	guard, err := m.lock("guard", unix.LOCK_EX)
+	guard, err := m.guard()
 	if err != nil {
 		return nil, err
 	}
@@ -49,6 +46,14 @@ func (m machine) hold(own, other string, refused error) (*os.File, error) {
 		return nil, err
 	}
 	return m.lock(own, unix.LOCK_SH)
+}
+
+// guard keeps two launchers from looking at the same time, until it is closed.
+func (m machine) guard() (*os.File, error) {
+	if err := os.MkdirAll(m.folder, 0o700); err != nil {
+		return nil, fmt.Errorf("the folder of what bodies share: %w", err)
+	}
+	return m.lock("guard", unix.LOCK_EX)
 }
 
 func (m machine) lock(name string, how int) (*os.File, error) {

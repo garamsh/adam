@@ -33,10 +33,11 @@ use tokio::sync::mpsc;
 
 use crate::boxes::random_text;
 use crate::fake::launcher::unnamed;
+use crate::gateway;
 use crate::suite::mail::Mail;
 use crate::suite::place::{TempFolder, connect, digest_of, now_ns, spawn};
 use crate::suite::work::Work;
-use crate::suite::{Failure, Subject};
+use crate::suite::{Failure, MODEL, Subject};
 
 /// The name of the plugin under test.
 pub const PLUGIN: &str = "subject";
@@ -163,6 +164,7 @@ pub struct Bench {
     #[expect(dead_code, reason = "the process ends when this is dropped")]
     launcher_process: Child,
     subject: Subject,
+    model: Option<String>,
     /// The epoch goes on over all starts.
     pub epoch: u64,
     next_number: u64,
@@ -204,10 +206,26 @@ impl Bench {
             read_only,
             launcher_process,
             subject,
+            model: None,
             epoch: 0,
             next_number: 1,
             instance: String::new(),
         })
+    }
+
+    /// The address of the fake model of a brain.
+    pub fn model_at(&mut self, address: &str) {
+        self.model = Some(address.to_owned());
+    }
+
+    /// Where the plugin asked its way to a network to take it, and was refused.
+    pub fn refused(&self) -> Vec<String> {
+        let path = self.folder.body().join("launcher.log");
+        let log = fs::read_to_string(path).unwrap_or_default();
+        log.lines()
+            .filter_map(|line| line.strip_prefix(gateway::REFUSED))
+            .map(str::to_owned)
+            .collect()
     }
 
     /// Starts the plugin under test, as a new run of the core.
@@ -228,12 +246,23 @@ impl Bench {
             };
             (contents, None)
         };
+        // A brain's one way to a network, which leads to its fake model and nowhere else.
+        let mut contents = contents;
+        contents.hosts.extend(self.model.clone());
+        let model_url = self
+            .model
+            .as_ref()
+            .map(|address| format!("http://{address}"));
         let settings = self
             .subject
             .settings
             .iter()
             .map(|(name, value)| {
-                let kind = Some(Kind::StringValue(value.replace("{folder}", &work)));
+                let mut value = value.replace("{folder}", &work);
+                if let Some(url) = &model_url {
+                    value = value.replace(MODEL, url);
+                }
+                let kind = Some(Kind::StringValue(value));
                 (name.clone(), prost_types::Value { kind })
             })
             .collect();

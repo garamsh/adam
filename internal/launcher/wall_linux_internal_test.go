@@ -105,7 +105,7 @@ func TestWall_KeepsThePlaceOfTheLaunchersProgram(t *testing.T) {
 	}
 	w := wall{bodies: bodies, named: bodies}
 	place := filepath.Join(bin, "adam-launcher")
-	programs := []program{{of: "another", names: []string{"/usr/bin/env"}}, {of: "the launcher", names: []string{place}}}
+	programs := []program{{Of: "another", Names: []string{"/usr/bin/env"}}, {Of: "the launcher", Names: []string{place}}}
 	// Also while an update has it moved away.
 	for range 2 {
 		for path, writable := range map[string]bool{filepath.Join(top, "code"): false, bin: false, other: true} {
@@ -140,8 +140,14 @@ func TestTrail(t *testing.T) {
 		"a/b/relative":     {"a/b/relative", "a/b", "a/absolute", "real/bin/p"},
 		"a/gone":           {"a/gone", "a/nowhere"},
 	} {
-		places, err := trail(in(name))
+		steps, err := trail(in(name))
 		require.NoError(t, err)
+		var places []string
+		for _, s := range steps {
+			places = append(places, s.path)
+			info, err := os.Lstat(s.path)
+			assert.Equal(t, err == nil && info.Mode().Type() == os.ModeSymlink, s.link, s.path)
+		}
 		for i := range want {
 			want[i] = in(want[i])
 		}

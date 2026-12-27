@@ -12,7 +12,7 @@ from pathlib import Path
 
 from judge.records import Agent, End, RunId
 from runner import RunnerError, lines
-from runner.ledger import Ledger, RunName
+from runner.ledger import RunName, Spending
 
 
 def run_name(comparison: int, run_id: RunId) -> RunName:
@@ -99,7 +99,7 @@ class Journal:
             if entry["comparison"] == comparison
         }
 
-    def recover(self, ledger: Ledger) -> list[RunId]:
+    def recover(self, ledger: Spending) -> list[RunId]:
         """Writes a record for each run that was cut off, and returns those runs.
 
         Its test was not run, so the place failed it. What it cost is in the ledger.

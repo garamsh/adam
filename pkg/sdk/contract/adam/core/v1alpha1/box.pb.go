@@ -95,15 +95,18 @@ type Box struct {
 	// Unix sockets of the machine put into it, such as MICA's. The plugin finds them as endpoints.
 	// Refused in a command box.
 	Sockets []*LocalSocket `protobuf:"bytes,2,rep,name=sockets,proto3" json:"sockets,omitempty"`
-	// Hosts its gateway lets it reach, `<host>:<port>`. A private address counts only when it is
-	// written here in full. Empty: it has no gateway.
+	// Hosts its gateway lets it reach, `<host>:<port>`. Empty: it has no gateway. One is reached
+	// only at a public address, whatever its name resolves to, unless private_hosts has it too.
 	Hosts []string `protobuf:"bytes,3,rep,name=hosts,proto3" json:"hosts,omitempty"`
 	// Memory. 0: no limit.
 	MaxMemoryBytes uint64 `protobuf:"varint,4,opt,name=max_memory_bytes,json=maxMemoryBytes,proto3" json:"max_memory_bytes,omitempty"`
 	// Share of the processor against other boxes, 1 to 10,000. 0: 100.
 	CpuWeight uint32 `protobuf:"varint,5,opt,name=cpu_weight,json=cpuWeight,proto3" json:"cpu_weight,omitempty"`
 	// Secrets used from it. Refused in the box of a brain, whose one key is Brain.key.
-	Secrets       []*Secret `protobuf:"bytes,6,rep,name=secrets,proto3" json:"secrets,omitempty"`
+	Secrets []*Secret `protobuf:"bytes,6,rep,name=secrets,proto3" json:"secrets,omitempty"`
+	// Those of `hosts` that are in a private network, each written as it is there and without a `*`. Such
+	// a host may be at a private address too. The machine's own addresses are open to none.
+	PrivateHosts  []string `protobuf:"bytes,7,rep,name=private_hosts,json=privateHosts,proto3" json:"private_hosts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -176,6 +179,13 @@ func (x *Box) GetCpuWeight() uint32 {
 func (x *Box) GetSecrets() []*Secret {
 	if x != nil {
 		return x.Secrets
+	}
+	return nil
+}
+
+func (x *Box) GetPrivateHosts() []string {
+	if x != nil {
+		return x.PrivateHosts
 	}
 	return nil
 }
@@ -530,7 +540,7 @@ const file_adam_core_v1alpha1_box_proto_rawDesc = "" +
 	"\aProgram\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +
 	"\x06digest\x18\x02 \x01(\fR\x06digest\x12\x1c\n" +
-	"\targuments\x18\x03 \x03(\tR\targuments\"\x8b\x02\n" +
+	"\targuments\x18\x03 \x03(\tR\targuments\"\xb0\x02\n" +
 	"\x03Box\x124\n" +
 	"\afolders\x18\x01 \x03(\v2\x1a.adam.core.v1alpha1.FolderR\afolders\x129\n" +
 	"\asockets\x18\x02 \x03(\v2\x1f.adam.core.v1alpha1.LocalSocketR\asockets\x12\x14\n" +
@@ -538,7 +548,8 @@ const file_adam_core_v1alpha1_box_proto_rawDesc = "" +
 	"\x10max_memory_bytes\x18\x04 \x01(\x04R\x0emaxMemoryBytes\x12\x1d\n" +
 	"\n" +
 	"cpu_weight\x18\x05 \x01(\rR\tcpuWeight\x124\n" +
-	"\asecrets\x18\x06 \x03(\v2\x1a.adam.core.v1alpha1.SecretR\asecrets\"T\n" +
+	"\asecrets\x18\x06 \x03(\v2\x1a.adam.core.v1alpha1.SecretR\asecrets\x12#\n" +
+	"\rprivate_hosts\x18\a \x03(\tR\fprivateHosts\"T\n" +
 	"\x06Secret\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05hosts\x18\x02 \x03(\tR\x05hosts\x12 \n" +

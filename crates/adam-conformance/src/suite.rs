@@ -20,6 +20,7 @@ pub mod core;
 pub mod files;
 pub mod launcher;
 pub mod mail;
+pub mod model;
 pub mod pending;
 pub mod place;
 pub mod probe;
@@ -53,6 +54,9 @@ pub fn ensure(holds: bool, problem: impl Into<String>) -> Outcome {
     }
 }
 
+/// In a setting it stands for the URL of the fake model of the check.
+pub const MODEL: &str = "{model}";
+
 /// The program under test.
 #[derive(Clone, Debug, Default)]
 pub struct Subject {
@@ -60,7 +64,8 @@ pub struct Subject {
     pub program: PathBuf,
     /// Its arguments.
     pub arguments: Vec<String>,
-    /// The settings it gets from the spec. `{folder}` stands for the folder of the check.
+    /// The settings it gets from the spec. `{folder}` stands for the folder of the check, and
+    /// [`MODEL`] for the URL of its fake model.
     pub settings: Vec<(String, String)>,
     /// It opens boxes at the launcher: the folder of the check is given as its command box.
     pub command_box: bool,
@@ -73,6 +78,13 @@ pub struct Subject {
     pub model_key: Option<String>,
 }
 
+impl Subject {
+    /// It is told where the fake model is.
+    pub fn asks_a_model(&self) -> bool {
+        self.settings.iter().any(|(_, value)| value.contains(MODEL))
+    }
+}
+
 type Run = Box<dyn Fn(Subject) -> Pin<Box<dyn Future<Output = Outcome> + Send>> + Send + Sync>;
 
 /// One rule of a contract, and how it is looked at.
@@ -80,6 +92,7 @@ pub struct Check {
     name: String,
     run: Run,
     needs_box: bool,
+    needs_model: bool,
 }
 
 impl Check {
@@ -93,6 +106,7 @@ impl Check {
             name: name.into(),
             run: Box::new(move |subject| Box::pin(run(subject))),
             needs_box: false,
+            needs_model: false,
         }
     }
 
@@ -100,6 +114,13 @@ impl Check {
     #[must_use]
     pub fn for_a_box(mut self) -> Self {
         self.needs_box = true;
+        self
+    }
+
+    /// The rule is one of a brain that asks a model at the address it is given.
+    #[must_use]
+    pub fn for_a_model(mut self) -> Self {
+        self.needs_model = true;
         self
     }
 }
@@ -126,7 +147,7 @@ pub async fn run(checks: Vec<Check>, subject: &Subject, only: &str) -> Option<us
         if !check.name.contains(only) {
             continue;
         }
-        if check.needs_box && !subject.command_box {
+        if check.needs_box && !subject.command_box || check.needs_model && !subject.asks_a_model() {
             println!("skipped {}", check.name);
             continue;
         }

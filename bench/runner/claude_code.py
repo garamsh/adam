@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from harbor.agents.base import BaseAgent
+from harbor.agents.capabilities import AgentCapabilities
 from harbor.agents.installed.base import NonZeroAgentExitCodeError
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
@@ -140,6 +141,9 @@ class Settings:
 
 
 class ClaudeCode(BaseAgent):
+    # Without this Harbor refuses a task that has a tool server.
+    capabilities = AgentCapabilities(mcp_servers=True)
+
     def __init__(
         self,
         *args: Any,  # noqa: ANN401

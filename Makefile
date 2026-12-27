@@ -1,6 +1,6 @@
 .PHONY: lint lint-docs lint-links lint-workflows lint-commits lint-proto lint-generated lint-rust lint-go lint-python \
 	breaking generate format test test-rust test-go test-stability bench-check bench-tasks build build-rust build-go \
-	build-conformance audit ci
+	build-conformance fetch-sluice audit ci
 
 # The check tools run from images pinned by digest, with no network and the tree read-only, so a
 # machine and CI run the same bytes and need only Docker. Moved by: the PM, by hand.
@@ -8,6 +8,11 @@ MARKDOWNLINT := davidanson/markdownlint-cli2@sha256:b08223e17462fa15145e5ec429cd
 LYCHEE := lycheeverse/lychee@sha256:eaff3e0a13603c9a701accfcc84f44158bb77bf36ecfa4622b626056c3463892 # 0.24.2
 ACTIONLINT := rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # 1.7.12
 COMMITLINT := commitlint/commitlint@sha256:62fd292ea9765218ae76b2db37d61d58b97ed11f1e15bc75d5419376e051ac5a # 21.3.0
+
+# The release of sluice that the tests of the launcher run has the version of its modules in go.mod. These
+# are the digests of its files, from the release's SHA256SUMS. Moved with that version: the PM, by hand.
+SLUICE_SHA256_linux_amd64 := 53bacc210d19d12412a2e96aaf8937c13c06e40aa168fd796bb39876ff239d82
+SLUICE_SHA256_linux_arm64 := c63445a289161612ed35d1ba4036de39822b8edfd668f4256e9714e970c1d529
 
 RUN = docker run --rm --network none -v "$(CURDIR):/repo:ro" -w /repo
 
@@ -142,6 +147,7 @@ lint-go:
 	$(count_go)
 	@files=$$($(GO_FILES) | xargs -0 gofmt -l); if [ -n "$$files" ]; then echo "not formatted: $$files" >&2; exit 1; fi
 	go vet ./...
+	go vet -tags stoppoints ./...
 	go mod tidy -diff
 
 lint-python:
@@ -164,10 +170,11 @@ test-rust:
 	$(count_rust)
 	cargo test --workspace --locked
 
-# Go tests run the suites of crates/adam-conformance.
-test-go: build-conformance
+# Go tests run the suites of crates/adam-conformance, and a real sluice.
+test-go: build-conformance fetch-sluice
 	$(count_go)
-	go test ./...
+	ADAM_SLUICE="$(CURDIR)/target/sluice/sluice" go test ./...
+	go test -tags stoppoints ./internal/brain/...
 
 # The two below belong to other areas, which bring the script. Without it there is nothing to run.
 test-stability:
@@ -186,6 +193,7 @@ build-rust:
 build-go:
 	$(count_go)
 	go build ./...
+	go build -tags stoppoints ./...
 
 # The task folders that differ from BASE, or the shard SHARD of them: solutions pass and doing nothing fails.
 # The comparison's own change brings the script. Without it there is nothing to run.
@@ -195,6 +203,24 @@ bench-tasks:
 
 build-conformance:
 	cargo build --locked -p adam-conformance
+
+# Without sluice in go.mod no test needs it.
+fetch-sluice:
+	@set -e; \
+	version=$$(go list -m -f '{{.Version}}' github.com/garamsh/sluice/egressapi 2>/dev/null) || { echo "$@: no sluice in go.mod, nothing fetched"; exit 0; }; \
+	platform="$$(go env GOOS)-$$(go env GOARCH)"; \
+	case "$$platform" in \
+	linux-amd64) digest=$(SLUICE_SHA256_linux_amd64) ;; \
+	linux-arm64) digest=$(SLUICE_SHA256_linux_arm64) ;; \
+	*) echo "$@: the launcher is not tested on $$platform, nothing fetched"; exit 0 ;; \
+	esac; \
+	name="sluice-$$version-$$platform"; \
+	mkdir -p target/sluice; cd target/sluice; \
+	check() { echo "$$digest  $$name.tar.gz" | sha256sum --check --status; }; \
+	check 2>/dev/null || curl --fail --silent --show-error --location --retry 3 --output "$$name.tar.gz" "https://dl.garam.sh/sluice/$$version/$$name.tar.gz"; \
+	check || { echo "$@: $$name.tar.gz does not have the digest in the Makefile" >&2; exit 1; }; \
+	tar --extract --gzip --file "$$name.tar.gz" --strip-components 1 "$$name/sluice"; \
+	echo "$@: $$name"
 
 # Needs cargo-deny and the network, so it is not a part of ci; the pipeline runs it as a job.
 audit:
