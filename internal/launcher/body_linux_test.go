@@ -324,6 +324,7 @@ func (b *body) command(script string, change ...func(*launcherv1alpha1.OpenBox))
 	require.NoError(b.t, err)
 	state := b.await(open.GetName())
 	require.NotNil(b.t, state.GetEnded(), "%v", state)
+	require.Nil(b.t, state.GetEnded().GetLost(), "%v", state)
 	return b.output(open.GetName())
 }
 

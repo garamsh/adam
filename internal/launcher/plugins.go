@@ -350,21 +350,20 @@ func (l *service) pluginFiles(start *launcherv1alpha1.StartPlugin, sockets []*os
 		return nil, nil, err
 	}
 	own = append(own, told)
-	files = []*os.File{null, log, log, sockets[0], sockets[1], told}
-	if start.GetKey() == "" {
-		return files, done, nil
-	}
-	// A pipe: when the brain has read the key, nobody can read it again.
+	// A pipe: when the brain has read the key, nobody can read it again. A plugin without a key has it
+	// too, empty, so that it never takes another file of its own with this number for a key.
 	from, to, err := os.Pipe()
 	if err != nil {
 		return nil, nil, err
 	}
 	own = append(own, from)
-	_, err = to.Write(l.config.Secrets[start.GetKey()])
+	if start.GetKey() != "" {
+		_, err = to.Write(l.config.Secrets[start.GetKey()])
+	}
 	if err = errors.Join(err, to.Close()); err != nil {
 		return nil, nil, fmt.Errorf("hand the key over: %w", err)
 	}
-	return append(files, from), done, nil
+	return []*os.File{null, log, log, sockets[0], sockets[1], told, from}, done, nil
 }
 
 func (l *service) forgetPlugin(p *plugin) {

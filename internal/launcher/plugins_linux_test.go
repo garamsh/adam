@@ -172,6 +172,8 @@ func TestPlugin_InheritsWhatIsNamedForIt(t *testing.T) {
 	assert.Equal(t, []string{"0", "1", "2", "3", "4", "5"}, own(p))
 	assert.Equal(t, filepath.Base("/dev/null"), filepath.Base(strings.TrimSpace(p.shell("readlink /proc/$PPID/fd/0"))))
 	assert.Contains(t, p.shell("readlink /proc/$PPID/fd/5"), "memfd")
+	// Reading a pipe that somebody could still write to would fail here.
+	assert.Equal(t, "0", strings.TrimSpace(p.shell("test -p /proc/$PPID/fd/6 && dd if=/proc/$PPID/fd/6 iflag=nonblock status=none | wc -c")), "without a key there is an empty pipe")
 }
 
 // everyFile reports the files in a folder that hold a value.
