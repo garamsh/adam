@@ -1,7 +1,10 @@
 //! The connection behind a gateway: a Unix socket that is told the node's address in the request.
 
 #[path = "support/fake.rs"]
-#[expect(dead_code, reason = "this file serves the fake itself, so what starts it is unused")]
+#[expect(
+    dead_code,
+    reason = "this file serves the fake itself, so what starts it is unused"
+)]
 mod fake;
 
 use std::path::{Path, PathBuf};
