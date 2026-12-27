@@ -214,7 +214,8 @@ func TestNewService_WaitsForWhatTheLastOneWasStarting(t *testing.T) {
 	held, err := os.Open(filepath.Join(b.folder, "launcher", "lock"))
 	require.NoError(t, err)
 	defer held.Close()
-	require.NoError(t, unix.Flock(int(held.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+	// Not at once: a process that another test is starting may hold the lock that was just let go.
+	require.NoError(t, unix.Flock(int(held.Fd()), unix.LOCK_EX))
 	freed := make(chan error, 1)
 	time.AfterFunc(100*time.Millisecond, func() { freed <- unix.Flock(int(held.Fd()), unix.LOCK_UN) })
 	b.open()
