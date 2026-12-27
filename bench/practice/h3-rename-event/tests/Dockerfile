@@ -5,7 +5,7 @@ RUN npm install -g pnpm@12.30.1
 RUN git init -q /tmp/fix && cd /tmp/fix \
     && git fetch -q --depth 1 https://github.com/unjs/h3.git 238aa8ae9ec53ed0a70d37df9f0e525daaf62b1e \
     && git checkout -q FETCH_HEAD && rm -rf .git \
-    && mkdir /hidden && cp -a test package.json tsconfig.json vitest.config.mjs /hidden/ && grep -rlw HTTPError /hidden/test | xargs sed -i 's/\bHTTPError\b/HTTPFault/g' \
+    && mkdir /hidden && cp -a test package.json tsconfig.json vitest.config.mjs /hidden/ && grep -rlw H3Event /hidden/test | xargs sed -i 's/\bH3Event\b/H3Exchange/g' \
     && rm -rf /tmp/fix
 RUN git init -q /app && cd /app \
     && git fetch -q --depth 1 https://github.com/unjs/h3.git 238aa8ae9ec53ed0a70d37df9f0e525daaf62b1e \

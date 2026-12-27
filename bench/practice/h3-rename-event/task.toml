@@ -2,7 +2,7 @@ schema_version = "1.1"
 artifacts = [{ source = "/app", exclude = ["node_modules"] }]
 
 [task]
-name = "adam-bench/h3-rename-error"
+name = "adam-bench/h3-rename-event"
 
 [metadata]
 kind = "many-files"
