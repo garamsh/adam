@@ -29,12 +29,14 @@ const (
 //	3        the main socket, connected to the core
 //	4        the halt socket, connected to the core
 //	5        a file to read to its end: one StartInfo, serialized, with no length in front
-//	6        only for a brain that calls a model's API: a file to read to its end: the API's key
+//	6        a file to read to its end: the key of a model's API; empty for a plugin without one
 //
-// The plugin reads 5 and 6 once and closes them; a line break at the end of the key is not a part of
-// it. No key is in StartInfo, an environment variable or a command line. A plugin that gets SIGTERM
-// ends; SIGKILL follows after a time. A plugin whose main socket closes makes its devices neutral and
-// ends: the core starts it again.
+// 5 and 6 are pipes or regular files. Each of 3 to 6 is always there: a plugin that misses one does not
+// start, since a program may find a file of its own at a free number and take it for the key. The
+// plugin reads 5 and 6 once and closes them; a line break at the end of the key is not a part of it.
+// It closes 3 to 6 for the programs it starts itself. No key is in StartInfo, an environment variable
+// or a command line. A plugin that gets SIGTERM ends; SIGKILL follows after a time. A plugin whose
+// main socket closes makes its devices neutral and ends: the core starts it again.
 //
 // Its environment starts empty. The launcher sets the variables that docs/architecture/plugins.md
 // lists, and passes on none of its own. Its limit on core dumps is 0, so that a crash writes no key.

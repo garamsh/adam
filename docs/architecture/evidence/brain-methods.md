@@ -105,6 +105,8 @@ Only OpenCode's file shows a command that is found again after a restart. The [r
 
 ## How often the rule for moving gives the right answer
 
+This is the rule as it first stood: 8 runs of each task in one go. [How many runs the comparison needs](comparison-size.md) has the one that replaced it.
+
 We computed it on 2026-12-27 with a small simulation of the [rule](../comparison.md#the-rule), 40,000 comparisons for each row. It assumes:
 
 - 60 tasks in the kinds of the task list, 8 runs for each agent;
