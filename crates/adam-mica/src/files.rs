@@ -8,6 +8,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::api::{ApiError, EntryKind};
 use crate::computer::Computer;
+use crate::guest::{self, MAX_PATH_BYTES, clip};
 use crate::stop::{self, Write};
 
 /// Most content of one read or write. The patch of a write holds the old and the new content, and
@@ -22,7 +23,6 @@ const CONTEXT: usize = 3;
 
 const MAX_ENTRIES: usize = 10_000;
 const MAX_NAMES_BYTES: usize = 8 * 1024 * 1024;
-const MAX_PATH_BYTES: usize = 4096;
 
 /// Why an action on a file has no result.
 #[derive(Debug, thiserror::Error)]
@@ -55,17 +55,6 @@ fn other_content(digest: Vec<u8>) -> Error {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn unhex(text: &str) -> Result<Vec<u8>, ApiError> {
-    let broken = || ApiError::Broken(format!("a digest {text:?}"));
-    (0..text.len())
-        .step_by(2)
-        .map(|at| {
-            let pair = text.get(at..at + 2).ok_or_else(broken)?;
-            u8::from_str_radix(pair, 16).map_err(|_| broken())
-        })
-        .collect()
 }
 
 /// A file read whole, keeping only the part wanted.
@@ -112,6 +101,9 @@ impl Computer {
             .await?;
         let said = said.strip_suffix('\n').unwrap_or(&said);
         match said.strip_prefix("link ") {
+            Some(leads) if leads.len() > MAX_PATH_BYTES => {
+                Err(ApiError::Broken("a link that leads to no path".into()).into())
+            }
             Some(leads) => Err(Error::Failed(kind::Failure {
                 reason: FailureReason::Link.into(),
                 leads_to: leads.to_owned(),
@@ -119,7 +111,7 @@ impl Computer {
             })),
             None if said == "outside" => Err(failed(FailureReason::NoRight)),
             None if said.is_empty() => Ok(()),
-            None => Err(ApiError::Broken(format!("a look for links said {said:?}")).into()),
+            None => Err(ApiError::Broken(format!("a look for links said {:?}", clip(said))).into()),
         }
     }
 
@@ -253,14 +245,14 @@ impl Computer {
                 Err(ApiError::Broken("a link came and went during a write".into()).into())
             }
             Some(("exists", digest)) => {
-                let digest = unhex(digest)?;
+                let digest = guest::digest(digest)?;
                 if digest[..] == write.to[..] {
                     Ok(kind::WriteEnd { was_there: true })
                 } else {
                     Err(other_content(digest))
                 }
             }
-            _ => Err(ApiError::Broken(format!("a link said {said:?}")).into()),
+            _ => Err(ApiError::Broken(format!("a link said {:?}", clip(&said))).into()),
         }
     }
 
@@ -313,13 +305,13 @@ impl Computer {
         let named = [path.as_str(), digest.as_str(), within];
         let said = stop::at(Write::Remove, self.script(script, &named)).await?;
         match said.trim().split_once(' ') {
-            Some(("other", digest)) => Err(other_content(unhex(digest)?)),
+            Some(("other", digest)) => Err(other_content(guest::digest(digest)?)),
             _ => match said.trim() {
                 "removed" => Ok(kind::RemoveEnd { was_gone: false }),
                 "gone" => Ok(kind::RemoveEnd { was_gone: true }),
                 "type" => Err(failed(FailureReason::WrongType)),
                 "right" => Err(failed(FailureReason::NoRight)),
-                _ => Err(ApiError::Broken(format!("a removal said {said:?}")).into()),
+                _ => Err(ApiError::Broken(format!("a removal said {:?}", clip(&said))).into()),
             },
         }
     }

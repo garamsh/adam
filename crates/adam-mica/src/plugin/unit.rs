@@ -1,6 +1,6 @@
 //! One computer as a unit of the body, and the work on it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -66,6 +66,9 @@ pub(super) struct Shared {
     dead: AtomicBool,
     /// The `start` sendings without an end, and whether each is known to run.
     live: Mutex<BTreeMap<Key, bool>>,
+    /// The `start` sendings that ended with nobody knowing what became of them. What is left of
+    /// them may run, so a halt names them until the core lets go of them.
+    unseen: Mutex<BTreeSet<Key>>,
     /// The sendings a cancel or a halt told to stop.
     stops: Mutex<HashMap<Key, Stop>>,
 }
@@ -250,6 +253,7 @@ impl Shared {
             changed: AtomicBool::new(false),
             dead: AtomicBool::new(false),
             live: Mutex::default(),
+            unseen: Mutex::default(),
             stops: Mutex::default(),
         });
         tokio::spawn(follower::run(Arc::clone(&shared), told));
@@ -266,9 +270,10 @@ impl Shared {
     }
 
     async fn send(&self, message: plugin_to_core::Message) {
-        if !self.dead() {
-            // Fails only when the core is lost, which the session loop sees for itself.
-            drop(self.out.send(message).await);
+        if !self.dead()
+            && let Err(error) = self.out.send(message).await
+        {
+            eprintln!("adam-mica: the core was not told: {error}");
         }
     }
 
@@ -276,7 +281,7 @@ impl Shared {
         self.send(plugin_to_core::Message::ActionReport(ActionReport {
             repeat_key: key.0.clone(),
             sending: key.1,
-            report: Some(report),
+            report: Some(report::sendable(report)),
         }))
         .await;
     }
@@ -311,13 +316,18 @@ impl Shared {
         }
     }
 
+    /// Nobody knows what became of this sending.
+    pub(super) fn unseen(&self, key: &Key) {
+        lock(&self.unseen).insert(key.clone());
+    }
+
     /// This sending has its end.
     pub(super) fn over(&self, key: &Key) {
         lock(&self.live).remove(key);
     }
 
     /// Waits while the computer is away: what was missed is told after the word that it is back.
-    async fn until_back(&self) {
+    pub(super) async fn until_back(&self) {
         while self.away() && !self.dead() {
             tokio::time::sleep(AWAY_LOOK).await;
         }
@@ -435,6 +445,9 @@ impl Shared {
                 }
             }
         };
+        if matches!(&report, Report::Ended(end) if end.outcome() == Outcome::Uncertain) {
+            self.unseen(&key);
+        }
         self.over(&key);
         self.report(&key, report).await;
     }
@@ -463,6 +476,9 @@ impl Shared {
             Err(command::Error::Changed) => return self.over(&key),
             Ok(Open::Unknown) | Err(_) => Answer::Unknown(Unknown {}),
         };
+        if matches!(answer, Answer::Unknown(_)) {
+            self.unseen(&key);
+        }
         self.over(&key);
         self.answer(&key, answer).await;
     }
@@ -479,7 +495,10 @@ impl Shared {
     /// The end of an action of which the computer gave no answer.
     fn unanswered(self: &Arc<Self>, outcome: Outcome, error: &ApiError) -> End {
         self.lost(error);
-        let reason = EndReason::Timeout;
+        let reason = match error {
+            ApiError::Broken(_) => EndReason::Unknown,
+            _ => EndReason::Timeout,
+        };
         report::end(outcome, reason, &error.to_string(), Vec::new())
     }
 
@@ -625,7 +644,9 @@ struct Served {
 impl Served {
     /// Whether the answer comes later, from the task that was started.
     fn halt(&self, epoch: u64) -> bool {
-        let sendings: Vec<Key> = lock(&self.shared.live).keys().cloned().collect();
+        let mut sendings: BTreeSet<Key> = lock(&self.shared.live).keys().cloned().collect();
+        sendings.extend(lock(&self.shared.unseen).iter().cloned());
+        let sendings: Vec<Key> = sendings.into_iter().collect();
         for key in &sendings {
             self.shared.set_stop(key.clone(), Stop::Halt);
         }
@@ -716,6 +737,7 @@ impl Served {
                 let kept = |key: &Key| !forget.repeat_keys.contains(&key.0);
                 lock(&self.shared.live).retain(|key, _| kept(key));
                 lock(&self.shared.stops).retain(|key, _| kept(key));
+                lock(&self.shared.unseen).retain(kept);
                 self.shared.watch(Watch::Forget(forget.repeat_keys.clone()));
                 let shared = Arc::clone(&self.shared);
                 tokio::spawn(shared.forget(forget.unit, forget.repeat_keys));

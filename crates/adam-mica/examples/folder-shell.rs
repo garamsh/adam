@@ -10,7 +10,7 @@ use std::error::Error;
 use std::io::{Read as _, Write as _};
 use std::process::ExitCode;
 
-use adam_mica::api::{Endpoint, Exec, NodeApi};
+use adam_mica::api::{Endpoint, Exec, ExecEvent, NodeApi};
 
 fn variable(name: &str) -> Result<String, String> {
     std::env::var(name).map_err(|_| format!("{name} is needed"))
@@ -37,10 +37,15 @@ async fn run() -> Result<i32, Box<dyn Error>> {
     })?;
     let mut script = String::new();
     std::io::stdin().read_to_string(&mut script)?;
-    let finished = api.run(&Exec::script(&script, [])).await?;
-    std::io::stdout().write_all(&finished.stdout)?;
-    std::io::stderr().write_all(&finished.stderr)?;
-    Ok(finished.exit.code)
+    // Passed on as it comes: a suite reads files larger than the connection takes of one answer.
+    let mut stream = api.exec(&Exec::script(&script, [])).await?;
+    loop {
+        match stream.next().await? {
+            ExecEvent::Stdout(data) => std::io::stdout().write_all(&data)?,
+            ExecEvent::Stderr(data) => std::io::stderr().write_all(&data)?,
+            ExecEvent::Exit(exit) => return Ok(exit.code),
+        }
+    }
 }
 
 #[tokio::main(flavor = "current_thread")]

@@ -38,6 +38,8 @@ pub(super) enum Watch {
 struct Watched {
     offset: u64,
     told_running: bool,
+    /// The follows since its output last went on whose answer could not be read.
+    broken: u32,
 }
 
 struct Follower {
@@ -55,7 +57,6 @@ pub(super) async fn run(shared: Arc<Shared>, mut told: mpsc::UnboundedReceiver<W
         reported: HashSet::new(),
     };
     let mut wait = super::unit::FIRST_WAIT;
-    let mut broken = 0;
     'anew: loop {
         if follower.watched.is_empty() {
             let Some(watch) = told.recv().await else {
@@ -110,7 +111,6 @@ pub(super) async fn run(shared: Arc<Shared>, mut told: mpsc::UnboundedReceiver<W
                 match next {
                     Ok(Some((which, event))) => {
                         wait = super::unit::FIRST_WAIT;
-                        broken = 0;
                         if follower.event(&keys[which], event).await {
                             pause(&mut wait).await;
                             continue 'anew;
@@ -129,10 +129,8 @@ pub(super) async fn run(shared: Arc<Shared>, mut told: mpsc::UnboundedReceiver<W
             }
             command::Error::Api(error) if transient(&error) => shared.lost(&error),
             error => {
-                broken += 1;
-                if broken >= BROKEN_AT_MOST {
-                    broken = 0;
-                    for key in keys {
+                for key in keys {
+                    if follower.broke(&key) {
                         follower.uncertain(&key, &error.to_string()).await;
                     }
                 }
@@ -143,6 +141,15 @@ pub(super) async fn run(shared: Arc<Shared>, mut told: mpsc::UnboundedReceiver<W
 }
 
 impl Follower {
+    /// Counts a follow of this command whose answer could not be read, and says whether that was
+    /// one too many.
+    fn broke(&mut self, key: &Key) -> bool {
+        self.watched.get_mut(key).is_some_and(|watched| {
+            watched.broken += 1;
+            watched.broken >= BROKEN_AT_MOST
+        })
+    }
+
     /// Whether to go on.
     async fn take(&mut self, watch: Watch) -> bool {
         match watch {
@@ -155,6 +162,7 @@ impl Follower {
                 let watched = Watched {
                     offset: from,
                     told_running,
+                    broken: 0,
                 };
                 self.watched.insert(key, watched);
             }
@@ -177,11 +185,14 @@ impl Follower {
             watched.offset = from;
             return;
         }
-        match self.shared.ask(&key).await {
+        let open = self.shared.ask(&key).await;
+        self.shared.until_back().await;
+        match open {
             Ok(Open::Running | Open::Ended(_)) => {
                 let watched = Watched {
                     offset: from,
                     told_running: true,
+                    broken: 0,
                 };
                 self.watched.insert(key, watched);
             }
@@ -206,6 +217,7 @@ impl Follower {
             Event::Output { offset, data } => {
                 let next_offset = offset + data.len() as u64;
                 watched.offset = next_offset;
+                watched.broken = 0;
                 let piece = OutputPiece {
                     stream: "output".to_owned(),
                     offset,
@@ -219,14 +231,19 @@ impl Follower {
                 self.end(key, Report::Ended(end)).await;
             }
             Event::Never => self.never(key).await,
-            Event::Lost => match self.shared.ask(key).await {
-                // It ended between the two questions: the next follow says how.
-                Ok(Open::Running | Open::Ended(_)) => return true,
-                Ok(Open::NotStarted) => self.never(key).await,
-                Ok(Open::Unknown) => self.uncertain(key, "nobody saw the end").await,
-                Err(command::Error::Changed) => {}
-                Err(error) => self.uncertain(key, &error.to_string()).await,
-            },
+            Event::Unreadable(why) => self.uncertain(key, &why).await,
+            Event::Lost => {
+                let open = self.shared.ask(key).await;
+                self.shared.until_back().await;
+                match open {
+                    // It ended between the two questions: the next follow says how.
+                    Ok(Open::Running | Open::Ended(_)) => return true,
+                    Ok(Open::NotStarted) => self.never(key).await,
+                    Ok(Open::Unknown) => self.uncertain(key, "nobody saw the end").await,
+                    Err(command::Error::Changed) => {}
+                    Err(error) => self.uncertain(key, &error.to_string()).await,
+                }
+            }
         }
         false
     }
@@ -251,6 +268,7 @@ impl Follower {
     }
 
     async fn uncertain(&mut self, key: &Key, message: &str) {
+        self.shared.unseen(key);
         self.end(key, report::uncertain(message)).await;
     }
 }

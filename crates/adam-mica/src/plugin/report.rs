@@ -3,17 +3,32 @@
 use adam_contract::command::v1alpha1::{StartFailure, StartFailureReason};
 use adam_contract::core::v1alpha1::{End, EndReason, Outcome};
 use adam_contract::plugin::v1alpha1::action_report::Report;
+use adam_sdk::frame::MAX_FRAME;
 use prost::Message;
 
 use crate::command::{self, Stop};
+use crate::guest::clip;
+
+/// What a message holds beside its report.
+const BESIDE: usize = 4096;
 
 pub(super) fn end(outcome: Outcome, reason: EndReason, message: &str, detail: Vec<u8>) -> End {
     End {
         outcome: outcome.into(),
         reason: reason.into(),
-        message: message.to_owned(),
+        message: clip(message),
         detail: detail.into(),
         ended_ns: 0,
+    }
+}
+
+/// The report as it is sent. An end too large for a frame would never come, so it says that.
+pub(super) fn sendable(report: Report) -> Report {
+    match &report {
+        Report::Ended(end) if end.encoded_len() > MAX_FRAME - BESIDE => {
+            uncertain("its end is too large to send")
+        }
+        _ => report,
     }
 }
 
@@ -69,5 +84,31 @@ pub(super) fn of_command(outcome: command::Outcome) -> End {
             let reason = reason.into();
             failed(&StartFailure { reason }, message)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_end_too_large_for_a_frame_says_that_in_its_place() {
+        let large = Report::Ended(done(vec![0; MAX_FRAME]));
+        let small = Report::Ended(done(vec![0; 1024]));
+
+        let Report::Ended(sent) = sendable(large) else {
+            panic!("an end");
+        };
+
+        assert_eq!(sent.outcome(), Outcome::Uncertain);
+        assert!(sent.encoded_len() < 1024);
+        assert_eq!(sendable(small.clone()), small);
+    }
+
+    #[test]
+    fn an_end_holds_only_the_start_of_a_long_message() {
+        let ended = invalid(&"é".repeat(10_000));
+
+        assert_eq!(ended.message.chars().count(), 200);
     }
 }

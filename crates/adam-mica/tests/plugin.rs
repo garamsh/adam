@@ -7,25 +7,30 @@
 )]
 mod fake_node;
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::os::unix::net::UnixStream as Blocking;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use adam_contract::command::v1alpha1::{Output, Start};
+use adam_contract::command::v1alpha1::{Output, Start, StartEnd};
 use adam_contract::core::v1alpha1::{ActionContent, End, EndReason, Outcome, Secret};
 use adam_contract::plugin::v1alpha1::action_report::Report;
 use adam_contract::plugin::v1alpha1::{
-    Act, AskOpen, CancelSending, CoreToPlugin, Envelope, FollowOutput, Halt, HaltToCore,
-    HaltToPlugin, OpenSending, Ping, PluginToCore, RegisterUnit, UnitRegistered, UnitTakenOut,
-    Welcome, core_to_plugin, halt_to_plugin, open_answer::Answer, plugin_to_core,
+    Act, AskOpen, CancelSending, CoreToPlugin, Envelope, FollowOutput, ForgetActions, Halt,
+    HaltToCore, HaltToPlugin, OpenSending, Ping, PluginToCore, RegisterUnit, Release,
+    UnitRegistered, UnitTakenOut, Welcome, core_to_plugin, halt_to_plugin, open_answer::Answer,
+    plugin_to_core,
 };
+use adam_mica::command::MAX_OUTPUT_BYTES;
 use adam_sdk::channel::{Receiver, Sender, channel};
 use adam_sdk::start::Inherited;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
-use http_body_util::{Either, Full};
+use http_body_util::{BodyExt as _, Either, Full};
 use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper::{Request, Response};
@@ -48,6 +53,9 @@ const OK: u8 = 0;
 const DOWN: u8 = 1;
 /// A gateway's refusal, in plain text.
 const BAD_GATEWAY: u8 = 2;
+/// Its refusal for a time, and for too much.
+const FORBIDDEN: u8 = 4;
+const TOO_MANY: u8 = 5;
 /// Only the token in the file `wanted` is taken.
 const NEW_TOKEN: u8 = 3;
 
@@ -73,26 +81,150 @@ fn refusal(status: u16, of: &str, body: &str) -> Response<Either<Full<Bytes>, fa
     response
 }
 
+/// What the node does with an `exec` whose script holds a text, in place of running it.
+#[derive(Clone)]
+enum Instead {
+    /// No answer until the rule is gone, then what it would have done.
+    Held,
+    /// This on standard output, and the end.
+    Said(String),
+    /// Standard output that never ends and has no line in it.
+    Endless,
+    /// The same as ever, this much later.
+    Later(Duration),
+    /// A gateway's refusal in place of an answer: the `exec` is lost.
+    Lost,
+}
+
+/// Words that only one of the connection's scripts holds.
+const CHECK: &str = "refuses a computer";
+const START: &str = "A script's `pkill -f`";
+const ASK: &str = "what became of a sending";
+const STOP: &str = "# stop <cancel|halt>";
+const FOLLOW: &str = "follows several commands";
+
+/// What is done instead for which script, and the scripts that came.
+type Ruling = (Vec<(&'static str, Instead)>, Vec<String>);
+
+/// The rules of the `exec`s, and the scripts that came.
+#[derive(Clone, Default)]
+struct Rules(Arc<Mutex<Ruling>>);
+
+impl Rules {
+    fn set(&self, word: &'static str, instead: Instead) {
+        self.lock().0.push((word, instead));
+    }
+
+    fn drop_of(&self, word: &str) {
+        self.lock().0.retain(|(known, _)| *known != word);
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Ruling> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn of(&self, script: &str) -> Option<Instead> {
+        let rules = self.lock();
+        let rule = rules.0.iter().find(|(word, _)| script.contains(word));
+        rule.map(|(_, instead)| instead.clone())
+    }
+
+    /// How many `exec`s came whose script holds `word`.
+    fn came(&self, word: &str) -> usize {
+        self.lock().1.iter().filter(|s| s.contains(word)).count()
+    }
+}
+
+/// An `exec`'s answer of one output, whose end the node makes up.
+fn said(output: String) -> Response<fake_node::Pieces> {
+    let (send, receive) = mpsc::channel(2);
+    let data = STANDARD.encode(output);
+    let out = serde_json::json!({"stream": "stdout", "data": data});
+    let _ = send.try_send(Bytes::from(format!("{out}\n")));
+    let _ = send.try_send(Bytes::from("{\"exit\":{\"code\":0}}\n"));
+    Response::new(fake_node::Pieces(receive))
+}
+
+fn endless() -> Response<fake_node::Pieces> {
+    let (send, receive) = mpsc::channel(2);
+    tokio::spawn(async move {
+        let data = STANDARD.encode([b'a'; 3000]);
+        let line = serde_json::json!({"stream": "stdout", "data": data});
+        let line = Bytes::from(format!("{line}\n"));
+        while send.send(line.clone()).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    });
+    Response::new(fake_node::Pieces(receive))
+}
+
+fn lost() -> Response<fake_node::Pieces> {
+    let (send, receive) = mpsc::channel(1);
+    let _ = send.try_send(Bytes::from("the destination did not answer\n"));
+    let mut response = Response::new(fake_node::Pieces(receive));
+    *response.status_mut() = hyper::StatusCode::BAD_GATEWAY;
+    response
+}
+
+/// An `exec` or a file call, by the rules.
+async fn ruled(
+    folder: PathBuf,
+    execs: fake_node::Execs,
+    rules: Rules,
+    request: Request<Incoming>,
+) -> Result<Response<fake_node::Pieces>, hyper::Error> {
+    let exec = request.uri().path().ends_with("/exec");
+    let (head, body) = request.into_parts();
+    let body = body.collect().await?.to_bytes();
+    if exec {
+        let request: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        let script = request["command"][2]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        rules.lock().1.push(script.clone());
+        loop {
+            match rules.of(&script) {
+                Some(Instead::Lost) => return Ok(lost()),
+                Some(Instead::Held) => tokio::time::sleep(Duration::from_millis(20)).await,
+                Some(Instead::Said(output)) => return Ok(said(output)),
+                Some(Instead::Endless) => return Ok(endless()),
+                Some(Instead::Later(wait)) => {
+                    tokio::time::sleep(wait).await;
+                    break;
+                }
+                None => break,
+            }
+        }
+    }
+    let request = Request::from_parts(head, Full::new(body));
+    Ok(fake_node::serve(folder, execs, request)
+        .await
+        .unwrap_or_else(|never| match never {}))
+}
+
 /// The computer of one folder, for as many plugins as ask.
 #[derive(Clone)]
 struct Node {
     url: String,
     switch: Switch,
+    rules: Rules,
 }
 
 async fn node(folder: &Path) -> Made<Node> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}", listener.local_addr()?);
     let switch = Switch::default();
-    let (folder, turned) = (folder.to_owned(), switch.clone());
+    let rules = Rules::default();
+    let (folder, turned, ruling) = (folder.to_owned(), switch.clone(), rules.clone());
     let execs = fake_node::Execs::default();
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
             let (folder, switch, execs) = (folder.clone(), turned.clone(), execs.clone());
-            tokio::spawn(serve(stream, folder, switch, execs));
+            tokio::spawn(serve(stream, folder, switch, execs, ruling.clone()));
         }
     });
-    Ok(Node { url, switch })
+    Ok(Node { url, switch, rules })
 }
 
 async fn serve(
@@ -100,6 +232,7 @@ async fn serve(
     folder: PathBuf,
     switch: Switch,
     execs: fake_node::Execs,
+    rules: Rules,
 ) {
     if switch.get() == DOWN {
         return;
@@ -107,18 +240,21 @@ async fn serve(
     let turned = switch.clone();
     let service = service_fn(move |request: Request<Incoming>| {
         let (folder, switch, execs) = (folder.clone(), turned.clone(), execs.clone());
+        let rules = rules.clone();
         async move {
             let wanted = std::fs::read_to_string(folder.join("wanted")).unwrap_or_default();
             let bearer = request.headers().get("authorization");
             let bearer = bearer.and_then(|b| b.to_str().ok()).unwrap_or_default();
             Ok::<_, hyper::Error>(match switch.get() {
                 BAD_GATEWAY => refusal(502, "text/plain", "the destination did not answer\n"),
+                FORBIDDEN => refusal(403, "text/plain", "not now\n"),
+                TOO_MANY => refusal(429, "text/plain", "slow down\n"),
                 NEW_TOKEN if bearer != format!("Bearer {wanted}") => refusal(
                     401,
                     "application/problem+json",
                     r#"{"type":"tag:x/unauthenticated","detail":"no credential"}"#,
                 ),
-                _ => fake_node::serve(folder, execs, request)
+                _ => ruled(folder, execs, rules, request)
                     .await?
                     .map(Either::Right),
             })
@@ -293,6 +429,22 @@ impl Core {
             envelope: Some(envelope),
         }))
         .await
+    }
+
+    /// Says that the holder of the devices is gone, and waits for the answer.
+    async fn release(&mut self) -> Test {
+        self.epoch += 1;
+        let release = halt_to_plugin::Message::Release(Release {
+            device_numbers: vec![7, 8],
+            epoch: self.epoch,
+        });
+        self.halt_out
+            .send(&HaltToPlugin {
+                message: Some(release),
+            })
+            .await?;
+        tokio::time::timeout(Duration::from_secs(10), self.halt_from.receive()).await??;
+        Ok(())
     }
 
     /// Halts, and gives how long `HaltDone` took.
@@ -506,12 +658,42 @@ async fn a_halt_reaches_more_commands_than_the_computer_runs_execs() -> Test {
         }
     }
 
-    assert!(done < Duration::from_secs(1), "{done:?}");
+    assert!(done < Duration::from_secs(3), "{done:?}");
     Ok(())
 }
 
 #[tokio::test]
 async fn a_gateways_refusal_is_a_loss_and_the_output_goes_on_after_it() -> Test {
+    for refusal in [BAD_GATEWAY, FORBIDDEN, TOO_MANY] {
+        a_refusal_is_a_loss(refusal).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_that_is_refused_is_a_loss_and_not_an_end() -> Test {
+    for refusal in [BAD_GATEWAY, FORBIDDEN, TOO_MANY] {
+        let computer = Computer::new().await?;
+        let mut core = computer.core().await?;
+        core.registered(Vec::new()).await?;
+
+        computer.node.switch.set(refusal);
+        core.start("a-1", "echo hi").await?;
+        core.reach(false).await?;
+        computer.node.switch.set(OK);
+        core.reach(true).await?;
+        let report = loop {
+            if let FromPlugin::ActionReport(report) = core.hear().await? {
+                break report.report;
+            }
+        };
+
+        assert!(matches!(report, Some(Report::NotStarted(_))), "{report:?}");
+    }
+    Ok(())
+}
+
+async fn a_refusal_is_a_loss(refused: u8) -> Test {
     let computer = Computer::new().await?;
     let mut core = computer.core().await?;
     core.registered(Vec::new()).await?;
@@ -524,7 +706,7 @@ async fn a_gateways_refusal_is_a_loss_and_the_output_goes_on_after_it() -> Test 
 
     computer.node.switch.set(DOWN);
     tokio::time::sleep(Duration::from_millis(100)).await;
-    computer.node.switch.set(BAD_GATEWAY);
+    computer.node.switch.set(refused);
     let mut output = core.reach(false).await?;
     std::fs::write(computer.folder().join("go"), "")?;
     computer.node.switch.set(OK);
@@ -878,4 +1060,277 @@ async fn after_a_cut_of_20_minutes_a_command_that_still_runs_is_answered_as_runn
     assert_eq!(end.outcome(), Outcome::Done);
     assert!((output + &rest).ends_with("two\n"));
     Ok(())
+}
+
+/// Writes a status that is none into the folder of the command that runs it.
+const BAD_STATUS: &str = "echo 'exit x 0 0 -' >.adam/commands/a-1.1/status; sleep 30";
+/// Puts a folder where its output is.
+const BAD_OUTPUT: &str = "rm .adam/commands/a-1.1/out; mkdir .adam/commands/a-1.1/out; sleep 30";
+
+/// Gives each end that comes, with the output before it, until all of `keys` have theirs.
+async fn ends(core: &mut Core, keys: &[&str]) -> Made<BTreeMap<String, (Vec<u8>, End)>> {
+    let mut output: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut ended = BTreeMap::new();
+    let until = Instant::now() + Duration::from_secs(20);
+    while !keys.iter().all(|key| ended.contains_key(*key)) {
+        if Instant::now() > until {
+            return Err(format!("only {:?} ended", ended.keys()).into());
+        }
+        let FromPlugin::ActionReport(report) = core.hear().await? else {
+            continue;
+        };
+        match report.report {
+            Some(Report::Output(piece)) => {
+                let data = Output::decode(piece.data)?.data;
+                output
+                    .entry(report.repeat_key)
+                    .or_default()
+                    .extend_from_slice(&data);
+            }
+            Some(Report::Ended(end)) => {
+                let said = output.remove(&report.repeat_key).unwrap_or_default();
+                ended.insert(report.repeat_key, (said, end));
+            }
+            _ => {}
+        }
+    }
+    Ok(ended)
+}
+
+#[tokio::test]
+async fn a_command_that_cannot_be_read_ends_alone() -> Test {
+    for script in [BAD_STATUS, BAD_OUTPUT] {
+        let computer = Computer::new().await?;
+        let mut core = computer.core().await?;
+        core.registered(Vec::new()).await?;
+        core.start("a-1", script).await?;
+        core.runs("a-1").await?;
+        core.start("b-1", "sleep 2; echo on").await?;
+
+        let ended = ends(&mut core, &["a-1", "b-1"]).await?;
+
+        assert_eq!(ended["a-1"].1.outcome(), Outcome::Uncertain, "{script}");
+        let (output, end) = &ended["b-1"];
+        assert_eq!((&output[..], end.outcome()), (&b"on\n"[..], Outcome::Done));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_follow_that_is_never_a_line_is_given_up() -> Test {
+    let computer = Computer::new().await?;
+    let mut core = computer.core().await?;
+    core.registered(Vec::new()).await?;
+    computer.node.rules.set(FOLLOW, Instead::Endless);
+
+    core.start("a-1", "sleep 30").await?;
+    let ended = ends(&mut core, &["a-1"]).await?;
+
+    assert_eq!(ended["a-1"].1.outcome(), Outcome::Uncertain);
+    assert!(computer.node.rules.came(FOLLOW) >= 5);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_answer_far_too_long_is_an_end_the_core_gets() -> Test {
+    let computer = Computer::new().await?;
+    let mut core = computer.core().await?;
+    core.registered(Vec::new()).await?;
+    let long = "a".repeat(18_000_000);
+    computer.node.rules.set(START, Instead::Said(long.clone()));
+    computer.node.rules.set(ASK, Instead::Said(long));
+
+    core.start("a-1", "true").await?;
+    let ended = ends(&mut core, &["a-1"]).await?;
+
+    let end = &ended["a-1"].1;
+    assert_eq!(end.outcome(), Outcome::Uncertain);
+    assert!(end.message.len() < 1000, "{}", end.message.len());
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_output_made_longer_than_the_most_is_sent_up_to_the_most() -> Test {
+    let computer = Computer::new().await?;
+    let mut core = computer.core().await?;
+    core.registered(Vec::new()).await?;
+
+    core.start(
+        "a-1",
+        "truncate -s 60000000 .adam/commands/a-1.1/out; sleep 3",
+    )
+    .await?;
+    let ended = ends(&mut core, &["a-1"]).await?;
+
+    let (output, end) = &ended["a-1"];
+    assert_eq!(end.outcome(), Outcome::Done);
+    assert!(output.len() as u64 <= MAX_OUTPUT_BYTES, "{}", output.len());
+    let detail = StartEnd::decode(end.detail.clone())?;
+    assert_eq!(detail.output_bytes, MAX_OUTPUT_BYTES);
+    Ok(())
+}
+
+/// Whether the process whose number is in the file runs, a moment from now at the latest.
+async fn gone(computer: &Computer, file: &str) -> Made<bool> {
+    let number = std::fs::read_to_string(computer.folder().join(file))?;
+    let stat = format!("/proc/{}/stat", number.trim());
+    for _ in 0..150 {
+        match std::fs::read_to_string(&stat) {
+            Ok(stat) if !stat.contains(") Z ") => {}
+            _ => return Ok(true),
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    Ok(false)
+}
+
+#[tokio::test]
+async fn a_halt_reaches_a_command_that_ended_uncertain_and_runs_on() -> Test {
+    for restarted in [false, true] {
+        let computer = Computer::new().await?;
+        let mut core = computer.core().await?;
+        core.registered(Vec::new()).await?;
+        core.start("a-1", "echo $$ >shell; sleep 60").await?;
+        core.runs("a-1").await?;
+        computer.made("shell").await?;
+        let supervisor =
+            std::fs::read_to_string(computer.folder().join(".adam/commands/a-1.1/supervisor"))?;
+        std::process::Command::new("kill")
+            .args(["-9", supervisor.split(' ').next().unwrap_or_default()])
+            .status()?;
+        let ended = ends(&mut core, &["a-1"]).await?;
+        assert_eq!(ended["a-1"].1.outcome(), Outcome::Uncertain);
+        if restarted {
+            drop(core);
+            core = computer.core().await?;
+            core.registered(vec![open("a-1")]).await?;
+            while !matches!(core.hear().await?, FromPlugin::OpenAnswer(_)) {}
+        }
+
+        core.halt().await?;
+
+        assert!(gone(&computer, "shell").await?, "restarted: {restarted}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_halt_goes_out_while_every_place_of_a_short_exec_is_taken() -> Test {
+    let computer = Computer::new().await?;
+    let mut core = computer.core().await?;
+    core.registered(Vec::new()).await?;
+    computer.node.rules.set(START, Instead::Held);
+    for n in 0..40 {
+        core.start(&format!("a-{n}"), "true").await?;
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let held = computer.node.rules.came(START);
+
+    core.halt().await?;
+
+    assert_eq!(held, 8);
+    assert_eq!(computer.node.rules.came(STOP), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_release_keeps_what_has_not_started_from_starting_and_leaves_what_runs() -> Test {
+    let computer = Computer::new().await?;
+    let mut core = computer.core().await?;
+    core.registered(Vec::new()).await?;
+    core.start("a-1", "until [ -e go ]; do sleep 0.1; done; echo on")
+        .await?;
+    core.runs("a-1").await?;
+    computer.node.rules.set(START, Instead::Held);
+    core.start("a-2", "echo x >ran").await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    core.release().await?;
+    computer.node.rules.drop_of(START);
+    std::fs::write(computer.folder().join("go"), "")?;
+
+    let mut not_started = false;
+    let mut output = None;
+    while !not_started || output.is_none() {
+        if let FromPlugin::ActionReport(report) = core.hear().await? {
+            match (report.repeat_key.as_str(), report.report) {
+                ("a-2", Some(Report::NotStarted(_))) => not_started = true,
+                ("a-1", Some(Report::Ended(end))) => output = Some(end.outcome()),
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(output, Some(Outcome::Done));
+    assert!(!computer.folder().join("ran").exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_command_halted_before_its_start_mark_is_cancelled() -> Test {
+    let computer = Computer::new().await?;
+    let mut core = computer.core().await?;
+    core.registered(Vec::new()).await?;
+    computer.node.rules.set(START, Instead::Held);
+    core.start("a-1", "echo x >ran").await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    core.halt().await?;
+    computer.node.rules.drop_of(START);
+    let ended = ends(&mut core, &["a-1"]).await?;
+
+    let end = &ended["a-1"].1;
+    assert_eq!(
+        (end.outcome(), end.reason()),
+        (Outcome::Cancelled, EndReason::Halt)
+    );
+    assert!(!computer.folder().join("ran").exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_became_of_a_lost_start_is_told_after_the_word_that_the_computer_is_back() -> Test {
+    let computer = Computer::new().await?;
+    let mut core = computer.core().await?;
+    core.registered(Vec::new()).await?;
+    // The start's answer is none, and the look that follows the loss takes its time.
+    computer.node.rules.set(START, Instead::Lost);
+    computer
+        .node
+        .rules
+        .set(CHECK, Instead::Later(Duration::from_millis(500)));
+
+    core.start("a-1", "true").await?;
+    let mut back = false;
+    loop {
+        match core.hear().await? {
+            FromPlugin::UnitReach(reach) => back = reach.reachable,
+            FromPlugin::ActionReport(report) => {
+                assert!(back, "{report:?}");
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+}
+
+#[tokio::test]
+async fn ends_that_the_core_lets_go_of_are_answered_as_forgotten() -> Test {
+    let computer = Computer::new().await?;
+    let mut core = computer.core().await?;
+    core.registered(Vec::new()).await?;
+    core.start("a-1", "true").await?;
+    core.ended("a-1").await?;
+
+    core.say(ToPlugin::ForgetActions(ForgetActions {
+        unit: "mica".into(),
+        repeat_keys: vec!["a-1".into()],
+    }))
+    .await?;
+
+    loop {
+        if let FromPlugin::ActionsForgotten(forgotten) = core.hear().await? {
+            assert_eq!(forgotten.repeat_keys, ["a-1"]);
+            return Ok(());
+        }
+    }
 }

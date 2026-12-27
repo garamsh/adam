@@ -34,7 +34,7 @@ What follows was read in MICA's source at commit `a9ba9847023499b5215c592aaf834f
 4. When the command ends, the supervisor writes the exit status to a new file and renames it, so that a status is there whole or not at all.
 
 - **Following it.** The connection reads the output and the status from the folder, from where it stopped, and does the same after a loss. A signal goes to the command's whole group.
-- **One `exec` follows all commands of a computer.** MICA runs only 16 `exec`s at once, so one that follows each command would leave no room for a stop. The connection also keeps the number of its own short `exec`s small, with places that only stops take.
+- **One `exec` follows all commands of a computer.** MICA runs only 16 `exec`s at once, so one that follows each command would leave no room for a stop. The connection also keeps the number of its own short `exec`s small, with places that only stops take. Two bodies on one computer can still run more together than it takes; an `exec` refused for that ran nothing and is sent again shortly.
 - **Is it alive?** The supervisor writes its process number, its start time and the computer's boot id. Only all three together count, since process numbers are used again.
 - **What the connection answers** when the core [asks for an open action](core.md#open-actions-after-a-loss), and how it finds out itself when an `exec` gave no clear answer:
   1. If there is no folder, it makes the folder, so that an `exec` still on its way starts nothing.
@@ -42,6 +42,7 @@ What follows was read in MICA's source at commit `a9ba9847023499b5215c592aaf834f
   3. If the supervisor made it: a status is the end; a living supervisor is "running". With neither it looks for the status once more, since the supervisor may have ended just then, and only then answers "unknown", which makes the end `uncertain`.
 
   When it found this out by itself, "not started" goes to the core as a report of its own, with the [same promise](core.md#open-actions-after-a-loss), and not as `failed`.
+- **A halt after an end nobody saw.** What is left of a command that ended `uncertain` may still run, so a halt names it as well, until the core lets go of the end. A connection that started again knows such a name only where the core asks about it.
 - **A cancel or a halt before the start mark** tries to make the mark, as in step 2. If it made it, the command never starts and the action ends `cancelled`. If the supervisor was faster, the command gets the signal, also when the supervisor has the mark and the command is not there yet: then as soon as it is.
 - **Where the folder is.** On a disk of the computer that stays over a restart, never on one in memory: with the folders gone, a repeat would run a command again. The random mark of the computer's [identity](devices.md#registration) is in the same place. The connection checks the place when it registers the computer and refuses one without it, or without `sh`, `setsid` and an `ln` that knows `-T`.
 - **Another memory.** Each `exec` that starts, stops, asks or follows compares the mark first and does nothing where it is another. The connection then registers what it finds under its new identity and says no more of the work before.
@@ -51,6 +52,7 @@ What follows was read in MICA's source at commit `a9ba9847023499b5215c592aaf834f
 - **When it is deleted.** Not before the core has [let go of the end](core.md#open-actions-after-a-loss). After that the output stays for the model for 7 days, or until all of them hold more than 1 GB, the oldest first. The folder itself stays, empty, for the 7 days, against an `exec` that comes very late.
 - **While nobody is connected** MICA does not count the computer as in use, and may pause it with the command in it. The command then stands still and goes on at the next call. It is not lost, but it takes longer.
 - The end of the action names the path of the output. What a command reports is the guest's word, not proof.
+- **What the computer says is bounded and checked.** A command can change every file the connection reads, so the connection takes no more of an answer than the longest right one and accepts only the right shape. What it cannot read of one command ends that command `uncertain` and holds up no other.
 
 **A file changes only from the content the brain saw.**
 

@@ -6,6 +6,7 @@ pub mod api;
 pub mod command;
 mod computer;
 pub mod files;
+mod guest;
 pub mod plugin;
 mod stop;
 

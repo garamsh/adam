@@ -175,6 +175,20 @@ mod tests {
     }
 
     #[test]
+    fn a_token_file_is_not_sent_over_an_address_anyone_can_read() {
+        let file = format!("{}/Cargo.toml", env!("CARGO_MANIFEST_DIR"));
+        let mut info = info(&[
+            ("url", "http://node:7443"),
+            ("namespace", "n"),
+            ("sandbox", "s"),
+            ("token_file", &file),
+        ]);
+        info.endpoints.clear();
+
+        assert!(matches!(read(&info), Err(SettingsError::Open)));
+    }
+
+    #[test]
     fn what_is_sent_as_the_token_of_a_secret_is_its_placeholder() {
         let settings = with(&[("secret", "node")]).expect("settings");
         assert_eq!(settings.endpoint.token, "placeholder-of-the-node");

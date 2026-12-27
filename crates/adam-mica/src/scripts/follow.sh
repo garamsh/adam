@@ -1,10 +1,11 @@
-# follow <state folder> <mark> "<name> <offset>"...: follows several commands in one exec, since the
+# follow <state folder> <mark> <most output> "<name> <offset>"...: follows several commands in one exec, since the
 # computer runs only so many at once. Everything comes on stdout, a line each: `running <name>`,
 # `out <name> <offset> <length>` followed by that many bytes, `end <name> <status>`, `never <name>`,
-# `gone <name>`, and `.` while nothing happens.
+# `gone <name>`, `bad <name>` where what it keeps is no file to read, and `.` while nothing happens.
 check_mark "$1" "$2"
 root=$1/commands
-shift 2
+max=$3
+shift 3
 # Each word: name, bytes sent, whether `running` was said, turns without a supervisor.
 n=$#
 while [ "$n" -gt 0 ]; do
@@ -36,6 +37,13 @@ while [ $# -gt 0 ]; do
                 ;;
             esac
         fi
+        # A command can put anything in the place of its own files.
+        if { [ -L "$d/out" ] || [ -e "$d/out" ]; } &&
+            { [ -L "$d/out" ] || [ ! -f "$d/out" ] || [ ! -r "$d/out" ]; }; then
+            echo "bad $name"
+            n=$((n - 1))
+            continue
+        fi
         # Looked at before the status: a supervisor writes it and then ends.
         lost=
         if [ -e "$d/supervisor" ]; then
@@ -46,7 +54,14 @@ while [ $# -gt 0 ]; do
             [ "$age" -lt 100 ] || lost=1
         fi
         status=
-        [ ! -e "$d/status" ] || read -r status <"$d/status"
+        if [ -e "$d/status" ]; then
+            status=$(first "$d/status")
+            if [ -z "$status" ]; then
+                echo "bad $name"
+                n=$((n - 1))
+                continue
+            fi
+        fi
         eval "status_$i=\$status lost_$i=\$lost"
         paths="$paths $name/out"
         set -- "$@" "$name $sent $running $age"
@@ -78,16 +93,20 @@ while [ $# -gt 0 ]; do
             *) limit=0 ;;
             esac
         fi
+        [ "$limit" -le "$max" ] 2>/dev/null || limit=$max
         if [ "$limit" -gt "$sent" ]; then
             length=$((limit - sent))
             # A share for each, so that one that prints much holds up no other.
             [ "$length" -le 65536 ] || length=65536 more=1
             echo "out $name $sent $length"
-            tail -c "+$((sent + 1))" "$root/$name/out" | head -c "$length"
+            # Exactly as many bytes as said, also when the file was cut short since it was looked
+            # at: what follows would be read as output otherwise.
+            { tail -c "+$((sent + 1))" "$root/$name/out"; head -c "$length" /dev/zero; } 2>/dev/null |
+                head -c "$length"
             sent=$((sent + length))
         fi
         if [ -n "$status" ] && [ "$sent" -ge "$limit" ]; then
-            echo "end $name $status"
+            printf 'end %s %s\n' "$name" "$status"
         elif [ -z "$status" ] && [ -n "$lost" ]; then
             echo "gone $name"
         else

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use adam_contract::command::v1alpha1::start_end::How;
 use adam_contract::command::v1alpha1::{Signal, SignalFailureReason, Start, StartFailureReason};
+use adam_mica::api::{Exec, NodeApi};
 use adam_mica::command::{Cancelled, Error as CommandError, Event, Open, Outcome, Sending};
 use adam_mica::command::{Started, Stop};
 use adam_mica::{Computer, Settings};
@@ -518,5 +519,217 @@ async fn output_past_the_most_from_a_process_left_behind_is_said_to_be_cut() -> 
     };
     assert_eq!(end.output_bytes, 16 * 1024 * 1024);
     assert!(end.dropped_bytes >= 1);
+    Ok(())
+}
+
+/// A computer in `folder` whose mark is `mark`.
+async fn marked(mark: &[u8]) -> Result<(Computer, TempDir), Box<dyn Error>> {
+    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    std::fs::create_dir(folder.path().join(".adam"))?;
+    std::fs::write(folder.path().join(".adam/mark"), mark)?;
+    let computer = Computer::connect(&Settings {
+        endpoint: fake_node::start(folder.path()).await?,
+        folder: None,
+        state: Some(format!("{}/.adam", folder.path().display())),
+    })
+    .await?;
+    Ok((computer, folder))
+}
+
+#[tokio::test]
+async fn a_mark_that_is_none_is_another_memory() -> Test {
+    for damaged in [&b"short"[..], &[b'a'; 4_000_000][..], &b"two\nlines\n"[..]] {
+        let (computer, folder) = marked(damaged).await?;
+
+        let kept = std::fs::read_to_string(folder.path().join(".adam/mark"))?;
+
+        assert_eq!(computer.mark(), kept.trim());
+        assert_eq!(computer.mark().len(), 32);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_status_cannot_say_anything_of_another_command() -> Test {
+    let unit = unit().await?;
+    let other = Sending {
+        key: "k-2",
+        number: 1,
+    };
+    let forged =
+        r#"printf '%s' 'exit 0 0 0 -\nnever k-2.1' >.adam/commands/k-1.1/status; sleep 30"#;
+    unit.computer.start(ONE, &script(forged)).await?;
+    printed_nothing_until(&unit, "k-1.1/status").await?;
+    unit.computer
+        .start(other, &script("sleep 1; echo on"))
+        .await?;
+
+    let mut follows = unit.computer.follow_all(&[(ONE, 0), (other, 0)]).await?;
+    loop {
+        match follows.next().await? {
+            Some((1, Event::Ended(outcome))) => {
+                assert_eq!(how(&outcome)?.0, How::ExitStatus(0));
+                return Ok(());
+            }
+            Some((1, Event::Never)) => return Err("the other command never starts".into()),
+            Some(_) => {}
+            None => return Err("the other command has no end".into()),
+        }
+    }
+}
+
+/// Waits until the file of a command is there.
+async fn printed_nothing_until(unit: &Unit, file: &str) -> Test {
+    let path = unit.folder.path().join(".adam/commands").join(file);
+    let until = Instant::now() + Duration::from_secs(10);
+    while !path.exists() {
+        assert!(Instant::now() < until, "no {file}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_status_far_too_long_ends_only_its_own_command() -> Test {
+    let unit = unit().await?;
+    let other = Sending {
+        key: "k-2",
+        number: 1,
+    };
+    let long = "truncate -s 100000000 .adam/commands/k-1.1/status; sleep 30";
+    unit.computer.start(ONE, &script(long)).await?;
+    printed_nothing_until(&unit, "k-1.1/status").await?;
+    unit.computer.start(other, &script("echo on")).await?;
+
+    let mut follows = unit.computer.follow_all(&[(ONE, 0), (other, 0)]).await?;
+    let (mut unreadable, mut ended) = (false, false);
+    while !(unreadable && ended) {
+        match follows.next().await?.ok_or("the follow ended")? {
+            (0, Event::Unreadable(why)) => {
+                assert!(why.len() < 1000, "{}", why.len());
+                unreadable = true;
+            }
+            (1, Event::Ended(_)) => ended = true,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_quiet_command_is_not_held_up_by_one_that_printed_much() -> Test {
+    let unit = unit().await?;
+    let other = Sending {
+        key: "k-2",
+        number: 1,
+    };
+    let much = 4_000_000;
+    let noisy = format!("head -c {much} /dev/zero; touch done-1");
+    unit.computer.start(ONE, &script(&noisy)).await?;
+    unit.computer
+        .start(other, &script("echo b; touch done-2"))
+        .await?;
+    let until = Instant::now() + Duration::from_secs(10);
+    while !["done-1", "done-2"]
+        .iter()
+        .all(|name| unit.folder.path().join(name).exists())
+    {
+        assert!(Instant::now() < until);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let mut follows = unit.computer.follow_all(&[(ONE, 0), (other, 0)]).await?;
+    let mut of_the_noisy = 0;
+    loop {
+        match follows.next().await? {
+            Some((0, Event::Output { data, .. })) => of_the_noisy += data.len(),
+            Some((1, Event::Output { .. })) => break,
+            Some(_) => {}
+            None => return Err("no output of the quiet one".into()),
+        }
+    }
+
+    assert!(of_the_noisy <= 64 * 1024, "{of_the_noisy}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_command_whose_supervisor_never_comes_is_lost() -> Test {
+    let unit = unit().await?;
+    let folder = unit.folder.path().join(".adam/commands/k-1.1");
+    std::fs::create_dir_all(&folder)?;
+    std::os::unix::fs::symlink("supervisor", folder.join("start"))?;
+    let mut follow = unit.computer.follow(ONE, 0).await?;
+
+    let lost = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            match follow.next().await? {
+                Event::Running(_) => {}
+                other => return Ok::<_, CommandError>(other),
+            }
+        }
+    })
+    .await??;
+
+    assert_eq!(lost, Event::Lost);
+    Ok(())
+}
+
+#[tokio::test]
+async fn bodies_that_run_more_execs_together_than_the_computer_takes_are_served_in_turn() -> Test {
+    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let endpoint = fake_node::start(folder.path()).await?;
+    let mut execs = tokio::task::JoinSet::new();
+    for _ in 0..3 {
+        let api = NodeApi::new(&endpoint)?;
+        for _ in 0..8 {
+            let api = api.clone();
+            execs.spawn(async move { api.run(&Exec::script("sleep 0.2", [])).await });
+        }
+    }
+
+    while let Some(ran) = execs.join_next().await {
+        ran??;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_signal_to_another_memory_is_not_sent() -> Test {
+    let unit = unit().await?;
+    unit.computer.start(ONE, &script("sleep 5")).await?;
+    printed_nothing_until(&unit, "k-1.1/pgid").await?;
+    std::fs::write(unit.folder.path().join(".adam/mark"), "another\n")?;
+
+    let sent = unit
+        .computer
+        .signal(&Signal {
+            start_key: ONE.key.into(),
+            signal: "KILL".into(),
+        })
+        .await;
+
+    assert!(matches!(sent, Err(CommandError::Changed)), "{sent:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_body_runs_no_more_than_eight_short_execs_at_once() -> Test {
+    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let api = NodeApi::new(&fake_node::start(folder.path()).await?)?;
+    let inside = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let at = inside.path().to_str().ok_or("a path")?;
+    let script = r#"mkdir "$1/$$"; ls "$1" | wc -l; sleep 0.3; rmdir "$1/$$""#;
+    let mut execs = tokio::task::JoinSet::new();
+    for _ in 0..24 {
+        let (api, exec) = (api.clone(), Exec::script(script, [at.to_owned()]));
+        execs.spawn(async move { api.run(&exec).await });
+    }
+
+    while let Some(ran) = execs.join_next().await {
+        let seen: usize = String::from_utf8(ran??.stdout)?.trim().parse()?;
+        assert!(seen <= 8, "{seen}");
+    }
     Ok(())
 }

@@ -14,6 +14,8 @@ use reqwest::{Method, RequestBuilder, Response, StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
 
+use crate::guest::{MAX_ANSWER_BYTES, MAX_LINE_BYTES, MAX_LISTING_BYTES, MAX_REFUSAL_BYTES, clip};
+
 /// Where the node API is and which computer is meant.
 #[derive(Clone)]
 pub struct Endpoint {
@@ -44,7 +46,7 @@ pub enum ApiError {
     #[error("the node API cannot be reached: {0}")]
     Unreachable(String),
     /// The node API refused or failed the call.
-    #[error("the node API answered {status} {name}: {detail}")]
+    #[error("the node API answered {status} {}: {}", clip(name), clip(detail))]
     Problem {
         /// The last part of the problem's type, such as `file-not-found`.
         name: String,
@@ -54,7 +56,7 @@ pub enum ApiError {
         detail: String,
     },
     /// An answer that the node API's contract does not allow.
-    #[error("the node API broke its contract: {0}")]
+    #[error("the node API broke its contract: {}", clip(.0))]
     Broken(String),
 }
 
@@ -151,12 +153,16 @@ impl ExecStream {
                 .iter()
                 .skip(self.scanned)
                 .position(|b| *b == b'\n')
+                && self.scanned + at < MAX_LINE_BYTES
             {
                 let line: Vec<u8> = self.buffer.drain(..=self.scanned + at).collect();
                 self.scanned = 0;
                 return parse(&line);
             }
             self.scanned = self.buffer.len();
+            if self.scanned >= MAX_LINE_BYTES {
+                return Err(ApiError::Broken("an exec's line without end".into()));
+            }
             let Some(chunk) = self.response.chunk().await? else {
                 return Err(ApiError::Unreachable("the exec's answer broke off".into()));
             };
@@ -252,6 +258,9 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// ours run at a time, so many more for stops, and one that follows.
 const SHORT_EXECS: usize = 8;
 const URGENT_EXECS: usize = 3;
+/// The waits before an `exec` that the computer did not take is sent again. Two bodies on one
+/// computer can run more together than it takes.
+const AGAIN: [u64; 5] = [50, 100, 200, 400, 800];
 
 /// A client of one computer's node API.
 #[derive(Clone)]
@@ -340,10 +349,20 @@ impl NodeApi {
 
     /// Starts a command and answers when the node API has taken it.
     pub async fn exec(&self, exec: &Exec) -> Result<ExecStream, ApiError> {
-        let request = self.call(Method::POST, &["exec"], &[]).json(exec);
-        let response = tokio::time::timeout(CALL_TIMEOUT, self.send(request))
-            .await
-            .map_err(|_| ApiError::Unreachable("no answer to an exec".into()))??;
+        let mut waits = AGAIN.iter();
+        let response = loop {
+            let request = self.call(Method::POST, &["exec"], &[]).json(exec);
+            let sent = tokio::time::timeout(CALL_TIMEOUT, self.send(request))
+                .await
+                .map_err(|_| ApiError::Unreachable("no answer to an exec".into()))?;
+            match (sent, waits.next()) {
+                // It was refused, so nothing of it ran.
+                (Err(error), Some(wait)) if error.is("runtime-failed") => {
+                    tokio::time::sleep(Duration::from_millis(*wait)).await;
+                }
+                (sent, _) => break sent?,
+            }
+        };
         Ok(ExecStream {
             response,
             buffer: VecDeque::new(),
@@ -369,7 +388,13 @@ impl NodeApi {
             let mut stream = self.exec(exec).await?;
             let mut finished = Finished::default();
             loop {
-                match stream.next().await? {
+                let event = stream.next().await?;
+                if let ExecEvent::Stdout(data) | ExecEvent::Stderr(data) = &event
+                    && finished.stdout.len() + finished.stderr.len() + data.len() > MAX_ANSWER_BYTES
+                {
+                    return Err(ApiError::Broken("a script printed too much".into()));
+                }
+                match event {
                     ExecEvent::Stdout(data) => finished.stdout.extend(data),
                     ExecEvent::Stderr(data) => finished.stderr.extend(data),
                     ExecEvent::Exit(exit) => {
@@ -432,8 +457,7 @@ impl NodeApi {
     /// The direct entries of a folder.
     pub async fn list(&self, path: &str) -> Result<Vec<Entry>, ApiError> {
         let request = self.call(Method::GET, &["files"], &[("path", path)]);
-        let listing: Listing =
-            within(async { Ok(self.send(request).await?.json().await?) }).await?;
+        let listing: Listing = within(async { json(self.send(request).await?).await }).await?;
         Ok(listing.entries.unwrap_or_default())
     }
 
@@ -441,9 +465,32 @@ impl NodeApi {
     pub async fn search(&self, path: &str, pattern: &str) -> Result<Vec<String>, ApiError> {
         let query = [("path", path), ("pattern", pattern)];
         let request = self.call(Method::GET, &["files", "search"], &query);
-        let found: Matches = within(async { Ok(self.send(request).await?.json().await?) }).await?;
+        let found: Matches = within(async { json(self.send(request).await?).await }).await?;
         Ok(found.matches.unwrap_or_default())
     }
+}
+
+/// The answer's body, of which no more than `most` is taken, and whether that was all.
+async fn body(mut response: Response, most: usize) -> Result<(Vec<u8>, bool), ApiError> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        let room = most - body.len();
+        if chunk.len() > room {
+            body.extend_from_slice(&chunk[..room]);
+            return Ok((body, false));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok((body, true))
+}
+
+/// A listing or what a search found.
+async fn json<T: serde::de::DeserializeOwned>(response: Response) -> Result<T, ApiError> {
+    let (body, all) = body(response, MAX_LISTING_BYTES).await?;
+    if !all {
+        return Err(ApiError::Broken("a listing too long to take".into()));
+    }
+    serde_json::from_slice(&body).map_err(|e| ApiError::Broken(e.to_string()))
 }
 
 /// A whole call that is not an exec.
@@ -465,15 +512,11 @@ async fn accept(response: Response) -> Result<Response, ApiError> {
     if status == StatusCode::OK || status == StatusCode::NO_CONTENT {
         return Ok(response);
     }
-    let body = response.bytes().await?;
+    let (body, _) = body(response, MAX_REFUSAL_BYTES).await?;
     // What refuses on the way, as a gateway does, says it in plain text. The status counts.
     let problem = serde_json::from_slice(&body).unwrap_or_else(|_| Problem {
         kind: String::new(),
-        detail: String::from_utf8_lossy(&body)
-            .trim()
-            .chars()
-            .take(200)
-            .collect(),
+        detail: clip(String::from_utf8_lossy(&body).trim()),
     });
     let name = problem.kind.rsplit('/').next().unwrap_or_default();
     Err(ApiError::Problem {
@@ -481,4 +524,35 @@ async fn accept(response: Response) -> Result<Response, ApiError> {
         status: status.as_u16(),
         detail: problem.detail,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn of(text: Vec<u8>) -> Response {
+        Response::from(hyper::Response::new(text))
+    }
+
+    #[tokio::test]
+    async fn no_more_of_a_body_is_taken_than_asked_for() {
+        let (taken, all) = body(of(vec![7; 10]), 4).await.expect("it reads");
+        assert_eq!((taken.len(), all), (4, false));
+
+        let listing = json::<String>(of(vec![b' '; MAX_LISTING_BYTES + 1])).await;
+        assert!(matches!(listing, Err(ApiError::Broken(why)) if why.contains("too long")));
+    }
+
+    #[test]
+    fn an_error_holds_only_the_start_of_what_was_said() {
+        let long = "x".repeat(100_000);
+        let problem = ApiError::Problem {
+            status: 500,
+            name: long.clone(),
+            detail: long.clone(),
+        };
+
+        assert!(problem.to_string().len() < 500);
+        assert!(ApiError::Broken(long).to_string().len() < 300);
+    }
 }
