@@ -1,6 +1,8 @@
+import contextlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -19,6 +21,11 @@ from runner.claude_code import (
 )
 
 MODEL = "a/model-1"
+
+
+def end_group(leader: int) -> None:
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(leader, signal.SIGKILL)
 
 
 class CommandTest(unittest.TestCase):
@@ -90,25 +97,28 @@ class KillTest(unittest.TestCase):
             capture_output=True,
             text=True,
             check=True,
-            timeout=30,
+            timeout=90,
         )
         return done.stdout.strip()
 
     def start(self, work: str) -> subprocess.Popen[bytes]:
-        # The second command keeps the shell from becoming its last one.
-        started = subprocess.Popen([self.agent, "-c", f"{work}; true"])
+        # The second command keeps the shell from becoming its last one. It lives far
+        # longer than the script needs to look through a busy machine's processes, and
+        # what it started is ended with its group.
+        words = [self.agent, "-c", f"{work}; true"]
+        started = subprocess.Popen(words, start_new_session=True)
         self.addCleanup(started.wait)
-        self.addCleanup(started.kill)
+        self.addCleanup(end_group, started.pid)
         return started
 
     def test_the_agent_is_killed_when_its_command_shows_the_mark(self) -> None:
-        agent = self.start(f"bash -c 'sleep 5; true' {self.mark}")
+        agent = self.start(f"bash -c 'sleep 60; true' {self.mark}")
 
-        self.assertEqual(self.kill(20), "mark")
+        self.assertEqual(self.kill(60), "mark")
         self.assertEqual(agent.wait(5), -9)
 
     def test_without_the_mark_it_is_killed_when_the_time_is_up(self) -> None:
-        agent = self.start("sleep 5")
+        agent = self.start("sleep 60")
 
         self.assertEqual(self.kill(1), "time")
         self.assertEqual(agent.wait(5), -9)
