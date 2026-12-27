@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::PoisonError;
+use std::time::Duration;
 
 use adam_contract::body::v1alpha1::{
     CancelRequest, KindPackage, ReadEventsRequest, SayRequest, event::Data,
@@ -10,14 +11,16 @@ use adam_contract::body::v1alpha1::{
 };
 use adam_contract::core::v1alpha1::{
     Box as Contents, BrainActivity, Device, End, EndReason, Folder, Outcome as Ended,
+    UnconfirmedStop,
 };
 use adam_contract::kind::Package;
 use adam_contract::launcher::v1alpha1::core_to_launcher::Request;
 use adam_contract::plugin::v1alpha1::{
-    ActionsForgotten, CancelAction, DeviceOffer, Input, NotStarted, OutputPiece, Refusal, Role,
-    Running, StatePart, StateRefusal, StateWrite, UnitRefusal, Unknown, action_report::Report,
-    action_state::State, core_to_plugin::Message as FromCore, halt_to_plugin, input, late_answer,
-    open_answer::Answer, plugin_to_core::Message as ToCore, state_write,
+    ActionsForgotten, CancelAction, DeviceOffer, HaltDone, HaltToCore, Input, NotStarted,
+    OutputPiece, Refusal, Role, Running, StatePart, StateRefusal, StateWrite, UnitRefusal, Unknown,
+    action_report::Report, action_state::State, core_to_plugin::Message as FromCore, halt_to_core,
+    halt_to_plugin, input, late_answer, open_answer::Answer, plugin_to_core::Message as ToCore,
+    state_write,
 };
 use adam_contract::text::v1alpha1::{Heard, Say};
 use prost::Message;
@@ -86,6 +89,14 @@ pub fn checks() -> Vec<Check> {
         Check::new("a halt outlives the core", halt_stays),
         Check::new("a resume ends only the halt that it names", resume_names),
         Check::new("a plugin that does not answer a halt is ended", hangs),
+        Check::new(
+            "an action not confirmed to have stopped is named until it ends",
+            unconfirmed_named,
+        ),
+        Check::new(
+            "an answer to a halt that names no action of its own ends the plugin",
+            unconfirmed_unknown,
+        ),
         Check::new("a key that was not started can be given up", gives_up),
         Check::new("a key that is open cannot be given up", open_key),
         Check::new("an input comes until the brain has written it down", inputs),
@@ -539,6 +550,9 @@ async fn cancel_holds(subject: Subject) -> Outcome {
     place.lose(&desk);
     let (desk, _) = place.desk().await?;
     desk.answer(&key, 1, Answer::Running(Running::default()));
+    // A stop may come before the answer is read, so it does not show that the answer was.
+    mind.told_state(&key, |state| matches!(state, State::Running(_)))
+        .await?;
     desk.stop_of(&key).await?;
     place.restart().await?;
     let (desk, _) = place.desk().await?;
@@ -685,6 +699,79 @@ async fn hangs(subject: Subject) -> Outcome {
     ensure(instance == desk.instance, "another start was ended")?;
     place.side(DESK).await?;
     Ok(())
+}
+
+/// The answer to the next halt, which the test writes itself, names this key.
+async fn halted_but_for(desk: &Side, place: &Place, key: &str) -> Result<u64, Failure> {
+    *desk.answers.lock().unwrap_or_else(PoisonError::into_inner) = false;
+    let number = place.halt().await?;
+    let epoch = desk
+        .halts
+        .wait("a Halt", |message| match &message.message {
+            Some(halt_to_plugin::Message::Halt(halt)) => Some(halt.epoch),
+            _ => None,
+        })
+        .await?;
+    let stop = UnconfirmedStop {
+        repeat_key: key.to_owned(),
+        reason: "out of reach".to_owned(),
+    };
+    desk.tell_halt(HaltToCore {
+        message: Some(halt_to_core::Message::HaltDone(HaltDone {
+            epoch,
+            unconfirmed: vec![stop],
+            more_unconfirmed: false,
+        })),
+    });
+    Ok(number)
+}
+
+/// Waits until the status names these actions beside the halt.
+async fn names(place: &Place, wanted: &[&str]) -> Outcome {
+    let mut named = Vec::new();
+    for _ in 0..50 {
+        let halt = place.status().await?.halt.unwrap_or_default();
+        named = halt.unconfirmed.into_iter().map(|s| s.repeat_key).collect();
+        if named == wanted {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Err(Failure(format!("the status names {named:?}")))
+}
+
+async fn unconfirmed_named(subject: Subject) -> Outcome {
+    let place = Place::new(subject).await?;
+    let (_mind, desk, key) = place.sent().await?;
+    let number = halted_but_for(&desk, &place, &key).await?;
+    names(&place, &[&key]).await?;
+    ensure(!place.resume(number).await?, "it is halted after a resume")?;
+    // A resume stops nothing, so the action is named still.
+    names(&place, &[&key]).await?;
+    desk.report(
+        &key,
+        1,
+        Report::Ended(End {
+            outcome: Ended::Cancelled.into(),
+            reason: EndReason::Halt.into(),
+            ..End::default()
+        }),
+    );
+    names(&place, &[]).await
+}
+
+async fn unconfirmed_unknown(subject: Subject) -> Outcome {
+    let place = Place::new(subject).await?;
+    let (desk, _) = place.desk().await?;
+    halted_but_for(&desk, &place, "no-such-action").await?;
+    let instance = place
+        .asked
+        .wait("an EndPlugin", |request| match request {
+            Request::EndPlugin(end) if end.plugin == DESK => Some(end.instance.clone()),
+            _ => None,
+        })
+        .await?;
+    ensure(instance == desk.instance, "another start was ended")
 }
 
 /// A brain that was cancelled before its command had started gives the key up.

@@ -99,3 +99,15 @@ fn the_actions_of_some_devices_are_taken_back() {
     assert_eq!(taken, (1..1000).step_by(2).collect::<Vec<_>>());
     assert_eq!(all(&mut queue), (0..1000).step_by(2).collect::<Vec<_>>());
 }
+
+#[test]
+fn what_ends_a_stream_goes_after_all_that_waits_of_it() {
+    let mut queue = Queue::default();
+    queue.put(Class::Ordered(1), "action");
+    queue.put(Class::Stream("key".into()), "piece 1");
+    queue.put(Class::Stream("key".into()), "piece 2");
+
+    queue.put_after("key", "end");
+
+    assert_eq!(all(&mut queue), ["action", "piece 1", "piece 2", "end"]);
+}

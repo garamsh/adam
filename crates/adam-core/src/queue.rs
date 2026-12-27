@@ -161,6 +161,16 @@ impl<M> Queue<M> {
         Some(Next { message, gap })
     }
 
+    /// Puts an ordered message behind what still waits of a stream, which is over.
+    pub fn put_after(&mut self, stream: &str, message: M) {
+        if let Some(stream) = self.streams.remove(stream) {
+            let waiting = stream.waiting.into_iter().map(|message| (0, message));
+            self.ordered.extend(waiting);
+        }
+        self.turn_of_streams.retain(|key| key != stream);
+        self.ordered.push_back((0, message));
+    }
+
     /// Takes back the ordered messages of the devices, in order, as a halt does with actions that
     /// were not written yet.
     pub fn take_back(&mut self, which: impl Fn(u64) -> bool) -> Vec<M> {

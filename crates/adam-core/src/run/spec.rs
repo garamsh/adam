@@ -1,6 +1,6 @@
 //! What the core reads of the spec it keeps: the plugins to start, the routes and the kinds.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use adam_contract::body::v1alpha1::{Spec, plugin};
 use adam_contract::core::v1alpha1::{Box as Contents, Program};
@@ -29,6 +29,8 @@ pub(super) struct Read {
     pub plugins: Vec<Wanted>,
     /// The connections that have a route, by name.
     pub routes: BTreeMap<String, Connection>,
+    /// The streams of each connection that the spec trusts.
+    pub trusted: BTreeMap<String, BTreeSet<String>>,
     /// The common kinds and those of the spec.
     pub kinds: Vec<Package>,
     /// The way of what the host says, if the spec has one.
@@ -58,6 +60,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
         brain: route.brain.clone(),
         trusted_sources: route.trusted_sources.clone(),
     });
+    let mut trusted = BTreeMap::new();
     let internet_limited = spec.internet_limited;
     let mut wanted = Vec::new();
     for plugin in spec.plugins {
@@ -85,6 +88,8 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
                 let info = start_info::Role::Connection(ConnectionSettings {
                     more_kinds: more_kinds.clone(),
                 });
+                let streams = connection.trusted_streams.into_iter().collect();
+                trusted.insert(plugin.name.clone(), streams);
                 (
                     Role::Connection,
                     info,
@@ -115,10 +120,50 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
             key,
         });
     }
+    // Without a route, what the host says goes to the only brain.
+    let mut brains = wanted.iter().filter(|wanted| wanted.role == Role::Brain);
+    let host = host.or_else(|| match (brains.next(), brains.next()) {
+        (Some(only), None) => Some(HostRoute {
+            brain: only.name.clone(),
+            trusted_sources: Vec::new(),
+        }),
+        _ => None,
+    });
     Ok(Read {
         plugins: wanted,
         routes,
+        trusted,
         kinds,
         host,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use adam_contract::body::v1alpha1::{Brain, Plugin};
+
+    use super::*;
+
+    fn brains(names: &[&str]) -> Vec<u8> {
+        let plugins = names.iter().map(|name| Plugin {
+            name: (*name).to_owned(),
+            role: Some(plugin::Role::Brain(Brain::default())),
+            ..Plugin::default()
+        });
+        Spec {
+            plugins: plugins.collect(),
+            ..Spec::default()
+        }
+        .encode_to_vec()
+    }
+
+    #[test]
+    fn without_a_route_what_the_host_says_goes_to_the_only_brain_and_is_not_trusted() {
+        let only = parse(&brains(&["brain"])).unwrap().host.unwrap();
+        assert_eq!(
+            (only.brain.as_str(), only.trusted_sources.len()),
+            ("brain", 0)
+        );
+        assert!(parse(&brains(&["brain", "other"])).unwrap().host.is_none());
+    }
 }
