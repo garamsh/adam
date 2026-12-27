@@ -28,6 +28,9 @@ type Options struct {
 	OnlyReads []string
 	// Poll is how often the list is asked for, whether or not the server said that it changed.
 	Poll time.Duration
+	// ListGap is the least time between two requests for the list that the server's word of a change
+	// brings.
+	ListGap time.Duration
 	// RetryFirst is the first delay before an unreachable server is tried again.
 	RetryFirst time.Duration
 	// RetryMost is the longest delay.
@@ -53,6 +56,9 @@ func NewService(server Server, options Options, logger *slog.Logger) Service {
 	}
 	if options.Poll <= 0 {
 		options.Poll = 30 * time.Second
+	}
+	if options.ListGap <= 0 {
+		options.ListGap = time.Second
 	}
 	if options.RetryFirst <= 0 {
 		options.RetryFirst = time.Second

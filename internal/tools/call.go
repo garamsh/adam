@@ -98,25 +98,28 @@ func isObject(arguments string) bool {
 }
 
 // trim leaves out what an answer has no room for: the end of a text, a whole data or link part, and
-// the structured value unless all of it fits.
+// the structured value unless all of it fits. A part takes the room of its encoding, which counts
+// where there are many small ones.
 func trim(answer *toolsv1alpha1.CallEnd) {
 	room := maxAnswer
 	parts := answer.GetParts()
 	answer.Parts = nil
 	for _, part := range parts {
+		size := proto.Size(&toolsv1alpha1.CallEnd{Parts: []*toolsv1alpha1.Part{part}})
 		if text, ok := part.GetWhat().(*toolsv1alpha1.Part_Text); ok {
-			kept := cut(text.Text, room)
+			// What the encoding adds to a shorter text is no more than to the whole.
+			kept := cut(text.Text, max(room-(size-len(text.Text)), 0))
 			answer.DroppedBytes += uint64(len(text.Text) - len(kept))
-			text.Text = kept
-			if kept != "" {
-				answer.Parts = append(answer.Parts, part)
-				room -= len(kept)
+			if kept == "" {
+				continue
 			}
+			text.Text = kept
+			answer.Parts = append(answer.Parts, part)
+			room -= proto.Size(&toolsv1alpha1.CallEnd{Parts: []*toolsv1alpha1.Part{part}})
 			continue
 		}
-		size := len(part.GetLink()) + len(part.GetData().GetBytes()) + len(part.GetData().GetMediaType())
 		if size > room {
-			answer.DroppedBytes += uint64(size)
+			answer.DroppedBytes += uint64(len(part.GetLink()) + len(part.GetData().GetBytes()) + len(part.GetData().GetMediaType()))
 			// What follows is not put in front of what was left out.
 			room = 0
 			continue
@@ -124,7 +127,7 @@ func trim(answer *toolsv1alpha1.CallEnd) {
 		answer.Parts = append(answer.Parts, part)
 		room -= size
 	}
-	if len(answer.GetStructured()) > room {
+	if proto.Size(&toolsv1alpha1.CallEnd{Structured: answer.GetStructured()}) > room {
 		answer.DroppedBytes += uint64(len(answer.GetStructured()))
 		answer.Structured = ""
 	}

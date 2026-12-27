@@ -62,12 +62,13 @@ func (s *service) follow(ctx context.Context, report func(Update)) (bool, error)
 	var last *toolsv1alpha1.ToolList
 	for {
 		listing, cancel := context.WithTimeout(ctx, reachTimeout)
-		tools, err := session.List(listing)
+		tools, more, err := session.List(listing)
+		asked := time.Now()
 		cancel()
 		if err != nil {
 			return last != nil, err
 		}
-		list := s.fit(tools)
+		list := s.fit(tools, more)
 		s.hold(session, list)
 		if !proto.Equal(list, last) {
 			last = list
@@ -79,22 +80,39 @@ func (s *service) follow(ctx context.Context, report func(Update)) (bool, error)
 		case <-session.Lost():
 			return true, errLost
 		case <-session.Changed():
+			// A server that says so without end is not asked without end.
+			select {
+			case <-ctx.Done():
+				return true, ctx.Err()
+			case <-time.After(time.Until(asked.Add(s.options.ListGap))):
+			}
 		case <-poll.C:
 		}
 	}
 }
 
 // fit marks the tools that only read, takes them in the server's order while there is room, and sorts
-// those by name.
-func (s *service) fit(tools []*toolsv1alpha1.Tool) *toolsv1alpha1.ToolList {
-	list := &toolsv1alpha1.ToolList{}
+// those by name. A tool without a name and a second one of a name are dropped, and a tool without a
+// schema takes an object: a model's API refuses a request with such a tool in it. more is how many
+// tools the server has beyond these.
+func (s *service) fit(tools []*toolsv1alpha1.Tool, more int) *toolsv1alpha1.ToolList {
+	list := &toolsv1alpha1.ToolList{LeftOut: uint32(more)}
 	// The count of those left out has to fit too.
-	size := proto.Size(&toolsv1alpha1.ToolList{LeftOut: uint32(len(tools))})
+	size := proto.Size(&toolsv1alpha1.ToolList{LeftOut: uint32(len(tools) + more)})
+	named := map[string]bool{}
 	for i, tool := range tools {
+		if tool.GetName() == "" || named[tool.GetName()] {
+			s.logger.Debug("a tool without a name of its own is dropped", "tool", cut(tool.GetName(), 256))
+			continue
+		}
+		named[tool.GetName()] = true
 		tool.OnlyReads = s.onlyReads[tool.GetName()]
+		if tool.GetArgumentsSchema() == "" {
+			tool.ArgumentsSchema = `{"type":"object"}`
+		}
 		size += proto.Size(&toolsv1alpha1.ToolList{Tools: []*toolsv1alpha1.Tool{tool}})
-		if size > maxList {
-			list.LeftOut = uint32(len(tools) - i)
+		if size > MaxList {
+			list.LeftOut += uint32(len(tools) - i)
 			break
 		}
 		list.Tools = append(list.Tools, tool)

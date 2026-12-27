@@ -11,8 +11,11 @@ import (
 const DefaultCallTimeout = 120 * time.Second
 
 const (
-	// maxList is the most bytes a ToolList may have.
-	maxList = 8 << 20
+	// MaxList is the most bytes a ToolList may have. A Session does not hold more of a server's list.
+	MaxList = 8 << 20
+	// MaxDescription is the most bytes of one tool's description, so that one tool does not take the
+	// room of all the others. A Session cuts what is longer.
+	MaxDescription = 64 << 10
 	// maxAnswer is the most bytes the parts and the structured value of an answer may have together,
 	// and what a server asked.
 	maxAnswer = 8 << 20

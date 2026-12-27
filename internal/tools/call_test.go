@@ -54,8 +54,9 @@ func TestAResultThatIsTooLargeIsCut(t *testing.T) {
 			assert.LessOrEqual(t, len(got.GetDetail()), 9<<20)
 			end := callEnd(t, got)
 			kept := end.GetParts()[0].GetText()
-			assert.Equal(t, strings.Repeat("가", (8<<20)/3), kept, "whole characters")
-			// Two bytes are left, which the 7 of the structured value do not fit in.
+			// The part's encoding takes a few of the 8 MiB, and no character is cut in two.
+			assert.Equal(t, strings.Repeat("가", len(kept)/3), kept, "whole characters")
+			assert.InDelta(t, 8<<20, len(kept), 16)
 			assert.Empty(t, end.GetStructured())
 			assert.Equal(t, uint64(9<<20-len(kept)+len(`{"a":1}`)), end.GetDroppedBytes())
 		})

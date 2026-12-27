@@ -10,8 +10,9 @@ import (
 type Session interface {
 	// Name returns the server's own name and version.
 	Name() string
-	// List returns the tools in the server's order. Tool.only_reads is not set.
-	List(ctx context.Context) ([]*toolsv1alpha1.Tool, error)
+	// List returns the tools in the server's order, as long as they have room in MaxList, and how many
+	// there are beyond those. A description is cut at MaxDescription. Tool.only_reads is not set.
+	List(ctx context.Context) ([]*toolsv1alpha1.Tool, int, error)
 	// Changed receives when the server says that its list changed.
 	Changed() <-chan struct{}
 	// Lost is closed when the session can no longer be used.

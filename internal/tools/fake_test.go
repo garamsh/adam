@@ -27,8 +27,9 @@ const newest = "2026-07-28"
 
 // fake is a tool server, built with the library's server side.
 type fake struct {
-	mcp *sdk.Server
-	url string
+	mcp  *sdk.Server
+	url  string
+	http *httptest.Server
 
 	mu       sync.Mutex
 	calls    int
@@ -81,7 +82,7 @@ func newFake(t *testing.T, speaks string) *fake {
 		}
 		handler.ServeHTTP(w, r)
 	}))
-	f.url = server.URL
+	f.url, f.http = server.URL, server
 	t.Cleanup(func() {
 		server.CloseClientConnections()
 		server.Close()

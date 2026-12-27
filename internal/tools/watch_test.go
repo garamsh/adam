@@ -107,7 +107,7 @@ func TestOnlyTheSpecSaysThatAToolOnlyReads(t *testing.T) {
 func TestAListWithoutRoomLeavesOutItsEnd(t *testing.T) {
 	f := newFake(t, "")
 	for _, name := range []string{"f1", "f2", "f3"} {
-		f.mcp.AddTool(&sdk.Tool{Name: name, Description: strings.Repeat("x", 3<<20), InputSchema: map[string]any{"type": "object"}},
+		f.mcp.AddTool(&sdk.Tool{Name: name, InputSchema: map[string]any{"type": "object", "description": strings.Repeat("x", 3<<20)}},
 			func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) { return text(""), nil })
 	}
 	j := join(t, mcp.Config{URL: f.url}, tools.Options{}, nil)
