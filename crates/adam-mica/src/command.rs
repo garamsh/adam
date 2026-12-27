@@ -16,6 +16,7 @@ use crate::api::{ApiError, Exec, ExecEvent, ExecStream};
 use crate::computer::Computer;
 use crate::files::is_key;
 use crate::guest::{self, Said, Status, Words};
+use crate::stop::{self, Write};
 
 /// Most bytes kept of one command's output.
 pub const MAX_OUTPUT_BYTES: u64 = 16 * 1024 * 1024;
@@ -300,7 +301,14 @@ impl Computer {
         );
         let name = name(sending);
         self.known().entry(name.clone()).or_insert(Known::Unrun);
-        let said = self.script(script, &arguments).await?;
+        let said = stop::at(Write::Start, self.script(script, &arguments)).await;
+        // Where the answer is lost or says nothing, the command may run.
+        if let Err(error) = &said
+            && !matches!(error, ApiError::Problem { status, .. } if *status < 500)
+        {
+            self.learn(&name, None);
+        }
+        let said = said?;
         match said.trim() {
             "changed" => Err(Error::Changed),
             "exists" => {
@@ -391,7 +399,7 @@ impl Computer {
             include_str!("scripts/ask.sh")
         );
         let arguments = [self.state.as_str(), self.mark(), folder.as_str()];
-        let said = self.script(script, &arguments).await?;
+        let said = stop::at(Write::Ask, self.script(script, &arguments)).await?;
         let name = name(sending);
         match said.trim() {
             "changed" => Err(Error::Changed),
@@ -532,7 +540,7 @@ impl Computer {
             include_str!("scripts/alive.sh"),
             include_str!("scripts/stop.sh")
         );
-        Ok(self.urgent(script, &arguments).await?)
+        Ok(stop::at(Write::Stop, self.urgent(script, &arguments)).await?)
     }
 
     /// The action `signal`. The inner result is the action's end.
@@ -576,11 +584,11 @@ impl Computer {
             .known()
             .iter()
             .filter_map(|(name, known)| match known {
-                Known::Group(group) => Some((key_of(name), group)),
+                Known::Group(group) if keys.contains(&key_of(name)) => {
+                    Some(format!("{name} {group}"))
+                }
                 _ => None,
             })
-            .filter(|(key, _)| keys.contains(key))
-            .map(|(key, group)| format!("{key} {group}"))
             .collect();
         let mut arguments = vec![self.state.as_str(), self.mark()];
         arguments.extend(keys);
@@ -592,7 +600,8 @@ impl Computer {
             include_str!("scripts/alive.sh"),
             include_str!("scripts/forget.sh")
         );
-        let said = self.script(script, &arguments).await?;
+        let forgotten = self.script(script, &arguments);
+        let said = stop::at(Write::Forget, forgotten).await?;
         if said.trim() == "changed" {
             return Err(Error::Changed);
         }

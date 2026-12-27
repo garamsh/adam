@@ -1,11 +1,10 @@
 //! The connection behind a gateway: a Unix socket that is told the node's address in the request.
 
-#[path = "support/fake.rs"]
 #[expect(
     dead_code,
     reason = "this file serves the fake itself, so what starts it is unused"
 )]
-mod fake;
+mod fake_node;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -28,7 +27,7 @@ fn gateway(socket: &Path, folder: PathBuf) -> std::io::Result<Arc<Mutex<Vec<Stri
     let listener = tokio::net::UnixListener::bind(socket)?;
     let asked = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&asked);
-    let execs = fake::Execs::default();
+    let execs = fake_node::Execs::default();
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
             let (folder, seen) = (folder.clone(), Arc::clone(&seen));
@@ -45,7 +44,7 @@ fn gateway(socket: &Path, folder: PathBuf) -> std::io::Result<Arc<Mutex<Vec<Stri
                     if let Ok(mut seen) = seen.lock() {
                         seen.push(line);
                     }
-                    fake::serve(folder.clone(), execs.clone(), request)
+                    fake_node::serve(folder.clone(), execs.clone(), request)
                 });
                 let http = hyper::server::conn::http1::Builder::new();
                 let _ = http.serve_connection(TokioIo::new(stream), service).await;
@@ -198,13 +197,14 @@ fn cuttable(socket: &Path, folder: PathBuf) -> std::io::Result<Arc<Mutex<Vec<Abo
     let listener = tokio::net::UnixListener::bind(socket)?;
     let open = Arc::new(Mutex::new(Vec::new()));
     let kept = Arc::clone(&open);
-    let execs = fake::Execs::default();
+    let execs = fake_node::Execs::default();
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
             let (folder, execs) = (folder.clone(), execs.clone());
             let task = tokio::spawn(async move {
-                let service =
-                    service_fn(move |request| fake::serve(folder.clone(), execs.clone(), request));
+                let service = service_fn(move |request| {
+                    fake_node::serve(folder.clone(), execs.clone(), request)
+                });
                 let http = hyper::server::conn::http1::Builder::new();
                 let _ = http.serve_connection(TokioIo::new(stream), service).await;
             });

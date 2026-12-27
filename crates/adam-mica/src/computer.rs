@@ -9,6 +9,7 @@ use sha2::{Digest as _, Sha256};
 use crate::api::{ApiError, Endpoint, Exec, Finished, NodeApi};
 use crate::command::Known;
 use crate::guest::{self, clip};
+use crate::stop::{self, Write};
 
 /// What the spec says of a computer.
 #[derive(Clone)]
@@ -42,6 +43,8 @@ pub struct Computer {
     pub(crate) owner: String,
     user: String,
     folder: String,
+    /// The folder that file actions stay in: the one the spec says, `None` for all of the computer.
+    within: Option<String>,
     shell: String,
     mark: String,
     /// What this connection knows of each sending, beyond the files, which a command can remove.
@@ -62,7 +65,7 @@ impl Computer {
             include_str!("scripts/check.sh")
         );
         let check = Exec::script(script, arguments);
-        let finished = api.run(&check).await?;
+        let finished = stop::at(Write::Mark, api.run(&check)).await?;
         if finished.exit.code != 0 {
             let said = String::from_utf8_lossy(&finished.stderr);
             return Err(ConnectError::Unfit(clip(said.trim())));
@@ -74,6 +77,7 @@ impl Computer {
             owner: found.owner,
             user: found.user,
             folder: found.folder,
+            within: settings.folder.clone(),
             shell: found.shell,
             mark: found.mark,
             known: Arc::default(),
@@ -124,6 +128,12 @@ impl Computer {
     /// Where a command starts and a relative path starts from.
     pub fn folder(&self) -> &str {
         &self.folder
+    }
+
+    /// The folder that file actions stay in. It keeps no command in: those reach all that their
+    /// user reaches.
+    pub(crate) fn within(&self) -> Option<&str> {
+        self.within.as_deref()
     }
 }
 

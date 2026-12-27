@@ -47,7 +47,8 @@ while [ -e "$d/env.$n" ]; do
     n=$((n + 1))
 done
 rm -f "$d/script" "$d"/env.*
-exec env -- "$@" "$shell" -c "${script%.}"'
+# The name tells its processes from others that got the number of its group later.
+exec env -- "$@" "ADAM_COMMAND=$d" "$shell" -c "${script%.}"'
 env --default-signal=INT,QUIT,TERM,HUP setsid -f -w "$shell" -c "$inner" adam-command "$d" \
     "$shell" </dev/null >"$d/pipe" 2>"$d/setsid" &
 wait "$!"

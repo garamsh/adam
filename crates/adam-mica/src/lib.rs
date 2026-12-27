@@ -8,5 +8,6 @@ mod computer;
 pub mod files;
 mod guest;
 pub mod plugin;
+mod stop;
 
 pub use computer::{Computer, ConnectError, Settings};

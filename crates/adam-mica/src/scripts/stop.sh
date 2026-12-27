@@ -16,8 +16,22 @@ shift 3
 
 # The group gets no say between the signal and the reason: it is stopped while that is written. The
 # KILL is set first, so that a group is not left stopped where this is cut off.
+# The KILL looks again: the number may be that of another group by then. What was there now and still is
+# counts too, also where it does not carry the name.
+kill_later='
+pgid=$1 began=$2 booted=$3
+seen=$(members)
+sleep 10
+group_runs "$4"
+case $? in
+0) ;;
+2) members | grep -qxF -- "$seen" || exit 0 ;;
+*) exit 0 ;;
+esac
+kill -s KILL -- "-$pgid"'
 signal() {
-    setsid -f sh -c 'sleep 10; kill -s KILL -- "-$1"' sh "$pgid" </dev/null >/dev/null 2>&1
+    setsid -f sh -c "$of_group$kill_later" sh "$pgid" "$began" "$booted" "$d" \
+        </dev/null >/dev/null 2>&1
     kill -s STOP -- "-$pgid" 2>/dev/null
     ln -sT "$why" "$d/stop" 2>/dev/null
     kill -s TERM -- "-$pgid" 2>/dev/null
@@ -34,16 +48,30 @@ one() {
         read -r pgid began booted <<END
 ${rest#group }
 END
-        if [ -e "$d/status" ] && ! alive "$d" && { [ "$why" = cancel ] || ! group_runs; }; then
+        group_runs "$d"
+        left=$?
+        if [ -e "$d/status" ] && ! alive "$d" && { [ "$why" = cancel ] || [ "$left" = 1 ]; }; then
             echo "ended $name"
-        elif ! group_runs; then
+        elif [ "$left" = 1 ]; then
             echo "unseen $name"
+        elif [ "$left" = 2 ]; then
+            echo "stuck $name"
         else
             signal
         fi
         return
         ;;
     esac
+    # Processes that nothing tells to be of this command get no signal.
+    running "$d"
+    if [ $? = 2 ]; then
+        if [ "$why" = cancel ] && [ -e "$d/status" ] && ! alive "$d"; then
+            echo "ended $name"
+        else
+            echo "stuck $name"
+        fi
+        return
+    fi
     if [ -n "$other" ]; then
         if running "$d"; then
             signal
@@ -85,8 +113,12 @@ END
             fi
             # A supervisor of a command that just ended is about to write so.
             sleep 1
-            if running "$d"; then
+            running "$d"
+            left=$?
+            if [ "$left" = 0 ]; then
                 signal
+            elif [ "$left" = 2 ]; then
+                echo "stuck $name"
             elif [ -e "$d/status" ] || ! alive "$d"; then
                 echo "ended $name"
             else

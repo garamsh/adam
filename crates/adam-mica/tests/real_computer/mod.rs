@@ -40,7 +40,9 @@ pub async fn connect(name: &str) -> Result<Live, Box<dyn Error>> {
         gateway: None,
     };
     let api = NodeApi::new(&endpoint)?;
-    let folder = format!("/workspace/.adam-test-{name}-{}", std::process::id());
+    // Whoever runs the tests may say where, to remove it after a test that failed.
+    let root = env::var("ADAM_TEST_MICA_ROOT").unwrap_or_else(|_| "/workspace".into());
+    let folder = format!("{root}/.adam-test-{name}-{}", std::process::id());
     let state = format!("{folder}/.adam");
     let computer = Computer::connect(&Settings {
         endpoint,

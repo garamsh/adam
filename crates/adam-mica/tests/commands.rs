@@ -1,8 +1,7 @@
 //! The `command` actions against the fake node API, which runs the scripts with this machine's
 //! shell.
 
-#[path = "support/fake.rs"]
-mod fake;
+mod fake_node;
 
 use std::error::Error;
 use std::time::{Duration, Instant};
@@ -24,7 +23,7 @@ struct Unit {
 
 async fn unit() -> Result<Unit, Box<dyn Error>> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let endpoint = fake::start(folder.path()).await?;
+    let endpoint = fake_node::start(folder.path()).await?;
     let state = format!("{}/.adam", folder.path().display());
     let computer = Computer::connect(&Settings {
         endpoint,
@@ -50,7 +49,7 @@ fn script(script: &str) -> Start {
 /// A second connection to the same computer, which knows nothing of the first one's commands.
 async fn started_again(unit: &Unit) -> Result<Computer, Box<dyn Error>> {
     Ok(Computer::connect(&Settings {
-        endpoint: fake::start(unit.folder.path()).await?,
+        endpoint: fake_node::start(unit.folder.path()).await?,
         folder: None,
         state: Some(format!("{}/.adam", unit.folder.path().display())),
     })
@@ -380,7 +379,7 @@ async fn a_pkill_of_a_commands_text_leaves_the_supervisors() -> Test {
 fn supervise(folder: &std::path::Path, before: &str) -> Result<std::path::PathBuf, Box<dyn Error>> {
     let command = folder.join("command");
     std::fs::create_dir(&command)?;
-    std::fs::write(command.join("script"), "echo ran >>../runs")?;
+    std::fs::write(command.join("script"), "echo ran >>runs")?;
     let prepared = std::process::Command::new("sh")
         .args(["-c", before])
         .current_dir(&command)
@@ -543,7 +542,7 @@ async fn marked(mark: &[u8]) -> Result<(Computer, TempDir), Box<dyn Error>> {
     std::fs::create_dir(folder.path().join(".adam"))?;
     std::fs::write(folder.path().join(".adam/mark"), mark)?;
     let computer = Computer::connect(&Settings {
-        endpoint: fake::start(folder.path()).await?,
+        endpoint: fake_node::start(folder.path()).await?,
         folder: None,
         state: Some(format!("{}/.adam", folder.path().display())),
     })
@@ -694,7 +693,7 @@ async fn a_command_whose_supervisor_never_comes_is_lost() -> Test {
 #[tokio::test]
 async fn bodies_that_run_more_execs_together_than_the_computer_takes_are_served_in_turn() -> Test {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let endpoint = fake::start(folder.path()).await?;
+    let endpoint = fake_node::start(folder.path()).await?;
     let mut execs = tokio::task::JoinSet::new();
     for _ in 0..3 {
         let api = NodeApi::new(&endpoint)?;
@@ -732,7 +731,7 @@ async fn a_signal_to_another_memory_is_not_sent() -> Test {
 #[tokio::test]
 async fn one_body_runs_no_more_than_eight_short_execs_at_once() -> Test {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let api = NodeApi::new(&fake::start(folder.path()).await?)?;
+    let api = NodeApi::new(&fake_node::start(folder.path()).await?)?;
     let inside = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
     let at = inside.path().to_str().ok_or("a path")?;
     let script = r#"mkdir "$1/$$"; ls "$1" | wc -l; sleep 0.3; rmdir "$1/$$""#;
@@ -752,7 +751,7 @@ async fn one_body_runs_no_more_than_eight_short_execs_at_once() -> Test {
 #[tokio::test]
 async fn an_answer_of_a_short_script_is_no_longer_than_its_most() -> Test {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let api = NodeApi::new(&fake::start(folder.path()).await?)?;
+    let api = NodeApi::new(&fake_node::start(folder.path()).await?)?;
 
     let ran = api.run(&Exec::script("head -c 70000 /dev/zero", [])).await;
 
@@ -814,4 +813,79 @@ async fn a_command_whose_folder_is_gone_is_stopped_by_the_connection_that_starte
 
     assert!(matches!(halted, Err(CommandError::Changed)), "{halted:?}");
     gone(&group).await
+}
+
+/// A process left in the group without the command's name may be anybody's once the group's first
+/// process is gone: the number may have been used again.
+#[tokio::test]
+async fn a_process_that_nothing_tells_to_be_the_commands_is_not_signalled() -> Test {
+    let unit = unit().await?;
+    unit.computer
+        .start(
+            ONE,
+            &script("env -i sleep 60 >/dev/null 2>&1 & echo $! >left"),
+        )
+        .await?;
+    ended(&unit, ONE).await?;
+    let left = std::fs::read_to_string(unit.folder.path().join("left"))?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let halted = unit.computer.halt(&[], &[ONE]).await?;
+
+    assert_eq!(halted, ["k-1.1"]);
+    assert!(kill("0", left.trim())?);
+    kill("KILL", left.trim())?;
+    Ok(())
+}
+
+/// The `KILL` also reaches what was there at the signal, with or without the name.
+#[tokio::test]
+async fn a_process_without_the_name_that_was_signalled_is_still_killed() -> Test {
+    let unit = unit().await?;
+    let text = "(trap '' TERM; exec env -i sleep 60) >/dev/null 2>&1 & echo $! >left; echo up; \
+                sleep 60";
+    unit.computer.start(ONE, &script(text)).await?;
+    printed(&unit, ONE, "up").await?;
+    let left = std::fs::read_to_string(unit.folder.path().join("left"))?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let cancelled = unit.computer.cancel(ONE, Stop::Cancel).await?;
+
+    assert_eq!(cancelled, Cancelled::Signalled);
+    let at = Instant::now();
+    while std::fs::read_to_string(format!("/proc/{}/stat", left.trim()))
+        .is_ok_and(|stat| !stat.contains(") Z "))
+    {
+        assert!(at.elapsed() < Duration::from_secs(20), "it lives");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Ok(())
+}
+
+/// The connection reads the command's group before the command can remove its files.
+#[test]
+fn a_command_waits_until_its_group_was_read() -> Test {
+    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let command = folder.path().join("command");
+    std::fs::create_dir(&command)?;
+    std::fs::write(command.join("script"), "echo ran >>runs")?;
+    let supervisor = concat!(
+        include_str!("../src/scripts/files.sh"),
+        include_str!("../src/scripts/alive.sh"),
+        include_str!("../src/scripts/supervisor.sh")
+    );
+    let mut running = std::process::Command::new("sh")
+        .args(["-c", supervisor, "adam-supervisor"])
+        .args([command.as_os_str(), folder.path().as_os_str()])
+        .args(["100", "/bin/sh"])
+        .spawn()?;
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(command.join("pgid").exists());
+    assert!(!folder.path().join("runs").exists());
+
+    std::os::unix::fs::symlink("go", command.join("go"))?;
+
+    assert!(running.wait()?.success());
+    assert!(folder.path().join("runs").exists());
+    Ok(())
 }
