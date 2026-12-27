@@ -541,3 +541,14 @@ fn a_parent_fd_that_is_no_inherited_pipe_is_refused() {
         assert!(!status.success(), "{number}");
     }
 }
+
+#[test]
+fn a_mistyped_folder_becomes_no_body() {
+    let above = tempfile::tempdir().unwrap();
+    let mistyped = above.path().join("mistyped");
+    let out = command(&mistyped).output().unwrap();
+    assert!(!out.status.success());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("mistyped"), "{said}");
+    assert!(!mistyped.exists());
+}

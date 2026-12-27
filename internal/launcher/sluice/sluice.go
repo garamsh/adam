@@ -26,11 +26,15 @@ import (
 
 	"github.com/garamsh/sluice/egressapi"
 	"github.com/garamsh/sluice/sealed"
+	"golang.org/x/mod/semver"
 
 	"github.com/garamsh/adam/internal/launcher"
 )
 
 const (
+	// oldest is the first release of sluice that can be run as a part of a product: it knows --replace and
+	// --instance, and takes a table for one process alone.
+	oldest = "v0.1.0-dev.11"
 	// socketName is a box's socket in its folder.
 	socketName = "gateway.sock"
 	// idLength is that of a box's id in the table, which names its folder too.
@@ -43,6 +47,8 @@ const (
 	endWithin = 10 * time.Second
 	// maxLog is from how many bytes on the log begins anew with a new sluice.
 	maxLog = 1 << 20
+	// maxPause is the longest time between two starts of a sluice that does not stay.
+	maxPause = time.Minute
 )
 
 // Config is what a Gateway needs.
@@ -67,15 +73,34 @@ type Gateway struct {
 	mu sync.Mutex
 	// instance is that of the sluice that runs, empty for none.
 	instance string
-	// ended is closed when it has ended. Nil for one that a launcher before this one started.
-	ended chan struct{}
+	// process is it. Nil for one that a launcher before this one started.
+	process *process
 	// doors are those of its table.
 	doors []launcher.Door
 }
 
+// process is a sluice that this launcher started.
+type process struct {
+	cmd *exec.Cmd
+	// ended is closed when it has ended, and how says how from then on.
+	ended chan struct{}
+	how   error
+}
+
+// stop ends it and returns when it is gone.
+func (p *process) stop() {
+	_ = p.cmd.Process.Signal(syscall.SIGTERM)
+	select {
+	case <-p.ended:
+	case <-time.After(endWithin):
+		_ = p.cmd.Process.Kill()
+		<-p.ended
+	}
+}
+
 var _ launcher.Gateway = (*Gateway)(nil)
 
-// New makes the folder. A sluice is started with the first door.
+// New makes nothing. The folder is made and a sluice started with the first door.
 func New(config Config) (*Gateway, error) {
 	if config.Every == 0 {
 		config.Every = 3 * time.Second
@@ -83,11 +108,6 @@ func New(config Config) (*Gateway, error) {
 	g := &Gateway{config: config, client: egressapi.NewClient(filepath.Join(config.Folder, "control.sock"))}
 	if n := len(filepath.Join(g.boxes(), strings.Repeat("0", idLength), socketName)); n > egressapi.MaxSocketPath {
 		return nil, fmt.Errorf("%s is too long: the path of a socket in it has %d bytes, and at most %d are possible", config.Folder, n, egressapi.MaxSocketPath)
-	}
-	for _, folder := range []string{config.Folder, g.keys(), g.boxes()} {
-		if err := os.MkdirAll(folder, 0o700); err != nil {
-			return nil, err
-		}
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	g.stop = stop
@@ -115,6 +135,12 @@ func (g *Gateway) Serve(ctx context.Context, doors []launcher.Door) (map[string]
 	defer g.mu.Unlock()
 	if len(doors) == 0 {
 		return nil, g.end(ctx)
+	}
+	// Not the folder above it, since a body is made by whoever asks for one.
+	for _, folder := range []string{g.config.Folder, g.keys(), g.boxes()} {
+		if err := os.Mkdir(folder, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return nil, err
+		}
 	}
 	if err := g.reach(ctx); err != nil {
 		return nil, err
@@ -151,7 +177,7 @@ func (g *Gateway) Serve(ctx context.Context, doors []launcher.Door) (map[string]
 // dropFolders deletes the folders of the boxes that the table does not have any more.
 func (g *Gateway) dropFolders(used []string) error {
 	entries, err := os.ReadDir(g.boxes())
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	for _, entry := range entries {
@@ -194,13 +220,7 @@ func (g *Gateway) set(ctx context.Context, doors []launcher.Door) error {
 		if err := os.MkdirAll(filepath.Join(g.boxes(), id), 0o700); err != nil {
 			return err
 		}
-		box := egressapi.Workspace{ID: id, Socket: filepath.Join(g.boxes(), id, socketName), Hosts: door.Hosts}
-		for _, host := range door.Hosts {
-			// A private address is open to a host that is named in full.
-			if !strings.HasPrefix(host, "*.") {
-				box.Internal = append(box.Internal, host)
-			}
-		}
+		box := egressapi.Workspace{ID: id, Socket: filepath.Join(g.boxes(), id, socketName), Hosts: door.Hosts, Internal: door.PrivateHosts}
 		for n, secret := range door.Secrets {
 			// Two boxes may have one secret for other hosts, so each has its own.
 			sealed, err := seal(keys[0], egressapi.Secret{
@@ -266,13 +286,14 @@ func release() string {
 
 // start starts a sluice in the place of whichever runs. The caller holds mu.
 func (g *Gateway) start(ctx context.Context) error {
-	path := filepath.Join(g.config.Folder, "log")
-	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
-	if info, err := os.Stat(path); err == nil && info.Size() > maxLog {
+	flags, began := os.O_CREATE|os.O_WRONLY|os.O_APPEND, int64(0)
+	if info, err := os.Stat(g.log()); err == nil && info.Size() > maxLog {
 		flags |= os.O_TRUNC
+	} else if err == nil {
+		began = info.Size()
 	}
 	// Not a pipe, which would break with the end of the launcher.
-	log, err := os.OpenFile(path, flags, 0o600)
+	log, err := os.OpenFile(g.log(), flags, 0o600)
 	if err != nil {
 		return err
 	}
@@ -287,60 +308,89 @@ func (g *Gateway) start(ctx context.Context) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start sluice: %w", err)
 	}
-	ended := make(chan struct{})
+	p := &process{cmd: cmd, ended: make(chan struct{})}
 	go func() {
-		defer close(ended)
-		_ = cmd.Wait()
+		p.how = cmd.Wait()
+		close(p.ended)
 	}()
-	g.instance = ""
+	g.instance, g.process = "", nil
 	for {
 		if health, err := g.health(ctx); err == nil && health.Instance == instance {
-			g.instance, g.ended = instance, ended
+			if err := g.checkRelease(health.Version); err != nil {
+				p.stop()
+				return err
+			}
+			g.instance, g.process = instance, p
 			return nil
 		}
 		select {
-		case <-ended:
-			return fmt.Errorf("sluice ended at its start: %s", lastLine(path))
+		case <-p.ended:
+			said := g.said(began)
+			if strings.Contains(said, "flag provided but not defined") {
+				return fmt.Errorf("%s is too old: the launcher needs sluice %s or later (%s)", g.config.Program, oldest, firstLine(said))
+			}
+			return fmt.Errorf("sluice ended at its start (%v): %s", p.how, lastLine(said))
 		case <-ctx.Done():
 			// The next one waits for the folder until this one is gone.
-			_ = cmd.Process.Signal(syscall.SIGTERM)
-			select {
-			case <-ended:
-			case <-time.After(endWithin):
-				_ = cmd.Process.Kill()
-				<-ended
-			}
+			p.stop()
 			return fmt.Errorf("sluice did not come up: %w", ctx.Err())
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
 }
 
-func lastLine(path string) string {
-	content, err := os.ReadFile(path)
+// checkRelease refuses a sluice that is too old. One that is no release says nothing of itself, and
+// knew all that it was started with.
+func (g *Gateway) checkRelease(version string) error {
+	if !semver.IsValid(version) {
+		g.config.Log.Warn("which release of sluice this is, is not known", "program", g.config.Program, "says", version)
+		return nil
+	}
+	if semver.Compare(version, oldest) < 0 {
+		return fmt.Errorf("%s is sluice %s, which is too old: the launcher needs %s or later", g.config.Program, version, oldest)
+	}
+	return nil
+}
+
+func (g *Gateway) log() string { return filepath.Join(g.config.Folder, "log") }
+
+// said is what is in the log from a place on.
+func (g *Gateway) said(from int64) string {
+	content, err := os.ReadFile(g.log())
 	if err != nil {
 		return err.Error()
 	}
-	content = bytes.TrimSpace(content)
-	return strings.ToValidUTF8(string(content[bytes.LastIndexByte(content, '\n')+1:]), "?")
+	return strings.ToValidUTF8(string(bytes.TrimSpace(content[min(from, int64(len(content))):])), "?")
 }
+
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(s, "\n")
+	return line
+}
+
+func lastLine(s string) string { return s[strings.LastIndexByte(s, '\n')+1:] }
 
 // end ends the sluice that runs, also one of the launcher before this one. The caller holds mu.
 func (g *Gateway) end(ctx context.Context) error {
-	g.instance, g.ended, g.doors = "", nil, nil
+	g.instance, g.process, g.doors = "", nil, nil
 	if err := endListener(ctx, filepath.Join(g.config.Folder, "control.sock"), endWithin); err != nil {
 		return fmt.Errorf("end sluice: %w", err)
 	}
 	return g.dropFolders(nil)
 }
 
-// look starts sluice again when it ended or hangs, and gives it its table when it has none.
+// look starts sluice again when it ended or hangs, and gives it its table when it has none. The first
+// start is at once, and each one after it waits longer until one stays.
 func (g *Gateway) look(ctx context.Context) {
 	ticks := time.NewTicker(g.config.Every)
 	defer ticks.Stop()
+	pause := g.config.Every
 	for {
+		var ended chan struct{}
 		g.mu.Lock()
-		ended := g.ended
+		if g.process != nil {
+			ended = g.process.ended
+		}
 		g.mu.Unlock()
 		select {
 		case <-ctx.Done():
@@ -348,40 +398,58 @@ func (g *Gateway) look(ctx context.Context) {
 		case <-ended:
 		case <-ticks.C:
 		}
-		if err := g.mend(ctx); err != nil && ctx.Err() == nil {
-			g.config.Log.Error("the boxes have no way to the network", "error", err)
-			// One that ends at once is not started without a pause.
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(g.config.Every):
-			}
+		mended, err := g.mend(ctx)
+		if err != nil && ctx.Err() == nil {
+			g.config.Log.Error("the boxes have no way to the network", "error", err, "next try in", pause)
 		}
+		if err == nil && !mended {
+			pause = g.config.Every
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(pause):
+		}
+		pause = min(2*pause, maxPause)
 	}
 }
 
-func (g *Gateway) mend(ctx context.Context) error {
+// mend reports whether there was something to do.
+func (g *Gateway) mend(ctx context.Context) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, changeWithin)
 	defer cancel()
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	why, gone := "it does not answer", false
+	if g.process != nil {
+		select {
+		case <-g.process.ended:
+			why = fmt.Sprintf("it ended (%v), and its log with: %s", g.process.how, lastLine(g.said(0)))
+			g.instance, g.process, gone = "", nil, true
+		default:
+		}
+	}
 	if len(g.doors) == 0 {
-		return nil
+		if gone {
+			g.config.Log.Warn("sluice is not there any more, and no box needs it", "why", why)
+		}
+		return false, nil
 	}
 	health, err := g.health(ctx)
 	if err == nil && health.Instance == g.instance && health.Table {
-		return nil
+		return false, nil
 	}
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return false, ctx.Err()
 	}
 	if err != nil || health.Instance != g.instance {
-		g.config.Log.Warn("sluice is started again", "error", err)
+		g.config.Log.Warn("sluice is started again", "why", why)
 		if err := g.start(ctx); err != nil {
-			return err
+			return true, err
 		}
 	}
-	return g.set(ctx, g.doors)
+	return true, g.set(ctx, g.doors)
 }
 
 // Find returns the sluice that came with a program, which lies beside it, and fs.ErrNotExist without one.
