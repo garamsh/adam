@@ -48,21 +48,25 @@ func Write(conn *net.UnixConn, m proto.Message, files ...*os.File) error {
 
 // Reader reads frames, and the open files that came with them.
 type Reader struct {
-	conn *net.UnixConn
+	conn  *net.UnixConn
+	limit uint32
 	// inFrame says that a part of a frame was read.
 	inFrame bool
 	files   []*os.File
 }
 
 // NewReader returns a reader. Nothing else may read from conn.
-func NewReader(conn *net.UnixConn) *Reader { return &Reader{conn: conn} }
+func NewReader(conn *net.UnixConn) *Reader { return &Reader{conn: conn, limit: frame.MaxSize} }
+
+// Limit sets the most bytes of the messages from now on. At first it is frame.MaxSize.
+func (r *Reader) Limit(limit uint32) { r.limit = limit }
 
 // Next reads the next frame into m, as frame.Read does, and returns the open files that came with it.
 // The caller closes them. After an error the connection is closed.
 func (r *Reader) Next(m proto.Message) ([]*os.File, error) {
 	r.inFrame = false
-	// frame.Read asks for no more than the frame, so open files that come are this frame's.
-	err := frame.Read(bytesOf{r}, m)
+	// frame.ReadAtMost asks for no more than the frame, so open files that come are this frame's.
+	err := frame.ReadAtMost(bytesOf{r}, m, r.limit)
 	files := r.files
 	r.files = nil
 	if err != nil {

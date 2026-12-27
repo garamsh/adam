@@ -13,12 +13,13 @@ import (
 // The environment of a box starts empty: nothing of the launcher's own is passed on. The table is in
 // docs/architecture/plugins.md, "What a process is started with".
 
-func pluginEnvironment(b *corev1alpha1.Box) []string {
+// PluginEnvironment is that of a plugin. ca is where its box has the CA of its gateway.
+func PluginEnvironment(b *corev1alpha1.Box, ca string) []string {
 	e := map[string]string{
 		"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp", "USER": "agent", "LOGNAME": "agent",
 		"LANG": "C.UTF-8", "TMPDIR": "/tmp",
 	}
-	trust(e, b)
+	trust(e, b, ca)
 	return entries(e)
 }
 
@@ -35,7 +36,7 @@ func commandEnvironment(b *corev1alpha1.Box, own map[string]string) ([]string, e
 		e["NO_PROXY"] = "localhost,127.0.0.1,::1"
 		e["no_proxy"] = e["NO_PROXY"]
 	}
-	trust(e, b)
+	trust(e, b, caTarget)
 	for _, s := range b.GetSecrets() {
 		e["ADAM_SECRET_"+strings.ToUpper(strings.ReplaceAll(s.GetName(), "-", "_"))] = s.GetPlaceholder()
 	}
@@ -48,13 +49,17 @@ func commandEnvironment(b *corev1alpha1.Box, own map[string]string) ([]string, e
 	return entries(e), nil
 }
 
-func trust(e map[string]string, b *corev1alpha1.Box) {
-	// The CA is made for the hosts of the secrets.
-	if !slices.ContainsFunc(b.GetSecrets(), func(s *corev1alpha1.Secret) bool { return len(s.GetHosts()) > 0 }) {
+// NeedsCA says whether a box gets the CA of its gateway, which is made for the hosts of its secrets.
+func NeedsCA(b *corev1alpha1.Box) bool {
+	return slices.ContainsFunc(b.GetSecrets(), func(s *corev1alpha1.Secret) bool { return len(s.GetHosts()) > 0 })
+}
+
+func trust(e map[string]string, b *corev1alpha1.Box, ca string) {
+	if !NeedsCA(b) {
 		return
 	}
 	for _, name := range []string{"SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO", "NODE_EXTRA_CA_CERTS"} {
-		e[name] = caTarget
+		e[name] = ca
 	}
 }
 

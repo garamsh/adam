@@ -104,6 +104,7 @@ func (m *machine) app(stdout, stderr *output) cli.App {
 		StateHome:  m.stateHome,
 		Executable: filepath.Join(m.dir, "bin", "adam"),
 		Bubblewrap: filepath.Join(m.dir, "system", "bwrap"),
+		Version:    "v0.1.0-dev.1",
 		Timing:     m.timing,
 	}
 }

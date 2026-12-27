@@ -1,0 +1,95 @@
+package main_test
+
+import (
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
+
+	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
+	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
+	"github.com/garamsh/adam/pkg/sdk/descriptor"
+	"github.com/garamsh/adam/pkg/sdk/frame"
+)
+
+// TestPrograms_TheCoreStartsAPluginThroughLauncherAndWrapper runs both programs as a Pod does, with this
+// test in the place of the core.
+func TestPrograms_TheCoreStartsAPluginThroughLauncherAndWrapper(t *testing.T) {
+	t.Parallel()
+	// The path of a socket is short.
+	folder, err := os.MkdirTemp("", "pod")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(folder) })
+	for _, name := range []string{"body", "wrappers/hands", "keys"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(folder, name), 0o700))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "keys", "model"), []byte("the-key\n"), 0o600))
+	build := exec.Command("go", "build", "-o", folder, ".", "../adam-launcher")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	out, err := build.CombinedOutput()
+	require.NoError(t, err, string(out))
+
+	launcher := exec.Command(filepath.Join(folder, "adam-launcher"), "--dir", filepath.Join(folder, "body"), "--wrappers", filepath.Join(folder, "wrappers"))
+	options := []string{"--unshare-user", "--unshare-pid", "--as-pid-1", "--die-with-parent", "--cap-drop", "ALL"}
+	for _, path := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"} {
+		if _, err := os.Stat(path); err == nil {
+			options = append(options, "--ro-bind", path, path)
+		}
+	}
+	wrapper := exec.Command("bwrap", append(options, "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+		"--ro-bind", filepath.Join(folder, "adam-wrapper"), "/run/adam/adam-wrapper",
+		"--ro-bind", filepath.Join(folder, "wrappers", "hands"), "/run/adam/launcher", "--ro-bind", filepath.Join(folder, "keys"), "/run/adam/keys",
+		"--", "/run/adam/adam-wrapper", "--plugin", "hands", "--socket", "/run/adam/launcher/launcher.sock", "--key", "model=/run/adam/keys/model")...)
+	for _, cmd := range []*exec.Cmd{launcher, wrapper} {
+		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+		require.NoError(t, cmd.Start())
+		t.Cleanup(func() {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		})
+	}
+	var conn *net.UnixConn
+	require.Eventually(t, func() bool {
+		conn, err = net.DialUnix("unix", nil, &net.UnixAddr{Name: filepath.Join(folder, "body", "launcher.sock"), Net: "unix"})
+		return err == nil
+	}, 20*time.Second, 20*time.Millisecond, "the launcher does not listen")
+	defer conn.Close()
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(20*time.Second)))
+	var ends []*os.File
+	for range 2 {
+		numbers, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+		require.NoError(t, err)
+		near, far := os.NewFile(uintptr(numbers[0]), "core"), os.NewFile(uintptr(numbers[1]), "plugin")
+		defer near.Close()
+		defer far.Close()
+		ends = append(ends, far)
+	}
+	next := func() *launcherv1alpha1.LauncherToCore {
+		m := &launcherv1alpha1.LauncherToCore{}
+		require.NoError(t, frame.Read(conn, m))
+		return m
+	}
+
+	require.NoError(t, descriptor.Write(conn, &launcherv1alpha1.CoreToLauncher{Id: 1, Request: &launcherv1alpha1.CoreToLauncher_StartPlugin{
+		StartPlugin: &launcherv1alpha1.StartPlugin{Plugin: "hands", Instance: "first", Key: "model", Program: &corev1alpha1.Program{
+			Path: "/bin/sh", Arguments: []string{"-c", `read key <&6; test "$key" = the-key && exit 3`},
+		}},
+	}}, ends...))
+	started := next()
+	require.NotNil(t, started.GetPluginStarted(), "%v", started)
+	assert.EqualValues(t, 1, started.GetId())
+	ended := next().GetPluginEnded()
+	assert.Equal(t, "first", ended.GetInstance())
+	assert.EqualValues(t, 3, ended.GetEnd().GetExitStatus())
+
+	// As a cluster stops a Pod: all at once.
+	require.NoError(t, launcher.Process.Signal(unix.SIGTERM))
+	require.NoError(t, launcher.Wait())
+}

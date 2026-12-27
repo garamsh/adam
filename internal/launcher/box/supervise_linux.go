@@ -62,12 +62,12 @@ func Supervise() int {
 }
 
 func supervise() error {
-	// Before alone, after which this process cannot open it any more.
+	// Before Alone, after which this process cannot open it any more.
 	score, err := os.OpenFile("/proc/self/oom_score_adj", os.O_RDWR, 0)
 	if err != nil {
 		return err
 	}
-	if err := alone(); err != nil {
+	if err := Alone(); err != nil {
 		return err
 	}
 	o, files, err := takeOrder()
@@ -119,9 +119,9 @@ func supervise() error {
 	return run(o, files, score, dir, life, control)
 }
 
-// alone keeps the supervisor's memory and descriptors from the programs of the box, which run as the
-// same user, and its own limits and signals in order.
-func alone() error {
+// Alone keeps the memory and descriptors of a box's first process from the programs of the box, which
+// run as the same user, and its own limits and signals in order. It fails in any other process.
+func Alone() error {
 	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
 		return fmt.Errorf("keep to itself: %w", err)
 	}
@@ -322,7 +322,7 @@ func run(o order, files []*os.File, score, dir, life, control *os.File) error {
 	orders := &orders{}
 	go orders.obey(control)
 
-	status, err := await(pid)
+	status, err := Await(pid)
 	if err != nil {
 		return err
 	}
@@ -330,7 +330,7 @@ func run(o order, files []*os.File, score, dir, life, control *os.File) error {
 	if status.Signaled() {
 		e.End = End{How: Signalled, Code: int32(status.Signal())}
 	}
-	if err := endAll(); err != nil {
+	if err := EndAll(); err != nil {
 		return err
 	}
 	if kept != nil {
@@ -372,8 +372,8 @@ func lookUp(name string, environment []string) (string, error) {
 	return "", &exec.Error{Name: name, Err: exec.ErrNotFound}
 }
 
-// await reaps all that end in the box until the program does.
-func await(program int) (syscall.WaitStatus, error) {
+// Await reaps all that end in the box until the program does.
+func Await(program int) (syscall.WaitStatus, error) {
 	for {
 		var status syscall.WaitStatus
 		pid, err := syscall.Wait4(-1, &status, 0, nil)
@@ -387,8 +387,8 @@ func await(program int) (syscall.WaitStatus, error) {
 	}
 }
 
-// endAll ends every other process of the box.
-func endAll() error {
+// EndAll ends every process of the box but the first, which calls it.
+func EndAll() error {
 	for {
 		if err := syscall.Kill(-1, syscall.SIGKILL); errors.Is(err, syscall.ESRCH) {
 			return nil

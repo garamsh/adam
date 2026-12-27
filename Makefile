@@ -1,5 +1,5 @@
 .PHONY: lint lint-docs lint-links lint-workflows lint-commits lint-proto lint-generated lint-rust lint-go lint-python \
-	breaking generate format test test-rust test-go test-go-root test-bot test-stability bench-check bench-tasks build build-rust build-go \
+	breaking generate format test test-rust test-go test-go-root test-cluster test-bot test-stability bench-check bench-tasks build build-rust build-go \
 	build-conformance fetch-sluice audit package package-check package-apparmor image plan ci
 
 # The check tools run from images pinned by digest, with no network and the tree read-only, so a
@@ -157,6 +157,7 @@ lint-go:
 	@files=$$($(GO_FILES) | xargs -0 gofmt -l); if [ -n "$$files" ]; then echo "not formatted: $$files" >&2; exit 1; fi
 	go vet ./...
 	go vet -tags stoppoints ./...
+	go vet -tags cluster ./internal/wrapper/...
 	go mod tidy -diff
 
 lint-python:
@@ -184,6 +185,12 @@ test-go: build-conformance fetch-sluice
 	$(count_go)
 	ADAM_SLUICE="$(CURDIR)/target/sluice/sluice" go test ./...
 	go test -tags stoppoints ./internal/brain/...
+
+# Plugin containers in the cluster and the namespace that KUBECONFIG, ADAM_TEST_CONTEXT and ADAM_TEST_NAMESPACE
+# name. It makes one Pod there and deletes it. It has the server check deploy/ too, whose hostPath a namespace
+# with the Pod Security level baseline or restricted refuses, so it takes one with the level privileged.
+test-cluster:
+	go test -tags cluster -count=1 -v -run '^TestCluster_' ./internal/wrapper
 
 # Holding a write halfway takes userfaultfd, which only root has: the tests skip in test-go. Only the
 # built test runs as root.
@@ -261,7 +268,7 @@ package: export SOURCE_DATE_EPOCH = $(shell git log -1 --format=%ct)
 package: fetch-sluice
 	rm -rf $(PACKAGES)
 	mkdir -p $(STAGE)/bin $(STAGE)/libexec/adam $(STAGE)/share/doc/adam $(CONFORMANCE)
-	CGO_ENABLED=0 go build -trimpath -o $(STAGE)/libexec/adam/ ./cmd/...
+	CGO_ENABLED=0 go build -trimpath -ldflags '-X main.version=$(VERSION)' -o $(STAGE)/libexec/adam/ ./cmd/...
 	mv $(STAGE)/libexec/adam/adam $(STAGE)/bin/adam
 	cargo build --release --locked -p adam-core -p adam-conformance
 	cp target/release/adam-core target/sluice/sluice $(STAGE)/libexec/adam/
@@ -310,7 +317,7 @@ package-check:
 	else echo "$@: Arch has no image for this processor, its package was not installed"; fi
 
 # Each program answers when it is started wrongly. One that lacks a library, or needs a later C library, does not.
-STARTS = adam help >/dev/null; \
+STARTS = adam help >/dev/null; test "$$(adam version)" = "adam $(VERSION)"; \
 	for program in /usr/libexec/adam/*; do \
 		code=0; said=$$(timeout 10 $$program --no-such-flag 2>&1 </dev/null) || code=$$?; \
 		case "$$code $$said" in 0* | 12[4-7]* | *GLIBC_*) echo "$$program: $$code $$said" >&2; exit 1 ;; esac; \
@@ -351,6 +358,7 @@ image:
 		mkdir -p $(IMAGE)/context/$$arch; \
 		tar --extract --gzip --file $(PACKAGES)/out/adam-$(VERSION)-linux-$$arch.tar.gz --strip-components 1 \
 			--exclude '*/bin' --exclude '*/sluice' --directory $(IMAGE)/context/$$arch; done
+	for arch in amd64 arm64; do test -x $(IMAGE)/context/$$arch/libexec/adam/adam-wrapper || exit 1; done
 	docker buildx create --name adam-image --driver docker-container --driver-opt image=$(firstword $(BUILDKIT))
 	trap 'docker buildx rm adam-image' EXIT; set -e; \
 	$(BUILD) --platform linux/amd64,linux/arm64 --output type=oci,dest=$(IMAGE)/image.tar,rewrite-timestamp=true $(IMAGE)/context; \
@@ -361,9 +369,12 @@ image:
 		echo "$${program##*/} starts in the image"; done
 
 # What the pipeline runs for the paths that differ from BASE, one name=true or name=false a line. code is all
-# but the prose. slow is the package and the tests on arm64: a path that PLAIN does not name gets them, and
-# so do the launcher, the sandbox and the command line, which hold a body's boxes and keys.
+# but the prose. slow is the package, the tests on arm64 and those in a cluster: a path that PLAIN does not
+# name gets them, and so do the launcher, the wrapper, the sandbox and the command line, which hold a body's
+# boxes and keys. Of pkg/ those are the packages that WALLS names, which the launcher and the wrapper are
+# built from.
 PLAIN = \.md$$|^docs/|^bench/|^tests/|^pkg/|^crates/[^/]+/(src|tests)/|^internal/(brain|kindrules|tools)/
+WALLS = ^pkg/sdk/(descriptor|frame|contract/adam/(core|kind|launcher|plugin|text))/
 plan:
 	@set -e; files=$$(git diff --name-only --no-renames "$(BASE)...HEAD"); \
 	if [ -z "$$files" ]; then echo "$@: nothing differs from $(BASE)" >&2; exit 1; fi; \
@@ -371,7 +382,7 @@ plan:
 	echo "base=$(BASE)"; \
 	other() { if echo "$$files" | grep -qvE "$$1"; then echo true; else echo false; fi; }; \
 	echo "code=$$(other '\.md$$')"; \
-	echo "slow=$$(other '$(PLAIN)')"; \
+	if echo "$$files" | grep -qE '$(WALLS)'; then echo slow=true; else echo "slow=$$(other '$(PLAIN)')"; fi; \
 	if echo "$$files" | grep -qE '^(bench/|Makefile$$|\.github/)'; then echo tasks=true; else echo tasks=false; fi
 
 ci: lint breaking test bench-check build

@@ -31,6 +31,17 @@ func TestBodyFolderWithoutAStateHomeIsInTheHome(t *testing.T) {
 	}
 }
 
+func TestVersionIsThatOfTheRelease(t *testing.T) {
+	m := newMachine(t, demo)
+	for _, command := range []string{"version", "--version"} {
+		out, err := m.call(command)
+		require.NoError(t, err)
+		assert.Equal(t, "adam v0.1.0-dev.1\n", out)
+	}
+	_, err := m.call("version", "demo")
+	assert.Error(t, err)
+}
+
 func TestSayWhoseAnswerIsLostIsOneInput(t *testing.T) {
 	m := newMachine(t, demo)
 	m.run()

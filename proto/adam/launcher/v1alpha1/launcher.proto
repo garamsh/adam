@@ -10,9 +10,10 @@ syntax = "proto3";
 //   <body folder>/launcher.sock          the core: CoreToLauncher, LauncherToCore
 //   a socket in the box of the connection that may open boxes, given to it as the endpoint `boxes`:
 //                                        SandboxToLauncher, LauncherToSandbox
-//   <wrappers folder>/<plugin>.sock      in a cluster, one for each plugin container, on a volume
-//                                        only that container mounts: WrapperToLauncher,
-//                                        LauncherToWrapper
+//   <wrappers folder>/<plugin>/launcher.sock
+//                                        in a cluster, one for each plugin container, in a volume
+//                                        only that container mounts beside the launcher's:
+//                                        WrapperToLauncher, LauncherToWrapper
 //
 // `id` of a request is the asker's, and the answer repeats it. Events have none.
 package adam.launcher.v1alpha1;
@@ -416,7 +417,13 @@ message LauncherToWrapper {
     StartPlugin start_plugin = 2;
     // End it.
     EndPlugin end_plugin = 3;
+    // The answer to WrapperHello, and before it nothing else is said. A wrapper that gets no answer
+    // for 30 s, though somebody listens or the socket cannot be opened, ends its plugin and itself.
+    Welcome welcome = 4;
   }
+
+  // The wrapper said the token of this start of the launcher.
+  message Welcome {}
 }
 
 // The wrapper of a plugin container to the launcher.
@@ -441,4 +448,7 @@ message WrapperHello {
   string plugin = 1;
   // The plugin that still runs, if one does.
   RunningPlugin running = 2;
+  // What the file `token` beside the socket holds. Each start of the launcher writes another before it
+  // listens, and closes a connection that does not say it. The plugin cannot open the file.
+  string token = 3;
 }

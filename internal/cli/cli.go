@@ -24,6 +24,7 @@ const usage = `adam runs one body on this machine and talks to it.
   adam halt <body> [--reason <text>]              stop all it does
   adam resume <body> <halt number>                end the halt you were shown
   adam stop <body>                                end its processes; run starts it again
+  adam version                                    which release this is
 
 run takes each key and secret the spec names from a file. --core, --launcher and --bwrap
 name other programs than those that came with adam; --bwrap is the bubblewrap that makes
@@ -80,7 +81,9 @@ type App struct {
 	Executable string
 	// Bubblewrap is the path of the system's bubblewrap.
 	Bubblewrap string
-	Timing     Timing
+	// Version is the release, as its tag names it.
+	Version string
+	Timing  Timing
 }
 
 // errUsage is returned when the arguments do not make a command.
@@ -109,6 +112,12 @@ func (a App) run(ctx context.Context, args []string) error {
 	switch command {
 	case "help", "-h", "--help":
 		fmt.Fprint(a.Stdout, usage)
+		return nil
+	case "version", "--version":
+		if len(args) > 0 {
+			return errUsage
+		}
+		fmt.Fprintf(a.Stdout, "adam %s\n", a.Version)
 		return nil
 	case "run":
 		return a.runBody(ctx, args)

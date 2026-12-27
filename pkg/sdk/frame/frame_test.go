@@ -28,6 +28,20 @@ func TestRead_PutsAMessageTogetherHoweverItsBytesAreCut(t *testing.T) {
 	assert.ErrorIs(t, frame.Read(r, got), io.EOF)
 }
 
+func TestReadAtMost_ReadsNothingOfAMessageOverItsLimit(t *testing.T) {
+	var b bytes.Buffer
+	require.NoError(t, frame.Write(&b, &pluginv1alpha1.Ping{Number: 7}))
+	size := uint32(b.Len() - 4)
+	whole := b.Bytes()
+
+	got := &pluginv1alpha1.Ping{}
+	require.NoError(t, frame.ReadAtMost(bytes.NewReader(whole), got, size))
+	assert.Equal(t, uint64(7), got.GetNumber())
+	left := bytes.NewReader(whole)
+	require.ErrorIs(t, frame.ReadAtMost(left, got, size-1), frame.ErrTooLong)
+	assert.EqualValues(t, size, left.Len())
+}
+
 func TestRead_RefusesWhatIsNotAWholeFrame(t *testing.T) {
 	tests := []struct {
 		name string

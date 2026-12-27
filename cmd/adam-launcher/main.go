@@ -16,9 +16,11 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/garamsh/adam/internal/launcher"
 	"github.com/garamsh/adam/internal/launcher/box"
+	"github.com/garamsh/adam/internal/launcher/cluster"
 	"github.com/garamsh/adam/internal/launcher/sluice"
 	"github.com/garamsh/adam/internal/launcher/socket"
 )
@@ -28,6 +30,8 @@ const (
 	coreWeight = 1000
 	// maxSecret is the most bytes of a value that comes by --key.
 	maxSecret = 64 << 10
+	// stopWithin is how long the launcher of a Pod waits for the core to end the plugins.
+	stopWithin = 15 * time.Second
 )
 
 func main() {
@@ -59,6 +63,7 @@ func run(args []string) (err error) {
 	named := map[int]bool{}
 	maxBoxes := flags.Int("max-boxes", launcher.DefaultMaxBoxes, "how many commands (`count`) run at the same time")
 	maxOutput := flags.Int64("max-output", launcher.DefaultMaxOutput, "from how many `bytes` of output of commands that are not forgotten on no new one starts")
+	wrappers := flags.String("wrappers", "", "`folder` that has one for each plugin container; the launcher then starts plugins through the wrappers of a Pod, and no box")
 	var tools box.Tools
 	flags.StringVar(&tools.Bubblewrap, "bwrap", "", "`path` of bubblewrap, where it is in no folder of the system")
 	flags.StringVar(&tools.SystemdRun, "systemd-run", "", "`path` of systemd-run, as --bwrap")
@@ -94,6 +99,12 @@ func run(args []string) (err error) {
 		}
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	if *wrappers != "" {
+		if len(secrets) > 0 {
+			return errors.New("with --wrappers the keys go to the wrappers, and not to the launcher")
+		}
+		return serveCluster(ctx, *wrappers, filepath.Join(body, "launcher.sock"), log)
+	}
 	maker, err := box.NewMaker(tools, log)
 	if err != nil {
 		return err
@@ -122,6 +133,27 @@ func run(args []string) (err error) {
 		return err
 	}
 	return server.Serve(ctx)
+}
+
+// serveCluster is the launcher of a Pod.
+func serveCluster(ctx context.Context, wrappers, path string, log *slog.Logger) (err error) {
+	service, err := cluster.NewService(ctx, wrappers, log)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, service.Close()) }()
+	server, err := socket.Listen(service, path, "", nil, log)
+	if err != nil {
+		return err
+	}
+	// All containers of a Pod are told to stop at once, and the core ends its plugins through this one.
+	serving, stop := context.WithCancel(context.WithoutCancel(ctx))
+	defer stop()
+	context.AfterFunc(ctx, func() {
+		service.Idle(stopWithin)
+		stop()
+	})
+	return server.Serve(serving)
 }
 
 // findGateway returns the body's sluice when it came with this program, nil when it did not.

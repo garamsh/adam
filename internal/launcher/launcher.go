@@ -62,9 +62,10 @@ const (
 	outputsTarget = runFolder + "/outputs"
 	gatewayTarget = runFolder + "/gateway"
 	boxesTarget   = runFolder + "/boxes"
-	socketsTarget = runFolder + "/sockets"
 	caTarget      = runFolder + "/ca.pem"
 	stopTarget    = runFolder + "/stop"
+	// SocketsTarget is the folder with the sockets that the spec names, each under its name.
+	SocketsTarget = runFolder + "/sockets"
 )
 
 // BoxesSocket is the name of the socket on which the launcher opens boxes.
@@ -101,6 +102,11 @@ var (
 	repeatKey    = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
 	secretName   = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
 )
+
+// IsPluginName says whether a plugin may have this name.
+func IsPluginName(name string) bool {
+	return pluginName.MatchString(name) && name != "core" && name != "launcher" && name != "host"
+}
 
 // processEnd translates the end of a program.
 func processEnd(state box.State) *corev1alpha1.ProcessEnd {

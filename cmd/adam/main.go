@@ -6,10 +6,14 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 
 	"github.com/garamsh/adam/internal/cli"
 )
+
+// version is the tag of the release. `make package` sets it.
+var version = ""
 
 func main() {
 	os.Exit(run())
@@ -36,6 +40,7 @@ func run() int {
 		StateHome:  os.Getenv("XDG_STATE_HOME"),
 		Executable: executable,
 		Bubblewrap: "/usr/bin/bwrap",
+		Version:    release(),
 		Timing:     cli.DefaultTiming(),
 	}
 	if err := app.Run(ctx, os.Args[1:]); err != nil {
@@ -43,4 +48,16 @@ func run() int {
 		return 1
 	}
 	return 0
+}
+
+// release is what a build outside `make package` knows from Go: the commit, and the module's version for
+// who installed it by one.
+func release() string {
+	if version != "" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
+		return info.Main.Version
+	}
+	return "of an unknown version"
 }

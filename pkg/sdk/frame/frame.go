@@ -14,8 +14,9 @@ import (
 // MaxSize is the most bytes of one message.
 const MaxSize = 16 * 1024 * 1024
 
-// ErrTooLong is returned for a message over MaxSize. The connection it came on is of no more use.
-var ErrTooLong = errors.New("frame over the limit of 16 MiB")
+// ErrTooLong is returned for a message over the limit, which is MaxSize or that of ReadAtMost. The
+// connection it came on is of no more use.
+var ErrTooLong = errors.New("frame over the limit")
 
 // Append adds a message to b as one frame.
 func Append(b []byte, m proto.Message) ([]byte, error) {
@@ -45,14 +46,18 @@ func Write(w io.Writer, m proto.Message) error {
 
 // Read reads the next frame into m. It returns io.EOF when the other side ended between two frames,
 // and io.ErrUnexpectedEOF when it ended inside one.
-func Read(r io.Reader, m proto.Message) error {
+func Read(r io.Reader, m proto.Message) error { return ReadAtMost(r, m, MaxSize) }
+
+// ReadAtMost is Read for a side that is not known yet: it takes no room for a message of more than limit
+// bytes, and reads none of it.
+func ReadAtMost(r io.Reader, m proto.Message, limit uint32) error {
 	var prefix [4]byte
 	if _, err := io.ReadFull(r, prefix[:]); err != nil {
 		return err
 	}
 	size := binary.BigEndian.Uint32(prefix[:])
-	if size > MaxSize {
-		return ErrTooLong
+	if size > limit {
+		return fmt.Errorf("%w: %d bytes, and %d at most", ErrTooLong, size, limit)
 	}
 	b := make([]byte, size)
 	if _, err := io.ReadFull(r, b); err != nil {
