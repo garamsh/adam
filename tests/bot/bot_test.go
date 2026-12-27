@@ -63,7 +63,8 @@ func runTests(m *testing.M) int {
 }
 
 // build builds the programs of a body into bin and libexec/adam below folder, and the fakes' program
-// into folder.
+// into folder. The body's sluice is not built here: it is the one that ADAM_SLUICE names, as for the
+// tests of the launcher.
 func build(folder string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
@@ -95,11 +96,16 @@ func build(folder string) error {
 	if !filepath.IsAbs(target) {
 		target = filepath.Join("../..", target)
 	}
+	sluice := os.Getenv("ADAM_SLUICE")
+	if sluice == "" {
+		return errors.New("ADAM_SLUICE is the path of a sluice; `make fetch-sluice` brings one to target/sluice/sluice")
+	}
 	for from, to := range map[string]string{
-		"adam-core":        filepath.Join(libexec, "adam-core"),
-		"adam-conformance": filepath.Join(folder, "adam-conformance"),
+		filepath.Join(target, "debug", "adam-core"):        filepath.Join(libexec, "adam-core"),
+		filepath.Join(target, "debug", "adam-conformance"): filepath.Join(folder, "adam-conformance"),
+		sluice: filepath.Join(libexec, "sluice"),
 	} {
-		content, err := os.ReadFile(filepath.Join(target, "debug", from))
+		content, err := os.ReadFile(from)
 		if err != nil {
 			return err
 		}
@@ -131,8 +137,9 @@ func newBot(t *testing.T, change func(spec map[string]any)) *bot {
 	require.NoError(t, os.MkdirAll(filepath.Join(home, work), 0o700))
 	b := &bot{t: t, home: home, spec: filepath.Join(home, "one-bot.yaml"), calls: &atomic.Int32{}}
 
-	model := fakeModel(t)
-	server := toolServer(t, b.calls)
+	// Both listen on 127.0.0.1. The body's sluice takes no address in a box's hosts, only a name.
+	model := byName(fakeModel(t))
+	server := byName(toolServer(t, b.calls))
 	text, err := os.ReadFile(example)
 	require.NoError(t, err)
 	spec := map[string]any{}
@@ -153,6 +160,8 @@ func newBot(t *testing.T, change func(spec map[string]any)) *bot {
 	require.NoError(t, os.WriteFile(filepath.Join(home, "key"), []byte(key), 0o600))
 	return b
 }
+
+func byName(address string) string { return strings.Replace(address, "127.0.0.1", "localhost", 1) }
 
 func plugin(t *testing.T, spec map[string]any, name string) map[string]any {
 	t.Helper()

@@ -52,7 +52,6 @@ func TestOneBot_TheCommandsAndFilesOfTheExampleStartInTheirBox(t *testing.T) {
 
 // The two plugins that reach a network, each through the gateway of its box.
 func TestOneBot_TheBrainAndTheToolServerOfTheExampleStartInTheirBoxes(t *testing.T) {
-	needs(t, gateway)
 	startsInBoxes(t, map[string]string{"llm": "adam-brain-llm", "web": "adam-tools"})
 }
 
