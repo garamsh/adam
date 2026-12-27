@@ -126,7 +126,9 @@ func probe(name string, args []string) int {
 	case "sockets":
 		for _, family := range []int{unix.AF_UNIX, unix.AF_INET, unix.AF_INET6, unix.AF_NETLINK, unix.AF_PACKET, unix.AF_VSOCK} {
 			_, err := unix.Socket(family, unix.SOCK_RAW, 0)
-			fmt.Println(family, errors.Is(err, unix.EAFNOSUPPORT))
+			// The kernel knows each of them and has no pair of most, which is another error.
+			_, pair := unix.Socketpair(family, unix.SOCK_RAW, 0)
+			fmt.Println(family, errors.Is(err, unix.EAFNOSUPPORT), errors.Is(pair, unix.EAFNOSUPPORT))
 		}
 		_, _, errno := unix.Syscall(unix.SYS_IO_URING_SETUP, 0, 0, 0)
 		fmt.Println("io_uring", errno == unix.ENOSYS)

@@ -2,11 +2,13 @@ package cluster
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -18,9 +20,14 @@ import (
 // writeWithin is how long a wrapper may take to read a message.
 const writeWithin = 10 * time.Second
 
+// maxStrangers is how many connections may be there that did not say the token yet.
+const maxStrangers = 16
+
 // container is one plugin container, seen through its wrapper.
 type container struct {
-	name     string
+	name string
+	// token is what only the wrapper can read.
+	token    string
 	log      *slog.Logger
 	listener *net.UnixListener
 	tell     func(*launcherv1alpha1.PluginEnded)
@@ -38,7 +45,7 @@ type container struct {
 	closed   bool
 }
 
-// link is a connection of the wrapper that said which plugin it is for.
+// link is a connection of the wrapper, which said the token.
 type link struct {
 	conn *net.UnixConn
 	id   uint64
@@ -69,12 +76,16 @@ func lost(plugin, instance string) *launcherv1alpha1.PluginEnded {
 	}}
 }
 
-// accept serves one connection at a time. A second one is closed while the first is there: the plugin
-// runs as the same user as its wrapper, and could connect in the wrapper's place.
+// accept serves the wrapper, one connection of it at a time. The plugin runs as the same user and can
+// connect too, as often as it likes. So a connection counts for nothing before it said the token, and of
+// those that did not, the oldest makes room for a new one.
 func (c *container) accept() {
 	var serving sync.WaitGroup
 	defer serving.Wait()
 	busy := make(chan struct{}, 1)
+	var mu sync.Mutex
+	var strangers []*net.UnixConn
+	var warn sync.Once
 	for {
 		conn, err := c.listener.AcceptUnix()
 		if err != nil {
@@ -83,47 +94,70 @@ func (c *container) accept() {
 			}
 			return
 		}
-		select {
-		case busy <- struct{}{}:
-			serving.Go(func() {
-				defer func() { <-busy }()
-				c.serve(conn)
-			})
-		default:
-			_ = conn.Close()
+		mu.Lock()
+		if len(strangers) == maxStrangers {
+			_ = strangers[0].Close()
+			strangers = strangers[1:]
 		}
+		strangers = append(strangers, conn)
+		mu.Unlock()
+		serving.Go(func() {
+			defer conn.Close()
+			r := descriptor.NewReader(conn)
+			hello, err := c.hear(conn, r)
+			mu.Lock()
+			strangers = slices.DeleteFunc(strangers, func(other *net.UnixConn) bool { return other == conn })
+			mu.Unlock()
+			if err != nil {
+				// Once, since the plugin decides how often it happens.
+				warn.Do(func() { c.log.Warn("who connected is not the wrapper of this plugin", "error", err) })
+				return
+			}
+			select {
+			case busy <- struct{}{}:
+				defer func() { <-busy }()
+				c.serve(conn, r, hello)
+			default:
+				// The end of the wrapper's last connection was not seen yet. It comes again.
+			}
+		})
 	}
 }
 
-func (c *container) serve(conn *net.UnixConn) {
-	defer conn.Close()
-	r := descriptor.NewReader(conn)
-	next := func() (*launcherv1alpha1.WrapperToLauncher, error) {
-		m := &launcherv1alpha1.WrapperToLauncher{}
-		files, err := r.Next(m)
-		for _, f := range files {
-			_ = f.Close()
-		}
-		return m, err
+// next reads what the wrapper says, which has no use for descriptors here.
+func next(r *descriptor.Reader) (*launcherv1alpha1.WrapperToLauncher, error) {
+	m := &launcherv1alpha1.WrapperToLauncher{}
+	files, err := r.Next(m)
+	for _, f := range files {
+		_ = f.Close()
 	}
+	return m, err
+}
+
+// hear returns the hello of the wrapper, and an error for whoever does not say the token.
+func (c *container) hear(conn *net.UnixConn, r *descriptor.Reader) (*launcherv1alpha1.WrapperHello, error) {
 	if err := conn.SetReadDeadline(time.Now().Add(writeWithin)); err != nil {
-		return
+		return nil, err
 	}
-	first, err := next()
-	if err != nil || first.GetHello().GetPlugin() != c.name {
-		c.log.Warn("who connected is not the wrapper of this plugin", "error", err)
-		return
+	first, err := next(r)
+	if err != nil {
+		return nil, err
 	}
-	if err := conn.SetReadDeadline(time.Time{}); err != nil {
-		return
+	hello := first.GetHello()
+	if subtle.ConstantTimeCompare([]byte(hello.GetToken()), []byte(c.token)) != 1 || hello.GetPlugin() != c.name {
+		return nil, errors.New("it does not say the token of this start")
 	}
+	return hello, conn.SetReadDeadline(time.Time{})
+}
+
+func (c *container) serve(conn *net.UnixConn, r *descriptor.Reader, hello *launcherv1alpha1.WrapperHello) {
 	l := &link{conn: conn, gone: make(chan struct{})}
-	if !c.meet(l, first.GetHello().GetRunning().GetInstance()) {
+	if !c.meet(l, hello.GetRunning().GetInstance()) {
 		return
 	}
 	defer c.part(l)
 	for {
-		m, err := next()
+		m, err := next(r)
 		if err != nil {
 			return
 		}
@@ -155,6 +189,11 @@ func (c *container) meet(l *link, instance string) bool {
 	c.link = l
 	close(c.changed)
 	c.changed = make(chan struct{})
+	if err := c.send(&launcherv1alpha1.LauncherToWrapper{Request: &launcherv1alpha1.LauncherToWrapper_Welcome_{
+		Welcome: &launcherv1alpha1.LauncherToWrapper_Welcome{},
+	}}); err != nil {
+		c.log.Warn("the wrapper does not hear that it is known", "error", err)
+	}
 	if c.running != nil && c.running.instance != instance {
 		// The container was started anew, and all of the one before went with it.
 		c.finish(lost(c.name, c.running.instance))

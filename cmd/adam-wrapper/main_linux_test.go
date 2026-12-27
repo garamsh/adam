@@ -45,7 +45,7 @@ func TestPrograms_TheCoreStartsAPluginThroughLauncherAndWrapper(t *testing.T) {
 	}
 	wrapper := exec.Command("bwrap", append(options, "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
 		"--ro-bind", filepath.Join(folder, "adam-wrapper"), "/run/adam/adam-wrapper",
-		"--bind", filepath.Join(folder, "wrappers", "hands"), "/run/adam/launcher", "--ro-bind", filepath.Join(folder, "keys"), "/run/adam/keys",
+		"--ro-bind", filepath.Join(folder, "wrappers", "hands"), "/run/adam/launcher", "--ro-bind", filepath.Join(folder, "keys"), "/run/adam/keys",
 		"--", "/run/adam/adam-wrapper", "--plugin", "hands", "--socket", "/run/adam/launcher/launcher.sock", "--key", "model=/run/adam/keys/model")...)
 	for _, cmd := range []*exec.Cmd{launcher, wrapper} {
 		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr

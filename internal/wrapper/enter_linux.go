@@ -93,13 +93,24 @@ const (
 	devices = unix.LANDLOCK_ACCESS_FS_MAKE_CHAR | unix.LANDLOCK_ACCESS_FS_MAKE_BLOCK
 )
 
+// enough is an error for a version of Landlock that cannot keep plugins apart. 0 is none.
+func enough(version int) error {
+	if version < scoped {
+		return fmt.Errorf("the node cannot keep plugins apart: that needs Linux 6.12 or later with Landlock on (it has version %d of it, not %d)", version, scoped)
+	}
+	return nil
+}
+
 // keepIn leaves this thread the files that a plugin gets, and no process or abstract socket but its own
 // and those of its children. What it does not name is closed, such as /dev/shm, which all containers of
 // a Pod share.
 func keepIn(o order) error {
 	version, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
-	if errno != 0 || version < scoped {
-		return fmt.Errorf("the node cannot keep plugins apart: that needs Linux 6.12 or later with Landlock on (it has version %d of it, not %d)", max(0, int(version)), scoped)
+	if errno != 0 {
+		version = 0
+	}
+	if err := enough(int(version)); err != nil {
+		return err
 	}
 	rules := unix.LandlockRulesetAttr{
 		Access_fs: all | devices,
@@ -151,23 +162,41 @@ func keepIn(o order) error {
 	return nil
 }
 
-// shared are the calls for memory, queues and semaphores that all containers of a Pod share.
-var shared = []uint32{
+// closed are the calls for memory, queues and semaphores that all containers of a Pod share, and those for
+// new namespaces, in which a plugin would have rights over more of the kernel. clone3 is one, since its
+// flags are where no filter can look. Programs then use clone.
+var closed = []uint32{
 	unix.SYS_SHMGET, unix.SYS_SHMAT, unix.SYS_SHMCTL, unix.SYS_SHMDT,
 	unix.SYS_MSGGET, unix.SYS_MSGSND, unix.SYS_MSGRCV, unix.SYS_MSGCTL,
 	unix.SYS_SEMGET, unix.SYS_SEMOP, unix.SYS_SEMCTL, unix.SYS_SEMTIMEDOP,
 	unix.SYS_MQ_OPEN, unix.SYS_MQ_UNLINK,
+	unix.SYS_UNSHARE, unix.SYS_SETNS, unix.SYS_CLONE3,
 }
 
-// filterCalls leaves this thread Unix sockets only: all containers of a Pod share its network.
+// noNamespace refuses a clone into a new namespace. The other filter has looked at the architecture.
+var noNamespace = []unix.SockFilter{
+	{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: 0},
+	{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.SYS_CLONE, Jf: 3},
+	// The lower half of the first argument, which holds the flags.
+	{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: 16},
+	{Code: unix.BPF_JMP | unix.BPF_JSET | unix.BPF_K, Jf: 1, K: unix.CLONE_NEWUSER | unix.CLONE_NEWNS | unix.CLONE_NEWNET |
+		unix.CLONE_NEWPID | unix.CLONE_NEWIPC | unix.CLONE_NEWUTS | unix.CLONE_NEWCGROUP},
+	{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)},
+	{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ALLOW},
+}
+
+// filterCalls leaves this thread Unix sockets only, since all containers of a Pod share its network, and
+// no new namespaces, whatever the runtime of the node refuses.
 func filterCalls() error {
-	calls, err := box.Filter([]uint32{unix.AF_UNIX}, shared)
+	calls, err := box.Filter([]uint32{unix.AF_UNIX}, closed)
 	if err != nil {
 		return err
 	}
-	program := unix.SockFprog{Len: uint16(len(calls)), Filter: &calls[0]}
-	if err := unix.Prctl(unix.PR_SET_SECCOMP, unix.SECCOMP_MODE_FILTER, uintptr(unsafe.Pointer(&program)), 0, 0); err != nil {
-		return fmt.Errorf("filter the plugin's system calls: %w", err)
+	for _, filter := range [][]unix.SockFilter{calls, noNamespace} {
+		program := unix.SockFprog{Len: uint16(len(filter)), Filter: &filter[0]}
+		if err := unix.Prctl(unix.PR_SET_SECCOMP, unix.SECCOMP_MODE_FILTER, uintptr(unsafe.Pointer(&program)), 0, 0); err != nil {
+			return fmt.Errorf("filter the plugin's system calls: %w", err)
+		}
 	}
 	return nil
 }

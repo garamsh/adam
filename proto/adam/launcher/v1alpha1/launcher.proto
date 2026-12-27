@@ -417,7 +417,12 @@ message LauncherToWrapper {
     StartPlugin start_plugin = 2;
     // End it.
     EndPlugin end_plugin = 3;
+    // The answer to WrapperHello, and before it nothing else is said. A wrapper that gets no answer
+    // for 30 s, though somebody listens or the socket cannot be opened, ends its plugin and itself.
+    Welcome welcome = 4;
   }
+
+  message Welcome {}
 }
 
 // The wrapper of a plugin container to the launcher.
@@ -442,4 +447,7 @@ message WrapperHello {
   string plugin = 1;
   // The plugin that still runs, if one does.
   RunningPlugin running = 2;
+  // What the file `token` beside the socket holds. Each start of the launcher writes another before it
+  // listens, and closes a connection that does not say it. The plugin cannot open the file.
+  string token = 3;
 }

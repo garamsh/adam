@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
@@ -12,10 +13,12 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/garamsh/adam/internal/launcher"
 	"github.com/garamsh/adam/internal/launcher/box"
+	"github.com/garamsh/adam/internal/launcher/cluster"
 	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
 	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
 	"github.com/garamsh/adam/pkg/sdk/descriptor"
@@ -27,9 +30,8 @@ const (
 	again = 200 * time.Millisecond
 	// writeWithin is how long the launcher may take to read a message.
 	writeWithin = 10 * time.Second
-	// shutOut is how long the launcher may close every connection at once before the wrapper takes it
-	// that somebody else speaks for this container.
-	shutOut = 30 * time.Second
+	// welcomeWithin is how long the launcher may take to answer the first message.
+	welcomeWithin = 5 * time.Second
 	// stopWithin is how long a container that is to stop waits for the core to end the plugin. It is less
 	// than the 30 s that a cluster gives a Pod.
 	stopWithin = 15 * time.Second
@@ -37,13 +39,17 @@ const (
 	stopGrace = 5 * time.Second
 )
 
+// shutOut is how long a launcher may be there without an answer before the wrapper takes it that
+// somebody keeps the two apart. It is another only in tests.
+var shutOut = 30 * time.Second
+
 // Config is what the wrapper of one container is given.
 type Config struct {
 	// Plugin is the only one that it starts.
 	Plugin string
-	// Socket is where the launcher listens for this container.
+	// Socket is where the launcher listens for this container. The token of the launcher is beside it.
 	Socket string
-	// Gateway is the socket of the gateway. Empty: a box that names hosts does not start.
+	// Gateway is the socket of the gateway. It is there when the box names hosts, and only then.
 	Gateway string
 	// CA is the file with the CA of the gateway. Empty: a box with a secret does not start.
 	CA string
@@ -76,7 +82,7 @@ func (c Config) check() error {
 }
 
 // errShutOut ends the container, so that the cluster starts it anew.
-var errShutOut = errors.New("the launcher closes every connection at once: another process speaks for this container")
+var errShutOut = errors.New("a launcher is there and does not answer: something keeps this wrapper from it")
 
 type wrapper struct {
 	config Config
@@ -142,47 +148,84 @@ func (w *wrapper) stop(patience time.Duration) {
 	}
 }
 
-// serve speaks with one launcher after another.
+// serve speaks with one launcher after another. While none is there, the plugin goes on, and the next one
+// takes it up. The plugin could stand between the two, so only the answer of a launcher and the lack of
+// one count as well: any other failure for shutOut is an error.
 func (w *wrapper) serve() error {
-	var closedSince time.Time
+	var since time.Time
 	for ; ; time.Sleep(again) {
-		conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: w.config.Socket, Net: "unix"})
-		if err != nil {
-			// No launcher is there. The plugin goes on, and the next one takes it up.
-			closedSince = time.Time{}
-			continue
-		}
-		came := time.Now()
-		w.talk(conn)
+		tried := time.Now()
+		answered, err := w.meet()
 		switch {
-		case time.Since(came) > time.Second:
-			closedSince = time.Time{}
-		case closedSince.IsZero():
-			closedSince = came
-		case time.Since(closedSince) > shutOut:
-			return errShutOut
+		case answered, errors.Is(err, fs.ErrNotExist), errors.Is(err, unix.ECONNREFUSED):
+			since = time.Time{}
+		case since.IsZero():
+			since = tried
+			w.config.Log.Warn("the launcher does not answer", "error", err)
+		case time.Since(since) > shutOut:
+			return errors.Join(errShutOut, err)
 		}
 	}
 }
 
-// talk does what one launcher says until the connection ends.
-func (w *wrapper) talk(conn *net.UnixConn) {
+// meet does what a launcher says until the connection ends, and reports whether it answered at all.
+func (w *wrapper) meet() (bool, error) {
+	token, err := os.ReadFile(filepath.Join(filepath.Dir(w.config.Socket), cluster.TokenName))
+	if err != nil {
+		return false, err
+	}
+	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: w.config.Socket, Net: "unix"})
+	if err != nil {
+		return false, err
+	}
+	defer conn.Close()
+	r := descriptor.NewReader(conn)
+	if err := w.greet(conn, r, string(token)); err != nil {
+		return false, err
+	}
+	w.talk(conn, r)
+	return true, nil
+}
+
+// greet says who this is and returns when the launcher answered.
+func (w *wrapper) greet(conn *net.UnixConn, r *descriptor.Reader, token string) error {
+	hello := &launcherv1alpha1.WrapperHello{Plugin: w.config.Plugin, Token: token}
 	w.mu.Lock()
-	w.conn = conn
-	hello := &launcherv1alpha1.WrapperHello{Plugin: w.config.Plugin}
 	// One whose end was not told counts as running until it is.
 	if w.running != nil {
 		hello.Running = &launcherv1alpha1.RunningPlugin{Plugin: w.config.Plugin, Instance: w.running.instance}
 	} else if w.untold {
 		hello.Running = &launcherv1alpha1.RunningPlugin{Plugin: w.config.Plugin, Instance: w.last.GetInstance()}
 	}
-	w.send(&launcherv1alpha1.WrapperToLauncher{Message: &launcherv1alpha1.WrapperToLauncher_Hello{Hello: hello}})
+	w.mu.Unlock()
+	if err := conn.SetDeadline(time.Now().Add(welcomeWithin)); err != nil {
+		return err
+	}
+	if err := frame.Write(conn, &launcherv1alpha1.WrapperToLauncher{Message: &launcherv1alpha1.WrapperToLauncher_Hello{Hello: hello}}); err != nil {
+		return err
+	}
+	m := &launcherv1alpha1.LauncherToWrapper{}
+	files, err := r.Next(m)
+	for _, f := range files {
+		_ = f.Close()
+	}
+	if err != nil {
+		return err
+	}
+	if m.GetWelcome() == nil {
+		return errors.New("the launcher did not begin with an answer")
+	}
+	return conn.SetDeadline(time.Time{})
+}
+
+// talk does what the launcher says until the connection ends.
+func (w *wrapper) talk(conn *net.UnixConn, r *descriptor.Reader) {
+	w.mu.Lock()
+	w.conn = conn
 	if w.untold {
 		w.tellEnd(0)
 	}
 	w.mu.Unlock()
-
-	r := descriptor.NewReader(conn)
 	for {
 		m := &launcherv1alpha1.LauncherToWrapper{}
 		files, err := r.Next(m)
@@ -205,7 +248,6 @@ func (w *wrapper) talk(conn *net.UnixConn) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.conn = nil
-	_ = conn.Close()
 }
 
 func (w *wrapper) answerStart(id uint64, start *launcherv1alpha1.StartPlugin, sockets []*os.File) {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"os"
 	"os/exec"
@@ -44,6 +45,9 @@ func TestMain(m *testing.M) {
 					config.Gateway = value
 				case "--ca":
 					config.CA = value
+				case "--shut-out":
+					patience, _ := time.ParseDuration(value)
+					wrapper.SetShutOut(patience)
 				case "--key":
 					name, path, _ := strings.Cut(value, "=")
 					config.Keys[name] = path
@@ -102,7 +106,20 @@ func probe(to *os.File, name string, args []string) {
 		}
 	case "temporary":
 		entries, err := os.ReadDir("/tmp")
-		say("%d %v", len(entries), errors.Join(err, os.MkdirAll("/tmp/left/behind", 0o700)))
+		// A folder without the right to write, and a link out of /tmp.
+		say("%d %v", len(entries), errors.Join(err, os.MkdirAll("/tmp/left/behind", 0o700),
+			os.Symlink(workPath, "/tmp/left/link"), os.Chmod("/tmp/left/behind", 0), os.Chmod("/tmp/left", 0o555)))
+	case "guarded":
+		// The kernel gives the files of a process that keeps its memory to itself to root.
+		var first unix.Stat_t
+		err := unix.Stat("/proc/1/environ", &first)
+		say("the first process is open to its user: %t %v", int(first.Uid) == os.Getuid(), err)
+		status, err := os.ReadFile("/proc/self/status")
+		for line := range strings.Lines(string(status)) {
+			if name, value, _ := strings.Cut(line, ":"); name == "CapPrm" || name == "CapEff" || name == "CapAmb" {
+				say("%s has rights: %t %v", name, strings.Trim(strings.TrimSpace(value), "0") != "", err)
+			}
+		}
 	case "stubborn":
 		signal.Ignore(syscall.SIGTERM)
 		// A child that left the group and holds the main socket too.
@@ -144,16 +161,41 @@ func probe(to *os.File, name string, args []string) {
 		say("ready")
 		_, _ = io.Copy(io.Discard, to)
 	case "pretend":
-		conn, err := net.Dial("unix", launcherAt+"/"+cluster.SocketName)
+		socket := launcherAt + "/" + cluster.SocketName
+		_, err := os.ReadFile(launcherAt + "/" + cluster.TokenName)
+		say("token: %t", err == nil)
+		say("mode: %t", os.Chmod(socket, 0) == nil)
+		hello := &launcherv1alpha1.WrapperToLauncher{Message: &launcherv1alpha1.WrapperToLauncher_Hello{
+			Hello: &launcherv1alpha1.WrapperHello{Plugin: "hands", Token: args[0]},
+		}}
+		conn, err := net.Dial("unix", socket)
 		if err != nil {
 			say("%v", err)
 			return
 		}
-		_ = frame.Write(conn, &launcherv1alpha1.WrapperToLauncher{Message: &launcherv1alpha1.WrapperToLauncher_Hello{
-			Hello: &launcherv1alpha1.WrapperHello{Plugin: "hands"},
-		}})
-		_, err = io.ReadAll(conn)
-		say("closed %v", err)
+		_ = frame.Write(conn, hello)
+		answer, _ := io.ReadAll(conn)
+		say("answered: %t", len(answer) > 0)
+		// From now on it is at the socket all the time, and faster than its wrapper. Every other
+		// connection says nothing.
+		for i := range 8 {
+			go func() {
+				var open []net.Conn
+				for {
+					conn, err := net.Dial("unix", socket)
+					if err != nil {
+						continue
+					}
+					if i%2 == 0 {
+						_ = frame.Write(conn, hello)
+					}
+					if open = append(open, conn); len(open) > 32 {
+						_ = open[0].Close()
+						open = open[1:]
+					}
+				}
+			}()
+		}
 		time.Sleep(time.Hour)
 	}
 }
@@ -190,12 +232,20 @@ func reach(abstract string) []string {
 	call := func(what string, number uintptr, a, b, c, d uintptr) {
 		_, _, errno := unix.Syscall6(number, a, b, c, d, 0, 0)
 		// What fails for its arguments was let through.
-		if errno == unix.ENOSYS || errno == unix.EPERM {
+		if errno == unix.ENOSYS || errno == unix.EPERM || errno == unix.EAFNOSUPPORT {
 			try(what, errno)
 		} else {
 			try(what, nil)
 		}
 	}
+	// The kernel has no pair of these, which is another error.
+	var pair [2]int32
+	call("a pair of IPv4", unix.SYS_SOCKETPAIR, unix.AF_INET, unix.SOCK_STREAM, 0, uintptr(unsafe.Pointer(&pair[0])))
+	// None of these can go well: the flags contradict each other, or nothing is named.
+	call("clone into a namespace", unix.SYS_CLONE, unix.CLONE_NEWUSER|unix.CLONE_FS, 0, 0, 0)
+	call("clone3", unix.SYS_CLONE3, 0, 0, 0, 0)
+	call("unshare", unix.SYS_UNSHARE, unix.CLONE_NEWUSER, 0, 0, 0)
+	call("setns", unix.SYS_SETNS, math.MaxUint32, 0, 0, 0)
 	call("io_uring", unix.SYS_IO_URING_SETUP, 0, 0, 0, 0)
 	call("shared memory", unix.SYS_SHMGET, 0, 4096, 0o600, 0)
 	queue := []byte("adam-wrapper-test\x00")

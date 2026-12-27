@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -48,6 +49,8 @@ func (w *wrapper) start(s *launcherv1alpha1.StartPlugin, sockets []*os.File) err
 		return errors.New("a cluster has no boxes of commands: a computer runs them")
 	case len(b.GetHosts()) > 0 && w.config.Gateway == "":
 		return errors.New("its box names hosts, and the wrapper was told of no gateway (--gateway)")
+	case len(b.GetHosts()) == 0 && w.config.Gateway != "":
+		return errors.New("its box names no host, and its container has a gateway")
 	case launcher.NeedsCA(b) && w.config.CA == "":
 		return errors.New("its box has a secret, and the wrapper was told of no CA (--ca)")
 	case (s.GetInfo().GetBrain() != nil || s.GetKey() != "") && len(b.GetSecrets()) > 0:
@@ -63,6 +66,10 @@ func (w *wrapper) start(s *launcherv1alpha1.StartPlugin, sockets []*os.File) err
 	if err := w.addFolders(&o, b.GetFolders()); err != nil {
 		return err
 	}
+	if err := writable(filepath.Dir(w.config.Socket), nil); err != nil {
+		return fmt.Errorf("the folder of the launcher's socket: %w", err)
+	}
+	var named []string
 	for _, socket := range b.GetSockets() {
 		path := filepath.Join(launcher.SocketsTarget, socket.GetName())
 		if !launcher.IsPluginName(socket.GetName()) {
@@ -72,6 +79,16 @@ func (w *wrapper) start(s *launcherv1alpha1.StartPlugin, sockets []*os.File) err
 			return fmt.Errorf("a socket for the box: %w", err)
 		} else if info.Mode().Type() != os.ModeSocket {
 			return fmt.Errorf("%s is not a socket", path)
+		}
+		named = append(named, socket.GetName())
+	}
+	present, err := os.ReadDir(launcher.SocketsTarget)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for _, entry := range present {
+		if !slices.Contains(named, entry.Name()) {
+			return fmt.Errorf("its box does not name %s, which its container has in %s", entry.Name(), launcher.SocketsTarget)
 		}
 	}
 	key, err := w.key(s.GetKey())
@@ -119,7 +136,7 @@ func checkProgram(p *corev1alpha1.Program) error {
 
 // addFolders lets the plugin have the folders of its spec, which whoever made the Pod mounted there.
 func (w *wrapper) addFolders(o *order, folders []*corev1alpha1.Folder) error {
-	kept := []string{w.config.Socket}
+	kept := []string{filepath.Dir(w.config.Socket)}
 	for _, path := range w.config.Keys {
 		kept = append(kept, path)
 	}
@@ -169,8 +186,47 @@ func (w *wrapper) addFolders(o *order, folders []*corev1alpha1.Folder) error {
 			o.Readable = append(o.Readable, target)
 		}
 	}
+	for _, folder := range o.Readable {
+		if err := writable(folder, o.Writable); err != nil {
+			return err
+		}
+	}
 	return nil
 }
+
+// writable is an error when a folder, or what is mounted in it and is not in but, is not mounted read-only.
+// Landlock keeps a plugin from the content of files and not from their modes and times, which the
+// owner may change.
+func writable(folder string, but []string) error {
+	mounts, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return err
+	}
+	places := []string{folder}
+	for line := range strings.Lines(string(mounts)) {
+		fields := strings.Fields(line)
+		if len(fields) < 5 {
+			return fmt.Errorf("a mount that cannot be read: %q", line)
+		}
+		place := octal.Replace(fields[4])
+		if place != folder && within(place, folder) && !slices.ContainsFunc(but, func(b string) bool { return within(place, b) }) {
+			places = append(places, place)
+		}
+	}
+	for _, place := range places {
+		var is unix.Statfs_t
+		if err := unix.Statfs(place, &is); err != nil {
+			return fmt.Errorf("%s: %w", place, err)
+		}
+		if is.Flags&unix.ST_RDONLY == 0 {
+			return fmt.Errorf("%s is to be read only, and it is mounted for writing", place)
+		}
+	}
+	return nil
+}
+
+// octal undoes how the kernel writes a path in a list of mounts.
+var octal = strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
 
 func within(path, folder string) bool {
 	return path == folder || folder == "/" || strings.HasPrefix(path, folder+"/")
@@ -206,7 +262,20 @@ func empty(folder string) error {
 		return err
 	}
 	for _, entry := range entries {
-		if err := os.RemoveAll(filepath.Join(folder, entry.Name())); err != nil {
+		path := filepath.Join(folder, entry.Name())
+		if os.RemoveAll(path) == nil {
+			continue
+		}
+		// A folder without the right to write keeps what is in it. No link is followed.
+		if err := filepath.WalkDir(path, func(path string, entry fs.DirEntry, err error) error {
+			if err == nil && entry.IsDir() {
+				return os.Chmod(path, 0o700)
+			}
+			return err
+		}); err != nil {
+			return fmt.Errorf("empty %s: %w", folder, err)
+		}
+		if err := os.RemoveAll(path); err != nil {
 			return fmt.Errorf("empty %s: %w", folder, err)
 		}
 	}

@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -20,6 +21,10 @@ import (
 
 // SocketName is the name of the launcher's socket in the folder of each plugin container.
 const SocketName = "launcher.sock"
+
+// TokenName is the name of the file beside the socket with what the wrapper has to say. Another is
+// written at each start of the launcher, before it listens.
+const TokenName = "token"
 
 const (
 	// metWithin is how long a new launcher waits for the wrappers, which tell it what runs.
@@ -61,11 +66,15 @@ func NewService(ctx context.Context, wrappers string, log *slog.Logger) (*Servic
 		if !folder.IsDir() || !launcher.IsPluginName(name) {
 			return nil, errors.Join(fmt.Errorf("%s is not the folder of a plugin", filepath.Join(wrappers, name)), s.Close())
 		}
+		token := rand.Text()
+		if err := os.WriteFile(filepath.Join(wrappers, name, TokenName), []byte(token), 0o600); err != nil {
+			return nil, errors.Join(err, s.Close())
+		}
 		listener, err := socket.ListenAt(filepath.Join(wrappers, name, SocketName))
 		if err != nil {
 			return nil, errors.Join(err, s.Close())
 		}
-		c := &container{name: name, log: log.With("plugin", name), listener: listener, tell: s.tellPluginEnded, changed: make(chan struct{})}
+		c := &container{name: name, token: token, log: log.With("plugin", name), listener: listener, tell: s.tellPluginEnded, changed: make(chan struct{})}
 		s.containers[name] = c
 		s.stopped.Go(c.accept)
 	}

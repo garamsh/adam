@@ -16,9 +16,11 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/garamsh/adam/internal/launcher/box"
+	"github.com/garamsh/adam/internal/launcher/cluster"
 	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
 	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
 	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	"github.com/garamsh/adam/pkg/sdk/frame"
 )
 
 // abstractSocket is one of another container of the Pod.
@@ -34,6 +36,7 @@ func abstractSocket(t *testing.T) string {
 // ownOnly is what reach says of a plugin that is kept in.
 var ownOnly = []string{
 	"IPv4: no", "IPv4 datagram: no", "IPv6: no", "netlink: no",
+	"a pair of IPv4: no", "clone into a namespace: no", "clone3: no", "unshare: no", "setns: no",
 	"io_uring: no", "shared memory: no", "message queue: no", "a semaphore: no",
 	"its own abstract socket: yes", "the abstract socket of another: no",
 	"the socket of the spec: yes", "the gateway: yes",
@@ -113,6 +116,9 @@ func TestRun_APluginStartsAsOnAPC(t *testing.T) {
 func TestRun_NothingOfOneStartIsLeftForTheNext(t *testing.T) {
 	t.Parallel()
 	p := newPod(t)
+	work := filepath.Join(p.files, "work")
+	require.NoError(t, os.Chmod(work, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(work, "kept"), nil, 0o600))
 	p.start()
 	for range 2 {
 		plugin, err := p.run(p.order("temporary"))
@@ -120,6 +126,10 @@ func TestRun_NothingOfOneStartIsLeftForTheNext(t *testing.T) {
 		assert.Equal(t, []string{"0 <nil>"}, plugin.rest())
 		p.nextEnd()
 	}
+	info, err := os.Stat(work)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o750), info.Mode().Perm(), "a link out of /tmp was followed")
+	assert.FileExists(t, filepath.Join(work, "kept"))
 }
 
 func TestRun_AStoppedPluginIsEndedWithItsChildren(t *testing.T) {
@@ -205,14 +215,217 @@ func TestRun_NobodyTakesThePlaceOfTheWrapper(t *testing.T) {
 	t.Parallel()
 	p := newPod(t)
 	p.start()
-	order := p.order("pretend")
+	stale, err := os.ReadFile(filepath.Join(p.wrappers, "hands", cluster.TokenName))
+	require.NoError(t, err)
+	order := p.order("pretend", "not-"+string(stale))
 	plugin, err := p.run(order)
 	require.NoError(t, err)
+	for _, want := range []string{"token: false", "mode: false", "answered: false"} {
+		require.Equal(t, want, plugin.line())
+	}
 
-	assert.True(t, strings.HasPrefix(plugin.line(), "closed "))
-	assert.Len(t, p.service.Plugins(), 1)
+	// The wrapper and its plugin race for the next launcher.
+	require.NoError(t, p.service.Close())
+	time.Sleep(300 * time.Millisecond)
+	p.startLauncher()
+	require.Len(t, p.service.Plugins(), 1)
 	ended := p.service.EndPlugin(&launcherv1alpha1.EndPlugin{Plugin: "hands", Instance: order.GetInstance()})
 	assert.EqualValues(t, unix.SIGKILL, ended.GetEnd().GetSignal())
+	assert.Empty(t, plugin.rest(), "it was said to have ended, and did not")
+	plugin, err = p.run(p.order("wait"))
+	require.NoError(t, err)
+	assert.Equal(t, "ready", plugin.line())
+}
+
+func TestNewService_AnswersNobodyWithTheTokenOfAnEarlierStart(t *testing.T) {
+	t.Parallel()
+	p := newPod(t)
+	folder := filepath.Join(p.wrappers, "hands")
+	answered := func(token string) bool {
+		conn, err := net.Dial("unix", filepath.Join(folder, cluster.SocketName))
+		require.NoError(t, err)
+		defer conn.Close()
+		require.NoError(t, conn.SetReadDeadline(time.Now().Add(patience)))
+		require.NoError(t, frame.Write(conn, &launcherv1alpha1.WrapperToLauncher{Message: &launcherv1alpha1.WrapperToLauncher_Hello{
+			Hello: &launcherv1alpha1.WrapperHello{Plugin: "hands", Token: token},
+		}}))
+		answer := &launcherv1alpha1.LauncherToWrapper{}
+		return frame.Read(conn, answer) == nil && answer.GetWelcome() != nil
+	}
+	token := func() string {
+		content, err := os.ReadFile(filepath.Join(folder, cluster.TokenName))
+		require.NoError(t, err)
+		return string(content)
+	}
+	p.startLauncher()
+	first := token()
+	assert.False(t, answered(""))
+	assert.True(t, answered(first))
+	require.NoError(t, p.service.Close())
+
+	p.startLauncher()
+	assert.False(t, answered(first))
+	assert.True(t, answered(token()))
+}
+
+func TestRun_EndsWhatNoLauncherCanEnd(t *testing.T) {
+	t.Parallel()
+	// Each is what the wrapper finds in place of a launcher that answers.
+	listen := func(t *testing.T, p *pod, serve func(net.Conn)) string {
+		path := filepath.Join(p.wrappers, "hands", cluster.SocketName)
+		listener, err := net.Listen("unix", path)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = listener.Close() })
+		go func() {
+			for {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				serve(conn)
+			}
+		}()
+		return path
+	}
+	silent := func(net.Conn) {}
+	for name, block := range map[string]func(*testing.T, *pod){
+		"a socket that it may not open": func(t *testing.T, p *pod) { require.NoError(t, os.Chmod(listen(t, p, silent), 0)) },
+		"a token that it may not read": func(t *testing.T, p *pod) {
+			listen(t, p, silent)
+			require.NoError(t, os.Chmod(filepath.Join(p.wrappers, "hands", cluster.TokenName), 0))
+		},
+		"who listens says nothing":   func(t *testing.T, p *pod) { listen(t, p, silent) },
+		"who listens closes at once": func(t *testing.T, p *pod) { listen(t, p, func(conn net.Conn) { _ = conn.Close() }) },
+		"who listens closes a bit later": func(t *testing.T, p *pod) {
+			listen(t, p, func(conn net.Conn) { time.AfterFunc(1500*time.Millisecond, func() { _ = conn.Close() }) })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := newPod(t)
+			p.flags = append(p.flags, "--shut-out", "1s")
+			p.start()
+			plugin, err := p.run(p.order("wait"))
+			require.NoError(t, err)
+			require.Equal(t, "ready", plugin.line())
+
+			require.NoError(t, p.service.Close())
+			block(t, p)
+
+			assert.Empty(t, plugin.rest())
+			require.Error(t, p.container.Wait())
+			assert.Contains(t, p.said.String(), "does not answer")
+		})
+	}
+	for name, leave := range map[string]func(*testing.T, *pod){
+		"no launcher": func(*testing.T, *pod) {},
+		"a launcher that was killed": func(t *testing.T, p *pod) {
+			path := filepath.Join(p.wrappers, "hands", cluster.SocketName)
+			listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+			require.NoError(t, err)
+			listener.SetUnlinkOnClose(false)
+			require.NoError(t, listener.Close())
+			require.FileExists(t, path)
+		},
+	} {
+		t.Run(name+" is waited for", func(t *testing.T) {
+			t.Parallel()
+			p := newPod(t)
+			p.flags = append(p.flags, "--shut-out", "1s")
+			p.start()
+			order := p.order("wait")
+			plugin, err := p.run(order)
+			require.NoError(t, err)
+			require.Equal(t, "ready", plugin.line())
+
+			require.NoError(t, p.service.Close())
+			leave(t, p)
+			time.Sleep(3 * time.Second)
+
+			p.startLauncher()
+			require.Len(t, p.service.Plugins(), 1)
+			assert.Equal(t, order.GetInstance(), p.service.Plugins()[0].GetInstance())
+		})
+	}
+}
+
+func TestRun_KeepsItsMemoryAndGivesNoRights(t *testing.T) {
+	t.Parallel()
+	p := newPod(t)
+	p.options = []string{"--cap-add", "CAP_NET_BIND_SERVICE"}
+	says := func(answer bool) []string {
+		var out []string
+		for _, what := range []string{"the first process is open to its user", "CapPrm has rights", "CapEff has rights", "CapAmb has rights"} {
+			out = append(out, fmt.Sprintf("%s: %t <nil>", what, answer))
+		}
+		return out
+	}
+	bare := p.command("probe", "guarded")
+	bare.Env = append(os.Environ(), "PROBE_OUTPUT=1")
+	bare.Stdout = nil
+	out, _ := bare.Output()
+	require.Equal(t, says(true), strings.Split(strings.TrimSpace(string(out)), "\n"), "without the wrapper")
+
+	p.start()
+	plugin, err := p.run(p.order("guarded"))
+	require.NoError(t, err)
+	assert.Equal(t, says(false), plugin.rest())
+}
+
+func TestRun_IsNotForRoot(t *testing.T) {
+	t.Parallel()
+	p := newPod(t)
+	p.options = []string{"--uid", "0"}
+	p.startContainer()
+
+	require.Error(t, p.container.Wait())
+	assert.Contains(t, p.said.String(), "as root")
+}
+
+func TestRun_RefusesAContainerThatHoldsMoreThanTheSpecGives(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		change func(*testing.T, *pod, *launcherv1alpha1.StartPlugin)
+		want   string
+	}{
+		"a folder to read, mounted for writing": {func(_ *testing.T, p *pod, _ *launcherv1alpha1.StartPlugin) {
+			p.options = []string{"--bind", filepath.Join(p.files, "read"), readPath}
+		}, readPath + " is to be read only"},
+		"a mount for writing in a folder to read": {func(t *testing.T, p *pod, _ *launcherv1alpha1.StartPlugin) {
+			require.NoError(t, os.Mkdir(filepath.Join(p.files, "read", "a part"), 0o700))
+			p.options = []string{"--bind", filepath.Join(p.files, "other"), readPath + "/a part"}
+		}, readPath + "/a part is to be read only"},
+		"the launcher's folder, mounted for writing": {func(_ *testing.T, p *pod, _ *launcherv1alpha1.StartPlugin) {
+			p.options = []string{"--bind", filepath.Join(p.wrappers, "hands"), launcherAt}
+		}, launcherAt + " is to be read only"},
+		"a gateway without hosts": {func(_ *testing.T, _ *pod, s *launcherv1alpha1.StartPlugin) {
+			s.Box.Hosts = nil
+		}, "names no host"},
+		"a socket that is not named": {func(_ *testing.T, _ *pod, s *launcherv1alpha1.StartPlugin) {
+			s.Box.Sockets = nil
+		}, "does not name node"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := newPod(t)
+			order := p.order("wait")
+			test.change(t, p, order)
+			p.start()
+			_, err := p.run(order)
+			require.ErrorContains(t, err, test.want)
+		})
+	}
+
+	// What is mounted for writing in a folder to read is the spec's when the spec says so.
+	p := newPod(t)
+	require.NoError(t, os.Mkdir(filepath.Join(p.files, "read", "part"), 0o700))
+	p.options = []string{"--bind", filepath.Join(p.files, "other"), readPath + "/part"}
+	p.start()
+	order := p.order("wait")
+	order.Box.Folders = append(order.Box.Folders, &corev1alpha1.Folder{Target: readPath + "/part", Writable: true})
+	plugin, err := p.run(order)
+	require.NoError(t, err)
+	assert.Equal(t, "ready", plugin.line())
 }
 
 func TestRun_AContainerThatIsToStopEndsItsPlugin(t *testing.T) {

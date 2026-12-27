@@ -59,7 +59,7 @@ func Filter(allowed, also []uint32) ([]unix.SockFilter, error) {
 	out = append(out,
 		unix.SockFilter{Code: equal, K: unix.SYS_PRLIMIT64, Jf: 4}, unix.SockFilter{Code: load, K: first},
 		unix.SockFilter{Code: equal, K: 0, Jf: 1}, allow, refuse(unix.EPERM))
-	out = append(out, unix.SockFilter{Code: equal, K: unix.SYS_SOCKET, Jt: 1}, allow, unix.SockFilter{Code: load, K: first})
+	out = append(out, unix.SockFilter{Code: equal, K: unix.SYS_SOCKET, Jt: 2}, unix.SockFilter{Code: equal, K: unix.SYS_SOCKETPAIR, Jt: 1}, allow, unix.SockFilter{Code: load, K: first})
 	for _, family := range allowed {
 		out = append(out, unix.SockFilter{Code: equal, K: family, Jf: 1}, allow)
 	}

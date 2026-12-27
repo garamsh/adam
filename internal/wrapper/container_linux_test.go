@@ -2,8 +2,10 @@ package wrapper_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -50,7 +52,9 @@ type pod struct {
 	// options are more of bubblewrap's.
 	options []string
 	extra   []*os.File
-	starts  int
+	// said is what the container wrote. It is whole when the container ended.
+	said   bytes.Buffer
+	starts int
 }
 
 // PluginEnded takes an event.
@@ -101,16 +105,20 @@ func (p *pod) command(arguments ...string) *exec.Cmd {
 		}
 	}
 	options = append(options, "--proc", "/proc", "--dev", "/dev", "--bind", "/dev/shm", "/dev/shm", "--tmpfs", "/tmp",
-		"--ro-bind", self, programPath, "--bind", filepath.Join(p.wrappers, "hands"), launcherAt)
+		"--ro-bind", self, programPath, "--ro-bind", filepath.Join(p.wrappers, "hands"), launcherAt)
 	for name, target := range map[string]string{
 		"keys": filepath.Dir(keyPath), "ca": filepath.Dir(caPath), "gateway": filepath.Dir(gatewayPath), "sockets": "/run/adam/sockets",
 		"work": workPath, "read": readPath, "other": otherPath,
 	} {
-		options = append(options, "--bind", filepath.Join(p.files, name), target)
+		bind := "--ro-bind"
+		if target == workPath || target == otherPath {
+			bind = "--bind"
+		}
+		options = append(options, bind, filepath.Join(p.files, name), target)
 	}
 	options = append(append(append(options, p.options...), "--", programPath), arguments...)
 	cmd := exec.Command("bwrap", options...)
-	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	cmd.Stdout, cmd.Stderr = os.Stderr, io.MultiWriter(os.Stderr, &p.said)
 	cmd.ExtraFiles = p.extra
 	return cmd
 }

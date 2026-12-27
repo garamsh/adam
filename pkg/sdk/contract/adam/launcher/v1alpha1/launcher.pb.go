@@ -2489,6 +2489,7 @@ type LauncherToWrapper struct {
 	//
 	//	*LauncherToWrapper_StartPlugin
 	//	*LauncherToWrapper_EndPlugin
+	//	*LauncherToWrapper_Welcome_
 	Request       isLauncherToWrapper_Request `protobuf_oneof:"request"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2556,6 +2557,15 @@ func (x *LauncherToWrapper) GetEndPlugin() *EndPlugin {
 	return nil
 }
 
+func (x *LauncherToWrapper) GetWelcome() *LauncherToWrapper_Welcome {
+	if x != nil {
+		if x, ok := x.Request.(*LauncherToWrapper_Welcome_); ok {
+			return x.Welcome
+		}
+	}
+	return nil
+}
+
 type isLauncherToWrapper_Request interface {
 	isLauncherToWrapper_Request()
 }
@@ -2571,9 +2581,17 @@ type LauncherToWrapper_EndPlugin struct {
 	EndPlugin *EndPlugin `protobuf:"bytes,3,opt,name=end_plugin,json=endPlugin,proto3,oneof"`
 }
 
+type LauncherToWrapper_Welcome_ struct {
+	// The answer to WrapperHello, and before it nothing else is said. A wrapper that gets no answer
+	// for 30 s, though somebody listens or the socket cannot be opened, ends its plugin and itself.
+	Welcome *LauncherToWrapper_Welcome `protobuf:"bytes,4,opt,name=welcome,proto3,oneof"`
+}
+
 func (*LauncherToWrapper_StartPlugin) isLauncherToWrapper_Request() {}
 
 func (*LauncherToWrapper_EndPlugin) isLauncherToWrapper_Request() {}
+
+func (*LauncherToWrapper_Welcome_) isLauncherToWrapper_Request() {}
 
 // The wrapper of a plugin container to the launcher.
 type WrapperToLauncher struct {
@@ -2709,7 +2727,10 @@ type WrapperHello struct {
 	// The plugin of its container.
 	Plugin string `protobuf:"bytes,1,opt,name=plugin,proto3" json:"plugin,omitempty"`
 	// The plugin that still runs, if one does.
-	Running       *RunningPlugin `protobuf:"bytes,2,opt,name=running,proto3" json:"running,omitempty"`
+	Running *RunningPlugin `protobuf:"bytes,2,opt,name=running,proto3" json:"running,omitempty"`
+	// What the file `token` beside the socket holds. Each start of the launcher writes another before it
+	// listens, and closes a connection that does not say it. The plugin cannot open the file.
+	Token         string `protobuf:"bytes,3,opt,name=token,proto3" json:"token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2756,6 +2777,49 @@ func (x *WrapperHello) GetRunning() *RunningPlugin {
 		return x.Running
 	}
 	return nil
+}
+
+func (x *WrapperHello) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+type LauncherToWrapper_Welcome struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LauncherToWrapper_Welcome) Reset() {
+	*x = LauncherToWrapper_Welcome{}
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LauncherToWrapper_Welcome) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LauncherToWrapper_Welcome) ProtoMessage() {}
+
+func (x *LauncherToWrapper_Welcome) ProtoReflect() protoreflect.Message {
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LauncherToWrapper_Welcome.ProtoReflect.Descriptor instead.
+func (*LauncherToWrapper_Welcome) Descriptor() ([]byte, []int) {
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{33, 0}
 }
 
 var File_adam_launcher_v1alpha1_launcher_proto protoreflect.FileDescriptor
@@ -2913,12 +2977,14 @@ const file_adam_launcher_v1alpha1_launcher_proto_rawDesc = "" +
 	"\tListBoxes\"D\n" +
 	"\n" +
 	"BoxListing\x126\n" +
-	"\x05boxes\x18\x01 \x03(\v2 .adam.launcher.v1alpha1.BoxStateR\x05boxes\"\xbc\x01\n" +
+	"\x05boxes\x18\x01 \x03(\v2 .adam.launcher.v1alpha1.BoxStateR\x05boxes\"\x96\x02\n" +
 	"\x11LauncherToWrapper\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12H\n" +
 	"\fstart_plugin\x18\x02 \x01(\v2#.adam.launcher.v1alpha1.StartPluginH\x00R\vstartPlugin\x12B\n" +
 	"\n" +
-	"end_plugin\x18\x03 \x01(\v2!.adam.launcher.v1alpha1.EndPluginH\x00R\tendPluginB\t\n" +
+	"end_plugin\x18\x03 \x01(\v2!.adam.launcher.v1alpha1.EndPluginH\x00R\tendPlugin\x12M\n" +
+	"\awelcome\x18\x04 \x01(\v21.adam.launcher.v1alpha1.LauncherToWrapper.WelcomeH\x00R\awelcome\x1a\t\n" +
+	"\aWelcomeB\t\n" +
 	"\arequest\"\xe0\x02\n" +
 	"\x11WrapperToLauncher\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12<\n" +
@@ -2926,10 +2992,11 @@ const file_adam_launcher_v1alpha1_launcher_proto_rawDesc = "" +
 	"\x0eplugin_started\x18\x03 \x01(\v2%.adam.launcher.v1alpha1.PluginStartedH\x00R\rpluginStarted\x12X\n" +
 	"\x12plugin_not_started\x18\x04 \x01(\v2(.adam.launcher.v1alpha1.PluginNotStartedH\x00R\x10pluginNotStarted\x12H\n" +
 	"\fplugin_ended\x18\x05 \x01(\v2#.adam.launcher.v1alpha1.PluginEndedH\x00R\vpluginEndedB\t\n" +
-	"\amessage\"g\n" +
+	"\amessage\"}\n" +
 	"\fWrapperHello\x12\x16\n" +
 	"\x06plugin\x18\x01 \x01(\tR\x06plugin\x12?\n" +
-	"\arunning\x18\x02 \x01(\v2%.adam.launcher.v1alpha1.RunningPluginR\arunning*\xce\x01\n" +
+	"\arunning\x18\x02 \x01(\v2%.adam.launcher.v1alpha1.RunningPluginR\arunning\x12\x14\n" +
+	"\x05token\x18\x03 \x01(\tR\x05token*\xce\x01\n" +
 	"\x0fNotStartedCause\x12!\n" +
 	"\x1dNOT_STARTED_CAUSE_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17NOT_STARTED_CAUSE_ASKED\x10\x01\x12\x1f\n" +
@@ -2952,53 +3019,54 @@ func file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP() []byte {
 }
 
 var file_adam_launcher_v1alpha1_launcher_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_adam_launcher_v1alpha1_launcher_proto_msgTypes = make([]protoimpl.MessageInfo, 37)
+var file_adam_launcher_v1alpha1_launcher_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
 var file_adam_launcher_v1alpha1_launcher_proto_goTypes = []any{
-	(NotStartedCause)(0),        // 0: adam.launcher.v1alpha1.NotStartedCause
-	(*CoreToLauncher)(nil),      // 1: adam.launcher.v1alpha1.CoreToLauncher
-	(*LauncherToCore)(nil),      // 2: adam.launcher.v1alpha1.LauncherToCore
-	(*StartPlugin)(nil),         // 3: adam.launcher.v1alpha1.StartPlugin
-	(*PluginStarted)(nil),       // 4: adam.launcher.v1alpha1.PluginStarted
-	(*PluginNotStarted)(nil),    // 5: adam.launcher.v1alpha1.PluginNotStarted
-	(*EndPlugin)(nil),           // 6: adam.launcher.v1alpha1.EndPlugin
-	(*PluginEnded)(nil),         // 7: adam.launcher.v1alpha1.PluginEnded
-	(*List)(nil),                // 8: adam.launcher.v1alpha1.List
-	(*Listing)(nil),             // 9: adam.launcher.v1alpha1.Listing
-	(*RunningPlugin)(nil),       // 10: adam.launcher.v1alpha1.RunningPlugin
-	(*CheckUnit)(nil),           // 11: adam.launcher.v1alpha1.CheckUnit
-	(*UnitGone)(nil),            // 12: adam.launcher.v1alpha1.UnitGone
-	(*UnitChecked)(nil),         // 13: adam.launcher.v1alpha1.UnitChecked
-	(*SandboxToLauncher)(nil),   // 14: adam.launcher.v1alpha1.SandboxToLauncher
-	(*LauncherToSandbox)(nil),   // 15: adam.launcher.v1alpha1.LauncherToSandbox
-	(*GetUnit)(nil),             // 16: adam.launcher.v1alpha1.GetUnit
-	(*Unit)(nil),                // 17: adam.launcher.v1alpha1.Unit
-	(*UnitFolder)(nil),          // 18: adam.launcher.v1alpha1.UnitFolder
-	(*BoxName)(nil),             // 19: adam.launcher.v1alpha1.BoxName
-	(*OpenBox)(nil),             // 20: adam.launcher.v1alpha1.OpenBox
-	(*BoxOpened)(nil),           // 21: adam.launcher.v1alpha1.BoxOpened
-	(*BoxExists)(nil),           // 22: adam.launcher.v1alpha1.BoxExists
-	(*BoxNotOpened)(nil),        // 23: adam.launcher.v1alpha1.BoxNotOpened
-	(*LookAtBox)(nil),           // 24: adam.launcher.v1alpha1.LookAtBox
-	(*BoxState)(nil),            // 25: adam.launcher.v1alpha1.BoxState
-	(*BoxWaiting)(nil),          // 26: adam.launcher.v1alpha1.BoxWaiting
-	(*BoxRunning)(nil),          // 27: adam.launcher.v1alpha1.BoxRunning
-	(*BoxNotStarted)(nil),       // 28: adam.launcher.v1alpha1.BoxNotStarted
-	(*SignalBox)(nil),           // 29: adam.launcher.v1alpha1.SignalBox
-	(*ForgetBox)(nil),           // 30: adam.launcher.v1alpha1.ForgetBox
-	(*BoxForgotten)(nil),        // 31: adam.launcher.v1alpha1.BoxForgotten
-	(*ListBoxes)(nil),           // 32: adam.launcher.v1alpha1.ListBoxes
-	(*BoxListing)(nil),          // 33: adam.launcher.v1alpha1.BoxListing
-	(*LauncherToWrapper)(nil),   // 34: adam.launcher.v1alpha1.LauncherToWrapper
-	(*WrapperToLauncher)(nil),   // 35: adam.launcher.v1alpha1.WrapperToLauncher
-	(*WrapperHello)(nil),        // 36: adam.launcher.v1alpha1.WrapperHello
-	nil,                         // 37: adam.launcher.v1alpha1.OpenBox.EnvironmentEntry
-	(*v1alpha1.Program)(nil),    // 38: adam.core.v1alpha1.Program
-	(*v1alpha11.StartInfo)(nil), // 39: adam.plugin.v1alpha1.StartInfo
-	(*v1alpha1.Box)(nil),        // 40: adam.core.v1alpha1.Box
-	(*v1alpha1.ProcessEnd)(nil), // 41: adam.core.v1alpha1.ProcessEnd
-	(v1alpha11.Reach)(0),        // 42: adam.plugin.v1alpha1.Reach
-	(*v1alpha1.Identity)(nil),   // 43: adam.core.v1alpha1.Identity
-	(*durationpb.Duration)(nil), // 44: google.protobuf.Duration
+	(NotStartedCause)(0),              // 0: adam.launcher.v1alpha1.NotStartedCause
+	(*CoreToLauncher)(nil),            // 1: adam.launcher.v1alpha1.CoreToLauncher
+	(*LauncherToCore)(nil),            // 2: adam.launcher.v1alpha1.LauncherToCore
+	(*StartPlugin)(nil),               // 3: adam.launcher.v1alpha1.StartPlugin
+	(*PluginStarted)(nil),             // 4: adam.launcher.v1alpha1.PluginStarted
+	(*PluginNotStarted)(nil),          // 5: adam.launcher.v1alpha1.PluginNotStarted
+	(*EndPlugin)(nil),                 // 6: adam.launcher.v1alpha1.EndPlugin
+	(*PluginEnded)(nil),               // 7: adam.launcher.v1alpha1.PluginEnded
+	(*List)(nil),                      // 8: adam.launcher.v1alpha1.List
+	(*Listing)(nil),                   // 9: adam.launcher.v1alpha1.Listing
+	(*RunningPlugin)(nil),             // 10: adam.launcher.v1alpha1.RunningPlugin
+	(*CheckUnit)(nil),                 // 11: adam.launcher.v1alpha1.CheckUnit
+	(*UnitGone)(nil),                  // 12: adam.launcher.v1alpha1.UnitGone
+	(*UnitChecked)(nil),               // 13: adam.launcher.v1alpha1.UnitChecked
+	(*SandboxToLauncher)(nil),         // 14: adam.launcher.v1alpha1.SandboxToLauncher
+	(*LauncherToSandbox)(nil),         // 15: adam.launcher.v1alpha1.LauncherToSandbox
+	(*GetUnit)(nil),                   // 16: adam.launcher.v1alpha1.GetUnit
+	(*Unit)(nil),                      // 17: adam.launcher.v1alpha1.Unit
+	(*UnitFolder)(nil),                // 18: adam.launcher.v1alpha1.UnitFolder
+	(*BoxName)(nil),                   // 19: adam.launcher.v1alpha1.BoxName
+	(*OpenBox)(nil),                   // 20: adam.launcher.v1alpha1.OpenBox
+	(*BoxOpened)(nil),                 // 21: adam.launcher.v1alpha1.BoxOpened
+	(*BoxExists)(nil),                 // 22: adam.launcher.v1alpha1.BoxExists
+	(*BoxNotOpened)(nil),              // 23: adam.launcher.v1alpha1.BoxNotOpened
+	(*LookAtBox)(nil),                 // 24: adam.launcher.v1alpha1.LookAtBox
+	(*BoxState)(nil),                  // 25: adam.launcher.v1alpha1.BoxState
+	(*BoxWaiting)(nil),                // 26: adam.launcher.v1alpha1.BoxWaiting
+	(*BoxRunning)(nil),                // 27: adam.launcher.v1alpha1.BoxRunning
+	(*BoxNotStarted)(nil),             // 28: adam.launcher.v1alpha1.BoxNotStarted
+	(*SignalBox)(nil),                 // 29: adam.launcher.v1alpha1.SignalBox
+	(*ForgetBox)(nil),                 // 30: adam.launcher.v1alpha1.ForgetBox
+	(*BoxForgotten)(nil),              // 31: adam.launcher.v1alpha1.BoxForgotten
+	(*ListBoxes)(nil),                 // 32: adam.launcher.v1alpha1.ListBoxes
+	(*BoxListing)(nil),                // 33: adam.launcher.v1alpha1.BoxListing
+	(*LauncherToWrapper)(nil),         // 34: adam.launcher.v1alpha1.LauncherToWrapper
+	(*WrapperToLauncher)(nil),         // 35: adam.launcher.v1alpha1.WrapperToLauncher
+	(*WrapperHello)(nil),              // 36: adam.launcher.v1alpha1.WrapperHello
+	nil,                               // 37: adam.launcher.v1alpha1.OpenBox.EnvironmentEntry
+	(*LauncherToWrapper_Welcome)(nil), // 38: adam.launcher.v1alpha1.LauncherToWrapper.Welcome
+	(*v1alpha1.Program)(nil),          // 39: adam.core.v1alpha1.Program
+	(*v1alpha11.StartInfo)(nil),       // 40: adam.plugin.v1alpha1.StartInfo
+	(*v1alpha1.Box)(nil),              // 41: adam.core.v1alpha1.Box
+	(*v1alpha1.ProcessEnd)(nil),       // 42: adam.core.v1alpha1.ProcessEnd
+	(v1alpha11.Reach)(0),              // 43: adam.plugin.v1alpha1.Reach
+	(*v1alpha1.Identity)(nil),         // 44: adam.core.v1alpha1.Identity
+	(*durationpb.Duration)(nil),       // 45: google.protobuf.Duration
 }
 var file_adam_launcher_v1alpha1_launcher_proto_depIdxs = []int32{
 	3,  // 0: adam.launcher.v1alpha1.CoreToLauncher.start_plugin:type_name -> adam.launcher.v1alpha1.StartPlugin
@@ -3011,13 +3079,13 @@ var file_adam_launcher_v1alpha1_launcher_proto_depIdxs = []int32{
 	7,  // 7: adam.launcher.v1alpha1.LauncherToCore.plugin_ended:type_name -> adam.launcher.v1alpha1.PluginEnded
 	9,  // 8: adam.launcher.v1alpha1.LauncherToCore.listing:type_name -> adam.launcher.v1alpha1.Listing
 	13, // 9: adam.launcher.v1alpha1.LauncherToCore.unit_checked:type_name -> adam.launcher.v1alpha1.UnitChecked
-	38, // 10: adam.launcher.v1alpha1.StartPlugin.program:type_name -> adam.core.v1alpha1.Program
-	39, // 11: adam.launcher.v1alpha1.StartPlugin.info:type_name -> adam.plugin.v1alpha1.StartInfo
-	40, // 12: adam.launcher.v1alpha1.StartPlugin.box:type_name -> adam.core.v1alpha1.Box
-	40, // 13: adam.launcher.v1alpha1.StartPlugin.command_box:type_name -> adam.core.v1alpha1.Box
-	41, // 14: adam.launcher.v1alpha1.PluginEnded.end:type_name -> adam.core.v1alpha1.ProcessEnd
+	39, // 10: adam.launcher.v1alpha1.StartPlugin.program:type_name -> adam.core.v1alpha1.Program
+	40, // 11: adam.launcher.v1alpha1.StartPlugin.info:type_name -> adam.plugin.v1alpha1.StartInfo
+	41, // 12: adam.launcher.v1alpha1.StartPlugin.box:type_name -> adam.core.v1alpha1.Box
+	41, // 13: adam.launcher.v1alpha1.StartPlugin.command_box:type_name -> adam.core.v1alpha1.Box
+	42, // 14: adam.launcher.v1alpha1.PluginEnded.end:type_name -> adam.core.v1alpha1.ProcessEnd
 	10, // 15: adam.launcher.v1alpha1.Listing.plugins:type_name -> adam.launcher.v1alpha1.RunningPlugin
-	42, // 16: adam.launcher.v1alpha1.CheckUnit.reach:type_name -> adam.plugin.v1alpha1.Reach
+	43, // 16: adam.launcher.v1alpha1.CheckUnit.reach:type_name -> adam.plugin.v1alpha1.Reach
 	16, // 17: adam.launcher.v1alpha1.SandboxToLauncher.get_unit:type_name -> adam.launcher.v1alpha1.GetUnit
 	20, // 18: adam.launcher.v1alpha1.SandboxToLauncher.open_box:type_name -> adam.launcher.v1alpha1.OpenBox
 	24, // 19: adam.launcher.v1alpha1.SandboxToLauncher.look_at_box:type_name -> adam.launcher.v1alpha1.LookAtBox
@@ -3031,18 +3099,18 @@ var file_adam_launcher_v1alpha1_launcher_proto_depIdxs = []int32{
 	25, // 27: adam.launcher.v1alpha1.LauncherToSandbox.box_state:type_name -> adam.launcher.v1alpha1.BoxState
 	31, // 28: adam.launcher.v1alpha1.LauncherToSandbox.box_forgotten:type_name -> adam.launcher.v1alpha1.BoxForgotten
 	33, // 29: adam.launcher.v1alpha1.LauncherToSandbox.box_listing:type_name -> adam.launcher.v1alpha1.BoxListing
-	43, // 30: adam.launcher.v1alpha1.Unit.identity:type_name -> adam.core.v1alpha1.Identity
+	44, // 30: adam.launcher.v1alpha1.Unit.identity:type_name -> adam.core.v1alpha1.Identity
 	18, // 31: adam.launcher.v1alpha1.Unit.folders:type_name -> adam.launcher.v1alpha1.UnitFolder
 	19, // 32: adam.launcher.v1alpha1.OpenBox.name:type_name -> adam.launcher.v1alpha1.BoxName
 	37, // 33: adam.launcher.v1alpha1.OpenBox.environment:type_name -> adam.launcher.v1alpha1.OpenBox.EnvironmentEntry
-	44, // 34: adam.launcher.v1alpha1.OpenBox.start_within:type_name -> google.protobuf.Duration
+	45, // 34: adam.launcher.v1alpha1.OpenBox.start_within:type_name -> google.protobuf.Duration
 	19, // 35: adam.launcher.v1alpha1.BoxOpened.name:type_name -> adam.launcher.v1alpha1.BoxName
 	19, // 36: adam.launcher.v1alpha1.BoxExists.name:type_name -> adam.launcher.v1alpha1.BoxName
 	19, // 37: adam.launcher.v1alpha1.BoxNotOpened.name:type_name -> adam.launcher.v1alpha1.BoxName
 	19, // 38: adam.launcher.v1alpha1.LookAtBox.name:type_name -> adam.launcher.v1alpha1.BoxName
 	19, // 39: adam.launcher.v1alpha1.BoxState.name:type_name -> adam.launcher.v1alpha1.BoxName
 	27, // 40: adam.launcher.v1alpha1.BoxState.running:type_name -> adam.launcher.v1alpha1.BoxRunning
-	41, // 41: adam.launcher.v1alpha1.BoxState.ended:type_name -> adam.core.v1alpha1.ProcessEnd
+	42, // 41: adam.launcher.v1alpha1.BoxState.ended:type_name -> adam.core.v1alpha1.ProcessEnd
 	28, // 42: adam.launcher.v1alpha1.BoxState.not_started:type_name -> adam.launcher.v1alpha1.BoxNotStarted
 	26, // 43: adam.launcher.v1alpha1.BoxState.waiting:type_name -> adam.launcher.v1alpha1.BoxWaiting
 	0,  // 44: adam.launcher.v1alpha1.BoxNotStarted.cause:type_name -> adam.launcher.v1alpha1.NotStartedCause
@@ -3050,16 +3118,17 @@ var file_adam_launcher_v1alpha1_launcher_proto_depIdxs = []int32{
 	25, // 46: adam.launcher.v1alpha1.BoxListing.boxes:type_name -> adam.launcher.v1alpha1.BoxState
 	3,  // 47: adam.launcher.v1alpha1.LauncherToWrapper.start_plugin:type_name -> adam.launcher.v1alpha1.StartPlugin
 	6,  // 48: adam.launcher.v1alpha1.LauncherToWrapper.end_plugin:type_name -> adam.launcher.v1alpha1.EndPlugin
-	36, // 49: adam.launcher.v1alpha1.WrapperToLauncher.hello:type_name -> adam.launcher.v1alpha1.WrapperHello
-	4,  // 50: adam.launcher.v1alpha1.WrapperToLauncher.plugin_started:type_name -> adam.launcher.v1alpha1.PluginStarted
-	5,  // 51: adam.launcher.v1alpha1.WrapperToLauncher.plugin_not_started:type_name -> adam.launcher.v1alpha1.PluginNotStarted
-	7,  // 52: adam.launcher.v1alpha1.WrapperToLauncher.plugin_ended:type_name -> adam.launcher.v1alpha1.PluginEnded
-	10, // 53: adam.launcher.v1alpha1.WrapperHello.running:type_name -> adam.launcher.v1alpha1.RunningPlugin
-	54, // [54:54] is the sub-list for method output_type
-	54, // [54:54] is the sub-list for method input_type
-	54, // [54:54] is the sub-list for extension type_name
-	54, // [54:54] is the sub-list for extension extendee
-	0,  // [0:54] is the sub-list for field type_name
+	38, // 49: adam.launcher.v1alpha1.LauncherToWrapper.welcome:type_name -> adam.launcher.v1alpha1.LauncherToWrapper.Welcome
+	36, // 50: adam.launcher.v1alpha1.WrapperToLauncher.hello:type_name -> adam.launcher.v1alpha1.WrapperHello
+	4,  // 51: adam.launcher.v1alpha1.WrapperToLauncher.plugin_started:type_name -> adam.launcher.v1alpha1.PluginStarted
+	5,  // 52: adam.launcher.v1alpha1.WrapperToLauncher.plugin_not_started:type_name -> adam.launcher.v1alpha1.PluginNotStarted
+	7,  // 53: adam.launcher.v1alpha1.WrapperToLauncher.plugin_ended:type_name -> adam.launcher.v1alpha1.PluginEnded
+	10, // 54: adam.launcher.v1alpha1.WrapperHello.running:type_name -> adam.launcher.v1alpha1.RunningPlugin
+	55, // [55:55] is the sub-list for method output_type
+	55, // [55:55] is the sub-list for method input_type
+	55, // [55:55] is the sub-list for extension type_name
+	55, // [55:55] is the sub-list for extension extendee
+	0,  // [0:55] is the sub-list for field type_name
 }
 
 func init() { file_adam_launcher_v1alpha1_launcher_proto_init() }
@@ -3107,6 +3176,7 @@ func file_adam_launcher_v1alpha1_launcher_proto_init() {
 	file_adam_launcher_v1alpha1_launcher_proto_msgTypes[33].OneofWrappers = []any{
 		(*LauncherToWrapper_StartPlugin)(nil),
 		(*LauncherToWrapper_EndPlugin)(nil),
+		(*LauncherToWrapper_Welcome_)(nil),
 	}
 	file_adam_launcher_v1alpha1_launcher_proto_msgTypes[34].OneofWrappers = []any{
 		(*WrapperToLauncher_Hello)(nil),
@@ -3120,7 +3190,7 @@ func file_adam_launcher_v1alpha1_launcher_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_launcher_v1alpha1_launcher_proto_rawDesc), len(file_adam_launcher_v1alpha1_launcher_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   37,
+			NumMessages:   38,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

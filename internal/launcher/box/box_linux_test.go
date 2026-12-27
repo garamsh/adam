@@ -442,9 +442,9 @@ func TestBox_MakesOnlySocketsThatItsWallsHold(t *testing.T) {
 	require.Equal(t, exited(0), s.wait(t).End)
 	want := ""
 	for _, family := range []int{unix.AF_UNIX, unix.AF_INET, unix.AF_INET6, unix.AF_NETLINK} {
-		want += fmt.Sprintln(family, false)
+		want += fmt.Sprintln(family, false, false)
 	}
-	assert.Equal(t, want+fmt.Sprintln(unix.AF_PACKET, true)+fmt.Sprintln(unix.AF_VSOCK, true)+"io_uring true\n", s.printed(t))
+	assert.Equal(t, want+fmt.Sprintln(unix.AF_PACKET, true, true)+fmt.Sprintln(unix.AF_VSOCK, true, true)+"io_uring true\n", s.printed(t))
 }
 
 func TestBox_TakesNoSystemCallOfAnotherArchitecture(t *testing.T) {
