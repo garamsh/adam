@@ -24,9 +24,11 @@ func (s *service) write(ctx context.Context, r *record, inputs []uint64, settled
 		return fmt.Errorf("encode a record: %w", err)
 	}
 	number := s.nextRecord
+	stopPoint(r, "before")
 	if err := s.store(ctx, data, &pluginv1.StateWrite{What: &pluginv1.StateWrite_Record{Record: number}}, inputs, settled); err != nil {
 		return err
 	}
+	stopPoint(r, "after")
 	s.nextRecord++
 	s.written = true
 	s.state.apply(number, r)
@@ -45,9 +47,11 @@ func (s *service) writeSnapshot(ctx context.Context) error {
 		return fmt.Errorf("encode the snapshot: %w", err)
 	}
 	head := &pluginv1.StateWrite{What: &pluginv1.StateWrite_SnapshotUpTo{SnapshotUpTo: s.nextRecord - 1}}
+	stopPoint(nil, "before")
 	if err := s.store(ctx, data, head, nil, nil); err != nil {
 		return err
 	}
+	stopPoint(nil, "after")
 	s.snapshotted = s.nextRecord - 1
 	return nil
 }
