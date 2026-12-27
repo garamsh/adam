@@ -2,7 +2,7 @@
 
 Governs what a plugin is: manifest, roles, the launcher, brains, memory and the languages they are written in.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`, and nothing speaks them yet.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`. Built so far is the plugin's side of the two sockets with the receiver's check, in `crates/adam-sdk` and `pkg/sdk`.
 
 ## Current decisions
 
@@ -45,7 +45,7 @@ What the core and the launcher say to each other is a protobuf contract of its o
 | signal, look at, forget a box | PC sandbox connection | by its name: signal its processes, with a word on why that is kept, so that a cancelled command is still known as such after a restart; running, ended with its exit status, not started, or unknown; delete what is kept of it |
 | may this unit be here | core | asked before a registration is answered, with where the unit acts, and again for every unit after each connection to the launcher; the launcher refuses one that acts on the machine outside a box beside a brain with a key |
 | a unit is gone | core | a unit that was allowed is not here any more, so that a brain with a key may start again. When the core's connection closes, the launcher forgets all units of the body; on a new one the core asks for each unit it has before it starts a plugin |
-| what is this unit | PC sandbox connection | the folder, its [identity](devices.md#registration) and where the outputs are |
+| what is this unit | PC sandbox connection | the folder, its [identity](devices.md#registration), where the outputs are, and each folder the boxes hold with whether they may change it |
 | list | core, PC sandbox connection | what runs, asked for after a restart of either side. The core also asks every 5 s, to see that the launcher answers |
 
 - **The core decides, the launcher does.** The core notices that a plugin hangs, by its heartbeat, and asks for its end; it also decides when to start it again. The launcher kills and reports.
@@ -67,7 +67,7 @@ The body has one folder on its machine, and [no box holds it](#the-bodys-folder)
 | a plugin | the launcher, or the wrapper when the launcher says so | what the spec says |
 
 - `<body folder>/launcher.sock` is the launcher's, `<body folder>/body.sock` is the core's for its callers, `<body folder>/core/` holds what the core keeps and `<body folder>/launcher/` what the launcher keeps. Either may start first, and each is started again when it ends.
-- **What a plugin inherits**: the main and the halt socket, already connected; an open file with its settings; and an open file with a model API's key where it has one. The numbers of the descriptors are in `proto/adam/plugin/v1alpha1/start.proto`. In a cluster the launcher hands the two sockets to the wrapper, so a plugin sees no difference.
+- **What a plugin inherits**: the main and the halt socket, already connected; an open file with its settings; and an open file with a model API's key, which is empty for a plugin without one. The numbers of the descriptors are in `proto/adam/plugin/v1alpha1/start.proto`. A plugin always gets all four, and one that misses any does not start: at a free number a program can find a file that its own runtime opened, and would take that for the key. In a cluster the launcher hands the two sockets to the wrapper, so a plugin sees no difference.
 - **What it finds by a path** in its box: its gateway socket, the launcher's for the PC sandbox connection, and the sockets its spec names. It connects to these many times, and again after the other side was started anew, which a descriptor cannot do. A socket that the other side made anew is another file, which a box that runs cannot get. So when there is a new socket at the place of one that the spec names, the launcher ends the plugin, and the core starts it again with the new one. A socket that is only gone ends nothing.
 - **To stop a body** and go on later, whoever started it sends `SIGTERM` to the core, which ends the plugins, and then to the launcher. A command that runs goes on, and its end is there at the next start. Who wants it stopped cancels or halts first.
 - A plugin whose main socket closes ends. So a core that starts again finds no old plugin that still works; it ends what is left and starts them anew.
@@ -141,12 +141,12 @@ The rule: what every event passes, and a connection that itself handles a stream
 
 | Part | Language | Why |
 |---|---|---|
-| Adam core, the plugin SDK's transport | Rust | every event passes it; no garbage collector, so its worst case is ours to control |
+| Adam core | Rust | every event passes it; no garbage collector, so its worst case is ours to control |
 | MICA connection; later the browser connection and any that carries frames or sound; the simulated arm and the fake sound devices | Rust | on the path of every frame, sample or target |
 | Rules checker | Rust | on the path of every checked action |
 | Brain plugins for LLM APIs, realtime APIs, Claude Code and Codex; the tool server connection; MCP and A2A edges | Go | they wait on the network, and libraries exist in Go |
 | Launcher, PC sandbox, approval checker, command line | Go | they start processes, pass text on or ask a person, and garam's PC sandbox to start from is in Go |
-| Plugin SDKs | Rust and Go; Python later | the transport and the receiver's check are written once, in Rust; Go and Python bind to them. Python because control and speech models live there |
+| Plugin SDKs | Rust and Go; Python later | each has its own small transport and receiver's check, and one file of cases (`pkg/sdk/receive/testdata/cases.json`) holds the checks to the same decisions. A Go binding to the Rust code would make every Go plugin need a Rust build and a C linker, for a frame reader and a check. Python because control and speech models live there |
 
 MICA's languages are in [its document](https://github.com/garamsh/mica/blob/dev/docs/architecture/target.md).
 

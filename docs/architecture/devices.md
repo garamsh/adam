@@ -2,7 +2,7 @@
 
 Governs devices, their kinds, the connections that join them and the numbers the core gives them.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`, and nothing speaks them yet.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`. Built so far is the receiver's check, in `crates/adam-sdk` and `pkg/sdk`, without the look whether a named observation is still the present one; no common kind of v0.1.0 needs an observation.
 
 ## Current decisions
 

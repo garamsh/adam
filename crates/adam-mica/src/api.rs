@@ -260,7 +260,9 @@ impl NodeApi {
             ]);
         let mut client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
-            .tcp_keepalive(Duration::from_secs(15));
+            .tcp_keepalive(Duration::from_secs(15))
+            // A redirected exec would run a second time.
+            .redirect(reqwest::redirect::Policy::none());
         if let Some(pem) = &endpoint.ca_pem {
             client = client.tls_certs_only([reqwest::Certificate::from_pem(pem)?]);
         }
@@ -316,17 +318,17 @@ impl NodeApi {
             .map_err(|_| ApiError::Unreachable("a short command did not end".into()))?
     }
 
-    /// A file's bytes, given piece by piece.
+    /// A file's bytes, given piece by piece. A large file takes long, so what is bounded is each
+    /// wait, not the whole call.
     pub async fn read(
         &self,
         path: &str,
         mut take: impl FnMut(Bytes) + Send,
     ) -> Result<(), ApiError> {
-        let request = self
-            .call(Method::GET, &["file"], &[("path", path)])
-            .timeout(CALL_TIMEOUT);
-        let mut response = accept(request.send().await?).await?;
-        while let Some(chunk) = response.chunk().await? {
+        let request = self.call(Method::GET, &["file"], &[("path", path)]);
+        let response = next(request.send()).await??;
+        let mut response = next(accept(response)).await??;
+        while let Some(chunk) = next(response.chunk()).await?? {
             take(chunk);
         }
         Ok(())
@@ -382,6 +384,12 @@ impl NodeApi {
         let found: Matches = accept(request.send().await?).await?.json().await?;
         Ok(found.matches.unwrap_or_default())
     }
+}
+
+async fn next<T>(part: impl Future<Output = T>) -> Result<T, ApiError> {
+    tokio::time::timeout(CALL_TIMEOUT, part)
+        .await
+        .map_err(|_| ApiError::Unreachable("an answer stopped".into()))
 }
 
 async fn accept(response: Response) -> Result<Response, ApiError> {
