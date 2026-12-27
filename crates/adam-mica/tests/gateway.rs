@@ -5,6 +5,8 @@
     reason = "this file serves the fake itself, so what starts it is unused"
 )]
 mod fake_node;
+#[path = "shared/scratch.rs"]
+mod scratch;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -74,7 +76,7 @@ fn settings(url: &str, socket: &Path, state: &Path) -> Settings {
 async fn every_call_goes_to_the_gateway_with_the_whole_address()
 -> Result<(), Box<dyn std::error::Error>> {
     // On a disk: the state folder may not be in memory. The socket's path has to be short.
-    let folder = tempfile::TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let folder = scratch::Scratch::new()?;
     let short = tempfile::tempdir()?;
     let socket = short.path().join("gateway");
     let asked = gateway(&socket, folder.path().to_owned())?;
@@ -220,7 +222,7 @@ fn cuttable(socket: &Path, folder: PathBuf) -> std::io::Result<Arc<Mutex<Vec<Abo
 async fn a_follow_through_the_gateway_goes_on_after_a_cut() -> Result<(), Box<dyn std::error::Error>>
 {
     // On a disk: the state folder may not be in memory.
-    let folder = tempfile::TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let folder = scratch::Scratch::new()?;
     let socket = tempfile::tempdir()?;
     let socket = socket.path().join("gateway");
     let open = cuttable(&socket, folder.path().to_owned())?;

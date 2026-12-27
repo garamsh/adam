@@ -1,6 +1,8 @@
 //! The `files` actions against a node API that runs them on this machine.
 
 mod fake_node;
+#[path = "shared/scratch.rs"]
+mod scratch;
 
 use std::error::Error;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
@@ -15,6 +17,7 @@ use adam_contract::files::v1alpha1::{EntryType, FailureReason, List, Read, Remov
 use adam_mica::api::{Endpoint, Exec, NodeApi};
 use adam_mica::files::{Error as FileError, MAX_CONTENT_BYTES};
 use adam_mica::{Computer, ConnectError, Settings};
+use scratch::Scratch;
 use sha2::{Digest as _, Sha256};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -24,12 +27,12 @@ type Test = Result<(), Box<dyn Error>>;
 struct Unit {
     computer: Computer,
     folder: PathBuf,
-    _keep: TempDir,
+    _keep: Scratch,
 }
 
 async fn unit() -> Result<Unit, Box<dyn Error>> {
     // On a disk: the connection refuses a state folder in memory, which `/tmp` often is.
-    let keep = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let keep = Scratch::new()?;
     let folder = keep.path().canonicalize()?;
     let endpoint = fake_node::start(&folder).await?;
     let state = format!("{}/.adam", folder.display());
@@ -646,7 +649,7 @@ async fn a_read_may_take_longer_than_one_wait() -> Test {
 
 /// A computer whose file actions stay in `given`, with `beside` outside it.
 async fn confined() -> Result<(Unit, PathBuf, PathBuf), Box<dyn Error>> {
-    let keep = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let keep = Scratch::new()?;
     let folder = keep.path().canonicalize()?;
     let (given, beside) = (folder.join("given"), folder.join("beside"));
     std::fs::create_dir(&given)?;
