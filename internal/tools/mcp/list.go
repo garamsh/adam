@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/protobuf/proto"
@@ -40,7 +41,7 @@ func listed(next sdk.MethodHandler) sdk.MethodHandler {
 		if err != nil || !ok || page == nil {
 			return result, err
 		}
-		page.TTLMs = 0
+		page.TTLMs, page.Meta = 0, nil
 		list, _ := ctx.Value(listingKey{}).(*listing)
 		params, _ := request.GetParams().(*sdk.ListToolsParams)
 		if list == nil || params == nil {
@@ -63,7 +64,7 @@ func listed(next sdk.MethodHandler) sdk.MethodHandler {
 				list.more++
 				continue
 			}
-			list.kept = append(list.kept, tool)
+			list.kept = append(list.kept, slim(tool))
 		}
 		if page.NextCursor != "" {
 			page.Tools, params.Cursor = nil, partPage
@@ -71,6 +72,20 @@ func listed(next sdk.MethodHandler) sdk.MethodHandler {
 			page.Tools, params.Cursor = list.kept, wholeKey
 		}
 		return page, nil
+	}
+}
+
+// slim returns what of a tool is kept: the name and the schema, which the library reads again at a
+// call, and the start of the description. Whatever else the server sent is let go, since only these
+// are counted against the list's room.
+func slim(tool *sdk.Tool) *sdk.Tool {
+	if tool == nil {
+		return nil
+	}
+	return &sdk.Tool{
+		Name:        strings.Clone(tool.Name),
+		Description: start(tool.Description, tools.MaxDescription),
+		InputSchema: tool.InputSchema,
 	}
 }
 
