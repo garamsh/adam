@@ -45,7 +45,7 @@ What the core and the launcher say to each other is a protobuf contract of its o
 | signal, look at, forget a box | PC sandbox connection | by its name: signal its processes, with a word on why that is kept, so that a cancelled command is still known as such after a restart; running, ended with its exit status, not started, or unknown; delete what is kept of it |
 | may this unit be here | core | asked before a registration is answered, with where the unit acts, and again for every unit after each connection to the launcher; the launcher refuses one that acts on the machine outside a box beside a brain with a key |
 | a unit is gone | core | a unit that was allowed is not here any more, so that a brain with a key may start again. When the core's connection closes, the launcher forgets all units of the body; on a new one the core asks for each unit it has before it starts a plugin |
-| what is this unit | PC sandbox connection | the folder, its [identity](devices.md#registration) and where the outputs are |
+| what is this unit | PC sandbox connection | the folder, its [identity](devices.md#registration), where the outputs are, and each folder the boxes hold with whether they may change it |
 | list | core, PC sandbox connection | what runs, asked for after a restart of either side. The core also asks every 5 s, to see that the launcher answers |
 
 - **The core decides, the launcher does.** The core notices that a plugin hangs, by its heartbeat, and asks for its end; it also decides when to start it again. The launcher kills and reports.
