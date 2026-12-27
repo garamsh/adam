@@ -2,6 +2,8 @@
 //! shell.
 
 mod fake_node;
+#[path = "shared/scratch.rs"]
+mod scratch;
 
 use std::error::Error;
 use std::time::{Duration, Instant};
@@ -12,17 +14,17 @@ use adam_mica::api::{ApiError, Exec, NodeApi};
 use adam_mica::command::{Cancelled, Error as CommandError, Event, Open, Outcome, Sending};
 use adam_mica::command::{Started, Stop};
 use adam_mica::{Computer, Settings};
-use tempfile::TempDir;
+use scratch::Scratch;
 
 type Test = Result<(), Box<dyn Error>>;
 
 struct Unit {
     computer: Computer,
-    folder: TempDir,
+    folder: Scratch,
 }
 
 async fn unit() -> Result<Unit, Box<dyn Error>> {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let folder = Scratch::new()?;
     let endpoint = fake_node::start(folder.path()).await?;
     let state = format!("{}/.adam", folder.path().display());
     let computer = Computer::connect(&Settings {
@@ -399,7 +401,7 @@ fn supervise(folder: &std::path::Path, before: &str) -> Result<std::path::PathBu
 
 #[test]
 fn a_supervisor_that_cannot_make_the_start_mark_starts_nothing() -> Test {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let folder = Scratch::new()?;
     let command = supervise(folder.path(), "ln -s connection start")?;
     assert!(!folder.path().join("runs").exists());
     assert!(!command.join("status").exists());
@@ -408,7 +410,7 @@ fn a_supervisor_that_cannot_make_the_start_mark_starts_nothing() -> Test {
 
 #[test]
 fn a_cancel_that_came_before_the_command_keeps_it_from_running() -> Test {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let folder = Scratch::new()?;
     let command = supervise(folder.path(), "ln -s cancel stop")?;
     assert!(!folder.path().join("runs").exists());
     let status = std::fs::read_to_string(command.join("status"))?;
@@ -537,8 +539,8 @@ async fn output_past_the_most_from_a_process_left_behind_is_said_to_be_cut() -> 
 }
 
 /// A computer in `folder` whose mark is `mark`.
-async fn marked(mark: &[u8]) -> Result<(Computer, TempDir), Box<dyn Error>> {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+async fn marked(mark: &[u8]) -> Result<(Computer, Scratch), Box<dyn Error>> {
+    let folder = Scratch::new()?;
     std::fs::create_dir(folder.path().join(".adam"))?;
     std::fs::write(folder.path().join(".adam/mark"), mark)?;
     let computer = Computer::connect(&Settings {
@@ -692,7 +694,7 @@ async fn a_command_whose_supervisor_never_comes_is_lost() -> Test {
 
 #[tokio::test]
 async fn bodies_that_run_more_execs_together_than_the_computer_takes_are_served_in_turn() -> Test {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let folder = Scratch::new()?;
     let endpoint = fake_node::start(folder.path()).await?;
     let mut execs = tokio::task::JoinSet::new();
     for _ in 0..3 {
@@ -730,9 +732,9 @@ async fn a_signal_to_another_memory_is_not_sent() -> Test {
 
 #[tokio::test]
 async fn one_body_runs_no_more_than_eight_short_execs_at_once() -> Test {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let folder = Scratch::new()?;
     let api = NodeApi::new(&fake_node::start(folder.path()).await?)?;
-    let inside = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let inside = Scratch::new()?;
     let at = inside.path().to_str().ok_or("a path")?;
     let script = r#"mkdir "$1/$$"; ls "$1" | wc -l; sleep 0.3; rmdir "$1/$$""#;
     let mut execs = tokio::task::JoinSet::new();
@@ -750,7 +752,7 @@ async fn one_body_runs_no_more_than_eight_short_execs_at_once() -> Test {
 
 #[tokio::test]
 async fn an_answer_of_a_short_script_is_no_longer_than_its_most() -> Test {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let folder = Scratch::new()?;
     let api = NodeApi::new(&fake_node::start(folder.path()).await?)?;
 
     let ran = api.run(&Exec::script("head -c 70000 /dev/zero", [])).await;
@@ -865,7 +867,7 @@ async fn a_process_without_the_name_that_was_signalled_is_still_killed() -> Test
 /// The connection reads the command's group before the command can remove its files.
 #[test]
 fn a_command_waits_until_its_group_was_read() -> Test {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let folder = Scratch::new()?;
     let command = folder.path().join("command");
     std::fs::create_dir(&command)?;
     std::fs::write(command.join("script"), "echo ran >>runs")?;
@@ -887,5 +889,46 @@ fn a_command_waits_until_its_group_was_read() -> Test {
 
     assert!(running.wait()?.success());
     assert!(folder.path().join("runs").exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_tests_folder_goes_with_what_still_runs_in_it() -> Test {
+    let folder = Scratch::new()?;
+    let path = folder.path().to_owned();
+    // One that writes on, one folder closed to removal and a link that loops.
+    std::process::Command::new("sh")
+        .args(["-c", "ln -s go go; mkdir shut; : >shut/file; chmod 0 shut"])
+        .current_dir(&path)
+        .status()?;
+    // It is told the folder's name, so it makes the folder again after a removal.
+    let mut writing = std::process::Command::new("sh")
+        .args([
+            "-c",
+            r#"while :; do mkdir -p "$1/more"; sleep 0.01; done"#,
+            "sh",
+        ])
+        .arg(&path)
+        .spawn()?;
+    // It only works there.
+    let mut waiting = std::process::Command::new("sleep")
+        .arg("60")
+        .current_dir(&path)
+        .spawn()?;
+    while !path.join("more").exists() {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    drop(folder);
+
+    std::thread::sleep(Duration::from_millis(100));
+    let ended = [writing.try_wait()?, waiting.try_wait()?];
+    let left = path.exists();
+    for process in [&mut writing, &mut waiting] {
+        process.kill()?;
+        process.wait()?;
+    }
+    assert!(ended.iter().all(Option::is_some), "{ended:?}");
+    assert!(!left);
     Ok(())
 }

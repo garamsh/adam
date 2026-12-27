@@ -6,6 +6,8 @@
     reason = "this file serves the fake itself, so what starts it is unused"
 )]
 mod fake_node;
+#[path = "shared/scratch.rs"]
+mod scratch;
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -37,7 +39,7 @@ use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
 use prost::Message as _;
 use prost_types::{Struct, Value, value::Kind};
-use tempfile::TempDir;
+use scratch::Scratch;
 use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 
@@ -551,14 +553,14 @@ impl Core {
 }
 
 struct Computer {
-    keep: TempDir,
+    keep: Scratch,
     node: Node,
 }
 
 impl Computer {
     async fn new() -> Made<Self> {
         // On a disk: the connection refuses a state folder in memory.
-        let keep = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+        let keep = Scratch::new()?;
         std::fs::write(keep.path().join("token"), "first")?;
         let node = node(keep.path()).await?;
         Ok(Self { keep, node })

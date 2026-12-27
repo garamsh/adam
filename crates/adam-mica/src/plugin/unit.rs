@@ -547,6 +547,10 @@ impl Shared {
                 report::failed(&failure, message)
             }
             Err(files::Error::Invalid(why)) => report::invalid(why),
+            Err(error @ files::Error::Changing) => {
+                let failure = files_kind::Failure::default();
+                report::failed(&failure, &error.to_string())
+            }
             Err(files::Error::Api(error)) => self.unanswered(unanswered, &error),
         }
     }

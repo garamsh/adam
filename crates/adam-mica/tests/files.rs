@@ -1,6 +1,8 @@
 //! The `files` actions against a node API that runs them on this machine.
 
 mod fake_node;
+#[path = "shared/scratch.rs"]
+mod scratch;
 
 use std::error::Error;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
@@ -15,6 +17,7 @@ use adam_contract::files::v1alpha1::{EntryType, FailureReason, List, Read, Remov
 use adam_mica::api::{Endpoint, Exec, NodeApi};
 use adam_mica::files::{Error as FileError, MAX_CONTENT_BYTES};
 use adam_mica::{Computer, ConnectError, Settings};
+use scratch::Scratch;
 use sha2::{Digest as _, Sha256};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -24,12 +27,12 @@ type Test = Result<(), Box<dyn Error>>;
 struct Unit {
     computer: Computer,
     folder: PathBuf,
-    _keep: TempDir,
+    _keep: Scratch,
 }
 
 async fn unit() -> Result<Unit, Box<dyn Error>> {
     // On a disk: the connection refuses a state folder in memory, which `/tmp` often is.
-    let keep = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let keep = Scratch::new()?;
     let folder = keep.path().canonicalize()?;
     let endpoint = fake_node::start(&folder).await?;
     let state = format!("{}/.adam", folder.display());
@@ -646,7 +649,7 @@ async fn a_read_may_take_longer_than_one_wait() -> Test {
 
 /// A computer whose file actions stay in `given`, with `beside` outside it.
 async fn confined() -> Result<(Unit, PathBuf, PathBuf), Box<dyn Error>> {
-    let keep = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let keep = Scratch::new()?;
     let folder = keep.path().canonicalize()?;
     let (given, beside) = (folder.join("given"), folder.join("beside"));
     std::fs::create_dir(&given)?;
@@ -786,5 +789,67 @@ async fn the_scripts_that_change_a_folder_hold_to_the_given_one() -> Test {
     assert_eq!(String::from_utf8(removed.stdout)?, "right\n");
     assert_eq!(String::from_utf8(linked.stdout)?, "outside\n");
     assert!(beside.join("file").exists() && !beside.join("new").exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_file_that_changes_during_a_read_is_read_again() -> Test {
+    let unit = unit().await?;
+    std::fs::write(unit.folder.join("file"), "aaaaaaaa")?;
+    std::fs::write(unit.folder.join("file.changes"), "1")?;
+    let read = Read {
+        path: "file".into(),
+        ..Read::default()
+    };
+
+    let end = unit.computer.read(&read).await?;
+
+    // The write came into the first read, which gave a half of each.
+    assert_eq!(
+        std::fs::read_to_string(unit.folder.join("file.changes"))?,
+        "0"
+    );
+    assert_eq!(end.content, &b"bbbbbbbb"[..]);
+    assert_eq!(end.digest, digest(b"bbbbbbbb"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_read_of_a_file_that_goes_on_changing_fails() -> Test {
+    let unit = unit().await?;
+    std::fs::write(unit.folder.join("file"), "aaaaaaaa")?;
+    std::fs::write(unit.folder.join("file.changes"), "100")?;
+    // A part that no write of the first read reached is no more the file's than the rest.
+    let read = Read {
+        path: "file".into(),
+        max_bytes: 2,
+        ..Read::default()
+    };
+
+    let failed = unit.computer.read(&read).await;
+
+    assert!(matches!(failed, Err(FileError::Changing)), "{failed:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_file_that_an_exec_cannot_read_is_read_twice_over_the_node_api() -> Test {
+    let unit = unit().await?;
+    let file = unit.folder.join("file");
+    std::fs::write(&file, "aaaaaaaa")?;
+    std::fs::write(unit.folder.join("file.closed"), "")?;
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000))?;
+    assert!(std::fs::read(&file).is_err(), "not to be run as root");
+    let read = Read {
+        path: "file".into(),
+        ..Read::default()
+    };
+
+    let still = unit.computer.read(&read).await?;
+    std::fs::write(unit.folder.join("file.changes"), "1")?;
+    let changed = unit.computer.read(&read).await?;
+
+    assert_eq!(still.content, &b"aaaaaaaa"[..]);
+    assert_eq!(changed.content, &b"bbbbbbbb"[..]);
     Ok(())
 }
