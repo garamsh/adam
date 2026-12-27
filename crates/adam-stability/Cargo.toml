@@ -10,3 +10,14 @@ workspace = true
 
 [dependencies]
 rustix = { version = "1.1", features = ["process"] }
+adam-contract = { version = "0.0.0", path = "../adam-contract" }
+tokio = { version = "1.53", features = ["macros", "net", "rt-multi-thread", "time"] }
+tonic = "0.14.11"
+
+[features]
+# The rows of S2, which need a MICA computer and are run by hand.
+mica = []
+
+[[test]]
+name = "cut"
+required-features = ["mica"]

@@ -59,7 +59,10 @@ dependencies = [
 name = "adam-stability"
 version = "0.0.0"
 dependencies = [
+ "adam-contract",
  "rustix",
+ "tokio",
+ "tonic",
 ]
 
 [[package]]
