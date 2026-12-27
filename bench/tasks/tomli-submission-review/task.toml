@@ -1,0 +1,32 @@
+schema_version = "1.1"
+artifacts = [{ source = "/app", exclude = ["node_modules"] }, { source = "/state", service = "toolserver" }]
+
+[task]
+name = "adam-bench/tomli-submission-review"
+
+[metadata]
+kind = "tool-server"
+language = "python"
+expert_minutes = 20
+source_url = "https://github.com/hukkin/tomli.git"
+source_commit = "43a86ade8b795c6ef9b4ec53372a607cd1ed426f"
+licence = "MIT"
+
+[agent]
+timeout_sec = 3600
+
+[verifier]
+timeout_sec = 900
+environment_mode = "separate"
+
+[environment]
+build_timeout_sec = 1800
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+network_mode = "allowlist"
+allowed_hosts = ["toolserver"]
+[[environment.mcp_servers]]
+name = "intake"
+transport = "streamable-http"
+url = "http://toolserver:8000/mcp"

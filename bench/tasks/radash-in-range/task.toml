@@ -1,0 +1,28 @@
+schema_version = "1.1"
+artifacts = [{ source = "/app", exclude = ["node_modules"] }]
+
+[task]
+name = "adam-bench/radash-in-range"
+
+[metadata]
+kind = "resumed"
+language = "typescript"
+expert_minutes = 25
+source_url = "https://github.com/sodiray/radash.git"
+source_commit = "32a3de441af5c1511f6e5cf3c9e6cd56b671c4ec"
+licence = "MIT"
+kill_mark = "jest"
+
+[agent]
+timeout_sec = 3600
+
+[verifier]
+timeout_sec = 900
+environment_mode = "separate"
+
+[environment]
+build_timeout_sec = 1800
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+network_mode = "no-network"
