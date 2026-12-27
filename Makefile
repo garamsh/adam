@@ -76,7 +76,8 @@ lint-proto:
 	$(BUF) format --diff --exit-code
 
 # A break in a beta or v1 name fails. One in an alpha name is only shown. buf's own switch for this
-# lets breaks in beta names pass too, so the path decides.
+# lets breaks in beta names pass too, so the path decides. A changed rule of a kind counts as a break;
+# buf does not look at options.
 breaking:
 	@set -e; \
 	if ! git cat-file -e "$(BASE):proto" 2>/dev/null; then \
@@ -86,6 +87,10 @@ breaking:
 	rc=0; $(BUF) breaking --against "$$old" >"$$old/found" || rc=$$?; \
 	cat "$$old/found"; \
 	if [ "$$rc" -ne 0 ] && [ ! -s "$$old/found" ]; then exit "$$rc"; fi; \
+	$(BUF) build "$$old" --as-file-descriptor-set -o "$$old/old.binpb"; \
+	$(BUF) build --as-file-descriptor-set -o "$$old/new.binpb"; \
+	go run ./internal/kindrules "$$old/old.binpb" "$$old/new.binpb" >"$$old/rules"; \
+	cat "$$old/rules"; cat "$$old/rules" >>"$$old/found"; \
 	if grep -vE '^[^:]*/v[0-9]+alpha[0-9]+/|^<input>:.* file "[^"]*/v[0-9]+alpha[0-9]+/' "$$old/found"; then \
 	  echo "$@: the lines above, printed twice, break a name that is not an alpha" >&2; exit 1; fi; \
 	echo "$@: compared with $(BASE), $$(wc -l <"$$old/found") break(s), all in alpha names"
