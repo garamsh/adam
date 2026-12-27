@@ -1,0 +1,419 @@
+//! Registration, numbers, routes and the core's check of an action.
+
+// Says to clippy that the helpers here are test code too.
+#![cfg(test)]
+
+use std::collections::BTreeMap;
+
+use adam_contract::command::v1alpha1::Values;
+use adam_contract::core::v1alpha1::{ActionContent, DeviceLimits, Identity, KindVersion};
+use adam_contract::kind::Package;
+use adam_contract::plugin::v1alpha1::{DeviceOffer, Reach, Refusal, RegisterUnit, UnitRefusal};
+use adam_core::devices::{Connection, Registry};
+use prost::Message;
+
+const BRAIN: &str = "llm";
+
+fn command() -> KindVersion {
+    Package::common()
+        .unwrap()
+        .into_iter()
+        .map(|package| package.version)
+        .find(|version| version.name.contains("/command/"))
+        .unwrap()
+}
+
+fn registry() -> Registry {
+    let desk = Connection {
+        brain: BRAIN.to_owned(),
+        away_limit_ms: 1000,
+        reach: None,
+    };
+    let other = Connection {
+        brain: "other".to_owned(),
+        ..desk.clone()
+    };
+    let connections = BTreeMap::from([("desk".to_owned(), desk), ("pad".to_owned(), other)]);
+    Registry::new(connections, Package::common().unwrap())
+}
+
+fn offer(unit: &str) -> DeviceOffer {
+    DeviceOffer {
+        name: format!("{unit}.command"),
+        kind: Some(command()),
+        values: Values {
+            os: "linux".to_owned(),
+            ..Values::default()
+        }
+        .encode_to_vec()
+        .into(),
+        limits: Some(DeviceLimits {
+            max_open_actions: 1,
+            ..DeviceLimits::default()
+        }),
+        ..DeviceOffer::default()
+    }
+}
+
+fn unit(name: &str, devices: Vec<DeviceOffer>) -> RegisterUnit {
+    RegisterUnit {
+        unit: name.to_owned(),
+        identity: None,
+        devices,
+        reach: Reach::InBox.into(),
+    }
+}
+
+/// Registers `name`, answers what the core asked, and returns the device's number.
+fn ready(registry: &mut Registry, connection: &str, name: &str) -> u64 {
+    let registered = registry
+        .register(connection, unit(name, vec![offer(name)]))
+        .unwrap();
+    assert!(registry.answered(connection, name, registered.registration));
+    registered.numbers[0]
+}
+
+fn content(device: &str, action_type: &str) -> Vec<u8> {
+    ActionContent {
+        device: device.to_owned(),
+        r#type: action_type.to_owned(),
+        ..ActionContent::default()
+    }
+    .encode_to_vec()
+}
+
+fn refusal(registry: &Registry, device: &str, number: u64, epoch: u64, open: u32) -> Refusal {
+    registry
+        .admit(BRAIN, &content(device, "start"), number, epoch, |_| open)
+        .unwrap_err()
+        .refusal
+}
+
+#[test]
+fn an_action_to_the_number_of_a_device_that_was_taken_out_and_put_back_is_gone() {
+    let mut registry = registry();
+    let old = ready(&mut registry, "desk", "desk");
+    assert!(
+        registry
+            .admit(BRAIN, &content("desk.command", "start"), old, 1, |_| 0)
+            .is_ok()
+    );
+    assert!(registry.withdraw("desk", "desk"));
+    let new = ready(&mut registry, "desk", "desk");
+    assert_ne!(old, new);
+    assert_eq!(refusal(&registry, "desk.command", old, 1, 0), Refusal::Gone);
+}
+
+#[test]
+fn the_check_refuses_each_thing_that_is_wrong() {
+    let mut registry = registry();
+    let desk = ready(&mut registry, "desk", "desk");
+    let pad = ready(&mut registry, "pad", "pad");
+    let ok = content("desk.command", "start");
+    assert!(registry.admit(BRAIN, &ok, desk, 1, |_| 0).is_ok());
+
+    assert_eq!(refusal(&registry, "pad.command", desk, 1, 0), Refusal::Gone);
+    assert_eq!(
+        refusal(&registry, "pad.command", pad, 1, 0),
+        Refusal::NotHeld
+    );
+    assert_eq!(
+        refusal(&registry, "desk.command", desk, 0, 0),
+        Refusal::OldEpoch
+    );
+    assert_eq!(
+        refusal(&registry, "desk.command", desk, 1, 1),
+        Refusal::TooManyOpen
+    );
+    let unknown = registry.admit(BRAIN, &content("desk.command", "fly"), desk, 1, |_| 0);
+    assert_eq!(unknown.unwrap_err().refusal, Refusal::NoSuchType);
+}
+
+#[test]
+fn a_halt_voids_what_was_decided_before_it() {
+    let mut registry = registry();
+    let desk = ready(&mut registry, "desk", "desk");
+    registry.raise_epochs();
+    assert_eq!(
+        refusal(&registry, "desk.command", desk, 1, 0),
+        Refusal::OldEpoch
+    );
+    let epoch = registry.devices_of(BRAIN, &[command()])[0].epoch;
+    assert_eq!(epoch, 2);
+}
+
+#[test]
+fn a_unit_takes_no_action_while_it_is_asked_or_away_and_is_taken_out_when_it_stays_away() {
+    let mut registry = registry();
+    let registered = registry
+        .register("desk", unit("desk", vec![offer("desk")]))
+        .unwrap();
+    let number = registered.numbers[0];
+    assert_eq!(
+        refusal(&registry, "desk.command", number, 1, 0),
+        Refusal::Away
+    );
+    assert!(!registry.devices_of(BRAIN, &[command()])[0].reachable);
+    assert!(registry.answered("desk", "desk", registered.registration));
+    assert!(registry.devices_of(BRAIN, &[command()])[0].reachable);
+
+    assert!(registry.reach("desk", "desk", false, 0));
+    assert_eq!(
+        refusal(&registry, "desk.command", number, 1, 0),
+        Refusal::Away
+    );
+    // A second word that it is away does not start the time again.
+    registry.reach("desk", "desk", false, 900_000_000);
+    assert_eq!(
+        registry.take_out_overdue(1_000_000_000),
+        Vec::<String>::new()
+    );
+    assert_eq!(registry.take_out_overdue(1_000_000_001), ["desk"]);
+    assert_eq!(registry.devices_of(BRAIN, &[command()]), Vec::new());
+}
+
+#[test]
+fn a_connection_that_ends_takes_its_numbers_with_it_and_no_others() {
+    let mut registry = registry();
+    ready(&mut registry, "desk", "desk.one");
+    let pad = ready(&mut registry, "pad", "pad");
+    assert!(!registry.withdraw("pad", "desk.one"));
+    assert!(!registry.reach("pad", "desk.one", false, 0));
+    assert_eq!(registry.lost("desk"), ["desk.one"]);
+    assert_eq!(registry.devices_of("other", &[command()])[0].number, pad);
+}
+
+#[test]
+fn a_brain_is_given_the_devices_of_its_routes_whose_kind_it_can_use() {
+    let mut registry = registry();
+    ready(&mut registry, "desk", "desk");
+    ready(&mut registry, "pad", "pad");
+    let names: Vec<String> = registry
+        .devices_of(BRAIN, &[command()])
+        .into_iter()
+        .map(|device| device.name)
+        .collect();
+    assert_eq!(names, ["desk.command"]);
+    assert_eq!(registry.devices_of(BRAIN, &[]), Vec::new());
+}
+
+#[test]
+fn a_registration_is_refused_for_what_is_wrong_with_it() {
+    let good = || offer("desk");
+    let cases = [
+        ("pad", vec![offer("pad")], UnitRefusal::Name),
+        ("desk", vec![offer("pad")], UnitRefusal::Name),
+        ("desk", vec![good(), good()], UnitRefusal::Name),
+        (
+            "desk",
+            vec![DeviceOffer {
+                seen_on: "desk.monitor".to_owned(),
+                ..good()
+            }],
+            UnitRefusal::Name,
+        ),
+        (
+            "desk",
+            vec![DeviceOffer {
+                kind: Some(KindVersion {
+                    digest: vec![0; 32].into(),
+                    ..command()
+                }),
+                ..good()
+            }],
+            UnitRefusal::Kind,
+        ),
+        (
+            "desk",
+            vec![DeviceOffer {
+                kind: Some(KindVersion {
+                    minor: command().minor + 1,
+                    ..command()
+                }),
+                ..good()
+            }],
+            UnitRefusal::Kind,
+        ),
+        (
+            "desk",
+            vec![DeviceOffer {
+                // A field that the values of the kind do not have.
+                values: vec![0x98, 0x06, 0x01].into(),
+                ..good()
+            }],
+            UnitRefusal::Values,
+        ),
+    ];
+    for (name, devices, expected) in cases {
+        let mut registry = registry();
+        assert!(
+            registry
+                .register("desk", unit("desk", vec![good()]))
+                .is_ok()
+        );
+        let refused = registry.register("desk", unit(name, devices)).unwrap_err();
+        assert_eq!(refused.refusal, expected, "{}", refused.reason);
+    }
+}
+
+#[test]
+fn the_wider_reach_holds() {
+    let spec = Connection {
+        brain: BRAIN.to_owned(),
+        away_limit_ms: 0,
+        reach: Some(Reach::Elsewhere),
+    };
+    let mut registry = Registry::new(
+        BTreeMap::from([("desk".to_owned(), spec)]),
+        Package::common().unwrap(),
+    );
+    for (said, holds) in [
+        (Reach::InBox, Reach::Elsewhere),
+        (Reach::ThisMachine, Reach::ThisMachine),
+    ] {
+        let register = RegisterUnit {
+            reach: said.into(),
+            ..unit("desk", vec![offer("desk")])
+        };
+        assert_eq!(registry.register("desk", register).unwrap().reach, holds);
+    }
+}
+
+fn marked(name: &str, mark: &[u8]) -> RegisterUnit {
+    RegisterUnit {
+        identity: Some(Identity {
+            mark: mark.to_vec().into(),
+            ..Identity::default()
+        }),
+        ..unit(name, vec![offer(name)])
+    }
+}
+
+fn start(
+    registry: &Registry,
+    number: u64,
+    epoch: u64,
+) -> Result<adam_core::devices::Admitted<'_>, adam_core::devices::Denied> {
+    registry.admit(
+        BRAIN,
+        &content("desk.command", "start"),
+        number,
+        epoch,
+        |_| 0,
+    )
+}
+
+#[test]
+fn only_the_answer_to_the_present_registration_opens_a_unit() {
+    let mut registry = registry();
+    let first = registry.register("desk", marked("desk", &[1; 16])).unwrap();
+    let second = registry.register("desk", marked("desk", &[2; 16])).unwrap();
+    assert!(!registry.answered("desk", "desk", first.registration));
+    assert!(!registry.answered("pad", "desk", second.registration));
+    let denied = start(&registry, second.numbers[0], 1).unwrap_err();
+    assert_eq!(denied.refusal, Refusal::Away);
+    assert!(registry.answered("desk", "desk", second.registration));
+    let admitted = start(&registry, second.numbers[0], 1).unwrap();
+    assert_eq!(admitted.identity.mark.as_ref(), [2; 16]);
+}
+
+#[test]
+fn a_mark_is_at_least_16_bytes_or_there_is_none() {
+    for (length, taken) in [(0, true), (1, false), (15, false), (16, true)] {
+        let mut registry = registry();
+        let registered = registry.register("desk", marked("desk", &vec![7; length]));
+        assert_eq!(registered.is_ok(), taken, "{length}");
+    }
+}
+
+#[test]
+fn a_unit_registered_after_a_halt_has_the_new_epoch() {
+    let mut registry = registry();
+    registry.raise_epochs();
+    let number = ready(&mut registry, "desk", "desk");
+    assert!(start(&registry, number, 2).is_ok());
+    for other in [1, 3] {
+        let denied = start(&registry, number, other).unwrap_err();
+        assert_eq!(denied.refusal, Refusal::OldEpoch, "{other}");
+    }
+}
+
+#[test]
+fn a_unit_that_is_reached_again_takes_actions_and_is_no_longer_away() {
+    let mut registry = registry();
+    let number = ready(&mut registry, "desk", "desk");
+    registry.reach("desk", "desk", false, 0);
+    assert!(!registry.devices_of(BRAIN, &[command()])[0].reachable);
+    registry.reach("desk", "desk", true, 1);
+    assert!(start(&registry, number, 1).is_ok());
+    assert_eq!(registry.take_out_overdue(i64::MAX), Vec::<String>::new());
+}
+
+#[test]
+fn a_type_that_needs_no_hold_is_taken_from_a_brain_that_does_not_hold_the_device() {
+    let mut kinds = Package::common().unwrap();
+    for package in &mut kinds {
+        if let Some(action) = package.actions.get_mut("start") {
+            action.rule.needs_no_hold = true;
+        }
+    }
+    let spec = Connection {
+        brain: "other".to_owned(),
+        away_limit_ms: 0,
+        reach: None,
+    };
+    let mut registry = Registry::new(BTreeMap::from([("desk".to_owned(), spec)]), kinds);
+    let number = ready(&mut registry, "desk", "desk");
+    assert!(start(&registry, number, 1).is_ok());
+}
+
+#[test]
+fn what_is_left_unsaid_is_15_minutes_away_and_64_open_actions() {
+    let spec = Connection {
+        brain: BRAIN.to_owned(),
+        away_limit_ms: 0,
+        reach: None,
+    };
+    let mut registry = Registry::new(
+        BTreeMap::from([("desk".to_owned(), spec)]),
+        Package::common().unwrap(),
+    );
+    let device = DeviceOffer {
+        limits: None,
+        ..offer("desk")
+    };
+    let registered = registry
+        .register("desk", unit("desk", vec![device]))
+        .unwrap();
+    let number = registered.numbers[0];
+    registry.answered("desk", "desk", registered.registration);
+    let open = |count| {
+        registry
+            .admit(BRAIN, &content("desk.command", "start"), number, 1, |_| {
+                count
+            })
+            .map(|_| ())
+            .map_err(|denied| denied.refusal)
+    };
+    assert_eq!(open(63), Ok(()));
+    assert_eq!(open(64), Err(Refusal::TooManyOpen));
+    registry.reach("desk", "desk", false, 0);
+    let limit_ns = 15 * 60 * 1_000_000_000;
+    assert_eq!(registry.take_out_overdue(limit_ns), Vec::<String>::new());
+    assert_eq!(registry.take_out_overdue(limit_ns + 1), ["desk"]);
+}
+
+#[test]
+fn a_registration_that_says_no_reach_or_is_of_no_connection_is_refused() {
+    let mut registry = registry();
+    let silent = RegisterUnit {
+        reach: Reach::Unspecified.into(),
+        ..unit("desk", vec![offer("desk")])
+    };
+    let refused = registry.register("desk", silent).unwrap_err();
+    assert_eq!(refused.refusal, UnitRefusal::Reach);
+    let refused = registry
+        .register("lamp", unit("lamp", vec![offer("lamp")]))
+        .unwrap_err();
+    assert_eq!(refused.refusal, UnitRefusal::Name);
+}
