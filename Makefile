@@ -1,5 +1,5 @@
-.PHONY: lint lint-docs lint-links lint-workflows lint-commits lint-proto lint-generated lint-rust lint-go \
-	breaking generate format test test-rust test-go test-stability bench-check build build-rust build-go audit ci
+.PHONY: lint lint-docs lint-links lint-workflows lint-commits lint-proto lint-generated lint-rust lint-go lint-python \
+	breaking generate format test test-rust test-go test-stability bench-check bench-tasks build build-rust build-go audit ci
 
 # The check tools run from images pinned by digest, with no network and the tree read-only, so a
 # machine and CI run the same bytes and need only Docker. Moved by: the PM, by hand.
@@ -27,7 +27,12 @@ BUF = go tool -modfile=tools/go.mod buf
 
 COMMON_KINDS := command files text tools
 
-lint: lint-docs lint-links lint-workflows lint-commits lint-proto lint-generated lint-rust lint-go
+# The Python project of the comparison. The versions are in bench/pyproject.toml and bench/uv.lock.
+UV_RUN = uv run --directory bench --locked
+# A task folder holds what an agent is given, not code of the project.
+PY_FILES = $(FILES) -- 'bench/*.py' ':!bench/tasks' ':!bench/practice'
+
+lint: lint-docs lint-links lint-workflows lint-commits lint-proto lint-generated lint-rust lint-go lint-python
 
 lint-docs:
 	@set -e; \
@@ -138,7 +143,16 @@ lint-go:
 	go vet ./...
 	go mod tidy -diff
 
+lint-python:
+	@files=$$($(PY_FILES)); \
+	if [ -z "$$files" ]; then echo "$@: no Python file $(SELECTED)" >&2; exit 1; fi; \
+	echo "$@: $$(echo "$$files" | wc -l) Python file(s) $(SELECTED)"
+	$(UV_RUN) ruff check .
+	$(UV_RUN) ruff format --check .
+	$(UV_RUN) mypy .
+
 format:
+	$(UV_RUN) ruff format .
 	cargo fmt --all
 	$(GO_FILES) | xargs -0 gofmt -w
 	$(BUF) format -w
@@ -170,6 +184,12 @@ build-rust:
 build-go:
 	$(count_go)
 	go build ./...
+
+# The task folders that differ from BASE, or the shard SHARD of them: solutions pass and doing nothing fails.
+# The comparison's own change brings the script. Without it there is nothing to run.
+bench-tasks:
+	@if [ -f bench/tasks-check.sh ]; then BASE="$(BASE)" SHARD="$(SHARD)" bench/tasks-check.sh; \
+	else echo "$@: no bench/tasks-check.sh, nothing run"; fi
 
 # Needs cargo-deny and the network, so it is not a part of ci; the pipeline runs it as a job.
 audit:
