@@ -116,9 +116,10 @@ class BlockTest(Fixture):
         def outcome(job: Job) -> Finished:
             # Mixed ends of each task, so that the judge wants no check.
             reward = 1 if job.run_id.run == 1 else 0
-            # A slow Adam is neither passed nor stopped early.
-            seconds = 2 if job.run_id.agent is Agent.ADAM else 1
-            return Finished(AgentEnd.DONE, seconds, reward)
+            # Adam behind on one task of each kind is neither passed nor stopped early.
+            if job.run_id.agent is Agent.ADAM and job.run_id.task.endswith("-00"):
+                reward = 0
+            return Finished(AgentEnd.DONE, 1, reward)
 
         answer = self.block(self.executor(1, outcome)).run()
         self.assertIs(answer.verdict, Verdict.CONTINUE)
@@ -192,6 +193,23 @@ class BudgetTest(Fixture):
         self.assertEqual(left, pair("mend-00"))
         self.assertEqual(self.journal.ends(1), {})
         self.assertEqual(self.model.requests, [])
+
+    def test_no_pair_begins_while_the_machine_is_wanted(self) -> None:
+        executor = self.executor(1)
+        executor.held_wait = 0.01
+        looked: list[dict[RunId, tuple[End, float]]] = []
+        answers = [True, True, False]
+
+        def held_back() -> bool:
+            looked.append(self.journal.ends(1))
+            return answers.pop(0)
+
+        executor.held_back = held_back
+        left = executor.do([pair("mend-00")])
+
+        self.assertEqual((left, answers), ([], []))
+        self.assertEqual(looked, [{}, {}, {}])
+        self.assertEqual(len(self.journal.ends(1)), 2)
 
     def test_the_limits_of_a_running_pair_are_held(self) -> None:
         executor = self.executor(1, total=Usd(0.03))

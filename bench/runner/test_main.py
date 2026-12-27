@@ -121,6 +121,15 @@ class MainTest(unittest.TestCase):
 
         main.need_mirror(main.parse_arguments([*words, "--mirror", "m"]), tasks)
 
+    def test_the_runner_holds_while_the_command_succeeds(self) -> None:
+        flag = self.folder / "wanted"
+        held = main.held_by(f"test -e '{flag}'")
+
+        self.assertFalse(held())
+        flag.touch()
+        self.assertTrue(held())
+        self.assertFalse(main.held_by(None)())
+
     def test_a_budget_that_does_not_limit_is_refused(self) -> None:
         words = ["block", "--out", "o", "--key-file", "k", "--plan", "p"]
         words += ["--state", "s"]

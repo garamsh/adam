@@ -86,6 +86,8 @@ def measures_with(**changes: object) -> Measures:
         log_cost_error=0.02,
         cost_for_each_done=1.0,
         time=1.0,
+        adam_seconds=600.0,
+        claude_seconds=600.0,
     )
     return replace(equal, **changes)  # type: ignore[arg-type]
 
@@ -157,9 +159,6 @@ class EachNumberOfTheRule(unittest.TestCase):
             measures_with(cost_for_each_done=1.10),
             measures_with(cost_for_each_done=1.101),
         )
-
-    def test_the_time_may_be_half_as_long_again(self) -> None:
-        self.assert_edge("time", measures_with(time=1.5), measures_with(time=1.501))
 
     def test_each_look_stops_a_hopeless_comparison_at_its_own_line(self) -> None:
         for look, success_line, cost_line in (
@@ -296,17 +295,18 @@ class EachPartOfTheRule(unittest.TestCase):
 
         self.assertAlmostEqual(measure(tasks_after(8, nothing), 8).cost, 1.0)
 
-    def test_time_may_be_half_as_long_again_and_not_more(self) -> None:
-        def slower(factor: float) -> Change:
-            def change(_index: int, task: TaskRuns) -> None:
-                task.adam.seconds[:] = [
-                    factor * seconds for seconds in task.adam.seconds
-                ]
+    def test_time_is_reported_and_breaks_no_rule(self) -> None:
+        def slower(_index: int, task: TaskRuns) -> None:
+            task.claude.seconds[:] = [100.0] * len(task.claude.seconds)
+            task.adam.seconds[:] = [900.0] * len(task.adam.seconds)
 
-            return change
+        measures = measure(tasks_after(8, slower), 8)
 
-        self.assertEqual(broken(8, slower(1.5)), [])
-        self.assertEqual(broken(8, slower(1.51)), ["time"])
+        self.assertEqual(
+            (measures.adam_seconds, measures.claude_seconds, measures.time),
+            (900.0, 100.0, 9.0),
+        )
+        self.assertEqual(broken_rules(measures, RULE, 1), [])
 
 
 class DecisionAtALook(unittest.TestCase):
