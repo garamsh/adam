@@ -14,6 +14,9 @@ use prost::Message;
 /// Open actions on a device that says nothing else.
 const DEFAULT_MAX_OPEN: u32 = 64;
 
+/// The fewest random bytes a unit's mark has.
+const MIN_MARK: usize = 16;
+
 /// How long a unit may be away when the spec says nothing.
 const DEFAULT_AWAY_MS: u64 = 15 * 60 * 1000;
 
@@ -31,6 +34,8 @@ pub struct Connection {
 /// A registration that holds.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Registered {
+    /// Which registration this is. [`Registry::answered`] takes it.
+    pub registration: u64,
     /// The numbers of its devices, in the order they were offered.
     pub numbers: Vec<u64>,
     /// Their epoch.
@@ -95,6 +100,7 @@ struct Held {
 
 struct Unit {
     connection: String,
+    registration: u64,
     identity: Identity,
     devices: Vec<Held>,
     epoch: u64,
@@ -117,6 +123,7 @@ pub struct Registry {
     kinds: Vec<Package>,
     units: BTreeMap<String, Unit>,
     next_number: u64,
+    next_registration: u64,
     epoch: u64,
 }
 
@@ -128,6 +135,7 @@ impl Registry {
             kinds,
             units: BTreeMap::new(),
             next_number: 1,
+            next_registration: 1,
             epoch: 1,
         }
     }
@@ -196,6 +204,16 @@ impl Registry {
         }
 
         let identity = register.identity.unwrap_or_default();
+        // A short one could be that of another thing, which would then be asked of actions it never
+        // had.
+        if !identity.mark.is_empty() && identity.mark.len() < MIN_MARK {
+            return Err(Refused::new(
+                UnitRefusal::Unspecified,
+                format!("the mark of `{name}` has fewer than {MIN_MARK} bytes"),
+            ));
+        }
+        let registration = self.next_registration;
+        self.next_registration += 1;
         let mut numbers = Vec::with_capacity(kinds.len());
         let devices = register
             .devices
@@ -216,6 +234,7 @@ impl Registry {
             register.unit,
             Unit {
                 connection: connection.to_owned(),
+                registration,
                 identity,
                 devices,
                 epoch: self.epoch,
@@ -225,6 +244,7 @@ impl Registry {
             },
         );
         Ok(Registered {
+            registration,
             numbers,
             epoch: self.epoch,
             reach,
@@ -270,10 +290,15 @@ impl Registry {
         Ok(index)
     }
 
-    /// The connection has answered what the core asked of the unit.
-    pub fn answered(&mut self, unit: &str) {
-        if let Some(unit) = self.units.get_mut(unit) {
-            unit.answered = true;
+    /// What the core asked after one registration is answered, or the time for it is over. It opens
+    /// the unit only while that registration is the unit's present one. Says whether it was.
+    pub fn answered(&mut self, connection: &str, unit: &str, registration: u64) -> bool {
+        match self.units.get_mut(unit) {
+            Some(unit) if unit.connection == connection && unit.registration == registration => {
+                unit.answered = true;
+                true
+            }
+            _ => false,
         }
     }
 
