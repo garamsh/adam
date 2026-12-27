@@ -191,6 +191,9 @@ jobs:
         run: make package
       - name: Install them on clean systems
         run: make package-check
+      - uses: ./.github/actions/boxes
+      - name: Make boxes with the package under AppArmor
+        run: make package-apparmor
 
   # The tests on the other processor that a release is for. test-rust and test-go run them on amd64.
   test-arm64:

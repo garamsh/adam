@@ -18,6 +18,7 @@ Each for Linux on amd64 and arm64:
 
 - The packages need bubblewrap, systemd and glibc 2.39 or later. They are tried on Ubuntu 24.04, Debian 13, Fedora 44 and Arch.
 - sluice is packed with Adam, at the version in `go.mod`, since the launcher runs the one that lies beside it. The build checks its digest.
+- Ubuntu keeps programs that AppArmor does not know from making a box, 24.04 also `/usr/bin/bwrap`. Where the system's bubblewrap makes no box for this reason, the `.deb` makes a copy of it in `/usr/libexec/adam/` and puts an AppArmor profile for that copy in place. dpkg looks at this again with each update of bubblewrap, and removing the package takes both away ([ADR 0020](adr/0020-the-deb-gives-the-boxes-a-bubblewrap-and-an-apparmor-profile-of-their-own.md)). `adam run` names the copy to the launcher when it is there, and warns when it is not the same as the system's. On a system with this limit and no `.deb`, the person names a bubblewrap that may make a box with `adam run --bwrap`.
 - No package for macOS: [the launcher does not run there](computers.md#open-questions).
 
 ### Notices
@@ -34,6 +35,5 @@ Each for Linux on amd64 and arm64:
 
 ## Open questions
 
-- Ubuntu 24.04 keeps bubblewrap from making a box unless an AppArmor profile lets it, or the setting is turned off as CI does. The package brings no profile yet.
 - Publishing, signatures and the image for a cluster ([adam#10](https://github.com/garamsh/adam/issues/10)).
 - Which tool makes the package repositories is chosen together with garam.

@@ -1,0 +1,43 @@
+# Lets Adam's own copy of bubblewrap make a box where AppArmor keeps programs it does not know from doing so.
+# No profile of /usr/bin/bwrap is touched. What runs in the box has no rights over the namespaces it is in
+# (docs/architecture/adr/0020). The package writes this file again; a person's own rules go in
+# local/adam-bwrap.
+abi <abi/4.0>,
+include <tunables/global>
+
+# bubblewrap, while it builds the box.
+profile adam-bwrap /usr/libexec/adam/bwrap flags=(attach_disconnected, mediate_deleted) {
+  # To build it: a user namespace, rights in it, and the mounts of the box's root.
+  allow userns,
+  allow capability,
+  allow mount,
+  allow umount,
+  allow pivot_root,
+
+  # What it starts stays below this profile too, and only what both profiles allow is allowed. So the rest
+  # is all that a program in a box may need, and the same as in adam-box.
+  allow file rwlkm /{**,},
+  allow network,
+  allow unix,
+  allow signal,
+  allow ptrace,
+  allow mqueue,
+  allow dbus,
+
+  # bubblewrap gave up new privileges by then, and AppArmor lets such a program only add a profile.
+  allow pix /** -> &adam-bwrap//&adam-box,
+
+  include if exists <local/adam-bwrap>
+}
+
+# What bubblewrap starts, with all that this starts: no capability, no user namespace, no mount.
+profile adam-box flags=(attach_disconnected, mediate_deleted) {
+  allow file rwlkm /{**,},
+  allow network,
+  allow unix,
+  allow signal,
+  allow ptrace,
+  allow mqueue,
+  allow dbus,
+  allow pix /** -> &adam-box,
+}
