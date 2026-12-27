@@ -47,8 +47,12 @@ func (s *service) doRun(ctx context.Context, i int) (callResult, error) {
 	}
 	key := s.actionKey(answer.Record, i, 0)
 	device, err := s.device("command", input.Device)
-	if err != nil && !s.state.Answer.Walled {
-		return failed("%v", err), nil
+	if err != nil && !answer.Walled {
+		// The command may have been sent before a restart, to a device that is away now.
+		never, asked := s.neverSent(ctx, key)
+		if asked != nil || never {
+			return failed("%v", err), asked
+		}
 	}
 	a := action{key: key, device: device.GetName(), typ: "start", args: &commandv1.Start{Script: input.Command, Folder: input.Folder}}
 	got, err := s.start(ctx, a, answer.Walled)
@@ -88,11 +92,14 @@ func (s *service) waitCommand(ctx context.Context, key string, command runningCo
 		return s.notSentResult(false, key), nil
 	case got.end != nil:
 		result := s.commandResult(key, got.end)
+		if s.overdue[key] {
+			result.entry.Text = s.tooLongRan(result.entry.Text)
+		}
 		result.ended = []string{key}
 		return result, nil
 	case s.clock.NowNs() >= command.DeadlineNs:
 		result, err := s.cancelled(ctx, key)
-		result.entry.Text = fmt.Sprintf("stopped: a command may run for %s at most. %s", s.maxCommand(), result.entry.Text)
+		result.entry.Text = s.tooLongRan(result.entry.Text)
 		result.ended = []string{key}
 		return result, err
 	}
@@ -179,6 +186,11 @@ func (s *service) outputSoFar(key string) string {
 	return ""
 }
 
+// tooLongRan says of a command's end that the brain stopped it.
+func (s *service) tooLongRan(end string) string {
+	return fmt.Sprintf("stopped: a command may run for %s at most. %s", s.maxCommand(), end)
+}
+
 func (s *service) doWait(ctx context.Context, i int) (callResult, error) {
 	answer := s.state.Answer
 	input := handleInput{}
@@ -186,7 +198,7 @@ func (s *service) doWait(ctx context.Context, i int) (callResult, error) {
 		return badCall("%v", err), nil
 	}
 	if answer.Walled {
-		return notRun(notRunStopped), nil
+		return s.stopAwaited(ctx, answer.Calls[i], input.Handle)
 	}
 	command, ok := s.state.Running[input.Handle]
 	if !ok {
@@ -196,13 +208,19 @@ func (s *service) doWait(ctx context.Context, i int) (callResult, error) {
 		return callResult{again: true}, nil
 	}
 	if s.ends[input.Handle] == nil {
-		if _, err := s.askKey(ctx, input.Handle); err != nil {
-			return callResult{}, err
+		never, err := s.neverSent(ctx, input.Handle)
+		if err != nil || never {
+			return neverStarted(input.Handle, command), err
 		}
 	}
 	wait := waitFor(input.WaitSeconds)
-	if wait == 0 && s.ends[input.Handle] == nil {
-		return callResult{entry: resultEntry{Text: "still running\noutput so far:\n" + s.outputSoFar(input.Handle)}}, nil
+	if s.ends[input.Handle] == nil {
+		if wait == 0 {
+			return callResult{entry: resultEntry{Text: "still running\noutput so far:\n" + s.outputSoFar(input.Handle)}}, nil
+		}
+		if err := s.noteWaiting(ctx, i); err != nil {
+			return callResult{}, err
+		}
 	}
 	return s.waitCommand(ctx, input.Handle, command, wait)
 }
@@ -214,14 +232,57 @@ func (s *service) doStop(ctx context.Context, i int) (callResult, error) {
 		return badCall("%v", err), nil
 	}
 	if answer.Walled {
-		return notRun(notRunStopped), nil
+		return s.stopAwaited(ctx, answer.Calls[i], input.Handle)
 	}
-	if _, ok := s.state.Running[input.Handle]; !ok {
+	command, ok := s.state.Running[input.Handle]
+	if !ok {
 		return callResult{entry: resultEntry{Text: fmt.Sprintf("no command with the handle %q is running: it has ended.", input.Handle)}}, nil
+	}
+	if s.ends[input.Handle] == nil {
+		never, err := s.neverSent(ctx, input.Handle)
+		if err != nil {
+			return callResult{}, err
+		}
+		if never {
+			result := neverStarted(input.Handle, command)
+			result.entry.IsError, result.entry.Breaks = false, false
+			return result, nil
+		}
+		if err := s.noteWaiting(ctx, i); err != nil {
+			return callResult{}, err
+		}
 	}
 	result, err := s.cancelled(ctx, input.Handle)
 	// A command that a stop call stopped, or found ended, is what was asked for.
 	result.entry.IsError, result.entry.Breaks = false, false
 	result.ended = []string{input.Handle}
 	return result, err
+}
+
+// noteWaiting writes down that a call waits for a command, before it does: a stop that comes while
+// it waits cancels the command, also after a restart.
+func (s *service) noteWaiting(ctx context.Context, i int) error {
+	if s.state.Answer.Calls[i].Waits {
+		return nil
+	}
+	return s.write(ctx, &record{Waits: &i}, nil, nil)
+}
+
+// stopAwaited is a wait or a stop call behind a wall. A command that the call was waiting for is
+// cancelled; one that it had not come to goes on.
+func (s *service) stopAwaited(ctx context.Context, call callState, handle string) (callResult, error) {
+	if _, ok := s.state.Running[handle]; !ok || !call.Waits {
+		return notRun(notRunStopped), nil
+	}
+	result, err := s.cancelled(ctx, handle)
+	result.ended = []string{handle}
+	return result, err
+}
+
+// neverStarted is the result for a command that was called still running and of which the core has
+// no action.
+func neverStarted(key string, command runningCommand) callResult {
+	result := failed("the command %s (%s) that was called still running was not started after all.", key, command.Script)
+	result.settled, result.ended = []string{key}, []string{key}
+	return result
 }

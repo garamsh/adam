@@ -27,7 +27,8 @@ func (s *service) read(ctx context.Context) {
 	}
 }
 
-// receive takes in one message, or returns true when the timer fired first.
+// receive takes in one message, or returns true when the timer fired first. Every wait of the brain
+// goes through it or through overdueTimer, so that a command's time ends wherever the brain is.
 func (s *service) receive(ctx context.Context, timer <-chan time.Time) (bool, error) {
 	select {
 	case message := <-s.messages:
@@ -37,9 +38,28 @@ func (s *service) receive(ctx context.Context, timer <-chan time.Time) (bool, er
 		return false, fmt.Errorf("read from the core: %w", err)
 	case <-timer:
 		return true, nil
+	case <-s.overdueTimer():
+		return false, s.stopOverdue()
 	case <-ctx.Done():
 		return false, ctx.Err()
 	}
+}
+
+// overdueTimer fires when the next command left running has had its time. It is nil without one.
+func (s *service) overdueTimer() <-chan time.Time {
+	var next int64
+	for key, command := range s.state.Running {
+		if !s.overdue[key] && (next == 0 || command.DeadlineNs < next) {
+			next = command.DeadlineNs
+		}
+	}
+	if next == 0 {
+		return nil
+	}
+	if next != s.overdueAt {
+		s.overdueAt, s.overdueFires = next, s.clock.After(s.until(next))
+	}
+	return s.overdueFires
 }
 
 // await takes in messages until done says so.

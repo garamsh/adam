@@ -54,6 +54,8 @@ const (
 	patientRetry    = 5 * time.Minute
 	streamSilence   = 5 * time.Minute
 	cutOffLimit     = 3
+	emptyLimit      = 3
+	unreadableLimit = 3
 	badCallLimit    = 3
 	sameCallWarn    = 4
 	sameCallLimit   = 8

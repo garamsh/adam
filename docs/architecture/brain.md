@@ -32,10 +32,11 @@ One step of the brain:
 - What is written: inputs, texts before they are sent, the model's answers, what the brain is about to do to a file, the results the model gets, and each reason for which a task stopped.
 - The brain writes a snapshot with each [summary](#long-conversations) and at the end of a task. It holds all that the next request is built from, and the core deletes what it stands for. So the log does not grow for ever. Who wants the whole history subscribes to the body's events.
 - A record holds the provider's answer as it came. Some providers refuse an answer that was changed when it is sent back.
-- The key of an API and the text of an authentication error are never written.
-- New input during a model call waits for the next step. `cancel` and `halt` end the call at once, the answer is not used, and the record of the [stop](#resuming-work) says so. A command that a call still waits for gets a `cancel`; one that the model left running on purpose goes on after a `cancel`, and `halt` signals all.
+- The key of an API and the text of an authentication error are never written. A request with the key follows no redirect.
+- New input during a model call waits for the next step. `cancel` and `halt` end the call at once, the answer is not used, and the record of the [stop](#resuming-work) says so. A command that a call still waits for gets a `cancel`, also after a restart, since the log says that the call waits before it does; one that the model left running on purpose goes on after a `cancel`, and `halt` signals all.
 - Text goes out as `say` only from a whole answer. It is an action with a repeat key like the others. A brain that speaks is another brain.
 - A task ends when the model answers without a tool call, or at a limit of the spec: steps, cost or time. At a limit the brain writes it to the log and reports what is done and what is left.
+- Time and money count every call of the model: a repeated one, one for a summary and one after a restart. What a call used whose answer is not kept is written to the log and reported like an answer's, as far as the provider had counted it. A step is an answer to the task.
 
 ### Commands that take long
 
@@ -165,6 +166,8 @@ The brain reads the file, makes the new content, and sends a write to `files` th
 | The model's API: no connection, time-out, 408, 409, 429, 5xx | asks again after the time the API names; else 0.5 s, doubled up to 60 s, with a random part. The provider's word on whether to retry wins |
 | The same for 10 tries | reports "waiting for the model" and tries every 5 minutes. The task is not lost |
 | A stream that breaks off, or is silent for 5 minutes | throws the part away and asks again |
+| A stream that cannot be read, or a reason for the end of an answer that is not known | asks again, and after the third stops the task |
+| An answer with no text and no call | is not kept, since a provider takes no request with it, and the model is told. Three in a row stop the task |
 | 401, 403, a spending limit, another 4xx | does not ask again, stops the task and reports it, without the key |
 | The request is too long | [a summary](#long-conversations), once |
 | An answer cut off at the limit for its length | [marked as cut off](#resuming-work): no call in it is sent, whole ones neither, and no text. The model is told that it was cut and to go on in smaller parts. Three in a row stop the task |

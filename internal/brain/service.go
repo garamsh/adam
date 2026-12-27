@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	corev1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
 	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
@@ -66,6 +67,9 @@ type service struct {
 	// askedRunning says that the commands left running have been asked about since the start.
 	askedRunning bool
 	overdue      map[string]bool
+	// overdueFires is the timer for the time of a running command that ends at overdueAt.
+	overdueAt    int64
+	overdueFires <-chan time.Time
 	// contents is the new content of writes that this process made, by key, and looks numbers the
 	// reads that look a write up.
 	contents map[string][]byte

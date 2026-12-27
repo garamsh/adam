@@ -1,4 +1,4 @@
-//go:build stoppoints && unix
+//go:build stoppoints && linux
 
 package brain
 

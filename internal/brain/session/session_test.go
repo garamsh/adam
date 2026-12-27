@@ -4,7 +4,8 @@ package session_test
 
 import (
 	"bytes"
-	"context"
+	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -31,7 +32,6 @@ import (
 	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
 	textv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1alpha1"
 	"github.com/garamsh/adam/pkg/sdk/frame"
-	"github.com/garamsh/adam/pkg/sdk/plugin"
 )
 
 // asProgram is set for a process of this test binary that is to be the brain.
@@ -55,14 +55,7 @@ func TestMain(m *testing.M) {
 
 // program is what the command does, with the model at another address.
 func program() error {
-	if err := session.ForbidDumps(); err != nil {
-		return err
-	}
-	in, err := plugin.Inherit()
-	if err != nil {
-		return err
-	}
-	return session.Run(context.Background(), in, "test", session.Model{
+	return session.Main("test", session.Model{
 		Provider: anthropic.Provider,
 		New: func(key string, client *http.Client) brain.Provider {
 			return anthropic.NewProvider(key, client, modelURL)
@@ -72,24 +65,38 @@ func program() error {
 
 // gateway is a proxy on a Unix socket that answers for the model API itself.
 type gateway struct {
-	path string
-	mu   sync.Mutex
-	keys []string
+	path   string
+	mu     sync.Mutex
+	keys   []string
+	bodies []string
+	// hold keeps each answer back until the brain gives the request up, which dropped then says.
+	hold    bool
+	arrived chan struct{}
+	dropped chan struct{}
 }
 
 func newGateway(t *testing.T, folder string) *gateway {
-	g := &gateway{path: filepath.Join(folder, "gateway")}
+	g := &gateway{path: filepath.Join(folder, "gateway"), arrived: make(chan struct{}, 16), dropped: make(chan struct{}, 16)}
 	listener, err := net.Listen("unix", g.path)
 	require.NoError(t, err)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
 		g.mu.Lock()
 		g.keys = append(g.keys, r.Header.Get("Authorization"))
+		g.bodies = append(g.bodies, string(body))
+		hold := g.hold
 		g.mu.Unlock()
 		if r.URL.Host != "model.invalid" {
 			http.Error(w, "not the model's host", http.StatusForbidden)
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
+		if hold {
+			g.arrived <- struct{}{}
+			<-r.Context().Done()
+			g.dropped <- struct{}{}
+			return
+		}
 		_, _ = io.WriteString(w, answer)
 	}))
 	server.Listener = listener
@@ -251,18 +258,98 @@ func TestRunTalksToTheModelThroughTheGatewayAndAnswersTheHost(t *testing.T) {
 	assert.Len(t, hello.GetKinds(), 4)
 	assert.Equal(t, "hello to you", words)
 	assert.Equal(t, []string{"Bearer " + apiKey}, g.keys)
+	require.Len(t, g.bodies, 1)
+	assert.NotContains(t, g.bodies[0], apiKey)
 	for _, message := range append(sent, hello.String()) {
 		assert.NotContains(t, message, apiKey)
 	}
 
-	require.NoError(t, frame.Write(p.halt, &pluginv1.HaltToPlugin{Message: &pluginv1.HaltToPlugin_Halt{Halt: &pluginv1.Halt{Epoch: 7}}}))
-	done := &pluginv1.HaltToCore{}
-	require.NoError(t, frame.Read(p.halt, done))
-	assert.Equal(t, uint64(7), done.GetHaltDone().GetEpoch())
-
 	require.NoError(t, p.main.Close())
 	assert.Error(t, p.command.Wait(), "a brain that lost its core ends")
 	assert.NotContains(t, p.output.String(), apiKey)
+}
+
+// halted tells the brain on the halt socket alone and takes its answer.
+func (p *process) halted(t *testing.T, message *pluginv1.HaltToPlugin, epoch uint64) {
+	require.NoError(t, frame.Write(p.halt, message))
+	done := &pluginv1.HaltToCore{}
+	require.NoError(t, frame.Read(p.halt, done), "the brain's output: %s", p.output)
+	assert.Equal(t, epoch, done.GetHaltDone().GetEpoch())
+}
+
+func TestRunGivesUpTheModelCallAtAHaltAndAnswersARelease(t *testing.T) {
+	t.Parallel()
+	g := newGateway(t, t.TempDir())
+	g.hold = true
+	p := start(t, g)
+	p.greet(t)
+	// The brain's writes are answered until its request is with the model.
+	go p.store()
+	select {
+	case <-g.arrived:
+	case <-time.After(20 * time.Second):
+		require.Fail(t, "the model was not asked", p.output.String())
+	}
+
+	p.halted(t, &pluginv1.HaltToPlugin{Message: &pluginv1.HaltToPlugin_Halt{Halt: &pluginv1.Halt{Epoch: 7}}}, 7)
+
+	select {
+	case <-g.dropped:
+	case <-time.After(20 * time.Second):
+		assert.Fail(t, "the request was not given up", p.output.String())
+	}
+	p.halted(t, &pluginv1.HaltToPlugin{Message: &pluginv1.HaltToPlugin_Release{Release: &pluginv1.Release{Epoch: 8}}}, 8)
+}
+
+// store plays a core that only stores what the brain writes, until the channel closes.
+func (p *process) store() {
+	for {
+		message := &pluginv1.PluginToCore{}
+		if frame.Read(p.main, message) != nil {
+			return
+		}
+		if write := message.GetStateWrite(); write.GetPart().GetLast() {
+			if frame.Write(p.main, &pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_StateStored{StateStored: &pluginv1.StateStored{}}}) != nil {
+				return
+			}
+		}
+	}
+}
+
+func TestRunEndsWithoutAnErrorWhenItIsToldToEnd(t *testing.T) {
+	t.Parallel()
+	p := start(t, newGateway(t, t.TempDir()))
+	p.greet(t)
+	p.serve(t)
+
+	require.NoError(t, p.command.Process.Signal(syscall.SIGTERM))
+
+	assert.NoError(t, p.command.Wait(), p.output.String())
+}
+
+// The key is the last thing the start gives, so a brain that still waits for its end has not read
+// it. A process that dumps nothing also keeps its memory and environment from others of its user.
+func TestRunForbidsDumpsBeforeItReadsTheKey(t *testing.T) {
+	t.Parallel()
+	if os.Getuid() == 0 {
+		t.Skip("root reads every process")
+	}
+	read, write, err := os.Pipe()
+	require.NoError(t, err)
+	defer func() { _ = write.Close() }()
+	defer func() { _ = read.Close() }()
+	_, theirMain := socketPair(t)
+	_, theirHalt := socketPair(t)
+	command := exec.CommandContext(t.Context(), os.Args[0])
+	command.Env = []string{asProgram + "=1"}
+	command.ExtraFiles = []*os.File{theirMain, theirHalt, pipe(t, nil), read}
+	require.NoError(t, command.Start())
+	t.Cleanup(func() { _ = command.Process.Kill(); _ = command.Wait() })
+
+	assert.Eventually(t, func() bool {
+		_, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", command.Process.Pid))
+		return errors.Is(err, fs.ErrPermission)
+	}, 10*time.Second, 10*time.Millisecond)
 }
 
 // The launcher starts a plugin with a limit of 0 on a core's size. The test sets none, so that what

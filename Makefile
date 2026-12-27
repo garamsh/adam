@@ -142,6 +142,7 @@ lint-go:
 	$(count_go)
 	@files=$$($(GO_FILES) | xargs -0 gofmt -l); if [ -n "$$files" ]; then echo "not formatted: $$files" >&2; exit 1; fi
 	go vet ./...
+	go vet -tags stoppoints ./...
 	go mod tidy -diff
 
 lint-python:
@@ -168,6 +169,7 @@ test-rust:
 test-go: build-conformance
 	$(count_go)
 	go test ./...
+	go test -tags stoppoints ./internal/brain/...
 
 # The two below belong to other areas, which bring the script. Without it there is nothing to run.
 test-stability:
@@ -186,6 +188,7 @@ build-rust:
 build-go:
 	$(count_go)
 	go build ./...
+	go build -tags stoppoints ./...
 
 # The task folders that differ from BASE, or the shard SHARD of them: solutions pass and doing nothing fails.
 # The comparison's own change brings the script. Without it there is nothing to run.

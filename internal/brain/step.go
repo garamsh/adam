@@ -97,21 +97,8 @@ func (s *service) working(ctx context.Context, do func(context.Context) error) e
 
 // idle waits for the next message, or for the end of the time a running command has.
 func (s *service) idle(ctx context.Context) error {
-	var deadline int64
-	for key, command := range s.state.Running {
-		if !s.overdue[key] && (deadline == 0 || command.DeadlineNs < deadline) {
-			deadline = command.DeadlineNs
-		}
-	}
-	if deadline == 0 {
-		_, err := s.receive(ctx, nil)
-		return err
-	}
-	fired, err := s.receive(ctx, s.clock.After(s.until(deadline)))
-	if err != nil || !fired {
-		return err
-	}
-	return s.stopOverdue(ctx)
+	_, err := s.receive(ctx, nil)
+	return err
 }
 
 // takeIn writes down what the core kept for the brain: inputs, and the ends of commands that were

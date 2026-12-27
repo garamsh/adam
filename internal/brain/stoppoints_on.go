@@ -1,37 +1,48 @@
-//go:build stoppoints && unix
+//go:build stoppoints && linux
 
 package brain
 
 import (
 	"log/slog"
 	"os"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
+	"sync"
+
+	"golang.org/x/sys/unix"
 )
 
 // The launcher of a build for tests puts the file there. It is read again at every point.
 var (
 	stopFile = "/run/adam/stop/stop-at"
 	stopSelf = func() {
-		if err := syscall.Kill(os.Getpid(), syscall.SIGSTOP); err != nil {
+		// To this thread, so that it does not come back from the call before all have stopped.
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		if err := unix.Tgkill(os.Getpid(), unix.Gettid(), unix.SIGSTOP); err != nil {
 			slog.Error("stop at a stop point", "error", err)
 		}
 	}
 	stopVisits = map[string]int{}
+	stopMu     sync.Mutex
 )
 
 // stopPoint stops the process when the file names this point and this visit of it. r is the record
 // about to be written or just written, nil for a snapshot.
 func stopPoint(r *record, when string) {
 	name := pointOf(r) + "." + when
+	// A test has many brains in one process.
+	stopMu.Lock()
 	stopVisits[name]++
+	here := name + " " + strconv.Itoa(stopVisits[name])
+	stopMu.Unlock()
 	data, err := os.ReadFile(stopFile)
 	if err != nil {
 		return
 	}
-	if slices.Contains(strings.Split(string(data), "\n"), name+" "+strconv.Itoa(stopVisits[name])) {
+	if slices.Contains(strings.Split(string(data), "\n"), here) {
 		stopSelf()
 	}
 }
@@ -43,6 +54,10 @@ func pointOf(r *record) string {
 		return "snapshot"
 	case r.Write != nil:
 		return "intent"
+	case r.Waits != nil:
+		return "waiting"
+	case r.Spent != nil:
+		return "spent"
 	case r.Reply != nil:
 		return "answer"
 	case r.Stop != nil:

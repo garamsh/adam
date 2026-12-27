@@ -32,8 +32,12 @@ type state struct {
 	Running map[string]runningCommand `json:"running,omitempty"`
 	// Unanswered are the numbers of the person's inputs that no text has answered.
 	Unanswered []uint64 `json:"unanswered,omitempty"`
-	// Use is what the newest call of the model used.
+	// Use is what the newest answer used, whose count of the request tells the size of the next one.
 	Use *useState `json:"use,omitempty"`
+	// Billed is what the newest call of the model used, whatever came of it.
+	Billed *useState `json:"billed,omitempty"`
+	// Wall is the number of the newest record of a stop.
+	Wall uint64 `json:"wall,omitempty"`
 	// Starts counts the starts of the brain since a record other than such a start.
 	Starts int `json:"starts,omitempty"`
 }
@@ -67,6 +71,8 @@ type taskState struct {
 	// Last and Same find the same call with the same result again and again.
 	Last string `json:"last,omitempty"`
 	Same int    `json:"same,omitempty"`
+	// Empties counts the answers in a row that said nothing and called nothing.
+	Empties int `json:"empties,omitempty"`
 	// SmallSummaries counts the summaries in a row that gained less than a tenth.
 	SmallSummaries int `json:"small_summaries,omitempty"`
 	// Warned says that the model was told that it repeats itself.
@@ -93,6 +99,8 @@ type callState struct {
 	Step int `json:"step,omitempty"`
 	// Write is what the brain is about to do to a file.
 	Write *writeIntent `json:"write,omitempty"`
+	// Waits says that the call has begun to wait for a command.
+	Waits bool `json:"waits,omitempty"`
 }
 
 // writeIntent is a write to a file that is in the log before it is sent.
@@ -139,7 +147,11 @@ type record struct {
 	Stop  *stopEntry   `json:"stop,omitempty"`
 	Reply *answerEntry `json:"answer,omitempty"`
 	// Write is what the brain is about to do to a file.
-	Write    *writeIntent              `json:"write,omitempty"`
+	Write *writeIntent `json:"write,omitempty"`
+	// Spent is a call of the model that gave no answer to keep and is paid all the same.
+	Spent *spentEntry `json:"spent,omitempty"`
+	// Waits is the place of the call that begins to wait for a command.
+	Waits    *int                      `json:"waits,omitempty"`
 	Running  map[string]runningCommand `json:"running,omitempty"`
 	Results  []resultEntry             `json:"results,omitempty"`
 	Ended    []string                  `json:"ended,omitempty"`
@@ -180,6 +192,12 @@ type answerEntry struct {
 	Usage     Usage    `json:"usage"`
 	CostMicro uint64   `json:"cost_micro,omitempty"`
 	AtNs      int64    `json:"at_ns"`
+}
+
+type spentEntry struct {
+	Model     string `json:"model"`
+	Usage     Usage  `json:"usage"`
+	CostMicro uint64 `json:"cost_micro,omitempty"`
 }
 
 type resultEntry struct {
@@ -246,10 +264,20 @@ func (s *state) apply(number uint64, r *record) {
 		s.applyNote(note)
 	}
 	if r.Stop != nil {
+		s.Wall = number
 		s.applyStop(r.Stop)
 	}
 	if r.Reply != nil {
 		s.applyAnswer(number, r.Reply)
+	}
+	if spent := r.Spent; spent != nil {
+		s.Billed = &useState{Record: number, Model: spent.Model, Usage: spent.Usage}
+		if s.Task != nil {
+			s.Task.CostMicro += spent.CostMicro
+		}
+	}
+	if r.Waits != nil && s.Answer != nil {
+		s.Answer.Calls[*r.Waits].Waits = true
 	}
 	if w := r.Write; w != nil && s.Answer != nil {
 		call := &s.Answer.Calls[w.Call]
@@ -347,6 +375,7 @@ func (s *state) flatten() {
 func (s *state) applyAnswer(number uint64, a *answerEntry) {
 	s.Unseen = false
 	s.Use = &useState{Record: number, Model: a.Model, Usage: a.Usage}
+	s.Billed = s.Use
 	if s.Task != nil {
 		s.Task.Steps++
 		s.Task.CostMicro += a.CostMicro
@@ -366,11 +395,20 @@ func (s *state) applyAnswer(number uint64, a *answerEntry) {
 	if s.Task != nil {
 		s.Task.CutOffs = 0
 	}
+	if len(a.Calls) == 0 && strings.TrimSpace(a.Text) == "" {
+		// A turn without content is one that the provider takes no request with.
+		if s.Task != nil {
+			s.Task.Empties++
+		}
+		s.userTurn(Block{Text: "Your last answer was empty. Go on with the task, or say what was done."})
+		s.Unseen = true
+		return
+	}
+	if s.Task != nil {
+		s.Task.Empties = 0
+	}
 	s.Turns = append(s.Turns, Turn{Role: RoleAssistant, Raw: a.Raw, Text: a.Text, Calls: a.Calls})
 	if len(a.Calls) == 0 {
-		if a.Text == "" {
-			s.Task = nil
-		}
 		return
 	}
 	s.Answer = &answerState{Record: number, AtNs: a.AtNs}

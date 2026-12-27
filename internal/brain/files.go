@@ -130,11 +130,15 @@ func (s *service) doRead(ctx context.Context, i int) (callResult, error) {
 	if input.Path == "" {
 		return badCall("read needs a path"), nil
 	}
+	key := s.actionKey(answer.Record, i, call.Step)
 	device, err := s.filesDevice(input.Device)
 	if err != nil && !answer.Walled {
-		return failed("%v", err), nil
+		// The read may have been sent before a restart, to a device that is away now.
+		never, asked := s.neverSent(ctx, key)
+		if asked != nil || never {
+			return failed("%v", err), asked
+		}
 	}
-	key := s.actionKey(answer.Record, i, call.Step)
 	read, uncertain, err := s.readFile(ctx, s.readCall(key, device, input), answer.Walled)
 	switch {
 	case err != nil:
@@ -310,7 +314,16 @@ func (s *service) changeFile(ctx context.Context, i int, path, name string, to c
 	call := answer.Calls[i]
 	device, err := s.filesDevice(name)
 	if err != nil && !answer.Walled {
-		return failed("%v", err), nil
+		// The step under way may have been sent before a restart, to a device that is away now.
+		never, asked := s.neverSent(ctx, s.actionKey(answer.Record, i, call.Step))
+		switch {
+		case asked != nil:
+			return callResult{}, asked
+		case never && call.Write != nil:
+			return failed("%s: %v. It is not known whether an earlier try changed the file: read it before you change it.", path, err), nil
+		case never:
+			return failed("%v", err), nil
+		}
 	}
 	if call.Write == nil || call.Write.To == nil {
 		return s.readForChange(ctx, i, path, device, to, isEdit)
@@ -434,7 +447,11 @@ func (s *service) lookUp(ctx context.Context, i int, intent writeIntent, device 
 	answer := s.state.Answer
 	key := s.actionKey(answer.Record, i, intent.Step)
 	if s.halted {
-		return callResult{again: true}, nil
+		if !answer.Walled {
+			return callResult{again: true}, nil
+		}
+		// Behind a wall nothing is left to do before the look, which has to wait for the resume.
+		return callResult{again: true}, s.await(ctx, func() bool { return !s.halted })
 	}
 	lookKey := fmt.Sprintf("%s-r%d", key, s.looks)
 	s.looks++

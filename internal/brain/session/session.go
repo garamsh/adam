@@ -12,6 +12,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/garamsh/adam/internal/brain"
@@ -29,6 +32,25 @@ type Model struct {
 	Provider string
 	// New returns the adapter for a key, sending its requests through a client.
 	New func(key string, client *http.Client) brain.Provider
+}
+
+// Main is all the program does: it forbids dumps, takes what it inherited and runs the brain until
+// the core is lost or the process is told to end. Being told to end is no error.
+func Main(version string, model Model) error {
+	// Before the key is read.
+	if err := ForbidDumps(); err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	in, err := plugin.Inherit()
+	if err != nil {
+		return err
+	}
+	if err := Run(ctx, in, version, model); err != nil && ctx.Err() == nil {
+		return err
+	}
+	return nil
 }
 
 // Run says hello to the core and runs the brain until the core is lost or ctx ends.

@@ -96,6 +96,12 @@ func (s *service) askKey(ctx context.Context, key string) (progress, error) {
 	return progress{end: s.ends[key], notSent: s.ends[key] == nil && s.states[key].GetNotStarted() != nil}, nil
 }
 
+// neverSent says that the core has no action under the key.
+func (s *service) neverSent(ctx context.Context, key string) (bool, error) {
+	got, err := s.askKey(ctx, key)
+	return got.notSent, err
+}
+
 // start makes sure that the action is under way or has ended: it asks by the key first, and sends it
 // when it was not started. With walled set, or a stop or a halt waiting, nothing is sent.
 func (s *service) start(ctx context.Context, a action, walled bool) (progress, error) {

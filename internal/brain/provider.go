@@ -95,6 +95,9 @@ type FailureKind int
 const (
 	// FailureRetry is worth asking again.
 	FailureRetry FailureKind = iota
+	// FailureUnreadable is an answer that cannot be taken. It is asked again only a few times,
+	// since the same request tends to bring the same answer.
+	FailureUnreadable
 	// FailureRejected is not asked again. The task stops.
 	FailureRejected
 	// FailureKey is a key that the provider refused. The brain needs a person.
@@ -117,6 +120,7 @@ func (f *Failure) Error() string { return f.Reason }
 // Provider asks a model. The adapter of a provider implements it. It does not retry by itself.
 type Provider interface {
 	// Answer streams one answer and returns it whole. It calls alive each time the stream gives a
-	// sign of life. A failed call returns a *Failure.
+	// sign of life. A failed call returns a *Failure, and with it an Answer that holds the
+	// usage the provider had counted by then.
 	Answer(ctx context.Context, request Request, alive func()) (Answer, error)
 }

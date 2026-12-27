@@ -31,13 +31,20 @@ func NewProvider(key string, httpClient *http.Client, baseURL string) brain.Prov
 	options := []option.RequestOption{
 		option.WithoutEnvironmentDefaults(),
 		option.WithAPIKey(key),
-		option.WithHTTPClient(httpClient),
+		option.WithHTTPClient(withoutRedirects(httpClient)),
 		option.WithMaxRetries(0),
 	}
 	if baseURL != "" {
 		options = append(options, option.WithBaseURL(baseURL))
 	}
 	return &provider{client: sdk.NewClient(options...)}
+}
+
+// withoutRedirects is the client that follows none: the key goes to the address it is meant for.
+func withoutRedirects(client *http.Client) *http.Client {
+	kept := *client
+	kept.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &kept
 }
 
 func (p *provider) Answer(ctx context.Context, request brain.Request, alive func()) (brain.Answer, error) {
@@ -53,15 +60,15 @@ func (p *provider) Answer(ctx context.Context, request brain.Request, alive func
 		alive()
 		event := stream.Current()
 		if err := message.Accumulate(event); err != nil {
-			return brain.Answer{}, &brain.Failure{Kind: brain.FailureRetry, Reason: "the stream cannot be read"}
+			return brain.Answer{Usage: usageOf(message)}, &brain.Failure{Kind: brain.FailureUnreadable, Reason: "the stream cannot be read"}
 		}
 		whole = whole || event.Type == "message_stop"
 	}
 	if err := stream.Err(); err != nil {
-		return brain.Answer{}, p.failure(ctx, err, request, params)
+		return brain.Answer{Usage: usageOf(message)}, p.failure(ctx, err, request, params)
 	}
 	if !whole {
-		return brain.Answer{}, &brain.Failure{Kind: brain.FailureRetry, Reason: "the stream broke off"}
+		return brain.Answer{Usage: usageOf(message)}, &brain.Failure{Kind: brain.FailureRetry, Reason: "the stream broke off"}
 	}
 	return answerOf(message)
 }
@@ -126,16 +133,7 @@ func messageOf(turn brain.Turn) (sdk.MessageParam, error) {
 }
 
 func answerOf(message sdk.Message) (brain.Answer, error) {
-	u := message.Usage
-	answer := brain.Answer{
-		Raw: json.RawMessage(message.RawJSON()),
-		Usage: brain.Usage{
-			Input:      uint64(u.InputTokens),
-			CacheWrite: uint64(u.CacheCreationInputTokens),
-			CacheRead:  uint64(u.CacheReadInputTokens),
-			Output:     uint64(u.OutputTokens),
-		},
-	}
+	answer := brain.Answer{Raw: json.RawMessage(message.RawJSON()), Usage: usageOf(message)}
 	switch message.StopReason {
 	case sdk.StopReasonEndTurn, sdk.StopReasonToolUse, sdk.StopReasonStopSequence:
 		answer.Stop = brain.StopDone
@@ -144,7 +142,7 @@ func answerOf(message sdk.Message) (brain.Answer, error) {
 	case sdk.StopReasonRefusal:
 		answer.Stop = brain.StopRefused
 	default:
-		return brain.Answer{}, &brain.Failure{Kind: brain.FailureRetry, Reason: "the answer ended for a reason that is not known"}
+		return brain.Answer{Usage: answer.Usage}, &brain.Failure{Kind: brain.FailureUnreadable, Reason: "the answer ended for a reason that is not known"}
 	}
 	var texts []string
 	for _, block := range message.Content {
@@ -157,6 +155,16 @@ func answerOf(message sdk.Message) (brain.Answer, error) {
 	}
 	answer.Text = strings.Join(texts, "")
 	return answer, nil
+}
+
+func usageOf(message sdk.Message) brain.Usage {
+	u := message.Usage
+	return brain.Usage{
+		Input:      uint64(u.InputTokens),
+		CacheWrite: uint64(u.CacheCreationInputTokens),
+		CacheRead:  uint64(u.CacheReadInputTokens),
+		Output:     uint64(u.OutputTokens),
+	}
 }
 
 // failure says what to do about an error of the library. Its reason is made of the status and the

@@ -84,6 +84,11 @@ type world struct {
 	onSend map[string]func()
 	// onStored runs after a record was stored that match says yes to.
 	onStored []hook
+	// hangs are actions that run until they are cancelled. sends are the keys that the brain sent,
+	// also those that were refused, and cancels those it asked to stop.
+	hangs   map[string]bool
+	sends   []string
+	cancels []string
 	// loses are commands that the core takes and never passes on.
 	loses map[string]bool
 	// lost are files of which the next write ends uncertain without having happened.
@@ -137,6 +142,7 @@ func newWorld(t *testing.T) *world {
 		files:      map[string]string{},
 		onSend:     map[string]func(){},
 		noWrite:    map[string]bool{},
+		hangs:      map[string]bool{},
 		loses:      map[string]bool{},
 		lost:       map[string]bool{},
 		links:      map[string]string{},
@@ -238,6 +244,7 @@ func (c *conn) Send(message *pluginv1.PluginToCore) error {
 	case *pluginv1.PluginToCore_SendAction:
 		w.send(m.SendAction)
 	case *pluginv1.PluginToCore_CancelAction:
+		w.cancels = append(w.cancels, m.CancelAction.GetRepeatKey())
 		w.cancelAction(m.CancelAction.GetRepeatKey())
 	case *pluginv1.PluginToCore_BrainReport:
 		w.reports = append(w.reports, m.BrainReport)
@@ -391,6 +398,7 @@ func done(t *testing.T, detail proto.Message) *corev1.End {
 
 func (w *world) send(send *pluginv1.SendAction) {
 	key := send.GetRepeatKey()
+	w.sends = append(w.sends, key)
 	if w.halted {
 		w.push(&pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_ActionRefused{ActionRefused: &pluginv1.ActionRefused{RepeatKey: key, Refusal: pluginv1.Refusal_REFUSAL_HALTED}}})
 		return
@@ -439,6 +447,9 @@ func (w *world) send(send *pluginv1.SendAction) {
 			}
 			return done(w.t, &toolsv1.CallEnd{Parts: []*toolsv1.Part{{What: &toolsv1.Part_Text{Text: answer}}}})
 		}
+	}
+	if w.hangs[name] {
+		run = func(*fakeAction) *corev1.End { return nil }
 	}
 	if w.loses[name] {
 		w.push(&pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_ActionAccepted{ActionAccepted: &pluginv1.ActionAccepted{RepeatKey: key}}})
@@ -682,13 +693,22 @@ func (w *world) run(model brain.Provider, settings *pluginv1.BrainSettings, unti
 				require.Empty(w.t, w.violations)
 				return
 			}
-			if !w.advance() {
+			// What until did may be all there is to take in: with nothing new, the brain has to
+			// wait for a time.
+			if !w.advance() && !w.pending() {
 				cancel()
 				require.Failf(w.t, "the brain waits for nothing", "said %v, ran %v", w.said, w.ran)
 			}
 			last = -1
 		}
 	}
+}
+
+// pending says that a message is on its way to the brain.
+func (w *world) pending() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.conn.queue) > 0
 }
 
 // texts are what was said, without the handles, which differ with the number of records.

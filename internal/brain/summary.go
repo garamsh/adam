@@ -99,6 +99,11 @@ func (s *service) summarize(ctx context.Context) error {
 			return err
 		case !got:
 			return nil
+		}
+		if err := s.spend(ctx, answer.Usage); err != nil {
+			return err
+		}
+		switch {
 		case answer.Stop != StopDone || answer.Text == "" || len(answer.Calls) > 0:
 			continue
 		}

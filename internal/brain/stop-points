@@ -1,5 +1,9 @@
 intent.before
 intent.after
+waiting.before
+waiting.after
+spent.before
+spent.after
 answer.before
 answer.after
 stop.before

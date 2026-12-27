@@ -34,11 +34,15 @@ func (s *service) write(ctx context.Context, r *record, inputs []uint64, settled
 	stopPoint(r, "after")
 	s.nextRecord++
 	s.written = true
+	if r.Stop != nil {
+		s.askedTooLong = false
+	}
 	s.state.apply(number, r)
 	for _, key := range settled {
 		delete(s.ends, key)
 		delete(s.states, key)
 		delete(s.output, key)
+		delete(s.contents, key)
 	}
 	return nil
 }
