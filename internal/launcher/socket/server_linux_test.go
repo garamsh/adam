@@ -792,6 +792,19 @@ func TestLauncher_NoCommandReplacesTheProgramOfTheCoreOrTheCommandLine(t *testin
 	}
 }
 
+func TestLauncher_NoCommandReplacesALinkToItsProgram(t *testing.T) {
+	t.Parallel()
+	b := newBody(t)
+	path, err := binary()
+	require.NoError(t, err)
+	b.program = filepath.Join(b.work, "adam-launcher")
+	require.NoError(t, os.Symlink(path, b.program))
+	b.start()
+	core := b.core()
+	m, files := core.hands("writes")
+	assert.Contains(t, core.ask(m, files...).GetPluginNotStarted().GetReason(), "program of the launcher")
+}
+
 func TestLauncher_NoCommandReplacesItsProgram(t *testing.T) {
 	t.Parallel()
 	b := newBody(t)

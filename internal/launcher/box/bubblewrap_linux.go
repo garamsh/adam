@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -23,7 +24,10 @@ const slice = "adam.slice"
 type Maker struct {
 	bubblewrap string
 	// scope is systemd-run, empty where it can make no scope for this user.
-	scope string
+	scope  string
+	busctl tool
+	// names are all places of these programs.
+	names []string
 	// scopePolicy is what this systemd is told beside the limits.
 	scopePolicy []string
 	// self is this program, whose verb Verb is the supervisor.
@@ -37,14 +41,53 @@ const supervisorPath = "/run/adam/supervisor"
 // maxTasks is the most processes and threads of a box.
 const maxTasks = 4096
 
+// Tools are the absolute paths of the programs that a Maker starts outside a box. One that is empty is
+// looked for in the folders of the system, and never in PATH: a folder there may be one that a box writes
+// in.
+type Tools struct{ Bubblewrap, SystemdRun, Busctl string }
+
+// system are the folders in which the tools are looked for.
+var system = []string{"/usr/bin", "/bin", "/usr/local/bin"}
+
+// tool is one of Tools.
+type tool struct {
+	// path is where it is, and err why it is nowhere.
+	path string
+	err  error
+	// names are all the places at which it would be found.
+	names []string
+}
+
+func find(name, given string) tool {
+	t := tool{names: []string{given}}
+	if given == "" {
+		t.names = nil
+		for _, folder := range system {
+			t.names = append(t.names, filepath.Join(folder, name))
+		}
+	} else if !filepath.IsAbs(given) {
+		t.err = fmt.Errorf("%s: not an absolute path of %s", given, name)
+		return t
+	}
+	for _, path := range t.names {
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+			t.path = path
+			return t
+		}
+	}
+	t.err = fmt.Errorf("no program %s in %s", name, strings.Join(t.names, ", "))
+	return t
+}
+
 // NewMaker finds what this machine makes boxes with, and tries it.
-func NewMaker(log *slog.Logger) (*Maker, error) {
+func NewMaker(tools Tools, log *slog.Logger) (*Maker, error) {
 	if os.Getuid() == 0 {
 		return nil, errors.New("the launcher does not run as root")
 	}
-	path, err := exec.LookPath("bwrap")
-	if err != nil {
-		return nil, fmt.Errorf("a box on Linux needs bubblewrap: %w", err)
+	bubblewrap, scope, busctl := find("bwrap", tools.Bubblewrap), find("systemd-run", tools.SystemdRun), find("busctl", tools.Busctl)
+	path := bubblewrap.path
+	if bubblewrap.err != nil {
+		return nil, fmt.Errorf("a box on Linux needs bubblewrap: %w", bubblewrap.err)
 	}
 	help, err := exec.Command(path, "--help").CombinedOutput()
 	if err != nil {
@@ -56,7 +99,7 @@ func NewMaker(log *slog.Logger) (*Maker, error) {
 			return nil, fmt.Errorf("%s is too old: it does not know %s", path, option)
 		}
 	}
-	m := &Maker{bubblewrap: path}
+	m := &Maker{bubblewrap: path, busctl: busctl, names: slices.Concat(bubblewrap.names, scope.names, busctl.names)}
 	try := exec.Command(path, append(walls(), "--ro-bind", "/", "/", "--", path, "--version")...)
 	if out, err := try.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("this machine lets %s make no box: %w: %s", path, err, bytes.TrimSpace(out))
@@ -67,25 +110,25 @@ func NewMaker(log *slog.Logger) (*Maker, error) {
 	if m.apart, err = newApart(); err != nil {
 		return nil, errors.Join(err, m.self.Close())
 	}
-	if err := m.findScopes(); err != nil {
+	if err := m.findScopes(scope); err != nil {
 		log.Warn("no control groups: boxes have no weight and no limit on processes, and one with a memory limit does not start", "error", err)
 	}
 	return m, nil
 }
 
 // findScopes finds what gives a box its control group.
-func (m *Maker) findScopes() error {
-	scope, err := exec.LookPath("systemd-run")
-	if err != nil {
-		return err
+func (m *Maker) findScopes(run tool) error {
+	if run.err != nil {
+		return run.err
 	}
+	var err error
 	// Otherwise systemd ends the whole box, the supervisor too, when the kernel ended one program in it
 	// for its memory, and the end is lost. Versions before 253 do not know it for a scope.
 	for _, policy := range [][]string{{"-p", "OOMPolicy=continue"}, nil} {
 		m.scopePolicy = policy
 		var out []byte
-		if out, err = exec.Command(scope, append(m.scopeOptions(Spec{}), "true")...).CombinedOutput(); err == nil {
-			m.scope = scope
+		if out, err = exec.Command(run.path, append(m.scopeOptions(Spec{}), m.bubblewrap, "--version")...).CombinedOutput(); err == nil {
+			m.scope = run.path
 			return nil
 		}
 		err = fmt.Errorf("%w: %s", err, bytes.TrimSpace(out))
@@ -93,18 +136,9 @@ func (m *Maker) findScopes() error {
 	return err
 }
 
-// Programs are the paths of those that a Maker starts outside a box.
-func (m *Maker) Programs() []string {
-	out := []string{m.bubblewrap}
-	if m.scope != "" {
-		out = append(out, m.scope)
-		// Weigh starts it.
-		if busctl, err := exec.LookPath("busctl"); err == nil {
-			out = append(out, busctl)
-		}
-	}
-	return out
-}
+// Programs are the paths at which the programs are that a Maker starts outside a box, and those at which
+// the next one would find them.
+func (m *Maker) Programs() []string { return m.names }
 
 // Close lets go of what the Maker holds. Boxes go on.
 func (m *Maker) Close() error {

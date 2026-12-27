@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/garamsh/adam/internal/launcher"
+	"github.com/garamsh/adam/internal/launcher/box"
 	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
 	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
 	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
@@ -559,31 +560,140 @@ func TestBoxes_OneWhoseSupervisorHangsIsEnded(t *testing.T) {
 
 func TestPlugin_NoProgramOutsideTheBoxesIsInAFolderToWrite(t *testing.T) {
 	t.Parallel()
-	folder := t.TempDir()
-	path := filepath.Join(folder, "core")
 	content, err := os.ReadFile("/usr/bin/sleep")
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(path, content, 0o700))
-	core := exec.Command(path, "600")
-	require.NoError(t, core.Start())
-	defer func() { _, _ = core.Process.Kill(), core.Wait() }()
+	// run starts a program by the name `program` in a folder, which is a link to it when linked is true.
+	run := func(linked bool) (string, int) {
+		folder, elsewhere := t.TempDir(), t.TempDir()
+		name, path := filepath.Join(folder, "program"), filepath.Join(folder, "program")
+		if linked {
+			path = filepath.Join(elsewhere, "program")
+			require.NoError(t, os.Symlink(path, name))
+		}
+		require.NoError(t, os.WriteFile(path, content, 0o700))
+		cmd := exec.Command(name, "600")
+		require.NoError(t, cmd.Start())
+		t.Cleanup(func() { _, _ = cmd.Process.Kill(), cmd.Wait() })
+		return folder, cmd.Process.Pid
+	}
+	// tool puts a link to one of the machine's programs in a folder.
+	tool := func(name string) (folder, path string) {
+		folder = t.TempDir()
+		path = filepath.Join(folder, name)
+		require.NoError(t, os.Symlink("/usr/bin/"+name, path))
+		return folder, path
+	}
+	for name, make := range map[string]func() (folder string, b *body, want string){
+		"the core": func() (string, *body, string) {
+			folder, pid := run(false)
+			b := newBody(t)
+			b.CoreRuns(pid)
+			return folder, b, "the program of the core"
+		},
+		"the core behind a link": func() (string, *body, string) {
+			folder, pid := run(true)
+			b := newBody(t)
+			b.CoreRuns(pid)
+			return folder, b, "the program of the core"
+		},
+		"the command line": func() (string, *body, string) {
+			folder, pid := run(false)
+			return folder, newBody(t, func(c *launcher.Config) { c.Parent = pid }), "the program of the command line"
+		},
+		"the command line behind a link": func() (string, *body, string) {
+			folder, pid := run(true)
+			return folder, newBody(t, func(c *launcher.Config) { c.Parent = pid }), "the program of the command line"
+		},
+		"bubblewrap": func() (string, *body, string) {
+			folder, path := tool("bwrap")
+			return folder, newBody(t, func(c *launcher.Config) { c.Maker = newMaker(t, box.Tools{Bubblewrap: path}) }), "what the launcher starts itself"
+		},
+		"systemd-run": func() (string, *body, string) {
+			folder, path := tool("systemd-run")
+			return folder, newBody(t, func(c *launcher.Config) { c.Maker = newMaker(t, box.Tools{SystemdRun: path}) }), "what the launcher starts itself"
+		},
+		"busctl": func() (string, *body, string) {
+			folder, path := tool("busctl")
+			return folder, newBody(t, func(c *launcher.Config) { c.Maker = newMaker(t, box.Tools{Busctl: path}) }), "what the launcher starts itself"
+		},
+		"the gateway": func() (string, *body, string) {
+			folder, path := tool("env")
+			g := newGateway(t)
+			g.program = path
+			return folder, newBody(t, func(c *launcher.Config) { c.Gateway = g }), "the program of the gateway"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			folder, b, want := make()
+			_, err := b.try("one", withFolder(folder, "/data", true))
+			require.ErrorContains(t, err, want)
+			_, err = b.try("one", b.commands(func(r *corev1alpha1.Box) { r.Folders[0].Source = folder }))
+			require.ErrorContains(t, err, want)
+			b.end(b.plugin("one", withFolder(folder, "/data", false)), 0)
+			b.end(b.plugin("one", withFolder(b.work, "/data", true)), 0)
+		})
+	}
+}
 
+func TestPlugin_GetsNoFolderToWriteWhenAProgramOutsideIsNotKnown(t *testing.T) {
+	t.Parallel()
 	b := newBody(t)
-	b.end(b.plugin("one", withFolder(folder, "/data", true)), 0)
-	b.CoreRuns(core.Process.Pid)
-	_, err = b.try("one", withFolder(folder, "/data", true))
-	require.ErrorContains(t, err, "the program of the core")
-	_, err = b.try("one", b.commands(func(r *corev1alpha1.Box) { r.Folders[0].Source = folder }))
-	require.ErrorContains(t, err, "the program of the core")
-	b.end(b.plugin("one", withFolder(folder, "/data", false)), 0)
-	b.end(b.plugin("one", withFolder(b.work, "/data", true)), 0)
+	disguised := exec.Command("sleep", "600")
+	disguised.Args[0] = "/usr/bin/env"
+	require.NoError(t, disguised.Start())
+	defer func() { _, _ = disguised.Process.Kill(), disguised.Wait() }()
 	// The first process of the machine is another user's.
-	b.CoreRuns(1)
-	_, err = b.try("one", withFolder(b.work, "/data", true))
-	require.ErrorContains(t, err, "cannot be read")
-	b.end(b.plugin("one", withFolder(b.work, "/data", false)), 0)
+	for pid, want := range map[int]string{1: "cannot be read", disguised.Process.Pid: "does not lead to"} {
+		b.CoreRuns(pid)
+		_, err := b.try("one", withFolder(b.work, "/data", true))
+		require.ErrorContains(t, err, want)
+		b.end(b.plugin("one", withFolder(b.work, "/data", false)), 0)
+		other := newBody(t, func(c *launcher.Config) { c.Parent = pid })
+		_, err = other.try("one", withFolder(other.work, "/data", true))
+		require.ErrorContains(t, err, want)
+	}
+}
 
-	other := newBody(t, func(c *launcher.Config) { c.Programs = []launcher.Program{{Of: "the command line", Path: path}} })
-	_, err = other.try("one", withFolder(folder, "/data", true))
-	require.ErrorContains(t, err, "the program of the command line")
+func TestPlugin_NoBoxSaysWhatAnotherGets(t *testing.T) {
+	t.Parallel()
+	b := newBody(t)
+	inner, link, socket := filepath.Join(b.work, "data"), filepath.Join(b.work, "link"), filepath.Join(b.work, "socket")
+	require.NoError(t, os.Mkdir(inner, 0o700))
+	require.NoError(t, os.Symlink(t.TempDir(), link))
+	l, err := net.Listen("unix", socket)
+	require.NoError(t, err)
+	defer l.Close()
+	withSocket := func(s *launcherv1alpha1.StartPlugin) {
+		s.Box.Sockets = []*corev1alpha1.LocalSocket{{Name: "mica", Source: socket}}
+	}
+	and := func(source string) func(*corev1alpha1.Box) {
+		return func(r *corev1alpha1.Box) {
+			r.Folders = append(r.Folders, &corev1alpha1.Folder{Source: source, Target: "/data"})
+		}
+	}
+	const want = "where a box may write"
+	for _, source := range []string{inner, link} {
+		_, err := b.try("hands", b.commands(and(source)))
+		require.ErrorContains(t, err, want, "in one box")
+	}
+	other := t.TempDir()
+	hands := b.hands(and(other))
+	for name, change := range map[string]func(*launcherv1alpha1.StartPlugin){
+		"a folder": withFolder(inner, "/data", false), "a folder behind a link": withFolder(link, "/data", false), "a socket": withSocket,
+	} {
+		_, err := b.try("one", change)
+		require.ErrorContains(t, err, want, name)
+	}
+	b.end(b.plugin("one", withFolder(b.work, "/data", true)), 0)
+	// The next launcher knows what those have that run.
+	b.shut()
+	b.open()
+	_, err = b.try("one", withFolder(inner, "/data", false))
+	require.ErrorContains(t, err, want)
+	// And in the other order, also when the first has ended.
+	b.end(hands, 0)
+	b.end(b.plugin("hands"), 0)
+	b.end(b.plugin("one", withFolder(inner, "/data", false)), 0)
+	_, err = b.try("hands", b.commands())
+	require.ErrorContains(t, err, want)
 }

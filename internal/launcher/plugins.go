@@ -59,6 +59,9 @@ func (l *service) StartPlugin(ctx context.Context, start *launcherv1alpha1.Start
 	if err := l.checkStart(start, sockets); err != nil {
 		return err
 	}
+	if err := l.checkSources(start); err != nil {
+		return err
+	}
 	folder := filepath.Join(l.at.plugins(), start.GetPlugin())
 	if _, err := os.Stat(filepath.Join(folder, start.GetInstance())); err == nil {
 		return fmt.Errorf("%s was started as %s before", start.GetPlugin(), start.GetInstance())
@@ -128,6 +131,7 @@ func (l *service) StartPlugin(ctx context.Context, start *launcherv1alpha1.Start
 		return err
 	}
 	stop.At("plugin-name.after")
+	l.sources[start.GetPlugin()] = sourcesOf(start)
 	l.pluginsMu.Lock()
 	l.plugins[start.GetPlugin()] = p
 	l.pluginsMu.Unlock()
@@ -557,6 +561,7 @@ func (l *service) takeUpPlugin(folder, instance string) (*plugin, error) {
 		return nil, err
 	}
 	l.plugins[start.GetPlugin()] = p
+	l.sources[start.GetPlugin()] = sourcesOf(start)
 	close(p.started)
 	go func() {
 		if err := p.record.Follow(func() {}); err != nil {

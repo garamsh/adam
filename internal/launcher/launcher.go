@@ -30,8 +30,8 @@ type Config struct {
 	Maker *box.Maker
 	// Gateway is the body's own. Nil: a box that names hosts does not start.
 	Gateway Gateway
-	// Programs run outside every box, beside the core, the launcher and what it starts itself.
-	Programs []Program
+	// Parent is the process of the command line that started the launcher. 0: nobody is known.
+	Parent int
 	// MaxBoxes is how many boxes of commands run at the same time. 0: DefaultMaxBoxes.
 	MaxBoxes int
 	// MaxOutput is how many bytes the outputs of commands that are not forgotten may have before no new

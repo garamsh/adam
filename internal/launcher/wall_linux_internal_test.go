@@ -104,7 +104,8 @@ func TestWall_KeepsThePlaceOfTheLaunchersProgram(t *testing.T) {
 		require.NoError(t, os.MkdirAll(folder, 0o700))
 	}
 	w := wall{bodies: bodies, named: bodies}
-	programs := []Program{{Of: "another", Path: "/usr/bin/env"}, {Of: "the launcher", Path: filepath.Join(bin, "adam-launcher")}}
+	place := filepath.Join(bin, "adam-launcher")
+	programs := []program{{of: "another", names: []string{"/usr/bin/env"}}, {of: "the launcher", names: []string{place}}}
 	// Also while an update has it moved away.
 	for range 2 {
 		for path, writable := range map[string]bool{filepath.Join(top, "code"): false, bin: false, other: true} {
@@ -117,8 +118,37 @@ func TestWall_KeepsThePlaceOfTheLaunchersProgram(t *testing.T) {
 				require.NoError(t, f.Close())
 			}
 		}
-		require.NoError(t, os.WriteFile(programs[1].Path, nil, 0o700))
+		require.NoError(t, os.WriteFile(place, nil, 0o700))
 	}
+}
+
+func TestTrail(t *testing.T) {
+	t.Parallel()
+	top, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	in := func(path string) string { return filepath.Join(top, path) }
+	for _, folder := range []string{"real/bin", "a/b"} {
+		require.NoError(t, os.MkdirAll(in(folder), 0o700))
+	}
+	require.NoError(t, os.WriteFile(in("real/bin/p"), nil, 0o700))
+	for name, to := range map[string]string{"a/absolute": in("real"), "a/b/relative": "../absolute/bin/p", "a/gone": "nowhere/p", "a/loop": "loop"} {
+		require.NoError(t, os.Symlink(to, in(name)))
+	}
+	for name, want := range map[string][]string{
+		"real/bin/p":       {"real/bin/p"},
+		"a/absolute/bin/p": {"a/absolute", "real/bin/p"},
+		"a/b/relative":     {"a/b/relative", "a/b", "a/absolute", "real/bin/p"},
+		"a/gone":           {"a/gone", "a/nowhere"},
+	} {
+		places, err := trail(in(name))
+		require.NoError(t, err)
+		for i := range want {
+			want[i] = in(want[i])
+		}
+		assert.Equal(t, want, places, name)
+	}
+	_, err = trail(in("a/loop"))
+	assert.Error(t, err)
 }
 
 func TestCheckTargets(t *testing.T) {

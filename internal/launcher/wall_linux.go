@@ -35,7 +35,15 @@ type mount struct {
 
 // touches reports whether what f is, with all that is mounted below it, is, holds or is in the file or
 // folder at a path without links. The same folder may be mounted at a second path, so the file systems' own paths are compared.
-func touches(f *os.File, other string) (bool, error) {
+func touches(f *os.File, other string) (bool, error) { return compare(f, other, overlap) }
+
+// holds reports whether the folder at a path without links is f, or in f or in what is mounted below it.
+func holds(f *os.File, folder string) (bool, error) {
+	return compare(f, folder, func(held, folder string) bool { return within(folder, held) })
+}
+
+// compare asks of f, and of all that is mounted below it, how it lies to what is at a path.
+func compare(f *os.File, other string, lies func(held, other string) bool) (bool, error) {
 	mounts, err := mountTable()
 	if err != nil {
 		return false, err
@@ -60,12 +68,12 @@ func touches(f *os.File, other string) (bool, error) {
 		}
 	}
 	for _, p := range held {
-		if p.device == forbidden.device && overlap(p.path, forbidden.path) {
+		if p.device == forbidden.device && lies(p.path, forbidden.path) {
 			return true, nil
 		}
 	}
 	// Two file systems may show one folder, which their paths do not tell.
-	return overlap(path, other), nil
+	return lies(path, other), nil
 }
 
 // placeOf finds the place of an open file and its path on the machine.

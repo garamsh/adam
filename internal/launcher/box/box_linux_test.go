@@ -26,7 +26,12 @@ const patience = 20 * time.Second
 
 func maker(t *testing.T) *box.Maker {
 	t.Helper()
-	m, err := box.NewMaker(slog.Default())
+	return makerWith(t, box.Tools{})
+}
+
+func makerWith(t *testing.T, tools box.Tools) *box.Maker {
+	t.Helper()
+	m, err := box.NewMaker(tools, slog.Default())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = m.Close() })
 	return m
@@ -580,7 +585,10 @@ func TestBox_HoldsItsMemory(t *testing.T) {
 }
 
 func TestBox_ItsProgramsEndBeforeTheSupervisor(t *testing.T) {
-	s := start(t, box.Spec{Command: []string{"cat", "/proc/self/oom_score_adj", "/proc/1/oom_score_adj"}, MaxMemory: 64 << 20})
+	// The supervisor takes its own score back just after the start.
+	const script = `n=0; while [ $n -lt 500 ] && [ "$(cat /proc/1/oom_score_adj)" = 1000 ]; do n=$((n+1)); sleep 0.01; done
+cat /proc/self/oom_score_adj /proc/1/oom_score_adj`
+	s := start(t, box.Spec{Command: []string{"sh", "-c", script}, MaxMemory: 64 << 20})
 	require.Equal(t, exited(0), s.wait(t).End)
 	scores := strings.Fields(s.printed(t))
 	require.Len(t, scores, 2)
@@ -627,17 +635,40 @@ func TestBox_ItsEndForWantOfMemoryIsKnownWithoutTheSupervisor(t *testing.T) {
 }
 
 func TestMaker_RefusesALimitThatItCannotHold(t *testing.T) {
-	bubblewrap, err := exec.LookPath("bwrap")
-	require.NoError(t, err)
-	programs := t.TempDir()
-	require.NoError(t, os.Symlink(bubblewrap, filepath.Join(programs, "bwrap")))
-	t.Setenv("PATH", programs)
 	r, err := box.Make(filepath.Join(t.TempDir(), "a.1"))
 	require.NoError(t, err)
-	err = maker(t).Start(r, box.Spec{Command: []string{"true"}, MaxMemory: 1 << 30}, func() {}, func() {})
+	without := makerWith(t, box.Tools{SystemdRun: "/usr/bin/false"})
+	err = without.Start(r, box.Spec{Command: []string{"true"}, MaxMemory: 1 << 30}, func() {}, func() {})
 	require.ErrorIs(t, err, box.ErrNoLimits)
-	s := start(t, box.Spec{Command: []string{"true"}})
-	assert.Equal(t, exited(0), s.wait(t).End, "the control: one without a limit starts")
+	ended := make(chan struct{})
+	null, err := os.Open(os.DevNull)
+	require.NoError(t, err)
+	defer null.Close()
+	spec := box.Spec{Command: []string{"true"}, Environment: []string{"PATH=/usr/bin:/bin"}, Directory: "/tmp", Inherit: []*os.File{null, null, null}}
+	require.NoError(t, without.Start(r, spec, func() {}, func() { close(ended) }))
+	<-ended
+	state, err := r.State()
+	require.NoError(t, err)
+	assert.Equal(t, exited(0), state.End, "the control: one without a limit starts")
+}
+
+func TestMaker_StartsNothingThatPATHLeadsTo(t *testing.T) {
+	folder, taken := t.TempDir(), filepath.Join(t.TempDir(), "taken")
+	for _, name := range []string{"bwrap", "systemd-run", "busctl", "true"} {
+		require.NoError(t, os.WriteFile(filepath.Join(folder, name), []byte("#!/bin/sh\necho \"$0\" >> "+taken+"\n"), 0o700))
+	}
+	t.Setenv("PATH", folder+":"+os.Getenv("PATH"))
+	m := maker(t)
+	other := exec.Command("/usr/bin/sleep", "600")
+	require.NoError(t, other.Start())
+	defer func() { _, _ = other.Process.Kill(), other.Wait() }()
+	// Where this test is in a service, that is left where it is.
+	_ = m.Weigh(other.Process.Pid, "adam-test", 100)
+	s := start(t, box.Spec{Command: []string{"/usr/bin/true"}})
+	assert.Equal(t, exited(0), s.wait(t).End)
+	assert.NoFileExists(t, taken)
+	_, err := box.NewMaker(box.Tools{Bubblewrap: "bwrap"}, slog.Default())
+	assert.ErrorContains(t, err, "not an absolute path")
 }
 
 func TestBox_HasItsWeightAndALimitOnProcesses(t *testing.T) {

@@ -71,11 +71,16 @@ type service struct {
 
 	agentMu sync.Mutex
 
+	// sources are what the last start of each plugin was given of the machine. startMu guards it.
+	sources map[string][]source
+
 	// programs run outside every box, beside the core's.
-	programs []Program
-	coreMu   sync.Mutex
+	programs []program
+	// unknown says why the program of the launcher or of the command line is not known.
+	unknown error
+	coreMu  sync.Mutex
 	// core is nil before the core connected.
-	core        *Program
+	core        *program
 	coreUnknown error
 
 	doorsMu sync.Mutex
@@ -120,13 +125,10 @@ func NewService(ctx context.Context, config Config) (Service, error) {
 	if config.MaxOutput == 0 {
 		config.MaxOutput = DefaultMaxOutput
 	}
-	programs, err := ownPrograms(config)
-	if err != nil {
-		return nil, err
-	}
+	programs, unknown := ownPrograms(config)
 	l := &service{
-		programs: programs,
-		config:   config, at: folders{config.Folder}, wall: w, machine: machine{folder: w.bodies + "/.machine"},
+		programs: programs, unknown: unknown, sources: map[string][]source{},
+		config: config, at: folders{config.Folder}, wall: w, machine: machine{folder: w.bodies + "/.machine"},
 		stop: make(chan struct{}), doors: map[string]Door{}, plugins: map[string]*plugin{}, units: map[string]*os.File{},
 	}
 	for _, folder := range []string{

@@ -3,7 +3,6 @@ package launcher
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -51,28 +50,28 @@ func (w wall) open(source string, socket bool) (*os.File, error) {
 	return f, nil
 }
 
-// openFolder opens a folder of a spec. One that a box may write in holds none of the programs.
-func (w wall) openFolder(source string, writable bool, programs []Program) (*os.File, error) {
+// openFolder opens a folder of a spec. One that a box may write in holds none of the programs, and
+// nothing that a name of one leads through.
+func (w wall) openFolder(source string, writable bool, programs []program) (*os.File, error) {
 	f, err := w.open(source, false)
 	if err != nil || !writable {
 		return f, err
 	}
 	var held []string
 	for _, program := range programs {
-		holds, err := touches(f, program.Path)
-		if errors.Is(err, fs.ErrNotExist) {
-			// Moved away for the moment, as an update does. What is put at its place would run next.
-			holds, err = overlap(f.Name(), program.Path), nil
-		}
-		if err != nil {
-			return nil, errors.Join(fmt.Errorf("%s: %w", source, err), f.Close())
-		}
-		if holds {
-			held = append(held, program.Of)
+		for _, name := range program.names {
+			in, err := leads(f, name)
+			if err != nil {
+				return nil, errors.Join(fmt.Errorf("%s: %w", source, err), f.Close())
+			}
+			if in {
+				held = append(held, program.of)
+				break
+			}
 		}
 	}
 	if len(held) > 0 {
-		err := fmt.Errorf("%s: a box may not write in the folder that holds the program of %s, which runs in no box", source, strings.Join(held, " and of "))
+		err := fmt.Errorf("%s: a box may not write in the folder that holds the program of %s, or a link to it, since that runs in no box", source, strings.Join(held, " and of "))
 		return nil, errors.Join(err, f.Close())
 	}
 	return f, nil
@@ -100,10 +99,10 @@ func (w wall) check(f *os.File, socket bool) error {
 }
 
 // overlap reports whether one path is the other or in it. Both are clean.
-func overlap(a, b string) bool {
-	in := func(a, b string) bool { return a == b || b == "/" || strings.HasPrefix(a, b+"/") }
-	return in(a, b) || in(b, a)
-}
+func overlap(a, b string) bool { return within(a, b) || within(b, a) }
+
+// within reports whether a is b or in it. Both are clean.
+func within(a, b string) bool { return a == b || b == "/" || strings.HasPrefix(a, b+"/") }
 
 // taken are the places in a box that a spec cannot put a folder at, in or over.
 var taken = []string{"/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/proc", "/dev", "/sys", runFolder}

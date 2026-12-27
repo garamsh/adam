@@ -126,9 +126,9 @@ type body struct {
 	closed bool
 }
 
-func newMaker(t testing.TB) *box.Maker {
+func newMaker(t testing.TB, tools box.Tools) *box.Maker {
 	t.Helper()
-	m, err := box.NewMaker(slog.Default())
+	m, err := box.NewMaker(tools, slog.Default())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = m.Close() })
 	return m
@@ -149,7 +149,7 @@ func newBody(t *testing.T, change ...func(*launcher.Config)) *body {
 
 func bodyIn(t *testing.T, folder string, change ...func(*launcher.Config)) *body {
 	t.Helper()
-	b := &body{t: t, folder: folder, work: t.TempDir(), config: launcher.Config{Folder: folder, Maker: newMaker(t), Log: slog.Default()}}
+	b := &body{t: t, folder: folder, work: t.TempDir(), config: launcher.Config{Folder: folder, Maker: newMaker(t, box.Tools{}), Log: slog.Default()}}
 	for _, c := range change {
 		c(&b.config)
 	}
@@ -361,10 +361,12 @@ type gateway struct {
 	open   map[string]net.Listener
 	// ca is what it signs with.
 	ca []byte
+	// program is where it is, though none runs.
+	program string
 }
 
 func newGateway(t testing.TB) *gateway {
-	g := &gateway{folder: shortFolder(t), open: map[string]net.Listener{}, ca: []byte("-----BEGIN CERTIFICATE-----\nthe CA of this body\n-----END CERTIFICATE-----\n")}
+	g := &gateway{program: "/usr/bin/env", folder: shortFolder(t), open: map[string]net.Listener{}, ca: []byte("-----BEGIN CERTIFICATE-----\nthe CA of this body\n-----END CERTIFICATE-----\n")}
 	t.Cleanup(func() {
 		g.mu.Lock()
 		defer g.mu.Unlock()
@@ -417,7 +419,7 @@ func (g *gateway) Serve(_ context.Context, doors []launcher.Door) (map[string]la
 	return out, nil
 }
 
-func (g *gateway) Program() string { return "/usr/bin/env" }
+func (g *gateway) Program() string { return g.program }
 
 func (g *gateway) table() []launcher.Door {
 	g.mu.Lock()
