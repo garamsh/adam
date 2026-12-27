@@ -4,9 +4,19 @@
 # What keeps the plugins apart, and so has to stay:
 #   - no container but the launcher's mounts the folder of another plugin's wrapper, and none but the core's
 #     and the launcher's the folder of the body
+#   - a plugin container has the folder of its wrapper and the folders to read of its spec read-only, and no
+#     gateway, socket or folder that its spec does not name
 #   - the key of a plugin is a volume of its container alone
 #   - every container runs as a user without rights, and the node has Linux 6.12 or later with Landlock
-#   - the Pod reaches no network (network-policy.yaml)
+#   - the Pod reaches no network (network-policy.yaml). That holds only where the cluster's network enforces
+#     network policies. Where it does not, the plugins still make no IP socket, and the core and the launcher
+#     reach the network.
+#
+# What a Pod cannot say and the node has to: the number of processes (podPidsLimit of the kubelet), which all
+# containers of the Pod share.
+#
+# The gateway's folder is a hostPath, which a namespace with the Pod Security level baseline or restricted
+# refuses. There the node's side has to bring the socket in another way, such as a CSI volume.
 apiVersion: v1
 kind: Pod
 metadata:
@@ -38,6 +48,13 @@ spec:
         readOnlyRootFilesystem: true
         capabilities:
           drop: [ALL]
+      # The core goes on when the plugins want all of the processor.
+      resources:
+        requests:
+          cpu: 200m
+          memory: 64Mi
+        limits:
+          memory: 512Mi
       volumeMounts:
         - name: body
           mountPath: /var/lib/adam
@@ -45,6 +62,12 @@ spec:
       image: registry.garam.sh/adam:v0.1.0
       command: [/usr/libexec/adam/adam-launcher, --dir, /var/lib/adam, --wrappers, /run/adam/wrappers]
       securityContext: *closed
+      resources:
+        requests:
+          cpu: 50m
+          memory: 32Mi
+        limits:
+          memory: 256Mi
       volumeMounts:
         - name: body
           mountPath: /var/lib/adam
@@ -62,11 +85,15 @@ spec:
       securityContext: *closed
       # The limits of the spec's box are those of the container.
       resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
         limits:
           memory: 256Mi
       volumeMounts:
         - name: brain-wrapper
           mountPath: /run/adam/launcher
+          readOnly: true
         - name: brain-tmp
           mountPath: /tmp
         - name: brain-key
@@ -80,9 +107,12 @@ spec:
     - name: body
       emptyDir: {}
     - name: brain-wrapper
-      emptyDir: {}
+      emptyDir:
+        sizeLimit: 1Mi
+    # The node ends a Pod whose folder grows over its limit.
     - name: brain-tmp
-      emptyDir: {}
+      emptyDir:
+        sizeLimit: 512Mi
     - name: brain-key
       secret:
         secretName: adam-example-model-key

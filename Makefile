@@ -370,8 +370,10 @@ image:
 # What the pipeline runs for the paths that differ from BASE, one name=true or name=false a line. code is all
 # but the prose. slow is the package, the tests on arm64 and those in a cluster: a path that PLAIN does not
 # name gets them, and so do the launcher, the wrapper, the sandbox and the command line, which hold a body's
-# boxes and keys.
+# boxes and keys. Of pkg/ those are the packages that WALLS names, which the launcher and the wrapper are
+# built from.
 PLAIN = \.md$$|^docs/|^bench/|^tests/|^pkg/|^crates/[^/]+/(src|tests)/|^internal/(brain|kindrules|tools)/
+WALLS = ^pkg/sdk/(descriptor|frame|contract/adam/(core|kind|launcher|plugin|text))/
 plan:
 	@set -e; files=$$(git diff --name-only --no-renames "$(BASE)...HEAD"); \
 	if [ -z "$$files" ]; then echo "$@: nothing differs from $(BASE)" >&2; exit 1; fi; \
@@ -379,7 +381,7 @@ plan:
 	echo "base=$(BASE)"; \
 	other() { if echo "$$files" | grep -qvE "$$1"; then echo true; else echo false; fi; }; \
 	echo "code=$$(other '\.md$$')"; \
-	echo "slow=$$(other '$(PLAIN)')"; \
+	if echo "$$files" | grep -qE '$(WALLS)'; then echo slow=true; else echo "slow=$$(other '$(PLAIN)')"; fi; \
 	if echo "$$files" | grep -qE '^(bench/|Makefile$$|\.github/)'; then echo tasks=true; else echo tasks=false; fi
 
 ci: lint breaking test bench-check build

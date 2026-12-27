@@ -174,7 +174,7 @@ func (w *wrapper) meet() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: w.config.Socket, Net: "unix"})
+	conn, err := dial(w.config.Socket)
 	if err != nil {
 		return false, err
 	}
@@ -185,6 +185,35 @@ func (w *wrapper) meet() (bool, error) {
 	}
 	w.talk(conn, r)
 	return true, nil
+}
+
+// dial waits in line where others connect faster than the launcher takes them. package net does not: it
+// fails at once.
+func dial(path string) (*net.UnixConn, error) {
+	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	patience := unix.NsecToTimeval(welcomeWithin.Nanoseconds())
+	if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_SNDTIMEO, &patience); err != nil {
+		return nil, err
+	}
+	for {
+		err = unix.Connect(fd, &unix.SockaddrUnix{Name: path})
+		if !errors.Is(err, unix.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		return nil, &os.PathError{Op: "connect", Path: path, Err: err}
+	}
+	conn, err := net.FileConn(f)
+	if err != nil {
+		return nil, err
+	}
+	return conn.(*net.UnixConn), nil
 }
 
 // greet says who this is and returns when the launcher answered.

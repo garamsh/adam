@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -64,7 +65,7 @@ func TestCluster_PluginsOfOnePodAreKeptApart(t *testing.T) {
 	require.NoError(t, err)
 
 	name := fmt.Sprintf("adam-wrapper-test-%d", time.Now().UnixNano())
-	manifest, err := json.Marshal(testPod(name, arch))
+	manifest, err := json.Marshal(testPod(t, name, arch))
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		cmd := exec.Command("kubectl", "--context", os.Getenv("ADAM_TEST_CONTEXT"), "--namespace", os.Getenv("ADAM_TEST_NAMESPACE"),
@@ -86,7 +87,7 @@ func TestCluster_PluginsOfOnePodAreKeptApart(t *testing.T) {
 	out, err = kubectl(t, nil, "wait", "--for=condition=Ready", "--timeout=60s", "pod/"+name)
 	require.NoError(t, err, out)
 
-	out, err = kubectl(t, nil, "exec", name, "--container", "launcher", "--", "env", inPod+"=1", "TMPDIR=/tmp",
+	out, err = kubectl(t, nil, "exec", name, "--container", "launcher", "--", "env", inPod+"=1",
 		programPath, "-test.v", "-test.timeout=50s", "-test.run", "^TestInPod$")
 	t.Log(out)
 	require.NoError(t, err)
@@ -96,8 +97,7 @@ func TestCluster_PluginsOfOnePodAreKeptApart(t *testing.T) {
 	out, _ = kubectl(t, nil, "exec", name, "--container", "hands", "--", "env", "PROBE_OUTPUT=1", programPath, "probe", "reach", neighbour)
 	for _, line := range ownOnly {
 		what, kept := strings.CutSuffix(line, ": no")
-		// The node's own filter may refuse io_uring too.
-		if !kept || what == "io_uring" {
+		if !kept || slices.Contains(closedBefore, what) {
 			continue
 		}
 		assert.Contains(t, out, what+": yes", "without the wrapper")
@@ -107,66 +107,86 @@ func TestCluster_PluginsOfOnePodAreKeptApart(t *testing.T) {
 // neighbour is the abstract socket of the plugin eyes, in the network that the Pod's containers share.
 const neighbour = "@adam-wrapper-neighbour"
 
-type object = map[string]any
+// closedBefore is what the node's runtime or the Pod may have closed without the wrapper.
+var closedBefore = []string{"io_uring", "clone into a namespace", "clone3", "unshare", "setns", "writing in a folder to read"}
 
-// testPod is a Pod as that of deploy/pod.yaml, with this program in place of the image's.
-func testPod(name, arch string) object {
-	mount := func(volume, path string, readOnly bool) object {
-		return object{"name": volume, "mountPath": path, "readOnly": readOnly}
-	}
-	closed := object{
-		"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": object{"drop": []string{"ALL"}},
-	}
-	container := func(name string, command []string, mounts ...object) object {
-		return object{
-			"name": name, "image": shellImage, "command": command, "securityContext": closed,
-			"resources":    object{"requests": object{"cpu": "10m", "memory": "32Mi"}, "limits": object{"memory": "256Mi"}},
-			"volumeMounts": append(mounts, mount("bin", filepath.Dir(programPath), name != "load")),
+// testPod is the Pod of deploy/pod.yaml with a second plugin container, and with this program in place of
+// those of the image. All else that the example says of a container stays: its user, its rights, its limits
+// and how the folders are mounted.
+func testPod(t *testing.T, name, arch string) object {
+	t.Helper()
+	// The plugin of the example is hands here, and eyes is a copy without the key and the gateway.
+	example, err := json.Marshal(examplePod(t))
+	require.NoError(t, err)
+	var pod object
+	require.NoError(t, json.Unmarshal(bytes.ReplaceAll(example, []byte("brain"), []byte("hands")), &pod))
+	pod["metadata"] = object{"name": name, "labels": object{"app.kubernetes.io/name": "adam-wrapper-test"}}
+	spec := pod["spec"].(object)
+	spec["nodeSelector"] = object{"kubernetes.io/arch": arch}
+	// It goes by itself when the test could not delete it.
+	spec["activeDeadlineSeconds"] = 600
+
+	containers := objects(t, spec, "containers")
+	core, launcher, hands := containers["core"], containers["launcher"], containers["hands"]
+	require.Len(t, containers, 3)
+	copied, err := json.Marshal(hands)
+	require.NoError(t, err)
+	var eyes object
+	require.NoError(t, json.Unmarshal(bytes.ReplaceAll(copied, []byte("hands"), []byte("eyes")), &eyes))
+	var own []any
+	for _, mount := range eyes["volumeMounts"].([]any) {
+		if volume := mount.(object)["name"]; volume == "eyes-wrapper" || volume == "eyes-tmp" {
+			own = append(own, mount)
 		}
 	}
-	var volumes []object
-	for _, volume := range []string{"bin", "files", "launcher-tmp", "hands-wrapper", "hands-tmp", "eyes-wrapper", "eyes-tmp"} {
-		volumes = append(volumes, object{"name": volume, "emptyDir": object{}})
+	require.Len(t, own, 2)
+	eyes["volumeMounts"] = own
+
+	mount := func(container object, volume, path string, readOnly bool) {
+		mounts, _ := container["volumeMounts"].([]any)
+		container["volumeMounts"] = append(mounts, object{"name": volume, "mountPath": path, "readOnly": readOnly})
 	}
-	// Each is a folder of one volume, which the launcher's container fills.
-	files := func() []object {
-		var out []object
-		for name, path := range map[string]string{
-			"keys": filepath.Dir(keyPath), "ca": filepath.Dir(caPath), "gateway": filepath.Dir(gatewayPath), "sockets": "/run/adam/sockets",
-			"work": workPath, "read": readPath, "other": otherPath,
-		} {
-			out = append(out, object{"name": "files", "mountPath": path, "subPath": name})
+	var volumes []any
+	empty := func(name string) { volumes = append(volumes, object{"name": name, "emptyDir": object{}}) }
+	for _, volume := range spec["volumes"].([]any) {
+		// What the launcher's container fills here comes from a secret and the node in the example.
+		switch volume := volume.(object); volume["name"] {
+		case "hands-key", "hands-gateway":
+			empty(volume["name"].(string))
+		default:
+			volumes = append(volumes, volume)
 		}
-		return out
 	}
+	for _, name := range []string{"bin", "eyes-wrapper", "eyes-tmp", "ca", "sockets", "work", "read", "other"} {
+		empty(name)
+	}
+	spec["volumes"] = volumes
+	mount(launcher, "eyes-wrapper", "/run/adam/wrappers/eyes", false)
+	mount(launcher, "hands-key", "/files/keys", false)
+	mount(launcher, "hands-gateway", "/files/gateway", false)
+	for name, path := range map[string]string{
+		"ca": filepath.Dir(caPath), "sockets": "/run/adam/sockets", "work": workPath, "read": readPath, "other": otherPath,
+	} {
+		mount(launcher, name, "/files/"+name, false)
+		mount(hands, name, path, name != "work" && name != "other")
+	}
+
+	load := object{"name": "load", "securityContext": core["securityContext"], "resources": core["resources"], "command": []string{
+		"sh", "-c", "until test -e " + programPath + "; do sleep 0.2; done",
+	}}
 	wrapper := func(plugin string, more ...string) []string {
 		return append([]string{programPath, "wrapper", "--plugin", plugin, "--socket", launcherAt + "/launcher.sock"}, more...)
 	}
-	return object{
-		"apiVersion": "v1", "kind": "Pod",
-		"metadata": object{"name": name, "labels": object{"app.kubernetes.io/name": "adam-wrapper-test"}},
-		"spec": object{
-			"restartPolicy": "Always", "automountServiceAccountToken": false, "enableServiceLinks": false,
-			"nodeSelector": object{"kubernetes.io/arch": arch},
-			// It goes by itself when the test could not delete it.
-			"activeDeadlineSeconds": 600,
-			"securityContext": object{
-				"runAsNonRoot": true, "runAsUser": 65532, "runAsGroup": 65532, "fsGroup": 65532,
-				"seccompProfile": object{"type": "RuntimeDefault"},
-			},
-			"initContainers": []object{container("load", []string{
-				"sh", "-c", "mkdir -p /files/keys /files/ca /files/gateway /files/sockets /files/work /files/read /files/other; " +
-					"until test -e " + programPath + "; do sleep 0.2; done",
-			}, mount("files", "/files", false))},
-			"containers": []object{
-				container("launcher", []string{programPath, "hold"}, mount("files", "/files", false), mount("launcher-tmp", "/tmp", false),
-					mount("hands-wrapper", "/run/adam/wrappers/hands", false), mount("eyes-wrapper", "/run/adam/wrappers/eyes", false)),
-				container("hands", wrapper("hands", "--key", "model="+keyPath, "--ca", caPath, "--gateway", gatewayPath), append(files(), mount("hands-wrapper", launcherAt, false), mount("hands-tmp", "/tmp", false))...),
-				container("eyes", wrapper("eyes"), mount("eyes-wrapper", launcherAt, false), mount("eyes-tmp", "/tmp", false)),
-			},
-			"volumes": volumes,
-		},
+	core["command"], launcher["command"] = []string{programPath, "hold"}, []string{programPath, "hold"}
+	hands["command"] = wrapper("hands", "--key", "model="+keyPath, "--ca", caPath, "--gateway", gatewayPath)
+	eyes["command"] = wrapper("eyes")
+	all := []object{core, launcher, hands, eyes}
+	for _, container := range append(all, load) {
+		container["image"] = shellImage
+		mount(container, "bin", filepath.Dir(programPath), container["name"] != "load")
 	}
+	spec["initContainers"], spec["containers"] = []object{load}, all
+	return pod
 }
 
 // TestInPod is the launcher and the core of the Pod.

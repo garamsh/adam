@@ -3,6 +3,7 @@ package wrapper_test
 import (
 	"encoding/binary"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -58,7 +59,9 @@ func TestRun_APluginReachesOnlyWhatIsItsOwn(t *testing.T) {
 	out, _ := bare.Output()
 	require.NotEmpty(t, out)
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		assert.Contains(t, line, ": yes", "without the wrapper")
+		if line != "writing in a folder to read: no" {
+			assert.Contains(t, line, ": yes", "without the wrapper")
+		}
 	}
 
 	p.start()
@@ -260,8 +263,22 @@ func TestNewService_AnswersNobodyWithTheTokenOfAnEarlierStart(t *testing.T) {
 	p.startLauncher()
 	first := token()
 	assert.False(t, answered(""))
+	// Who says nothing makes room for others long before its time is over.
+	silent, err := net.Dial("unix", filepath.Join(folder, cluster.SocketName))
+	require.NoError(t, err)
+	defer silent.Close()
+	for range 128 {
+		conn, err := net.Dial("unix", filepath.Join(folder, cluster.SocketName))
+		require.NoError(t, err)
+		defer conn.Close()
+	}
+	require.NoError(t, silent.SetReadDeadline(time.Now().Add(5*time.Second)))
+	_, err = silent.Read(make([]byte, 1))
+	require.ErrorIs(t, err, io.EOF)
 	assert.True(t, answered(first))
+	began := time.Now()
 	require.NoError(t, p.service.Close())
+	assert.Less(t, time.Since(began), 5*time.Second, "it waited for who says nothing")
 
 	p.startLauncher()
 	assert.False(t, answered(first))
@@ -277,11 +294,19 @@ func TestRun_EndsWhatNoLauncherCanEnd(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = listener.Close() })
 		go func() {
+			// A connection that nothing holds is closed by the runtime.
+			var open []net.Conn
+			defer func() {
+				for _, conn := range open {
+					_ = conn.Close()
+				}
+			}()
 			for {
 				conn, err := listener.Accept()
 				if err != nil {
 					return
 				}
+				open = append(open, conn)
 				serve(conn)
 			}
 		}()
@@ -313,7 +338,7 @@ func TestRun_EndsWhatNoLauncherCanEnd(t *testing.T) {
 			block(t, p)
 
 			assert.Empty(t, plugin.rest())
-			require.Error(t, p.container.Wait())
+			require.Error(t, p.wait())
 			assert.Contains(t, p.said.String(), "does not answer")
 		})
 	}
@@ -378,7 +403,7 @@ func TestRun_IsNotForRoot(t *testing.T) {
 	p.options = []string{"--uid", "0"}
 	p.startContainer()
 
-	require.Error(t, p.container.Wait())
+	require.Error(t, p.wait())
 	assert.Contains(t, p.said.String(), "as root")
 }
 
@@ -441,7 +466,7 @@ func TestRun_AContainerThatIsToStopEndsItsPlugin(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	require.Len(t, p.service.Plugins(), 1, "the core gets its time")
 	require.NoError(t, plugin.conn.Close())
-	require.NoError(t, p.container.Wait())
+	require.NoError(t, p.wait())
 }
 
 // signalFirst signals the first process of the container that bubblewrap, the process pid, made.

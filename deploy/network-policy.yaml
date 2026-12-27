@@ -1,4 +1,5 @@
-# The Pods of bodies reach no network and nobody reaches them. All that a plugin needs comes through its
+# The Pods of bodies reach no network and nobody reaches them, where the cluster's network enforces such
+# policies; one that does not takes this file and does nothing. All that a plugin needs comes through its
 # sockets. Whoever talks to a body over the network (adam-core --listen) is let in by a rule of the host's.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

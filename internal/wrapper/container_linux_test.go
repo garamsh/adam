@@ -135,6 +135,15 @@ func (p *pod) startContainer() {
 	})
 }
 
+// wait returns how the container ended by itself.
+func (p *pod) wait() error {
+	p.t.Helper()
+	late := time.AfterFunc(patience, func() { _ = p.container.Process.Kill() })
+	err := p.container.Wait()
+	require.True(p.t, late.Stop(), "the container does not end")
+	return err
+}
+
 // startLauncher starts the launcher, which waits for the wrapper.
 func (p *pod) startLauncher() {
 	p.t.Helper()

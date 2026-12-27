@@ -20,8 +20,9 @@ import (
 // writeWithin is how long a wrapper may take to read a message.
 const writeWithin = 10 * time.Second
 
-// maxStrangers is how many connections may be there that did not say the token yet.
-const maxStrangers = 16
+// maxStrangers is how many connections may be there that did not say the token yet. The wrapper says it at
+// once, so the more there are, the surer its own is read before others push it out.
+const maxStrangers = 128
 
 // container is one plugin container, seen through its wrapper.
 type container struct {
@@ -91,6 +92,11 @@ func (c *container) accept() {
 		if err != nil {
 			if !errors.Is(err, net.ErrClosed) {
 				c.log.Error("no wrapper can connect any more", "error", err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			for _, stranger := range strangers {
+				_ = stranger.Close()
 			}
 			return
 		}

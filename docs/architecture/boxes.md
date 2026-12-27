@@ -14,7 +14,7 @@ A **box** is something we close: nothing in it reaches a network except through 
 |---|---|---|---|
 | MICA computer | the computer's programs, and an engine of the kind [engine inside](computers.md#two-kinds-of-computer) | the VM; the node sends its traffic to the gateway and drops the rest | MICA's sluice |
 | OS sandbox on a PC | one plugin (a brain, a connection), or the commands of the PC sandbox | bubblewrap on Linux, [not built](computers.md#open-questions) on macOS: no network, one gateway socket at most | the sluice of its body |
-| Plugin container in a cluster | one plugin | a container with no added rights in the body's Pod, started through our [wrapper](#plugin-containers-in-a-cluster); the Pod's network policy lets it reach only the node's gateway, which refuses whoever shows no identity | the node's sluice, through a Unix socket mounted only in that container |
+| Plugin container in a cluster | one plugin | a container with no added rights in the body's Pod, started through our [wrapper](#plugin-containers-in-a-cluster); the wrapper lets it make no IP socket, and the Pod's network policy lets the Pod reach nothing | the node's sluice, through a Unix socket mounted only in that container |
 
 - A brain plugin for an LLM API calls its model from its own box, with a [key it holds](#the-key-of-a-model-api), and the door lets it reach that API's hosts only. The core has no door and needs none.
 
@@ -22,12 +22,16 @@ A **box** is something we close: nothing in it reaches a network except through 
 
 - The containers of one Pod share a network, so the network policy alone cannot tell plugins apart.
 - Every plugin container starts through a small wrapper of ours. Without added rights it forbids IP sockets (seccomp) and abstract Unix sockets outside the container's own box (Landlock scoping, Linux 6.12 or later), then runs the plugin.
-  - **seccomp** lets a plugin make Unix sockets and no others. It also closes [what it closes on a PC](plugins.md#the-launcher-on-linux), and the shared memory, semaphores and message queues of System V and the message queues of POSIX, which the containers of a Pod share.
+  - **seccomp** lets a plugin make Unix sockets and no others, and no new namespaces, whatever the node's runtime refuses. It also closes [what it closes on a PC](plugins.md#the-launcher-on-linux), and the shared memory, semaphores and message queues of System V and the message queues of POSIX, which the containers of a Pod share.
   - **Landlock** lets it read the image's `/usr`, `/bin`, `/sbin`, `/lib*` and `/etc`, its own program, `/proc` and the CA of its gateway, use `/tmp` and the folders of its spec, and nothing else. `/dev/shm`, which the containers of a Pod share, is closed. It reaches abstract sockets and signals only processes of its own.
+  - Landlock keeps a plugin from the content of files and from changing a folder, and not from the mode and the times of a file that its user owns. So a folder that the plugin only reads has to be mounted read-only, and so has the folder of the launcher's socket. The wrapper refuses a start where one is not.
   - On a node without all of this the plugin does not start, and the reason says what is missing.
-- All that a plugin needs goes through its mounted sockets. The launcher holds the Pod's identity and gives each plugin container its own socket, on a volume that no other container mounts. What a plugin may reach is decided by its socket, and one that goes to the gateway by the network instead is refused.
+- **A container holds no way that the spec does not give.** The wrapper refuses a start where the spec names no host and the container has a gateway, and where `/run/adam/sockets` holds a socket that the spec does not name. It does not see what else the Pod mounts: a folder that the spec does not name is closed by Landlock but for modes and times, and a socket at any other place is open.
+- A plugin sees the names of the sockets in the Pod's network in `/proc/net/unix`, and in `/proc/1/cmdline` where the file of its key is. It sees no content of either.
+- The number of processes, the size of `/tmp` and what a node does with a Pod over its limits come from the Pod and the node, and the wrapper sets none. `deploy/pod.yaml` says which it can name.
+- All that a plugin needs goes through its mounted sockets. The launcher holds the Pod's identity and gives each plugin container its own socket, on a volume that no other container mounts. What a plugin may reach is decided by its socket, and the network leads to no gateway: the Pod's network policy opens nothing. That policy holds only where the cluster's network enforces it, and for the core and the launcher it is the only wall.
 - A plugin that needs an IP network inside its own box cannot run in a cluster in v0.1.0.
-- The node's side provides the gateway's socket, and the wrapper is told where it is. A box that names hosts does not start without one.
+- The node's side provides the gateway's socket, and the wrapper is told where it is. A box that names hosts does not start without one, and one that names none does not start with one.
 - `make test-cluster` tries in one Pod that a plugin reaches nothing of another. It passes in a small cluster made for the test, which CI makes too, and has not run in one that is in use. Until it passes there, in [step 3](order.md#the-steps) ([adam#4](https://github.com/garamsh/adam/issues/4)), isolation between plugins is claimed for a PC only.
 
 ### What a plugin's box holds
