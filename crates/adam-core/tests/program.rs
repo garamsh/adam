@@ -82,10 +82,16 @@ async fn a_halt_reaches_every_plugin_and_one_that_does_not_answer_is_ended() {
     voice.say_on_halt(request).await;
     let epoch = brain.halted().await;
     assert_eq!(voice.halted().await, epoch);
-    let done = halt_to_core::Message::HaltDone(HaltDone { epoch });
+    let done = halt_to_core::Message::HaltDone(HaltDone {
+        epoch,
+        ..HaltDone::default()
+    });
     voice.say_on_halt(done).await;
     // An answer to another halt is none.
-    let old = halt_to_core::Message::HaltDone(HaltDone { epoch: epoch + 7 });
+    let old = halt_to_core::Message::HaltDone(HaltDone {
+        epoch: epoch + 7,
+        ..HaltDone::default()
+    });
     brain.say_on_halt(old).await;
     let sent = Instant::now();
     let end = launcher.end().await;
@@ -350,7 +356,10 @@ async fn a_halt_goes_out_before_the_disk_has_it_and_its_answer_after() {
     let epoch = brain.halted().await;
     let early = timeout(Duration::from_secs(4), voice.halt.1.receive()).await;
     assert!(early.is_err(), "answered before the halt is on the disk");
-    let done = halt_to_core::Message::HaltDone(HaltDone { epoch });
+    let done = halt_to_core::Message::HaltDone(HaltDone {
+        epoch,
+        ..HaltDone::default()
+    });
     brain.say_on_halt(done.clone()).await;
 
     // The time it stood still is not held against the one that answered meanwhile.
