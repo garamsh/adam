@@ -1,0 +1,27 @@
+schema_version = "1.1"
+artifacts = [{ source = "/app", exclude = ["node_modules"] }]
+
+[task]
+name = "adam-bench/cobra-rename-directive"
+
+[metadata]
+kind = "many-files"
+language = "go"
+expert_minutes = 20
+source_url = "https://github.com/spf13/cobra.git"
+source_commit = "c81c46a015b48d9f79c73cc6f528f90eaabb0c7e"
+licence = "Apache-2.0"
+
+[agent]
+timeout_sec = 3600
+
+[verifier]
+timeout_sec = 900
+environment_mode = "separate"
+
+[environment]
+build_timeout_sec = 1800
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+network_mode = "no-network"
