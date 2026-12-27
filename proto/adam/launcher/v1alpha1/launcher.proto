@@ -422,6 +422,7 @@ message LauncherToWrapper {
     Welcome welcome = 4;
   }
 
+  // The wrapper said the token of this start of the launcher.
   message Welcome {}
 }
 

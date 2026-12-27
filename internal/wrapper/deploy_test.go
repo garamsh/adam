@@ -70,5 +70,6 @@ func TestExamplePod_KeepsWhatHoldsThePluginsApart(t *testing.T) {
 		}
 		assert.ElementsMatch(t, want, names, volume)
 	}
-	assert.Contains(t, objects(t, spec, "volumes")["brain-tmp"]["emptyDir"], "sizeLimit")
+	assert.Equal(t, object{"medium": "Memory", "sizeLimit": "256Mi"}, objects(t, spec, "volumes")["brain-tmp"]["emptyDir"])
+	assert.Equal(t, "512Mi", containers["brain"]["resources"].(object)["limits"].(object)["memory"])
 }

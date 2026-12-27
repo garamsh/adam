@@ -2,11 +2,13 @@ package wrapper_test
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -133,6 +135,19 @@ func TestRun_NothingOfOneStartIsLeftForTheNext(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o750), info.Mode().Perm(), "a link out of /tmp was followed")
 	assert.FileExists(t, filepath.Join(work, "kept"))
+}
+
+func TestRun_EmptiesNothingThatIsMountedInTmp(t *testing.T) {
+	t.Parallel()
+	p := newPod(t)
+	p.options = []string{"--bind", filepath.Join(p.files, "other"), "/tmp/a/cache"}
+	p.start()
+
+	_, err := p.run(p.order("wait"))
+	require.ErrorContains(t, err, "/tmp/a/cache")
+	content, err := os.ReadFile(filepath.Join(p.files, "other", "file"))
+	require.NoError(t, err)
+	assert.Equal(t, "other", string(content))
 }
 
 func TestRun_AStoppedPluginIsEndedWithItsChildren(t *testing.T) {
@@ -285,6 +300,54 @@ func TestNewService_AnswersNobodyWithTheTokenOfAnEarlierStart(t *testing.T) {
 	assert.True(t, answered(token()))
 }
 
+func TestNewService_TakesLittleFromWhoDidNotSayTheToken(t *testing.T) {
+	t.Parallel()
+	p := newPod(t)
+	p.startLauncher()
+	folder := filepath.Join(p.wrappers, "hands")
+	dial := func() net.Conn {
+		conn, err := net.Dial("unix", filepath.Join(folder, cluster.SocketName))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conn.Close() })
+		return conn
+	}
+	// closes says whether the launcher closes a connection long before the time for the token is over.
+	closes := func(conn net.Conn, within time.Duration) bool {
+		require.NoError(t, conn.SetReadDeadline(time.Now().Add(within)))
+		_, err := conn.Read(make([]byte, 1))
+		return !errors.Is(err, os.ErrDeadlineExceeded)
+	}
+	names := func(size uint32) net.Conn {
+		conn := dial()
+		_, err := conn.Write(binary.BigEndian.AppendUint32(nil, size))
+		require.NoError(t, err)
+		return conn
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for range 128 {
+		require.True(t, closes(names(frame.MaxSize), 5*time.Second), "it waits for a message of 16 MiB")
+	}
+	runtime.ReadMemStats(&after)
+	assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(512<<20), "the lengths took memory")
+	assert.True(t, closes(names(4<<10+1), 5*time.Second))
+	assert.False(t, closes(names(4<<10), time.Second), "a message of that length may still come")
+
+	// Who said it may send as much as anybody.
+	conn := dial()
+	token, err := os.ReadFile(filepath.Join(folder, cluster.TokenName))
+	require.NoError(t, err)
+	require.NoError(t, frame.Write(conn, &launcherv1alpha1.WrapperToLauncher{Message: &launcherv1alpha1.WrapperToLauncher_Hello{
+		Hello: &launcherv1alpha1.WrapperHello{Plugin: "hands", Token: string(token)},
+	}}))
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(patience)))
+	require.NoError(t, frame.Read(conn, &launcherv1alpha1.LauncherToWrapper{}))
+	require.NoError(t, frame.Write(conn, &launcherv1alpha1.WrapperToLauncher{Message: &launcherv1alpha1.WrapperToLauncher_PluginNotStarted{
+		PluginNotStarted: &launcherv1alpha1.PluginNotStarted{Plugin: "hands", Instance: "none", Reason: strings.Repeat("x", 64<<10)},
+	}}))
+	assert.False(t, closes(conn, time.Second))
+}
+
 func TestRun_EndsWhatNoLauncherCanEnd(t *testing.T) {
 	t.Parallel()
 	// Each is what the wrapper finds in place of a launcher that answers.
@@ -374,6 +437,52 @@ func TestRun_EndsWhatNoLauncherCanEnd(t *testing.T) {
 	}
 }
 
+func TestRun_WaitsInLineWhereOthersTakeTheLaunchersRoom(t *testing.T) {
+	t.Parallel()
+	p := newPod(t)
+	p.flags = append(p.flags, "--shut-out", "1s")
+	p.start()
+	plugin, err := p.run(p.order("wait"))
+	require.NoError(t, err)
+	require.Equal(t, "ready", plugin.line())
+	require.NoError(t, p.service.Close())
+
+	// One that has no room for a connection more, as others came first.
+	path := filepath.Join(p.wrappers, "hands", cluster.SocketName)
+	listener, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, 0)
+	require.NoError(t, err)
+	defer unix.Close(listener)
+	full := filepath.Join(p.wrappers, "hands", "full")
+	require.NoError(t, unix.Bind(listener, &unix.SockaddrUnix{Name: full}))
+	require.NoError(t, unix.Listen(listener, 1))
+	for {
+		conn, err := net.Dial("unix", full)
+		if err != nil {
+			require.ErrorIs(t, err, unix.EAGAIN)
+			break
+		}
+		defer conn.Close()
+	}
+	require.NoError(t, os.Rename(full, path))
+	// Who tried again and again would have given up by now.
+	time.Sleep(2500 * time.Millisecond)
+
+	require.Eventually(t, func() bool {
+		number, _, err := unix.Accept(listener)
+		if err != nil {
+			return false
+		}
+		f := os.NewFile(uintptr(number), "taken")
+		defer f.Close()
+		conn, err := net.FileConn(f)
+		require.NoError(t, err)
+		defer conn.Close()
+		require.NoError(t, conn.SetReadDeadline(time.Now().Add(200*time.Millisecond)))
+		m := &launcherv1alpha1.WrapperToLauncher{}
+		return frame.Read(conn, m) == nil && m.GetHello().GetPlugin() == "hands"
+	}, 4*time.Second, 10*time.Millisecond, "the wrapper is not in the line")
+}
+
 func TestRun_KeepsItsMemoryAndGivesNoRights(t *testing.T) {
 	t.Parallel()
 	p := newPod(t)
@@ -428,7 +537,13 @@ func TestRun_RefusesAContainerThatHoldsMoreThanTheSpecGives(t *testing.T) {
 		}, "names no host"},
 		"a socket that is not named": {func(_ *testing.T, _ *pod, s *launcherv1alpha1.StartPlugin) {
 			s.Box.Sockets = nil
-		}, "does not name node"},
+		}, "does not name the socket node"},
+		"a socket below, that is not named": {func(t *testing.T, p *pod, _ *launcherv1alpha1.StartPlugin) {
+			require.NoError(t, os.Mkdir(filepath.Join(p.files, "sockets", "part"), 0o700))
+			listener, err := net.Listen("unix", filepath.Join(p.files, "sockets", "part", "node"))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = listener.Close() })
+		}, "does not name the socket part/node"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -441,8 +556,11 @@ func TestRun_RefusesAContainerThatHoldsMoreThanTheSpecGives(t *testing.T) {
 		})
 	}
 
-	// What is mounted for writing in a folder to read is the spec's when the spec says so.
+	// What is mounted for writing in a folder to read is the spec's when the spec says so, and a file that is
+	// no socket is no way out.
 	p := newPod(t)
+	require.NoError(t, os.WriteFile(filepath.Join(p.files, "sockets", "node.lock"), nil, 0o600))
+	require.NoError(t, os.Symlink("nowhere", filepath.Join(p.files, "sockets", "link")))
 	require.NoError(t, os.Mkdir(filepath.Join(p.files, "read", "part"), 0o700))
 	p.options = []string{"--bind", filepath.Join(p.files, "other"), readPath + "/part"}
 	p.start()

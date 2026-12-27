@@ -83,13 +83,14 @@ spec:
         - --key=model=/run/adam/keys/model
         - --gateway=/run/adam/gateway/gateway.sock
       securityContext: *closed
-      # The limits of the spec's box are those of the container.
+      # The limits of the spec's box are those of the container. What is in /tmp counts as its memory, and may
+      # be half of it, as on a PC.
       resources:
         requests:
           cpu: 50m
           memory: 64Mi
         limits:
-          memory: 256Mi
+          memory: 512Mi
       volumeMounts:
         - name: brain-wrapper
           mountPath: /run/adam/launcher
@@ -109,10 +110,12 @@ spec:
     - name: brain-wrapper
       emptyDir:
         sizeLimit: 1Mi
-    # The node ends a Pod whose folder grows over its limit.
+    # In memory, so that a write over the limit fails. On the disk it would not, and the node would end the
+    # whole Pod.
     - name: brain-tmp
       emptyDir:
-        sizeLimit: 512Mi
+        medium: Memory
+        sizeLimit: 256Mi
     - name: brain-key
       secret:
         secretName: adam-example-model-key

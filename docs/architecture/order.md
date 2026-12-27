@@ -136,7 +136,6 @@ Items 2 and 3 of decision A of garam ADR 0366, the high-level versioned MCP tool
 | Whether the fields of each contract, defined in `proto/`, hold | the fakes and suites of step 1, then the trial of step 6 |
 | How a device that speaks UDP or is found on a local network is reached | when the first one is attached, after v0.1.0 |
 | How the cluster's RBAC tells the roles person and agent apart with no policy server | step 8: the role is asked for as a resource of its own at `acquire` |
-| Whether plugin containers in a cluster are isolated from each other | the wrapper's tests in step 3; until then isolation is claimed for a PC only |
 | Shared frames with more than one reader | step 8: the number of readers is stated at `acquire`, and a new pool is made when a reader is removed |
 | Whether a bot may stay on Claude Code or Codex after step 11. They run commands themselves, so [the brain holding the key](boxes.md#the-key-of-a-model-api) does not fit them. Until the last of them has moved, the cluster's way of swapping a model's key in stays | the owner, before step 11 |
 | What an [output that flows](core.md#an-output-that-flows) lacks: a start, a pace, an end, and the position at every end the receiver reports | step 6 |

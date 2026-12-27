@@ -187,7 +187,8 @@ test-go: build-conformance fetch-sluice
 	go test -tags stoppoints ./internal/brain/...
 
 # Plugin containers in the cluster and the namespace that KUBECONFIG, ADAM_TEST_CONTEXT and ADAM_TEST_NAMESPACE
-# name. It makes one Pod there and deletes it.
+# name. It makes one Pod there and deletes it. It has the server check deploy/ too, whose hostPath a namespace
+# with the Pod Security level baseline or restricted refuses, so it takes one with the level privileged.
 test-cluster:
 	go test -tags cluster -count=1 -v -run '^TestCluster_' ./internal/wrapper
 
@@ -357,7 +358,7 @@ image:
 		mkdir -p $(IMAGE)/context/$$arch; \
 		tar --extract --gzip --file $(PACKAGES)/out/adam-$(VERSION)-linux-$$arch.tar.gz --strip-components 1 \
 			--exclude '*/bin' --exclude '*/sluice' --directory $(IMAGE)/context/$$arch; done
-	test -x $(IMAGE)/context/amd64/libexec/adam/adam-wrapper
+	for arch in amd64 arm64; do test -x $(IMAGE)/context/$$arch/libexec/adam/adam-wrapper || exit 1; done
 	docker buildx create --name adam-image --driver docker-container --driver-opt image=$(firstword $(BUILDKIT))
 	trap 'docker buildx rm adam-image' EXIT; set -e; \
 	$(BUILD) --platform linux/amd64,linux/arm64 --output type=oci,dest=$(IMAGE)/image.tar,rewrite-timestamp=true $(IMAGE)/context; \

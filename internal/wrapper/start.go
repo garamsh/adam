@@ -82,14 +82,8 @@ func (w *wrapper) start(s *launcherv1alpha1.StartPlugin, sockets []*os.File) err
 		}
 		named = append(named, socket.GetName())
 	}
-	present, err := os.ReadDir(launcher.SocketsTarget)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := onlySockets(launcher.SocketsTarget, named); err != nil {
 		return err
-	}
-	for _, entry := range present {
-		if !slices.Contains(named, entry.Name()) {
-			return fmt.Errorf("its box does not name %s, which its container has in %s", entry.Name(), launcher.SocketsTarget)
-		}
 	}
 	key, err := w.key(s.GetKey())
 	if err != nil {
@@ -109,6 +103,35 @@ func (w *wrapper) start(s *launcherv1alpha1.StartPlugin, sockets []*os.File) err
 	w.running = &run{instance: s.GetInstance(), ended: make(chan struct{})}
 	go w.follow(w.running, pid)
 	return nil
+}
+
+// onlySockets is an error when a folder holds another socket than those named. Other files are no way out,
+// and the node's side may keep some there.
+func onlySockets(folder string, named []string) error {
+	return filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		// A link leads to a socket as well as the socket itself.
+		info, err := os.Stat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		name, err := filepath.Rel(folder, path)
+		if err != nil {
+			return err
+		}
+		if info.Mode().Type() == os.ModeSocket && !slices.Contains(named, name) {
+			return fmt.Errorf("its box does not name the socket %s, which its container has in %s", name, folder)
+		}
+		return nil
+	})
 }
 
 func checkProgram(p *corev1alpha1.Program) error {
@@ -198,22 +221,14 @@ func (w *wrapper) addFolders(o *order, folders []*corev1alpha1.Folder) error {
 // Landlock keeps a plugin from the content of files and not from their modes and times, which the
 // owner may change.
 func writable(folder string, but []string) error {
-	mounts, err := os.ReadFile("/proc/self/mountinfo")
+	places, err := mountsBelow(folder)
 	if err != nil {
 		return err
 	}
-	places := []string{folder}
-	for line := range strings.Lines(string(mounts)) {
-		fields := strings.Fields(line)
-		if len(fields) < 5 {
-			return fmt.Errorf("a mount that cannot be read: %q", line)
-		}
-		place := octal.Replace(fields[4])
-		if place != folder && within(place, folder) && !slices.ContainsFunc(but, func(b string) bool { return within(place, b) }) {
-			places = append(places, place)
-		}
-	}
-	for _, place := range places {
+	places = slices.DeleteFunc(places, func(place string) bool {
+		return slices.ContainsFunc(but, func(b string) bool { return within(place, b) })
+	})
+	for _, place := range append(places, folder) {
 		var is unix.Statfs_t
 		if err := unix.Statfs(place, &is); err != nil {
 			return fmt.Errorf("%s: %w", place, err)
@@ -223,6 +238,25 @@ func writable(folder string, but []string) error {
 		}
 	}
 	return nil
+}
+
+// mountsBelow are the places in a folder, and not the folder itself, at which something is mounted.
+func mountsBelow(folder string) ([]string, error) {
+	mounts, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return nil, err
+	}
+	var places []string
+	for line := range strings.Lines(string(mounts)) {
+		fields := strings.Fields(line)
+		if len(fields) < 5 {
+			return nil, fmt.Errorf("a mount that cannot be read: %q", line)
+		}
+		if place := octal.Replace(fields[4]); place != folder && within(place, folder) {
+			places = append(places, place)
+		}
+	}
+	return places, nil
 }
 
 // octal undoes how the kernel writes a path in a list of mounts.
@@ -252,10 +286,18 @@ func (w *wrapper) key(name string) ([]byte, error) {
 	return value, nil
 }
 
-// empty removes all that is in a folder, which has to be one to write in.
+// empty removes all that is in a folder, which has to be one to write in. It removes nothing when something
+// is mounted in it, since that belongs to whoever made the Pod.
 func empty(folder string) error {
 	if err := unix.Access(folder, unix.W_OK); err != nil {
 		return fmt.Errorf("the container has no %s to write in: %w", folder, err)
+	}
+	places, err := mountsBelow(folder)
+	if err != nil {
+		return err
+	}
+	if len(places) > 0 {
+		return fmt.Errorf("%s is emptied before each start, and the container has a mount in it at %s", folder, places[0])
 	}
 	entries, err := os.ReadDir(folder)
 	if err != nil {

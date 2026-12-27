@@ -26,13 +26,13 @@ A **box** is something we close: nothing in it reaches a network except through 
   - **Landlock** lets it read the image's `/usr`, `/bin`, `/sbin`, `/lib*` and `/etc`, its own program, `/proc` and the CA of its gateway, use `/tmp` and the folders of its spec, and nothing else. `/dev/shm`, which the containers of a Pod share, is closed. It reaches abstract sockets and signals only processes of its own.
   - Landlock keeps a plugin from the content of files and from changing a folder, and not from the mode and the times of a file that its user owns. So a folder that the plugin only reads has to be mounted read-only, and so has the folder of the launcher's socket. The wrapper refuses a start where one is not.
   - On a node without all of this the plugin does not start, and the reason says what is missing.
-- **A container holds no way that the spec does not give.** The wrapper refuses a start where the spec names no host and the container has a gateway, and where `/run/adam/sockets` holds a socket that the spec does not name. It does not see what else the Pod mounts: a folder that the spec does not name is closed by Landlock but for modes and times, and a socket at any other place is open.
+- **A container holds no way that the spec does not give.** The wrapper refuses a start where the spec names no host and the container has a gateway, and where `/run/adam/sockets` holds a socket that the spec does not name. It also refuses one where something is mounted in `/tmp`, which it empties before each start. It does not see what else the Pod mounts: a folder that the spec does not name is closed by Landlock but for modes and times, and a socket at any other place is open.
 - A plugin sees the names of the sockets in the Pod's network in `/proc/net/unix`, and in `/proc/1/cmdline` where the file of its key is. It sees no content of either.
 - The number of processes, the size of `/tmp` and what a node does with a Pod over its limits come from the Pod and the node, and the wrapper sets none. `deploy/pod.yaml` says which it can name.
 - All that a plugin needs goes through its mounted sockets. The launcher holds the Pod's identity and gives each plugin container its own socket, on a volume that no other container mounts. What a plugin may reach is decided by its socket, and the network leads to no gateway: the Pod's network policy opens nothing. That policy holds only where the cluster's network enforces it, and for the core and the launcher it is the only wall.
 - A plugin that needs an IP network inside its own box cannot run in a cluster in v0.1.0.
 - The node's side provides the gateway's socket, and the wrapper is told where it is. A box that names hosts does not start without one, and one that names none does not start with one.
-- `make test-cluster` tries in one Pod that a plugin reaches nothing of another. It passes in a small cluster made for the test, which CI makes too, and has not run in one that is in use. Until it passes there, in [step 3](order.md#the-steps) ([adam#4](https://github.com/garamsh/adam/issues/4)), isolation between plugins is claimed for a PC only.
+- `make test-cluster` tries in one Pod that a plugin reaches nothing of another. It passed at `4fdd7300da2ba4801c026a82f390c825240673ea` in a cluster that is in use, and CI runs it in a small one of its own. So isolation between plugins is claimed for a cluster too, for a Pod as that of `deploy/pod.yaml`. The test needs a namespace that lets a Pod have a `hostPath`, since it has the server check that file.
 
 ### What a plugin's box holds
 
@@ -79,7 +79,7 @@ The process of a brain plugin that calls an LLM API or a realtime API holds that
 - **Only that process holds it.** The key is not in another plugin's box, a child process, a crash dump, text that goes to the model, an error, a record, the journal, or a saved state, a brain's state blob and a checkpoint included.
 - The body's spec names the key and never contains it. Whoever starts the process gives it the key: the launcher on a PC, the host that makes the Pod in a cluster. It is given as an open file that only this process inherits, never by an environment variable or on a command line. [Plugins](plugins.md#how-a-body-is-started) says how it gets to the launcher or the wrapper.
 - The plugin checks the model before it calls: one that the body's spec does not list is refused without a request.
-- That no other plugin reaches the key is claimed for a PC only until the [cluster's tests](#plugin-containers-in-a-cluster) pass.
+- That no other plugin reaches the key is claimed for a PC and for [plugin containers in a cluster](#plugin-containers-in-a-cluster).
 
 This rests on nothing the model can ask for reading the brain's process or its files. It cannot be used where that fails:
 

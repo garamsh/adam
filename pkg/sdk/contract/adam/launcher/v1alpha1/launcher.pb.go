@@ -2786,6 +2786,7 @@ func (x *WrapperHello) GetToken() string {
 	return ""
 }
 
+// The wrapper said the token of this start of the launcher.
 type LauncherToWrapper_Welcome struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields

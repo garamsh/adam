@@ -15,6 +15,7 @@ import (
 	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
 	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
 	"github.com/garamsh/adam/pkg/sdk/descriptor"
+	"github.com/garamsh/adam/pkg/sdk/frame"
 )
 
 // writeWithin is how long a wrapper may take to read a message.
@@ -23,6 +24,10 @@ const writeWithin = 10 * time.Second
 // maxStrangers is how many connections may be there that did not say the token yet. The wrapper says it at
 // once, so the more there are, the surer its own is read before others push it out.
 const maxStrangers = 128
+
+// maxHello is the most bytes of what a stranger says. All of them together so take little of the launcher's
+// memory, whatever length they name.
+const maxHello = 4 << 10
 
 // container is one plugin container, seen through its wrapper.
 type container struct {
@@ -145,6 +150,7 @@ func (c *container) hear(conn *net.UnixConn, r *descriptor.Reader) (*launcherv1a
 	if err := conn.SetReadDeadline(time.Now().Add(writeWithin)); err != nil {
 		return nil, err
 	}
+	r.Limit(maxHello)
 	first, err := next(r)
 	if err != nil {
 		return nil, err
@@ -153,6 +159,7 @@ func (c *container) hear(conn *net.UnixConn, r *descriptor.Reader) (*launcherv1a
 	if subtle.ConstantTimeCompare([]byte(hello.GetToken()), []byte(c.token)) != 1 || hello.GetPlugin() != c.name {
 		return nil, errors.New("it does not say the token of this start")
 	}
+	r.Limit(frame.MaxSize)
 	return hello, conn.SetReadDeadline(time.Time{})
 }
 
