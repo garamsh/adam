@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -16,12 +17,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/garamsh/sluice/egressapi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -70,6 +73,8 @@ func TestMain(m *testing.M) {
 		code, err = runInside(m)
 	case "outside":
 		err = beOutside()
+	case "release":
+		err = beRelease(os.Getenv("ADAM_TEST_VERSION"), os.Args[1:])
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "the networks of the test:", err)
@@ -163,6 +168,22 @@ func beOutside() error {
 	return err
 }
 
+// beRelease is a sluice that says its version and does nothing else.
+func beRelease(version string, args []string) error {
+	after := func(flag string) string { return args[slices.Index(args, flag)+1] }
+	l, err := net.Listen("unix", after("--control"))
+	if err != nil {
+		return err
+	}
+	return http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != egressapi.HealthPath {
+			http.Error(w, "it does nothing", http.StatusNotImplemented)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(egressapi.Health{Version: version, Instance: after("--instance")})
+	}))
+}
+
 // certificate is that of hostTLS, which httptest has in itself.
 func certificate() *x509.Certificate {
 	s := httptest.NewTLSServer(nil)
@@ -195,8 +216,11 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	folder, err := os.MkdirTemp("", "")
 	require.NoError(t, err)
+	log, err := os.Create(filepath.Join(folder, "launcher.log"))
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, log.Close()) })
 	f := &fixture{t: t, folder: folder, config: sluice.Config{
-		Program: program(t, folder), Folder: filepath.Join(folder, "s"), Every: 100 * time.Millisecond, Log: slog.Default(),
+		Program: program(t, folder), Folder: filepath.Join(folder, "s"), Every: 100 * time.Millisecond, Log: slog.New(slog.NewTextHandler(log, nil)),
 	}}
 	f.open()
 	t.Cleanup(func() {
@@ -230,6 +254,28 @@ func (f *fixture) pids() []int {
 		out = append(out, pid)
 	}
 	return out
+}
+
+// said is what the launcher's log has.
+func (f *fixture) said() string {
+	content, err := os.ReadFile(filepath.Join(f.folder, "launcher.log"))
+	require.NoError(f.t, err)
+	return string(content)
+}
+
+// replace has the next sluice be a script, and returns what puts the real one back.
+func (f *fixture) replace(content string) (back func()) {
+	f.t.Helper()
+	put := func(content []byte) {
+		// A program that is being started cannot be written.
+		path := f.config.Program + ".new"
+		require.NoError(f.t, os.WriteFile(path, content, 0o700))
+		require.NoError(f.t, os.Rename(path, f.config.Program))
+	}
+	before, err := os.ReadFile(f.config.Program)
+	require.NoError(f.t, err)
+	put([]byte("#!/bin/sh\necho $$ >> " + f.folder + "/pids\n" + content + "\n"))
+	return func() { put(before) }
 }
 
 func (f *fixture) serve(doors ...launcher.Door) map[string]launcher.Opening {
@@ -269,7 +315,7 @@ func status(opening launcher.Opening, to string) int {
 func TestGateway_ADoorLeadsToItsOwnHostsAlone(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	doors := f.serve(launcher.Door{Box: "one", Hosts: []string{hostOne}}, launcher.Door{Box: "two", Hosts: []string{hostTwo}})
+	doors := f.serve(launcher.Door{Box: "one", Hosts: []string{hostOne}, PrivateHosts: []string{hostOne}}, launcher.Door{Box: "two", Hosts: []string{hostTwo}, PrivateHosts: []string{hostTwo}})
 	require.NotEqual(t, doors["one"].Folder, doors["two"].Folder)
 	assert.Equal(t, http.StatusOK, status(doors["one"], hostOne))
 	assert.Equal(t, http.StatusOK, status(doors["two"], hostTwo))
@@ -286,7 +332,7 @@ func TestGateway_ADoorLeadsToItsOwnHostsAlone(t *testing.T) {
 	require.NoError(t, err)
 	defer conn.Close()
 	require.Equal(t, http.StatusOK, code)
-	again := f.serve(launcher.Door{Box: "one", Hosts: []string{hostOne}})
+	again := f.serve(launcher.Door{Box: "one", Hosts: []string{hostOne}, PrivateHosts: []string{hostOne}})
 	assert.Equal(t, doors["one"], again["one"])
 	assert.NoDirExists(t, doors["two"].Folder)
 	_, err = io.WriteString(conn, "GET / HTTP/1.1\r\nHost: one\r\nAuthorization: still\r\n\r\n")
@@ -298,11 +344,29 @@ func TestGateway_ADoorLeadsToItsOwnHostsAlone(t *testing.T) {
 	assert.Equal(t, "still", string(body))
 }
 
+func TestGateway_APrivateAddressIsOpenOnlyToAHostSaidToBeThere(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	// Both names lead to a private address, as that of a public service does when who holds its DNS wants it to.
+	doors := f.serve(
+		launcher.Door{Box: "public", Hosts: []string{hostOne, "*.test:80"}},
+		launcher.Door{Box: "one of two", Hosts: []string{hostOne, hostTwo}, PrivateHosts: []string{hostTwo}},
+	)
+	assert.NotEqual(t, http.StatusOK, status(doors["public"], hostOne))
+	assert.NotEqual(t, http.StatusOK, status(doors["public"], hostTwo))
+	assert.NotEqual(t, http.StatusOK, status(doors["one of two"], hostOne))
+	assert.Equal(t, http.StatusOK, status(doors["one of two"], hostTwo))
+
+	// The mark can be taken back.
+	doors = f.serve(launcher.Door{Box: "one of two", Hosts: []string{hostOne, hostTwo}})
+	assert.NotEqual(t, http.StatusOK, status(doors["one of two"], hostTwo))
+}
+
 func TestGateway_ASecretIsPutInOutsideTheBox(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	secret := launcher.Secret{Name: "token", Hosts: []string{hostTLS}, Placeholder: placeholder, Value: []byte(value)}
-	doors := f.serve(launcher.Door{Box: "one", Hosts: []string{hostTLS}, Secrets: []launcher.Secret{secret}}, launcher.Door{Box: "two", Hosts: []string{hostTLS}})
+	doors := f.serve(launcher.Door{Box: "one", Hosts: []string{hostTLS}, PrivateHosts: []string{hostTLS}, Secrets: []launcher.Secret{secret}}, launcher.Door{Box: "two", Hosts: []string{hostTLS}, PrivateHosts: []string{hostTLS}})
 	require.NotContains(t, string(doors["one"].CA), "PRIVATE")
 	assert.Empty(t, doors["two"].CA)
 
@@ -355,7 +419,7 @@ func TestGateway_StartsSluiceAgain(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			door := f.serve(launcher.Door{Box: "one", Hosts: []string{hostOne}})["one"]
+			door := f.serve(launcher.Door{Box: "one", Hosts: []string{hostOne}, PrivateHosts: []string{hostOne}})["one"]
 			require.Equal(t, http.StatusOK, status(door, hostOne))
 			require.NoError(t, syscall.Kill(f.pids()[0], signal))
 			require.Eventually(t, func() bool { return len(f.pids()) > 1 && status(door, hostOne) == http.StatusOK }, patience, 50*time.Millisecond)
@@ -363,10 +427,102 @@ func TestGateway_StartsSluiceAgain(t *testing.T) {
 	}
 }
 
+// It is not parallel, since it measures the processor time of all of them.
+func TestGateway_RestsWhenSluiceEndedAndNoBoxNeedsIt(t *testing.T) {
+	f := newFixture(t)
+	_, err := f.Serve(t.Context(), []launcher.Door{{Box: "one", Hosts: []string{"no host"}}})
+	require.Error(t, err)
+	require.NoError(t, syscall.Kill(f.pids()[0], syscall.SIGKILL))
+	require.Eventually(t, func() bool { return strings.Contains(f.said(), "no box needs it") }, patience, 5*time.Millisecond)
+	assert.Contains(t, f.said(), "signal: killed")
+	used := func() time.Duration {
+		var usage syscall.Rusage
+		require.NoError(t, syscall.Getrusage(syscall.RUSAGE_SELF, &usage))
+		return time.Duration(usage.Utime.Nano() + usage.Stime.Nano())
+	}
+	before := used()
+	time.Sleep(time.Second)
+	assert.Less(t, used()-before, 300*time.Millisecond)
+	assert.Equal(t, 1, strings.Count(f.said(), "no box needs it"))
+	assert.Len(t, f.pids(), 1)
+	door := f.serve(launcher.Door{Box: "one", Hosts: []string{hostOne}, PrivateHosts: []string{hostOne}})["one"]
+	assert.Equal(t, http.StatusOK, status(door, hostOne))
+}
+
+func TestGateway_WaitsLongerForASluiceThatDoesNotStay(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	door := f.serve(launcher.Door{Box: "one", Hosts: []string{hostOne}, PrivateHosts: []string{hostOne}})["one"]
+	back := f.replace("echo the disk is broken >&2; exit 7")
+	require.NoError(t, syscall.Kill(f.pids()[0], syscall.SIGKILL))
+	time.Sleep(3 * time.Second)
+	// At once and after 0.1, 0.2, 0.4, 0.8 and 1.6 seconds.
+	tries := len(f.pids()) - 1
+	assert.GreaterOrEqual(t, tries, 2)
+	assert.LessOrEqual(t, tries, 6)
+	assert.Contains(t, f.said(), "signal: killed")
+	assert.Contains(t, f.said(), "exit status 7")
+	assert.Contains(t, f.said(), "the disk is broken")
+	back()
+	require.Eventually(t, func() bool { return status(door, hostOne) == http.StatusOK }, patience, 50*time.Millisecond)
+}
+
+func TestGateway_RefusesASluiceThatIsTooOld(t *testing.T) {
+	t.Parallel()
+	self, err := os.Executable()
+	require.NoError(t, err)
+	says := func(version string) string {
+		return fmt.Sprintf("ADAM_TEST_ROLE=release ADAM_TEST_VERSION=%s exec %s \"$@\"", version, self)
+	}
+	const tooOld = "too old: the launcher needs"
+	for name, c := range map[string]struct {
+		program string
+		old     bool
+	}{
+		"one that says so":              {says("v0.1.0-dev.9"), true},
+		"one that knows no flag for it": {"echo 'flag provided but not defined: -replace' >&2; echo Usage: >&2; exit 2", true},
+		"the first that will do":        {says("v0.1.0-dev.11"), false},
+		"a later one":                   {says("v0.2.0"), false},
+		"one that is no release":        {says("''"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			back := f.replace(c.program)
+			defer back()
+			_, err := f.Serve(t.Context(), []launcher.Door{{Box: "one", Hosts: []string{hostOne}}})
+			require.Error(t, err)
+			if c.old {
+				require.ErrorContains(t, err, tooOld)
+				require.ErrorContains(t, err, f.config.Program)
+				return
+			}
+			require.NotContains(t, err.Error(), tooOld)
+			require.ErrorContains(t, err, "the keys of sluice", "it got past its version")
+		})
+	}
+}
+
+func TestNew_MakesNoBody(t *testing.T) {
+	t.Parallel()
+	above, err := os.MkdirTemp("", "") // short enough for the path of a socket
+	require.NoError(t, err)
+	defer os.RemoveAll(above)
+	body := filepath.Join(above, "mistyped")
+	g, err := sluice.New(sluice.Config{Program: "/bin/false", Folder: filepath.Join(body, "sluice"), Log: slog.Default()})
+	require.NoError(t, err)
+	defer g.Close()
+	_, err = g.Serve(t.Context(), nil)
+	require.NoError(t, err)
+	_, err = g.Serve(t.Context(), []launcher.Door{{Box: "one", Hosts: []string{hostOne}}})
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.NoDirExists(t, body)
+}
+
 func TestGateway_ANewOneServesTheSameDoors(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	door := launcher.Door{Box: "one", Hosts: []string{hostOne}}
+	door := launcher.Door{Box: "one", Hosts: []string{hostOne}, PrivateHosts: []string{hostOne}}
 	before := f.serve(door)["one"]
 	f.Close()
 	require.Equal(t, http.StatusOK, status(before, hostOne), "while no launcher runs")

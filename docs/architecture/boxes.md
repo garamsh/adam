@@ -98,7 +98,7 @@ This yes is the door's, not the [approval checker](core.md#lasting-actions)'s: a
 
 ### A connection to something outside
 
-A connection to a phone, a robot or a remote computer runs in a box of ours. It has a door for exactly the address its spec names, a private one only if named in full. sluice carries HTTP, WebSocket and any TCP protocol through a tunnel to that address. UDP and discovery on a local network are not carried in v0.1.0. The launcher hands a USB device in.
+A connection to a phone, a robot or a remote computer runs in a box of ours. It has a door for exactly the address its spec names, a private one only if the spec also lists it in `private_hosts`, named in full. Without that mark a name leads to public addresses alone: whoever holds the DNS of a public service could otherwise send the box to a device in the person's own network. sluice carries HTTP, WebSocket and any TCP protocol through a tunnel to that address. UDP and discovery on a local network are not carried in v0.1.0. The launcher hands a USB device in.
 
 ### What is not in a box
 
@@ -111,7 +111,7 @@ The work is in [sluice#51](https://github.com/garamsh/sluice/issues/51):
 - being built into a product: Adam on a PC, and MICA on one host, start it, write its table of boxes and allowed hosts, seal its keys and restart it;
 - one process for many boxes, each with its own Unix socket or VM address, rules, keys and records;
 - a plugin of a body as a box of its own, apart from the body's computers; in a cluster each plugin container gets its own socket from the body's launcher, and a call without an identity is refused;
-- a connection allowed one named address, a private one only when named in full, with HTTP, WebSocket and TCP through a tunnel;
+- a connection allowed one named address, a private one only when the table says so of that host, with HTTP, WebSocket and TCP through a tunnel;
 - a route to a model that carries a list of models and a spending limit, for a computer with an engine inside; whether a cluster needs it is [open](order.md#open-questions);
 - a write token given out only after a person's yes, once and for a short time, told to it by the host through a versioned interface that it owns;
 - documents that say what sluice is, and what it does not stop.

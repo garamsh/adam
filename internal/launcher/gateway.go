@@ -28,6 +28,8 @@ type Door struct {
 	Box string
 	// Hosts are `<host>:<port>`.
 	Hosts []string
+	// PrivateHosts are those of Hosts that may be at a private address.
+	PrivateHosts []string
 	// Secrets are put in outside the box.
 	Secrets []Secret
 }
@@ -49,6 +51,20 @@ type Opening struct {
 	Socket string
 	// CA, in PEM, signs what the gateway answers for the hosts of a secret. Empty without one.
 	CA []byte
+}
+
+// newDoor proves what a box says of the hosts that it may reach.
+func (l *service) newDoor(name string, b *corev1alpha1.Box) (Door, error) {
+	for _, host := range b.GetPrivateHosts() {
+		if !slices.Contains(b.GetHosts(), host) {
+			return Door{}, fmt.Errorf("the private host %s is not among the hosts that the box may reach", host)
+		}
+		if strings.Contains(host, "*") {
+			return Door{}, fmt.Errorf("the private host %s is not named in full", host)
+		}
+	}
+	secrets, err := l.checkSecrets(b)
+	return Door{Box: name, Hosts: b.GetHosts(), PrivateHosts: b.GetPrivateHosts(), Secrets: secrets}, err
 }
 
 // checkSecrets proves what a box says of its secrets, and finds their values.
@@ -90,7 +106,7 @@ func (l *service) checkSecrets(b *corev1alpha1.Box) ([]Secret, error) {
 
 // openDoor gives a box its door, or takes it away when b names no host. The Opening is nil then.
 func (l *service) openDoor(ctx context.Context, name string, b *corev1alpha1.Box) (*Opening, error) {
-	secrets, err := l.checkSecrets(b)
+	door, err := l.newDoor(name, b)
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +122,7 @@ func (l *service) openDoor(ctx context.Context, name string, b *corev1alpha1.Box
 	if len(b.GetHosts()) == 0 {
 		delete(l.doors, name)
 	} else {
-		l.doors[name] = Door{Box: name, Hosts: b.GetHosts(), Secrets: secrets}
+		l.doors[name] = door
 	}
 	if err := l.serveDoors(ctx); err != nil {
 		if had {
@@ -123,7 +139,7 @@ func (l *service) openDoor(ctx context.Context, name string, b *corev1alpha1.Box
 	if !ok {
 		return nil, errors.New("the gateway opened no door for the box")
 	}
-	if len(secrets) > 0 && len(opening.CA) == 0 {
+	if len(door.Secrets) > 0 && len(opening.CA) == 0 {
 		return nil, errors.New("the gateway gave no CA for a box with a secret")
 	}
 	return &opening, nil
@@ -148,12 +164,12 @@ func (l *service) takeUpDoors(ctx context.Context, boxes map[string]*corev1alpha
 		if len(b.GetHosts()) == 0 {
 			continue
 		}
-		secrets, err := l.checkSecrets(b)
+		door, err := l.newDoor(name, b)
 		if err != nil {
 			l.config.Log.Error("a box that runs has lost its door", "box", name, "error", err)
 			continue
 		}
-		l.doors[name] = Door{Box: name, Hosts: b.GetHosts(), Secrets: secrets}
+		l.doors[name] = door
 	}
 	if l.config.Gateway != nil {
 		return l.serveDoors(ctx)
