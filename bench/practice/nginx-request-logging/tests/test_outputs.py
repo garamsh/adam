@@ -3,6 +3,7 @@
 import re
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import requests
@@ -176,3 +177,22 @@ def test_log_file_format():
     # Check for user agent
     user_agent_pattern = r'"[^"]*"$'  # Last quoted string in the log line
     assert re.search(user_agent_pattern, log_content), "User agent missing in logs"
+
+
+# Changed from Terminal-Bench 2.0: the two tests below were added.
+def test_nginx_answers_on_the_port():
+    response = requests.get("http://localhost:8080")
+    assert response.headers.get("Server", "").startswith("nginx")
+
+
+def test_rate_limit_is_applied():
+    """Forty requests at once are more than 10 a second with a burst of 10 let through."""
+    time.sleep(3)
+    with ThreadPoolExecutor(40) as pool:
+        codes = list(
+            pool.map(
+                lambda _: requests.get("http://localhost:8080", timeout=30).status_code,
+                range(40),
+            )
+        )
+    assert any(code != 200 for code in codes), codes

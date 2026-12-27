@@ -1,11 +1,13 @@
 """Checks the task folders that differ from BASE. From bench/: python -m taskcheck
 
 BASE is the commit to compare with and SHARD, when given, is "k/n". Each chosen task is
-run by Harbor five times with its solution, which has to pass, and five times with an
-agent that does nothing, which has to fail.
+run by Harbor five times with its solution, which has to pass, five times with an agent
+that does nothing, which has to fail, and once with each of its wrong solutions, which
+have to fail too.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,7 +15,7 @@ from pathlib import Path
 
 from taskcheck import CheckError
 from taskcheck.folders import ROOTS, select, shard
-from taskcheck.metadata import read_task
+from taskcheck.metadata import read_task, wrong_solutions
 from taskcheck.results import ATTEMPTS, read_trials, unexpected
 
 BENCH = Path(__file__).resolve().parent.parent
@@ -39,19 +41,43 @@ def show_logs(trial: Path) -> None:
         print(f"--- {log.relative_to(trial)}", *lines[-LOG_LINES:], sep="\n")
 
 
-def check(folder: Path, agent: str, wanted: float, out: Path) -> list[str]:
+def run(folder: Path, agent: str, job: str, attempts: int, out: Path) -> None:
     command = ["harbor", "run", "--path", str(folder), "--agent", agent]
-    command += ["--n-attempts", str(ATTEMPTS), "--n-concurrent", str(AT_ONCE)]
-    command += ["--jobs-dir", str(out), "--job-name", agent, "--yes"]
+    command += ["--n-attempts", str(attempts), "--n-concurrent", str(AT_ONCE)]
+    command += ["--jobs-dir", str(out), "--job-name", job, "--yes"]
     subprocess.run(command, check=False)
-    trials = read_trials(out / agent)
-    found = unexpected(trials, wanted)
+
+
+def judge(job: Path, wanted: float, attempts: int) -> list[str]:
+    trials = read_trials(job)
+    found = unexpected(trials, wanted, attempts)
     if found:
         for trial in trials:
             if trial.reward != wanted or trial.error is not None:
                 show_logs(trial.folder)
                 break
+    return found
+
+
+def check(folder: Path, agent: str, wanted: float, out: Path) -> list[str]:
+    run(folder, agent, agent, ATTEMPTS, out)
+    found = judge(out / agent, wanted, ATTEMPTS)
     return [f"{folder.name} with {agent}: {line}" for line in found]
+
+
+def with_solution(folder: Path, solution: Path, into: Path) -> Path:
+    """A copy of a task whose solution is another one, for Harbor's oracle to run."""
+    copy = into / solution.name / folder.name
+    shutil.copytree(folder, copy, ignore=shutil.ignore_patterns("solution", "wrong"))
+    shutil.copytree(solution, copy / "solution")
+    return copy
+
+
+def check_wrong(folder: Path, solution: Path, out: Path) -> list[str]:
+    job = f"wrong-{solution.name}"
+    run(with_solution(folder, solution, out / "copies"), "oracle", job, 1, out)
+    found = judge(out / job, 0.0, 1)
+    return [f"{folder.name} with {job}: {line}" for line in found]
 
 
 def main() -> int:
@@ -71,6 +97,8 @@ def main() -> int:
         with tempfile.TemporaryDirectory() as out:
             for agent, wanted in AGENTS.items():
                 found += check(BENCH / name, agent, wanted, Path(out))
+            for solution in wrong_solutions(BENCH / name):
+                found += check_wrong(BENCH / name, solution, Path(out))
     print(*(found or ["every chosen task is sound"]), sep="\n")
     return 1 if found else 0
 

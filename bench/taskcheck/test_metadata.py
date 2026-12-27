@@ -20,6 +20,9 @@ licence = "MIT"
 
 [agent]
 timeout_sec = 3600
+
+[environment]
+network_mode = "no-network"
 """
 
 
@@ -29,6 +32,9 @@ class ReadTaskTest(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.folder = Path(temporary.name)
         (self.folder / "LICENSE").write_text("text")
+        for name in ("one", "two"):
+            (self.folder / "wrong" / name).mkdir(parents=True)
+            (self.folder / "wrong" / name / "solve.sh").write_text("true")
 
     def write(self, text: str) -> None:
         (self.folder / "task.toml").write_text(text)
@@ -44,6 +50,7 @@ class ReadTaskTest(unittest.TestCase):
             "unknown language": ('"go"', '"perl"'),
             "too short for an expert": ("= 10", "= 1"),
             "another time limit": ("3600", "900"),
+            "an open network": ('"no-network"', '"public"'),
         }
         for name, (old, new) in changes.items():
             self.write(GOOD.replace(old, new))
@@ -53,6 +60,12 @@ class ReadTaskTest(unittest.TestCase):
     def test_refuses_a_folder_without_a_licence(self) -> None:
         self.write(GOOD)
         (self.folder / "LICENSE").unlink()
+        with self.assertRaises(CheckError):
+            read_task(self.folder)
+
+    def test_refuses_a_task_with_one_wrong_solution(self) -> None:
+        self.write(GOOD)
+        (self.folder / "wrong" / "two" / "solve.sh").unlink()
         with self.assertRaises(CheckError):
             read_task(self.folder)
 

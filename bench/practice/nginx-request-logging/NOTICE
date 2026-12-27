@@ -1,0 +1,14 @@
+This task is taken from Terminal-Bench 2.0
+https://github.com/laude-institute/terminal-bench-2
+commit 2fd12b88aafdd04a52c298e3940bcb189f9766d6
+Original author of the task: Junhong Shen
+Licence: Apache-2.0, in LICENSE.
+
+Changed from the original:
+- task.toml (written anew)
+- environment/Dockerfile
+- tests/test.sh
+- tests/test_outputs.py
+- solution/solve.sh
+- instruction.md
+- wrong/ (added)

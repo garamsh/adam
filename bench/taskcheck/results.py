@@ -37,13 +37,15 @@ def read_trials(job: Path) -> list[Trial]:
     return trials
 
 
-def unexpected(trials: list[Trial], wanted: float) -> list[str]:
-    """Why these trials are not five that each ended with the wanted reward."""
+def unexpected(
+    trials: list[Trial], wanted: float, attempts: int = ATTEMPTS
+) -> list[str]:
+    """Why these trials are not so many that each ended with the wanted reward."""
     found = [
         f"{trial.folder.name}: reward {trial.reward}, {trial.error or 'no error'}"
         for trial in trials
         if trial.reward != wanted or trial.error is not None
     ]
-    if len(trials) != ATTEMPTS:
-        found.append(f"{len(trials)} trials, not {ATTEMPTS}")
+    if len(trials) != attempts:
+        found.append(f"{len(trials)} trials, not {attempts}")
     return found

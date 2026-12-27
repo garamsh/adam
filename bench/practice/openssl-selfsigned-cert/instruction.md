@@ -25,5 +25,6 @@ Your company needs a self-signed TLS certificate for an internal development ser
    - Verifies that the certificate exists and can be loaded
    - Prints certificate details including the Common Name and expiration date in YYYY-MM-DD format
    - Prints "Certificate verification successful" if all checks pass
+   - Uses only the Python standard library and the `openssl` command
 
 Use OpenSSL commands to complete the task and ensure that all files have the correct format and permissions.
