@@ -105,7 +105,7 @@ class KillTest(unittest.TestCase):
         # The second command keeps the shell from becoming its last one. It lives far
         # longer than the script needs to look through a busy machine's processes, and
         # what it started is ended with its group.
-        words = [self.agent, "-c", f"{work}; true"]
+        words = [str(self.agent), "-c", f"{work}; true"]
         started = subprocess.Popen(words, start_new_session=True)
         self.addCleanup(started.wait)
         self.addCleanup(end_group, started.pid)

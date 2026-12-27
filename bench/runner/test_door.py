@@ -159,9 +159,9 @@ class OfTheNodeApi(unittest.TestCase):
         self.assertEqual(json.loads(found)["matches"], ["src/deep/a.py"])
 
     def test_every_call_goes_by_the_computers_words(self) -> None:
-        # A computer that notes what it is asked to run, and runs none of it.
+        # A computer that notes the program it is asked to run, and runs none of it.
         asked, file = self.folder / "asked", self.folder / "file"
-        note = f'echo ran >> "{asked}"; exit 66'
+        note = f'echo "$1" >> "{asked}"; exit 66'
         self.door.computer = Computer(["sh", "-c", note, "sh"], variable=())
         file.write_bytes(b"of this machine")
 
@@ -172,7 +172,14 @@ class OfTheNodeApi(unittest.TestCase):
         self.call("GET", "files/search", path=str(self.folder), pattern="*")
 
         self.assertEqual(file.read_bytes(), b"of this machine")
-        self.assertEqual(asked.read_text().count("ran"), 5)
+        # The command in a session of its own and then the removal of the file that
+        # holds its pid, and one script for each of the four calls about files. The
+        # removal is asked for after the answer has ended.
+        wanted = ["rm", "setsid", "sh", "sh", "sh", "sh"]
+        until = time.monotonic() + 10
+        while len(asked.read_text().split()) < len(wanted) and time.monotonic() < until:
+            time.sleep(0.01)
+        self.assertEqual(sorted(asked.read_text().split()), wanted)
 
     def test_the_computer_of_a_container_is_reached_by_docker_exec_in_it(self) -> None:
         computer = docker_computer("the-container", "agent")
