@@ -34,6 +34,12 @@ class EndTest(unittest.TestCase):
         self.assertIs(ended(AgentEnd.FAILED), End.CRASH)
         self.assertIs(ended(AgentEnd.FAILED, unanswered=2), End.MODEL_API_DOWN)
 
+    def test_a_run_the_model_api_never_answered_is_of_the_place(self) -> None:
+        for agent in AgentEnd:
+            with self.subTest(agent=agent):
+                end = ended(agent, 0, unanswered=1, calls=0)
+                self.assertIs(end, End.MODEL_API_DOWN)
+
     def test_a_run_without_a_call_is_not_right(self) -> None:
         self.assertIs(ended(calls=0), End.WRONG)
 

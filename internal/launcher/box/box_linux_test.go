@@ -31,6 +31,10 @@ func maker(t *testing.T) *box.Maker {
 
 func makerWith(t *testing.T, tools box.Tools) *box.Maker {
 	t.Helper()
+	if tools.Bubblewrap == "" {
+		// make package-apparmor names that of the package.
+		tools.Bubblewrap = os.Getenv("ADAM_BWRAP")
+	}
 	m, err := box.NewMaker(tools, slog.Default())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = m.Close() })

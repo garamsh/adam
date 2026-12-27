@@ -26,7 +26,8 @@ const (
 
 // What a body is made of. Fields marked "refused" belong to a later version: a spec that sets one is
 // refused with its name. So is a spec with a field the core does not know, at any depth. It names
-// keys and never holds one.
+// keys and never holds one. It has at most 64 plugins, 65 routes (one for each plugin and one for
+// the host) and 64 kinds of its own, and a box at most 64 secrets.
 type Spec struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The agent's name, for logs and events. `[a-z0-9-]`.

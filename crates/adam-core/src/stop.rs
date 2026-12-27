@@ -65,6 +65,10 @@ writes! {
     Snapshot = "snapshot",
     /// A connection let go of settled keys.
     Forgotten = "forgotten",
+    /// The host gave a new spec.
+    Spec = "spec",
+    /// Something happened that readers of the body are told.
+    Event = "event",
 }
 
 #[cfg(feature = "stop-points")]

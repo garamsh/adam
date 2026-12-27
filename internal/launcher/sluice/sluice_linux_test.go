@@ -191,6 +191,14 @@ func certificate() *x509.Certificate {
 	return s.Certificate()
 }
 
+// writeProgram writes a file that is run next. No other process is started meanwhile: it would hold the
+// file open for writing for a moment, and Linux runs no such file.
+func writeProgram(path string, content []byte) error {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	return os.WriteFile(path, content, 0o700)
+}
+
 // program is sluice, which trusts the hosts' certificate and writes its number to a file.
 func program(t *testing.T, folder string) string {
 	t.Helper()
@@ -201,7 +209,7 @@ func program(t *testing.T, folder string) string {
 	require.NoError(t, os.WriteFile(roots, content, 0o600))
 	path := filepath.Join(folder, "sluice")
 	script := fmt.Sprintf("#!/bin/sh\necho $$ >> %s/pids\nSSL_CERT_FILE=%s exec %s \"$@\"\n", folder, roots, real)
-	require.NoError(t, os.WriteFile(path, []byte(script), 0o700))
+	require.NoError(t, writeProgram(path, []byte(script)))
 	return path
 }
 
@@ -269,7 +277,7 @@ func (f *fixture) replace(content string) (back func()) {
 	put := func(content []byte) {
 		// A program that is being started cannot be written.
 		path := f.config.Program + ".new"
-		require.NoError(f.t, os.WriteFile(path, content, 0o700))
+		require.NoError(f.t, writeProgram(path, content))
 		require.NoError(f.t, os.Rename(path, f.config.Program))
 	}
 	before, err := os.ReadFile(f.config.Program)

@@ -1,0 +1,37 @@
+# One bot on a PC: a model, commands and files in one folder, and one tool server.
+# docs/architecture/body-contract.md, "The spec as a file". Start it with
+#   adam run one-bot.yaml --key model=<file with your API key>
+# and talk to it with `adam say demo <text>` and `adam events demo`.
+# Change the model, its prices, the folder and the tool server to yours.
+name: demo
+plugins:
+  - name: llm
+    program: {path: adam-brain-llm}
+    box: {hosts: ["api.anthropic.com:443"]}
+    brain:
+      key: model
+      settings:
+        instructions: You work on the project in /work.
+        models:
+          - provider: anthropic
+            name: claude-sonnet-4-5
+            window_tokens: 200000
+            max_answer_tokens: 32000
+            # Millionths of a US dollar for a million tokens.
+            price: {input: 3000000, cache_write: 3750000, cache_read: 300000, output: 15000000}
+        limits: {max_steps: 100, max_cost_microusd: 5000000}
+  - name: desk
+    program: {path: adam-sandbox}
+    connection:
+      command_box:
+        folders:
+          - {source: ~/work/demo, target: /work, writable: true}
+  - name: web
+    program: {path: adam-tools}
+    box: {hosts: ["tools.example.com:443"]}
+    settings: {url: "https://tools.example.com/mcp"}
+    connection: {}
+routes:
+  - {connection: host, brain: llm, trusted_sources: [person]}
+  - {connection: desk, brain: llm}
+  - {connection: web, brain: llm}

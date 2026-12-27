@@ -9,16 +9,18 @@ mod body;
 
 use std::time::Duration;
 
-use adam_contract::body::v1alpha1::{Route, Spec, plugin};
+use adam_contract::body::v1alpha1::{Route, Spec, event::Data, plugin};
 use adam_contract::command::v1alpha1::Values;
 use adam_contract::core::v1alpha1::{Device, DeviceLimits, KindVersion};
 use adam_contract::kind::Package;
 use adam_contract::launcher::v1alpha1::{UnitChecked, core_to_launcher, launcher_to_core};
 use adam_contract::plugin::v1alpha1::{
     DeviceOffer, Hello, Reach, RegisterUnit, RequestHalt, Role, StatePart, StateRefusal,
-    StateWrite, UnitReach, UnitRefusal, core_to_plugin, halt_to_core, input, plugin_to_core,
-    state_refused, state_stored, state_write,
+    StateWrite, UnitReach, UnitRefusal, WithdrawUnit, core_to_plugin, halt_to_core, input,
+    plugin_to_core, state_refused, state_stored, state_write,
 };
+use adam_core::host::{Events, Found};
+use adam_core::journal::events::KeptEvents;
 use body::{Body, Launcher, Plug, WITHIN, hello, spec};
 use bytes::Bytes;
 use prost::Message;
@@ -212,6 +214,38 @@ async fn a_unit_is_registered_once_the_launcher_allows_it_and_the_brain_is_told(
 }
 
 #[tokio::test]
+async fn what_plugins_and_units_do_is_kept_as_events() {
+    let (body, mut launcher, mut brain, mut voice) = running(&routed(0, Reach::InBox)).await;
+    registered(&mut launcher, &mut voice).await;
+    brain.devices().await;
+    drop(voice);
+    assert_eq!(launcher.end().await.plugin, "voice");
+    gone(&mut launcher).await;
+    brain.devices().await;
+
+    let events = KeptEvents::of(&body.folder.path().join("core"));
+    let Found::Kept(events) = events.after(0, 100).unwrap() else {
+        panic!("expired");
+    };
+    let of_voice: Vec<(&str, bool)> = events
+        .iter()
+        .filter(|event| event.source == "voice")
+        .map(|event| match &event.data {
+            Some(Data::Plugin(plugin)) => ("plugin", plugin.running),
+            Some(Data::Unit(unit)) => ("unit", unit.registered),
+            other => panic!("not of the connection: {other:?}"),
+        })
+        .collect();
+    let expected = [
+        ("plugin", true),
+        ("unit", true),
+        ("unit", false),
+        ("plugin", false),
+    ];
+    assert_eq!(of_voice, expected);
+}
+
+#[tokio::test]
 async fn a_unit_the_launcher_refuses_is_refused() {
     let (_body, mut launcher, _brain, mut voice) = running(&routed(0, Reach::InBox)).await;
     voice.say(register(Reach::InBox)).await;
@@ -221,6 +255,85 @@ async fn a_unit_the_launcher_refuses_is_refused() {
     };
     assert_eq!(refused.refusal(), UnitRefusal::Reach);
     assert_eq!(refused.reason, "no");
+}
+
+/// Sends a registration and takes the question about it, without the launcher's answer.
+async fn asked_about(launcher: &mut Launcher, voice: &mut Plug) {
+    voice.say(register(Reach::InBox)).await;
+    let (core_to_launcher::Request::CheckUnit(_), _) = launcher.next().await else {
+        panic!("expected the question about the unit");
+    };
+}
+
+#[tokio::test]
+async fn a_unit_the_launcher_allowed_and_the_core_refuses_is_gone() {
+    let (_body, mut launcher, _brain, mut voice) = running(&routed(0, Reach::InBox)).await;
+    let plugin_to_core::Message::RegisterUnit(mut register) = register(Reach::InBox) else {
+        panic!("not a registration");
+    };
+    register.devices[0].kind = Some(KindVersion {
+        digest: vec![0; 32].into(),
+        ..command_kind()
+    });
+    voice
+        .say(plugin_to_core::Message::RegisterUnit(register))
+        .await;
+    check(&mut launcher, true).await;
+    let core_to_plugin::Message::UnitRefused(refused) = voice.told().await else {
+        panic!("expected a refusal");
+    };
+    assert_eq!(refused.refusal(), UnitRefusal::Kind);
+    gone(&mut launcher).await;
+}
+
+#[tokio::test]
+async fn a_unit_withdrawn_while_it_is_asked_about_is_gone() {
+    let (_body, mut launcher, _brain, mut voice) = running(&routed(0, Reach::InBox)).await;
+    asked_about(&mut launcher, &mut voice).await;
+    let withdrawn = WithdrawUnit {
+        unit: "voice".to_owned(),
+        reason: String::new(),
+    };
+    voice
+        .say(plugin_to_core::Message::WithdrawUnit(withdrawn))
+        .await;
+    gone(&mut launcher).await;
+}
+
+#[tokio::test]
+async fn a_unit_whose_connection_ends_while_it_is_asked_about_is_gone() {
+    let (_body, mut launcher, _brain, mut voice) = running(&routed(0, Reach::InBox)).await;
+    asked_about(&mut launcher, &mut voice).await;
+    drop(voice);
+    assert_eq!(launcher.end().await.plugin, "voice");
+    gone(&mut launcher).await;
+}
+
+#[tokio::test]
+async fn a_unit_out_of_reach_while_it_is_asked_about_is_registered_out_of_reach() {
+    let (_body, mut launcher, mut brain, mut voice) = running(&routed(0, Reach::InBox)).await;
+    voice.say(register(Reach::InBox)).await;
+    let (core_to_launcher::Request::CheckUnit(_), _) = launcher.next().await else {
+        panic!("expected the question about the unit");
+    };
+    let away = UnitReach {
+        unit: "voice".to_owned(),
+        reachable: false,
+    };
+    voice.say(plugin_to_core::Message::UnitReach(away)).await;
+    // Refused at once, so its answer says that the core has read what came before.
+    voice.say(register(Reach::Unspecified)).await;
+    let core_to_plugin::Message::UnitRefused(_) = voice.told().await else {
+        panic!("expected a refusal");
+    };
+    let allowed = UnitChecked {
+        allowed: true,
+        reason: String::new(),
+    };
+    launcher
+        .answer_last(launcher_to_core::Message::UnitChecked(allowed))
+        .await;
+    assert!(!brain.devices().await[0].reachable);
 }
 
 #[tokio::test]

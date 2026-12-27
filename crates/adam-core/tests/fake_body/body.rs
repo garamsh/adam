@@ -18,6 +18,7 @@ use adam_contract::plugin::v1alpha1::{
     CoreToPlugin, HaltToCore, HaltToPlugin, Hello, PluginToCore, Role, Welcome, core_to_plugin,
     halt_to_core, halt_to_plugin, plugin_to_core,
 };
+use adam_core::journal::{Journal, Options};
 use adam_sdk::channel::{self, Receiver, Sender};
 use adam_sdk::descriptors::{self, Reader};
 use adam_sdk::session::CONTRACT;
@@ -94,7 +95,9 @@ impl Body {
     pub fn new(spec: &Spec) -> Self {
         let folder = tempfile::tempdir().unwrap();
         std::fs::create_dir(folder.path().join("core")).unwrap();
-        std::fs::write(folder.path().join("core/spec"), spec.encode_to_vec()).unwrap();
+        let mut journal = Journal::open(&folder.path().join("core"), Options::default()).unwrap();
+        journal.configure(&spec.encode_to_vec(), 0).unwrap();
+        drop(journal);
         let listener = UnixListener::bind(folder.path().join("launcher.sock")).unwrap();
         Self {
             folder,

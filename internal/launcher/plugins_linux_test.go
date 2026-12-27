@@ -2,6 +2,7 @@ package launcher_test
 
 import (
 	"crypto/rand"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -160,19 +161,8 @@ func TestPlugin_EnvironmentIsExactlyWhatIsWrittenDown(t *testing.T) {
 func TestPlugin_InheritsWhatIsNamedForIt(t *testing.T) {
 	t.Parallel()
 	b := newBody(t, func(c *launcher.Config) { c.Secrets = map[string][]byte{"model": []byte("the-key")} })
-	const descriptors = `ls /proc/$PPID/fd | sort -n | tr '\n' ' '`
-	own := func(p *running) []string {
-		var out []string
-		for _, fd := range strings.Fields(p.shell(descriptors)) {
-			// Go's own, which it made itself, and the pipes of the shell.
-			if to := p.shell("readlink /proc/$PPID/fd/" + fd); !strings.Contains(to, "anon_inode") && !strings.HasPrefix(to, "pipe:") {
-				out = append(out, fd)
-			}
-		}
-		return out
-	}
 	p := b.plugin("one")
-	assert.Equal(t, []string{"0", "1", "2", "3", "4", "5"}, own(p))
+	assert.Equal(t, "0 1 2 3 4 5 6", p.do(task{Inherited: true}))
 	assert.Equal(t, filepath.Base("/dev/null"), filepath.Base(strings.TrimSpace(p.shell("readlink /proc/$PPID/fd/0"))))
 	assert.Contains(t, p.shell("readlink /proc/$PPID/fd/5"), "memfd")
 	// Reading a pipe that somebody could still write to would fail here.
@@ -577,7 +567,7 @@ func TestPlugin_NoProgramOutsideTheBoxesIsInAFolderToWrite(t *testing.T) {
 			path = filepath.Join(elsewhere, "program")
 			require.NoError(t, os.Symlink(path, name))
 		}
-		require.NoError(t, os.WriteFile(path, content, 0o700))
+		require.NoError(t, writeProgram(path, content))
 		cmd := exec.Command(name, "600")
 		require.NoError(t, cmd.Start())
 		t.Cleanup(func() { _, _ = cmd.Process.Kill(), cmd.Wait() })
@@ -657,6 +647,11 @@ func TestPlugin_GetsNoFolderToWriteWhenAProgramOutsideIsNotKnown(t *testing.T) {
 	disguised.Args[0] = "/usr/bin/env"
 	require.NoError(t, disguised.Start())
 	defer func() { _, _ = disguised.Process.Kill(), disguised.Wait() }()
+	// For a moment after the start it is still seen as the program that started it.
+	require.Eventually(t, func() bool {
+		said, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", disguised.Process.Pid))
+		return err == nil && string(said) == "/usr/bin/env\x00600\x00"
+	}, 10*time.Second, time.Millisecond)
 	// The first process of the machine is another user's.
 	for pid, want := range map[int]string{1: "cannot be read", disguised.Process.Pid: "does not lead to"} {
 		require.NoError(t, b.CoreRuns(pid))
@@ -834,7 +829,7 @@ func TestNewService_RunsNoProgramThatABoxOfAnotherBodyCouldChange(t *testing.T) 
 	path := filepath.Join(a.work, "program")
 	content, err := os.ReadFile("/usr/bin/sleep")
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(path, content, 0o700))
+	require.NoError(t, writeProgram(path, content))
 	cmd := exec.Command(path, "600")
 	require.NoError(t, cmd.Start())
 	defer func() { _, _ = cmd.Process.Kill(), cmd.Wait() }()

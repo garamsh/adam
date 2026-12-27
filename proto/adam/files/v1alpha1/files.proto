@@ -50,10 +50,14 @@ message Read {
 }
 
 // In End.detail of a `read`.
+//
+// `content` and `digest` come from one read of the file. A change that begins during the read is not
+// missed: the file is read again, or the read fails. A write that is already under way may be seen
+// halfway.
 message ReadEnd {
   // The bytes from `offset` on. Shorter than asked for at the end of the file.
   bytes content = 1;
-  // Of the whole file, as it was when `content` was read.
+  // Of the whole file, from the same read as `content`.
   bytes digest = 2;
   // Bytes in the whole file.
   uint64 size = 3;

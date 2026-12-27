@@ -13,10 +13,19 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+  - package-ecosystem: docker
+    directories:
+      - /packaging/image
+    target-branch: dev
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
   - package-ecosystem: gomod
     directories:
       - /
       - /tools
+      - /tools/release
     target-branch: dev
     schedule:
       interval: weekly

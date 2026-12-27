@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -53,6 +54,8 @@ type task struct {
 	Dial  []string
 	// ReadFD is a descriptor to read to its end.
 	ReadFD int
+	// Inherited asks for the descriptors that the plugin was started with.
+	Inherited bool
 }
 
 // plugin is a program that does what comes over its main socket.
@@ -76,6 +79,8 @@ func plugin() int {
 				_ = c.Close()
 				out = []byte("connected")
 			}
+		case do.Inherited:
+			out = inherited()
 		case do.ReadFD != 0:
 			var err error
 			if out, err = io.ReadAll(os.NewFile(uintptr(do.ReadFD), "read")); err != nil {
@@ -88,6 +93,28 @@ func plugin() int {
 		}
 	}
 	return 0
+}
+
+// inherited are the descriptors that came over the exec. Go closes on exec all that it opens itself, and no
+// descriptor with that mark comes over one.
+func inherited() []byte {
+	entries, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		return []byte(err.Error())
+	}
+	var numbers []int
+	for _, entry := range entries {
+		fd, err := strconv.Atoi(entry.Name())
+		if err != nil {
+			return []byte(err.Error())
+		}
+		// The folder that was just read is gone.
+		if flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err == nil && flags&unix.FD_CLOEXEC == 0 {
+			numbers = append(numbers, fd)
+		}
+	}
+	slices.Sort(numbers)
+	return []byte(strings.Trim(fmt.Sprint(numbers), "[]"))
 }
 
 // itself is the test binary as a plugin's program.
@@ -425,4 +452,12 @@ func (g *gateway) table() []launcher.Door {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return slices.Clone(g.doors)
+}
+
+// writeProgram writes a file that is run next. No other process is started meanwhile: it would hold the
+// file open for writing for a moment, and Linux runs no such file.
+func writeProgram(path string, content []byte) error {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	return os.WriteFile(path, content, 0o700)
 }

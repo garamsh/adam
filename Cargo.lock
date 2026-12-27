@@ -52,14 +52,20 @@ dependencies = [
  "bytes",
  "command-fds",
  "getrandom 0.4.4",
+ "hyper-util",
  "nix",
  "prost",
+ "prost-reflect",
+ "prost-types",
  "rusqlite",
  "rustix",
  "sha2",
  "tempfile",
  "thiserror",
  "tokio",
+ "tokio-stream",
+ "tonic",
+ "tower",
 ]
 
 [[package]]
@@ -67,12 +73,17 @@ name = "adam-mica"
 version = "0.0.0"
 dependencies = [
  "adam-contract",
+ "adam-mica",
+ "adam-sdk",
  "base64 0.23.1",
  "bytes",
  "diffy",
  "http-body-util",
  "hyper",
  "hyper-util",
+ "nix",
+ "prost",
+ "prost-types",
  "reqwest",
  "serde",
  "serde_json",

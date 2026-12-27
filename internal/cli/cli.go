@@ -1,11 +1,14 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -22,8 +25,9 @@ const usage = `adam runs one body on this machine and talks to it.
   adam resume <body> <halt number>                end the halt you were shown
   adam stop <body>                                end its processes; run starts it again
 
-run takes each key and secret the spec names from a file. --core and --launcher name
-other programs than those that came with adam.
+run takes each key and secret the spec names from a file. --core, --launcher and --bwrap
+name other programs than those that came with adam; --bwrap is the bubblewrap that makes
+its boxes.
 `
 
 // Timing is how long the command line waits, and how often it looks.
@@ -74,6 +78,8 @@ type App struct {
 	// Executable is the path of the command line. The programs that came with it are in
 	// ../libexec/adam/ beside its folder.
 	Executable string
+	// Bubblewrap is the path of the system's bubblewrap.
+	Bubblewrap string
 	Timing     Timing
 }
 
@@ -164,6 +170,7 @@ func (a App) runBody(ctx context.Context, args []string) error {
 	set.Var(&keys, "key", "a key or secret the spec names, as <name>=<file>")
 	core := set.String("core", filepath.Join(a.libexec(), "adam-core"), "the core's program")
 	launcher := set.String("launcher", filepath.Join(a.libexec(), "adam-launcher"), "the launcher's program")
+	bubblewrap := set.String("bwrap", "", "the bubblewrap that makes the boxes; empty: the one that came with adam, else the system's")
 	rest, err := a.parse(set, args)
 	if err != nil {
 		return err
@@ -192,7 +199,40 @@ func (a App) runBody(ctx context.Context, args []string) error {
 			return fmt.Errorf("find the program %s: %w", *program, err)
 		}
 	}
-	return a.supervise(ctx, body, spec, values, programs{core: *core, launcher: *launcher})
+	if *bubblewrap, err = a.bubblewrap(*bubblewrap); err != nil {
+		return err
+	}
+	return a.supervise(ctx, body, spec, values, programs{core: *core, launcher: *launcher, bubblewrap: *bubblewrap})
+}
+
+// bubblewrap returns the absolute path of the bubblewrap that the launcher is told of, and nothing where
+// it looks for the system's itself. A package has its own copy only where AppArmor asks for one.
+func (a App) bubblewrap(given string) (string, error) {
+	own := filepath.Join(a.libexec(), "bwrap")
+	if given == "" {
+		if _, err := os.Stat(own); errors.Is(err, fs.ErrNotExist) {
+			return "", nil
+		}
+		given = own
+		// It is a copy that the package makes again after each update, unless an update stopped midway.
+		if same, err := sameContent(own, a.Bubblewrap); err != nil || !same {
+			fmt.Fprintf(a.Stderr, "Warning: %s is not the same as %s, so the boxes may lack a security update. `sudo dpkg --configure -a` or installing adam again makes it the same.\n", own, a.Bubblewrap)
+		}
+	}
+	path, err := filepath.Abs(given)
+	if err != nil {
+		return "", fmt.Errorf("find the program %s: %w", given, err)
+	}
+	return path, nil
+}
+
+func sameContent(one, other string) (bool, error) {
+	a, err := os.ReadFile(one)
+	if err != nil {
+		return false, err
+	}
+	b, err := os.ReadFile(other)
+	return bytes.Equal(a, b), err
 }
 
 func (a App) say(ctx context.Context, args []string) error {

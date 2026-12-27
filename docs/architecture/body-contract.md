@@ -2,7 +2,7 @@
 
 Governs the outer contract of Adam, between a host (garam or any other) and one body, and the adapters at that edge.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`. Of what speaks them, the command line, a caller of this contract, and the fake core in `crates/adam-conformance` are built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`. Of what speaks them, the command line, a caller of this contract, the core, which serves it on a PC's socket (not over a network), and the fake core in `crates/adam-conformance` are built.
 
 ## Current decisions
 
@@ -46,6 +46,8 @@ A person writes the spec as a YAML file. It is the message `Spec` of `proto/adam
 - Paths of the machine are `program.path`, `package`, and `source` of a folder or a socket. An empty `source` stays empty. Every other value goes over as it stands.
 - The file holds the names of keys and secrets. Their values are given to the command line apart from it.
 - The core judges the spec. The reader refuses only what it cannot turn into the message, and shows the core's refusal as it came.
+
+A whole bot with a model, commands, files and a tool server is in [example/one-bot.yaml](../example/one-bot.yaml), which the test of a whole bot runs. In short:
 
 ```yaml
 name: demo

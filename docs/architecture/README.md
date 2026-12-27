@@ -47,6 +47,7 @@ Responsibility documents:
 - [speed.md](speed.md): targets, what was measured, how it is measured.
 - [compatibility.md](compatibility.md): what attaches later and how the contracts change.
 - [order.md](order.md): what v0.1.0 builds, what moves from where, the steps, what blocks a release, the trial before the contracts settle, open points.
+- [release.md](release.md): what a release holds, how it is packed and the notices of what it links.
 
 ADRs:
 
@@ -69,6 +70,7 @@ ADRs:
 - [0017](adr/0017-the-first-version-runs-the-cluster-bots-on-commands-and-files.md): the first version runs the cluster bots on commands and files. It narrows 0010 and 0014 and moves the trial of 0016.
 - [0018](adr/0018-an-action-that-is-not-safe-to-repeat-is-written-down-before-it-is-sent.md): an action that is not safe to repeat is written down before it is sent. It widens the journal of 0005.
 - [0019](adr/0019-on-a-pc-each-body-has-a-sluice-of-its-own.md): on a PC each body has a sluice of its own. It supersedes 0012 for a PC.
+- [0020](adr/0020-the-deb-gives-the-boxes-a-bubblewrap-and-an-apparmor-profile-of-their-own.md): the `.deb` gives the boxes a bubblewrap and an AppArmor profile of their own.
 
 Evidence, the reports the design rests on. They record what was known on their date and are not kept current:
 
@@ -77,4 +79,5 @@ Evidence, the reports the design rests on. They record what was known on their d
 - [evidence/garam-code-map.md](evidence/garam-code-map.md): what in garam belongs to Adam or MICA.
 - [evidence/brain-needs.md](evidence/brain-needs.md): what a brain that is not an LLM asks of the contract.
 - [evidence/brain-methods.md](evidence/brain-methods.md): how public coding agents work, and the first simulation of the rule for moving.
+- [evidence/seatbelt.md](evidence/seatbelt.md): what Seatbelt closes on macOS, and what a box there does not have.
 - [evidence/comparison-size.md](evidence/comparison-size.md): how many runs the comparison needs, from simulation.
