@@ -1,4 +1,5 @@
-.PHONY: lint lint-docs lint-links lint-workflows lint-commits ci
+.PHONY: lint lint-docs lint-links lint-workflows lint-commits lint-proto lint-generated lint-rust lint-go \
+	breaking generate format test test-rust test-go test-stability bench-check build build-rust build-go audit ci
 
 # The check tools run from images pinned by digest, with no network and the tree read-only, so a
 # machine and CI run the same bytes and need only Docker. Moved by: the PM, by hand.
@@ -17,8 +18,16 @@ SELECTED = selected by $(FILES)
 BASE ?= origin/dev
 HEAD_REF ?= HEAD
 
-# Code adds its lint, format, test and build names here as it arrives.
-lint: lint-docs lint-links lint-workflows lint-commits
+# Rust lint levels are in Cargo.toml; a caller's flags could lift them.
+unexport RUSTFLAGS
+unexport CARGO_ENCODED_RUSTFLAGS
+
+# buf and the Go generators, pinned in tools/go.mod. Moved by Dependabot.
+BUF = go tool -modfile=tools/go.mod buf
+
+COMMON_KINDS := command files text tools
+
+lint: lint-docs lint-links lint-workflows lint-commits lint-proto lint-generated lint-rust lint-go
 
 lint-docs:
 	@set -e; \
@@ -59,4 +68,111 @@ lint-commits:
 
 lint-commits: SHELL := bash
 
-ci: lint
+lint-proto:
+	@files=$$($(FILES) -- 'proto/*.proto'); \
+	if [ -z "$$files" ]; then echo "$@: no *.proto file $(SELECTED)" >&2; exit 1; fi; \
+	echo "$@: $$(echo "$$files" | wc -l) *.proto file(s) $(SELECTED)"
+	$(BUF) lint
+	$(BUF) format --diff --exit-code
+
+# A break in a beta or v1 name fails. One in an alpha name is only shown. buf's own switch for this
+# lets breaks in beta names pass too, so the path decides. A changed rule of a kind counts as a break;
+# buf does not look at options.
+breaking:
+	@set -e; \
+	if ! git cat-file -e "$(BASE):proto" 2>/dev/null; then \
+	  echo "$@: no proto/ in $(BASE), nothing to compare with"; exit 0; fi; \
+	old=$$(mktemp -d); trap 'rm -rf "$$old"' EXIT; \
+	git archive "$(BASE)" proto buf.yaml | tar -x -C "$$old"; \
+	rc=0; $(BUF) breaking --against "$$old" >"$$old/found" || rc=$$?; \
+	cat "$$old/found"; \
+	if [ "$$rc" -ne 0 ] && [ ! -s "$$old/found" ]; then exit "$$rc"; fi; \
+	$(BUF) build "$$old" --as-file-descriptor-set -o "$$old/old.binpb"; \
+	$(BUF) build --as-file-descriptor-set -o "$$old/new.binpb"; \
+	go run ./internal/kindrules "$$old/old.binpb" "$$old/new.binpb" >"$$old/rules"; \
+	cat "$$old/rules"; cat "$$old/rules" >>"$$old/found"; \
+	if grep -vE '^[^:]*/v[0-9]+alpha[0-9]+/|^<input>:.* file "[^"]*/v[0-9]+alpha[0-9]+/' "$$old/found"; then \
+	  echo "$@: the lines above, printed twice, break a name that is not an alpha" >&2; exit 1; fi; \
+	echo "$@: compared with $(BASE), $$(wc -l <"$$old/found") break(s), all in alpha names"
+
+# Writes the Go types and the packages of the common kinds below OUT. Rust makes its types when it
+# builds.
+OUT ?= .
+generate:
+	@$(BUF) generate -o "$(OUT)"
+	@mkdir -p "$(OUT)/proto/kindpkg"
+	@for kind in $(COMMON_KINDS); do \
+	  $(BUF) build --path "proto/adam/$$kind/v1alpha1" --as-file-descriptor-set --exclude-source-info \
+	    -o "$(OUT)/proto/kindpkg/$$kind.v1alpha1.binpb" || exit 1; \
+	done
+	@echo "$@: Go types and $(words $(COMMON_KINDS)) kind package(s) written below $(OUT)"
+
+# What `make generate` writes is what is committed.
+lint-generated:
+	@set -e; \
+	new=$$(mktemp -d); trap 'rm -rf "$$new"' EXIT; \
+	$(MAKE) --no-print-directory generate OUT="$$new"; \
+	diff -r "$$new/pkg/sdk/contract" pkg/sdk/contract; \
+	diff -r -x '*.go' "$$new/proto/kindpkg" proto/kindpkg; \
+	echo "$@: $$(find "$$new" -type f | wc -l) generated file(s) are as committed"
+
+CRATES = cargo metadata --no-deps --format-version 1 --locked | grep -o '"manifest_path"' | wc -l
+GO_PACKAGES = go list ./... | wc -l
+GO_FILES = $(FILES) -z -- '*.go'
+# Prints how many packages the next command covers, and fails at none.
+define count_go
+	@n=$$($(GO_PACKAGES)); echo "$@: $$n package(s) selected by go list ./..."; test "$$n" -gt 0
+endef
+define count_rust
+	@echo "$@: $$($(CRATES)) crate(s) selected by --workspace"
+endef
+
+lint-rust:
+	$(count_rust)
+	cargo fmt --all --check
+	cargo clippy --workspace --all-targets --locked -- -D warnings
+
+lint-go:
+	$(count_go)
+	@files=$$($(GO_FILES) | xargs -0 gofmt -l); if [ -n "$$files" ]; then echo "not formatted: $$files" >&2; exit 1; fi
+	go vet ./...
+	go mod tidy -diff
+
+format:
+	cargo fmt --all
+	$(GO_FILES) | xargs -0 gofmt -w
+	$(BUF) format -w
+
+test: test-rust test-go
+
+test-rust:
+	$(count_rust)
+	cargo test --workspace --locked
+
+test-go:
+	$(count_go)
+	go test ./...
+
+# The two below belong to other areas, which bring the script. Without it there is nothing to run.
+test-stability:
+	@if [ -d crates/adam-stability ]; then crates/adam-stability/run.sh; \
+	else echo "$@: no crates/adam-stability, nothing run"; fi
+
+bench-check:
+	@if [ -d bench ]; then bench/check.sh; else echo "$@: no bench, nothing run"; fi
+
+build: build-rust build-go
+
+build-rust:
+	$(count_rust)
+	cargo build --workspace --locked
+
+build-go:
+	$(count_go)
+	go build ./...
+
+# Needs cargo-deny and the network, so it is not a part of ci; the pipeline runs it as a job.
+audit:
+	cargo deny --locked check advisories sources
+
+ci: lint breaking test bench-check build

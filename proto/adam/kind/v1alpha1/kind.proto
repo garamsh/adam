@@ -1,0 +1,114 @@
+syntax = "proto3";
+
+// How a kind of device describes itself. A kind is one or more .proto files that carry these
+// options; its package is the serialized google.protobuf.FileDescriptorSet of them and all they
+// import, and its digest is the SHA-256 of those bytes. The common kinds' packages are in
+// proto/kindpkg/. A kind of someone else comes with the body's spec. The core reads the options and
+// never the arguments of an action, so a new kind needs no change to the core.
+package adam.kind.v1alpha1;
+
+import "google/protobuf/descriptor.proto";
+
+extend google.protobuf.FileOptions {
+  // Set in exactly one file of a kind.
+  KindRule kind = 51001;
+}
+
+extend google.protobuf.MessageOptions {
+  // Set on the message that holds the arguments of an action type.
+  ActionRule action = 51001;
+  // Set on the message that one piece of a stream holds.
+  StreamRule stream = 51002;
+}
+
+extend google.protobuf.FieldOptions {
+  // Checked by the receiver before the connection's own code runs.
+  FieldRule field = 51001;
+}
+
+// What a kind says of itself.
+message KindRule {
+  // `<owner's domain>/<kind>/<version with its stage>`, such as `adam.garam.sh/command/v1alpha1`.
+  string name = 1;
+  // Raised with each compatible addition.
+  uint32 minor = 2;
+  // Full name of the message with the values a device gives at registration. Empty: none.
+  string values = 3;
+}
+
+// What a kind says of one action type. The zero value of each field is the careful one.
+message ActionRule {
+  // The name an action's content carries, such as `start`.
+  string type = 1;
+  // Full name of the message in End.detail when the outcome is done or cancelled. Empty: no detail.
+  string end = 2;
+  // Full name of the message in End.detail when the outcome is failed by the kind's own reason.
+  string failure = 3;
+  // Full name of the message in Running.detail. Empty: no detail.
+  string running = 4;
+  // A second run leaves the same state as one and does nothing else outside.
+  bool safe_to_repeat = 5;
+  // The connection can find the end by the repeat key after a loss. Without it the core writes
+  // `uncertain` at once instead of asking.
+  bool end_can_be_looked_up = 6;
+  // Whether the action can be taken back.
+  Lasting lasting = 7;
+  // A brain that does not hold the device may send it.
+  bool needs_no_hold = 8;
+  // The content has to name an observation.
+  bool needs_observation = 9;
+}
+
+// Whether an action can be taken back. The core writes an intent for an action that is not safe to
+// repeat or that is lasting. While `contained` is not built (v0.1.0), LASTING_UNLESS_CONTAINED
+// counts as LASTING_ALWAYS.
+enum Lasting {
+  // Not said. Counts as LASTING_ALWAYS.
+  LASTING_UNSPECIFIED = 0;
+  // Paying, moving an arm.
+  LASTING_ALWAYS = 1;
+  // A command, a file written.
+  LASTING_UNLESS_CONTAINED = 2;
+  // Looking.
+  LASTING_NEVER = 3;
+}
+
+// What a kind says of one stream.
+message StreamRule {
+  // The name in StreamEvent.stream or ActionOutput.stream.
+  string name = 1;
+  // How it is delivered when its reader is slow.
+  DeliveryClass delivery = 2;
+  // One intent covers the stream for as long as the device is held.
+  bool continuous = 3;
+}
+
+// What happens to a stream when its reader is slow.
+enum DeliveryClass {
+  // Not said. The package is refused.
+  DELIVERY_CLASS_UNSPECIFIED = 0;
+  // Only the latest value is kept.
+  DELIVERY_CLASS_STATE = 1;
+  // In order and bounded; a gap is marked.
+  DELIVERY_CLASS_STREAM = 2;
+  // Dropped first, and counted.
+  DELIVERY_CLASS_LOG = 3;
+}
+
+// A limit on one field of an action. A field without a rule is only checked to be known.
+message FieldRule {
+  // The field, or one member of the oneof it is in, has to be set and not empty.
+  bool required = 1;
+  // Longest string or bytes, in bytes. 0: no limit but the frame's.
+  uint64 max_bytes = 2;
+  // Smallest number, when `has_range` is set.
+  int64 min = 3;
+  // Largest number, when `has_range` is set.
+  int64 max = 4;
+  // `min` and `max` hold.
+  bool has_range = 5;
+  // Most entries of a repeated field or a map. 0: no limit but the frame's.
+  uint32 max_items = 6;
+  // Shortest string or bytes, in bytes, when the field is set.
+  uint64 min_bytes = 7;
+}

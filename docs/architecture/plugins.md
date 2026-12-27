@@ -2,7 +2,7 @@
 
 Governs what a plugin is: manifest, roles, the launcher, brains, memory and the languages they are written in.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`, and nothing speaks them yet.
 
 ## Current decisions
 
@@ -28,7 +28,8 @@ The launcher is a process of its own beside the core, in no box.
 
 - On a PC: the core starts every plugin through it, in the [PC sandbox](computers.md#the-pcs-own-sandbox), with its own files, no network, and a gateway socket of its own if its spec lists hosts. The PC sandbox connection asks it to open a box with the files the spec names.
 - Its box holds only what the launcher put there ([boxes](boxes.md#what-a-plugins-box-holds)); for the MICA connection that includes MICA's socket.
-- In a cluster: the host makes the Pod from the spec, each plugin a container of its own, started through a [wrapper](boxes.md#plugin-containers-in-a-cluster), and the plugins connect to the core. A changed set of plugins is a new Pod.
+- In a cluster: the host makes the Pod from the spec, each plugin a container of its own, started through a [wrapper](boxes.md#plugin-containers-in-a-cluster), and the launcher hands it the plugin's [sockets to the core](#how-a-body-is-started). A changed set of plugins is a new Pod.
+- On a PC it also starts the body's own [sluice](boxes.md#which-sluice-serves-which-boxes) and alone writes its table.
 - It refuses a brain that holds a model API's key on a machine where a device can [act outside a box](boxes.md#the-key-of-a-model-api). It checks when a body starts and when a device is added.
 
 A plugin sees no other plugin's files, memory or state.
@@ -41,13 +42,71 @@ What the core and the launcher say to each other is a protobuf contract of its o
 | end a plugin | core | a request to stop, then `SIGKILL` to all its processes after the time the call gives |
 | ended | launcher | which plugin, with its exit status or signal, or that its box was lost |
 | open a box | PC sandbox connection | a box for one command under a name, the repeat key and sending number, with files the spec names. A name is opened once; a second time is refused as "exists", until the box is forgotten |
-| signal, look at, forget a box | PC sandbox connection | by its name: signal its processes; running, ended with its exit status, not started, or unknown; delete what is kept of it |
-| list | core, PC sandbox connection | what runs, asked for after a restart of either side |
+| signal, look at, forget a box | PC sandbox connection | by its name: signal its processes, with a word on why that is kept, so that a cancelled command is still known as such after a restart; running, ended with its exit status, not started, or unknown; delete what is kept of it |
+| may this unit be here | core | asked before a registration is answered, with where the unit acts, and again for every unit after each connection to the launcher; the launcher refuses one that acts on the machine outside a box beside a brain with a key |
+| a unit is gone | core | a unit that was allowed is not here any more, so that a brain with a key may start again. When the core's connection closes, the launcher forgets all units of the body; on a new one the core asks for each unit it has before it starts a plugin |
+| what is this unit | PC sandbox connection | the folder, its [identity](devices.md#registration) and where the outputs are |
+| list | core, PC sandbox connection | what runs, asked for after a restart of either side. The core also asks every 5 s, to see that the launcher answers |
 
 - **The core decides, the launcher does.** The core notices that a plugin hangs, by its heartbeat, and asks for its end; it also decides when to start it again. The launcher kills and reports.
+- **A launcher that hangs is seen by the core and started again by whoever started it.** After 15 s without an answer the core says so in the [status](body-contract.md). The caller that started both ends the launcher and starts it again. What runs goes on meanwhile.
 - **The name of a box is on the disk before anything of the box is started**, and its exit status before it is told. The command starts only behind the [start mark](computers.md#commands-and-files-in-v010).
 - So a launcher that died at any moment and is asked for a name finds out like the MICA connection: it takes the name if it is not there, and the mark if it is free, and then answers "not started", which is final. If the supervisor has the mark, the answer is "running", the end, or "unknown". It never opens a box again whose name it knows.
+- A cancel or a halt that comes before the start mark takes the mark in the same way, so the command never starts after it.
 - In a cluster the launcher runs in the body's Pod, and the [wrapper](boxes.md#plugin-containers-in-a-cluster) in each plugin container starts and kills the plugin when the launcher says so. The calls are the same, without those for a box.
+
+### How a body is started
+
+The body has one folder on its machine, and [no box holds it](#the-bodys-folder).
+
+| Program | Started by | Told on its command line |
+|---|---|---|
+| `adam-launcher` | the command line on a PC, the container in a cluster | `--dir <body folder>`; `--key <name>=<descriptor>` for each brain's key and each [secret](boxes.md#a-secret-that-is-used-and-not-held) the spec names, an open file it inherits and reads once; in a cluster `--wrappers <folder>` in place of the keys |
+| `adam-core` | the same | `--dir <body folder>`; for callers over a network `--listen <address>`, `--tls-cert`, `--tls-key`, `--client-ca` and `--grants`, each a file |
+| `adam-wrapper` | each plugin container | `--plugin <name>`, `--socket <path>`, `--key <name>=<path>` where its plugin has one, and `--ca <path>` where its box has a secret |
+| a plugin | the launcher, or the wrapper when the launcher says so | what the spec says |
+
+- `<body folder>/launcher.sock` is the launcher's, `<body folder>/body.sock` is the core's for its callers, `<body folder>/core/` holds what the core keeps and `<body folder>/launcher/` what the launcher keeps. Either may start first, and each is started again when it ends.
+- **What a plugin inherits**: the main and the halt socket, already connected; an open file with its settings; and an open file with a model API's key where it has one. The numbers of the descriptors are in `proto/adam/plugin/v1alpha1/start.proto`. In a cluster the launcher hands the two sockets to the wrapper, so a plugin sees no difference.
+- **What it finds by a path** in its box: its gateway socket, the launcher's for the PC sandbox connection, and the sockets its spec names. It connects to these many times, and again after the other side was started anew, which a descriptor cannot do. A socket that the other side made anew is another file, which a box that runs cannot get. So when there is a new socket at the place of one that the spec names, the launcher ends the plugin, and the core starts it again with the new one. A socket that is only gone ends nothing.
+- **To stop a body** and go on later, whoever started it sends `SIGTERM` to the core, which ends the plugins, and then to the launcher. A command that runs goes on, and its end is there at the next start. Who wants it stopped cancels or halts first.
+- A plugin whose main socket closes ends. So a core that starts again finds no old plugin that still works; it ends what is left and starts them anew.
+
+### The body's folder
+
+- On a person's PC it is `$XDG_STATE_HOME/adam/<name of the body>/`, `~/.local/state/adam/<name of the body>/` where that is not set, on Linux and macOS alike. In a cluster it is on a volume of the Pod. The command line makes it with the rights 0700, and the sockets in it have 0600. The path of a Unix socket has at most 103 bytes, so the command line refuses a folder whose sockets would be longer.
+- **The folder above it holds the folders of all bodies and nothing of a person's.** What the bodies of a PC should ever share is in it under a name that begins with `.`, which no body's name does. sluice's folder is not shared: it is in the body's folder.
+- **No folder or socket of a spec may be that folder, be in it or hold it.** A command that reaches `body.sock` runs as the same user and so has every right on the body, and a socket can be connected to in a folder that is read-only. So a person cannot give an agent their whole home folder, whose shell and autostart files would run outside every box at the next login anyway. A command line that is started there says why it refuses, and offers a folder below it or the agent's own.
+- **The launcher is the wall**: at each start of a plugin it resolves all links, refuses the plugin when the rule is broken, and mounts what it resolved. It opens the resolved place once and mounts that open folder, not its name again, since a command that may write in a folder above could put a link there in between. The core refuses the same in `Configure`, so that a person hears of it at once. The core's look is a help and not the wall, since a link can change after it.
+- What the launcher itself makes for the agent is the one exception: the folder that an empty `source` stands for, the agent's home, and the outputs of commands.
+
+### What a process is started with
+
+**The environment of every box starts empty.** Nothing of the launcher's, the command line's or the person's shell is passed on, since a key in it would reach a command and, by its output, a model. The launcher sets these variables and no other:
+
+| Name | Value | In the box of |
+|---|---|---|
+| `PATH` | `/usr/local/bin:/usr/bin:/bin` | plugin, command |
+| `HOME` | `/tmp` for a plugin; `/home/agent` for a command | plugin, command |
+| `USER`, `LOGNAME` | `agent` | plugin, command |
+| `SHELL` | `/bin/sh` | command |
+| `TERM` | `dumb` | command |
+| `LANG` | `C.UTF-8` | plugin, command |
+| `TMPDIR` | `/tmp` | plugin, command |
+| `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, and the same in small letters | `http://127.0.0.1:3128` | command, where its box names hosts |
+| `NO_PROXY`, `no_proxy` | `localhost,127.0.0.1,::1` | command, where its box names hosts |
+| `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `NODE_EXTRA_CA_CERTS` | `/run/adam/ca.pem` | plugin, command, where its box has a [secret](boxes.md#a-secret-that-is-used-and-not-held) |
+| `ADAM_SECRET_<NAME>` | the secret's placeholder; the name in capitals, `_` for `-` | command, where its box has a secret |
+
+- An action's own `environment` is added last and wins.
+- `/home/agent` is a folder the launcher makes for the agent in the body's folder. It is the same in every command box and stays, so tools keep their settings and caches. `/tmp` is empty at the start of each box and goes with it.
+- Few programs speak to a proxy over a Unix socket. So in a command box with hosts the supervisor listens on port 3128 of the box's own loopback and passes each connection on to the gateway's socket. A plugin uses the socket itself, by its endpoint `gateway`.
+- The wrapper in a cluster does the same for its plugin. The commands of a MICA computer get that computer's environment, which is MICA's.
+- **Core dumps are off**: the launcher and the wrapper start every process with the limit on their size at 0. A test of the brain shows that a crash leaves no key.
+
+**Open descriptors.** A plugin inherits [those named for it](#how-a-body-is-started) and nothing else. A command inherits 0, 1 and 2 only: `/dev/null`, and the output for both others. The supervisor in a box also has the descriptors of its own box: the folder of its marks, its instructions and its way to the launcher. No program in the box gets them. They are closed before it starts, and it cannot take them from the supervisor, which runs as the same user: no process of the box may read or trace the supervisor. So a command cannot make up its own start or end, and when it brings the supervisor down, its end is "unknown". The launcher and the wrapper open everything else so that it closes when a program is started. So neither the descriptor of a key or a secret nor a socket of the launcher reaches a command.
+
+**Logs.** A plugin's standard output and standard error go to `<body folder>/logs/<plugin>.log`, which the launcher opens for appending. Who starts the core and the launcher sends theirs to `core.log` and `launcher.log` beside it. When a file has passed 16 MiB, whoever opened it copies it to the same name with `.1` in place of the one before, and empties it. It looks every 5 s. So a program's logs take 32 MiB and what it writes in 5 s; lines written during the copy may be lost. In a cluster the output is the container's, and the cluster keeps it.
 
 ### Brains
 

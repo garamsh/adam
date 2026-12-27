@@ -2,7 +2,7 @@
 
 Governs the core of a body: events, delivery classes, time, actions, routes and checkers, approvals, the journal and stop.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`, and nothing speaks them yet.
 
 ## Current decisions
 
@@ -49,7 +49,10 @@ An action has two parts.
 
 - An epoch belongs to one output: new input that cuts off speech voids the speech, not the work of a slower brain on another device.
 - The answer is accepted, `held` or refused, then progress, then one end: done (with what was really applied), failed, cancelled, expired, `gone` or `uncertain`.
-- An `uncertain` action is never repeated. The brain looks again.
+- The content travels as the exact bytes the brain made, so what a checker sees and what is sent are the same.
+- **A repeat key names one action for good**, also in the folders of a computer. It begins with a prefix the core gives the brain: random, made with the brain's empty state and kept as long as that state. So a body with a new state, or a second body on the same computer, never meets a folder an older one left under the same key. The prefix is on the core's disk before a brain hears it. The one exception is a body's disk that was copied, or set back to an older state: it gives the same keys out again, and a new command can meet an old folder. Whoever does that starts the body with an empty state.
+- An action the core refuses was not sent and is not open. It has no end, and its key may be used again. What the receiver refuses has an end: `failed`, `expired`, `cancelled` for an old epoch, or `gone`.
+- An `uncertain` action is never repeated under its key. The brain looks again. Where it finds that the action is still to be done, as with a [write to a file](brain.md#resuming-work), it sends a new one under a new key.
 - `uncertain` is an end like the others, so it is written last: only when [nobody can tell](#open-actions-after-a-loss) how the action ended. A report that comes after it is kept as an event and changes no end.
 
 ### An output that flows
@@ -142,7 +145,7 @@ Two checkers ship with Adam: **rules** (allow, deny or ask by device, action typ
 
 ### Open actions after a loss
 
-An action is open when it has an intent, or was accepted, and has no end. The core numbers each sending of an action, and the number is in the intent and the envelope: 1, and one more each time the action is sent again under its key.
+**An action is open while one of its sendings is alive**: the core has decided to send it, and has heard neither an end of it nor "not started". `idle`, the open actions in the status and the limit on open actions of a device all use the word in this sense. The core numbers each sending of an action, and the number is in the intent and the envelope: 1, and one more each time the action is sent again under its key.
 
 - **The core asks before it gives up.** When a connection registers, after its own restart or the core's, the core sends it the repeat keys and sending numbers of its unit's open actions. The connection answers for each:
 
@@ -150,22 +153,28 @@ An action is open when it has an intent, or was accepted, and has no end. The co
 |---|---|
 | ended, with the end | writes the end |
 | running | the action stays open, and its output goes on from where the core stopped |
-| not started | closes this sending. The brain may send the action again under the same key, with the next number |
+| not started | closes this sending, so the action is not open any more. The brain may send it again under the same key, with the next number, or give it up and settle the key |
 | unknown | writes `uncertain` |
 
 - **"Not started" is a promise, not a look.** Before a connection says it, it makes sure that this sending can never start later, also when the message is still on its way or the program that starts it is slow. Where it cannot make sure, the answer is "unknown".
 - The core notes on the disk when it first hears that a sending runs, or gets output of it. If the connection says "not started" of such a one, the thing has lost its memory, and the core writes `uncertain`.
+- **A connection may find out by itself that a sending did not start**, without being asked, when what was to start it died or gave no answer. It reports "not started" with the same promise, and the core does the same: it closes the sending, and the brain may send the action again. It does not report `failed`, after which the brain would not send it again.
 - While the core asks, it sends the unit no new action but `cancel` and `halt`.
 - The core also writes `uncertain` when no answer comes within 30 s of the registration, when the unit has been away or out of reach for 15 minutes or the time the spec gives, when the unit comes back with another [identity](devices.md#registration), or with none where it had one, and at once when the kind says that its ends cannot be looked up.
-- **`uncertain` for want of an answer is asked about once more.** When it was written because time ran out, the command may still run. The core keeps such a key and asks again when the unit registers. The brain gets the answer as an input: ended, with the end; running, and later its end; or not started. The end that was written stays `uncertain`. The key is dropped when the end is known, when the answer is "not started" or "unknown", or when the unit comes back with another identity.
+- **`uncertain` for want of an answer is asked about once more.** When it was written because time ran out, the command may still run. The core keeps such a key and asks again when the unit registers. The brain gets the answer as an input: ended, with the end; running, and later its end; or not started. The end that was written stays `uncertain`. An answer that comes by itself after the 30 s is taken for this one. The key is dropped when the end is known, when the answer is "not started" or "unknown", or when the unit comes back with another identity.
 - A connection says when it does not reach a unit. When the time is over, the core takes the unit out, and the connection registers it again when it reaches it. So the asking comes before any new action.
 - **A brain asks the core for an end by its repeat key.** The answer is the end, still running, not started, or not known yet while the core itself still asks. "Not started" means that no intent is on the disk or that the connection said so. For an action type that is safe to repeat it may be said of one that did run.
-- The core keeps an end until the brain's state holds it. Then the key is settled: the core tells the connection, which may forget the key. **A brain never asks for a settled key and never sends under one**, since the core no longer knows it and would say "not started".
+- The core keeps an end until the brain's state holds it. Then the key is settled: the core tells the connection, which may forget the key, and tells it again each time the unit is reached again, by a registration or after a short cut, until the connection has answered. A key that is to be [asked about once more](#open-actions-after-a-loss) is told only after that. **A brain never asks for a settled key and never sends under one**, since the core no longer knows it and would say "not started". A record that settles the key of an action that is still open is refused. The key of one that was closed as "not started" is not open, so a brain that was cancelled before the action started can give it up.
 
 ### Stop
 
 - **Cancel** stops one action. It may be refused or come too late.
+- **A stop holds until it is carried out, and it is the core that sees to it.** A cancel of an open action is on the core's disk before it is sent, and a halt is written with every action that may still run. These are the open ones, and those that ended `uncertain` for want of an answer, which the core still has to [ask about](#open-actions-after-a-loss) or of which it has heard since that they run, their keys settled or not. So a halt during a long cut also stops a command that was called `uncertain` before the halt. The core sends the stop again each time the connection says of such an action that it runs, and each time the unit is reached again, until it has the end. So a stop outlives the death of the core, of the connection and of the link, a `resume`, and an end that is `uncertain` for want of an answer. When the answer is "not started", the action ends `cancelled`, if it has no end yet. The brain sends a cancel again after its own start or the core's, when an action of the stopped work still runs: it may have died before it sent the first. Sending it twice does no harm.
 - **Halt** stops the body: queues are emptied, every device goes neutral (keys and buttons up, command groups signalled, motors as their driver defines), and it stays halted until `resume`. The core halts at once, then writes the state to the disk, and answers the caller only after that. A core that starts and finds it stays halted, and a caller without an answer halts again.
+- **Halts are numbered**, and the number goes on after a restart. A `resume` names the halt it ends. It ends that one and those before, and is refused when a newer one is in force. So a `resume` that is sent again never ends a halt that came after it.
+- **The brain hears of the stop before it could send past it**: its input about the halt comes before the new epochs of its devices and before the word that the halt is over. A brain that starts gets its devices first, and sends nothing until all inputs kept for it have come.
+- A plugin that does not answer a halt within 3 s hangs. The core has it ended at once and started again, and stops what still runs as above. A connection answers when it has told every unit that it reaches. It does not wait for one that is out of reach: the core stops what runs there when that unit is back. The caller of the halt does not wait for any of that.
+- `cancel` and `halt` work on a full disk: the core has set room aside for them.
 - **Watchdog in the device**: a lease that is not renewed makes the device neutral by itself. It works with brain, core and network dead.
 - A software stop is not a safety-rated emergency stop. A machine that can hurt someone needs its own.
 
@@ -184,7 +193,6 @@ A person at the computer [takes precedence](computers.md#a-person-at-the-compute
 
 ## Open questions
 
-- The exact fields of events and actions: [step 1](order.md#the-steps).
 - What an [output that flows](#an-output-that-flows) lacks, and whether the proposal below closes it: [step 6](order.md#the-steps), by the [trial](order.md#the-trial-before-the-contracts-settle). The proposal, not decided:
   - One output is one long action. Its content opens it, and its repeat key names it.
   - Its pieces are of the class action: in order, never dropped, numbered under that key. The class `stream` is narrowed to what flows in, such as sound from a microphone and command output. The device says how much more it takes, and the brain waits.

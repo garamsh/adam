@@ -1,0 +1,63 @@
+syntax = "proto3";
+
+// The kind `text`: a conversation with whoever is at the host. The core itself serves one device of
+// it, `host.text`; the connection name `host` is taken for that.
+//
+// Halt and neutral: nothing. A text that is on the disk stays.
+package adam.text.v1alpha1;
+
+import "adam/kind/v1alpha1/kind.proto";
+
+option (adam.kind.v1alpha1.kind) = {
+  name: "adam.garam.sh/text/v1alpha1"
+  minor: 0
+};
+
+// The action `say`: the brain says a whole text. The core answers `done` when the text is on the
+// disk. The same key again is the same one text, for as long as the key is not settled. While the
+// body is halted it is refused.
+message Say {
+  option (adam.kind.v1alpha1.action) = {
+    type: "say"
+    end_can_be_looked_up: true
+    lasting: LASTING_ALWAYS
+  };
+  // What is said.
+  string text = 1 [(adam.kind.v1alpha1.field) = {
+    required: true
+    max_bytes: 1048576
+  }];
+  // What the text is for.
+  Purpose purpose = 2;
+  // Numbers of the inputs it answers, where the brain knows them.
+  repeated uint64 answers = 3 [(adam.kind.v1alpha1.field) = {max_items: 1024}];
+}
+
+// What a said text is for.
+enum Purpose {
+  // Counts as an answer.
+  PURPOSE_UNSPECIFIED = 0;
+  // The end of a task.
+  PURPOSE_ANSWER = 1;
+  // Why the work stopped or waits: a limit, a refusal, a model that does not answer.
+  PURPOSE_REPORT = 2;
+}
+
+// What the host said. It reaches the brain as an input, not as a stream, so that none is lost. The
+// core refuses one over the limits below, since it has to fit into a frame again at each start.
+message Heard {
+  // The text, at most 1 MiB. May be empty when there is data.
+  string text = 1;
+  // Data beside the text, at most 64.
+  repeated Attachment attachments = 2;
+}
+
+// A piece of data beside a text.
+message Attachment {
+  // IANA media type, at most 256 bytes.
+  string media_type = 1;
+  // A name to show, at most 256 bytes.
+  string name = 2;
+  // The data. All attachments of an input together are at most 8 MiB.
+  bytes data = 3;
+}

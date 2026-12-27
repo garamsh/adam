@@ -2,7 +2,7 @@
 
 Governs what moves from where, the order of the work, and the points still open.
 
-This is the accepted design of Adam. Nothing described here is built.
+This is the accepted design of Adam. The contracts of step 1 are defined in `proto/`; nothing else described here is built.
 
 ## Current decisions
 
@@ -53,21 +53,21 @@ v0.1.0:
 | Step | Work | Ends with | Issues |
 |---|---|---|---|
 | 1 | Contracts: the parts of the Plugin and Body contracts and the kinds named above, as alphas, with fakes and conformance suites, and the [messages between core and launcher](plugins.md#launcher) | the definitions, fakes and suites | [adam#2](https://github.com/garamsh/adam/issues/2) |
-| 2 | Adam on one PC: core, launcher, PC sandbox, LLM brain, command line, sluice as a part of Adam with a box for each plugin | an agent does command-line work on one PC, and the [stability tests](failure.md#what-has-to-pass) that need no MICA computer, tool server or real bot pass | [adam#3](https://github.com/garamsh/adam/issues/3), [adam#4](https://github.com/garamsh/adam/issues/4), [adam#5](https://github.com/garamsh/adam/issues/5), [sluice#51](https://github.com/garamsh/sluice/issues/51) |
-| 3 | One bot. First, on a real MICA computer: do the [ways to run a command and to make a file](computers.md#commands-and-files-in-v010) work? Then the MICA connection, tool servers, the rest of the stability tests, the tests of the [plugin containers](boxes.md#plugin-containers-in-a-cluster), and garam starting a body for a bot chosen by a setting | one cluster bot does its daily work on Adam for the 7 days of the last stability test, and the setting takes it back | [adam#6](https://github.com/garamsh/adam/issues/6), [adam#8](https://github.com/garamsh/adam/issues/8), the one named address of [sluice#51](https://github.com/garamsh/sluice/issues/51) |
-| 4 | The [comparison](comparison.md) of Claude Code and Adam on the same work | a result, and a yes or no by the rule written before the run | a new issue |
+| 2 | Adam on one PC: core, launcher, PC sandbox, LLM brain, command line, sluice as a part of Adam with a box for each plugin | an agent does command-line work on one PC, and the [stability tests](failure.md#what-has-to-pass) that need no MICA computer, tool server or real bot pass | [adam#3](https://github.com/garamsh/adam/issues/3), [adam#4](https://github.com/garamsh/adam/issues/4), [adam#5](https://github.com/garamsh/adam/issues/5), [adam#18](https://github.com/garamsh/adam/issues/18), [adam#19](https://github.com/garamsh/adam/issues/19), [sluice#51](https://github.com/garamsh/sluice/issues/51) |
+| 3 | One bot. First, on a real MICA computer: do the [ways to run a command and to make a file](computers.md#commands-and-files-in-v010) work? Then the MICA connection, tool servers, the rest of the stability tests, the tests of the [plugin containers](boxes.md#plugin-containers-in-a-cluster), and garam starting a body for a bot chosen by a setting | one cluster bot does its daily work on Adam for the 7 days of the last stability test, and the setting takes it back | [adam#6](https://github.com/garamsh/adam/issues/6), [adam#20](https://github.com/garamsh/adam/issues/20), [adam#4](https://github.com/garamsh/adam/issues/4), [adam#19](https://github.com/garamsh/adam/issues/19), [adam#8](https://github.com/garamsh/adam/issues/8), the one named address of [sluice#51](https://github.com/garamsh/sluice/issues/51) |
+| 4 | The [comparison](comparison.md) of Claude Code and Adam on the same work | a result, and a yes or no by the rule written before the run | [adam#21](https://github.com/garamsh/adam/issues/21) |
 | 5 | Adam becomes the default engine of new cluster bots, and then the present ones move one after another, by the [rule for moving](comparison.md#moving-the-bots) | no bot that works by commands runs on an adapter | [adam#8](https://github.com/garamsh/adam/issues/8) |
 | 6 | The [trial](#the-trial-before-the-contracts-settle). It needs step 2 only and can run beside steps 3 to 5 | an LLM, a realtime voice API and a simulated arm attach with no change to the core | [adam#16](https://github.com/garamsh/adam/issues/16), the tunnel test of [sluice#52](https://github.com/garamsh/sluice/issues/52) |
-| 7 | Release v0.1.0: conformance as [compatibility](compatibility.md) says, signed images, documents, and the licence, which the owner chooses and others need to use the suites. No other step waits for it | the release | [adam#10](https://github.com/garamsh/adam/issues/10) |
+| 7 | Release v0.1.0: conformance as [compatibility](compatibility.md) says, signed images and documents. The repository is public without a licence, all rights reserved, as the owner decided | the release | [adam#10](https://github.com/garamsh/adam/issues/10) |
 
 The next version:
 
 | Step | Work | Ends with | Issues |
 |---|---|---|---|
 | 8 | MICA's session with `process`, monitor, pointer and keyboard on both VMMs, sleep and wake; the capabilities spec moves to MICA; MICA on one host without Kubernetes. `display/v1` stays | the session tested by MICA's own command line | [mica#1371](https://github.com/garamsh/mica/issues/1371), [mica#1372](https://github.com/garamsh/mica/issues/1372), [mica#1373](https://github.com/garamsh/mica/issues/1373), [mica#1374](https://github.com/garamsh/mica/issues/1374), [mica#1086](https://github.com/garamsh/mica/issues/1086) |
-| 9 | The MICA connection on the session, with the screen kinds | the same agent works a screen, and the whole path is measured | the screen part of [adam#6](https://github.com/garamsh/adam/issues/6) |
+| 9 | The MICA connection on the session, with the screen kinds | the same agent works a screen, and the whole path is measured | [adam#23](https://github.com/garamsh/adam/issues/23) |
 | 10 | Checkers and approvals, `memory`, Claude Code and Codex brains, the browser connection | garam can replace what is left of its adapters | [adam#7](https://github.com/garamsh/adam/issues/7) |
-| 11 | The rest of garam moves: bots that need a screen or an engine, the screen page onto the session | garam's copies and `display/v1` are deleted. When the last bot on an old engine has moved, so is the way a cluster [swaps a model's key in](boxes.md#the-key-of-a-model-api) at the gateway | the last part of [adam#8](https://github.com/garamsh/adam/issues/8) |
+| 11 | The rest of garam moves: bots that need a screen or an engine, the screen page onto the session | garam's copies and `display/v1` are deleted. When the last bot on an old engine has moved, so is the way a cluster [swaps a model's key in](boxes.md#the-key-of-a-model-api) at the gateway | [adam#24](https://github.com/garamsh/adam/issues/24) |
 | 12 | Sound and elements, the voice brain [on real sound](#what-stays-in-step-12), an open connection closed by sluice when its right is taken away, copies of computers | each of these works | [mica#1375](https://github.com/garamsh/mica/issues/1375), [sluice#52](https://github.com/garamsh/sluice/issues/52), [adam#9](https://github.com/garamsh/adam/issues/9) |
 | 13 | The release, with MICA v0.5.0: the Wayland compositor as the screen driver's second implementation, restore across a VMM change, upgrade from the release before | the two releases | [mica#1376](https://github.com/garamsh/mica/issues/1376) |
 
@@ -133,7 +133,7 @@ Items 2 and 3 of decision A of garam ADR 0366, the high-level versioned MCP tool
 | Question | Answered by |
 |---|---|
 | p99 on a quiet machine, first frame after a wake, 1, 4 and 8 copies, element tree, microphone | the prepared tests on the branches `spike/fast-path` (this repository, see [Resume](evidence/fast-path.md#resume)) and `spike/drivers` (MICA), about an hour of a quiet PC |
-| The exact fields of each contract | step 1, against the fakes |
+| Whether the fields of each contract, defined in `proto/`, hold | the fakes and suites of step 1, then the trial of step 6 |
 | How a device that speaks UDP or is found on a local network is reached | when the first one is attached, after v0.1.0 |
 | How the cluster's RBAC tells the roles person and agent apart with no policy server | step 8: the role is asked for as a resource of its own at `acquire` |
 | Whether plugin containers in a cluster are isolated from each other | the wrapper's tests in step 3; until then isolation is claimed for a PC only |
