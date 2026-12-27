@@ -1,21 +1,26 @@
 import unittest
 from collections.abc import Callable
+from dataclasses import replace
+from math import log
 
 from judge.rule import (
     RULE,
+    TASKS_OF_KIND,
     AgentRuns,
     Kind,
+    Measures,
     TaskRuns,
     Verdict,
     broken_rules,
     decide,
+    hopeless,
     measure,
-    success_bound,
+    success_score,
+    success_score_needed,
     t_quantile,
 )
-from judge.simulate import SHARE_OF_KINDS
 
-KINDS = [kind for kind, share in SHARE_OF_KINDS.items() for _ in range(share)]
+KINDS = [kind for kind, share in TASKS_OF_KIND.items() for _ in range(share)]
 
 type Change = Callable[[int, TaskRuns], None]
 
@@ -68,43 +73,178 @@ class TQuantile(unittest.TestCase):
                 )
 
 
+def measures_with(**changes: object) -> Measures:
+    """An equal Adam after eight runs of sixty tasks, but for the changes."""
+    equal = Measures(
+        tasks=60,
+        success=0.0,
+        success_error=0.02,
+        success_skew=0.0,
+        percent_behind=dict.fromkeys(Kind, 0.0),
+        percent_limited=dict.fromkeys(Kind, 0.0),
+        log_cost=0.0,
+        log_cost_error=0.02,
+        cost_for_each_done=1.0,
+        time=1.0,
+    )
+    return replace(equal, **changes)  # type: ignore[arg-type]
+
+
+class EachNumberOfTheRule(unittest.TestCase):
+    """Each number of comparison.md, right inside and right outside."""
+
+    def assert_edge(
+        self, name: str, inside: Measures, outside: Measures, attempt: int = 1
+    ) -> None:
+        self.assertEqual(broken_rules(inside, RULE, attempt), [])
+        self.assertEqual(broken_rules(outside, RULE, attempt), [name])
+
+    def test_success_needs_the_stated_errors_at_each_attempt(self) -> None:
+        # Student's t with 59 degrees at 99.25%, 99.625% and 99.8125%.
+        for attempt, needed in ((1, 2.5057), (2, 2.7692), (3, 3.0183)):
+            with self.subTest(attempt=attempt):
+                self.assert_edge(
+                    "success",
+                    measures_with(success=-0.1 + 0.02 * (needed + 0.003)),
+                    measures_with(success=-0.1 + 0.02 * (needed - 0.003)),
+                    attempt,
+                )
+
+    def test_the_bound_of_the_cost_is_at_one_point_two(self) -> None:
+        # Student's t with 59 degrees at 99.7%, 99.85% and 99.925%.
+        for attempt, needed in ((1, 2.8508), (2, 3.0959), (3, 3.3303)):
+            error = 0.04
+            with self.subTest(attempt=attempt):
+                self.assert_edge(
+                    "bound of the cost",
+                    measures_with(
+                        log_cost=log(1.2) - error * (needed + 0.003),
+                        log_cost_error=error,
+                    ),
+                    measures_with(
+                        log_cost=log(1.2) - error * (needed - 0.003),
+                        log_cost_error=error,
+                    ),
+                    attempt,
+                )
+
+    def test_a_kind_may_be_thirty_points_behind(self) -> None:
+        for kind in Kind:
+            with self.subTest(kind=kind):
+                self.assert_edge(
+                    "kinds",
+                    measures_with(percent_behind={**dict.fromkeys(Kind, 0), kind: 30}),
+                    measures_with(
+                        percent_behind={**dict.fromkeys(Kind, 0), kind: 30.1}
+                    ),
+                )
+
+    def test_fewer_than_half_the_runs_of_a_kind_may_meet_a_limit(self) -> None:
+        self.assert_edge(
+            "limits",
+            measures_with(percent_limited={Kind.MEND: 0, Kind.LONG: 49.9}),
+            measures_with(percent_limited={Kind.MEND: 0, Kind.LONG: 50.0}),
+        )
+
+    def test_both_costs_may_be_a_tenth_higher(self) -> None:
+        self.assert_edge(
+            "cost over all tasks",
+            measures_with(log_cost=log(1.0999)),
+            measures_with(log_cost=log(1.1001)),
+        )
+        self.assert_edge(
+            "cost for each task done",
+            measures_with(cost_for_each_done=1.10),
+            measures_with(cost_for_each_done=1.101),
+        )
+
+    def test_the_time_may_be_half_as_long_again(self) -> None:
+        self.assert_edge("time", measures_with(time=1.5), measures_with(time=1.501))
+
+    def test_each_look_stops_a_hopeless_comparison_at_its_own_line(self) -> None:
+        for look, success_line, cost_line in (
+            (RULE.looks[0], 0.0, 2.0),
+            (RULE.looks[1], 0.7, 1.6),
+            (RULE.looks[2], 1.4, 1.3),
+        ):
+            for step, stopped in ((0.01, False), (-0.01, True)):
+                with self.subTest(runs=look.runs, stopped=stopped):
+                    success = measures_with(success=-0.1 + 0.02 * (success_line + step))
+                    self.assertIs(hopeless(success, RULE, look), stopped)
+                    cost = measures_with(log_cost=log(1.1) + 0.02 * (cost_line - step))
+                    self.assertIs(hopeless(cost, RULE, look), stopped)
+
+    def test_the_looks_are_after_two_four_six_and_eight_runs(self) -> None:
+        self.assertEqual([look.runs for look in RULE.looks], [2, 4, 6, 8])
+
+
+class SkewOfTheSuccess(unittest.TestCase):
+    def test_a_lean_to_one_side_lowers_the_score_by_halls_formula(self) -> None:
+        measures = measures_with(success=-0.04, success_skew=-2.0)
+        # t = 3: 3 - 2 * 19 / (6 * 60**0.5) + 4 * 27 / (27 * 60)
+        self.assertAlmostEqual(success_score(measures, RULE), 2.24900, places=4)
+
+    def test_a_lean_to_the_other_side_changes_nothing(self) -> None:
+        measures = measures_with(success=-0.04, success_skew=2.0)
+        self.assertAlmostEqual(success_score(measures, RULE), 3.0)
+
+    def test_the_skew_is_that_of_the_differences(self) -> None:
+        measures = measure(tasks_after(8, lose(6, 8)), 8)
+        # Six of sixty differences are -1 and the rest 0.
+        third_moment = (6 * -(0.9**3) + 54 * 0.1**3) / 60
+        self.assertAlmostEqual(measures.success_skew, third_moment / (5.4 / 59) ** 1.5)
+
+    def test_a_better_adam_never_scores_less(self) -> None:
+        for skew in (-8.0, -3.0, -1.0, 0.0):
+            scores = [
+                success_score(
+                    measures_with(success=-0.1 + step / 200, success_skew=skew), RULE
+                )
+                for step in range(40)
+            ]
+            with self.subTest(skew=skew):
+                self.assertEqual(scores, sorted(scores))
+
+    def test_tasks_lost_whole_do_not_pass_where_students_t_would(self) -> None:
+        measures = measure(tasks_after(8, lose(2, 8)), 8)
+        uncorrected = (measures.success + 0.1) / measures.success_error
+        self.assertGreater(uncorrected, success_score_needed(measures, RULE, 1))
+        self.assertEqual(broken_rules(measures, RULE, 1), ["success"])
+
+
 class EachPartOfTheRule(unittest.TestCase):
     def test_nothing_is_broken_by_an_equal_adam(self) -> None:
         self.assertEqual(broken(8, lambda _index, _task: None), [])
 
-    def test_the_bound_of_the_success_is_the_mean_less_t_errors(self) -> None:
+    def test_success_is_the_mean_over_tasks_with_its_error(self) -> None:
         measures = measure(tasks_after(8, lose(6, 8)), 8)
         self.assertAlmostEqual(measures.success, -0.1)
         self.assertAlmostEqual(measures.success_error, (0.09 / 59) ** 0.5)
-        self.assertAlmostEqual(
-            success_bound(measures, RULE, 1),
-            -0.1 - 2.4345 * (0.09 / 59) ** 0.5,
-            places=4,
+
+    def test_runs_at_a_limit_are_counted_over_both_agents(self) -> None:
+        def limited(index: int, task: TaskRuns) -> None:
+            if task.kind is Kind.LONG:
+                task.adam.limited = 8
+                task.claude.limited = 4 if index % 2 else 0
+
+        measures = measure(tasks_after(8, limited), 8)
+        claude = 4 * sum(
+            index % 2 for index, kind in enumerate(KINDS) if kind is Kind.LONG
         )
+        self.assertAlmostEqual(
+            measures.percent_limited[Kind.LONG], 100 * (40 + claude) / 80
+        )
+        self.assertEqual(measures.percent_limited[Kind.MEND], 0)
 
-    def test_success_breaks_when_the_bound_reaches_ten_points(self) -> None:
-        self.assertEqual(broken(8, lose(1, 8)), [])
-        self.assertEqual(broken(8, lose(3, 8)), ["success"])
-
-    def test_a_later_attempt_asks_more(self) -> None:
-        self.assertEqual(broken(8, lose(2, 8), attempt=1), [])
-        self.assertEqual(broken(8, lose(2, 8), attempt=4), ["success"])
-
-    def test_a_kind_may_be_thirty_points_behind_and_not_more(self) -> None:
-        def behind(runs_lost: int) -> Change:
-            long_tasks = [
-                i for i, kind in enumerate(KINDS) if kind is Kind.LONG and i % 4
-            ]
-
-            def change(index: int, task: TaskRuns) -> None:
-                if index in long_tasks:
-                    task.adam.right -= runs_lost
-
-            return change
+    def test_a_kind_is_behind_by_the_runs_that_only_claude_code_did(self) -> None:
+        def behind(index: int, task: TaskRuns) -> None:
+            if task.kind is Kind.LONG and index % 4:
+                task.adam.right -= 3
 
         # Claude Code does four of the five long tasks: 3 of 8 runs each are 30 points.
-        self.assertEqual(broken(8, behind(3)), [])
-        self.assertEqual(broken(8, behind(4)), ["kinds"])
+        measures = measure(tasks_after(8, behind), 8)
+        self.assertEqual(measures.percent_behind[Kind.LONG], 30)
+        self.assertEqual(measures.percent_behind[Kind.MEND], 0)
 
     def test_the_cost_over_all_tasks_counts_each_task_alike(self) -> None:
         def dearer(factor: float) -> Change:
@@ -191,11 +331,30 @@ class DecisionAtALook(unittest.TestCase):
 
         self.assertIs(decide(tasks_after(2, dearer), RULE, RULE.looks[0]), Verdict.FAIL)
 
-    def test_tasks_too_easy_for_claude_code_are_no_measure(self) -> None:
-        def easy(_index: int, task: TaskRuns) -> None:
-            task.adam.right = task.claude.right = 2
+    def test_claude_code_has_to_do_between_half_and_nine_tenths(self) -> None:
+        def right_runs(count: int) -> Change:
+            def change(index: int, task: TaskRuns) -> None:
+                right = min(2, max(0, count - 2 * index))
+                task.adam.right = task.claude.right = right
 
-        self.assertIs(decide(tasks_after(2, easy), RULE, RULE.looks[0]), Verdict.RERUN)
+            return change
+
+        for count, verdict in (
+            (59, Verdict.RERUN_TASKS),
+            (60, Verdict.PASS),
+            (108, Verdict.PASS),
+            (109, Verdict.RERUN_TASKS),
+        ):
+            with self.subTest(right_of_120=count):
+                tasks = tasks_after(2, right_runs(count))
+                self.assertEqual(sum(t.claude.right for t in tasks), count)
+                self.assertIs(decide(tasks, RULE, RULE.looks[0]), verdict)
+
+    def test_only_the_first_look_judges_the_tasks(self) -> None:
+        def easy(_index: int, task: TaskRuns) -> None:
+            task.adam.right = task.claude.right = 4
+
+        self.assertIs(decide(tasks_after(4, easy), RULE, RULE.looks[1]), Verdict.PASS)
 
 
 if __name__ == "__main__":
