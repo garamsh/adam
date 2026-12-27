@@ -2,10 +2,14 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import NewType
 
 from runner import RunnerError
 
 MILLION = 1_000_000
+
+Usd = NewType("Usd", float)
+NOTHING = Usd(0.0)
 
 
 @dataclass(frozen=True)
@@ -24,7 +28,7 @@ class Prices:
     def factor(self, input_tokens: int) -> float:
         return self.long_factor if input_tokens >= self.long_from else 1.0
 
-    def cost(self, usage: "Usage") -> float:
+    def cost(self, usage: "Usage") -> Usd:
         total = (
             usage.input * self.input
             + usage.cache_read * self.cache_read
@@ -32,13 +36,13 @@ class Prices:
             + usage.cache_write_1h * self.cache_write_1h
             + usage.output * self.output
         )
-        return total * self.factor(usage.all_input) / MILLION
+        return Usd(total * self.factor(usage.all_input) / MILLION)
 
-    def most(self, input_bound: int, output_bound: int, *, hour: bool) -> float:
+    def most(self, input_bound: int, output_bound: int, *, hour: bool) -> Usd:
         """The most a request can cost that has no more tokens than these."""
         rate = self.cache_write_1h if hour else max(self.cache_write_5m, self.input)
         total = input_bound * rate + output_bound * self.output
-        return total * self.factor(input_bound) / MILLION
+        return Usd(total * self.factor(input_bound) / MILLION)
 
 
 # Read on 2026-12-27, see docs/architecture/evidence/comparison-size.md.
