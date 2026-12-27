@@ -276,8 +276,11 @@ impl Session {
 
     /// Every device has been told to stop.
     pub async fn halt_done(&mut self, epoch: u64) -> Result<(), SessionError> {
-        self.on_halt_socket(halt_to_core::Message::HaltDone(HaltDone { epoch }))
-            .await
+        self.on_halt_socket(halt_to_core::Message::HaltDone(HaltDone {
+            epoch,
+            ..HaltDone::default()
+        }))
+        .await
     }
 
     /// Halts the body, where the spec lets this plugin.

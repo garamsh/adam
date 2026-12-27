@@ -248,12 +248,20 @@ message Release {
   uint64 epoch = 2;
 }
 
-// Plugin, on the halt socket, when every device of a unit that it reaches has been told to stop. It
-// does not wait until all have stopped, nor for a unit that is out of reach: the core stops what runs
-// there when the unit is back (CancelSending).
+// Plugin, on the halt socket, for a Halt or a Release, within its 3 s. It lists the actions that it
+// could not confirm to have stopped by then: of a unit that is out of reach, or whose stop is not
+// over. An empty list with `more_unconfirmed` false promises that every action it was given for
+// those devices has stopped. The core counts a listed action as stopped only when its end comes,
+// and stops what runs on a unit that was out of reach when the unit is back (CancelSending). A key
+// of an action that the plugin was not given breaks the contract.
 message HaltDone {
   // Of the Halt or Release.
   uint64 epoch = 1;
+  // At most 64.
+  repeated adam.core.v1alpha1.UnconfirmedStop unconfirmed = 2;
+  // There are more than are listed. The core then counts none of the plugin's actions as stopped
+  // before its end.
+  bool more_unconfirmed = 3;
 }
 
 // Plugin, on the halt socket, where the spec gives it the right to halt. The core halts the body.

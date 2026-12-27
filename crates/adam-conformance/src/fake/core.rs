@@ -2014,6 +2014,7 @@ impl Core {
             by: by.to_owned(),
             reason: reason.to_owned(),
             number: before.number + 1,
+            ..HaltState::default()
         };
         self.disk.halt = Some(state.clone());
         let keys: Vec<_> = self.disk.actions.keys().cloned().collect();

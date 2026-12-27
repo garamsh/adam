@@ -28,6 +28,9 @@ pub(super) fn halt_state(state: crate::journal::halt::HaltState) -> HaltState {
         by: state.by,
         reason: state.reason,
         number: state.number,
+        // No action passes through the core yet.
+        unconfirmed: Vec::new(),
+        more_unconfirmed: false,
     }
 }
 

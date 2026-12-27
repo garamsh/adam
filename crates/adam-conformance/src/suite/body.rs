@@ -142,7 +142,10 @@ impl Side {
                 if answers {
                     let epoch = epoch.saturating_sub(behind);
                     let done = HaltToCore {
-                        message: Some(halt_to_core::Message::HaltDone(HaltDone { epoch })),
+                        message: Some(halt_to_core::Message::HaltDone(HaltDone {
+                            epoch,
+                            ..HaltDone::default()
+                        })),
                     };
                     into.tell_halt(done);
                 }
