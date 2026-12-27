@@ -2,7 +2,7 @@
 
 Governs what the system does on sleep, wake and failure.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Of what is described here, only the test code of [what has to pass](#what-has-to-pass) is built, in `crates/adam-stability/`, and no row of it has run.
 
 ## Current decisions
 
@@ -40,8 +40,8 @@ These tests block the release of v0.1.0 and the move of the cluster bots ([order
 
 - **When.** On one PC, with the PC sandbox, at the end of [step 2](order.md#the-steps). The parts that need the MICA connection or the tool server connection, with the rows "the network is cut" and "a long cut", come at the start of step 3, before the first bot is tried. That bot is the last row.
 - **The script** takes 50 inputs, runs commands that each add one line with a number of its own to a file, and edits files. One command in ten outlasts the time `run` waits.
-- **The fake model has one branch.** When a command ends `uncertain`, it looks whether that command's line is there. Only if it is not, and the command does not run any more, it asks for a new command that adds it. A real model is told to do the same.
-- Each line also holds the repeat key it was written under, so a command that ran twice shows.
+- **The fake model has one branch.** When a command ends `uncertain`, it counts the command as running, and looks. Each command holds a lock on a file of its own for as long as it runs, and the look tries that lock before it reads the file. A lock that is held says that the command runs. Only a lock that is free, with the line not there, says that it does not run any more, and only then does the model ask for a new command that adds the line. A real model is told to look before it repeats.
+- Each line holds the number alone, so a command that ran twice shows as a number that is there twice. The repeat keys are read from the body's events, `action_sent` with its key and sending number.
 
 | What | Test | Passes when |
 |---|---|---|
@@ -50,7 +50,7 @@ These tests block the release of v0.1.0 and the move of the cluster bots ([order
 | A cancel before the start | the brain is killed after a command was accepted and before it starts, `cancel` is given, and the brain comes back | the command never runs, the brain writes "not run" and settles the key, and the body becomes idle |
 | A slow start | the supervisor is held before the start mark until the connection has been asked, then let go | the answer is "not started", the held supervisor starts nothing, and the command runs once |
 | A long cut | the link to the computer is cut for 20 min during a command of 30 min | the command is `uncertain`, the brain is told when the computer is back that it runs, and later its end; it is not started a second time |
-| No action twice | the same runs look at the repeat keys in the file | no key is there twice; each end that could not be known is `uncertain` and was told to the brain. A run in which nothing was `uncertain` sends the model the same requests as a run without a kill |
+| No action twice | the same runs look at the numbers in the file and at the repeat keys in the events | no number is there twice, and no action was sent twice under one key with one sending number; each end that could not be known is `uncertain` and was told to the brain. A run in which nothing was `uncertain` sends the model the same requests as a run without a kill |
 | A plugin hangs | `SIGSTOP` to each plugin in turn, 20 times each | it is ended within 10 s, its devices are neutral, it is started again and the work goes on; other plugins never wait for it |
 | The core hangs | `SIGSTOP` to the core, 20 times | whoever started the body ends and starts it again within 30 s, and nothing is lost |
 | Halt | `halt` during a command, with 1,000 events queued, 100 times; in half of them the core is killed after the answer | the command's group is signalled within 1 s, and nothing starts until `resume`, nor anything of the halted task after it. The same holds, but for the 1 s, when the connection is killed or its link cut between the halt and the signal, with a `resume` before it is back, and when the link was cut for so long that the command had ended `uncertain` before the halt |
