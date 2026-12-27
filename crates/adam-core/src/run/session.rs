@@ -1,14 +1,17 @@
 //! The two sockets of one start of a plugin. Both sides of each are always read, and nothing the
 //! core does waits for a plugin to read.
 
-use std::io;
+use std::io::{self, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use adam_contract::plugin::v1alpha1::{CoreToPlugin, HaltToCore, HaltToPlugin, PluginToCore};
 use adam_sdk::channel::{self, Receiver, Sender};
+use adam_sdk::frame;
+use bytes::{Buf, BytesMut};
 use prost::Message;
+use tokio::io::Interest;
 use tokio::net::UnixStream;
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
@@ -36,10 +39,58 @@ impl Outbox {
     }
 }
 
+/// The writing side of the halt socket. A halt is written by whoever has it, so that it is on its way
+/// before the core turns to the disk; a task writes only what a full socket did not take.
+struct HaltSocket {
+    socket: StdUnixStream,
+    waiting: Mutex<BytesMut>,
+    more: Notify,
+}
+
+impl HaltSocket {
+    fn lock(&self) -> std::sync::MutexGuard<'_, BytesMut> {
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Writes what the socket takes now. Says whether that was all.
+    fn flush(&self) -> io::Result<bool> {
+        let mut waiting = self.lock();
+        while !waiting.is_empty() {
+            match (&self.socket).write(&waiting) {
+                Ok(written) => waiting.advance(written),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(false),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(true)
+    }
+
+    async fn write_the_rest(&self) -> io::Result<()> {
+        // Only to wait for room: what is written goes through `flush`.
+        let room = UnixStream::from_std(self.socket.try_clone()?)?;
+        loop {
+            self.more.notified().await;
+            loop {
+                room.writable().await?;
+                let written = room.try_io(Interest::WRITABLE, || match self.flush()? {
+                    true => Ok(()),
+                    false => Err(io::ErrorKind::WouldBlock.into()),
+                });
+                match written {
+                    Ok(()) => break,
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+    }
+}
+
 /// The core's end of one start of a plugin.
 pub(super) struct Session {
     outbox: Arc<Outbox>,
-    halts: mpsc::UnboundedSender<HaltToPlugin>,
+    halts: Arc<HaltSocket>,
     writer: Option<JoinHandle<()>>,
     others: [JoinHandle<()>; 3],
 }
@@ -60,11 +111,18 @@ impl Session {
         events: &mpsc::Sender<Event>,
     ) -> io::Result<(Self, [OwnedFd; 2])> {
         let (main, main_of_plugin) = pair()?;
-        let (halt, halt_of_plugin) = pair()?;
+        let (halt, halt_of_plugin) = StdUnixStream::pair()?;
+        halt.set_nonblocking(true)?;
+        let halts = Arc::new(HaltSocket {
+            socket: halt.try_clone()?,
+            waiting: Mutex::default(),
+            more: Notify::new(),
+        });
         let (sender, receiver) = channel::channel::<CoreToPlugin, PluginToCore>(main);
-        let (halt_sender, halt_receiver) = channel::channel::<HaltToPlugin, HaltToCore>(halt);
+        let halt = UnixStream::from_std(halt)?;
+        // The sending half is not used, and is kept: dropping it would shut the socket for writing.
+        let (unused, halt_receiver) = channel::channel::<HaltToPlugin, HaltToCore>(halt);
         let outbox = Arc::new(Outbox::default());
-        let (halts, waiting_halts) = mpsc::unbounded_channel();
         let told = |events: &mpsc::Sender<Event>| Told {
             plugin: plugin.to_owned(),
             instance: instance.to_owned(),
@@ -75,8 +133,8 @@ impl Session {
             tokio::spawn(read(receiver, told(events), |message| {
                 Came::Main(Box::new(message))
             })),
-            tokio::spawn(read(halt_receiver, told(events), Came::Halt)),
-            tokio::spawn(write_halts(halt_sender, waiting_halts)),
+            tokio::spawn(read_halts(halt_receiver, told(events), unused)),
+            tokio::spawn(write_halts(Arc::clone(&halts), plugin.to_owned())),
         ];
         let session = Self {
             outbox,
@@ -84,7 +142,7 @@ impl Session {
             writer: Some(writer),
             others,
         };
-        Ok((session, [main_of_plugin, halt_of_plugin]))
+        Ok((session, [main_of_plugin, halt_of_plugin.into()]))
     }
 
     /// Puts a message into what waits for the main socket.
@@ -93,10 +151,19 @@ impl Session {
         self.outbox.more.notify_one();
     }
 
-    /// Writes on the halt socket, which nothing else waits on.
-    pub(super) fn halt(&self, message: HaltToPlugin) {
-        // The writer is gone only when the socket is, which is told by itself.
-        let _ = self.halts.send(message);
+    /// Writes on the halt socket, which nothing else waits on. What the socket takes is written
+    /// when this returns.
+    pub(super) fn halt(&self, message: &HaltToPlugin) {
+        if let Err(error) = frame::encode(message, &mut self.halts.lock()) {
+            eprintln!("a halt cannot be written: {error}");
+            return;
+        }
+        match self.halts.flush() {
+            Ok(true) => {}
+            Ok(false) => self.halts.more.notify_one(),
+            // A socket that broke ends its reading too, and that is told.
+            Err(error) => eprintln!("a halt to a plugin was not written: {error}"),
+        }
     }
 
     /// Writes what waits and then closes the sockets.
@@ -173,14 +240,12 @@ async fn write(mut sender: Sender<CoreToPlugin>, outbox: Arc<Outbox>) {
     }
 }
 
-async fn write_halts(
-    mut sender: Sender<HaltToPlugin>,
-    mut waiting: mpsc::UnboundedReceiver<HaltToPlugin>,
-) {
-    while let Some(message) = waiting.recv().await {
-        if let Err(error) = sender.send(&message).await {
-            eprintln!("a halt to a plugin was not written: {error}");
-            return;
-        }
+async fn read_halts(receiver: Receiver<HaltToCore>, told: Told, _unused: Sender<HaltToPlugin>) {
+    read(receiver, told, Came::Halt).await;
+}
+
+async fn write_halts(socket: Arc<HaltSocket>, plugin: String) {
+    if let Err(error) = socket.write_the_rest().await {
+        eprintln!("a halt to `{plugin}` was not written: {error}");
     }
 }

@@ -37,6 +37,8 @@ use spec::Wanted;
 
 /// How often the core looks at what is due.
 const TICK: Duration = Duration::from_millis(50);
+/// A longer time between two ticks was the core's own, such as a slow disk.
+const STALLED_NS: i64 = 1_000_000_000;
 /// Most events that wait for the core.
 const EVENTS: usize = 256;
 /// Between `SIGTERM` and `SIGKILL` for a plugin when the core stops.
@@ -85,6 +87,8 @@ struct Core {
     registry: Registry,
     run_id: String,
     started: Instant,
+    /// When the last tick was.
+    ticked_ns: i64,
     plugins: BTreeMap<String, Slot>,
     events: mpsc::Sender<Event>,
     launcher: Option<mpsc::UnboundedSender<launcher::Request>>,
@@ -171,6 +175,7 @@ impl Core {
             registry,
             run_id,
             started: Instant::now(),
+            ticked_ns: 0,
             plugins,
             events,
             launcher: None,
@@ -234,6 +239,14 @@ impl Core {
 
     fn tick(&mut self) {
         let now = self.now();
+        let since = now - self.ticked_ns;
+        self.ticked_ns = now;
+        if since > STALLED_NS {
+            for slot in self.plugins.values_mut() {
+                slot.watch.not_watched(since);
+            }
+            self.launcher_watch.not_watched(since);
+        }
         if self.launcher.is_some() && self.launcher_watch.ask(now) {
             self.ask(core_to_launcher::Request::List(List {}), Vec::new());
         }
@@ -453,23 +466,28 @@ impl Core {
         if let Some(session) = &slot.session
             && slot.watch.is_running()
         {
-            session.halt(HaltToPlugin {
+            session.halt(&HaltToPlugin {
                 message: Some(halt_to_plugin::Message::Halt(Halt { epoch })),
             });
-            slot.watch.halt_sent(now);
+            slot.watch.halt_sent(epoch, now);
         }
     }
 
     fn halt_socket_said(&mut self, name: &str, message: Option<halt_to_core::Message>) {
+        let now = self.now();
         let Some(slot) = self.plugins.get_mut(name) else {
             return;
         };
+        if !slot.watch.is_running() {
+            self.give_up_on(name, "it used its halt socket before its hello");
+            return;
+        }
         match message {
-            Some(halt_to_core::Message::HaltDone(done)) if Some(done.epoch) == self.halted => {
-                slot.watch.halt_done();
+            Some(halt_to_core::Message::HaltDone(done)) => {
+                slot.watch.halt_done(done.epoch, now);
             }
             Some(halt_to_core::Message::RequestHalt(request)) => {
-                if slot.wanted.may_halt && slot.watch.is_running() {
+                if slot.wanted.may_halt {
                     self.halt(name, &request.reason);
                 } else {
                     eprintln!("`{name}` asked for a halt and may not");
