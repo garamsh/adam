@@ -66,9 +66,9 @@ pub(super) struct Shared {
     dead: AtomicBool,
     /// The `start` sendings without an end, and whether each is known to run.
     live: Mutex<BTreeMap<Key, bool>>,
-    /// The `start` sendings that ended with nobody knowing what became of them. What is left of
-    /// them may run, so a halt names them until the core lets go of them.
-    unseen: Mutex<BTreeSet<Key>>,
+    /// The sendings that ended and may have left processes: a halt names them until the core
+    /// lets go of them, and after that those whose processes were then still there.
+    left: Mutex<BTreeSet<Key>>,
     /// The sendings a cancel or a halt told to stop.
     stops: Mutex<HashMap<Key, Stop>>,
 }
@@ -253,7 +253,7 @@ impl Shared {
             changed: AtomicBool::new(false),
             dead: AtomicBool::new(false),
             live: Mutex::default(),
-            unseen: Mutex::default(),
+            left: Mutex::default(),
             stops: Mutex::default(),
         });
         tokio::spawn(follower::run(Arc::clone(&shared), told));
@@ -316,14 +316,10 @@ impl Shared {
         }
     }
 
-    /// Nobody knows what became of this sending.
-    pub(super) fn unseen(&self, key: &Key) {
-        lock(&self.unseen).insert(key.clone());
-    }
-
     /// This sending has its end.
     pub(super) fn over(&self, key: &Key) {
         lock(&self.live).remove(key);
+        lock(&self.left).insert(key.clone());
     }
 
     /// Waits while the computer is away: what was missed is told after the word that it is back.
@@ -445,9 +441,6 @@ impl Shared {
                 }
             }
         };
-        if matches!(&report, Report::Ended(end) if end.outcome() == Outcome::Uncertain) {
-            self.unseen(&key);
-        }
         self.over(&key);
         self.report(&key, report).await;
     }
@@ -476,9 +469,6 @@ impl Shared {
             Err(command::Error::Changed) => return self.over(&key),
             Ok(Open::Unknown) | Err(_) => Answer::Unknown(Unknown {}),
         };
-        if matches!(answer, Answer::Unknown(_)) {
-            self.unseen(&key);
-        }
         self.over(&key);
         self.answer(&key, answer).await;
     }
@@ -570,14 +560,22 @@ impl Shared {
             shared.computer.halt(&sendings).await
         });
         // One that is slow goes on by itself: it names only what ran at the halt.
-        if let Ok(Ok(Err(error))) = tokio::time::timeout(HALT_WITHIN, stop).await {
-            eprintln!("adam-mica: the computer could not be halted: {error}");
-            match error {
-                command::Error::Api(error) if transient(&error) => self.lost(&error),
-                command::Error::Changed => self.changed(),
-                // Nothing was told to stop, so it is not said to be done.
-                _ => return,
+        match tokio::time::timeout(HALT_WITHIN, stop).await {
+            Ok(Ok(Err(error))) => {
+                eprintln!("adam-mica: the computer could not be halted: {error}");
+                match error {
+                    command::Error::Api(error) if transient(&error) => self.lost(&error),
+                    command::Error::Changed => self.changed(),
+                    // Nothing was told to stop, so it is not said to be done.
+                    _ => return,
+                }
             }
+            // `HaltDone` cannot name them, so it is not sent: it would say all were told.
+            Ok(Ok(Ok(stuck))) if !stuck.is_empty() => {
+                eprintln!("adam-mica: no signal reaches {}", stuck.join(", "));
+                return;
+            }
+            _ => {}
         }
         drop(self.internal.send(Internal::HaltDone(epoch)));
     }
@@ -599,11 +597,15 @@ impl Shared {
 
     async fn forget(self: Arc<Self>, unit: String, repeat_keys: Vec<String>) {
         let keys: Vec<&str> = repeat_keys.iter().map(String::as_str).collect();
-        if let Err(error) = self.answered(|| self.computer.forget_commands(&keys)).await {
-            // Not answered, so the core asks again.
-            eprintln!("adam-mica: ends could not be forgotten: {error}");
-            return;
-        }
+        let left = match self.answered(|| self.computer.forget_commands(&keys)).await {
+            Ok(left) => left,
+            Err(error) => {
+                // Not answered, so the core asks again.
+                eprintln!("adam-mica: ends could not be forgotten: {error}");
+                return;
+            }
+        };
+        lock(&self.left).retain(|key| !repeat_keys.contains(&key.0) || left.contains(&key.0));
         for key in &repeat_keys {
             if let Err(error) = self.computer.forget_write(key).await {
                 eprintln!("adam-mica: what a write left could not be removed: {error}");
@@ -645,7 +647,7 @@ impl Served {
     /// Whether the answer comes later, from the task that was started.
     fn halt(&self, epoch: u64) -> bool {
         let mut sendings: BTreeSet<Key> = lock(&self.shared.live).keys().cloned().collect();
-        sendings.extend(lock(&self.shared.unseen).iter().cloned());
+        sendings.extend(lock(&self.shared.left).iter().cloned());
         let sendings: Vec<Key> = sendings.into_iter().collect();
         for key in &sendings {
             self.shared.set_stop(key.clone(), Stop::Halt);
@@ -737,7 +739,6 @@ impl Served {
                 let kept = |key: &Key| !forget.repeat_keys.contains(&key.0);
                 lock(&self.shared.live).retain(|key, _| kept(key));
                 lock(&self.shared.stops).retain(|key, _| kept(key));
-                lock(&self.shared.unseen).retain(kept);
                 self.shared.watch(Watch::Forget(forget.repeat_keys.clone()));
                 let shared = Arc::clone(&self.shared);
                 tokio::spawn(shared.forget(forget.unit, forget.repeat_keys));
@@ -799,6 +800,11 @@ impl Served {
             session.outbox(),
             old.internal.clone(),
         );
+        // Another memory says nothing of the processes: a command can write the mark, and a halt
+        // still has to reach those that run.
+        let mut left = std::mem::take(&mut *lock(&old.left));
+        left.extend(lock(&old.live).keys().cloned());
+        *lock(&shared.left) = left;
         let own = self.registration.identity.as_ref();
         let own = own.map(|identity| identity.own.clone()).unwrap_or_default();
         self.registration = registration(session, &shared, own);

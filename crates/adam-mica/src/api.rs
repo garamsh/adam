@@ -65,6 +65,12 @@ impl ApiError {
     pub fn is(&self, problem: &str) -> bool {
         matches!(self, Self::Problem { name, .. } if name == problem)
     }
+
+    /// Whether the computer refused an `exec` because it runs the most it takes.
+    fn is_exec_limit(&self) -> bool {
+        matches!(self, Self::Problem { name, detail, .. }
+                if name == "runtime-failed" && detail.contains("runs the most commands"))
+    }
 }
 
 impl From<reqwest::Error> for ApiError {
@@ -356,8 +362,9 @@ impl NodeApi {
                 .await
                 .map_err(|_| ApiError::Unreachable("no answer to an exec".into()))?;
             match (sent, waits.next()) {
-                // It was refused, so nothing of it ran.
-                (Err(error), Some(wait)) if error.is("runtime-failed") => {
+                // The computer refused it for its number, so nothing of it ran. The same problem
+                // also tells of a start whose outcome is unknown, which is not sent again.
+                (Err(error), Some(wait)) if error.is_exec_limit() => {
                     tokio::time::sleep(Duration::from_millis(*wait)).await;
                 }
                 (sent, _) => break sent?,
@@ -554,5 +561,17 @@ mod tests {
 
         assert!(problem.to_string().len() < 500);
         assert!(ApiError::Broken(long).to_string().len() < 300);
+    }
+
+    #[test]
+    fn only_a_refusal_for_the_number_of_execs_is_sent_again() {
+        let failed = |detail: &str| ApiError::Problem {
+            name: "runtime-failed".into(),
+            status: 500,
+            detail: detail.into(),
+        };
+
+        assert!(failed("exec: the guest runs the most commands").is_exec_limit());
+        assert!(!failed("exec: it may have started").is_exec_limit());
     }
 }

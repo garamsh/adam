@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use adam_contract::command::v1alpha1::start_end::How;
 use adam_contract::command::v1alpha1::{Signal, SignalFailureReason, Start, StartFailureReason};
-use adam_mica::api::{Exec, NodeApi};
+use adam_mica::api::{ApiError, Exec, NodeApi};
 use adam_mica::command::{Cancelled, Error as CommandError, Event, Open, Outcome, Sending};
 use adam_mica::command::{Started, Stop};
 use adam_mica::{Computer, Settings};
@@ -335,12 +335,12 @@ async fn an_output_goes_only_after_the_core_let_go() -> Test {
     ended(&unit, ONE).await?;
     let folder = unit.folder.path().join(".adam/commands/k-1.1");
     unit.computer.forget_commands(&["k-1"]).await?;
-    assert!(folder.join("out").exists() && folder.join("forgotten").exists());
-    let long_ago = std::time::SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
-    std::fs::File::options()
-        .write(true)
-        .open(folder.join("forgotten"))?
-        .set_modified(long_ago)?;
+    assert!(folder.join("out").exists() && folder.join("forgotten").is_symlink());
+    let aged = std::process::Command::new("touch")
+        .args(["-h", "-d", "8 days ago"])
+        .arg(folder.join("forgotten"))
+        .status()?;
+    assert!(aged.success());
     unit.computer.forget_commands(&[]).await?;
     assert!(!folder.exists());
     Ok(())
@@ -400,7 +400,7 @@ fn a_supervisor_that_cannot_make_the_start_mark_starts_nothing() -> Test {
 #[test]
 fn a_cancel_that_came_before_the_command_keeps_it_from_running() -> Test {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let command = supervise(folder.path(), "echo cancel >stop")?;
+    let command = supervise(folder.path(), "ln -s cancel stop")?;
     assert!(!folder.path().join("runs").exists());
     let status = std::fs::read_to_string(command.join("status"))?;
     assert_eq!(status, "signal 15 0 0 cancel\n");
@@ -731,6 +731,37 @@ async fn one_body_runs_no_more_than_eight_short_execs_at_once() -> Test {
     while let Some(ran) = execs.join_next().await {
         let seen: usize = String::from_utf8(ran??.stdout)?.trim().parse()?;
         assert!(seen <= 8, "{seen}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_answer_of_a_short_script_is_no_longer_than_its_most() -> Test {
+    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let api = NodeApi::new(&fake::start(folder.path()).await?)?;
+
+    let ran = api.run(&Exec::script("head -c 70000 /dev/zero", [])).await;
+
+    assert!(matches!(ran, Err(ApiError::Broken(_))), "{ran:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_count_of_bytes_that_is_no_number_makes_up_no_output() -> Test {
+    let unit = unit().await?;
+    let odd = "echo hi; echo 'exit 0 x 0 -' >.adam/commands/k-1.1/status; sleep 30";
+    unit.computer.start(ONE, &script(odd)).await?;
+    printed_nothing_until(&unit, "k-1.1/status").await?;
+    let mut follow = unit.computer.follow(ONE, 0).await?;
+    let mut output = 0;
+
+    loop {
+        match follow.next().await {
+            Ok(Event::Running(_)) => {}
+            Ok(Event::Output { data, .. }) => output += data.len(),
+            _ => break,
+        }
+        assert!(output < 100, "{output}");
     }
     Ok(())
 }

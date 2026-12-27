@@ -1211,3 +1211,264 @@ async fn ends_that_the_core_lets_go_of_are_answered_as_forgotten() -> Test {
         }
     }
 }
+
+/// Whether the process whose number the command wrote into `file` runs.
+fn runs_now(computer: &Computer, file: &str) -> bool {
+    let number = std::fs::read_to_string(computer.folder().join(file)).unwrap_or_default();
+    std::fs::read_to_string(format!("/proc/{}/stat", number.trim()))
+        .is_ok_and(|stat| !stat.contains(") Z "))
+}
+
+/// Waits until that process is gone.
+async fn stopped(computer: &Computer, file: &str) -> Test {
+    let until = Instant::now() + Duration::from_secs(5);
+    while runs_now(computer, file) {
+        if Instant::now() > until {
+            return Err(format!("{file} still runs").into());
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    Ok(())
+}
+
+/// Ends the groups that a test left behind.
+fn kill_groups(computer: &Computer, files: &[&str]) {
+    for file in files {
+        let number = std::fs::read_to_string(computer.folder().join(file)).unwrap_or_default();
+        if !number.trim().is_empty() {
+            let group = format!("-{}", number.trim());
+            let mut kill = std::process::Command::new("kill");
+            drop(kill.args(["-9", "--", &group]).output());
+        }
+    }
+}
+
+fn cancel(key: &str) -> ToPlugin {
+    ToPlugin::CancelSending(CancelSending {
+        unit: "mica".into(),
+        repeat_key: key.into(),
+        sending: 1,
+        halt: false,
+    })
+}
+
+fn follow_output(key: &str) -> ToPlugin {
+    ToPlugin::FollowOutput(FollowOutput {
+        unit: "mica".into(),
+        repeat_key: key.into(),
+        sending: 1,
+        from_offset: 0,
+    })
+}
+
+async fn a_halt_stops_beside(first: &str) -> Test {
+    let computer = Computer::new().await?;
+    let mut core = computer.core().await?;
+    core.registered(Vec::new()).await?;
+    core.start("a-1", &format!("{first}; echo $$ >a; sleep 60"))
+        .await?;
+    core.runs("a-1").await?;
+    core.start("b-1", "echo $$ >b; sleep 60").await?;
+    core.runs("b-1").await?;
+    computer.made("a").await?;
+    computer.made("b").await?;
+
+    core.halt().await?;
+
+    stopped(&computer, "a").await?;
+    stopped(&computer, "b").await
+}
+
+#[tokio::test]
+async fn a_pipe_for_a_stop_holds_up_no_halt() -> Test {
+    a_halt_stops_beside("mkfifo .adam/commands/a-1.1/stop").await
+}
+
+#[tokio::test]
+async fn a_status_that_a_command_wrote_itself_does_not_end_it() -> Test {
+    a_halt_stops_beside("echo 'exit x 0 0 -' >.adam/commands/a-1.1/status").await
+}
+
+#[tokio::test]
+async fn cancels_that_meet_pipes_hold_up_no_later_cancel() -> Test {
+    let computer = Computer::new().await?;
+    let mut core = computer.core().await?;
+    core.registered(Vec::new()).await?;
+    for n in 0..3 {
+        let script = format!("mkfifo .adam/commands/a-{n}.1/stop; echo $$ >a{n}; sleep 60");
+        core.start(&format!("a-{n}"), &script).await?;
+        core.runs(&format!("a-{n}")).await?;
+        computer.made(&format!("a{n}")).await?;
+    }
+    core.start("b-1", "echo $$ >b; sleep 60").await?;
+    core.runs("b-1").await?;
+    computer.made("b").await?;
+
+    for n in 0..3 {
+        core.say(cancel(&format!("a-{n}"))).await?;
+    }
+    core.say(cancel("b-1")).await?;
+
+    stopped(&computer, "b").await?;
+    for file in ["a0", "a1", "a2"] {
+        stopped(&computer, file).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pipe_for_the_output_of_an_ended_command_holds_up_no_other() -> Test {
+    let computer = Computer::new().await?;
+    let mut core = computer.core().await?;
+    core.registered(Vec::new()).await?;
+    core.start("a-1", "echo hello").await?;
+    core.ended("a-1").await?;
+    core.start(
+        "b-1",
+        "echo one; until [ -e go ]; do sleep 0.1; done; echo two",
+    )
+    .await?;
+    core.runs("b-1").await?;
+    let out = computer.folder().join(".adam/commands/a-1.1/out");
+    std::fs::remove_file(&out)?;
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&out)
+            .status()?
+            .success()
+    );
+
+    core.say(follow_output("a-1")).await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    std::fs::write(computer.folder().join("go"), "")?;
+
+    tokio::time::timeout(Duration::from_secs(8), core.ended("b-1")).await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_question_without_an_answer_holds_up_no_other_command() -> Test {
+    let computer = Computer::new().await?;
+    let mut core = computer.core().await?;
+    core.registered(Vec::new()).await?;
+    core.start("a-1", "echo hello").await?;
+    core.ended("a-1").await?;
+    core.start("b-1", "until [ -e go ]; do sleep 0.1; done")
+        .await?;
+    core.runs("b-1").await?;
+
+    computer.node.rules.set(ASK, Instead::Held);
+    core.say(follow_output("a-1")).await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    std::fs::write(computer.folder().join("go"), "")?;
+
+    tokio::time::timeout(Duration::from_secs(8), core.ended("b-1")).await??;
+    Ok(())
+}
+
+const KINDS: [&str; 4] = [
+    "mkfifo \"$f\"",
+    "mkdir \"$f\"",
+    "ln -s /dev/zero \"$f\"",
+    "truncate -s 200000000 \"$f\"",
+];
+
+/// One command puts each kind of thing in the place of one file; the commands beside it are
+/// cancelled, halted and end in time all the same. With another mark no end is told, and with no
+/// group known the halt is not said to be done.
+async fn whatever_stands_for(file: &str) -> Test {
+    for kind in KINDS {
+        stands_for(file, kind)
+            .await
+            .map_err(|error| format!("{file}, {kind}: {error}"))?;
+    }
+    Ok(())
+}
+
+async fn stands_for(file: &str, kind: &str) -> Test {
+    let computer = Computer::new().await?;
+    let mut core = computer.core().await?;
+    core.registered(Vec::new()).await?;
+    let ends = "echo $$ >b; until [ -e go ]; do sleep 0.1; done";
+    for (key, script) in [("b-1", ends), ("c-1", "echo $$ >c; sleep 60")] {
+        core.start(key, script).await?;
+        core.runs(key).await?;
+    }
+    core.start("d-1", "echo $$ >d; sleep 60").await?;
+    core.runs("d-1").await?;
+    for name in ["b", "c", "d"] {
+        computer.made(name).await?;
+    }
+    let path = match file {
+        "mark" => ".adam/mark".to_owned(),
+        "writes" => ".adam/writes/a-1".to_owned(),
+        file => format!(".adam/commands/a-1.1/{file}"),
+    };
+    let script =
+        format!("f={path}; mkdir -p \"${{f%/*}}\"; rm -rf \"$f\"; {kind}; echo $$ >a; sleep 60");
+    core.start("a-1", &script).await?;
+    computer.made("a").await?;
+    core.say(follow_output("a-1")).await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    std::fs::write(computer.folder().join("go"), "")?;
+    if file == "mark" {
+        stopped(&computer, "b").await?;
+    } else {
+        tokio::time::timeout(Duration::from_secs(8), core.ended("b-1")).await??;
+    }
+    core.say(cancel("c-1")).await?;
+    stopped(&computer, "c").await?;
+    let done = tokio::time::timeout(Duration::from_secs(3), core.halt()).await;
+    stopped(&computer, "d").await?;
+    match done {
+        Ok(done) if file != "pgid" => drop(done?),
+        Err(_) if file == "pgid" => {}
+        done => return Err(format!("HaltDone: {done:?}").into()),
+    }
+    if file != "pgid" {
+        stopped(&computer, "a").await?;
+    }
+    kill_groups(&computer, &["a"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn whatever_stands_for_a_stop_holds_up_no_other_command() -> Test {
+    whatever_stands_for("stop").await
+}
+
+#[tokio::test]
+async fn whatever_stands_for_a_status_holds_up_no_other_command() -> Test {
+    whatever_stands_for("status").await
+}
+
+#[tokio::test]
+async fn whatever_stands_for_a_pgid_holds_up_no_other_command() -> Test {
+    whatever_stands_for("pgid").await
+}
+
+#[tokio::test]
+async fn whatever_stands_for_a_output_holds_up_no_other_command() -> Test {
+    whatever_stands_for("out").await
+}
+
+#[tokio::test]
+async fn whatever_stands_for_a_mark_holds_up_no_other_command() -> Test {
+    whatever_stands_for("mark").await
+}
+
+#[tokio::test]
+async fn whatever_stands_for_a_note_of_a_write_holds_up_no_other_command() -> Test {
+    whatever_stands_for("writes").await
+}
+
+#[tokio::test]
+async fn whatever_stands_for_a_supervisors_number_holds_up_no_other_command() -> Test {
+    whatever_stands_for("supervisor").await
+}
+
+#[tokio::test]
+async fn whatever_stands_for_a_start_mark_holds_up_no_other_command() -> Test {
+    whatever_stands_for("start").await
+}

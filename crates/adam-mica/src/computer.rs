@@ -52,7 +52,11 @@ impl Computer {
             fresh_mark(&settings.endpoint),
             settings.folder.clone().unwrap_or_default(),
         ];
-        let check = Exec::script(include_str!("scripts/check.sh"), arguments);
+        let script = concat!(
+            include_str!("scripts/files.sh"),
+            include_str!("scripts/check.sh")
+        );
+        let check = Exec::script(script, arguments);
         let finished = api.run(&check).await?;
         if finished.exit.code != 0 {
             let said = String::from_utf8_lossy(&finished.stderr);

@@ -89,7 +89,12 @@ while [ $# -gt 0 ]; do
         if [ -n "$status" ]; then
             of=${status#* * }
             case $status in
-            "exit "* | "signal "*) [ "${of%% *}" -ge "$limit" ] || limit=${of%% *} ;;
+            "exit "* | "signal "*)
+                case ${of%% *} in
+                "" | *[!0-9]*) limit=0 ;;
+                *) [ "${of%% *}" -ge "$limit" ] || limit=${of%% *} ;;
+                esac
+                ;;
             *) limit=0 ;;
             esac
         fi
@@ -101,7 +106,7 @@ while [ $# -gt 0 ]; do
             echo "out $name $sent $length"
             # Exactly as many bytes as said, also when the file was cut short since it was looked
             # at: what follows would be read as output otherwise.
-            { tail -c "+$((sent + 1))" "$root/$name/out"; head -c "$length" /dev/zero; } 2>/dev/null |
+            { bytes "$root/$name/out" "$sent" "$length"; head -c "$length" /dev/zero; } 2>/dev/null |
                 head -c "$length"
             sent=$((sent + length))
         fi
