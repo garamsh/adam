@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
@@ -237,10 +238,46 @@ fn read(path: &Path) -> Response<Pieces> {
             "not a regular file",
         );
     }
-    match std::fs::read(path) {
+    match content(path) {
         Ok(content) => answer(StatusCode::OK, content),
         Err(_) => problem(StatusCode::NOT_FOUND, "file-not-found", "nothing there"),
     }
+}
+
+fn beside(path: &Path, what: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(what);
+    name.into()
+}
+
+/// What a read of the file gives. A test says more in a file beside it: `<name>.closed` for a file
+/// that only the node API can read, and `<name>.changes` for how many reads a write comes into.
+fn content(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mode = |mode| std::fs::set_permissions(path, PermissionsExt::from_mode(mode));
+    let closed = beside(path, ".closed").exists();
+    if closed {
+        mode(0o600)?;
+    }
+    let content = changing(path);
+    if closed {
+        mode(0o000)?;
+    }
+    content
+}
+
+/// The first half is of the file as it was, the second of what was written over it meanwhile.
+fn changing(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut content = std::fs::read(path)?;
+    let changes = beside(path, ".changes");
+    let left = std::fs::read_to_string(&changes).ok();
+    if let Some(left @ 1..) = left.and_then(|left| left.parse::<u32>().ok()) {
+        std::fs::write(&changes, (left - 1).to_string())?;
+        let new: Vec<u8> = content.iter().map(|byte| byte.wrapping_add(1)).collect();
+        std::fs::write(path, &new)?;
+        let half = content.len() / 2;
+        content[half..].copy_from_slice(&new[half..]);
+    }
+    Ok(content)
 }
 
 fn write(path: &Path, content: &[u8]) -> Response<Pieces> {
