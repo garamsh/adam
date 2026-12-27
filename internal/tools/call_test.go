@@ -1,0 +1,309 @@
+package tools_test
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/garamsh/adam/internal/tools"
+	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
+	toolsv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/tools/v1alpha1"
+)
+
+func TestAnErrorOfTheToolIsAnAnswer(t *testing.T) {
+	f := newFake(t, "")
+	f.addTool("bad", func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		return &sdk.CallToolResult{
+			IsError:           true,
+			Content:           []sdk.Content{&sdk.ImageContent{MIMEType: "image/png", Data: []byte{1, 2}}, &sdk.ResourceLink{URI: "https://example.com/x", Name: "x"}},
+			StructuredContent: map[string]any{"n": 12345678901234567},
+		}, nil
+	})
+	j := reached(t, f, tools.Options{})
+
+	end := callEnd(t, j.Call(context.Background(), call("bad")))
+
+	assert.True(t, end.GetIsError())
+	require.Len(t, end.GetParts(), 2)
+	assert.Equal(t, "image/png", end.GetParts()[0].GetData().GetMediaType())
+	assert.Equal(t, []byte{1, 2}, end.GetParts()[0].GetData().GetBytes())
+	assert.Equal(t, "https://example.com/x", end.GetParts()[1].GetLink())
+	assert.Equal(t, `{"n":12345678901234567}`, end.GetStructured())
+}
+
+func TestAResultThatIsTooLargeIsCut(t *testing.T) {
+	for _, tt := range specifications {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFake(t, tt.speaks)
+			f.addTool("big", func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+				result := text(strings.Repeat("가", 3<<20))
+				result.StructuredContent = map[string]any{"a": 1}
+				return result, nil
+			})
+			j := reached(t, f, tools.Options{})
+
+			got := j.Call(context.Background(), call("big"))
+
+			assert.LessOrEqual(t, len(got.GetDetail()), 9<<20)
+			end := callEnd(t, got)
+			kept := end.GetParts()[0].GetText()
+			assert.Equal(t, strings.Repeat("가", (8<<20)/3), kept, "whole characters")
+			// Two bytes are left, which the 7 of the structured value do not fit in.
+			assert.Empty(t, end.GetStructured())
+			assert.Equal(t, uint64(9<<20-len(kept)+len(`{"a":1}`)), end.GetDroppedBytes())
+		})
+	}
+}
+
+// hang adds a tool that never answers and says when it started and when the server was told to stop.
+// Under the newest specification the telling is that the stream of the call is closed, which the
+// library's server does not pass on to the tool; under the older ones it is a notice.
+func hang(t *testing.T, f *fake) (started, stopped chan struct{}) {
+	t.Helper()
+	started, stopped = make(chan struct{}, 10), make(chan struct{}, 10)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	f.addTool("hang", func(ctx context.Context, _ *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		started <- struct{}{}
+		select {
+		case <-ctx.Done():
+			stopped <- struct{}{}
+		case <-release:
+		}
+		return text(""), nil
+	})
+	if f.speaks == "" {
+		f.wrap = func(w http.ResponseWriter, r *http.Request, method string, next http.Handler) {
+			if method == "tools/call" {
+				defer context.AfterFunc(r.Context(), func() {
+					select {
+					case <-release:
+					default:
+						stopped <- struct{}{}
+					}
+				})()
+			}
+			next.ServeHTTP(w, r)
+		}
+	}
+	return started, stopped
+}
+
+func wait[T any](t *testing.T, from <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-from:
+		return v
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "nothing came")
+		var zero T
+		return zero
+	}
+}
+
+func TestABrokenStreamEndsUncertainAndIsNotSentAgain(t *testing.T) {
+	for _, tt := range specifications {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFake(t, tt.speaks)
+			// The stream of the answer starts and is then cut.
+			f.wrap = func(w http.ResponseWriter, r *http.Request, method string, next http.Handler) {
+				if method != "tools/call" {
+					next.ServeHTTP(w, r)
+					return
+				}
+				f.mu.Lock()
+				f.calls++
+				f.mu.Unlock()
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, ": the tool runs\n\n")
+				_ = http.NewResponseController(w).Flush()
+				panic(http.ErrAbortHandler)
+			}
+			j := reached(t, f, tools.Options{})
+
+			end := j.Call(context.Background(), call("echo"))
+
+			assert.Equal(t, corev1alpha1.Outcome_OUTCOME_UNCERTAIN, end.GetOutcome(), end.GetMessage())
+			assert.Equal(t, corev1alpha1.EndReason_END_REASON_UNKNOWN, end.GetReason())
+			assert.Equal(t, 1, f.count())
+		})
+	}
+}
+
+func TestNoAnswerInTimeEndsUncertain(t *testing.T) {
+	for _, tt := range specifications {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFake(t, tt.speaks)
+			_, stopped := hang(t, f)
+			j := reached(t, f, tools.Options{CallTimeout: 500 * time.Millisecond})
+
+			end := j.Call(context.Background(), call("hang"))
+
+			assert.Equal(t, corev1alpha1.Outcome_OUTCOME_UNCERTAIN, end.GetOutcome(), end.GetMessage())
+			assert.Equal(t, corev1alpha1.EndReason_END_REASON_TIMEOUT, end.GetReason())
+			wait(t, stopped)
+			assert.Equal(t, 1, f.count())
+		})
+	}
+}
+
+func TestACallThatIsStopped(t *testing.T) {
+	tests := []struct {
+		name   string
+		cause  error
+		reason corev1alpha1.EndReason
+	}{
+		{"cancel", tools.ErrCancelled, corev1alpha1.EndReason_END_REASON_CANCEL},
+		{"halt", tools.ErrHalted, corev1alpha1.EndReason_END_REASON_HALT},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name+" after it left", func(t *testing.T) {
+			f := newFake(t, "")
+			started, stopped := hang(t, f)
+			j := reached(t, f, tools.Options{})
+			ctx, cancel := context.WithCancelCause(context.Background())
+			ended := make(chan *corev1alpha1.End, 1)
+			go func() { ended <- j.Call(ctx, call("hang")) }()
+			wait(t, started)
+
+			cancel(tt.cause)
+
+			end := wait(t, ended)
+			assert.Equal(t, corev1alpha1.Outcome_OUTCOME_UNCERTAIN, end.GetOutcome())
+			assert.Equal(t, tt.reason, end.GetReason())
+			wait(t, stopped)
+			assert.Equal(t, 1, f.count())
+		})
+		t.Run(tt.name+" before it left", func(t *testing.T) {
+			f := newFake(t, "")
+			j := reached(t, f, tools.Options{})
+			ctx, cancel := context.WithCancelCause(context.Background())
+			cancel(tt.cause)
+
+			end := j.Call(ctx, call("echo"))
+
+			assert.Equal(t, corev1alpha1.Outcome_OUTCOME_CANCELLED, end.GetOutcome())
+			assert.Equal(t, tt.reason, end.GetReason())
+			assert.Zero(t, f.count())
+		})
+	}
+}
+
+func TestARequestForInputFailsTheCall(t *testing.T) {
+	f := newFake(t, "")
+	f.addTool("ask", func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		return text(""), nil
+	})
+	f.wrap = func(w http.ResponseWriter, r *http.Request, method string, next http.Handler) {
+		if method != "tools/call" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		f.mu.Lock()
+		f.calls++
+		f.mu.Unlock()
+		answer(w, rawID(r), "result", map[string]any{
+			"resultType":    "input_required",
+			"inputRequests": map[string]any{"name": map[string]any{"method": "elicitation/create", "params": map[string]any{"message": "who?", "requestedSchema": map[string]any{"type": "object"}}}},
+			"requestState":  "s1",
+		})
+	}
+	j := reached(t, f, tools.Options{})
+
+	got := failure(t, j.Call(context.Background(), call("ask")))
+
+	assert.Equal(t, toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_ASKED, got.GetReason())
+	assert.Contains(t, got.GetAsked(), "who?")
+	assert.Contains(t, got.GetAsked(), "s1")
+	assert.Equal(t, 1, f.count(), "not sent again")
+}
+
+func TestWhatTheServerRefuses(t *testing.T) {
+	respond := func(status int) func(http.ResponseWriter, *http.Request) {
+		return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }
+	}
+	rpc := func(code int) func(http.ResponseWriter, *http.Request) {
+		return func(w http.ResponseWriter, r *http.Request) {
+			answer(w, rawID(r), "error", map[string]any{"code": code, "message": "no"})
+		}
+	}
+	failed := corev1alpha1.Outcome_OUTCOME_FAILED
+	uncertain := corev1alpha1.Outcome_OUTCOME_UNCERTAIN
+	tests := []struct {
+		name    string
+		respond func(http.ResponseWriter, *http.Request)
+		outcome corev1alpha1.Outcome
+		reason  toolsv1alpha1.CallFailureReason
+	}{
+		{"invalid params", rpc(-32602), failed, toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_ARGUMENTS},
+		{"method not found", rpc(-32601), failed, toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_UNSPECIFIED},
+		{"unauthorized", respond(401), failed, toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_NO_RIGHT},
+		{"forbidden", respond(403), failed, toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_NO_RIGHT},
+		{"too many requests", respond(429), failed, toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_UNSPECIFIED},
+		// The controls: after these the tool may have run.
+		{"internal error", rpc(-32603), uncertain, 0},
+		{"server error", respond(500), uncertain, 0},
+		{"bad gateway", respond(502), uncertain, 0},
+		{"redirect", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/again", http.StatusTemporaryRedirect)
+		}, uncertain, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFake(t, "")
+			sent := 0
+			f.wrap = func(w http.ResponseWriter, r *http.Request, method string, next http.Handler) {
+				if method != "tools/call" {
+					next.ServeHTTP(w, r)
+					return
+				}
+				f.mu.Lock()
+				sent++
+				f.mu.Unlock()
+				tt.respond(w, r)
+			}
+			j := reached(t, f, tools.Options{})
+
+			end := j.Call(context.Background(), call("echo"))
+
+			assert.Equal(t, tt.outcome, end.GetOutcome(), end.GetMessage())
+			if tt.outcome == failed {
+				assert.Equal(t, tt.reason, failure(t, end).GetReason())
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			assert.Equal(t, 1, sent)
+		})
+	}
+}
+
+func TestACallThatCannotBeSent(t *testing.T) {
+	f := newFake(t, "")
+	j := reached(t, f, tools.Options{})
+	tests := []struct {
+		name   string
+		call   *toolsv1alpha1.Call
+		reason toolsv1alpha1.CallFailureReason
+	}{
+		{"an unknown tool", call("nothing"), toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_NO_TOOL},
+		{"arguments that are no object", &toolsv1alpha1.Call{Tool: "echo", Arguments: "[1]"}, toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_ARGUMENTS},
+		{"arguments that are no JSON", &toolsv1alpha1.Call{Tool: "echo", Arguments: "{"}, toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_ARGUMENTS},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.reason, failure(t, j.Call(context.Background(), tt.call)).GetReason())
+			assert.Zero(t, f.count())
+		})
+	}
+	// The control: a call that nothing is wrong with reaches the tool.
+	callEnd(t, j.Call(context.Background(), call("echo")))
+	assert.Equal(t, 1, f.count())
+}

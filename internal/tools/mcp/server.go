@@ -1,0 +1,240 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"slices"
+	"sync"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/garamsh/adam/internal/tools"
+	toolsv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/tools/v1alpha1"
+)
+
+// The specifications a server may speak: 2026-07-28 and the two before it.
+var versions = []string{"2026-07-28", "2025-11-25", "2025-06-18"}
+
+const (
+	// maxResponse is the most bytes of one response or one event that are read. What is larger than
+	// the kind holds is cut after it was read.
+	maxResponse = 64 << 20
+	// maxPages is the most pages of one list.
+	maxPages = 1000
+)
+
+// Config says where the server is and how it is reached.
+type Config struct {
+	// URL is the server's Streamable HTTP endpoint.
+	URL string
+	// Gateway is the path of the Unix socket of the box's HTTP proxy. Empty: the server is dialled.
+	Gateway string
+	// Header and Value are added to each request: the placeholder of the server's key in the value of
+	// a header. Both empty: the server needs no key.
+	Header, Value string
+	// Version is the plugin's version.
+	Version string
+}
+
+type server struct {
+	config Config
+	client *http.Client
+	logger *slog.Logger
+}
+
+// NewServer returns the server that config names.
+func NewServer(config Config, logger *slog.Logger) (tools.Server, error) {
+	client, err := httpClient(config)
+	if err != nil {
+		return nil, err
+	}
+	return &server{config: config, client: client, logger: logger}, nil
+}
+
+// Connect opens a session.
+func (s *server) Connect(ctx context.Context) (tools.Session, error) {
+	session := &session{changed: make(chan struct{}, 1), lost: make(chan struct{})}
+	client := sdk.NewClient(&sdk.Implementation{Name: "adam-tools", Version: s.config.Version}, &sdk.ClientOptions{
+		// Nothing is offered to the server, and a call it wants more input for is not sent again.
+		Capabilities:           &sdk.ClientCapabilities{},
+		MultiRoundTrip:         &sdk.MultiRoundTripOptions{Disabled: true},
+		ToolListChangedHandler: func(context.Context, *sdk.ToolListChangedRequest) { session.change() },
+	})
+	httpClient := *s.client
+	// A change before the stream was taken is not told on it, so the list is asked for once more.
+	httpClient.Transport = &watched{next: s.client.Transport, opened: session.change, lose: session.lose}
+	cs, err := client.Connect(ctx, &sdk.StreamableClientTransport{
+		Endpoint:     s.config.URL,
+		HTTPClient:   &httpClient,
+		MaxEventSize: maxResponse,
+	}, nil)
+	if err != nil {
+		return nil, fmt.Errorf("connect to the tool server: %v", err)
+	}
+	session.cs = cs
+	initialized := cs.InitializeResult()
+	if !slices.Contains(versions, initialized.ProtocolVersion) {
+		cs.Close()
+		return nil, fmt.Errorf("the server speaks the specification of %q, which is not taken", initialized.ProtocolVersion)
+	}
+	if info := initialized.ServerInfo; info != nil {
+		session.name = info.Name + " " + info.Version
+	}
+	go func() {
+		err := cs.Wait()
+		s.logger.Debug("the session ended", "error", err)
+		session.lose()
+	}()
+	return session, nil
+}
+
+type session struct {
+	cs      *sdk.ClientSession
+	name    string
+	changed chan struct{}
+	lost    chan struct{}
+	once    sync.Once
+}
+
+func (s *session) lose() { s.once.Do(func() { close(s.lost) }) }
+
+func (s *session) change() {
+	select {
+	case s.changed <- struct{}{}:
+	default:
+	}
+}
+
+// Name returns the server's own name and version.
+func (s *session) Name() string { return s.name }
+
+// Changed receives when the server says that its list changed.
+func (s *session) Changed() <-chan struct{} { return s.changed }
+
+// Lost is closed when the session can no longer be used.
+func (s *session) Lost() <-chan struct{} { return s.lost }
+
+// Close closes the session.
+func (s *session) Close() error {
+	if err := s.cs.Close(); err != nil {
+		return fmt.Errorf("close the session: %v", err)
+	}
+	return nil
+}
+
+// List returns the tools in the server's order.
+func (s *session) List(ctx context.Context) ([]*toolsv1alpha1.Tool, error) {
+	var list []*toolsv1alpha1.Tool
+	params := &sdk.ListToolsParams{}
+	for range maxPages {
+		page, err := s.cs.ListTools(ctx, params)
+		if err != nil {
+			return nil, fmt.Errorf("list the tools: %v", err)
+		}
+		for _, tool := range page.Tools {
+			schema, err := json.Marshal(tool.InputSchema)
+			if err != nil {
+				return nil, fmt.Errorf("list the tools: a schema: %v", err)
+			}
+			list = append(list, &toolsv1alpha1.Tool{Name: tool.Name, Description: tool.Description, ArgumentsSchema: string(schema)})
+		}
+		if page.NextCursor == "" {
+			return list, nil
+		}
+		params = &sdk.ListToolsParams{Cursor: page.NextCursor}
+	}
+	return nil, errors.New("list the tools: too many pages")
+}
+
+// Call runs a tool once.
+func (s *session) Call(ctx context.Context, tool string, arguments []byte) (*toolsv1alpha1.CallEnd, error) {
+	sending := &sending{}
+	result, err := s.cs.CallTool(context.WithValue(ctx, sendingKey{}, sending),
+		&sdk.CallToolParams{Name: tool, Arguments: json.RawMessage(arguments)})
+	if err != nil {
+		return nil, sending.translate(err)
+	}
+	if result.NeedsInput() {
+		asked, err := json.Marshal(struct {
+			InputRequests sdk.InputRequestMap `json:"inputRequests,omitempty"`
+			RequestState  string              `json:"requestState,omitempty"`
+		}{result.InputRequests, result.RequestState})
+		if err != nil {
+			return nil, &tools.AskedError{}
+		}
+		return nil, &tools.AskedError{Asked: string(asked)}
+	}
+	return callEnd(result)
+}
+
+// translate says what an error means for whether the tool ran.
+func (s *sending) translate(err error) error {
+	sent, status := s.state()
+	if !sent {
+		return fmt.Errorf("%w: %v", tools.ErrNotSent, err)
+	}
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		return fmt.Errorf("%w: %v", tools.ErrNoRight, err)
+	}
+	var wire *jsonrpc.Error
+	if errors.As(err, &wire) {
+		switch wire.Code {
+		case jsonrpc.CodeInvalidParams:
+			return fmt.Errorf("%w: %v", tools.ErrArguments, err)
+		case jsonrpc.CodeMethodNotFound, jsonrpc.CodeInvalidRequest, jsonrpc.CodeParseError,
+			sdk.CodeHeaderMismatch, sdk.CodeUnsupportedProtocolVersion:
+			return fmt.Errorf("%w: %v", tools.ErrRefused, err)
+		}
+	}
+	// A request that the server did not take ran nothing. A request that timed out may have been
+	// read in part, so it is not one of these.
+	if status >= 400 && status < 500 && status != http.StatusRequestTimeout {
+		return fmt.Errorf("%w: %v", tools.ErrRefused, err)
+	}
+	return fmt.Errorf("the call was broken off: %v", err)
+}
+
+func callEnd(result *sdk.CallToolResult) (*toolsv1alpha1.CallEnd, error) {
+	end := &toolsv1alpha1.CallEnd{IsError: result.IsError}
+	for _, content := range result.Content {
+		switch c := content.(type) {
+		case *sdk.TextContent:
+			end.Parts = append(end.Parts, text(c.Text))
+		case *sdk.ImageContent:
+			end.Parts = append(end.Parts, data(c.MIMEType, c.Data))
+		case *sdk.AudioContent:
+			end.Parts = append(end.Parts, data(c.MIMEType, c.Data))
+		case *sdk.ResourceLink:
+			end.Parts = append(end.Parts, &toolsv1alpha1.Part{What: &toolsv1alpha1.Part_Link{Link: c.URI}})
+		case *sdk.EmbeddedResource:
+			switch r := c.Resource; {
+			case r == nil:
+			case r.Blob != nil:
+				end.Parts = append(end.Parts, data(r.MIMEType, r.Blob))
+			default:
+				end.Parts = append(end.Parts, text(r.Text))
+			}
+		}
+	}
+	if result.StructuredContent != nil {
+		structured, err := json.Marshal(result.StructuredContent)
+		if err != nil {
+			return nil, fmt.Errorf("read the structured answer: %v", err)
+		}
+		end.Structured = string(structured)
+	}
+	return end, nil
+}
+
+func text(s string) *toolsv1alpha1.Part {
+	return &toolsv1alpha1.Part{What: &toolsv1alpha1.Part_Text{Text: s}}
+}
+
+func data(mediaType string, bytes []byte) *toolsv1alpha1.Part {
+	return &toolsv1alpha1.Part{What: &toolsv1alpha1.Part_Data{Data: &toolsv1alpha1.Data{MediaType: mediaType, Bytes: bytes}}}
+}
