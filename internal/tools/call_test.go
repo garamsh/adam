@@ -7,12 +7,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/adam/internal/tools"
+	"github.com/garamsh/adam/internal/tools/mcp"
 	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
 	toolsv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/tools/v1alpha1"
 )
@@ -307,4 +309,62 @@ func TestACallThatCannotBeSent(t *testing.T) {
 	// The control: a call that nothing is wrong with reaches the tool.
 	callEnd(t, j.Call(context.Background(), call("echo")))
 	assert.Equal(t, 1, f.count())
+}
+
+// A model mends a call by what the server said of it. The log keeps none of that.
+func TestTheMessageOfAServersErrorGoesToTheCallerAndNotToTheLog(t *testing.T) {
+	const said = "the argument region is missing."
+	tests := []struct {
+		name    string
+		status  int
+		code    int
+		message string
+	}{
+		{"invalid params", http.StatusOK, -32602, "the server refused the arguments"},
+		{"method not found", http.StatusOK, -32601, "the server refused the request"},
+		{"with a status that refuses", http.StatusBadRequest, -32602, "the server refused the arguments"},
+		{"unauthorized", http.StatusUnauthorized, -32000, "the server refused the caller"},
+		{"internal error", http.StatusOK, -32603, "the call was broken off"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFake(t, "")
+			f.wrap = func(w http.ResponseWriter, r *http.Request, method string, next http.Handler) {
+				if method != "tools/call" {
+					next.ServeHTTP(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tt.status)
+				answer(w, rawID(r), "error", object{"code": tt.code, "message": said + strings.Repeat("é", 1<<10), "data": "not this"})
+			}
+			log := &lockedLog{}
+			j := join(t, mcp.Config{URL: f.url}, tools.Options{}, log)
+			require.True(t, j.next(t).Reachable)
+
+			end := j.Call(context.Background(), call("echo"))
+
+			sent, found := strings.CutPrefix(end.GetMessage(), tt.message+": ")
+			require.True(t, found, end.GetMessage())
+			assert.True(t, strings.HasPrefix(sent, said), sent)
+			// 1 KiB, less the half of a character.
+			assert.Len(t, sent, 1<<10-1)
+			assert.True(t, utf8.ValidString(sent))
+			assert.NotContains(t, end.GetMessage(), "not this")
+			log.mu.Lock()
+			defer log.mu.Unlock()
+			assert.NotContains(t, log.text.String(), "region")
+		})
+	}
+}
+
+func TestNothingOfTheAddressGoesIntoTheEndOfACall(t *testing.T) {
+	f := newFake(t, "")
+	j := join(t, mcp.Config{URL: f.url + "?key=secret-in-the-query"}, tools.Options{}, nil)
+	require.True(t, j.next(t).Reachable)
+	f.wrap = func(http.ResponseWriter, *http.Request, string, http.Handler) { panic(http.ErrAbortHandler) }
+
+	end := j.Call(context.Background(), call("echo"))
+
+	assert.Equal(t, "the call was broken off", end.GetMessage())
 }
