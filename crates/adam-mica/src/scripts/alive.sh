@@ -16,6 +16,12 @@ running() {
     read -r pgid began booted <<END
 $(first "$1/pgid")
 END
+    group_runs
+}
+
+# group_runs: whether processes are left of the group `pgid`, whose first process began at `began`
+# in the boot `booted`.
+group_runs() {
     # What is signalled is this number's group: a command can write anything here.
     case $pgid in "" | 0* | 1 | *[!0-9]*) return 1 ;; esac
     read -r now </proc/sys/kernel/random/boot_id

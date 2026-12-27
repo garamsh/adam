@@ -121,7 +121,7 @@ async fn the_command_actions_hold_on_a_real_computer() -> Test {
             .await?;
         printed(&mut computer.follow(first(key), 0).await?, "up").await?;
     }
-    computer.halt(&[first("k-4"), first("k-5")]).await?;
+    computer.halt(&[first("k-4"), first("k-5")], &[]).await?;
     for key in ["k-4", "k-5"] {
         let (_, outcome) = ended(&mut computer.follow(first(key), 0).await?).await?;
         assert_eq!(how(&outcome)?, (How::Signal(15), Some(Stop::Halt)));

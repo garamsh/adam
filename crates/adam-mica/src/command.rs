@@ -5,6 +5,7 @@
 //! in a folder of its own, under the state folder.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use adam_contract::command::v1alpha1 as kind;
@@ -44,6 +45,19 @@ pub struct Sending<'a> {
     pub key: &'a str,
     /// The core's number of this sending, from 1.
     pub number: u32,
+}
+
+/// What a connection knows of a sending.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Known {
+    /// It asked for the start and knows of no run.
+    Unrun,
+    /// The command ran, or may have, and its group is not known.
+    Ran,
+    /// The command's group.
+    Group(String),
+    /// It did not start the command, and found no folder of it: it may run all the same.
+    Doubted,
 }
 
 /// Why an action on a command has no answer.
@@ -285,14 +299,45 @@ impl Computer {
             include_str!("scripts/mark.sh"),
             include_str!("scripts/start.sh")
         );
+        let name = name(sending);
+        self.known().entry(name.clone()).or_insert(Known::Unrun);
         let said = stop::at(Write::Start, self.script(script, &arguments)).await?;
         match said.trim() {
             "changed" => Err(Error::Changed),
-            "started" => Ok(Started::Started),
-            "exists" => Ok(Started::Repeated),
+            "exists" => {
+                self.learn(&name, None);
+                Ok(Started::Repeated)
+            }
             "noroom" => Ok(Started::NoRoom),
-            _ => Err(ApiError::Broken(format!("a start said {:?}", guest::clip(&said))).into()),
+            other => match other.strip_prefix("started") {
+                Some(group) => {
+                    self.learn(&name, guest::group(group));
+                    Ok(Started::Started)
+                }
+                None => {
+                    Err(ApiError::Broken(format!("a start said {:?}", guest::clip(&said))).into())
+                }
+            },
         }
+    }
+
+    fn known(&self) -> MutexGuard<'_, HashMap<String, Known>> {
+        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes note that a sending ran. The group first learned stays: a command can write its file
+    /// after that.
+    fn learn(&self, name: &str, group: Option<String>) {
+        let mut known = self.known();
+        if !matches!(known.get(name), Some(Known::Group(_))) {
+            let learned = group.map_or(Known::Ran, Known::Group);
+            known.insert(name.to_owned(), learned);
+        }
+    }
+
+    /// Takes over what `before` knew of the commands: another mark says nothing of the processes.
+    pub(crate) fn keep_known(&mut self, before: &Computer) {
+        self.known = Arc::clone(&before.known);
     }
 
     fn working_folder(&self, folder: &str) -> Result<String, Error> {
@@ -348,17 +393,27 @@ impl Computer {
         );
         let arguments = [self.state.as_str(), self.mark(), folder.as_str()];
         let said = stop::at(Write::Ask, self.script(script, &arguments)).await?;
+        let name = name(sending);
         match said.trim() {
             "changed" => Err(Error::Changed),
             "not-started" => Ok(Open::NotStarted),
-            "running" => Ok(Open::Running),
+            "not-started absent" => {
+                self.known().entry(name).or_insert(Known::Doubted);
+                Ok(Open::NotStarted)
+            }
             "unknown" => Ok(Open::Unknown),
-            other => match other.strip_prefix("end ") {
-                Some(status) => Ok(Open::Ended(self.outcome(&folder, status).await?)),
-                None => Err(
-                    ApiError::Broken(format!("a question said {:?}", guest::clip(&said))).into(),
-                ),
-            },
+            other => {
+                if let Some(group) = other.strip_prefix("running") {
+                    self.learn(&name, guest::group(group));
+                    Ok(Open::Running)
+                } else if let Some(status) = other.strip_prefix("end ") {
+                    self.learn(&name, None);
+                    Ok(Open::Ended(self.outcome(&folder, status).await?))
+                } else {
+                    let said = guest::clip(&said);
+                    Err(ApiError::Broken(format!("a question said {said:?}")).into())
+                }
+            }
         }
     }
 
@@ -407,54 +462,78 @@ impl Computer {
     /// not started never does.
     pub async fn cancel(&self, sending: Sending<'_>, why: Stop) -> Result<Cancelled, Error> {
         self.command(sending)?;
-        let name = format!("{}.{}", sending.key, sending.number);
-        let said = self.stop(why, &[name]).await?;
+        let said = self.stop(why, vec![self.item(&name(sending))]).await?;
+        if said.lines().any(|line| line == "changed") {
+            return Err(Error::Changed);
+        }
         match said.split_whitespace().next().unwrap_or_default() {
             "never" => Ok(Cancelled::Never),
             "signalled" => Ok(Cancelled::Signalled),
             "ended" => Ok(Cancelled::Ended),
-            "unseen" | "stuck" => Ok(Cancelled::Unseen),
+            "unseen" | "stuck" | "lost" => Ok(Cancelled::Unseen),
             _ => Err(ApiError::Broken(format!("a cancel said {:?}", guest::clip(&said))).into()),
         }
     }
 
-    /// Stops these sendings, all in one `exec`. The caller names them: every command that runs
-    /// for its body, and none of another body's on the same computer. Gives the names of those
-    /// that may still run without having been told.
-    pub async fn halt(&self, sendings: &[Sending<'_>]) -> Result<Vec<String>, Error> {
-        let mut names = Vec::with_capacity(sendings.len());
-        for sending in sendings {
+    /// Stops these sendings, all in one `exec`, those that run before those that ended and may have
+    /// left processes. The caller names them: every command of its body, and none of another body's
+    /// on the same computer. Gives the names of those that may still run without having been told.
+    pub async fn halt(
+        &self,
+        running: &[Sending<'_>],
+        ended: &[Sending<'_>],
+    ) -> Result<Vec<String>, Error> {
+        let mut names = Vec::with_capacity(running.len() + ended.len());
+        let mut items = Vec::with_capacity(names.capacity() + 1);
+        for (place, sending) in running.iter().chain(ended).enumerate() {
             self.command(*sending)?;
-            names.push(format!("{}.{}", sending.key, sending.number));
+            if place == running.len() {
+                items.push("/".to_owned());
+            }
+            let name = name(*sending);
+            items.push(self.item(&name));
+            names.push(name);
         }
         if names.is_empty() {
             return Ok(names);
         }
-        let said = self.stop(Stop::Halt, &names).await?;
-        let told: HashSet<&str> = said
+        let said = self.stop(Stop::Halt, items).await?;
+        let told: HashMap<&str, &str> = said
             .lines()
             .filter_map(|line| line.split_once(' '))
-            .filter(|(word, _)| matches!(*word, "never" | "ended" | "signalled" | "unseen"))
-            .map(|(_, name)| name)
+            .map(|(word, name)| (name, word))
             .collect();
-        names.retain(|name| !told.contains(name.as_str()));
+        let known = self.known();
+        names.retain(|name| match told.get(name.as_str()) {
+            Some(&"signalled") => false,
+            Some(&("never" | "ended" | "unseen")) => known.get(name) == Some(&Known::Doubted),
+            _ => true,
+        });
+        if names.is_empty() && said.lines().any(|line| line == "changed") {
+            return Err(Error::Changed);
+        }
         Ok(names)
     }
 
-    async fn stop(&self, why: Stop, names: &[String]) -> Result<String, Error> {
+    /// How `stop` is told of a sending.
+    fn item(&self, name: &str) -> String {
+        match self.known().get(name) {
+            Some(Known::Unrun) => format!("{name} unrun"),
+            Some(Known::Group(group)) => format!("{name} group {group}"),
+            Some(Known::Ran | Known::Doubted) | None => format!("{name} any"),
+        }
+    }
+
+    async fn stop(&self, why: Stop, items: Vec<String>) -> Result<String, Error> {
         let mut arguments = vec![why.word(), self.state.as_str(), self.mark()];
-        arguments.extend(names.iter().map(String::as_str));
+        arguments.extend(items.iter().map(String::as_str));
         let script = concat!(
             include_str!("scripts/files.sh"),
             include_str!("scripts/mark.sh"),
             include_str!("scripts/alive.sh"),
             include_str!("scripts/stop.sh")
         );
-        let said = stop::at(Write::Stop, self.urgent(script, &arguments)).await?;
-        if said.trim() == "changed" {
-            return Err(Error::Changed);
-        }
-        Ok(said)
+        Ok(stop::at(Write::Stop, self.urgent(script, &arguments)).await?)
     }
 
     /// The action `signal`. The inner result is the action's end.
@@ -494,8 +573,20 @@ impl Computer {
         if !keys.iter().all(|key| is_key(key)) {
             return Err(Error::Invalid("a repeat key is not one"));
         }
+        let groups: Vec<String> = self
+            .known()
+            .iter()
+            .filter_map(|(name, known)| match known {
+                Known::Group(group) => Some((key_of(name), group)),
+                _ => None,
+            })
+            .filter(|(key, _)| keys.contains(key))
+            .map(|(key, group)| format!("{key} {group}"))
+            .collect();
         let mut arguments = vec![self.state.as_str(), self.mark()];
         arguments.extend(keys);
+        arguments.push("/");
+        arguments.extend(groups.iter().map(String::as_str));
         let script = concat!(
             include_str!("scripts/files.sh"),
             include_str!("scripts/mark.sh"),
@@ -508,8 +599,22 @@ impl Computer {
             return Err(Error::Changed);
         }
         let left = said.lines().filter_map(|line| line.strip_prefix("left "));
-        Ok(left.filter(|key| is_key(key)).map(str::to_owned).collect())
+        let left: HashSet<&str> = left.filter(|key| is_key(key)).collect();
+        self.known().retain(|name, _| {
+            let key = key_of(name);
+            !keys.contains(&key) || left.contains(key)
+        });
+        Ok(left.into_iter().map(str::to_owned).collect())
     }
+}
+
+/// The name of a sending's folder.
+fn name(sending: Sending<'_>) -> String {
+    format!("{}.{}", sending.key, sending.number)
+}
+
+fn key_of(name: &str) -> &str {
+    name.rsplit_once('.').map_or(name, |(key, _)| key)
 }
 
 /// The environment as `name=value` arguments of `env`.

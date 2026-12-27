@@ -46,6 +46,16 @@ fn script(script: &str) -> Start {
     }
 }
 
+/// A second connection to the same computer, which knows nothing of the first one's commands.
+async fn started_again(unit: &Unit) -> Result<Computer, Box<dyn Error>> {
+    Ok(Computer::connect(&Settings {
+        endpoint: fake_node::start(unit.folder.path()).await?,
+        folder: None,
+        state: Some(format!("{}/.adam", unit.folder.path().display())),
+    })
+    .await?)
+}
+
 /// Follows to the end and gives the output.
 async fn ended(unit: &Unit, sending: Sending<'_>) -> Result<(String, Outcome), Box<dyn Error>> {
     let mut follow = unit.computer.follow(sending, 0).await?;
@@ -247,7 +257,7 @@ async fn a_halt_ends_every_command() -> Test {
         .start(three, &script("echo up; sleep 30"))
         .await?;
     printed(&unit, three, "up").await?;
-    unit.computer.halt(&[ONE, two]).await?;
+    unit.computer.halt(&[ONE, two], &[]).await?;
     for sending in [ONE, two] {
         let (_, outcome) = ended(&unit, sending).await?;
         assert_eq!(how(&outcome)?, (How::Signal(15), Some(Stop::Halt)));
@@ -473,10 +483,14 @@ async fn a_stop_reaches_a_command_whose_supervisor_is_gone() -> Test {
         tokio::time::sleep(Duration::from_millis(1500)).await;
         let [group, began, boot] = process(&folder, "pgid")?;
 
-        // A number whose process started at another time is someone else's.
+        // A number whose process started at another time is someone else's. Asked of a connection
+        // that was not there at the start, which has only the file to go by.
         if number == 1 {
             std::fs::write(folder.join("pgid"), format!("{group} 1 {boot}\n"))?;
-            let cancelled = unit.computer.cancel(sending, Stop::Cancel).await?;
+            let cancelled = started_again(&unit)
+                .await?
+                .cancel(sending, Stop::Cancel)
+                .await?;
             assert_eq!(cancelled, Cancelled::Unseen);
             assert!(kill("0", &format!("-{group}"))?);
             std::fs::write(folder.join("pgid"), format!("{group} {began} {boot}\n"))?;
@@ -498,7 +512,7 @@ async fn nothing_is_done_where_another_memory_is() -> Test {
     let start = unit.computer.start(ONE, &script("true")).await;
     let ask = unit.computer.ask(ONE).await;
     let cancel = unit.computer.cancel(ONE, Stop::Cancel).await;
-    let halt = unit.computer.halt(&[ONE]).await;
+    let halt = unit.computer.halt(&[ONE], &[]).await;
 
     assert!(matches!(start, Err(CommandError::Changed)), "{start:?}");
     assert!(matches!(ask, Err(CommandError::Changed)), "{ask:?}");
@@ -763,4 +777,40 @@ async fn a_count_of_bytes_that_is_no_number_makes_up_no_output() -> Test {
         assert!(output < 100, "{output}");
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn a_name_without_a_folder_is_not_confirmed_by_a_connection_that_did_not_start_it() -> Test {
+    let unit = unit().await?;
+    let asked = Sending {
+        key: "k-2",
+        number: 1,
+    };
+    let again = started_again(&unit).await?;
+    assert_eq!(again.ask(asked).await?, Open::NotStarted);
+
+    // One that was asked about, and one that was never heard of.
+    let unconfirmed = again.halt(&[asked], &[ONE]).await?;
+    let own = unit.computer.halt(&[ONE], &[]).await?;
+
+    assert_eq!(unconfirmed, ["k-2.1", "k-1.1"]);
+    assert_eq!(own, Vec::<String>::new());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_command_whose_folder_is_gone_is_stopped_by_the_connection_that_started_it() -> Test {
+    let unit = unit().await?;
+    unit.computer
+        .start(ONE, &script("echo up; sleep 30"))
+        .await?;
+    printed(&unit, ONE, "up").await?;
+    let folder = unit.folder.path().join(".adam/commands/k-1.1");
+    let [group, ..] = process(&folder, "pgid")?;
+    std::fs::remove_dir_all(unit.folder.path().join(".adam"))?;
+
+    let halted = unit.computer.halt(&[ONE], &[]).await;
+
+    assert!(matches!(halted, Err(CommandError::Changed)), "{halted:?}");
+    gone(&group).await
 }

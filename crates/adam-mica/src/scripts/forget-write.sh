@@ -4,6 +4,6 @@ check_mark "$1" "$2"
 if [ -e "$3" ] || [ -L "$3" ]; then
     path=$(bytes "$3" 0 4096)
     # Only what a write of this key makes, whatever the note says.
-    case $path in /*/.adam-"$4".tmp) rm -f -- "$path" ;; esac
+    case $path in /.adam-"$4".tmp | /*/.adam-"$4".tmp) rm -f -- "$path" ;; esac
     rm -rf -- "$3"
 fi

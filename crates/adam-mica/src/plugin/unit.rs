@@ -553,11 +553,12 @@ impl Shared {
 
     /// Tells every command of `sendings` to stop, all in one `exec`. A computer that is away is not
     /// waited for: the core cancels what still runs when it is back.
-    async fn halt(self: Arc<Self>, sendings: Vec<Key>, epoch: u64) {
+    async fn halt(self: Arc<Self>, running: Vec<Key>, ended: Vec<Key>, epoch: u64) {
         let shared = Arc::clone(&self);
         let stop = tokio::spawn(async move {
-            let sendings: Vec<Sending<'_>> = sendings.iter().map(sending).collect();
-            shared.computer.halt(&sendings).await
+            let running: Vec<Sending<'_>> = running.iter().map(sending).collect();
+            let ended: Vec<Sending<'_>> = ended.iter().map(sending).collect();
+            shared.computer.halt(&running, &ended).await
         });
         // One that is slow goes on by itself: it names only what ran at the halt.
         match tokio::time::timeout(HALT_WITHIN, stop).await {
@@ -570,10 +571,14 @@ impl Shared {
                     _ => return,
                 }
             }
-            // `HaltDone` cannot name them, so it is not sent: it would say all were told.
-            Ok(Ok(Ok(stuck))) if !stuck.is_empty() => {
-                eprintln!("adam-mica: no signal reaches {}", stuck.join(", "));
-                return;
+            // `HaltDone` cannot name them yet, and is sent all the same: without it the core kills the
+            // plugin, and what it knows of its commands goes with it. These are what
+            // `UnconfirmedStop` will carry (#77).
+            Ok(Ok(Ok(unconfirmed))) if !unconfirmed.is_empty() => {
+                eprintln!(
+                    "adam-mica: not confirmed stopped: {}",
+                    unconfirmed.join(", ")
+                );
             }
             _ => {}
         }
@@ -646,16 +651,19 @@ struct Served {
 impl Served {
     /// Whether the answer comes later, from the task that was started.
     fn halt(&self, epoch: u64) -> bool {
-        let mut sendings: BTreeSet<Key> = lock(&self.shared.live).keys().cloned().collect();
-        sendings.extend(lock(&self.shared.left).iter().cloned());
-        let sendings: Vec<Key> = sendings.into_iter().collect();
-        for key in &sendings {
+        let running: Vec<Key> = lock(&self.shared.live).keys().cloned().collect();
+        let ended: Vec<Key> = lock(&self.shared.left)
+            .iter()
+            .filter(|key| !running.contains(key))
+            .cloned()
+            .collect();
+        for key in running.iter().chain(&ended) {
             self.shared.set_stop(key.clone(), Stop::Halt);
         }
-        if sendings.is_empty() || self.shared.away() {
+        if (running.is_empty() && ended.is_empty()) || self.shared.away() {
             return false;
         }
-        tokio::spawn(Arc::clone(&self.shared).halt(sendings, epoch));
+        tokio::spawn(Arc::clone(&self.shared).halt(running, ended, epoch));
         true
     }
 
@@ -777,7 +785,7 @@ impl Served {
     async fn back(
         &mut self,
         session: &mut Session,
-        computer: Computer,
+        mut computer: Computer,
     ) -> Result<(), SessionError> {
         if computer.mark() == self.shared.computer.mark() {
             self.shared.changed.store(false, Ordering::SeqCst);
@@ -791,6 +799,7 @@ impl Served {
             return Ok(());
         }
         let old = &self.shared;
+        computer.keep_known(&old.computer);
         old.dead.store(true, Ordering::SeqCst);
         old.watch(Watch::Stop);
         let shared = Shared::new(

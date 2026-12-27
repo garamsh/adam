@@ -24,4 +24,12 @@ fi
 sync "$d" "${d%/*}"
 setsid -f sh -c "$supervisor" adam-supervisor "$d" "$folder" "$max" "$shell" \
     </dev/null >/dev/null 2>&1
-echo started
+# The command waits for `go`, so that its group is read before it can remove anything.
+n=0
+while [ ! -e "$d/pgid" ] && [ ! -e "$d/status" ] && [ "$n" -lt 250 ]; do
+    sleep 0.02
+    n=$((n + 1))
+done
+group=$(first "$d/pgid")
+ln -sT go "$d/go" 2>/dev/null
+echo "started $group"

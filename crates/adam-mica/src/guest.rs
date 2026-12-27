@@ -288,6 +288,17 @@ impl Words {
     }
 }
 
+/// The words that name a command's group: its number, when its first process began, and the boot
+/// id. `None` for anything else, since the group is signalled.
+pub(crate) fn group(said: &str) -> Option<String> {
+    let mut words = said.split_whitespace();
+    let (number, began, boot) = (words.next()?, words.next()?, words.next()?);
+    let digits = |word: &str| word.len() <= 20 && word.bytes().all(|b| b.is_ascii_digit());
+    let boot_id = boot.len() == 36 && boot.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+    let group = !number.starts_with('0') && number != "1" && digits(number) && digits(began);
+    (words.next().is_none() && group && boot_id).then(|| format!("{number} {began} {boot}"))
+}
+
 #[cfg(test)]
 mod tests {
     use adam_contract::command::v1alpha1::start_end::How;

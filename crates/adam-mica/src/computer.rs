@@ -1,10 +1,13 @@
 //! One computer the connection reaches.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest as _, Sha256};
 
 use crate::api::{ApiError, Endpoint, Exec, Finished, NodeApi};
+use crate::command::Known;
 use crate::guest::{self, clip};
 use crate::stop::{self, Write};
 
@@ -44,6 +47,8 @@ pub struct Computer {
     within: Option<String>,
     shell: String,
     mark: String,
+    /// What this connection knows of each sending, beyond the files, which a command can remove.
+    pub(crate) known: Arc<Mutex<HashMap<String, Known>>>,
 }
 
 impl Computer {
@@ -75,6 +80,7 @@ impl Computer {
             within: settings.folder.clone(),
             shell: found.shell,
             mark: found.mark,
+            known: Arc::default(),
         })
     }
 
