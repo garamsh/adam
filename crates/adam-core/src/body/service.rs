@@ -13,12 +13,12 @@ use adam_contract::body::v1alpha1::{
 };
 use adam_contract::kind::Package;
 use adam_sdk::session::CONTRACT;
-use tokio::sync::{Semaphore, mpsc};
+use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio_stream::Stream;
-use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status};
 
-use super::events::{self, WAITING_EVENTS};
+use super::events;
+use super::listen::Busy;
 use super::spec;
 use crate::host::{Answer, Call, Failed, Host};
 
@@ -33,12 +33,19 @@ const MAX_TEXT: usize = 1 << 20;
 const MAX_ATTACHMENTS: usize = 64;
 const MAX_ATTACHED: usize = 8 << 20;
 const MAX_LABEL: usize = 256;
+const MAX_SOURCE: usize = 256;
+/// Most bytes of the sentence of a halt or a cancel. A longer one of a halt is cut: no halt is
+/// refused for it.
+const MAX_REASON: usize = 4 << 10;
 
 pub(super) struct Service {
     dir: PathBuf,
     host: Host,
     readers: Arc<Semaphore>,
     calls: Semaphore,
+    events: Arc<events::Shared>,
+    /// One spec is checked at a time.
+    checks: Semaphore,
 }
 
 impl Service {
@@ -48,6 +55,8 @@ impl Service {
             host,
             readers: Arc::new(Semaphore::new(READERS)),
             calls: Semaphore::new(CALLS),
+            events: Arc::default(),
+            checks: Semaphore::new(1),
         }
     }
 
@@ -56,11 +65,15 @@ impl Service {
     where
         T: Send,
     {
-        let _place = self
-            .calls
-            .try_acquire()
-            .map_err(|_| Status::unavailable("too many calls wait for the core"))?;
+        let _place = self.place()?;
         self.host.call(call).await.map_err(status_of)
+    }
+
+    /// A place among the calls that wait.
+    fn place(&self) -> Result<SemaphorePermit<'_>, Status> {
+        self.calls
+            .try_acquire()
+            .map_err(|_| Status::unavailable("too many calls wait for the core"))
     }
 }
 
@@ -84,6 +97,11 @@ fn check_key(key: &str) -> Result<(), Status> {
 
 fn check_said(request: &SayRequest) -> Result<(), Status> {
     check_key(&request.key)?;
+    if request.source.len() > MAX_SOURCE {
+        return Err(Status::invalid_argument(
+            "the source has more than 256 bytes",
+        ));
+    }
     let Some(heard) = &request.heard else {
         return Ok(());
     };
@@ -110,8 +128,9 @@ fn check_said(request: &SayRequest) -> Result<(), Status> {
 impl BodyService for Service {
     async fn get_info(
         &self,
-        _: Request<GetInfoRequest>,
+        request: Request<GetInfoRequest>,
     ) -> Result<Response<GetInfoResponse>, Status> {
+        let _busy = Busy::of(&request);
         let mut kinds: Vec<_> = Package::common()
             .map_err(|error| Status::internal(error.to_string()))?
             .into_iter()
@@ -130,22 +149,35 @@ impl BodyService for Service {
         &self,
         request: Request<ConfigureRequest>,
     ) -> Result<Response<ConfigureResponse>, Status> {
+        let _busy = Busy::of(&request);
         let ConfigureRequest { spec, replaces } = request.into_inner();
         if spec.len() > MAX_SPEC {
             return Err(Status::invalid_argument("the spec has more than 8 MiB"));
         }
-        spec::check(&spec, &self.dir).map_err(Status::invalid_argument)?;
+        let _place = self.place()?;
+        let checked = {
+            let _one = self.checks.acquire().await;
+            let (bytes, body) = (spec.clone(), self.dir.clone());
+            // Off the core's thread: a large spec takes long to read.
+            tokio::task::spawn_blocking(move || spec::check(&bytes, &body)).await
+        };
+        checked
+            .map_err(|error| Status::internal(error.to_string()))?
+            .map_err(Status::invalid_argument)?;
         let revision = self
-            .ask(|answer| Call::Configure {
+            .host
+            .call(|answer| Call::Configure {
                 spec,
                 replaces,
                 answer,
             })
-            .await?;
+            .await
+            .map_err(status_of)?;
         Ok(Response::new(ConfigureResponse { revision }))
     }
 
     async fn say(&self, request: Request<SayRequest>) -> Result<Response<SayResponse>, Status> {
+        let _busy = Busy::of(&request);
         let request = request.into_inner();
         check_said(&request)?;
         let input = self.ask(|answer| Call::Say { request, answer }).await?;
@@ -156,14 +188,20 @@ impl BodyService for Service {
         &self,
         request: Request<CancelRequest>,
     ) -> Result<Response<CancelResponse>, Status> {
+        let _busy = Busy::of(&request);
         let request = request.into_inner();
         check_key(&request.key)?;
+        if request.reason.len() > MAX_REASON {
+            return Err(Status::invalid_argument("the reason has more than 4 KiB"));
+        }
         let input = self.ask(|answer| Call::Cancel { request, answer }).await?;
         Ok(Response::new(CancelResponse { input }))
     }
 
     async fn halt(&self, request: Request<HaltRequest>) -> Result<Response<HaltResponse>, Status> {
-        let reason = request.into_inner().reason;
+        let _busy = Busy::of(&request);
+        let mut reason = request.into_inner().reason;
+        reason.truncate(reason.floor_char_boundary(MAX_REASON));
         let number = self.host.halt(reason).await.map_err(status_of)?;
         Ok(Response::new(HaltResponse { number }))
     }
@@ -172,6 +210,7 @@ impl BodyService for Service {
         &self,
         request: Request<ResumeRequest>,
     ) -> Result<Response<ResumeResponse>, Status> {
+        let _busy = Busy::of(&request);
         let number = request.into_inner().number;
         let halt = self.ask(|answer| Call::Resume { number, answer }).await?;
         Ok(Response::new(ResumeResponse { halt: Some(halt) }))
@@ -184,25 +223,26 @@ impl BodyService for Service {
         &self,
         request: Request<ReadEventsRequest>,
     ) -> Result<Response<Self::ReadEventsStream>, Status> {
+        let busy = Busy::of(&request);
         let ReadEventsRequest { after, types } = request.into_inner();
         let place = Arc::clone(&self.readers)
             .try_acquire_owned()
             .map_err(|_| Status::unavailable("too many read the events"))?;
-        let (stream, messages) = mpsc::channel(WAITING_EVENTS);
-        tokio::spawn(events::follow(
+        let messages = events::follow(
             self.host.clone(),
             after,
             types,
-            stream,
-            place,
-        ));
-        Ok(Response::new(Box::pin(ReceiverStream::new(messages))))
+            Arc::clone(&self.events),
+            (place, busy),
+        );
+        Ok(Response::new(Box::pin(messages)))
     }
 
     async fn get_status(
         &self,
-        _: Request<GetStatusRequest>,
+        request: Request<GetStatusRequest>,
     ) -> Result<Response<GetStatusResponse>, Status> {
+        let _busy = Busy::of(&request);
         let status = self.ask(|answer| Call::Status { answer }).await?;
         Ok(Response::new(GetStatusResponse {
             status: Some(status),

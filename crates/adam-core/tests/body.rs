@@ -12,14 +12,18 @@ use std::time::Duration;
 
 use adam_contract::body::v1alpha1::body_service_client::BodyServiceClient;
 use adam_contract::body::v1alpha1::{
-    ConfigureRequest, Event, GetStatusRequest, HaltRequest, ReadEventsRequest, SayRequest,
-    Status as BodyStatus, read_events_response::Message,
+    CancelRequest, ConfigureRequest, Event, GetStatusRequest, HaltRequest, Plugin,
+    ReadEventsRequest, Route, SayRequest, Spec, Status as BodyStatus, plugin,
+    read_events_response::Message,
 };
-use adam_contract::text::v1alpha1::Heard;
+use adam_contract::core::v1alpha1::{Box as Contents, Folder, Program, Secret};
+use adam_contract::text::v1alpha1::{Attachment, Heard};
 use adam_core::body::{Serving, serve};
 use adam_core::host::{self, Call, Events, Failed, Found, Inbox};
 use hyper_util::rt::TokioIo;
+use prost::Message as _;
 use tempfile::TempDir;
+use tokio::io::AsyncReadExt;
 use tokio::net::UnixStream;
 use tokio::time::timeout;
 use tonic::Code;
@@ -407,4 +411,321 @@ async fn a_request_that_is_too_large_does_not_reach_the_core() {
         .unwrap();
     assert!(asked.answer.send(Ok(1)).is_ok());
     timeout(WITHIN, taken).await.unwrap().unwrap().unwrap();
+}
+
+fn secret(plugin: usize, at: usize) -> Secret {
+    Secret {
+        name: format!("secret-{at}"),
+        placeholder: format!("placeholder-{plugin:04}-{at:04}"),
+        ..Secret::default()
+    }
+}
+
+fn plugin(name: &str, role: plugin::Role, contents: Contents) -> Plugin {
+    Plugin {
+        name: name.to_owned(),
+        program: Some(Program {
+            path: "/bin/true".to_owned(),
+            digest: vec![0; 32].into(),
+            ..Program::default()
+        }),
+        r#box: Some(contents),
+        role: Some(role),
+        ..Plugin::default()
+    }
+}
+
+/// A spec with a brain and `connections` connections, each with `secrets` secrets in its box.
+fn spec(connections: usize, secrets: usize) -> Spec {
+    let brain = plugin::Role::Brain(Default::default());
+    let mut spec = Spec {
+        name: "body".to_owned(),
+        plugins: vec![plugin("mind", brain, Contents::default())],
+        ..Spec::default()
+    };
+    for number in 0..connections {
+        let name = format!("desk-{number}");
+        let contents = Contents {
+            secrets: (0..secrets).map(|at| secret(number, at)).collect(),
+            ..Contents::default()
+        };
+        let role = plugin::Role::Connection(Default::default());
+        spec.plugins.push(plugin(&name, role, contents));
+        spec.routes.push(Route {
+            connection: name,
+            brain: "mind".to_owned(),
+            ..Route::default()
+        });
+    }
+    spec
+}
+
+fn configure(spec: &Spec) -> ConfigureRequest {
+    ConfigureRequest {
+        spec: spec.encode_to_vec().into(),
+        replaces: 0,
+    }
+}
+
+async fn halted(body: &mut Body) {
+    let mut host = body.host().await;
+    let caller = tokio::spawn(async move { host.halt(HaltRequest::default()).await });
+    let halt = timeout(WITHIN, body.core.halts.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(halt.answer.send(Ok(1)).is_ok());
+    timeout(WITHIN, caller).await.unwrap().unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_halt_is_answered_while_a_spec_at_the_limits_is_checked() {
+    let mut body = Body::new(Log::new(1, 0));
+    let mut host = body.host().await;
+    let request = configure(&spec(63, 64));
+    let configured = tokio::spawn(async move { host.configure(request).await });
+
+    halted(&mut body).await;
+
+    let asked = timeout(WITHIN, body.core.calls.recv()).await.unwrap();
+    let Some(Call::Configure { answer, .. }) = asked else {
+        panic!("the spec at the limits does not reach the core");
+    };
+    assert!(answer.send(Ok(1)).is_ok());
+    timeout(WITHIN, configured).await.unwrap().unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_spec_that_does_not_hold_is_refused_before_the_core() {
+    let body = Body::new(Log::new(1, 0));
+    let mut host = body.host().await;
+    let inside = body.folder.path().display().to_string();
+    let mut opens_the_body = spec(1, 0);
+    opens_the_body.plugins[1].r#box = Some(Contents {
+        folders: vec![Folder {
+            source: inside,
+            target: "/work".to_owned(),
+            ..Folder::default()
+        }],
+        ..Contents::default()
+    });
+    let mut private = spec(1, 0);
+    private.plugins[1].r#box = Some(Contents {
+        private_hosts: vec!["inner:80".to_owned()],
+        ..Contents::default()
+    });
+
+    for (spec, said) in [
+        (opens_the_body, "holds the body's folder"),
+        (private, "private_hosts[0] is not one of the hosts"),
+        (spec(64, 0), "plugins: more than 64"),
+        (spec(1, 65), "the secrets of a box: more than 64"),
+    ] {
+        let refused = timeout(WITHIN, host.configure(configure(&spec)))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(refused.code(), Code::InvalidArgument);
+        assert!(refused.message().contains(said), "{}", refused.message());
+    }
+
+    assert_eq!(body.core.calls.len(), 0);
+}
+
+#[tokio::test]
+async fn a_refusal_of_much_that_is_wrong_is_cut_and_says_how_much_more() {
+    let body = Body::new(Log::new(1, 0));
+    let mut host = body.host().await;
+    let mut wrong = spec(63, 64);
+    for plugin in &mut wrong.plugins {
+        for secret in &mut plugin.r#box.as_mut().unwrap().secrets {
+            secret.placeholder.clear();
+        }
+    }
+
+    let refused = timeout(WITHIN, host.configure(configure(&wrong)))
+        .await
+        .unwrap()
+        .unwrap_err();
+
+    assert_eq!(refused.code(), Code::InvalidArgument);
+    assert!(refused.message().len() < 5 << 10);
+    assert!(
+        refused.message().ends_with(" more"),
+        "{}",
+        refused.message()
+    );
+}
+
+fn heard(change: impl FnOnce(&mut Heard)) -> SayRequest {
+    let mut request = say("k");
+    change(request.heard.as_mut().unwrap());
+    request
+}
+
+#[tokio::test]
+async fn a_say_or_a_cancel_over_a_limit_does_not_reach_the_core() {
+    let mut body = Body::new(Log::new(1, 0));
+    let mut host = body.host().await;
+    let attachment = |name: usize, data: usize| Attachment {
+        name: "n".repeat(name),
+        data: vec![0; data].into(),
+        ..Attachment::default()
+    };
+    let mut long_source = say("k");
+    long_source.source = "s".repeat(257);
+    for request in [
+        long_source.clone(),
+        heard(|heard| heard.text = "t".repeat((1 << 20) + 1)),
+        heard(|heard| heard.attachments = vec![attachment(1, 0); 65]),
+        heard(|heard| heard.attachments = vec![attachment(1, (4 << 20) + 1); 2]),
+        heard(|heard| heard.attachments = vec![attachment(257, 0)]),
+    ] {
+        let refused = timeout(WITHIN, host.say(request))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(refused.code(), Code::InvalidArgument);
+    }
+    for request in [
+        CancelRequest::default(),
+        CancelRequest {
+            key: "k".to_owned(),
+            reason: "r".repeat(4097),
+            ..CancelRequest::default()
+        },
+    ] {
+        let refused = timeout(WITHIN, host.cancel(request))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(refused.code(), Code::InvalidArgument);
+    }
+    assert_eq!(body.core.calls.len(), 0);
+
+    // At the limit it is taken.
+    long_source.source.pop();
+    let said = tokio::spawn(async move { host.say(long_source).await });
+    let asked = timeout(WITHIN, body.core.calls.recv()).await.unwrap();
+    let Some(Call::Say { answer, .. }) = asked else {
+        panic!("the core is not asked");
+    };
+    assert!(answer.send(Ok(1)).is_ok());
+    timeout(WITHIN, said).await.unwrap().unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_long_reason_of_a_halt_is_cut_between_its_letters() {
+    let mut body = Body::new(Log::new(1, 0));
+    let mut host = body.host().await;
+    let reason = format!("{}\u{e9}tail", "a".repeat(4095));
+    let caller = tokio::spawn(async move { host.halt(HaltRequest { reason }).await });
+
+    let halt = timeout(WITHIN, body.core.halts.recv())
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(halt.reason, "a".repeat(4095));
+    assert!(halt.answer.send(Ok(1)).is_ok());
+    timeout(WITHIN, caller).await.unwrap().unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_host_that_asks_for_types_gets_only_their_events() {
+    let body = Body::new(Log::new(1, 6));
+    let request = ReadEventsRequest {
+        after: 0,
+        types: vec!["said".to_owned()],
+    };
+    let mut stream = body
+        .host()
+        .await
+        .read_events(request)
+        .await
+        .unwrap()
+        .into_inner();
+
+    for id in [2, 4, 6] {
+        let next = timeout(WITHIN, stream.message()).await.unwrap().unwrap();
+        let Some(Message::Event(event)) = next.unwrap().message else {
+            panic!("no event");
+        };
+        assert_eq!(event.id, id);
+    }
+}
+
+#[tokio::test]
+async fn a_file_that_is_no_socket_is_left_and_nothing_is_served() {
+    let folder = TempDir::new().unwrap();
+    let path = folder.path().join("body.sock");
+    std::fs::write(&path, "kept").unwrap();
+
+    let (host, _core) = host::channel(Log::new(1, 0));
+    assert!(serve(folder.path(), host).is_err());
+
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept");
+}
+
+/// Reads until the other end closes the connection.
+async fn closed(stream: &mut UnixStream) {
+    let mut said = Vec::new();
+    // A connection that was closed may also end with an error.
+    drop(
+        timeout(WITHIN, stream.read_to_end(&mut said))
+            .await
+            .unwrap(),
+    );
+}
+
+#[tokio::test]
+async fn the_end_of_the_serving_ends_the_connections() {
+    let body = Body::new(Log::new(1, 0));
+    let path = body.socket();
+    let mut open = UnixStream::connect(&path).await.unwrap();
+    let Body {
+        _serving,
+        folder,
+        core,
+    } = body;
+
+    drop(_serving);
+
+    closed(&mut open).await;
+    timeout(WITHIN, async {
+        while UnixStream::connect(&path).await.is_ok() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    drop((folder, core));
+}
+
+/// Connections that the server holds at once.
+const CONNECTIONS: usize = 256;
+
+#[tokio::test]
+async fn past_the_most_connections_a_new_one_still_halts_and_those_with_calls_stay() {
+    let log = Log::new(1, 0);
+    let mut body = Body::new(Arc::clone(&log));
+    let mut streams = Vec::new();
+    for _ in 0..READERS {
+        let mut host = body.host().await;
+        let stream = host.read_events(ReadEventsRequest::default()).await;
+        streams.push(stream.unwrap().into_inner());
+    }
+    let mut idle = Vec::new();
+    for _ in 0..CONNECTIONS {
+        idle.push(UnixStream::connect(body.socket()).await.unwrap());
+    }
+
+    halted(&mut body).await;
+
+    // The oldest that no call is on made room.
+    closed(&mut idle[0]).await;
+    log.last.store(1, Ordering::SeqCst);
+    body.core.last_event.send_replace(1);
+    let next = timeout(WITHIN, streams[0].message()).await.unwrap();
+    assert!(next.unwrap().is_some());
 }

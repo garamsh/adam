@@ -22,13 +22,63 @@ pub(super) fn check(bytes: &[u8], body: &Path) -> Result<(), String> {
         field.push_str(" is not known");
     }
     let spec = Spec::decode(bytes).map_err(|error| error.to_string())?;
+    if let Some(many) = too_many(&spec) {
+        return Err(many);
+    }
     let mut look = Look { body, wrong };
     look.spec(&spec);
     if look.wrong.is_empty() {
         Ok(())
     } else {
-        Err(look.wrong.join("; "))
+        Err(told(&look.wrong))
     }
+}
+
+/// Most bytes of what is wrong in a refusal; a longer one does not reach every caller.
+const MAX_TOLD: usize = 4 << 10;
+
+/// What is wrong, as much as fits, and how much more there is.
+fn told(wrong: &[String]) -> String {
+    let mut told = String::new();
+    for (at, one) in wrong.iter().enumerate() {
+        if told.len() + one.len() > MAX_TOLD {
+            return format!("{told}and {} more", wrong.len() - at);
+        }
+        told.push_str(one);
+        if at + 1 < wrong.len() {
+            told.push_str("; ");
+        }
+    }
+    told
+}
+
+/// Most plugins of a spec, routes (one for each plugin and one for the host), kinds of its own,
+/// and secrets of one box.
+const MAX_PLUGINS: usize = 64;
+const MAX_ROUTES: usize = MAX_PLUGINS + 1;
+const MAX_KINDS: usize = 64;
+const MAX_SECRETS: usize = 64;
+
+/// The field that has more than a spec may have. It is looked at before all else, which takes
+/// longer the more there is.
+fn too_many(spec: &Spec) -> Option<String> {
+    let boxes = spec.plugins.iter().flat_map(|plugin| {
+        let commands = match &plugin.role {
+            Some(Role::Connection(connection)) => connection.command_box.as_ref(),
+            _ => None,
+        };
+        plugin.r#box.iter().chain(commands)
+    });
+    let secrets = boxes.map(|contents| contents.secrets.len()).max();
+    [
+        ("plugins", spec.plugins.len(), MAX_PLUGINS),
+        ("routes", spec.routes.len(), MAX_ROUTES),
+        ("kinds", spec.kinds.len(), MAX_KINDS),
+        ("the secrets of a box", secrets.unwrap_or(0), MAX_SECRETS),
+    ]
+    .into_iter()
+    .find(|(_, has, most)| has > most)
+    .map(|(field, _, most)| format!("{field}: more than {most}"))
 }
 
 struct Look<'a> {
@@ -193,20 +243,22 @@ impl Look<'_> {
             Some(Role::Brain(brain)) => brain.key.as_str(),
             _ => "",
         };
-        let is_secret = spec.plugins.iter().any(|other| {
-            let commands = match &other.role {
-                Some(Role::Connection(connection)) => connection.command_box.as_ref(),
-                _ => None,
-            };
-            other
-                .r#box
-                .iter()
-                .chain(commands)
-                .flat_map(|contents| &contents.secrets)
-                .any(|secret| secret.name == key)
-        });
+        let is_secret = || {
+            spec.plugins.iter().any(|other| {
+                let commands = match &other.role {
+                    Some(Role::Connection(connection)) => connection.command_box.as_ref(),
+                    _ => None,
+                };
+                other
+                    .r#box
+                    .iter()
+                    .chain(commands)
+                    .flat_map(|contents| &contents.secrets)
+                    .any(|secret| secret.name == key)
+            })
+        };
         self.must(
-            key.is_empty() || !is_secret,
+            key.is_empty() || !is_secret(),
             &format!("{field}.brain.key"),
             "is the name of a secret",
         );
@@ -261,6 +313,14 @@ impl Look<'_> {
                 "is not `<host>:<port>`",
             );
         }
+        let hosts: BTreeSet<&str> = contents.hosts.iter().map(String::as_str).collect();
+        for (at, host) in contents.private_hosts.iter().enumerate() {
+            self.must(
+                hosts.contains(host.as_str()) && !host.contains('*'),
+                &format!("{field}.private_hosts[{at}]"),
+                "is not one of the hosts, named in full",
+            );
+        }
         for (at, secret) in contents.secrets.iter().enumerate() {
             let field = format!("{field}.secrets[{at}]");
             self.must(
@@ -272,7 +332,7 @@ impl Look<'_> {
                 secret
                     .hosts
                     .iter()
-                    .all(|host| contents.hosts.contains(host)),
+                    .all(|host| hosts.contains(host.as_str())),
                 &format!("{field}.hosts"),
                 "has one that the box may not reach",
             );
@@ -296,7 +356,7 @@ impl Look<'_> {
         }
         let path = Path::new(source);
         self.must(path.is_absolute(), field, "is not an absolute path");
-        // What is not there yet cannot be a link into the body's folder.
+        // What is not there yet is taken as written; the launcher resolves it again at each start.
         let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
         let all = self.body.parent().unwrap_or(self.body);
         self.must(

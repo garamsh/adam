@@ -114,7 +114,7 @@ message SayRequest {
   // Name of the brain. May be empty when the body has one.
   string brain = 2;
   // Who it comes from: `person`, `garam`, `web` or another word of the host. The spec says which of
-  // them are trusted.
+  // them are trusted. At most 256 bytes.
   string source = 3;
   // What is said.
   adam.text.v1alpha1.Heard heard = 4;
@@ -132,7 +132,7 @@ message CancelRequest {
   string key = 1;
   // As in SayRequest.
   string brain = 2;
-  // One plain sentence for the brain. May be empty.
+  // One plain sentence for the brain. May be empty. At most 4 KiB.
   string reason = 3;
 }
 
@@ -144,7 +144,7 @@ message CancelResponse {
 
 // Halts the body.
 message HaltRequest {
-  // One plain sentence. May be empty.
+  // One plain sentence. May be empty. What is more than 4 KiB is cut off: no halt is refused for it.
   string reason = 1;
 }
 

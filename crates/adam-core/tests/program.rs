@@ -172,6 +172,30 @@ async fn a_plugin_that_breaks_the_contract_is_refused_or_ended() {
 }
 
 #[tokio::test]
+async fn a_plugin_that_sends_what_its_role_does_not_send_is_ended() {
+    let mut body = Body::new(&spec());
+    body.start();
+    let mut launcher = body.launcher().await;
+    let [brain, _voice] = launcher.start_both().await;
+    let mut brain = Plug::new(brain);
+    brain
+        .say(plugin_to_core::Message::Hello(hello(Role::Brain)))
+        .await;
+    let Some(core_to_plugin::Message::Welcome(_)) = brain.hear().await else {
+        panic!("expected a welcome");
+    };
+
+    let reach = plugin_to_core::Message::UnitReach(Default::default());
+    brain.say(reach).await;
+
+    // At once: one that answers no ping is ended too, but only later.
+    let end = tokio::time::timeout(Duration::from_secs(5), launcher.end())
+        .await
+        .unwrap();
+    assert_eq!(end.instance, brain.instance);
+}
+
+#[tokio::test]
 async fn what_the_launcher_ended_meanwhile_is_started_again() {
     let mut body = Body::new(&spec());
     body.start();

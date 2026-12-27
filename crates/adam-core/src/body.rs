@@ -38,7 +38,7 @@ pub fn serve(dir: &Path, host: Host) -> io::Result<Serving> {
     let service = BodyServiceServer::new(service::Service::new(dir, host))
         .max_decoding_message_size(MAX_MESSAGE)
         .max_encoding_message_size(MAX_MESSAGE);
-    Ok(Serving(tokio::spawn(async move {
+    let server = tokio::spawn(async move {
         let served = Server::builder()
             .add_service(service)
             .serve_with_incoming(incoming)
@@ -46,5 +46,6 @@ pub fn serve(dir: &Path, host: Host) -> io::Result<Serving> {
         if let Err(error) = served {
             eprintln!("body.sock is not served: {error}");
         }
-    })))
+    });
+    Ok(Serving(server))
 }

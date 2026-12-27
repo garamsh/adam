@@ -328,7 +328,7 @@ type SayRequest struct {
 	// Name of the brain. May be empty when the body has one.
 	Brain string `protobuf:"bytes,2,opt,name=brain,proto3" json:"brain,omitempty"`
 	// Who it comes from: `person`, `garam`, `web` or another word of the host. The spec says which of
-	// them are trusted.
+	// them are trusted. At most 256 bytes.
 	Source string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
 	// What is said.
 	Heard         *v1alpha11.Heard `protobuf:"bytes,4,opt,name=heard,proto3" json:"heard,omitempty"`
@@ -447,7 +447,7 @@ type CancelRequest struct {
 	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
 	// As in SayRequest.
 	Brain string `protobuf:"bytes,2,opt,name=brain,proto3" json:"brain,omitempty"`
-	// One plain sentence for the brain. May be empty.
+	// One plain sentence for the brain. May be empty. At most 4 KiB.
 	Reason        string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -553,7 +553,7 @@ func (x *CancelResponse) GetInput() uint64 {
 // Halts the body.
 type HaltRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// One plain sentence. May be empty.
+	// One plain sentence. May be empty. What is more than 4 KiB is cut off: no halt is refused for it.
 	Reason        string `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
