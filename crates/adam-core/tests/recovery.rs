@@ -4,7 +4,7 @@
 // Says to clippy that the helpers here are test code too.
 #![cfg(test)]
 
-#[path = "support/world.rs"]
+#[path = "recovery/world.rs"]
 mod world;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};

@@ -4,9 +4,11 @@
 //! One task owns all of it. What comes from a socket reaches it as an [`Event`], and what it writes
 //! goes into a queue, so it never waits for another program.
 
+mod brain;
 mod launcher;
 mod session;
 mod spec;
+mod units;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::DirBuilder;
@@ -14,14 +16,16 @@ use std::io;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 use std::pin::pin;
+use std::sync::Arc;
 use std::time::Duration;
 
+use adam_contract::kind::PackageError;
 use adam_contract::launcher::v1alpha1::{
     CoreToLauncher, EndPlugin, LauncherToCore, List, StartPlugin, core_to_launcher,
     launcher_to_core,
 };
 use adam_contract::plugin::v1alpha1::{
-    CoreToPlugin, Halt, HaltToPlugin, Hello, HelloRefused, Ping, PluginToCore, Welcome,
+    CoreToPlugin, Halt, HaltToPlugin, Hello, HelloRefused, Ping, PluginToCore, Role, Welcome,
     core_to_plugin, halt_to_core, halt_to_plugin, plugin_to_core,
 };
 use adam_sdk::session::CONTRACT;
@@ -29,11 +33,14 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::devices::Registry;
-use crate::journal::{Journal, JournalError, Options};
+use crate::host::{self, Call, Events, Failed, Found};
+use crate::journal::{Effects, Journal, JournalError, Options};
 use crate::queue::Class;
 use crate::supervise::{self, Do, LOST_AFTER_NS, PING_EVERY_NS};
+use brain::Brain;
 use session::{Came, Session};
 use spec::Wanted;
+use units::Units;
 
 /// How often the core looks at what is due.
 const TICK: Duration = Duration::from_millis(50);
@@ -55,6 +62,9 @@ pub enum RunError {
     /// Its journal failed.
     #[error(transparent)]
     Journal(#[from] JournalError),
+    /// A kind of the spec cannot be read.
+    #[error("a kind cannot be read: {0}")]
+    Kind(#[from] PackageError),
     /// The spec it keeps cannot be read.
     #[error("the spec on the disk cannot be read: {0}")]
     Spec(#[from] prost::DecodeError),
@@ -78,11 +88,14 @@ struct Slot {
     wanted: Wanted,
     watch: supervise::Plugin,
     session: Option<Session>,
+    /// What the present session of a brain holds.
+    brain: Brain,
 }
 
 struct Core {
     journal: Journal,
     registry: Registry,
+    units: Units,
     run_id: String,
     started: Instant,
     plugins: BTreeMap<String, Slot>,
@@ -123,8 +136,17 @@ pub async fn run(dir: &Path, stop: impl Future<Output = ()>) -> Result<(), RunEr
     let mut ticks = tokio::time::interval(TICK);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut give_up = Instant::now();
+    let (host, mut inbox) = host::channel(Arc::new(NoEvents));
+    // The server of the Body contract takes this.
+    drop(host);
     loop {
+        // A halt goes before whatever else waits.
+        while let Ok(halt) = inbox.halts.try_recv() {
+            core.host_halt(halt);
+        }
         tokio::select! {
+            Some(halt) = inbox.halts.recv() => core.host_halt(halt),
+            Some(call) = inbox.calls.recv() => core.host_call(call),
             () = &mut stop, if !core.stopping => {
                 core.stop();
                 give_up = Instant::now() + STOP_WITHIN;
@@ -140,27 +162,52 @@ pub async fn run(dir: &Path, stop: impl Future<Output = ()>) -> Result<(), RunEr
     Ok(())
 }
 
+/// The events while the core keeps none.
+struct NoEvents;
+
+impl Events for NoEvents {
+    fn after(&self, _after: u64, _most: usize) -> Result<Found, Failed> {
+        Err(Failed::Unavailable(
+            "the core keeps no events yet".to_owned(),
+        ))
+    }
+}
+
 impl Core {
+    /// A halt of the host. Nothing is done with it yet: the caller hears that the core cannot.
+    fn host_halt(&mut self, halt: host::Halt) {
+        let none = Failed::Unavailable("the core takes no halt of a host yet".to_owned());
+        // The caller may have gone.
+        let _ = halt.answer.send(Err(none));
+    }
+
+    /// A call of the host. Its answer is dropped, which the caller reads as unavailable.
+    fn host_call(&mut self, call: Call) {
+        drop(call);
+    }
+
     fn new(
         mut journal: Journal,
-        wanted: Vec<Wanted>,
+        spec: spec::Read,
         events: mpsc::Sender<Event>,
     ) -> Result<Self, RunError> {
         let mut bytes = [0; 8];
         getrandom::fill(&mut bytes)?;
         let run_id = format!("{:016x}", u64::from_be_bytes(bytes));
-        let mut registry = Registry::new(BTreeMap::new(), Vec::new());
+        let mut registry = Registry::new(spec.routes.clone(), spec.kinds);
         let halted = journal.halt_state()?.halted.then(|| {
             registry.raise_epochs();
             registry.epoch()
         });
-        let plugins = wanted
+        let plugins = spec
+            .plugins
             .into_iter()
             .map(|wanted| {
                 let watch = supervise::Plugin::new(format!("{run_id}-{}", wanted.name));
                 let slot = Slot {
                     watch,
                     session: None,
+                    brain: Brain::default(),
                     wanted,
                 };
                 (slot.wanted.name.clone(), slot)
@@ -169,6 +216,7 @@ impl Core {
         Ok(Self {
             journal,
             registry,
+            units: Units::new(spec.routes),
             run_id,
             started: Instant::now(),
             plugins,
@@ -188,10 +236,13 @@ impl Core {
         i64::try_from(self.started.elapsed().as_nanos()).unwrap_or(i64::MAX)
     }
 
-    fn ask(&mut self, request: core_to_launcher::Request, files: Vec<std::os::fd::OwnedFd>) {
-        let Some(launcher) = &self.launcher else {
-            return;
-        };
+    /// Sends a request and returns its id, when there is a connection.
+    fn ask(
+        &mut self,
+        request: core_to_launcher::Request,
+        files: Vec<std::os::fd::OwnedFd>,
+    ) -> Option<u64> {
+        let launcher = self.launcher.as_ref()?;
         self.requests += 1;
         let message = CoreToLauncher {
             id: self.requests,
@@ -199,6 +250,7 @@ impl Core {
         };
         // A connection that is gone is told by itself.
         let _ = launcher.send((message, files));
+        Some(self.requests)
     }
 
     fn end_plugin(&mut self, plugin: &str, instance: &str, grace_ms: u32) {
@@ -219,6 +271,7 @@ impl Core {
             eprintln!("`{name}` is ended: {why}");
             slot.session = None;
             self.end_plugin(name, &instance, 0);
+            self.connection_lost(name);
         }
     }
 
@@ -229,6 +282,7 @@ impl Core {
             && slot.watch.ended(instance, now)
         {
             slot.session = None;
+            self.connection_lost(name);
         }
     }
 
@@ -242,12 +296,13 @@ impl Core {
             eprintln!("the launcher does not answer");
         }
         self.hung_told = hung;
+        self.take_out_overdue();
         let names: Vec<String> = self.plugins.keys().cloned().collect();
         for name in names {
             let Some(slot) = self.plugins.get_mut(&name) else {
                 continue;
             };
-            let may_start = self.listed && !self.stopping;
+            let may_start = self.listed && self.units.checked_again() && !self.stopping;
             if slot.watch.instance().is_none() && !may_start {
                 continue;
             }
@@ -257,6 +312,7 @@ impl Core {
                     eprintln!("`{name}` is ended: it hangs");
                     slot.session = None;
                     self.end_plugin(&name, &instance, 0);
+                    self.connection_lost(&name);
                 }
                 Some(Do::Ping { number }) => {
                     if let Some(session) = &slot.session {
@@ -286,6 +342,7 @@ impl Core {
             }
         };
         slot.session = Some(session);
+        slot.brain = Brain::default();
         let wanted = &slot.wanted;
         let request = core_to_launcher::Request::StartPlugin(StartPlugin {
             plugin: name.to_owned(),
@@ -305,6 +362,7 @@ impl Core {
                 self.launcher = Some(requests);
                 self.listed = false;
                 self.launcher_watch.connected();
+                self.check_units_again();
             }
             Event::LauncherDown => {
                 self.launcher = None;
@@ -375,11 +433,10 @@ impl Core {
             Some(launcher_to_core::Message::PluginEnded(end)) => {
                 self.ended(&end.plugin, &end.instance);
             }
-            Some(
-                launcher_to_core::Message::PluginStarted(_)
-                | launcher_to_core::Message::UnitChecked(_),
-            )
-            | None => {}
+            Some(launcher_to_core::Message::UnitChecked(checked)) => {
+                self.unit_checked(message.id, checked);
+            }
+            Some(launcher_to_core::Message::PluginStarted(_)) | None => {}
         }
     }
 
@@ -399,7 +456,25 @@ impl Core {
                 self.give_up_on(name, "its first message is not a hello");
             }
             Some(plugin_to_core::Message::Pong(pong)) => slot.watch.pong(pong.number, now),
-            // The rest has no way yet: actions, units and records.
+            Some(plugin_to_core::Message::RegisterUnit(register))
+                if slot.wanted.role == Role::Connection =>
+            {
+                self.register_unit(name, register);
+            }
+            Some(plugin_to_core::Message::UnitReach(reach))
+                if slot.wanted.role == Role::Connection =>
+            {
+                self.unit_reach(name, &reach);
+            }
+            Some(plugin_to_core::Message::WithdrawUnit(withdraw))
+                if slot.wanted.role == Role::Connection =>
+            {
+                self.withdraw_unit(name, &withdraw.unit);
+            }
+            Some(plugin_to_core::Message::StateWrite(write)) if slot.wanted.role == Role::Brain => {
+                self.state_write(name, write);
+            }
+            // The rest has no way yet: actions, streams and reports.
             _ => {}
         }
     }
@@ -442,6 +517,9 @@ impl Core {
             session.send(Class::Control("hello".to_owned()), to_plugin(welcome));
         }
         self.send_halt(name);
+        if hello.role() == Role::Brain {
+            self.start_brain(name, hello.kinds.clone());
+        }
     }
 
     /// Tells a plugin that runs of the halt in force, if there is one.
@@ -489,12 +567,21 @@ impl Core {
             self.send_halt(&name);
         }
         let now = self.now();
-        if let Err(error) = self.journal.halt(by, reason, now) {
-            // It stays halted. The one that asked gets no answer and asks again.
-            eprintln!("the halt is not on the disk: {error}");
-            return;
+        let effects = match self.journal.halt(by, reason, now) {
+            Ok((_, effects)) => effects,
+            Err(error) => {
+                // It stays halted. The one that asked gets no answer and asks again.
+                eprintln!("the halt is not on the disk: {error}");
+                Effects::default()
+            }
+        };
+        if self.journal.halt_state().is_ok_and(|state| state.halted) {
+            self.send_halt(by);
         }
-        self.send_halt(by);
+        // A brain has the input about the halt before the new epochs and the word of it.
+        self.deliver(effects);
+        self.send_devices();
+        self.send_body_state();
     }
 
     fn stop(&mut self) {
