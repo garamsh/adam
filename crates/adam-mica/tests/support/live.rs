@@ -49,9 +49,9 @@ pub async fn connect(name: &str) -> Result<Live, Box<dyn Error>> {
 }
 
 impl Live {
-    /// Runs a script in the test's folder and gives its output.
+    /// Runs a script in the test's folder, which it makes, and gives its output.
     pub async fn sh(&self, script: &str) -> Result<String, Box<dyn Error>> {
-        let script = format!("cd {} && {script}", self.folder);
+        let script = format!("mkdir -p {0} && cd {0} && {script}", self.folder);
         let finished = self.api.run(&Exec::script(&script, [])).await?;
         if finished.exit.code != 0 {
             return Err(String::from_utf8_lossy(&finished.stderr)
