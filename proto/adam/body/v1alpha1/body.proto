@@ -1,0 +1,429 @@
+syntax = "proto3";
+
+// The Body contract: what a host (the command line, garam) and one body say to each other, over
+// gRPC. The core serves it.
+//
+// Where. On a PC, the Unix socket `<body folder>/body.sock`, which is in no box; a caller with the
+// core's own user has every right. In a cluster also TCP with TLS, where a caller shows a client
+// certificate or a token, and Grants says what it may.
+//
+// Size. A message is at most 16 MiB. Both sides raise gRPC's own limit of 4 MiB.
+//
+// Rights. Each call names the one it needs. Whoever has any of them may call Halt, Cancel and
+// GetInfo.
+//
+// Errors. INVALID_ARGUMENT: the request is wrong and stays wrong. FAILED_PRECONDITION: the body is
+// not in a state for it. RESOURCE_EXHAUSTED: the disk is full; the same call works again when there
+// is room; Halt and Cancel never answer it, since the core has set room aside for them.
+// PERMISSION_DENIED names the right that is missing. UNAVAILABLE: the core is starting.
+//
+// After a lost answer a caller sends the same call again: every call can be repeated without harm.
+package adam.body.v1alpha1;
+
+import "adam/core/v1alpha1/action.proto";
+import "adam/core/v1alpha1/box.proto";
+import "adam/core/v1alpha1/device.proto";
+import "adam/core/v1alpha1/use.proto";
+import "adam/plugin/v1alpha1/plugin.proto";
+import "adam/text/v1alpha1/text.proto";
+import "google/protobuf/timestamp.proto";
+
+// One body.
+service BodyService {
+  // What this core speaks. A caller uses what a later release added only when it is named here.
+  rpc GetInfo(GetInfoRequest) returns (GetInfoResponse);
+
+  // Gives the body its spec, the first time or a new one. Answered when the spec is on the disk; the
+  // core then starts, ends and starts again the plugins that changed, and the caller sees it in the
+  // status. A core that starts again uses the spec it has. The same spec again changes nothing. What
+  // the core can see to be wrong it refuses, a folder that would open the body's own to a box among it
+  // (adam.core.v1alpha1.Folder).
+  // Right: configure.
+  rpc Configure(ConfigureRequest) returns (ConfigureResponse);
+
+  // Says something to a brain. Answered when it is on the disk. The same key again is the same
+  // input, for 7 days; with other content it is INVALID_ARGUMENT. Taken while the body is halted
+  // too; the brain acts on it after Resume. Right: say.
+  rpc Say(SayRequest) returns (SayResponse);
+
+  // Asks a brain to stop its present task. Answered when it is on the disk, as an input of the brain.
+  // Commands that the brain left running on purpose go on. On a full disk a Cancel that finds one
+  // before it still waiting for the brain is that one, and has its number.
+  rpc Cancel(CancelRequest) returns (CancelResponse);
+
+  // Stops the body. The core stops first, then writes it to the disk, then answers. A caller without
+  // an answer halts again. The body stays halted, over a restart too, until Resume. Each call is a
+  // halt with a number of its own, also when the body is halted already. It does not wait for the
+  // plugins: one that hangs is ended after 3 s.
+  rpc Halt(HaltRequest) returns (HaltResponse);
+
+  // Ends the halt that the caller saw, and those before it. FAILED_PRECONDITION when a newer one is in
+  // force: the caller looks at it and decides anew. A halt that was ended before stays ended and is a
+  // success, so the same call again never ends a halt that came after it. Answered when that is on the
+  // disk. Nothing from before the halt is sent after it.
+  // Right: resume.
+  rpc Resume(ResumeRequest) returns (ResumeResponse);
+
+  // Events after a cursor, first those kept, then each as it happens. The stream ends only with the
+  // connection. A slow caller holds nothing up: it reads from the disk.
+  // Right: read.
+  rpc ReadEvents(ReadEventsRequest) returns (stream ReadEventsResponse);
+
+  // What the body is doing now. Answered from the core's own loop, so whoever started the body calls
+  // it every 5 s and takes a core that did not answer for 15 s as hung, ends it and starts it again.
+  // Right: read.
+  rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);
+}
+
+// Asks what the core speaks.
+message GetInfoRequest {}
+
+// What the core speaks.
+message GetInfoResponse {
+  // Version of the core.
+  string version = 1;
+  // The contracts it serves, such as `adam.body.v1alpha1` and `adam.plugin.v1alpha1`.
+  repeated string contracts = 2;
+  // Names of additions to them. None in the first release.
+  repeated string features = 3;
+  // The kinds built in.
+  repeated adam.core.v1alpha1.KindVersion kinds = 4;
+}
+
+// Gives the spec.
+message ConfigureRequest {
+  // A Spec, serialized: all of it, not a change of the one before. It is bytes so that the core sees
+  // the fields it does not know and can refuse them. At most 8 MiB.
+  bytes spec = 1;
+  // The revision this one is to replace. When another is in force, FAILED_PRECONDITION, unless it is
+  // this same spec. 0: whatever is there.
+  uint64 replaces = 2;
+}
+
+// The spec is on the disk. A spec that does not hold is INVALID_ARGUMENT, and the message names every
+// field that is wrong or belongs to a later version.
+message ConfigureResponse {
+  // One more with each spec that differs from the one before.
+  uint64 revision = 1;
+}
+
+// Says something.
+message SayRequest {
+  // The caller's name for it, for good. At most 128 bytes.
+  string key = 1;
+  // Name of the brain. May be empty when the body has one.
+  string brain = 2;
+  // Who it comes from: `person`, `garam`, `web` or another word of the host. The spec says which of
+  // them are trusted.
+  string source = 3;
+  // What is said.
+  adam.text.v1alpha1.Heard heard = 4;
+}
+
+// It is on the disk.
+message SayResponse {
+  // Its number among the brain's inputs.
+  uint64 input = 1;
+}
+
+// Stops the present task.
+message CancelRequest {
+  // As in SayRequest.
+  string key = 1;
+  // As in SayRequest.
+  string brain = 2;
+  // One plain sentence for the brain. May be empty.
+  string reason = 3;
+}
+
+// It is on the disk.
+message CancelResponse {
+  // Its number among the brain's inputs.
+  uint64 input = 1;
+}
+
+// Halts the body.
+message HaltRequest {
+  // One plain sentence. May be empty.
+  string reason = 1;
+}
+
+// The body is halted, and that is on the disk.
+message HaltResponse {
+  // The number of this halt.
+  uint64 number = 1;
+}
+
+// Ends a halt.
+message ResumeRequest {
+  // The number of the halt, from HaltResponse or HaltState. A number that no halt has had, 0 among
+  // them, is INVALID_ARGUMENT.
+  uint64 number = 1;
+}
+
+// The halt that was named is over, and that is on the disk.
+message ResumeResponse {
+  // The body now. Halted when the call came again and a newer halt has come since.
+  HaltState halt = 1;
+}
+
+// Asks for events.
+message ReadEventsRequest {
+  // The last event the caller has. 0: from the oldest one kept.
+  uint64 after = 1;
+  // Only these fields of Event.data, by name, such as `said`. Empty: all.
+  repeated string types = 2;
+}
+
+// One message of the stream.
+message ReadEventsResponse {
+  oneof message {
+    // An event.
+    Event event = 1;
+    // The events after the cursor are no longer kept, or the cursor is higher than any event. The
+    // caller takes `status` as it is, and the stream goes on after `after`.
+    Expired expired = 2;
+  }
+}
+
+// The cursor is too old.
+message Expired {
+  // The body now.
+  Status status = 1;
+  // The stream goes on after this event.
+  uint64 after = 2;
+}
+
+// One event. It is on the disk before it is sent. The first four fields have the names and the
+// meaning of CloudEvents.
+message Event {
+  // The cursor. One more with each event, also after a restart of the core.
+  uint64 id = 1;
+  // Which part of the body: `core`, a plugin's name, or a device's.
+  string source = 2;
+  // The name of the field of `data` that is set.
+  string type = 3;
+  // When it happened, by the body's clock.
+  google.protobuf.Timestamp time = 4;
+  // What happened.
+  oneof data {
+    // An input of a brain was accepted.
+    InputTaken input = 10;
+    // A brain said something.
+    Said said = 11;
+    // An action was accepted.
+    ActionSent action_sent = 12;
+    // Output of an action. The class `stream`: pieces may be missing.
+    ActionPiece action_output = 13;
+    // An action ended.
+    ActionEnded action_ended = 14;
+    // More was learned of an action that ended `uncertain`.
+    ActionLearned action_learned = 15;
+    // What a brain is doing changed.
+    BrainState brain = 16;
+    // A model call was paid.
+    ModelUsed model_used = 17;
+    // A plugin started or ended.
+    PluginState plugin = 18;
+    // A unit was registered, went away, came back or was taken out.
+    UnitState unit = 19;
+    // The body was halted, or a halt ended.
+    HaltState halt = 20;
+    // A new spec is in force.
+    SpecChanged spec = 21;
+    // An event of a device's stream of the class `state`.
+    adam.core.v1alpha1.StreamEvent stream = 22;
+  }
+}
+
+// An input of a brain.
+message InputTaken {
+  // The brain.
+  string brain = 1;
+  // As the brain gets it.
+  adam.plugin.v1alpha1.Input input = 2;
+}
+
+// Something a brain said.
+message Said {
+  // The brain.
+  string brain = 1;
+  // Its repeat key. The text is there once for each key.
+  string repeat_key = 2;
+  // The text.
+  adam.text.v1alpha1.Say say = 3;
+}
+
+// An action.
+message ActionSent {
+  // The brain.
+  string brain = 1;
+  // Its key.
+  string repeat_key = 2;
+  // The number of this sending.
+  uint32 sending = 3;
+  // What it is.
+  adam.core.v1alpha1.ActionContent content = 4;
+  // `content.arguments` was longer than 64 KiB and is left out.
+  bool cut = 5;
+}
+
+// Output of an action.
+message ActionPiece {
+  // Its key.
+  string repeat_key = 1;
+  // The piece.
+  adam.plugin.v1alpha1.OutputPiece piece = 2;
+}
+
+// The end of an action.
+message ActionEnded {
+  // Its key.
+  string repeat_key = 1;
+  // The end.
+  adam.core.v1alpha1.End end = 2;
+  // `end.detail` was longer than 64 KiB and is left out.
+  bool cut = 3;
+}
+
+// News of an `uncertain` action.
+message ActionLearned {
+  // What is known now.
+  adam.plugin.v1alpha1.LateAnswer answer = 1;
+}
+
+// What a brain is doing.
+message BrainState {
+  // The brain.
+  string brain = 1;
+  // What it does.
+  adam.core.v1alpha1.BrainActivity activity = 2;
+  // One plain sentence.
+  string message = 3;
+}
+
+// The use of one model call.
+message ModelUsed {
+  // The brain.
+  string brain = 1;
+  // The use. A caller counts each `call` once.
+  adam.core.v1alpha1.ModelUse use = 2;
+}
+
+// Whether a plugin runs.
+message PluginState {
+  // Its name.
+  string plugin = 1;
+  // It has said Hello and was welcomed.
+  bool running = 2;
+  // How it ended, when it did.
+  adam.core.v1alpha1.ProcessEnd end = 3;
+  // Starts since the core started.
+  uint32 starts = 4;
+  // Why it was ended or could not start, in one plain sentence.
+  string reason = 5;
+}
+
+// Whether a unit is there.
+message UnitState {
+  // Its name.
+  string unit = 1;
+  // It is registered.
+  bool registered = 2;
+  // Its devices, when it is.
+  repeated adam.core.v1alpha1.Device devices = 3;
+  // Why it is not, in one plain sentence.
+  string reason = 4;
+}
+
+// Whether the body is halted.
+message HaltState {
+  // It is.
+  bool halted = 1;
+  // Who halted it: `host`, or the name of a plugin.
+  string by = 2;
+  // One plain sentence.
+  string reason = 3;
+  // The number of the newest halt, in force or not. One more with each, also after a restart of the
+  // core. 0: there was none.
+  uint64 number = 4;
+}
+
+// A new spec.
+message SpecChanged {
+  // Its revision.
+  uint64 revision = 1;
+}
+
+// Asks for the status.
+message GetStatusRequest {}
+
+// The status.
+message GetStatusResponse {
+  // It.
+  Status status = 1;
+}
+
+// What the body is doing.
+message Status {
+  // The spec in force. 0: none yet; the body waits for Configure.
+  uint64 revision = 1;
+  // This run of the core.
+  string run_id = 2;
+  // Whether it is halted.
+  HaltState halt = 3;
+  // No task, no input that a brain has not written down, and no open action. A brain that has not
+  // reported since it started counts as one with a task. The host may end the process and start it
+  // again at the next input.
+  bool idle = 4;
+  // Nothing new is accepted for want of room.
+  bool disk_full = 5;
+  // The last event.
+  uint64 last_event = 6;
+  // The brains.
+  repeated BrainState brains = 7;
+  // The plugins.
+  repeated PluginState plugins = 8;
+  // The units.
+  repeated UnitState units = 9;
+  // The keys of the open actions: sent, with neither an end nor "not started" heard.
+  repeated string open_actions = 10;
+  // The launcher answers. When it is false, whoever started the launcher ends it and starts it again.
+  // Plugins and commands go on meanwhile.
+  bool launcher_answers = 11;
+}
+
+// Who may do what over a network. Whoever starts the core gives it as a file, in protobuf's JSON
+// form. Not needed for the Unix socket.
+message Grants {
+  // The callers.
+  repeated Grant grants = 1;
+}
+
+// The rights of one caller.
+message Grant {
+  // Who.
+  oneof caller {
+    // A name in the client certificate (a subject alternative name).
+    string certificate_name = 1;
+    // SHA-256 of a token that the caller sends as `authorization: Bearer`, 32 bytes.
+    bytes token_digest = 2;
+  }
+  // What it may.
+  repeated Right rights = 3;
+}
+
+// A right on this contract.
+enum Right {
+  // Gives nothing.
+  RIGHT_UNSPECIFIED = 0;
+  // Events and status.
+  RIGHT_READ = 1;
+  // Say.
+  RIGHT_SAY = 2;
+  // The spec. Whoever has it can use every key that the launcher holds: it can bind a secret to a host
+  // of its own, or start a program of its own as the brain.
+  RIGHT_CONFIGURE = 3;
+  // Resume.
+  RIGHT_RESUME = 4;
+}

@@ -1,0 +1,124 @@
+syntax = "proto3";
+
+// The kind `tools`: one tool server, whatever its protocol. Texts and results are the server's word
+// and untrusted.
+//
+// Cancel and halt: the server is told to cancel, and the call ends `uncertain`, since what it did is
+// not known, or `cancelled` when it had not left the connection. Neutral: no new call is sent.
+package adam.tools.v1alpha1;
+
+import "adam/kind/v1alpha1/kind.proto";
+
+option (adam.kind.v1alpha1.kind) = {
+  name: "adam.garam.sh/tools/v1alpha1"
+  minor: 0
+  values: "adam.tools.v1alpha1.Values"
+};
+
+// What a `tools` device says of itself at registration.
+message Values {
+  // The server's own name and version, to show.
+  string server = 1;
+  // Longest time for one call, from the spec.
+  uint64 call_timeout_ms = 2;
+}
+
+// The state stream `tools`: the whole list. Sent after the registration and with each change. A
+// server that cannot be reached is told by UnitReach, and the last list stays.
+message ToolList {
+  option (adam.kind.v1alpha1.stream) = {
+    name: "tools"
+    delivery: DELIVERY_CLASS_STATE
+  };
+  // Sorted by name, together at most 8 MiB.
+  repeated Tool tools = 1;
+  // Tools at the end of the server's list that are left out because there is no room.
+  uint32 left_out = 2;
+}
+
+// One tool of the server.
+message Tool {
+  // The server's name for it.
+  string name = 1;
+  // The server's text.
+  string description = 2;
+  // JSON Schema of the arguments, as the server gave it.
+  string arguments_schema = 3;
+  // The spec says that this tool only reads. Never taken from the server's own hints.
+  bool only_reads = 4;
+}
+
+// The action `call`. Never sent to the server twice under one repeat key.
+message Call {
+  option (adam.kind.v1alpha1.action) = {
+    type: "call"
+    end: "adam.tools.v1alpha1.CallEnd"
+    failure: "adam.tools.v1alpha1.CallFailure"
+    lasting: LASTING_ALWAYS
+  };
+  // Which tool.
+  string tool = 1 [(adam.kind.v1alpha1.field) = {
+    required: true
+    max_bytes: 1024
+  }];
+  // A JSON object.
+  string arguments = 2 [(adam.kind.v1alpha1.field) = {
+    required: true
+    max_bytes: 1048576
+  }];
+}
+
+// In End.detail: the server answered, an error of the tool included.
+message CallEnd {
+  // The parts of the answer in their order. With `structured` at most 8 MiB.
+  repeated Part parts = 1;
+  // The answer as a JSON value, where the server gave one. Whole or, when there is no room, empty.
+  string structured = 2;
+  // The tool says that it failed.
+  bool is_error = 3;
+  // Bytes left out because the answer was too large.
+  uint64 dropped_bytes = 4;
+}
+
+// One part of an answer.
+message Part {
+  // What it holds.
+  oneof what {
+    // Text.
+    string text = 1;
+    // An image or other data.
+    Data data = 2;
+    // An address the server names. Nobody opens it by itself.
+    string link = 3;
+  }
+}
+
+// Data with its type.
+message Data {
+  // IANA media type.
+  string media_type = 1;
+  // The bytes.
+  bytes bytes = 2;
+}
+
+// In End.detail when a call failed. The tool did not run, or stopped to ask.
+message CallFailure {
+  // Why.
+  CallFailureReason reason = 1;
+  // For CALL_FAILURE_REASON_ASKED: what the server asked, as it came.
+  string asked = 2;
+}
+
+// Why a call failed.
+enum CallFailureReason {
+  // None of the below; End.message says it.
+  CALL_FAILURE_REASON_UNSPECIFIED = 0;
+  // The server has no such tool.
+  CALL_FAILURE_REASON_NO_TOOL = 1;
+  // The server refused the arguments.
+  CALL_FAILURE_REASON_ARGUMENTS = 2;
+  // The server refused the caller.
+  CALL_FAILURE_REASON_NO_RIGHT = 3;
+  // The server wants more input, which v0.1.0 cannot give.
+  CALL_FAILURE_REASON_ASKED = 4;
+}

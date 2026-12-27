@@ -1,0 +1,91 @@
+syntax = "proto3";
+
+// What the Plugin and Body contracts share: actions, their ends, devices and events.
+//
+// Three names are used throughout.
+//
+// Body's clock: nanoseconds since 1970, taken from the wall clock when the core starts and counted
+// on by a clock that never goes back. Every field that ends in `_ns` is on it, unless it says
+// otherwise. A plugin learns it from Welcome and each Ping and counts on by its own monotonic clock
+// in between. A test drives it.
+//
+// Repeat key: names one action for good. `[a-z0-9-]`, at most 64 bytes, so that it can be the name
+// of a folder. It starts with the prefix the core gave the brain (BrainStart.key_prefix). The rest
+// is the brain's.
+//
+// Sending number: 1 for the first time the core sends an action under its key, and one more each
+// time after. Key and number together name one sending.
+package adam.core.v1alpha1;
+
+// The part of an action that never changes. It travels as `bytes content`, the serialized form the
+// brain made. The core decodes it to read `device` and `type`, and passes on the same bytes.
+message ActionContent {
+  // The device's name, never its number.
+  string device = 1;
+  // One of the kind's action types.
+  string type = 2;
+  // The kind's message for this type, serialized. At most 9 MiB.
+  bytes arguments = 3;
+  // Sequence number of the event it was decided from, where the kind asks for one.
+  uint64 observation = 4;
+}
+
+// How an action ended. An action has one end, and it is never changed.
+message End {
+  // Which end.
+  Outcome outcome = 1;
+  // Why, for every outcome but done.
+  EndReason reason = 2;
+  // One plain sentence for a person or a model. Holds no key and no secret.
+  string message = 3;
+  // The kind's message for this end, serialized: ActionRule.end or ActionRule.failure. At most 9 MiB.
+  bytes detail = 4;
+  // When it ended, as far as the reporter knows.
+  int64 ended_ns = 5;
+}
+
+// The ends an action can have.
+enum Outcome {
+  // Never sent.
+  OUTCOME_UNSPECIFIED = 0;
+  // It did what it was asked. A command that exits with an error is done.
+  OUTCOME_DONE = 1;
+  // It did not, and the thing is sure of it.
+  OUTCOME_FAILED = 2;
+  // Stopped by a cancel or a halt, before or after it started.
+  OUTCOME_CANCELLED = 3;
+  // Its validity ended before it started.
+  OUTCOME_EXPIRED = 4;
+  // The device's number is dead, and the action did not start.
+  OUTCOME_GONE = 5;
+  // Nobody can tell. It may have run and may run still. Never sent again by itself.
+  OUTCOME_UNCERTAIN = 6;
+}
+
+// Why an action did not end done. The writer is named for each.
+enum EndReason {
+  // Outcome done, or none of the below.
+  END_REASON_UNSPECIFIED = 0;
+  // Connection: the kind's own failure. `detail` holds ActionRule.failure.
+  END_REASON_KIND = 1;
+  // Receiver's check: form, range, an unknown field or a missing observation. Nothing started.
+  END_REASON_INVALID = 2;
+  // Core or connection: a cancel stopped it.
+  END_REASON_CANCEL = 3;
+  // Core or connection: a halt stopped it.
+  END_REASON_HALT = 4;
+  // Core: the connection gave no answer within 30 s of the registration. Asked once more.
+  END_REASON_NO_ANSWER = 5;
+  // Core: the unit was away longer than its spec allows. Asked once more.
+  END_REASON_AWAY_TOO_LONG = 6;
+  // Core: the unit came back with another identity, or with none.
+  END_REASON_OTHER_IDENTITY = 7;
+  // Core: the kind says that its ends cannot be looked up.
+  END_REASON_NO_LOOKUP = 8;
+  // Core: the connection said "not started" of a sending that was heard to run.
+  END_REASON_MEMORY_LOST = 9;
+  // Connection: it looked and cannot tell.
+  END_REASON_UNKNOWN = 10;
+  // Connection: no answer from the thing in the time the kind or the spec gives.
+  END_REASON_TIMEOUT = 11;
+}

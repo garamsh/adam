@@ -1,5 +1,4 @@
-# GitHub reads this file from the default branch. Each language's ecosystem joins with its first
-# manifest.
+# GitHub reads this file from the default branch.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -10,7 +9,47 @@ updates:
       interval: weekly
     commit-message:
       prefix: chore
-    # One pull request a week: each run is billed.
+    # One pull request a week.
     groups:
       actions:
+        patterns: ["*"]
+  - package-ecosystem: gomod
+    directories:
+      - /
+      - /tools
+    target-branch: dev
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+    groups:
+      go:
+        patterns: ["*"]
+    # buf 1.75 and 1.76 need a protobuf for Go that is not released, which would then be mixed with the
+    # released one of the generated types. A buf after them is proposed: take it when `tools/go.mod`
+    # still names a released google.golang.org/protobuf.
+    ignore:
+      - dependency-name: github.com/bufbuild/buf
+        versions: [">= 1.75.0, < 1.77.0"]
+  - package-ecosystem: cargo
+    directories:
+      - /
+    target-branch: dev
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+    groups:
+      crates:
+        patterns: ["*"]
+  - package-ecosystem: rust-toolchain
+    directories:
+      - /
+    target-branch: dev
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+    groups:
+      rust:
         patterns: ["*"]

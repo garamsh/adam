@@ -13,7 +13,7 @@ A **box** is something we close: nothing in it reaches a network except through 
 | Box | What runs in it | How it is closed | Its door |
 |---|---|---|---|
 | MICA computer | the computer's programs, and an engine of the kind [engine inside](computers.md#two-kinds-of-computer) | the VM; the node sends its traffic to the gateway and drops the rest | MICA's sluice |
-| OS sandbox on a PC | one plugin (a brain, a connection), or the commands of the PC sandbox | bubblewrap or Seatbelt: no network, one gateway socket at most | Adam's sluice |
+| OS sandbox on a PC | one plugin (a brain, a connection), or the commands of the PC sandbox | bubblewrap or Seatbelt: no network, one gateway socket at most | the sluice of its body |
 | Plugin container in a cluster | one plugin | a container with no added rights in the body's Pod, started through our [wrapper](#plugin-containers-in-a-cluster); the Pod's network policy lets it reach only the node's gateway, which refuses whoever shows no identity | the node's sluice, through a Unix socket mounted only in that container |
 
 - A brain plugin for an LLM API calls its model from its own box, with a [key it holds](#the-key-of-a-model-api), and the door lets it reach that API's hosts only. The core has no door and needs none.
@@ -28,13 +28,16 @@ A **box** is something we close: nothing in it reaches a network except through 
 
 ### What a plugin's box holds
 
-A plugin's box holds only what the launcher put there: the core's sockets, at most one gateway socket, and the local endpoints its spec names, such as MICA's socket for the MICA connection or a USB device. The box of a brain that calls a model API also holds [that API's key](#the-key-of-a-model-api). There is one more exception: the PC sandbox connection's box also holds the [launcher](plugins.md#launcher)'s socket, and the launcher opens only boxes and files that the spec names. The launcher puts MICA's socket into the MICA connection's box. A plugin has no network and no path to another plugin, which is claimed for a PC only until the cluster's tests pass.
+Every box has the machine's programs and libraries, read-only: `/usr` with `/bin`, `/sbin` and `/lib*`, and of `/etc` only what programs need to start, with a `passwd` of its own that names one user, `agent`. The file of the program that the launcher starts in it, and of the supervisor of a command, is there too, read-only and at its own path, since what came with Adam need not be below `/usr`. It has a `/proc` of its own processes, a small `/dev`, and an empty `/tmp`.
 
-### One process for each product on a machine
+Beside that, a plugin's box holds only what the launcher put there: the core's sockets, at most one gateway socket, and the local endpoints its spec names, such as MICA's socket for the MICA connection or a USB device. The box of a brain that calls a model API also holds [that API's key](#the-key-of-a-model-api). There is one more exception: the PC sandbox connection's box also holds the [launcher](plugins.md#launcher)'s socket, and the launcher opens only boxes and files that the spec names. The folders of the commands are in the PC sandbox connection's box too, at the same places, since `files` works on them. The launcher puts MICA's socket into the MICA connection's box. No box holds [the body's folder](plugins.md#the-bodys-folder). A plugin has no network and no path to another plugin, which is claimed for a PC only until the cluster's tests pass.
 
-- One sluice for each product on a machine (Adam's on a PC, MICA's on a host or node) serves all its boxes, each with its own socket or VM address, rules, keys and records.
-- On a cluster the body's boxes use the node's sluice, which MICA's chart installs. Without MICA, Adam's own chart brings it.
-- Adam and MICA on one PC each run their own, so their versions, keys and restarts stay independent.
+### Which sluice serves which boxes
+
+- **On a PC each body has a sluice of its own.** The body's launcher starts it, starts it again when it ends, and alone writes its table. The table is always written as a whole, so with two writers one body would delete the boxes of another or have to know its secrets.
+- MICA's on a host, and the one of a node, serve all boxes there. Each box has its own socket or VM address, rules, keys and records.
+- On a cluster the body's boxes use the node's sluice, which MICA's chart installs. Without MICA, Adam's own chart brings it. The node's side writes its table, never a launcher.
+- Adam and MICA on one PC never share one, so their versions, keys and restarts stay independent.
 
 ### Keys
 
@@ -44,12 +47,27 @@ No key is in a body, plugin or computer: the box's sluice puts it in. There are 
 - the [subscription login](computers.md#two-kinds-of-computer);
 - a key inside a raw TCP protocol (ADB, SSH, MQTT), which sits in its connection, since a tunnel cannot put it in.
 
+### A secret that is used and not held
+
+The key of a tool server, a token for a MICA computer over a network, or one that a command needs, such as for a Git host. The body's spec names it for a box and never holds its value.
+
+- **In the spec**, beside the hosts of a box: the secret's name, the hosts it is used for, and a placeholder. The process gets the placeholder, which is not secret, and sends it in the value of a header.
+- **On a PC the launcher puts it into sluice's table** for that box, sealed. It gets the value under the name from whoever started it, as it gets a brain's key. The value is read once: for a new one the launcher is started again. In a cluster the host that makes the Pod gives it to the node's side, which writes the table, and keeps one that expires fresh there.
+- **sluice puts the value in the place of the placeholder** only in a request to one of those hosts, over TLS that it verified, and refuses the request when it goes anywhere else.
+- **Not for a host that sends headers back.** sluice puts the value into any header that holds the placeholder and does not change the answer. A host with an address or an error page that shows the headers it got would so show the value to the box. Such a host is not one of the secret's hosts. That a secret can be bound to one header is [sluice#69](https://github.com/garamsh/sluice/issues/69); it makes the gap smaller and does not close it for a host that shows that header.
+- **The value stays with the launcher and sluice.** The launcher closes the descriptor when it has read it, and [no process inherits it](plugins.md#what-a-process-is-started-with).
+- **TLS.** To do that, sluice opens the TLS of these hosts, with a CA that it makes for each box. The launcher asks sluice for it and puts it into the box at `/run/adam/ca.pem`, together with the machine's roots; [variables](plugins.md#what-a-process-is-started-with) point the usual programs to it. In a cluster the host mounts the file and the wrapper is told where it is. A plugin can do without: it sends the gateway an `http://` address in absolute form, and sluice carries it on over TLS.
+- **What does not pass.** Such a request is HTTP/1.1, one for each connection, and cannot become a WebSocket. The calls the MICA connection uses in v0.1.0 are plain requests, `exec` with an answer that flows, so they pass. A host whose certificate comes from a CA of its own needs that CA in the roots of the machine sluice runs on.
+- A brain's box has none: its one key is [the model API's](#the-key-of-a-model-api).
+
+This was read in sluice's `docs/architecture/egress.md` and `docs/operations/egress-gateway.md` at commit `546f0461c56ad92ab2c2690def6ffda2d0074bed`, and MICA's calls in the [node API v1](https://github.com/garamsh/garam/blob/3b7f69973ab75d25e3218a711921522e03526c31/specs/sandbox-capabilities/node-api.md). It has not been tried.
+
 ### The key of a model API
 
 The process of a brain plugin that calls an LLM API or a realtime API holds that API's key. The brain, the computer and the outputs are apart, so the model has no way to read the inside of its own brain.
 
 - **Only that process holds it.** The key is not in another plugin's box, a child process, a crash dump, text that goes to the model, an error, a record, the journal, or a saved state, a brain's state blob and a checkpoint included.
-- The body's spec names the key and never contains it. Whoever starts the process gives it the key: the launcher on a PC, the host that makes the Pod in a cluster. It is not given by an environment variable or on a command line.
+- The body's spec names the key and never contains it. Whoever starts the process gives it the key: the launcher on a PC, the host that makes the Pod in a cluster. It is given as an open file that only this process inherits, never by an environment variable or on a command line. [Plugins](plugins.md#how-a-body-is-started) says how it gets to the launcher or the wrapper.
 - The plugin checks the model before it calls: one that the body's spec does not list is refused without a request.
 - That no other plugin reaches the key is claimed for a PC only until the [cluster's tests](#plugin-containers-in-a-cluster) pass.
 
@@ -105,14 +123,15 @@ sluice cannot count use inside a tunnel, so the brain [reports it](#the-key-of-a
 
 ## Rationale
 
-- [ADR 0012](adr/0012-sluice-is-the-door-of-each-box-we-close.md): the door of each box, the plugin containers of a cluster, one process for each product, and what is not in a box.
+- [ADR 0012](adr/0012-sluice-is-the-door-of-each-box-we-close.md): the door of each box, the plugin containers of a cluster, one process for each product on a node, and what is not in a box.
+- [ADR 0019](adr/0019-on-a-pc-each-body-has-a-sluice-of-its-own.md): on a PC each body has a sluice of its own.
 - [ADR 0015](adr/0015-a-brain-that-calls-a-model-api-holds-its-key.md): the brain that calls a model API holds its key, and where that cannot be used.
 
 ## Open questions
 
-- Where a person's key rests on a PC before the launcher gives it to the brain, so that no box can read it: [step 2](order.md#the-steps). By which way it is given, on a PC and in a cluster: [step 1](order.md#the-steps).
+- Where a person's key rests on a PC before the launcher gives it to the brain, so that no box can read it: [step 2](order.md#the-steps).
 - Who stops a brain that is over the limit on use the host set, since sluice sees no use in a tunnel: [step 2](order.md#the-steps).
-- How the launcher learns of a device that is added, since devices register with the core, that it acts outside a box on this machine, and of the devices of another body there: [step 2](order.md#the-steps).
+- How the launcher learns of the devices of another body on its machine: [step 2](order.md#the-steps). For those of its own body, a registration says where the unit acts, the spec can say it too, and the core asks the launcher with the wider of the two before it answers the registration.
 - How a brain calls a model API on a machine where a device acts outside a box: before the first such device is attached.
 - Whether plugin containers in a cluster are isolated from each other: the tests of [step 3](order.md#the-steps).
 - How a device that speaks UDP or is found on a local network is reached: settled when the first phone or robot needs it, after v0.1.0.
