@@ -80,6 +80,7 @@ fn on_a_small_filesystem() {
             action_type: "start",
             content: b"make",
             end_can_be_looked_up: true,
+            intent: true,
         })
         .collect();
     journal.intend(&requests).unwrap();

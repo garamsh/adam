@@ -276,6 +276,7 @@ impl World {
             action_type: "start",
             content: key.as_str().as_bytes(),
             end_can_be_looked_up: true,
+            intent: true,
         };
         match self.core().intend(&[request])?.remove(0) {
             Accepted::Send(intent) if start => self.act(key, intent.sending(), kind),

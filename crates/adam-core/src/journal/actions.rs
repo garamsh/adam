@@ -1,8 +1,12 @@
-//! The actions that are on the disk: open, not started, or ended and not yet settled.
+//! The actions: open, not started, or ended and not yet settled. Those that need an intent are on
+//! the disk. The others, which are safe to repeat, are in a table in memory that the same rules run
+//! on and that the core's death empties.
 //!
 //! A connection's report about an open sending changes the action. The same report about an action
 //! whose end is `uncertain` only because time ran out changes no end and becomes an input of its
 //! brain. A report about another sending is nothing.
+
+use std::collections::BTreeSet;
 
 use adam_contract::core::v1alpha1::{End, EndReason, Identity, Outcome};
 use adam_contract::plugin::v1alpha1::{
@@ -12,9 +16,12 @@ use prost::Message;
 use rusqlite::{OptionalExtension, Row, Transaction};
 use sha2::{Digest, Sha256};
 
-use super::{Effects, Journal, JournalError, Room, Unstarted, add_input};
+use super::{Effects, Journal, JournalError, Room, Started, Unstarted, add_input};
 use crate::key::RepeatKey;
 use crate::stop::Write;
+
+/// Where actions are: those on the disk first.
+const TABLES: [(&str, bool); 2] = [("action", true), ("passing", false)];
 
 const OPEN: i64 = 0;
 const NOT_STARTED: i64 = 1;
@@ -24,7 +31,7 @@ const NO_STOP: i64 = 0;
 const CANCEL: i64 = 1;
 const HALT: i64 = 2;
 
-/// An action that a brain asks for and that needs an intent.
+/// An action that a brain asks for.
 #[derive(Clone, Debug)]
 pub struct Request<'a> {
     /// The brain.
@@ -43,9 +50,12 @@ pub struct Request<'a> {
     pub content: &'a [u8],
     /// Whether the kind says that its end can be looked up.
     pub end_can_be_looked_up: bool,
+    /// Whether it needs an intent on the disk before it is sent.
+    pub intent: bool,
 }
 
-/// Proof that the intent of one sending is on the disk. Only the journal makes one.
+/// Proof that one sending is written down, on the disk where it needs an intent. Only the journal
+/// makes one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Intent {
     key: RepeatKey,
@@ -101,6 +111,15 @@ pub struct Ending {
     pub key: RepeatKey,
     /// The end.
     pub end: End,
+}
+
+/// Whose a sending is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sent {
+    /// The unit.
+    pub unit: String,
+    /// The brain.
+    pub brain: String,
 }
 
 /// A sending that is to be stopped.
@@ -180,13 +199,15 @@ struct Action {
     end: Option<End>,
     ask_again: bool,
     settled: bool,
+    /// It is on the disk.
+    kept: bool,
 }
 
 const COLUMNS: &str = "key, brain, unit, identity, device, type, digest, sending, looked_up, \
                        phase, heard, stop, ended, ask_again, settled, told";
 
 impl Action {
-    fn read(row: &Row<'_>) -> Result<Self, JournalError> {
+    fn read(row: &Row<'_>, kept: bool) -> Result<Self, JournalError> {
         let key: String = row.get(0)?;
         let identity: Vec<u8> = row.get(3)?;
         let end: Option<Vec<u8>> = row.get(12)?;
@@ -207,38 +228,64 @@ impl Action {
             ask_again: row.get(13)?,
             settled: row.get(14)?,
             told: row.get(15)?,
+            kept,
         })
     }
 
     fn find(tx: &Transaction<'_>, key: &RepeatKey) -> Result<Option<Self>, JournalError> {
-        tx.query_row(
-            &format!("SELECT {COLUMNS} FROM action WHERE key = ?1"),
-            [key.as_str()],
-            |row| Ok(Self::read(row)),
-        )
-        .optional()?
-        .transpose()
+        for (table, kept) in TABLES {
+            let found = tx
+                .query_row(
+                    &format!("SELECT {COLUMNS} FROM {table} WHERE key = ?1"),
+                    [key.as_str()],
+                    |row| Ok(Self::read(row, kept)),
+                )
+                .optional()?;
+            if let Some(action) = found {
+                return action.map(Some);
+            }
+        }
+        Ok(None)
+    }
+
+    /// All that `condition` picks, in both tables.
+    fn select(
+        tx: &Transaction<'_>,
+        condition: &str,
+        values: impl rusqlite::Params + Clone,
+    ) -> Result<Vec<Self>, JournalError> {
+        let mut actions = Vec::new();
+        for (table, kept) in TABLES {
+            let mut select = tx.prepare(&format!(
+                "SELECT {COLUMNS} FROM {table} WHERE {condition} ORDER BY rowid"
+            ))?;
+            let rows = select.query_map(values.clone(), |row| Ok(Self::read(row, kept)))?;
+            for row in rows {
+                actions.push(row??);
+            }
+        }
+        Ok(actions)
     }
 
     /// Those of a unit that an answer can still change. The others are not read: their ends can be
     /// large.
     fn of_unit(tx: &Transaction<'_>, unit: &str) -> Result<Vec<Self>, JournalError> {
-        let mut select = tx.prepare(&format!(
-            "SELECT {COLUMNS} FROM action WHERE unit = ?1 AND (phase = ?2 OR ask_again) \
-             ORDER BY rowid"
-        ))?;
-        let rows = select.query_map((unit, OPEN), |row| Ok(Self::read(row)))?;
-        rows.map(|row| row?).collect()
+        Self::select(tx, "unit = ?1 AND (phase = ?2 OR ask_again)", (unit, OPEN))
+    }
+
+    fn table(&self) -> &'static str {
+        if self.kept { "action" } else { "passing" }
     }
 
     fn save(&self, tx: &Transaction<'_>) -> Result<(), JournalError> {
         tx.execute(
             &format!(
-                "INSERT INTO action ({COLUMNS}) \
+                "INSERT INTO {table} ({COLUMNS}) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) \
                  ON CONFLICT (key) DO UPDATE SET brain = ?2, unit = ?3, identity = ?4, \
                  device = ?5, type = ?6, digest = ?7, sending = ?8, looked_up = ?9, phase = ?10, \
-                 heard = ?11, stop = ?12, ended = ?13, ask_again = ?14, settled = ?15, told = ?16"
+                 heard = ?11, stop = ?12, ended = ?13, ask_again = ?14, settled = ?15, told = ?16",
+                table = self.table()
             ),
             rusqlite::params![
                 self.key.as_str(),
@@ -264,10 +311,18 @@ impl Action {
 
     /// Drops the action. Its connection is told to forget the key.
     fn drop_and_forget(&self, tx: &Transaction<'_>) -> Result<(), JournalError> {
-        tx.execute("DELETE FROM action WHERE key = ?1", [self.key.as_str()])?;
+        self.delete(tx)?;
         tx.execute(
             "INSERT OR IGNORE INTO forget VALUES (?1, ?2)",
             (&self.unit, self.key.as_str()),
+        )?;
+        Ok(())
+    }
+
+    fn delete(&self, tx: &Transaction<'_>) -> Result<(), JournalError> {
+        tx.execute(
+            &format!("DELETE FROM {} WHERE key = ?1", self.table()),
+            [self.key.as_str()],
         )?;
         Ok(())
     }
@@ -387,9 +442,12 @@ impl Journal {
         running: &Running,
         now_ns: i64,
     ) -> Result<Effects, JournalError> {
-        // Also when the write of it fails: it was said.
-        self.answered
-            .insert((unit.to_owned(), key.clone(), sending));
+        // Also when the write of it fails: it was said. Only an open sending is kept: nothing else
+        // is given up, and a key that names none would stay for good.
+        if self.is_open(unit, key, sending)? {
+            self.answered
+                .insert((unit.to_owned(), key.clone(), sending));
+        }
         if let Some(stops) = self.heard_before(unit, key, sending)? {
             return Ok(Effects {
                 stops,
@@ -400,6 +458,13 @@ impl Journal {
             if action.phase != OPEN && !action.told {
                 action.tell_late(tx, Answer::Running(running.clone()), now_ns, to)?;
                 action.told = true;
+            }
+            if action.phase == OPEN && !action.heard {
+                to.started.push(Started {
+                    brain: action.brain.clone(),
+                    key: action.key.clone(),
+                    running: running.clone(),
+                });
             }
             action.heard = true;
             to.stops.extend(action.due_stop());
@@ -609,6 +674,73 @@ impl Journal {
         })
     }
 
+    /// What to say to a `SendAction` of a key that was sent before, or that is not the brain's.
+    /// `None`: it may be sent.
+    pub fn asked_before(
+        &mut self,
+        brain: &str,
+        key: &RepeatKey,
+        content: &[u8],
+    ) -> Result<Option<Accepted>, JournalError> {
+        let tx = self.db.transaction()?;
+        if !of_brain(&tx, brain, key)? {
+            return Ok(Some(Accepted::NotOwnKey));
+        }
+        Ok(Action::find(&tx, key)?.and_then(|action| {
+            if action.digest != Sha256::digest(content).to_vec() {
+                Some(Accepted::KeyUsed)
+            } else {
+                (action.phase != NOT_STARTED).then(|| Accepted::Known(action.known()))
+            }
+        }))
+    }
+
+    /// Whose a sending is, while the key is kept.
+    pub fn sent(&mut self, key: &RepeatKey, sending: u32) -> Result<Option<Sent>, JournalError> {
+        let tx = self.db.transaction()?;
+        Ok(Action::find(&tx, key)?
+            .filter(|action| action.sending == sending)
+            .map(|action| Sent {
+                unit: action.unit,
+                brain: action.brain,
+            }))
+    }
+
+    /// The unit and the sending of an action.
+    pub fn of_key(&mut self, key: &RepeatKey) -> Result<Option<(String, u32)>, JournalError> {
+        let tx = self.db.transaction()?;
+        Ok(Action::find(&tx, key)?.map(|action| (action.unit, action.sending)))
+    }
+
+    /// Whether an answer can still change what is known of an action: it may still run.
+    pub fn may_run(&mut self, key: &RepeatKey) -> Result<bool, JournalError> {
+        let tx = self.db.transaction()?;
+        Ok(Action::find(&tx, key)?.is_some_and(|action| action.open_to_answers()))
+    }
+
+    /// How many actions are open on the device of this name.
+    pub fn open_on(&mut self, device: &str) -> Result<u32, JournalError> {
+        let tx = self.db.transaction()?;
+        let mut open = 0;
+        for (table, _) in TABLES {
+            open += tx.query_row(
+                &format!("SELECT count(*) FROM {table} WHERE device = ?1 AND phase = ?2"),
+                (device, OPEN),
+                |row| row.get::<_, u32>(0),
+            )?;
+        }
+        Ok(open)
+    }
+
+    /// The units that have an open action.
+    pub fn units_with_open(&mut self) -> Result<BTreeSet<String>, JournalError> {
+        let tx = self.db.transaction()?;
+        Ok(Action::select(&tx, "phase = ?1", [OPEN])?
+            .into_iter()
+            .map(|action| action.unit)
+            .collect())
+    }
+
     /// What to tell a unit that is reached again without a new registration.
     pub fn due(&mut self, unit: &str) -> Result<Due, JournalError> {
         let tx = self.db.transaction()?;
@@ -649,6 +781,15 @@ impl Journal {
         Ok(action.map(|action| action.due_stop().into_iter().collect()))
     }
 
+    /// Whether this sending of `unit` is open.
+    fn is_open(&mut self, unit: &str, key: &RepeatKey, sending: u32) -> Result<bool, JournalError> {
+        let tx = self.db.transaction()?;
+        let action = Action::find(&tx, key)?;
+        Ok(action.is_some_and(|action| {
+            action.unit == unit && action.sending == sending && action.phase == OPEN
+        }))
+    }
+
     /// Runs `change` on the action a report is about, when the report still counts.
     fn report(
         &mut self,
@@ -658,7 +799,7 @@ impl Journal {
         sending: u32,
         change: impl Fn(&Transaction<'_>, &mut Action, &mut Effects) -> Result<(), JournalError>,
     ) -> Result<Effects, JournalError> {
-        self.write(site, Room::Ends, |tx| {
+        let effects = self.write(site, Room::Ends, |tx| {
             let mut effects = Effects::default();
             if let Some(mut action) = Action::find(tx, key)?
                 && action.unit == unit
@@ -668,7 +809,11 @@ impl Journal {
                 change(tx, &mut action, &mut effects)?;
             }
             Ok(effects)
-        })
+        })?;
+        for ending in &effects.ends {
+            self.answered.retain(|(_, key, _)| *key != ending.key);
+        }
+        Ok(effects)
     }
 }
 
@@ -689,7 +834,12 @@ fn intend(tx: &Transaction<'_>, request: &Request<'_>) -> Result<Accepted, Journ
     if super::halt::halted(tx)? {
         return Ok(Accepted::Halted);
     }
-    let sending = before.map_or(1, |action| action.sending + 1);
+    let sending = before.as_ref().map_or(1, |action| action.sending + 1);
+    // One that was once on the disk stays there.
+    let kept = request.intent || before.as_ref().is_some_and(|action| action.kept);
+    if let Some(before) = before.filter(|before| before.kept != kept) {
+        before.delete(tx)?;
+    }
     Action {
         key: request.key.clone(),
         brain: request.brain.to_owned(),
@@ -707,6 +857,7 @@ fn intend(tx: &Transaction<'_>, request: &Request<'_>) -> Result<Accepted, Journ
         end: None,
         ask_again: false,
         settled: false,
+        kept,
     }
     .save(tx)?;
     Ok(Accepted::Send(Intent {
@@ -766,36 +917,31 @@ pub(super) fn settle(tx: &Transaction<'_>, keys: &[RepeatKey]) -> Result<(), Jou
 
 /// Marks every action that can still run as stopped by a halt.
 pub(super) fn halt_open(tx: &Transaction<'_>) -> Result<Vec<Stop>, JournalError> {
-    tx.execute(
-        "UPDATE action SET stop = ?1 WHERE phase = ?2 OR ask_again",
-        (HALT, OPEN),
-    )?;
-    let mut select = tx.prepare(&format!(
-        "SELECT {COLUMNS} FROM action WHERE stop = ?1 AND (phase = ?2 OR ask_again) ORDER BY rowid"
-    ))?;
-    let rows = select.query_map((HALT, OPEN), |row| Ok(Action::read(row)))?;
-    let mut stops = Vec::new();
-    for row in rows {
-        stops.extend(row??.due_stop());
+    for (table, _) in TABLES {
+        tx.execute(
+            &format!("UPDATE {table} SET stop = ?1 WHERE phase = ?2 OR ask_again"),
+            (HALT, OPEN),
+        )?;
     }
-    Ok(stops)
+    let stopped = Action::select(tx, "stop = ?1 AND (phase = ?2 OR ask_again)", (HALT, OPEN))?;
+    Ok(stopped.iter().filter_map(Action::due_stop).collect())
 }
 
 /// The ends a brain has not settled, in the order the actions were first sent.
 pub(super) fn ends_of(tx: &Transaction<'_>, brain: &str) -> Result<Vec<Ending>, JournalError> {
-    let mut select = tx.prepare(&format!(
-        "SELECT {COLUMNS} FROM action WHERE brain = ?1 AND phase = ?2 AND NOT settled \
-         ORDER BY rowid"
-    ))?;
-    let rows = select.query_map((brain, ENDED), |row| Ok(Action::read(row)))?;
-    let mut ends = Vec::new();
-    for row in rows {
-        let action = row??;
-        ends.extend(action.end.map(|end| Ending {
-            brain: action.brain,
-            key: action.key,
-            end,
-        }));
-    }
-    Ok(ends)
+    let ended = Action::select(
+        tx,
+        "brain = ?1 AND phase = ?2 AND NOT settled",
+        (brain, ENDED),
+    )?;
+    Ok(ended
+        .into_iter()
+        .filter_map(|action| {
+            action.end.map(|end| Ending {
+                brain: action.brain,
+                key: action.key,
+                end,
+            })
+        })
+        .collect())
 }

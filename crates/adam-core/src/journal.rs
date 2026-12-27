@@ -22,27 +22,13 @@ use crate::key::RepeatKey;
 use crate::stop::Write;
 #[cfg(feature = "stop-points")]
 use crate::stop::{Side, StopFile, Stops};
-use adam_contract::plugin::v1alpha1::Input;
+use adam_contract::plugin::v1alpha1::{Input, Running};
 use reserve::Reserve;
 
 /// The layout of the tables. A journal of another is not opened.
 const VERSION: i64 = 2;
 
-const SCHEMA: &str = "
-CREATE TABLE body (
-    halt_number INTEGER NOT NULL,
-    ended_up_to INTEGER NOT NULL,
-    halted_by TEXT NOT NULL,
-    halted_reason TEXT NOT NULL
-);
-INSERT INTO body VALUES (0, 0, '', '');
-CREATE TABLE brain (
-    name TEXT PRIMARY KEY,
-    key_prefix TEXT NOT NULL UNIQUE,
-    next_record INTEGER NOT NULL,
-    next_input INTEGER NOT NULL
-);
-CREATE TABLE action (
+const ACTION: &str = "
     key TEXT PRIMARY KEY,
     brain TEXT NOT NULL,
     unit TEXT NOT NULL,
@@ -59,7 +45,23 @@ CREATE TABLE action (
     ended BLOB,
     ask_again INTEGER NOT NULL,
     settled INTEGER NOT NULL
+";
+
+const SCHEMA: &str = "
+CREATE TABLE body (
+    halt_number INTEGER NOT NULL,
+    ended_up_to INTEGER NOT NULL,
+    halted_by TEXT NOT NULL,
+    halted_reason TEXT NOT NULL
 );
+INSERT INTO body VALUES (0, 0, '', '');
+CREATE TABLE brain (
+    name TEXT PRIMARY KEY,
+    key_prefix TEXT NOT NULL UNIQUE,
+    next_record INTEGER NOT NULL,
+    next_input INTEGER NOT NULL
+);
+CREATE TABLE action (ACTION_COLUMNS);
 CREATE INDEX action_unit ON action (unit);
 CREATE TABLE forget (unit TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (unit, key));
 CREATE TABLE input (
@@ -141,6 +143,17 @@ pub struct Unstarted {
     pub key: RepeatKey,
 }
 
+/// An action that was heard to run for the first time, for its brain.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Started {
+    /// The brain.
+    pub brain: String,
+    /// The action's key.
+    pub key: RepeatKey,
+    /// What the connection said of it.
+    pub running: Running,
+}
+
 /// What a write lets the core send.
 #[derive(Debug, Default, PartialEq)]
 pub struct Effects {
@@ -152,6 +165,8 @@ pub struct Effects {
     pub stops: Vec<actions::Stop>,
     /// Sendings that are closed as "not started", for their brains.
     pub not_started: Vec<Unstarted>,
+    /// Actions that run, for their brains.
+    pub started: Vec<Started>,
 }
 
 /// How a journal is opened.
@@ -276,7 +291,7 @@ impl Journal {
         let found: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         match found {
             0 => {
-                tx.execute_batch(SCHEMA)?;
+                tx.execute_batch(&SCHEMA.replace("ACTION_COLUMNS", ACTION))?;
                 tx.pragma_update(None, "user_version", VERSION)?;
                 points.before(Write::Schema);
                 tx.commit()?;
@@ -289,6 +304,9 @@ impl Journal {
                 )));
             }
         }
+        // The actions that need no intent. They are never on the disk.
+        db.pragma_update(None, "temp_store", "MEMORY")?;
+        db.execute_batch(&format!("CREATE TEMP TABLE passing ({ACTION})"))?;
         let journal = Self {
             db,
             log: events::Log::open(folder),
@@ -434,6 +452,17 @@ mod tests {
             .query_row("PRAGMA synchronous", [], |row| row.get(0))
             .unwrap();
         assert_eq!(full, 2);
+    }
+
+    #[test]
+    fn a_key_that_names_no_open_sending_is_not_kept_as_answered() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut journal = Journal::open(folder.path(), Options::default()).unwrap();
+        let key = RepeatKey::parse("nobody-1").unwrap();
+        journal
+            .running("unit", &key, 1, &Running::default(), 1)
+            .unwrap();
+        assert!(journal.answered.is_empty());
     }
 
     #[test]

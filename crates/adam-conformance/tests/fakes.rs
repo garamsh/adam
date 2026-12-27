@@ -309,6 +309,14 @@ fn the_core_suite_notices_a_broken_core() {
             "a halt stops what ended uncertain and still runs",
         ),
         (
+            "forgets-unconfirmed",
+            "an action not confirmed to have stopped is named until it ends",
+        ),
+        (
+            "takes-any-unconfirmed",
+            "an answer to a halt that names no action of its own ends the plugin",
+        ),
+        (
             "keeps-not-started",
             "a key that was not started can be given up",
         ),

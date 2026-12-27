@@ -36,3 +36,7 @@ hyper-util = { version = "0.1.22", features = ["tokio"] }
 nix = { version = "0.32.0", default-features = false, features = ["signal", "process"] }
 tempfile = "3.27.0"
 tower = "0.5.3"
+
+[[bench]]
+name = "speed"
+harness = false

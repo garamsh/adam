@@ -3,6 +3,7 @@
 //! never stands in the way of the core.
 
 use std::fs::{self, File};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -32,6 +33,18 @@ fn seconds(time: SystemTime) -> i64 {
     })
 }
 
+/// Returns once every event that was committed in `folder` is on the disk.
+fn sync(path: &Path) -> Result<(), JournalError> {
+    let mut log = path.as_os_str().to_owned();
+    log.push("-wal");
+    // What is not in the log any more was on the disk before the log let go of it.
+    match File::open(log) {
+        Ok(log) => Ok(log.sync_data()?),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// The events as the core writes them. Without them the body still starts and halts: what cannot
 /// be kept is left out, and the next one kept skips a number, so that a reader learns of it.
 pub(super) struct Log {
@@ -51,7 +64,9 @@ impl Open {
     fn new(folder: &Path) -> Result<Self, JournalError> {
         let db = Connection::open(folder.join("events.db"))?;
         db.pragma_update(None, "journal_mode", "WAL")?;
-        db.pragma_update(None, "synchronous", "FULL")?;
+        // A commit does not wait for the disk, since it is on the way of what happens in the body.
+        // Who hands an event out waits for it first: [`sync`].
+        db.pragma_update(None, "synchronous", "NORMAL")?;
         db.pragma_update(None, "fullfsync", true)?;
         db.execute_batch(SCHEMA)?;
         let (count, bytes) = db.query_row(
@@ -142,7 +157,8 @@ fn name_of(data: &Data) -> &'static str {
 }
 
 impl Journal {
-    /// Keeps an event of `source`, on the disk when this returns, and returns its number. The oldest
+    /// Keeps an event of `source` and returns its number. It outlives the core from here on, and a
+    /// loss of power once [`Journal::sync_events`] or a read of it has returned. The oldest
     /// ones beyond what is kept go with it. While room set aside is given up none is kept: it is
     /// there for halts, cancels and ends.
     pub fn happened(&mut self, source: &str, data: Data) -> Result<u64, JournalError> {
@@ -207,6 +223,11 @@ impl Journal {
         Ok(number)
     }
 
+    /// Returns once every event kept so far is on the disk.
+    pub fn sync_events(&self) -> Result<(), JournalError> {
+        sync(&self.log.folder.join("events.db"))
+    }
+
     /// The number of the last event, 0 before the first.
     pub fn last_event(&self) -> Result<u64, JournalError> {
         self.log
@@ -236,6 +257,14 @@ impl KeptEvents {
     }
 
     fn read(&self, after: u64, most: usize) -> Result<Found, JournalError> {
+        let found = self.look_up(after, most)?;
+        // None is handed out before it is on the disk, so that its number is never given to
+        // another.
+        sync(&self.path)?;
+        Ok(found)
+    }
+
+    fn look_up(&self, after: u64, most: usize) -> Result<Found, JournalError> {
         let mut db = Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         // One look, so that nothing is dropped between the two questions.
         let tx = db.transaction()?;

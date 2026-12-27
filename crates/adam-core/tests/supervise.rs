@@ -83,9 +83,44 @@ fn a_pong_that_answers_no_ping_keeps_nothing_alive() {
 }
 
 #[test]
+fn a_pong_counts_once() {
+    let (mut plugin, _) = running();
+    let ended = loop_of_one_pong(&mut plugin);
+    assert_eq!(ended, 10 * SECOND);
+}
+
+/// Answers the first ping again at each later one. Returns when the end was asked.
+fn loop_of_one_pong(plugin: &mut Plugin) -> i64 {
+    let mut now = 0;
+    loop {
+        match plugin.tick(now) {
+            Some(Do::Ping { .. }) => plugin.pong(1, now),
+            Some(Do::End { .. }) => return now,
+            _ => {}
+        }
+        now += STEP;
+        assert!(now < 60 * SECOND, "no end was asked");
+    }
+}
+
+#[test]
+fn the_time_for_the_hello_begins_when_the_launcher_says_that_the_plugin_runs() {
+    let mut plugin = Plugin::new("run");
+    let instance = start(&mut plugin, 0);
+    assert_eq!(plugin.tick(30 * SECOND), None);
+    plugin.started("another", 30 * SECOND);
+    plugin.started(&instance, 30 * SECOND);
+    // Said again, it does not move the time.
+    plugin.started(&instance, 35 * SECOND);
+    assert_eq!(plugin.tick(40 * SECOND - 1), None);
+    assert!(matches!(plugin.tick(40 * SECOND), Some(Do::End { .. })));
+}
+
+#[test]
 fn a_plugin_that_does_not_say_hello_is_ended() {
     let mut plugin = Plugin::new("run");
     let instance = start(&mut plugin, 0);
+    plugin.started(&instance, 0);
 
     assert_eq!(plugin.tick(10 * SECOND - 1), None);
     assert_eq!(plugin.tick(10 * SECOND), Some(Do::End { instance }));
