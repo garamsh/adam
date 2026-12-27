@@ -212,6 +212,11 @@ jobs:
           mkdir published
           for file in release/* SHA256SUMS.sigstore.json SHA256SUMS; do
             name=$(basename "$file")
+            # The signature is made later and is small.
+            if [ -e "$file" ] && [ "$(stat --format %s "$file")" -gt 100000000 ]; then
+              echo "$name has more than 100 MB, which the way to the store does not carry in one request" >&2
+              exit 1
+            fi
             code=$(curl --silent --show-error --retry 3 --output "published/$name" --write-out '%{http_code}' "$URL/$name?run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT")
             case "$code $name" in
             404*) rm -f "published/$name" ;;
