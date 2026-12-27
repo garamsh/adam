@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -13,60 +14,52 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	bodyv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1alpha1"
 )
 
-// part is something of a body that is not on this branch yet.
-type part string
-
-const (
-	bodyServer part = "the core's server of the Body contract (adam#3)"
-	actionWay  part = "the core's way for actions (adam#3)"
-)
-
-// missing holds what is not there. The pull request that brings a part takes it out of here.
-var missing = map[part]bool{bodyServer: true, actionWay: true}
-
-// allVariable makes every scenario run, to see how far the parts of a branch get.
-const allVariable = "ADAM_BOT_ALL"
-
-// needs skips a test with one line that names what it waits for.
-func needs(t *testing.T, parts ...part) {
-	t.Helper()
-	var waits []string
-	for _, p := range parts {
-		if missing[p] {
-			waits = append(waits, string(p))
-		}
-	}
-	if len(waits) > 0 && os.Getenv(allVariable) == "" {
-		t.Skip("blocked: " + strings.Join(waits, "; "))
-	}
-}
-
-// scenario is a running bot, once every part that a task needs is there.
+// scenario is a running bot that takes what is said.
 func scenario(t *testing.T, change func(spec map[string]any)) *bot {
 	t.Helper()
 	scenariosAsked.Add(1)
-	needs(t, bodyServer, actionWay)
 	if os.Getenv(caVariable) == "" {
 		t.Skip(noCA)
 	}
 	scenariosRan.Add(1)
 	b := newBot(t, change)
 	b.start()
-	b.wait("the body takes what is said", func() bool {
-		ctx, cancel := context.WithTimeout(t.Context(), within)
-		defer cancel()
-		return b.command(ctx, "status", name).Run() == nil
-	})
+	b.ready()
 	return b
 }
 
-// said follows the events from the first one until the brain says something.
-func (b *bot) said() string {
+// countCall asks for the tool server's one tool. The brain puts in front what the server calls itself, here `fake 1`.
+const countCall = "call fake_1__count {}"
+
+// registered waits until a connection of the spec has registered its devices.
+func (b *bot) registered(unit string) {
+	b.t.Helper()
+	b.wait(unit+" registers", func() bool {
+		return strings.Contains(b.adam("status", name), "unit "+unit+": registered")
+	})
+}
+
+// ready waits until the core has the brain of the spec: it answers before `adam run` has given it one.
+func (b *bot) ready() {
+	b.t.Helper()
+	b.wait("the body has its brain", func() bool {
+		ctx, cancel := context.WithTimeout(b.t.Context(), within)
+		defer cancel()
+		status, err := b.command(ctx, "status", name).Output()
+		return err == nil && strings.Contains(string(status), "plugin llm: running")
+	})
+}
+
+// said follows the events from the first one until the brain has said something this many times, and
+// returns the last of them.
+func (b *bot) said(times int) string {
 	b.t.Helper()
 	ctx, cancel := context.WithTimeout(b.t.Context(), within)
 	defer cancel()
@@ -84,10 +77,12 @@ func (b *bot) said() string {
 		event := &bodyv1alpha1.Event{}
 		require.NoError(b.t, protojson.Unmarshal(lines.Bytes(), event))
 		if said := event.GetSaid(); said != nil {
-			return said.GetSay().GetText()
+			if times--; times == 0 {
+				return said.GetSay().GetText()
+			}
 		}
 	}
-	require.FailNow(b.t, "the brain said nothing", "%v", lines.Err())
+	require.FailNow(b.t, "the brain said too little", "%v", lines.Err())
 	return ""
 }
 
@@ -98,7 +93,7 @@ func TestOneBot_ATaskRunsACommandChangesAFileAndIsAnswered(t *testing.T) {
 run echo first > note
 call edit {"path":"/work/note","old":"first","new":"second"}`)
 
-	assert.Equal(t, "done", b.said())
+	assert.Equal(t, "done", b.said(1))
 	assert.Equal(t, "second\n", b.file("note"))
 }
 
@@ -120,6 +115,116 @@ func TestOneBot_AHaltEndsTheCommandThatRuns(t *testing.T) {
 	assert.Empty(t, b.file("end"))
 }
 
+func TestOneBot_ACancelEndsTheCommandThatRunsAndTheNextTaskGoesOn(t *testing.T) {
+	b := scenario(t, nil)
+	b.adam("say", name, "run echo started > began; sleep 30; echo ended > end")
+	b.wait("the command runs", func() bool { return b.file("began") != "" })
+
+	b.cancel()
+	assert.Contains(t, b.said(1), "cancelled by the host")
+	b.adam("say", name, "run echo next > next")
+
+	assert.Equal(t, "done", b.said(2))
+	assert.Equal(t, "next\n", b.file("next"))
+	assert.Empty(t, b.file("end"))
+}
+
+// cancel asks the brain to stop its task, over the Body contract: the command line has no such command.
+func (b *bot) cancel() {
+	b.t.Helper()
+	conn, err := grpc.NewClient("unix:"+filepath.Join(b.folder(), "body.sock"),
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(b.t, err)
+	defer func() { assert.NoError(b.t, conn.Close()) }()
+	ctx, cancel := context.WithTimeout(b.t.Context(), within)
+	defer cancel()
+	_, err = bodyv1alpha1.NewBodyServiceClient(conn).Cancel(ctx, &bodyv1alpha1.CancelRequest{Key: "cancel-1"})
+	require.NoError(b.t, err)
+}
+
+// kill ends the one process of the body that is this program, and waits for the one that takes its
+// place.
+func (b *bot) kill(program string) {
+	b.t.Helper()
+	found := b.processes(program)
+	require.Len(b.t, found, 1)
+	require.NoError(b.t, syscall.Kill(found[0], syscall.SIGKILL))
+	b.wait("another "+program+" runs", func() bool {
+		now := b.processes(program)
+		return len(now) == 1 && now[0] != found[0]
+	})
+}
+
+func TestOneBot_ABrainThatWasKilledGoesOnAndDoesNothingTwice(t *testing.T) {
+	b := scenario(t, nil)
+	b.adam("say", name, "run echo once >> count; sleep 5; echo ended > end")
+	b.wait("the command runs", func() bool { return b.file("count") != "" })
+
+	b.kill("adam-brain-llm")
+
+	assert.Equal(t, "done", b.said(1))
+	assert.Equal(t, "ended\n", b.file("end"))
+	assert.Equal(t, "once\n", b.file("count"))
+}
+
+func TestOneBot_CommandsAndFilesThatWereKilledComeBackAndDoNothingTwice(t *testing.T) {
+	b := scenario(t, nil)
+	b.adam("say", name, "run echo once >> count; sleep 5; echo ended > end")
+	b.wait("the command runs", func() bool { return b.file("count") != "" })
+
+	b.kill("adam-sandbox")
+
+	// A command outlives its connection.
+	assert.Equal(t, "done", b.said(1))
+	assert.Equal(t, "ended\n", b.file("end"))
+	assert.Equal(t, "once\n", b.file("count"))
+}
+
+func TestOneBot_AToolServersConnectionThatWasKilledComesBack(t *testing.T) {
+	b := scenario(t, nil)
+	b.registered("web")
+	b.adam("say", name, countCall)
+	assert.Equal(t, "done", b.said(1))
+
+	b.kill("adam-tools")
+	b.registered("web")
+	b.adam("say", name, countCall)
+
+	assert.Equal(t, "done", b.said(2))
+	assert.EqualValues(t, 2, b.calls.Load())
+}
+
+func TestOneBot_AStoppedBodyRunsAgainWhereItWas(t *testing.T) {
+	b := scenario(t, nil)
+	b.adam("say", name, "run echo once >> count")
+	assert.Equal(t, "done", b.said(1))
+
+	b.stop()
+	b.start()
+	b.ready()
+	b.adam("say", name, "run echo next > next")
+
+	// What was said before the stop is kept, and what was done is not done again.
+	assert.Equal(t, "done", b.said(2))
+	assert.Equal(t, "next\n", b.file("next"))
+	assert.Equal(t, "once\n", b.file("count"))
+}
+
+func TestOneBot_ACommandThatRunsGoesOnOverAStopAndIsNotRunAgain(t *testing.T) {
+	b := scenario(t, nil)
+	b.adam("say", name, "run echo once >> count; sleep 5; echo ended > end")
+	b.wait("the command runs", func() bool { return b.file("count") != "" })
+
+	b.stop()
+	assert.Empty(t, b.file("end"))
+	b.start()
+	b.ready()
+
+	assert.Equal(t, "done", b.said(1))
+	assert.Equal(t, "ended\n", b.file("end"))
+	assert.Equal(t, "once\n", b.file("count"))
+}
+
 func TestOneBot_ACoreThatWasKilledGoesOnAndDoesNothingTwice(t *testing.T) {
 	b := scenario(t, nil)
 	b.adam("say", name, "run echo once >> count; sleep 5; echo ended > end")
@@ -129,7 +234,7 @@ func TestOneBot_ACoreThatWasKilledGoesOnAndDoesNothingTwice(t *testing.T) {
 
 	require.NoError(t, syscall.Kill(cores[0], syscall.SIGKILL))
 
-	assert.Equal(t, "done", b.said())
+	assert.Equal(t, "done", b.said(1))
 	assert.Equal(t, "ended\n", b.file("end"))
 	assert.Equal(t, "once\n", b.file("count"))
 }
@@ -149,14 +254,15 @@ func TestOneBot_ATaskStopsAtItsCostLimit(t *testing.T) {
 	b.adam("say", name, "run echo ran > note")
 
 	// The brain reports what is done and what is left, and asks the model for no more.
-	assert.NotEqual(t, "done", b.said())
+	assert.NotEqual(t, "done", b.said(1))
 }
 
 func TestOneBot_AToolOfAToolServerIsCalled(t *testing.T) {
 	b := scenario(t, nil)
+	b.registered("web")
 
-	b.adam("say", name, "call web__count {}")
+	b.adam("say", name, countCall)
 
-	assert.Equal(t, "done", b.said())
+	assert.Equal(t, "done", b.said(1))
 	assert.EqualValues(t, 1, b.calls.Load())
 }
