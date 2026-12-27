@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
+use adam_contract::body::v1alpha1::{SpecChanged, event};
 use adam_contract::core::v1alpha1::{End, EndReason, Identity, Outcome};
 use adam_contract::plugin::v1alpha1::{HostCancel, HostSaid, Running, input::What};
 use adam_core::journal::actions::{Accepted, GivenUp, Known, Request, Stop};
@@ -156,6 +157,8 @@ impl World {
         self.core().configure(b"spec", 0)?;
         let in_force = self.core().spec()?.map(|spec| spec.revision);
         assert_eq!(in_force, Some(1), "the spec is not kept once");
+        let spec = event::Data::Spec(SpecChanged { revision: 1 });
+        self.core().happened("core", spec)?;
         self.register()
     }
 

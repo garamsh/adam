@@ -36,3 +36,5 @@ forgotten.before
 forgotten.after
 spec.before
 spec.after
+event.before
+event.after

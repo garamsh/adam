@@ -1,12 +1,12 @@
 //! What the host asks through the server of the `Body` contract.
 
 use adam_contract::body::v1alpha1::{
-    BrainState, CancelRequest, HaltState, PluginState, SayRequest, Status, UnitState,
+    BrainState, CancelRequest, HaltState, SayRequest, Status, UnitState,
 };
 use adam_contract::core::v1alpha1::{BrainActivity, Trust};
 use adam_contract::plugin::v1alpha1::{HostCancel, HostSaid, Role};
 
-use super::{Core, Slot, spec};
+use super::{Core, plugin_state, spec};
 use crate::host::{self, Call, Failed};
 use crate::journal::brains::Taken;
 use crate::journal::halt::Resumed;
@@ -21,7 +21,7 @@ fn failed(error: &JournalError) -> Failed {
     Failed::Unavailable(error.to_string())
 }
 
-fn halt_state(state: crate::journal::halt::HaltState) -> HaltState {
+pub(super) fn halt_state(state: crate::journal::halt::HaltState) -> HaltState {
     HaltState {
         halted: state.halted,
         by: state.by,
@@ -71,13 +71,6 @@ impl Core {
                 message: slot.report.message.clone(),
             });
         }
-        let plugin = |(name, slot): (&String, &Slot)| PluginState {
-            plugin: name.clone(),
-            running: slot.watch.is_running(),
-            end: None,
-            starts: u32::try_from(slot.watch.starts()).unwrap_or(u32::MAX),
-            reason: slot.reason.clone(),
-        };
         let units = self.registry.units().map(|(unit, devices)| UnitState {
             unit,
             registered: true,
@@ -90,9 +83,13 @@ impl Core {
             halt: Some(halt_state(halt)),
             idle,
             disk_full: self.journal.disk_full(),
-            last_event: 0,
+            last_event: self.journal.last_event().map_err(|error| failed(&error))?,
             brains,
-            plugins: self.plugins.iter().map(plugin).collect(),
+            plugins: self
+                .plugins
+                .iter()
+                .map(|(name, slot)| plugin_state(name, slot))
+                .collect(),
             units: units.collect(),
             // No action is accepted yet.
             open_actions: Vec::new(),
@@ -189,6 +186,7 @@ impl Core {
                 if !state.halted && self.halted.take().is_some() {
                     self.send_devices();
                     self.send_body_state();
+                    self.halt_changed();
                 }
                 Ok(halt_state(state))
             }
@@ -220,7 +218,9 @@ impl Core {
 
 #[cfg(test)]
 mod tests {
-    use adam_contract::body::v1alpha1::{Brain, Connection, Plugin, Route, Spec, plugin};
+    use adam_contract::body::v1alpha1::{
+        Brain, Connection, Plugin, Route, Spec, event::Data, plugin,
+    };
     use adam_contract::command::v1alpha1::Values;
     use adam_contract::core::v1alpha1::{DeviceLimits, Identity, Program};
     use adam_contract::kind::Package;
@@ -232,6 +232,7 @@ mod tests {
     use tokio::sync::mpsc;
 
     use super::*;
+    use crate::host::{Events, Found};
     use crate::journal::{Journal, Options};
 
     fn plugin(name: &str, role: plugin::Role) -> Plugin {
@@ -389,6 +390,26 @@ mod tests {
         // The route trusts its sources to its own brain only.
         let beside: Vec<Trust> = inputs(&mut core, "other").iter().map(trust).collect();
         assert_eq!(beside, [Trust::Untrusted]);
+    }
+
+    #[test]
+    fn what_the_host_brings_about_is_kept_as_events() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut core = configured(&folder, &spec(&["brain"], None));
+        core.say(&said("", "k1", "person", "go")).unwrap();
+        let number = halted(&mut core, "stop");
+        core.resume(number).unwrap();
+
+        let Found::Kept(events) = core.journal.kept_events().after(0, 100).unwrap() else {
+            panic!("expired");
+        };
+        let types: Vec<&str> = events.iter().map(|event| event.r#type.as_str()).collect();
+        // The halt is an input of the brain too.
+        assert_eq!(types, ["spec", "input", "input", "halt", "halt"]);
+        let last = events.last().unwrap();
+        assert!(matches!(&last.data, Some(Data::Halt(state)) if !state.halted));
+        assert_eq!(core.status().unwrap().last_event, last.id);
+        assert_eq!(*core.told.borrow(), last.id);
     }
 
     fn with_voice(away_limit_ms: u64, brain_may_halt: bool) -> Vec<u8> {

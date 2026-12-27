@@ -9,7 +9,7 @@ mod body;
 
 use std::time::Duration;
 
-use adam_contract::body::v1alpha1::{Route, Spec, plugin};
+use adam_contract::body::v1alpha1::{Route, Spec, event::Data, plugin};
 use adam_contract::command::v1alpha1::Values;
 use adam_contract::core::v1alpha1::{Device, DeviceLimits, KindVersion};
 use adam_contract::kind::Package;
@@ -19,6 +19,8 @@ use adam_contract::plugin::v1alpha1::{
     StateWrite, UnitReach, UnitRefusal, WithdrawUnit, core_to_plugin, halt_to_core, input,
     plugin_to_core, state_refused, state_stored, state_write,
 };
+use adam_core::host::{Events, Found};
+use adam_core::journal::events::KeptEvents;
 use body::{Body, Launcher, Plug, WITHIN, hello, spec};
 use bytes::Bytes;
 use prost::Message;
@@ -209,6 +211,38 @@ async fn a_unit_is_registered_once_the_launcher_allows_it_and_the_brain_is_told(
     assert_eq!(launcher.end().await.plugin, "voice");
     gone(&mut launcher).await;
     assert!(brain.devices().await.is_empty());
+}
+
+#[tokio::test]
+async fn what_plugins_and_units_do_is_kept_as_events() {
+    let (body, mut launcher, mut brain, mut voice) = running(&routed(0, Reach::InBox)).await;
+    registered(&mut launcher, &mut voice).await;
+    brain.devices().await;
+    drop(voice);
+    assert_eq!(launcher.end().await.plugin, "voice");
+    gone(&mut launcher).await;
+    brain.devices().await;
+
+    let events = KeptEvents::of(&body.folder.path().join("core"));
+    let Found::Kept(events) = events.after(0, 100).unwrap() else {
+        panic!("expired");
+    };
+    let of_voice: Vec<(&str, bool)> = events
+        .iter()
+        .filter(|event| event.source == "voice")
+        .map(|event| match &event.data {
+            Some(Data::Plugin(plugin)) => ("plugin", plugin.running),
+            Some(Data::Unit(unit)) => ("unit", unit.registered),
+            other => panic!("not of the connection: {other:?}"),
+        })
+        .collect();
+    let expected = [
+        ("plugin", true),
+        ("unit", true),
+        ("unit", false),
+        ("plugin", false),
+    ];
+    assert_eq!(of_voice, expected);
 }
 
 #[tokio::test]

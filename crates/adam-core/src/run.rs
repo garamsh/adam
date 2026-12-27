@@ -20,6 +20,7 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use adam_contract::body::v1alpha1::{BrainState, PluginState, SpecChanged, event::Data};
 use adam_contract::kind::PackageError;
 use adam_contract::launcher::v1alpha1::{
     CoreToLauncher, EndPlugin, LauncherToCore, List, StartPlugin, core_to_launcher,
@@ -30,11 +31,11 @@ use adam_contract::plugin::v1alpha1::{
     Welcome, core_to_plugin, halt_to_core, halt_to_plugin, plugin_to_core,
 };
 use adam_sdk::session::CONTRACT;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::devices::Registry;
-use crate::host::{self, Events, Failed, Found};
+use crate::host;
 use crate::journal::{Effects, Journal, JournalError, Options};
 use crate::queue::Class;
 use crate::supervise::{self, Do, LOST_AFTER_NS, PING_EVERY_NS};
@@ -99,6 +100,17 @@ struct Slot {
     reason: String,
 }
 
+/// What the `Body` contract says of a plugin.
+fn plugin_state(name: &str, slot: &Slot) -> PluginState {
+    PluginState {
+        plugin: name.to_owned(),
+        running: slot.watch.is_running(),
+        end: None,
+        starts: u32::try_from(slot.watch.starts()).unwrap_or(u32::MAX),
+        reason: slot.reason.clone(),
+    }
+}
+
 impl Slot {
     /// `revision` of the spec that brought the plugin keeps its instances apart from those of one
     /// of the same name that an earlier spec left out.
@@ -137,6 +149,8 @@ struct Core {
     /// The packages of its kinds, to see when they change.
     packages: Vec<Vec<u8>>,
     host_route: Option<spec::HostRoute>,
+    /// The number of the last event, for those who wait for the next.
+    told: watch::Sender<u64>,
     stopping: bool,
 }
 
@@ -165,17 +179,19 @@ pub async fn run(dir: &Path, stop: impl Future<Output = ()>) -> Result<(), RunEr
     let mut ticks = tokio::time::interval(TICK);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut give_up = Instant::now();
-    let (host, mut inbox) = host::channel(Arc::new(NoEvents));
+    let (host, inbox) = host::channel(Arc::new(core.journal.kept_events()));
+    core.told = inbox.last_event;
+    let (mut calls, mut halts) = (inbox.calls, inbox.halts);
     // The server of the Body contract takes this.
     drop(host);
     loop {
         // A halt goes before whatever else waits.
-        while let Ok(halt) = inbox.halts.try_recv() {
+        while let Ok(halt) = halts.try_recv() {
             core.host_halt(halt);
         }
         tokio::select! {
-            Some(halt) = inbox.halts.recv() => core.host_halt(halt),
-            Some(call) = inbox.calls.recv() => core.host_call(call),
+            Some(halt) = halts.recv() => core.host_halt(halt),
+            Some(call) = calls.recv() => core.host_call(call),
             () = &mut stop, if !core.stopping => {
                 core.stop();
                 give_up = Instant::now() + STOP_WITHIN;
@@ -189,17 +205,6 @@ pub async fn run(dir: &Path, stop: impl Future<Output = ()>) -> Result<(), RunEr
     }
     connection.abort();
     Ok(())
-}
-
-/// The events while the core keeps none.
-struct NoEvents;
-
-impl Events for NoEvents {
-    fn after(&self, _after: u64, _most: usize) -> Result<Found, Failed> {
-        Err(Failed::Unavailable(
-            "the core keeps no events yet".to_owned(),
-        ))
-    }
 }
 
 impl Core {
@@ -238,6 +243,7 @@ impl Core {
             revision,
             packages: spec.packages,
             host_route: spec.host,
+            told: watch::Sender::new(0),
             stopping: false,
         })
     }
@@ -313,6 +319,28 @@ impl Core {
         self.packages = spec.packages;
         self.host_route = spec.host;
         self.send_devices();
+        let changed = SpecChanged {
+            revision: self.revision,
+        };
+        self.happened("core", Data::Spec(changed));
+    }
+
+    /// Keeps an event. One that the disk does not take is lost: what it tells of has happened.
+    fn happened(&mut self, source: &str, data: Data) {
+        match self.journal.happened(source, data) {
+            Ok(number) => {
+                self.told.send_replace(number);
+            }
+            Err(error) => eprintln!("an event of `{source}` is not on the disk: {error}"),
+        }
+    }
+
+    /// Tells the readers of the body whether a plugin runs.
+    fn plugin_changed(&mut self, name: &str) {
+        if let Some(slot) = self.plugins.get(name) {
+            let state = plugin_state(name, slot);
+            self.happened(name, Data::Plugin(state));
+        }
     }
 
     /// Closes the sockets of a plugin and has it ended: it hangs, or it broke the contract.
@@ -326,6 +354,7 @@ impl Core {
             slot.session = None;
             self.end_plugin(name, &instance, 0);
             self.connection_lost(name);
+            self.plugin_changed(name);
         }
     }
 
@@ -337,6 +366,7 @@ impl Core {
         {
             slot.session = None;
             self.connection_lost(name);
+            self.plugin_changed(name);
         }
     }
 
@@ -376,6 +406,7 @@ impl Core {
                     slot.session = None;
                     self.end_plugin(&name, &instance, 0);
                     self.connection_lost(&name);
+                    self.plugin_changed(&name);
                 }
                 Some(Do::Ping { number }) => {
                     if let Some(session) = &slot.session {
@@ -544,7 +575,15 @@ impl Core {
             Some(plugin_to_core::Message::BrainReport(report))
                 if slot.wanted.role == Role::Brain =>
             {
-                slot.report = report;
+                if slot.report != report {
+                    slot.report = report;
+                    let state = BrainState {
+                        brain: name.to_owned(),
+                        activity: slot.report.activity,
+                        message: slot.report.message.clone(),
+                    };
+                    self.happened(name, Data::Brain(state));
+                }
             }
             // The rest has no way yet: actions and streams.
             _ => {}
@@ -589,6 +628,7 @@ impl Core {
             session.send(Class::Control("hello".to_owned()), to_plugin(welcome));
         }
         self.send_halt(name);
+        self.plugin_changed(name);
         if hello.role() == Role::Brain {
             self.start_brain(name, hello.kinds.clone());
         }
@@ -667,7 +707,16 @@ impl Core {
         self.deliver(effects);
         self.send_devices();
         self.send_body_state();
+        self.halt_changed();
         number
+    }
+
+    /// Tells the readers of the body what a halt or a resume left.
+    fn halt_changed(&mut self) {
+        match self.journal.halt_state() {
+            Ok(state) => self.happened("core", Data::Halt(calls::halt_state(state))),
+            Err(error) => eprintln!("the halt cannot be read: {error}"),
+        }
     }
 
     fn stop(&mut self) {

@@ -54,6 +54,7 @@ dependencies = [
  "getrandom 0.4.4",
  "nix",
  "prost",
+ "prost-types",
  "rusqlite",
  "rustix",
  "sha2",

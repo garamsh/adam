@@ -1,5 +1,6 @@
 //! A brain: what it starts from, what it is told, and the writes of its state.
 
+use adam_contract::body::v1alpha1::{InputTaken, event::Data};
 use adam_contract::core::v1alpha1::{Device, KindVersion};
 use adam_contract::plugin::v1alpha1::{
     ActionEnd, ActionState, BodyState, BrainStart, CaughtUp, DeviceList, NotStarted, Role,
@@ -162,9 +163,14 @@ impl Core {
 
     /// Sends what a write lets the core send to the brains. A brain that does not run is told when
     /// it starts.
-    pub(super) fn deliver(&self, effects: Effects) {
+    pub(super) fn deliver(&mut self, effects: Effects) {
         let brains = self.started_brains();
         for BrainInput { brain, input } in effects.inputs {
+            let taken = InputTaken {
+                brain: brain.clone(),
+                input: Some(input.clone()),
+            };
+            self.happened("core", Data::Input(taken));
             if brains.contains(&brain) {
                 self.tell_brain(&brain, core_to_plugin::Message::Input(input));
             }

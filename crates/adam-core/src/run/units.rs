@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use adam_contract::body::v1alpha1::{UnitState, event::Data};
 use adam_contract::launcher::v1alpha1::{CheckUnit, UnitChecked, UnitGone, core_to_launcher};
 use adam_contract::plugin::v1alpha1::{
     AskOpen, Reach, RegisterUnit, UnitReach, UnitRefusal, UnitRefused, UnitRegistered,
@@ -133,6 +134,7 @@ impl Core {
                 && let Some(held) = self.units.held.remove(&name)
             {
                 self.registry.withdraw(&held.connection, &name);
+                self.unit_changed(&name, &checked.reason);
                 self.refuse(&held.connection, &name, checked.reason);
                 self.send_devices();
             }
@@ -229,6 +231,7 @@ impl Core {
         if !reachable {
             self.registry.reach(connection, &unit, false, now);
         }
+        self.unit_changed(&unit, "");
         self.deliver(kept.effects);
         self.send_devices();
         true
@@ -245,6 +248,7 @@ impl Core {
             .registry
             .reach(connection, &reach.unit, reach.reachable, now)
         {
+            self.unit_changed(&reach.unit, "");
             self.send_devices();
         }
     }
@@ -255,7 +259,7 @@ impl Core {
             .pending
             .retain(|pending| pending.connection != connection || pending.register.unit != unit);
         if self.registry.withdraw(connection, unit) {
-            self.gone(unit);
+            self.gone(unit, "its connection withdrew it");
             self.send_devices();
         } else if self.units.pending.len() < waiting {
             self.release(unit);
@@ -272,7 +276,7 @@ impl Core {
             .collect();
         let lost = self.registry.lost(connection);
         for unit in &lost {
-            self.gone(unit);
+            self.gone(unit, "its connection is over");
         }
         for unit in waiting.iter().filter(|unit| !lost.contains(unit)) {
             self.release(unit);
@@ -299,7 +303,20 @@ impl Core {
         self.ask(core_to_launcher::Request::UnitGone(gone), Vec::new());
     }
 
-    fn gone(&mut self, unit: &str) {
+    /// Tells the readers of the body what a unit is now, with why when it is not registered.
+    fn unit_changed(&mut self, unit: &str, why: &str) {
+        let devices = self.registry.units().find(|(name, _)| name == unit);
+        let state = UnitState {
+            unit: unit.to_owned(),
+            registered: devices.is_some(),
+            devices: devices.map(|(_, devices)| devices).unwrap_or_default(),
+            reason: why.to_owned(),
+        };
+        self.happened(unit, Data::Unit(state));
+    }
+
+    fn gone(&mut self, unit: &str, why: &str) {
+        self.unit_changed(unit, why);
         self.units.held.remove(unit);
         self.units.again.retain(|_, name| name != unit);
         let gone = UnitGone {
@@ -327,7 +344,7 @@ impl Core {
                 let taken = UnitTakenOut { unit: unit.clone() };
                 self.tell_connection(&connection, core_to_plugin::Message::UnitTakenOut(taken));
             }
-            self.gone(&unit);
+            self.gone(&unit, "it was away too long");
         }
         self.send_devices();
     }

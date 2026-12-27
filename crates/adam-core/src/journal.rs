@@ -7,6 +7,7 @@
 
 pub mod actions;
 pub mod brains;
+pub mod events;
 pub mod halt;
 mod reserve;
 pub mod spec;
@@ -237,6 +238,7 @@ impl Points {
 /// The journal of one body. One core has it at a time.
 pub struct Journal {
     db: Connection,
+    events: Connection,
     folder: PathBuf,
     for_ends: Reserve,
     for_stops: Reserve,
@@ -287,8 +289,10 @@ impl Journal {
                 )));
             }
         }
+        let events = events::open(folder)?;
         let journal = Self {
             db,
+            events,
             folder: folder.to_owned(),
             for_ends: Reserve::new(folder.join("reserve"), options.reserve_bytes),
             for_stops: Reserve::new(folder.join("reserve-stops"), options.stop_reserve_bytes),
