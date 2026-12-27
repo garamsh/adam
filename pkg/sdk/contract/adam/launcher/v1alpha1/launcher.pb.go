@@ -415,7 +415,8 @@ type StartPlugin struct {
 	// What its box holds.
 	Box *v1alpha1.Box `protobuf:"bytes,5,opt,name=box,proto3" json:"box,omitempty"`
 	// Name of the model API's key the plugin gets on descriptor 6. Empty: none. The launcher has the
-	// key from whoever started it, and never sends it to the core.
+	// key from whoever started it, closes that descriptor when it has read it, and never sends the key
+	// to the core.
 	Key string `protobuf:"bytes,6,opt,name=key,proto3" json:"key,omitempty"`
 	// Set for the one connection that may open boxes: what those boxes hold. OpenBox cannot ask for
 	// more. The launcher puts its folders into the box of the connection too, at the same places and
@@ -896,8 +897,9 @@ func (x *RunningPlugin) GetInstance() string {
 // Core, before it answers a RegisterUnit: may this unit be on this machine? The launcher refuses one
 // that acts here outside a box while a brain here holds a key, of this body or another. It checks
 // StartPlugin with a key in the same way. After each connection to the launcher the core asks this
-// again for every unit that is registered, since the launcher keeps no list of them on its disk. A
-// unit that is refused then is taken out.
+// again for every unit that is registered, since the launcher keeps no list of them on its disk
+// and forgets them when the core's connection closes. It asks before it sends a StartPlugin on that
+// connection. A unit that is refused then is taken out.
 type CheckUnit struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The unit.
@@ -1555,7 +1557,8 @@ func (x *BoxName) GetSending() uint32 {
 
 // Sandbox: run a command in a box of its own, with what StartPlugin.command_box names. The launcher
 // writes the name to its disk, then starts a supervisor in the box; the supervisor makes the start
-// mark and only then starts the command. Answered by BoxOpened, BoxExists or BoxNotOpened.
+// mark and only then starts the command. Both inherit descriptors 0, 1 and 2 and nothing else open:
+// /dev/null, and the output twice. Answered by BoxOpened, BoxExists or BoxNotOpened.
 type OpenBox struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Used once. A second time is BoxExists, until the box is forgotten.
@@ -2005,8 +2008,8 @@ type BoxState_NotStarted struct {
 }
 
 type BoxState_Waiting struct {
-	// Opened, and nobody has made the start mark yet: it may still start. Only in a BoxListing; who
-	// wants it settled asks LookAtBox.
+	// Opened, and nobody has made the start mark yet: it may still start. Only in a BoxListing
+	// and after a SignalBox without `why`; who wants it settled asks LookAtBox.
 	Waiting *BoxWaiting `protobuf:"bytes,5,opt,name=waiting,proto3,oneof"`
 }
 
@@ -2153,6 +2156,9 @@ func (x *BoxNotStarted) GetReason() string {
 // after it: the launcher makes the mark itself, as for LookAtBox, and answers BoxNotStarted with
 // NOT_STARTED_CAUSE_CANCELLED. When the supervisor was faster, the command gets the signal, and gets it
 // as soon as it is there when the supervisor has the mark and no command yet.
+//
+// A name that was never opened is taken by this, as by LookAtBox. Without `why`, a command that is
+// opened and has no start mark yet is left alone, and the answer is BoxWaiting.
 type SignalBox struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The box.

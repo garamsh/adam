@@ -205,7 +205,7 @@ type DeviceLimits struct {
 	Neutral string `protobuf:"bytes,2,opt,name=neutral,proto3" json:"neutral,omitempty"`
 	// It has to be armed again afterwards.
 	MustRearm bool `protobuf:"varint,3,opt,name=must_rearm,json=mustRearm,proto3" json:"must_rearm,omitempty"`
-	// Most open actions on it. 0: 64. The core refuses one more as REFUSAL_TOO_MANY_OPEN.
+	// Most open actions on it; one that was not started is not open. 0: 64. The core refuses one more as REFUSAL_TOO_MANY_OPEN.
 	MaxOpenActions uint32 `protobuf:"varint,4,opt,name=max_open_actions,json=maxOpenActions,proto3" json:"max_open_actions,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache

@@ -320,7 +320,8 @@ const (
 	StateRefusal_STATE_REFUSAL_DISK_FULL StateRefusal = 1
 	// The number was used for other content, or is not the next. A fault of the brain; it ends.
 	StateRefusal_STATE_REFUSAL_NUMBER StateRefusal = 2
-	// A settled key is of an action that is open. A fault of the brain; it ends.
+	// A settled key is of an action that is open: the core has decided to send it, and has heard neither
+	// an end nor "not started". A fault of the brain; it ends.
 	StateRefusal_STATE_REFUSAL_OPEN_KEY StateRefusal = 3
 )
 
@@ -1770,8 +1771,9 @@ func (x *Release) GetEpoch() uint64 {
 	return 0
 }
 
-// Plugin, on the halt socket, when every device has been told to stop. It does not wait until all
-// have stopped.
+// Plugin, on the halt socket, when every device of a unit that it reaches has been told to stop. It
+// does not wait until all have stopped, nor for a unit that is out of reach: the core stops what runs
+// there when the unit is back (CancelSending).
 type HaltDone struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Of the Halt or Release.
@@ -2383,7 +2385,7 @@ type AskOpen struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Which unit.
 	Unit string `protobuf:"bytes,1,opt,name=unit,proto3" json:"unit,omitempty"`
-	// Its actions without an end, and those whose end is `uncertain` only because time ran out. None of
+	// Its open actions, and those whose end is `uncertain` only because time ran out. None of
 	// a type whose end cannot be looked up: those the core has ended `uncertain` by itself.
 	Sendings      []*OpenSending `protobuf:"bytes,2,rep,name=sendings,proto3" json:"sendings,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2887,11 +2889,14 @@ func (x *Envelope) GetSending() uint32 {
 // whether the cancel came in time. For a sending it does not know it does nothing.
 //
 // Sending it again is the core's work, never the brain's or the connection's. The core writes a
-// cancel to its disk before it sends this, and with a halt it writes which actions were open. It
-// sends this for such an action each time the connection says that it runs, and each time the unit is
-// reached again, until it has the end. A death of the core, of the connection or of the link changes
+// cancel to its disk before it sends this, and with a halt it writes which actions may still run:
+// the open ones, and those that ended `uncertain` only because time ran out and that it still has to
+// ask about or of which a LateAnswer said that they run, their keys settled or not. It sends this for
+// such an action each time the connection says that it runs, and each time the unit is reached again,
+// until it has the end. A death of the core, of the connection or of the link changes
 // nothing in this, nor does Resume, nor an end that is `uncertain` for want of an answer. When the
-// connection says of such a sending that it did not start, the core ends the action `cancelled`.
+// connection says of such a sending that it did not start, the core ends the action `cancelled`, if it
+// has no end yet.
 type CancelSending struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The unit.
@@ -3306,7 +3311,7 @@ func (x *OutputPiece) GetNextOffset() uint64 {
 
 // Core, when the brain's state holds the ends of these actions, or the brain gave them up. Not for a
 // key the core still has to ask about. The core keeps the keys on its disk and sends them again
-// after a registration until they are answered. The connection may then delete what it kept.
+// each time the unit is reached again, by a registration or by UnitReach, until they are answered. The connection may then delete what it kept.
 type ForgetActions struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The unit. Sent only while it is reached.
@@ -4413,9 +4418,11 @@ func (x *ActionRefused) GetReason() string {
 }
 
 // Brain: stop this action. One that has not left the core ends `cancelled` there. The end comes as
-// for every action. For an action with an end nothing happens. Allowed too for a key of which a
-// LateAnswer said that it runs. Allowed while the body is halted. The core carries it on
-// (CancelSending); the brain sends it again only in a new run of the core, when the action still runs.
+// for every action. For an action with an end, and for one that was not started, nothing happens.
+// Allowed too for a key of which a LateAnswer said that it runs. Allowed while the body is halted.
+// The core carries it on (CancelSending). The brain sends it again after its own start or the core's,
+// when an action of work that was stopped still runs, since it may have died before it sent the
+// first. Twice does no harm.
 type CancelAction struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Its key.
@@ -4816,7 +4823,8 @@ type StateWrite struct {
 	HeldInputs []uint64 `protobuf:"varint,4,rep,packed,name=held_inputs,json=heldInputs,proto3" json:"held_inputs,omitempty"`
 	// With the last part of a record: the keys whose end it holds, and those the brain gives up without
 	// sending. Dropped in the same write. The brain never sends or asks for them again. The key of an
-	// open action is not one: the write is refused as STATE_REFUSAL_OPEN_KEY.
+	// open action is not one: the write is refused as STATE_REFUSAL_OPEN_KEY. An action of which
+	// ActionState.not_started came is not open, so its key can be given up.
 	SettledKeys   []string `protobuf:"bytes,5,rep,name=settled_keys,json=settledKeys,proto3" json:"settled_keys,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5110,8 +5118,8 @@ func (*StateRefused_Record) isStateRefused_What() {}
 
 func (*StateRefused_SnapshotUpTo) isStateRefused_What() {}
 
-// Brain, with each change: what it is doing. The host sees it, and knows from it when the body is
-// idle.
+// Brain, once after CaughtUp and then with each change: what it is doing. The host sees it, and knows
+// from it when the body is idle.
 type BrainReport struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// What it does.

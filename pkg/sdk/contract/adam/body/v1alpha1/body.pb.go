@@ -54,7 +54,8 @@ const (
 	Right_RIGHT_READ Right = 1
 	// Say.
 	Right_RIGHT_SAY Right = 2
-	// The spec.
+	// The spec. Whoever has it can use every key that the launcher holds: it can bind a secret to a host
+	// of its own, or start a program of its own as the brain.
 	Right_RIGHT_CONFIGURE Right = 3
 	// Resume.
 	Right_RIGHT_RESUME Right = 4
@@ -2093,8 +2094,9 @@ type Status struct {
 	RunId string `protobuf:"bytes,2,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
 	// Whether it is halted.
 	Halt *HaltState `protobuf:"bytes,3,opt,name=halt,proto3" json:"halt,omitempty"`
-	// No task, no input that a brain has not written down, and no open action. The host may end the
-	// process and start it again at the next input.
+	// No task, no input that a brain has not written down, and no open action. A brain that has not
+	// reported since it started counts as one with a task. The host may end the process and start it
+	// again at the next input.
 	Idle bool `protobuf:"varint,4,opt,name=idle,proto3" json:"idle,omitempty"`
 	// Nothing new is accepted for want of room.
 	DiskFull bool `protobuf:"varint,5,opt,name=disk_full,json=diskFull,proto3" json:"disk_full,omitempty"`
@@ -2106,7 +2108,7 @@ type Status struct {
 	Plugins []*PluginState `protobuf:"bytes,8,rep,name=plugins,proto3" json:"plugins,omitempty"`
 	// The units.
 	Units []*UnitState `protobuf:"bytes,9,rep,name=units,proto3" json:"units,omitempty"`
-	// The keys of the actions without an end.
+	// The keys of the open actions: sent, with neither an end nor "not started" heard.
 	OpenActions []string `protobuf:"bytes,10,rep,name=open_actions,json=openActions,proto3" json:"open_actions,omitempty"`
 	// The launcher answers. When it is false, whoever started the launcher ends it and starts it again.
 	// Plugins and commands go on meanwhile.

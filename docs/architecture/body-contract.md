@@ -16,7 +16,7 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
   - answer an [`ask`](core.md#asking-a-person);
   - read status and take a checkpoint.
 - Every caller is authenticated: by the peer identity of a socket that is in no box, or by a token or a client certificate over a network. No box can reach the contract.
-- The rights are separate: read events, `say`, answer an `ask`, configure, `resume`. Whoever has any of them may `halt` or `cancel`. Attaching a device, taking a checkpoint and changing the spec need the right to configure.
+- The rights are separate: read events, `say`, answer an `ask`, configure, `resume`. Whoever has any of them may `halt` or `cancel`. Attaching a device, taking a checkpoint and changing the spec need the right to configure. **The right to configure is the right to use every key the launcher holds**: whoever has it can bind a secret to a host of their own, or start a program of their own as the brain. So it is given only to whom those keys could be given.
 - An answer to an `ask` records who gave it.
 - A yes for a write token goes to the host, which tells [sluice](boxes.md#a-yes-for-a-write-token); it does not pass this contract.
 - garam sends work as input, and reads speech, results and the [use](boxes.md#the-key-of-a-model-api) a brain reports as events.
@@ -42,6 +42,7 @@ A person writes the spec as a YAML file. It is the message `Spec` of `proto/adam
 | a path of the machine that begins with `~/` | below the person's home folder |
 | another path of the machine that is not absolute | below the folder the spec is in |
 
+- **The command line reads the file at each start of the body** and gives the spec to the core. After an update of Adam the digests in the core's own copy are those of the old programs, so until then the launcher refuses the plugins.
 - Paths of the machine are `program.path`, `package`, and `source` of a folder or a socket. An empty `source` stays empty. Every other value goes over as it stands.
 - The file holds the names of keys and secrets. Their values are given to the command line apart from it.
 - The core judges the spec. The reader refuses only what it cannot turn into the message, and shows the core's refusal as it came.

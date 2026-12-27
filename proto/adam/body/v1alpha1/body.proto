@@ -372,8 +372,9 @@ message Status {
   string run_id = 2;
   // Whether it is halted.
   HaltState halt = 3;
-  // No task, no input that a brain has not written down, and no open action. The host may end the
-  // process and start it again at the next input.
+  // No task, no input that a brain has not written down, and no open action. A brain that has not
+  // reported since it started counts as one with a task. The host may end the process and start it
+  // again at the next input.
   bool idle = 4;
   // Nothing new is accepted for want of room.
   bool disk_full = 5;
@@ -385,7 +386,7 @@ message Status {
   repeated PluginState plugins = 8;
   // The units.
   repeated UnitState units = 9;
-  // The keys of the actions without an end.
+  // The keys of the open actions: sent, with neither an end nor "not started" heard.
   repeated string open_actions = 10;
   // The launcher answers. When it is false, whoever started the launcher ends it and starts it again.
   // Plugins and commands go on meanwhile.
@@ -420,7 +421,8 @@ enum Right {
   RIGHT_READ = 1;
   // Say.
   RIGHT_SAY = 2;
-  // The spec.
+  // The spec. Whoever has it can use every key that the launcher holds: it can bind a secret to a host
+  // of its own, or start a program of its own as the brain.
   RIGHT_CONFIGURE = 3;
   // Resume.
   RIGHT_RESUME = 4;

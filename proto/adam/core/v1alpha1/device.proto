@@ -31,7 +31,7 @@ message DeviceLimits {
   string neutral = 2;
   // It has to be armed again afterwards.
   bool must_rearm = 3;
-  // Most open actions on it. 0: 64. The core refuses one more as REFUSAL_TOO_MANY_OPEN.
+  // Most open actions on it; one that was not started is not open. 0: 64. The core refuses one more as REFUSAL_TOO_MANY_OPEN.
   uint32 max_open_actions = 4;
 }
 

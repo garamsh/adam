@@ -33,14 +33,17 @@ message Box {
 }
 
 // A secret that is used from a box and is never in it. Whoever starts the launcher gives it the value
-// under this name, and the launcher puts it into the table of the box's sluice. In a cluster the host
-// that makes the Pod does that in the node's sluice.
+// under this name, and the launcher puts it into the table of the body's own sluice. In a cluster the
+// host that makes the Pod gives it to the node's side, which writes the table of the node's sluice.
 //
 // A program sends the placeholder in the value of a header. sluice puts the secret in its place in a
 // request to one of `hosts`, and refuses the request when it goes anywhere else. For these hosts
 // sluice opens the TLS itself, so a program trusts the CA in the file that SSL_CERT_FILE names. Or
 // it sends the gateway an `http://` address in absolute form, which sluice carries on over TLS, and
 // needs no CA. Both are HTTP/1.1, and neither carries a WebSocket.
+//
+// Not for a host that sends back the headers it got, as an echo or an error page may: sluice does not
+// change the answer, so the box would read the value.
 message Secret {
   // `[a-z0-9-]`, at most 64 characters. The same name is the same value in the whole spec. Not the
   // name of a brain's key.

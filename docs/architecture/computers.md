@@ -108,4 +108,5 @@ Wherever a person signed in, in a MICA computer as on a PC, a captured engine al
 
 - How an element tree and a screen are joined under one observation is answered with the `elements` driver ([step 12](order.md#the-steps)).
 - The macOS sandbox has not been tried.
+- Tools that a person installed outside `/usr`, by a version manager for example, are not in a box. A folder of the spec can bring them in read-only, but each command then has to set `PATH`. The spec may later get a place for more of `PATH`; a new field breaks nothing.
 - How the cluster's RBAC tells the roles person and agent apart when there is no policy server: the role is asked for as a resource of its own at `acquire`, and the exact names are settled in [step 8](order.md#the-steps).
