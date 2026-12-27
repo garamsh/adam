@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -18,6 +19,10 @@ import (
 
 // tries is how often a file that changes while it is read is read again.
 const tries = 5
+
+// tick is more than the time between two stamps that a kernel gives to changes. Two changes within one
+// may have the same stamp.
+const tick = 12 * time.Millisecond
 
 // seen is what a file was when its digest was made.
 type seen struct {
@@ -37,6 +42,12 @@ func readFile(dir *os.File, name string, offset, most uint64) (seen, []byte, err
 		if err != nil {
 			return seen{}, nil, err
 		}
+		if settled, err := settle(file, info); err != nil || !settled {
+			if err = errors.Join(err, file.Close()); err != nil {
+				return seen{}, nil, err
+			}
+			continue
+		}
 		part := &window{skip: offset, room: most}
 		hash := sha256.New()
 		_, err = io.Copy(io.MultiWriter(hash, part), file)
@@ -51,6 +62,19 @@ func readFile(dir *os.File, name string, offset, most uint64) (seen, []byte, err
 		}
 	}
 	return seen{}, nil, failed(filesv1alpha1.FailureReason_FAILURE_REASON_UNSPECIFIED, "%s is being changed all the time", path.Join(dir.Name(), name))
+}
+
+// settle waits until a change from now on gives a file another stamp than it has. It returns false when
+// the file changed meanwhile.
+func settle(file *os.File, info unix.Stat_t) (bool, error) {
+	stamp := changed(info)
+	if time.Since(time.Unix(stamp.Unix())) >= tick {
+		return true, nil
+	}
+	time.Sleep(tick)
+	var now unix.Stat_t
+	err := unix.Fstat(int(file.Fd()), &now)
+	return seen{info: info}.same(now), err
 }
 
 // window keeps a part of what is written to it.

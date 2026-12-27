@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -418,6 +419,28 @@ func TestService_OneCommandWhenTheAnswerIsLost(t *testing.T) {
 		}
 	}
 	assert.Equal(t, []bool{false, true}, reach)
+}
+
+func TestService_ASendingThatComesTwiceRunsOnce(t *testing.T) {
+	// A box that waits, so that the second comes before the end of the first.
+	b := newBench(t, func(l *launcher) { l.holds = true })
+	b.registered(1)
+	b.start("a")
+	b.start("a")
+	b.start("after")
+	require.Eventually(t, func() bool { return slices.Contains(b.launcher.requests(), "open after.1") }, patience, time.Millisecond)
+	assert.Equal(t, []string{"open a.1", "open after.1"}, b.launcher.requests())
+}
+
+func TestService_FollowsABoxThatIsThereAlready(t *testing.T) {
+	b := newBench(t, func(l *launcher) {
+		l.states["a.1"] = &launcherv1alpha1.BoxState{Name: &launcherv1alpha1.BoxName{RepeatKey: "a", Sending: 1}, State: &launcherv1alpha1.BoxState_Running{Running: &launcherv1alpha1.BoxRunning{}}}
+	})
+	b.registered(1)
+	b.start("a")
+	b.running("a")
+	b.launcher.finish("a.1")
+	assert.Equal(t, corev1alpha1.Outcome_OUTCOME_DONE, b.last("a").GetOutcome())
 }
 
 func TestService_AStopBeforeTheLauncherIsAskedKeepsTheCommandFromStarting(t *testing.T) {

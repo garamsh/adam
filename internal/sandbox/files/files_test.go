@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -246,26 +247,36 @@ func TestFiles_Read(t *testing.T) {
 
 func TestFiles_ReadOneStateOfAFile(t *testing.T) {
 	d := newDesk(t)
-	a, b := strings.Repeat("a", 300_000), strings.Repeat("b", 300_000)
-	put(t, d.work+"/f", a)
+	const size = 4 << 20
+	contents := []string{strings.Repeat("a", size), strings.Repeat("b", size)}
+	put(t, d.work+"/f", contents[0])
 	var stop atomic.Bool
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		for !stop.Load() {
-			// In place, as most programs write.
-			for _, content := range []string{b, a} {
-				_ = os.WriteFile(d.work+"/f", []byte(content), 0o644)
-			}
+		file, err := os.OpenFile(d.work+"/f", os.O_WRONLY, 0)
+		if err != nil {
+			return
+		}
+		defer file.Close()
+		for n := 1; !stop.Load(); n++ {
+			// In place and at one time, so there are two states.
+			_, _ = file.WriteAt([]byte(contents[n%2]), 0)
+			time.Sleep(time.Duration(n%5) * 5 * time.Millisecond)
 		}
 	}()
-	for range 300 {
+	whole := 0
+	for range 60 {
 		if end, err := d.Read(&filesv1alpha1.Read{Path: "f"}); err == nil {
-			require.Equal(t, digest(string(end.GetContent())), end.GetDigest())
+			whole++
+			content := string(end.GetContent())
+			require.True(t, content == contents[0] || content == contents[1], "it is a mix")
+			require.Equal(t, digest(content), end.GetDigest())
 		}
 	}
 	stop.Store(true)
 	<-ended
+	assert.NotZero(t, whole)
 }
 
 func TestFiles_Write(t *testing.T) {
@@ -290,13 +301,13 @@ func TestFiles_Write(t *testing.T) {
 	assert.NoDirExists(t, d.work+"/none")
 	assert.Equal(t, "one", holds(t, d.work+"/a/b/f"))
 
-	require.NoError(t, os.Chmod(d.work+"/a/b/f", 0o751))
+	require.NoError(t, os.Chmod(d.work+"/a/b/f", 0o773))
 	_, err = d.Write("k", from("one", toNew("a/b/f", "two")))
 	require.NoError(t, err)
 	assert.Equal(t, "two", holds(t, d.work+"/a/b/f"))
 	info, err := os.Stat(d.work + "/a/b/f")
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o751), info.Mode().Perm(), "the rights stay")
+	assert.Equal(t, os.FileMode(0o773), info.Mode().Perm(), "the rights stay")
 	require.NoError(t, os.Chmod(d.work+"/a/b/f", 0o444))
 	_, err = d.Write("k", from("two", toNew("a/b/f", "three")))
 	assert.Equal(t, noRight, reason(t, err).GetReason())
@@ -369,6 +380,42 @@ func TestFiles_WriteLosesNoOtherWrite(t *testing.T) {
 	stop.Store(true)
 	<-ended
 	assert.Zero(t, made, "a file that the command had made was replaced")
+}
+
+func TestFiles_WriteLosesNoChangeThatComesWhileItWrites(t *testing.T) {
+	d := newDesk(t)
+	content := strings.Repeat("x", files.MaxContent)
+	came := 0
+	for range 20 {
+		put(t, d.work+"/f", "one")
+		ended := make(chan bool)
+		go func() {
+			size := func() int64 {
+				info, err := os.Stat(d.work + "/.adam-k")
+				if err != nil {
+					return -1
+				}
+				return info.Size()
+			}
+			for start := time.Now(); size() < 0; {
+				if time.Since(start) > 5*time.Second {
+					ended <- false
+					return
+				}
+			}
+			err := os.WriteFile(d.work+"/f", []byte("command"), 0o644)
+			// Then the new content was not whole yet, so the change came before the last look.
+			now := size()
+			ended <- err == nil && now >= 0 && now < files.MaxContent
+		}()
+		_, err := d.Write("k", from("one", toNew("f", content)))
+		if <-ended {
+			came++
+			require.Equal(t, otherContent, reason(t, err).GetReason())
+			require.Equal(t, "command", holds(t, d.work+"/f"))
+		}
+	}
+	assert.NotZero(t, came)
 }
 
 func TestFiles_Remove(t *testing.T) {
