@@ -81,7 +81,7 @@ Wherever a person signed in, in a MICA computer as on a PC, a captured engine al
 
 ### The PC's own sandbox
 
-- A light computer without a VM: bubblewrap on Linux, Seatbelt on macOS. It cannot sleep: there is no VM to keep, and an idle sandbox is ended and started again.
+- A light computer without a VM: bubblewrap on Linux; on macOS it is not built. It cannot sleep: there is no VM to keep, and an idle sandbox is ended and started again.
 - It is Adam's default computer and lives in this repository, so Adam alone runs on a PC.
 - It starts from garam's `hostworkspace`.
 - It is a [connection](devices.md#connections) that registers `command` and `files`. It does not serve MICA's Computer contract and needs no protocol of its own on the wire. It asks the [launcher](plugins.md#launcher) to open a box with the files the spec names, one for each command, under the action's repeat key. The launcher goes by the same steps as above, with the folder on the PC's disk, a supervisor in the box and the same start mark. So a command outlives the connection and the launcher here too, and is not started twice.
@@ -109,6 +109,6 @@ Wherever a person signed in, in a MICA computer as on a PC, a captured engine al
 ## Open questions
 
 - How an element tree and a screen are joined under one observation is answered with the `elements` driver ([step 12](order.md#the-steps)).
-- The macOS sandbox has not been tried.
+- How the boxes are made on macOS. The launcher does not build there. [What Seatbelt closes](evidence/seatbelt.md) was measured: the network, files and programs outside a box, but it has no first process, no places, no loopback and no memory limit of its own, and leaves the environment of other processes open. The way is decided in [adam#71](https://github.com/garamsh/adam/issues/71).
 - Tools that a person installed outside `/usr`, by a version manager for example, are not in a box. A folder of the spec can bring them in read-only, but each command then has to set `PATH`. The spec may later get a place for more of `PATH`; a new field breaks nothing.
 - How the cluster's RBAC tells the roles person and agent apart when there is no policy server: the role is asked for as a resource of its own at `acquire`, and the exact names are settled in [step 8](order.md#the-steps).

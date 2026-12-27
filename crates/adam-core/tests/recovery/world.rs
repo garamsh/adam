@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
+use adam_contract::body::v1alpha1::{SpecChanged, event};
 use adam_contract::core::v1alpha1::{End, EndReason, Identity, Outcome};
 use adam_contract::plugin::v1alpha1::{HostCancel, HostSaid, Running, input::What};
 use adam_core::journal::actions::{Accepted, GivenUp, Known, Request, Stop};
@@ -152,6 +153,12 @@ impl World {
             stops: Some(Box::new(self.stops.clone())),
         };
         self.core = Some(Journal::open(&self.folder, options)?);
+        // The host's part: the same spec again after a death changes nothing.
+        self.core().configure(b"spec", 0)?;
+        let in_force = self.core().spec()?.map(|spec| spec.revision);
+        assert_eq!(in_force, Some(1), "the spec is not kept once");
+        let spec = event::Data::Spec(SpecChanged { revision: 1 });
+        self.core().happened("core", spec)?;
         self.register()
     }
 
@@ -336,7 +343,7 @@ impl World {
 
         if self.step()? < 1 {
             self.core()
-                .host_said(BRAIN, "say-1", &HostSaid::default(), 6)?;
+                .host_said(BRAIN, "say-1", b"", &HostSaid::default(), 6)?;
             self.send(&quick, Kind::Quick, true)?;
             if !self.ended(&quick)? {
                 // It was "not started": sent again under the same key.
@@ -390,7 +397,7 @@ impl World {
             // The unit comes back, and an `uncertain` command is asked about once more.
             self.register()?;
             self.core()
-                .host_cancel(BRAIN, "cancel-1", &HostCancel::default(), 9)?;
+                .host_cancel(BRAIN, "cancel-1", b"", &HostCancel::default(), 9)?;
             self.write_step(5, &[])?;
         }
         if self.step()? < 6 {

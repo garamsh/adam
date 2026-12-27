@@ -7,8 +7,10 @@
 
 pub mod actions;
 pub mod brains;
+pub mod events;
 pub mod halt;
 mod reserve;
+pub mod spec;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -24,7 +26,7 @@ use adam_contract::plugin::v1alpha1::Input;
 use reserve::Reserve;
 
 /// The layout of the tables. A journal of another is not opened.
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 
 const SCHEMA: &str = "
 CREATE TABLE body (
@@ -81,6 +83,7 @@ CREATE TABLE record (
     PRIMARY KEY (brain, number)
 );
 CREATE TABLE snapshot (brain TEXT PRIMARY KEY, up_to INTEGER NOT NULL, content BLOB NOT NULL);
+CREATE TABLE spec (revision INTEGER NOT NULL, content BLOB NOT NULL);
 ";
 
 /// Why the journal did not do what it was asked. Nothing of a failed write is kept.
@@ -235,6 +238,7 @@ impl Points {
 /// The journal of one body. One core has it at a time.
 pub struct Journal {
     db: Connection,
+    log: events::Log,
     folder: PathBuf,
     for_ends: Reserve,
     for_stops: Reserve,
@@ -287,6 +291,7 @@ impl Journal {
         }
         let journal = Self {
             db,
+            log: events::Log::open(folder),
             folder: folder.to_owned(),
             for_ends: Reserve::new(folder.join("reserve"), options.reserve_bytes),
             for_stops: Reserve::new(folder.join("reserve-stops"), options.stop_reserve_bytes),
@@ -294,15 +299,41 @@ impl Journal {
             answered: BTreeSet::new(),
         };
         // A full disk does not keep the core from starting: it still has to halt and take ends.
-        match journal.take_all() {
-            Ok(()) | Err(JournalError::DiskFull) => Ok(journal),
-            Err(broken) => Err(broken),
-        }
+        journal.take_room_again()?;
+        Ok(journal)
+    }
+
+    /// Fails the write of every halt with this reason, for tests.
+    #[cfg(test)]
+    pub(crate) fn refuse_halts_that_say(&self, reason: &str) {
+        let trigger = format!(
+            "CREATE TEMP TRIGGER refused BEFORE UPDATE ON body WHEN NEW.halted_reason = '{reason}'
+             BEGIN SELECT RAISE(FAIL, 'refused'); END"
+        );
+        self.db.execute_batch(&trigger).unwrap();
+    }
+
+    /// Takes halts again after [`Journal::refuse_halts_that_say`].
+    #[cfg(test)]
+    pub(crate) fn take_halts_again(&self) {
+        self.db.execute_batch("DROP TRIGGER refused").unwrap();
     }
 
     /// Whether room set aside is given up, so that nothing new is taken.
     pub fn disk_full(&self) -> bool {
         !(self.for_ends.held() && self.for_stops.held())
+    }
+
+    /// Takes the room set aside again where it was given up and there is room for it now.
+    ///
+    /// # Errors
+    ///
+    /// When the disk fails otherwise than by having no room.
+    pub fn take_room_again(&self) -> Result<(), JournalError> {
+        match self.take_all() {
+            Err(JournalError::DiskFull) => Ok(()),
+            done => done,
+        }
     }
 
     /// The room for stops first: it is the one that must not be missing.

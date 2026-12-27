@@ -4,6 +4,7 @@
 //! started and ended; and the program that starts them and keeps their sessions.
 
 pub mod devices;
+pub mod host;
 pub mod journal;
 pub mod key;
 pub mod queue;

@@ -1,0 +1,294 @@
+//! A brain: what it starts from, what it is told, and the writes of its state.
+
+use adam_contract::body::v1alpha1::{InputTaken, event::Data};
+use adam_contract::core::v1alpha1::{Device, KindVersion};
+use adam_contract::plugin::v1alpha1::{
+    ActionEnd, ActionState, BodyState, BrainStart, CaughtUp, DeviceList, NotStarted, Role,
+    StatePart, StateRecord, StateRefusal, StateRefused, StateSnapshot, StateStored, StateWrite,
+    action_state, core_to_plugin, state_refused, state_stored, state_write,
+};
+use bytes::{Bytes, BytesMut};
+
+use super::{Core, to_plugin};
+use crate::journal::actions::Ending;
+use crate::journal::brains;
+use crate::journal::{BrainInput, Effects, JournalError};
+use crate::key::RepeatKey;
+use crate::queue::Class;
+
+/// Most of a state that goes into one part.
+const PART: usize = 8 * 1024 * 1024;
+/// Most bytes of one write. More is a fault of the brain.
+const MOST_WRITTEN: usize = 256 * 1024 * 1024;
+
+/// What the present session of a brain holds.
+#[derive(Default)]
+pub(super) struct Brain {
+    /// The kinds it can use.
+    kinds: Vec<KindVersion>,
+    /// The devices it was told last.
+    devices: Vec<Device>,
+    /// The write whose parts are still coming.
+    writing: Option<(state_write::What, BytesMut)>,
+    /// It was told all that was kept for it.
+    started: bool,
+}
+
+/// The parts of a state.
+fn parts(content: &Bytes) -> impl Iterator<Item = StatePart> {
+    let count = content.len().div_ceil(PART).max(1);
+    (0..count).map(move |index| {
+        let end = content.len().min((index + 1) * PART);
+        StatePart {
+            data: content.slice(index * PART..end),
+            last: index + 1 == count,
+        }
+    })
+}
+
+fn action_end(ending: Ending) -> core_to_plugin::Message {
+    core_to_plugin::Message::ActionEnd(ActionEnd {
+        repeat_key: ending.key.as_str().to_owned(),
+        end: Some(ending.end),
+    })
+}
+
+impl Core {
+    /// Tells a plugin that is a brain something, after all that it was told before.
+    fn tell_brain(&self, name: &str, message: core_to_plugin::Message) {
+        if let Some(session) = self
+            .plugins
+            .get(name)
+            .and_then(|slot| slot.session.as_ref())
+        {
+            // A device has no number 0: nothing takes these back.
+            session.send(Class::Ordered(0), to_plugin(message));
+        }
+    }
+
+    /// The brains that have been told all that was kept, and so are told what changes.
+    fn started_brains(&self) -> Vec<String> {
+        self.plugins
+            .iter()
+            .filter(|(_, slot)| slot.wanted.role == Role::Brain && slot.brain.started)
+            .filter(|(_, slot)| slot.session.is_some())
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
+    /// Sends what was kept for a brain that said hello, in the order of the contract.
+    pub(super) fn start_brain(&mut self, name: &str, kinds: Vec<KindVersion>) {
+        let kept = self.journal.brain_start(name).and_then(|_| {
+            let kept = self.journal.kept(name)?;
+            kept.ok_or_else(|| JournalError::Broken("the brain is not there".to_owned()))
+        });
+        let kept = match kept {
+            Ok(kept) => kept,
+            Err(error) => {
+                eprintln!("`{name}` cannot start: {error}");
+                self.give_up_on(name, "its state cannot be read or begun");
+                return;
+            }
+        };
+        let devices = self.registry.devices_of(name, &kinds);
+        if let Some(slot) = self.plugins.get_mut(name) {
+            slot.brain.kinds = kinds;
+            slot.brain.devices = devices.clone();
+            slot.brain.started = true;
+        }
+        let start = BrainStart {
+            key_prefix: kept.start.key_prefix,
+            next_record: kept.start.next_record,
+        };
+        self.tell_brain(name, core_to_plugin::Message::BrainStart(start));
+        if let Some((last_record, content)) = kept.snapshot {
+            for part in parts(&content) {
+                let snapshot = StateSnapshot {
+                    last_record,
+                    part: Some(part),
+                };
+                self.tell_brain(name, core_to_plugin::Message::StateSnapshot(snapshot));
+            }
+        }
+        for (number, content) in kept.records {
+            for part in parts(&content) {
+                let record = StateRecord {
+                    number,
+                    part: Some(part),
+                };
+                self.tell_brain(name, core_to_plugin::Message::StateRecord(record));
+            }
+        }
+        let halted = self.halted.is_some();
+        self.tell_brain(
+            name,
+            core_to_plugin::Message::BodyState(BodyState { halted }),
+        );
+        self.tell_brain(
+            name,
+            core_to_plugin::Message::DeviceList(DeviceList { devices }),
+        );
+        for input in kept.inputs {
+            self.tell_brain(name, core_to_plugin::Message::Input(input));
+        }
+        for ending in kept.ends {
+            self.tell_brain(name, action_end(ending));
+        }
+        self.tell_brain(name, core_to_plugin::Message::CaughtUp(CaughtUp {}));
+    }
+
+    /// Sends each brain its devices, where they changed.
+    pub(super) fn send_devices(&mut self) {
+        for name in self.started_brains() {
+            let Some(slot) = self.plugins.get_mut(&name) else {
+                continue;
+            };
+            let devices = self.registry.devices_of(&name, &slot.brain.kinds);
+            if devices == slot.brain.devices {
+                continue;
+            }
+            slot.brain.devices = devices.clone();
+            let list = DeviceList { devices };
+            self.tell_brain(&name, core_to_plugin::Message::DeviceList(list));
+        }
+    }
+
+    pub(super) fn send_body_state(&self) {
+        let halted = self.halted.is_some();
+        for name in self.started_brains() {
+            let state = BodyState { halted };
+            self.tell_brain(&name, core_to_plugin::Message::BodyState(state));
+        }
+    }
+
+    /// Sends what a write lets the core send to the brains. A brain that does not run is told when
+    /// it starts.
+    pub(super) fn deliver(&mut self, effects: Effects) {
+        let brains = self.started_brains();
+        for BrainInput { brain, input } in effects.inputs {
+            let taken = InputTaken {
+                brain: brain.clone(),
+                input: Some(input.clone()),
+            };
+            self.happened("core", Data::Input(taken));
+            if brains.contains(&brain) {
+                self.tell_brain(&brain, core_to_plugin::Message::Input(input));
+            }
+        }
+        for ending in effects.ends {
+            if brains.contains(&ending.brain) {
+                let brain = ending.brain.clone();
+                self.tell_brain(&brain, action_end(ending));
+            }
+        }
+        for unstarted in effects.not_started {
+            if brains.contains(&unstarted.brain) {
+                let state = ActionState {
+                    repeat_key: unstarted.key.as_str().to_owned(),
+                    state: Some(action_state::State::NotStarted(NotStarted {})),
+                };
+                self.tell_brain(
+                    &unstarted.brain,
+                    core_to_plugin::Message::ActionState(state),
+                );
+            }
+        }
+    }
+
+    pub(super) fn state_write(&mut self, name: &str, write: StateWrite) {
+        let Some(slot) = self.plugins.get_mut(name) else {
+            return;
+        };
+        let (Some(what), Some(part), true) = (write.what, write.part, slot.brain.started) else {
+            self.give_up_on(name, "it wrote nothing, or before it was told its state");
+            return;
+        };
+        let mut content = match slot.brain.writing.take() {
+            None => BytesMut::new(),
+            Some((before, content)) if before == what => content,
+            Some(_) => {
+                self.give_up_on(name, "it began a write inside another");
+                return;
+            }
+        };
+        if content.len() + part.data.len() > MOST_WRITTEN {
+            self.give_up_on(name, "its write is too large");
+            return;
+        }
+        content.extend_from_slice(&part.data);
+        if !part.last {
+            slot.brain.writing = Some((what, content));
+            return;
+        }
+        let content = content.freeze();
+        let write = match what {
+            state_write::What::Record(number) => {
+                let keys = write.settled_keys.iter().map(|key| RepeatKey::parse(key));
+                let Ok(settled_keys) = keys.collect() else {
+                    self.give_up_on(name, "it settled what is no repeat key");
+                    return;
+                };
+                brains::StateWrite::Record {
+                    number,
+                    content,
+                    held_inputs: write.held_inputs,
+                    settled_keys,
+                }
+            }
+            state_write::What::SnapshotUpTo(up_to) => {
+                brains::StateWrite::Snapshot { up_to, content }
+            }
+        };
+        let answer = match self.journal.write_state(name, &write) {
+            Ok(brains::Stored::Yes) => stored(what),
+            Ok(brains::Stored::WrongNumber) => refused(
+                what,
+                StateRefusal::Number,
+                "the number is used or is not the next",
+            ),
+            Ok(brains::Stored::OpenKey) => refused(
+                what,
+                StateRefusal::OpenKey,
+                "a settled key is of an open action",
+            ),
+            Ok(brains::Stored::ForeignKey) => refused(
+                what,
+                StateRefusal::Unspecified,
+                "a settled key is not the brain's",
+            ),
+            Err(JournalError::DiskFull) => {
+                refused(what, StateRefusal::DiskFull, "there is no room")
+            }
+            Err(error) => {
+                eprintln!("the state of `{name}` is not on the disk: {error}");
+                self.give_up_on(name, "its state could not be written");
+                return;
+            }
+        };
+        self.tell_brain(name, answer);
+    }
+}
+
+fn stored(what: state_write::What) -> core_to_plugin::Message {
+    let what = match what {
+        state_write::What::Record(number) => state_stored::What::Record(number),
+        state_write::What::SnapshotUpTo(number) => state_stored::What::SnapshotUpTo(number),
+    };
+    core_to_plugin::Message::StateStored(StateStored { what: Some(what) })
+}
+
+fn refused(
+    what: state_write::What,
+    refusal: StateRefusal,
+    reason: &str,
+) -> core_to_plugin::Message {
+    let what = match what {
+        state_write::What::Record(number) => state_refused::What::Record(number),
+        state_write::What::SnapshotUpTo(number) => state_refused::What::SnapshotUpTo(number),
+    };
+    core_to_plugin::Message::StateRefused(StateRefused {
+        what: Some(what),
+        refusal: refusal.into(),
+        reason: reason.to_owned(),
+    })
+}

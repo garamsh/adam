@@ -12,8 +12,12 @@ from runner.gate import RunGate, Token
 from runner.journal import Journal, Record, run_name
 from runner.ledger import RunName, Spending
 from runner.prices import Usd
-from runner.trial import ComputerFailed, Finished, Job, Trial, end_of
+from runner.trial import AgentEnd, ComputerFailed, Finished, Job, Trial, end_of
 
+# How often a computer that the model was not called from, or a test, is tried.
+ATTEMPTS = 3
+# Seconds before the next try, times the tries made.
+WAIT = 10.0
 # Two pairs of two runs: at most four runs at once on a machine.
 PAIRS_AT_ONCE = 2
 
@@ -57,27 +61,41 @@ class Executor:
         self.journal = journal
         self.trial = trial
         self.lock = threading.Lock()
+        self.stopping = threading.Event()
+        self.wait = WAIT
+        # The runs that are done and whose test could not be run yet.
+        self.ungraded: list[RunId] = []
         # The limits of the pairs that are running.
         self.held: dict[int, tuple[list[RunId], Usd]] = {}
 
     def run(self, run_id: RunId) -> None:
+        if self.stopping.is_set():
+            return
         stage = self.stage
         task = stage.tasks[run_id.task]
         version = stage.versions[run_id.agent]
         name = run_name(stage.comparison, run_id)
+        held = self.journal.ungraded(stage.comparison).get(run_id)
+        if held:
+            # The agent is done: only the test is run, and the model is not called.
+            job = Job(
+                run_id,
+                task.folder,
+                task.time_limit,
+                held.version,
+                held.model,
+                Token(""),
+            )
+            self.grade(job, held.seconds, held.explain)
+            return
         self.journal.start(stage.comparison, run_id, version, stage.model)
         token = self.gate.open(name, task.run_limit)
         job = Job(run_id, task.folder, task.time_limit, version, stage.model, token)
-        finished: Finished | None = None
-        explain: dict[str, object] = {}
-        try:
-            finished = self.trial.run(job)
-        except ComputerFailed as error:
-            explain["failed"] = str(error)
-        except Exception as error:
-            # One broken run does not stop the others; its record says what broke.
-            explain["failed"] = repr(error)
+        finished, explain = self.tried(job, name)
         seen = self.gate.close(token)
+        if self.stopping.is_set():
+            # Cut off by the runner: no record, so that the next one finds it so.
+            return
         spent = self.gate.ledger.spent(name)
         end, seconds = End.COMPUTER_FAILED, 0.0
         if finished is not None:
@@ -89,12 +107,82 @@ class Executor:
             )
             seconds = max(finished.seconds, 0.001)
             explain.update(finished.explain)
+        if end is End.TESTS_NOT_RUN and spent.calls and self.trial.can_regrade(job):
+            # Kept before the next try, so that a stop in it does not lose the run.
+            self.journal.hold(
+                Record(
+                    stage.comparison,
+                    run_id,
+                    version,
+                    stage.model,
+                    end,
+                    seconds,
+                    spent.calls,
+                    spent.cost_usd,
+                    explain,
+                )
+            )
+            self.grade(job, seconds, explain)
+            return
+        self.record(job, end, seconds, explain)
+
+    def tried(
+        self, job: Job, name: RunName
+    ) -> tuple[Finished | None, dict[str, object]]:
+        """Runs the trial, again while it breaks before the model was called."""
+        for attempt in range(1, ATTEMPTS + 1):
+            finished: Finished | None = None
+            explain: dict[str, object] = {}
+            try:
+                finished = self.trial.run(job)
+            except ComputerFailed as error:
+                explain["failed"] = str(error)
+            except Exception as error:
+                # One broken run does not stop the others; its record says what broke.
+                explain["failed"] = repr(error)
+            broke = finished is None or (
+                finished.agent is AgentEnd.DONE and finished.reward is None
+            )
+            if not broke or attempt == ATTEMPTS or self.gate.ledger.spent(name).calls:
+                break
+            if self.stopping.wait(self.wait * attempt):
+                break
+        if attempt > 1:
+            explain["tries_of_the_computer"] = attempt
+        return finished, explain
+
+    def grade(self, job: Job, seconds: float, explain: Mapping[str, object]) -> None:
+        """Runs the test of a finished run; without a result the run stays held."""
+        for attempt in range(1, ATTEMPTS + 1):
+            if self.stopping.wait(self.wait * (attempt - 1)):
+                return
+            try:
+                reward = self.trial.regrade(job)
+            except Exception:
+                reward = None
+            if reward is not None:
+                calls = self.gate.ledger.spent(
+                    run_name(self.stage.comparison, job.run_id)
+                ).calls
+                finished = Finished(AgentEnd.DONE, seconds, reward)
+                end = end_of(
+                    finished, refused_for_cost=False, unanswered=0, calls=calls
+                )
+                self.record(job, end, seconds, {**explain, "graded_again": attempt})
+                return
+        with self.lock:
+            self.ungraded.append(job.run_id)
+
+    def record(
+        self, job: Job, end: End, seconds: float, explain: Mapping[str, object]
+    ) -> None:
+        spent = self.gate.ledger.spent(run_name(self.stage.comparison, job.run_id))
         self.journal.record(
             Record(
-                stage.comparison,
-                run_id,
-                version,
-                stage.model,
+                self.stage.comparison,
+                job.run_id,
+                job.version,
+                job.model,
                 end,
                 seconds,
                 spent.calls,
@@ -105,6 +193,9 @@ class Executor:
 
     def may_spend(self, number: int, pair: list[RunId]) -> bool:
         """Holds the limits of a pair, or says that the budget cannot take them."""
+        # A run that only waits for its test spends nothing.
+        graded_later = self.journal.ungraded(self.stage.comparison)
+        pair = [run for run in pair if run not in graded_later]
         limit = Usd(sum(self.stage.tasks[run.task].run_limit for run in pair))
         with self.lock:
             # What running pairs have spent is in the total and in their limits.
@@ -114,7 +205,7 @@ class Executor:
                 for run in running
             )
             held = sum(most for _, most in self.held.values())
-            if (
+            if pair and (
                 self.gate.ledger.total() - twice + held + limit
                 > self.gate.total_limit_usd
             ):
@@ -136,7 +227,7 @@ class Executor:
 
         def one(number: int) -> None:
             pair = pairs[number]
-            if stop() or not self.may_spend(number, pair):
+            if self.stopping.is_set() or stop() or not self.may_spend(number, pair):
                 left.extend(pair)
                 return
             with ThreadPoolExecutor(len(pair)) as runs:
@@ -145,5 +236,11 @@ class Executor:
                 del self.held[number]
 
         with ThreadPoolExecutor(PAIRS_AT_ONCE) as workers:
-            list(workers.map(one, range(len(pairs))))
+            try:
+                list(workers.map(one, range(len(pairs))))
+            except BaseException:
+                # Without this the pool waits for the runs to end by themselves.
+                self.stopping.set()
+                self.trial.stop()
+                raise
         return left
