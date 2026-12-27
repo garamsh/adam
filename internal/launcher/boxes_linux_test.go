@@ -298,3 +298,51 @@ func TestNewService_TakesUpWhatACrashOrADiskSpoiled(t *testing.T) {
 	require.NoError(t, err, "the control: it works on")
 	require.NotNil(t, b.await(named("next", 1)).GetEnded())
 }
+
+func TestBoxes_NoMoreThanTheLimitRunAtTheSameTime(t *testing.T) {
+	t.Parallel()
+	b := newBody(t, func(c *launcher.Config) { c.MaxBoxes = 2 })
+	b.hands()
+	for _, key := range []string{"one", "two"} {
+		_, err := b.OpenBox(opening(named(key, 1), "sleep 600"))
+		require.NoError(t, err)
+		b.awaitRunning(named(key, 1))
+	}
+	// Those of the launcher before this one count too.
+	for range 2 {
+		_, err := b.OpenBox(opening(named("three", 1), ranScript))
+		require.ErrorContains(t, err, "2 commands run already")
+		_, err = b.OpenBox(opening(named("one", 1), ranScript))
+		require.ErrorIs(t, err, launcher.ErrBoxExists)
+		b.shut()
+		b.open()
+	}
+	_, err := b.SignalBox(&launcherv1alpha1.SignalBox{Name: named("one", 1), Signal: 9})
+	require.NoError(t, err)
+	b.await(named("one", 1))
+	_, err = b.OpenBox(opening(named("three", 1), ranScript))
+	require.NoError(t, err, "its name was not used")
+	require.NotNil(t, b.await(named("three", 1)).GetEnded())
+	assert.Equal(t, 1, ran(t, b.work))
+}
+
+func TestBoxes_NoneStartsWhenTooMuchOutputIsKept(t *testing.T) {
+	t.Parallel()
+	b := newBody(t, func(c *launcher.Config) { c.MaxOutput = 10 })
+	b.hands()
+	long, much := named("long", 1), named("much", 1)
+	for name, script := range map[*launcherv1alpha1.BoxName]string{long: "until [ -e /work/go ]; do sleep 0.01; done; echo on", much: "printf 0123456789"} {
+		_, err := b.OpenBox(opening(name, script))
+		require.NoError(t, err)
+	}
+	b.await(much)
+	_, err := b.OpenBox(opening(named("next", 1), ranScript))
+	require.ErrorContains(t, err, "10 bytes")
+	require.NoError(t, os.WriteFile(filepath.Join(b.work, "go"), nil, 0o600))
+	assert.Zero(t, b.await(long).GetEnded().GetExitStatus())
+	assert.Equal(t, "on\n", b.output(long), "what runs goes on")
+	require.NoError(t, b.ForgetBox("much"))
+	_, err = b.OpenBox(opening(named("next", 1), ranScript))
+	require.NoError(t, err)
+	require.NotNil(t, b.await(named("next", 1)).GetEnded())
+}

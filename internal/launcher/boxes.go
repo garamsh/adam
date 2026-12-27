@@ -101,6 +101,13 @@ func (l *service) OpenBox(open *launcherv1alpha1.OpenBox) (string, error) {
 	if _, err := os.Stat(filepath.Join(l.at.boxes(), n.key, forgotten)); err == nil {
 		return "", ErrBoxExists
 	}
+	// Before the limits, since those say that the name was not used.
+	if _, err := os.Stat(l.record(n).Path()); err == nil {
+		return "", ErrBoxExists
+	}
+	if err := l.checkRoom(); err != nil {
+		return "", err
+	}
 	stop.At("box-name.before")
 	record, err := l.take(n)
 	if err != nil {
@@ -115,6 +122,31 @@ func (l *service) OpenBox(open *launcherv1alpha1.OpenBox) (string, error) {
 	// The name is taken, so from here on what goes wrong is the end of the box.
 	go l.start(n, record, rules, spec)
 	return outputsTarget + "/" + n.output(), nil
+}
+
+// checkRoom refuses a new box when too many run or too much output is kept. The caller holds boxesMu.
+func (l *service) checkRoom() error {
+	run, kept := 0, int64(0)
+	err := l.eachBox(func(n boxName, record box.Record) error {
+		// One that cannot be read now is no reason to refuse others.
+		if state, err := record.State(); err == nil && state.Phase != box.Ended && state.Phase != box.NotStarted {
+			run++
+		}
+		if info, err := os.Stat(filepath.Join(l.at.outputs(), n.output())); err == nil {
+			kept += info.Size()
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if run >= l.config.MaxBoxes {
+		return fmt.Errorf("%d commands run already, and no more may at the same time", run)
+	}
+	if kept >= l.config.MaxOutput {
+		return fmt.Errorf("the outputs of the commands that are not forgotten have %d bytes, and no command starts from %d on", kept, l.config.MaxOutput)
+	}
+	return nil
 }
 
 func (l *service) start(n boxName, record box.Record, rules *corev1alpha1.Box, spec box.Spec) {

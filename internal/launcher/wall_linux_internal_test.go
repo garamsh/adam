@@ -103,20 +103,21 @@ func TestWall_KeepsThePlaceOfTheLaunchersProgram(t *testing.T) {
 	for _, folder := range []string{bodies, bin, other} {
 		require.NoError(t, os.MkdirAll(folder, 0o700))
 	}
-	w := wall{bodies: bodies, named: bodies, self: filepath.Join(bin, "adam-launcher")}
+	w := wall{bodies: bodies, named: bodies}
+	programs := []Program{{Of: "another", Path: "/usr/bin/env"}, {Of: "the launcher", Path: filepath.Join(bin, "adam-launcher")}}
 	// Also while an update has it moved away.
 	for range 2 {
 		for path, writable := range map[string]bool{filepath.Join(top, "code"): false, bin: false, other: true} {
-			f, err := w.openFolder(path, false)
+			f, err := w.openFolder(path, false, programs)
 			require.NoError(t, err)
 			require.NoError(t, f.Close())
-			f, err = w.openFolder(path, true)
+			f, err = w.openFolder(path, true, programs)
 			assert.Equal(t, writable, err == nil, "%s: %v", path, err)
 			if err == nil {
 				require.NoError(t, f.Close())
 			}
 		}
-		require.NoError(t, os.WriteFile(w.self, nil, 0o700))
+		require.NoError(t, os.WriteFile(programs[1].Path, nil, 0o700))
 	}
 }
 

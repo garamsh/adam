@@ -93,6 +93,19 @@ func (m *Maker) findScopes() error {
 	return err
 }
 
+// Programs are the paths of those that a Maker starts outside a box.
+func (m *Maker) Programs() []string {
+	out := []string{m.bubblewrap}
+	if m.scope != "" {
+		out = append(out, m.scope)
+		// Weigh starts it.
+		if busctl, err := exec.LookPath("busctl"); err == nil {
+			out = append(out, busctl)
+		}
+	}
+	return out
+}
+
 // Close lets go of what the Maker holds. Boxes go on.
 func (m *Maker) Close() error {
 	m.apart.close()

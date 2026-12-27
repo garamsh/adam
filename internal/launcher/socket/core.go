@@ -19,10 +19,14 @@ func (s *Server) serveCore(ctx context.Context, p *peer) {
 	// The core tells of its units again on each connection.
 	s.service.ForgetUnits()
 	defer s.service.ForgetUnits()
+	pid, err := peerProcess(p)
+	if err != nil {
+		s.log.Error("the process of the core is not known", "error", err)
+		return
+	}
+	s.service.CoreRuns(pid)
 	if s.met != nil {
-		if pid, err := peerProcess(p); err == nil {
-			s.met(pid)
-		}
+		s.met(pid)
 	}
 	// A start takes as long as a box takes to come up, and an end as long as the plugin is given. Neither
 	// holds up the others, but a plugin's end waits for the answer to its start.

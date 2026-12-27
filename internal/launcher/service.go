@@ -32,6 +32,9 @@ type Service interface {
 	// Plugins returns what runs.
 	Plugins() []*launcherv1alpha1.RunningPlugin
 
+	// CoreRuns says which process is the core, whose program no box may change.
+	CoreRuns(pid int)
+
 	// CheckUnit returns why a unit may not be on this machine, nil when it may.
 	CheckUnit(unit string, reach pluginv1alpha1.Reach) error
 	// ForgetUnit says that a unit is not here any more, and ForgetUnits that none is.
@@ -67,6 +70,13 @@ type service struct {
 	stopped sync.WaitGroup
 
 	agentMu sync.Mutex
+
+	// programs run outside every box, beside the core's.
+	programs []Program
+	coreMu   sync.Mutex
+	// core is nil before the core connected.
+	core        *Program
+	coreUnknown error
 
 	doorsMu sync.Mutex
 	doors   map[string]Door
@@ -104,7 +114,18 @@ func NewService(ctx context.Context, config Config) (Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	if config.MaxBoxes == 0 {
+		config.MaxBoxes = DefaultMaxBoxes
+	}
+	if config.MaxOutput == 0 {
+		config.MaxOutput = DefaultMaxOutput
+	}
+	programs, err := ownPrograms(config)
+	if err != nil {
+		return nil, err
+	}
 	l := &service{
+		programs: programs,
 		config: config, at: folders{config.Folder}, wall: w, machine: machine{folder: w.bodies + "/.machine"},
 		stop: make(chan struct{}), doors: map[string]Door{}, plugins: map[string]*plugin{}, units: map[string]*os.File{},
 	}

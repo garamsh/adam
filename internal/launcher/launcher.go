@@ -30,9 +30,22 @@ type Config struct {
 	Maker *box.Maker
 	// Gateway is the body's own. Nil: a box that names hosts does not start.
 	Gateway Gateway
+	// Programs run outside every box, beside the core, the launcher and what it starts itself.
+	Programs []Program
+	// MaxBoxes is how many boxes of commands run at the same time. 0: DefaultMaxBoxes.
+	MaxBoxes int
+	// MaxOutput is how many bytes the outputs of commands that are not forgotten may have before no new
+	// command starts. 0: DefaultMaxOutput.
+	MaxOutput int64
 	// Log gets what a person has to know.
 	Log *slog.Logger
 }
+
+// What a Config says that does not say it.
+const (
+	DefaultMaxBoxes  = 64
+	DefaultMaxOutput = 2 << 30
+)
 
 // Events is told what happens by itself. Its methods do not block for long.
 type Events interface {

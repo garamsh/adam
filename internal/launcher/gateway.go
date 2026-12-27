@@ -16,6 +16,8 @@ type Gateway interface {
 	// Serve writes the whole table: these doors and no other. It returns an Opening for each door by
 	// its box. A door that was there stays open when it is in the new table.
 	Serve(ctx context.Context, doors []Door) (map[string]Opening, error)
+	// Program is the path of its program, which runs in no box.
+	Program() string
 }
 
 // Door is what one box may reach.

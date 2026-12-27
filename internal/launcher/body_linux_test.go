@@ -417,6 +417,8 @@ func (g *gateway) Serve(_ context.Context, doors []launcher.Door) (map[string]la
 	return out, nil
 }
 
+func (g *gateway) Program() string { return "/usr/bin/env" }
+
 func (g *gateway) table() []launcher.Door {
 	g.mu.Lock()
 	defer g.mu.Unlock()

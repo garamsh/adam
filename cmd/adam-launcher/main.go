@@ -55,6 +55,8 @@ func run(args []string) (err error) {
 	folder := flags.String("dir", "", "the body's `folder`")
 	parent := flags.Int("parent-fd", -1, "`descriptor` of the reading end of a pipe; the launcher ends when the writing end is closed")
 	named := map[int]bool{}
+	maxBoxes := flags.Int("max-boxes", launcher.DefaultMaxBoxes, "how many commands (`count`) run at the same time")
+	maxOutput := flags.Int64("max-output", launcher.DefaultMaxOutput, "from how many `bytes` of output of commands that are not forgotten on no new one starts")
 	flags.Func("key", "`name=descriptor` of a brain's key or of a secret, an open file that is read once", func(value string) error {
 		number, err := secrets.read(value)
 		named[number] = true
@@ -64,7 +66,10 @@ func run(args []string) (err error) {
 		return err
 	}
 	if *folder == "" || flags.NArg() > 0 {
-		return errors.New("it takes --dir, --key and --parent-fd, and --dir has to be there")
+		return errors.New("it takes --dir, --key, --parent-fd, --max-boxes and --max-output, and --dir has to be there")
+	}
+	if *maxBoxes < 1 || *maxOutput < 1 {
+		return errors.New("--max-boxes and --max-output are 1 or more")
 	}
 	named[*parent] = true
 	closeUnnamed(came, named)
@@ -75,7 +80,14 @@ func run(args []string) (err error) {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
+	var programs []launcher.Program
 	if *parent != -1 {
+		// Its parent is the command line then, which a person starts again.
+		program, err := launcher.ProgramOf("the command line", os.Getppid())
+		if err != nil {
+			return err
+		}
+		programs = append(programs, program)
 		if err := watch(*parent, stop); err != nil {
 			return err
 		}
@@ -86,7 +98,9 @@ func run(args []string) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, maker.Close()) }()
-	service, err := launcher.NewService(ctx, launcher.Config{Folder: body, Secrets: secrets, Maker: maker, Log: log})
+	service, err := launcher.NewService(ctx, launcher.Config{
+		Folder: body, Secrets: secrets, Maker: maker, Programs: programs, MaxBoxes: *maxBoxes, MaxOutput: *maxOutput, Log: log,
+	})
 	if err != nil {
 		return err
 	}

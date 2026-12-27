@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -395,8 +396,8 @@ func TestPlugin_IsRefused(t *testing.T) {
 		"with the folder of the body":                           {withFolder(b.folder, "/data", false), "every right"},
 		"with the folder of the body behind links":              {withFolder(filepath.Join(links, "link"), "/data", false), "every right"},
 		"with the folder of the bodies for the commands":        {folder(filepath.Dir(b.folder), "/data"), "every right"},
-		"with the launcher's program to write":                  {withFolder(place, "/data", true), "launcher's own program"},
-		"with the launcher's program for the commands to write": {folder(place, "/data"), "launcher's own program"},
+		"with the launcher's program to write":                  {withFolder(place, "/data", true), "program of the launcher"},
+		"with the launcher's program for the commands to write": {folder(place, "/data"), "program of the launcher"},
 		"with a socket for the commands": {commandsWith(func(r *corev1alpha1.Box) {
 			r.Sockets = []*corev1alpha1.LocalSocket{{Name: "mica", Source: "/run/mica.sock"}}
 		}), "no socket of the machine"},
@@ -554,4 +555,35 @@ func TestBoxes_OneWhoseSupervisorHangsIsEnded(t *testing.T) {
 	assert.NotNil(t, b.await(name).GetEnded().GetLost(), "nobody saw how it ended")
 	require.Len(t, b.Plugins(), 1)
 	assert.Equal(t, hands.instance, b.Plugins()[0].GetInstance())
+}
+
+func TestPlugin_NoProgramOutsideTheBoxesIsInAFolderToWrite(t *testing.T) {
+	t.Parallel()
+	folder := t.TempDir()
+	path := filepath.Join(folder, "core")
+	content, err := os.ReadFile("/usr/bin/sleep")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, content, 0o700))
+	core := exec.Command(path, "600")
+	require.NoError(t, core.Start())
+	defer func() { _, _ = core.Process.Kill(), core.Wait() }()
+
+	b := newBody(t)
+	b.end(b.plugin("one", withFolder(folder, "/data", true)), 0)
+	b.CoreRuns(core.Process.Pid)
+	_, err = b.try("one", withFolder(folder, "/data", true))
+	require.ErrorContains(t, err, "the program of the core")
+	_, err = b.try("one", b.commands(func(r *corev1alpha1.Box) { r.Folders[0].Source = folder }))
+	require.ErrorContains(t, err, "the program of the core")
+	b.end(b.plugin("one", withFolder(folder, "/data", false)), 0)
+	b.end(b.plugin("one", withFolder(b.work, "/data", true)), 0)
+	// The first process of the machine is another user's.
+	b.CoreRuns(1)
+	_, err = b.try("one", withFolder(b.work, "/data", true))
+	require.ErrorContains(t, err, "cannot be read")
+	b.end(b.plugin("one", withFolder(b.work, "/data", false)), 0)
+
+	other := newBody(t, func(c *launcher.Config) { c.Programs = []launcher.Program{{Of: "the command line", Path: path}} })
+	_, err = other.try("one", withFolder(folder, "/data", true))
+	require.ErrorContains(t, err, "the program of the command line")
 }

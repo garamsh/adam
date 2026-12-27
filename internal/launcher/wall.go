@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/garamsh/adam/internal/launcher/box"
@@ -20,8 +21,6 @@ type wall struct {
 	bodies string
 	// named is that folder by the name that this launcher was given.
 	named string
-	// self is this program. It runs in no box, so what could change it could leave every box.
-	self string
 }
 
 func newWall(body string) (wall, error) {
@@ -29,14 +28,7 @@ func newWall(body string) (wall, error) {
 	if err != nil {
 		return wall{}, fmt.Errorf("the folder of the bodies: %w", err)
 	}
-	self, err := os.Executable()
-	if err == nil {
-		self, err = filepath.EvalSymlinks(self)
-	}
-	if err != nil {
-		return wall{}, fmt.Errorf("find this program: %w", err)
-	}
-	return wall{bodies: bodies, named: filepath.Dir(filepath.Clean(body)), self: self}, nil
+	return wall{bodies: bodies, named: filepath.Dir(filepath.Clean(body))}, nil
 }
 
 // open opens a folder or a socket of a spec once, behind all links, and refuses one that breaks the
@@ -59,22 +51,29 @@ func (w wall) open(source string, socket bool) (*os.File, error) {
 	return f, nil
 }
 
-// openFolder opens a folder of a spec. A box may not write in one that holds this program.
-func (w wall) openFolder(source string, writable bool) (*os.File, error) {
+// openFolder opens a folder of a spec. One that a box may write in holds none of the programs.
+func (w wall) openFolder(source string, writable bool, programs []Program) (*os.File, error) {
 	f, err := w.open(source, false)
 	if err != nil || !writable {
 		return f, err
 	}
-	holds, err := touches(f, w.self)
-	if errors.Is(err, fs.ErrNotExist) {
-		// Moved away for the moment, as an update does. What is put at its place would run next.
-		holds, err = overlap(f.Name(), w.self), nil
+	var held []string
+	for _, program := range programs {
+		holds, err := touches(f, program.Path)
+		if errors.Is(err, fs.ErrNotExist) {
+			// Moved away for the moment, as an update does. What is put at its place would run next.
+			holds, err = overlap(f.Name(), program.Path), nil
+		}
+		if err != nil {
+			return nil, errors.Join(fmt.Errorf("%s: %w", source, err), f.Close())
+		}
+		if holds {
+			held = append(held, program.Of)
+		}
 	}
-	if err == nil && holds {
-		err = errors.New("a box may not write in the folder that holds the launcher's own program")
-	}
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("%s: %w", source, err), f.Close())
+	if len(held) > 0 {
+		err := fmt.Errorf("%s: a box may not write in the folder that holds the program of %s, which runs in no box", source, strings.Join(held, " and of "))
+		return nil, errors.Join(err, f.Close())
 	}
 	return f, nil
 }
@@ -177,6 +176,10 @@ func (l *service) addFolders(m *mounts, folders []*corev1alpha1.Folder, program 
 	if err := l.wall.checkTargets(folders, program); err != nil {
 		return err
 	}
+	programs, err := l.outside()
+	if err != nil && slices.ContainsFunc(folders, func(f *corev1alpha1.Folder) bool { return f.GetWritable() && f.GetSource() != "" }) {
+		return err
+	}
 	for _, folder := range folders {
 		if folder.GetSource() == "" {
 			if err := l.makeAgentFolder(); err != nil {
@@ -187,7 +190,7 @@ func (l *service) addFolders(m *mounts, folders []*corev1alpha1.Folder, program 
 			}
 			continue
 		}
-		f, err := l.wall.openFolder(folder.GetSource(), folder.GetWritable())
+		f, err := l.wall.openFolder(folder.GetSource(), folder.GetWritable(), programs)
 		if err != nil {
 			return fmt.Errorf("a folder for the box: %w", err)
 		}

@@ -771,6 +771,27 @@ func TestLauncher_APluginThatNeverRanLeavesTheListOfTheNext(t *testing.T) {
 	require.NotNil(t, core.ask(m, files...).GetPluginStarted())
 }
 
+func TestLauncher_NoCommandReplacesTheProgramOfTheCoreOrTheCommandLine(t *testing.T) {
+	t.Parallel()
+	self, err := os.Executable()
+	require.NoError(t, err)
+	// This test is both.
+	for _, commandLine := range []bool{false, true} {
+		b := newBody(t)
+		if commandLine {
+			b.parent()
+		} else {
+			b.start()
+		}
+		core := b.core()
+		m, files := core.hands("first")
+		m.GetStartPlugin().GetCommandBox().GetFolders()[0].Source = filepath.Dir(self)
+		reason := core.ask(m, files...).GetPluginNotStarted().GetReason()
+		assert.Contains(t, reason, "of the core")
+		assert.Equal(t, commandLine, strings.Contains(reason, "of the command line"), reason)
+	}
+}
+
 func TestLauncher_NoCommandReplacesItsProgram(t *testing.T) {
 	t.Parallel()
 	b := newBody(t)
@@ -786,7 +807,7 @@ func TestLauncher_NoCommandReplacesItsProgram(t *testing.T) {
 	for n, target := range []string{b.work, "/work"} {
 		m, files := core.hands(fmt.Sprintf("writes-%d", n))
 		m.GetStartPlugin().GetCommandBox().GetFolders()[0].Target = target
-		assert.Contains(t, core.ask(m, files...).GetPluginNotStarted().GetReason(), "launcher's own program", target)
+		assert.Contains(t, core.ask(m, files...).GetPluginNotStarted().GetReason(), "program of the launcher", target)
 	}
 	m, files := core.hands("reads")
 	m.GetStartPlugin().GetCommandBox().Folders = []*corev1alpha1.Folder{{Source: b.work, Target: b.work}}
