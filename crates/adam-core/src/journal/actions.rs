@@ -1,0 +1,714 @@
+//! The actions that are on the disk: open, not started, or ended and not yet settled.
+//!
+//! A connection's report about an open sending changes the action. The same report about an action
+//! whose end is `uncertain` only because time ran out changes no end and becomes an input of its
+//! brain. A report about another sending is nothing.
+
+use adam_contract::core::v1alpha1::{End, EndReason, Identity, Outcome};
+use adam_contract::plugin::v1alpha1::{
+    Input, LateAnswer, NotStarted, Running, input::What, late_answer::Answer,
+};
+use prost::Message;
+use rusqlite::{OptionalExtension, Row, Transaction};
+use sha2::{Digest, Sha256};
+
+use super::{Effects, Journal, JournalError, Room, add_input};
+use crate::key::RepeatKey;
+use crate::stop::Write;
+
+const OPEN: i64 = 0;
+const NOT_STARTED: i64 = 1;
+const ENDED: i64 = 2;
+
+const NO_STOP: i64 = 0;
+const CANCEL: i64 = 1;
+const HALT: i64 = 2;
+
+/// An action that a brain asks for and that needs an intent.
+#[derive(Clone, Debug)]
+pub struct Request<'a> {
+    /// The brain.
+    pub brain: &'a str,
+    /// Its key.
+    pub key: &'a RepeatKey,
+    /// The unit of the device.
+    pub unit: &'a str,
+    /// Which thing is behind the unit.
+    pub identity: &'a Identity,
+    /// The device's name.
+    pub device: &'a str,
+    /// The action type.
+    pub action_type: &'a str,
+    /// The content as the brain made it.
+    pub content: &'a [u8],
+    /// Whether the kind says that its end can be looked up.
+    pub end_can_be_looked_up: bool,
+}
+
+/// Proof that the intent of one sending is on the disk. Only the journal makes one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Intent {
+    key: RepeatKey,
+    sending: u32,
+}
+
+impl Intent {
+    /// The action's key.
+    pub fn key(&self) -> &RepeatKey {
+        &self.key
+    }
+
+    /// The sending's number.
+    pub fn sending(&self) -> u32 {
+        self.sending
+    }
+}
+
+/// What the journal says to a brain's `SendAction`.
+#[derive(Debug, PartialEq)]
+pub enum Accepted {
+    /// Send it.
+    Send(Intent),
+    /// It was asked for before. Nothing is sent.
+    Known(Known),
+    /// The key stands for other content.
+    KeyUsed,
+    /// The body is halted.
+    Halted,
+}
+
+/// What is known of an action.
+#[derive(Debug, PartialEq)]
+pub enum Known {
+    /// It ended.
+    Ended(End),
+    /// It was heard to run.
+    Running,
+    /// It was sent, and nothing was heard of it.
+    NotKnownYet,
+    /// It never started.
+    NotStarted,
+}
+
+/// The end of an action, for its brain.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ending {
+    /// The brain.
+    pub brain: String,
+    /// The action's key.
+    pub key: RepeatKey,
+    /// The end.
+    pub end: End,
+}
+
+/// A sending that is to be stopped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stop {
+    /// The unit.
+    pub unit: String,
+    /// The action's key.
+    pub key: RepeatKey,
+    /// The sending's number.
+    pub sending: u32,
+    /// A halt stops it, not a cancel.
+    pub halt: bool,
+}
+
+/// A sending a connection is asked about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked {
+    /// The action's key.
+    pub key: RepeatKey,
+    /// The sending's number.
+    pub sending: u32,
+    /// The device's name.
+    pub device: String,
+    /// The action type.
+    pub action_type: String,
+}
+
+/// What a registered unit is told, after what `effects` holds.
+#[derive(Debug, Default, PartialEq)]
+pub struct Registration {
+    /// The sendings to ask about.
+    pub ask: Vec<Asked>,
+    /// Settled keys the connection has not let go of.
+    pub forget: Vec<RepeatKey>,
+    /// Ends the registration brought, and stops that are still due.
+    pub effects: Effects,
+}
+
+/// What a unit is told again each time it is reached.
+#[derive(Debug, Default, PartialEq)]
+pub struct Due {
+    /// Stops that are not carried out.
+    pub stops: Vec<Stop>,
+    /// Settled keys the connection has not let go of.
+    pub forget: Vec<RepeatKey>,
+}
+
+/// Why the core gives up on sendings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GivenUp {
+    /// No answer within the time after the registration.
+    NoAnswer,
+    /// The unit was away longer than its spec allows.
+    AwayTooLong,
+    /// The kind says that the ends cannot be looked up.
+    NoLookup,
+}
+
+/// One action as the disk has it.
+struct Action {
+    key: RepeatKey,
+    brain: String,
+    unit: String,
+    identity: Identity,
+    device: String,
+    action_type: String,
+    digest: Vec<u8>,
+    sending: u32,
+    end_can_be_looked_up: bool,
+    phase: i64,
+    /// Running was heard: of the sending while open, of the answer asked once more afterwards.
+    heard: bool,
+    stop: i64,
+    end: Option<End>,
+    ask_again: bool,
+    settled: bool,
+}
+
+const COLUMNS: &str = "key, brain, unit, identity, device, type, digest, sending, looked_up, \
+                       phase, heard, stop, ended, ask_again, settled";
+
+impl Action {
+    fn read(row: &Row<'_>) -> Result<Self, JournalError> {
+        let key: String = row.get(0)?;
+        let identity: Vec<u8> = row.get(3)?;
+        let end: Option<Vec<u8>> = row.get(12)?;
+        Ok(Self {
+            key: RepeatKey::parse(&key).map_err(|error| JournalError::Broken(error.to_string()))?,
+            brain: row.get(1)?,
+            unit: row.get(2)?,
+            identity: Identity::decode(identity.as_slice())?,
+            device: row.get(4)?,
+            action_type: row.get(5)?,
+            digest: row.get(6)?,
+            sending: row.get(7)?,
+            end_can_be_looked_up: row.get(8)?,
+            phase: row.get(9)?,
+            heard: row.get(10)?,
+            stop: row.get(11)?,
+            end: end.map(|end| End::decode(end.as_slice())).transpose()?,
+            ask_again: row.get(13)?,
+            settled: row.get(14)?,
+        })
+    }
+
+    fn find(tx: &Transaction<'_>, key: &RepeatKey) -> Result<Option<Self>, JournalError> {
+        tx.query_row(
+            &format!("SELECT {COLUMNS} FROM action WHERE key = ?1"),
+            [key.as_str()],
+            |row| Ok(Self::read(row)),
+        )
+        .optional()?
+        .transpose()
+    }
+
+    fn of_unit(tx: &Transaction<'_>, unit: &str) -> Result<Vec<Self>, JournalError> {
+        let mut select = tx.prepare(&format!(
+            "SELECT {COLUMNS} FROM action WHERE unit = ?1 ORDER BY rowid"
+        ))?;
+        let rows = select.query_map([unit], |row| Ok(Self::read(row)))?;
+        rows.map(|row| row?).collect()
+    }
+
+    fn save(&self, tx: &Transaction<'_>) -> Result<(), JournalError> {
+        tx.execute(
+            &format!(
+                "INSERT OR REPLACE INTO action ({COLUMNS}) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"
+            ),
+            rusqlite::params![
+                self.key.as_str(),
+                self.brain,
+                self.unit,
+                self.identity.encode_to_vec(),
+                self.device,
+                self.action_type,
+                self.digest,
+                self.sending,
+                self.end_can_be_looked_up,
+                self.phase,
+                self.heard,
+                self.stop,
+                self.end.as_ref().map(Message::encode_to_vec),
+                self.ask_again,
+                self.settled,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Drops the action. Its connection is told to forget the key.
+    fn drop_and_forget(&self, tx: &Transaction<'_>) -> Result<(), JournalError> {
+        tx.execute("DELETE FROM action WHERE key = ?1", [self.key.as_str()])?;
+        tx.execute(
+            "INSERT OR IGNORE INTO forget VALUES (?1, ?2)",
+            (&self.unit, self.key.as_str()),
+        )?;
+        Ok(())
+    }
+
+    fn open_to_answers(&self) -> bool {
+        self.phase == OPEN || self.ask_again
+    }
+
+    fn due_stop(&self) -> Option<Stop> {
+        (self.stop != NO_STOP && self.open_to_answers()).then(|| Stop {
+            unit: self.unit.clone(),
+            key: self.key.clone(),
+            sending: self.sending,
+            halt: self.stop == HALT,
+        })
+    }
+
+    /// Writes the one end of an open action.
+    fn end(
+        &mut self,
+        tx: &Transaction<'_>,
+        end: End,
+        to: &mut Effects,
+    ) -> Result<(), JournalError> {
+        self.phase = ENDED;
+        self.heard = false;
+        self.end = Some(end.clone());
+        self.save(tx)?;
+        to.ends.push(Ending {
+            brain: self.brain.clone(),
+            key: self.key.clone(),
+            end,
+        });
+        Ok(())
+    }
+
+    fn end_uncertain(
+        &mut self,
+        tx: &Transaction<'_>,
+        reason: EndReason,
+        now_ns: i64,
+        to: &mut Effects,
+    ) -> Result<(), JournalError> {
+        self.ask_again = matches!(reason, EndReason::NoAnswer | EndReason::AwayTooLong);
+        let message = match reason {
+            EndReason::NoAnswer => "the connection did not answer in time",
+            EndReason::AwayTooLong => "the unit was away for too long",
+            EndReason::OtherIdentity => "another thing is behind the unit now",
+            EndReason::NoLookup => "the end of such an action cannot be looked up",
+            EndReason::MemoryLost => "the connection no longer knows that it ran",
+            _ => "the connection cannot tell how it ended",
+        };
+        let end = End {
+            outcome: Outcome::Uncertain.into(),
+            reason: reason.into(),
+            message: message.to_owned(),
+            detail: bytes::Bytes::new(),
+            ended_ns: now_ns,
+        };
+        self.end(tx, end, to)
+    }
+
+    /// Tells the brain what was learned of an action whose end is written.
+    fn tell_late(
+        &self,
+        tx: &Transaction<'_>,
+        answer: Answer,
+        now_ns: i64,
+        to: &mut Effects,
+    ) -> Result<(), JournalError> {
+        let input = Input {
+            number: 0,
+            at_ns: now_ns,
+            what: Some(What::LateAnswer(LateAnswer {
+                repeat_key: self.key.as_str().to_owned(),
+                answer: Some(answer),
+            })),
+        };
+        to.inputs.push(add_input(tx, &self.brain, input)?);
+        Ok(())
+    }
+
+    /// Nothing more is asked about this key.
+    fn asked_out(&mut self, tx: &Transaction<'_>) -> Result<(), JournalError> {
+        self.ask_again = false;
+        if self.settled {
+            self.drop_and_forget(tx)
+        } else {
+            self.save(tx)
+        }
+    }
+
+    fn known(&self) -> Known {
+        match (self.phase, &self.end) {
+            (_, Some(end)) => Known::Ended(end.clone()),
+            (NOT_STARTED, None) => Known::NotStarted,
+            _ if self.heard => Known::Running,
+            _ => Known::NotKnownYet,
+        }
+    }
+}
+
+impl Journal {
+    /// Writes the intents of actions, all in one write, and says for each whether to send it.
+    pub fn intend(&mut self, requests: &[Request<'_>]) -> Result<Vec<Accepted>, JournalError> {
+        self.write(Write::Intent, Room::Ordinary, |tx| {
+            requests.iter().map(|request| intend(tx, request)).collect()
+        })
+    }
+
+    /// A connection says that a sending runs, or sends output of it.
+    pub fn running(
+        &mut self,
+        key: &RepeatKey,
+        sending: u32,
+        running: &Running,
+        now_ns: i64,
+    ) -> Result<Effects, JournalError> {
+        self.report(Write::Running, key, sending, |tx, action, to| {
+            if action.phase != OPEN && !action.heard {
+                action.tell_late(tx, Answer::Running(running.clone()), now_ns, to)?;
+            }
+            action.heard = true;
+            to.stops.extend(action.due_stop());
+            action.save(tx)
+        })
+    }
+
+    /// A connection tells how a sending ended.
+    pub fn ended(
+        &mut self,
+        key: &RepeatKey,
+        sending: u32,
+        end: &End,
+        now_ns: i64,
+    ) -> Result<Effects, JournalError> {
+        self.report(Write::End, key, sending, |tx, action, to| {
+            if action.phase == OPEN {
+                action.end(tx, end.clone(), to)
+            } else {
+                action.tell_late(tx, Answer::Ended(end.clone()), now_ns, to)?;
+                action.asked_out(tx)
+            }
+        })
+    }
+
+    /// A connection promises that a sending did not start and never will.
+    pub fn not_started(
+        &mut self,
+        key: &RepeatKey,
+        sending: u32,
+        now_ns: i64,
+    ) -> Result<Effects, JournalError> {
+        self.report(Write::NotStarted, key, sending, |tx, action, to| {
+            if action.phase != OPEN {
+                action.tell_late(tx, Answer::NotStarted(NotStarted {}), now_ns, to)?;
+                action.asked_out(tx)
+            } else if action.heard {
+                // What was heard to run and is now not known was lost with the thing's memory.
+                action.end_uncertain(tx, EndReason::MemoryLost, now_ns, to)
+            } else if action.stop != NO_STOP {
+                let reason = if action.stop == HALT {
+                    EndReason::Halt
+                } else {
+                    EndReason::Cancel
+                };
+                let end = End {
+                    outcome: Outcome::Cancelled.into(),
+                    reason: reason.into(),
+                    message: "stopped before it started".to_owned(),
+                    detail: bytes::Bytes::new(),
+                    ended_ns: now_ns,
+                };
+                action.end(tx, end, to)
+            } else {
+                action.phase = NOT_STARTED;
+                action.save(tx)
+            }
+        })
+    }
+
+    /// A connection looked and cannot tell.
+    pub fn unknown(
+        &mut self,
+        key: &RepeatKey,
+        sending: u32,
+        now_ns: i64,
+    ) -> Result<Effects, JournalError> {
+        self.report(Write::Lost, key, sending, |tx, action, to| {
+            if action.phase == OPEN {
+                action.end_uncertain(tx, EndReason::Unknown, now_ns, to)
+            } else {
+                action.asked_out(tx)
+            }
+        })
+    }
+
+    /// Writes `uncertain` for those of the sendings that are still open.
+    pub fn give_up(
+        &mut self,
+        sendings: &[(RepeatKey, u32)],
+        why: GivenUp,
+        now_ns: i64,
+    ) -> Result<Effects, JournalError> {
+        self.write(Write::Lost, Room::SetAside, |tx| {
+            let mut effects = Effects::default();
+            for (key, sending) in sendings {
+                let Some(mut action) = Action::find(tx, key)? else {
+                    continue;
+                };
+                if action.phase != OPEN || action.sending != *sending {
+                    continue;
+                }
+                let reason = match why {
+                    _ if !action.end_can_be_looked_up => EndReason::NoLookup,
+                    GivenUp::NoAnswer => EndReason::NoAnswer,
+                    GivenUp::AwayTooLong => EndReason::AwayTooLong,
+                    GivenUp::NoLookup => EndReason::NoLookup,
+                };
+                action.end_uncertain(tx, reason, now_ns, &mut effects)?;
+            }
+            Ok(effects)
+        })
+    }
+
+    /// A unit registered with `identity`. Ends what nobody can tell of it now, and says what to ask,
+    /// forget and stop.
+    pub fn registered(
+        &mut self,
+        unit: &str,
+        identity: &Identity,
+        now_ns: i64,
+    ) -> Result<Registration, JournalError> {
+        self.write(Write::Registered, Room::SetAside, |tx| {
+            let mut registration = Registration::default();
+            for mut action in Action::of_unit(tx, unit)? {
+                if !action.open_to_answers() {
+                    continue;
+                }
+                let same = action.identity == *identity;
+                // Without a mark the thing has no memory to look in.
+                let can_look = same && action.end_can_be_looked_up && !identity.mark.is_empty();
+                if !can_look {
+                    if action.phase == OPEN {
+                        let reason = if same {
+                            EndReason::NoLookup
+                        } else {
+                            EndReason::OtherIdentity
+                        };
+                        action.end_uncertain(tx, reason, now_ns, &mut registration.effects)?;
+                    } else {
+                        action.asked_out(tx)?;
+                    }
+                    continue;
+                }
+                registration.effects.stops.extend(action.due_stop());
+                registration.ask.push(Asked {
+                    key: action.key,
+                    sending: action.sending,
+                    device: action.device,
+                    action_type: action.action_type,
+                });
+            }
+            registration.forget = forget_of(tx, unit)?;
+            Ok(registration)
+        })
+    }
+
+    /// A brain cancels an action.
+    pub fn cancel(&mut self, brain: &str, key: &RepeatKey) -> Result<Effects, JournalError> {
+        self.write(Write::CancelAction, Room::SetAside, |tx| {
+            let mut effects = Effects::default();
+            if let Some(mut action) = Action::find(tx, key)?
+                && action.brain == brain
+                && action.open_to_answers()
+            {
+                action.stop = action.stop.max(CANCEL);
+                action.save(tx)?;
+                effects.stops.extend(action.due_stop());
+            }
+            Ok(effects)
+        })
+    }
+
+    /// A connection let go of keys.
+    pub fn forgotten(&mut self, unit: &str, keys: &[RepeatKey]) -> Result<(), JournalError> {
+        self.write(Write::Forgotten, Room::Ordinary, |tx| {
+            for key in keys {
+                tx.execute(
+                    "DELETE FROM forget WHERE unit = ?1 AND key = ?2",
+                    (unit, key.as_str()),
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// What is known of an action, for the brain that asks.
+    pub fn state_of(&mut self, brain: &str, key: &RepeatKey) -> Result<Known, JournalError> {
+        let tx = self.db.transaction()?;
+        Ok(match Action::find(&tx, key)? {
+            Some(action) if action.brain == brain => action.known(),
+            _ => Known::NotStarted,
+        })
+    }
+
+    /// What to tell a unit that is reached again without a new registration.
+    pub fn due(&mut self, unit: &str) -> Result<Due, JournalError> {
+        let tx = self.db.transaction()?;
+        Ok(Due {
+            stops: Action::of_unit(&tx, unit)?
+                .iter()
+                .filter_map(Action::due_stop)
+                .collect(),
+            forget: forget_of(&tx, unit)?,
+        })
+    }
+
+    /// The open sendings of a unit.
+    pub fn open_of(&mut self, unit: &str) -> Result<Vec<(RepeatKey, u32)>, JournalError> {
+        let tx = self.db.transaction()?;
+        Ok(Action::of_unit(&tx, unit)?
+            .into_iter()
+            .filter(|action| action.phase == OPEN)
+            .map(|action| (action.key, action.sending))
+            .collect())
+    }
+
+    /// Runs `change` on the action a report is about, when the report still counts.
+    fn report(
+        &mut self,
+        site: Write,
+        key: &RepeatKey,
+        sending: u32,
+        change: impl Fn(&Transaction<'_>, &mut Action, &mut Effects) -> Result<(), JournalError>,
+    ) -> Result<Effects, JournalError> {
+        self.write(site, Room::SetAside, |tx| {
+            let mut effects = Effects::default();
+            if let Some(mut action) = Action::find(tx, key)?
+                && action.sending == sending
+                && action.open_to_answers()
+            {
+                change(tx, &mut action, &mut effects)?;
+            }
+            Ok(effects)
+        })
+    }
+}
+
+fn intend(tx: &Transaction<'_>, request: &Request<'_>) -> Result<Accepted, JournalError> {
+    let digest = Sha256::digest(request.content).to_vec();
+    let before = Action::find(tx, request.key)?;
+    if let Some(action) = &before {
+        if action.digest != digest || action.brain != request.brain {
+            return Ok(Accepted::KeyUsed);
+        }
+        if action.phase != NOT_STARTED {
+            return Ok(Accepted::Known(action.known()));
+        }
+    }
+    if super::halt::halted(tx)? {
+        return Ok(Accepted::Halted);
+    }
+    let sending = before.map_or(1, |action| action.sending + 1);
+    Action {
+        key: request.key.clone(),
+        brain: request.brain.to_owned(),
+        unit: request.unit.to_owned(),
+        identity: request.identity.clone(),
+        device: request.device.to_owned(),
+        action_type: request.action_type.to_owned(),
+        digest,
+        sending,
+        end_can_be_looked_up: request.end_can_be_looked_up,
+        phase: OPEN,
+        heard: false,
+        stop: NO_STOP,
+        end: None,
+        ask_again: false,
+        settled: false,
+    }
+    .save(tx)?;
+    Ok(Accepted::Send(Intent {
+        key: request.key.clone(),
+        sending,
+    }))
+}
+
+fn forget_of(tx: &Transaction<'_>, unit: &str) -> Result<Vec<RepeatKey>, JournalError> {
+    let mut select = tx.prepare("SELECT key FROM forget WHERE unit = ?1 ORDER BY rowid")?;
+    let keys = select.query_map([unit], |row| row.get::<_, String>(0))?;
+    keys.map(|key| RepeatKey::parse(&key?).map_err(|error| JournalError::Broken(error.to_string())))
+        .collect()
+}
+
+/// Whether one of the keys is of an open action, which no record can settle.
+pub(super) fn any_open(tx: &Transaction<'_>, keys: &[RepeatKey]) -> Result<bool, JournalError> {
+    for key in keys {
+        if Action::find(tx, key)?.is_some_and(|action| action.phase == OPEN) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Settles the keys a record names, none of them open.
+pub(super) fn settle(tx: &Transaction<'_>, keys: &[RepeatKey]) -> Result<(), JournalError> {
+    for key in keys {
+        let Some(mut action) = Action::find(tx, key)? else {
+            continue;
+        };
+        if action.phase == ENDED && action.ask_again {
+            action.settled = true;
+            action.save(tx)?;
+        } else {
+            action.drop_and_forget(tx)?;
+        }
+    }
+    Ok(())
+}
+
+/// Marks every action that can still run as stopped by a halt.
+pub(super) fn halt_open(tx: &Transaction<'_>) -> Result<Vec<Stop>, JournalError> {
+    tx.execute(
+        "UPDATE action SET stop = ?1 WHERE phase = ?2 OR ask_again",
+        (HALT, OPEN),
+    )?;
+    let mut select = tx.prepare(&format!(
+        "SELECT {COLUMNS} FROM action WHERE stop = ?1 ORDER BY rowid"
+    ))?;
+    let rows = select.query_map([HALT], |row| Ok(Action::read(row)))?;
+    let mut stops = Vec::new();
+    for row in rows {
+        stops.extend(row??.due_stop());
+    }
+    Ok(stops)
+}
+
+/// The ends a brain has not settled, in the order the actions were first sent.
+pub(super) fn ends_of(tx: &Transaction<'_>, brain: &str) -> Result<Vec<Ending>, JournalError> {
+    let mut select = tx.prepare(&format!(
+        "SELECT {COLUMNS} FROM action WHERE brain = ?1 AND phase = ?2 AND NOT settled \
+         ORDER BY rowid"
+    ))?;
+    let rows = select.query_map((brain, ENDED), |row| Ok(Action::read(row)))?;
+    let mut ends = Vec::new();
+    for row in rows {
+        let action = row??;
+        ends.extend(action.end.map(|end| Ending {
+            brain: action.brain,
+            key: action.key,
+            end,
+        }));
+    }
+    Ok(ends)
+}

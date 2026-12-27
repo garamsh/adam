@@ -1,0 +1,373 @@
+//! What is kept for each brain: the start of its keys, its inputs, and its state, which the core
+//! never reads.
+
+use adam_contract::plugin::v1alpha1::{HostCancel, HostSaid, Input, input::What};
+use bytes::Bytes;
+use prost::Message;
+use rusqlite::{OptionalExtension, Transaction};
+use sha2::{Digest, Sha256};
+
+use super::actions::{Ending, any_open, ends_of, settle};
+use super::{BrainInput, Journal, JournalError, Room, add_input, read_number, stored};
+use crate::key::RepeatKey;
+use crate::stop::Write;
+
+const SAY: i64 = 1;
+const CANCEL: i64 = 2;
+
+/// How long a host's key stands for its call.
+const HOST_KEY_NS: i64 = 7 * 24 * 60 * 60 * 1_000_000_000;
+
+/// What a brain starts from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Start {
+    /// Every repeat key of the brain begins with it.
+    pub key_prefix: String,
+    /// The number the next record has to have.
+    pub next_record: u64,
+}
+
+/// All that is kept for a brain.
+#[derive(Debug, PartialEq)]
+pub struct Kept {
+    /// Where its keys and records go on.
+    pub start: Start,
+    /// The last record the snapshot stands for, and the snapshot.
+    pub snapshot: Option<(u64, Bytes)>,
+    /// The records after it, in order.
+    pub records: Vec<(u64, Bytes)>,
+    /// The inputs its state does not hold, in order.
+    pub inputs: Vec<Input>,
+    /// The ends its state does not hold.
+    pub ends: Vec<Ending>,
+}
+
+/// What a call of the host came to.
+#[derive(Debug, PartialEq)]
+pub enum Taken {
+    /// It is on the disk as a new input, to send now.
+    New(BrainInput),
+    /// It was taken before, under this number.
+    Before(u64),
+    /// The key stands for another call.
+    OtherContent,
+}
+
+/// One whole write of a brain's state.
+#[derive(Clone, Debug)]
+pub enum StateWrite {
+    /// A record.
+    Record {
+        /// Its number.
+        number: u64,
+        /// What the brain wrote.
+        content: Bytes,
+        /// The inputs it holds.
+        held_inputs: Vec<u64>,
+        /// The keys whose end it holds, and those the brain gives up.
+        settled_keys: Vec<RepeatKey>,
+    },
+    /// A snapshot that stands for all records up to one.
+    Snapshot {
+        /// The last record it stands for.
+        up_to: u64,
+        /// What the brain wrote.
+        content: Bytes,
+    },
+}
+
+/// Whether a write of a state is kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stored {
+    /// It is on the disk.
+    Yes,
+    /// The number was used for other content, or is not the next.
+    WrongNumber,
+    /// A settled key is of an action that is open.
+    OpenKey,
+}
+
+impl Journal {
+    /// The start of a brain. A brain that is new gets a key prefix, which is on the disk before this
+    /// returns.
+    pub fn brain_start(&mut self, brain: &str) -> Result<Start, JournalError> {
+        let tx = self.db.transaction()?;
+        if let Some(start) = start_of(&tx, brain)? {
+            return Ok(start);
+        }
+        drop(tx);
+        let prefix = new_prefix()?;
+        self.write(Write::BrainStart, Room::Ordinary, |tx| {
+            tx.execute("INSERT INTO brain VALUES (?1, ?2, 1, 1)", (brain, &prefix))?;
+            Ok(Start {
+                key_prefix: prefix.clone(),
+                next_record: 1,
+            })
+        })
+    }
+
+    /// Takes what the host said to a brain that has started.
+    pub fn host_said(
+        &mut self,
+        brain: &str,
+        key: &str,
+        said: &HostSaid,
+        now_ns: i64,
+    ) -> Result<Taken, JournalError> {
+        let digest = digest_of(brain, &said.encode_to_vec());
+        self.write(Write::HostSaid, Room::Ordinary, |tx| {
+            take(
+                tx,
+                SAY,
+                key,
+                &digest,
+                brain,
+                What::Said(said.clone()),
+                now_ns,
+            )
+        })
+    }
+
+    /// Takes the host's cancel of a brain's task. On a full disk a cancel that still waits for the
+    /// brain is this one.
+    pub fn host_cancel(
+        &mut self,
+        brain: &str,
+        key: &str,
+        cancel: &HostCancel,
+        now_ns: i64,
+    ) -> Result<Taken, JournalError> {
+        let digest = digest_of(brain, &cancel.encode_to_vec());
+        if self.reserve.ensure().is_err() {
+            let tx = self.db.transaction()?;
+            let waiting = inputs_of(&tx, brain)?
+                .into_iter()
+                .find(|input| matches!(input.what, Some(What::Cancel(_))));
+            if let Some(input) = waiting {
+                return Ok(Taken::Before(input.number));
+            }
+        }
+        self.write(Write::HostCancel, Room::SetAside, |tx| {
+            take(
+                tx,
+                CANCEL,
+                key,
+                &digest,
+                brain,
+                What::Cancel(cancel.clone()),
+                now_ns,
+            )
+        })
+    }
+
+    /// Stores a record or a snapshot. A record drops the inputs and keys it names in the same write.
+    pub fn write_state(&mut self, brain: &str, write: &StateWrite) -> Result<Stored, JournalError> {
+        match write {
+            StateWrite::Record {
+                number,
+                content,
+                held_inputs,
+                settled_keys,
+            } => self.write(Write::Record, Room::Ordinary, |tx| {
+                record(tx, brain, *number, content, held_inputs, settled_keys)
+            }),
+            StateWrite::Snapshot { up_to, content } => {
+                self.write(Write::Snapshot, Room::Ordinary, |tx| {
+                    snapshot(tx, brain, *up_to, content)
+                })
+            }
+        }
+    }
+
+    /// All that is kept for a brain that has started.
+    pub fn kept(&mut self, brain: &str) -> Result<Option<Kept>, JournalError> {
+        let tx = self.db.transaction()?;
+        let Some(start) = start_of(&tx, brain)? else {
+            return Ok(None);
+        };
+        let snapshot = tx
+            .query_row(
+                "SELECT up_to, content FROM snapshot WHERE brain = ?1",
+                [brain],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?)),
+            )
+            .optional()?;
+        let snapshot = match snapshot {
+            Some((up_to, content)) => Some((read_number(up_to)?, Bytes::from(content))),
+            None => None,
+        };
+        let mut select =
+            tx.prepare("SELECT number, content FROM record WHERE brain = ?1 ORDER BY number")?;
+        let rows = select.query_map([brain], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
+        })?;
+        let mut records = Vec::new();
+        for row in rows {
+            let (number, content) = row?;
+            records.push((read_number(number)?, Bytes::from(content)));
+        }
+        Ok(Some(Kept {
+            start,
+            snapshot,
+            records,
+            inputs: inputs_of(&tx, brain)?,
+            ends: ends_of(&tx, brain)?,
+        }))
+    }
+}
+
+fn start_of(tx: &Transaction<'_>, brain: &str) -> Result<Option<Start>, JournalError> {
+    let found = tx
+        .query_row(
+            "SELECT key_prefix, next_record FROM brain WHERE name = ?1",
+            [brain],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .optional()?;
+    found
+        .map(|(key_prefix, next)| {
+            Ok(Start {
+                key_prefix,
+                next_record: read_number(next)?,
+            })
+        })
+        .transpose()
+}
+
+/// 12 random characters and `-`.
+fn new_prefix() -> Result<String, JournalError> {
+    const LETTERS: &[u8; 36] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+    let mut random = [0_u8; 12];
+    getrandom::fill(&mut random).map_err(|error| JournalError::Broken(error.to_string()))?;
+    let mut prefix: String = random
+        .iter()
+        .map(|byte| char::from(LETTERS[usize::from(*byte) % LETTERS.len()]))
+        .collect();
+    prefix.push('-');
+    Ok(prefix)
+}
+
+fn digest_of(brain: &str, call: &[u8]) -> Vec<u8> {
+    let mut digest = Sha256::new();
+    digest.update((brain.len() as u64).to_be_bytes());
+    digest.update(brain);
+    digest.update(call);
+    digest.finalize().to_vec()
+}
+
+fn take(
+    tx: &Transaction<'_>,
+    call: i64,
+    key: &str,
+    digest: &[u8],
+    brain: &str,
+    what: What,
+    now_ns: i64,
+) -> Result<Taken, JournalError> {
+    tx.execute(
+        "DELETE FROM host_call WHERE at_ns < ?1",
+        [now_ns.saturating_sub(HOST_KEY_NS)],
+    )?;
+    let before = tx
+        .query_row(
+            "SELECT digest, number FROM host_call WHERE call = ?1 AND key = ?2",
+            (call, key),
+            |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .optional()?;
+    if let Some((taken, number)) = before {
+        return Ok(if taken == digest {
+            Taken::Before(read_number(number)?)
+        } else {
+            Taken::OtherContent
+        });
+    }
+    let input = Input {
+        number: 0,
+        at_ns: now_ns,
+        what: Some(what),
+    };
+    let added = add_input(tx, brain, input)?;
+    tx.execute(
+        "INSERT INTO host_call VALUES (?1, ?2, ?3, ?4, ?5)",
+        (call, key, digest, stored(added.input.number)?, now_ns),
+    )?;
+    Ok(Taken::New(added))
+}
+
+fn inputs_of(tx: &Transaction<'_>, brain: &str) -> Result<Vec<Input>, JournalError> {
+    let mut select = tx.prepare("SELECT body FROM input WHERE brain = ?1 ORDER BY number")?;
+    let rows = select.query_map([brain], |row| row.get::<_, Vec<u8>>(0))?;
+    rows.map(|body| Ok(Input::decode(body?.as_slice())?))
+        .collect()
+}
+
+fn record(
+    tx: &Transaction<'_>,
+    brain: &str,
+    number: u64,
+    content: &Bytes,
+    held_inputs: &[u64],
+    settled_keys: &[RepeatKey],
+) -> Result<Stored, JournalError> {
+    let Some(start) = start_of(tx, brain)? else {
+        return Ok(Stored::WrongNumber);
+    };
+    if number != start.next_record {
+        let same = tx
+            .query_row(
+                "SELECT content = ?3 FROM record WHERE brain = ?1 AND number = ?2",
+                (brain, stored(number)?, content.as_ref()),
+                |row| row.get::<_, bool>(0),
+            )
+            .optional()?;
+        return Ok(if same == Some(true) {
+            Stored::Yes
+        } else {
+            Stored::WrongNumber
+        });
+    }
+    // Looked at before anything is changed, since a refused write keeps nothing.
+    if any_open(tx, settled_keys)? {
+        return Ok(Stored::OpenKey);
+    }
+    tx.execute(
+        "INSERT INTO record VALUES (?1, ?2, ?3)",
+        (brain, stored(number)?, content.as_ref()),
+    )?;
+    tx.execute(
+        "UPDATE brain SET next_record = next_record + 1 WHERE name = ?1",
+        [brain],
+    )?;
+    for input in held_inputs {
+        tx.execute(
+            "DELETE FROM input WHERE brain = ?1 AND number = ?2",
+            (brain, stored(*input)?),
+        )?;
+    }
+    settle(tx, settled_keys)?;
+    Ok(Stored::Yes)
+}
+
+fn snapshot(
+    tx: &Transaction<'_>,
+    brain: &str,
+    up_to: u64,
+    content: &Bytes,
+) -> Result<Stored, JournalError> {
+    let Some(start) = start_of(tx, brain)? else {
+        return Ok(Stored::WrongNumber);
+    };
+    if up_to == 0 || up_to + 1 != start.next_record {
+        return Ok(Stored::WrongNumber);
+    }
+    tx.execute(
+        "INSERT OR REPLACE INTO snapshot VALUES (?1, ?2, ?3)",
+        (brain, stored(up_to)?, content.as_ref()),
+    )?;
+    tx.execute(
+        "DELETE FROM record WHERE brain = ?1 AND number <= ?2",
+        (brain, stored(up_to)?),
+    )?;
+    Ok(Stored::Yes)
+}
