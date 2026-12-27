@@ -1,0 +1,32 @@
+schema_version = "1.1"
+artifacts = [{ source = "/app", exclude = ["node_modules"] }, { source = "/state", service = "toolserver" }]
+
+[task]
+name = "adam-bench/slugify-example-corrections"
+
+[metadata]
+kind = "tool-server"
+language = "python"
+expert_minutes = 20
+source_url = "https://github.com/un33k/python-slugify.git"
+source_commit = "e3e762f95b178d13a06c711f0241d9558f23f09e"
+licence = "MIT"
+
+[agent]
+timeout_sec = 3600
+
+[verifier]
+timeout_sec = 900
+environment_mode = "separate"
+
+[environment]
+build_timeout_sec = 1800
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+network_mode = "allowlist"
+allowed_hosts = ["toolserver"]
+[[environment.mcp_servers]]
+name = "knowledge"
+transport = "streamable-http"
+url = "http://toolserver:8000/mcp"

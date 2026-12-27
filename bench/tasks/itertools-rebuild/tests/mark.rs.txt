@@ -1,0 +1,96 @@
+//! mark stub|add|check FILE...: stubs the functions, marks them, or checks the marks.
+
+use proc_macro2::LineColumn;
+use std::{env, fs, process};
+use syn::visit::{self, Visit};
+
+struct Bodies {
+    // Each body as its first and one-past-last place, with the name of its function.
+    found: Vec<(LineColumn, LineColumn, String)>,
+    outermost: bool,
+}
+
+impl Bodies {
+    fn take(&mut self, block: &syn::Block, name: &syn::Ident) {
+        let span = block.brace_token.span;
+        self.found.push((span.open().start(), span.close().end(), name.to_string()));
+    }
+}
+
+impl<'ast> Visit<'ast> for Bodies {
+    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        let tests = node.attrs.iter().any(|a| {
+            a.path().is_ident("cfg")
+                && a.parse_args::<syn::Ident>().is_ok_and(|i| i == "test")
+        });
+        if !tests {
+            visit::visit_item_mod(self, node);
+        }
+    }
+
+    fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
+        self.take(&node.block, &node.sig.ident);
+        if !self.outermost {
+            visit::visit_item_fn(self, node);
+        }
+    }
+
+    fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
+        self.take(&node.block, &node.sig.ident);
+        if !self.outermost {
+            visit::visit_impl_item_fn(self, node);
+        }
+    }
+
+    fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
+        if let Some(block) = &node.default {
+            self.take(block, &node.sig.ident);
+        }
+        if !self.outermost {
+            visit::visit_trait_item_fn(self, node);
+        }
+    }
+}
+
+fn offset(text: &str, at: LineColumn) -> usize {
+    let start: usize = text.split_inclusive('\n').take(at.line - 1).map(str::len).sum();
+    let column: usize = text[start..].chars().take(at.column).map(char::len_utf8).sum();
+    start + column
+}
+
+fn main() {
+    let mut args = env::args().skip(1);
+    let mode = args.next().expect("a mode");
+    let mut missing = false;
+    for file in args {
+        let text = fs::read_to_string(&file).expect("a file");
+        let tree = syn::parse_file(&text).expect("Rust");
+        let mut bodies = Bodies { found: Vec::new(), outermost: mode == "stub" };
+        bodies.visit_file(&tree);
+        let mut places: Vec<_> = bodies
+            .found
+            .iter()
+            .map(|(from, to, name)| (offset(&text, *from), offset(&text, *to), name))
+            .collect();
+        places.sort_by_key(|p| std::cmp::Reverse(p.0));
+        let mut out = text.clone();
+        for (from, to, name) in places {
+            match mode.as_str() {
+                "stub" => out.replace_range(from..to, "{\n    unimplemented!()\n}"),
+                "add" => out.insert_str(from + 1, "\n// rebuilt\n"),
+                "check" => {
+                    let first = text[from + 1..].trim_start().lines().next().unwrap_or("");
+                    if first.trim() != "// rebuilt" {
+                        println!("{file}: {name} does not begin with // rebuilt");
+                        missing = true;
+                    }
+                }
+                other => panic!("unknown mode {other}"),
+            }
+        }
+        if mode != "check" {
+            fs::write(&file, out).expect("written");
+        }
+    }
+    process::exit(i32::from(missing));
+}

@@ -1,0 +1,27 @@
+schema_version = "1.1"
+artifacts = [{ source = "/app", exclude = ["node_modules"] }]
+
+[task]
+name = "adam-bench/werkzeug-status-table"
+
+[metadata]
+kind = "documents"
+language = "python"
+expert_minutes = 15
+source_url = "https://github.com/pallets/werkzeug.git"
+source_commit = "564397967adee74f4212d7bbab83da47ce0bb190"
+licence = "BSD-3-Clause"
+
+[agent]
+timeout_sec = 3600
+
+[verifier]
+timeout_sec = 900
+environment_mode = "separate"
+
+[environment]
+build_timeout_sec = 1800
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+network_mode = "no-network"

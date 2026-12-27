@@ -1,0 +1,11 @@
+import { fileURLToPath } from 'node:url';
+import { defineConfig } from 'vitest/config';
+
+const source = (name: string) => fileURLToPath(new URL(`./src/${name}/index.ts`, import.meta.url));
+
+export default defineConfig({
+  resolve: {
+    alias: { 'es-toolkit/predicate': source('predicate'), 'es-toolkit/string': source('string') },
+  },
+  test: { include: ['src/**/*.spec.ts'], watch: false },
+});

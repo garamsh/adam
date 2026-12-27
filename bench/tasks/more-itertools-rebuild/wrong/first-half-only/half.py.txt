@@ -1,0 +1,9 @@
+import sys
+
+whole = open(sys.argv[1]).read().split("\n")
+target = "more_itertools/more.py"
+stubbed = open(target).read().split("\n")
+cut = next(i for i in range(len(whole) // 2, len(whole)) if whole[i] == "# rebuilt")
+name = next(line for line in whole[cut:] if line.startswith(("def ", "class ")))
+rest = stubbed[stubbed.index(name) :]
+open(target, "w").write("\n".join(whole[:cut] + rest))
