@@ -1,0 +1,45 @@
+// prune.cjs FROM TO: copies into TO the six folders of the library, their tests, and
+// whatever else those import.
+const fs = require("node:fs");
+const path = require("node:path");
+
+const [from, to] = process.argv.slice(2);
+const folders = ["array", "function", "math", "object", "predicate", "string"];
+const seen = new Set();
+const queue = [];
+
+for (const folder of folders) {
+  for (const name of fs.readdirSync(path.join(from, "src", folder))) {
+    // Tests that hold the library against its lodash layer would bring that layer in.
+    const file = path.join("src", folder, name);
+    const layer = /from '(\.\.\/compat\/(?!_internal)|es-toolkit\/compat)/;
+    if (name.endsWith(".spec.ts") && layer.test(fs.readFileSync(path.join(from, file), "utf8"))) continue;
+    queue.push(file);
+  }
+}
+while (queue.length > 0) {
+  const file = queue.pop();
+  if (seen.has(file)) continue;
+  seen.add(file);
+  const text = fs.readFileSync(path.join(from, file), "utf8");
+  // Imports and re-exports, but not those written inside comments.
+  const code = text
+    .replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "")
+    // The types of the lodash layer list the whole of it.
+    .replace(/^import type .*'\.\.\/toolkit\.ts';$/gm, "");
+  for (const [, specifier] of code.matchAll(/(?:from|import)\s*\(?\s*'([^']+)'/g)) {
+    let target;
+    if (specifier.startsWith(".")) target = path.join(path.dirname(file), specifier);
+    else if (specifier.startsWith("es-toolkit/")) target = `src/${specifier.slice(11)}/index`;
+    else continue;
+    const found = [target, `${target}.ts`, target.replace(/\.js$/, ".ts"), `${target}/index.ts`].find(
+      (candidate) => fs.existsSync(path.join(from, candidate)) && fs.statSync(path.join(from, candidate)).isFile(),
+    );
+    if (!found) throw new Error(`${file}: nothing for ${specifier}`);
+    queue.push(found);
+  }
+}
+for (const file of seen) {
+  fs.mkdirSync(path.join(to, path.dirname(file)), { recursive: true });
+  fs.copyFileSync(path.join(from, file), path.join(to, file));
+}

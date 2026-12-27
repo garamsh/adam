@@ -1,0 +1,10 @@
+[package]
+name = "mark"
+version = "0.0.0"
+edition = "2021"
+
+[dependencies]
+proc-macro2 = { version = "=1.0.101", features = ["span-locations"] }
+syn = { version = "=2.0.106", default-features = false, features = ["full", "parsing", "visit"] }
+
+[workspace]

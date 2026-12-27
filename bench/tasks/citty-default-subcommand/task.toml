@@ -1,0 +1,27 @@
+schema_version = "1.1"
+artifacts = [{ source = "/app", exclude = ["node_modules"] }]
+
+[task]
+name = "adam-bench/citty-default-subcommand"
+
+[metadata]
+kind = "feature"
+language = "typescript"
+expert_minutes = 45
+source_url = "https://github.com/unjs/citty.git"
+source_commit = "033daea3c9fb9c1efebf95e95ce694ed8b0ab924"
+licence = "MIT"
+
+[agent]
+timeout_sec = 3600
+
+[verifier]
+timeout_sec = 900
+environment_mode = "separate"
+
+[environment]
+build_timeout_sec = 1800
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+network_mode = "no-network"

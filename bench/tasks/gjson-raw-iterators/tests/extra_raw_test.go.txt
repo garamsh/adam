@@ -1,0 +1,61 @@
+package gjson
+
+import (
+	"slices"
+	"testing"
+)
+
+func TestRawForEach(t *testing.T) {
+	for _, c := range []struct {
+		json  string
+		pairs []string
+	}{
+		{`{"a\"b":1, "c":[true, null], "d":"x\n"}`, []string{`"a\"b"`, `1`, `"c"`, `[true, null]`, `"d"`, `"x\n"`}},
+		{` [ "\u0041" , {"k": 2}, 1.50e+1, false]`, []string{``, `"\u0041"`, ``, `{"k": 2}`, ``, `1.50e+1`, ``, `false`}},
+		{`"s\t"`, []string{``, `"s\t"`}},
+		{`12`, []string{``, `12`}},
+		{`{}`, nil},
+		{`[]`, nil},
+	} {
+		var got []string
+		Parse(c.json).ForEachRaw(func(k, v string) bool {
+			got = append(got, k, v)
+			return true
+		})
+		if !slices.Equal(got, c.pairs) {
+			t.Errorf("%s: %q, want %q", c.json, got, c.pairs)
+		}
+	}
+	Get(`{}`, "x").ForEachRaw(func(k, v string) bool {
+		t.Errorf("a value that does not exist: %q %q", k, v)
+		return true
+	})
+}
+
+func TestRawIterators(t *testing.T) {
+	object := Parse(`{"a":"1","b":[2],"c":3}`)
+	calls := 0
+	object.ForEachRaw(func(k, v string) bool {
+		calls++
+		return false
+	})
+	if calls != 1 {
+		t.Errorf("went on after false: %d", calls)
+	}
+	var all []string
+	for k, v := range object.AllRaw() {
+		all = append(all, k, v)
+		if k == `"b"` {
+			break
+		}
+	}
+	if want := []string{`"a"`, `"1"`, `"b"`, `[2]`}; !slices.Equal(all, want) {
+		t.Errorf("AllRaw: %q", all)
+	}
+	if keys := slices.Collect(object.KeysRaw()); !slices.Equal(keys, []string{`"a"`, `"b"`, `"c"`}) {
+		t.Errorf("KeysRaw: %q", keys)
+	}
+	if values := slices.Collect(object.ValuesRaw()); !slices.Equal(values, []string{`"1"`, `[2]`, `3`}) {
+		t.Errorf("ValuesRaw: %q", values)
+	}
+}

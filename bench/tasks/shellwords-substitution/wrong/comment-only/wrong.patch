@@ -1,0 +1,20 @@
+--- a/shellwords.go
++++ b/shellwords.go
+@@ -138,7 +138,7 @@
+ 	return false
+ }
+ 
+-// SetExcludeSeparators indictes the parser to ignore provided separators when parsing
++// SetExcludeSeparators indicates the parser to ignore provided separators when parsing
+ // example: parser.SetExcludeSeparators(';','\t')
+ func (p *Parser) SetExcludeSeparators(r ...rune) {
+ 	p.excludedSep = r
+@@ -350,7 +350,7 @@
+ 				break loop
+ 			}
+ 		case '#':
+-			if p.ParseComment && len(buf) == 0 && !(escaped || singleQuoted || doubleQuoted) {
++			if p.ParseComment && len(buf) == 0 && !(escaped || singleQuoted || doubleQuoted || backQuote || dollarQuote) {
+ 				comment = true
+ 				continue loop
+ 			}

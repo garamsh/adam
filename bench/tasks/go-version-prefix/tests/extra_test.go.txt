@@ -1,0 +1,13 @@
+package version
+
+import "testing"
+
+func TestAGivenPrefixMustBeThere(t *testing.T) {
+	if _, err := NewVersion("1.2.3", WithPrefix("v")); err == nil {
+		t.Fatal("a version without the prefix was accepted")
+	}
+	v, err := NewVersion("1.2.3")
+	if err != nil || v.Prefix() != "" {
+		t.Fatalf("prefix without the option: %v %v", v, err)
+	}
+}

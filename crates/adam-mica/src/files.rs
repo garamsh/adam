@@ -21,6 +21,9 @@ const MAX_PATCH_BYTES: usize = 4 * 1024 * 1024 - 64 * 1024;
 
 const CONTEXT: usize = 3;
 
+/// Most reads of a file that goes on changing under them.
+const MAX_READS: usize = 5;
+
 const MAX_ENTRIES: usize = 10_000;
 const MAX_NAMES_BYTES: usize = 8 * 1024 * 1024;
 
@@ -33,6 +36,9 @@ pub enum Error {
     /// The arguments break the kind's rules; nothing was done.
     #[error("{0}")]
     Invalid(&'static str),
+    /// Every read found the file changed, so there is no content of it to give.
+    #[error("the file is changed all the time")]
+    Changing,
     /// The computer gave no answer. A write or a removal may have happened.
     #[error(transparent)]
     Api(#[from] ApiError),
@@ -169,6 +175,27 @@ impl Computer {
         }
     }
 
+    /// Reads until the file has afterwards the digest of the bytes read: a change that began during
+    /// a read is not taken for the file.
+    // MICA's read does not say that the file changed under it (garamsh/mica#1503). Once it does,
+    // this second look goes.
+    async fn steady(&self, path: &str, offset: u64, most: u64) -> Result<Read, Error> {
+        for _ in 0..MAX_READS {
+            let found = self.contents(path, offset, most).await?;
+            let script = include_str!("scripts/sum.sh");
+            let said = self.script(script, &[path]).await?;
+            let now = match said.trim() {
+                // The node API reads files that the user of an `exec` cannot.
+                "unreadable" => self.contents(path, 0, 0).await?.digest,
+                digest => guest::digest(digest)?,
+            };
+            if now == found.digest {
+                return Ok(found);
+            }
+        }
+        Err(Error::Changing)
+    }
+
     /// The action `read`.
     pub async fn read(&self, read: &kind::Read) -> Result<kind::ReadEnd, Error> {
         let path = self.resolve(&read.path)?;
@@ -176,7 +203,7 @@ impl Computer {
             0 => MAX_CONTENT_BYTES,
             most => most.min(MAX_CONTENT_BYTES),
         };
-        let found = self.contents(&path, read.offset, most).await?;
+        let found = self.steady(&path, read.offset, most).await?;
         Ok(kind::ReadEnd {
             content: found.part.into(),
             digest: found.digest.into(),

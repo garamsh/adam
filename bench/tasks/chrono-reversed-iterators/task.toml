@@ -1,0 +1,27 @@
+schema_version = "1.1"
+artifacts = [{ source = "/app", exclude = ["node_modules"] }]
+
+[task]
+name = "adam-bench/chrono-reversed-iterators"
+
+[metadata]
+kind = "mend"
+language = "rust"
+expert_minutes = 45
+source_url = "https://github.com/chronotope/chrono.git"
+source_commit = "7fa24eac9514db65eb8bddf7fadeca71b68e414a"
+licence = "MIT OR Apache-2.0"
+
+[agent]
+timeout_sec = 3600
+
+[verifier]
+timeout_sec = 900
+environment_mode = "separate"
+
+[environment]
+build_timeout_sec = 1800
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+network_mode = "no-network"

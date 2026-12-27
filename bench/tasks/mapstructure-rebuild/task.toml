@@ -1,0 +1,27 @@
+schema_version = "1.1"
+artifacts = [{ source = "/app", exclude = ["node_modules"] }]
+
+[task]
+name = "adam-bench/mapstructure-rebuild"
+
+[metadata]
+kind = "long"
+language = "go"
+expert_minutes = 120
+source_url = "https://github.com/go-viper/mapstructure.git"
+source_commit = "40853e7559e87c74d5ec73e4e91cbe39de1f0a73"
+licence = "MIT"
+
+[agent]
+timeout_sec = 7200
+
+[verifier]
+timeout_sec = 900
+environment_mode = "separate"
+
+[environment]
+build_timeout_sec = 1800
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+network_mode = "no-network"
