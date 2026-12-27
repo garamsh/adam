@@ -1,0 +1,250 @@
+//! When a plugin is started, pinged and ended, and when the launcher counts as hung. The core
+//! decides, the launcher does (`docs/architecture/plugins.md`).
+//!
+//! Everything here is told the time and says what to do; it reads no clock and writes to no socket.
+
+const MS: i64 = 1_000_000;
+const SECOND: i64 = 1000 * MS;
+
+/// A [`Do::Ping`] comes this often.
+pub const PING_EVERY_NS: i64 = 2 * SECOND;
+/// Without a Pong for this long a plugin hangs.
+pub const LOST_AFTER_NS: i64 = 8 * SECOND;
+/// A plugin says Hello within this time of its start.
+pub const HELLO_WITHIN_NS: i64 = 10 * SECOND;
+/// A plugin answers a halt or a release within this time.
+pub const HALT_WITHIN_NS: i64 = 3 * SECOND;
+/// The core asks the launcher what runs this often.
+pub const LIST_EVERY_NS: i64 = 5 * SECOND;
+/// Without an answer for this long the launcher hangs.
+pub const LAUNCHER_HUNG_AFTER_NS: i64 = 15 * SECOND;
+/// The longest wait before a plugin that keeps ending is started again.
+pub const LONGEST_DELAY_NS: i64 = 30 * SECOND;
+/// A plugin that ran this long is started again at once.
+const STEADY_AFTER_NS: i64 = 60 * SECOND;
+
+/// What the core has to do about a plugin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Do {
+    /// Ask the launcher to start it under this new name, with new sockets.
+    Start {
+        /// Names this start for good.
+        instance: String,
+    },
+    /// Ask the launcher to end it at once: it hangs, or its socket is of no more use.
+    End {
+        /// Which start of it.
+        instance: String,
+    },
+    /// Send a Ping with this number.
+    Ping {
+        /// One more each time.
+        number: u64,
+    },
+}
+
+#[derive(Debug)]
+enum State {
+    /// Not running. Started at `from_ns` or later.
+    Down { from_ns: i64 },
+    /// Asked of the launcher, and no Hello yet.
+    Starting { instance: String, since_ns: i64 },
+    Running {
+        instance: String,
+        since_ns: i64,
+        pong_ns: i64,
+        ping_ns: i64,
+        halt_by_ns: Option<i64>,
+    },
+    /// Asked to be ended, and not ended yet.
+    Ending { instance: String },
+}
+
+/// The watch over one plugin.
+#[derive(Debug)]
+pub struct Plugin {
+    /// Makes the names of its starts differ from those of another run.
+    prefix: String,
+    starts: u64,
+    pings: u64,
+    failures: u32,
+    state: State,
+}
+
+impl Plugin {
+    /// A plugin that has not been started. `prefix` differs in each run of the core.
+    pub fn new(prefix: impl Into<String>) -> Self {
+        Self {
+            prefix: prefix.into(),
+            starts: 0,
+            pings: 0,
+            failures: 0,
+            state: State::Down { from_ns: i64::MIN },
+        }
+    }
+
+    /// The name of the present start, while there is one.
+    pub fn instance(&self) -> Option<&str> {
+        match &self.state {
+            State::Down { .. } => None,
+            State::Starting { instance, .. }
+            | State::Running { instance, .. }
+            | State::Ending { instance } => Some(instance),
+        }
+    }
+
+    /// Whether it has said Hello and is not being ended.
+    pub fn is_running(&self) -> bool {
+        matches!(self.state, State::Running { .. })
+    }
+
+    /// What is due now.
+    pub fn tick(&mut self, now_ns: i64) -> Option<Do> {
+        match &mut self.state {
+            State::Down { from_ns } if now_ns >= *from_ns => {
+                self.starts += 1;
+                let instance = format!("{}-{}", self.prefix, self.starts);
+                self.state = State::Starting {
+                    instance: instance.clone(),
+                    since_ns: now_ns,
+                };
+                Some(Do::Start { instance })
+            }
+            State::Starting { since_ns, .. } if now_ns - *since_ns >= HELLO_WITHIN_NS => self.end(),
+            State::Running {
+                pong_ns,
+                halt_by_ns,
+                ..
+            } if now_ns - *pong_ns >= LOST_AFTER_NS
+                || halt_by_ns.is_some_and(|by| now_ns >= by) =>
+            {
+                self.end()
+            }
+            State::Running { ping_ns, .. } if now_ns - *ping_ns >= PING_EVERY_NS => {
+                *ping_ns = now_ns;
+                self.pings += 1;
+                Some(Do::Ping { number: self.pings })
+            }
+            _ => None,
+        }
+    }
+
+    /// Ends the present start: the plugin broke the contract, or one of its sockets closed.
+    pub fn end(&mut self) -> Option<Do> {
+        let instance = match &self.state {
+            State::Starting { instance, .. } | State::Running { instance, .. } => instance.clone(),
+            State::Down { .. } | State::Ending { .. } => return None,
+        };
+        self.state = State::Ending {
+            instance: instance.clone(),
+        };
+        Some(Do::End { instance })
+    }
+
+    /// The plugin said Hello. Says whether that was awaited.
+    pub fn hello(&mut self, now_ns: i64) -> bool {
+        let State::Starting { instance, .. } = &self.state else {
+            return false;
+        };
+        self.state = State::Running {
+            instance: instance.clone(),
+            since_ns: now_ns,
+            pong_ns: now_ns,
+            ping_ns: now_ns,
+            halt_by_ns: None,
+        };
+        true
+    }
+
+    /// The plugin answered a Ping. A Pong of a Ping that was never sent counts for nothing.
+    pub fn pong(&mut self, number: u64, now_ns: i64) {
+        if let State::Running { pong_ns, .. } = &mut self.state
+            && (1..=self.pings).contains(&number)
+        {
+            *pong_ns = now_ns;
+        }
+    }
+
+    /// A Halt or a Release was sent to it. A second one does not move the time of the first.
+    pub fn halt_sent(&mut self, now_ns: i64) {
+        if let State::Running { halt_by_ns, .. } = &mut self.state {
+            halt_by_ns.get_or_insert(now_ns + HALT_WITHIN_NS);
+        }
+    }
+
+    /// The plugin said that it told its devices to stop, and no halt is waited for any more.
+    pub fn halt_done(&mut self) {
+        if let State::Running { halt_by_ns, .. } = &mut self.state {
+            *halt_by_ns = None;
+        }
+    }
+
+    /// The launcher says that this start is over, or that it never ran. News of an earlier start is
+    /// left aside.
+    pub fn ended(&mut self, instance: &str, now_ns: i64) -> bool {
+        if self.instance() != Some(instance) {
+            return false;
+        }
+        let steady = matches!(
+            self.state,
+            State::Running { since_ns, .. } if now_ns - since_ns >= STEADY_AFTER_NS
+        );
+        if steady {
+            self.failures = 0;
+        }
+        let delay = match self.failures {
+            0 => 0,
+            n => SECOND
+                .saturating_mul(1 << (n - 1).min(5))
+                .min(LONGEST_DELAY_NS),
+        };
+        self.failures = self.failures.saturating_add(1);
+        self.state = State::Down {
+            from_ns: now_ns.saturating_add(delay),
+        };
+        true
+    }
+}
+
+/// The watch over the launcher.
+#[derive(Debug)]
+pub struct Launcher {
+    answered_ns: i64,
+    asked_ns: Option<i64>,
+}
+
+impl Launcher {
+    /// A core that starts counts from now.
+    pub fn new(now_ns: i64) -> Self {
+        Self {
+            answered_ns: now_ns,
+            asked_ns: None,
+        }
+    }
+
+    /// Whether it is time to ask what runs. Asking is noted.
+    pub fn ask(&mut self, now_ns: i64) -> bool {
+        let due = self
+            .asked_ns
+            .is_none_or(|asked| now_ns - asked >= LIST_EVERY_NS);
+        if due {
+            self.asked_ns = Some(now_ns);
+        }
+        due
+    }
+
+    /// Something came from it in answer.
+    pub fn answered(&mut self, now_ns: i64) {
+        self.answered_ns = now_ns;
+    }
+
+    /// A new connection to it: it is asked at once. Its silence still counts from the last answer.
+    pub fn connected(&mut self) {
+        self.asked_ns = None;
+    }
+
+    /// Whether the status says that it does not answer.
+    pub fn hung(&self, now_ns: i64) -> bool {
+        now_ns - self.answered_ns >= LAUNCHER_HUNG_AFTER_NS
+    }
+}
