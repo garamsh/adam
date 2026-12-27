@@ -69,6 +69,9 @@ func (l *service) Unit() (*launcherv1alpha1.Unit, error) {
 	unit := &launcherv1alpha1.Unit{
 		Identity: &corev1alpha1.Identity{Mark: l.mark}, Folder: first.GetTarget(), Outputs: outputsTarget,
 	}
+	for _, folder := range rules.GetFolders() {
+		unit.Folders = append(unit.Folders, &launcherv1alpha1.UnitFolder{Target: folder.GetTarget(), Writable: folder.GetWritable()})
+	}
 	if first.GetSource() == "" {
 		if err := l.makeAgentFolder(); err != nil {
 			return nil, err

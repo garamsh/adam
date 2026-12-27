@@ -87,10 +87,11 @@ func (l *service) OpenBox(open *launcherv1alpha1.OpenBox) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	within := open.GetStartWithin().AsDuration()
-	if within <= 0 {
+	if open.GetStartWithin() == nil {
 		return "", errors.New("it is not said until when the command may start")
 	}
+	// A time that is over already is one that ends at once: in a Spec, 0 is no limit.
+	within := max(open.GetStartWithin().AsDuration(), 1)
 
 	l.boxesMu.Lock()
 	defer l.boxesMu.Unlock()

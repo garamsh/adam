@@ -2,13 +2,16 @@ package launcher_test
 
 import (
 	"crypto/rand"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/garamsh/adam/internal/launcher"
 	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
@@ -126,13 +129,20 @@ func TestBoxes_ASecretIsInTheGatewaysTableAndNoBox(t *testing.T) {
 func TestBoxes_TheUnitKeepsItsIdentityWithItsFolder(t *testing.T) {
 	t.Parallel()
 	b := newBody(t)
-	made := func(r *corev1alpha1.Box) { r.Folders[0].Source = "" }
+	shared := t.TempDir()
+	made := func(r *corev1alpha1.Box) {
+		r.Folders[0].Source = ""
+		r.Folders = append(r.Folders, &corev1alpha1.Folder{Source: shared, Target: "/shared"})
+	}
 	hands := b.hands(made)
 	first, err := b.Unit()
 	require.NoError(t, err)
 	assert.Equal(t, "/work", first.GetFolder())
 	assert.NotEmpty(t, first.GetIdentity().GetOwn())
 	assert.Len(t, first.GetIdentity().GetMark(), 16)
+	require.Len(t, first.GetFolders(), 2, "every folder of the boxes")
+	assert.Equal(t, "/work true, /shared false", fmt.Sprintf("%s %t, %s %t", first.GetFolders()[0].GetTarget(),
+		first.GetFolders()[0].GetWritable(), first.GetFolders()[1].GetTarget(), first.GetFolders()[1].GetWritable()))
 	b.command("echo x > /work/f")
 	b.shut()
 	b.open()
@@ -155,6 +165,25 @@ func TestBoxes_TheUnitKeepsItsIdentityWithItsFolder(t *testing.T) {
 	person, err := b.Unit()
 	require.NoError(t, err)
 	assert.Empty(t, person.GetIdentity().GetOwn(), "a folder of the person's has no identity that Adam gave")
+}
+
+func TestBoxes_ACommandWhoseTimeIsOverIsExpired(t *testing.T) {
+	t.Parallel()
+	b := newBody(t)
+	b.hands()
+	for key, within := range map[string]time.Duration{"now": 0, "before": -time.Second} {
+		open := opening(named(key, 1), "touch ran")
+		open.StartWithin = durationpb.New(within)
+		_, err := b.OpenBox(open)
+		require.NoError(t, err)
+		state := b.await(named(key, 1))
+		assert.Equal(t, launcherv1alpha1.NotStartedCause_NOT_STARTED_CAUSE_EXPIRED, state.GetNotStarted().GetCause())
+	}
+	open := opening(named("unsaid", 1), "touch ran")
+	open.StartWithin = nil
+	_, err := b.OpenBox(open)
+	require.ErrorContains(t, err, "until when")
+	assert.Equal(t, "", b.command("ls"))
 }
 
 func TestBoxes_AForgottenActionIsNotRunAgain(t *testing.T) {
