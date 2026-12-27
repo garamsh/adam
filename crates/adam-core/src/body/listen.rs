@@ -1,6 +1,7 @@
 //! The socket of the contract. Only the core's own user reaches it: the file lets no other user
 //! connect, and a connection of another user is closed all the same. It holds so many connections:
-//! one more closes the oldest that no call is on, so a new one, and its halt, always gets in.
+//! one more, or one past the limit of open files, closes the oldest that no call is on, so a new
+//! one, and its halt, gets in.
 
 use std::collections::BTreeMap;
 use std::fs::{self, Permissions};
@@ -13,6 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
+use rustix::io::Errno;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc;
@@ -73,13 +75,8 @@ impl Connections {
         let mut held = lock(&self.0);
         let (next, open) = &mut *held;
         if open.len() >= CONNECTIONS {
-            let idle = open
-                .iter()
-                .find(|(_, place)| place.calls.load(Ordering::SeqCst) == 0);
-            let gone = idle.or_else(|| open.iter().next()).map(|(&at, _)| at);
-            if let Some(place) = gone.and_then(|at| open.remove(&at)) {
-                place.close();
-            }
+            let gone = oldest_idle(open).or_else(|| open.keys().next().copied());
+            close(open, gone);
         }
         *next += 1;
         let place = Arc::new(Place::default());
@@ -90,6 +87,25 @@ impl Connections {
             place,
             all: Arc::clone(self),
         }
+    }
+
+    /// Gives back the file of a connection that no call is on, if there is one.
+    fn close_idle(&self) {
+        let open = &mut lock(&self.0).1;
+        let gone = oldest_idle(open);
+        close(open, gone);
+    }
+}
+
+fn oldest_idle(open: &BTreeMap<u64, Arc<Place>>) -> Option<u64> {
+    open.iter()
+        .find(|(_, place)| place.calls.load(Ordering::SeqCst) == 0)
+        .map(|(&at, _)| at)
+}
+
+fn close(open: &mut BTreeMap<u64, Arc<Place>>, at: Option<u64>) {
+    if let Some(place) = at.and_then(|at| open.remove(&at)) {
+        place.close();
     }
 }
 
@@ -200,6 +216,14 @@ async fn accept(
             }
             Err(error) => {
                 eprintln!("body.sock accepts no connection: {error}");
+                // The limit of open files can be under the most connections held here.
+                let full = [Errno::MFILE, Errno::NFILE].map(Errno::raw_os_error);
+                if error
+                    .raw_os_error()
+                    .is_some_and(|code| full.contains(&code))
+                {
+                    connections.close_idle();
+                }
                 tokio::time::sleep(PAUSE).await;
             }
         }

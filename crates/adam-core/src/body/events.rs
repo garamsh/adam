@@ -23,7 +23,8 @@ const BATCH: usize = 16;
 const WAITING_EVENTS: usize = 16;
 /// An event of this size or less is bounded by the number that waits alone.
 const SMALL: usize = 64 << 10;
-/// Most bytes of larger events that wait on all streams together.
+/// Most bytes of larger events that wait on all streams together, beside one that each stream may
+/// hold without that room, so that no stream waits for what another host does not read.
 const LARGE_BYTES: usize = 64 << 20;
 
 type Item = Result<ReadEventsResponse, Status>;
@@ -87,25 +88,53 @@ fn size(event: &Event) -> u32 {
     u32::try_from(event.encoded_len().min(LARGE_BYTES)).unwrap_or(u32::MAX)
 }
 
-/// The first of `events` that there is room for, each with its room. `held` is room got before.
-fn fitting(room: &Arc<Semaphore>, mut held: Room, events: Vec<Event>) -> Vec<(Event, Room)> {
-    let mut fit = Vec::new();
+/// What of a batch a stream can send now.
+#[derive(Default)]
+struct Fit {
+    /// The events the host asked for that there is room for, each with its room.
+    events: Vec<(Event, Room)>,
+    /// The last event that is dealt with when those are sent: one of them or one not asked for.
+    passed: Option<u64>,
+    /// The bytes of the first that there is no room for.
+    short: Option<u32>,
+}
+
+/// The first of `events` of one of `types` that there is room for. An event not asked for takes
+/// none. `own` is the one place of the stream beside the shared `room`. `held` is room got before.
+fn fitting(
+    room: &Arc<Semaphore>,
+    own: &Arc<Semaphore>,
+    mut held: Room,
+    types: &[String],
+    events: Vec<Event>,
+) -> Fit {
+    let mut fit = Fit::default();
     for event in events {
-        let bytes = size(&event);
-        let taken = if bytes as usize <= SMALL {
-            None
-        } else if let Some(held) = held
-            .take()
-            .filter(|held| held.num_permits() >= bytes as usize)
-        {
-            Some(held)
-        } else {
-            match Arc::clone(room).try_acquire_many_owned(bytes) {
-                Ok(taken) => Some(taken),
-                Err(_) => break,
-            }
-        };
-        fit.push((event, taken));
+        let id = event.id;
+        if types.is_empty() || types.contains(&event.r#type) {
+            let bytes = size(&event);
+            let taken = if bytes as usize <= SMALL {
+                None
+            } else if let Some(held) = held
+                .take()
+                .filter(|held| held.num_permits() >= bytes as usize)
+            {
+                Some(held)
+            } else {
+                let taken = Arc::clone(own)
+                    .try_acquire_owned()
+                    .or_else(|_| Arc::clone(room).try_acquire_many_owned(bytes));
+                match taken {
+                    Ok(taken) => Some(taken),
+                    Err(_) => {
+                        fit.short = Some(bytes);
+                        break;
+                    }
+                }
+            };
+            fit.events.push((event, taken));
+        }
+        fit.passed = Some(id);
     }
     fit
 }
@@ -121,6 +150,7 @@ async fn write(
 ) {
     let log = host.events();
     let mut last = host.last_event();
+    let own = Arc::new(Semaphore::new(1));
     let mut held = None;
     loop {
         last.borrow_and_update();
@@ -129,6 +159,8 @@ async fn write(
             return;
         };
         let read = tokio::task::spawn_blocking(move || reader.after(after, BATCH)).await;
+        // Room that was waited for is for this read and is not kept past it.
+        let got = held.take();
         match read {
             Ok(Ok(Found::Kept(events))) if events.is_empty() => {
                 drop(reading);
@@ -142,28 +174,25 @@ async fn write(
                 }
             }
             Ok(Ok(Found::Kept(events))) => {
-                let first = events.first().map_or(0, size);
-                let fit = fitting(&shared.room, held.take(), events);
+                let fit = fitting(&shared.room, &own, got, &types, events);
                 drop(reading);
-                if fit.is_empty() {
-                    // Nothing is held while it waits; the events are read again after it.
-                    let room = Arc::clone(&shared.room).acquire_many_owned(first);
-                    held = tokio::select! {
-                        room = room => room.ok(),
-                        () = stream.closed() => return,
-                    };
-                }
-                for (event, room) in fit {
-                    after = event.id;
-                    if !types.is_empty() && !types.contains(&event.r#type) {
-                        continue;
-                    }
+                let short = fit.short.filter(|_| fit.events.is_empty());
+                after = fit.passed.unwrap_or(after);
+                for (event, room) in fit.events {
                     let response = ReadEventsResponse {
                         message: Some(Message::Event(event)),
                     };
                     if stream.send((Ok(response), room)).await.is_err() {
                         return;
                     }
+                }
+                if let Some(bytes) = short {
+                    // Nothing is held while it waits; the events are read again after it.
+                    held = tokio::select! {
+                        room = Arc::clone(&own).acquire_owned() => room.ok(),
+                        room = Arc::clone(&shared.room).acquire_many_owned(bytes) => room.ok(),
+                        () = stream.closed() => return,
+                    };
                 }
             }
             Ok(Ok(Found::Expired { after: next })) => {
@@ -210,16 +239,33 @@ mod tests {
     }
 
     #[test]
-    fn large_events_take_only_what_room_is_left_and_small_ones_none() {
+    fn large_events_take_one_place_of_their_stream_then_what_room_is_left() {
         let room = Arc::new(Semaphore::new(250 << 10));
-        let large: Vec<_> = (1..=3).map(|id| event(id, 100 << 10)).collect();
+        let own = Arc::new(Semaphore::new(1));
+        let large: Vec<_> = (1..=4).map(|id| event(id, 100 << 10)).collect();
+        let fit = |events| fitting(&room, &own, None, &[], events);
 
-        let first = fitting(&room, None, large.clone());
-        assert_eq!(first.len(), 2);
-        assert!(fitting(&room, None, large.clone()).is_empty());
-        assert_eq!(fitting(&room, None, vec![event(4, 10)]).len(), 1);
+        let first = fit(large.clone());
+        assert_eq!((first.events.len(), first.passed), (3, Some(3)));
+        let none = fit(large.clone());
+        assert!(none.events.is_empty() && none.short.is_some());
+        assert_eq!(fit(vec![event(5, 10)]).events.len(), 1);
 
         drop(first);
-        assert_eq!(fitting(&room, None, large).len(), 2);
+        assert_eq!(fit(large).events.len(), 3);
+    }
+
+    #[test]
+    fn events_not_asked_for_take_no_room_and_are_passed() {
+        let room = Arc::new(Semaphore::new(0));
+        let own = Arc::new(Semaphore::new(1));
+        let mut events: Vec<_> = (1..=3).map(|id| event(id, 100 << 10)).collect();
+        events[2].r#type = "halt".to_owned();
+
+        let fit = fitting(&room, &own, None, &["halt".to_owned()], events);
+        assert_eq!(
+            (fit.events.len(), fit.passed, fit.short),
+            (1, Some(3), None)
+        );
     }
 }

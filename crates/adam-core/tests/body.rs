@@ -41,11 +41,18 @@ struct Log {
     last: AtomicU64,
     /// How many events were read from the log.
     read: AtomicU64,
+    /// The bytes that make each event large.
+    bytes: usize,
 }
 
 impl Log {
     fn new(first: u64, last: u64) -> Arc<Self> {
+        Self::of(first, last, 64 * 1024)
+    }
+
+    fn of(first: u64, last: u64, bytes: usize) -> Arc<Self> {
         Arc::new(Self {
+            bytes,
             first,
             last: AtomicU64::new(last),
             read: AtomicU64::new(0),
@@ -65,7 +72,7 @@ impl Events for Log {
             .take(most)
             .map(|id| Event {
                 id,
-                source: "x".repeat(64 * 1024),
+                source: "x".repeat(self.bytes),
                 r#type: if id % 2 == 0 { "said" } else { "halt" }.to_owned(),
                 ..Event::default()
             })
@@ -220,6 +227,45 @@ async fn a_host_that_does_not_read_its_events_has_only_a_few_read_for_it() {
     .unwrap();
 
     assert!(read < 200, "{read} events were read");
+}
+
+#[tokio::test]
+async fn hosts_that_do_not_read_large_events_hold_up_no_other_host() {
+    let log = Log::of(1, 10, 8 << 20);
+    let body = Body::new(Arc::clone(&log));
+    let mut unread = Vec::new();
+    for _ in 0..3 {
+        let mut host = body.host().await;
+        let stream = host.read_events(ReadEventsRequest::default()).await;
+        unread.push((host, stream.unwrap()));
+    }
+    // They have taken all that they can when nothing more is read for them.
+    let mut read = 0;
+    loop {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let now = log.read.load(Ordering::SeqCst);
+        if now == read {
+            break;
+        }
+        read = now;
+    }
+
+    for (types, ids) in [
+        (vec![], (1..=10).collect::<Vec<u64>>()),
+        (vec!["halt".to_owned()], vec![1, 3, 5, 7, 9]),
+    ] {
+        let mut host = body.host().await.max_decoding_message_size(16 << 20);
+        let request = ReadEventsRequest { after: 0, types };
+        let mut stream = host.read_events(request).await.unwrap().into_inner();
+        for id in ids {
+            let next = timeout(WITHIN, stream.message()).await;
+            let next = next.expect("an event").unwrap().unwrap();
+            let Some(Message::Event(event)) = next.message else {
+                panic!("an event: {next:?}");
+            };
+            assert_eq!(event.id, id);
+        }
+    }
 }
 
 #[tokio::test]
