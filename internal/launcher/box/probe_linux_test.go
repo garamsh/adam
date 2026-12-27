@@ -24,12 +24,27 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case box.Verb:
+			for range 4 {
+				go openAndClose()
+			}
 			os.Exit(box.Supervise())
 		case "probe":
 			os.Exit(probe(os.Args[2], os.Args[3:]))
 		}
 	}
 	os.Exit(m.Run())
+}
+
+// openAndClose stands for whatever else of the supervisor's program has a file open for a moment while
+// the supervisor puts its descriptors in order.
+func openAndClose() {
+	for range 200 {
+		f, err := os.Open("/proc/self/stat")
+		time.Sleep(20 * time.Microsecond)
+		if err == nil {
+			_ = f.Close()
+		}
+	}
 }
 
 // probe is a program in a box. It prints what it finds.

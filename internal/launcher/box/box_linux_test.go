@@ -202,6 +202,27 @@ func TestBox_NoSignalFromInsideBringsTheSupervisorDown(t *testing.T) {
 	}
 }
 
+func TestBox_IsNeverTakenForLostWhileItRuns(t *testing.T) {
+	// A supervisor that let go of its lock too early would show for some milliseconds only, so nothing
+	// here waits between two looks.
+	for range 8 {
+		t.Run("", func(t *testing.T) {
+			t.Parallel()
+			for range 15 {
+				s := start(t, box.Spec{Command: []string{"echo", "hi"}})
+				state := box.State{}
+				for state.Phase != box.Ended {
+					var err error
+					state, err = s.State()
+					require.NoError(t, err)
+				}
+				require.Equal(t, exited(0), state.End)
+				<-s.ended
+			}
+		})
+	}
+}
+
 func TestBox_ItsProgramsHaveTheDefaultForEverySignal(t *testing.T) {
 	s := start(t, box.Spec{Command: []string{"cat", "/proc/self/status"}})
 	require.Equal(t, exited(0), s.wait(t).End)

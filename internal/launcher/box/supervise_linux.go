@@ -184,10 +184,6 @@ func NoCoreDumps() error {
 }
 
 func takeOrder() (order, []*os.File, error) {
-	// Whatever else is open came from the programs that made the box.
-	if err := unix.CloseRange(orderFD, math.MaxUint32, unix.CLOSE_RANGE_CLOEXEC); err != nil {
-		return order{}, nil, fmt.Errorf("close what programs may not have: %w", err)
-	}
 	from := os.NewFile(orderFD, "order")
 	var o order
 	if err := json.NewDecoder(from).Decode(&o); err != nil {
@@ -200,6 +196,9 @@ func takeOrder() (order, []*os.File, error) {
 	if err := closeFrom(last); err != nil {
 		return o, nil, fmt.Errorf("close what is not its own: %w", err)
 	}
+	if err := unix.CloseRange(orderFD, math.MaxUint32, unix.CLOSE_RANGE_CLOEXEC); err != nil {
+		return o, nil, fmt.Errorf("close what programs may not have: %w", err)
+	}
 	files := make([]*os.File, last)
 	files[orderFD] = from
 	for fd := recordFD; fd < last; fd++ {
@@ -211,8 +210,9 @@ func takeOrder() (order, []*os.File, error) {
 	return o, files, nil
 }
 
-// closeFrom closes what came from the programs that made the box. Go's runtime has opened its own by
-// now, which are the ones without a place on a file system.
+// closeFrom closes what came from the programs that made the box: what an exec does not close. All that
+// this program opened itself is closed by one. That is left alone, since who opened it may still use
+// its number, and would close whatever has the number then.
 func closeFrom(first int) error {
 	entries, err := os.ReadDir("/proc/self/fd")
 	if err != nil {
@@ -223,11 +223,13 @@ func closeFrom(first int) error {
 		if err != nil || fd < first {
 			continue
 		}
+		flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0)
 		// The folder that was just read is gone.
-		if to, err := os.Readlink("/proc/self/fd/" + entry.Name()); err == nil && !strings.HasPrefix(to, "anon_inode:") {
-			if err := unix.Close(fd); err != nil {
-				return err
-			}
+		if err != nil || flags&unix.FD_CLOEXEC != 0 {
+			continue
+		}
+		if err := unix.Close(fd); err != nil {
+			return err
 		}
 	}
 	return nil
