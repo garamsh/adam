@@ -1,0 +1,25 @@
+[project]
+name = "adam-bench"
+version = "0"
+# The oldest Python the code runs on; .python-version names the one the checks run.
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = ["mypy==2.5.0", "ruff==0.17.8"]
+
+[tool.uv]
+package = false
+required-version = "==0.14.0"
+
+[tool.ruff]
+extend-exclude = ["practice", "tasks"]
+
+[tool.ruff.lint]
+select = ["ANN", "B", "E", "F", "I", "PL", "RUF", "SIM", "UP"]
+# A number in a rule or a test reads better in place than under a name.
+ignore = ["PLR2004"]
+
+[tool.mypy]
+strict = true
+exclude = ["^practice/", "^tasks/"]

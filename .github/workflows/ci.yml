@@ -38,6 +38,10 @@ jobs:
             go.sum
             tools/go.sum
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # uv's version is in bench/pyproject.toml, Python's in bench/.python-version.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: bench/pyproject.toml
       - name: Run the whole check set
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -58,10 +62,39 @@ jobs:
       - name: Check the advisories and sources of the crates
         run: make audit
 
+  # Each task of the comparison: its solution passes five times and doing nothing fails five times.
+  # Only the tasks a pull request touches are run, shared between the shards.
+  tasks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/4, 2/4, 3/4, 4/4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Record the runner this run resolved
+        run: |
+          test -n "$ImageOS" || { echo "ImageOS is empty"; exit 1; }
+          test -n "$ImageVersion" || { echo "ImageVersion is empty"; exit 1; }
+          echo "runner image: $ImageOS $ImageVersion"
+      # uv's version is in bench/pyproject.toml, Python's in bench/.python-version.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: bench/pyproject.toml
+      - name: Check the tasks
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          SHARD: ${{ matrix.shard }}
+        run: make bench-tasks
+
   # The one check to require. A job added for code joins needs.
   ci-ok:
     if: ${{ always() }}
-    needs: [check, audit]
+    needs: [check, audit, tasks]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
