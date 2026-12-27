@@ -148,8 +148,10 @@ func (x *Values) GetCallTimeoutMs() uint64 {
 // server that cannot be reached is told by UnitReach, and the last list stays.
 type ToolList struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Sorted by name.
-	Tools         []*Tool `protobuf:"bytes,1,rep,name=tools,proto3" json:"tools,omitempty"`
+	// Sorted by name, together at most 8 MiB.
+	Tools []*Tool `protobuf:"bytes,1,rep,name=tools,proto3" json:"tools,omitempty"`
+	// Tools at the end of the server's list that are left out because there is no room.
+	LeftOut       uint32 `protobuf:"varint,2,opt,name=left_out,json=leftOut,proto3" json:"left_out,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -189,6 +191,13 @@ func (x *ToolList) GetTools() []*Tool {
 		return x.Tools
 	}
 	return nil
+}
+
+func (x *ToolList) GetLeftOut() uint32 {
+	if x != nil {
+		return x.LeftOut
+	}
+	return 0
 }
 
 // One tool of the server.
@@ -322,9 +331,9 @@ func (x *Call) GetArguments() string {
 // In End.detail: the server answered, an error of the tool included.
 type CallEnd struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The parts of the answer in their order, together at most 8 MiB.
+	// The parts of the answer in their order. With `structured` at most 8 MiB.
 	Parts []*Part `protobuf:"bytes,1,rep,name=parts,proto3" json:"parts,omitempty"`
-	// The answer as a JSON value, where the server gave one.
+	// The answer as a JSON value, where the server gave one. Whole or, when there is no room, empty.
 	Structured string `protobuf:"bytes,2,opt,name=structured,proto3" json:"structured,omitempty"`
 	// The tool says that it failed.
 	IsError bool `protobuf:"varint,3,opt,name=is_error,json=isError,proto3" json:"is_error,omitempty"`
@@ -613,9 +622,10 @@ const file_adam_tools_v1alpha1_tools_proto_rawDesc = "" +
 	"\x1fadam/tools/v1alpha1/tools.proto\x12\x13adam.tools.v1alpha1\x1a\x1dadam/kind/v1alpha1/kind.proto\"H\n" +
 	"\x06Values\x12\x16\n" +
 	"\x06server\x18\x01 \x01(\tR\x06server\x12&\n" +
-	"\x0fcall_timeout_ms\x18\x02 \x01(\x04R\rcallTimeoutMs\"J\n" +
+	"\x0fcall_timeout_ms\x18\x02 \x01(\x04R\rcallTimeoutMs\"e\n" +
 	"\bToolList\x12/\n" +
-	"\x05tools\x18\x01 \x03(\v2\x19.adam.tools.v1alpha1.ToolR\x05tools:\r\xd2\xf3\x18\t\n" +
+	"\x05tools\x18\x01 \x03(\v2\x19.adam.tools.v1alpha1.ToolR\x05tools\x12\x19\n" +
+	"\bleft_out\x18\x02 \x01(\rR\aleftOut:\r\xd2\xf3\x18\t\n" +
 	"\x05tools\x10\x01\"\x86\x01\n" +
 	"\x04Tool\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +

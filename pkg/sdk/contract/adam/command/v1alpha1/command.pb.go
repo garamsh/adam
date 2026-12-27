@@ -222,11 +222,13 @@ func (x *Values) GetMaxOutputBytes() uint64 {
 // not how long it may run: the brain stops one that takes too long. Its input is empty.
 type Start struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Given to the shell with `-c`.
+	// Given to the shell with `-c`. Linux takes no longer argument.
 	Script string `protobuf:"bytes,1,opt,name=script,proto3" json:"script,omitempty"`
 	// Absolute, or relative to Values.folder. Empty: Values.folder.
 	Folder string `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
-	// Added to the environment of the device. Holds no secret.
+	// Added to the environment of the device, and stronger than it. Holds no secret. A name and its
+	// value are together at most 131,070 bytes, and all of them at most 512 KiB; more is refused as
+	// END_REASON_INVALID.
 	Environment   map[string]string `protobuf:"bytes,3,rep,name=environment,proto3" json:"environment,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -671,7 +673,7 @@ const file_adam_command_v1alpha1_command_proto_rawDesc = "" +
 	"\x10max_output_bytes\x18\x05 \x01(\x04R\x0emaxOutputBytes\"\xdf\x02\n" +
 	"\x05Start\x12\"\n" +
 	"\x06script\x18\x01 \x01(\tB\n" +
-	"\xca\xf3\x18\x06\b\x01\x10\x80\x80@R\x06script\x12\x1f\n" +
+	"\xca\xf3\x18\x06\b\x01\x10\xff\xff\aR\x06script\x12\x1f\n" +
 	"\x06folder\x18\x02 \x01(\tB\a\xca\xf3\x18\x03\x10\x80 R\x06folder\x12X\n" +
 	"\venvironment\x18\x03 \x03(\v2-.adam.command.v1alpha1.Start.EnvironmentEntryB\a\xca\xf3\x18\x030\x80\x02R\venvironment\x1a>\n" +
 	"\x10EnvironmentEntry\x12\x10\n" +

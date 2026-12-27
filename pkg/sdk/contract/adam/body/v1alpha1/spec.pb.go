@@ -129,7 +129,7 @@ func (x *Spec) GetMemory() *structpb.Struct {
 // One plugin.
 type Plugin struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// `[a-z0-9-]`. Not `host`. A connection's devices have it in front of theirs.
+	// `[a-z0-9-]`. Not `host`, `core` or `launcher`. A connection's devices have it in front of theirs.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// What runs.
 	Program *v1alpha1.Program `protobuf:"bytes,2,opt,name=program,proto3" json:"program,omitempty"`
@@ -137,7 +137,8 @@ type Plugin struct {
 	Image string `protobuf:"bytes,3,opt,name=image,proto3" json:"image,omitempty"`
 	// What its box holds: folders, sockets, the hosts it may reach.
 	Box *v1alpha1.Box `protobuf:"bytes,4,opt,name=box,proto3" json:"box,omitempty"`
-	// For the plugin alone; the core does not read it. No secret.
+	// For the plugin alone; the core does not read it. No secret: the plugin finds the placeholder of
+	// one in StartInfo.secrets.
 	Settings *structpb.Struct `protobuf:"bytes,5,opt,name=settings,proto3" json:"settings,omitempty"`
 	// It may halt the body.
 	MayHalt bool `protobuf:"varint,6,opt,name=may_halt,json=mayHalt,proto3" json:"may_halt,omitempty"`
@@ -287,7 +288,8 @@ func (*Plugin_Checker) isPlugin_Role() {}
 // What a spec says of a brain.
 type Brain struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name of the key of the model's API. Whoever starts the launcher gives it the key by this name.
+	// Name of the key of the model's API, `[a-z0-9-]`. Whoever starts the launcher gives it the key by
+	// this name.
 	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
 	// What the plugin is told.
 	Settings *v1alpha11.BrainSettings `protobuf:"bytes,2,opt,name=settings,proto3" json:"settings,omitempty"`
@@ -360,7 +362,7 @@ type Connection struct {
 	// wider of the two.
 	Reach v1alpha11.Reach `protobuf:"varint,3,opt,name=reach,proto3,enum=adam.plugin.v1alpha1.Reach" json:"reach,omitempty"`
 	// For the PC sandbox: it may open boxes, and this is what they hold. The first folder is where
-	// commands start.
+	// commands start. `files` works on the same folders, and Plugin.box of this plugin names none.
 	CommandBox *v1alpha1.Box `protobuf:"bytes,4,opt,name=command_box,json=commandBox,proto3" json:"command_box,omitempty"`
 	// Refused: units made for this agent, with their identities.
 	Contained     []string `protobuf:"bytes,5,rep,name=contained,proto3" json:"contained,omitempty"`

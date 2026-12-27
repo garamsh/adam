@@ -24,7 +24,7 @@ message ActionContent {
   string device = 1;
   // One of the kind's action types.
   string type = 2;
-  // The kind's message for this type, serialized.
+  // The kind's message for this type, serialized. At most 9 MiB.
   bytes arguments = 3;
   // Sequence number of the event it was decided from, where the kind asks for one.
   uint64 observation = 4;
@@ -38,7 +38,7 @@ message End {
   EndReason reason = 2;
   // One plain sentence for a person or a model. Holds no key and no secret.
   string message = 3;
-  // The kind's message for this end, serialized: ActionRule.end or ActionRule.failure.
+  // The kind's message for this end, serialized: ActionRule.end or ActionRule.failure. At most 9 MiB.
   bytes detail = 4;
   // When it ended, as far as the reporter knows.
   int64 ended_ns = 5;

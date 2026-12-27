@@ -14,7 +14,8 @@ syntax = "proto3";
 //
 // Errors. INVALID_ARGUMENT: the request is wrong and stays wrong. FAILED_PRECONDITION: the body is
 // not in a state for it. RESOURCE_EXHAUSTED: the disk is full; the same call works again when there
-// is room. PERMISSION_DENIED names the right that is missing. UNAVAILABLE: the core is starting.
+// is room; Halt and Cancel never answer it, since the core has set room aside for them.
+// PERMISSION_DENIED names the right that is missing. UNAVAILABLE: the core is starting.
 //
 // After a lost answer a caller sends the same call again: every call can be repeated without harm.
 package adam.body.v1alpha1;
@@ -34,24 +35,32 @@ service BodyService {
 
   // Gives the body its spec, the first time or a new one. Answered when the spec is on the disk; the
   // core then starts, ends and starts again the plugins that changed, and the caller sees it in the
-  // status. A core that starts again uses the spec it has. The same spec again changes nothing.
+  // status. A core that starts again uses the spec it has. The same spec again changes nothing. What
+  // the core can see to be wrong it refuses, a folder that would open the body's own to a box among it
+  // (adam.core.v1alpha1.Folder).
   // Right: configure.
   rpc Configure(ConfigureRequest) returns (ConfigureResponse);
 
   // Says something to a brain. Answered when it is on the disk. The same key again is the same
-  // input, for 7 days. Taken while the body is halted too; the brain acts on it after Resume.
-  // Right: say.
+  // input, for 7 days; with other content it is INVALID_ARGUMENT. Taken while the body is halted
+  // too; the brain acts on it after Resume. Right: say.
   rpc Say(SayRequest) returns (SayResponse);
 
   // Asks a brain to stop its present task. Answered when it is on the disk, as an input of the brain.
-  // Commands that the brain left running on purpose go on.
+  // Commands that the brain left running on purpose go on. On a full disk a Cancel that finds one
+  // before it still waiting for the brain is that one, and has its number.
   rpc Cancel(CancelRequest) returns (CancelResponse);
 
   // Stops the body. The core stops first, then writes it to the disk, then answers. A caller without
-  // an answer halts again. The body stays halted, over a restart too, until Resume.
+  // an answer halts again. The body stays halted, over a restart too, until Resume. Each call is a
+  // halt with a number of its own, also when the body is halted already. It does not wait for the
+  // plugins: one that hangs is ended after 3 s.
   rpc Halt(HaltRequest) returns (HaltResponse);
 
-  // Ends a halt. Answered when that is on the disk. Nothing from before the halt is sent after it.
+  // Ends the halt that the caller saw, and those before it. FAILED_PRECONDITION when a newer one is in
+  // force: the caller looks at it and decides anew. A halt that was ended before stays ended and is a
+  // success, so the same call again never ends a halt that came after it. Answered when that is on the
+  // disk. Nothing from before the halt is sent after it.
   // Right: resume.
   rpc Resume(ResumeRequest) returns (ResumeResponse);
 
@@ -84,8 +93,11 @@ message GetInfoResponse {
 // Gives the spec.
 message ConfigureRequest {
   // A Spec, serialized: all of it, not a change of the one before. It is bytes so that the core sees
-  // the fields it does not know and can refuse them.
+  // the fields it does not know and can refuse them. At most 8 MiB.
   bytes spec = 1;
+  // The revision this one is to replace. When another is in force, FAILED_PRECONDITION, unless it is
+  // this same spec. 0: whatever is there.
+  uint64 replaces = 2;
 }
 
 // The spec is on the disk. A spec that does not hold is INVALID_ARGUMENT, and the message names every
@@ -137,13 +149,23 @@ message HaltRequest {
 }
 
 // The body is halted, and that is on the disk.
-message HaltResponse {}
+message HaltResponse {
+  // The number of this halt.
+  uint64 number = 1;
+}
 
 // Ends a halt.
-message ResumeRequest {}
+message ResumeRequest {
+  // The number of the halt, from HaltResponse or HaltState. A number that no halt has had, 0 among
+  // them, is INVALID_ARGUMENT.
+  uint64 number = 1;
+}
 
-// The body is not halted, and that is on the disk.
-message ResumeResponse {}
+// The halt that was named is over, and that is on the disk.
+message ResumeResponse {
+  // The body now. Halted when the call came again and a newer halt has come since.
+  HaltState halt = 1;
+}
 
 // Asks for events.
 message ReadEventsRequest {
@@ -322,6 +344,9 @@ message HaltState {
   string by = 2;
   // One plain sentence.
   string reason = 3;
+  // The number of the newest halt, in force or not. One more with each, also after a restart of the
+  // core. 0: there was none.
+  uint64 number = 4;
 }
 
 // A new spec.
@@ -362,6 +387,9 @@ message Status {
   repeated UnitState units = 9;
   // The keys of the actions without an end.
   repeated string open_actions = 10;
+  // The launcher answers. When it is false, whoever started the launcher ends it and starts it again.
+  // Plugins and commands go on meanwhile.
+  bool launcher_answers = 11;
 }
 
 // Who may do what over a network. Whoever starts the core gives it as a file, in protobuf's JSON

@@ -418,7 +418,7 @@ type StreamEvent struct {
 	Causes []string `protobuf:"bytes,8,rep,name=causes,proto3" json:"causes,omitempty"`
 	// From the spec. Set by the core; a connection's word on it is dropped.
 	Trust Trust `protobuf:"varint,9,opt,name=trust,proto3,enum=adam.core.v1alpha1.Trust" json:"trust,omitempty"`
-	// The kind's message for the stream, serialized.
+	// The kind's message for the stream, serialized. At most 9 MiB.
 	Data          []byte `protobuf:"bytes,10,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

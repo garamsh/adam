@@ -80,7 +80,7 @@ message StreamEvent {
   repeated string causes = 8;
   // From the spec. Set by the core; a connection's word on it is dropped.
   Trust trust = 9;
-  // The kind's message for the stream, serialized.
+  // The kind's message for the stream, serialized. At most 9 MiB.
   bytes data = 10;
 }
 

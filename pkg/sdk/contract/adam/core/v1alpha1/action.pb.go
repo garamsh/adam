@@ -203,7 +203,7 @@ type ActionContent struct {
 	Device string `protobuf:"bytes,1,opt,name=device,proto3" json:"device,omitempty"`
 	// One of the kind's action types.
 	Type string `protobuf:"bytes,2,opt,name=type,proto3" json:"type,omitempty"`
-	// The kind's message for this type, serialized.
+	// The kind's message for this type, serialized. At most 9 MiB.
 	Arguments []byte `protobuf:"bytes,3,opt,name=arguments,proto3" json:"arguments,omitempty"`
 	// Sequence number of the event it was decided from, where the kind asks for one.
 	Observation   uint64 `protobuf:"varint,4,opt,name=observation,proto3" json:"observation,omitempty"`
@@ -278,7 +278,7 @@ type End struct {
 	Reason EndReason `protobuf:"varint,2,opt,name=reason,proto3,enum=adam.core.v1alpha1.EndReason" json:"reason,omitempty"`
 	// One plain sentence for a person or a model. Holds no key and no secret.
 	Message string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
-	// The kind's message for this end, serialized: ActionRule.end or ActionRule.failure.
+	// The kind's message for this end, serialized: ActionRule.end or ActionRule.failure. At most 9 MiB.
 	Detail []byte `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
 	// When it ended, as far as the reporter knows.
 	EndedNs       int64 `protobuf:"varint,5,opt,name=ended_ns,json=endedNs,proto3" json:"ended_ns,omitempty"`

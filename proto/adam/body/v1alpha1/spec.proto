@@ -29,7 +29,7 @@ message Spec {
 
 // One plugin.
 message Plugin {
-  // `[a-z0-9-]`. Not `host`. A connection's devices have it in front of theirs.
+  // `[a-z0-9-]`. Not `host`, `core` or `launcher`. A connection's devices have it in front of theirs.
   string name = 1;
   // What runs.
   adam.core.v1alpha1.Program program = 2;
@@ -37,7 +37,8 @@ message Plugin {
   string image = 3;
   // What its box holds: folders, sockets, the hosts it may reach.
   adam.core.v1alpha1.Box box = 4;
-  // For the plugin alone; the core does not read it. No secret.
+  // For the plugin alone; the core does not read it. No secret: the plugin finds the placeholder of
+  // one in StartInfo.secrets.
   google.protobuf.Struct settings = 5;
   // It may halt the body.
   bool may_halt = 6;
@@ -54,7 +55,8 @@ message Plugin {
 
 // What a spec says of a brain.
 message Brain {
-  // Name of the key of the model's API. Whoever starts the launcher gives it the key by this name.
+  // Name of the key of the model's API, `[a-z0-9-]`. Whoever starts the launcher gives it the key by
+  // this name.
   string key = 1;
   // What the plugin is told.
   adam.plugin.v1alpha1.BrainSettings settings = 2;
@@ -73,7 +75,7 @@ message Connection {
   // wider of the two.
   adam.plugin.v1alpha1.Reach reach = 3;
   // For the PC sandbox: it may open boxes, and this is what they hold. The first folder is where
-  // commands start.
+  // commands start. `files` works on the same folders, and Plugin.box of this plugin names none.
   adam.core.v1alpha1.Box command_box = 4;
   // Refused: units made for this agent, with their identities.
   repeated string contained = 5;

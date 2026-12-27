@@ -86,12 +86,14 @@ func (x *Program) GetArguments() []string {
 	return nil
 }
 
-// What a box holds. It holds nothing that is not named here, and has no network.
+// What a box holds beside what every box has: the machine's programs and libraries, read-only, and an
+// empty folder for temporary files (docs/architecture/boxes.md). It has no network.
 type Box struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Folders put into it.
 	Folders []*Folder `protobuf:"bytes,1,rep,name=folders,proto3" json:"folders,omitempty"`
 	// Unix sockets of the machine put into it, such as MICA's. The plugin finds them as endpoints.
+	// Refused in a command box.
 	Sockets []*LocalSocket `protobuf:"bytes,2,rep,name=sockets,proto3" json:"sockets,omitempty"`
 	// Hosts its gateway lets it reach, `<host>:<port>`. A private address counts only when it is
 	// written here in full. Empty: it has no gateway.
@@ -99,7 +101,9 @@ type Box struct {
 	// Memory. 0: no limit.
 	MaxMemoryBytes uint64 `protobuf:"varint,4,opt,name=max_memory_bytes,json=maxMemoryBytes,proto3" json:"max_memory_bytes,omitempty"`
 	// Share of the processor against other boxes, 1 to 10,000. 0: 100.
-	CpuWeight     uint32 `protobuf:"varint,5,opt,name=cpu_weight,json=cpuWeight,proto3" json:"cpu_weight,omitempty"`
+	CpuWeight uint32 `protobuf:"varint,5,opt,name=cpu_weight,json=cpuWeight,proto3" json:"cpu_weight,omitempty"`
+	// Secrets used from it. Refused in the box of a brain, whose one key is Brain.key.
+	Secrets       []*Secret `protobuf:"bytes,6,rep,name=secrets,proto3" json:"secrets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -169,7 +173,94 @@ func (x *Box) GetCpuWeight() uint32 {
 	return 0
 }
 
+func (x *Box) GetSecrets() []*Secret {
+	if x != nil {
+		return x.Secrets
+	}
+	return nil
+}
+
+// A secret that is used from a box and is never in it. Whoever starts the launcher gives it the value
+// under this name, and the launcher puts it into the table of the box's sluice. In a cluster the host
+// that makes the Pod does that in the node's sluice.
+//
+// A program sends the placeholder in the value of a header. sluice puts the secret in its place in a
+// request to one of `hosts`, and refuses the request when it goes anywhere else. For these hosts
+// sluice opens the TLS itself, so a program trusts the CA in the file that SSL_CERT_FILE names. Or
+// it sends the gateway an `http://` address in absolute form, which sluice carries on over TLS, and
+// needs no CA. Both are HTTP/1.1, and neither carries a WebSocket.
+type Secret struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// `[a-z0-9-]`, at most 64 characters. The same name is the same value in the whole spec. Not the
+	// name of a brain's key.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// `<host>:<port>`. Each is in Box.hosts too.
+	Hosts []string `protobuf:"bytes,2,rep,name=hosts,proto3" json:"hosts,omitempty"`
+	// What programs in the box send. 16 to 256 visible ASCII characters. None in a box holds another.
+	// It is not secret.
+	Placeholder   string `protobuf:"bytes,3,opt,name=placeholder,proto3" json:"placeholder,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Secret) Reset() {
+	*x = Secret{}
+	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Secret) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Secret) ProtoMessage() {}
+
+func (x *Secret) ProtoReflect() protoreflect.Message {
+	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Secret.ProtoReflect.Descriptor instead.
+func (*Secret) Descriptor() ([]byte, []int) {
+	return file_adam_core_v1alpha1_box_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *Secret) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Secret) GetHosts() []string {
+	if x != nil {
+		return x.Hosts
+	}
+	return nil
+}
+
+func (x *Secret) GetPlaceholder() string {
+	if x != nil {
+		return x.Placeholder
+	}
+	return ""
+}
+
 // A folder in a box.
+//
+// The folder that holds a body's folder holds those of all bodies. A `source` that is this folder, is
+// in it or holds it, after all links are resolved, is refused, also when it is only to be read: a
+// command that reaches `body.sock` has every right on the body. The launcher refuses it at each start
+// (PluginNotStarted) and puts in what it resolved, and the core refuses it in Configure. Only what
+// the launcher itself makes for the agent is in the body's folder and in a box.
 type Folder struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// On the machine, absolute. Empty: the one folder that the launcher makes for the agent, in the
@@ -185,7 +276,7 @@ type Folder struct {
 
 func (x *Folder) Reset() {
 	*x = Folder{}
-	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[2]
+	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -197,7 +288,7 @@ func (x *Folder) String() string {
 func (*Folder) ProtoMessage() {}
 
 func (x *Folder) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[2]
+	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -210,7 +301,7 @@ func (x *Folder) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Folder.ProtoReflect.Descriptor instead.
 func (*Folder) Descriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_box_proto_rawDescGZIP(), []int{2}
+	return file_adam_core_v1alpha1_box_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Folder) GetSource() string {
@@ -239,7 +330,7 @@ type LocalSocket struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Name of the endpoint.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// On the machine, absolute.
+	// On the machine, absolute. Refused where Folder.source is.
 	Source        string `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -247,7 +338,7 @@ type LocalSocket struct {
 
 func (x *LocalSocket) Reset() {
 	*x = LocalSocket{}
-	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[3]
+	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -259,7 +350,7 @@ func (x *LocalSocket) String() string {
 func (*LocalSocket) ProtoMessage() {}
 
 func (x *LocalSocket) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[3]
+	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -272,7 +363,7 @@ func (x *LocalSocket) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LocalSocket.ProtoReflect.Descriptor instead.
 func (*LocalSocket) Descriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_box_proto_rawDescGZIP(), []int{3}
+	return file_adam_core_v1alpha1_box_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *LocalSocket) GetName() string {
@@ -304,7 +395,7 @@ type ProcessEnd struct {
 
 func (x *ProcessEnd) Reset() {
 	*x = ProcessEnd{}
-	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[4]
+	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -316,7 +407,7 @@ func (x *ProcessEnd) String() string {
 func (*ProcessEnd) ProtoMessage() {}
 
 func (x *ProcessEnd) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[4]
+	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -329,7 +420,7 @@ func (x *ProcessEnd) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessEnd.ProtoReflect.Descriptor instead.
 func (*ProcessEnd) Descriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_box_proto_rawDescGZIP(), []int{4}
+	return file_adam_core_v1alpha1_box_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ProcessEnd) GetHow() isProcessEnd_How {
@@ -400,7 +491,7 @@ type Lost struct {
 
 func (x *Lost) Reset() {
 	*x = Lost{}
-	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[5]
+	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -412,7 +503,7 @@ func (x *Lost) String() string {
 func (*Lost) ProtoMessage() {}
 
 func (x *Lost) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[5]
+	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -425,7 +516,7 @@ func (x *Lost) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Lost.ProtoReflect.Descriptor instead.
 func (*Lost) Descriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_box_proto_rawDescGZIP(), []int{5}
+	return file_adam_core_v1alpha1_box_proto_rawDescGZIP(), []int{6}
 }
 
 var File_adam_core_v1alpha1_box_proto protoreflect.FileDescriptor
@@ -436,14 +527,19 @@ const file_adam_core_v1alpha1_box_proto_rawDesc = "" +
 	"\aProgram\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +
 	"\x06digest\x18\x02 \x01(\fR\x06digest\x12\x1c\n" +
-	"\targuments\x18\x03 \x03(\tR\targuments\"\xd5\x01\n" +
+	"\targuments\x18\x03 \x03(\tR\targuments\"\x8b\x02\n" +
 	"\x03Box\x124\n" +
 	"\afolders\x18\x01 \x03(\v2\x1a.adam.core.v1alpha1.FolderR\afolders\x129\n" +
 	"\asockets\x18\x02 \x03(\v2\x1f.adam.core.v1alpha1.LocalSocketR\asockets\x12\x14\n" +
 	"\x05hosts\x18\x03 \x03(\tR\x05hosts\x12(\n" +
 	"\x10max_memory_bytes\x18\x04 \x01(\x04R\x0emaxMemoryBytes\x12\x1d\n" +
 	"\n" +
-	"cpu_weight\x18\x05 \x01(\rR\tcpuWeight\"T\n" +
+	"cpu_weight\x18\x05 \x01(\rR\tcpuWeight\x124\n" +
+	"\asecrets\x18\x06 \x03(\v2\x1a.adam.core.v1alpha1.SecretR\asecrets\"T\n" +
+	"\x06Secret\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05hosts\x18\x02 \x03(\tR\x05hosts\x12 \n" +
+	"\vplaceholder\x18\x03 \x01(\tR\vplaceholder\"T\n" +
 	"\x06Folder\x12\x16\n" +
 	"\x06source\x18\x01 \x01(\tR\x06source\x12\x16\n" +
 	"\x06target\x18\x02 \x01(\tR\x06target\x12\x1a\n" +
@@ -473,24 +569,26 @@ func file_adam_core_v1alpha1_box_proto_rawDescGZIP() []byte {
 	return file_adam_core_v1alpha1_box_proto_rawDescData
 }
 
-var file_adam_core_v1alpha1_box_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_adam_core_v1alpha1_box_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_adam_core_v1alpha1_box_proto_goTypes = []any{
 	(*Program)(nil),     // 0: adam.core.v1alpha1.Program
 	(*Box)(nil),         // 1: adam.core.v1alpha1.Box
-	(*Folder)(nil),      // 2: adam.core.v1alpha1.Folder
-	(*LocalSocket)(nil), // 3: adam.core.v1alpha1.LocalSocket
-	(*ProcessEnd)(nil),  // 4: adam.core.v1alpha1.ProcessEnd
-	(*Lost)(nil),        // 5: adam.core.v1alpha1.Lost
+	(*Secret)(nil),      // 2: adam.core.v1alpha1.Secret
+	(*Folder)(nil),      // 3: adam.core.v1alpha1.Folder
+	(*LocalSocket)(nil), // 4: adam.core.v1alpha1.LocalSocket
+	(*ProcessEnd)(nil),  // 5: adam.core.v1alpha1.ProcessEnd
+	(*Lost)(nil),        // 6: adam.core.v1alpha1.Lost
 }
 var file_adam_core_v1alpha1_box_proto_depIdxs = []int32{
-	2, // 0: adam.core.v1alpha1.Box.folders:type_name -> adam.core.v1alpha1.Folder
-	3, // 1: adam.core.v1alpha1.Box.sockets:type_name -> adam.core.v1alpha1.LocalSocket
-	5, // 2: adam.core.v1alpha1.ProcessEnd.lost:type_name -> adam.core.v1alpha1.Lost
-	3, // [3:3] is the sub-list for method output_type
-	3, // [3:3] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	3, // 0: adam.core.v1alpha1.Box.folders:type_name -> adam.core.v1alpha1.Folder
+	4, // 1: adam.core.v1alpha1.Box.sockets:type_name -> adam.core.v1alpha1.LocalSocket
+	2, // 2: adam.core.v1alpha1.Box.secrets:type_name -> adam.core.v1alpha1.Secret
+	6, // 3: adam.core.v1alpha1.ProcessEnd.lost:type_name -> adam.core.v1alpha1.Lost
+	4, // [4:4] is the sub-list for method output_type
+	4, // [4:4] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_adam_core_v1alpha1_box_proto_init() }
@@ -498,7 +596,7 @@ func file_adam_core_v1alpha1_box_proto_init() {
 	if File_adam_core_v1alpha1_box_proto != nil {
 		return
 	}
-	file_adam_core_v1alpha1_box_proto_msgTypes[4].OneofWrappers = []any{
+	file_adam_core_v1alpha1_box_proto_msgTypes[5].OneofWrappers = []any{
 		(*ProcessEnd_ExitStatus)(nil),
 		(*ProcessEnd_Signal)(nil),
 		(*ProcessEnd_Lost)(nil),
@@ -509,7 +607,7 @@ func file_adam_core_v1alpha1_box_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_core_v1alpha1_box_proto_rawDesc), len(file_adam_core_v1alpha1_box_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   6,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

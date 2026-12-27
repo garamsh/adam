@@ -25,15 +25,19 @@ const (
 
 // What a plugin is given when it is started. It inherits these descriptors, and nothing else open:
 //
-//	0, 1, 2  /dev/null, and twice the file its log goes to
+//	0, 1, 2  /dev/null, and twice the file its log goes to; in a cluster the container's own output
 //	3        the main socket, connected to the core
 //	4        the halt socket, connected to the core
 //	5        a file to read to its end: one StartInfo, serialized, with no length in front
 //	6        only for a brain that calls a model's API: a file to read to its end: the API's key
 //
-// The plugin reads 5 and 6 once and closes them. No key is in StartInfo, an environment variable or
-// a command line. A plugin that gets SIGTERM ends; SIGKILL follows after a time. A plugin whose main
-// socket closes makes its devices neutral and ends: the core starts it again.
+// The plugin reads 5 and 6 once and closes them; a line break at the end of the key is not a part of
+// it. No key is in StartInfo, an environment variable or a command line. A plugin that gets SIGTERM
+// ends; SIGKILL follows after a time. A plugin whose main socket closes makes its devices neutral and
+// ends: the core starts it again.
+//
+// Its environment starts empty. The launcher sets the variables that docs/architecture/plugins.md
+// lists, and passes on none of its own. Its limit on core dumps is 0, so that a crash writes no key.
 type StartInfo struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The plugin's name in the body's spec. A connection's devices have it in front of theirs.
@@ -48,7 +52,9 @@ type StartInfo struct {
 	//
 	//	*StartInfo_Brain
 	//	*StartInfo_Connection
-	Role          isStartInfo_Role `protobuf_oneof:"role"`
+	Role isStartInfo_Role `protobuf_oneof:"role"`
+	// Box.secrets of its box: names, hosts and placeholders, no value.
+	Secrets       []*v1alpha1.Secret `protobuf:"bytes,6,rep,name=secrets,proto3" json:"secrets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -125,6 +131,13 @@ func (x *StartInfo) GetConnection() *ConnectionSettings {
 		if x, ok := x.Role.(*StartInfo_Connection); ok {
 			return x.Connection
 		}
+	}
+	return nil
+}
+
+func (x *StartInfo) GetSecrets() []*v1alpha1.Secret {
+	if x != nil {
+		return x.Secrets
 	}
 	return nil
 }
@@ -217,8 +230,11 @@ type BrainSettings struct {
 	// While true, no tool that runs at the model's provider is turned on.
 	// The core sets it from Spec.internet_limited; a spec that sets it here is refused.
 	InternetLimited bool `protobuf:"varint,4,opt,name=internet_limited,json=internetLimited,proto3" json:"internet_limited,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Folder on the computer for results that are too large for the model, as `files` sees it. Empty:
+	// what is too large is dropped, and the model is told so.
+	ResultsFolder string `protobuf:"bytes,5,opt,name=results_folder,json=resultsFolder,proto3" json:"results_folder,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BrainSettings) Reset() {
@@ -279,13 +295,26 @@ func (x *BrainSettings) GetInternetLimited() bool {
 	return false
 }
 
+func (x *BrainSettings) GetResultsFolder() string {
+	if x != nil {
+		return x.ResultsFolder
+	}
+	return ""
+}
+
 // One model.
 type Model struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// Whose API it is behind, such as `anthropic`. The plugin says which it speaks and refuses others.
+	Provider string `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
 	// The provider's name for it.
-	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Tokens that a request and its answer may have together. Needed.
+	WindowTokens uint32 `protobuf:"varint,3,opt,name=window_tokens,json=windowTokens,proto3" json:"window_tokens,omitempty"`
+	// Most tokens of one answer. Needed, and less than `window_tokens`.
+	MaxAnswerTokens uint32 `protobuf:"varint,4,opt,name=max_answer_tokens,json=maxAnswerTokens,proto3" json:"max_answer_tokens,omitempty"`
 	// Prices, needed where TaskLimits.max_cost_microusd is set.
-	Price         *ModelPrice `protobuf:"bytes,2,opt,name=price,proto3" json:"price,omitempty"`
+	Price         *ModelPrice `protobuf:"bytes,5,opt,name=price,proto3" json:"price,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -320,11 +349,32 @@ func (*Model) Descriptor() ([]byte, []int) {
 	return file_adam_plugin_v1alpha1_start_proto_rawDescGZIP(), []int{3}
 }
 
+func (x *Model) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
 func (x *Model) GetName() string {
 	if x != nil {
 		return x.Name
 	}
 	return ""
+}
+
+func (x *Model) GetWindowTokens() uint32 {
+	if x != nil {
+		return x.WindowTokens
+	}
+	return 0
+}
+
+func (x *Model) GetMaxAnswerTokens() uint32 {
+	if x != nil {
+		return x.MaxAnswerTokens
+	}
+	return 0
 }
 
 func (x *Model) GetPrice() *ModelPrice {
@@ -530,7 +580,7 @@ var File_adam_plugin_v1alpha1_start_proto protoreflect.FileDescriptor
 
 const file_adam_plugin_v1alpha1_start_proto_rawDesc = "" +
 	"\n" +
-	" adam/plugin/v1alpha1/start.proto\x12\x14adam.plugin.v1alpha1\x1a\x1fadam/core/v1alpha1/device.proto\x1a\x1cgoogle/protobuf/struct.proto\"\xa7\x02\n" +
+	" adam/plugin/v1alpha1/start.proto\x12\x14adam.plugin.v1alpha1\x1a\x1cadam/core/v1alpha1/box.proto\x1a\x1fadam/core/v1alpha1/device.proto\x1a\x1cgoogle/protobuf/struct.proto\"\xdd\x02\n" +
 	"\tStartInfo\x12\x16\n" +
 	"\x06plugin\x18\x01 \x01(\tR\x06plugin\x123\n" +
 	"\bsettings\x18\x02 \x01(\v2\x17.google.protobuf.StructR\bsettings\x12<\n" +
@@ -538,19 +588,24 @@ const file_adam_plugin_v1alpha1_start_proto_rawDesc = "" +
 	"\x05brain\x18\x04 \x01(\v2#.adam.plugin.v1alpha1.BrainSettingsH\x00R\x05brain\x12J\n" +
 	"\n" +
 	"connection\x18\x05 \x01(\v2(.adam.plugin.v1alpha1.ConnectionSettingsH\x00R\n" +
-	"connectionB\x06\n" +
+	"connection\x124\n" +
+	"\asecrets\x18\x06 \x03(\v2\x1a.adam.core.v1alpha1.SecretR\asecretsB\x06\n" +
 	"\x04role\"2\n" +
 	"\bEndpoint\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
-	"\x04path\x18\x02 \x01(\tR\x04path\"\xcd\x01\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\"\xf4\x01\n" +
 	"\rBrainSettings\x12\"\n" +
 	"\finstructions\x18\x01 \x01(\tR\finstructions\x123\n" +
 	"\x06models\x18\x02 \x03(\v2\x1b.adam.plugin.v1alpha1.ModelR\x06models\x128\n" +
 	"\x06limits\x18\x03 \x01(\v2 .adam.plugin.v1alpha1.TaskLimitsR\x06limits\x12)\n" +
-	"\x10internet_limited\x18\x04 \x01(\bR\x0finternetLimited\"S\n" +
-	"\x05Model\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x126\n" +
-	"\x05price\x18\x02 \x01(\v2 .adam.plugin.v1alpha1.ModelPriceR\x05price\"z\n" +
+	"\x10internet_limited\x18\x04 \x01(\bR\x0finternetLimited\x12%\n" +
+	"\x0eresults_folder\x18\x05 \x01(\tR\rresultsFolder\"\xc0\x01\n" +
+	"\x05Model\x12\x1a\n" +
+	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12#\n" +
+	"\rwindow_tokens\x18\x03 \x01(\rR\fwindowTokens\x12*\n" +
+	"\x11max_answer_tokens\x18\x04 \x01(\rR\x0fmaxAnswerTokens\x126\n" +
+	"\x05price\x18\x05 \x01(\v2 .adam.plugin.v1alpha1.ModelPriceR\x05price\"z\n" +
 	"\n" +
 	"ModelPrice\x12\x14\n" +
 	"\x05input\x18\x01 \x01(\x04R\x05input\x12\x1f\n" +
@@ -593,22 +648,24 @@ var file_adam_plugin_v1alpha1_start_proto_goTypes = []any{
 	(*TaskLimits)(nil),           // 5: adam.plugin.v1alpha1.TaskLimits
 	(*ConnectionSettings)(nil),   // 6: adam.plugin.v1alpha1.ConnectionSettings
 	(*structpb.Struct)(nil),      // 7: google.protobuf.Struct
-	(*v1alpha1.KindVersion)(nil), // 8: adam.core.v1alpha1.KindVersion
+	(*v1alpha1.Secret)(nil),      // 8: adam.core.v1alpha1.Secret
+	(*v1alpha1.KindVersion)(nil), // 9: adam.core.v1alpha1.KindVersion
 }
 var file_adam_plugin_v1alpha1_start_proto_depIdxs = []int32{
 	7, // 0: adam.plugin.v1alpha1.StartInfo.settings:type_name -> google.protobuf.Struct
 	1, // 1: adam.plugin.v1alpha1.StartInfo.endpoints:type_name -> adam.plugin.v1alpha1.Endpoint
 	2, // 2: adam.plugin.v1alpha1.StartInfo.brain:type_name -> adam.plugin.v1alpha1.BrainSettings
 	6, // 3: adam.plugin.v1alpha1.StartInfo.connection:type_name -> adam.plugin.v1alpha1.ConnectionSettings
-	3, // 4: adam.plugin.v1alpha1.BrainSettings.models:type_name -> adam.plugin.v1alpha1.Model
-	5, // 5: adam.plugin.v1alpha1.BrainSettings.limits:type_name -> adam.plugin.v1alpha1.TaskLimits
-	4, // 6: adam.plugin.v1alpha1.Model.price:type_name -> adam.plugin.v1alpha1.ModelPrice
-	8, // 7: adam.plugin.v1alpha1.ConnectionSettings.more_kinds:type_name -> adam.core.v1alpha1.KindVersion
-	8, // [8:8] is the sub-list for method output_type
-	8, // [8:8] is the sub-list for method input_type
-	8, // [8:8] is the sub-list for extension type_name
-	8, // [8:8] is the sub-list for extension extendee
-	0, // [0:8] is the sub-list for field type_name
+	8, // 4: adam.plugin.v1alpha1.StartInfo.secrets:type_name -> adam.core.v1alpha1.Secret
+	3, // 5: adam.plugin.v1alpha1.BrainSettings.models:type_name -> adam.plugin.v1alpha1.Model
+	5, // 6: adam.plugin.v1alpha1.BrainSettings.limits:type_name -> adam.plugin.v1alpha1.TaskLimits
+	4, // 7: adam.plugin.v1alpha1.Model.price:type_name -> adam.plugin.v1alpha1.ModelPrice
+	9, // 8: adam.plugin.v1alpha1.ConnectionSettings.more_kinds:type_name -> adam.core.v1alpha1.KindVersion
+	9, // [9:9] is the sub-list for method output_type
+	9, // [9:9] is the sub-list for method input_type
+	9, // [9:9] is the sub-list for extension type_name
+	9, // [9:9] is the sub-list for extension extendee
+	0, // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_adam_plugin_v1alpha1_start_proto_init() }

@@ -25,9 +25,9 @@
 // An action. The brain sends SendAction. The core checks it and answers ActionAccepted or
 // ActionRefused. Before Act leaves the core, the intent is on the disk, unless the kind says that
 // the action is safe to repeat and not lasting. The connection's receiver checks the action and
-// reports Running, OutputPiece and one End (ActionReport). The core stores the end before it sends ActionEnd. The
-// brain names the key as settled in the record that holds the end (StateWrite.settled_keys). The
-// core then tells the connection to forget it (ForgetActions).
+// reports Running, OutputPiece and one End (ActionReport). The core stores the end before it sends
+// ActionEnd. The brain names the key as settled in the record that holds the end
+// (StateWrite.settled_keys). The core then tells the connection to forget it (ForgetActions).
 //
 // Unknown fields. Refused in ActionContent.arguments, ignored everywhere else. A side sends what a
 // later release added only when the other named its feature (Hello.features, Welcome.features).
@@ -104,7 +104,7 @@ func (Role) EnumDescriptor() ([]byte, []int) {
 	return file_adam_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{0}
 }
 
-// Where the actions of a unit have their effect.
+// Where the actions of a unit have their effect. A higher number is wider.
 type Reach int32
 
 const (
@@ -320,6 +320,8 @@ const (
 	StateRefusal_STATE_REFUSAL_DISK_FULL StateRefusal = 1
 	// The number was used for other content, or is not the next. A fault of the brain; it ends.
 	StateRefusal_STATE_REFUSAL_NUMBER StateRefusal = 2
+	// A settled key is of an action that is open. A fault of the brain; it ends.
+	StateRefusal_STATE_REFUSAL_OPEN_KEY StateRefusal = 3
 )
 
 // Enum value maps for StateRefusal.
@@ -328,11 +330,13 @@ var (
 		0: "STATE_REFUSAL_UNSPECIFIED",
 		1: "STATE_REFUSAL_DISK_FULL",
 		2: "STATE_REFUSAL_NUMBER",
+		3: "STATE_REFUSAL_OPEN_KEY",
 	}
 	StateRefusal_value = map[string]int32{
 		"STATE_REFUSAL_UNSPECIFIED": 0,
 		"STATE_REFUSAL_DISK_FULL":   1,
 		"STATE_REFUSAL_NUMBER":      2,
+		"STATE_REFUSAL_OPEN_KEY":    3,
 	}
 )
 
@@ -565,62 +569,77 @@ type isPluginToCore_Message interface {
 }
 
 type PluginToCore_Hello struct {
+	// Every role, first message.
 	Hello *Hello `protobuf:"bytes,1,opt,name=hello,proto3,oneof"`
 }
 
 type PluginToCore_Pong struct {
+	// Every role, for each Ping.
 	Pong *Pong `protobuf:"bytes,2,opt,name=pong,proto3,oneof"`
 }
 
 type PluginToCore_RegisterUnit struct {
+	// Connection: a unit and its devices.
 	RegisterUnit *RegisterUnit `protobuf:"bytes,10,opt,name=register_unit,json=registerUnit,proto3,oneof"`
 }
 
 type PluginToCore_UnitReach struct {
+	// Connection: a unit went away or came back.
 	UnitReach *UnitReach `protobuf:"bytes,11,opt,name=unit_reach,json=unitReach,proto3,oneof"`
 }
 
 type PluginToCore_WithdrawUnit struct {
+	// Connection: a unit is gone for good.
 	WithdrawUnit *WithdrawUnit `protobuf:"bytes,12,opt,name=withdraw_unit,json=withdrawUnit,proto3,oneof"`
 }
 
 type PluginToCore_StreamPiece struct {
+	// Connection: an event of a device.
 	StreamPiece *StreamPiece `protobuf:"bytes,13,opt,name=stream_piece,json=streamPiece,proto3,oneof"`
 }
 
 type PluginToCore_OpenAnswer struct {
+	// Connection: what became of one open action.
 	OpenAnswer *OpenAnswer `protobuf:"bytes,14,opt,name=open_answer,json=openAnswer,proto3,oneof"`
 }
 
 type PluginToCore_ActionReport struct {
+	// Connection: an action runs, gave output or ended.
 	ActionReport *ActionReport `protobuf:"bytes,15,opt,name=action_report,json=actionReport,proto3,oneof"`
 }
 
 type PluginToCore_ActionsForgotten struct {
+	// Connection: what it kept is let go.
 	ActionsForgotten *ActionsForgotten `protobuf:"bytes,16,opt,name=actions_forgotten,json=actionsForgotten,proto3,oneof"`
 }
 
 type PluginToCore_SendAction struct {
+	// Brain: do this.
 	SendAction *SendAction `protobuf:"bytes,30,opt,name=send_action,json=sendAction,proto3,oneof"`
 }
 
 type PluginToCore_CancelAction struct {
+	// Brain: stop this.
 	CancelAction *CancelAction `protobuf:"bytes,31,opt,name=cancel_action,json=cancelAction,proto3,oneof"`
 }
 
 type PluginToCore_AskAction struct {
+	// Brain: what became of this?
 	AskAction *AskAction `protobuf:"bytes,32,opt,name=ask_action,json=askAction,proto3,oneof"`
 }
 
 type PluginToCore_StateWrite struct {
+	// Brain: keep this record or snapshot.
 	StateWrite *StateWrite `protobuf:"bytes,33,opt,name=state_write,json=stateWrite,proto3,oneof"`
 }
 
 type PluginToCore_BrainReport struct {
+	// Brain: what it is doing.
 	BrainReport *BrainReport `protobuf:"bytes,34,opt,name=brain_report,json=brainReport,proto3,oneof"`
 }
 
 type PluginToCore_ModelUseReport struct {
+	// Brain: what a model call used.
 	ModelUseReport *ModelUseReport `protobuf:"bytes,35,opt,name=model_use_report,json=modelUseReport,proto3,oneof"`
 }
 
@@ -966,106 +985,132 @@ type isCoreToPlugin_Message interface {
 }
 
 type CoreToPlugin_Welcome struct {
+	// Every role: the Hello is taken.
 	Welcome *Welcome `protobuf:"bytes,1,opt,name=welcome,proto3,oneof"`
 }
 
 type CoreToPlugin_HelloRefused struct {
+	// Every role: the Hello is not taken.
 	HelloRefused *HelloRefused `protobuf:"bytes,2,opt,name=hello_refused,json=helloRefused,proto3,oneof"`
 }
 
 type CoreToPlugin_Ping struct {
+	// Every role: are you there?
 	Ping *Ping `protobuf:"bytes,3,opt,name=ping,proto3,oneof"`
 }
 
 type CoreToPlugin_UnitRegistered struct {
+	// Connection: the numbers of the devices.
 	UnitRegistered *UnitRegistered `protobuf:"bytes,10,opt,name=unit_registered,json=unitRegistered,proto3,oneof"`
 }
 
 type CoreToPlugin_UnitRefused struct {
+	// Connection: the registration does not hold.
 	UnitRefused *UnitRefused `protobuf:"bytes,11,opt,name=unit_refused,json=unitRefused,proto3,oneof"`
 }
 
 type CoreToPlugin_UnitTakenOut struct {
+	// Connection: the unit was away for too long.
 	UnitTakenOut *UnitTakenOut `protobuf:"bytes,12,opt,name=unit_taken_out,json=unitTakenOut,proto3,oneof"`
 }
 
 type CoreToPlugin_AskOpen struct {
+	// Connection: what became of these actions?
 	AskOpen *AskOpen `protobuf:"bytes,13,opt,name=ask_open,json=askOpen,proto3,oneof"`
 }
 
 type CoreToPlugin_Act struct {
+	// Connection: do this.
 	Act *Act `protobuf:"bytes,14,opt,name=act,proto3,oneof"`
 }
 
 type CoreToPlugin_CancelSending struct {
+	// Connection: stop this.
 	CancelSending *CancelSending `protobuf:"bytes,15,opt,name=cancel_sending,json=cancelSending,proto3,oneof"`
 }
 
 type CoreToPlugin_FollowOutput struct {
+	// Connection: send output again.
 	FollowOutput *FollowOutput `protobuf:"bytes,16,opt,name=follow_output,json=followOutput,proto3,oneof"`
 }
 
 type CoreToPlugin_ForgetActions struct {
+	// Connection: what was kept of these may go.
 	ForgetActions *ForgetActions `protobuf:"bytes,17,opt,name=forget_actions,json=forgetActions,proto3,oneof"`
 }
 
 type CoreToPlugin_BrainStart struct {
+	// Brain: the start of its keys and records.
 	BrainStart *BrainStart `protobuf:"bytes,30,opt,name=brain_start,json=brainStart,proto3,oneof"`
 }
 
 type CoreToPlugin_StateSnapshot struct {
+	// Brain: its snapshot.
 	StateSnapshot *StateSnapshot `protobuf:"bytes,31,opt,name=state_snapshot,json=stateSnapshot,proto3,oneof"`
 }
 
 type CoreToPlugin_StateRecord struct {
+	// Brain: a record after the snapshot.
 	StateRecord *StateRecord `protobuf:"bytes,32,opt,name=state_record,json=stateRecord,proto3,oneof"`
 }
 
 type CoreToPlugin_BodyState struct {
+	// Brain: whether the body is halted.
 	BodyState *BodyState `protobuf:"bytes,33,opt,name=body_state,json=bodyState,proto3,oneof"`
 }
 
 type CoreToPlugin_DeviceList struct {
+	// Brain: its devices.
 	DeviceList *DeviceList `protobuf:"bytes,34,opt,name=device_list,json=deviceList,proto3,oneof"`
 }
 
 type CoreToPlugin_StreamEvent struct {
+	// Brain: an event of a device.
 	StreamEvent *v1alpha1.StreamEvent `protobuf:"bytes,35,opt,name=stream_event,json=streamEvent,proto3,oneof"`
 }
 
 type CoreToPlugin_Input struct {
+	// Brain: something to write down.
 	Input *Input `protobuf:"bytes,36,opt,name=input,proto3,oneof"`
 }
 
 type CoreToPlugin_CaughtUp struct {
+	// Brain: all that was kept has been sent.
 	CaughtUp *CaughtUp `protobuf:"bytes,37,opt,name=caught_up,json=caughtUp,proto3,oneof"`
 }
 
 type CoreToPlugin_ActionAccepted struct {
+	// Brain: the action is on its way.
 	ActionAccepted *ActionAccepted `protobuf:"bytes,38,opt,name=action_accepted,json=actionAccepted,proto3,oneof"`
 }
 
 type CoreToPlugin_ActionRefused struct {
+	// Brain: the action was not sent.
 	ActionRefused *ActionRefused `protobuf:"bytes,39,opt,name=action_refused,json=actionRefused,proto3,oneof"`
 }
 
 type CoreToPlugin_ActionState struct {
+	// Brain: what is known of an action.
 	ActionState *ActionState `protobuf:"bytes,40,opt,name=action_state,json=actionState,proto3,oneof"`
 }
 
 type CoreToPlugin_ActionOutput struct {
+	// Brain: output of an action.
 	ActionOutput *ActionOutput `protobuf:"bytes,41,opt,name=action_output,json=actionOutput,proto3,oneof"`
 }
 
 type CoreToPlugin_ActionEnd struct {
+	// Brain: the end of an action.
 	ActionEnd *ActionEnd `protobuf:"bytes,42,opt,name=action_end,json=actionEnd,proto3,oneof"`
 }
 
 type CoreToPlugin_StateStored struct {
+	// Brain: a write is on the disk.
 	StateStored *StateStored `protobuf:"bytes,43,opt,name=state_stored,json=stateStored,proto3,oneof"`
 }
 
 type CoreToPlugin_StateRefused struct {
+	// Brain: a write is not on the disk.
 	StateRefused *StateRefused `protobuf:"bytes,44,opt,name=state_refused,json=stateRefused,proto3,oneof"`
 }
 
@@ -1193,10 +1238,12 @@ type isHaltToPlugin_Message interface {
 }
 
 type HaltToPlugin_Halt struct {
+	// The body is halted.
 	Halt *Halt `protobuf:"bytes,1,opt,name=halt,proto3,oneof"`
 }
 
 type HaltToPlugin_Release struct {
+	// The holder of devices is gone.
 	Release *Release `protobuf:"bytes,2,opt,name=release,proto3,oneof"`
 }
 
@@ -1276,10 +1323,12 @@ type isHaltToCore_Message interface {
 }
 
 type HaltToCore_HaltDone struct {
+	// The devices were told to stop.
 	HaltDone *HaltDone `protobuf:"bytes,1,opt,name=halt_done,json=haltDone,proto3,oneof"`
 }
 
 type HaltToCore_RequestHalt struct {
+	// Halt the body.
 	RequestHalt *RequestHalt `protobuf:"bytes,2,opt,name=request_halt,json=requestHalt,proto3,oneof"`
 }
 
@@ -1613,7 +1662,9 @@ func (x *Pong) GetNumber() uint64 {
 // Core, on the halt socket, for a halt of the body. Never behind anything else. Every device of the
 // connection now has this epoch: the plugin drops each Act with an older one, also when it comes
 // later on the main socket, and ends it `cancelled` with END_REASON_HALT. It stops what the kind
-// says a halt stops and reports those ends on the main socket. It answers HaltDone.
+// says a halt stops and reports those ends on the main socket. It answers HaltDone. A plugin of which
+// there is no HaltDone after 3 s, for a Halt or a Release, hangs: the core has it ended at once and
+// started again.
 // A brain ends its model call at once. The halt also reaches it as an Input, which it writes down.
 // There is no message for `resume`: the core sends no action until then.
 type Halt struct {
@@ -1767,7 +1818,8 @@ func (x *HaltDone) GetEpoch() uint64 {
 }
 
 // Plugin, on the halt socket, where the spec gives it the right to halt. The core halts the body.
-// Without the right the core ignores it and reports it.
+// Without the right the core ignores it and reports it. The answer is the Halt; a plugin that does
+// not get it asks again.
 type RequestHalt struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// One plain sentence.
@@ -2465,7 +2517,9 @@ func (x *OpenSending) GetOutputFrom() uint64 {
 	return 0
 }
 
-// Connection, one for each entry of AskOpen, in any order, within 30 s.
+// Connection, one for each entry of AskOpen, in any order, within 30 s. One that comes later counts
+// too: the core has written `uncertain` by then, takes this as the answer it would ask for once more,
+// and passes it to the brain as a LateAnswer.
 type OpenAnswer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Of the OpenSending.
@@ -2832,16 +2886,22 @@ func (x *Envelope) GetSending() uint32 {
 // Core: stop this sending. The kind says how. The connection answers with the end, which says
 // whether the cancel came in time. For a sending it does not know it does nothing.
 //
-// A core that was killed during a halt starts halted. It sends this, with `halt`, for each sending of
-// which the connection answers that it runs.
+// Sending it again is the core's work, never the brain's or the connection's. The core writes a
+// cancel to its disk before it sends this, and with a halt it writes which actions were open. It
+// sends this for such an action each time the connection says that it runs, and each time the unit is
+// reached again, until it has the end. A death of the core, of the connection or of the link changes
+// nothing in this, nor does Resume, nor an end that is `uncertain` for want of an answer. When the
+// connection says of such a sending that it did not start, the core ends the action `cancelled`.
 type CancelSending struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// The unit.
+	Unit string `protobuf:"bytes,1,opt,name=unit,proto3" json:"unit,omitempty"`
 	// The action's key.
-	RepeatKey string `protobuf:"bytes,1,opt,name=repeat_key,json=repeatKey,proto3" json:"repeat_key,omitempty"`
+	RepeatKey string `protobuf:"bytes,2,opt,name=repeat_key,json=repeatKey,proto3" json:"repeat_key,omitempty"`
 	// The sending's number.
-	Sending uint32 `protobuf:"varint,2,opt,name=sending,proto3" json:"sending,omitempty"`
+	Sending uint32 `protobuf:"varint,3,opt,name=sending,proto3" json:"sending,omitempty"`
 	// It is a halt that stops it. The end says END_REASON_HALT in place of END_REASON_CANCEL.
-	Halt          bool `protobuf:"varint,3,opt,name=halt,proto3" json:"halt,omitempty"`
+	Halt          bool `protobuf:"varint,4,opt,name=halt,proto3" json:"halt,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2876,6 +2936,13 @@ func (*CancelSending) Descriptor() ([]byte, []int) {
 	return file_adam_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{28}
 }
 
+func (x *CancelSending) GetUnit() string {
+	if x != nil {
+		return x.Unit
+	}
+	return ""
+}
+
 func (x *CancelSending) GetRepeatKey() string {
 	if x != nil {
 		return x.RepeatKey
@@ -2901,12 +2968,14 @@ func (x *CancelSending) GetHalt() bool {
 // started anew asked for it. The core keeps no output on the disk.
 type FollowOutput struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// The unit.
+	Unit string `protobuf:"bytes,1,opt,name=unit,proto3" json:"unit,omitempty"`
 	// The action's key.
-	RepeatKey string `protobuf:"bytes,1,opt,name=repeat_key,json=repeatKey,proto3" json:"repeat_key,omitempty"`
+	RepeatKey string `protobuf:"bytes,2,opt,name=repeat_key,json=repeatKey,proto3" json:"repeat_key,omitempty"`
 	// The sending's number.
-	Sending uint32 `protobuf:"varint,2,opt,name=sending,proto3" json:"sending,omitempty"`
+	Sending uint32 `protobuf:"varint,3,opt,name=sending,proto3" json:"sending,omitempty"`
 	// First byte wanted.
-	FromOffset    uint64 `protobuf:"varint,3,opt,name=from_offset,json=fromOffset,proto3" json:"from_offset,omitempty"`
+	FromOffset    uint64 `protobuf:"varint,4,opt,name=from_offset,json=fromOffset,proto3" json:"from_offset,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2941,6 +3010,13 @@ func (*FollowOutput) Descriptor() ([]byte, []int) {
 	return file_adam_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{29}
 }
 
+func (x *FollowOutput) GetUnit() string {
+	if x != nil {
+		return x.Unit
+	}
+	return ""
+}
+
 func (x *FollowOutput) GetRepeatKey() string {
 	if x != nil {
 		return x.RepeatKey
@@ -2963,9 +3039,9 @@ func (x *FollowOutput) GetFromOffset() uint64 {
 }
 
 // Connection, about one sending: Running at most once, any number of OutputPiece, and one End or
-// NotStarted. What it
-// tells it has on its own disk before, where it has one, so that it says the same after a loss. The
-// core notes on its disk that it heard Running or an OutputPiece, once, before it passes it on.
+// NotStarted. What it tells it has on its own disk before, where it has one, so that it says the same
+// after a loss. The core notes on its disk that it heard Running or an OutputPiece, once, before it
+// passes it on.
 type ActionReport struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The action's key.
@@ -3092,8 +3168,11 @@ type ActionReport_Ended struct {
 }
 
 type ActionReport_NotStarted struct {
-	// A Release came before it started, and it never can. The action has no end; the core tells the
-	// brain with an ActionState.
+	// It did not start, and the connection has made sure that this sending never can: the same
+	// promise as OpenAnswer.not_started. Because a Release came first, or because the connection found
+	// it out by itself, as when the program that was to start it died before. Not `failed`, which is
+	// for a start that was tried and refused. The core closes this sending and tells the brain with an
+	// ActionState, and the brain may send the action again under the same key.
 	NotStarted *NotStarted `protobuf:"bytes,6,opt,name=not_started,json=notStarted,proto3,oneof"`
 }
 
@@ -3159,7 +3238,10 @@ type OutputPiece struct {
 	// Offset of the first byte. A higher one than expected is a gap.
 	Offset uint64 `protobuf:"varint,2,opt,name=offset,proto3" json:"offset,omitempty"`
 	// The kind's message for the stream, serialized.
-	Data          []byte `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	Data []byte `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	// Offset of the first byte after this piece. The core reads no `data`, so it knows from this how
+	// far the output came.
+	NextOffset    uint64 `protobuf:"varint,4,opt,name=next_offset,json=nextOffset,proto3" json:"next_offset,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3215,13 +3297,22 @@ func (x *OutputPiece) GetData() []byte {
 	return nil
 }
 
+func (x *OutputPiece) GetNextOffset() uint64 {
+	if x != nil {
+		return x.NextOffset
+	}
+	return 0
+}
+
 // Core, when the brain's state holds the ends of these actions, or the brain gave them up. Not for a
 // key the core still has to ask about. The core keeps the keys on its disk and sends them again
 // after a registration until they are answered. The connection may then delete what it kept.
 type ForgetActions struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// The unit. Sent only while it is reached.
+	Unit string `protobuf:"bytes,1,opt,name=unit,proto3" json:"unit,omitempty"`
 	// The keys, for all their sendings.
-	RepeatKeys    []string `protobuf:"bytes,1,rep,name=repeat_keys,json=repeatKeys,proto3" json:"repeat_keys,omitempty"`
+	RepeatKeys    []string `protobuf:"bytes,2,rep,name=repeat_keys,json=repeatKeys,proto3" json:"repeat_keys,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3256,6 +3347,13 @@ func (*ForgetActions) Descriptor() ([]byte, []int) {
 	return file_adam_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{33}
 }
 
+func (x *ForgetActions) GetUnit() string {
+	if x != nil {
+		return x.Unit
+	}
+	return ""
+}
+
 func (x *ForgetActions) GetRepeatKeys() []string {
 	if x != nil {
 		return x.RepeatKeys
@@ -3263,11 +3361,14 @@ func (x *ForgetActions) GetRepeatKeys() []string {
 	return nil
 }
 
-// Connection, when it has noted that on its disk. For a key it never knew too.
+// Connection, when that is noted on the disk that holds the unit's memory. For a key the unit never
+// knew too, but not while the unit is away: the core asks again.
 type ActionsForgotten struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Of the ForgetActions.
-	RepeatKeys    []string `protobuf:"bytes,1,rep,name=repeat_keys,json=repeatKeys,proto3" json:"repeat_keys,omitempty"`
+	Unit string `protobuf:"bytes,1,opt,name=unit,proto3" json:"unit,omitempty"`
+	// Of the ForgetActions.
+	RepeatKeys    []string `protobuf:"bytes,2,rep,name=repeat_keys,json=repeatKeys,proto3" json:"repeat_keys,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3302,6 +3403,13 @@ func (*ActionsForgotten) Descriptor() ([]byte, []int) {
 	return file_adam_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{34}
 }
 
+func (x *ActionsForgotten) GetUnit() string {
+	if x != nil {
+		return x.Unit
+	}
+	return ""
+}
+
 func (x *ActionsForgotten) GetRepeatKeys() []string {
 	if x != nil {
 		return x.RepeatKeys
@@ -3313,8 +3421,9 @@ func (x *ActionsForgotten) GetRepeatKeys() []string {
 type BrainStart struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Every repeat key of the brain starts with it. 12 random characters `[a-z0-9]` and `-`. The core
-	// makes it with the brain's empty state and keeps it as long as the state, so that a body with a
-	// new state never meets a folder an older one left on the same computer.
+	// makes it with the brain's empty state, has it on the disk before this message, and keeps it as
+	// long as the state, so that a body with a new state never meets a folder an older one left on the
+	// same computer.
 	KeyPrefix string `protobuf:"bytes,1,opt,name=key_prefix,json=keyPrefix,proto3" json:"key_prefix,omitempty"`
 	// The number the next record has to have. 1 for an empty state.
 	NextRecord    uint64 `protobuf:"varint,2,opt,name=next_record,json=nextRecord,proto3" json:"next_record,omitempty"`
@@ -3625,7 +3734,8 @@ func (x *DeviceList) GetDevices() []*v1alpha1.Device {
 	return nil
 }
 
-// Core: all that was kept for the brain has been sent. The brain now takes up its open calls.
+// Core: all that was kept for the brain has been sent. The brain now takes up its open calls. Before
+// this it sends no SendAction: a stop may still be among what comes.
 type CaughtUp struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -3913,7 +4023,11 @@ func (x *HostCancel) GetReason() string {
 	return ""
 }
 
-// A halt of the body.
+// A halt of the body. One for each time the body becomes halted; a further halt while it is halted
+// adds none. To a brain that runs the core sends it before the DeviceList with the new epochs and
+// before the BodyState with `halted` false. A brain that starts gets it before CaughtUp. So a brain
+// that takes the messages in their order has seen the stop before it can send an action that the core
+// would take.
 type BodyHalted struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Who halted: `host`, or the name of a plugin.
@@ -4085,7 +4199,9 @@ func (*LateAnswer_NotStarted) isLateAnswer_Answer() {}
 // Brain: do this. It has the call in its state before, so that it asks for it after a restart. For a
 // key that is open or has an end, the core sends nothing and answers ActionState instead, so a
 // repeat does no harm. A key that was not started may be sent again and gets the next sending
-// number. A key that is settled is never sent.
+// number. A key that has an end is never sent anew, `uncertain` included: a brain that wants the
+// action once more, such as a write to a file that is still at the old digest, sends it under a new
+// key and settles the old one. A key that is settled is never sent.
 type SendAction struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// ActionContent, serialized. The same bytes for the same key.
@@ -4298,7 +4414,8 @@ func (x *ActionRefused) GetReason() string {
 
 // Brain: stop this action. One that has not left the core ends `cancelled` there. The end comes as
 // for every action. For an action with an end nothing happens. Allowed too for a key of which a
-// LateAnswer said that it runs. Allowed while the body is halted.
+// LateAnswer said that it runs. Allowed while the body is halted. The core carries it on
+// (CancelSending); the brain sends it again only in a new run of the core, when the action still runs.
 type CancelAction struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Its key.
@@ -4400,7 +4517,7 @@ func (x *AskAction) GetOutputFrom() uint64 {
 }
 
 // Core: the answer to an AskAction or to a SendAction that came again. Also sent unasked when a
-// connection that was asked says that a sending did not start, and when an action starts to run.
+// connection says that a sending did not start, asked or not, and when an action starts to run.
 type ActionState struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Its key.
@@ -4698,7 +4815,8 @@ type StateWrite struct {
 	// to the disk.
 	HeldInputs []uint64 `protobuf:"varint,4,rep,packed,name=held_inputs,json=heldInputs,proto3" json:"held_inputs,omitempty"`
 	// With the last part of a record: the keys whose end it holds, and those the brain gives up without
-	// sending. Dropped in the same write. The brain never sends or asks for them again.
+	// sending. Dropped in the same write. The brain never sends or asks for them again. The key of an
+	// open action is not one: the write is refused as STATE_REFUSAL_OPEN_KEY.
 	SettledKeys   []string `protobuf:"bytes,5,rep,name=settled_keys,json=settledKeys,proto3" json:"settled_keys,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5264,17 +5382,19 @@ const file_adam_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"expires_ns\x18\x04 \x01(\x03R\texpiresNs\x12\x1d\n" +
 	"\n" +
 	"repeat_key\x18\x05 \x01(\tR\trepeatKey\x12\x18\n" +
-	"\asending\x18\x06 \x01(\rR\asending\"\\\n" +
-	"\rCancelSending\x12\x1d\n" +
+	"\asending\x18\x06 \x01(\rR\asending\"p\n" +
+	"\rCancelSending\x12\x12\n" +
+	"\x04unit\x18\x01 \x01(\tR\x04unit\x12\x1d\n" +
 	"\n" +
-	"repeat_key\x18\x01 \x01(\tR\trepeatKey\x12\x18\n" +
-	"\asending\x18\x02 \x01(\rR\asending\x12\x12\n" +
-	"\x04halt\x18\x03 \x01(\bR\x04halt\"h\n" +
-	"\fFollowOutput\x12\x1d\n" +
+	"repeat_key\x18\x02 \x01(\tR\trepeatKey\x12\x18\n" +
+	"\asending\x18\x03 \x01(\rR\asending\x12\x12\n" +
+	"\x04halt\x18\x04 \x01(\bR\x04halt\"|\n" +
+	"\fFollowOutput\x12\x12\n" +
+	"\x04unit\x18\x01 \x01(\tR\x04unit\x12\x1d\n" +
 	"\n" +
-	"repeat_key\x18\x01 \x01(\tR\trepeatKey\x12\x18\n" +
-	"\asending\x18\x02 \x01(\rR\asending\x12\x1f\n" +
-	"\vfrom_offset\x18\x03 \x01(\x04R\n" +
+	"repeat_key\x18\x02 \x01(\tR\trepeatKey\x12\x18\n" +
+	"\asending\x18\x03 \x01(\rR\asending\x12\x1f\n" +
+	"\vfrom_offset\x18\x04 \x01(\x04R\n" +
 	"fromOffset\"\xbf\x02\n" +
 	"\fActionReport\x12\x1d\n" +
 	"\n" +
@@ -5287,16 +5407,20 @@ const file_adam_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"notStartedB\b\n" +
 	"\x06report\"!\n" +
 	"\aRunning\x12\x16\n" +
-	"\x06detail\x18\x01 \x01(\fR\x06detail\"Q\n" +
+	"\x06detail\x18\x01 \x01(\fR\x06detail\"r\n" +
 	"\vOutputPiece\x12\x16\n" +
 	"\x06stream\x18\x01 \x01(\tR\x06stream\x12\x16\n" +
 	"\x06offset\x18\x02 \x01(\x04R\x06offset\x12\x12\n" +
-	"\x04data\x18\x03 \x01(\fR\x04data\"0\n" +
-	"\rForgetActions\x12\x1f\n" +
-	"\vrepeat_keys\x18\x01 \x03(\tR\n" +
-	"repeatKeys\"3\n" +
-	"\x10ActionsForgotten\x12\x1f\n" +
-	"\vrepeat_keys\x18\x01 \x03(\tR\n" +
+	"\x04data\x18\x03 \x01(\fR\x04data\x12\x1f\n" +
+	"\vnext_offset\x18\x04 \x01(\x04R\n" +
+	"nextOffset\"D\n" +
+	"\rForgetActions\x12\x12\n" +
+	"\x04unit\x18\x01 \x01(\tR\x04unit\x12\x1f\n" +
+	"\vrepeat_keys\x18\x02 \x03(\tR\n" +
+	"repeatKeys\"G\n" +
+	"\x10ActionsForgotten\x12\x12\n" +
+	"\x04unit\x18\x01 \x01(\tR\x04unit\x12\x1f\n" +
+	"\vrepeat_keys\x18\x02 \x03(\tR\n" +
 	"repeatKeys\"L\n" +
 	"\n" +
 	"BrainStart\x12\x1d\n" +
@@ -5447,11 +5571,12 @@ const file_adam_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\x15REFUSAL_TOO_MANY_OPEN\x10\b\x12\x15\n" +
 	"\x11REFUSAL_DISK_FULL\x10\t\x12\x14\n" +
 	"\x10REFUSAL_KEY_USED\x10\n" +
-	"*d\n" +
+	"*\x80\x01\n" +
 	"\fStateRefusal\x12\x1d\n" +
 	"\x19STATE_REFUSAL_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17STATE_REFUSAL_DISK_FULL\x10\x01\x12\x18\n" +
-	"\x14STATE_REFUSAL_NUMBER\x10\x02B\xe7\x01\n" +
+	"\x14STATE_REFUSAL_NUMBER\x10\x02\x12\x1a\n" +
+	"\x16STATE_REFUSAL_OPEN_KEY\x10\x03B\xe7\x01\n" +
 	"\x18com.adam.plugin.v1alpha1B\vPluginProtoP\x01ZLgithub.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1;pluginv1alpha1\xa2\x02\x03APX\xaa\x02\x14Adam.Plugin.V1alpha1\xca\x02\x14Adam\\Plugin\\V1alpha1\xe2\x02 Adam\\Plugin\\V1alpha1\\GPBMetadata\xea\x02\x16Adam::Plugin::V1alpha1b\x06proto3"
 
 var (

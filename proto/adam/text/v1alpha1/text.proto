@@ -43,19 +43,20 @@ enum Purpose {
   PURPOSE_REPORT = 2;
 }
 
-// What the host said. It reaches the brain as an input, not as a stream, so that none is lost.
+// What the host said. It reaches the brain as an input, not as a stream, so that none is lost. The
+// core refuses one over the limits below, since it has to fit into a frame again at each start.
 message Heard {
-  // The text. May be empty when there is data.
+  // The text, at most 1 MiB. May be empty when there is data.
   string text = 1;
-  // Data beside the text.
+  // Data beside the text, at most 64.
   repeated Attachment attachments = 2;
 }
 
 // A piece of data beside a text.
 message Attachment {
-  // IANA media type.
+  // IANA media type, at most 256 bytes.
   string media_type = 1;
-  // A name to show.
+  // A name to show, at most 256 bytes.
   string name = 2;
   // The data. All attachments of an input together are at most 8 MiB.
   bytes data = 3;

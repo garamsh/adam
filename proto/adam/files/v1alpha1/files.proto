@@ -151,7 +151,7 @@ message List {
 
 // In End.detail of a `list`.
 message ListEnd {
-  // Sorted by path, at most 10,000.
+  // Sorted by path, at most 10,000 and together at most 8 MiB.
   repeated Entry entries = 1;
   // There are more.
   bool cut = 2;
@@ -203,7 +203,7 @@ message Search {
 
 // In End.detail of a `search`.
 message SearchEnd {
-  // Relative to the folder searched, sorted, at most 10,000.
+  // Relative to the folder searched, sorted, at most 10,000 and together at most 8 MiB.
   repeated string paths = 1;
   // There are more.
   bool cut = 2;

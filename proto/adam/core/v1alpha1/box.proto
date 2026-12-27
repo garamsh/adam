@@ -13,11 +13,13 @@ message Program {
   repeated string arguments = 3;
 }
 
-// What a box holds. It holds nothing that is not named here, and has no network.
+// What a box holds beside what every box has: the machine's programs and libraries, read-only, and an
+// empty folder for temporary files (docs/architecture/boxes.md). It has no network.
 message Box {
   // Folders put into it.
   repeated Folder folders = 1;
   // Unix sockets of the machine put into it, such as MICA's. The plugin finds them as endpoints.
+  // Refused in a command box.
   repeated LocalSocket sockets = 2;
   // Hosts its gateway lets it reach, `<host>:<port>`. A private address counts only when it is
   // written here in full. Empty: it has no gateway.
@@ -26,9 +28,37 @@ message Box {
   uint64 max_memory_bytes = 4;
   // Share of the processor against other boxes, 1 to 10,000. 0: 100.
   uint32 cpu_weight = 5;
+  // Secrets used from it. Refused in the box of a brain, whose one key is Brain.key.
+  repeated Secret secrets = 6;
+}
+
+// A secret that is used from a box and is never in it. Whoever starts the launcher gives it the value
+// under this name, and the launcher puts it into the table of the box's sluice. In a cluster the host
+// that makes the Pod does that in the node's sluice.
+//
+// A program sends the placeholder in the value of a header. sluice puts the secret in its place in a
+// request to one of `hosts`, and refuses the request when it goes anywhere else. For these hosts
+// sluice opens the TLS itself, so a program trusts the CA in the file that SSL_CERT_FILE names. Or
+// it sends the gateway an `http://` address in absolute form, which sluice carries on over TLS, and
+// needs no CA. Both are HTTP/1.1, and neither carries a WebSocket.
+message Secret {
+  // `[a-z0-9-]`, at most 64 characters. The same name is the same value in the whole spec. Not the
+  // name of a brain's key.
+  string name = 1;
+  // `<host>:<port>`. Each is in Box.hosts too.
+  repeated string hosts = 2;
+  // What programs in the box send. 16 to 256 visible ASCII characters. None in a box holds another.
+  // It is not secret.
+  string placeholder = 3;
 }
 
 // A folder in a box.
+//
+// The folder that holds a body's folder holds those of all bodies. A `source` that is this folder, is
+// in it or holds it, after all links are resolved, is refused, also when it is only to be read: a
+// command that reaches `body.sock` has every right on the body. The launcher refuses it at each start
+// (PluginNotStarted) and puts in what it resolved, and the core refuses it in Configure. Only what
+// the launcher itself makes for the agent is in the body's folder and in a box.
 message Folder {
   // On the machine, absolute. Empty: the one folder that the launcher makes for the agent, in the
   // body's folder. It is the same in every box of the body and has an identity of its own.
@@ -43,7 +73,7 @@ message Folder {
 message LocalSocket {
   // Name of the endpoint.
   string name = 1;
-  // On the machine, absolute.
+  // On the machine, absolute. Refused where Folder.source is.
   string source = 2;
 }
 

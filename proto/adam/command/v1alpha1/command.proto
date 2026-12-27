@@ -42,14 +42,16 @@ message Start {
     end_can_be_looked_up: true
     lasting: LASTING_UNLESS_CONTAINED
   };
-  // Given to the shell with `-c`.
+  // Given to the shell with `-c`. Linux takes no longer argument.
   string script = 1 [(adam.kind.v1alpha1.field) = {
     required: true
-    max_bytes: 1048576
+    max_bytes: 131071
   }];
   // Absolute, or relative to Values.folder. Empty: Values.folder.
   string folder = 2 [(adam.kind.v1alpha1.field) = {max_bytes: 4096}];
-  // Added to the environment of the device. Holds no secret.
+  // Added to the environment of the device, and stronger than it. Holds no secret. A name and its
+  // value are together at most 131,070 bytes, and all of them at most 512 KiB; more is refused as
+  // END_REASON_INVALID.
   map<string, string> environment = 3 [(adam.kind.v1alpha1.field) = {max_items: 256}];
 }
 

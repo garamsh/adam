@@ -18,7 +18,8 @@
 //
 // Errors. INVALID_ARGUMENT: the request is wrong and stays wrong. FAILED_PRECONDITION: the body is
 // not in a state for it. RESOURCE_EXHAUSTED: the disk is full; the same call works again when there
-// is room. PERMISSION_DENIED names the right that is missing. UNAVAILABLE: the core is starting.
+// is room; Halt and Cancel never answer it, since the core has set room aside for them.
+// PERMISSION_DENIED names the right that is missing. UNAVAILABLE: the core is starting.
 //
 // After a lost answer a caller sends the same call again: every call can be repeated without harm.
 
@@ -57,20 +58,28 @@ type BodyServiceClient interface {
 	GetInfo(ctx context.Context, in *GetInfoRequest, opts ...grpc.CallOption) (*GetInfoResponse, error)
 	// Gives the body its spec, the first time or a new one. Answered when the spec is on the disk; the
 	// core then starts, ends and starts again the plugins that changed, and the caller sees it in the
-	// status. A core that starts again uses the spec it has. The same spec again changes nothing.
+	// status. A core that starts again uses the spec it has. The same spec again changes nothing. What
+	// the core can see to be wrong it refuses, a folder that would open the body's own to a box among it
+	// (adam.core.v1alpha1.Folder).
 	// Right: configure.
 	Configure(ctx context.Context, in *ConfigureRequest, opts ...grpc.CallOption) (*ConfigureResponse, error)
 	// Says something to a brain. Answered when it is on the disk. The same key again is the same
-	// input, for 7 days. Taken while the body is halted too; the brain acts on it after Resume.
-	// Right: say.
+	// input, for 7 days; with other content it is INVALID_ARGUMENT. Taken while the body is halted
+	// too; the brain acts on it after Resume. Right: say.
 	Say(ctx context.Context, in *SayRequest, opts ...grpc.CallOption) (*SayResponse, error)
 	// Asks a brain to stop its present task. Answered when it is on the disk, as an input of the brain.
-	// Commands that the brain left running on purpose go on.
+	// Commands that the brain left running on purpose go on. On a full disk a Cancel that finds one
+	// before it still waiting for the brain is that one, and has its number.
 	Cancel(ctx context.Context, in *CancelRequest, opts ...grpc.CallOption) (*CancelResponse, error)
 	// Stops the body. The core stops first, then writes it to the disk, then answers. A caller without
-	// an answer halts again. The body stays halted, over a restart too, until Resume.
+	// an answer halts again. The body stays halted, over a restart too, until Resume. Each call is a
+	// halt with a number of its own, also when the body is halted already. It does not wait for the
+	// plugins: one that hangs is ended after 3 s.
 	Halt(ctx context.Context, in *HaltRequest, opts ...grpc.CallOption) (*HaltResponse, error)
-	// Ends a halt. Answered when that is on the disk. Nothing from before the halt is sent after it.
+	// Ends the halt that the caller saw, and those before it. FAILED_PRECONDITION when a newer one is in
+	// force: the caller looks at it and decides anew. A halt that was ended before stays ended and is a
+	// success, so the same call again never ends a halt that came after it. Answered when that is on the
+	// disk. Nothing from before the halt is sent after it.
 	// Right: resume.
 	Resume(ctx context.Context, in *ResumeRequest, opts ...grpc.CallOption) (*ResumeResponse, error)
 	// Events after a cursor, first those kept, then each as it happens. The stream ends only with the
@@ -190,20 +199,28 @@ type BodyServiceServer interface {
 	GetInfo(context.Context, *GetInfoRequest) (*GetInfoResponse, error)
 	// Gives the body its spec, the first time or a new one. Answered when the spec is on the disk; the
 	// core then starts, ends and starts again the plugins that changed, and the caller sees it in the
-	// status. A core that starts again uses the spec it has. The same spec again changes nothing.
+	// status. A core that starts again uses the spec it has. The same spec again changes nothing. What
+	// the core can see to be wrong it refuses, a folder that would open the body's own to a box among it
+	// (adam.core.v1alpha1.Folder).
 	// Right: configure.
 	Configure(context.Context, *ConfigureRequest) (*ConfigureResponse, error)
 	// Says something to a brain. Answered when it is on the disk. The same key again is the same
-	// input, for 7 days. Taken while the body is halted too; the brain acts on it after Resume.
-	// Right: say.
+	// input, for 7 days; with other content it is INVALID_ARGUMENT. Taken while the body is halted
+	// too; the brain acts on it after Resume. Right: say.
 	Say(context.Context, *SayRequest) (*SayResponse, error)
 	// Asks a brain to stop its present task. Answered when it is on the disk, as an input of the brain.
-	// Commands that the brain left running on purpose go on.
+	// Commands that the brain left running on purpose go on. On a full disk a Cancel that finds one
+	// before it still waiting for the brain is that one, and has its number.
 	Cancel(context.Context, *CancelRequest) (*CancelResponse, error)
 	// Stops the body. The core stops first, then writes it to the disk, then answers. A caller without
-	// an answer halts again. The body stays halted, over a restart too, until Resume.
+	// an answer halts again. The body stays halted, over a restart too, until Resume. Each call is a
+	// halt with a number of its own, also when the body is halted already. It does not wait for the
+	// plugins: one that hangs is ended after 3 s.
 	Halt(context.Context, *HaltRequest) (*HaltResponse, error)
-	// Ends a halt. Answered when that is on the disk. Nothing from before the halt is sent after it.
+	// Ends the halt that the caller saw, and those before it. FAILED_PRECONDITION when a newer one is in
+	// force: the caller looks at it and decides anew. A halt that was ended before stays ended and is a
+	// success, so the same call again never ends a halt that came after it. Answered when that is on the
+	// disk. Nothing from before the halt is sent after it.
 	// Right: resume.
 	Resume(context.Context, *ResumeRequest) (*ResumeResponse, error)
 	// Events after a cursor, first those kept, then each as it happens. The stream ends only with the

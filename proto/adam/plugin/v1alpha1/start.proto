@@ -2,20 +2,25 @@ syntax = "proto3";
 
 package adam.plugin.v1alpha1;
 
+import "adam/core/v1alpha1/box.proto";
 import "adam/core/v1alpha1/device.proto";
 import "google/protobuf/struct.proto";
 
 // What a plugin is given when it is started. It inherits these descriptors, and nothing else open:
 //
-//   0, 1, 2  /dev/null, and twice the file its log goes to
+//   0, 1, 2  /dev/null, and twice the file its log goes to; in a cluster the container's own output
 //   3        the main socket, connected to the core
 //   4        the halt socket, connected to the core
 //   5        a file to read to its end: one StartInfo, serialized, with no length in front
 //   6        only for a brain that calls a model's API: a file to read to its end: the API's key
 //
-// The plugin reads 5 and 6 once and closes them. No key is in StartInfo, an environment variable or
-// a command line. A plugin that gets SIGTERM ends; SIGKILL follows after a time. A plugin whose main
-// socket closes makes its devices neutral and ends: the core starts it again.
+// The plugin reads 5 and 6 once and closes them; a line break at the end of the key is not a part of
+// it. No key is in StartInfo, an environment variable or a command line. A plugin that gets SIGTERM
+// ends; SIGKILL follows after a time. A plugin whose main socket closes makes its devices neutral and
+// ends: the core starts it again.
+//
+// Its environment starts empty. The launcher sets the variables that docs/architecture/plugins.md
+// lists, and passes on none of its own. Its limit on core dumps is 0, so that a crash writes no key.
 message StartInfo {
   // The plugin's name in the body's spec. A connection's devices have it in front of theirs.
   string plugin = 1;
@@ -30,6 +35,8 @@ message StartInfo {
     // For a connection.
     ConnectionSettings connection = 5;
   }
+  // Box.secrets of its box: names, hosts and placeholders, no value.
+  repeated adam.core.v1alpha1.Secret secrets = 6;
 }
 
 // A Unix socket in the plugin's box. It is a path and not a descriptor, because it is connected to
@@ -54,14 +61,23 @@ message BrainSettings {
   // While true, no tool that runs at the model's provider is turned on.
   // The core sets it from Spec.internet_limited; a spec that sets it here is refused.
   bool internet_limited = 4;
+  // Folder on the computer for results that are too large for the model, as `files` sees it. Empty:
+  // what is too large is dropped, and the model is told so.
+  string results_folder = 5;
 }
 
 // One model.
 message Model {
+  // Whose API it is behind, such as `anthropic`. The plugin says which it speaks and refuses others.
+  string provider = 1;
   // The provider's name for it.
-  string name = 1;
+  string name = 2;
+  // Tokens that a request and its answer may have together. Needed.
+  uint32 window_tokens = 3;
+  // Most tokens of one answer. Needed, and less than `window_tokens`.
+  uint32 max_answer_tokens = 4;
   // Prices, needed where TaskLimits.max_cost_microusd is set.
-  ModelPrice price = 2;
+  ModelPrice price = 5;
 }
 
 // Prices in millionths of a US dollar for a million tokens.

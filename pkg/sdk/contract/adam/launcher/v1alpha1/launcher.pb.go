@@ -40,6 +40,71 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Why a command did not start. Each says what the connection reports of a `start`.
+type NotStartedCause int32
+
+const (
+	// None of the below; `reason` says it. `failed`.
+	NotStartedCause_NOT_STARTED_CAUSE_UNSPECIFIED NotStartedCause = 0
+	// It was asked about before the supervisor had made the start mark. NotStarted.
+	NotStartedCause_NOT_STARTED_CAUSE_ASKED NotStartedCause = 1
+	// A SignalBox with a `why` came before the start mark. `cancelled`.
+	NotStartedCause_NOT_STARTED_CAUSE_CANCELLED NotStartedCause = 2
+	// OpenBox.start_within was over. `expired`.
+	NotStartedCause_NOT_STARTED_CAUSE_EXPIRED NotStartedCause = 3
+	// The folder is not there or cannot be entered. `failed`.
+	NotStartedCause_NOT_STARTED_CAUSE_FOLDER NotStartedCause = 4
+	// No room, no process or no memory for it. `failed`.
+	NotStartedCause_NOT_STARTED_CAUSE_NO_ROOM NotStartedCause = 5
+)
+
+// Enum value maps for NotStartedCause.
+var (
+	NotStartedCause_name = map[int32]string{
+		0: "NOT_STARTED_CAUSE_UNSPECIFIED",
+		1: "NOT_STARTED_CAUSE_ASKED",
+		2: "NOT_STARTED_CAUSE_CANCELLED",
+		3: "NOT_STARTED_CAUSE_EXPIRED",
+		4: "NOT_STARTED_CAUSE_FOLDER",
+		5: "NOT_STARTED_CAUSE_NO_ROOM",
+	}
+	NotStartedCause_value = map[string]int32{
+		"NOT_STARTED_CAUSE_UNSPECIFIED": 0,
+		"NOT_STARTED_CAUSE_ASKED":       1,
+		"NOT_STARTED_CAUSE_CANCELLED":   2,
+		"NOT_STARTED_CAUSE_EXPIRED":     3,
+		"NOT_STARTED_CAUSE_FOLDER":      4,
+		"NOT_STARTED_CAUSE_NO_ROOM":     5,
+	}
+)
+
+func (x NotStartedCause) Enum() *NotStartedCause {
+	p := new(NotStartedCause)
+	*p = x
+	return p
+}
+
+func (x NotStartedCause) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (NotStartedCause) Descriptor() protoreflect.EnumDescriptor {
+	return file_adam_launcher_v1alpha1_launcher_proto_enumTypes[0].Descriptor()
+}
+
+func (NotStartedCause) Type() protoreflect.EnumType {
+	return &file_adam_launcher_v1alpha1_launcher_proto_enumTypes[0]
+}
+
+func (x NotStartedCause) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use NotStartedCause.Descriptor instead.
+func (NotStartedCause) EnumDescriptor() ([]byte, []int) {
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{0}
+}
+
 // Core to launcher.
 type CoreToLauncher struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -51,6 +116,7 @@ type CoreToLauncher struct {
 	//	*CoreToLauncher_EndPlugin
 	//	*CoreToLauncher_List
 	//	*CoreToLauncher_CheckUnit
+	//	*CoreToLauncher_UnitGone
 	Request       isCoreToLauncher_Request `protobuf_oneof:"request"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -136,24 +202,42 @@ func (x *CoreToLauncher) GetCheckUnit() *CheckUnit {
 	return nil
 }
 
+func (x *CoreToLauncher) GetUnitGone() *UnitGone {
+	if x != nil {
+		if x, ok := x.Request.(*CoreToLauncher_UnitGone); ok {
+			return x.UnitGone
+		}
+	}
+	return nil
+}
+
 type isCoreToLauncher_Request interface {
 	isCoreToLauncher_Request()
 }
 
 type CoreToLauncher_StartPlugin struct {
+	// Start a plugin.
 	StartPlugin *StartPlugin `protobuf:"bytes,2,opt,name=start_plugin,json=startPlugin,proto3,oneof"`
 }
 
 type CoreToLauncher_EndPlugin struct {
+	// End a plugin.
 	EndPlugin *EndPlugin `protobuf:"bytes,3,opt,name=end_plugin,json=endPlugin,proto3,oneof"`
 }
 
 type CoreToLauncher_List struct {
+	// What runs?
 	List *List `protobuf:"bytes,4,opt,name=list,proto3,oneof"`
 }
 
 type CoreToLauncher_CheckUnit struct {
+	// May this unit be here?
 	CheckUnit *CheckUnit `protobuf:"bytes,5,opt,name=check_unit,json=checkUnit,proto3,oneof"`
+}
+
+type CoreToLauncher_UnitGone struct {
+	// A unit is not here any more.
+	UnitGone *UnitGone `protobuf:"bytes,6,opt,name=unit_gone,json=unitGone,proto3,oneof"`
 }
 
 func (*CoreToLauncher_StartPlugin) isCoreToLauncher_Request() {}
@@ -163,6 +247,8 @@ func (*CoreToLauncher_EndPlugin) isCoreToLauncher_Request() {}
 func (*CoreToLauncher_List) isCoreToLauncher_Request() {}
 
 func (*CoreToLauncher_CheckUnit) isCoreToLauncher_Request() {}
+
+func (*CoreToLauncher_UnitGone) isCoreToLauncher_Request() {}
 
 // Launcher to core.
 type LauncherToCore struct {
@@ -275,22 +361,27 @@ type isLauncherToCore_Message interface {
 }
 
 type LauncherToCore_PluginStarted struct {
+	// A plugin runs.
 	PluginStarted *PluginStarted `protobuf:"bytes,2,opt,name=plugin_started,json=pluginStarted,proto3,oneof"`
 }
 
 type LauncherToCore_PluginNotStarted struct {
+	// A plugin does not run.
 	PluginNotStarted *PluginNotStarted `protobuf:"bytes,3,opt,name=plugin_not_started,json=pluginNotStarted,proto3,oneof"`
 }
 
 type LauncherToCore_PluginEnded struct {
+	// A plugin ended.
 	PluginEnded *PluginEnded `protobuf:"bytes,4,opt,name=plugin_ended,json=pluginEnded,proto3,oneof"`
 }
 
 type LauncherToCore_Listing struct {
+	// What runs.
 	Listing *Listing `protobuf:"bytes,5,opt,name=listing,proto3,oneof"`
 }
 
 type LauncherToCore_UnitChecked struct {
+	// Whether a unit may be here.
 	UnitChecked *UnitChecked `protobuf:"bytes,6,opt,name=unit_checked,json=unitChecked,proto3,oneof"`
 }
 
@@ -305,7 +396,8 @@ func (*LauncherToCore_Listing) isLauncherToCore_Message() {}
 func (*LauncherToCore_UnitChecked) isLauncherToCore_Message() {}
 
 // Core: start a plugin in a box of its own. The core makes two socket pairs and sends the plugin's
-// ends as two descriptors with this frame (SCM_RIGHTS), the main socket first, then the halt socket.
+// ends as two descriptors with the first byte of this frame (SCM_RIGHTS), the main socket first, then
+// the halt socket.
 // The launcher makes the other descriptors of adam.plugin.v1alpha1.StartInfo. Answered by
 // PluginStarted or PluginNotStarted. When the launcher dies before the answer, the core asks what runs
 // (List), and starts the plugin under a new instance, with new sockets, when it does not.
@@ -317,8 +409,8 @@ type StartPlugin struct {
 	Instance string `protobuf:"bytes,2,opt,name=instance,proto3" json:"instance,omitempty"`
 	// What runs.
 	Program *v1alpha1.Program `protobuf:"bytes,3,opt,name=program,proto3" json:"program,omitempty"`
-	// Given to the plugin on descriptor 5. The launcher adds the endpoints it makes itself: `gateway`
-	// and `boxes`.
+	// Given to the plugin on descriptor 5. The launcher adds the endpoints: those of Box.sockets, and
+	// `gateway` and `boxes`, which it makes itself.
 	Info *v1alpha11.StartInfo `protobuf:"bytes,4,opt,name=info,proto3" json:"info,omitempty"`
 	// What its box holds.
 	Box *v1alpha1.Box `protobuf:"bytes,5,opt,name=box,proto3" json:"box,omitempty"`
@@ -326,7 +418,8 @@ type StartPlugin struct {
 	// key from whoever started it, and never sends it to the core.
 	Key string `protobuf:"bytes,6,opt,name=key,proto3" json:"key,omitempty"`
 	// Set for the one connection that may open boxes: what those boxes hold. OpenBox cannot ask for
-	// more.
+	// more. The launcher puts its folders into the box of the connection too, at the same places and
+	// with the same rights, since `files` works on them; `box` then names no folder.
 	CommandBox    *v1alpha1.Box `protobuf:"bytes,7,opt,name=command_box,json=commandBox,proto3" json:"command_box,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -660,7 +753,9 @@ func (x *PluginEnded) GetEnd() *v1alpha1.ProcessEnd {
 }
 
 // Core, after each connection to the launcher: what runs? A core that was started anew ends what it
-// finds, since the sockets of those plugins are gone.
+// finds, since the sockets of those plugins are gone. The core also asks every 5 s. A launcher that
+// did not answer for 15 s hangs, and the core says so in its status (adam.body.v1alpha1.Status), for
+// whoever started both to end it and start it again.
 type List struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -800,7 +895,9 @@ func (x *RunningPlugin) GetInstance() string {
 
 // Core, before it answers a RegisterUnit: may this unit be on this machine? The launcher refuses one
 // that acts here outside a box while a brain here holds a key, of this body or another. It checks
-// StartPlugin with a key in the same way.
+// StartPlugin with a key in the same way. After each connection to the launcher the core asks this
+// again for every unit that is registered, since the launcher keeps no list of them on its disk. A
+// unit that is refused then is taken out.
 type CheckUnit struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The unit.
@@ -855,6 +952,53 @@ func (x *CheckUnit) GetReach() v1alpha11.Reach {
 	return v1alpha11.Reach(0)
 }
 
+// Core, for a unit that was allowed: its numbers are dead, because it was withdrawn or taken out, or
+// its connection ended. A brain with a key may start again. Not answered.
+type UnitGone struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The unit.
+	Unit          string `protobuf:"bytes,1,opt,name=unit,proto3" json:"unit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UnitGone) Reset() {
+	*x = UnitGone{}
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UnitGone) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UnitGone) ProtoMessage() {}
+
+func (x *UnitGone) ProtoReflect() protoreflect.Message {
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UnitGone.ProtoReflect.Descriptor instead.
+func (*UnitGone) Descriptor() ([]byte, []int) {
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *UnitGone) GetUnit() string {
+	if x != nil {
+		return x.Unit
+	}
+	return ""
+}
+
 // Launcher: the answer.
 type UnitChecked struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -868,7 +1012,7 @@ type UnitChecked struct {
 
 func (x *UnitChecked) Reset() {
 	*x = UnitChecked{}
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[11]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -880,7 +1024,7 @@ func (x *UnitChecked) String() string {
 func (*UnitChecked) ProtoMessage() {}
 
 func (x *UnitChecked) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[11]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -893,7 +1037,7 @@ func (x *UnitChecked) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnitChecked.ProtoReflect.Descriptor instead.
 func (*UnitChecked) Descriptor() ([]byte, []int) {
-	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{11}
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *UnitChecked) GetAllowed() bool {
@@ -930,7 +1074,7 @@ type SandboxToLauncher struct {
 
 func (x *SandboxToLauncher) Reset() {
 	*x = SandboxToLauncher{}
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[12]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -942,7 +1086,7 @@ func (x *SandboxToLauncher) String() string {
 func (*SandboxToLauncher) ProtoMessage() {}
 
 func (x *SandboxToLauncher) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[12]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -955,7 +1099,7 @@ func (x *SandboxToLauncher) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxToLauncher.ProtoReflect.Descriptor instead.
 func (*SandboxToLauncher) Descriptor() ([]byte, []int) {
-	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{12}
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *SandboxToLauncher) GetId() uint64 {
@@ -1031,26 +1175,32 @@ type isSandboxToLauncher_Request interface {
 }
 
 type SandboxToLauncher_GetUnit struct {
+	// What to register.
 	GetUnit *GetUnit `protobuf:"bytes,2,opt,name=get_unit,json=getUnit,proto3,oneof"`
 }
 
 type SandboxToLauncher_OpenBox struct {
+	// Run a command.
 	OpenBox *OpenBox `protobuf:"bytes,3,opt,name=open_box,json=openBox,proto3,oneof"`
 }
 
 type SandboxToLauncher_LookAtBox struct {
+	// What became of a command?
 	LookAtBox *LookAtBox `protobuf:"bytes,4,opt,name=look_at_box,json=lookAtBox,proto3,oneof"`
 }
 
 type SandboxToLauncher_SignalBox struct {
+	// Signal a command.
 	SignalBox *SignalBox `protobuf:"bytes,5,opt,name=signal_box,json=signalBox,proto3,oneof"`
 }
 
 type SandboxToLauncher_ForgetBox struct {
+	// Delete what is kept of a command.
 	ForgetBox *ForgetBox `protobuf:"bytes,6,opt,name=forget_box,json=forgetBox,proto3,oneof"`
 }
 
 type SandboxToLauncher_ListBoxes struct {
+	// All that is kept.
 	ListBoxes *ListBoxes `protobuf:"bytes,7,opt,name=list_boxes,json=listBoxes,proto3,oneof"`
 }
 
@@ -1087,7 +1237,7 @@ type LauncherToSandbox struct {
 
 func (x *LauncherToSandbox) Reset() {
 	*x = LauncherToSandbox{}
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[13]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1099,7 +1249,7 @@ func (x *LauncherToSandbox) String() string {
 func (*LauncherToSandbox) ProtoMessage() {}
 
 func (x *LauncherToSandbox) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[13]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1112,7 +1262,7 @@ func (x *LauncherToSandbox) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LauncherToSandbox.ProtoReflect.Descriptor instead.
 func (*LauncherToSandbox) Descriptor() ([]byte, []int) {
-	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{13}
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *LauncherToSandbox) GetId() uint64 {
@@ -1197,30 +1347,37 @@ type isLauncherToSandbox_Message interface {
 }
 
 type LauncherToSandbox_Unit struct {
+	// What to register.
 	Unit *Unit `protobuf:"bytes,2,opt,name=unit,proto3,oneof"`
 }
 
 type LauncherToSandbox_BoxOpened struct {
+	// The command is on its way.
 	BoxOpened *BoxOpened `protobuf:"bytes,3,opt,name=box_opened,json=boxOpened,proto3,oneof"`
 }
 
 type LauncherToSandbox_BoxExists struct {
+	// The name was used before.
 	BoxExists *BoxExists `protobuf:"bytes,4,opt,name=box_exists,json=boxExists,proto3,oneof"`
 }
 
 type LauncherToSandbox_BoxNotOpened struct {
+	// Nothing was started.
 	BoxNotOpened *BoxNotOpened `protobuf:"bytes,5,opt,name=box_not_opened,json=boxNotOpened,proto3,oneof"`
 }
 
 type LauncherToSandbox_BoxState struct {
+	// What became of a command.
 	BoxState *BoxState `protobuf:"bytes,6,opt,name=box_state,json=boxState,proto3,oneof"`
 }
 
 type LauncherToSandbox_BoxForgotten struct {
+	// What was kept of a command goes.
 	BoxForgotten *BoxForgotten `protobuf:"bytes,7,opt,name=box_forgotten,json=boxForgotten,proto3,oneof"`
 }
 
 type LauncherToSandbox_BoxListing struct {
+	// All that is kept.
 	BoxListing *BoxListing `protobuf:"bytes,8,opt,name=box_listing,json=boxListing,proto3,oneof"`
 }
 
@@ -1247,7 +1404,7 @@ type GetUnit struct {
 
 func (x *GetUnit) Reset() {
 	*x = GetUnit{}
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[14]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1259,7 +1416,7 @@ func (x *GetUnit) String() string {
 func (*GetUnit) ProtoMessage() {}
 
 func (x *GetUnit) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[14]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1272,7 +1429,7 @@ func (x *GetUnit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetUnit.ProtoReflect.Descriptor instead.
 func (*GetUnit) Descriptor() ([]byte, []int) {
-	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{14}
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{15}
 }
 
 // Launcher: what the sandbox registers.
@@ -1292,7 +1449,7 @@ type Unit struct {
 
 func (x *Unit) Reset() {
 	*x = Unit{}
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[15]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1304,7 +1461,7 @@ func (x *Unit) String() string {
 func (*Unit) ProtoMessage() {}
 
 func (x *Unit) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[15]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1317,7 +1474,7 @@ func (x *Unit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Unit.ProtoReflect.Descriptor instead.
 func (*Unit) Descriptor() ([]byte, []int) {
-	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{15}
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Unit) GetIdentity() *v1alpha1.Identity {
@@ -1354,7 +1511,7 @@ type BoxName struct {
 
 func (x *BoxName) Reset() {
 	*x = BoxName{}
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[16]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1366,7 +1523,7 @@ func (x *BoxName) String() string {
 func (*BoxName) ProtoMessage() {}
 
 func (x *BoxName) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[16]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1379,7 +1536,7 @@ func (x *BoxName) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoxName.ProtoReflect.Descriptor instead.
 func (*BoxName) Descriptor() ([]byte, []int) {
-	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{16}
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *BoxName) GetRepeatKey() string {
@@ -1407,7 +1564,8 @@ type OpenBox struct {
 	Command []string `protobuf:"bytes,2,rep,name=command,proto3" json:"command,omitempty"`
 	// Folder it starts in, as the box sees it.
 	Folder string `protobuf:"bytes,3,opt,name=folder,proto3" json:"folder,omitempty"`
-	// Added to the environment.
+	// Added to the environment of a command box, and stronger than it
+	// (docs/architecture/plugins.md).
 	Environment map[string]string `protobuf:"bytes,4,rep,name=environment,proto3" json:"environment,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// Most bytes of output kept. What comes after is dropped and counted.
 	MaxOutputBytes uint64 `protobuf:"varint,5,opt,name=max_output_bytes,json=maxOutputBytes,proto3" json:"max_output_bytes,omitempty"`
@@ -1419,7 +1577,7 @@ type OpenBox struct {
 
 func (x *OpenBox) Reset() {
 	*x = OpenBox{}
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[17]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1431,7 +1589,7 @@ func (x *OpenBox) String() string {
 func (*OpenBox) ProtoMessage() {}
 
 func (x *OpenBox) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[17]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1444,7 +1602,7 @@ func (x *OpenBox) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenBox.ProtoReflect.Descriptor instead.
 func (*OpenBox) Descriptor() ([]byte, []int) {
-	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{17}
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *OpenBox) GetName() *BoxName {
@@ -1504,7 +1662,7 @@ type BoxOpened struct {
 
 func (x *BoxOpened) Reset() {
 	*x = BoxOpened{}
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[18]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1516,7 +1674,7 @@ func (x *BoxOpened) String() string {
 func (*BoxOpened) ProtoMessage() {}
 
 func (x *BoxOpened) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[18]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1529,7 +1687,7 @@ func (x *BoxOpened) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoxOpened.ProtoReflect.Descriptor instead.
 func (*BoxOpened) Descriptor() ([]byte, []int) {
-	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{18}
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *BoxOpened) GetName() *BoxName {
@@ -1557,7 +1715,7 @@ type BoxExists struct {
 
 func (x *BoxExists) Reset() {
 	*x = BoxExists{}
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[19]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1569,7 +1727,7 @@ func (x *BoxExists) String() string {
 func (*BoxExists) ProtoMessage() {}
 
 func (x *BoxExists) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[19]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1582,7 +1740,7 @@ func (x *BoxExists) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoxExists.ProtoReflect.Descriptor instead.
 func (*BoxExists) Descriptor() ([]byte, []int) {
-	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{19}
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *BoxExists) GetName() *BoxName {
@@ -1605,7 +1763,7 @@ type BoxNotOpened struct {
 
 func (x *BoxNotOpened) Reset() {
 	*x = BoxNotOpened{}
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[20]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1617,7 +1775,7 @@ func (x *BoxNotOpened) String() string {
 func (*BoxNotOpened) ProtoMessage() {}
 
 func (x *BoxNotOpened) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[20]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1630,7 +1788,7 @@ func (x *BoxNotOpened) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoxNotOpened.ProtoReflect.Descriptor instead.
 func (*BoxNotOpened) Descriptor() ([]byte, []int) {
-	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{20}
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *BoxNotOpened) GetName() *BoxName {
@@ -1649,7 +1807,7 @@ func (x *BoxNotOpened) GetReason() string {
 
 // Sandbox: what became of this box? Answered by BoxState. Asking may settle it: when no supervisor
 // has made the start mark, the launcher makes it, and the command never starts. So a name that was
-// never opened is taken by the question.
+// never opened is taken by the question, and the answer is never `waiting`.
 type LookAtBox struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The box.
@@ -1660,7 +1818,7 @@ type LookAtBox struct {
 
 func (x *LookAtBox) Reset() {
 	*x = LookAtBox{}
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[21]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1672,7 +1830,7 @@ func (x *LookAtBox) String() string {
 func (*LookAtBox) ProtoMessage() {}
 
 func (x *LookAtBox) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[21]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1685,7 +1843,7 @@ func (x *LookAtBox) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LookAtBox.ProtoReflect.Descriptor instead.
 func (*LookAtBox) Descriptor() ([]byte, []int) {
-	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{21}
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *LookAtBox) GetName() *BoxName {
@@ -1705,7 +1863,7 @@ type BoxState struct {
 	//	*BoxState_Running
 	//	*BoxState_Ended
 	//	*BoxState_NotStarted
-	//	*BoxState_Lost
+	//	*BoxState_Waiting
 	State isBoxState_State `protobuf_oneof:"state"`
 	// As in BoxOpened.
 	OutputPath string `protobuf:"bytes,6,opt,name=output_path,json=outputPath,proto3" json:"output_path,omitempty"`
@@ -1713,7 +1871,7 @@ type BoxState struct {
 	OutputBytes uint64 `protobuf:"varint,7,opt,name=output_bytes,json=outputBytes,proto3" json:"output_bytes,omitempty"`
 	// Bytes dropped because of OpenBox.max_output_bytes.
 	DroppedBytes uint64 `protobuf:"varint,8,opt,name=dropped_bytes,json=droppedBytes,proto3" json:"dropped_bytes,omitempty"`
-	// The last SignalBox.why that came while the command ran.
+	// The last SignalBox.why that came before the command had ended.
 	Why           string `protobuf:"bytes,9,opt,name=why,proto3" json:"why,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1721,7 +1879,7 @@ type BoxState struct {
 
 func (x *BoxState) Reset() {
 	*x = BoxState{}
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[22]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1733,7 +1891,7 @@ func (x *BoxState) String() string {
 func (*BoxState) ProtoMessage() {}
 
 func (x *BoxState) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[22]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1746,7 +1904,7 @@ func (x *BoxState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoxState.ProtoReflect.Descriptor instead.
 func (*BoxState) Descriptor() ([]byte, []int) {
-	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{22}
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *BoxState) GetName() *BoxName {
@@ -1790,10 +1948,10 @@ func (x *BoxState) GetNotStarted() *BoxNotStarted {
 	return nil
 }
 
-func (x *BoxState) GetLost() *v1alpha1.Lost {
+func (x *BoxState) GetWaiting() *BoxWaiting {
 	if x != nil {
-		if x, ok := x.State.(*BoxState_Lost); ok {
-			return x.Lost
+		if x, ok := x.State.(*BoxState_Waiting); ok {
+			return x.Waiting
 		}
 	}
 	return nil
@@ -1837,7 +1995,7 @@ type BoxState_Running struct {
 }
 
 type BoxState_Ended struct {
-	// It ended, and the output is whole.
+	// It started and does not run any more. `lost` when nobody saw the end; else the output is whole.
 	Ended *v1alpha1.ProcessEnd `protobuf:"bytes,3,opt,name=ended,proto3,oneof"`
 }
 
@@ -1846,9 +2004,10 @@ type BoxState_NotStarted struct {
 	NotStarted *BoxNotStarted `protobuf:"bytes,4,opt,name=not_started,json=notStarted,proto3,oneof"`
 }
 
-type BoxState_Lost struct {
-	// It started, does not run any more, and nobody saw the end.
-	Lost *v1alpha1.Lost `protobuf:"bytes,5,opt,name=lost,proto3,oneof"`
+type BoxState_Waiting struct {
+	// Opened, and nobody has made the start mark yet: it may still start. Only in a BoxListing; who
+	// wants it settled asks LookAtBox.
+	Waiting *BoxWaiting `protobuf:"bytes,5,opt,name=waiting,proto3,oneof"`
 }
 
 func (*BoxState_Running) isBoxState_State() {}
@@ -1857,7 +2016,44 @@ func (*BoxState_Ended) isBoxState_State() {}
 
 func (*BoxState_NotStarted) isBoxState_State() {}
 
-func (*BoxState_Lost) isBoxState_State() {}
+func (*BoxState_Waiting) isBoxState_State() {}
+
+// Says that a command may still start.
+type BoxWaiting struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BoxWaiting) Reset() {
+	*x = BoxWaiting{}
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BoxWaiting) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BoxWaiting) ProtoMessage() {}
+
+func (x *BoxWaiting) ProtoReflect() protoreflect.Message {
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BoxWaiting.ProtoReflect.Descriptor instead.
+func (*BoxWaiting) Descriptor() ([]byte, []int) {
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{24}
+}
 
 // Says that a command runs.
 type BoxRunning struct {
@@ -1868,7 +2064,7 @@ type BoxRunning struct {
 
 func (x *BoxRunning) Reset() {
 	*x = BoxRunning{}
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[23]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1880,7 +2076,7 @@ func (x *BoxRunning) String() string {
 func (*BoxRunning) ProtoMessage() {}
 
 func (x *BoxRunning) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[23]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1893,21 +2089,23 @@ func (x *BoxRunning) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoxRunning.ProtoReflect.Descriptor instead.
 func (*BoxRunning) Descriptor() ([]byte, []int) {
-	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{23}
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{25}
 }
 
 // Says that a command did not start.
 type BoxNotStarted struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// One plain sentence, where the start was tried and failed, such as a folder that is not there.
-	Reason        string `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Why.
+	Cause NotStartedCause `protobuf:"varint,1,opt,name=cause,proto3,enum=adam.launcher.v1alpha1.NotStartedCause" json:"cause,omitempty"`
+	// One plain sentence.
+	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BoxNotStarted) Reset() {
 	*x = BoxNotStarted{}
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[24]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1919,7 +2117,7 @@ func (x *BoxNotStarted) String() string {
 func (*BoxNotStarted) ProtoMessage() {}
 
 func (x *BoxNotStarted) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[24]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1932,7 +2130,14 @@ func (x *BoxNotStarted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoxNotStarted.ProtoReflect.Descriptor instead.
 func (*BoxNotStarted) Descriptor() ([]byte, []int) {
-	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{24}
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *BoxNotStarted) GetCause() NotStartedCause {
+	if x != nil {
+		return x.Cause
+	}
+	return NotStartedCause_NOT_STARTED_CAUSE_UNSPECIFIED
 }
 
 func (x *BoxNotStarted) GetReason() string {
@@ -1943,6 +2148,11 @@ func (x *BoxNotStarted) GetReason() string {
 }
 
 // Sandbox: a signal to all processes of a box. Answered by BoxState as it is after it.
+//
+// With `why` set and no start mark yet, there is no process to signal, and the command must not start
+// after it: the launcher makes the mark itself, as for LookAtBox, and answers BoxNotStarted with
+// NOT_STARTED_CAUSE_CANCELLED. When the supervisor was faster, the command gets the signal, and gets it
+// as soon as it is there when the supervisor has the mark and no command yet.
 type SignalBox struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The box.
@@ -1952,7 +2162,7 @@ type SignalBox struct {
 	// SIGKILL to what is left after this time. 0: none. The launcher keeps the time also when the
 	// connection dies.
 	KillAfterMs uint32 `protobuf:"varint,3,opt,name=kill_after_ms,json=killAfterMs,proto3" json:"kill_after_ms,omitempty"`
-	// Kept on the launcher's disk before the signal, when the command still runs, and told in
+	// Kept on the launcher's disk before the signal, when the command has not ended, and told in
 	// BoxState.why. The connection writes `cancel` or `halt` here, so that after a restart it knows why
 	// a command ended. Empty for a signal that a brain asked for.
 	Why           string `protobuf:"bytes,4,opt,name=why,proto3" json:"why,omitempty"`
@@ -1962,7 +2172,7 @@ type SignalBox struct {
 
 func (x *SignalBox) Reset() {
 	*x = SignalBox{}
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[25]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1974,7 +2184,7 @@ func (x *SignalBox) String() string {
 func (*SignalBox) ProtoMessage() {}
 
 func (x *SignalBox) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[25]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1987,7 +2197,7 @@ func (x *SignalBox) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignalBox.ProtoReflect.Descriptor instead.
 func (*SignalBox) Descriptor() ([]byte, []int) {
-	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{25}
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *SignalBox) GetName() *BoxName {
@@ -2030,7 +2240,7 @@ type ForgetBox struct {
 
 func (x *ForgetBox) Reset() {
 	*x = ForgetBox{}
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[26]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2042,7 +2252,7 @@ func (x *ForgetBox) String() string {
 func (*ForgetBox) ProtoMessage() {}
 
 func (x *ForgetBox) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[26]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2055,7 +2265,7 @@ func (x *ForgetBox) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgetBox.ProtoReflect.Descriptor instead.
 func (*ForgetBox) Descriptor() ([]byte, []int) {
-	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{26}
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ForgetBox) GetRepeatKey() string {
@@ -2076,7 +2286,7 @@ type BoxForgotten struct {
 
 func (x *BoxForgotten) Reset() {
 	*x = BoxForgotten{}
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[27]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2088,7 +2298,7 @@ func (x *BoxForgotten) String() string {
 func (*BoxForgotten) ProtoMessage() {}
 
 func (x *BoxForgotten) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[27]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2101,7 +2311,7 @@ func (x *BoxForgotten) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoxForgotten.ProtoReflect.Descriptor instead.
 func (*BoxForgotten) Descriptor() ([]byte, []int) {
-	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{27}
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *BoxForgotten) GetRepeatKey() string {
@@ -2120,7 +2330,7 @@ type ListBoxes struct {
 
 func (x *ListBoxes) Reset() {
 	*x = ListBoxes{}
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[28]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2132,7 +2342,7 @@ func (x *ListBoxes) String() string {
 func (*ListBoxes) ProtoMessage() {}
 
 func (x *ListBoxes) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[28]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2145,7 +2355,7 @@ func (x *ListBoxes) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListBoxes.ProtoReflect.Descriptor instead.
 func (*ListBoxes) Descriptor() ([]byte, []int) {
-	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{28}
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{30}
 }
 
 // Launcher: every box that is not forgotten.
@@ -2159,7 +2369,7 @@ type BoxListing struct {
 
 func (x *BoxListing) Reset() {
 	*x = BoxListing{}
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[29]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2171,7 +2381,7 @@ func (x *BoxListing) String() string {
 func (*BoxListing) ProtoMessage() {}
 
 func (x *BoxListing) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[29]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2184,7 +2394,7 @@ func (x *BoxListing) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoxListing.ProtoReflect.Descriptor instead.
 func (*BoxListing) Descriptor() ([]byte, []int) {
-	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{29}
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *BoxListing) GetBoxes() []*BoxState {
@@ -2210,7 +2420,7 @@ type LauncherToWrapper struct {
 
 func (x *LauncherToWrapper) Reset() {
 	*x = LauncherToWrapper{}
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[30]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2222,7 +2432,7 @@ func (x *LauncherToWrapper) String() string {
 func (*LauncherToWrapper) ProtoMessage() {}
 
 func (x *LauncherToWrapper) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[30]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2235,7 +2445,7 @@ func (x *LauncherToWrapper) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LauncherToWrapper.ProtoReflect.Descriptor instead.
 func (*LauncherToWrapper) Descriptor() ([]byte, []int) {
-	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{30}
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *LauncherToWrapper) GetId() uint64 {
@@ -2281,6 +2491,7 @@ type LauncherToWrapper_StartPlugin struct {
 }
 
 type LauncherToWrapper_EndPlugin struct {
+	// End it.
 	EndPlugin *EndPlugin `protobuf:"bytes,3,opt,name=end_plugin,json=endPlugin,proto3,oneof"`
 }
 
@@ -2306,7 +2517,7 @@ type WrapperToLauncher struct {
 
 func (x *WrapperToLauncher) Reset() {
 	*x = WrapperToLauncher{}
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[31]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2318,7 +2529,7 @@ func (x *WrapperToLauncher) String() string {
 func (*WrapperToLauncher) ProtoMessage() {}
 
 func (x *WrapperToLauncher) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[31]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2331,7 +2542,7 @@ func (x *WrapperToLauncher) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WrapperToLauncher.ProtoReflect.Descriptor instead.
 func (*WrapperToLauncher) Descriptor() ([]byte, []int) {
-	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{31}
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *WrapperToLauncher) GetId() uint64 {
@@ -2389,18 +2600,22 @@ type isWrapperToLauncher_Message interface {
 }
 
 type WrapperToLauncher_Hello struct {
+	// Which plugin it is for.
 	Hello *WrapperHello `protobuf:"bytes,2,opt,name=hello,proto3,oneof"`
 }
 
 type WrapperToLauncher_PluginStarted struct {
+	// The plugin runs.
 	PluginStarted *PluginStarted `protobuf:"bytes,3,opt,name=plugin_started,json=pluginStarted,proto3,oneof"`
 }
 
 type WrapperToLauncher_PluginNotStarted struct {
+	// The plugin does not run.
 	PluginNotStarted *PluginNotStarted `protobuf:"bytes,4,opt,name=plugin_not_started,json=pluginNotStarted,proto3,oneof"`
 }
 
 type WrapperToLauncher_PluginEnded struct {
+	// The plugin ended.
 	PluginEnded *PluginEnded `protobuf:"bytes,5,opt,name=plugin_ended,json=pluginEnded,proto3,oneof"`
 }
 
@@ -2425,7 +2640,7 @@ type WrapperHello struct {
 
 func (x *WrapperHello) Reset() {
 	*x = WrapperHello{}
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[32]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2437,7 +2652,7 @@ func (x *WrapperHello) String() string {
 func (*WrapperHello) ProtoMessage() {}
 
 func (x *WrapperHello) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[32]
+	mi := &file_adam_launcher_v1alpha1_launcher_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2450,7 +2665,7 @@ func (x *WrapperHello) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WrapperHello.ProtoReflect.Descriptor instead.
 func (*WrapperHello) Descriptor() ([]byte, []int) {
-	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{32}
+	return file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *WrapperHello) GetPlugin() string {
@@ -2471,7 +2686,7 @@ var File_adam_launcher_v1alpha1_launcher_proto protoreflect.FileDescriptor
 
 const file_adam_launcher_v1alpha1_launcher_proto_rawDesc = "" +
 	"\n" +
-	"%adam/launcher/v1alpha1/launcher.proto\x12\x16adam.launcher.v1alpha1\x1a\x1cadam/core/v1alpha1/box.proto\x1a\x1fadam/core/v1alpha1/device.proto\x1a!adam/plugin/v1alpha1/plugin.proto\x1a adam/plugin/v1alpha1/start.proto\x1a\x1egoogle/protobuf/duration.proto\"\xb1\x02\n" +
+	"%adam/launcher/v1alpha1/launcher.proto\x12\x16adam.launcher.v1alpha1\x1a\x1cadam/core/v1alpha1/box.proto\x1a\x1fadam/core/v1alpha1/device.proto\x1a!adam/plugin/v1alpha1/plugin.proto\x1a adam/plugin/v1alpha1/start.proto\x1a\x1egoogle/protobuf/duration.proto\"\xf2\x02\n" +
 	"\x0eCoreToLauncher\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12H\n" +
 	"\fstart_plugin\x18\x02 \x01(\v2#.adam.launcher.v1alpha1.StartPluginH\x00R\vstartPlugin\x12B\n" +
@@ -2479,7 +2694,8 @@ const file_adam_launcher_v1alpha1_launcher_proto_rawDesc = "" +
 	"end_plugin\x18\x03 \x01(\v2!.adam.launcher.v1alpha1.EndPluginH\x00R\tendPlugin\x122\n" +
 	"\x04list\x18\x04 \x01(\v2\x1c.adam.launcher.v1alpha1.ListH\x00R\x04list\x12B\n" +
 	"\n" +
-	"check_unit\x18\x05 \x01(\v2!.adam.launcher.v1alpha1.CheckUnitH\x00R\tcheckUnitB\t\n" +
+	"check_unit\x18\x05 \x01(\v2!.adam.launcher.v1alpha1.CheckUnitH\x00R\tcheckUnit\x12?\n" +
+	"\tunit_gone\x18\x06 \x01(\v2 .adam.launcher.v1alpha1.UnitGoneH\x00R\bunitGoneB\t\n" +
 	"\arequest\"\xa6\x03\n" +
 	"\x0eLauncherToCore\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12N\n" +
@@ -2521,7 +2737,9 @@ const file_adam_launcher_v1alpha1_launcher_proto_rawDesc = "" +
 	"\binstance\x18\x02 \x01(\tR\binstance\"R\n" +
 	"\tCheckUnit\x12\x12\n" +
 	"\x04unit\x18\x01 \x01(\tR\x04unit\x121\n" +
-	"\x05reach\x18\x02 \x01(\x0e2\x1b.adam.plugin.v1alpha1.ReachR\x05reach\"?\n" +
+	"\x05reach\x18\x02 \x01(\x0e2\x1b.adam.plugin.v1alpha1.ReachR\x05reach\"\x1e\n" +
+	"\bUnitGone\x12\x12\n" +
+	"\x04unit\x18\x01 \x01(\tR\x04unit\"?\n" +
 	"\vUnitChecked\x12\x18\n" +
 	"\aallowed\x18\x01 \x01(\bR\aallowed\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\"\xbb\x03\n" +
@@ -2579,14 +2797,14 @@ const file_adam_launcher_v1alpha1_launcher_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\v2\x1f.adam.launcher.v1alpha1.BoxNameR\x04name\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\"@\n" +
 	"\tLookAtBox\x123\n" +
-	"\x04name\x18\x01 \x01(\v2\x1f.adam.launcher.v1alpha1.BoxNameR\x04name\"\xb5\x03\n" +
+	"\x04name\x18\x01 \x01(\v2\x1f.adam.launcher.v1alpha1.BoxNameR\x04name\"\xc5\x03\n" +
 	"\bBoxState\x123\n" +
 	"\x04name\x18\x01 \x01(\v2\x1f.adam.launcher.v1alpha1.BoxNameR\x04name\x12>\n" +
 	"\arunning\x18\x02 \x01(\v2\".adam.launcher.v1alpha1.BoxRunningH\x00R\arunning\x126\n" +
 	"\x05ended\x18\x03 \x01(\v2\x1e.adam.core.v1alpha1.ProcessEndH\x00R\x05ended\x12H\n" +
 	"\vnot_started\x18\x04 \x01(\v2%.adam.launcher.v1alpha1.BoxNotStartedH\x00R\n" +
-	"notStarted\x12.\n" +
-	"\x04lost\x18\x05 \x01(\v2\x18.adam.core.v1alpha1.LostH\x00R\x04lost\x12\x1f\n" +
+	"notStarted\x12>\n" +
+	"\awaiting\x18\x05 \x01(\v2\".adam.launcher.v1alpha1.BoxWaitingH\x00R\awaiting\x12\x1f\n" +
 	"\voutput_path\x18\x06 \x01(\tR\n" +
 	"outputPath\x12!\n" +
 	"\foutput_bytes\x18\a \x01(\x04R\voutputBytes\x12#\n" +
@@ -2594,9 +2812,12 @@ const file_adam_launcher_v1alpha1_launcher_proto_rawDesc = "" +
 	"\x03why\x18\t \x01(\tR\x03whyB\a\n" +
 	"\x05state\"\f\n" +
 	"\n" +
-	"BoxRunning\"'\n" +
-	"\rBoxNotStarted\x12\x16\n" +
-	"\x06reason\x18\x01 \x01(\tR\x06reason\"\x8e\x01\n" +
+	"BoxWaiting\"\f\n" +
+	"\n" +
+	"BoxRunning\"f\n" +
+	"\rBoxNotStarted\x12=\n" +
+	"\x05cause\x18\x01 \x01(\x0e2'.adam.launcher.v1alpha1.NotStartedCauseR\x05cause\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"\x8e\x01\n" +
 	"\tSignalBox\x123\n" +
 	"\x04name\x18\x01 \x01(\v2\x1f.adam.launcher.v1alpha1.BoxNameR\x04name\x12\x16\n" +
 	"\x06signal\x18\x02 \x01(\x05R\x06signal\x12\"\n" +
@@ -2627,7 +2848,14 @@ const file_adam_launcher_v1alpha1_launcher_proto_rawDesc = "" +
 	"\amessage\"g\n" +
 	"\fWrapperHello\x12\x16\n" +
 	"\x06plugin\x18\x01 \x01(\tR\x06plugin\x12?\n" +
-	"\arunning\x18\x02 \x01(\v2%.adam.launcher.v1alpha1.RunningPluginR\arunningB\xf7\x01\n" +
+	"\arunning\x18\x02 \x01(\v2%.adam.launcher.v1alpha1.RunningPluginR\arunning*\xce\x01\n" +
+	"\x0fNotStartedCause\x12!\n" +
+	"\x1dNOT_STARTED_CAUSE_UNSPECIFIED\x10\x00\x12\x1b\n" +
+	"\x17NOT_STARTED_CAUSE_ASKED\x10\x01\x12\x1f\n" +
+	"\x1bNOT_STARTED_CAUSE_CANCELLED\x10\x02\x12\x1d\n" +
+	"\x19NOT_STARTED_CAUSE_EXPIRED\x10\x03\x12\x1c\n" +
+	"\x18NOT_STARTED_CAUSE_FOLDER\x10\x04\x12\x1d\n" +
+	"\x19NOT_STARTED_CAUSE_NO_ROOM\x10\x05B\xf7\x01\n" +
 	"\x1acom.adam.launcher.v1alpha1B\rLauncherProtoP\x01ZPgithub.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1;launcherv1alpha1\xa2\x02\x03ALX\xaa\x02\x16Adam.Launcher.V1alpha1\xca\x02\x16Adam\\Launcher\\V1alpha1\xe2\x02\"Adam\\Launcher\\V1alpha1\\GPBMetadata\xea\x02\x18Adam::Launcher::V1alpha1b\x06proto3"
 
 var (
@@ -2642,108 +2870,113 @@ func file_adam_launcher_v1alpha1_launcher_proto_rawDescGZIP() []byte {
 	return file_adam_launcher_v1alpha1_launcher_proto_rawDescData
 }
 
-var file_adam_launcher_v1alpha1_launcher_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
+var file_adam_launcher_v1alpha1_launcher_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_adam_launcher_v1alpha1_launcher_proto_msgTypes = make([]protoimpl.MessageInfo, 36)
 var file_adam_launcher_v1alpha1_launcher_proto_goTypes = []any{
-	(*CoreToLauncher)(nil),      // 0: adam.launcher.v1alpha1.CoreToLauncher
-	(*LauncherToCore)(nil),      // 1: adam.launcher.v1alpha1.LauncherToCore
-	(*StartPlugin)(nil),         // 2: adam.launcher.v1alpha1.StartPlugin
-	(*PluginStarted)(nil),       // 3: adam.launcher.v1alpha1.PluginStarted
-	(*PluginNotStarted)(nil),    // 4: adam.launcher.v1alpha1.PluginNotStarted
-	(*EndPlugin)(nil),           // 5: adam.launcher.v1alpha1.EndPlugin
-	(*PluginEnded)(nil),         // 6: adam.launcher.v1alpha1.PluginEnded
-	(*List)(nil),                // 7: adam.launcher.v1alpha1.List
-	(*Listing)(nil),             // 8: adam.launcher.v1alpha1.Listing
-	(*RunningPlugin)(nil),       // 9: adam.launcher.v1alpha1.RunningPlugin
-	(*CheckUnit)(nil),           // 10: adam.launcher.v1alpha1.CheckUnit
-	(*UnitChecked)(nil),         // 11: adam.launcher.v1alpha1.UnitChecked
-	(*SandboxToLauncher)(nil),   // 12: adam.launcher.v1alpha1.SandboxToLauncher
-	(*LauncherToSandbox)(nil),   // 13: adam.launcher.v1alpha1.LauncherToSandbox
-	(*GetUnit)(nil),             // 14: adam.launcher.v1alpha1.GetUnit
-	(*Unit)(nil),                // 15: adam.launcher.v1alpha1.Unit
-	(*BoxName)(nil),             // 16: adam.launcher.v1alpha1.BoxName
-	(*OpenBox)(nil),             // 17: adam.launcher.v1alpha1.OpenBox
-	(*BoxOpened)(nil),           // 18: adam.launcher.v1alpha1.BoxOpened
-	(*BoxExists)(nil),           // 19: adam.launcher.v1alpha1.BoxExists
-	(*BoxNotOpened)(nil),        // 20: adam.launcher.v1alpha1.BoxNotOpened
-	(*LookAtBox)(nil),           // 21: adam.launcher.v1alpha1.LookAtBox
-	(*BoxState)(nil),            // 22: adam.launcher.v1alpha1.BoxState
-	(*BoxRunning)(nil),          // 23: adam.launcher.v1alpha1.BoxRunning
-	(*BoxNotStarted)(nil),       // 24: adam.launcher.v1alpha1.BoxNotStarted
-	(*SignalBox)(nil),           // 25: adam.launcher.v1alpha1.SignalBox
-	(*ForgetBox)(nil),           // 26: adam.launcher.v1alpha1.ForgetBox
-	(*BoxForgotten)(nil),        // 27: adam.launcher.v1alpha1.BoxForgotten
-	(*ListBoxes)(nil),           // 28: adam.launcher.v1alpha1.ListBoxes
-	(*BoxListing)(nil),          // 29: adam.launcher.v1alpha1.BoxListing
-	(*LauncherToWrapper)(nil),   // 30: adam.launcher.v1alpha1.LauncherToWrapper
-	(*WrapperToLauncher)(nil),   // 31: adam.launcher.v1alpha1.WrapperToLauncher
-	(*WrapperHello)(nil),        // 32: adam.launcher.v1alpha1.WrapperHello
-	nil,                         // 33: adam.launcher.v1alpha1.OpenBox.EnvironmentEntry
-	(*v1alpha1.Program)(nil),    // 34: adam.core.v1alpha1.Program
-	(*v1alpha11.StartInfo)(nil), // 35: adam.plugin.v1alpha1.StartInfo
-	(*v1alpha1.Box)(nil),        // 36: adam.core.v1alpha1.Box
-	(*v1alpha1.ProcessEnd)(nil), // 37: adam.core.v1alpha1.ProcessEnd
-	(v1alpha11.Reach)(0),        // 38: adam.plugin.v1alpha1.Reach
-	(*v1alpha1.Identity)(nil),   // 39: adam.core.v1alpha1.Identity
-	(*durationpb.Duration)(nil), // 40: google.protobuf.Duration
-	(*v1alpha1.Lost)(nil),       // 41: adam.core.v1alpha1.Lost
+	(NotStartedCause)(0),        // 0: adam.launcher.v1alpha1.NotStartedCause
+	(*CoreToLauncher)(nil),      // 1: adam.launcher.v1alpha1.CoreToLauncher
+	(*LauncherToCore)(nil),      // 2: adam.launcher.v1alpha1.LauncherToCore
+	(*StartPlugin)(nil),         // 3: adam.launcher.v1alpha1.StartPlugin
+	(*PluginStarted)(nil),       // 4: adam.launcher.v1alpha1.PluginStarted
+	(*PluginNotStarted)(nil),    // 5: adam.launcher.v1alpha1.PluginNotStarted
+	(*EndPlugin)(nil),           // 6: adam.launcher.v1alpha1.EndPlugin
+	(*PluginEnded)(nil),         // 7: adam.launcher.v1alpha1.PluginEnded
+	(*List)(nil),                // 8: adam.launcher.v1alpha1.List
+	(*Listing)(nil),             // 9: adam.launcher.v1alpha1.Listing
+	(*RunningPlugin)(nil),       // 10: adam.launcher.v1alpha1.RunningPlugin
+	(*CheckUnit)(nil),           // 11: adam.launcher.v1alpha1.CheckUnit
+	(*UnitGone)(nil),            // 12: adam.launcher.v1alpha1.UnitGone
+	(*UnitChecked)(nil),         // 13: adam.launcher.v1alpha1.UnitChecked
+	(*SandboxToLauncher)(nil),   // 14: adam.launcher.v1alpha1.SandboxToLauncher
+	(*LauncherToSandbox)(nil),   // 15: adam.launcher.v1alpha1.LauncherToSandbox
+	(*GetUnit)(nil),             // 16: adam.launcher.v1alpha1.GetUnit
+	(*Unit)(nil),                // 17: adam.launcher.v1alpha1.Unit
+	(*BoxName)(nil),             // 18: adam.launcher.v1alpha1.BoxName
+	(*OpenBox)(nil),             // 19: adam.launcher.v1alpha1.OpenBox
+	(*BoxOpened)(nil),           // 20: adam.launcher.v1alpha1.BoxOpened
+	(*BoxExists)(nil),           // 21: adam.launcher.v1alpha1.BoxExists
+	(*BoxNotOpened)(nil),        // 22: adam.launcher.v1alpha1.BoxNotOpened
+	(*LookAtBox)(nil),           // 23: adam.launcher.v1alpha1.LookAtBox
+	(*BoxState)(nil),            // 24: adam.launcher.v1alpha1.BoxState
+	(*BoxWaiting)(nil),          // 25: adam.launcher.v1alpha1.BoxWaiting
+	(*BoxRunning)(nil),          // 26: adam.launcher.v1alpha1.BoxRunning
+	(*BoxNotStarted)(nil),       // 27: adam.launcher.v1alpha1.BoxNotStarted
+	(*SignalBox)(nil),           // 28: adam.launcher.v1alpha1.SignalBox
+	(*ForgetBox)(nil),           // 29: adam.launcher.v1alpha1.ForgetBox
+	(*BoxForgotten)(nil),        // 30: adam.launcher.v1alpha1.BoxForgotten
+	(*ListBoxes)(nil),           // 31: adam.launcher.v1alpha1.ListBoxes
+	(*BoxListing)(nil),          // 32: adam.launcher.v1alpha1.BoxListing
+	(*LauncherToWrapper)(nil),   // 33: adam.launcher.v1alpha1.LauncherToWrapper
+	(*WrapperToLauncher)(nil),   // 34: adam.launcher.v1alpha1.WrapperToLauncher
+	(*WrapperHello)(nil),        // 35: adam.launcher.v1alpha1.WrapperHello
+	nil,                         // 36: adam.launcher.v1alpha1.OpenBox.EnvironmentEntry
+	(*v1alpha1.Program)(nil),    // 37: adam.core.v1alpha1.Program
+	(*v1alpha11.StartInfo)(nil), // 38: adam.plugin.v1alpha1.StartInfo
+	(*v1alpha1.Box)(nil),        // 39: adam.core.v1alpha1.Box
+	(*v1alpha1.ProcessEnd)(nil), // 40: adam.core.v1alpha1.ProcessEnd
+	(v1alpha11.Reach)(0),        // 41: adam.plugin.v1alpha1.Reach
+	(*v1alpha1.Identity)(nil),   // 42: adam.core.v1alpha1.Identity
+	(*durationpb.Duration)(nil), // 43: google.protobuf.Duration
 }
 var file_adam_launcher_v1alpha1_launcher_proto_depIdxs = []int32{
-	2,  // 0: adam.launcher.v1alpha1.CoreToLauncher.start_plugin:type_name -> adam.launcher.v1alpha1.StartPlugin
-	5,  // 1: adam.launcher.v1alpha1.CoreToLauncher.end_plugin:type_name -> adam.launcher.v1alpha1.EndPlugin
-	7,  // 2: adam.launcher.v1alpha1.CoreToLauncher.list:type_name -> adam.launcher.v1alpha1.List
-	10, // 3: adam.launcher.v1alpha1.CoreToLauncher.check_unit:type_name -> adam.launcher.v1alpha1.CheckUnit
-	3,  // 4: adam.launcher.v1alpha1.LauncherToCore.plugin_started:type_name -> adam.launcher.v1alpha1.PluginStarted
-	4,  // 5: adam.launcher.v1alpha1.LauncherToCore.plugin_not_started:type_name -> adam.launcher.v1alpha1.PluginNotStarted
-	6,  // 6: adam.launcher.v1alpha1.LauncherToCore.plugin_ended:type_name -> adam.launcher.v1alpha1.PluginEnded
-	8,  // 7: adam.launcher.v1alpha1.LauncherToCore.listing:type_name -> adam.launcher.v1alpha1.Listing
-	11, // 8: adam.launcher.v1alpha1.LauncherToCore.unit_checked:type_name -> adam.launcher.v1alpha1.UnitChecked
-	34, // 9: adam.launcher.v1alpha1.StartPlugin.program:type_name -> adam.core.v1alpha1.Program
-	35, // 10: adam.launcher.v1alpha1.StartPlugin.info:type_name -> adam.plugin.v1alpha1.StartInfo
-	36, // 11: adam.launcher.v1alpha1.StartPlugin.box:type_name -> adam.core.v1alpha1.Box
-	36, // 12: adam.launcher.v1alpha1.StartPlugin.command_box:type_name -> adam.core.v1alpha1.Box
-	37, // 13: adam.launcher.v1alpha1.PluginEnded.end:type_name -> adam.core.v1alpha1.ProcessEnd
-	9,  // 14: adam.launcher.v1alpha1.Listing.plugins:type_name -> adam.launcher.v1alpha1.RunningPlugin
-	38, // 15: adam.launcher.v1alpha1.CheckUnit.reach:type_name -> adam.plugin.v1alpha1.Reach
-	14, // 16: adam.launcher.v1alpha1.SandboxToLauncher.get_unit:type_name -> adam.launcher.v1alpha1.GetUnit
-	17, // 17: adam.launcher.v1alpha1.SandboxToLauncher.open_box:type_name -> adam.launcher.v1alpha1.OpenBox
-	21, // 18: adam.launcher.v1alpha1.SandboxToLauncher.look_at_box:type_name -> adam.launcher.v1alpha1.LookAtBox
-	25, // 19: adam.launcher.v1alpha1.SandboxToLauncher.signal_box:type_name -> adam.launcher.v1alpha1.SignalBox
-	26, // 20: adam.launcher.v1alpha1.SandboxToLauncher.forget_box:type_name -> adam.launcher.v1alpha1.ForgetBox
-	28, // 21: adam.launcher.v1alpha1.SandboxToLauncher.list_boxes:type_name -> adam.launcher.v1alpha1.ListBoxes
-	15, // 22: adam.launcher.v1alpha1.LauncherToSandbox.unit:type_name -> adam.launcher.v1alpha1.Unit
-	18, // 23: adam.launcher.v1alpha1.LauncherToSandbox.box_opened:type_name -> adam.launcher.v1alpha1.BoxOpened
-	19, // 24: adam.launcher.v1alpha1.LauncherToSandbox.box_exists:type_name -> adam.launcher.v1alpha1.BoxExists
-	20, // 25: adam.launcher.v1alpha1.LauncherToSandbox.box_not_opened:type_name -> adam.launcher.v1alpha1.BoxNotOpened
-	22, // 26: adam.launcher.v1alpha1.LauncherToSandbox.box_state:type_name -> adam.launcher.v1alpha1.BoxState
-	27, // 27: adam.launcher.v1alpha1.LauncherToSandbox.box_forgotten:type_name -> adam.launcher.v1alpha1.BoxForgotten
-	29, // 28: adam.launcher.v1alpha1.LauncherToSandbox.box_listing:type_name -> adam.launcher.v1alpha1.BoxListing
-	39, // 29: adam.launcher.v1alpha1.Unit.identity:type_name -> adam.core.v1alpha1.Identity
-	16, // 30: adam.launcher.v1alpha1.OpenBox.name:type_name -> adam.launcher.v1alpha1.BoxName
-	33, // 31: adam.launcher.v1alpha1.OpenBox.environment:type_name -> adam.launcher.v1alpha1.OpenBox.EnvironmentEntry
-	40, // 32: adam.launcher.v1alpha1.OpenBox.start_within:type_name -> google.protobuf.Duration
-	16, // 33: adam.launcher.v1alpha1.BoxOpened.name:type_name -> adam.launcher.v1alpha1.BoxName
-	16, // 34: adam.launcher.v1alpha1.BoxExists.name:type_name -> adam.launcher.v1alpha1.BoxName
-	16, // 35: adam.launcher.v1alpha1.BoxNotOpened.name:type_name -> adam.launcher.v1alpha1.BoxName
-	16, // 36: adam.launcher.v1alpha1.LookAtBox.name:type_name -> adam.launcher.v1alpha1.BoxName
-	16, // 37: adam.launcher.v1alpha1.BoxState.name:type_name -> adam.launcher.v1alpha1.BoxName
-	23, // 38: adam.launcher.v1alpha1.BoxState.running:type_name -> adam.launcher.v1alpha1.BoxRunning
-	37, // 39: adam.launcher.v1alpha1.BoxState.ended:type_name -> adam.core.v1alpha1.ProcessEnd
-	24, // 40: adam.launcher.v1alpha1.BoxState.not_started:type_name -> adam.launcher.v1alpha1.BoxNotStarted
-	41, // 41: adam.launcher.v1alpha1.BoxState.lost:type_name -> adam.core.v1alpha1.Lost
-	16, // 42: adam.launcher.v1alpha1.SignalBox.name:type_name -> adam.launcher.v1alpha1.BoxName
-	22, // 43: adam.launcher.v1alpha1.BoxListing.boxes:type_name -> adam.launcher.v1alpha1.BoxState
-	2,  // 44: adam.launcher.v1alpha1.LauncherToWrapper.start_plugin:type_name -> adam.launcher.v1alpha1.StartPlugin
-	5,  // 45: adam.launcher.v1alpha1.LauncherToWrapper.end_plugin:type_name -> adam.launcher.v1alpha1.EndPlugin
-	32, // 46: adam.launcher.v1alpha1.WrapperToLauncher.hello:type_name -> adam.launcher.v1alpha1.WrapperHello
-	3,  // 47: adam.launcher.v1alpha1.WrapperToLauncher.plugin_started:type_name -> adam.launcher.v1alpha1.PluginStarted
-	4,  // 48: adam.launcher.v1alpha1.WrapperToLauncher.plugin_not_started:type_name -> adam.launcher.v1alpha1.PluginNotStarted
-	6,  // 49: adam.launcher.v1alpha1.WrapperToLauncher.plugin_ended:type_name -> adam.launcher.v1alpha1.PluginEnded
-	9,  // 50: adam.launcher.v1alpha1.WrapperHello.running:type_name -> adam.launcher.v1alpha1.RunningPlugin
-	51, // [51:51] is the sub-list for method output_type
-	51, // [51:51] is the sub-list for method input_type
-	51, // [51:51] is the sub-list for extension type_name
-	51, // [51:51] is the sub-list for extension extendee
-	0,  // [0:51] is the sub-list for field type_name
+	3,  // 0: adam.launcher.v1alpha1.CoreToLauncher.start_plugin:type_name -> adam.launcher.v1alpha1.StartPlugin
+	6,  // 1: adam.launcher.v1alpha1.CoreToLauncher.end_plugin:type_name -> adam.launcher.v1alpha1.EndPlugin
+	8,  // 2: adam.launcher.v1alpha1.CoreToLauncher.list:type_name -> adam.launcher.v1alpha1.List
+	11, // 3: adam.launcher.v1alpha1.CoreToLauncher.check_unit:type_name -> adam.launcher.v1alpha1.CheckUnit
+	12, // 4: adam.launcher.v1alpha1.CoreToLauncher.unit_gone:type_name -> adam.launcher.v1alpha1.UnitGone
+	4,  // 5: adam.launcher.v1alpha1.LauncherToCore.plugin_started:type_name -> adam.launcher.v1alpha1.PluginStarted
+	5,  // 6: adam.launcher.v1alpha1.LauncherToCore.plugin_not_started:type_name -> adam.launcher.v1alpha1.PluginNotStarted
+	7,  // 7: adam.launcher.v1alpha1.LauncherToCore.plugin_ended:type_name -> adam.launcher.v1alpha1.PluginEnded
+	9,  // 8: adam.launcher.v1alpha1.LauncherToCore.listing:type_name -> adam.launcher.v1alpha1.Listing
+	13, // 9: adam.launcher.v1alpha1.LauncherToCore.unit_checked:type_name -> adam.launcher.v1alpha1.UnitChecked
+	37, // 10: adam.launcher.v1alpha1.StartPlugin.program:type_name -> adam.core.v1alpha1.Program
+	38, // 11: adam.launcher.v1alpha1.StartPlugin.info:type_name -> adam.plugin.v1alpha1.StartInfo
+	39, // 12: adam.launcher.v1alpha1.StartPlugin.box:type_name -> adam.core.v1alpha1.Box
+	39, // 13: adam.launcher.v1alpha1.StartPlugin.command_box:type_name -> adam.core.v1alpha1.Box
+	40, // 14: adam.launcher.v1alpha1.PluginEnded.end:type_name -> adam.core.v1alpha1.ProcessEnd
+	10, // 15: adam.launcher.v1alpha1.Listing.plugins:type_name -> adam.launcher.v1alpha1.RunningPlugin
+	41, // 16: adam.launcher.v1alpha1.CheckUnit.reach:type_name -> adam.plugin.v1alpha1.Reach
+	16, // 17: adam.launcher.v1alpha1.SandboxToLauncher.get_unit:type_name -> adam.launcher.v1alpha1.GetUnit
+	19, // 18: adam.launcher.v1alpha1.SandboxToLauncher.open_box:type_name -> adam.launcher.v1alpha1.OpenBox
+	23, // 19: adam.launcher.v1alpha1.SandboxToLauncher.look_at_box:type_name -> adam.launcher.v1alpha1.LookAtBox
+	28, // 20: adam.launcher.v1alpha1.SandboxToLauncher.signal_box:type_name -> adam.launcher.v1alpha1.SignalBox
+	29, // 21: adam.launcher.v1alpha1.SandboxToLauncher.forget_box:type_name -> adam.launcher.v1alpha1.ForgetBox
+	31, // 22: adam.launcher.v1alpha1.SandboxToLauncher.list_boxes:type_name -> adam.launcher.v1alpha1.ListBoxes
+	17, // 23: adam.launcher.v1alpha1.LauncherToSandbox.unit:type_name -> adam.launcher.v1alpha1.Unit
+	20, // 24: adam.launcher.v1alpha1.LauncherToSandbox.box_opened:type_name -> adam.launcher.v1alpha1.BoxOpened
+	21, // 25: adam.launcher.v1alpha1.LauncherToSandbox.box_exists:type_name -> adam.launcher.v1alpha1.BoxExists
+	22, // 26: adam.launcher.v1alpha1.LauncherToSandbox.box_not_opened:type_name -> adam.launcher.v1alpha1.BoxNotOpened
+	24, // 27: adam.launcher.v1alpha1.LauncherToSandbox.box_state:type_name -> adam.launcher.v1alpha1.BoxState
+	30, // 28: adam.launcher.v1alpha1.LauncherToSandbox.box_forgotten:type_name -> adam.launcher.v1alpha1.BoxForgotten
+	32, // 29: adam.launcher.v1alpha1.LauncherToSandbox.box_listing:type_name -> adam.launcher.v1alpha1.BoxListing
+	42, // 30: adam.launcher.v1alpha1.Unit.identity:type_name -> adam.core.v1alpha1.Identity
+	18, // 31: adam.launcher.v1alpha1.OpenBox.name:type_name -> adam.launcher.v1alpha1.BoxName
+	36, // 32: adam.launcher.v1alpha1.OpenBox.environment:type_name -> adam.launcher.v1alpha1.OpenBox.EnvironmentEntry
+	43, // 33: adam.launcher.v1alpha1.OpenBox.start_within:type_name -> google.protobuf.Duration
+	18, // 34: adam.launcher.v1alpha1.BoxOpened.name:type_name -> adam.launcher.v1alpha1.BoxName
+	18, // 35: adam.launcher.v1alpha1.BoxExists.name:type_name -> adam.launcher.v1alpha1.BoxName
+	18, // 36: adam.launcher.v1alpha1.BoxNotOpened.name:type_name -> adam.launcher.v1alpha1.BoxName
+	18, // 37: adam.launcher.v1alpha1.LookAtBox.name:type_name -> adam.launcher.v1alpha1.BoxName
+	18, // 38: adam.launcher.v1alpha1.BoxState.name:type_name -> adam.launcher.v1alpha1.BoxName
+	26, // 39: adam.launcher.v1alpha1.BoxState.running:type_name -> adam.launcher.v1alpha1.BoxRunning
+	40, // 40: adam.launcher.v1alpha1.BoxState.ended:type_name -> adam.core.v1alpha1.ProcessEnd
+	27, // 41: adam.launcher.v1alpha1.BoxState.not_started:type_name -> adam.launcher.v1alpha1.BoxNotStarted
+	25, // 42: adam.launcher.v1alpha1.BoxState.waiting:type_name -> adam.launcher.v1alpha1.BoxWaiting
+	0,  // 43: adam.launcher.v1alpha1.BoxNotStarted.cause:type_name -> adam.launcher.v1alpha1.NotStartedCause
+	18, // 44: adam.launcher.v1alpha1.SignalBox.name:type_name -> adam.launcher.v1alpha1.BoxName
+	24, // 45: adam.launcher.v1alpha1.BoxListing.boxes:type_name -> adam.launcher.v1alpha1.BoxState
+	3,  // 46: adam.launcher.v1alpha1.LauncherToWrapper.start_plugin:type_name -> adam.launcher.v1alpha1.StartPlugin
+	6,  // 47: adam.launcher.v1alpha1.LauncherToWrapper.end_plugin:type_name -> adam.launcher.v1alpha1.EndPlugin
+	35, // 48: adam.launcher.v1alpha1.WrapperToLauncher.hello:type_name -> adam.launcher.v1alpha1.WrapperHello
+	4,  // 49: adam.launcher.v1alpha1.WrapperToLauncher.plugin_started:type_name -> adam.launcher.v1alpha1.PluginStarted
+	5,  // 50: adam.launcher.v1alpha1.WrapperToLauncher.plugin_not_started:type_name -> adam.launcher.v1alpha1.PluginNotStarted
+	7,  // 51: adam.launcher.v1alpha1.WrapperToLauncher.plugin_ended:type_name -> adam.launcher.v1alpha1.PluginEnded
+	10, // 52: adam.launcher.v1alpha1.WrapperHello.running:type_name -> adam.launcher.v1alpha1.RunningPlugin
+	53, // [53:53] is the sub-list for method output_type
+	53, // [53:53] is the sub-list for method input_type
+	53, // [53:53] is the sub-list for extension type_name
+	53, // [53:53] is the sub-list for extension extendee
+	0,  // [0:53] is the sub-list for field type_name
 }
 
 func init() { file_adam_launcher_v1alpha1_launcher_proto_init() }
@@ -2756,6 +2989,7 @@ func file_adam_launcher_v1alpha1_launcher_proto_init() {
 		(*CoreToLauncher_EndPlugin)(nil),
 		(*CoreToLauncher_List)(nil),
 		(*CoreToLauncher_CheckUnit)(nil),
+		(*CoreToLauncher_UnitGone)(nil),
 	}
 	file_adam_launcher_v1alpha1_launcher_proto_msgTypes[1].OneofWrappers = []any{
 		(*LauncherToCore_PluginStarted)(nil),
@@ -2764,7 +2998,7 @@ func file_adam_launcher_v1alpha1_launcher_proto_init() {
 		(*LauncherToCore_Listing)(nil),
 		(*LauncherToCore_UnitChecked)(nil),
 	}
-	file_adam_launcher_v1alpha1_launcher_proto_msgTypes[12].OneofWrappers = []any{
+	file_adam_launcher_v1alpha1_launcher_proto_msgTypes[13].OneofWrappers = []any{
 		(*SandboxToLauncher_GetUnit)(nil),
 		(*SandboxToLauncher_OpenBox)(nil),
 		(*SandboxToLauncher_LookAtBox)(nil),
@@ -2772,7 +3006,7 @@ func file_adam_launcher_v1alpha1_launcher_proto_init() {
 		(*SandboxToLauncher_ForgetBox)(nil),
 		(*SandboxToLauncher_ListBoxes)(nil),
 	}
-	file_adam_launcher_v1alpha1_launcher_proto_msgTypes[13].OneofWrappers = []any{
+	file_adam_launcher_v1alpha1_launcher_proto_msgTypes[14].OneofWrappers = []any{
 		(*LauncherToSandbox_Unit)(nil),
 		(*LauncherToSandbox_BoxOpened)(nil),
 		(*LauncherToSandbox_BoxExists)(nil),
@@ -2781,17 +3015,17 @@ func file_adam_launcher_v1alpha1_launcher_proto_init() {
 		(*LauncherToSandbox_BoxForgotten)(nil),
 		(*LauncherToSandbox_BoxListing)(nil),
 	}
-	file_adam_launcher_v1alpha1_launcher_proto_msgTypes[22].OneofWrappers = []any{
+	file_adam_launcher_v1alpha1_launcher_proto_msgTypes[23].OneofWrappers = []any{
 		(*BoxState_Running)(nil),
 		(*BoxState_Ended)(nil),
 		(*BoxState_NotStarted)(nil),
-		(*BoxState_Lost)(nil),
+		(*BoxState_Waiting)(nil),
 	}
-	file_adam_launcher_v1alpha1_launcher_proto_msgTypes[30].OneofWrappers = []any{
+	file_adam_launcher_v1alpha1_launcher_proto_msgTypes[32].OneofWrappers = []any{
 		(*LauncherToWrapper_StartPlugin)(nil),
 		(*LauncherToWrapper_EndPlugin)(nil),
 	}
-	file_adam_launcher_v1alpha1_launcher_proto_msgTypes[31].OneofWrappers = []any{
+	file_adam_launcher_v1alpha1_launcher_proto_msgTypes[33].OneofWrappers = []any{
 		(*WrapperToLauncher_Hello)(nil),
 		(*WrapperToLauncher_PluginStarted)(nil),
 		(*WrapperToLauncher_PluginNotStarted)(nil),
@@ -2802,13 +3036,14 @@ func file_adam_launcher_v1alpha1_launcher_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_launcher_v1alpha1_launcher_proto_rawDesc), len(file_adam_launcher_v1alpha1_launcher_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   34,
+			NumEnums:      1,
+			NumMessages:   36,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
 		GoTypes:           file_adam_launcher_v1alpha1_launcher_proto_goTypes,
 		DependencyIndexes: file_adam_launcher_v1alpha1_launcher_proto_depIdxs,
+		EnumInfos:         file_adam_launcher_v1alpha1_launcher_proto_enumTypes,
 		MessageInfos:      file_adam_launcher_v1alpha1_launcher_proto_msgTypes,
 	}.Build()
 	File_adam_launcher_v1alpha1_launcher_proto = out.File

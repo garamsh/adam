@@ -146,12 +146,13 @@ func (x *Say) GetAnswers() []uint64 {
 	return nil
 }
 
-// What the host said. It reaches the brain as an input, not as a stream, so that none is lost.
+// What the host said. It reaches the brain as an input, not as a stream, so that none is lost. The
+// core refuses one over the limits below, since it has to fit into a frame again at each start.
 type Heard struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The text. May be empty when there is data.
+	// The text, at most 1 MiB. May be empty when there is data.
 	Text string `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
-	// Data beside the text.
+	// Data beside the text, at most 64.
 	Attachments   []*Attachment `protobuf:"bytes,2,rep,name=attachments,proto3" json:"attachments,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -204,9 +205,9 @@ func (x *Heard) GetAttachments() []*Attachment {
 // A piece of data beside a text.
 type Attachment struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// IANA media type.
+	// IANA media type, at most 256 bytes.
 	MediaType string `protobuf:"bytes,1,opt,name=media_type,json=mediaType,proto3" json:"media_type,omitempty"`
-	// A name to show.
+	// A name to show, at most 256 bytes.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// The data. All attachments of an input together are at most 8 MiB.
 	Data          []byte `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`

@@ -28,7 +28,9 @@ A **box** is something we close: nothing in it reaches a network except through 
 
 ### What a plugin's box holds
 
-A plugin's box holds only what the launcher put there: the core's sockets, at most one gateway socket, and the local endpoints its spec names, such as MICA's socket for the MICA connection or a USB device. The box of a brain that calls a model API also holds [that API's key](#the-key-of-a-model-api). There is one more exception: the PC sandbox connection's box also holds the [launcher](plugins.md#launcher)'s socket, and the launcher opens only boxes and files that the spec names. The launcher puts MICA's socket into the MICA connection's box. A plugin has no network and no path to another plugin, which is claimed for a PC only until the cluster's tests pass.
+Every box has the machine's programs and libraries, read-only: `/usr` with `/bin`, `/sbin` and `/lib*`, and of `/etc` only what programs need to start, with a `passwd` of its own that names one user, `agent`. It has a `/proc` of its own processes, a small `/dev`, and an empty `/tmp`.
+
+Beside that, a plugin's box holds only what the launcher put there: the core's sockets, at most one gateway socket, and the local endpoints its spec names, such as MICA's socket for the MICA connection or a USB device. The box of a brain that calls a model API also holds [that API's key](#the-key-of-a-model-api). There is one more exception: the PC sandbox connection's box also holds the [launcher](plugins.md#launcher)'s socket, and the launcher opens only boxes and files that the spec names. The folders of the commands are in the PC sandbox connection's box too, at the same places, since `files` works on them. The launcher puts MICA's socket into the MICA connection's box. No box holds [the body's folder](plugins.md#the-bodys-folder). A plugin has no network and no path to another plugin, which is claimed for a PC only until the cluster's tests pass.
 
 ### One process for each product on a machine
 
@@ -43,6 +45,19 @@ No key is in a body, plugin or computer: the box's sluice puts it in. There are 
 - the [key of a model API](#the-key-of-a-model-api), which its brain plugin holds;
 - the [subscription login](computers.md#two-kinds-of-computer);
 - a key inside a raw TCP protocol (ADB, SSH, MQTT), which sits in its connection, since a tunnel cannot put it in.
+
+### A secret that is used and not held
+
+The key of a tool server, a token for a MICA computer over a network, or one that a command needs, such as for a Git host. The body's spec names it for a box and never holds its value.
+
+- **In the spec**, beside the hosts of a box: the secret's name, the hosts it is used for, and a placeholder. The process gets the placeholder, which is not secret, and sends it in the value of a header.
+- **On a PC the launcher puts it into sluice's table** for that box, sealed. It gets the value under the name from whoever started it, as it gets a brain's key. The value is read once: for a new one the launcher is started again. In a cluster the host that makes the Pod puts it into the node's sluice, and keeps one that expires fresh there.
+- **sluice puts the value in the place of the placeholder** only in a request to one of those hosts, over TLS that it verified, and refuses the request when it goes anywhere else.
+- **TLS.** To do that, sluice opens the TLS of these hosts, with a CA that it makes for each box. The launcher asks sluice for it and puts it into the box at `/run/adam/ca.pem`, together with the machine's roots; [variables](plugins.md#what-a-process-is-started-with) point the usual programs to it. In a cluster the host mounts the file and the wrapper is told where it is. A plugin can do without: it sends the gateway an `http://` address in absolute form, and sluice carries it on over TLS.
+- **What does not pass.** Such a request is HTTP/1.1, one for each connection, and cannot become a WebSocket. The calls the MICA connection uses in v0.1.0 are plain requests, `exec` with an answer that flows, so they pass. A host whose certificate comes from a CA of its own needs that CA in the roots of the machine sluice runs on.
+- A brain's box has none: its one key is [the model API's](#the-key-of-a-model-api).
+
+This was read in sluice's `docs/architecture/egress.md` and `docs/operations/egress-gateway.md` at commit `546f0461c56ad92ab2c2690def6ffda2d0074bed`, and MICA's calls in the [node API v1](https://github.com/garamsh/garam/blob/3b7f69973ab75d25e3218a711921522e03526c31/specs/sandbox-capabilities/node-api.md). It has not been tried.
 
 ### The key of a model API
 

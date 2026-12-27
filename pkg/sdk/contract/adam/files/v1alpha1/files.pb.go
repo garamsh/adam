@@ -660,7 +660,7 @@ func (x *List) GetPath() string {
 // In End.detail of a `list`.
 type ListEnd struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Sorted by path, at most 10,000.
+	// Sorted by path, at most 10,000 and together at most 8 MiB.
 	Entries []*Entry `protobuf:"bytes,1,rep,name=entries,proto3" json:"entries,omitempty"`
 	// There are more.
 	Cut           bool `protobuf:"varint,2,opt,name=cut,proto3" json:"cut,omitempty"`
@@ -834,7 +834,7 @@ func (x *Search) GetPattern() string {
 // In End.detail of a `search`.
 type SearchEnd struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Relative to the folder searched, sorted, at most 10,000.
+	// Relative to the folder searched, sorted, at most 10,000 and together at most 8 MiB.
 	Paths []string `protobuf:"bytes,1,rep,name=paths,proto3" json:"paths,omitempty"`
 	// There are more.
 	Cut           bool `protobuf:"varint,2,opt,name=cut,proto3" json:"cut,omitempty"`

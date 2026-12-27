@@ -30,8 +30,10 @@ message ToolList {
     name: "tools"
     delivery: DELIVERY_CLASS_STATE
   };
-  // Sorted by name.
+  // Sorted by name, together at most 8 MiB.
   repeated Tool tools = 1;
+  // Tools at the end of the server's list that are left out because there is no room.
+  uint32 left_out = 2;
 }
 
 // One tool of the server.
@@ -68,9 +70,9 @@ message Call {
 
 // In End.detail: the server answered, an error of the tool included.
 message CallEnd {
-  // The parts of the answer in their order, together at most 8 MiB.
+  // The parts of the answer in their order. With `structured` at most 8 MiB.
   repeated Part parts = 1;
-  // The answer as a JSON value, where the server gave one.
+  // The answer as a JSON value, where the server gave one. Whole or, when there is no room, empty.
   string structured = 2;
   // The tool says that it failed.
   bool is_error = 3;
