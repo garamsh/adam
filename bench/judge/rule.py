@@ -74,7 +74,6 @@ KIND_LIMIT_PERCENT = 30
 LIMITED_PERCENT = 50
 COST_LIMIT = 1.10
 COST_BOUND = 1.20
-TIME_LIMIT = 1.5
 RATIO_FLOOR, RATIO_CEILING = 0.25, 4.0
 CLAUDE_RATE_LOW, CLAUDE_RATE_HIGH = 0.50, 0.90
 PLACE_FAILURE_LIMIT = 0.05
@@ -108,7 +107,12 @@ class TaskRuns:
 
 @dataclass(frozen=True)
 class Measures:
-    """Success is Adam's rate less Claude Code's; cost and time are ratios."""
+    """Success is Adam's rate less Claude Code's; cost and time are ratios.
+
+    The times are reported for reference and no part of the rule reads them: the runs
+    are timed on a machine that does other work too. Each agent's seconds are the middle
+    of its tasks' middle times.
+    """
 
     tasks: int
     success: float
@@ -120,6 +124,8 @@ class Measures:
     log_cost_error: float
     cost_for_each_done: float | None
     time: float
+    adam_seconds: float
+    claude_seconds: float
 
     @property
     def cost(self) -> float:
@@ -197,6 +203,8 @@ def measure(tasks: Sequence[TaskRuns], runs: int) -> Measures:
         log_cost_error=log_cost_error,
         cost_for_each_done=cost_for_each_done(tasks),
         time=median(median(t.adam.seconds) / median(t.claude.seconds) for t in tasks),
+        adam_seconds=median(median(task.adam.seconds) for task in tasks),
+        claude_seconds=median(median(task.claude.seconds) for task in tasks),
     )
 
 
@@ -249,7 +257,6 @@ def broken_rules(measures: Measures, rule: Rule, attempt: int) -> list[str]:
         "bound of the cost": cost_bound(measures, rule, attempt) < COST_BOUND,
         "cost for each task done": measures.cost_for_each_done is not None
         and measures.cost_for_each_done <= COST_LIMIT,
-        "time": measures.time <= TIME_LIMIT,
     }
     return [name for name, held in holds.items() if not held]
 

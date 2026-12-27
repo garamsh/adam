@@ -67,9 +67,10 @@ Fifteen more tasks, at least one of each kind, are for practice. The brain's pro
 | Cost ratio of a task | the mean cost of Adam's runs of the task / the mean cost of Claude Code's. Failed runs are in it, with all they spent; one stopped at a limit counts what it had spent by then |
 | Cost ratio over all tasks | the geometric mean of the ratios, so that no dear task outweighs the others. A ratio below 0.25 counts as 0.25 and one above 4 as 4, so that one very cheap failure does not pull it down |
 | Cost for each task done | the cost of all runs, failed ones too / the number of right runs |
-| Time | from the instruction to the agent's last answer; for each task the middle value of its runs |
+| Time, for reference only | from the instruction to the agent's last answer; for each task the middle value of its runs. Reported for each agent, the middle of the tasks, and as the middle of the tasks' ratios |
 | To explain a difference | model calls, tokens of each sort, share read from the cache, summaries, retries, tool errors |
 
+- **No rule reads the time**, since the runs are timed on a PC that does other work too. A run stopped at its time limit is still a failure.
 - **Cost comes from tokens and one price table**, OpenRouter's public one of the day, the same for both agents. It is worked out call by call, because a [long request costs more for each token](evidence/comparison-size.md#the-model-and-its-price). The tokens are the sorts the API reports: input, written to the cache, read from it, and output. Writing for an hour costs more than writing for five minutes, so both agents write for five minutes only. Every call counts, also a helper model's.
 - **Both run with an API key, never with a subscription login.** Each agent has a key of its own, and the sum is checked against the provider's usage report. A gap above 2% is explained before the result counts.
 - A failed run that gave up early is cheap, and would make an agent look cheap in the first two. Cost for each task done catches that, so there is a rule for both.
@@ -162,10 +163,9 @@ Adam may become the default, and the bots may move, when all of these hold. The 
 | Cost ratio over all tasks | at most 1.10 | "about the same", not ruled by a few dear tasks |
 | Bound of the cost ratio | the upper bound of the ratio over all tasks is below 1.20; 99.7% at each look | with few runs a dear Adam can look cheap by luck. This bound pays for that and for looking four times |
 | Cost for each task done | at most 1.10 | what is really paid |
-| Time | the middle of the tasks' time ratios is at most 1.5 | nobody waits at a bot's elbow, but twice as slow would be noticed |
 | Stability | every [stability test](failure.md#what-has-to-pass) passes | a lost piece of work is worse than a slow one. They need no run of the comparison, so the judge begins none without them |
 
-A pass needs every part at the same look. Early stops look at success and cost only; a weak kind, a slow Adam or a kind cut off by the limits goes on, and fails at the last look. The cost rules hold always, whatever the pilot shows.
+A pass needs every part at the same look. Early stops look at success and cost only; a weak kind or a kind cut off by the limits goes on, and fails at the last look. The cost rules hold always, whatever the pilot shows.
 
 How often all of it is passed at the first attempt, and after how many of the 960 runs it is decided, by the [simulation](evidence/comparison-size.md#the-chosen-design), which uses the code that judges:
 
@@ -249,6 +249,7 @@ The design before this one always made 960 runs in one go, after 120 of Claude C
 - At least three days for the main run were rejected: the two runs of a pair share their hour, so what an hour does to both alike falls out of the difference. For what it does to one of them only, blocks begin at different times of the day.
 - Student's t without a correction was rejected: an Adam that loses some tasks whole passed it too often. Johnson's formula was rejected for Hall's: it corrects as much, but with few lost tasks a better Adam can score lower by it.
 - Runs of Claude Code alone before the main run were rejected: 120 runs that are not in the result. Its runs in the first block show whether the tasks are too easy or too hard.
+- A rule that the middle of the tasks' time ratios is at most 1.5 was rejected: the runs are timed on a PC that does other work too, so the ratio says as much about that work as about the agents. It is reported for reference.
 - Limits from a person's guess of the time were rejected: a person's time says little about an agent's. The cost limit does come from the pilot, whose tasks are others; that is why it is ten times the middle and not three.
 - One cost limit for all tasks was rejected: long work would be cut off for both agents, and two agents that both fail look alike.
 - One cost rule alone was rejected. The sum of all costs over the right runs can hide, behind a few dear tasks, that most tasks cost more; the ratio over all tasks can be made to look good by cheap failures.

@@ -21,7 +21,7 @@ The assumptions start from those of the [earlier simulation](brain-methods.md#ho
 
 - each task's chance of success for Claude Code is drawn from a beta distribution with mean 0.75 and weight 2; Adam's lies apart from it by a random part of standard deviation 0.1, set so that the mean difference after cutting at 0 and 1 is the stated one;
 - the cost of a run is log-normal, with a spread of 0.8 between tasks, 0.35 between runs and 0.2 between the agents on one task, set so that the expected bill has the stated ratio;
-- time is drawn like the runs' cost, with the same middle for both agents, so the rule for time almost never decides.
+- time is drawn like the runs' cost, with the same middle for both agents.
 
 They may be wrong, so these were tried too:
 
@@ -33,7 +33,7 @@ Not in it: failures of the place, broken tasks, limits, and pairs that are done 
 
 **Time** counts all runs, those beside the main run too, at 10 minutes for a run and four at once, so 24 runs an hour. Both are assumptions; the pilot measures the first. A wait between two blocks is not counted. [The longest time](../comparison.md#the-order-of-the-runs) is that of runs that all go to their limits.
 
-"Passes" means that the whole rule holds at one look: success, kinds, both costs, the bound of the cost where the design has one, and time.
+"Passes" means that the whole rule holds at one look: success, kinds, both costs, the bound of the cost where the design has one, and time. The shares were printed with one part more, that the middle of the tasks' time ratios is at most 1.5, which [the rule does not have](../comparison.md#rationale); they have not been simulated again without it. With the same middle for both agents that part almost never decides, and without it no share of passes can be lower.
 
 ## The designs side by side
 
