@@ -23,9 +23,14 @@ pub fn unknown_parts(
             message: descriptor.full_name().to_owned(),
             problem: error.to_string(),
         })?;
+    Ok(unknown_in(&message))
+}
+
+/// The unknown parts of a message that is already decoded, as [`unknown_parts`] names them.
+pub fn unknown_in(message: &DynamicMessage) -> Vec<String> {
     let mut found = Vec::new();
-    in_message(&message, "", &mut found);
-    Ok(found)
+    in_message(message, "", &mut found);
+    found
 }
 
 fn in_message(message: &DynamicMessage, path: &str, found: &mut Vec<String>) {

@@ -391,22 +391,29 @@ func (x *StreamRule) GetContinuous() bool {
 	return false
 }
 
-// A limit on one field of an action. A field without a rule is only checked to be known.
+// A limit on one field of an action. A field without a rule is only checked to be known. A package with
+// a limit that its field cannot have, or that the reader does not know, is refused: a limit that nobody
+// holds would be trusted. An action's arguments have at most 65,536 fields and entries in all, and at
+// most 64 messages inside each other.
 type FieldRule struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The field, or one member of the oneof it is in, has to be set and not empty.
 	Required bool `protobuf:"varint,1,opt,name=required,proto3" json:"required,omitempty"`
-	// Longest string or bytes, in bytes. 0: no limit but the frame's.
+	// Longest string or bytes, in bytes. 0: no limit but the frame's. Holds for each entry of a
+	// repeated field.
 	MaxBytes uint64 `protobuf:"varint,2,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
 	// Smallest number, when `has_range` is set.
 	Min int64 `protobuf:"varint,3,opt,name=min,proto3" json:"min,omitempty"`
 	// Largest number, when `has_range` is set.
 	Max int64 `protobuf:"varint,4,opt,name=max,proto3" json:"max,omitempty"`
-	// `min` and `max` hold.
+	// `min` and `max` hold, for a field of whole numbers or floats, and for each entry of a repeated one.
+	// NaN is in no range, and a bound of a float is at most 2^53 from 0. A number that was not sent and
+	// that cannot say so is 0, which has to be in the range too.
 	HasRange bool `protobuf:"varint,5,opt,name=has_range,json=hasRange,proto3" json:"has_range,omitempty"`
 	// Most entries of a repeated field or a map. 0: no limit but the frame's.
 	MaxItems uint32 `protobuf:"varint,6,opt,name=max_items,json=maxItems,proto3" json:"max_items,omitempty"`
-	// Shortest string or bytes, in bytes, when the field is set.
+	// Shortest string or bytes, in bytes, when the field is set. Holds for each entry of a repeated
+	// field.
 	MinBytes      uint64 `protobuf:"varint,7,opt,name=min_bytes,json=minBytes,proto3" json:"min_bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
