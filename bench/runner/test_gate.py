@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from runner import RunnerError
 from runner.fake_model import FakeModel, Reply
 from runner.gate import Gate, Upstream
 from runner.ledger import Ledger, RunName
@@ -26,14 +27,16 @@ class GateTest(unittest.TestCase):
         self,
         reply: Callable[[dict[str, object]], Reply] = lambda _: Reply(),
         total_limit: Usd = DOLLAR,
+        key: str = "a-key\n",
     ) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.model = FakeModel(reply)
         self.ledger = Ledger(Path(temporary.name) / "ledger.jsonl")
+        self.addCleanup(self.ledger.close)
         self.gate = Gate(
             ("127.0.0.1", 0),
-            Upstream(self.model.url, "key"),
+            Upstream(self.model.url, key),
             self.ledger,
             HAIKU_5_5,
             total_limit,
@@ -114,11 +117,79 @@ class GateTest(unittest.TestCase):
         self.start(total_limit=TINY)
         self.assertEqual(self.call(self.gate.open(RUN, DOLLAR))[0], 400)
 
-    def test_takes_no_other_model(self) -> None:
+    def test_the_one_model_and_provider_stand_in_place_of_any_asked(self) -> None:
         self.start()
-        status, _ = self.call(self.gate.open(RUN, DOLLAR), model="another")
-        self.assertEqual(status, 400)
+        token = self.gate.open(RUN, DOLLAR)
+        self.call(token, model="another", provider={"only": ["Other"]})
+        self.assertEqual(self.model.requests[0]["model"], MODEL)
+        self.assertEqual(self.model.requests[0]["provider"]["only"], ["Anthropic"])
+
+    def test_refuses_what_could_change_the_price_or_reach_the_network(self) -> None:
+        self.start()
+        token = self.gate.open(RUN, DOLLAR)
+        url = {"type": "image", "source": {"type": "url", "url": "https://a.example"}}
+        result = {"type": "tool_result", "tool_use_id": "t", "content": [url]}
+        hour = {"type": "text", "text": "a", "cache_control": {"ttl": "1h"}}
+        cases: dict[str, dict[str, object]] = {
+            "other models": {"models": ["another"]},
+            "speed": {"speed": "fast"},
+            "plugins": {"plugins": [{"id": "web"}]},
+            "web search": {"tools": [{"type": "web_search_20250305", "name": "w"}]},
+            "a fetched image": {"messages": [{"role": "user", "content": [url]}]},
+            "inside a result": {"messages": [{"role": "user", "content": [result]}]},
+            "a cache of an hour": {"system": [hour]},
+            "compaction": {"context_management": {"edits": [{"type": "compact_1"}]}},
+            "a task budget": {"output_config": {"task_budget": {}}},
+            "no count of tokens": {"max_tokens": True},
+        }
+        for name, changes in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.call(token, **changes)[0], 400)
         self.assertEqual(self.model.requests, [])
+        self.assertEqual(self.ledger.total(), 0)
+
+    def test_what_claude_code_sends_is_passed_on(self) -> None:
+        self.start()
+        status, _ = self.call(
+            self.gate.open(RUN, DOLLAR),
+            metadata={"user_id": "a"},
+            thinking={"type": "adaptive"},
+            output_config={"effort": "medium"},
+            context_management={"edits": [{"type": "clear_thinking_20251015"}]},
+            tools=[{"name": "Bash", "input_schema": {"type": "object"}}],
+        )
+        self.assertEqual(status, 200)
+
+    def test_the_key_is_in_nothing_that_goes_to_the_agent(self) -> None:
+        self.start(lambda _: Reply(status=401), key="a-secret-key")
+        status, body = self.call(self.gate.open(RUN, DOLLAR))
+        self.assertEqual(status, 401)
+        self.assertNotIn("a-secret-key", body)
+        self.assertNotIn("a-secret-key", repr(self.gate.upstream))
+
+    def test_a_key_of_other_signs_is_refused_without_being_shown(self) -> None:
+        with self.assertRaises(RunnerError) as refused:
+            Upstream("http://localhost", "a-secret\nkey")
+        self.assertNotIn("a-secret", str(refused.exception))
+
+    def test_a_call_dropped_without_an_answer_costs_its_most(self) -> None:
+        self.start(lambda _: Reply(dropped=True))
+        status, _ = self.call(self.gate.open(RUN, DOLLAR))
+        self.assertEqual(status, 502)
+        self.assertGreater(self.ledger.spent(RUN).cost_usd, 500 / 1_000_000)
+
+    def test_a_call_that_was_never_sent_costs_nothing(self) -> None:
+        self.start()
+        self.model.shutdown()
+        self.model.server_close()
+        status, _ = self.call(self.gate.open(RUN, DOLLAR))
+        self.assertEqual(status, 502)
+        self.assertEqual(self.ledger.total(), 0)
+
+    def test_a_server_that_failed_on_the_way_may_have_billed(self) -> None:
+        self.start(lambda _: Reply(status=504))
+        self.call(self.gate.open(RUN, DOLLAR))
+        self.assertGreater(self.ledger.total(), 500 / 1_000_000)
 
     def test_a_failure_of_the_api_costs_nothing_and_is_counted_apart(self) -> None:
         self.start(lambda _: Reply(status=503))

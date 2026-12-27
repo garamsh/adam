@@ -2,11 +2,14 @@
 
 Each run gets its own address. The gate takes only the comparison's model, adds the
 provider limit, refuses a call that could pass the run's limit or that of all runs,
-passes the answer on as it comes, and counts its cost. The key stays here.
+passes the answer on as it comes, and counts its cost. The key stays here: nothing
+that goes to an agent holds it.
 """
 
 import json
+import re
 import secrets
+import socket
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -14,10 +17,11 @@ from dataclasses import dataclass, field
 from http.client import HTTPException, HTTPResponse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import NewType
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from runner import RunnerError
+from runner.allowed import Refused, check
 from runner.bound import Seen, input_bound
 from runner.ledger import Ledger, RunName
 from runner.prices import NOTHING, Prices, Usage, Usd
@@ -31,6 +35,10 @@ PASSED_ON = ("anthropic-version", "anthropic-beta")
 REMEMBERED = 8
 UPSTREAM_TIMEOUT = 600
 LARGEST_REQUEST = 32 * 1024 * 1024
+# A key is one word of these signs, so that no text written of it can differ from it.
+KEY_SIGNS = r"[A-Za-z0-9_.=-]+"
+# The answers of the model's API that say it did no work, besides the 4xx.
+NOT_BEGUN = (503, 529)
 
 
 @dataclass
@@ -49,7 +57,15 @@ class RunGate:
 @dataclass(frozen=True)
 class Upstream:
     url: str
-    key: str
+    key: str = field(repr=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "key", self.key.strip())
+        if not re.fullmatch(KEY_SIGNS, self.key):
+            raise RunnerError("the model's key is not one word of a key's signs")
+
+    def hidden(self, text: bytes) -> bytes:
+        return text.replace(self.key.encode(), b"[the key]")
 
 
 class Gate(ThreadingHTTPServer):
@@ -119,6 +135,13 @@ def events(answer: HTTPResponse) -> Iterator[tuple[bytes, dict[str, object] | No
         yield line, data if isinstance(data, dict) else None
 
 
+def never_sent(error: BaseException) -> bool:
+    """Whether the request surely did not reach the model's API."""
+    return isinstance(error, URLError) and isinstance(
+        error.reason, ConnectionRefusedError | socket.gaierror
+    )
+
+
 def reported_usage(event: dict[str, object]) -> object:
     message = event.get("message")
     if isinstance(message, dict):
@@ -143,29 +166,27 @@ class Handler(BaseHTTPRequestHandler):
         if run is None or path.partition("?")[0] != "v1/messages":
             self.refuse(404, "not_found_error", "no such address")
             return
-        length = int(self.headers.get("Content-Length") or 0)
-        if not 0 < length <= LARGEST_REQUEST:
-            self.refuse(400, "invalid_request_error", "no body, or one too large")
-            return
         try:
-            request = json.loads(self.rfile.read(length))
-            self.relay(run, request)
-        except (ValueError, RunnerError) as error:
+            length = int(self.headers.get("Content-Length") or 0)
+            if not 0 < length <= LARGEST_REQUEST:
+                raise Refused("no body, or one too large")
+            request = check(json.loads(self.rfile.read(length)))
+        except Refused as error:
             self.refuse(400, "invalid_request_error", str(error))
+            return
+        except (ValueError, RecursionError):
+            self.refuse(400, "invalid_request_error", "the request cannot be read")
+            return
+        self.relay(run, request)
 
-    def relay(self, run: RunGate, request: object) -> None:
+    def relay(self, run: RunGate, request: dict[str, object]) -> None:
         gate = self.server
-        if not isinstance(request, dict):
-            raise RunnerError("the request is not an object")
-        if request.get("model") != gate.prices.model:
-            raise RunnerError(f"only {gate.prices.model} is served here")
-        output = request.get("max_tokens")
-        if not isinstance(output, int) or output < 1:
-            raise RunnerError("max_tokens is not a count")
+        # Whatever was asked for, the one model and the one provider answer.
+        request["model"] = gate.prices.model
         request["provider"] = PROVIDER
         bound = input_bound(request, run.seen)
-        hour = '"ttl": "1h"' in json.dumps(request)
-        most = gate.prices.most(bound, output, hour=hour)
+        output = int(str(request["max_tokens"]))
+        most = gate.prices.most(bound, output, hour=False)
         call = gate.ledger.reserve(run.run, most, run.limit_usd, gate.total_limit_usd)
         if call is None:
             run.refused_for_cost = True
@@ -191,15 +212,17 @@ class Handler(BaseHTTPRequestHandler):
         try:
             answer = urlopen(sent, timeout=UPSTREAM_TIMEOUT)
         except HTTPError as error:
-            # A refused request is not billed.
             run.unanswered += error.code == 429 or error.code >= 500
+            # A refused request is not billed. A server that failed on the way may
+            # have had the model's work done and billed.
+            free = error.code < 500 or error.code in NOT_BEGUN
             with error:
                 self.answer(error.code, error.headers.get_content_type(), error.read())
-            return NOTHING
-        except OSError:
+            return NOTHING if free else most
+        except (OSError, HTTPException, ValueError) as error:
             run.unanswered += 1
             self.refuse(502, "api_error", "the model's API did not answer")
-            return NOTHING
+            return NOTHING if never_sent(error) else most
         with answer:
             usage = self.copy(answer)
         if usage is None:
@@ -235,11 +258,11 @@ class Handler(BaseHTTPRequestHandler):
                     complete = complete or event.get("type") == "message_stop"
                 if listening:
                     try:
-                        self.wfile.write(chunk)
+                        self.wfile.write(self.server.upstream.hidden(chunk))
                         self.wfile.flush()
                     except OSError:
                         listening = False
-        except (OSError, HTTPException, ValueError):
+        except (OSError, HTTPException, ValueError, RunnerError):
             return None
         return usage if complete and usage.all_input else None
 
@@ -250,7 +273,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.end_headers()
-        self.wfile.write(body)
+        self.wfile.write(self.server.upstream.hidden(body))
 
     def refuse(self, status: int, kind: str, message: str) -> None:
         error = {"type": "error", "error": {"type": kind, "message": message}}

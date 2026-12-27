@@ -2,6 +2,7 @@
 
 import json
 import tempfile
+import threading
 import unittest
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -17,7 +18,7 @@ from runner.execute import Executor, Stage, Task
 from runner.fake_model import FakeModel, Reply
 from runner.fake_trial import FakeTrial
 from runner.gate import Gate, Upstream
-from runner.journal import Journal, run_name
+from runner.journal import Journal, Record, run_name
 from runner.judging import Judge
 from runner.ledger import Ledger
 from runner.prices import HAIKU_5_5, Usd
@@ -40,6 +41,17 @@ class NoChecks:
         return Check.SOUND
 
 
+class Recorded:
+    """A checker that keeps what it was asked."""
+
+    def __init__(self) -> None:
+        self.asked: list[tuple[str, bool]] = []
+
+    def check(self, task: str, *, solution: bool) -> Check:
+        self.asked.append((task, solution))
+        return Check.SOUND
+
+
 class Fixture(unittest.TestCase):
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
@@ -47,6 +59,7 @@ class Fixture(unittest.TestCase):
         self.folder = Path(temporary.name)
         self.journal = Journal(self.folder)
         self.model = FakeModel(lambda _: Reply())
+        self.ledger: Ledger | None = None
 
     def executor(
         self,
@@ -55,7 +68,11 @@ class Fixture(unittest.TestCase):
         total: Usd = HUNDRED,
         kinds: dict[str, Kind] = KINDS,
     ) -> Executor:
-        ledger = Ledger(self.folder / "ledger.jsonl")
+        # As a runner that was stopped and started again.
+        if self.ledger:
+            self.ledger.close()
+        ledger = self.ledger = Ledger(self.folder / "ledger.jsonl")
+        self.addCleanup(ledger.close)
         upstream = Upstream(self.model.url, "key")
         gate = Gate(("127.0.0.1", 0), upstream, ledger, HAIKU_5_5, total)
         gate.serve_in_background()
@@ -142,7 +159,92 @@ class BlockTest(Fixture):
         self.assertIn(RunId("mend-00", 1, 2, Agent.ADAM), ends)
 
 
+class CheckTest(Fixture):
+    def asked(self, end: End) -> list[tuple[str, bool]]:
+        for agent in Agent:
+            run = RunId("mend-00", 1, 1, agent)
+            self.journal.record(Record(1, run, "1", "m", end, 1, 1, 0.001))
+        checker = Recorded()
+        judge = Judge(self.folder, self.folder, self.folder)
+        runner = BlockRunner(self.executor(1), judge, checker, lambda: NOON, Random(1))
+        runner.check("mend-00")
+        return checker.asked
+
+    def test_a_task_no_run_got_right_is_checked_with_its_solution(self) -> None:
+        self.assertEqual(self.asked(End.WRONG), [("mend-00", True)])
+
+    def test_a_task_every_run_got_right_is_checked_with_nothing(self) -> None:
+        self.assertEqual(self.asked(End.RIGHT), [("mend-00", False)])
+
+
+def pair(task: str) -> list[RunId]:
+    return [RunId(task, 1, 1, agent) for agent in Agent]
+
+
+class BudgetTest(Fixture):
+    def test_no_pair_begins_that_the_budget_cannot_take(self) -> None:
+        executor = self.executor(1, total=Usd(0.015))
+        left = executor.do([pair("mend-00")])
+        self.assertEqual(left, pair("mend-00"))
+        self.assertEqual(self.journal.ends(1), {})
+        self.assertEqual(self.model.requests, [])
+
+    def test_the_limits_of_a_running_pair_are_held(self) -> None:
+        executor = self.executor(1, total=Usd(0.03))
+        self.assertTrue(executor.may_spend(0, pair("mend-00")))
+        self.assertFalse(executor.may_spend(1, pair("mend-01")))
+
+    def test_what_a_running_pair_spent_is_not_counted_twice(self) -> None:
+        executor = self.executor(1, total=Usd(0.04))
+        self.assertTrue(executor.may_spend(0, pair("mend-00")))
+        name = run_name(1, pair("mend-00")[0])
+        executor.gate.ledger.reserve(name, Usd(0.004), Usd(1), Usd(1))
+        self.assertTrue(executor.may_spend(1, pair("mend-01")))
+
+    def test_two_pairs_run_at_once_and_the_two_of_a_pair_together(self) -> None:
+        tasks = [f"mend-{number:02}" for number in range(4)]
+        together = {task: threading.Barrier(2, timeout=10) for task in tasks}
+        lock = threading.Lock()
+        running, most = 0, 0
+
+        def outcome(job: Job) -> Finished:
+            nonlocal running, most
+            with lock:
+                running += 1
+                most = max(most, running)
+            together[job.run_id.task].wait()
+            # Time for a third pair to begin, if nothing held it back.
+            threading.Event().wait(0.1)
+            with lock:
+                running -= 1
+            return done
+
+        self.executor(1, outcome).do([pair(task) for task in tasks])
+        self.assertEqual(most, 4)
+        self.assertEqual({end for end, _ in self.journal.ends(1).values()}, {End.RIGHT})
+
+
 class PilotTest(Fixture):
+    def test_a_run_the_place_failed_is_tried_again_after_a_restart(self) -> None:
+        kinds = {"a": Kind.MEND}
+
+        def outcome(job: Job) -> Finished:
+            if job.run_id.agent is Agent.ADAM:
+                raise ComputerFailed("no computer")
+            return done
+
+        first = self.executor(pilot.PILOT, outcome, kinds=kinds)
+        first.do(pilot.to_do(first, kinds))
+        again = self.executor(pilot.PILOT, kinds=kinds)
+        self.assertEqual(pilot.to_do(again, kinds), [[RunId("a", 1, 2, Agent.ADAM)]])
+
+    def test_the_limit_of_a_run_is_ten_times_the_middle_cost(self) -> None:
+        ends = {
+            RunId(task, 1, 1, Agent.CLAUDE_CODE): (End.RIGHT, cost)
+            for task, cost in (("a", 0.001), ("b", 0.002), ("c", 0.009))
+        }
+        self.assertEqual(pilot.summary(ends).run_limit_usd, 0.02)
+
     def test_each_task_runs_once_for_each_agent_and_the_summary_counts(self) -> None:
         kinds = {"b": Kind.MEND, "a": Kind.LONG}
         executor = self.executor(pilot.PILOT, total=pilot.TOTAL_LIMIT, kinds=kinds)

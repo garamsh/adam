@@ -21,6 +21,8 @@ class Reply:
     output_tokens: int = 10
     status: int = 200
     cut_off: bool = False
+    # The request is read and the connection closed with no answer.
+    dropped: bool = False
 
 
 def message(reply: Reply, model: object) -> dict[str, object]:
@@ -106,12 +108,19 @@ class Handler(BaseHTTPRequestHandler):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.requests.append(request)
         reply = self.server.reply(request)
+        if reply.dropped:
+            return
         whole = message(reply, request.get("model"))
         streamed = bool(request.get("stream"))
         self.send_response(reply.status)
         kind = "text/event-stream" if streamed else "application/json"
         self.send_header("Content-Type", kind)
         self.end_headers()
+        if reply.status != 200:
+            # As an API that repeats in its error what it was sent.
+            sent = self.headers.get("Authorization", "")
+            self.wfile.write(json.dumps({"error": reply.text, "sent": sent}).encode())
+            return
         if not streamed:
             self.wfile.write(json.dumps(whole).encode())
             return

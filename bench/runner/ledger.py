@@ -2,9 +2,11 @@
 
 Before a call, the most it can cost is reserved; after its answer, its cost is settled
 in place of that. A reservation that was never settled stays counted in full. One JSON
-object on each line, only ever added to.
+object on each line, only ever added to. One process at a time holds the file, by a
+lock on it, so that two cannot each spend up to the same limit.
 """
 
+import fcntl
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -30,8 +32,19 @@ class Ledger:
         self.settled: dict[RunName, Spent] = {}
         self.open: dict[tuple[RunName, int], Usd] = {}
         self.number = 0
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.held = path.open("a", encoding="utf-8")
+        try:
+            fcntl.flock(self.held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            self.held.close()
+            raise RunnerError(f"{path}: another runner holds this ledger") from error
         for entry in lines.read(path):
             self.count(entry)
+
+    def close(self) -> None:
+        """Gives the file up to the next process."""
+        self.held.close()
 
     def count(self, entry: Mapping[str, object]) -> None:
         try:

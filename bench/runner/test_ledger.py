@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from runner import RunnerError
 from runner.ledger import Ledger, RunName, Spent
 from runner.prices import Usd
 
@@ -18,29 +19,41 @@ class LedgerTest(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.path = Path(temporary.name) / "ledger.jsonl"
 
-    def test_a_settled_call_counts_its_cost(self) -> None:
+    def open(self) -> Ledger:
         ledger = Ledger(self.path)
+        self.addCleanup(ledger.close)
+        return ledger
+
+    def test_a_settled_call_counts_its_cost(self) -> None:
+        ledger = self.open()
         call = ledger.reserve(A, Usd(0.5), ONE, ONE)
         assert call is not None
         ledger.settle(A, call, COST)
         self.assertEqual(ledger.spent(A), Spent(COST, 1))
 
     def test_refuses_a_call_that_could_pass_the_limit_of_the_run(self) -> None:
-        ledger = Ledger(self.path)
+        ledger = self.open()
         ledger.reserve(A, MOST, ONE, TEN)
         self.assertIsNone(ledger.reserve(A, MOST, ONE, TEN))
         self.assertIsNotNone(ledger.reserve(B, MOST, ONE, TEN))
 
     def test_refuses_a_call_that_could_pass_the_limit_of_all_runs(self) -> None:
-        ledger = Ledger(self.path)
+        ledger = self.open()
         ledger.reserve(A, MOST, ONE, ONE)
         self.assertIsNone(ledger.reserve(B, MOST, ONE, ONE))
 
     def test_a_call_never_settled_stays_counted_after_a_restart(self) -> None:
-        Ledger(self.path).reserve(A, QUARTER, ONE, ONE)
-        again = Ledger(self.path)
+        first = self.open()
+        first.reserve(A, QUARTER, ONE, ONE)
+        first.close()
+        again = self.open()
         self.assertEqual(again.spent(A), Spent(QUARTER, 1))
         self.assertEqual(again.total(), 0.25)
+
+    def test_a_second_runner_cannot_hold_the_same_ledger(self) -> None:
+        self.open()
+        with self.assertRaisesRegex(RunnerError, "another runner"):
+            Ledger(self.path)
 
 
 if __name__ == "__main__":
