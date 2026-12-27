@@ -11,6 +11,8 @@ RUN git init -q /app && cd /app \
     && git fetch -q --depth 1 https://github.com/uuid-rs/uuid.git 2ea38af9f226cad4b50b560cbc18e38927a0a58d \
     && git checkout -q FETCH_HEAD && rm -rf .git
 WORKDIR /app
-RUN cargo test --features serde --no-run && cp Cargo.toml Cargo.lock /hidden/
+# The grading puts `tests` back from here: the workspace has members inside it.
+RUN cargo test --features serde --no-run && cp Cargo.toml Cargo.lock /hidden/ \
+    && cp -a tests/. /hidden/tests/
 COPY test.sh /tests/test.sh
 COPY serde_bytes.rs /hidden/tests/serde_bytes.rs
