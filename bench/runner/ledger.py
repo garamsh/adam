@@ -5,14 +5,13 @@ in place of that. A reservation that was never settled stays counted in full. On
 object on each line, only ever added to.
 """
 
-import json
-import os
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NewType
 
-from runner import RunnerError
+from runner import RunnerError, lines
 from runner.prices import NOTHING, Usd
 
 RunName = NewType("RunName", str)
@@ -27,23 +26,20 @@ class Spent:
 class Ledger:
     def __init__(self, path: Path) -> None:
         self.path = path
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.settled: dict[RunName, Spent] = {}
         self.open: dict[tuple[RunName, int], Usd] = {}
         self.number = 0
-        if path.exists():
-            with path.open(encoding="utf-8") as lines:
-                for line in lines:
-                    self.read(line)
+        for entry in lines.read(path):
+            self.count(entry)
 
-    def read(self, line: str) -> None:
+    def count(self, entry: Mapping[str, object]) -> None:
         try:
-            entry = json.loads(line)
-            key, number = RunName(str(entry["run"])), int(entry["call"])
-            cost = Usd(float(entry["cost_usd"]))
+            key, number = RunName(str(entry["run"])), int(str(entry["call"]))
+            cost = Usd(float(str(entry["cost_usd"])))
             settles = entry["event"] == "settle"
-        except (ValueError, KeyError, TypeError) as error:
-            raise RunnerError(f"{self.path}: not a ledger line: {line!r}") from error
+        except (ValueError, KeyError) as error:
+            raise RunnerError(f"{self.path}: not a ledger line: {entry!r}") from error
         self.number = max(self.number, number)
         if not settles:
             self.open[key, number] = cost
@@ -54,25 +50,22 @@ class Ledger:
         spent.calls += cost > 0
 
     def write(self, event: str, run: RunName, call: int, cost_usd: Usd) -> None:
-        line = json.dumps(
-            {"event": event, "run": run, "call": call, "cost_usd": cost_usd}
-        )
-        with self.path.open("a", encoding="utf-8") as file:
-            file.write(line + "\n")
-            file.flush()
-            os.fsync(file.fileno())
-        self.read(line)
+        entry = {"event": event, "run": run, "call": call, "cost_usd": cost_usd}
+        lines.append(self.path, entry)
+        self.count(entry)
 
     def spent(self, run: RunName) -> Spent:
         """What a run has cost: its settled calls, and in full those never settled."""
-        settled = self.settled.get(run, Spent())
-        unsettled = [cost for (key, _), cost in self.open.items() if key == run]
+        with self.lock:
+            settled = self.settled.get(run, Spent())
+            unsettled = [cost for (key, _), cost in self.open.items() if key == run]
         cost = Usd(settled.cost_usd + sum(unsettled))
         return Spent(cost, settled.calls + len(unsettled))
 
     def total(self) -> Usd:
-        settled = sum(spent.cost_usd for spent in self.settled.values())
-        return Usd(settled + sum(self.open.values()))
+        with self.lock:
+            settled = sum(spent.cost_usd for spent in self.settled.values())
+            return Usd(settled + sum(self.open.values()))
 
     def reserve(
         self, run: RunName, most: Usd, run_limit: Usd, total_limit: Usd
