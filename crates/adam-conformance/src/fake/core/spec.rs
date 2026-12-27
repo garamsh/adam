@@ -266,6 +266,13 @@ impl Look<'_> {
                 "is not `<host>:<port>`",
             );
         }
+        for (at, host) in contents.private_hosts.iter().enumerate() {
+            self.must(
+                contents.hosts.contains(host) && !host.contains('*'),
+                &format!("{field}.private_hosts[{at}]"),
+                "is not one of the hosts, named in full",
+            );
+        }
         for (at, secret) in contents.secrets.iter().enumerate() {
             let field = format!("{field}.secrets[{at}]");
             self.must(

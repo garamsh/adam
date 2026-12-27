@@ -161,10 +161,14 @@ struct Core {
 /// When the folder, the journal or the spec cannot be used.
 pub async fn run(dir: &Path, stop: impl Future<Output = ()>) -> Result<(), RunError> {
     let folder = dir.join("core");
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&folder)?;
+    // Not the body's folder too: a mistyped `--dir` would be a new body.
+    match DirBuilder::new().mode(0o700).create(&folder) {
+        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
+            let message = format!("make {}: {error}", folder.display());
+            return Err(io::Error::new(error.kind(), message).into());
+        }
+        _ => {}
+    }
     let options = Options {
         #[cfg(feature = "stop-points")]
         stops: Some(Box::new(crate::stop::StopFile::new(dir))),

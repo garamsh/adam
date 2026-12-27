@@ -401,3 +401,14 @@ async fn a_core_that_stops_starts_nothing_again_and_waits_ten_seconds_at_most() 
     );
     drop((brain, voice));
 }
+
+#[test]
+fn a_mistyped_folder_becomes_no_body() {
+    let above = tempfile::tempdir().unwrap();
+    let mistyped = above.path().join("mistyped");
+    let out = command(&mistyped).output().unwrap();
+    assert!(!out.status.success());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("mistyped"), "{said}");
+    assert!(!mistyped.exists());
+}

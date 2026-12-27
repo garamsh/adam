@@ -674,6 +674,35 @@ func TestLauncher_IsNotStartedWrongly(t *testing.T) {
 	}
 }
 
+func TestLauncher_MakesNoBodyForAMistypedFolder(t *testing.T) {
+	t.Parallel()
+	path, err := binary()
+	require.NoError(t, err)
+	content, err := os.ReadFile(path)
+	require.NoError(t, err)
+	at, err := os.MkdirTemp(folderOfTests, "") // short enough for the path of a socket
+	require.NoError(t, err)
+	program, body := filepath.Join(at, "adam-launcher"), filepath.Join(at, "bodies", "mistyped")
+	require.NoError(t, os.WriteFile(program, content, 0o700))
+	// With one beside it the launcher has more to make.
+	require.NoError(t, os.WriteFile(filepath.Join(at, "sluice"), content, 0o700))
+	// Nor does it write in a folder that others open, which is no body's.
+	open := filepath.Join(at, "open")
+	require.NoError(t, os.Mkdir(open, 0o755))
+	require.NoError(t, os.Mkdir(filepath.Dir(body), 0o700))
+	for folder, want := range map[string]string{body: "no such file", open: "its owner alone opens"} {
+		ctx, stop := context.WithTimeout(t.Context(), patience)
+		out, err := exec.CommandContext(ctx, program, "--dir", folder).CombinedOutput()
+		stop()
+		require.Error(t, err)
+		assert.Contains(t, string(out), want)
+	}
+	assert.NoDirExists(t, body)
+	entries, err := os.ReadDir(open)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+}
+
 func TestLauncher_GivesTheCoreItsWeight(t *testing.T) {
 	t.Parallel()
 	b := newBody(t)
