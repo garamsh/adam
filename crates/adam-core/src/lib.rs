@@ -3,6 +3,7 @@
 //! against which each action is checked; what waits to be written to a plugin; when a plugin is
 //! started and ended; and the program that starts them and keeps their sessions.
 
+pub mod body;
 pub mod devices;
 pub mod host;
 pub mod journal;

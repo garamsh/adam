@@ -52,8 +52,10 @@ dependencies = [
  "bytes",
  "command-fds",
  "getrandom 0.4.4",
+ "hyper-util",
  "nix",
  "prost",
+ "prost-reflect",
  "prost-types",
  "rusqlite",
  "rustix",
@@ -61,6 +63,9 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "tokio-stream",
+ "tonic",
+ "tower",
 ]
 
 [[package]]
