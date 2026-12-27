@@ -11,7 +11,7 @@ import (
 // process is one of the two programs of a body: started, watched and started again.
 type process struct {
 	name    string
-	command func() (cmd *exec.Cmd, close func(), err error)
+	command func() (cmd *exec.Cmd, done func(), err error)
 
 	cmd *exec.Cmd
 	// exited gets the end of the running program, once.
@@ -27,11 +27,11 @@ func (p *process) running() bool { return p.cmd != nil }
 // start starts the program in a process group of its own, so that a signal of the terminal reaches
 // only the command line, which ends them in order.
 func (p *process) start(now time.Time) error {
-	cmd, close, err := p.command()
+	cmd, done, err := p.command()
 	if err != nil {
 		return err
 	}
-	defer close()
+	defer done()
 	cmd.SysProcAttr = childAttributes()
 	started := make(chan error, 1)
 	exited := make(chan error, 1)

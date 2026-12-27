@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -166,12 +167,16 @@ func encodeBytes(tree any, resolve func(string) string) error {
 }
 
 // checkFields refuses what protobuf's JSON reader would let pass: a field under its name in that
-// form in place of its name in the `.proto`, and an enum as a number. A value of the wrong shape is
-// left to that reader.
+// form in place of its name in the `.proto`, and an enum as a number. It also names the field that
+// holds no list or no mapping where one is wanted, which that reader tells by a place in a text
+// the person never wrote. Other values are left to that reader.
 func checkFields(value any, message protoreflect.MessageDescriptor, at string) error {
 	object, ok := value.(map[string]any)
-	if !ok || message.ParentFile().Package() == "google.protobuf" {
+	if message.ParentFile().Package() == "google.protobuf" || value == nil {
 		return nil
+	}
+	if !ok {
+		return fmt.Errorf("%s: want a mapping", cmp.Or(at, "the file"))
 	}
 	for name, field := range object {
 		path := strings.TrimPrefix(at+"."+name, ".")
@@ -180,7 +185,11 @@ func checkFields(value any, message protoreflect.MessageDescriptor, at string) e
 			return fmt.Errorf("%s: there is no such field", path)
 		}
 		items := []any{field}
-		if list, ok := field.([]any); ok && descriptor.IsList() {
+		if descriptor.IsList() {
+			list, ok := field.([]any)
+			if !ok && field != nil {
+				return fmt.Errorf("%s: want a list", path)
+			}
 			items = list
 		}
 		for i, item := range items {
@@ -278,6 +287,8 @@ func toJSONTree(node *yaml.Node) (any, error) {
 		return true, nil
 	case "false", "False", "FALSE":
 		return false, nil
+	case ".inf", ".Inf", ".INF", "+.inf", "+.Inf", "+.INF", "-.inf", "-.Inf", "-.INF", ".nan", ".NaN", ".NAN":
+		return refuse("infinity and not-a-number have no place in a spec")
 	}
 	if yamlInt.MatchString(node.Value) {
 		base := 10

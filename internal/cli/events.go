@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"strconv"
@@ -37,7 +38,7 @@ func (a App) events(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return a.withCore(ctx, rest[0], func(c *client) error {
+	return a.withCore(rest[0], func(c *client) error {
 		place := *after
 		if keep {
 			held, err := lock(body.cursorLock(), syscall.LOCK_EX)
@@ -62,10 +63,11 @@ func (a App) events(ctx context.Context, args []string) error {
 			if ctx.Err() != nil {
 				return nil
 			}
-			if !unanswered(err) {
+			// The stream ends only with the connection, however that is told.
+			if !unanswered(err) && !errors.Is(err, io.EOF) {
 				return plain(err)
 			}
-			// The stream ends with the connection. It goes on when the core is back.
+			// It goes on when the core is back.
 			running, lockErr := body.running()
 			if lockErr != nil {
 				return lockErr

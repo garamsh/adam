@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"syscall"
+
+	bodyv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1alpha1"
+	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
 )
 
 // maxSocketPath is the most bytes the path of a Unix socket has on Linux and macOS alike.
@@ -60,6 +63,52 @@ func (f bodyFolder) make() error {
 		}
 	}
 	return nil
+}
+
+// checkPlaces says why a folder or a socket of the spec cannot be given to a box, when it is the
+// folder of all bodies, is in it or holds it. The launcher is the wall and the core refuses the same;
+// this is where a person hears what to do instead.
+func checkPlaces(spec *bodyv1alpha1.Spec, bodies string) error {
+	bodies = resolved(bodies)
+	for _, plugin := range spec.GetPlugins() {
+		for _, box := range []*corev1alpha1.Box{plugin.GetBox(), plugin.GetConnection().GetCommandBox()} {
+			var places []string
+			for _, folder := range box.GetFolders() {
+				places = append(places, folder.GetSource())
+			}
+			for _, socket := range box.GetSockets() {
+				places = append(places, socket.GetSource())
+			}
+			for _, place := range places {
+				if place == "" {
+					continue
+				}
+				if real := resolved(place); within(real, bodies) || within(bodies, real) {
+					return fmt.Errorf("plugin %q cannot be given %s: the folders of the bodies are in %s, and a box that reaches them has every right on the body. Name a folder below it that does not hold them, or leave `source` empty for a folder of the agent's own",
+						plugin.GetName(), place, bodies)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// within says whether path is dir or is in it. Both are clean and absolute.
+func within(path, dir string) bool {
+	rest, err := filepath.Rel(dir, path)
+	return err == nil && (rest == "." || filepath.IsLocal(rest))
+}
+
+// resolved follows the links of the part of path that exists.
+func resolved(path string) string {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+	parent := filepath.Dir(path)
+	if parent == path {
+		return path
+	}
+	return filepath.Join(resolved(parent), filepath.Base(path))
 }
 
 // errLocked is returned when another process holds a lock.

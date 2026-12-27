@@ -177,6 +177,9 @@ func (a App) runBody(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := checkPlaces(spec, filepath.Dir(body.path)); err != nil {
+		return err
+	}
 	return a.supervise(ctx, body, spec, values, programs{core: *core, launcher: *launcher})
 }
 
@@ -190,7 +193,7 @@ func (a App) say(ctx context.Context, args []string) error {
 	if len(rest) < 2 {
 		return errUsage
 	}
-	return a.withCore(ctx, rest[0], func(c *client) error {
+	return a.withCore(rest[0], func(c *client) error {
 		input, err := c.say(ctx, *brain, strings.Join(rest[1:], " "))
 		if err != nil {
 			return err
@@ -208,7 +211,7 @@ func (a App) status(ctx context.Context, args []string) error {
 	if len(rest) != 1 {
 		return errUsage
 	}
-	return a.withCore(ctx, rest[0], func(c *client) error {
+	return a.withCore(rest[0], func(c *client) error {
 		status, err := c.status(ctx)
 		if err != nil {
 			return err
@@ -228,7 +231,7 @@ func (a App) halt(ctx context.Context, args []string) error {
 	if len(rest) != 1 {
 		return errUsage
 	}
-	return a.withCore(ctx, rest[0], func(c *client) error {
+	return a.withCore(rest[0], func(c *client) error {
 		number, err := c.halt(ctx, *reason)
 		if err != nil {
 			return err
@@ -251,7 +254,7 @@ func (a App) resume(ctx context.Context, args []string) error {
 	if err != nil || number == 0 {
 		return fmt.Errorf("%q is not the number of a halt", rest[1])
 	}
-	return a.withCore(ctx, rest[0], func(c *client) error {
+	return a.withCore(rest[0], func(c *client) error {
 		return c.resume(ctx, a.Stdout, rest[0], number)
 	})
 }

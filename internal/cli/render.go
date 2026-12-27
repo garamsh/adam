@@ -44,7 +44,7 @@ func eventText(event *bodyv1alpha1.Event) string {
 	case *bodyv1alpha1.Event_ActionEnded:
 		end := data.ActionEnded.GetEnd()
 		return fmt.Sprintf("end of %s: %s %s", data.ActionEnded.GetRepeatKey(),
-			enumText(end.GetStatus(), "END_STATUS_"), end.GetDetail())
+			enumText(end.GetOutcome(), "OUTCOME_"), end.GetMessage())
 	case *bodyv1alpha1.Event_ActionLearned:
 		return "more is known of " + data.ActionLearned.GetAnswer().GetRepeatKey()
 	case *bodyv1alpha1.Event_Brain:

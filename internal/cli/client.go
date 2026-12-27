@@ -57,7 +57,7 @@ func dial(body bodyFolder) (*client, error) {
 func (c *client) close() { _ = c.conn.Close() }
 
 // withCore calls with a client of a body that runs.
-func (a App) withCore(_ context.Context, name string, use func(*client) error) error {
+func (a App) withCore(name string, use func(*client) error) error {
 	body, err := a.folder(name)
 	if err != nil {
 		return err
