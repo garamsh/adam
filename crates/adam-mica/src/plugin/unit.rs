@@ -28,6 +28,8 @@ use crate::command::{self, Open, Sending, Started, Stop};
 use crate::computer::{Computer, ConnectError, Settings};
 use crate::files;
 
+/// How often one that waits for an away computer looks whether it is back.
+pub(super) const AWAY_LOOK: Duration = Duration::from_millis(50);
 const COMMAND: &str = "adam.garam.sh/command/v1alpha1";
 const FILES: &str = "adam.garam.sh/files/v1alpha1";
 pub(super) const FIRST_WAIT: Duration = Duration::from_millis(200);
@@ -314,6 +316,13 @@ impl Shared {
         lock(&self.live).remove(key);
     }
 
+    /// Waits while the computer is away: what was missed is told after the word that it is back.
+    async fn until_back(&self) {
+        while self.away() && !self.dead() {
+            tokio::time::sleep(AWAY_LOOK).await;
+        }
+    }
+
     /// Says that the computer is away and watches for its return, once for each loss.
     pub(super) fn lost(self: &Arc<Self>, error: &ApiError) {
         if !transient(error) || self.dead() || self.away.swap(true, Ordering::SeqCst) {
@@ -415,7 +424,9 @@ impl Shared {
             Err(command::Error::Api(error)) => {
                 // The supervisor may have been started: the question settles it.
                 self.lost(&error);
-                match self.ask(&key).await {
+                let open = self.ask(&key).await;
+                self.until_back().await;
+                match open {
                     Ok(Open::Running | Open::Ended(_)) => return self.watch(follow),
                     Ok(Open::NotStarted) => self.never(&key),
                     Ok(Open::Unknown) => report::uncertain("nobody saw it start"),
