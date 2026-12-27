@@ -32,7 +32,6 @@ func TestOneBot_TheBrainAndTheToolServerOfTheExampleStartInTheirBoxes(t *testing
 // run and are not ended.
 func startsInBoxes(t *testing.T, plugins map[string]string) {
 	t.Helper()
-	t.Skip("blocked: the core takes its spec only over body.sock, which it does not serve yet; adam#79 brings this back")
 	b := newBot(t, nil)
 	b.start()
 
