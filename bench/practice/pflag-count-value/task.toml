@@ -1,0 +1,27 @@
+schema_version = "1.1"
+artifacts = [{ source = "/app", exclude = ["node_modules"] }]
+
+[task]
+name = "adam-bench/pflag-count-value"
+
+[metadata]
+kind = "mend"
+language = "go"
+expert_minutes = 10
+source_url = "https://github.com/spf13/pflag.git"
+source_commit = "d26a4dcd30a3c17923a2083b48bd6233aada9d47"
+licence = "BSD-3-Clause"
+
+[agent]
+timeout_sec = 3600
+
+[verifier]
+timeout_sec = 900
+environment_mode = "separate"
+
+[environment]
+build_timeout_sec = 1800
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+network_mode = "no-network"

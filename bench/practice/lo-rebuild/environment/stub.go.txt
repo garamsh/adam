@@ -1,0 +1,41 @@
+// Command stub replaces the body of every function in the named files with a panic.
+package main
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"log"
+	"os"
+	"path/filepath"
+)
+
+func main() {
+	for _, name := range os.Args[2:] {
+		path := filepath.Join(os.Args[1], name)
+		source, err := os.ReadFile(path)
+		if err != nil {
+			log.Fatal(err)
+		}
+		files := token.NewFileSet()
+		file, err := parser.ParseFile(files, path, source, parser.ParseComments)
+		if err != nil {
+			log.Fatal(err)
+		}
+		out := source
+		// From the last function to the first, so that earlier offsets stay true.
+		for i := len(file.Decls) - 1; i >= 0; i-- {
+			function, ok := file.Decls[i].(*ast.FuncDecl)
+			if !ok || function.Body == nil {
+				continue
+			}
+			from := files.Position(function.Body.Lbrace).Offset
+			to := files.Position(function.Body.Rbrace).Offset + 1
+			body := []byte("{\n\tpanic(\"unimplemented\")\n}")
+			out = append(out[:from:from], append(body, out[to:]...)...)
+		}
+		if err := os.WriteFile(path, out, 0o644); err != nil {
+			log.Fatal(err)
+		}
+	}
+}

@@ -1,0 +1,90 @@
+package check
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// shape writes a function's signature with one type for each parameter, so that names and
+// the grouping of parameters do not matter.
+func shape(function *ast.FuncDecl) string {
+	list := func(fields *ast.FieldList) string {
+		var out []string
+		if fields != nil {
+			for _, field := range fields.List {
+				for range max(1, len(field.Names)) {
+					out = append(out, types.ExprString(field.Type))
+				}
+			}
+		}
+		return "(" + strings.Join(out, ", ") + ")"
+	}
+	return function.Name.Name + list(function.Type.Params) + list(function.Type.Results)
+}
+
+// prose is every line of the document that is neither a list item nor blank.
+func prose(document string) string {
+	var kept []string
+	for line := range strings.Lines(document) {
+		text := strings.TrimSpace(line)
+		if text != "" && !strings.HasPrefix(text, "- `func ") && !strings.HasPrefix(text, "* `func ") {
+			kept = append(kept, text)
+		}
+	}
+	return strings.Join(kept, "\n")
+}
+
+func TestDocumentMatchesCode(t *testing.T) {
+	dir := os.Getenv("API_DIR")
+	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var code []string
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, declaration := range file.Decls {
+			if function, ok := declaration.(*ast.FuncDecl); ok && function.Recv == nil && function.Name.IsExported() {
+				code = append(code, shape(function))
+			}
+		}
+	}
+	document, err := os.ReadFile(filepath.Join(dir, "API.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale, err := os.ReadFile("/pristine/API.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prose(string(document)) != prose(string(stale)) {
+		t.Errorf("the headings and the introduction changed")
+	}
+	var listed []string
+	for _, match := range regexp.MustCompile("(?m)^\\s*[-*] `(func [^`]+)`").FindAllStringSubmatch(string(document), -1) {
+		file, err := parser.ParseFile(token.NewFileSet(), "line.go", "package p\n"+match[1], 0)
+		if err != nil {
+			t.Fatalf("not a signature: %s", match[1])
+		}
+		listed = append(listed, shape(file.Decls[0].(*ast.FuncDecl)))
+	}
+	slices.Sort(code)
+	slices.Sort(listed)
+	if !slices.Equal(code, listed) {
+		t.Errorf("the document lists\n%s\nthe code has\n%s", strings.Join(listed, "\n"), strings.Join(code, "\n"))
+	}
+}
