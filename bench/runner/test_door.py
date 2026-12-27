@@ -10,7 +10,13 @@ from http.client import HTTPConnection, HTTPResponse
 from pathlib import Path
 from urllib.parse import urlencode
 
-from runner.door import MOST_EXECS, Computer, Door, DoorServer
+from runner.door import (
+    MOST_EXECS,
+    Computer,
+    Door,
+    DoorServer,
+    docker_computer,
+)
 
 TOKEN = "token-of-the-test"
 BASE = "/v1/namespaces/bench/sandboxes/task"
@@ -151,6 +157,43 @@ class OfTheNodeApi(unittest.TestCase):
             {f"{self.folder}/src": "directory", f"{self.folder}/b.py": "file"},
         )
         self.assertEqual(json.loads(found)["matches"], ["src/deep/a.py"])
+
+    def test_every_call_goes_by_the_computers_words(self) -> None:
+        # A computer that notes what it is asked to run, and runs none of it.
+        asked, file = self.folder / "asked", self.folder / "file"
+        note = f'echo ran >> "{asked}"; exit 66'
+        self.door.computer = Computer(["sh", "-c", note, "sh"], variable=())
+        file.write_bytes(b"of this machine")
+
+        self.call("POST", "exec", json.dumps({"command": ["rm", str(file)]}).encode())
+        self.call("GET", "file", path=str(file))
+        self.call("PUT", "file", b"other", path=str(file))
+        self.call("GET", "files", path=str(self.folder))
+        self.call("GET", "files/search", path=str(self.folder), pattern="*")
+
+        self.assertEqual(file.read_bytes(), b"of this machine")
+        self.assertEqual(asked.read_text().count("ran"), 5)
+
+    def test_the_computer_of_a_container_is_reached_by_docker_exec_in_it(self) -> None:
+        computer = docker_computer("the-container", "agent")
+
+        words = computer.command(["ls"], {"A": "1"})
+
+        self.assertEqual(
+            words,
+            ["docker", "exec", "-i", "-u", "agent", "-e", "A=1", "the-container", "ls"],
+        )
+
+    def test_another_computer_than_the_tasks_is_not_answered(self) -> None:
+        line = HTTPConnection("127.0.0.1", self.server.server_port, timeout=30)
+        self.addCleanup(line.close)
+        path = self.folder / "file"
+
+        url = f"/v1/namespaces/bench/sandboxes/other/file?{urlencode({'path': path})}"
+        line.request("PUT", url, b"x", {"Authorization": f"Bearer {TOKEN}"})
+
+        self.assertEqual(line.getresponse().status, 404)
+        self.assertFalse(path.exists())
 
     def test_a_call_without_the_token_does_nothing(self) -> None:
         path = self.folder / "file"

@@ -58,7 +58,8 @@ true
 # Run at the head of an exec, in a session of its own, so that the whole of it can be
 # killed. The pid is written where the killing looks for it.
 BEGIN = 'echo $$ > "$0"; exec "$@"'
-KILL = 'kill -9 -- "-$(cat "$1")" 2>/dev/null; rm -f "$1"'
+# Named by `-s`: dash, the `sh` of the task's image, takes no `--` after `-9`.
+KILL = 'kill -s KILL -- "-$(cat "$1")" 2>/dev/null; rm -f "$1"'
 KINDS = {"f": "file", "d": "directory", "l": "symlink"}
 
 
