@@ -42,15 +42,20 @@ pub struct Decoder {
 }
 
 impl Decoder {
+    /// How many bytes are missing until the length of the next frame, or the frame itself, is there.
+    pub fn missing(&self) -> Result<usize, FrameError> {
+        let Some(prefix) = self.buffer.first_chunk::<4>() else {
+            return Ok(4 - self.buffer.len());
+        };
+        Ok((4 + length(*prefix)?).saturating_sub(self.buffer.len()))
+    }
+
     /// The next whole frame, if it is there.
     pub fn next_frame(&mut self) -> Result<Option<Bytes>, FrameError> {
         let Some(prefix) = self.buffer.first_chunk::<4>() else {
             return Ok(None);
         };
-        let length = usize::try_from(u32::from_be_bytes(*prefix)).unwrap_or(usize::MAX);
-        if length > MAX_FRAME {
-            return Err(FrameError::TooLong(length));
-        }
+        let length = length(*prefix)?;
         if self.buffer.len() < 4 + length {
             self.buffer.reserve(4 + length - self.buffer.len());
             return Ok(None);
@@ -66,6 +71,22 @@ impl Decoder {
                 M::decode(frame).map_err(|error| FrameError::NotTheMessage(error.to_string()))
             })
             .transpose()
+    }
+}
+
+fn length(prefix: [u8; 4]) -> Result<usize, FrameError> {
+    let length = usize::try_from(u32::from_be_bytes(prefix)).unwrap_or(usize::MAX);
+    if length > MAX_FRAME {
+        return Err(FrameError::TooLong(length));
+    }
+    Ok(length)
+}
+
+/// Whether a message fits in a frame.
+pub fn check_length<M: Message>(message: &M) -> Result<(), FrameError> {
+    match message.encoded_len() {
+        length if length > MAX_FRAME => Err(FrameError::TooLong(length)),
+        _ => Ok(()),
     }
 }
 

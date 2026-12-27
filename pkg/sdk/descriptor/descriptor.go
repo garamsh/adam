@@ -48,25 +48,31 @@ func Write(conn *net.UnixConn, m proto.Message, files ...*os.File) error {
 
 // Reader reads frames, and the open files that came with them.
 type Reader struct {
-	conn  *net.UnixConn
-	files []*os.File
+	conn *net.UnixConn
+	// inFrame says that a part of a frame was read.
+	inFrame bool
+	files   []*os.File
 }
 
 // NewReader returns a reader. Nothing else may read from conn.
 func NewReader(conn *net.UnixConn) *Reader { return &Reader{conn: conn} }
 
-// Next reads the next frame into m, as frame.Read does.
-func (r *Reader) Next(m proto.Message) error { return frame.Read(bytesOf{r}, m) }
-
-// TakeFile returns the oldest open file that came and was not taken, or nil. The files come in the
-// order of the messages they belong to. The caller closes it.
-func (r *Reader) TakeFile() *os.File {
-	if len(r.files) == 0 {
-		return nil
+// Next reads the next frame into m, as frame.Read does, and returns the open files that came with it.
+// The caller closes them. After an error the connection is closed.
+func (r *Reader) Next(m proto.Message) ([]*os.File, error) {
+	r.inFrame = false
+	// frame.Read asks for no more than the frame, so open files that come are this frame's.
+	err := frame.Read(bytesOf{r}, m)
+	files := r.files
+	r.files = nil
+	if err != nil {
+		for _, file := range files {
+			_ = file.Close()
+		}
+		_ = r.conn.Close()
+		return nil, err
 	}
-	file := r.files[0]
-	r.files = r.files[1:]
-	return file
+	return files, nil
 }
 
 type bytesOf struct{ r *Reader }
@@ -76,29 +82,36 @@ func (b bytesOf) Read(p []byte) (int, error) {
 		return 0, nil
 	}
 	space := make([]byte, syscall.CmsgSpace(4*MaxFiles))
-	n, control, _, _, err := b.r.conn.ReadMsgUnix(p, space)
+	n, control, flags, _, err := b.r.conn.ReadMsgUnix(p, space)
 	if err != nil {
-		return n, err
+		return 0, err
 	}
 	messages, err := syscall.ParseSocketControlMessage(space[:control])
 	if err != nil {
-		return n, fmt.Errorf("read open files: %w", err)
+		return 0, fmt.Errorf("read open files: %w", err)
 	}
+	came := false
 	for _, message := range messages {
 		numbers, err := syscall.ParseUnixRights(&message)
 		if errors.Is(err, syscall.EINVAL) {
 			continue
 		}
 		if err != nil {
-			return n, fmt.Errorf("read open files: %w", err)
+			return 0, fmt.Errorf("read open files: %w", err)
 		}
 		for _, number := range numbers {
-			syscall.CloseOnExec(number)
-			b.r.files = append(b.r.files, os.NewFile(uintptr(number), "inherited"))
+			b.r.files = append(b.r.files, os.NewFile(uintptr(number), "received"))
+			came = true
 		}
 	}
-	if n == 0 {
+	switch {
+	case flags&syscall.MSG_CTRUNC != 0:
+		return 0, errors.New("open files were lost on the way: too many came, or this process has no room")
+	case came && b.r.inFrame:
+		return 0, errors.New("open files came inside a frame")
+	case n == 0:
 		return 0, io.EOF
 	}
+	b.r.inFrame = true
 	return n, nil
 }

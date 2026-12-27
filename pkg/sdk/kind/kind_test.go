@@ -1,6 +1,7 @@
 package kind_test
 
 import (
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -80,6 +81,73 @@ func TestParse_RefusesWhatIsNotOneKind(t *testing.T) {
 			require.NoError(t, err)
 			_, err = kind.Parse(changed)
 			assert.ErrorIs(t, err, kind.ErrNotAPackage)
+		})
+	}
+}
+
+func TestParse_RefusesALimitThatNoReceiverWouldHold(t *testing.T) {
+	data, err := os.ReadFile("../receive/testdata/arm.binpb")
+	require.NoError(t, err)
+	// parse gives the field of the message Turn the rule and reads the package.
+	parse := func(name string, rule *kindv1alpha1.FieldRule) error {
+		set := &descriptorpb.FileDescriptorSet{}
+		require.NoError(t, proto.Unmarshal(data, set))
+		found := false
+		for _, file := range set.File {
+			for _, message := range file.MessageType {
+				for _, field := range message.Field {
+					if message.GetName() == "Turn" && field.GetName() == name {
+						field.Options = &descriptorpb.FieldOptions{}
+						proto.SetExtension(field.Options, kindv1alpha1.E_Field, rule)
+						found = true
+					}
+				}
+			}
+		}
+		require.True(t, found)
+		changed, err := proto.Marshal(set)
+		require.NoError(t, err)
+		_, err = kind.Parse(changed)
+		return err
+	}
+	later := &kindv1alpha1.FieldRule{}
+	later.ProtoReflect().SetUnknown([]byte{0x40, 0x01})
+
+	const exact = 1 << 53
+	tests := []struct {
+		name  string
+		field string
+		rule  *kindv1alpha1.FieldRule
+		held  bool
+	}{
+		{"a range of a number", "turns", &kindv1alpha1.FieldRule{HasRange: true, Min: -1, Max: 1}, true},
+		{"a range of a double", "speed", &kindv1alpha1.FieldRule{HasRange: true, Min: -exact, Max: exact}, true},
+		{"a length", "notes", &kindv1alpha1.FieldRule{MinBytes: 2, MaxBytes: 2, MaxItems: 1}, true},
+		{"entries of a map", "named", &kindv1alpha1.FieldRule{MaxItems: 1}, true},
+		{"a message that is needed", "lead", &kindv1alpha1.FieldRule{Required: true}, true},
+		{"a range of a text", "notes", &kindv1alpha1.FieldRule{HasRange: true, Max: 1}, false},
+		{"a range of a message", "lead", &kindv1alpha1.FieldRule{HasRange: true, Max: 1}, false},
+		{"a range of a map", "named", &kindv1alpha1.FieldRule{HasRange: true, Max: 1}, false},
+		{"a range that holds nothing", "turns", &kindv1alpha1.FieldRule{HasRange: true, Min: 2, Max: 1}, false},
+		{"a largest number alone", "turns", &kindv1alpha1.FieldRule{Max: 1}, false},
+		{"a smallest number alone", "turns", &kindv1alpha1.FieldRule{Min: 1}, false},
+		{"a range past a double", "speed", &kindv1alpha1.FieldRule{HasRange: true, Max: exact + 1}, false},
+		{"a range past a float", "force", &kindv1alpha1.FieldRule{HasRange: true, Min: -exact - 1}, false},
+		{"a longest number", "turns", &kindv1alpha1.FieldRule{MaxBytes: 1}, false},
+		{"a shortest number", "turns", &kindv1alpha1.FieldRule{MinBytes: 1}, false},
+		{"a length that nothing has", "notes", &kindv1alpha1.FieldRule{MinBytes: 2, MaxBytes: 1}, false},
+		{"entries of a number", "turns", &kindv1alpha1.FieldRule{MaxItems: 1}, false},
+		{"a limit of a later release", "turns", later, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := parse(tt.field, tt.rule)
+			if tt.held {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, kind.ErrNotAPackage)
+			assert.ErrorContains(t, err, "Turn."+tt.field)
 		})
 	}
 }

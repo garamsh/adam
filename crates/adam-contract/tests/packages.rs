@@ -1,5 +1,7 @@
 //! Packages of kinds, read as the core reads them.
 
+use std::error::Error;
+
 use adam_contract::DESCRIPTORS;
 use adam_contract::body::v1alpha1::{Connection, Grant, Grants, Plugin, Spec, plugin};
 use adam_contract::kind::{Lasting, Package, PackageError};
@@ -66,6 +68,101 @@ fn a_set_without_a_kind_or_with_two_is_refused() {
         .unwrap(),
     );
     assert!(matches!(two, Err(PackageError::KindFiles(2))));
+}
+
+/// The package of a kind whose action has the field `declaration`, which carries `rule`.
+fn with_rule(
+    declaration: &str,
+    rule: &str,
+) -> Result<Result<Package, PackageError>, Box<dyn Error>> {
+    let kind = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../proto/adam/kind/v1alpha1/kind.proto"
+    ))?;
+    let limits = "  uint64 min_bytes = 7;";
+    assert!(kind.contains(limits));
+    // As a later release may have it.
+    let kind = kind.replace(limits, &format!("{limits}\n  bool later = 8;"));
+    let source = format!(
+        r#"syntax = "proto3";
+        package acme.one.v1alpha1;
+        import "adam/kind/v1alpha1/kind.proto";
+        option (adam.kind.v1alpha1.kind) = {{name: "acme.example/one/v1alpha1"}};
+        enum Colour {{ COLOUR_UNSPECIFIED = 0; }}
+        message Inner {{}}
+        message Go {{
+          option (adam.kind.v1alpha1.action) = {{type: "go"}};
+          {declaration} = 1 [(adam.kind.v1alpha1.field) = {{{rule}}}];
+        }}"#
+    );
+    let files = [
+        ("adam/kind/v1alpha1/kind.proto", kind),
+        ("one.proto", source),
+    ];
+    let mut resolver = protox::file::ChainFileResolver::new();
+    resolver.add(protox::file::GoogleFileResolver::new());
+    resolver.add(Sources(files));
+    let mut compiler = protox::Compiler::with_file_resolver(resolver);
+    compiler.include_imports(true).open_file("one.proto")?;
+    Ok(Package::parse(&compiler.encode_file_descriptor_set()))
+}
+
+struct Sources([(&'static str, String); 2]);
+
+impl protox::file::FileResolver for Sources {
+    fn open_file(&self, name: &str) -> Result<protox::file::File, protox::Error> {
+        match self.0.iter().find(|(own, _)| *own == name) {
+            Some((_, source)) => protox::file::File::from_source(name, source),
+            None => Err(protox::Error::file_not_found(name)),
+        }
+    }
+}
+
+#[test]
+fn a_limit_that_no_receiver_would_hold_is_refused() {
+    let held = [
+        ("int32 a", "has_range: true, min: -1, max: 1"),
+        (
+            "repeated double a",
+            "has_range: true, max: 9007199254740992",
+        ),
+        ("string a", "min_bytes: 2, max_bytes: 2"),
+        ("repeated bytes a", "max_bytes: 2, max_items: 2"),
+        ("map<string, Inner> a", "max_items: 2"),
+        ("Inner a", "required: true"),
+        ("Colour a", "required: true"),
+    ];
+    for (field, rule) in held {
+        assert!(
+            with_rule(field, rule).unwrap().is_ok(),
+            "{field} with {rule}"
+        );
+    }
+    let not_held = [
+        ("string a", "has_range: true, max: 1"),
+        ("bool a", "has_range: true, max: 1"),
+        ("Colour a", "has_range: true, max: 1"),
+        ("Inner a", "has_range: true, max: 1"),
+        ("map<string, int32> a", "has_range: true, max: 1"),
+        ("int32 a", "has_range: true, min: 2, max: 1"),
+        ("int32 a", "max: 1"),
+        ("int32 a", "min: 1"),
+        ("double a", "has_range: true, max: 9007199254740993"),
+        ("float a", "has_range: true, min: -9007199254740993"),
+        ("int32 a", "max_bytes: 1"),
+        ("int32 a", "min_bytes: 1"),
+        ("map<string, string> a", "max_bytes: 1"),
+        ("string a", "min_bytes: 2, max_bytes: 1"),
+        ("string a", "max_items: 1"),
+        ("int32 a", "later: true"),
+    ];
+    for (field, rule) in not_held {
+        let refused = with_rule(field, rule).unwrap();
+        assert!(
+            matches!(&refused, Err(PackageError::Rule { message, .. }) if message == "acme.one.v1alpha1.Go.a"),
+            "{field} with {rule}: {refused:?}"
+        );
+    }
 }
 
 #[test]

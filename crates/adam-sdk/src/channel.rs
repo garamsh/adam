@@ -5,6 +5,8 @@ use std::marker::PhantomData;
 
 use bytes::BytesMut;
 use prost::Message;
+use rustix::io::Errno;
+use rustix::net::{RecvFlags, recv};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
@@ -66,7 +68,38 @@ impl<M: Message> Sender<M> {
     }
 }
 
+/// What is there without waiting.
+#[derive(Debug)]
+pub enum Ready<M> {
+    /// A message.
+    Message(M),
+    /// Nothing yet.
+    Nothing,
+    /// The other side has ended.
+    Ended,
+}
+
 impl<M: Message + Default> Receiver<M> {
+    /// The next message if it is there now. It asks the socket itself and not the runtime, which only
+    /// hears of what came when it gets a turn.
+    pub fn receive_ready(&mut self) -> Result<Ready<M>, ChannelError> {
+        loop {
+            if let Some(message) = self.decoder.next_message()? {
+                return Ok(Ready::Message(message));
+            }
+            let mut bytes = [0; 4 * 1024];
+            let socket: &UnixStream = self.socket.as_ref();
+            match recv(socket, &mut bytes, RecvFlags::DONTWAIT) {
+                Ok((_, 0)) if self.decoder.buffer.is_empty() => return Ok(Ready::Ended),
+                Ok((_, 0)) => return Err(FrameError::Cut.into()),
+                Ok((_, count)) => self.decoder.buffer.extend_from_slice(&bytes[..count]),
+                Err(Errno::AGAIN) => return Ok(Ready::Nothing),
+                Err(Errno::INTR) => {}
+                Err(error) => return Err(io::Error::from(error).into()),
+            }
+        }
+    }
+
     /// The next message, or `None` when the other side has ended. A call that is dropped before it
     /// ends loses nothing.
     pub async fn receive(&mut self) -> Result<Option<M>, ChannelError> {

@@ -1,6 +1,5 @@
 //! Frames that carry open files beside them, as the core and the launcher send with `StartPlugin`.
 
-use std::collections::VecDeque;
 use std::io::{self, IoSlice, IoSliceMut};
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
@@ -8,7 +7,7 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use bytes::BytesMut;
 use prost::Message;
 use rustix::net::{
-    RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
+    RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, SendAncillaryBuffer,
     SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
 };
 use tokio::io::Interest;
@@ -63,22 +62,40 @@ pub async fn send<M: Message>(
 #[derive(Debug, Default)]
 pub struct Reader {
     decoder: Decoder,
-    files: VecDeque<OwnedFd>,
+    files: Vec<OwnedFd>,
+    failed: bool,
 }
 
 impl Reader {
-    /// The next message, or `None` when the other side has ended. A call that is dropped before it
-    /// ends loses nothing.
+    /// The next message and the open files that came with it, or `None` when the other side has
+    /// ended. A call that is dropped before it ends loses nothing. After an error the connection is of
+    /// no more use, and every later call fails too.
     pub async fn receive<M: Message + Default>(
         &mut self,
         socket: &UnixStream,
-    ) -> Result<Option<M>, ChannelError> {
+    ) -> Result<Option<(M, Vec<OwnedFd>)>, ChannelError> {
+        if self.failed {
+            return Err(io::Error::other("the connection failed before").into());
+        }
+        let received = self.next(socket).await;
+        if received.is_err() {
+            self.failed = true;
+            self.files.clear();
+        }
+        received
+    }
+
+    async fn next<M: Message + Default>(
+        &mut self,
+        socket: &UnixStream,
+    ) -> Result<Option<(M, Vec<OwnedFd>)>, ChannelError> {
         loop {
             if let Some(message) = self.decoder.next_message()? {
-                return Ok(Some(message));
+                return Ok(Some((message, std::mem::take(&mut self.files))));
             }
+            let missing = self.decoder.missing()?;
             socket.readable().await?;
-            match socket.try_io(Interest::READABLE, || self.read(socket.as_fd())) {
+            match socket.try_io(Interest::READABLE, || self.read(socket.as_fd(), missing)) {
                 Ok(0) if self.decoder.buffer.is_empty() => return Ok(None),
                 Ok(0) => return Err(FrameError::Cut.into()),
                 Ok(_) => {}
@@ -88,27 +105,34 @@ impl Reader {
         }
     }
 
-    /// The oldest open file that came and was not taken. The files come in the order of the
-    /// messages they belong to.
-    pub fn take_file(&mut self) -> Option<OwnedFd> {
-        self.files.pop_front()
-    }
-
-    fn read(&mut self, socket: BorrowedFd<'_>) -> io::Result<usize> {
+    /// Reads no further than the frame it is in, so that open files that come are this frame's.
+    fn read(&mut self, socket: BorrowedFd<'_>, missing: usize) -> io::Result<usize> {
         let mut bytes = [0; 16 * 1024];
+        let most = missing.min(bytes.len());
         let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(MAX_DESCRIPTORS))];
         let mut ancillary = RecvAncillaryBuffer::new(&mut space);
         let got = recvmsg(
             socket,
-            &mut [IoSliceMut::new(&mut bytes)],
+            &mut [IoSliceMut::new(&mut bytes[..most])],
             &mut ancillary,
             RecvFlags::DONTWAIT | RecvFlags::CMSG_CLOEXEC,
         )?;
+        let mut files = Vec::new();
         for message in ancillary.drain() {
-            if let RecvAncillaryMessage::ScmRights(files) = message {
-                self.files.extend(files);
+            if let RecvAncillaryMessage::ScmRights(some) = message {
+                files.extend(some);
             }
         }
+        // The space holds one more than it is made for, to be aligned.
+        if got.flags.contains(ReturnFlags::CTRUNC) || files.len() > MAX_DESCRIPTORS {
+            return Err(io::Error::other(
+                "open files were lost on the way: too many came, or this process has no room",
+            ));
+        }
+        if !files.is_empty() && !self.decoder.buffer.is_empty() {
+            return Err(io::Error::other("open files came inside a frame"));
+        }
+        self.files.extend(files);
         self.decoder.buffer.extend_from_slice(&bytes[..got.bytes]);
         Ok(got.bytes)
     }

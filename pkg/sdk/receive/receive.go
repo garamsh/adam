@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"math"
 	"regexp"
-	"strconv"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/dynamicpb"
@@ -46,16 +46,20 @@ type Receiver struct {
 	runID   string
 	halted  uint64
 	devices map[uint64]*device
+	// released holds the epochs of releases that came before the number they name, since the two
+	// sockets have no order between them.
+	released map[uint64]uint64
 }
 
 // New returns a Receiver for one run of the core.
 func New(runID string) *Receiver {
-	return &Receiver{runID: runID, devices: map[uint64]*device{}}
+	return &Receiver{runID: runID, devices: map[uint64]*device{}, released: map[uint64]uint64{}}
 }
 
 // Add says that the core gave a device this number.
 func (r *Receiver) Add(number uint64, name string, k *kind.Package, epoch uint64) {
-	r.devices[number] = &device{name: name, kind: k, released: epoch}
+	r.devices[number] = &device{name: name, kind: k, released: max(epoch, r.released[number])}
+	delete(r.released, number)
 }
 
 // Remove says that the numbers are dead.
@@ -73,6 +77,8 @@ func (r *Receiver) Release(numbers []uint64, epoch uint64) {
 	for _, number := range numbers {
 		if d, ok := r.devices[number]; ok {
 			d.released = max(d.released, epoch)
+		} else {
+			r.released[number] = max(r.released[number], epoch)
 		}
 	}
 }
@@ -97,6 +103,14 @@ func (r *Receiver) Check(act *pluginv1alpha1.Act, nowNs int64) (*Action, *plugin
 	content := &corev1alpha1.ActionContent{}
 	if err := proto.Unmarshal(act.GetContent(), content); err != nil {
 		return invalid("the content cannot be read")
+	}
+	// The decoder keeps a known field that is in another form as an unknown one.
+	for rest := content.ProtoReflect().GetUnknown(); len(rest) > 0; {
+		number, _, n := protowire.ConsumeField(rest)
+		if n < 0 || content.ProtoReflect().Descriptor().Fields().ByNumber(number) != nil {
+			return invalid("the content cannot be read")
+		}
+		rest = rest[n:]
 	}
 	if envelope.GetRunId() != r.runID {
 		return end(corev1alpha1.Outcome_OUTCOME_GONE, none, "the action is from another run")
@@ -128,6 +142,9 @@ func (r *Receiver) Check(act *pluginv1alpha1.Act, nowNs int64) (*Action, *plugin
 	if action.Rule.GetNeedsObservation() && content.GetObservation() == 0 {
 		return invalid("the action names no observation")
 	}
+	if err := scan(d.kind, action.Arguments, content.GetArguments()); err != nil {
+		return invalid(err.Error())
+	}
 	arguments := dynamicpb.NewMessage(action.Arguments)
 	if err := proto.Unmarshal(content.GetArguments(), arguments); err != nil {
 		return invalid("the arguments cannot be read")
@@ -147,9 +164,6 @@ func (r *Receiver) Check(act *pluginv1alpha1.Act, nowNs int64) (*Action, *plugin
 }
 
 func checkMessage(k *kind.Package, message protoreflect.Message) error {
-	if len(message.GetUnknown()) > 0 {
-		return fmt.Errorf("%s holds an unknown field", message.Descriptor().Name())
-	}
 	fields := message.Descriptor().Fields()
 	for i := range fields.Len() {
 		field := fields.Get(i)
@@ -201,58 +215,95 @@ func (e fieldError) Error() string { return string(e) }
 
 func checkField(rule *kindv1alpha1.FieldRule, message protoreflect.Message, field protoreflect.FieldDescriptor) error {
 	set := message.Has(field)
-	if oneof := field.ContainingOneof(); oneof != nil {
-		if rule.GetRequired() && message.WhichOneof(oneof) == nil {
+	if rule.GetRequired() {
+		oneof := field.ContainingOneof()
+		if oneof == nil && !set || oneof != nil && message.WhichOneof(oneof) == nil {
 			return fieldError("is missing")
 		}
-	} else if rule.GetRequired() && !set {
-		return fieldError("is missing")
 	}
-	if !set {
+	// A number that nobody sent and that cannot say so is 0 for the connection.
+	if !set && (!rule.GetHasRange() || field.HasPresence()) {
 		return nil
 	}
 	value := message.Get(field)
-	items := -1
+	tooMany := func(entries int) bool { return rule.GetMaxItems() != 0 && uint64(entries) > uint64(rule.GetMaxItems()) }
 	switch {
 	case field.IsMap():
-		items = value.Map().Len()
-	case field.IsList():
-		items = value.List().Len()
-	}
-	if items >= 0 {
-		if most := rule.GetMaxItems(); most != 0 && items > int(most) {
+		if tooMany(value.Map().Len()) {
 			return fieldError("has too many entries")
 		}
 		return nil
+	case field.IsList():
+		if tooMany(value.List().Len()) {
+			return fieldError("has too many entries")
+		}
+		for i := range value.List().Len() {
+			if err := checkOne(rule, value.List().Get(i)); err != nil {
+				return err
+			}
+		}
+		return nil
+	case rule.GetRequired() && isEmpty(value):
+		return fieldError("is empty")
+	default:
+		return checkOne(rule, value)
 	}
-	length, number, isNumber := -1, int64(0), true
+}
+
+func isEmpty(value protoreflect.Value) bool {
 	switch v := value.Interface().(type) {
 	case string:
-		length, isNumber = len(v), false
+		return v == ""
 	case []byte:
-		length, isNumber = len(v), false
-	case int32:
-		number = int64(v)
-	case int64:
-		number = v
-	case uint32:
-		number = int64(v)
-	case uint64:
-		number = int64(min(v, math.MaxInt64))
-	case protoreflect.EnumNumber:
-		number = int64(v)
+		return len(v) == 0
 	default:
-		isNumber = false
+		return false
 	}
-	switch {
-	case length == 0 && rule.GetRequired():
-		return fieldError("is empty")
-	case length >= 0 && uint64(length) < rule.GetMinBytes():
+}
+
+func checkOne(rule *kindv1alpha1.FieldRule, value protoreflect.Value) error {
+	inRange := true
+	switch v := value.Interface().(type) {
+	case string:
+		return checkLength(rule, len(v))
+	case []byte:
+		return checkLength(rule, len(v))
+	case int32:
+		inRange = holds(rule, int64(v))
+	case int64:
+		inRange = holds(rule, v)
+	case uint32:
+		inRange = holds(rule, int64(v))
+	case uint64:
+		inRange = v <= math.MaxInt64 && holds(rule, int64(v))
+	case float32:
+		inRange = holdsFloat(rule, float64(v))
+	case float64:
+		inRange = holdsFloat(rule, v)
+	default:
+		// No range is on the others: the package would have been refused.
+	}
+	if rule.GetHasRange() && !inRange {
+		return fieldError("is out of range")
+	}
+	return nil
+}
+
+func holds(rule *kindv1alpha1.FieldRule, number int64) bool {
+	return rule.GetMin() <= number && number <= rule.GetMax()
+}
+
+// holdsFloat is false for NaN. The bounds are exact, since a package with others is refused.
+func holdsFloat(rule *kindv1alpha1.FieldRule, number float64) bool {
+	return float64(rule.GetMin()) <= number && number <= float64(rule.GetMax())
+}
+
+func checkLength(rule *kindv1alpha1.FieldRule, length int) error {
+	if uint64(length) < rule.GetMinBytes() {
 		return fieldError("is too short")
-	case length >= 0 && rule.GetMaxBytes() != 0 && uint64(length) > rule.GetMaxBytes():
+	}
+	if rule.GetMaxBytes() != 0 && uint64(length) > rule.GetMaxBytes() {
 		return fieldError("is too long")
-	case isNumber && rule.GetHasRange() && (number < rule.GetMin() || number > rule.GetMax()):
-		return fieldError("is out of range: " + strconv.FormatInt(number, 10))
 	}
 	return nil
 }
