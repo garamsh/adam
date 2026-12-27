@@ -2,7 +2,7 @@
 
 Governs what a plugin is: manifest, roles, the launcher, brains, memory and the languages they are written in.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`. Of what is described here are built the command line's part, the plugin's side of the two sockets with the receiver's check, in `crates/adam-sdk` and `pkg/sdk`, and the [launcher](#launcher) for a PC with Linux, without the body's sluice.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`. Of what is described here are built the command line's part, the plugin's side of the two sockets with the receiver's check, in `crates/adam-sdk` and `pkg/sdk`, the core's side of starting, watching and halting a plugin, in `crates/adam-core`, and the [launcher](#launcher) for a PC with Linux, without the body's sluice.
 
 ## Current decisions
 
@@ -88,6 +88,7 @@ The body has one folder on its machine, and [no box holds it](#the-bodys-folder)
 - **What it finds by a path** in its box: its gateway socket, the launcher's for the PC sandbox connection, and the sockets its spec names. It connects to these many times, and again after the other side was started anew, which a descriptor cannot do. A socket that the other side made anew is another file, which a box that runs cannot get. So when there is a new socket at the place of one that the spec names, the launcher ends the plugin, and the core starts it again with the new one. A socket that is only gone ends nothing.
 - **To stop a body** and go on later, whoever started it sends `SIGTERM` to the core, which ends the plugins, and then to the launcher. A command that runs goes on, and its end is there at the next start. Who wants it stopped cancels or halts first.
 - **The core and the launcher see for themselves that the command line is gone.** The command line keeps a pipe, holds its writing end, which no program it starts gets, and tells both `--parent-fd <number>`, the reading end, which they inherit. A read that returns the end of the file means that the parent has ended, and the program ends as on `SIGTERM`. Both see it at the same moment, so the order of a stop does not hold then. A program that is not told the flag watches no parent, as under another supervisor. On Linux the command line also has the kernel send both `SIGTERM` when it dies.
+- **The core leaves itself dumpable.** The launcher reads `/proc/<pid>/exe` of the core to refuse a writable folder that holds the core's program. It cannot read that of a core that turned dumping off, and then gives no writable folder at all.
 - A plugin whose main socket closes ends. So a core that starts again finds no old plugin that still works; it ends what is left and starts them anew.
 
 ### The body's folder

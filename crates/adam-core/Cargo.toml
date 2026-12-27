@@ -14,6 +14,7 @@ workspace = true
 
 [dependencies]
 adam-contract = { version = "0.0.0", path = "../adam-contract" }
+adam-sdk = { version = "0.0.0", path = "../adam-sdk" }
 bytes = "1.12.2"
 getrandom = "0.4.4"
 nix = { version = "0.32.0", default-features = false, features = ["signal"], optional = true }
@@ -22,8 +23,10 @@ rusqlite = { version = "0.44.0", features = ["bundled"] }
 rustix = { version = "1.1.7", features = ["fs"] }
 sha2 = "0.11.3"
 thiserror = "2.0.24"
+tokio = { version = "1.55.0", default-features = false, features = ["rt", "macros", "net", "sync", "time", "signal"] }
 
 [dev-dependencies]
 adam-core = { path = ".", features = ["stop-points"] }
+command-fds = "0.3.4"
 nix = { version = "0.32.0", default-features = false, features = ["signal", "process"] }
 tempfile = "3.27.0"
