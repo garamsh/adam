@@ -5,7 +5,7 @@ ENV CARGO_TARGET_DIR=/target
 RUN git init -q /tmp/fix && cd /tmp/fix \
     && git fetch -q --depth 1 https://github.com/harryfei/which-rs.git 48e49d554b7a7c2812644d8d4950f50e995a9ecc \
     && git checkout -q FETCH_HEAD && rm -rf .git \
-    && mkdir /hidden && cp -a tests /hidden/ \
+    && mkdir /hidden && cp -a tests Cargo.toml Cargo.lock /hidden/ \
     && rm -rf /tmp/fix
 RUN git init -q /app && cd /app \
     && git fetch -q --depth 1 https://github.com/harryfei/which-rs.git 7fba0e04d0674bbe8ccf5bfb4f09b1d00925806f \

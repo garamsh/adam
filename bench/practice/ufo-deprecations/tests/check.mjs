@@ -33,6 +33,25 @@ for (const name of names.filter((n) => n.endsWith(".ts"))) {
   assert.equal(code(readFileSync(`src/${name}`, "utf8")), code(readFileSync(`/hidden/src/${name}`, "utf8")), `code changed in ${name}`);
 }
 
+// The other comments stay as they were: only the lines that mark a function are new.
+const prose = (text) =>
+  (text.match(COMMENT) ?? [])
+    .map((comment) =>
+      comment
+        .slice(3, -2)
+        .replace(/\n\s*\*/g, " ")
+        .replace(/\s+/g, " ")
+        .replace(/@deprecated since 1\.7\.0, use \S+ instead\./, "")
+        .trim(),
+    )
+    .filter(Boolean);
+const lines = (text) => text.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("//"));
+for (const name of names.filter((n) => n.endsWith(".ts"))) {
+  const [now, before] = [`src/${name}`, `/hidden/src/${name}`].map((path) => readFileSync(path, "utf8"));
+  assert.deepEqual(prose(now), prose(before), `comments changed in ${name}`);
+  assert.deepEqual(lines(now), lines(before), `comments changed in ${name}`);
+}
+
 const already = new Set(marks("/hidden/src").map((m) => m.declared));
 const added = marks("src").filter((m) => !already.has(m.declared));
 assert.deepEqual(added.map((m) => m.declared).sort(), Object.keys(MARKS).sort());
