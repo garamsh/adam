@@ -1,7 +1,6 @@
 name: ci
 
-# Pull requests only: nothing runs a second time on the push that lands them. Actions on this private
-# repository are billed. edited is for a changed PR title, which lint-commits reads.
+# Pull requests only: nothing runs a second time on the push that lands them. edited is for a changed PR title, which lint-commits reads.
 on:
   pull_request:
     branches: [dev, main]

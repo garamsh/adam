@@ -9,7 +9,7 @@ updates:
       interval: weekly
     commit-message:
       prefix: chore
-    # One pull request a week: each run is billed.
+    # One pull request a week.
     groups:
       actions:
         patterns: ["*"]
@@ -25,6 +25,12 @@ updates:
     groups:
       go:
         patterns: ["*"]
+    # buf 1.75 and 1.76 need a protobuf for Go that is not released, which would then be mixed with the
+    # released one of the generated types. A buf after them is proposed: take it when `tools/go.mod`
+    # still names a released google.golang.org/protobuf.
+    ignore:
+      - dependency-name: github.com/bufbuild/buf
+        versions: [">= 1.75.0, < 1.77.0"]
   - package-ecosystem: cargo
     directories:
       - /
