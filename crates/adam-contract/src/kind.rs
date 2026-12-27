@@ -79,6 +79,8 @@ pub struct Package {
     pub actions: BTreeMap<String, Action>,
     /// By name.
     pub streams: BTreeMap<String, Stream>,
+    /// The limits on fields, by the field's full name.
+    pub fields: BTreeMap<String, FieldRule>,
 }
 
 impl Package {
@@ -93,6 +95,7 @@ impl Package {
         let kind_option = extension("adam.kind.v1alpha1.kind")?;
         let action_option = extension("adam.kind.v1alpha1.action")?;
         let stream_option = extension("adam.kind.v1alpha1.stream")?;
+        let field_option = extension("adam.kind.v1alpha1.field")?;
 
         let mut kinds = Vec::new();
         for file in pool.files() {
@@ -122,9 +125,15 @@ impl Package {
         };
         let mut actions = BTreeMap::new();
         let mut streams = BTreeMap::new();
+        let mut fields = BTreeMap::new();
         for message in pool.all_messages() {
             let by = message.full_name();
             let options = message.options();
+            for field in message.fields() {
+                if let Some(rule) = read::<FieldRule>(&field.options(), &field_option)? {
+                    fields.insert(field.full_name().to_owned(), rule);
+                }
+            }
             if let Some(rule) = read::<ActionRule>(&options, &action_option)? {
                 if rule.r#type.is_empty() {
                     return Err(rule_error(by, "has an action without a type"));
@@ -165,6 +174,7 @@ impl Package {
             values: find(&kind.name, &kind.values)?,
             actions,
             streams,
+            fields,
         })
     }
 
