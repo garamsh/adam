@@ -61,7 +61,7 @@ How often Adam passes at the first attempt:
 | 10 points worse, half of it tasks lost whole | 3.7% | 2.1% | 2.4% | 1.9% | 1.9% | 2.1% |
 | 10 points worse, all of it tasks lost whole | 3.9% | 1.8% | 2.0% | 1.7% | 2.0% | 2.0% |
 | the same, and Claude Code does a task nearly always or nearly never | 5.5% | 1.0% | 1.3% | 1.2% | 1.2% | 1.9% |
-| 10 points worse, half of it tasks lost whole, and Claude Code does a task nearly always or nearly never | @@DESIGNS@@ |
+| 10 points worse, half of it tasks lost whole, and Claude Code does a task nearly always or nearly never | 4.8% | 2.7% | 2.5% | 1.7% | 2.3% | 2.4% |
 | 1.1 times the cost | 45% | 46% | 40% | 55% | 31% | 16% |
 | 1.2 times the cost | 1.3% | 1.5% | 1.3% | 1.7% | 1.3% | 1.0% |
 | 40 points worse in one kind of five tasks | 15% | 22% | 20% | 25% | 17% | 13% |
@@ -118,11 +118,11 @@ The owner's limits are 2.5% at the first attempt and about 5% over all, and ther
 
 | Shape of the 10 points | Before, attempt 1 | Attempt 1 | Attempt 2 | Both attempts |
 |---|---|---|---|---|
-| a little worse in every task, as assumed | 2.3% | 1.9% | 1.0% | @@S1@@ |
-| the same, wide spread | 2.3% | 1.8% | 1.1% | @@S2@@ |
-| half of the gap is tasks lost whole | 3.7% | 2.1% | 1.1% | @@S3@@ |
-| the same, and Claude Code does a task nearly always or nearly never | @@BEFORE@@ | **2.7%** | 2.0% | **4.7%** |
-| all of the gap is tasks lost whole | 3.9% | 1.8% | 1.0% | @@S4@@ |
+| a little worse in every task, as assumed | 2.3% | 1.9% | 1.0% | 2.9% |
+| the same, wide spread | 2.3% | 1.8% | 1.1% | 2.8% |
+| half of the gap is tasks lost whole | 3.7% | 2.1% | 1.1% | 3.2% |
+| the same, and Claude Code does a task nearly always or nearly never | 4.8% | **2.7%** | 2.0% | **4.7%** |
+| all of the gap is tasks lost whole | 3.9% | 1.8% | 1.0% | 2.8% |
 | the same, and Claude Code does a task nearly always or nearly never | 5.5% | 1.0% | 0.8% | 1.8% |
 
 - The highest first attempt is 2.7% (2.66%, standard error 0.08) and the highest sum 4.7%, both in the fourth shape. **That first attempt is a little above the limit of 2.5%**; the sum is within its own. The review that found this shape got 2.4% and 1.9% from a separate program.

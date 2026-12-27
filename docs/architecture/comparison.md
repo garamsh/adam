@@ -185,13 +185,13 @@ The result is published here with the tables, the versions, the look that decide
 
 - The brain is mended on the practice tasks. **The same commit of Adam is never compared again**, and the judge refuses it: only a new one is, and with a new main run of both agents.
 - **Adam v0.1.0 has two attempts, its later builds included.** If both fail, the comparison stops. Whether it goes on is then settled by a new design and a decision of the owner. The judge refuses to begin a third attempt.
-- **The second attempt has a stricter bound**: at each look 0.375% is left to chance and not 0.75%, and for the bound of the cost 0.15% and not 0.3%. The chance that an Adam 10 points worse passes one of the two is about @@S1@@, and 4.7% in the worst shape tried. An Adam that is as good fails both in about 2%.
+- **The second attempt has a stricter bound**: at each look 0.375% is left to chance and not 0.75%, and for the bound of the cost 0.15% and not 0.3%. The chance that an Adam 10 points worse passes one of the two is about 2.9%, and 4.7% in the worst shape tried. An Adam that is as good fails both in about 2%.
 
 | Attempt | Lower bound at each look | As good, for the same money: passes | 10 points worse: passes | The worst shape of it |
 |---|---|---|---|---|
 | 1 | 99.25% | 89% | 1.9% | 2.7% |
 | 2 | 99.625% | 85% | 1.0% | 2.0% |
-| one of the two | | 98% | @@S1@@ | 4.7% |
+| one of the two | | 98% | 2.9% | 4.7% |
 
 - The count ends with a pass. A new model, a new version of Claude Code or changed tasks do not set it back.
 - The pilot is done again before the second attempt, to see that the new commit runs.
