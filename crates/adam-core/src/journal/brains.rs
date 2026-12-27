@@ -55,6 +55,15 @@ pub enum Taken {
     NoSuchBrain,
 }
 
+/// A call of the host that a key stands for.
+#[derive(Clone, Copy, Debug)]
+pub enum HostCall {
+    /// A `Say`.
+    Say,
+    /// A `Cancel`.
+    Cancel,
+}
+
 /// One whole write of a brain's state.
 #[derive(Clone, Debug)]
 pub enum StateWrite {
@@ -96,13 +105,22 @@ impl Journal {
     /// The start of a brain. A brain that is new gets a key prefix, which is on the disk before this
     /// returns.
     pub fn brain_start(&mut self, brain: &str) -> Result<Start, JournalError> {
+        self.brain_start_in(brain, Room::Ordinary)
+    }
+
+    /// The same for a stop of a brain that has not started yet, which a full disk has room for.
+    pub fn brain_start_to_stop(&mut self, brain: &str) -> Result<Start, JournalError> {
+        self.brain_start_in(brain, Room::Stops)
+    }
+
+    fn brain_start_in(&mut self, brain: &str, room: Room) -> Result<Start, JournalError> {
         let tx = self.db.transaction()?;
         if let Some(start) = start_of(&tx, brain)? {
             return Ok(start);
         }
         drop(tx);
         let prefix = new_prefix()?;
-        self.write(Write::BrainStart, Room::Ordinary, |tx| {
+        self.write(Write::BrainStart, room, |tx| {
             tx.execute("INSERT INTO brain VALUES (?1, ?2, 1, 1)", (brain, &prefix))?;
             Ok(Start {
                 key_prefix: prefix.clone(),
@@ -116,10 +134,11 @@ impl Journal {
         &mut self,
         brain: &str,
         key: &str,
+        asked: &[u8],
         said: &HostSaid,
         now_ns: i64,
     ) -> Result<Taken, JournalError> {
-        let digest = digest_of(brain, &said.encode_to_vec());
+        let digest = digest_of(asked);
         self.write(Write::HostSaid, Room::Ordinary, |tx| {
             take(
                 tx,
@@ -139,10 +158,11 @@ impl Journal {
         &mut self,
         brain: &str,
         key: &str,
+        asked: &[u8],
         cancel: &HostCancel,
         now_ns: i64,
     ) -> Result<Taken, JournalError> {
-        let digest = digest_of(brain, &cancel.encode_to_vec());
+        let digest = digest_of(asked);
         if self.take_all().is_err() {
             let tx = self.db.transaction()?;
             let waiting = inputs_of(&tx, brain)?
@@ -163,6 +183,47 @@ impl Journal {
                 now_ns,
             )
         })
+    }
+
+    /// What a call of the host came to before, if its key stands for one. `asked` is the call as
+    /// it came, which says whether this is that call again.
+    pub fn host_taken(
+        &mut self,
+        call: HostCall,
+        key: &str,
+        asked: &[u8],
+        now_ns: i64,
+    ) -> Result<Option<Taken>, JournalError> {
+        let call = match call {
+            HostCall::Say => SAY,
+            HostCall::Cancel => CANCEL,
+        };
+        let before = self
+            .db
+            .query_row(
+                "SELECT digest, number FROM host_call WHERE call = ?1 AND key = ?2 AND at_ns >= ?3",
+                (call, key, now_ns.saturating_sub(HOST_KEY_NS)),
+                |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .optional()?;
+        let Some((taken, number)) = before else {
+            return Ok(None);
+        };
+        Ok(Some(if taken == digest_of(asked) {
+            Taken::Before(read_number(number)?)
+        } else {
+            Taken::OtherContent
+        }))
+    }
+
+    /// Whether a brain has inputs that its state does not hold.
+    pub fn has_inputs(&self, brain: &str) -> Result<bool, JournalError> {
+        let found = self.db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM input WHERE brain = ?1)",
+            [brain],
+            |row| row.get(0),
+        )?;
+        Ok(found)
     }
 
     /// Stores a record or a snapshot. A record drops the inputs and keys it names in the same write.
@@ -252,12 +313,8 @@ fn new_prefix() -> Result<String, JournalError> {
     Ok(prefix)
 }
 
-fn digest_of(brain: &str, call: &[u8]) -> Vec<u8> {
-    let mut digest = Sha256::new();
-    digest.update((brain.len() as u64).to_be_bytes());
-    digest.update(brain);
-    digest.update(call);
-    digest.finalize().to_vec()
+fn digest_of(asked: &[u8]) -> Vec<u8> {
+    Sha256::digest(asked).to_vec()
 }
 
 fn take(

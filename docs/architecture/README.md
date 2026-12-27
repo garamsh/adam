@@ -47,6 +47,7 @@ Responsibility documents:
 - [speed.md](speed.md): targets, what was measured, how it is measured.
 - [compatibility.md](compatibility.md): what attaches later and how the contracts change.
 - [order.md](order.md): what v0.1.0 builds, what moves from where, the steps, what blocks a release, the trial before the contracts settle, open points.
+- [release.md](release.md): what a release holds, how it is packed and the notices of what it links.
 
 ADRs:
 
@@ -77,4 +78,5 @@ Evidence, the reports the design rests on. They record what was known on their d
 - [evidence/garam-code-map.md](evidence/garam-code-map.md): what in garam belongs to Adam or MICA.
 - [evidence/brain-needs.md](evidence/brain-needs.md): what a brain that is not an LLM asks of the contract.
 - [evidence/brain-methods.md](evidence/brain-methods.md): how public coding agents work, and the first simulation of the rule for moving.
+- [evidence/seatbelt.md](evidence/seatbelt.md): what Seatbelt closes on macOS, and what a box there does not have.
 - [evidence/comparison-size.md](evidence/comparison-size.md): how many runs the comparison needs, from simulation.

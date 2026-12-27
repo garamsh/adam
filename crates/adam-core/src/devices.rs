@@ -21,7 +21,7 @@ const MIN_MARK: usize = 16;
 const DEFAULT_AWAY_MS: u64 = 15 * 60 * 1000;
 
 /// What the spec says of a connection, as far as devices need it.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Connection {
     /// The brain that gets its devices.
     pub brain: String,
@@ -393,6 +393,24 @@ impl Registry {
         self.epoch
     }
 
+    /// Takes the connections and kinds of a new spec. The units of the connections whose settings
+    /// changed, all of them when the kinds did, have to be lost before.
+    pub fn reconfigure(&mut self, connections: BTreeMap<String, Connection>, kinds: Vec<Package>) {
+        self.connections = connections;
+        self.kinds = kinds;
+    }
+
+    /// Every unit, with its devices.
+    pub fn units(&self) -> impl Iterator<Item = (String, Vec<Device>)> + '_ {
+        self.units.iter().map(|(name, unit)| {
+            let devices = unit
+                .devices
+                .iter()
+                .map(|held| self.device(name, unit, held));
+            (name.clone(), devices.collect())
+        })
+    }
+
     /// The devices of the brain's routes whose kind it can use.
     pub fn devices_of(&self, brain: &str, kinds: &[KindVersion]) -> Vec<Device> {
         let mut devices: Vec<Device> = self
@@ -403,23 +421,27 @@ impl Registry {
                 unit.devices.iter().filter_map(move |held| {
                     let version = &self.kinds[held.kind].version;
                     let usable = kinds.iter().any(|kind| kind.name == version.name);
-                    usable.then(|| Device {
-                        number: held.number,
-                        name: held.offer.name.clone(),
-                        unit: name.clone(),
-                        kind: Some(version.clone()),
-                        values: held.offer.values.clone(),
-                        limits: Some(limits_of(&held.offer)),
-                        more_lasting: held.offer.more_lasting.clone(),
-                        seen_on: held.offer.seen_on.clone(),
-                        epoch: unit.epoch,
-                        reachable: unit.reachable(),
-                    })
+                    usable.then(|| self.device(name, unit, held))
                 })
             })
             .collect();
         devices.sort_by_key(|device| device.number);
         devices
+    }
+
+    fn device(&self, name: &str, unit: &Unit, held: &Held) -> Device {
+        Device {
+            number: held.number,
+            name: held.offer.name.clone(),
+            unit: name.to_owned(),
+            kind: Some(self.kinds[held.kind].version.clone()),
+            values: held.offer.values.clone(),
+            limits: Some(limits_of(&held.offer)),
+            more_lasting: held.offer.more_lasting.clone(),
+            seen_on: held.offer.seen_on.clone(),
+            epoch: unit.epoch,
+            reachable: unit.reachable(),
+        }
     }
 
     fn routed(&self, connection: &str, brain: &str) -> bool {

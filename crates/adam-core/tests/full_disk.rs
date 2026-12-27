@@ -11,6 +11,7 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
+use adam_contract::body::v1alpha1::{SpecChanged, event};
 use adam_contract::core::v1alpha1::{End, Identity, Outcome};
 use adam_contract::plugin::v1alpha1::{HostCancel, HostSaid};
 use adam_core::journal::actions::Request;
@@ -82,6 +83,7 @@ fn on_a_small_filesystem() {
         })
         .collect();
     journal.intend(&requests).unwrap();
+    happened(&mut journal).unwrap();
     // What is freed at the end has to hold both reserves and the ends again.
     let other = folder.join("other");
     std::fs::write(&other, vec![1; 64 << 20]).unwrap();
@@ -106,6 +108,7 @@ fn on_a_small_filesystem() {
     assert!(is_full(journal.host_said(
         "llm",
         "say",
+        b"",
         &HostSaid::default(),
         1
     )));
@@ -128,15 +131,33 @@ fn on_a_small_filesystem() {
         assert!(is_full(journal.ended(UNIT, &keys[taken], 1, &large, 4)));
     }
     let cancel = HostCancel::default();
-    let first = journal.host_cancel("llm", "first", &cancel, 5).unwrap();
+    let first = journal
+        .host_cancel("llm", "first", b"", &cancel, 5)
+        .unwrap();
     let Taken::New(first) = first else {
         panic!("not taken: {first:?}");
     };
     // A cancel that still waits is this one.
     assert_eq!(
-        journal.host_cancel("llm", "second", &cancel, 6).unwrap(),
+        journal
+            .host_cancel("llm", "second", b"", &cancel, 6)
+            .unwrap(),
         Taken::Before(first.input.number)
     );
+    // Events take none of the room of stops.
+    for _ in 0..2000 {
+        journal.halt("host", "stop", 7).unwrap();
+        assert!(is_full(happened(&mut journal)));
+    }
+    // A core that ended in order starts on a full disk, and is halted still.
+    drop(journal);
+    fill(&folder.join("after"));
+    let options = Options {
+        stops: Some(Box::new(seen.clone())),
+        ..Options::default()
+    };
+    let mut journal = Journal::open(&body, options).unwrap();
+    assert!(journal.halt_state().unwrap().halted);
     for side in [Side::Before, Side::After] {
         let seen = seen.0.lock().unwrap();
         assert!(seen.contains(&(Write::ReserveRelease, side)), "{side:?}");
@@ -147,12 +168,21 @@ fn on_a_small_filesystem() {
     std::fs::remove_file(filler).unwrap();
     std::fs::remove_file(other).unwrap();
     std::fs::remove_file(folder.join("slack")).unwrap();
+    std::fs::remove_file(folder.join("after")).unwrap();
     journal.ended(UNIT, &keys[taken], 1, &large, 7).unwrap();
     assert!(matches!(
-        journal.host_said("llm", "say", &HostSaid::default(), 8),
+        journal.host_said("llm", "say", b"", &HostSaid::default(), 8),
         Ok(Taken::New(_))
     ));
     assert!(!journal.disk_full());
+    // Whoever reads along is told that events are missing.
+    let before = journal.last_event().unwrap();
+    assert!(happened(&mut journal).unwrap() > before + 1);
+}
+
+fn happened(journal: &mut Journal) -> Result<u64, JournalError> {
+    let data = event::Data::Spec(SpecChanged { revision: 1 });
+    journal.happened("core", data)
 }
 
 #[test]

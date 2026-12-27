@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -405,6 +406,12 @@ func TestPlugin_IsRefused(t *testing.T) {
 		"with a secret for a host out of reach": {commandsWith(func(r *corev1alpha1.Box) {
 			r.Hosts, r.Secrets = []string{"other.example.com:443"}, []*corev1alpha1.Secret{secret}
 		}), "may not reach"},
+		"with a private host that is no host": {commandsWith(func(r *corev1alpha1.Box) {
+			r.Hosts, r.PrivateHosts = []string{"a.example.com:443"}, []string{"b.example.com:443"}
+		}), "is not among the hosts"},
+		"with a private host with a wildcard": {commandsWith(func(r *corev1alpha1.Box) {
+			r.Hosts, r.PrivateHosts = []string{"*.example.com:443"}, []string{"*.example.com:443"}
+		}), "not named in full"},
 		"with placeholders that hold each other": {commandsWith(func(r *corev1alpha1.Box) {
 			r.Hosts, r.Secrets = hosts, []*corev1alpha1.Secret{secret, inside}
 		}), "hold each other"},
@@ -570,7 +577,7 @@ func TestPlugin_NoProgramOutsideTheBoxesIsInAFolderToWrite(t *testing.T) {
 			path = filepath.Join(elsewhere, "program")
 			require.NoError(t, os.Symlink(path, name))
 		}
-		require.NoError(t, os.WriteFile(path, content, 0o700))
+		require.NoError(t, writeProgram(path, content))
 		cmd := exec.Command(name, "600")
 		require.NoError(t, cmd.Start())
 		t.Cleanup(func() { _, _ = cmd.Process.Kill(), cmd.Wait() })
@@ -587,13 +594,13 @@ func TestPlugin_NoProgramOutsideTheBoxesIsInAFolderToWrite(t *testing.T) {
 		"the core": func() (string, *body, string) {
 			folder, pid := run(false)
 			b := newBody(t)
-			b.CoreRuns(pid)
+			require.NoError(t, b.CoreRuns(pid))
 			return folder, b, "the program of the core"
 		},
 		"the core behind a link": func() (string, *body, string) {
 			folder, pid := run(true)
 			b := newBody(t)
-			b.CoreRuns(pid)
+			require.NoError(t, b.CoreRuns(pid))
 			return folder, b, "the program of the core"
 		},
 		"the command line": func() (string, *body, string) {
@@ -631,6 +638,14 @@ func TestPlugin_NoProgramOutsideTheBoxesIsInAFolderToWrite(t *testing.T) {
 			require.ErrorContains(t, err, want)
 			b.end(b.plugin("one", withFolder(folder, "/data", false)), 0)
 			b.end(b.plugin("one", withFolder(b.work, "/data", true)), 0)
+
+			// Nor in one of another body, also while this one does not run.
+			other := bodyIn(t, folderOfBody(t, filepath.Dir(b.folder), "other"))
+			b.shut()
+			_, err = other.try("one", withFolder(folder, "/data", true))
+			require.ErrorContains(t, err, want+" of the body one")
+			other.end(other.plugin("one", withFolder(folder, "/data", false)), 0)
+			other.end(other.plugin("one", withFolder(other.work, "/data", true)), 0)
 		})
 	}
 }
@@ -644,7 +659,7 @@ func TestPlugin_GetsNoFolderToWriteWhenAProgramOutsideIsNotKnown(t *testing.T) {
 	defer func() { _, _ = disguised.Process.Kill(), disguised.Wait() }()
 	// The first process of the machine is another user's.
 	for pid, want := range map[int]string{1: "cannot be read", disguised.Process.Pid: "does not lead to"} {
-		b.CoreRuns(pid)
+		require.NoError(t, b.CoreRuns(pid))
 		_, err := b.try("one", withFolder(b.work, "/data", true))
 		require.ErrorContains(t, err, want)
 		b.end(b.plugin("one", withFolder(b.work, "/data", false)), 0)
@@ -810,4 +825,71 @@ func TestPlugin_GetsNothingThroughALinkInABodysFolder(t *testing.T) {
 	b.command("ln -s /usr/share ~/project")
 	_, err := b.try("one", withFolder(filepath.Join(b.folder, "launcher", "agent", "home", "project"), "/data", false))
 	require.ErrorContains(t, err, "in the folder of the bodies")
+}
+
+func TestNewService_RunsNoProgramThatABoxOfAnotherBodyCouldChange(t *testing.T) {
+	t.Parallel()
+	bodies := filepath.Join(shortFolder(t), "bodies")
+	a, b := bodyIn(t, folderOfBody(t, bodies, "a")), bodyIn(t, folderOfBody(t, bodies, "b"))
+	path := filepath.Join(a.work, "program")
+	content, err := os.ReadFile("/usr/bin/sleep")
+	require.NoError(t, err)
+	require.NoError(t, writeProgram(path, content))
+	cmd := exec.Command(path, "600")
+	require.NoError(t, cmd.Start())
+	defer func() { _, _ = cmd.Process.Kill(), cmd.Wait() }()
+	hands := a.hands()
+	const want = "where a box of hands of a may write"
+	require.ErrorContains(t, b.CoreRuns(cmd.Process.Pid), want)
+	config := b.config
+	config.Folder, config.Parent = folderOfBody(t, bodies, "c"), cmd.Process.Pid
+	_, err = launcher.NewService(t.Context(), config)
+	require.ErrorContains(t, err, want)
+
+	a.end(hands, 0)
+	require.NoError(t, b.CoreRuns(cmd.Process.Pid))
+	_, err = a.try("hands", a.commands())
+	require.ErrorContains(t, err, "the core of the body b")
+	// The next launcher of the body knows the core before it connects.
+	b.shut()
+	b.open()
+	_, err = a.try("hands", a.commands())
+	require.ErrorContains(t, err, "the core of the body b")
+	// The programs of a body that was deleted are nobody's.
+	b.shut()
+	kept := b.folder + "-kept"
+	require.NoError(t, os.Rename(b.folder, kept))
+	a.end(a.plugin("hands", a.commands()), 0)
+	require.NoError(t, os.Rename(kept, b.folder))
+}
+
+func TestPlugin_GetsNothingWhoseNameLeadsElsewhereSinceItWasOpened(t *testing.T) {
+	t.Parallel()
+	b := newBody(t)
+	inner, secret := filepath.Join(b.work, "data"), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(secret, "secret"), nil, 0o600))
+	hands := b.hands()
+	b.command("ln -s " + secret + " data")
+	b.end(hands, 0)
+
+	// The look waits for this lock, and by then the folder is open.
+	guard, err := os.OpenFile(filepath.Join(filepath.Dir(b.folder), ".machine", "guard"), os.O_RDWR, 0)
+	require.NoError(t, err)
+	defer guard.Close()
+	require.NoError(t, unix.Flock(int(guard.Fd()), unix.LOCK_EX))
+	tried := make(chan error, 1)
+	go func() {
+		_, err := b.try("one", withFolder(inner, "/data", false))
+		tried <- err
+	}()
+	require.Eventually(t, func() bool {
+		open, err := filepath.Glob("/proc/self/fd/*")
+		require.NoError(t, err)
+		return slices.ContainsFunc(open, func(fd string) bool { to, err := os.Readlink(fd); return err == nil && to == secret })
+	}, patience, time.Millisecond)
+	// What a command does last before it ends.
+	require.NoError(t, os.Remove(inner))
+	require.NoError(t, os.Mkdir(inner, 0o700))
+	require.NoError(t, unix.Flock(int(guard.Fd()), unix.LOCK_UN))
+	require.ErrorContains(t, <-tried, "led to "+secret+" a moment ago")
 }

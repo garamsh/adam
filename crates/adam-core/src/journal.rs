@@ -7,8 +7,10 @@
 
 pub mod actions;
 pub mod brains;
+pub mod events;
 pub mod halt;
 mod reserve;
+pub mod spec;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -24,7 +26,7 @@ use adam_contract::plugin::v1alpha1::Input;
 use reserve::Reserve;
 
 /// The layout of the tables. A journal of another is not opened.
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 
 const SCHEMA: &str = "
 CREATE TABLE body (
@@ -81,6 +83,7 @@ CREATE TABLE record (
     PRIMARY KEY (brain, number)
 );
 CREATE TABLE snapshot (brain TEXT PRIMARY KEY, up_to INTEGER NOT NULL, content BLOB NOT NULL);
+CREATE TABLE spec (revision INTEGER NOT NULL, content BLOB NOT NULL);
 ";
 
 /// Why the journal did not do what it was asked. Nothing of a failed write is kept.
@@ -235,6 +238,7 @@ impl Points {
 /// The journal of one body. One core has it at a time.
 pub struct Journal {
     db: Connection,
+    log: events::Log,
     folder: PathBuf,
     for_ends: Reserve,
     for_stops: Reserve,
@@ -285,8 +289,12 @@ impl Journal {
                 )));
             }
         }
+        // Room that was given up says that events were left out then.
+        let lost_before =
+            !(folder.join("reserve").exists() && folder.join("reserve-stops").exists());
         let journal = Self {
             db,
+            log: events::Log::open(folder, lost_before),
             folder: folder.to_owned(),
             for_ends: Reserve::new(folder.join("reserve"), options.reserve_bytes),
             for_stops: Reserve::new(folder.join("reserve-stops"), options.stop_reserve_bytes),
@@ -298,6 +306,16 @@ impl Journal {
             Ok(()) | Err(JournalError::DiskFull) => Ok(journal),
             Err(broken) => Err(broken),
         }
+    }
+
+    /// Fails the write of every halt with this reason, for tests.
+    #[cfg(test)]
+    pub(crate) fn refuse_halts_that_say(&self, reason: &str) {
+        let trigger = format!(
+            "CREATE TEMP TRIGGER refused BEFORE UPDATE ON body WHEN NEW.halted_reason = '{reason}'
+             BEGIN SELECT RAISE(FAIL, 'refused'); END"
+        );
+        self.db.execute_batch(&trigger).unwrap();
     }
 
     /// Whether room set aside is given up, so that nothing new is taken.

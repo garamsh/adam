@@ -19,6 +19,9 @@ import (
 // lookEvery is how often the logs and the sockets of the specs are looked at.
 const lookEvery = 5 * time.Second
 
+// lockPatience is how long a new launcher waits for the lock of the one before.
+const lockPatience = 2 * time.Second
+
 // Service is what the launcher does for the core and for the connection that may open boxes.
 type Service interface {
 	// Tell has events told to e from now on, beginning with the ends of plugins nobody was told of.
@@ -32,8 +35,9 @@ type Service interface {
 	// Plugins returns what runs.
 	Plugins() []*launcherv1alpha1.RunningPlugin
 
-	// CoreRuns says which process is the core, whose program no box may change.
-	CoreRuns(pid int)
+	// CoreRuns says which process is the core, whose program no box may change. It fails when one of
+	// another body may, and the core is not to be served then.
+	CoreRuns(pid int) error
 
 	// CheckUnit returns why a unit may not be on this machine, nil when it may.
 	CheckUnit(unit string, reach pluginv1alpha1.Reach) error
@@ -145,11 +149,14 @@ func NewService(ctx context.Context, config Config) (Service, error) {
 		return nil, err
 	}
 	fail := func(err error) (Service, error) { return nil, errors.Join(err, l.lock.Close()) }
-	if err := unix.Flock(int(l.lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+	if err := takeLock(ctx, l.lock); err != nil {
 		return fail(fmt.Errorf("another launcher runs for %s: %w", config.Folder, err))
 	}
 	if l.mark, err = l.ownMark(); err != nil {
 		return fail(fmt.Errorf("the mark: %w", err))
+	}
+	if err := l.machine.notePrograms(filepath.Base(l.body), func(p *bodyPrograms) { p.Others = programs }); err != nil {
+		return fail(err)
 	}
 	if err := l.takeUpPlugins(ctx); err != nil {
 		return fail(fmt.Errorf("take up the plugins: %w", err))
@@ -159,6 +166,24 @@ func NewService(ctx context.Context, config Config) (Service, error) {
 	}
 	l.stopped.Go(l.look)
 	return l, nil
+}
+
+// takeLock waits a while for a lock that stays after its launcher: a process that the launcher was
+// starting when it ended holds every open file of the launcher until it becomes its program.
+func takeLock(ctx context.Context, lock *os.File) error {
+	ctx, cancel := context.WithTimeout(ctx, lockPatience)
+	defer cancel()
+	for {
+		err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EINTR) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
 }
 
 // look does what is done from time to time.
@@ -218,11 +243,15 @@ func (l *service) Close() error {
 	close(l.stop)
 	l.stopped.Wait()
 	l.ForgetUnits()
+	l.closeGiven()
+	return errors.Join(l.closeDoors(), l.lock.Close())
+}
+
+// closeGiven leaves what the plugins were given to their boxes, which hold it too.
+func (l *service) closeGiven() {
 	l.pluginsMu.Lock()
 	defer l.pluginsMu.Unlock()
 	for _, p := range l.plugins {
-		// Its box holds it too.
 		p.given.close()
 	}
-	return l.lock.Close()
 }
