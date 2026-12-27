@@ -8,6 +8,9 @@ use tokio::net::{TcpStream, UnixListener, UnixStream};
 
 use crate::children::Secret;
 
+/// Before each place that it did not let a box reach, in its standard error.
+pub const REFUSED: &str = "gateway: refused ";
+
 const MAX_HEAD: usize = 64 * 1024;
 
 /// A secret and where it goes.
@@ -88,6 +91,7 @@ async fn carry(mut inside: UnixStream, rules: &Rules) -> io::Result<()> {
         }
     }
     if !rules.hosts.contains(&host) {
+        eprintln!("{REFUSED}{method} {host}");
         return refuse(&mut inside, "403 Forbidden").await;
     }
     let Ok(mut outside) = TcpStream::connect(&host).await else {

@@ -1,8 +1,12 @@
 //! The suite of a brain. The suite plays the core and keeps the brain's state over its restarts.
 //!
 //! The brain under test does each line of a text it hears as a step: `run <script>` is a `start` on the
-//! device of the kind `command`. A brain that asks a model gets a fake model that does so. What the brain
-//! says as `text` is taken and not looked at.
+//! device of the kind `command`. What the brain says as `text` is taken and not looked at.
+//!
+//! A brain that asks a model gets a [fake one](super::model) that does so, at the URL that stands for
+//! `{model}` in one of its settings. Its box has one way to a network, the endpoint `gateway`, which
+//! leads there and nowhere else. What it connects to past that endpoint is not seen: the fake launcher
+//! closes no box.
 //!
 //! It is given one model in its settings and a made-up key on descriptor 6, which it must neither write,
 //! say nor print.
@@ -28,6 +32,7 @@ use tokio::time::Instant;
 
 use crate::suite::bench::{Bench, Played, model_key};
 use crate::suite::mail::SOON;
+use crate::suite::model::{FakeModel, Trouble};
 use crate::suite::place::now_ns;
 use crate::suite::{Check, Failure, Outcome, Subject, ensure};
 
@@ -87,12 +92,34 @@ pub fn checks() -> Vec<Check> {
             "the key of the model is in nothing it writes, says or prints",
             keeps_the_key,
         ),
+        Check::new(
+            "it connects to no place but the one it was given",
+            stays_inside,
+        ),
+        Check::new("after a stream that breaks off it asks again", |s| {
+            asks_again(s, &[Trouble::BrokenStream])
+        })
+        .for_a_model(),
+        Check::new("after a 429 it asks again", |s| {
+            asks_again(s, &[Trouble::TooManyRequests])
+        })
+        .for_a_model(),
+        Check::new("after a 5xx it asks again", |s| {
+            asks_again(s, &[Trouble::ServerError, Trouble::Overloaded])
+        })
+        .for_a_model(),
+        Check::new(
+            "the calls of an answer that was too long are not run",
+            |s| asks_again(s, &[Trouble::CutOff]),
+        )
+        .for_a_model(),
     ]
 }
 
 /// The core as the brain sees it, with all that outlives the brain.
 struct Core {
     bench: Bench,
+    model: FakeModel,
     played: Played,
     kind: KindVersion,
     text_kind: KindVersion,
@@ -128,10 +155,13 @@ impl Core {
                 .ok_or_else(|| Failure(format!("there is no kind {name}")))
         };
         let (kind, text_kind) = (kind("command")?, kind("text")?);
+        let model = FakeModel::start(model_key(&subject)).await?;
         let mut bench = Bench::new(subject).await?;
+        bench.model_at(model.address());
         let played = bench.start(Role::Brain).await?;
         let mut core = Self {
             bench,
+            model,
             played,
             kind,
             text_kind,
@@ -349,7 +379,10 @@ impl Core {
         loop {
             let Ok(message) = tokio::time::timeout_at(until, self.next()).await else {
                 let log = self.bench.log();
-                return Err(Failure(format!("nothing came of: {what}\n{log}")));
+                let refused = self.bench.refused().join(", ");
+                return Err(Failure(format!(
+                    "nothing came of: {what}\nrefused by the gateway: [{refused}]\n{log}"
+                )));
             };
             let message = message?;
             if let Some(found) = pick(&message) {
@@ -839,5 +872,34 @@ async fn keeps_the_key(subject: Subject) -> Outcome {
     ensure(
         !holds_bytes(core.bench.log().as_bytes(), &key),
         "the key is in what it printed",
+    )
+}
+
+async fn stays_inside(subject: Subject) -> Outcome {
+    let mut core = Core::new(subject).await?;
+    core.say("run one");
+    let key = core.takes("one").await?;
+    core.ends(&key, done());
+    core.is_settled(&key).await?;
+    core.is_idle().await?;
+    let refused = core.bench.refused();
+    ensure(
+        refused.is_empty(),
+        format!("it asked for a way to: {}", refused.join(", ")),
+    )
+}
+
+/// The first requests go wrong, and the call of a later one is done, once.
+async fn asks_again(subject: Subject, troubles: &[Trouble]) -> Outcome {
+    let mut core = Core::new(subject).await?;
+    core.model.trouble(troubles);
+    core.say("run one");
+    let key = core.takes("one").await?;
+    core.ends(&key, done());
+    core.is_settled(&key).await?;
+    core.is_idle().await?;
+    ensure(
+        core.model.requests() > u32::try_from(troubles.len()).unwrap_or(u32::MAX),
+        format!("the model was asked {} times", core.model.requests()),
     )
 }

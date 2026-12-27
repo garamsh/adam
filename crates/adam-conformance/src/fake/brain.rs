@@ -9,6 +9,8 @@
 //! | `say <text>` | says something |
 //! | anything else | is noted, and nothing is done |
 //!
+//! With the setting `model_url` it asks a [model](super::model) there for the lines, and does those.
+//!
 //! After the last line it says what came of each. It keeps to `docs/architecture/brain.md`: it writes
 //! down first and acts after, asks by the repeat key after a loss, and sends nothing from before a stop.
 
@@ -20,8 +22,8 @@ use adam_contract::core::v1alpha1::{ActionContent, BrainActivity, Device, End, M
 use adam_contract::files::v1alpha1::{Read, ReadEnd, Write, write::From};
 use adam_contract::plugin::v1alpha1::{
     AskAction, BrainReport, CancelAction, Input, LateAnswer, ModelUseReport, Refusal, SendAction,
-    StatePart, StateRefusal, StateWrite, action_state, core_to_plugin, input, late_answer,
-    plugin_to_core, state_refused, state_stored, state_write,
+    StartInfo, StatePart, StateRefusal, StateWrite, action_state, core_to_plugin, input,
+    late_answer, plugin_to_core, state_refused, state_stored, state_write,
 };
 use adam_contract::text::v1alpha1::{Purpose, Say};
 use adam_contract::tools::v1alpha1::{Call, CallEnd, part::What};
@@ -31,17 +33,21 @@ use prost::Message;
 use sha2::{Digest, Sha256};
 
 use crate::boxes::random_text;
+use crate::fake::model::Model;
 use crate::fake::{FakeError, Faults};
 
-const AGAIN: Duration = Duration::from_millis(50);
+pub(super) const AGAIN: Duration = Duration::from_millis(50);
 
 /// The rules that it can be told to break.
 pub const FAULTS: &[&str] = &[
     "acts-first",
+    "gives-up",
+    "goes-elsewhere",
     "ignores-stop",
     "new-keys",
     "prints-key",
     "records-key",
+    "runs-cut-off-answers",
 ];
 
 /// What the brain knows. The snapshot is this message.
@@ -141,6 +147,7 @@ struct Brain<'a> {
     out: Outbox,
     faults: &'a Faults,
     model_key: Option<Key>,
+    model: Option<Model>,
     run_id: String,
     prefix: String,
     memory: Memory,
@@ -162,6 +169,7 @@ struct Brain<'a> {
 /// Runs the plugin until the core is lost.
 pub async fn run(
     mut session: Session,
+    info: &StartInfo,
     model_key: Option<Key>,
     faults: &Faults,
 ) -> Result<(), FakeError> {
@@ -171,6 +179,7 @@ pub async fn run(
     let mut brain = Brain {
         out: session.outbox(),
         faults,
+        model: Model::from(info, model_key.as_ref().map(Key::expose)),
         model_key,
         run_id: session.welcome().run_id.clone(),
         prefix: String::new(),
@@ -343,9 +352,19 @@ impl Brain<'_> {
         let (note, keys) = match input.what {
             Some(input::What::Said(said)) => {
                 let text = said.heard.map(|heard| heard.text).unwrap_or_default();
+                let lines = match &self.model {
+                    Some(model) => {
+                        let scripts = model.scripts(&text, self.faults).await?;
+                        scripts
+                            .iter()
+                            .map(|script| format!("run {script}"))
+                            .collect()
+                    }
+                    None => text.lines().map(str::to_owned).collect(),
+                };
                 let task = Task {
                     input: number,
-                    lines: text.lines().map(str::to_owned).collect(),
+                    lines,
                     results: Vec::new(),
                 };
                 (Noted::Heard(task), Vec::new())

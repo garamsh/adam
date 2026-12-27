@@ -15,6 +15,7 @@ pub mod core;
 pub mod files;
 pub mod launcher;
 mod mend;
+pub mod model;
 pub mod tools;
 
 /// The rules that a fake is told to break.
@@ -142,7 +143,7 @@ impl FakePlugin {
         };
         let session = Session::open(mend::behind(main, &faults)?, halt, hello, packages).await?;
         let result = match self {
-            Self::Brain => brain::run(session, key, &faults).await,
+            Self::Brain => brain::run(session, &info, key, &faults).await,
             Self::Computer => computer::run(session, info, faults).await,
             Self::Tools => tools::run(session, &info, &faults).await,
         };
