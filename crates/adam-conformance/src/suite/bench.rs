@@ -213,9 +213,10 @@ impl Bench {
         })
     }
 
-    /// The address of the fake model of a brain.
+    /// The address of the fake model of a brain. The brain gets it by the name `localhost`: the
+    /// gateway of a box takes no address in its hosts.
     pub fn model_at(&mut self, address: &str) {
-        self.model = Some(address.to_owned());
+        self.model = Some(address.replacen("127.0.0.1", "localhost", 1));
     }
 
     /// Where the plugin asked its way to a network to take it, and was refused.

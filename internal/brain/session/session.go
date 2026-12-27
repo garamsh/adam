@@ -118,10 +118,13 @@ func readBaseURL(info *pluginv1.StartInfo) (string, error) {
 		return "", errors.New("the setting base_url is not an address")
 	case address.User != nil || address.RawQuery != "" || address.ForceQuery || address.Fragment != "":
 		return "", errors.New("the setting base_url holds a user name, a query or a fragment")
+	// The box's gateway takes no address in its hosts, only a name.
+	case address.Hostname() == "127.0.0.1":
+		return "", errors.New("the setting base_url names 127.0.0.1: write localhost instead")
 	case address.Scheme == "https":
-	case address.Scheme == "http" && (address.Hostname() == "127.0.0.1" || address.Hostname() == "localhost"):
+	case address.Scheme == "http" && address.Hostname() == "localhost":
 	default:
-		return "", errors.New("the setting base_url is not https: http is for 127.0.0.1 and localhost alone")
+		return "", errors.New("the setting base_url is not https: http is for localhost alone")
 	}
 	return text, nil
 }

@@ -39,7 +39,7 @@ const asProgram = "ADAM_TEST_BRAIN"
 
 // modelURL is reached through the gateway only, which answers itself: nothing listens at the
 // address.
-const modelURL = "http://127.0.0.1:1/api"
+const modelURL = "http://localhost:1/api"
 
 // apiKey is not a key of anything.
 const apiKey = "test-key-that-must-not-leak"
@@ -96,7 +96,7 @@ func newGateway(t *testing.T, folder string) *gateway {
 		g.asked = append(g.asked, r.Method+" "+r.RequestURI)
 		hold := g.hold
 		g.mu.Unlock()
-		if r.URL.Host != "127.0.0.1:1" {
+		if r.URL.Host != "localhost:1" {
 			http.Error(w, "not the model's host", http.StatusForbidden)
 			return
 		}
@@ -443,7 +443,7 @@ func TestRunRefusesASettingThatCouldSendTheKeyAstray(t *testing.T) {
 	t.Parallel()
 	tests := map[string]map[string]any{
 		"http to another machine": {"base_url": "http://model.example/api"},
-		"another scheme":          {"base_url": "ftp://127.0.0.1"},
+		"another scheme":          {"base_url": "ftp://localhost"},
 		"a user name":             {"base_url": "https://someone:secret-word@model.example"},
 		"a query":                 {"base_url": "https://model.example/api?to=secret-word"},
 		"a fragment":              {"base_url": "https://model.example/#secret-word"},
@@ -466,6 +466,20 @@ func TestRunRefusesASettingThatCouldSendTheKeyAstray(t *testing.T) {
 			assert.Contains(t, said, "the setting")
 			assert.NotContains(t, said, "secret-word")
 		})
+	}
+}
+
+func TestRunSaysToWriteLocalhostForTheLoopbackNumber(t *testing.T) {
+	t.Parallel()
+	for _, address := range []string{"http://127.0.0.1:8080", "https://127.0.0.1"} {
+		info := startInfo(t, newGateway(t, t.TempDir()))
+		var err error
+		info.Settings, err = structpb.NewStruct(map[string]any{"base_url": address})
+		require.NoError(t, err)
+
+		p := startWith(t, info)
+
+		assert.Contains(t, p.refused(t), "write localhost")
 	}
 }
 
