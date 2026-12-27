@@ -8,6 +8,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use adam_contract::core::v1alpha1::Program;
+use command_fds::{CommandFdExt, FdMapping};
 use sha2::{Digest, Sha256};
 use tokio::net::UnixStream;
 use tokio::process::{Child, Command};
@@ -67,15 +68,22 @@ pub fn this_program(arguments: &[&str]) -> io::Result<Program> {
 }
 
 /// Starts a program that ends with the check.
-pub fn spawn(program: &Path, arguments: &[String], log: &Path) -> io::Result<Child> {
+pub fn spawn(
+    program: &Path,
+    arguments: &[String],
+    log: &Path,
+    descriptors: Vec<FdMapping>,
+) -> io::Result<Child> {
     let log = fs::File::options().create(true).append(true).open(log)?;
-    Command::new(program)
+    let mut command = std::process::Command::new(program);
+    command
         .args(arguments)
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log)
-        .kill_on_drop(true)
-        .spawn()
+        .fd_mappings(descriptors)
+        .map_err(io::Error::other)?;
+    Command::from(command).kill_on_drop(true).spawn()
 }
 
 /// Connects to a socket as soon as somebody listens there.

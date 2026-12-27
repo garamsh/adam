@@ -237,6 +237,14 @@ fn the_brain_suite_notices_a_broken_brain() {
             "ignores-stop",
             "what turns out to run after a stop is cancelled",
         ),
+        (
+            "prints-key",
+            "the key of the model is in nothing it writes, says or prints",
+        ),
+        (
+            "records-key",
+            "the key of the model is in nothing it writes, says or prints",
+        ),
     ] {
         BRAIN.notices(fault, check);
     }

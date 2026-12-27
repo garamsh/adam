@@ -634,7 +634,7 @@ impl Place {
         let body = self.folder.body();
         arguments.extend(["--dir".to_owned(), body.to_string_lossy().into_owned()]);
         let log = body.join("core.log");
-        self.process = Some(spawn(&self.subject.program, &arguments, &log)?);
+        self.process = Some(spawn(&self.subject.program, &arguments, &log, Vec::new())?);
         self.link(true).await
     }
 

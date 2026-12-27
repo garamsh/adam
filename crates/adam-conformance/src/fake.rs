@@ -2,7 +2,6 @@
 //! be told to break one rule, so that a suite can be shown to notice.
 
 use std::io;
-use std::os::unix::net::UnixStream;
 
 use adam_contract::kind::{Package, PackageError};
 use adam_contract::plugin::v1alpha1::{Hello, Role, StartInfo};
@@ -110,17 +109,17 @@ impl FakePlugin {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?
-            .block_on(self.run(inherited.main, inherited.halt, inherited.info, faults))
+            .block_on(self.run(inherited, faults))
     }
 
     /// Runs it on two sockets.
-    pub async fn run(
-        self,
-        main: UnixStream,
-        halt: UnixStream,
-        info: StartInfo,
-        faults: Faults,
-    ) -> Result<(), FakeError> {
+    pub async fn run(self, inherited: Inherited, faults: Faults) -> Result<(), FakeError> {
+        let Inherited {
+            main,
+            halt,
+            info,
+            key,
+        } = inherited;
         let names = self.kinds();
         let packages: Vec<Package> = Package::common()?
             .into_iter()
@@ -143,7 +142,7 @@ impl FakePlugin {
         };
         let session = Session::open(mend::behind(main, &faults)?, halt, hello, packages).await?;
         let result = match self {
-            Self::Brain => brain::run(session, &faults).await,
+            Self::Brain => brain::run(session, key, &faults).await,
             Self::Computer => computer::run(session, info, faults).await,
             Self::Tools => tools::run(session, &info, &faults).await,
         };

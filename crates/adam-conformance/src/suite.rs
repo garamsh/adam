@@ -66,6 +66,11 @@ pub struct Subject {
     pub command_box: bool,
     /// The program that runs a shell where the folder of the check is, when that is not here.
     pub folder_shell: Option<PathBuf>,
+    /// The provider and the name of the one model that a brain is given. None: `anthropic` and
+    /// `suite-model`.
+    pub model: Option<(String, String)>,
+    /// The key that a brain is given for it, never a real one. None: a made-up one.
+    pub model_key: Option<String>,
 }
 
 type Run = Box<dyn Fn(Subject) -> Pin<Box<dyn Future<Output = Outcome> + Send>> + Send + Sync>;

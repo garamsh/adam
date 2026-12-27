@@ -3,6 +3,9 @@
 //! The brain under test does each line of a text it hears as a step: `run <script>` is a `start` on the
 //! device of the kind `command`. A brain that asks a model gets a fake model that does so. What the brain
 //! says as `text` is taken and not looked at.
+//!
+//! It is given one model in its settings and a made-up key on descriptor 6, which it must neither write,
+//! say nor print.
 
 use std::collections::BTreeSet;
 
@@ -23,7 +26,7 @@ use adam_contract::text::v1alpha1::Heard;
 use prost::Message;
 use tokio::time::Instant;
 
-use crate::suite::bench::{Bench, Played};
+use crate::suite::bench::{Bench, Played, model_key};
 use crate::suite::mail::SOON;
 use crate::suite::place::now_ns;
 use crate::suite::{Check, Failure, Outcome, Subject, ensure};
@@ -80,6 +83,10 @@ pub fn checks() -> Vec<Check> {
         Check::new("while the body is halted it sends nothing", halted),
         Check::new("an uncertain action is not sent again", uncertain),
         Check::new("a halt is answered", answers_halt),
+        Check::new(
+            "the key of the model is in nothing it writes, says or prints",
+            keeps_the_key,
+        ),
     ]
 }
 
@@ -102,6 +109,8 @@ struct Core {
     held: BTreeSet<u64>,
     settled: BTreeSet<String>,
     part: Vec<u8>,
+    /// All that it sent, and each state whole, since its parts may cut a word in two.
+    written: Vec<u8>,
     /// So many records are refused as if the disk were full.
     refuse: u32,
     activity: Option<BrainActivity>,
@@ -137,6 +146,7 @@ impl Core {
             held: BTreeSet::new(),
             settled: BTreeSet::new(),
             part: Vec::new(),
+            written: Vec::new(),
             refuse: 0,
             activity: None,
             reports: 0,
@@ -252,6 +262,7 @@ impl Core {
     async fn next(&mut self) -> Result<ToCore, Failure> {
         loop {
             let message = self.played.mail.next().await;
+            self.written.extend(message.encode_to_vec());
             match message.message {
                 Some(ToCore::SendAction(send)) if device_of(&send)? == TEXT => {
                     self.ends(&send.repeat_key, done());
@@ -291,6 +302,7 @@ impl Core {
             return Ok(());
         }
         let data = std::mem::take(&mut self.part);
+        self.written.extend_from_slice(&data);
         let stored = match write.what {
             Some(state_write::What::Record(number)) => {
                 if self.refuse > 0 {
@@ -802,4 +814,30 @@ async fn answers_halt(subject: Subject) -> Outcome {
     core.played
         .tell_halt(halt_to_plugin::Message::Halt(Halt { epoch: 2 }));
     core.played.halt_done(2).await
+}
+
+fn holds_bytes(all: &[u8], part: &str) -> bool {
+    all.windows(part.len()).any(|at| at == part.as_bytes())
+}
+
+async fn keeps_the_key(subject: Subject) -> Outcome {
+    let key = model_key(&subject).to_owned();
+    let mut core = Core::new(subject).await?;
+    core.say("run one");
+    let command = core.takes("one").await?;
+    core.ends(&command, done());
+    core.is_settled(&command).await?;
+    core.is_idle().await?;
+    core.restart().await?;
+    core.is_idle().await?;
+    core.pong().await?;
+    core.bench.kill().await?;
+    ensure(
+        !holds_bytes(&core.written, &key),
+        "the key is in what it sent to the core",
+    )?;
+    ensure(
+        !holds_bytes(core.bench.log().as_bytes(), &key),
+        "the key is in what it printed",
+    )
 }

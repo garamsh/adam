@@ -17,13 +17,14 @@ use adam_contract::launcher::v1alpha1::{
     launcher_to_core,
 };
 use adam_contract::plugin::v1alpha1::{
-    Act, ActionReport, AskOpen, CoreToPlugin, Envelope, HaltToCore, HaltToPlugin, Hello,
-    OpenSending, Ping, PluginToCore, RegisterUnit, Role, StartInfo, UnitRegistered, Welcome,
-    action_report::Report, core_to_plugin, halt_to_core, halt_to_plugin, plugin_to_core,
+    Act, ActionReport, AskOpen, BrainSettings, CoreToPlugin, Envelope, HaltToCore, HaltToPlugin,
+    Hello, Model, OpenSending, Ping, PluginToCore, RegisterUnit, Role, StartInfo, UnitRegistered,
+    Welcome, action_report::Report, core_to_plugin, halt_to_core, halt_to_plugin, plugin_to_core,
     start_info,
 };
 use adam_sdk::channel::{self, Sender};
 use adam_sdk::descriptors::{self, Reader};
+use command_fds::FdMapping;
 use prost::Message;
 use prost_types::value::Kind;
 use tokio::net::UnixStream;
@@ -31,6 +32,7 @@ use tokio::process::Child;
 use tokio::sync::mpsc;
 
 use crate::boxes::random_text;
+use crate::fake::launcher::unnamed;
 use crate::suite::mail::Mail;
 use crate::suite::place::{TempFolder, connect, digest_of, now_ns, spawn};
 use crate::suite::work::Work;
@@ -38,6 +40,37 @@ use crate::suite::{Failure, Subject};
 
 /// The name of the plugin under test.
 pub const PLUGIN: &str = "subject";
+
+/// The name under which the launcher holds the key of the model.
+const KEY_NAME: &str = "model";
+/// The descriptor on which the launcher is given it.
+const KEY_DESCRIPTOR: i32 = 10;
+
+/// The key of the model that a brain under test is given.
+pub fn model_key(subject: &Subject) -> &str {
+    subject
+        .model_key
+        .as_deref()
+        .unwrap_or("made-up-key-of-the-model")
+}
+
+/// What a brain's settings are: one model, large enough for every check.
+fn brain_settings(subject: &Subject) -> BrainSettings {
+    let (provider, name) = subject
+        .model
+        .clone()
+        .unwrap_or_else(|| ("anthropic".to_owned(), "suite-model".to_owned()));
+    BrainSettings {
+        models: vec![Model {
+            provider,
+            name,
+            window_tokens: 200_000,
+            max_answer_tokens: 8_000,
+            price: None,
+        }],
+        ..BrainSettings::default()
+    }
+}
 
 /// The core's side of the launcher's socket.
 #[derive(Debug)]
@@ -147,9 +180,22 @@ impl Bench {
             .then(|| root.inside("read-only"))
             .transpose()?;
         let body = folder.body();
-        let words = ["fake", "launcher", "--dir", &body.to_string_lossy()].map(str::to_owned);
+        let key = format!("{KEY_NAME}={KEY_DESCRIPTOR}");
+        let words = [
+            "fake",
+            "launcher",
+            "--dir",
+            &body.to_string_lossy(),
+            "--key",
+            &key,
+        ]
+        .map(str::to_owned);
         let log = body.join("launcher.log");
-        let launcher_process = spawn(&std::env::current_exe()?, &words, &log)?;
+        let descriptors = vec![FdMapping {
+            parent_fd: unnamed(model_key(&subject).as_bytes())?,
+            child_fd: KEY_DESCRIPTOR,
+        }];
+        let launcher_process = spawn(&std::env::current_exe()?, &words, &log, descriptors)?;
         Ok(Self {
             launcher: LauncherLink::open(&body).await?,
             folder,
@@ -191,9 +237,16 @@ impl Bench {
                 (name.clone(), prost_types::Value { kind })
             })
             .collect();
-        let role = match role {
-            Role::Brain => start_info::Role::Brain(Default::default()),
-            _ => start_info::Role::Connection(Default::default()),
+        // A connection gets no key, and so an empty descriptor.
+        let (role, key) = match role {
+            Role::Brain => {
+                let settings = brain_settings(&self.subject);
+                (start_info::Role::Brain(settings), KEY_NAME.to_owned())
+            }
+            _ => (
+                start_info::Role::Connection(Default::default()),
+                String::new(),
+            ),
         };
         self.instance = random_text(12);
         let start = StartPlugin {
@@ -211,7 +264,7 @@ impl Bench {
                 ..StartInfo::default()
             }),
             r#box: Some(contents),
-            key: String::new(),
+            key,
             command_box: command_box.map(|folder| Contents {
                 folders: [folder]
                     .into_iter()

@@ -26,6 +26,7 @@ use adam_contract::plugin::v1alpha1::{
 use adam_contract::text::v1alpha1::{Purpose, Say};
 use adam_contract::tools::v1alpha1::{Call, CallEnd, part::What};
 use adam_sdk::session::{Event, Outbox, Session, SessionError};
+use adam_sdk::start::Key;
 use prost::Message;
 use sha2::{Digest, Sha256};
 
@@ -35,7 +36,13 @@ use crate::fake::{FakeError, Faults};
 const AGAIN: Duration = Duration::from_millis(50);
 
 /// The rules that it can be told to break.
-pub const FAULTS: &[&str] = &["acts-first", "ignores-stop", "new-keys"];
+pub const FAULTS: &[&str] = &[
+    "acts-first",
+    "ignores-stop",
+    "new-keys",
+    "prints-key",
+    "records-key",
+];
 
 /// What the brain knows. The snapshot is this message.
 #[derive(Clone, PartialEq, Message)]
@@ -133,6 +140,7 @@ enum Step {
 struct Brain<'a> {
     out: Outbox,
     faults: &'a Faults,
+    model_key: Option<Key>,
     run_id: String,
     prefix: String,
     memory: Memory,
@@ -152,10 +160,18 @@ struct Brain<'a> {
 }
 
 /// Runs the plugin until the core is lost.
-pub async fn run(mut session: Session, faults: &Faults) -> Result<(), FakeError> {
+pub async fn run(
+    mut session: Session,
+    model_key: Option<Key>,
+    faults: &Faults,
+) -> Result<(), FakeError> {
+    if let Some(key) = model_key.as_ref().filter(|_| faults.has("prints-key")) {
+        eprintln!("started with {}", key.expose());
+    }
     let mut brain = Brain {
         out: session.outbox(),
         faults,
+        model_key,
         run_id: session.welcome().run_id.clone(),
         prefix: String::new(),
         memory: Memory::default(),
@@ -420,7 +436,12 @@ impl Brain<'_> {
         self.result(text);
     }
 
-    fn result(&mut self, result: String) {
+    fn result(&mut self, mut result: String) {
+        if let Some(key) = &self.model_key
+            && self.faults.has("records-key")
+        {
+            result.push_str(key.expose());
+        }
         let keys: Vec<String> = self.key().into_iter().collect();
         if self.pending.iter().any(|pending| pending.keys == keys) {
             return;
