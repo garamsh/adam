@@ -21,3 +21,16 @@ undocumented_unsafe_blocks = "deny"
 mod_module_files = "deny"
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
+
+# The launcher hashes each program that it starts, and a program of a debug build is large.
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.digest]
+opt-level = 3
+
+[profile.dev.package.block-buffer]
+opt-level = 3

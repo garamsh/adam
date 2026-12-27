@@ -1,0 +1,32 @@
+package toml_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/BurntSushi/toml"
+)
+
+func TestNestingOfHeadersAndInlineTables(t *testing.T) {
+	for doc, refused := range map[string]bool{
+		"[a.b.c.d]":            false,
+		"[a.b.c.d.e]":          true,
+		"[[a.b.c.d]]":          false,
+		"[[a.b.c.d.e]]":        true,
+		"a.b.c.d = {x = 1}":    false,
+		"a.b.c.d.e = {}":       true,
+		"a = {b={c={d={}}}}":   false,
+		"a = {b={c={d={e={}}}}}": true,
+		"[a.b]\nc.d.e = 1":    false,
+		"[a.b]\nc.d.e.f = 1":  true,
+	} {
+		d := toml.NewDecoder(strings.NewReader(doc))
+		d.MaxTableNesting(5)
+		var v map[string]any
+		_, err := d.Decode(&v)
+		nested := err != nil && strings.Contains(err.Error(), "too many nested tables: can have up to 5 nested tables")
+		if nested != refused || (err != nil) != refused {
+			t.Errorf("%q: %v", doc, err)
+		}
+	}
+}

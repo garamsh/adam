@@ -229,10 +229,11 @@ func said(err error) string {
 	return start(err.Error(), maxSaid)
 }
 
-// start returns the start of a text, at most size bytes and whole characters.
+// start returns the start of a text, at most size bytes and whole characters. A part that is cut off
+// is a copy, so that the whole is not held by it.
 func start(text string, size int) string {
 	if len(text) <= size {
 		return text
 	}
-	return strings.ToValidUTF8(text[:size], "")
+	return strings.Clone(strings.ToValidUTF8(text[:size], ""))
 }

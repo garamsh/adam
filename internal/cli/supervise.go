@@ -83,7 +83,7 @@ func (a App) supervise(ctx context.Context, body bodyFolder, spec *bodyv1alpha1.
 	// take its socket away, and nobody could reach the first.
 	for _, socket := range []string{body.bodySocket(), body.launcherSocket()} {
 		if answers(socket) {
-			return fmt.Errorf("a program still answers on %s, though no `adam run` holds %s; a second core and launcher are not started beside it, so end that program first", socket, body.name)
+			return fmt.Errorf("a program still answers on %s, though no `adam run` holds %s; a second core and launcher are not started beside it, so first %s", socket, body.name, howToEnd(socket))
 		}
 	}
 	// The command line holds the keys, so it leaves no core dump, and neither do the two programs.

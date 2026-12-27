@@ -74,8 +74,8 @@ type Session struct {
 	sendHalt sync.Mutex
 	halt     net.Conn
 
-	messages *incoming[*pluginv1alpha1.CoreToPlugin]
-	halts    *incoming[*pluginv1alpha1.HaltToPlugin]
+	messages *incoming
+	halts    *halts
 	// pending is taken from the core and not looked at yet. Room for its answer is kept.
 	pending *pluginv1alpha1.CoreToPlugin
 	outbox  *outbox
@@ -86,30 +86,35 @@ type Session struct {
 	kinds    map[string]*kind.Package
 }
 
-// incoming is what one socket brings. err is why it ended, and is set before messages is closed.
-type incoming[M proto.Message] struct {
-	messages chan M
+// incoming is what the main socket brings. err is why it ended, and is set before messages is closed.
+type incoming struct {
+	messages chan *pluginv1alpha1.CoreToPlugin
 	err      error
 }
 
-func (in *incoming[M]) lost() error {
-	if errors.Is(in.err, io.EOF) {
+func coreLost(why error) error {
+	if errors.Is(why, io.EOF) {
 		return ErrCoreLost
 	}
-	return fmt.Errorf("%w: %w", ErrCoreLost, in.err)
+	return fmt.Errorf("%w: %w", ErrCoreLost, why)
 }
 
-// Open says hello and waits for the welcome, at most 30 s. It sets hello's contract and kinds.
+// Open says hello and waits for the welcome, at most 30 s. It sets hello's contract and kinds. The
+// halt socket is one of the system, as Inherit gives it.
 func Open(mainSocket, haltSocket net.Conn, hello *pluginv1alpha1.Hello, kinds map[string]*kind.Package) (*Session, error) {
 	hello.Contract = Contract
 	hello.Kinds = nil
 	for _, k := range kinds {
 		hello.Kinds = append(hello.Kinds, k.Version)
 	}
+	halts, err := newHalts(haltSocket)
+	if err != nil {
+		return nil, err
+	}
 	s := &Session{
 		main: mainSocket, halt: haltSocket, kinds: kinds,
-		messages: &incoming[*pluginv1alpha1.CoreToPlugin]{messages: make(chan *pluginv1alpha1.CoreToPlugin)},
-		halts:    &incoming[*pluginv1alpha1.HaltToPlugin]{messages: make(chan *pluginv1alpha1.HaltToPlugin)},
+		messages: &incoming{messages: make(chan *pluginv1alpha1.CoreToPlugin)},
+		halts:    halts,
 		outbox:   newOutbox(),
 		closed:   make(chan struct{}),
 	}
@@ -136,22 +141,22 @@ func Open(mainSocket, haltSocket net.Conn, hello *pluginv1alpha1.Hello, kinds ma
 	s.lastPing = time.Now()
 	s.receiver = receive.New(s.welcome.GetRunId())
 	go s.outbox.write(mainSocket, s.lostAfter())
-	go pump(s, mainSocket, s.messages, func() *pluginv1alpha1.CoreToPlugin { return &pluginv1alpha1.CoreToPlugin{} })
-	go pump(s, haltSocket, s.halts, func() *pluginv1alpha1.HaltToPlugin { return &pluginv1alpha1.HaltToPlugin{} })
+	go s.messages.read(mainSocket, s.closed)
+	go s.halts.wait(s.closed)
 	return s, nil
 }
 
-func pump[M proto.Message](s *Session, from io.Reader, to *incoming[M], empty func() M) {
-	defer close(to.messages)
+func (in *incoming) read(from io.Reader, closed <-chan struct{}) {
+	defer close(in.messages)
 	for {
-		message := empty()
-		if to.err = frame.Read(from, message); to.err != nil {
+		message := &pluginv1alpha1.CoreToPlugin{}
+		if in.err = frame.Read(from, message); in.err != nil {
 			return
 		}
 		select {
-		case to.messages <- message:
-		case <-s.closed:
-			to.err = net.ErrClosed
+		case in.messages <- message:
+		case <-closed:
+			in.err = net.ErrClosed
 			return
 		}
 	}
@@ -266,11 +271,9 @@ func (s *Session) Next(ctx context.Context) (*Event, error) {
 // step takes one thing the core says, or keeps it for the next step. It returns nothing for what the
 // session answers by itself.
 func (s *Session) step(ctx context.Context) (*Event, error) {
-	// A select takes any of the ready cases, so the halt is looked at alone first.
-	select {
-	case halt, ok := <-s.halts.messages:
-		return s.onHalt(halt, ok)
-	default:
+	// Before every message, so that no action is handed out once a halt came.
+	if halt, err := s.halts.take(); halt != nil || err != nil {
+		return s.onHalt(halt), err
 	}
 	if message := s.pending; message != nil {
 		s.pending = nil
@@ -281,8 +284,8 @@ func (s *Session) step(ctx context.Context) (*Event, error) {
 	defer lost.Stop()
 	// Room for the answer first, so that a core that does not read holds up no halt.
 	select {
-	case halt, ok := <-s.halts.messages:
-		return s.onHalt(halt, ok)
+	case <-s.halts.ready:
+		return nil, nil
 	case s.outbox.room <- struct{}{}:
 	case <-s.outbox.written:
 		return nil, ErrCoreLost
@@ -292,13 +295,13 @@ func (s *Session) step(ctx context.Context) (*Event, error) {
 		return nil, ctx.Err()
 	}
 	select {
-	case halt, ok := <-s.halts.messages:
+	case <-s.halts.ready:
 		<-s.outbox.room
-		return s.onHalt(halt, ok)
+		return nil, nil
 	case message, ok := <-s.messages.messages:
 		if !ok {
 			<-s.outbox.room
-			return nil, s.messages.lost()
+			return nil, coreLost(s.messages.err)
 		}
 		// Not looked at yet, since a halt may have come in the meantime.
 		s.pending = message
@@ -312,19 +315,16 @@ func (s *Session) step(ctx context.Context) (*Event, error) {
 	}
 }
 
-func (s *Session) onHalt(message *pluginv1alpha1.HaltToPlugin, ok bool) (*Event, error) {
-	if !ok {
-		return nil, s.halts.lost()
-	}
+func (s *Session) onHalt(message *pluginv1alpha1.HaltToPlugin) *Event {
 	if halt := message.GetHalt(); halt != nil {
 		s.receiver.Halt(halt.GetEpoch())
-		return &Event{Halt: halt}, nil
+		return &Event{Halt: halt}
 	}
 	if release := message.GetRelease(); release != nil {
 		s.receiver.Release(release.GetDeviceNumbers(), release.GetEpoch())
-		return &Event{Release: release}, nil
+		return &Event{Release: release}
 	}
-	return nil, nil
+	return nil
 }
 
 // onMessage looks at a message for whose answer room is kept.

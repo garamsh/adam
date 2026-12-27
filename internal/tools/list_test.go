@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -118,6 +119,42 @@ func TestNoMoreOfAListIsHeldThanTheKindHasRoomFor(t *testing.T) {
 	require.Len(t, listed, 2)
 	assert.Equal(t, "toolx", listed[1].GetName())
 	assert.Equal(t, 4, more)
+}
+
+func TestWhatIsNotCountedOfAToolIsNotHeld(t *testing.T) {
+	const pages, size = 20, 1 << 20
+	f := newFake(t, "")
+	f.lists(func(cursor string) object {
+		next := cursor + "x"
+		if len(next) == pages {
+			next = ""
+		}
+		long := strings.Repeat("a", size)
+		return listResult(next, 0, object{
+			"name": "tool" + cursor, "title": long, "description": long,
+			"inputSchema":  object{"type": "object"},
+			"outputSchema": object{"type": "object", "description": long},
+		})
+	})
+	session := connect(t, f.url)
+	heap := func() int64 {
+		var stats runtime.MemStats
+		runtime.GC()
+		runtime.GC()
+		runtime.ReadMemStats(&stats)
+		return int64(stats.HeapAlloc)
+	}
+	before := heap()
+
+	listed, _, err := session.List(t.Context())
+
+	require.NoError(t, err)
+	require.Len(t, listed, pages)
+	listed = nil
+	// The session still holds what the library keeps of the list: 20 cut descriptions of 64 KiB, not
+	// the 60 MiB that came.
+	assert.Less(t, heap()-before, int64(10<<20))
+	runtime.KeepAlive(session)
 }
 
 func TestAToolThatAModelWouldRefuseDoesNotReachIt(t *testing.T) {

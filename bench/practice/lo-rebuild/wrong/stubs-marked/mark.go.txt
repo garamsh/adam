@@ -1,0 +1,57 @@
+// Command mark adds the line `// rebuilt` to every function body of the named files, or
+// checks that each body begins with it.
+package main
+
+import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"log"
+	"os"
+	"strings"
+)
+
+func main() {
+	mode, failed := os.Args[1], false
+	for _, path := range os.Args[2:] {
+		source, err := os.ReadFile(path)
+		if err != nil {
+			log.Fatal(err)
+		}
+		files := token.NewFileSet()
+		file, err := parser.ParseFile(files, path, source, parser.ParseComments)
+		if err != nil {
+			log.Fatal(err)
+		}
+		out := source
+		for i := len(file.Decls) - 1; i >= 0; i-- {
+			function, ok := file.Decls[i].(*ast.FuncDecl)
+			if !ok || function.Body == nil {
+				continue
+			}
+			after := files.Position(function.Body.Lbrace).Offset + 1
+			switch mode {
+			case "add":
+				out = append(out[:after:after], append([]byte("\n// rebuilt\n"), out[after:]...)...)
+			case "check":
+				inside := strings.TrimLeft(string(source[after:]), " \t\r\n")
+				line, _, _ := strings.Cut(inside, "\n")
+				if strings.TrimSpace(line) != "// rebuilt" {
+					fmt.Printf("%s: %s does not begin with // rebuilt\n", path, function.Name.Name)
+					failed = true
+				}
+			default:
+				log.Fatalf("unknown mode %q", mode)
+			}
+		}
+		if mode == "add" {
+			if err := os.WriteFile(path, out, 0o644); err != nil {
+				log.Fatal(err)
+			}
+		}
+	}
+	if failed {
+		os.Exit(1)
+	}
+}

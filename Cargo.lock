@@ -3,6 +3,30 @@
 version = 4
 
 [[package]]
+name = "adam-conformance"
+version = "0.0.0"
+dependencies = [
+ "adam-contract",
+ "adam-sdk",
+ "bytes",
+ "command-fds",
+ "hyper-util",
+ "libc",
+ "prost",
+ "prost-reflect",
+ "prost-types",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "tower",
+]
+
+[[package]]
 name = "adam-contract"
 version = "0.0.0"
 dependencies = [
@@ -73,6 +97,16 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tokio",
+]
+
+[[package]]
+name = "adam-stability"
+version = "0.0.0"
+dependencies = [
+ "adam-contract",
+ "rustix",
+ "tokio",
+ "tonic",
 ]
 
 [[package]]
