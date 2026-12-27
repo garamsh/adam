@@ -432,8 +432,7 @@ async fn a_plugin_that_breaks_the_contract_is_refused_or_ended() {
     let [brain, voice] = launcher.start_both().await;
     let (mut brain, voice) = (Plug::new(brain), Plug::new(voice));
 
-    let mut wrong = hello(Role::Connection);
-    wrong.contract = CONTRACT.to_owned();
+    let wrong = hello(Role::Connection);
     brain.say(plugin_to_core::Message::Hello(wrong)).await;
     let Some(core_to_plugin::Message::HelloRefused(refused)) = brain.hear().await else {
         panic!("expected a refusal");

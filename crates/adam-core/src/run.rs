@@ -310,7 +310,7 @@ impl Core {
                 self.launcher = None;
                 self.listed = false;
             }
-            Event::Launcher(message) => self.from_launcher(message),
+            Event::Launcher(message) => self.launcher_said(message),
             Event::Plugin {
                 plugin,
                 instance,
@@ -324,15 +324,15 @@ impl Core {
                     return;
                 }
                 match from {
-                    Came::Main(message) => self.from_plugin(&plugin, *message),
-                    Came::Halt(message) => self.from_halt_socket(&plugin, message.message),
+                    Came::Main(message) => self.plugin_said(&plugin, *message),
+                    Came::Halt(message) => self.halt_socket_said(&plugin, message.message),
                     Came::Closed => self.give_up_on(&plugin, "its socket closed"),
                 }
             }
         }
     }
 
-    fn from_launcher(&mut self, message: LauncherToCore) {
+    fn launcher_said(&mut self, message: LauncherToCore) {
         match message.message {
             Some(launcher_to_core::Message::Listing(listing)) => {
                 self.launcher_watch.answered(self.now());
@@ -383,7 +383,7 @@ impl Core {
         }
     }
 
-    fn from_plugin(&mut self, name: &str, message: PluginToCore) {
+    fn plugin_said(&mut self, name: &str, message: PluginToCore) {
         let now = self.now();
         let Some(slot) = self.plugins.get_mut(name) else {
             return;
@@ -460,7 +460,7 @@ impl Core {
         }
     }
 
-    fn from_halt_socket(&mut self, name: &str, message: Option<halt_to_core::Message>) {
+    fn halt_socket_said(&mut self, name: &str, message: Option<halt_to_core::Message>) {
         let Some(slot) = self.plugins.get_mut(name) else {
             return;
         };
