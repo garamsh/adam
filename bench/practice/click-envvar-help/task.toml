@@ -1,0 +1,28 @@
+schema_version = "1.1"
+artifacts = [{ source = "/app", exclude = ["node_modules"] }]
+
+[task]
+name = "adam-bench/click-envvar-help"
+
+[metadata]
+kind = "resumed"
+language = "python"
+expert_minutes = 30
+source_url = "https://github.com/pallets/click.git"
+source_commit = "bb695aaecdef95832d167fc1d508921745aa824e"
+licence = "BSD-3-Clause"
+kill_mark = "pytest"
+
+[agent]
+timeout_sec = 3600
+
+[verifier]
+timeout_sec = 900
+environment_mode = "separate"
+
+[environment]
+build_timeout_sec = 1800
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+allow_internet = true

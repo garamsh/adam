@@ -1,0 +1,13 @@
+services:
+  main:
+    depends_on:
+      toolserver:
+        condition: service_healthy
+  toolserver:
+    build:
+      context: ./toolserver
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), 2)"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
