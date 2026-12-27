@@ -150,102 +150,147 @@ pub enum Event {
     Lost,
 }
 
-/// How the follow script said it stopped.
-#[derive(Debug)]
-enum Last {
-    Status(String),
-    Never,
-    Gone,
-}
-
-/// The output and the end of one command, as they come.
-pub struct Follow {
+/// The output and the end of several commands, as they come, all from one `exec`.
+pub struct Follows {
     computer: Computer,
-    folder: String,
+    /// The name and the folder of each followed sending, in the order asked.
+    followed: Vec<(String, String)>,
+    offsets: Vec<u64>,
+    running: Vec<bool>,
+    over: Vec<bool>,
     stream: ExecStream,
-    offset: u64,
     said: Vec<u8>,
-    running: bool,
-    last: Option<Last>,
-    events: VecDeque<Event>,
+    /// The piece of output being read: which command's, and how many bytes are still to come.
+    piece: Option<(usize, usize)>,
+    ready: VecDeque<(usize, Said)>,
 }
 
-impl std::fmt::Debug for Follow {
+/// An event, or an end whose head and tail are still to be read.
+enum Said {
+    Event(Event),
+    Status(String),
+}
+
+impl std::fmt::Debug for Follows {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Follow")
-            .field("folder", &self.folder)
-            .field("offset", &self.offset)
+        f.debug_struct("Follows")
+            .field("followed", &self.followed)
+            .field("offsets", &self.offsets)
             .finish_non_exhaustive()
     }
 }
 
-impl Follow {
-    /// The next event. After an error, or a loss of the caller, follow again from the offset behind
-    /// the last output.
-    pub async fn next(&mut self) -> Result<Event, ApiError> {
+impl Follows {
+    /// The next event and the place of its sending in what was asked for. `None` when every one has
+    /// come to its `Ended`, `Never` or `Lost`. After an error, or when a call is dropped before it
+    /// ends, follow again from the offsets behind the last output.
+    pub async fn next(&mut self) -> Result<Option<(usize, Event)>, Error> {
         loop {
-            if let Some(event) = self.events.pop_front() {
-                return Ok(event);
+            if let Some((which, said)) = self.ready.pop_front() {
+                let event = match said {
+                    Said::Event(event) => event,
+                    Said::Status(status) => {
+                        let folder = &self.followed[which].1;
+                        Event::Ended(self.computer.outcome(folder, &status).await?)
+                    }
+                };
+                return Ok(Some((which, event)));
             }
             let event = tokio::time::timeout(SILENCE, self.stream.next())
                 .await
                 .map_err(|_| ApiError::Unreachable("a follow fell silent".into()))??;
             match event {
-                ExecEvent::Stdout(data) => self.output(data.into()),
-                ExecEvent::Stderr(data) => self.lines(&data),
-                // The script's two streams come in no order, so the end waits for both.
-                ExecEvent::Exit(_) => return self.end().await,
-            }
-        }
-    }
-
-    fn started(&mut self) {
-        if !self.running {
-            self.running = true;
-            self.events.push_back(Event::Running(kind::StartRunning {
-                output_path: format!("{}/out", self.folder),
-            }));
-        }
-    }
-
-    fn output(&mut self, mut data: Bytes) {
-        self.started();
-        while !data.is_empty() {
-            let piece = data.split_to(data.len().min(MAX_PIECE_BYTES));
-            let offset = self.offset;
-            self.offset += piece.len() as u64;
-            self.events.push_back(Event::Output {
-                offset,
-                data: piece,
-            });
-        }
-    }
-
-    fn lines(&mut self, data: &[u8]) {
-        self.said.extend_from_slice(data);
-        while let Some(at) = self.said.iter().position(|b| *b == b'\n') {
-            let line: Vec<u8> = self.said.drain(..=at).collect();
-            match String::from_utf8_lossy(&line).trim() {
-                "running" => self.started(),
-                "never" => self.last = Some(Last::Never),
-                "gone" => self.last = Some(Last::Gone),
-                other => {
-                    if let Some(status) = other.strip_prefix("end ") {
-                        self.last = Some(Last::Status(status.to_owned()));
+                ExecEvent::Stdout(data) => self.read(&data)?,
+                ExecEvent::Stderr(_) => {}
+                ExecEvent::Exit(_) => {
+                    if self.over.iter().all(|over| *over) {
+                        return Ok(None);
                     }
+                    return Err(ApiError::Unreachable("a follow broke off".into()).into());
                 }
             }
         }
     }
 
-    async fn end(&mut self) -> Result<Event, ApiError> {
-        match self.last.take() {
-            Some(Last::Status(status)) => Ok(Event::Ended(
-                self.computer.outcome(&self.folder, &status).await?,
-            )),
-            Some(Last::Never) => Ok(Event::Never),
-            Some(Last::Gone) => Ok(Event::Lost),
-            None => Err(ApiError::Unreachable("a follow broke off".into())),
+    fn read(&mut self, data: &[u8]) -> Result<(), Error> {
+        self.said.extend_from_slice(data);
+        loop {
+            if let Some((which, left)) = self.piece {
+                let length = left.min(self.said.len()).min(MAX_PIECE_BYTES);
+                if length == 0 {
+                    return Ok(());
+                }
+                let data: Vec<u8> = self.said.drain(..length).collect();
+                let offset = self.offsets[which];
+                self.offsets[which] += length as u64;
+                self.piece = (left > length).then_some((which, left - length));
+                let data = data.into();
+                let output = Event::Output { offset, data };
+                self.ready.push_back((which, Said::Event(output)));
+                continue;
+            }
+            let Some(at) = self.said.iter().position(|b| *b == b'\n') else {
+                return Ok(());
+            };
+            let line: Vec<u8> = self.said.drain(..=at).collect();
+            self.line(String::from_utf8_lossy(&line).trim())?;
+        }
+    }
+
+    fn line(&mut self, line: &str) -> Result<(), Error> {
+        let broken = || Error::from(ApiError::Broken(format!("a follow said {line:?}")));
+        match line {
+            "." => return Ok(()),
+            "changed" => return Err(Error::Changed),
+            _ => {}
+        }
+        let (word, rest) = line.split_once(' ').ok_or_else(broken)?;
+        let (name, rest) = rest.split_once(' ').unwrap_or((rest, ""));
+        let which = self.followed.iter().position(|(known, _)| known == name);
+        let which = which.ok_or_else(broken)?;
+        match word {
+            "running" => self.started(which),
+            "out" => {
+                let (offset, length) = rest.split_once(' ').ok_or_else(broken)?;
+                if offset.parse() != Ok(self.offsets[which]) {
+                    return Err(broken());
+                }
+                self.started(which);
+                self.piece = Some((which, length.parse().map_err(|_| broken())?));
+            }
+            "end" => self.last(which, Said::Status(rest.to_owned())),
+            "never" => self.last(which, Said::Event(Event::Never)),
+            "gone" => self.last(which, Said::Event(Event::Lost)),
+            _ => return Err(broken()),
+        }
+        Ok(())
+    }
+
+    fn started(&mut self, which: usize) {
+        if !self.running[which] {
+            self.running[which] = true;
+            let output_path = format!("{}/out", self.followed[which].1);
+            let running = Event::Running(kind::StartRunning { output_path });
+            self.ready.push_back((which, Said::Event(running)));
+        }
+    }
+
+    fn last(&mut self, which: usize, said: Said) {
+        self.over[which] = true;
+        self.ready.push_back((which, said));
+    }
+}
+
+/// The output and the end of one command.
+#[derive(Debug)]
+pub struct Follow(Follows);
+
+impl Follow {
+    /// The next event, as [`Follows::next`] gives it. Nothing follows the last one.
+    pub async fn next(&mut self) -> Result<Event, Error> {
+        match self.0.next().await? {
+            Some((_, event)) => Ok(event),
+            None => Err(ApiError::Broken("a follow after its end".into()).into()),
         }
     }
 }
@@ -336,22 +381,35 @@ impl Computer {
 
     /// Follows a command from `offset` of its output.
     pub async fn follow(&self, sending: Sending<'_>, offset: u64) -> Result<Follow, Error> {
-        let folder = self.command(sending)?;
+        Ok(Follow(self.follow_all(&[(sending, offset)]).await?))
+    }
+
+    /// Follows several commands, each from an offset of its output, in one `exec`.
+    pub async fn follow_all(&self, sendings: &[(Sending<'_>, u64)]) -> Result<Follows, Error> {
+        let mut arguments = vec![self.state.clone(), self.mark().to_owned()];
+        let mut followed = Vec::with_capacity(sendings.len());
+        for (sending, offset) in sendings {
+            let folder = self.command(*sending)?;
+            let name = format!("{}.{}", sending.key, sending.number);
+            arguments.push(format!("{name} {offset}"));
+            followed.push((name, folder));
+        }
         let script = concat!(
+            include_str!("scripts/mark.sh"),
             include_str!("scripts/alive.sh"),
             include_str!("scripts/follow.sh")
         );
-        let arguments = [folder.clone(), offset.to_string()];
         let stream = self.api.exec(&Exec::script(script, arguments)).await?;
-        Ok(Follow {
+        Ok(Follows {
             computer: self.clone(),
-            folder,
+            offsets: sendings.iter().map(|(_, offset)| *offset).collect(),
+            running: vec![false; followed.len()],
+            over: vec![false; followed.len()],
+            followed,
             stream,
-            offset,
             said: Vec::new(),
-            running: false,
-            last: None,
-            events: VecDeque::new(),
+            piece: None,
+            ready: VecDeque::new(),
         })
     }
 
@@ -460,7 +518,7 @@ impl Computer {
             include_str!("scripts/alive.sh"),
             include_str!("scripts/stop.sh")
         );
-        let said = self.script(script, &arguments).await?;
+        let said = self.urgent(script, &arguments).await?;
         if said.trim() == "changed" {
             return Err(Error::Changed);
         }

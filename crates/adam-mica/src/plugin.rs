@@ -3,6 +3,7 @@
 //!
 //! The session loop never waits for the computer: every call to it runs in a task of its own.
 
+mod follower;
 mod report;
 mod settings;
 mod unit;

@@ -45,9 +45,30 @@ pub enum SettingsError {
     /// `secret` names no secret of the plugin's box.
     #[error("the box has no secret `{0}`")]
     Secret(String),
+    /// `secret` where no gateway puts the token in its place.
+    #[error("the setting `secret` needs a gateway, and the box has none")]
+    Gateway,
+    /// A token that would cross a network in the clear.
+    #[error("a `token_file` goes only to an `https` url, or to this machine")]
+    Open,
     /// A file that a setting names cannot be read.
     #[error("the file of the setting `{0}` cannot be read: {1}")]
     File(&'static str, io::Error),
+}
+
+/// Whether a token sent to `url` is seen by no one on the way: over TLS, or not leaving the machine.
+/// An address that is none is refused by who uses it.
+fn private(url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(url) else {
+        return true;
+    };
+    let host = url.host_str().unwrap_or_default();
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    url.scheme() != "http"
+        || host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|a| a.is_loopback())
 }
 
 /// The computer the spec names.
@@ -68,8 +89,16 @@ pub(super) fn read(info: &StartInfo) -> Result<Settings, SettingsError> {
     let url = take("url").ok_or(SettingsError::Missing("url"))?;
     let namespace = take("namespace").ok_or(SettingsError::Missing("namespace"))?;
     let name = take("sandbox").ok_or(SettingsError::Missing("sandbox"))?;
-    let token = match (take("secret"), take("token_file")) {
+    let gateway = info
+        .endpoints
+        .iter()
+        .find(|endpoint| endpoint.name == "gateway")
+        .map(|endpoint| PathBuf::from(&endpoint.path));
+    let file = take("token_file");
+    let token = match (take("secret"), file.as_ref()) {
         // The placeholder is not secret: sluice puts the token in its place.
+        // Without a gateway nothing puts it in.
+        (Some(_), None) if gateway.is_none() => return Err(SettingsError::Gateway),
         (Some(secret), None) => info
             .secrets
             .iter()
@@ -82,6 +111,9 @@ pub(super) fn read(info: &StartInfo) -> Result<Settings, SettingsError> {
             .to_owned(),
         _ => return Err(SettingsError::Token),
     };
+    if file.is_some() && gateway.is_none() && !private(&url) {
+        return Err(SettingsError::Open);
+    }
     let ca_pem = take("ca_file")
         .map(std::fs::read)
         .transpose()
@@ -93,11 +125,8 @@ pub(super) fn read(info: &StartInfo) -> Result<Settings, SettingsError> {
             name,
             token,
             ca_pem,
-            gateway: info
-                .endpoints
-                .iter()
-                .find(|endpoint| endpoint.name == "gateway")
-                .map(|endpoint| PathBuf::from(&endpoint.path)),
+            token_file: file.map(PathBuf::from),
+            gateway,
         },
         folder: take("folder"),
         state: take("state"),
@@ -118,6 +147,10 @@ mod tests {
         });
         StartInfo {
             plugin: "mica".to_owned(),
+            endpoints: vec![adam_contract::plugin::v1alpha1::Endpoint {
+                name: "gateway".to_owned(),
+                path: "/run/gateway.sock".to_owned(),
+            }],
             settings: Some(Struct {
                 fields: fields.collect(),
             }),
@@ -162,6 +195,22 @@ mod tests {
             with(&[("secret", "node"), ("token_file", "token")]),
             Err(SettingsError::Token)
         ));
+    }
+
+    #[test]
+    fn a_secret_without_a_gateway_is_refused() {
+        let mut info = info(&[&COMPUTER[..], &[("secret", "node")]].concat());
+        info.endpoints.clear();
+        assert!(matches!(read(&info), Err(SettingsError::Gateway)));
+    }
+
+    #[test]
+    fn a_token_file_does_not_cross_a_network_in_the_clear() {
+        assert!(private("https://node:7443"));
+        assert!(private("http://127.0.0.1:7443"));
+        assert!(private("http://[::1]:7443"));
+        assert!(!private("http://node:7443"));
+        assert!(!private("http://10.0.0.1:7443"));
     }
 
     #[test]

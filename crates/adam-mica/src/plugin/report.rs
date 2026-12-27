@@ -2,6 +2,7 @@
 
 use adam_contract::command::v1alpha1::{StartFailure, StartFailureReason};
 use adam_contract::core::v1alpha1::{End, EndReason, Outcome};
+use adam_contract::plugin::v1alpha1::action_report::Report;
 use prost::Message;
 
 use crate::command::{self, Stop};
@@ -14,6 +15,16 @@ pub(super) fn end(outcome: Outcome, reason: EndReason, message: &str, detail: Ve
         detail: detail.into(),
         ended_ns: 0,
     }
+}
+
+/// The end of a sending of which nobody knows what became.
+pub(super) fn uncertain(message: &str) -> Report {
+    Report::Ended(end(
+        Outcome::Uncertain,
+        EndReason::Unknown,
+        message,
+        Vec::new(),
+    ))
 }
 
 pub(super) fn done(detail: Vec<u8>) -> End {

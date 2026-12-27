@@ -35,6 +35,7 @@ async fn run() -> Result<i32, Box<dyn Error>> {
         namespace: namespace.to_owned(),
         name: name.to_owned(),
         token: token.trim().to_owned(),
+        token_file: None,
         ca_pem,
         gateway: None,
     })?;

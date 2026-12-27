@@ -410,6 +410,21 @@ async fn a_change_of_many_lines_ends_soon() -> Test {
 }
 
 #[tokio::test]
+async fn a_change_too_large_to_carry_is_refused_and_not_sent() -> Test {
+    let unit = unit().await?;
+    let lines = |line: &str| line.repeat(MAX_CONTENT_BYTES as usize / 2);
+    let (before, after) = (lines("a\n"), lines("b\n"));
+    std::fs::write(unit.folder.join("file"), &before)?;
+
+    let change = write("file", from(&before), &after);
+    let changed = unit.computer.write("k-1", &change).await;
+
+    assert_eq!(reason(changed), FailureReason::TooLarge);
+    assert_eq!(std::fs::read_to_string(unit.folder.join("file"))?, before);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_file_over_the_bound_is_read_in_part_and_not_changed() -> Test {
     let unit = unit().await?;
     let content = "a".repeat(MAX_CONTENT_BYTES as usize + 5);
@@ -500,7 +515,8 @@ async fn a_computer_keeps_its_first_mark() -> Test {
     let unit = unit().await?;
     let settings = Settings {
         endpoint: fake::start(&unit.folder).await?,
-        state: format!("{}/.adam", unit.folder.display()),
+        folder: None,
+        state: Some(format!("{}/.adam", unit.folder.display())),
     };
 
     let again = Computer::connect(&settings).await?;
@@ -514,7 +530,8 @@ async fn a_memory_that_a_restart_would_lose_is_refused() -> Test {
     let keep = TempDir::new_in("/dev/shm")?;
     let settings = Settings {
         endpoint: fake::start(keep.path()).await?,
-        state: format!("{}/.adam", keep.path().display()),
+        folder: None,
+        state: Some(format!("{}/.adam", keep.path().display())),
     };
 
     let refused = Computer::connect(&settings).await.map(drop);
@@ -546,7 +563,9 @@ async fn answering(answer: &'static str) -> Result<(NodeApi, Arc<AtomicUsize>), 
         namespace: "test".into(),
         name: "computer".into(),
         token: "placeholder".into(),
+        token_file: None,
         ca_pem: None,
+        gateway: None,
     })?;
     Ok((api, asked))
 }
@@ -598,7 +617,9 @@ async fn a_read_may_take_longer_than_one_wait() -> Test {
         namespace: "test".into(),
         name: "computer".into(),
         token: "placeholder".into(),
+        token_file: None,
         ca_pem: None,
+        gateway: None,
     })?;
 
     let mut content = Vec::new();

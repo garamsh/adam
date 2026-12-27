@@ -6,6 +6,8 @@ use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::{Context, Poll};
 
 use adam_mica::api::Endpoint;
@@ -55,16 +57,42 @@ fn problem(status: StatusCode, name: &str, detail: &str) -> Response<Pieces> {
     answer(status, body.to_string())
 }
 
+/// MICA's guest runs so many `exec`s at once, and MICA's gRPC carries so much in one message.
+const MAX_RUNNING: usize = 16;
+const MAX_PATCH_BYTES: usize = 4 * 1024 * 1024;
+
+/// The `exec`s of one computer that run now.
+#[derive(Clone, Default)]
+pub struct Execs(Arc<AtomicUsize>);
+
+/// One of them, until it is dropped.
+struct Place(Arc<AtomicUsize>);
+
+impl Execs {
+    fn enter(&self) -> Option<Place> {
+        let place = Place(Arc::clone(&self.0));
+        (self.0.fetch_add(1, Ordering::SeqCst) < MAX_RUNNING).then_some(place)
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// Starts the fake for as long as the test's runtime lives.
 pub async fn start(folder: &Path) -> std::io::Result<Endpoint> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}", listener.local_addr()?);
     let folder = folder.to_owned();
+    let execs = Execs::default();
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
-            let folder = folder.clone();
+            let (folder, execs) = (folder.clone(), execs.clone());
             tokio::spawn(async move {
-                let service = service_fn(move |request| serve(folder.clone(), request));
+                let service =
+                    service_fn(move |request| serve(folder.clone(), execs.clone(), request));
                 let http = hyper::server::conn::http1::Builder::new();
                 // A caller that goes away is part of what is tried.
                 let _ = http.serve_connection(TokioIo::new(stream), service).await;
@@ -76,6 +104,7 @@ pub async fn start(folder: &Path) -> std::io::Result<Endpoint> {
         namespace: "test".into(),
         name: "computer".into(),
         token: "placeholder".into(),
+        token_file: None,
         ca_pem: None,
         gateway: None,
     })
@@ -88,6 +117,7 @@ fn passes_link(path: &Path) -> bool {
 
 pub async fn serve(
     folder: PathBuf,
+    execs: Execs,
     request: Request<Incoming>,
 ) -> Result<Response<Pieces>, hyper::Error> {
     let route = request.uri().path().to_owned();
@@ -100,7 +130,7 @@ pub async fn serve(
     let path = PathBuf::from(query.get("path").cloned().unwrap_or_default());
     let call = route.rsplit_once("/sandboxes/computer/").map(|(_, c)| c);
     Ok(match (method, call) {
-        (Method::POST, Some("exec")) => exec(&folder, &body),
+        (Method::POST, Some("exec")) => exec(&folder, &execs, &body),
         (Method::GET, Some("file")) => read(&path),
         (Method::PUT, Some("file")) => write(&path, &body),
         (Method::PATCH, Some("file")) => patch(&path, &body),
@@ -112,7 +142,10 @@ pub async fn serve(
     })
 }
 
-fn exec(folder: &Path, body: &[u8]) -> Response<Pieces> {
+fn exec(folder: &Path, execs: &Execs, body: &[u8]) -> Response<Pieces> {
+    let Some(place) = execs.enter() else {
+        return problem(StatusCode::BAD_GATEWAY, "runtime-failed", "too many execs");
+    };
     let request: Value = serde_json::from_slice(body).unwrap_or_default();
     let words: Vec<&str> = request["command"]
         .as_array()
@@ -144,6 +177,7 @@ fn exec(folder: &Path, body: &[u8]) -> Response<Pieces> {
     let (send, receive) = mpsc::channel(16);
     let (out, err) = (child.stdout.take(), child.stderr.take());
     tokio::spawn(async move {
+        let place = place;
         let both = async {
             tokio::join!(forward(out, "stdout", &send), forward(err, "stderr", &send));
             child.wait().await
@@ -154,6 +188,8 @@ fn exec(folder: &Path, body: &[u8]) -> Response<Pieces> {
             () = send.closed() => return,
         };
         let code = status.ok().and_then(|s| s.code()).unwrap_or(137);
+        // It has ended before its caller hears so.
+        drop(place);
         let _ = send.send(line(&json!({"exit": {"code": code}}))).await;
     });
     Response::new(Pieces(receive))
@@ -250,6 +286,13 @@ fn patch(path: &Path, body: &[u8]) -> Response<Pieces> {
         return answer(StatusCode::NO_CONTENT, "");
     }
     let diff = STANDARD.decode(text("patch")).unwrap_or_default();
+    if diff.len() > MAX_PATCH_BYTES {
+        return problem(
+            StatusCode::BAD_GATEWAY,
+            "runtime-failed",
+            "message too large",
+        );
+    }
     let patched = diffy::Patch::from_bytes(&diff)
         .ok()
         .and_then(|diff| diffy::apply_bytes(&current, &diff).ok())

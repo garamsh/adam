@@ -35,6 +35,7 @@ pub async fn connect(name: &str) -> Result<Live, Box<dyn Error>> {
         namespace: namespace.into(),
         name: sandbox.into(),
         token: token.trim().into(),
+        token_file: None,
         ca_pem,
         gateway: None,
     };

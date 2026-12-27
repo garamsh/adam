@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest as _, Sha256};
 
-use crate::api::{ApiError, Endpoint, Exec, NodeApi};
+use crate::api::{ApiError, Endpoint, Exec, Finished, NodeApi};
 
 /// What the spec says of a computer.
 #[derive(Clone)]
@@ -83,16 +83,18 @@ impl Computer {
         script: &str,
         arguments: &[&str],
     ) -> Result<String, ApiError> {
-        let arguments = arguments.iter().map(|a| (*a).to_owned());
-        let finished = self.api.run(&Exec::script(script, arguments)).await?;
-        if finished.exit.code != 0 {
-            let said = String::from_utf8_lossy(&finished.stderr);
-            return Err(ApiError::Broken(format!(
-                "a script failed: {}",
-                said.trim()
-            )));
-        }
-        Ok(String::from_utf8_lossy(&finished.stdout).into_owned())
+        let exec = exec_of(script, arguments);
+        said(self.api.run(&exec).await?)
+    }
+
+    /// As [`Computer::script`], for a stop: it does not wait behind other work.
+    pub(crate) async fn urgent(
+        &self,
+        script: &str,
+        arguments: &[&str],
+    ) -> Result<String, ApiError> {
+        let exec = exec_of(script, arguments);
+        said(self.api.run_urgent(&exec).await?)
     }
 
     /// Makes the smallest call there is, to see whether the computer answers.
@@ -120,6 +122,21 @@ impl Computer {
     pub fn folder(&self) -> &str {
         &self.folder
     }
+}
+
+fn exec_of(script: &str, arguments: &[&str]) -> Exec {
+    Exec::script(script, arguments.iter().map(|a| (*a).to_owned()))
+}
+
+fn said(finished: Finished) -> Result<String, ApiError> {
+    if finished.exit.code != 0 {
+        let said = String::from_utf8_lossy(&finished.stderr);
+        return Err(ApiError::Broken(format!(
+            "a script failed: {}",
+            said.trim()
+        )));
+    }
+    Ok(String::from_utf8_lossy(&finished.stdout).into_owned())
 }
 
 /// Unlike the mark of any other computer or connection; only the first one written is kept.

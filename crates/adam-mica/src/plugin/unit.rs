@@ -2,25 +2,26 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use adam_contract::command::v1alpha1::{
-    self as command_kind, Output, SignalFailure, StartFailureReason, StartRunning,
+    self as command_kind, SignalFailure, StartFailureReason, StartRunning,
 };
 use adam_contract::core::v1alpha1::{DeviceLimits, End, EndReason, Identity, KindVersion, Outcome};
 use adam_contract::files::v1alpha1 as files_kind;
 use adam_contract::plugin::v1alpha1::{
     ActionReport, ActionsForgotten, AskOpen, DeviceOffer, NotStarted, OpenAnswer, OpenSending,
-    OutputPiece, Reach, RegisterUnit, Running, UnitReach, Unknown, action_report::Report,
-    core_to_plugin, open_answer::Answer, plugin_to_core,
+    Reach, RegisterUnit, Running, UnitReach, Unknown, action_report::Report, core_to_plugin,
+    open_answer::Answer, plugin_to_core,
 };
 use adam_sdk::receive::Action;
 use adam_sdk::session::{Event, Outbox, Session, SessionError};
 use prost::Message;
 use tokio::sync::mpsc;
-use tokio::task::AbortHandle;
+use tokio::task::JoinSet;
 
+use super::follower::{self, Watch};
 use super::{PluginError, report};
 use crate::api::ApiError;
 use crate::command::{self, Open, Sending, Started, Stop};
@@ -29,32 +30,46 @@ use crate::files;
 
 const COMMAND: &str = "adam.garam.sh/command/v1alpha1";
 const FILES: &str = "adam.garam.sh/files/v1alpha1";
-const FIRST_WAIT: Duration = Duration::from_millis(200);
+pub(super) const FIRST_WAIT: Duration = Duration::from_millis(200);
 const LONGEST_WAIT: Duration = Duration::from_secs(5);
+/// How long a halt or a release is waited for before it is answered. The core allows 3 s.
+const HALT_WITHIN: Duration = Duration::from_millis(2500);
 
 /// The sending of one action.
-type Key = (String, u32);
+pub(super) type Key = (String, u32);
 
 /// What tasks tell the session loop, which alone holds the session.
 enum Internal {
     /// The computer can be used.
     Connected(Result<Box<Computer>, ConnectError>),
-    /// All that a halt or a release asks for is done.
+    /// All that a halt or a release asks for is done, as far as it can be.
     HaltDone(u64),
-    /// The computer answers again.
-    Back,
+    /// The computer answers, the one registered or another.
+    Back(Box<Computer>),
 }
 
-/// What every task works with.
-struct Shared {
-    computer: Computer,
+/// What every task of one registered computer works with.
+pub(super) struct Shared {
+    pub(super) computer: Computer,
+    settings: Arc<Settings>,
     unit: String,
     out: Outbox,
     internal: mpsc::UnboundedSender<Internal>,
+    follower: mpsc::UnboundedSender<Watch>,
     /// Set while the computer does not answer.
     away: AtomicBool,
+    /// Set when a call found another memory than the one registered.
+    changed: AtomicBool,
+    /// Set when another computer took this one's place: nothing more is said of this one's work.
+    dead: AtomicBool,
+    /// The `start` sendings without an end, and whether each is known to run.
+    live: Mutex<BTreeMap<Key, bool>>,
     /// The sendings a cancel or a halt told to stop.
     stops: Mutex<HashMap<Key, Stop>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Registers the computer and serves it until the session ends.
@@ -65,54 +80,53 @@ pub(super) async fn serve(
 ) -> Result<(), PluginError> {
     let (internal, mut told) = mpsc::unbounded_channel();
     let own = format!("{}/{}", settings.endpoint.namespace, settings.endpoint.name);
-    connect(settings, internal.clone());
+    let settings = Arc::new(settings);
+    connect(Arc::clone(&settings), internal.clone());
     let mut served: Option<Served> = None;
     loop {
         tokio::select! {
             biased;
             event = session.next() => match event? {
                 Event::Halt { epoch } => match &served {
-                    Some(served) => served.halt(epoch),
-                    None => session.halt_done(epoch).await?,
+                    Some(served) if served.halt(epoch) => {}
+                    _ => session.halt_done(epoch).await?,
                 },
                 Event::Release { epoch, .. } => match &served {
-                    Some(served) => served.release(epoch),
-                    None => session.halt_done(epoch).await?,
+                    Some(served) if served.release(epoch) => {}
+                    _ => session.halt_done(epoch).await?,
                 },
                 Event::Act(action) => {
-                    if let Some(served) = &mut served {
+                    if let Some(served) = &served {
                         served.act(action);
                     }
                 }
                 Event::Message(message) => {
                     if let Some(served) = &mut served {
-                        served.message(&mut session, message).await?;
+                        served.message(message);
                     }
                 }
             },
             Some(told) = told.recv() => match told {
                 Internal::Connected(computer) => {
-                    let shared = Arc::new(Shared {
-                        computer: *computer?,
-                        unit: unit.to_owned(),
-                        out: session.outbox(),
-                        internal: internal.clone(),
-                        away: AtomicBool::new(false),
-                        stops: Mutex::default(),
-                    });
+                    let shared = Shared::new(
+                        *computer?,
+                        Arc::clone(&settings),
+                        unit,
+                        session.outbox(),
+                        internal.clone(),
+                    );
                     let registration = registration(&session, &shared, own.clone());
                     session.register(registration.clone()).await?;
                     served = Some(Served {
                         shared,
                         registration,
                         taken_out: false,
-                        tasks: BTreeMap::new(),
                     });
                 }
                 Internal::HaltDone(epoch) => session.halt_done(epoch).await?,
-                Internal::Back => {
+                Internal::Back(computer) => {
                     if let Some(served) = &mut served {
-                        served.back(&mut session).await?;
+                        served.back(&mut session, *computer).await?;
                     }
                 }
             },
@@ -121,7 +135,7 @@ pub(super) async fn serve(
 }
 
 /// Tries until the computer answers: the core asks about open actions only of a unit that is there.
-fn connect(settings: Settings, internal: mpsc::UnboundedSender<Internal>) {
+fn connect(settings: Arc<Settings>, internal: mpsc::UnboundedSender<Internal>) {
     tokio::spawn(async move {
         let mut wait = FIRST_WAIT;
         let connected = loop {
@@ -169,8 +183,9 @@ fn registration(session: &Session, shared: &Shared, own: String) -> RegisterUnit
     }
 }
 
-/// Whether the same call may get an answer later. A computer that sleeps answers 409.
-fn transient(error: &ApiError) -> bool {
+/// Whether the same call may get an answer later. A computer that sleeps answers 409, and a
+/// gateway refuses with 403, 429, 502 or 503.
+pub(super) fn transient(error: &ApiError) -> bool {
     match error {
         ApiError::Unreachable(_) => true,
         ApiError::Problem { status, .. } => {
@@ -180,7 +195,7 @@ fn transient(error: &ApiError) -> bool {
     }
 }
 
-async fn pause(wait: &mut Duration) {
+pub(super) async fn pause(wait: &mut Duration) {
     tokio::time::sleep(*wait).await;
     *wait = (*wait * 2).min(LONGEST_WAIT);
 }
@@ -188,6 +203,10 @@ async fn pause(wait: &mut Duration) {
 /// An error that may only say that the computer did not answer.
 trait Call {
     fn api(&self) -> Option<&ApiError>;
+    /// Whether it says that another computer is there now.
+    fn changed(&self) -> bool {
+        false
+    }
 }
 
 impl Call for ApiError {
@@ -200,18 +219,53 @@ impl Call for command::Error {
     fn api(&self) -> Option<&ApiError> {
         match self {
             Self::Api(error) => Some(error),
-            Self::Invalid(_) => None,
+            Self::Invalid(_) | Self::Changed => None,
         }
+    }
+
+    fn changed(&self) -> bool {
+        matches!(self, Self::Changed)
     }
 }
 
 impl Shared {
-    async fn send(&self, message: plugin_to_core::Message) {
-        // Fails only when the core is lost, which the session loop sees for itself.
-        drop(self.out.send(message).await);
+    fn new(
+        computer: Computer,
+        settings: Arc<Settings>,
+        unit: &str,
+        out: Outbox,
+        internal: mpsc::UnboundedSender<Internal>,
+    ) -> Arc<Self> {
+        let (follower, told) = mpsc::unbounded_channel();
+        let shared = Arc::new(Self {
+            computer,
+            settings,
+            unit: unit.to_owned(),
+            out,
+            internal,
+            follower,
+            away: AtomicBool::new(false),
+            changed: AtomicBool::new(false),
+            dead: AtomicBool::new(false),
+            live: Mutex::default(),
+            stops: Mutex::default(),
+        });
+        tokio::spawn(follower::run(Arc::clone(&shared), told));
+        shared
     }
 
-    async fn report(&self, key: &Key, report: Report) {
+    fn dead(&self) -> bool {
+        self.dead.load(Ordering::SeqCst)
+    }
+
+    async fn send(&self, message: plugin_to_core::Message) {
+        if !self.dead() {
+            // Fails only when the core is lost, which the session loop sees for itself.
+            drop(self.out.send(message).await);
+        }
+    }
+
+    pub(super) async fn report(&self, key: &Key, report: Report) {
         self.send(plugin_to_core::Message::ActionReport(ActionReport {
             repeat_key: key.0.clone(),
             sending: key.1,
@@ -238,24 +292,56 @@ impl Shared {
         .await;
     }
 
+    fn watch(&self, watch: Watch) {
+        // Fails only when the follower was told to stop.
+        drop(self.follower.send(watch));
+    }
+
+    /// This sending is known to run.
+    pub(super) fn runs(&self, key: &Key) {
+        if let Some(runs) = lock(&self.live).get_mut(key) {
+            *runs = true;
+        }
+    }
+
+    /// This sending has its end.
+    pub(super) fn over(&self, key: &Key) {
+        lock(&self.live).remove(key);
+    }
+
     /// Says that the computer is away and watches for its return, once for each loss.
-    fn lost(self: &Arc<Self>, error: &ApiError) {
-        let away = matches!(error, ApiError::Unreachable(_))
-            || matches!(error, ApiError::Problem { status: 409, .. });
-        if !away || self.away.swap(true, Ordering::SeqCst) {
+    pub(super) fn lost(self: &Arc<Self>, error: &ApiError) {
+        if !transient(error) || self.dead() || self.away.swap(true, Ordering::SeqCst) {
             return;
         }
         eprintln!("adam-mica: the computer does not answer: {error}");
         let shared = Arc::clone(self);
         tokio::spawn(async move {
             shared.reach(false).await;
-            let mut wait = FIRST_WAIT;
-            while shared.computer.probe().await.is_err() {
-                pause(&mut wait).await;
-            }
-            shared.away.store(false, Ordering::SeqCst);
-            drop(shared.internal.send(Internal::Back));
+            shared.check().await;
         });
+    }
+
+    /// Looks who is there, after a call found another memory.
+    pub(super) fn changed(self: &Arc<Self>) {
+        if !self.dead() && !self.changed.swap(true, Ordering::SeqCst) {
+            eprintln!("adam-mica: the computer's memory is another one");
+            tokio::spawn(Arc::clone(self).check());
+        }
+    }
+
+    /// Checks the computer as at the start, until it answers, and tells the session loop.
+    async fn check(self: Arc<Self>) {
+        let mut wait = FIRST_WAIT;
+        while !self.dead() {
+            match Computer::connect(&self.settings).await {
+                Ok(computer) => {
+                    drop(self.internal.send(Internal::Back(Box::new(computer))));
+                    return;
+                }
+                Err(_) => pause(&mut wait).await,
+            }
+        }
     }
 
     /// Repeats a call that is safe to repeat until the computer gives an answer.
@@ -266,147 +352,103 @@ impl Shared {
         let mut wait = FIRST_WAIT;
         loop {
             match call().await {
-                Err(error) if error.api().is_some_and(transient) => {
+                Err(error) if !self.dead() && error.api().is_some_and(transient) => {
                     if let Some(api) = error.api() {
                         self.lost(api);
                     }
                     pause(&mut wait).await;
                 }
-                answer => return answer,
+                answer => {
+                    if answer.as_ref().is_err_and(Call::changed) {
+                        self.changed();
+                    }
+                    return answer;
+                }
             }
         }
     }
 
-    fn stop_of(&self, key: &Key) -> Option<Stop> {
-        let stops = self.stops.lock().unwrap_or_else(PoisonError::into_inner);
-        stops.get(key).copied()
-    }
-
     fn set_stop(&self, key: Key, why: Stop) {
-        let mut stops = self.stops.lock().unwrap_or_else(PoisonError::into_inner);
-        stops.entry(key).or_insert(why);
+        lock(&self.stops).entry(key).or_insert(why);
     }
 
-    async fn ask(self: &Arc<Self>, key: &Key) -> Result<Open, command::Error> {
+    pub(super) async fn ask(self: &Arc<Self>, key: &Key) -> Result<Open, command::Error> {
         let sending = sending(key);
         self.answered(|| self.computer.ask(sending)).await
     }
 
     /// The end of a sending that never starts.
-    async fn never(&self, key: &Key) {
-        let report = match self.stop_of(key) {
-            Some(why) => Report::Ended(report::stopped(why, Vec::new())),
+    pub(super) fn never(&self, key: &Key) -> Report {
+        match lock(&self.stops).get(key) {
+            Some(why) => Report::Ended(report::stopped(*why, Vec::new())),
             None => Report::NotStarted(NotStarted {}),
-        };
-        self.report(key, report).await;
-    }
-
-    async fn uncertain(&self, key: &Key, message: &str) {
-        let end = report::end(Outcome::Uncertain, EndReason::Unknown, message, Vec::new());
-        self.report(key, Report::Ended(end)).await;
+        }
     }
 
     async fn start(self: Arc<Self>, key: Key, start: command_kind::Start) {
-        let end = match self.computer.start(sending(&key), &start).await {
-            Ok(Started::Started | Started::Repeated) => return self.follow(key, 0, false).await,
-            Ok(Started::NoRoom) => {
-                report::of_command(command::Outcome::Failed(StartFailureReason::NoRoom))
+        let follow = Watch::Add {
+            key: key.clone(),
+            from: 0,
+            told_running: false,
+        };
+        let report = match self.computer.start(sending(&key), &start).await {
+            Ok(Started::Started | Started::Repeated) => return self.watch(follow),
+            Ok(Started::NoRoom) => Report::Ended(report::of_command(command::Outcome::Failed(
+                StartFailureReason::NoRoom,
+            ))),
+            Err(command::Error::Invalid(why)) => Report::Ended(report::invalid(why)),
+            Err(command::Error::Changed) => {
+                self.over(&key);
+                return self.changed();
             }
-            Err(command::Error::Invalid(why)) => report::invalid(why),
+            // Refused as it is: the same again would be refused again.
+            Err(command::Error::Api(ApiError::Problem {
+                status: 400,
+                detail,
+                ..
+            })) => Report::Ended(report::invalid(&detail)),
             Err(command::Error::Api(error)) => {
                 // The supervisor may have been started: the question settles it.
                 self.lost(&error);
-                return match self.ask(&key).await {
-                    Ok(Open::Running | Open::Ended(_)) => self.follow(key, 0, false).await,
-                    Ok(Open::NotStarted) => self.never(&key).await,
-                    Ok(Open::Unknown) => self.uncertain(&key, "nobody saw it start").await,
-                    Err(error) => self.uncertain(&key, &error.to_string()).await,
-                };
+                match self.ask(&key).await {
+                    Ok(Open::Running | Open::Ended(_)) => return self.watch(follow),
+                    Ok(Open::NotStarted) => self.never(&key),
+                    Ok(Open::Unknown) => report::uncertain("nobody saw it start"),
+                    Err(command::Error::Changed) => return self.over(&key),
+                    Err(error) => report::uncertain(&error.to_string()),
+                }
             }
         };
-        self.report(&key, Report::Ended(end)).await;
-    }
-
-    /// Reports the output of a command from `offset` on, and its end.
-    async fn follow(self: &Arc<Self>, key: Key, mut offset: u64, mut told_running: bool) {
-        let mut wait = FIRST_WAIT;
-        loop {
-            let from = offset;
-            let followed = self
-                .answered(|| self.computer.follow(sending(&key), from))
-                .await;
-            let mut follow = match followed {
-                Ok(follow) => follow,
-                Err(error) => return self.uncertain(&key, &error.to_string()).await,
-            };
-            let lost = loop {
-                match follow.next().await {
-                    Ok(command::Event::Running(running)) => {
-                        if !told_running {
-                            told_running = true;
-                            self.report(&key, Report::Running(started(running))).await;
-                        }
-                    }
-                    Ok(command::Event::Output { offset: at, data }) => {
-                        offset = at + data.len() as u64;
-                        let piece = OutputPiece {
-                            stream: "output".to_owned(),
-                            offset: at,
-                            data: Output { data }.encode_to_vec().into(),
-                            next_offset: offset,
-                        };
-                        self.report(&key, Report::Output(piece)).await;
-                        wait = FIRST_WAIT;
-                    }
-                    Ok(command::Event::Ended(outcome)) => {
-                        let end = report::of_command(outcome);
-                        return self.report(&key, Report::Ended(end)).await;
-                    }
-                    Ok(command::Event::Never) => return self.never(&key).await,
-                    Ok(command::Event::Lost) => break None,
-                    Err(error) => break Some(error),
-                }
-            };
-            match lost {
-                Some(error) if !transient(&error) => {
-                    return self.uncertain(&key, &error.to_string()).await;
-                }
-                Some(error) => self.lost(&error),
-                None => match self.ask(&key).await {
-                    // It ended between the two questions: the next follow says how.
-                    Ok(Open::Running | Open::Ended(_)) => {}
-                    Ok(Open::NotStarted) => return self.never(&key).await,
-                    Ok(Open::Unknown) => return self.uncertain(&key, "nobody saw the end").await,
-                    Err(error) => return self.uncertain(&key, &error.to_string()).await,
-                },
-            }
-            pause(&mut wait).await;
-        }
+        self.over(&key);
+        self.report(&key, report).await;
     }
 
     /// Answers for an open `start`, and follows it when it runs.
     async fn open_start(self: Arc<Self>, key: Key, output_from: u64) {
         let answer = match self.ask(&key).await {
             Ok(Open::NotStarted) => Answer::NotStarted(NotStarted {}),
-            Ok(Open::Running) => {
-                let Ok(output_path) = self.computer.output_path(sending(&key)) else {
-                    return self.answer(&key, Answer::Unknown(Unknown {})).await;
-                };
-                let running = started(StartRunning { output_path });
-                self.answer(&key, Answer::Running(running)).await;
-                return self.follow(key, output_from, true).await;
+            Ok(Open::Running) => match self.computer.output_path(sending(&key)) {
+                Ok(output_path) => {
+                    self.runs(&key);
+                    let running = started(StartRunning { output_path });
+                    self.answer(&key, Answer::Running(running)).await;
+                    return self.watch(Watch::Add {
+                        key,
+                        from: output_from,
+                        told_running: true,
+                    });
+                }
+                Err(_) => Answer::Unknown(Unknown {}),
+            },
+            Ok(Open::Ended(outcome)) => {
+                self.watch(Watch::Reported(key.clone()));
+                Answer::Ended(report::of_command(outcome))
             }
-            Ok(Open::Ended(outcome)) => Answer::Ended(report::of_command(outcome)),
+            Err(command::Error::Changed) => return self.over(&key),
             Ok(Open::Unknown) | Err(_) => Answer::Unknown(Unknown {}),
         };
+        self.over(&key);
         self.answer(&key, answer).await;
-    }
-
-    /// Sends the output of a running or ended command again.
-    async fn follow_again(self: Arc<Self>, key: Key, from: u64) {
-        if let Ok(Open::Running | Open::Ended(_)) = self.ask(&key).await {
-            self.follow(key, from, true).await;
-        }
     }
 
     /// Every action but `start`: one answer, one report.
@@ -436,6 +478,10 @@ impl Shared {
                 report::failed(&SignalFailure { reason }, "the signal was not sent")
             }
             Err(command::Error::Invalid(why)) => report::invalid(why),
+            Err(error @ command::Error::Changed) => {
+                self.changed();
+                report::invalid(&error.to_string())
+            }
             Err(command::Error::Api(error)) => self.unanswered(Outcome::Uncertain, &error),
         }
     }
@@ -480,31 +526,40 @@ impl Shared {
         }
     }
 
-    /// Tells every command to stop, and those of `starting` that are still on their way never to.
-    async fn halt(self: Arc<Self>, starting: Vec<Key>, epoch: u64) {
-        for key in &starting {
-            let sending = sending(key);
-            let cancel = self.answered(|| self.computer.cancel(sending, Stop::Halt));
-            if let Err(error) = cancel.await {
-                eprintln!("adam-mica: a command could not be halted: {error}");
-            }
-        }
-        if let Err(error) = self.answered(|| self.computer.halt()).await {
+    /// Tells every command of `sendings` to stop, all in one `exec`. A computer that is away is not
+    /// waited for: the core cancels what still runs when it is back.
+    async fn halt(self: Arc<Self>, sendings: Vec<Key>, epoch: u64) {
+        let shared = Arc::clone(&self);
+        let stop = tokio::spawn(async move {
+            let sendings: Vec<Sending<'_>> = sendings.iter().map(sending).collect();
+            shared.computer.halt(&sendings).await
+        });
+        // One that is slow goes on by itself: it names only what ran at the halt.
+        if let Ok(Ok(Err(error))) = tokio::time::timeout(HALT_WITHIN, stop).await {
             eprintln!("adam-mica: the computer could not be halted: {error}");
-            return;
+            match error {
+                command::Error::Api(error) if transient(&error) => self.lost(&error),
+                command::Error::Changed => self.changed(),
+                // Nothing was told to stop, so it is not said to be done.
+                _ => return,
+            }
         }
         drop(self.internal.send(Internal::HaltDone(epoch)));
     }
 
-    /// Makes sure that no `start` of `starting` begins from now on. What runs goes on.
-    async fn release(self: Arc<Self>, starting: Vec<Key>, epoch: u64) {
-        for key in &starting {
-            if let Err(error) = self.ask(key).await {
-                eprintln!("adam-mica: a command could not be settled: {error}");
-                return;
-            }
+    /// Makes sure that no `start` of `starting` begins from now on, also where the computer is away
+    /// for now. What runs goes on.
+    async fn settle(self: Arc<Self>, starting: Vec<Key>) {
+        let mut asked = JoinSet::new();
+        for key in starting {
+            let shared = Arc::clone(&self);
+            asked.spawn(async move {
+                if let Err(error) = shared.ask(&key).await {
+                    eprintln!("adam-mica: a command could not be settled: {error}");
+                }
+            });
         }
-        drop(self.internal.send(Internal::HaltDone(epoch)));
+        while asked.join_next().await.is_some() {}
     }
 
     async fn forget(self: Arc<Self>, unit: String, repeat_keys: Vec<String>) {
@@ -527,14 +582,14 @@ impl Shared {
     }
 }
 
-fn sending(key: &Key) -> Sending<'_> {
+pub(super) fn sending(key: &Key) -> Sending<'_> {
     Sending {
         key: &key.0,
         number: key.1,
     }
 }
 
-fn started(running: StartRunning) -> Running {
+pub(super) fn started(running: StartRunning) -> Running {
     Running {
         detail: running.encode_to_vec().into(),
     }
@@ -544,40 +599,53 @@ fn encoded<T: Message>(result: Result<T, files::Error>) -> Result<Vec<u8>, files
     result.map(|end| end.encode_to_vec())
 }
 
-/// The registered computer and the tasks that work on its commands.
+/// The registered computer.
 struct Served {
     shared: Arc<Shared>,
     registration: RegisterUnit,
     taken_out: bool,
-    /// The one task of each `start` sending that reports of it.
-    tasks: BTreeMap<Key, AbortHandle>,
 }
 
 impl Served {
-    fn follow_with(&mut self, key: Key, task: impl Future<Output = ()> + Send + 'static) {
-        if let Some(old) = self.tasks.insert(key, tokio::spawn(task).abort_handle()) {
-            old.abort();
-        }
-    }
-
-    fn unfinished(&self) -> Vec<Key> {
-        let tasks = self.tasks.iter().filter(|(_, task)| !task.is_finished());
-        tasks.map(|(key, _)| key.clone()).collect()
-    }
-
-    fn halt(&self, epoch: u64) {
-        let starting = self.unfinished();
-        for key in &starting {
+    /// Whether the answer comes later, from the task that was started.
+    fn halt(&self, epoch: u64) -> bool {
+        let sendings: Vec<Key> = lock(&self.shared.live).keys().cloned().collect();
+        for key in &sendings {
             self.shared.set_stop(key.clone(), Stop::Halt);
         }
-        tokio::spawn(Arc::clone(&self.shared).halt(starting, epoch));
+        if sendings.is_empty() || self.shared.away.load(Ordering::SeqCst) {
+            return false;
+        }
+        tokio::spawn(Arc::clone(&self.shared).halt(sendings, epoch));
+        true
     }
 
-    fn release(&self, epoch: u64) {
-        tokio::spawn(Arc::clone(&self.shared).release(self.unfinished(), epoch));
+    /// As [`Served::halt`].
+    fn release(&self, epoch: u64) -> bool {
+        let live = lock(&self.shared.live);
+        let starting: Vec<Key> = live
+            .iter()
+            .filter(|(_, runs)| !**runs)
+            .map(|(key, _)| key.clone())
+            .collect();
+        drop(live);
+        if starting.is_empty() {
+            return false;
+        }
+        let settled = tokio::spawn(Arc::clone(&self.shared).settle(starting));
+        if self.shared.away.load(Ordering::SeqCst) {
+            return false;
+        }
+        let internal = self.shared.internal.clone();
+        tokio::spawn(async move {
+            // It goes on by itself when it takes longer.
+            drop(tokio::time::timeout(HALT_WITHIN, settled).await);
+            drop(internal.send(Internal::HaltDone(epoch)));
+        });
+        true
     }
 
-    fn act(&mut self, action: Action) {
+    fn act(&self, action: Action) {
         let key = (action.repeat_key, action.sending);
         let shared = Arc::clone(&self.shared);
         if action.r#type != "start" {
@@ -585,7 +653,10 @@ impl Served {
             return;
         }
         match command_kind::Start::decode(action.arguments) {
-            Ok(start) => self.follow_with(key.clone(), shared.start(key, start)),
+            Ok(start) => {
+                lock(&shared.live).entry(key.clone()).or_insert(false);
+                tokio::spawn(shared.start(key, start));
+            }
             Err(_) => {
                 tokio::spawn(async move {
                     let end = report::invalid("the arguments cannot be read");
@@ -595,11 +666,7 @@ impl Served {
         }
     }
 
-    async fn message(
-        &mut self,
-        session: &mut Session,
-        message: core_to_plugin::Message,
-    ) -> Result<(), SessionError> {
+    fn message(&mut self, message: core_to_plugin::Message) {
         use core_to_plugin::Message as M;
         match message {
             M::AskOpen(AskOpen { sendings, .. }) => {
@@ -626,25 +693,22 @@ impl Served {
             }
             M::FollowOutput(follow) => {
                 let key = (follow.repeat_key, follow.sending);
-                let shared = Arc::clone(&self.shared);
-                let task = shared.follow_again(key.clone(), follow.from_offset);
-                self.follow_with(key, task);
+                let from = follow.from_offset;
+                self.shared.watch(Watch::Again { key, from });
             }
             M::ForgetActions(forget) => {
-                self.tasks.retain(|(key, _), task| {
-                    let forgotten = forget.repeat_keys.contains(key);
-                    if forgotten {
-                        task.abort();
-                    }
-                    !forgotten
-                });
+                let kept = |key: &Key| !forget.repeat_keys.contains(&key.0);
+                lock(&self.shared.live).retain(|key, _| kept(key));
+                lock(&self.shared.stops).retain(|key, _| kept(key));
+                self.shared.watch(Watch::Forget(forget.repeat_keys.clone()));
                 let shared = Arc::clone(&self.shared);
                 tokio::spawn(shared.forget(forget.unit, forget.repeat_keys));
             }
             M::UnitTakenOut(_) => {
                 self.taken_out = true;
+                // One that is away is looked at already.
                 if !self.shared.away.load(Ordering::SeqCst) {
-                    self.back(session).await?;
+                    tokio::spawn(Arc::clone(&self.shared).check());
                 }
             }
             M::UnitRefused(refused) => {
@@ -655,27 +719,51 @@ impl Served {
             }
             _ => {}
         }
-        Ok(())
     }
 
-    fn open(&mut self, open: OpenSending) {
+    fn open(&self, open: OpenSending) {
         let key = (open.repeat_key, open.sending);
         let shared = Arc::clone(&self.shared);
         if open.r#type == "start" {
-            let task = shared.open_start(key.clone(), open.output_from);
-            self.follow_with(key, task);
+            lock(&shared.live).entry(key.clone()).or_insert(false);
+            tokio::spawn(shared.open_start(key, open.output_from));
         } else {
             tokio::spawn(async move { shared.answer(&key, Answer::Unknown(Unknown {})).await });
         }
     }
 
-    /// Tells the core that the computer answers, by a new registration if it took the unit out.
-    async fn back(&mut self, session: &mut Session) -> Result<(), SessionError> {
-        if std::mem::take(&mut self.taken_out) {
-            session.register(self.registration.clone()).await
-        } else {
+    /// The computer answers. The one that was registered is said to be reached, or registered again
+    /// if the core took it out; another one is registered as what it is, and the work of the one
+    /// before is let go.
+    async fn back(
+        &mut self,
+        session: &mut Session,
+        computer: Computer,
+    ) -> Result<(), SessionError> {
+        if computer.mark() == self.shared.computer.mark() {
+            self.shared.away.store(false, Ordering::SeqCst);
+            self.shared.changed.store(false, Ordering::SeqCst);
+            if std::mem::take(&mut self.taken_out) {
+                return session.register(self.registration.clone()).await;
+            }
             self.shared.reach(true).await;
-            Ok(())
+            return Ok(());
         }
+        let old = &self.shared;
+        old.dead.store(true, Ordering::SeqCst);
+        old.watch(Watch::Stop);
+        let shared = Shared::new(
+            computer,
+            Arc::clone(&old.settings),
+            &old.unit,
+            session.outbox(),
+            old.internal.clone(),
+        );
+        let own = self.registration.identity.as_ref();
+        let own = own.map(|identity| identity.own.clone()).unwrap_or_default();
+        self.registration = registration(session, &shared, own);
+        self.shared = shared;
+        self.taken_out = false;
+        session.register(self.registration.clone()).await
     }
 }

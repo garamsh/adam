@@ -1,34 +1,100 @@
-# follow <command folder> <offset>: the output from the offset on stdout, and on stderr a line for
-# each of: `running`, `.` while nothing happens, `end <status>`, `never`, `gone`.
-d=$1 sent=$2
-running= turns=0
-while :; do
-    if [ -z "$running" ] && [ "$(readlink "$d/start")" = supervisor ]; then
-        echo running >&2
-        running=1
-    fi
-    [ "$(readlink "$d/start")" != connection ] || { echo never >&2; exit 0; }
-    # Looked at before the status: a supervisor writes it and then ends.
-    lost=
-    if [ -e "$d/supervisor" ]; then alive "$d" || lost=1; fi
-    status=
-    [ ! -e "$d/status" ] || read -r status <"$d/status"
-    if [ -n "$status" ]; then
-        set -- $status
+# follow <state folder> <mark> "<name> <offset>"...: follows several commands in one exec, since the
+# computer runs only so many at once. Everything comes on stdout, a line each: `running <name>`,
+# `out <name> <offset> <length>` followed by that many bytes, `end <name> <status>`, `never <name>`,
+# `gone <name>`, and `.` while nothing happens.
+check_mark "$1" "$2"
+root=$1/commands
+shift 2
+# Each word: name, bytes sent, whether `running` was said, turns without a supervisor.
+n=$#
+while [ "$n" -gt 0 ]; do
+    set -- "$@" "$1 0 0"
+    shift
+    n=$((n - 1))
+done
+turns=0
+nl='
+'
+while [ $# -gt 0 ]; do
+    # First who is there and which ends are written, then one look at all sizes: an end is never
+    # read before the output it counts.
+    paths= n=$# i=0
+    while [ "$i" -lt "$n" ]; do
+        item=$1
+        shift
+        name=${item%% *} rest=${item#* }
+        sent=${rest%% *} rest=${rest#* }
+        running=${rest%% *} age=${rest#* }
+        d=$root/$name
+        if [ "$running" = 0 ]; then
+            case $(readlink "$d/start") in
+            supervisor) echo "running $name" && running=1 ;;
+            connection)
+                echo "never $name"
+                n=$((n - 1))
+                continue
+                ;;
+            esac
+        fi
+        # Looked at before the status: a supervisor writes it and then ends.
+        lost=
+        if [ -e "$d/supervisor" ]; then
+            [ $((turns % 5)) -ne 0 ] || alive "$d" || lost=1
+        else
+            age=$((age + 1))
+            # A supervisor that has not said who it is after 20 s is not coming.
+            [ "$age" -lt 100 ] || lost=1
+        fi
+        status=
+        [ ! -e "$d/status" ] || read -r status <"$d/status"
+        eval "status_$i=\$status lost_$i=\$lost"
+        paths="$paths $name/out"
+        set -- "$@" "$name $sent $running $age"
+        i=$((i + 1))
+    done
+    [ $# -gt 0 ] || break
+    # Names hold no space.
+    sizes=$nl$(cd "$root" 2>/dev/null && stat -c '%n %s' $paths 2>/dev/null)$nl
+    n=$# i=0 more=
+    while [ "$i" -lt "$n" ]; do
+        item=$1
+        shift
+        name=${item%% *} rest=${item#* }
+        sent=${rest%% *} rest=${rest#* }
+        running=${rest%% *} age=${rest#* }
+        eval "status=\$status_$i lost=\$lost_$i"
+        i=$((i + 1))
         limit=0
-        case $1 in exit | signal) limit=$3 ;; esac
-    else
-        limit=$(stat -c %s "$d/out" 2>/dev/null || echo 0)
-    fi
-    if [ "$limit" -gt "$sent" ]; then
-        tail -c "+$((sent + 1))" "$d/out" | head -c "$((limit - sent))"
-        sent=$limit
-    fi
-    [ -z "$status" ] || { echo "end $status" >&2; exit 0; }
+        case $sizes in
+        *"$nl$name/out "*)
+            limit=${sizes#*"$nl$name/out "}
+            limit=${limit%%"$nl"*}
+            ;;
+        esac
+        if [ -n "$status" ]; then
+            of=${status#* * }
+            case $status in
+            "exit "* | "signal "*) [ "${of%% *}" -ge "$limit" ] || limit=${of%% *} ;;
+            *) limit=0 ;;
+            esac
+        fi
+        if [ "$limit" -gt "$sent" ]; then
+            length=$((limit - sent))
+            # A share for each, so that one that prints much holds up no other.
+            [ "$length" -le 65536 ] || length=65536 more=1
+            echo "out $name $sent $length"
+            tail -c "+$((sent + 1))" "$root/$name/out" | head -c "$length"
+            sent=$((sent + length))
+        fi
+        if [ -n "$status" ] && [ "$sent" -ge "$limit" ]; then
+            echo "end $name $status"
+        elif [ -z "$status" ] && [ -n "$lost" ]; then
+            echo "gone $name"
+        else
+            set -- "$@" "$name $sent $running $age"
+        fi
+    done
     turns=$((turns + 1))
-    # A supervisor that has not said who it is after 20 s is not coming.
-    [ -e "$d/supervisor" ] || [ "$turns" -lt 100 ] || lost=1
-    [ -z "$lost" ] || { echo gone >&2; exit 0; }
-    [ $((turns % 25)) -ne 0 ] || echo . >&2
-    sleep 0.2
+    [ $((turns % 25)) -ne 0 ] || echo .
+    [ -n "$more" ] || sleep 0.2
 done
