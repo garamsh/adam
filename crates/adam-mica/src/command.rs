@@ -301,7 +301,14 @@ impl Computer {
         );
         let name = name(sending);
         self.known().entry(name.clone()).or_insert(Known::Unrun);
-        let said = stop::at(Write::Start, self.script(script, &arguments)).await?;
+        let said = stop::at(Write::Start, self.script(script, &arguments)).await;
+        // Where the answer is lost or says nothing, the command may run.
+        if let Err(error) = &said
+            && !matches!(error, ApiError::Problem { status, .. } if *status < 500)
+        {
+            self.learn(&name, None);
+        }
+        let said = said?;
         match said.trim() {
             "changed" => Err(Error::Changed),
             "exists" => {
@@ -577,11 +584,11 @@ impl Computer {
             .known()
             .iter()
             .filter_map(|(name, known)| match known {
-                Known::Group(group) => Some((key_of(name), group)),
+                Known::Group(group) if keys.contains(&key_of(name)) => {
+                    Some(format!("{name} {group}"))
+                }
                 _ => None,
             })
-            .filter(|(key, _)| keys.contains(key))
-            .map(|(key, group)| format!("{key} {group}"))
             .collect();
         let mut arguments = vec![self.state.as_str(), self.mark()];
         arguments.extend(keys);

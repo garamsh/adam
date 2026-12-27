@@ -1,4 +1,4 @@
-# forget <state folder> <mark> <key>... / ["<key> <number> <start time> <boot id>"]...: the core let go of these. Their outputs stay 7 days, or until
+# forget <state folder> <mark> <key>... / ["<name> <number> <start time> <boot id>"]...: the core let go of these. Their outputs stay 7 days, or until
 # all that were let go of hold more than 1 GiB, the oldest first; the folders stay 7 days, against
 # an exec that comes very late.
 check_mark "$1" "$2"
@@ -12,10 +12,11 @@ done
 [ $# -eq 0 ] || shift
 # The groups the connection knows of, which need no file.
 for item; do
-    read -r key pgid began booted <<END
+    read -r name pgid began booted <<END
 $item
 END
-    ! group_runs || echo "left $key"
+    group_runs "$root/$name"
+    [ $? = 1 ] || echo "left ${name%.*}"
 done
 # Keys hold no space and no sign of a pattern.
 for key in $keys; do
@@ -27,7 +28,8 @@ done
 # `left <key>` for each whose processes are not gone: a halt still has to reach them.
 for key in $keys; do
     for d in "$root/$key".*; do
-        ! running "$d" || echo "left $key"
+        running "$d"
+        [ $? = 1 ] || echo "left $key"
     done
 done
 now=$(date +%s)

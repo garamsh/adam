@@ -379,7 +379,7 @@ async fn a_pkill_of_a_commands_text_leaves_the_supervisors() -> Test {
 fn supervise(folder: &std::path::Path, before: &str) -> Result<std::path::PathBuf, Box<dyn Error>> {
     let command = folder.join("command");
     std::fs::create_dir(&command)?;
-    std::fs::write(command.join("script"), "echo ran >>../runs")?;
+    std::fs::write(command.join("script"), "echo ran >>runs")?;
     let prepared = std::process::Command::new("sh")
         .args(["-c", before])
         .current_dir(&command)
@@ -813,4 +813,79 @@ async fn a_command_whose_folder_is_gone_is_stopped_by_the_connection_that_starte
 
     assert!(matches!(halted, Err(CommandError::Changed)), "{halted:?}");
     gone(&group).await
+}
+
+/// A process left in the group without the command's name may be anybody's once the group's first
+/// process is gone: the number may have been used again.
+#[tokio::test]
+async fn a_process_that_nothing_tells_to_be_the_commands_is_not_signalled() -> Test {
+    let unit = unit().await?;
+    unit.computer
+        .start(
+            ONE,
+            &script("env -i sleep 60 >/dev/null 2>&1 & echo $! >left"),
+        )
+        .await?;
+    ended(&unit, ONE).await?;
+    let left = std::fs::read_to_string(unit.folder.path().join("left"))?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let halted = unit.computer.halt(&[], &[ONE]).await?;
+
+    assert_eq!(halted, ["k-1.1"]);
+    assert!(kill("0", left.trim())?);
+    kill("KILL", left.trim())?;
+    Ok(())
+}
+
+/// The `KILL` also reaches what was there at the signal, with or without the name.
+#[tokio::test]
+async fn a_process_without_the_name_that_was_signalled_is_still_killed() -> Test {
+    let unit = unit().await?;
+    let text = "(trap '' TERM; exec env -i sleep 60) >/dev/null 2>&1 & echo $! >left; echo up; \
+                sleep 60";
+    unit.computer.start(ONE, &script(text)).await?;
+    printed(&unit, ONE, "up").await?;
+    let left = std::fs::read_to_string(unit.folder.path().join("left"))?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let cancelled = unit.computer.cancel(ONE, Stop::Cancel).await?;
+
+    assert_eq!(cancelled, Cancelled::Signalled);
+    let at = Instant::now();
+    while std::fs::read_to_string(format!("/proc/{}/stat", left.trim()))
+        .is_ok_and(|stat| !stat.contains(") Z "))
+    {
+        assert!(at.elapsed() < Duration::from_secs(20), "it lives");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Ok(())
+}
+
+/// The connection reads the command's group before the command can remove its files.
+#[test]
+fn a_command_waits_until_its_group_was_read() -> Test {
+    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let command = folder.path().join("command");
+    std::fs::create_dir(&command)?;
+    std::fs::write(command.join("script"), "echo ran >>runs")?;
+    let supervisor = concat!(
+        include_str!("../src/scripts/files.sh"),
+        include_str!("../src/scripts/alive.sh"),
+        include_str!("../src/scripts/supervisor.sh")
+    );
+    let mut running = std::process::Command::new("sh")
+        .args(["-c", supervisor, "adam-supervisor"])
+        .args([command.as_os_str(), folder.path().as_os_str()])
+        .args(["100", "/bin/sh"])
+        .spawn()?;
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(command.join("pgid").exists());
+    assert!(!folder.path().join("runs").exists());
+
+    std::os::unix::fs::symlink("go", command.join("go"))?;
+
+    assert!(running.wait()?.success());
+    assert!(folder.path().join("runs").exists());
+    Ok(())
 }
