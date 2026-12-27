@@ -23,11 +23,10 @@ func (m *Maker) Weigh(pid int, name string, weight uint32) error {
 	if g := strings.TrimSpace(string(group)); strings.HasSuffix(g, ".service") || strings.Contains(g, "/"+slice+"/") {
 		return nil
 	}
-	busctl, err := exec.LookPath("busctl")
-	if err != nil {
-		return err
+	if m.busctl.err != nil {
+		return m.busctl.err
 	}
-	out, err := exec.Command(busctl, "--user", "--quiet", "call",
+	out, err := exec.Command(m.busctl.path, "--user", "--quiet", "call",
 		"org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager",
 		"StartTransientUnit", "ssa(sv)a(sa(sv))", fmt.Sprintf("%s-%d.scope", name, pid), "fail", "4",
 		"PIDs", "au", "1", strconv.Itoa(pid), "Slice", "s", slice, "CPUWeight", "t", strconv.FormatUint(uint64(weight), 10),

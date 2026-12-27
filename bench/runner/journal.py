@@ -1,0 +1,142 @@
+"""What a stage has done, on disk: which runs started, and the records of them.
+
+The records file is the one the judge reads, and it is the truth about what is done. A
+run that started and has no record was cut off with the runner.
+"""
+
+import threading
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+from judge.records import Agent, End, RunId
+from runner import RunnerError, lines
+from runner.ledger import Ledger, RunName
+
+
+def run_name(comparison: int, run_id: RunId) -> RunName:
+    """The name of a run in the ledger."""
+    parts = (comparison, run_id.task, run_id.run, run_id.try_number, run_id.agent)
+    return RunName("/".join(str(part) for part in parts))
+
+
+def id_fields(comparison: int, run_id: RunId) -> dict[str, object]:
+    return {
+        "comparison": comparison,
+        "task": run_id.task,
+        "agent": run_id.agent.value,
+        "run": run_id.run,
+        "try": run_id.try_number,
+    }
+
+
+def run_id_of(entry: Mapping[str, object]) -> RunId:
+    try:
+        return RunId(
+            str(entry["task"]),
+            int(str(entry["run"])),
+            int(str(entry["try"])),
+            Agent(str(entry["agent"])),
+        )
+    except (KeyError, ValueError) as error:
+        raise RunnerError(f"not a run: {entry!r}") from error
+
+
+@dataclass(frozen=True)
+class Record:
+    """One line of the records file; judge/records.py says what each field is."""
+
+    comparison: int
+    run_id: RunId
+    version: str
+    model: str
+    end: End
+    seconds: float
+    model_calls: int
+    cost_usd: float
+    explain: Mapping[str, object] = field(default_factory=dict)
+
+    def entry(self) -> dict[str, object]:
+        return {
+            **id_fields(self.comparison, self.run_id),
+            "version": self.version,
+            "model": self.model,
+            "end": self.end.value,
+            "seconds": self.seconds,
+            "model_calls": self.model_calls,
+            "cost_usd": self.cost_usd,
+            "explain": dict(self.explain),
+        }
+
+
+class Journal:
+    def __init__(self, folder: Path) -> None:
+        folder.mkdir(parents=True, exist_ok=True)
+        self.records = folder / "records.jsonl"
+        self.starts = folder / "starts.jsonl"
+        self.blocks = folder / "blocks.jsonl"
+        self.records.touch()
+        self.lock = threading.Lock()
+
+    def start(self, comparison: int, run_id: RunId, version: str, model: str) -> None:
+        entry = id_fields(comparison, run_id) | {"version": version, "model": model}
+        with self.lock:
+            lines.append(self.starts, entry)
+
+    def record(self, record: Record) -> None:
+        with self.lock:
+            lines.append(self.records, record.entry())
+
+    def ends(self, comparison: int) -> dict[RunId, tuple[End, float]]:
+        """The end and the cost of each run of a comparison that has a record."""
+        return {
+            run_id_of(entry): (
+                End(str(entry["end"])),
+                float(str(entry["cost_usd"])),
+            )
+            for entry in lines.read(self.records)
+            if entry["comparison"] == comparison
+        }
+
+    def recover(self, ledger: Ledger) -> list[RunId]:
+        """Writes a record for each run that was cut off, and returns those runs.
+
+        Its test was not run, so the place failed it. What it cost is in the ledger.
+        """
+        recorded = {
+            (entry["comparison"], run_id_of(entry))
+            for entry in lines.read(self.records)
+        }
+        cut_off = []
+        for entry in lines.read(self.starts):
+            comparison, run_id = int(str(entry["comparison"])), run_id_of(entry)
+            if (comparison, run_id) in recorded:
+                continue
+            spent = ledger.spent(run_name(comparison, run_id))
+            self.record(
+                Record(
+                    comparison,
+                    run_id,
+                    str(entry["version"]),
+                    str(entry["model"]),
+                    End.TESTS_NOT_RUN,
+                    0,
+                    spent.calls,
+                    spent.cost_usd,
+                    {"cut_off": True},
+                )
+            )
+            cut_off.append(run_id)
+        return cut_off
+
+    def block_starts(self, comparison: int) -> dict[int, datetime]:
+        return {
+            int(str(entry["block"])): datetime.fromisoformat(str(entry["began"]))
+            for entry in lines.read(self.blocks)
+            if entry["comparison"] == comparison
+        }
+
+    def begin_block(self, comparison: int, block: int, now: datetime) -> None:
+        entry = {"comparison": comparison, "block": block, "began": now.isoformat()}
+        lines.append(self.blocks, entry)

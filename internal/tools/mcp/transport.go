@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // sending is what became of the one request of a call.
@@ -30,7 +31,20 @@ func (s *sending) state() (sent bool, status int) {
 	return s.sent, s.status
 }
 
-var errSecondSending = errors.New("a call is not sent twice")
+// noted is what the transport saw of the last request, for what is said of an error: the library
+// keeps neither the status nor the network's error in its own.
+type noted struct {
+	status  atomic.Int32
+	network atomic.Pointer[net.OpError]
+}
+
+// notedKey is where it is noted.
+type notedKey struct{}
+
+var (
+	errSecondSending = errors.New("a call is not sent twice")
+	errTooLong       = errors.New("the response is too long")
+)
 
 // httpClient returns the client that every session uses: through the gateway, without following
 // redirects, and with the key's header on requests to the server only.
@@ -95,8 +109,17 @@ func (k *keyed) RoundTrip(request *http.Request) (*http.Response, error) {
 	}
 
 	response, err := k.next.RoundTrip(request)
+	seen, _ := request.Context().Value(notedKey{}).(*noted)
+	if seen != nil {
+		var network *net.OpError
+		errors.As(err, &network)
+		seen.network.Store(network)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("send the request: %w", err)
+	}
+	if seen != nil {
+		seen.status.Store(int32(response.StatusCode))
 	}
 	if note != nil {
 		note.mu.Lock()
@@ -134,7 +157,7 @@ type limited struct {
 // Read implements io.Reader.
 func (l *limited) Read(p []byte) (int, error) {
 	if l.room <= 0 {
-		return 0, errors.New("the response is too long")
+		return 0, errTooLong
 	}
 	n, err := l.ReadCloser.Read(p[:min(len(p), l.room)])
 	l.room -= n

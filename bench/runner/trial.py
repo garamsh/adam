@@ -1,0 +1,71 @@
+"""One run as the runner sees it: what is asked for, and what came of it.
+
+What stands behind `Trial` gives a computer and an agent. It is changed without a
+change here.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from enum import StrEnum
+from pathlib import Path
+from typing import Protocol
+
+from judge.records import End, RunId
+from runner import RunnerError
+from runner.gate import Token
+
+
+class AgentEnd(StrEnum):
+    DONE = "done"
+    TIMED_OUT = "timed-out"
+    FAILED = "failed"
+
+
+class ComputerFailed(RunnerError):
+    """The computer of a run did not start, or was lost."""
+
+
+@dataclass(frozen=True)
+class Job:
+    run_id: RunId
+    folder: Path
+    time_limit: float
+    version: str
+    model: str
+    # Where the agent reaches the model: see Gate.
+    token: Token
+
+
+@dataclass(frozen=True)
+class Finished:
+    agent: AgentEnd
+    # From the instruction to the agent's last answer.
+    seconds: float
+    # What the task's test gave, 1 or 0; None when the test could not be run.
+    reward: float | None
+    explain: Mapping[str, object] = field(default_factory=dict)
+
+
+class Trial(Protocol):
+    def run(self, job: Job) -> Finished:
+        """Runs one agent on one task. Raises ComputerFailed."""
+        ...
+
+
+def end_of(
+    finished: Finished, *, refused_for_cost: bool, unanswered: int, calls: int
+) -> End:
+    """How a run ended, from what the trial and the gate saw.
+
+    A limit and a crash are the agent's failure whatever the test says.
+    """
+    if refused_for_cost and calls:
+        return End.COST_LIMIT
+    if finished.agent is AgentEnd.TIMED_OUT:
+        return End.TIME_LIMIT
+    if finished.agent is AgentEnd.FAILED:
+        return End.MODEL_API_DOWN if unanswered else End.CRASH
+    if finished.reward is None:
+        return End.TESTS_NOT_RUN
+    # A run that never reached the model did not do the task.
+    return End.RIGHT if finished.reward == 1 and calls else End.WRONG

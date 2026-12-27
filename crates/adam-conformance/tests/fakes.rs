@@ -1,0 +1,381 @@
+//! Each fake passes its suite, and one that breaks a rule fails the check of that rule.
+
+use std::os::unix::fs::PermissionsExt;
+use std::process::{Command, Output};
+
+const PROGRAM: &str = env!("CARGO_BIN_EXE_adam-conformance");
+
+struct Case {
+    suite: &'static str,
+    settings: &'static [&'static str],
+    fake: &'static [&'static str],
+}
+
+const COMMAND: Case = Case {
+    suite: "command",
+    settings: &["--setting", "folder={folder}"],
+    fake: &["plugin", "computer"],
+};
+const FILES: Case = Case {
+    suite: "files",
+    ..COMMAND
+};
+const TOOLS: Case = Case {
+    suite: "tools",
+    settings: &["--setting", "counter={folder}/counter"],
+    fake: &["plugin", "tools"],
+};
+const BRAIN: Case = Case {
+    suite: "brain",
+    settings: &[],
+    fake: &["plugin", "brain"],
+};
+const CORE: Case = Case {
+    suite: "core",
+    settings: &[],
+    fake: &["core"],
+};
+const LAUNCHER: Case = Case {
+    suite: "launcher",
+    settings: &[],
+    fake: &["launcher"],
+};
+
+impl Case {
+    fn run(&self, more: &[&str], broken: Option<&str>) -> std::io::Result<Output> {
+        let mut command = Command::new(PROGRAM);
+        command.args(["suite", self.suite]);
+        command.args(self.settings).args(more);
+        command.args(["--", PROGRAM, "fake"]).args(self.fake);
+        if let Some(fault) = broken {
+            command.args(["--broken", fault]);
+        }
+        command.output()
+    }
+
+    fn passes(&self) {
+        self.passes_with(&[]);
+    }
+
+    fn passes_with(&self, more: &[&str]) {
+        match self.run(more, None) {
+            Ok(output) => assert!(
+                output.status.success(),
+                "{}: {}",
+                self.suite,
+                String::from_utf8_lossy(&output.stdout)
+            ),
+            Err(error) => panic!("{error}"),
+        }
+    }
+
+    /// Runs the one check that has to notice the fault.
+    fn notices(&self, fault: &str, check: &str) {
+        match self.run(&["--only", check], Some(fault)) {
+            Ok(output) => {
+                let said = String::from_utf8_lossy(&output.stdout).into_owned();
+                assert!(
+                    said.contains(&format!("FAILED  {check}")),
+                    "{} with `{fault}`: {said}{}",
+                    self.suite,
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+            Err(error) => panic!("{error}"),
+        }
+    }
+}
+
+#[test]
+fn the_fake_computer_passes_the_command_suite() {
+    COMMAND.passes();
+}
+
+#[test]
+fn the_command_suite_notices_a_broken_computer() {
+    for (fault, check) in [
+        (
+            "takes-any-name",
+            "a device's name with another number is refused",
+        ),
+        ("takes-any-run", "an action from another run is refused"),
+        ("takes-late", "a late action is refused"),
+        (
+            "takes-unknown-fields",
+            "an unknown field in an action is refused",
+        ),
+        ("takes-any-epoch", "an action from before a halt is refused"),
+        ("ignores-halt", "a halt stops every command"),
+        (
+            "ignores-cancel",
+            "a cancel stops a command, and only that one",
+        ),
+        ("runs-twice", "the same sending twice starts one command"),
+        ("guesses-not-started", "a command outlives the connection"),
+        (
+            "guesses-not-started",
+            "what was answered as not started never starts, however late it comes",
+        ),
+        (
+            "ignores-cancel",
+            "a halt during a long cut stops the command when it is found again",
+        ),
+    ] {
+        COMMAND.notices(fault, check);
+    }
+}
+
+#[test]
+fn the_fake_computer_passes_the_files_suite() {
+    FILES.passes();
+}
+
+/// A shell that is not where the suite runs would see its own folders. This one sees the same, and
+/// notes each script.
+#[test]
+fn a_folder_is_reached_through_its_shell_alone() -> std::io::Result<()> {
+    let folder = std::env::temp_dir().join(format!("adam-shell-{}", std::process::id()));
+    std::fs::create_dir_all(&folder)?;
+    let (shell, notes) = (folder.join("shell"), folder.join("notes"));
+    let text = format!(
+        "#!/bin/sh\nscript=$(cat)\nprintf '%s\\n' \"$script\" >> {}\nexec sh -c \"$script\"\n",
+        notes.display()
+    );
+    std::fs::write(&shell, text)?;
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755))?;
+    let given = shell.to_string_lossy();
+    for case in [COMMAND, FILES] {
+        case.passes_with(&["--folder-shell", &given]);
+    }
+    let notes = std::fs::read_to_string(&notes)?;
+    for part in ["mkdir -p", "printf %b", "cat ", "-L ", "ln -s", "rm -rf"] {
+        assert!(notes.contains(part), "no script has `{part}`");
+    }
+    std::fs::remove_dir_all(&folder)?;
+
+    // One that does nothing is noticed.
+    let output = FILES.run(&["--folder-shell", "/bin/false"], None)?;
+    assert!(!output.status.success());
+    let output = TOOLS.run(&["--folder-shell", "/bin/sh"], None)?;
+    assert_eq!(output.status.code(), Some(2));
+    Ok(())
+}
+
+/// With a command box the fake launcher tells the computer its folders.
+#[test]
+fn the_fake_computer_passes_the_suites_as_a_unit() {
+    for case in [COMMAND, FILES] {
+        case.passes_with(&["--command-box", "yes"]);
+    }
+}
+
+#[test]
+fn the_files_suite_notices_a_broken_computer() {
+    for (fault, check) in [
+        (
+            "takes-any-name",
+            "a device's name with another number is refused",
+        ),
+        (
+            "follows-links",
+            "a path through a link is refused, with where it leads",
+        ),
+        (
+            "ignores-digest",
+            "a file changes only from the content that was seen",
+        ),
+    ] {
+        FILES.notices(fault, check);
+    }
+}
+
+#[test]
+fn the_fake_tool_connection_passes_its_suite() {
+    TOOLS.passes();
+}
+
+#[test]
+fn the_tools_suite_notices_a_broken_connection() {
+    for (fault, check) in [
+        (
+            "takes-unknown-fields",
+            "an unknown field in an action is refused",
+        ),
+        ("ignores-halt", "a halt ends the calls"),
+        ("ignores-cancel", "a cancelled call does not end done"),
+        ("knows-every-tool", "a tool that is not there is a failure"),
+    ] {
+        TOOLS.notices(fault, check);
+    }
+}
+
+#[test]
+fn the_fake_brain_passes_its_suite() {
+    BRAIN.passes();
+}
+
+#[test]
+fn the_brain_suite_notices_a_broken_brain() {
+    for (fault, check) in [
+        (
+            "acts-first",
+            "an input is on the disk before anything is done for it",
+        ),
+        (
+            "new-keys",
+            "after a loss it sends what was not started, under the same key",
+        ),
+        (
+            "ignores-stop",
+            "after a cancel it stops what runs and sends nothing more",
+        ),
+        (
+            "ignores-stop",
+            "a cancel before a restart gives up what was not started",
+        ),
+        (
+            "ignores-stop",
+            "what turns out to run after a stop is cancelled",
+        ),
+        (
+            "prints-key",
+            "the key of the model is in nothing it writes, says or prints",
+        ),
+        (
+            "records-key",
+            "the key of the model is in nothing it writes, says or prints",
+        ),
+    ] {
+        BRAIN.notices(fault, check);
+    }
+}
+
+#[test]
+fn the_fake_core_passes_its_suite() {
+    CORE.passes();
+}
+
+#[test]
+fn the_core_suite_notices_a_broken_core() {
+    for (fault, check) in [
+        (
+            "forgets-intents",
+            "an intent outlives the core, and the connection is asked",
+        ),
+        (
+            "takes-any-spec",
+            "a spec with a field that the core does not know is refused",
+        ),
+        (
+            "takes-any-digest",
+            "a kind with another digest than its package is refused",
+        ),
+        (
+            "takes-wrong-name",
+            "action: a number and the name of another device -> REFUSAL_GONE",
+        ),
+        (
+            "halts-only-open",
+            "a halt stops what ended uncertain and still runs",
+        ),
+        (
+            "keeps-not-started",
+            "a key that was not started can be given up",
+        ),
+        (
+            "sends-while-asking",
+            "a unit gets no new action before it has answered for the open ones",
+        ),
+        (
+            "believes-not-started",
+            "`not started` reported of what was heard to run is uncertain",
+        ),
+        ("reuses-numbers", "a number is not given out twice"),
+        (
+            "waits-for-every-answer",
+            "an action not answered for within 30 s ends uncertain",
+        ),
+        (
+            "asks-without-mark",
+            "a unit without a mark is asked for no old action",
+        ),
+        (
+            "halts-for-anyone",
+            "only a plugin that may halt halts the body",
+        ),
+        (
+            "trusts-every-stream",
+            "a stream is trusted only when the spec says so",
+        ),
+        (
+            "trusts-every-text",
+            "a text of the host is trusted only from a named source",
+        ),
+        (
+            "takes-said-reach",
+            "a unit reaches as far as the spec says, at least",
+        ),
+        ("takes-any-holder", "a brain sends only to its own devices"),
+        (
+            "takes-any-report",
+            "a connection reports only its own actions",
+        ),
+        (
+            "takes-early-halt",
+            "message: a halt is answered before the hello -> ends the plugin",
+        ),
+        (
+            "ignores-reach",
+            "a unit that is out of reach gets no action",
+        ),
+        (
+            "takes-any-validity",
+            "action: an action that is valid for no time -> REFUSAL_INVALID",
+        ),
+        (
+            "expires-late",
+            "an action goes to its device with its own bytes",
+        ),
+        (
+            "takes-any-number-of-actions",
+            "no more actions are open on a device than it allows",
+        ),
+    ] {
+        CORE.notices(fault, check);
+    }
+}
+
+#[test]
+fn the_fake_launcher_passes_its_suite() {
+    LAUNCHER.passes();
+}
+
+#[test]
+fn the_launcher_suite_notices_a_broken_launcher() {
+    for (fault, check) in [
+        (
+            "allows-every-unit",
+            "a key and a unit outside a box are kept apart",
+        ),
+        (
+            "leaks-descriptors",
+            "a plugin inherits its descriptors and nothing else",
+        ),
+        ("leaves-children", "a plugin is ended with all it started"),
+        ("opens-body", "no box holds the body's folder"),
+        ("starts-any", "a program with another digest is not started"),
+        (
+            "passes-environment",
+            "a plugin's environment is what is written down",
+        ),
+        ("only-looks", "a name that was asked about never starts"),
+        ("opens-twice", "a name is opened once"),
+    ] {
+        LAUNCHER.notices(fault, check);
+    }
+    // Where no process may dump a core at all, the broken launcher keeps the rule by chance.
+    let most = rustix::process::getrlimit(rustix::process::Resource::Core).maximum;
+    if most != Some(0) {
+        LAUNCHER.notices("lets-cores-dump", "nothing dumps a core");
+    }
+}

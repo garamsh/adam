@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 
@@ -129,6 +130,44 @@ func probe(name string, args []string) int {
 		}
 		_, _, errno := unix.Syscall(unix.SYS_IO_URING_SETUP, 0, 0, 0)
 		fmt.Println("io_uring", errno == unix.ENOSYS)
+	case "other-numbers":
+		// What the process is, asked as programs of another kind ask it. The first is
+		// `mov eax, 20; int 0x80; ret`, and Go takes a result from where the kernel leaves it.
+		call := func() int64 { return int64(syscall.Getpid()) }
+		switch args[0] {
+		case "32-bit":
+			page, err := unix.Mmap(-1, 0, 4096, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_PRIVATE|unix.MAP_ANON)
+			if err != nil {
+				return 1
+			}
+			copy(page, []byte{0xb8, 20, 0, 0, 0, 0xcd, 0x80, 0xc3})
+			if err := unix.Mprotect(page, unix.PROT_READ|unix.PROT_EXEC); err != nil {
+				return 1
+			}
+			code := &page[0]
+			function := &code
+			call = *(*func() int64)(unsafe.Pointer(&function))
+		case "x32":
+			call = func() int64 {
+				pid, _, errno := unix.RawSyscall(0x40000000+unix.SYS_GETPID, 0, 0, 0)
+				if errno != 0 {
+					return -int64(errno)
+				}
+				return int64(pid)
+			}
+		}
+		if got := int32(call()); got < 0 {
+			fmt.Println(syscall.Errno(-got) == unix.ENOSYS)
+		} else {
+			fmt.Println(int(got) == os.Getpid())
+			return 3
+		}
+	case "limit-the-first":
+		for _, limit := range []int{unix.RLIMIT_AS, unix.RLIMIT_FSIZE, unix.RLIMIT_NOFILE} {
+			fmt.Println(errors.Is(unix.Prlimit(1, limit, &unix.Rlimit{}, nil), unix.EPERM))
+			var own unix.Rlimit
+			fmt.Println(unix.Prlimit(0, limit, nil, &own) == nil && unix.Prlimit(0, limit, &own, nil) == nil)
+		}
 	case "hand-over":
 		// Gives its standard output to whoever listens on a socket outside.
 		conn, err := net.Dial("unix", args[0])

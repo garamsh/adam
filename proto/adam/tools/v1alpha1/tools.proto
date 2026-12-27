@@ -40,9 +40,9 @@ message ToolList {
 message Tool {
   // The server's name for it.
   string name = 1;
-  // The server's text.
+  // The server's text, cut at 64 KiB.
   string description = 2;
-  // JSON Schema of the arguments, as the server gave it.
+  // JSON Schema of the arguments, as the server gave it. `{"type":"object"}` where it gave none.
   string arguments_schema = 3;
   // The spec says that this tool only reads. Never taken from the server's own hints.
   bool only_reads = 4;

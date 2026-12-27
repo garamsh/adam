@@ -1,5 +1,6 @@
 .PHONY: lint lint-docs lint-links lint-workflows lint-commits lint-proto lint-generated lint-rust lint-go lint-python \
-	breaking generate format test test-rust test-go test-stability bench-check bench-tasks build build-rust build-go audit ci
+	breaking generate format test test-rust test-go test-stability bench-check bench-tasks build build-rust build-go \
+	build-conformance audit ci
 
 # The check tools run from images pinned by digest, with no network and the tree read-only, so a
 # machine and CI run the same bytes and need only Docker. Moved by: the PM, by hand.
@@ -163,7 +164,8 @@ test-rust:
 	$(count_rust)
 	cargo test --workspace --locked
 
-test-go:
+# Go tests run the suites of crates/adam-conformance.
+test-go: build-conformance
 	$(count_go)
 	go test ./...
 
@@ -190,6 +192,9 @@ build-go:
 bench-tasks:
 	@if [ -f bench/tasks-check.sh ]; then BASE="$(BASE)" SHARD="$(SHARD)" bench/tasks-check.sh; \
 	else echo "$@: no bench/tasks-check.sh, nothing run"; fi
+
+build-conformance:
+	cargo build --locked -p adam-conformance
 
 # Needs cargo-deny and the network, so it is not a part of ci; the pipeline runs it as a job.
 audit:
