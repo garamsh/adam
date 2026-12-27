@@ -71,9 +71,11 @@ def main() -> int:
     arguments = parser.parse_args()
     try:
         key = (FOLDER / "key").read_text(encoding="utf-8")
+        upstream = Upstream(arguments.upstream, key)
+        upstream.check()
         gate = Gate(
             ("0.0.0.0", PORT),
-            Upstream(arguments.upstream, key),
+            upstream,
             Ledger(FOLDER / "ledger" / arguments.ledger),
             HAIKU_5_5,
             Usd(arguments.total_limit),

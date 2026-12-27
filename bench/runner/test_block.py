@@ -1,6 +1,7 @@
 """Tests of a block and the pilot: the real judge, the gate and a fake model."""
 
 import json
+import signal
 import tempfile
 import threading
 import unittest
@@ -8,6 +9,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from random import Random
+from typing import ClassVar
 
 from judge.records import Agent, End, RunId
 from judge.rule import TASKS_OF_KIND, Kind, Verdict
@@ -82,7 +84,9 @@ class Fixture(unittest.TestCase):
         tasks = {name: Task(self.folder, 60, limit) for name in kinds}
         stage = Stage(comparison, tasks, VERSIONS, HAIKU_5_5.model)
         url = f"http://127.0.0.1:{gate.server_address[1]}"
-        return Executor(stage, gate, self.journal, FakeTrial(url, outcome))
+        running = Executor(stage, gate, self.journal, FakeTrial(url, outcome))
+        running.wait = 0
+        return running
 
     def tearDown(self) -> None:
         self.model.shutdown()
@@ -225,7 +229,103 @@ class BudgetTest(Fixture):
         self.assertEqual({end for end, _ in self.journal.ends(1).values()}, {End.RIGHT})
 
 
+class Regraded(FakeTrial):
+    """Its test cannot be run with the agent, and later gives what `grades` holds."""
+
+    def __init__(self, url: str, grades: list[float | None]) -> None:
+        super().__init__(url, lambda _: Finished(AgentEnd.DONE, 7, None))
+        self.grades = grades
+        self.runs = 0
+
+    def run(self, job: Job) -> Finished:
+        self.runs += 1
+        return super().run(job)
+
+    def can_regrade(self, job: Job) -> bool:
+        return True
+
+    def regrade(self, job: Job) -> float | None:
+        return self.grades.pop(0)
+
+
+class BrokenTest(Fixture):
+    KINDS: ClassVar = {"a": Kind.MEND}
+    RUN = RunId("a", 1, 1, Agent.CLAUDE_CODE)
+
+    def with_grades(self, *grades: float | None) -> tuple[Executor, Regraded]:
+        running = self.executor(pilot.PILOT, kinds=self.KINDS)
+        assert isinstance(running.trial, FakeTrial)
+        trial = running.trial = Regraded(running.trial.gate_url, list(grades))
+        return running, trial
+
+    def test_a_computer_that_breaks_before_the_model_is_tried_again(self) -> None:
+        running = self.executor(pilot.PILOT, kinds=self.KINDS)
+        breaks = [True, True]
+
+        class Flaky(FakeTrial):
+            def run(self, job: Job) -> Finished:
+                if breaks:
+                    breaks.pop()
+                    raise ComputerFailed("lease does not exist")
+                return super().run(job)
+
+        assert isinstance(running.trial, FakeTrial)
+        running.trial = Flaky(running.trial.gate_url)
+
+        running.do([[self.RUN]])
+
+        end, _ = self.journal.ends(pilot.PILOT)[self.RUN]
+        self.assertEqual(end, End.RIGHT)
+
+    def test_a_test_that_breaks_is_run_again_without_the_agent(self) -> None:
+        running, trial = self.with_grades(None, 1)
+
+        running.do([[self.RUN]])
+
+        end, _ = self.journal.ends(pilot.PILOT)[self.RUN]
+        self.assertEqual((end, trial.runs, running.ungraded), (End.RIGHT, 1, []))
+
+    def test_a_run_that_stays_ungraded_is_graded_by_the_next_start(self) -> None:
+        running, _ = self.with_grades(None, None, None)
+        running.do([[self.RUN]])
+        self.assertEqual(running.ungraded, [self.RUN])
+        self.assertEqual(self.journal.ends(pilot.PILOT), {})
+        spent = running.gate.ledger.total()
+
+        again, trial = self.with_grades(0)
+        self.assertEqual(self.journal.recover(again.gate.ledger), [])
+        again.do([[self.RUN]])
+
+        end, cost = self.journal.ends(pilot.PILOT)[self.RUN]
+        self.assertEqual((end, trial.runs, cost), (End.WRONG, 0, spent))
+        self.assertEqual(again.gate.ledger.total(), spent)
+
+
 class PilotTest(Fixture):
+    def test_a_stopped_stage_records_no_run_it_cut(self) -> None:
+        running = self.executor(0)
+        stopped, once = threading.Event(), threading.Lock()
+
+        class Held(FakeTrial):
+            def run(self, job: Job) -> Finished:
+                if once.acquire(blocking=False):
+                    main = threading.main_thread().ident or 0
+                    signal.pthread_kill(main, signal.SIGINT)
+                stopped.wait(10)
+                return done
+
+            def stop(self) -> None:
+                stopped.set()
+
+        running.trial = Held("")
+
+        with self.assertRaises(KeyboardInterrupt):
+            running.do(pilot.to_do(running, KINDS))
+
+        self.assertTrue(stopped.is_set())
+        self.assertEqual(self.journal.ends(0), {})
+        self.assertTrue(self.journal.recover(running.gate.ledger))
+
     def test_a_run_the_place_failed_is_tried_again_after_a_restart(self) -> None:
         kinds = {"a": Kind.MEND}
 

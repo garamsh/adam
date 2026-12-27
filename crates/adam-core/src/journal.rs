@@ -289,12 +289,9 @@ impl Journal {
                 )));
             }
         }
-        // Room that was given up says that events were left out then.
-        let lost_before =
-            !(folder.join("reserve").exists() && folder.join("reserve-stops").exists());
         let journal = Self {
             db,
-            log: events::Log::open(folder, lost_before),
+            log: events::Log::open(folder),
             folder: folder.to_owned(),
             for_ends: Reserve::new(folder.join("reserve"), options.reserve_bytes),
             for_stops: Reserve::new(folder.join("reserve-stops"), options.stop_reserve_bytes),
@@ -302,10 +299,8 @@ impl Journal {
             answered: BTreeSet::new(),
         };
         // A full disk does not keep the core from starting: it still has to halt and take ends.
-        match journal.take_all() {
-            Ok(()) | Err(JournalError::DiskFull) => Ok(journal),
-            Err(broken) => Err(broken),
-        }
+        journal.take_room_again()?;
+        Ok(journal)
     }
 
     /// Fails the write of every halt with this reason, for tests.
@@ -318,9 +313,27 @@ impl Journal {
         self.db.execute_batch(&trigger).unwrap();
     }
 
+    /// Takes halts again after [`Journal::refuse_halts_that_say`].
+    #[cfg(test)]
+    pub(crate) fn take_halts_again(&self) {
+        self.db.execute_batch("DROP TRIGGER refused").unwrap();
+    }
+
     /// Whether room set aside is given up, so that nothing new is taken.
     pub fn disk_full(&self) -> bool {
         !(self.for_ends.held() && self.for_stops.held())
+    }
+
+    /// Takes the room set aside again where it was given up and there is room for it now.
+    ///
+    /// # Errors
+    ///
+    /// When the disk fails otherwise than by having no room.
+    pub fn take_room_again(&self) -> Result<(), JournalError> {
+        match self.take_all() {
+            Err(JournalError::DiskFull) => Ok(()),
+            done => done,
+        }
     }
 
     /// The room for stops first: it is the one that must not be missing.
