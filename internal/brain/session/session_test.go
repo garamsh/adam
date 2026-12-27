@@ -4,17 +4,26 @@ package session_test
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -37,9 +46,12 @@ import (
 // asProgram is set for a process of this test binary that is to be the brain.
 const asProgram = "ADAM_TEST_BRAIN"
 
-// modelURL is reached through the gateway only, which answers itself: nothing listens at the
-// address.
-const modelURL = "http://localhost:1/api"
+// modelHost is reached through the gateway only: no name server knows it, and the gateway leads it to
+// the fake model.
+const (
+	modelHost = "model.test:443"
+	modelURL  = "https://model.test/api"
+)
 
 // apiKey is not a key of anything.
 const apiKey = "test-key-that-must-not-leak"
@@ -70,13 +82,18 @@ func program() error {
 	})
 }
 
-// gateway is a proxy on a Unix socket that answers for the model API itself.
+// gateway is a proxy on a Unix socket that leads to a fake model API, over TLS, and like the real one
+// to no address of this machine.
 type gateway struct {
-	path   string
+	path string
+	// authority is the file of the certificate of the authority that signed the fake model's.
+	authority string
+	// model is where the fake model listens.
+	model  string
 	mu     sync.Mutex
 	keys   []string
 	bodies []string
-	// asked is the method and target of each request.
+	// asked is the method and target of each request, those to the gateway and those to the model.
 	asked []string
 	// hold keeps each answer back until the brain gives the request up, which dropped then says.
 	hold    bool
@@ -84,35 +101,101 @@ type gateway struct {
 	dropped chan struct{}
 }
 
+// certificates returns a certificate for the model's host and the authority, made for this test, that
+// signed it.
+func certificates(t *testing.T) (tls.Certificate, []byte) {
+	now := time.Now()
+	key := func() *ecdsa.PrivateKey {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		require.NoError(t, err)
+		return key
+	}
+	authorityKey, serverKey := key(), key()
+	authority := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test authority"}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	signed, err := x509.CreateCertificate(rand.Reader, authority, authority, &authorityKey.PublicKey, authorityKey)
+	require.NoError(t, err)
+	host, _, err := net.SplitHostPort(modelHost)
+	require.NoError(t, err)
+	server, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+		SerialNumber: big.NewInt(2), DNSNames: []string{host}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}, authority, &serverKey.PublicKey, authorityKey)
+	require.NoError(t, err)
+	return tls.Certificate{Certificate: [][]byte{server}, PrivateKey: serverKey}, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: signed})
+}
+
 func newGateway(t *testing.T, folder string) *gateway {
-	g := &gateway{path: filepath.Join(folder, "gateway"), arrived: make(chan struct{}, 16), dropped: make(chan struct{}, 16)}
+	g := &gateway{path: filepath.Join(folder, "gateway"), authority: filepath.Join(folder, "authority.pem"), arrived: make(chan struct{}, 16), dropped: make(chan struct{}, 16)}
+	certificate, authority := certificates(t)
+	require.NoError(t, os.WriteFile(g.authority, authority, 0o600))
+
+	model := httptest.NewUnstartedServer(http.HandlerFunc(g.answer))
+	model.TLS = &tls.Config{Certificates: []tls.Certificate{certificate}}
+	model.StartTLS()
+	t.Cleanup(model.Close)
+	g.model = model.Listener.Addr().String()
+
 	listener, err := net.Listen("unix", g.path)
 	require.NoError(t, err)
-	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		g.mu.Lock()
-		g.keys = append(g.keys, r.Header.Get("Authorization"))
-		g.bodies = append(g.bodies, string(body))
-		g.asked = append(g.asked, r.Method+" "+r.RequestURI)
-		hold := g.hold
-		g.mu.Unlock()
-		if r.URL.Host != "localhost:1" {
-			http.Error(w, "not the model's host", http.StatusForbidden)
-			return
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		if hold {
-			g.arrived <- struct{}{}
-			<-r.Context().Done()
-			g.dropped <- struct{}{}
-			return
-		}
-		_, _ = io.WriteString(w, answer)
-	}))
-	server.Listener = listener
-	server.Start()
-	t.Cleanup(server.Close)
+	proxy := httptest.NewUnstartedServer(http.HandlerFunc(g.connect))
+	proxy.Listener = listener
+	proxy.Start()
+	t.Cleanup(proxy.Close)
 	return g
+}
+
+// connect leads a CONNECT for the model's host to the fake model and refuses every other request.
+func (g *gateway) connect(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	g.asked = append(g.asked, r.Method+" "+r.RequestURI)
+	g.mu.Unlock()
+	if r.Method != http.MethodConnect || r.Host != modelHost {
+		http.Error(w, "not a host of the box", http.StatusForbidden)
+		return
+	}
+	model, err := net.Dial("tcp", g.model)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	defer func() { _ = model.Close() }()
+	brain, buffered, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer func() { _ = brain.Close() }()
+	if _, err := io.WriteString(brain, "HTTP/1.1 200 OK\r\n\r\n"); err != nil {
+		return
+	}
+	go func() {
+		_, _ = io.Copy(model, buffered)
+		// The brain gave the connection up.
+		_ = model.Close()
+	}()
+	_, _ = io.Copy(brain, model)
+}
+
+// answer is the fake model.
+func (g *gateway) answer(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	g.mu.Lock()
+	g.keys = append(g.keys, r.Header.Get("Authorization"))
+	g.bodies = append(g.bodies, string(body))
+	g.asked = append(g.asked, r.Method+" https://"+r.Host+r.RequestURI)
+	hold := g.hold
+	g.mu.Unlock()
+	w.Header().Set("Content-Type", "text/event-stream")
+	if hold {
+		g.arrived <- struct{}{}
+		<-r.Context().Done()
+		g.dropped <- struct{}{}
+		return
+	}
+	_, _ = io.WriteString(w, answer)
 }
 
 const answer = `event: message_start
@@ -187,10 +270,11 @@ func startInfo(t *testing.T, g *gateway) *pluginv1.StartInfo {
 }
 
 func start(t *testing.T, g *gateway) *process {
-	return startWith(t, startInfo(t, g))
+	return startWith(t, g, startInfo(t, g))
 }
 
-func startWith(t *testing.T, info *pluginv1.StartInfo) *process {
+func startWith(t *testing.T, g *gateway, info *pluginv1.StartInfo) *process {
+	authority := g.authority
 	encoded, err := proto.Marshal(info)
 	require.NoError(t, err)
 	p := &process{folder: t.TempDir(), output: &bytes.Buffer{}}
@@ -198,7 +282,8 @@ func startWith(t *testing.T, info *pluginv1.StartInfo) *process {
 	halt, theirHalt := socketPair(t)
 	p.main, p.halt = main, halt
 	p.command = exec.CommandContext(t.Context(), os.Args[0])
-	p.command.Env = []string{asProgram + "=1", "GOTRACEBACK=crash"}
+	// The standard way to name the authorities that a program trusts.
+	p.command.Env = []string{asProgram + "=1", "GOTRACEBACK=crash", "SSL_CERT_FILE=" + authority}
 	p.command.Dir = p.folder
 	p.command.Stdout, p.command.Stderr = p.output, p.output
 	p.command.ExtraFiles = []*os.File{theirMain, theirHalt, pipe(t, encoded), pipe(t, []byte(apiKey+"\n"))}
@@ -237,6 +322,11 @@ func (p *process) greet(t *testing.T) *pluginv1.Hello {
 // serve plays the core until the brain has said something and is idle. It returns the words and
 // all that the brain sent.
 func (p *process) serve(t *testing.T) (string, []string) {
+	return p.serveUntil(t, corev1.BrainActivity_BRAIN_ACTIVITY_IDLE)
+}
+
+// serveUntil is serve up to a report of this activity.
+func (p *process) serveUntil(t *testing.T, activity corev1.BrainActivity) (string, []string) {
 	var words string
 	var sent []string
 	for {
@@ -261,7 +351,7 @@ func (p *process) serve(t *testing.T) (string, []string) {
 			p.send(t, &pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_ActionAccepted{ActionAccepted: &pluginv1.ActionAccepted{RepeatKey: key}}})
 			p.send(t, &pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_ActionEnd{ActionEnd: &pluginv1.ActionEnd{RepeatKey: key, End: &corev1.End{Outcome: corev1.Outcome_OUTCOME_DONE}}}})
 		case *pluginv1.PluginToCore_BrainReport:
-			if words != "" && m.BrainReport.GetActivity() == corev1.BrainActivity_BRAIN_ACTIVITY_IDLE {
+			if (words != "" || activity != corev1.BrainActivity_BRAIN_ACTIVITY_IDLE) && m.BrainReport.GetActivity() == activity {
 				return words, sent
 			}
 		}
@@ -280,7 +370,7 @@ func TestRunTalksToTheModelThroughTheGatewayAndAnswersTheHost(t *testing.T) {
 	assert.Len(t, hello.GetKinds(), 4)
 	assert.Equal(t, "hello to you", words)
 	assert.Equal(t, []string{"Bearer " + apiKey}, g.keys)
-	assert.Equal(t, []string{"POST " + modelURL + "/v1/messages"}, g.asked)
+	assert.Equal(t, []string{"CONNECT " + modelHost, "POST " + modelURL + "/v1/messages"}, g.asked)
 	require.Len(t, g.bodies, 1)
 	assert.NotContains(t, g.bodies[0], apiKey)
 	for _, message := range append(sent, hello.String()) {
@@ -414,10 +504,11 @@ func (p *process) refused(t *testing.T) string {
 
 func TestRunRefusesToStartWithoutAGateway(t *testing.T) {
 	t.Parallel()
-	info := startInfo(t, newGateway(t, t.TempDir()))
+	g := newGateway(t, t.TempDir())
+	info := startInfo(t, g)
 	info.Endpoints = nil
 
-	p := startWith(t, info)
+	p := startWith(t, g, info)
 
 	assert.Contains(t, p.refused(t), "the start gave no gateway endpoint")
 }
@@ -427,7 +518,7 @@ func TestRunAsksTheProvidersOwnAddressByDefault(t *testing.T) {
 	g := newGateway(t, t.TempDir())
 	info := startInfo(t, g)
 	info.Settings = nil
-	p := startWith(t, info)
+	p := startWith(t, g, info)
 	p.greet(t)
 
 	go p.store()
@@ -439,47 +530,99 @@ func TestRunAsksTheProvidersOwnAddressByDefault(t *testing.T) {
 	}, 20*time.Second, 10*time.Millisecond)
 }
 
+func TestRunSaysThatTheGatewayBlocksAnAddressAndStops(t *testing.T) {
+	t.Parallel()
+	g := newGateway(t, t.TempDir())
+	info := startInfo(t, g)
+	var err error
+	info.Settings, err = structpb.NewStruct(map[string]any{"base_url": "https://elsewhere.test"})
+	require.NoError(t, err)
+	p := startWith(t, g, info)
+	p.greet(t)
+
+	words, sent := p.serveUntil(t, corev1.BrainActivity_BRAIN_ACTIVITY_STUCK)
+
+	assert.Contains(t, words+strings.Join(sent, "\n"), "the box's gateway blocked the model's address: look at the hosts of the brain's box")
+	assert.NotContains(t, strings.Join(sent, "\n"), "the key was refused")
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	assert.Equal(t, []string{"CONNECT elsewhere.test:443"}, g.asked, "a refused address is not asked again")
+}
+
+// settingRefused starts a brain with these settings and returns what it says when it does not start.
+func settingRefused(t *testing.T, g *gateway, settings map[string]any) string {
+	info := startInfo(t, g)
+	var err error
+	info.Settings, err = structpb.NewStruct(settings)
+	require.NoError(t, err)
+
+	said := startWith(t, g, info).refused(t)
+
+	assert.Contains(t, said, "the setting")
+	assert.NotContains(t, said, "secret-word")
+	return said
+}
+
 func TestRunRefusesASettingThatCouldSendTheKeyAstray(t *testing.T) {
 	t.Parallel()
-	tests := map[string]map[string]any{
-		"http to another machine": {"base_url": "http://model.example/api"},
-		"another scheme":          {"base_url": "ftp://localhost"},
-		"a user name":             {"base_url": "https://someone:secret-word@model.example"},
-		"a query":                 {"base_url": "https://model.example/api?to=secret-word"},
-		"a fragment":              {"base_url": "https://model.example/#secret-word"},
-		"no address":              {"base_url": "model.example"},
-		"not a text":              {"base_url": 7},
-		"a setting of no one":     {"base_uri": "https://model.example"},
-	}
+	const (
+		notAnAddress = "is not an address"
+		parts        = "holds a user name, a query or a fragment"
+		notHTTPS     = "is not https"
+		numbers      = "not an IP address written in full"
+		port         = "a port that is not from 1 to 65535"
+		thisMachine  = "a model on this machine cannot be reached from the brain's box"
+	)
 	g := newGateway(t, t.TempDir())
-	for name, settings := range tests {
+	for why, addresses := range map[string][]string{
+		notAnAddress: {"model.example"},
+		parts: {
+			"https://someone:secret-word@model.example", "https://model.example/api?to=secret-word",
+			"https://model.example/api?", "https://model.example/#secret-word", "https://model.example/api#",
+		},
+		notHTTPS: {"http://model.example/api", "ftp://model.example", "http://10.0.0.5"},
+		numbers:  {"https://127.1", "https://2130706433", "https://0x7f000001", "https://10.0.0.5.", "https://model.0x1f"},
+		port:     {"https://model.example:0", "https://model.example:65536", "https://model.example:"},
+		thisMachine: {
+			"http://localhost:8080", "https://localhost", "https://LOCALHOST.", "https://model.localhost",
+			"https://127.0.0.1", "https://127.0.0.2:8443", "https://[::1]", "https://0.0.0.0", "https://[::]",
+			"https://[::ffff:127.0.0.1]", "https://[64:ff9b::7f00:1]", "https://[::127.0.0.1]",
+		},
+	} {
+		for _, address := range addresses {
+			t.Run(address, func(t *testing.T) {
+				t.Parallel()
+				assert.Contains(t, settingRefused(t, g, map[string]any{"base_url": address}), why)
+			})
+		}
+	}
+	for name, settings := range map[string]map[string]any{
+		"not a text":          {"base_url": 7},
+		"a setting of no one": {"base_uri": "https://model.example"},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			info := startInfo(t, g)
-			var err error
-			info.Settings, err = structpb.NewStruct(settings)
-			require.NoError(t, err)
-
-			p := startWith(t, info)
-
-			said := p.refused(t)
-			assert.Contains(t, said, "the setting")
-			assert.NotContains(t, said, "secret-word")
+			settingRefused(t, g, settings)
 		})
 	}
 }
 
-func TestRunSaysToWriteLocalhostForTheLoopbackNumber(t *testing.T) {
+func TestRunTakesAnIPAddressOfAnotherMachine(t *testing.T) {
 	t.Parallel()
-	for _, address := range []string{"http://127.0.0.1:8080", "https://127.0.0.1"} {
-		info := startInfo(t, newGateway(t, t.TempDir()))
-		var err error
-		info.Settings, err = structpb.NewStruct(map[string]any{"base_url": address})
-		require.NoError(t, err)
+	for _, address := range []string{"https://10.0.0.5:8443", "https://[2001:db8::5]/api"} {
+		t.Run(address, func(t *testing.T) {
+			t.Parallel()
+			g := newGateway(t, t.TempDir())
+			info := startInfo(t, g)
+			var err error
+			info.Settings, err = structpb.NewStruct(map[string]any{"base_url": address})
+			require.NoError(t, err)
 
-		p := startWith(t, info)
+			p := startWith(t, g, info)
 
-		assert.Contains(t, p.refused(t), "write localhost")
+			// It starts: its hello comes.
+			p.greet(t)
+		})
 	}
 }
 

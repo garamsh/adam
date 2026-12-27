@@ -170,6 +170,9 @@ func usageOf(message sdk.Message) brain.Usage {
 // failure says what to do about an error of the library. Its reason is made of the status and the
 // type alone: what the provider says in words may name the key.
 func (p *provider) failure(ctx context.Context, err error, request brain.Request, params sdk.MessageNewParams) error {
+	if errors.Is(err, brain.ErrGatewayRefused) {
+		return &brain.Failure{Kind: brain.FailureBlocked, Reason: "the box's gateway blocked the model's address: look at the hosts of the brain's box"}
+	}
 	var apiErr *sdk.Error
 	if !errors.As(err, &apiErr) {
 		// No connection, a time-out or a stream that broke off.

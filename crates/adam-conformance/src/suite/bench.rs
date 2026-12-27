@@ -213,10 +213,13 @@ impl Bench {
         })
     }
 
-    /// The address of the fake model of a brain. The brain gets it by the name `localhost`: the
-    /// gateway of a box takes no address in its hosts.
-    pub fn model_at(&mut self, address: &str) {
-        self.model = Some(address.replacen("127.0.0.1", "localhost", 1));
+    /// The fake model of a brain, which listens at `address` and whose certificate `authority`
+    /// signed. The brain gets it by its name, and is to trust that authority.
+    pub fn model_at(&mut self, address: &str, authority: &str) -> io::Result<()> {
+        let port = address.rsplit(':').next().unwrap_or_default();
+        fs::write(self.folder.body().join(gateway::AUTHORITY), authority)?;
+        self.model = Some(format!("{}:{port}", super::model::HOST));
+        Ok(())
     }
 
     /// Where the plugin asked its way to a network to take it, and was refused.
@@ -253,7 +256,7 @@ impl Bench {
         let model_url = self
             .model
             .as_ref()
-            .map(|address| format!("http://{address}"));
+            .map(|address| format!("https://{address}"));
         let settings = self
             .subject
             .settings

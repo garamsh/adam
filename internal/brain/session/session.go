@@ -11,10 +11,13 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
 	"slices"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -98,6 +101,17 @@ func Run(ctx context.Context, in *plugin.Inherited, version string, model Model)
 	return service.Run(ctx)
 }
 
+// errThisMachine is for an address of the machine the brain runs on. The box's gateway opens none,
+// whatever its hosts name.
+var errThisMachine = errors.New("the setting base_url names this machine: a model on this machine cannot be reached from the brain's box")
+
+// The prefixes of IPv6 addresses that carry an IPv4 address: NAT64's well-known one (RFC 6052) and
+// the IPv4-compatible one (RFC 4291).
+var (
+	nat64        = netip.MustParsePrefix("64:ff9b::/96")
+	v4Compatible = netip.MustParsePrefix("::/96")
+)
+
 // readBaseURL reads the one setting of the brain, base_url: the address of the model's API, when it
 // is not the provider's own. An error does not repeat the address, which may hold a password.
 func readBaseURL(info *pluginv1.StartInfo) (string, error) {
@@ -116,17 +130,60 @@ func readBaseURL(info *pluginv1.StartInfo) (string, error) {
 	switch {
 	case err != nil || address.Hostname() == "":
 		return "", errors.New("the setting base_url is not an address")
-	case address.User != nil || address.RawQuery != "" || address.ForceQuery || address.Fragment != "":
+	case address.User != nil || address.RawQuery != "" || address.ForceQuery || strings.Contains(text, "#"):
 		return "", errors.New("the setting base_url holds a user name, a query or a fragment")
-	// The box's gateway takes no address in its hosts, only a name.
-	case address.Hostname() == "127.0.0.1":
-		return "", errors.New("the setting base_url names 127.0.0.1: write localhost instead")
-	case address.Scheme == "https":
-	case address.Scheme == "http" && address.Hostname() == "localhost":
-	default:
-		return "", errors.New("the setting base_url is not https: http is for localhost alone")
+	}
+	if err := checkHost(address.Hostname()); err != nil {
+		return "", err
+	}
+	if address.Scheme != "https" {
+		return "", errors.New("the setting base_url is not https")
+	}
+	port := address.Port()
+	// No port is the one of https. A colon with nothing after it is none.
+	if port == "" && !strings.HasSuffix(address.Host, ":") {
+		return text, nil
+	}
+	if number, err := strconv.ParseUint(port, 10, 16); err != nil || number == 0 {
+		return "", errors.New("the setting base_url has a port that is not from 1 to 65535")
 	}
 	return text, nil
+}
+
+// checkHost refuses a host that names this machine, and one that is neither a name nor an IP address
+// as written in full.
+func checkHost(host string) error {
+	name := strings.TrimSuffix(strings.ToLower(host), ".")
+	if name == "localhost" || strings.HasSuffix(name, ".localhost") {
+		return errThisMachine
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		// A resolver reads a name that ends in a number, as 127.1 or 2130706433, as an address.
+		if last := name[strings.LastIndexByte(name, '.')+1:]; strings.Contains(host, ":") || isNumber(last) {
+			return errors.New("the setting base_url holds numbers that are not an IP address written in full")
+		}
+		return nil
+	}
+	ip = ip.WithZone("").Unmap()
+	// An IPv6 address may carry an IPv4 address in its last 32 bits.
+	if nat64.Contains(ip) || v4Compatible.Contains(ip) && !ip.IsLoopback() && !ip.IsUnspecified() {
+		bytes := ip.As16()
+		ip = netip.AddrFrom4([4]byte(bytes[12:]))
+	}
+	if ip.IsLoopback() || ip.IsUnspecified() {
+		return errThisMachine
+	}
+	return nil
+}
+
+// isNumber says whether a label of a name is a number, in decimal or in hexadecimal.
+func isNumber(label string) bool {
+	digits := "0123456789"
+	if hex, ok := strings.CutPrefix(label, "0x"); ok {
+		label, digits = hex, digits+"abcdef"
+	}
+	return label != "" && strings.Trim(label, digits) == ""
 }
 
 // gatewayClient returns a client whose connections go through the box's door, an HTTP proxy on a
@@ -145,6 +202,13 @@ func gatewayClient(endpoints []*pluginv1.Endpoint) (*http.Client, error) {
 	// The address only names the proxy: every connection is one to the socket. The environment's
 	// proxies are not read.
 	transport.Proxy = func(*http.Request) (*url.URL, error) { return &url.URL{Scheme: "http", Host: gatewayEndpoint}, nil }
+	// The gateway's refusal comes as the answer to the CONNECT, before any word of the model's API.
+	transport.OnProxyConnectResponse = func(_ context.Context, _ *url.URL, _ *http.Request, response *http.Response) error {
+		if response.StatusCode == http.StatusForbidden {
+			return brain.ErrGatewayRefused
+		}
+		return nil
+	}
 	transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", path)
 	}

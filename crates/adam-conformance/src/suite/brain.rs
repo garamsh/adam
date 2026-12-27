@@ -155,9 +155,9 @@ impl Core {
                 .ok_or_else(|| Failure(format!("there is no kind {name}")))
         };
         let (kind, text_kind) = (kind("command")?, kind("text")?);
-        let model = FakeModel::start(model_key(&subject)).await?;
+        let (model, authority) = FakeModel::start_tls(model_key(&subject)).await?;
         let mut bench = Bench::new(subject).await?;
-        bench.model_at(model.address());
+        bench.model_at(model.address(), &authority)?;
         let played = bench.start(Role::Brain).await?;
         let mut core = Self {
             bench,
