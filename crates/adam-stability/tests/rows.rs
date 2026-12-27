@@ -1,5 +1,8 @@
 //! The rows of docs/architecture/failure.md, "What has to pass", that run on one PC with the PC
 //! sandbox. Each test is one row.
+//!
+//! They are ignored by `cargo test` while the programs of a body are not in the repository; `run.sh`
+//! runs them. One that lacks something fails and names it.
 
 mod common;
 
@@ -55,6 +58,7 @@ async fn killed_run(
 }
 
 #[tokio::test]
+#[ignore = "needs the programs of a body; run.sh runs it"]
 async fn restart_no_loss() -> Test {
     let mut seed = seed();
     for target in TARGETS {
@@ -70,6 +74,7 @@ async fn restart_no_loss() -> Test {
 }
 
 #[tokio::test]
+#[ignore = "needs the programs of a body; run.sh runs it"]
 async fn restart_at_each_write() -> Test {
     let mut missing = stage().err().map_or_else(Vec::new, |one| one.0);
     let mut points = Vec::new();
@@ -167,6 +172,7 @@ fn numbers(body: &Body) -> String {
 }
 
 #[tokio::test]
+#[ignore = "needs the programs of a body; run.sh runs it"]
 async fn a_cancel_before_the_start() -> Test {
     let (mut body, _model) = held_before_start().await?;
 
@@ -186,6 +192,7 @@ async fn a_cancel_before_the_start() -> Test {
 }
 
 #[tokio::test]
+#[ignore = "needs the programs of a body; run.sh runs it"]
 async fn a_slow_start() -> Test {
     let (mut body, _model) = held_before_start().await?;
 
@@ -202,6 +209,7 @@ async fn a_slow_start() -> Test {
 }
 
 #[tokio::test]
+#[ignore = "needs the programs of a body; run.sh runs it"]
 async fn no_action_twice() -> Test {
     let (body, model) = start()?;
     give_script(&body).await?;
@@ -227,6 +235,7 @@ async fn no_action_twice() -> Test {
 }
 
 #[tokio::test]
+#[ignore = "needs the programs of a body; run.sh runs it"]
 async fn a_plugin_hangs() -> Test {
     let (mut body, _model) = start()?;
     give_script(&body).await?;
@@ -253,6 +262,7 @@ async fn a_plugin_hangs() -> Test {
 }
 
 #[tokio::test]
+#[ignore = "needs the programs of a body; run.sh runs it"]
 async fn the_core_hangs() -> Test {
     let (mut body, _model) = start()?;
     give_script(&body).await?;
@@ -285,6 +295,7 @@ fn lock_is_free(body: &Body, task: &Task) -> Result<bool, adam_stability::Error>
 }
 
 #[tokio::test]
+#[ignore = "needs the programs of a body; run.sh runs it"]
 async fn halt() -> Test {
     // The tasks whose command outlasts `run`, so that the halt falls during one.
     let long: Vec<Task> = Task::all().filter(Task::outlasts_run).collect();
@@ -343,6 +354,7 @@ async fn halt() -> Test {
 }
 
 #[tokio::test]
+#[ignore = "needs the programs of a body; run.sh runs it"]
 async fn the_models_api_fails() -> Test {
     let failures = [
         ApiFailure::Status(429),
@@ -396,6 +408,7 @@ fn small_disk(folder: &Path) -> Vec<String> {
 }
 
 #[tokio::test]
+#[ignore = "needs the programs of a body; run.sh runs it"]
 async fn the_disk_is_full() -> Test {
     let (programs, model) = stage()?;
     if Command::new("bwrap").arg("--version").output().is_err() {
@@ -433,6 +446,7 @@ async fn the_disk_is_full() -> Test {
 }
 
 #[tokio::test]
+#[ignore = "needs the programs of a body; run.sh runs it"]
 async fn a_long_run() -> Test {
     let length = times(Duration::from_secs(120), Duration::from_secs(72 * 3600));
     let between_restarts = times(Duration::from_secs(30), Duration::from_secs(3600));

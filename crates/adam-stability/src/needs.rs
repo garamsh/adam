@@ -3,8 +3,6 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::OnceLock;
 
 /// What is not there.
 #[derive(Clone, PartialEq, Eq)]
@@ -26,83 +24,73 @@ impl fmt::Debug for Missing {
 
 impl std::error::Error for Missing {}
 
-/// The programs of a body, laid out as an installation: `bin/adam`, and the rest in
-/// `libexec/adam/`, where the command line looks for them.
+/// The programs of a body, each the executable that its variable names. The tests build none of
+/// them, so what runs is what the caller built, stop points and all.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Programs {
     /// The command line.
     pub adam: PathBuf,
+    /// The core.
+    pub core: PathBuf,
+    /// The launcher.
+    pub launcher: PathBuf,
+    /// The PC sandbox connection.
+    pub sandbox: PathBuf,
+    /// The brain for LLM APIs.
+    pub brain: PathBuf,
 }
 
-/// Where each program comes from, and the issue that brings it.
+/// The variable of each program, in the order of the fields, and the issue that brings it.
 const PROGRAMS: [(&str, &str, &str); 5] = [
-    ("adam", "cmd/adam", "#18"),
-    ("adam-core", "crates/adam-core", "#3"),
-    ("adam-launcher", "cmd/adam-launcher", "#4"),
-    ("adam-sandbox", "cmd/adam-sandbox", "#4"),
-    ("adam-brain-llm", "cmd/adam-brain-llm", "#5"),
+    ("ADAM_TEST_ADAM", "adam", "#18"),
+    ("ADAM_TEST_CORE", "adam-core", "#3"),
+    ("ADAM_TEST_LAUNCHER", "adam-launcher", "#4"),
+    ("ADAM_TEST_SANDBOX", "adam-sandbox", "#4"),
+    ("ADAM_TEST_BRAIN", "adam-brain-llm", "#5"),
 ];
 
-/// The programs whose source the repository at `root` does not hold.
-pub fn absent(root: &Path) -> Vec<String> {
-    PROGRAMS
-        .iter()
-        .filter(|(_, source, _)| !root.join(source).is_dir())
-        .map(|(name, source, issue)| format!("the program {name}: no {source} ({issue})"))
-        .collect()
-}
-
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
 impl Programs {
-    /// Builds the programs, once for the test binary.
-    pub fn build() -> Result<Programs, Missing> {
-        static BUILT: OnceLock<Result<Programs, Missing>> = OnceLock::new();
-        BUILT.get_or_init(|| build(&root())).clone()
+    /// The programs that the variables of this process name.
+    pub fn given() -> Result<Programs, Missing> {
+        Programs::from(|variable| std::env::var_os(variable).map(PathBuf::from))
+    }
+
+    /// The programs that `path_of` names by their variables, or every one that is not there.
+    pub fn from(path_of: impl Fn(&str) -> Option<PathBuf>) -> Result<Programs, Missing> {
+        let mut missing = Vec::new();
+        let mut paths = PROGRAMS.map(|(variable, name, issue)| {
+            let path = path_of(variable).filter(|path| path.is_file());
+            // A spec takes a path relative to its own folder, which is not where this one was
+            // written from.
+            let path = path.and_then(|path| std::path::absolute(path).ok());
+            if path.is_none() {
+                missing.push(format!(
+                    "the program {name}: {variable} does not name its executable ({issue})"
+                ));
+            }
+            path.unwrap_or_default()
+        });
+        if !missing.is_empty() {
+            return Err(Missing(missing));
+        }
+        let mut next = paths.iter_mut().map(std::mem::take);
+        let mut take = || next.next().unwrap_or_default();
+        Ok(Programs {
+            adam: take(),
+            core: take(),
+            launcher: take(),
+            sandbox: take(),
+            brain: take(),
+        })
     }
 }
 
-fn build(root: &Path) -> Result<Programs, Missing> {
-    let mut missing = absent(root);
-    if !missing.is_empty() {
-        // The fake model is named with them, so that one reading of the output tells all.
-        missing.extend(crate::fake::MISSING.map(str::to_owned));
-        return Err(Missing(missing));
-    }
-    let out = root.join("target/adam-stability");
-    let libexec = out.join("libexec/adam");
-    let adam = out.join("bin/adam");
-    let run = |command: &mut Command| match command.current_dir(root).status() {
-        Ok(status) if status.success() => Ok(()),
-        other => Err(Missing(vec![format!(
-            "a build: {command:?} gave {other:?}"
-        )])),
-    };
-    for (name, source, _) in PROGRAMS {
-        let to = if name == "adam" {
-            adam.clone()
-        } else {
-            libexec.join(name)
-        };
-        if source.starts_with("cmd/") {
-            run(Command::new("go")
-                .args(["build", "-o"])
-                .arg(&to)
-                .arg(format!("./{source}")))?;
-        } else {
-            let target = out.join("cargo");
-            run(Command::new("cargo")
-                .args(["build", "--locked", "-p", name, "--target-dir"])
-                .arg(&target))?;
-            let built = target.join("debug").join(name);
-            std::fs::create_dir_all(&libexec)
-                .and_then(|()| std::fs::copy(&built, &to).map(drop))
-                .map_err(|error| Missing(vec![format!("the program {name}: {error}")]))?;
-        }
-    }
-    Ok(Programs { adam })
+/// The file name of a program, by which its processes are found.
+pub fn name_of(program: &Path) -> &str {
+    program
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -110,13 +98,53 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_program_without_its_source_is_named_with_its_issue() {
-        let missing = absent(Path::new("/nowhere"));
+    fn each_program_that_is_not_given_is_named_with_its_variable() {
+        let missing = Programs::from(|_| None).unwrap_err().0;
 
         assert_eq!(missing.len(), PROGRAMS.len());
         assert_eq!(
             missing[1],
-            "the program adam-core: no crates/adam-core (#3)"
+            "the program adam-core: ADAM_TEST_CORE does not name its executable (#3)"
         );
+    }
+
+    #[test]
+    fn a_path_without_a_file_is_not_taken() {
+        let here = std::env::current_exe().unwrap();
+
+        let missing = Programs::from(|variable| {
+            Some(if variable == "ADAM_TEST_BRAIN" {
+                PathBuf::from("/nowhere/brain")
+            } else {
+                here.clone()
+            })
+        })
+        .unwrap_err()
+        .0;
+
+        assert_eq!(missing.len(), 1);
+        assert!(missing[0].contains("ADAM_TEST_BRAIN"));
+    }
+
+    #[test]
+    fn each_variable_gives_its_own_program() {
+        let folder = std::env::temp_dir().join(format!("adam-given-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        for (variable, _, _) in PROGRAMS {
+            std::fs::write(folder.join(variable), "").unwrap();
+        }
+
+        let given = Programs::from(|variable| Some(folder.join(variable))).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+
+        let names = [
+            &given.adam,
+            &given.core,
+            &given.launcher,
+            &given.sandbox,
+            &given.brain,
+        ]
+        .map(|path| name_of(path).to_owned());
+        assert_eq!(names, PROGRAMS.map(|(variable, _, _)| variable.to_owned()));
     }
 }

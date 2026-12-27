@@ -2,7 +2,7 @@
 
 Governs what the system does on sleep, wake and failure.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Of what is described here, only the test code of [what has to pass](#what-has-to-pass) is built, in `crates/adam-stability/`, and no row of it has run.
 
 ## Current decisions
 

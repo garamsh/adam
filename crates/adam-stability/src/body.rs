@@ -64,13 +64,19 @@ impl Events {
     }
 }
 
-fn spec(programs_of: &FakeModel) -> String {
-    let address = programs_of.address();
+/// A path as a scalar of YAML.
+fn quoted(path: &Path) -> String {
+    format!("'{}'", path.display().to_string().replace('\'', "''"))
+}
+
+fn spec(programs: &Programs, model: &FakeModel) -> String {
+    let address = model.address();
+    let (brain, sandbox) = (quoted(&programs.brain), quoted(&programs.sandbox));
     format!(
         "name: {NAME}\n\
          plugins:\n\
          - name: llm\n  \
-           program: {{path: adam-brain-llm}}\n  \
+           program: {{path: {brain}}}\n  \
            box: {{hosts: ['{address}']}}\n  \
            brain:\n    \
              key: model\n    \
@@ -78,7 +84,7 @@ fn spec(programs_of: &FakeModel) -> String {
                instructions: Do the task.\n      \
                models: [{{provider: fake, name: fake, window_tokens: 200000, max_answer_tokens: 8000}}]\n\
          - name: desk\n  \
-           program: {{path: adam-sandbox}}\n  \
+           program: {{path: {sandbox}}}\n  \
            connection:\n    \
              command_box:\n      \
                folders: [{{source: work, target: /work, writable: true}}]\n\
@@ -112,7 +118,7 @@ impl Body {
             home.join("work").join(EDITED_FILE),
             Task::edited_file_before(),
         )?;
-        fs::write(home.join("spec.yaml"), spec(model))?;
+        fs::write(home.join("spec.yaml"), spec(programs, model))?;
         fs::write(home.join("key"), "fake-key")?;
         let command_line = run(programs, &home, &state, wrap)?;
         Ok(Body {
@@ -148,6 +154,11 @@ impl Body {
     /// The folder the commands run in.
     pub fn work(&self) -> PathBuf {
         self.home.join("work")
+    }
+
+    /// The programs the body runs.
+    pub fn programs(&self) -> &Programs {
+        &self.programs
     }
 
     /// The process of `adam run`.
@@ -288,6 +299,10 @@ fn run(programs: &Programs, home: &Path, state: &Path, wrap: &[String]) -> Resul
         .arg(home.join("spec.yaml"))
         .arg("--key")
         .arg(key)
+        .arg("--core")
+        .arg(&programs.core)
+        .arg("--launcher")
+        .arg(&programs.launcher)
         .env("XDG_STATE_HOME", state)
         .stdin(Stdio::null())
         .spawn()?)

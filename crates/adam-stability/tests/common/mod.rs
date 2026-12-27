@@ -7,6 +7,7 @@ use adam_stability::body::Body;
 use adam_stability::check::{Failure, judge};
 use adam_stability::fake::FakeModel;
 use adam_stability::fault::{self, Fault};
+use adam_stability::needs::name_of;
 use adam_stability::script::Task;
 use adam_stability::{Error, stage};
 use rustix::process::Pid;
@@ -37,7 +38,11 @@ pub fn start() -> Result<(Body, FakeModel), Error> {
 pub fn processes(body: &Body, target: Target) -> Result<Vec<Pid>, Error> {
     let folder = body.folder();
     let folder: &OsStr = folder.as_os_str();
-    let launcher = fault::processes("adam-launcher", folder)?;
+    let programs = body.programs();
+    let core = name_of(&programs.core);
+    let brain = name_of(&programs.brain);
+    let sandbox = name_of(&programs.sandbox);
+    let launcher = fault::processes(name_of(&programs.launcher), folder)?;
     let below = |program| -> Result<Vec<Pid>, Error> {
         let mut found = Vec::new();
         for one in &launcher {
@@ -46,16 +51,16 @@ pub fn processes(body: &Body, target: Target) -> Result<Vec<Pid>, Error> {
         Ok(found)
     };
     Ok(match target {
-        Target::Core => fault::processes("adam-core", folder)?,
-        Target::Brain => below("adam-brain-llm")?,
-        Target::Sandbox => below("adam-sandbox")?,
+        Target::Core => fault::processes(core, folder)?,
+        Target::Brain => below(brain)?,
+        Target::Sandbox => below(sandbox)?,
         Target::Launcher => launcher.clone(),
         Target::WholeBody => {
             let command_line = Pid::from_raw(body.command_line().cast_signed());
             let mut all = command_line.into_iter().collect::<Vec<_>>();
-            all.extend(fault::processes("adam-core", folder)?);
-            all.extend(below("adam-brain-llm")?);
-            all.extend(below("adam-sandbox")?);
+            all.extend(fault::processes(core, folder)?);
+            all.extend(below(brain)?);
+            all.extend(below(sandbox)?);
             all.extend(&launcher);
             all
         }

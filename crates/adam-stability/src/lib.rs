@@ -28,7 +28,7 @@ pub fn times<T>(short: T, full: T) -> T {
 
 /// The programs and the fake model of one test, or everything that is missing for them.
 pub fn stage() -> Result<(needs::Programs, fake::FakeModel), needs::Missing> {
-    match (needs::Programs::build(), fake::FakeModel::start()) {
+    match (needs::Programs::given(), fake::FakeModel::start()) {
         (Ok(programs), Ok(model)) => Ok((programs, model)),
         (Err(mut missing), Err(more)) => {
             missing.0.extend(
