@@ -11,8 +11,8 @@ gate asks the model's API about the key, and nothing begins when it is not taken
 Ctrl-C or SIGTERM stops the runs, removes what was made and leaves no record of them,
 so that they are run again.
 While the command of --hold-while ends with 0, no new pair begins; the pairs that run
-go on. A computer that breaks before the model was called is tried again. A test that cannot
-be run is tried again on what the run left, and the run that still has no result gets no
+go on. A computer that breaks before the model was called is tried again. A test that
+cannot be run is tried again on what the run left, and the run that still has no result gets no
 record: "not graded" is printed, and the same command grades it without the model.
 """
 
