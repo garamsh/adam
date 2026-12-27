@@ -9,16 +9,21 @@ import json
 import secrets
 import threading
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http.client import HTTPException, HTTPResponse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import NewType
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from runner import RunnerError
 from runner.bound import Seen, input_bound
-from runner.ledger import Ledger
-from runner.prices import Prices, Usage
+from runner.ledger import Ledger, RunName
+from runner.prices import NOTHING, Prices, Usage, Usd
+
+# What an agent's address carries to say which run it is.
+Token = NewType("Token", str)
 
 PROVIDER = {"only": ["Anthropic"], "allow_fallbacks": False}
 PASSED_ON = ("anthropic-version", "anthropic-beta")
@@ -32,12 +37,13 @@ LARGEST_REQUEST = 32 * 1024 * 1024
 class RunGate:
     """What the gate holds and has seen of one run."""
 
-    run: str
-    limit_usd: float
+    run: RunName
+    limit_usd: Usd
     refused_for_cost: bool = False
     # Calls since the last answered one that the model's API did not answer.
     unanswered: int = 0
     seen: list[Seen] = field(default_factory=list)
+    in_flight: int = 0
 
 
 @dataclass(frozen=True)
@@ -55,23 +61,47 @@ class Gate(ThreadingHTTPServer):
         upstream: Upstream,
         ledger: Ledger,
         prices: Prices,
-        total_limit_usd: float,
+        total_limit_usd: Usd,
     ) -> None:
         super().__init__(address, Handler)
         self.upstream = upstream
         self.ledger = ledger
         self.prices = prices
         self.total_limit_usd = total_limit_usd
-        self.runs: dict[str, RunGate] = {}
+        self.runs: dict[Token, RunGate] = {}
+        self.idle = threading.Condition()
 
-    def open(self, run: str, limit_usd: float) -> str:
+    def open(self, run: RunName, limit_usd: Usd) -> Token:
         """The token in the address of a new run: /<token>/v1/messages."""
-        token = secrets.token_urlsafe(24)
+        token = Token(secrets.token_urlsafe(24))
         self.runs[token] = RunGate(run, limit_usd)
         return token
 
-    def close(self, token: str) -> RunGate:
-        return self.runs.pop(token)
+    def close(self, token: Token) -> RunGate:
+        """Ends a run's address, after the calls still on their way are settled.
+
+        An agent that was killed leaves its last call running, and the run's cost is
+        not known before that call ends.
+        """
+        with self.idle:
+            run = self.runs.pop(token)
+            self.idle.wait_for(lambda: not run.in_flight)
+        return run
+
+    @contextmanager
+    def calling(self, token: Token) -> Iterator[RunGate | None]:
+        """The run of an address, held open for as long as one call of it lasts."""
+        with self.idle:
+            run = self.runs.get(token)
+            if run is not None:
+                run.in_flight += 1
+        try:
+            yield run
+        finally:
+            if run is not None:
+                with self.idle:
+                    run.in_flight -= 1
+                    self.idle.notify_all()
 
     def serve_in_background(self) -> None:
         threading.Thread(target=self.serve_forever, daemon=True).start()
@@ -106,7 +136,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         token, _, path = self.path.lstrip("/").partition("/")
-        run = self.server.runs.get(token)
+        with self.server.calling(Token(token)) as run:
+            self.serve(run, path)
+
+    def serve(self, run: RunGate | None, path: str) -> None:
         if run is None or path.partition("?")[0] != "v1/messages":
             self.refuse(404, "not_found_error", "no such address")
             return
@@ -145,7 +178,7 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             gate.ledger.settle(run.run, call, cost)
 
-    def forward(self, run: RunGate, request: dict[str, object], most: float) -> float:
+    def forward(self, run: RunGate, request: dict[str, object], most: Usd) -> Usd:
         upstream = self.server.upstream
         headers = {
             name: self.headers[name] for name in PASSED_ON if name in self.headers
@@ -162,11 +195,11 @@ class Handler(BaseHTTPRequestHandler):
             run.unanswered += error.code == 429 or error.code >= 500
             with error:
                 self.answer(error.code, error.headers.get_content_type(), error.read())
-            return 0.0
+            return NOTHING
         except OSError:
             run.unanswered += 1
             self.refuse(502, "api_error", "the model's API did not answer")
-            return 0.0
+            return NOTHING
         with answer:
             usage = self.copy(answer)
         if usage is None:
