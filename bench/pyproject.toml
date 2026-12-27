@@ -25,3 +25,8 @@ ignore = ["PLR2004"]
 [tool.mypy]
 strict = true
 exclude = ["^practice/", "^tasks/"]
+
+# Harbor ships no marker of its types, so mypy reads them from its source.
+[[tool.mypy.overrides]]
+module = ["harbor.*"]
+follow_untyped_imports = true
