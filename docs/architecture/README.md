@@ -30,7 +30,7 @@ Structural rules that read the same whatever the unit is, so no candidate under 
 
 ## Index
 
-The design of Adam is accepted. The contracts are defined in `proto/`; of what speaks them the command line is built, and so is the judge of the comparison in `bench/judge/`; nothing else is built. v0.1.0 builds [a part of it](order.md#what-v010-builds).
+The design of Adam is accepted. The contracts are defined in `proto/`. What is built is said at the top of each document. v0.1.0 builds [a part of it](order.md#what-v010-builds).
 
 Responsibility documents:
 

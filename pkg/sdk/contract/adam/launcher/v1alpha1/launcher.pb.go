@@ -414,9 +414,9 @@ type StartPlugin struct {
 	Info *v1alpha11.StartInfo `protobuf:"bytes,4,opt,name=info,proto3" json:"info,omitempty"`
 	// What its box holds.
 	Box *v1alpha1.Box `protobuf:"bytes,5,opt,name=box,proto3" json:"box,omitempty"`
-	// Name of the model API's key the plugin gets on descriptor 6. Empty: none. The launcher has the
-	// key from whoever started it, closes that descriptor when it has read it, and never sends the key
-	// to the core.
+	// Name of the model API's key the plugin gets on descriptor 6. Empty: none, and the plugin gets an
+	// empty pipe there. The launcher has the key from whoever started it, closes that descriptor when it
+	// has read it, and never sends the key to the core.
 	Key string `protobuf:"bytes,6,opt,name=key,proto3" json:"key,omitempty"`
 	// Set for the one connection that may open boxes: what those boxes hold. OpenBox cannot ask for
 	// more. The launcher puts its folders into the box of the connection too, at the same places and
