@@ -7,6 +7,7 @@
 mod brain;
 mod calls;
 mod launcher;
+mod role;
 mod session;
 mod spec;
 mod units;
@@ -612,6 +613,9 @@ impl Core {
             }
             _ if !slot.watch.is_running() => {
                 self.give_up_on(name, "its first message is not a hello");
+            }
+            Some(ref said) if !role::may_send(slot.wanted.role, said) => {
+                self.give_up_on(name, "it sent what its role does not send");
             }
             Some(plugin_to_core::Message::Pong(pong)) => slot.watch.pong(pong.number, now),
             Some(plugin_to_core::Message::RegisterUnit(register))
