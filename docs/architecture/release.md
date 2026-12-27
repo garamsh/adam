@@ -39,9 +39,11 @@ Each for Linux on amd64 and arm64:
 
 - A tag `v*` starts `.github/workflows/release.yml`. It takes only a commit that the whole set of checks passed on, on `dev`.
 - The files are at `https://dl.garam.sh/adam/<tag>/` and the image is `registry.garam.sh/adam:<tag>`. `SHA256SUMS` lists the files and is put last, after the image too, so a tag that has it is complete.
-- **Nothing that is published is written over.** A run compares every file and the image with what is there, before it writes. Where one is another, it fails and changes nothing. What is there and the same stays, and only what is missing is put, so a run that stopped is finished by the next.
-- **A dry run** goes the same way to a store and a registry on the runner, signs with a key that it throws away, and gets no secret. Only the provenance is left out. Every pull request that changes the workflow or the image makes one, and `workflow_dispatch` starts one by hand.
-- One job builds nothing and has all the rights: it alone gets the secrets, and signs.
+- **Nothing that is published is written over.** A run compares every file and the image with what is there, before it writes. Where one is another, it fails and changes nothing. What is there and the same stays, and only what is missing is put. The store itself refuses a file where one is by then. The registry has no such condition that a push could name, so for the image the comparison is all there is.
+- A run that stopped is finished with "Re-run failed jobs" within 7 days, as long as GitHub keeps what it built. A new build may differ in its bytes, since the runner may have, and is then refused. The way on is a new tag.
+- Just before it writes, the run checks that the tag still names its commit. That a tag is never moved is a rule of the repository's settings.
+- **A dry run** goes the same way to a store and a registry on the runner, signs with a key that it throws away, and gets no secret. Only the provenance is left out. It is a job of its own, without the right to sign as the workflow. Every pull request that changes the workflow, the `Makefile` or `packaging/` makes one. `workflow_dispatch` starts one by hand once the workflow is on `main`, since GitHub looks for it on the default branch.
+- The job that publishes builds nothing and has all the rights: it alone gets the secrets, and signs. The jobs that build use no cache of earlier runs.
 - cosign signs `SHA256SUMS` and the digest of the image as the workflow, with no key to keep, and GitHub holds the provenance of each file. A person checks a download so, and the image by `cosign verify` with the same two options:
 
   ```sh
@@ -49,7 +51,12 @@ Each for Linux on amd64 and arm64:
     --certificate-identity https://github.com/garamsh/adam/.github/workflows/release.yml@refs/tags/<tag> \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
   sha256sum --check --ignore-missing SHA256SUMS
+  gh attestation verify <file> --repo garamsh/adam \
+    --signer-workflow garamsh/adam/.github/workflows/release.yml --source-ref refs/tags/<tag>
   ```
+
+- The signature proves that `release.yml`, as it was at that tag of this repository, signed these files. It does not prove that the commit passed the checks on `dev`, nor that the tag was never moved.
+- The provenance names the run and the commit that a file came from. The job that attests it got the file from the jobs before it and did not build it. The image has none.
 
 - A tag without `-dev.` or `-rc.` is refused until the packages are signed with the project's OpenPGP key.
 

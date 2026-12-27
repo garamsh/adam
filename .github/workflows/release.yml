@@ -5,13 +5,13 @@ name: release
 # <IMAGE_REPOSITORY>:<tag> (docs/architecture/release.md).
 #
 # Nothing that is published is written over. A file or an image that is there already has to be the same, or
-# the run fails before it writes. SHA256SUMS is put last, so a tag that has one is complete, and a run that
-# stopped before is finished by the next.
+# the run fails before it writes, and a file is put only where none is. SHA256SUMS is put last, so a tag that
+# has one is complete. A run that stopped before is finished by running its failed jobs again.
 #
-# A dry run does the same steps against a store and a registry on the runner, and signs with a key that it
-# throws away. It gets no secret, since it does not enter the environment `releases`, which takes only a tag
-# v*. A pull request that changes this file or the image is a dry run, and so is workflow_dispatch, unless it
-# is started on a tag with `publish` set, which repeats the run of that tag.
+# The job dry-run does the steps of the job publish against a store and a registry on the runner, and signs
+# with a key that it throws away. It has no secret and no right to sign as this workflow. A pull request that
+# changes what is released is a dry run, and so is workflow_dispatch, unless it is started on a tag with
+# `publish` set, which repeats the run of that tag.
 on:
   push:
     tags: ["v*"]
@@ -23,7 +23,7 @@ on:
         default: false
   pull_request:
     branches: [dev, main]
-    paths: [.github/workflows/release.yml, packaging/image/**]
+    paths: [.github/workflows/release.yml, Makefile, packaging/**]
 
 permissions:
   contents: read
@@ -31,6 +31,11 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    # With pipefail, which the default shell leaves out.
+    shell: bash
 
 env:
   TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0-dev.0' }}
@@ -94,12 +99,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache-dependency-path: |
-            go.sum
-            tools/release/go.sum
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: false
+          # What is released is built from its sources alone.
+          cache: false
       - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: cargo-about@0.9.3
@@ -136,64 +137,47 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # This job alone may write to the store and the registry and sign as this workflow, and it builds nothing.
-  publish:
+  # Does what publish does and publishes nothing.
+  dry-run:
     needs: [check, image]
+    if: needs.check.outputs.publish != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    # Holds the secrets of the store and the registry. Only a tag v* enters it, and a dry run does not.
-    environment: ${{ needs.check.outputs.publish == 'true' && 'releases' || '' }}
-    permissions:
-      # For the signatures without a key and for the provenance.
-      id-token: write
-      attestations: write
+    permissions: {}
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - &files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: release
           pattern: ubuntu-*
           merge-multiple: true
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - &image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: image
-      - name: Write SHA256SUMS
+          path: image
+      - &sums
+        name: Write SHA256SUMS
         run: |
+          version=${TAG#v}
+          for arch in amd64/x86_64 arm64/aarch64; do
+            echo "adam-$TAG-linux-${arch%/*}.tar.gz"
+            echo "adam-conformance-$TAG-linux-${arch%/*}.tar.gz"
+            echo "adam_${version/-/\~}_${arch%/*}.deb"
+            echo "adam-${version/-/\~}-1.${arch#*/}.rpm"
+            echo "adam-${version/-/}-1-${arch#*/}.pkg.tar.zst"
+          done | LC_ALL=C sort >expected
+          find release -mindepth 1 -printf '%P\n' | LC_ALL=C sort | diff expected -
           (cd release && sha256sum -- *) | tee SHA256SUMS
-          test "$(wc -l <SHA256SUMS)" -eq 10 || { echo "not the 5 files of each processor" >&2; exit 1; }
           skopeo --version
           aws --version
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - &cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           # Moved by: the PM, when an advisory is published for it.
           cosign-release: "v3.1.6"
-
-      - name: Take the store and the registry of the project
-        if: needs.check.outputs.publish == 'true'
-        env:
-          ENDPOINT: ${{ vars.RELEASES_ENDPOINT }}
-          BUCKET: ${{ vars.RELEASES_BUCKET }}
-          PREFIX: ${{ vars.RELEASES_PREFIX }}
-          PUBLIC_URL: ${{ vars.RELEASES_PUBLIC_URL }}
-          REPOSITORY: ${{ vars.IMAGE_REPOSITORY }}
-          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
-          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
-        run: |
-          for name in ENDPOINT BUCKET PREFIX PUBLIC_URL REPOSITORY REGISTRY_USERNAME REGISTRY_PASSWORD; do
-            test -n "${!name}" || { echo "the environment releases has no value for $name" >&2; exit 1; }
-          done
-          printf '%s' "$REGISTRY_PASSWORD" | docker login "${REPOSITORY%%/*}" --username "$REGISTRY_USERNAME" --password-stdin
-          {
-            echo "ENDPOINT=$ENDPOINT"
-            echo "TO=s3://$BUCKET/$PREFIX/$TAG"
-            echo "URL=$PUBLIC_URL/$PREFIX/$TAG"
-            echo "IMAGE=$REPOSITORY"
-            echo "TLS=true"
-            echo "SIGN=--yes"
-            echo "VERIFY=--certificate-identity=https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF --certificate-oidc-issuer=https://token.actions.githubusercontent.com"
-          } >>"$GITHUB_ENV"
       # The signature of a dry run goes to no public log, and no file of it leaves the runner.
       - name: Start a store and a registry for the dry run
-        if: needs.check.outputs.publish != 'true'
         env:
           # Moved by: the PM, by hand.
           STORE: motoserver/moto@sha256:9d6a02f85c40484818cece7a5f54cb27ca4a5eabcfe395c8da1462dcd4997219 # 5.2.7
@@ -212,16 +196,17 @@ jobs:
           echo '{"mediaType":"application/vnd.dev.sigstore.signingconfig.v0.2+json","rekorTlogConfig":{},"tsaConfig":{}}' >no-log.json
           {
             echo "ENDPOINT=http://127.0.0.1:5001"
-            echo "TO=s3://releases/adam/$TAG"
+            echo "BUCKET=releases"
+            echo "FOLDER=adam/$TAG"
             echo "URL=http://127.0.0.1:5001/releases/adam/$TAG"
             echo "IMAGE=localhost:5002/adam"
             echo "TLS=false"
             echo "SIGN=--yes --key=cosign.key --signing-config=no-log.json"
             echo "VERIFY=--key=cosign.pub --insecure-ignore-tlog=true"
           } >>"$GITHUB_ENV"
-
       # Before anything is written. The query keeps a cache from answering "not found" later, when it is there.
-      - name: Compare with what is published
+      - &compare
+        name: Compare with what is published
         id: published
         run: |
           mkdir published
@@ -243,7 +228,7 @@ jobs:
             echo "files=true" >>"$GITHUB_OUTPUT"
           fi
 
-          digest="sha256:$(skopeo inspect --raw oci-archive:image.tar | sha256sum | cut -d ' ' -f 1)"
+          digest="sha256:$(skopeo inspect --raw oci-archive:image/image.tar | sha256sum | cut -d ' ' -f 1)"
           echo "digest=$digest" >>"$GITHUB_OUTPUT"
           if there=$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{.Manifest.Digest}}' 2>inspect.err); then
             test "$there" = "$digest" || { echo "$IMAGE:$TAG is $there, and this run built $digest" >&2; exit 1; }
@@ -253,11 +238,12 @@ jobs:
             cat inspect.err >&2
             exit 1
           fi
-
-      - name: Push the image
+      - &push
+        name: Push the image
         if: steps.published.outputs.image != 'true'
-        run: skopeo copy --all --preserve-digests --dest-tls-verify="$TLS" oci-archive:image.tar "docker://$IMAGE:$TAG"
-      - name: Sign the image and check it
+        run: skopeo copy --all --preserve-digests --dest-tls-verify="$TLS" oci-archive:image/image.tar "docker://$IMAGE:$TAG"
+      - &sign-image
+        name: Sign the image and check it
         env:
           DIGEST: ${{ steps.published.outputs.digest }}
           COSIGN_PASSWORD: ""
@@ -270,8 +256,8 @@ jobs:
           fi
           test "$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{.Manifest.Digest}}')" = "$DIGEST"
           echo "$IMAGE:$TAG is $DIGEST" | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Sign SHA256SUMS
+      - &sign-files
+        name: Sign SHA256SUMS
         if: steps.published.outputs.files != 'true'
         env:
           COSIGN_PASSWORD: ""
@@ -285,13 +271,9 @@ jobs:
             cosign sign-blob "${sign[@]}" --bundle "$bundle" SHA256SUMS
           fi
           cosign verify-blob "${verify[@]}" --bundle "$bundle" SHA256SUMS
-      # Left out of a dry run, since it is written to the repository.
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        if: needs.check.outputs.publish == 'true' && steps.published.outputs.files != 'true'
-        with:
-          subject-checksums: SHA256SUMS
       # One file to a full key each, since the account may not list.
-      - name: Upload the files that are not there, SHA256SUMS last
+      - &upload
+        name: Upload the files that are not there, SHA256SUMS last
         if: steps.published.outputs.files != 'true'
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.RELEASES_ACCESS_KEY_ID || 'dry-run' }}
@@ -306,12 +288,14 @@ jobs:
           for file in release/* SHA256SUMS.sigstore.json SHA256SUMS; do
             name=$(basename "$file")
             if [ -e "published/$name" ]; then continue; fi
-            aws s3 cp --endpoint-url "$ENDPOINT" --only-show-errors --cache-control 'public, max-age=31536000, immutable' "$file" "$TO/$name"
+            # Refused by the store where a file is by now.
+            aws s3api put-object --endpoint-url "$ENDPOINT" --bucket "$BUCKET" --key "$FOLDER/$name" --body "$file" \
+              --if-none-match '*' --cache-control 'public, max-age=31536000, immutable' >/dev/null
             echo "$URL/$name" | tee -a "$GITHUB_STEP_SUMMARY"
           done
-
       # As a person checks it.
-      - name: Check what is published
+      - &result
+        name: Check what is published
         run: |
           read -ra verify <<<"$VERIFY"
           mkdir check
@@ -321,3 +305,64 @@ jobs:
           done
           cosign verify-blob "${verify[@]}" --bundle check/SHA256SUMS.sigstore.json check/SHA256SUMS
           cd check && sha256sum --check SHA256SUMS
+
+  # This job alone may write to the store and the registry and sign as this workflow, and it builds nothing.
+  publish:
+    needs: [check, image]
+    if: needs.check.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # Holds the secrets of the store and the registry. Only a tag v* enters it.
+    environment: releases
+    permissions:
+      contents: read
+      # For the signatures without a key and for the provenance.
+      id-token: write
+      attestations: write
+    steps:
+      - *files
+      - *image
+      - *sums
+      - *cosign
+      - name: Take the store and the registry of the project
+        env:
+          ENDPOINT: ${{ vars.RELEASES_ENDPOINT }}
+          BUCKET: ${{ vars.RELEASES_BUCKET }}
+          PREFIX: ${{ vars.RELEASES_PREFIX }}
+          PUBLIC_URL: ${{ vars.RELEASES_PUBLIC_URL }}
+          REPOSITORY: ${{ vars.IMAGE_REPOSITORY }}
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+          # Used by the upload, and looked at here so that nothing is written before one is missed.
+          STORE_KEY_ID: ${{ secrets.RELEASES_ACCESS_KEY_ID }}
+          STORE_KEY: ${{ secrets.RELEASES_SECRET_ACCESS_KEY }}
+        run: |
+          for name in ENDPOINT BUCKET PREFIX PUBLIC_URL REPOSITORY REGISTRY_USERNAME REGISTRY_PASSWORD STORE_KEY_ID STORE_KEY; do
+            test -n "${!name}" || { echo "the environment releases has no value for $name" >&2; exit 1; }
+          done
+          printf '%s' "$REGISTRY_PASSWORD" | docker login "${REPOSITORY%%/*}" --username "$REGISTRY_USERNAME" --password-stdin
+          {
+            echo "ENDPOINT=$ENDPOINT"
+            echo "BUCKET=$BUCKET"
+            echo "FOLDER=$PREFIX/$TAG"
+            echo "URL=$PUBLIC_URL/$PREFIX/$TAG"
+            echo "IMAGE=$REPOSITORY"
+            echo "TLS=true"
+            echo "SIGN=--yes"
+            echo "VERIFY=--certificate-identity=https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF --certificate-oidc-issuer=https://token.actions.githubusercontent.com"
+          } >>"$GITHUB_ENV"
+      - *compare
+      # A tag that was moved after this run began would name other files than those of its commit.
+      - name: Check that the tag still names this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs%2Ftags%2F$TAG" --jq .sha)" = "$GITHUB_SHA"
+      - *push
+      - *sign-image
+      - *sign-files
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: steps.published.outputs.files != 'true'
+        with:
+          subject-checksums: SHA256SUMS
+      - *upload
+      - *result
