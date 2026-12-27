@@ -109,7 +109,11 @@ func writeStatus(out io.Writer, name string, status *bodyv1alpha1.Status) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s: %s\n", name, haltText(status.GetHalt()))
 	fmt.Fprintf(&b, "spec revision %d, last event %d\n", status.GetRevision(), status.GetLastEvent())
-	if status.GetIdle() {
+	// A body with no spec has no work, but it is not ready for any either.
+	switch {
+	case status.GetRevision() == 0:
+		b.WriteString("starting: it has no spec yet\n")
+	case status.GetIdle():
 		b.WriteString("idle\n")
 	}
 	if status.GetDiskFull() {

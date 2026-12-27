@@ -233,6 +233,10 @@ func (c *fakeCore) Configure(_ context.Context, request *bodyv1alpha1.ConfigureR
 	if spec.GetInternetLimited() {
 		return nil, status.Error(codes.InvalidArgument, "internet_limited: refused by the stand-in\x1b[2J")
 	}
+	// With the file core/late the spec does not get through yet.
+	if _, err := os.Stat(filepath.Join(c.dir, "core", "late")); err == nil {
+		return nil, status.Error(codes.Unavailable, "the core is starting")
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if _, err := os.Stat(filepath.Join(c.dir, "core", "full")); err == nil && c.full < 5 {
@@ -285,6 +289,9 @@ func (c *fakeCore) GetStatus(context.Context, *bodyv1alpha1.GetStatusRequest) (*
 func (c *fakeCore) Say(_ context.Context, request *bodyv1alpha1.SayRequest) (*bodyv1alpha1.SayResponse, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.state.Revision == 0 {
+		return nil, status.Error(codes.Unavailable, "the body is starting: it has no spec yet")
+	}
 	if input, taken := c.state.Inputs[request.GetKey()]; taken {
 		return &bodyv1alpha1.SayResponse{Input: input}, nil
 	}

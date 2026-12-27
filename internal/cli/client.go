@@ -97,7 +97,7 @@ func (a App) withCore(name string, use func(*client) error) error {
 }
 
 // again sends a call until it is answered, since every call of the contract can be repeated without
-// harm and a core that is being started again answers soon.
+// harm and a core that is starting, or being started again, answers soon.
 func again[T any](ctx context.Context, wait time.Duration, call func(context.Context) (T, error)) (T, error) {
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
@@ -110,7 +110,7 @@ func again[T any](ctx context.Context, wait time.Duration, call func(context.Con
 		}
 		select {
 		case <-ctx.Done():
-			return answer, fmt.Errorf("the core did not answer: %w", plain(err))
+			return answer, fmt.Errorf("gave up on the core after %s: %w", wait, plain(err))
 		case <-time.After(100 * time.Millisecond):
 		}
 	}

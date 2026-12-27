@@ -93,6 +93,7 @@ pub const FAULTS: &[&str] = &[
     "halts-only-open",
     "ignores-reach",
     "keeps-not-started",
+    "knows-no-brain-while-starting",
     "reuses-numbers",
     "sends-while-asking",
     "takes-any-digest",
@@ -2330,9 +2331,15 @@ impl Core {
         key: &str,
         request: &[u8],
     ) -> Result<(String, Option<u64>), RpcStatus> {
+        if self.disk.revision == 0 && !self.faults.has("knows-no-brain-while-starting") {
+            return Err(RpcStatus::unavailable(
+                "the body is starting: it has no spec yet",
+            ));
+        }
         let brains = self.brain_names();
         let brain = match (name, brains.as_slice()) {
             ("", [one]) => one.clone(),
+            ("", []) => return Err(RpcStatus::invalid_argument("the spec has no brain")),
             ("", _) => return Err(RpcStatus::invalid_argument("name the brain")),
             _ if brains.iter().any(|brain| brain == name) => name.to_owned(),
             _ => return Err(RpcStatus::not_found("the body has no such brain")),

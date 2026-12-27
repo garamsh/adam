@@ -101,6 +101,10 @@ pub fn checks() -> Vec<Check> {
         Check::new("a key that is open cannot be given up", open_key),
         Check::new("an input comes until the brain has written it down", inputs),
         Check::new("a `say` that comes again is one input", say_again),
+        Check::new(
+            "a say or a cancel before the first spec is sent again",
+            too_early,
+        ),
         Check::new("the brain gets its state back", state_back),
         Check::new("what a brain that died had sent is released", released),
         Check::new("a text of the brain is an event, once", says),
@@ -853,6 +857,35 @@ async fn inputs(subject: Subject) -> Outcome {
     ensure(
         texts == ["two"],
         format!("after the record it gets {texts:?}"),
+    )
+}
+
+async fn too_early(subject: Subject) -> Outcome {
+    let place = Place::bare(subject).await?;
+    let mut host = place.host().await?;
+    let cancel = CancelRequest {
+        key: "c1".to_owned(),
+        ..CancelRequest::default()
+    };
+    for (call, answer) in [
+        ("say", host.say(say("k1", "go")).await.map(drop)),
+        ("cancel", host.cancel(cancel).await.map(drop)),
+    ] {
+        ensure(
+            matches!(&answer, Err(status) if status.code() == Code::Unavailable),
+            format!("{call} before the first spec is answered {answer:?}"),
+        )?;
+    }
+
+    place.configures(&place.spec()?).await?;
+    let mind = place.mind().await?;
+    ensure(mind.inputs.is_empty(), "a refused call left an input")?;
+    // The same call again, as the caller sends it.
+    let number = host.say(say("k1", "go")).await?.into_inner().input;
+    let got = mind.input("the input").await?;
+    ensure(
+        got.number == number && heard(&got) == Some("go"),
+        format!("the brain got {got:?} for input {number}"),
     )
 }
 

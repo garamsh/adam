@@ -127,6 +127,16 @@ type running struct {
 // run starts the body and returns when the core has taken the spec.
 func (m *machine) run(args ...string) *running {
 	m.t.Helper()
+	r := m.begin(args...)
+	require.Eventually(m.t, func() bool {
+		return strings.Contains(r.stderr.String(), "runs with revision")
+	}, 30*time.Second, 10*time.Millisecond, "the body did not start: %s", &r.stderr)
+	return r
+}
+
+// begin starts `adam run` without waiting for anything.
+func (m *machine) begin(args ...string) *running {
+	m.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &running{done: make(chan error, 1)}
 	app := m.app(&output{}, &r.stderr)
@@ -142,9 +152,6 @@ func (m *machine) run(args ...string) *running {
 			m.t.Log(r.stderr.String())
 		}
 	})
-	require.Eventually(m.t, func() bool {
-		return strings.Contains(r.stderr.String(), "runs with revision")
-	}, 30*time.Second, 10*time.Millisecond, "the body did not start: %s", &r.stderr)
 	return r
 }
 
