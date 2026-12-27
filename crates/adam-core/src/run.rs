@@ -5,6 +5,7 @@
 //! goes into a queue, so it never waits for another program.
 
 mod brain;
+mod calls;
 mod launcher;
 mod session;
 mod spec;
@@ -25,15 +26,15 @@ use adam_contract::launcher::v1alpha1::{
     launcher_to_core,
 };
 use adam_contract::plugin::v1alpha1::{
-    CoreToPlugin, Halt, HaltToPlugin, Hello, HelloRefused, Ping, PluginToCore, Role, Welcome,
-    core_to_plugin, halt_to_core, halt_to_plugin, plugin_to_core,
+    BrainReport, CoreToPlugin, Halt, HaltToPlugin, Hello, HelloRefused, Ping, PluginToCore, Role,
+    Welcome, core_to_plugin, halt_to_core, halt_to_plugin, plugin_to_core,
 };
 use adam_sdk::session::CONTRACT;
 use tokio::sync::mpsc;
 use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::devices::Registry;
-use crate::host::{self, Call, Events, Failed, Found};
+use crate::host::{self, Events, Failed, Found};
 use crate::journal::{Effects, Journal, JournalError, Options};
 use crate::queue::Class;
 use crate::supervise::{self, Do, LOST_AFTER_NS, PING_EVERY_NS};
@@ -92,6 +93,25 @@ struct Slot {
     session: Option<Session>,
     /// What the present session of a brain holds.
     brain: Brain,
+    /// What a brain said last that it does.
+    report: BrainReport,
+    /// Why it was ended or did not start last.
+    reason: String,
+}
+
+impl Slot {
+    /// `revision` of the spec that brought the plugin keeps its instances apart from those of one
+    /// of the same name that an earlier spec left out.
+    fn new(run_id: &str, revision: u64, wanted: Wanted) -> Self {
+        Self {
+            watch: supervise::Plugin::new(format!("{run_id}-{revision}-{}", wanted.name)),
+            session: None,
+            brain: Brain::default(),
+            report: BrainReport::default(),
+            reason: String::new(),
+            wanted,
+        }
+    }
 }
 
 struct Core {
@@ -112,6 +132,11 @@ struct Core {
     requests: u64,
     /// The epoch of the halt that is in force.
     halted: Option<u64>,
+    /// The revision of the spec in force, 0 while there is none.
+    revision: u64,
+    /// The packages of its kinds, to see when they change.
+    packages: Vec<Vec<u8>>,
+    host_route: Option<spec::HostRoute>,
     stopping: bool,
 }
 
@@ -133,7 +158,7 @@ pub async fn run(dir: &Path, stop: impl Future<Output = ()>) -> Result<(), RunEr
     };
     let journal = Journal::open(&folder, options)?;
     let (events, mut incoming) = mpsc::channel(EVENTS);
-    let mut core = Core::new(journal, spec::read(&folder)?, events.clone())?;
+    let mut core = Core::new(journal, events.clone())?;
     let connection = tokio::spawn(launcher::connect(dir.join("launcher.sock"), events));
 
     let mut stop = pin!(stop);
@@ -178,23 +203,10 @@ impl Events for NoEvents {
 }
 
 impl Core {
-    /// A halt of the host. Nothing is done with it yet: the caller hears that the core cannot.
-    fn host_halt(&mut self, halt: host::Halt) {
-        let none = Failed::Unavailable("the core takes no halt of a host yet".to_owned());
-        // The caller may have gone.
-        let _ = halt.answer.send(Err(none));
-    }
-
-    /// A call of the host. Its answer is dropped, which the caller reads as unavailable.
-    fn host_call(&mut self, call: Call) {
-        drop(call);
-    }
-
-    fn new(
-        mut journal: Journal,
-        spec: spec::Read,
-        events: mpsc::Sender<Event>,
-    ) -> Result<Self, RunError> {
+    fn new(mut journal: Journal, events: mpsc::Sender<Event>) -> Result<Self, RunError> {
+        let kept = journal.spec()?;
+        let revision = kept.as_ref().map_or(0, |spec| spec.revision);
+        let spec = spec::parse(&kept.map_or_else(Vec::new, |spec| spec.content))?;
         let mut bytes = [0; 8];
         getrandom::fill(&mut bytes)?;
         let run_id = format!("{:016x}", u64::from_be_bytes(bytes));
@@ -206,16 +218,7 @@ impl Core {
         let plugins = spec
             .plugins
             .into_iter()
-            .map(|wanted| {
-                let watch = supervise::Plugin::new(format!("{run_id}-{}", wanted.name));
-                let slot = Slot {
-                    watch,
-                    session: None,
-                    brain: Brain::default(),
-                    wanted,
-                };
-                (slot.wanted.name.clone(), slot)
-            })
+            .map(|wanted| (wanted.name.clone(), Slot::new(&run_id, revision, wanted)))
             .collect();
         Ok(Self {
             journal,
@@ -232,6 +235,9 @@ impl Core {
             hung_told: false,
             requests: 0,
             halted,
+            revision,
+            packages: spec.packages,
+            host_route: spec.host,
             stopping: false,
         })
     }
@@ -267,6 +273,48 @@ impl Core {
         self.ask(request, Vec::new());
     }
 
+    /// Runs what a new spec says: the plugins that it changed or left out are ended, and those
+    /// it wants are started.
+    fn apply(&mut self, spec: spec::Read) {
+        let kinds_changed = self.packages != spec.packages;
+        let left_out: Vec<String> = self
+            .plugins
+            .keys()
+            .filter(|name| !spec.plugins.iter().any(|wanted| wanted.name == **name))
+            .cloned()
+            .collect();
+        for name in left_out {
+            self.give_up_on(&name, "the spec left it out");
+            // Also one that was not running keeps no unit.
+            self.connection_lost(&name);
+            self.plugins.remove(&name);
+        }
+        for wanted in spec.plugins {
+            let name = wanted.name.clone();
+            let changed = self.plugins.get(&name).is_some_and(|slot| {
+                slot.wanted != wanted
+                    || (wanted.role == Role::Connection
+                        && (kinds_changed || self.units.route_changes(&name, &spec.routes)))
+            });
+            if changed {
+                self.give_up_on(&name, "the spec changed");
+                self.connection_lost(&name);
+            }
+            match self.plugins.get_mut(&name) {
+                Some(slot) => slot.wanted = wanted,
+                None => {
+                    let slot = Slot::new(&self.run_id, self.revision, wanted);
+                    self.plugins.insert(name, slot);
+                }
+            }
+        }
+        self.units.set_routes(spec.routes.clone());
+        self.registry.reconfigure(spec.routes, spec.kinds);
+        self.packages = spec.packages;
+        self.host_route = spec.host;
+        self.send_devices();
+    }
+
     /// Closes the sockets of a plugin and has it ended: it hangs, or it broke the contract.
     fn give_up_on(&mut self, name: &str, why: &str) {
         let Some(slot) = self.plugins.get_mut(name) else {
@@ -274,6 +322,7 @@ impl Core {
         };
         if let Some(Do::End { instance }) = slot.watch.end() {
             eprintln!("`{name}` is ended: {why}");
+            why.clone_into(&mut slot.reason);
             slot.session = None;
             self.end_plugin(name, &instance, 0);
             self.connection_lost(name);
@@ -323,6 +372,7 @@ impl Core {
                 Some(Do::Start { instance }) => self.start(&name, instance),
                 Some(Do::End { instance }) => {
                     eprintln!("`{name}` is ended: it hangs");
+                    "it hangs".clone_into(&mut slot.reason);
                     slot.session = None;
                     self.end_plugin(&name, &instance, 0);
                     self.connection_lost(&name);
@@ -356,6 +406,7 @@ impl Core {
         };
         slot.session = Some(session);
         slot.brain = Brain::default();
+        slot.report = BrainReport::default();
         let wanted = &slot.wanted;
         let request = core_to_launcher::Request::StartPlugin(StartPlugin {
             plugin: name.to_owned(),
@@ -441,6 +492,9 @@ impl Core {
             }
             Some(launcher_to_core::Message::PluginNotStarted(refused)) => {
                 eprintln!("`{}` was not started: {}", refused.plugin, refused.reason);
+                if let Some(slot) = self.plugins.get_mut(&refused.plugin) {
+                    slot.reason = refused.reason;
+                }
                 self.ended(&refused.plugin, &refused.instance);
             }
             Some(launcher_to_core::Message::PluginEnded(end)) => {
@@ -487,7 +541,12 @@ impl Core {
             Some(plugin_to_core::Message::StateWrite(write)) if slot.wanted.role == Role::Brain => {
                 self.state_write(name, write);
             }
-            // The rest has no way yet: actions, streams and reports.
+            Some(plugin_to_core::Message::BrainReport(report))
+                if slot.wanted.role == Role::Brain =>
+            {
+                slot.report = report;
+            }
+            // The rest has no way yet: actions and streams.
             _ => {}
         }
     }
@@ -566,7 +625,10 @@ impl Core {
             }
             Some(halt_to_core::Message::RequestHalt(request)) => {
                 if slot.wanted.may_halt {
-                    self.halt(name, &request.reason);
+                    // Its answer is the Halt; without one it asks again.
+                    if let Err(error) = self.halt(Some(name), &request.reason) {
+                        eprintln!("the halt is not on the disk: {error}");
+                    }
                 } else {
                     eprintln!("`{name}` asked for a halt and may not");
                 }
@@ -576,30 +638,36 @@ impl Core {
     }
 
     /// Halts the body: the others are told at once, the state is written, and only then the one
-    /// that asked, for whom the Halt is the answer.
-    fn halt(&mut self, by: &str, reason: &str) {
+    /// that asked, for whom the Halt is the answer. Returns the number of the halt.
+    fn halt(&mut self, asking: Option<&str>, reason: &str) -> Result<u64, JournalError> {
         self.registry.raise_epochs();
         self.halted = Some(self.registry.epoch());
-        let others: Vec<String> = self.plugins.keys().filter(|n| *n != by).cloned().collect();
+        let others: Vec<String> = self
+            .plugins
+            .keys()
+            .filter(|name| Some(name.as_str()) != asking)
+            .cloned()
+            .collect();
         for name in others {
             self.send_halt(&name);
         }
         let now = self.now();
-        let effects = match self.journal.halt(by, reason, now) {
-            Ok((_, effects)) => effects,
-            Err(error) => {
-                // It stays halted. The one that asked gets no answer and asks again.
-                eprintln!("the halt is not on the disk: {error}");
-                Effects::default()
-            }
+        // It stays halted also when the write fails.
+        let written = self.journal.halt(asking.unwrap_or("host"), reason, now);
+        let (number, effects) = match written {
+            Ok((number, effects)) => (Ok(number), effects),
+            Err(error) => (Err(error), Effects::default()),
         };
-        if self.journal.halt_state().is_ok_and(|state| state.halted) {
+        if let Some(by) = asking
+            && self.journal.halt_state().is_ok_and(|state| state.halted)
+        {
             self.send_halt(by);
         }
         // A brain has the input about the halt before the new epochs and the word of it.
         self.deliver(effects);
         self.send_devices();
         self.send_body_state();
+        number
     }
 
     fn stop(&mut self) {
