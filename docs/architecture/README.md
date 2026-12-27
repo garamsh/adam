@@ -76,4 +76,5 @@ Evidence, the reports the design rests on. They record what was known on their d
 - [evidence/prior-art.md](evidence/prior-art.md): existing contracts and their sources.
 - [evidence/garam-code-map.md](evidence/garam-code-map.md): what in garam belongs to Adam or MICA.
 - [evidence/brain-needs.md](evidence/brain-needs.md): what a brain that is not an LLM asks of the contract.
+- [evidence/brain-methods.md](evidence/brain-methods.md): how public coding agents work, and the first simulation of the rule for moving.
 - [evidence/comparison-size.md](evidence/comparison-size.md): how many runs the comparison needs, from simulation.

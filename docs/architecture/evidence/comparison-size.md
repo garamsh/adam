@@ -114,7 +114,7 @@ The two attempts, the second with half the level of the first:
 
 ## Ten points worse in other shapes
 
-The owner's limits are 2.5% at the first attempt and about 5% over all, and there are two. The last column is the sum of both:
+The owner's limits are 2.5% at the first attempt and about 5% over all, and there are two. The last column is the sum of both, taken before rounding:
 
 | Shape of the 10 points | Before, attempt 1 | Attempt 1 | Attempt 2 | Both attempts |
 |---|---|---|---|---|
