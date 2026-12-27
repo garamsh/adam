@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use adam_contract::body::v1alpha1::{UnitState, event::Data};
 use adam_contract::launcher::v1alpha1::{CheckUnit, UnitChecked, UnitGone, core_to_launcher};
 use adam_contract::plugin::v1alpha1::{
     AskOpen, Reach, RegisterUnit, UnitReach, UnitRefusal, UnitRefused, UnitRegistered,
@@ -18,6 +19,8 @@ use crate::queue::Class;
 struct Pending {
     connection: String,
     register: RegisterUnit,
+    /// What the connection said last of whether the unit is reached.
+    reachable: bool,
     /// The request that asks, while one is on its way.
     asked: Option<u64>,
 }
@@ -49,6 +52,20 @@ impl Units {
         }
     }
 
+    /// Takes the routes of a new spec.
+    pub(super) fn set_routes(&mut self, routes: BTreeMap<String, Connection>) {
+        self.routes = routes;
+    }
+
+    /// Whether the routes of a new spec say another thing of this connection.
+    pub(super) fn route_changes(
+        &self,
+        connection: &str,
+        routes: &BTreeMap<String, Connection>,
+    ) -> bool {
+        self.routes.get(connection) != routes.get(connection)
+    }
+
     /// Whether the launcher has answered for every unit since it was connected to.
     pub(super) fn checked_again(&self) -> bool {
         self.again.is_empty() && self.to_ask.is_empty()
@@ -75,7 +92,7 @@ impl Core {
     pub(super) fn register_unit(&mut self, connection: &str, register: RegisterUnit) {
         if register.reach() == Reach::Unspecified {
             // Refused by the list of devices itself, with its words.
-            self.hold_unit(connection, register);
+            self.hold_unit(connection, register, true);
             return;
         }
         let reach = self.units.reach(connection, register.reach());
@@ -83,6 +100,7 @@ impl Core {
         self.units.pending.push(Pending {
             connection: connection.to_owned(),
             register,
+            reachable: true,
             asked,
         });
     }
@@ -116,6 +134,7 @@ impl Core {
                 && let Some(held) = self.units.held.remove(&name)
             {
                 self.registry.withdraw(&held.connection, &name);
+                self.unit_changed(&name, &checked.reason);
                 self.refuse(&held.connection, &name, checked.reason);
                 self.send_devices();
             }
@@ -131,7 +150,10 @@ impl Core {
         };
         let pending = self.units.pending.remove(index);
         if checked.allowed {
-            self.hold_unit(&pending.connection, pending.register);
+            let unit = pending.register.unit.clone();
+            if !self.hold_unit(&pending.connection, pending.register, pending.reachable) {
+                self.release(&unit);
+            }
         } else {
             self.refuse(&pending.connection, &pending.register.unit, checked.reason);
         }
@@ -156,7 +178,8 @@ impl Core {
         self.tell_connection(connection, core_to_plugin::Message::UnitRefused(refused));
     }
 
-    fn hold_unit(&mut self, connection: &str, register: RegisterUnit) {
+    /// Says whether it holds the unit now.
+    fn hold_unit(&mut self, connection: &str, register: RegisterUnit, reachable: bool) -> bool {
         let unit = register.unit.clone();
         let identity = register.identity.clone().unwrap_or_default();
         let reach = self.units.reach(connection, register.reach());
@@ -169,7 +192,7 @@ impl Core {
                     reason: refused.reason,
                 };
                 self.tell_connection(connection, core_to_plugin::Message::UnitRefused(refused));
-                return;
+                return false;
             }
         };
         let now = self.now();
@@ -180,8 +203,10 @@ impl Core {
                 // again and registers anew.
                 eprintln!("the registration of `{unit}` is not on the disk: {error}");
                 self.registry.withdraw(connection, &unit);
+                // Also one of the same name that this would have replaced.
+                self.units.held.remove(&unit);
                 self.give_up_on(connection, "its registration could not be written");
-                return;
+                return false;
             }
         };
         let held = Held {
@@ -203,46 +228,95 @@ impl Core {
         self.tell_connection(connection, core_to_plugin::Message::AskOpen(ask));
         self.registry
             .answered(connection, &unit, registered.registration);
+        if !reachable {
+            self.registry.reach(connection, &unit, false, now);
+        }
+        self.unit_changed(&unit, "");
         self.deliver(kept.effects);
         self.send_devices();
+        true
     }
 
     pub(super) fn unit_reach(&mut self, connection: &str, reach: &UnitReach) {
         let now = self.now();
+        for pending in &mut self.units.pending {
+            if pending.connection == connection && pending.register.unit == reach.unit {
+                pending.reachable = reach.reachable;
+            }
+        }
         if self
             .registry
             .reach(connection, &reach.unit, reach.reachable, now)
         {
+            self.unit_changed(&reach.unit, "");
             self.send_devices();
         }
     }
 
     pub(super) fn withdraw_unit(&mut self, connection: &str, unit: &str) {
+        let waiting = self.units.pending.len();
         self.units
             .pending
             .retain(|pending| pending.connection != connection || pending.register.unit != unit);
         if self.registry.withdraw(connection, unit) {
-            self.gone(unit);
+            self.gone(unit, "its connection withdrew it");
             self.send_devices();
+        } else if self.units.pending.len() < waiting {
+            self.release(unit);
         }
     }
 
     /// The session of a connection is over, and its units with it.
     pub(super) fn connection_lost(&mut self, connection: &str) {
-        self.units
+        let waiting: Vec<String> = self
+            .units
             .pending
-            .retain(|pending| pending.connection != connection);
+            .extract_if(.., |pending| pending.connection == connection)
+            .map(|pending| pending.register.unit)
+            .collect();
         let lost = self.registry.lost(connection);
-        if lost.is_empty() {
-            return;
+        for unit in &lost {
+            self.gone(unit, "its connection is over");
         }
-        for unit in lost {
-            self.gone(&unit);
+        for unit in waiting.iter().filter(|unit| !lost.contains(unit)) {
+            self.release(unit);
         }
-        self.send_devices();
+        if !lost.is_empty() {
+            self.send_devices();
+        }
     }
 
-    fn gone(&mut self, unit: &str) {
+    /// Has the launcher let go of a unit that it was asked about and that the core does not come
+    /// to hold.
+    fn release(&mut self, unit: &str) {
+        let waited_for = self
+            .units
+            .pending
+            .iter()
+            .any(|pending| pending.register.unit == unit);
+        if waited_for || self.units.held.contains_key(unit) {
+            return;
+        }
+        let gone = UnitGone {
+            unit: unit.to_owned(),
+        };
+        self.ask(core_to_launcher::Request::UnitGone(gone), Vec::new());
+    }
+
+    /// Tells the readers of the body what a unit is now, with why when it is not registered.
+    fn unit_changed(&mut self, unit: &str, why: &str) {
+        let devices = self.registry.units().find(|(name, _)| name == unit);
+        let state = UnitState {
+            unit: unit.to_owned(),
+            registered: devices.is_some(),
+            devices: devices.map(|(_, devices)| devices).unwrap_or_default(),
+            reason: why.to_owned(),
+        };
+        self.happened(unit, Data::Unit(state));
+    }
+
+    fn gone(&mut self, unit: &str, why: &str) {
+        self.unit_changed(unit, why);
         self.units.held.remove(unit);
         self.units.again.retain(|_, name| name != unit);
         let gone = UnitGone {
@@ -270,7 +344,7 @@ impl Core {
                 let taken = UnitTakenOut { unit: unit.clone() };
                 self.tell_connection(&connection, core_to_plugin::Message::UnitTakenOut(taken));
             }
-            self.gone(&unit);
+            self.gone(&unit, "it was away too long");
         }
         self.send_devices();
     }
