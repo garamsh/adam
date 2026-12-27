@@ -205,6 +205,27 @@ func TestARegistrationThatWasNotSentIsMadeAgain(t *testing.T) {
 	assert.IsType(t, &pluginv1alpha1.RegisterUnit{}, told)
 }
 
+func TestAHaltIsAnsweredWhileTheCoreTakesNothing(t *testing.T) {
+	core := &fakeCore{events: make(chan *plugin.Event), told: make(chan any, 64), stuck: make(chan struct{})}
+	service := serveTo(t, core)
+	// Before the connection is ended, which waits for what it sends.
+	t.Cleanup(func() { close(core.stuck) })
+	service.updates <- atServer
+	service.updates <- tools.Update{}
+	service.updates <- atServer
+	core.say(registered(7))
+	core.say(&pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_AskOpen{
+		AskOpen: &pluginv1alpha1.AskOpen{Unit: "notes", Sendings: []*pluginv1alpha1.OpenSending{{RepeatKey: "a", Sending: 1}}},
+	}})
+
+	select {
+	case core.events <- &plugin.Event{Halt: &pluginv1alpha1.Halt{Epoch: 3}}:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the halt was not read")
+	}
+	assert.Equal(t, uint64(3), next[uint64](t, core))
+}
+
 func TestASendingIsCarriedOutOnce(t *testing.T) {
 	core, service := serve(t)
 	arguments, err := proto.Marshal(&toolsv1alpha1.Call{Tool: "echo", Arguments: "{}"})
