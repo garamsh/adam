@@ -47,6 +47,8 @@ A person writes the spec as a YAML file. It is the message `Spec` of `proto/adam
 - The file holds the names of keys and secrets. Their values are given to the command line apart from it.
 - The core judges the spec. The reader refuses only what it cannot turn into the message, and shows the core's refusal as it came.
 
+A whole bot with a model, commands, files and a tool server is in [example/one-bot.yaml](../example/one-bot.yaml), which the test of a whole bot runs. In short:
+
 ```yaml
 name: demo
 plugins:

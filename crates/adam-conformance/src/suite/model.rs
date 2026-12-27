@@ -1,9 +1,10 @@
 //! A fake model behind an API of Anthropic's shape, for the suite of a brain. It listens on
 //! 127.0.0.1.
 //!
-//! It runs what it is told to: each line `run <script>` of a user's text after its own last answer is
-//! one call of the tool `run` with `{"command": <script>}`, all in one answer. With none it answers
-//! with a text and is done. After a call that failed or was not run it takes the newest such text only. An answer can be made to go wrong, see [`Trouble`].
+//! It does what it is told to: each line `run <script>` of a user's text after its own last answer is
+//! one call of the tool `run` with `{"command": <script>}`, and each line `call <tool> <arguments>`,
+//! with the arguments as one JSON object, is one call of that tool, all in one answer. With none it
+//! answers with a text and is done. After a call that failed or was not run it takes the newest such text only. An answer can be made to go wrong, see [`Trouble`].
 
 use std::collections::VecDeque;
 use std::io;
@@ -167,11 +168,14 @@ fn error(status: u16, kind: &str, headers: &str) -> String {
     respond(status, "application/json", headers, &body.to_string())
 }
 
-/// The scripts of the lines `run <script>` that came after its own last answer. An answer that was
-/// cut off does not count: its calls were not run. When a call of that answer failed or was not run,
-/// only the newest text with such a line counts, as a model drops what it was told before a stop.
-fn asked(request: &Value) -> Vec<String> {
-    let mut texts: Vec<Vec<String>> = Vec::new();
+/// A call that the model was told to make: the tool and its arguments.
+type Call = (String, Value);
+
+/// The calls of the lines that came after its own last answer. An answer that was cut off does not
+/// count: its calls were not run. When a call of that answer failed or was not run, only the newest
+/// text with such a line counts, as a model drops what it was told before a stop.
+fn asked(request: &Value) -> Vec<Call> {
+    let mut texts: Vec<Vec<Call>> = Vec::new();
     let mut failed = false;
     for message in request["messages"].as_array().into_iter().flatten() {
         let blocks = message["content"].as_array();
@@ -187,14 +191,14 @@ fn asked(request: &Value) -> Vec<String> {
             continue;
         }
         if let Some(text) = message["content"].as_str() {
-            texts.push(scripts_of(text));
+            texts.push(calls_of(text));
         }
         for block in blocks.into_iter().flatten() {
             failed |= block["is_error"] == true && !is_cut(&block["tool_use_id"]);
-            texts.extend(block["text"].as_str().map(scripts_of));
+            texts.extend(block["text"].as_str().map(calls_of));
         }
     }
-    texts.retain(|scripts| !scripts.is_empty());
+    texts.retain(|calls| !calls.is_empty());
     if failed {
         texts.pop().unwrap_or_default()
     } else {
@@ -206,11 +210,24 @@ fn is_cut(id: &Value) -> bool {
     id.as_str().is_some_and(|id| id.starts_with(CUT))
 }
 
-fn scripts_of(text: &str) -> Vec<String> {
-    text.lines()
-        .filter_map(|line| line.strip_prefix("run "))
-        .map(str::to_owned)
-        .collect()
+fn calls_of(text: &str) -> Vec<Call> {
+    text.lines().filter_map(call_of).collect()
+}
+
+/// A line that is none of the two forms, as one with arguments that are no JSON object, is no call.
+fn call_of(line: &str) -> Option<Call> {
+    if let Some(script) = line.strip_prefix("run ") {
+        return Some(run_of(script));
+    }
+    let (tool, arguments) = line.strip_prefix("call ")?.split_once(' ')?;
+    let arguments: Value = serde_json::from_str(arguments).ok()?;
+    arguments
+        .is_object()
+        .then(|| (tool.to_owned(), arguments))
+}
+
+fn run_of(script: &str) -> Call {
+    ("run".to_owned(), json!({"command": script}))
 }
 
 fn answer(request: &Value, trouble: Option<Trouble>) -> String {
@@ -223,25 +240,25 @@ fn answer(request: &Value, trouble: Option<Trouble>) -> String {
         _ => {}
     }
     let turn = request["messages"].as_array().map_or(0, Vec::len);
-    let (scripts, id, stop) = match trouble {
-        Some(Trouble::CutOff) => (vec![CUT_SCRIPT.to_owned()], CUT, "max_tokens"),
+    let (calls, id, stop) = match trouble {
+        Some(Trouble::CutOff) => (vec![run_of(CUT_SCRIPT)], CUT, "max_tokens"),
         _ => {
-            let scripts = asked(request);
-            let stop = if scripts.is_empty() {
+            let calls = asked(request);
+            let stop = if calls.is_empty() {
                 "end_turn"
             } else {
                 "tool_use"
             };
-            (scripts, "call-", stop)
+            (calls, "call-", stop)
         }
     };
-    let mut blocks: Vec<(Value, Value)> = scripts
+    let mut blocks: Vec<(Value, Value)> = calls
         .iter()
         .enumerate()
-        .map(|(at, script)| {
+        .map(|(at, (tool, arguments))| {
             let id = format!("{id}{turn}-{at}");
-            let start = json!({"type": "tool_use", "id": id, "name": "run", "input": {}});
-            let input = json!({"command": script}).to_string();
+            let start = json!({"type": "tool_use", "id": id, "name": tool, "input": {}});
+            let input = arguments.to_string();
             (
                 start,
                 json!({"type": "input_json_delta", "partial_json": input}),
