@@ -41,7 +41,7 @@ A default Ubuntu 24.04 has these ways already, through the profiles that it brin
 
 1. The `.deb` acts only where it is needed: AppArmor's limit is on, and `/usr/bin/bwrap`, tried as a user without rights, makes no box. No release is named. Elsewhere, as on Ubuntu 26.04 and Debian 13, it puts nothing in place.
 2. Where it is needed, the package makes `/usr/libexec/adam/bwrap`, a copy of `/usr/bin/bwrap` with no setuid bit, and puts `/etc/apparmor.d/adam-bwrap` in place, a profile for that path alone. bubblewrap may do all it needs to build a box. What it starts, and all that this starts, has no capability, makes no user namespace and mounts nothing. It is made from AppArmor's own [`bwrap-userns-restrict`](https://gitlab.com/apparmor/apparmor/-/blob/master/profiles/apparmor/profiles/extras/bwrap-userns-restrict), and so under GPL-2.0.
-3. dpkg looks again whenever `/usr/bin/bwrap` or Ubuntu's profile for it changes. The copy is then made again, or it goes with the profile when the system's bubblewrap makes boxes now.
+3. dpkg looks again whenever `/usr/bin/bwrap` or Ubuntu's profile for it changes. The copy is then made again, or it goes with the profile when the system's bubblewrap makes boxes although the limit is on. While the limit is off, a copy that is there stays and is renewed: it may be off for a while only, as when LXD runs.
 4. `adam run` gives the launcher `--bwrap` with the copy when it is there, or with what the person names. It warns when the copy is not the same as `/usr/bin/bwrap`, since a security update may be missing in it.
 5. Removing the package takes the copy and the profile away, from the kernel too. So the profile is no conffile, which dpkg would leave until a purge and AppArmor would load at the next start. A person's own rules go in `/etc/apparmor.d/local/adam-bwrap`, which stays.
 
@@ -52,7 +52,8 @@ The other packages bring neither: their distributions do not have the limit on.
 - Adam runs on Ubuntu with nothing to set up, and the profiles of other programs stay as they are.
 - In a box with the copy the profile stands behind bubblewrap: capabilities and new user namespaces, which bubblewrap takes away, are refused by AppArmor too.
 - On 24.04 the copy is one more way past Ubuntu's limit for a program that already runs as the person outside a box. Where someone closed the ways that Ubuntu left open, installing Adam opens one again. A program in a box has no use of it, since it cannot make a user namespace at all.
-- Who turns the limit on after the install has no copy until the package is installed again.
+- Who installs Adam while the limit is off, and has it on later, has no copy until the package is installed again.
+- When the copy goes, boxes that run go on, without the profile behind bubblewrap. An Adam that runs makes no new box until `adam run` is started again, since it takes the path of the copy once, at its start.
 
 ## Signs the decision was wrong
 
