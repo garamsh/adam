@@ -56,6 +56,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-stability"
+version = "0.0.0"
+dependencies = [
+ "rustix",
+]
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
