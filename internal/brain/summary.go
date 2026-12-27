@@ -91,7 +91,7 @@ func (s *service) summarize(ctx context.Context) error {
 		var failure *Failure
 		switch {
 		case errors.As(err, &failure):
-			if failure.Kind == FailureKey {
+			if failure.Kind == FailureKey || failure.Kind == FailureBlocked {
 				return s.rejected(ctx, failure)
 			}
 			continue

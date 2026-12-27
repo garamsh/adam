@@ -70,6 +70,7 @@ ADRs:
 - [0017](adr/0017-the-first-version-runs-the-cluster-bots-on-commands-and-files.md): the first version runs the cluster bots on commands and files. It narrows 0010 and 0014 and moves the trial of 0016.
 - [0018](adr/0018-an-action-that-is-not-safe-to-repeat-is-written-down-before-it-is-sent.md): an action that is not safe to repeat is written down before it is sent. It widens the journal of 0005.
 - [0019](adr/0019-on-a-pc-each-body-has-a-sluice-of-its-own.md): on a PC each body has a sluice of its own. It supersedes 0012 for a PC.
+- [0020](adr/0020-the-deb-gives-the-boxes-a-bubblewrap-and-an-apparmor-profile-of-their-own.md): the `.deb` gives the boxes a bubblewrap and an AppArmor profile of their own.
 
 Evidence, the reports the design rests on. They record what was known on their date and are not kept current:
 

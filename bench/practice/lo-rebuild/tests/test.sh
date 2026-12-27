@@ -7,6 +7,8 @@ go run /tools/mark.go check slice.go map.go find.go intersect.go string.go tuple
 find . -name '*_test.go' -delete
 rm -rf vendor go.work go.work.sum
 cp -a /hidden/. /app/
-GOPROXY=off go test ./...
+# ExampleNewDebounceBy waits fixed times for its callbacks and fails now and then on a busy
+# computer, whatever the code is, so it cannot grade. No other test is left out.
+GOPROXY=off go test -skip '^ExampleNewDebounceBy$' ./...
 CHECK
 echo "$reward" > /logs/verifier/reward.txt

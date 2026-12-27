@@ -1,5 +1,5 @@
 //! A fake model behind an API of Anthropic's shape, for the suite of a brain. It listens on
-//! 127.0.0.1.
+//! 127.0.0.1, over TLS as [`HOST`] for the suite and over plain HTTP where it is served alone.
 //!
 //! It does what it is told to: each line `run <script>` of a user's text after its own last answer is
 //! one call of the tool `run` with `{"command": <script>}`, and each line `call <tool> <arguments>`,
@@ -10,11 +10,19 @@ use std::collections::VecDeque;
 use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
+use tokio_rustls::TlsAcceptor;
+use tokio_rustls::rustls::ServerConfig;
+use tokio_rustls::rustls::crypto::aws_lc_rs;
+use tokio_rustls::rustls::pki_types::PrivateKeyDer;
 
+/// The name of the model that is served over TLS. No name server knows it: the fake gateway leads it
+/// to this machine.
+pub const HOST: &str = "model.test";
 const MAX_REQUEST: usize = 16 * 1024 * 1024;
 /// The start of the id of a call of an answer that was cut off.
 const CUT: &str = "cut-";
@@ -51,18 +59,35 @@ pub struct FakeModel {
 }
 
 impl FakeModel {
-    /// Listens on a free port. It takes requests that carry `key`.
+    /// Listens on a free port for plain HTTP. It takes requests that carry `key`.
     pub async fn start(key: &str) -> io::Result<Self> {
+        Self::listen(key, None).await
+    }
+
+    /// Listens on a free port for TLS, as [`HOST`]. With it comes the certificate, in PEM, of the
+    /// authority that was made to sign it.
+    pub async fn start_tls(key: &str) -> io::Result<(Self, String)> {
+        let (acceptor, authority) = certificates().map_err(io::Error::other)?;
+        Ok((Self::listen(key, Some(acceptor)).await?, authority))
+    }
+
+    async fn listen(key: &str, tls: Option<TlsAcceptor>) -> io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?.to_string();
         let state = Arc::new(Mutex::new(State::default()));
         let (key, shared) = (key.to_owned(), Arc::clone(&state));
         let served = tokio::spawn(async move {
             while let Ok((socket, _)) = listener.accept().await {
-                let (key, state) = (key.clone(), Arc::clone(&shared));
+                let (key, state, tls) = (key.clone(), Arc::clone(&shared), tls.clone());
                 // A brain that is killed leaves its connection.
                 tokio::spawn(async move {
-                    let _ = serve(socket, &key, &state).await;
+                    let _ = match tls {
+                        Some(tls) => match tls.accept(socket).await {
+                            Ok(socket) => serve(socket, &key, &state).await,
+                            Err(error) => Err(error),
+                        },
+                        None => serve(socket, &key, &state).await,
+                    };
                 });
             }
         });
@@ -99,8 +124,31 @@ fn lock(state: &Mutex<State>) -> std::sync::MutexGuard<'_, State> {
     state.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// A new authority and what it signed for [`HOST`].
+fn certificates() -> Result<(TlsAcceptor, String), Box<dyn std::error::Error + Send + Sync>> {
+    let mut authority = CertificateParams::new(Vec::<String>::new())?;
+    authority.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let authority_key = KeyPair::generate()?;
+    let pem = authority.self_signed(&authority_key)?.pem();
+    let key = KeyPair::generate()?;
+    let signed = CertificateParams::new(vec![HOST.to_owned()])?
+        .signed_by(&key, &Issuer::new(authority, authority_key))?;
+    let config = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![signed.der().clone()],
+            PrivateKeyDer::Pkcs8(key.serialize_der().into()),
+        )?;
+    Ok((TlsAcceptor::from(Arc::new(config)), pem))
+}
+
 /// One request and its answer. The connection is closed after it.
-async fn serve(mut socket: TcpStream, key: &str, state: &Mutex<State>) -> io::Result<()> {
+async fn serve(
+    mut socket: impl AsyncRead + AsyncWrite + Unpin,
+    key: &str,
+    state: &Mutex<State>,
+) -> io::Result<()> {
     let mut read = Vec::new();
     let (head, body) = loop {
         if let Some(found) = whole(&read) {

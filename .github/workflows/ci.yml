@@ -87,6 +87,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: bench/pyproject.toml
+          cache-dependency-glob: bench/uv.lock
       - name: Lint and look for breaks of the contracts
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -114,6 +115,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: bench/pyproject.toml
+          cache-dependency-glob: bench/uv.lock
       # The stability tests make a small disk with bubblewrap.
       - uses: ./.github/actions/boxes
       - name: Test the crates and the comparison
@@ -142,6 +144,21 @@ jobs:
       - uses: ./.github/actions/boxes
       - name: Test the Go packages
         run: make test-go build-go
+      - name: Run the tests that only root can
+        run: make test-go-root
+      # The fakes of tests/bot answer over TLS, as a model does, so the runner, which is thrown away,
+      # trusts an authority made for this run alone.
+      - name: Trust an authority made for this run
+        run: |
+          ca="$RUNNER_TEMP/bot-ca"
+          mkdir --mode=700 "$ca"
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+            -subj "/CN=adam test authority" -keyout "$ca/ca.key" -out "$ca/ca.pem"
+          sudo cp "$ca/ca.pem" /usr/local/share/ca-certificates/adam-test.crt
+          sudo update-ca-certificates
+          echo "ADAM_BOT_CA=$ca" >>"$GITHUB_ENV"
+      - name: Test one whole bot with a brain that reaches its model
+        run: make test-bot
 
   audit:
     runs-on: ubuntu-24.04
@@ -191,6 +208,9 @@ jobs:
         run: make package
       - name: Install them on clean systems
         run: make package-check
+      - uses: ./.github/actions/boxes
+      - name: Make boxes with the package under AppArmor
+        run: make package-apparmor
 
   # The tests on the other processor that a release is for. test-rust and test-go run them on amd64.
   test-arm64:
@@ -242,6 +262,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: bench/pyproject.toml
+          cache-dependency-glob: bench/uv.lock
       - name: Check the tasks
         env:
           BASE: ${{ needs.plan.outputs.base }}

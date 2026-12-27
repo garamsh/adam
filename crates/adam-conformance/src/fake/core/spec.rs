@@ -31,6 +31,9 @@ pub fn read(
         wrong.clear();
     }
     let spec = Spec::decode(bytes).map_err(|error| error.to_string())?;
+    if let Some(many) = too_many(&spec) {
+        return Err(many);
+    }
     let mut look = Look { body, wrong };
     let kinds = look.spec(&spec);
     if look.wrong.is_empty() {
@@ -38,6 +41,35 @@ pub fn read(
     } else {
         Err(look.wrong.join("; "))
     }
+}
+
+/// Most plugins of a spec, routes (one for each plugin and one for the host), kinds of its own,
+/// and secrets of one box.
+const MAX_PLUGINS: usize = 64;
+const MAX_ROUTES: usize = MAX_PLUGINS + 1;
+const MAX_KINDS: usize = 64;
+const MAX_SECRETS: usize = 64;
+
+/// The field that has more than a spec may have. It is looked at before all else, which takes
+/// longer the more there is.
+fn too_many(spec: &Spec) -> Option<String> {
+    let boxes = spec.plugins.iter().flat_map(|plugin| {
+        let commands = match &plugin.role {
+            Some(Role::Connection(connection)) => connection.command_box.as_ref(),
+            _ => None,
+        };
+        plugin.r#box.iter().chain(commands)
+    });
+    let secrets = boxes.map(|contents| contents.secrets.len()).max();
+    [
+        ("plugins", spec.plugins.len(), MAX_PLUGINS),
+        ("routes", spec.routes.len(), MAX_ROUTES),
+        ("kinds", spec.kinds.len(), MAX_KINDS),
+        ("the secrets of a box", secrets.unwrap_or(0), MAX_SECRETS),
+    ]
+    .into_iter()
+    .find(|(_, has, most)| has > most)
+    .map(|(field, _, most)| format!("{field}: more than {most}"))
 }
 
 struct Look<'a> {

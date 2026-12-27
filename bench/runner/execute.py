@@ -20,6 +20,8 @@ ATTEMPTS = 3
 WAIT = 10.0
 # Two pairs of two runs: at most four runs at once on a machine.
 PAIRS_AT_ONCE = 2
+# Seconds between two looks at whether a new pair may begin.
+HELD_WAIT = 30.0
 
 
 @dataclass(frozen=True)
@@ -54,8 +56,16 @@ class Gating(Protocol):
 
 class Executor:
     def __init__(
-        self, stage: Stage, gate: Gating, journal: Journal, trial: Trial
+        self,
+        stage: Stage,
+        gate: Gating,
+        journal: Journal,
+        trial: Trial,
+        held_back: Callable[[], bool] = lambda: False,
     ) -> None:
+        # Says whether the machine is wanted for other work, so that no pair begins.
+        self.held_back = held_back
+        self.held_wait = HELD_WAIT
         self.stage = stage
         self.gate = gate
         self.journal = journal
@@ -227,6 +237,8 @@ class Executor:
 
         def one(number: int) -> None:
             pair = pairs[number]
+            while not self.stopping.is_set() and self.held_back():
+                self.stopping.wait(self.held_wait)
             if self.stopping.is_set() or stop() or not self.may_spend(number, pair):
                 left.extend(pair)
                 return

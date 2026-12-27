@@ -6,184 +6,25 @@
 
 #[path = "fake_body/body.rs"]
 mod body;
+#[path = "fake_body/voice.rs"]
+mod voice_unit;
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use adam_contract::body::v1alpha1::{Route, Spec, event::Data, plugin};
-use adam_contract::command::v1alpha1::Values;
-use adam_contract::core::v1alpha1::{Device, DeviceLimits, KindVersion};
+use adam_contract::body::v1alpha1::{event::Data, plugin};
+use adam_contract::core::v1alpha1::{KindVersion, StreamEvent, Trust};
 use adam_contract::kind::Package;
 use adam_contract::launcher::v1alpha1::{UnitChecked, core_to_launcher, launcher_to_core};
 use adam_contract::plugin::v1alpha1::{
-    DeviceOffer, Hello, Reach, RegisterUnit, RequestHalt, Role, StatePart, StateRefusal,
-    StateWrite, UnitReach, UnitRefusal, WithdrawUnit, core_to_plugin, halt_to_core, input,
+    DeviceOffer, HaltDone, Reach, RequestHalt, Role, StatePart, StateRefusal, StateWrite,
+    StreamPiece, UnitReach, UnitRefusal, WithdrawUnit, core_to_plugin, halt_to_core, input,
     plugin_to_core, state_refused, state_stored, state_write,
 };
 use adam_core::host::{Events, Found};
 use adam_core::journal::events::KeptEvents;
-use body::{Body, Launcher, Plug, WITHIN, hello, spec};
-use bytes::Bytes;
-use prost::Message;
+use body::{Body, Launcher, Plug, hello};
 use tokio::time::timeout;
-
-fn command_kind() -> KindVersion {
-    Package::common()
-        .unwrap()
-        .into_iter()
-        .map(|package| package.version)
-        .find(|version| version.name.contains("/command/"))
-        .unwrap()
-}
-
-/// [`spec`] with the voice routed to the brain.
-fn routed(away_limit_ms: u64, reach: Reach) -> Spec {
-    let mut spec = spec();
-    spec.routes = vec![Route {
-        connection: "voice".to_owned(),
-        brain: "brain".to_owned(),
-        ..Route::default()
-    }];
-    let Some(plugin::Role::Connection(voice)) = &mut spec.plugins[1].role else {
-        panic!("not a connection");
-    };
-    voice.away_limit_ms = away_limit_ms;
-    voice.reach = reach.into();
-    spec
-}
-
-fn register(reach: Reach) -> plugin_to_core::Message {
-    let offer = DeviceOffer {
-        name: "voice.command".to_owned(),
-        kind: Some(command_kind()),
-        values: Values {
-            os: "linux".to_owned(),
-            ..Values::default()
-        }
-        .encode_to_vec()
-        .into(),
-        limits: Some(DeviceLimits {
-            max_open_actions: 1,
-            ..DeviceLimits::default()
-        }),
-        ..DeviceOffer::default()
-    };
-    plugin_to_core::Message::RegisterUnit(RegisterUnit {
-        unit: "voice".to_owned(),
-        identity: None,
-        devices: vec![offer],
-        reach: reach.into(),
-    })
-}
-
-/// The brain says hello, and all that it is told up to `CaughtUp` comes back.
-async fn caught_up(brain: &mut Plug) -> Vec<core_to_plugin::Message> {
-    let mut said: Hello = hello(Role::Brain);
-    said.kinds = vec![command_kind()];
-    brain.say(plugin_to_core::Message::Hello(said)).await;
-    let Some(core_to_plugin::Message::Welcome(_)) = brain.hear().await else {
-        panic!("expected a welcome");
-    };
-    let mut told = Vec::new();
-    loop {
-        match brain.told().await {
-            core_to_plugin::Message::CaughtUp(_) => return told,
-            message => told.push(message),
-        }
-    }
-}
-
-impl Plug {
-    /// The next message that is not a ping. Pings are answered.
-    async fn told(&mut self) -> core_to_plugin::Message {
-        timeout(WITHIN, self.told_at_any_time()).await.unwrap()
-    }
-
-    async fn told_at_any_time(&mut self) -> core_to_plugin::Message {
-        loop {
-            match self.hear().await.expect("the socket closed") {
-                core_to_plugin::Message::Ping(ping) => {
-                    let pong = adam_contract::plugin::v1alpha1::Pong {
-                        number: ping.number,
-                    };
-                    self.say(plugin_to_core::Message::Pong(pong)).await;
-                }
-                message => return message,
-            }
-        }
-    }
-
-    async fn devices(&mut self) -> Vec<Device> {
-        let core_to_plugin::Message::DeviceList(list) = self.told().await else {
-            panic!("expected the devices");
-        };
-        list.devices
-    }
-
-    async fn write(&mut self, what: state_write::What, data: &[u8], last: bool) {
-        let write = StateWrite {
-            what: Some(what),
-            part: Some(StatePart {
-                data: Bytes::copy_from_slice(data),
-                last,
-            }),
-            ..StateWrite::default()
-        };
-        self.say(plugin_to_core::Message::StateWrite(write)).await;
-    }
-}
-
-/// Takes the question about the unit and answers it. Returns the reach that was asked about.
-async fn check(launcher: &mut Launcher, allowed: bool) -> Reach {
-    let (core_to_launcher::Request::CheckUnit(asked), _) = launcher.next().await else {
-        panic!("expected a question about a unit");
-    };
-    assert_eq!(asked.unit, "voice");
-    let checked = UnitChecked {
-        allowed,
-        reason: if allowed {
-            String::new()
-        } else {
-            "no".to_owned()
-        },
-    };
-    launcher
-        .answer_last(launcher_to_core::Message::UnitChecked(checked))
-        .await;
-    asked.reach()
-}
-
-async fn gone(launcher: &mut Launcher) {
-    let (core_to_launcher::Request::UnitGone(gone), _) = launcher.next().await else {
-        panic!("expected the unit gone");
-    };
-    assert_eq!(gone.unit, "voice");
-}
-
-/// The core running with both plugins welcomed; the brain has caught up.
-async fn running(spec: &Spec) -> (Body, Launcher, Plug, Plug) {
-    let mut body = Body::new(spec);
-    body.start();
-    let mut launcher = body.launcher().await;
-    let [brain, voice] = launcher.start_both().await;
-    let (mut brain, mut voice) = (Plug::new(brain), Plug::new(voice));
-    caught_up(&mut brain).await;
-    voice.hello().await;
-    (body, launcher, brain, voice)
-}
-
-/// Registers the unit and returns the number of its device.
-async fn registered(launcher: &mut Launcher, voice: &mut Plug) -> u64 {
-    voice.say(register(Reach::InBox)).await;
-    check(launcher, true).await;
-    let core_to_plugin::Message::UnitRegistered(registered) = voice.told().await else {
-        panic!("expected a registration");
-    };
-    let core_to_plugin::Message::AskOpen(ask) = voice.told().await else {
-        panic!("expected the question about open actions");
-    };
-    assert!(ask.sendings.is_empty());
-    registered.device_numbers[0]
-}
+use voice_unit::{caught_up, check, command_kind, gone, register, registered, routed, running};
 
 #[tokio::test]
 async fn a_unit_is_registered_once_the_launcher_allows_it_and_the_brain_is_told() {
@@ -346,8 +187,8 @@ async fn every_unit_is_asked_about_again_on_a_new_connection_to_the_launcher() {
     let mut launcher = body.launcher().await;
     launcher.running = still;
     check(&mut launcher, false).await;
-    let core_to_plugin::Message::UnitRefused(_) = voice.told().await else {
-        panic!("expected a refusal");
+    let core_to_plugin::Message::UnitTakenOut(_) = voice.told().await else {
+        panic!("expected the unit taken out");
     };
     assert!(brain.devices().await.is_empty());
 }
@@ -445,4 +286,241 @@ async fn a_running_brain_has_the_input_of_a_halt_before_the_word_of_it() {
         panic!("expected the body's state");
     };
     assert!(state.halted);
+}
+
+#[tokio::test]
+async fn a_brain_that_starts_gets_the_last_of_a_state_stream_with_the_trust_of_the_spec() {
+    let mut spec = routed(0, Reach::InBox);
+    let Some(plugin::Role::Connection(connection)) = &mut spec.plugins[1].role else {
+        panic!("not a connection");
+    };
+    connection.trusted_streams = vec!["voice.tools/tools".to_owned()];
+    let mut body = Body::new(&spec);
+    body.start();
+    let mut launcher = body.launcher().await;
+    let [brain, voice] = launcher.start_both().await;
+    let (mut brain, mut voice) = (Plug::new(brain), Plug::new(voice));
+    voice.hello().await;
+    let tools = Package::common()
+        .unwrap()
+        .into_iter()
+        .map(|package| package.version)
+        .find(|version| version.name.contains("/tools/"))
+        .unwrap();
+    let plugin_to_core::Message::RegisterUnit(mut unit) = register(Reach::InBox) else {
+        panic!("not a registration");
+    };
+    unit.devices[0] = DeviceOffer {
+        name: "voice.tools".to_owned(),
+        kind: Some(tools.clone()),
+        ..DeviceOffer::default()
+    };
+    voice
+        .say(plugin_to_core::Message::RegisterUnit(unit.clone()))
+        .await;
+    check(&mut launcher, true).await;
+    let core_to_plugin::Message::UnitRegistered(registered) = voice.told().await else {
+        panic!("expected a registration");
+    };
+    let number = registered.device_numbers[0];
+    for sequence in [1, 2] {
+        let event = StreamEvent {
+            device_number: number,
+            stream: "tools".to_owned(),
+            sequence,
+            ..StreamEvent::default()
+        };
+        let piece = StreamPiece { event: Some(event) };
+        voice.say(plugin_to_core::Message::StreamPiece(piece)).await;
+    }
+    // Once the core asks about the unit again, it has read what came before.
+    voice.told().await;
+    voice.say(plugin_to_core::Message::RegisterUnit(unit)).await;
+    let (core_to_launcher::Request::CheckUnit(_), _) = launcher.next().await else {
+        panic!("expected the question about the unit");
+    };
+    let mut said = hello(Role::Brain);
+    said.kinds = vec![tools];
+    brain.say(plugin_to_core::Message::Hello(said)).await;
+    let mut events = Vec::new();
+    loop {
+        match brain.told().await {
+            core_to_plugin::Message::CaughtUp(_) => break,
+            core_to_plugin::Message::StreamEvent(event) => events.push(event),
+            _ => {}
+        }
+    }
+    let [event] = events.as_slice() else {
+        panic!("expected one event: {events:?}");
+    };
+    assert_eq!((event.sequence, event.trust()), (2, Trust::Trusted));
+}
+
+/// The core has a brain ended that says hello twice. Returns the brain that was started in its
+/// place and what that one was told up to `CaughtUp`.
+async fn started_anew(
+    launcher: &mut Launcher,
+    mut brain: Plug,
+) -> (Plug, Vec<core_to_plugin::Message>) {
+    brain
+        .say(plugin_to_core::Message::Hello(hello(Role::Brain)))
+        .await;
+    let end = launcher.end().await;
+    assert_eq!(end.plugin, "brain");
+    launcher.ended(&end.plugin, &end.instance).await;
+    let mut new = Plug::new(launcher.start().await);
+    let told = caught_up(&mut new).await;
+    (new, told)
+}
+
+#[tokio::test]
+async fn a_brain_that_starts_is_told_of_the_halt_and_gets_the_inputs_that_no_write_held() {
+    let (_body, mut launcher, mut brain, mut voice) = running(&routed(0, Reach::InBox)).await;
+    let request = halt_to_core::Message::RequestHalt(RequestHalt {
+        reason: "stop".to_owned(),
+    });
+    voice.say_on_halt(request).await;
+    // A halt that is not answered ends the plugin.
+    let done = HaltDone {
+        epoch: voice.halted().await,
+        unconfirmed: Vec::new(),
+        more_unconfirmed: false,
+    };
+    voice
+        .say_on_halt(halt_to_core::Message::HaltDone(done))
+        .await;
+    let core_to_plugin::Message::Input(input) = brain.told().await else {
+        panic!("expected the input");
+    };
+
+    let (mut brain, told) = started_anew(&mut launcher, brain).await;
+    let [
+        core_to_plugin::Message::BrainStart(_),
+        core_to_plugin::Message::BodyState(state),
+        core_to_plugin::Message::DeviceList(_),
+        core_to_plugin::Message::Input(again),
+    ] = told.as_slice()
+    else {
+        panic!("not in the order of the contract: {told:?}");
+    };
+    assert!(state.halted);
+    assert_eq!(again, &input);
+
+    let write = StateWrite {
+        what: Some(state_write::What::Record(1)),
+        part: Some(StatePart {
+            data: "record".into(),
+            last: true,
+        }),
+        held_inputs: vec![input.number],
+        ..StateWrite::default()
+    };
+    brain.say(plugin_to_core::Message::StateWrite(write)).await;
+    let core_to_plugin::Message::StateStored(_) = brain.told().await else {
+        panic!("expected it stored");
+    };
+    let (mut brain, told) = started_anew(&mut launcher, brain).await;
+    let [
+        core_to_plugin::Message::BrainStart(_),
+        core_to_plugin::Message::StateRecord(_),
+        core_to_plugin::Message::BodyState(_),
+        core_to_plugin::Message::DeviceList(_),
+    ] = told.as_slice()
+    else {
+        panic!("the input was held: {told:?}");
+    };
+
+    brain
+        .write(state_write::What::SnapshotUpTo(1), b"snapshot", true)
+        .await;
+    let core_to_plugin::Message::StateStored(_) = brain.told().await else {
+        panic!("expected it stored");
+    };
+    let (_brain, told) = started_anew(&mut launcher, brain).await;
+    let [
+        core_to_plugin::Message::BrainStart(start),
+        core_to_plugin::Message::StateSnapshot(snapshot),
+        core_to_plugin::Message::BodyState(_),
+        core_to_plugin::Message::DeviceList(_),
+    ] = told.as_slice()
+    else {
+        panic!("expected the snapshot in the place of the record: {told:?}");
+    };
+    assert_eq!((start.next_record, snapshot.last_record), (2, 1));
+    assert_eq!(snapshot.part.as_ref().unwrap().data.as_ref(), b"snapshot");
+}
+
+#[tokio::test]
+async fn a_unit_still_asked_about_is_asked_about_on_a_new_connection_to_the_launcher() {
+    let (body, mut launcher, _brain, mut voice) = running(&routed(0, Reach::InBox)).await;
+    asked_about(&mut launcher, &mut voice).await;
+    let still = launcher.running.clone();
+    drop(launcher);
+    let mut launcher = body.launcher().await;
+    launcher.running = still;
+    check(&mut launcher, true).await;
+    let core_to_plugin::Message::UnitRegistered(_) = voice.told().await else {
+        panic!("expected a registration");
+    };
+}
+
+#[tokio::test]
+async fn nothing_is_started_before_the_launcher_has_answered_for_every_unit_again() {
+    let (body, mut launcher, mut brain, mut voice) = running(&routed(0, Reach::InBox)).await;
+    registered(&mut launcher, &mut voice).await;
+    brain.devices().await;
+    let mut still = launcher.running.clone();
+    drop(launcher);
+    let mut launcher = body.launcher().await;
+    // The brain is gone by now.
+    still.retain(|running| running.plugin != "brain");
+    launcher.running = still;
+    let (core_to_launcher::Request::CheckUnit(_), _) = launcher.next().await else {
+        panic!("expected the question about the unit");
+    };
+    let asked = launcher.last;
+    let early = timeout(Duration::from_secs(2), launcher.next()).await;
+    assert!(early.is_err(), "asked before the answer");
+    let allowed = UnitChecked {
+        allowed: true,
+        reason: String::new(),
+    };
+    launcher
+        .answer(asked, launcher_to_core::Message::UnitChecked(allowed))
+        .await;
+    assert_eq!(launcher.start().await.request.plugin, "brain");
+}
+
+#[tokio::test]
+async fn a_running_brain_gets_the_output_of_a_command_as_untrusted_whatever_the_spec_names() {
+    let mut spec = routed(0, Reach::InBox);
+    let Some(plugin::Role::Connection(connection)) = &mut spec.plugins[1].role else {
+        panic!("not a connection");
+    };
+    connection.trusted_streams = vec!["voice.command/output".to_owned()];
+    let (_body, mut launcher, mut brain, mut voice) = running(&spec).await;
+    let before = wall_ns();
+    let number = registered(&mut launcher, &mut voice).await;
+    let event = StreamEvent {
+        device_number: number,
+        stream: "output".to_owned(),
+        sequence: 1,
+        ..StreamEvent::default()
+    };
+    let piece = StreamPiece { event: Some(event) };
+    voice.say(plugin_to_core::Message::StreamPiece(piece)).await;
+    let event = loop {
+        if let core_to_plugin::Message::StreamEvent(event) = brain.told().await {
+            break event;
+        }
+    };
+    assert_eq!((event.sequence, event.trust()), (1, Trust::Untrusted));
+    // The body's clock began at the time of day, so a plugin can read it as one.
+    let apart = event.arrived_ns.abs_diff(before);
+    assert!(apart < 60_000_000_000, "{apart} ns from the time of day");
+}
+
+fn wall_ns() -> i64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    i64::try_from(since.as_nanos()).unwrap()
 }

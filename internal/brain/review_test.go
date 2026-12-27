@@ -395,7 +395,7 @@ func TestServiceRunCountsTheCostOfCallsWithoutAnAnswer(t *testing.T) {
 	w := newWorld(t)
 	spec := settings()
 	// Ten millionths of a dollar for the ten tokens that the fake API counts for a request.
-	spec.Models[0].Price = &pluginv1.ModelPrice{Input: 1_000_000}
+	spec.Models[0].Price = &pluginv1.ModelPrice{Input: 1_000_000, Output: 1}
 	spec.Limits.MaxCostMicrousd = 25
 	a := newAPI(t, w, brokenStream())
 	w.say("work")

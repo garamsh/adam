@@ -351,6 +351,61 @@ func (x *End) GetEndedNs() int64 {
 	return 0
 }
 
+// An action that a plugin could not confirm to have stopped for a halt (HaltDone, HaltState).
+type UnconfirmedStop struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The action.
+	RepeatKey string `protobuf:"bytes,1,opt,name=repeat_key,json=repeatKey,proto3" json:"repeat_key,omitempty"`
+	// Why, in one plain sentence. Holds no key and no secret. At most 200 bytes.
+	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UnconfirmedStop) Reset() {
+	*x = UnconfirmedStop{}
+	mi := &file_adam_core_v1alpha1_action_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UnconfirmedStop) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UnconfirmedStop) ProtoMessage() {}
+
+func (x *UnconfirmedStop) ProtoReflect() protoreflect.Message {
+	mi := &file_adam_core_v1alpha1_action_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UnconfirmedStop.ProtoReflect.Descriptor instead.
+func (*UnconfirmedStop) Descriptor() ([]byte, []int) {
+	return file_adam_core_v1alpha1_action_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *UnconfirmedStop) GetRepeatKey() string {
+	if x != nil {
+		return x.RepeatKey
+	}
+	return ""
+}
+
+func (x *UnconfirmedStop) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
 var File_adam_core_v1alpha1_action_proto protoreflect.FileDescriptor
 
 const file_adam_core_v1alpha1_action_proto_rawDesc = "" +
@@ -366,7 +421,11 @@ const file_adam_core_v1alpha1_action_proto_rawDesc = "" +
 	"\x06reason\x18\x02 \x01(\x0e2\x1d.adam.core.v1alpha1.EndReasonR\x06reason\x12\x18\n" +
 	"\amessage\x18\x03 \x01(\tR\amessage\x12\x16\n" +
 	"\x06detail\x18\x04 \x01(\fR\x06detail\x12\x19\n" +
-	"\bended_ns\x18\x05 \x01(\x03R\aendedNs*\x9d\x01\n" +
+	"\bended_ns\x18\x05 \x01(\x03R\aendedNs\"H\n" +
+	"\x0fUnconfirmedStop\x12\x1d\n" +
+	"\n" +
+	"repeat_key\x18\x01 \x01(\tR\trepeatKey\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason*\x9d\x01\n" +
 	"\aOutcome\x12\x17\n" +
 	"\x13OUTCOME_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fOUTCOME_DONE\x10\x01\x12\x12\n" +
@@ -404,12 +463,13 @@ func file_adam_core_v1alpha1_action_proto_rawDescGZIP() []byte {
 }
 
 var file_adam_core_v1alpha1_action_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_adam_core_v1alpha1_action_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_adam_core_v1alpha1_action_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_adam_core_v1alpha1_action_proto_goTypes = []any{
-	(Outcome)(0),          // 0: adam.core.v1alpha1.Outcome
-	(EndReason)(0),        // 1: adam.core.v1alpha1.EndReason
-	(*ActionContent)(nil), // 2: adam.core.v1alpha1.ActionContent
-	(*End)(nil),           // 3: adam.core.v1alpha1.End
+	(Outcome)(0),            // 0: adam.core.v1alpha1.Outcome
+	(EndReason)(0),          // 1: adam.core.v1alpha1.EndReason
+	(*ActionContent)(nil),   // 2: adam.core.v1alpha1.ActionContent
+	(*End)(nil),             // 3: adam.core.v1alpha1.End
+	(*UnconfirmedStop)(nil), // 4: adam.core.v1alpha1.UnconfirmedStop
 }
 var file_adam_core_v1alpha1_action_proto_depIdxs = []int32{
 	0, // 0: adam.core.v1alpha1.End.outcome:type_name -> adam.core.v1alpha1.Outcome
@@ -432,7 +492,7 @@ func file_adam_core_v1alpha1_action_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_core_v1alpha1_action_proto_rawDesc), len(file_adam_core_v1alpha1_action_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   2,
+			NumMessages:   3,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

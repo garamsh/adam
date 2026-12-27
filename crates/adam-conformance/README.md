@@ -48,11 +48,11 @@ A `fake plugin` is started by a launcher, not by hand: name this program and tho
 
 ## The fake model of the suite `brain`
 
-It listens on 127.0.0.1 and speaks Anthropic's Messages API, streamed. The brain's box has one way to a network, the endpoint `gateway`, which leads to it and nowhere else: a brain that asks for another place is refused there, and fails the check of that rule. The fake launcher closes no box, so a connection that does not go through `gateway` is not seen.
+It listens on 127.0.0.1, speaks Anthropic's Messages API, streamed, over TLS, and is named `model.test`. The brain's box has one way to a network, the endpoint `gateway`, which leads to it and nowhere else: a brain that asks for another place is refused there, and fails the check of that rule. The fake launcher closes no box, so a connection that does not go through `gateway` is not seen.
 
-A brain says that it asks a model by a setting of its own with `{model}` as the value, such as `--setting base_url={model}`; it then speaks to that URL through `gateway`, over plain HTTP. Without one the checks of the model are `skipped`, and every other check still refuses it a way to any other place.
+A brain says that it asks a model by a setting of its own with `{model}` as the value, such as `--setting base_url={model}`; it then speaks to that URL through `gateway`, which leads the name to the fake model. The URL is `https`, and the certificate is of an authority made for the run, which the fake launcher names to the plugin in `SSL_CERT_FILE`: a brain trusts it as any authority of the machine, by a library that reads that variable. Without one the checks of the model are `skipped`, and every other check still refuses it a way to any other place.
 
-The model calls the tool `run` with `{"command": <script>}` for each line `run <script>` it was told, and any tool for each line `call <tool> <arguments>` with the arguments as a JSON object. `adam-conformance fake model --model-key <made-up key>` serves it alone and prints where it listens. The checks of the suite make it go wrong: a stream that breaks off, a 429, a 500 and a 529, and an answer that stops at `max_tokens`.
+The model calls the tool `run` with `{"command": <script>}` for each line `run <script>` it was told, and any tool for each line `call <tool> <arguments>` with the arguments as a JSON object. `adam-conformance fake model --model-key <made-up key>` serves it alone, over plain HTTP, and prints where it listens. The checks of the suite make it go wrong: a stream that breaks off, a 429, a 500 and a 529, and an answer that stops at `max_tokens`.
 
 ## What the suites do not show
 

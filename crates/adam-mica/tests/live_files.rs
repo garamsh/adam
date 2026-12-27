@@ -2,8 +2,7 @@
 
 #![cfg(feature = "live")]
 
-#[path = "support/live.rs"]
-mod live;
+mod real_computer;
 
 use std::error::Error;
 
@@ -34,7 +33,7 @@ fn reason<T: std::fmt::Debug>(result: Result<T, FileError>) -> Result<FailureRea
 
 #[tokio::test]
 async fn the_files_actions_hold_on_a_real_computer() -> Result<(), Box<dyn Error>> {
-    let unit = live::connect("files").await?;
+    let unit = real_computer::connect("files").await?;
     let at = |path: &str| format!("{}/{path}", unit.folder);
     let computer = &unit.computer;
 

@@ -22,9 +22,9 @@ import (
 	bodyv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1alpha1"
 )
 
-// programs are the paths of the core and the launcher.
+// programs are the paths of the core, the launcher and, where the launcher is to be told, bubblewrap.
 type programs struct {
-	core, launcher string
+	core, launcher, bubblewrap string
 }
 
 const noApproval = "No approval stands: what the agent asks for is done, and nobody is asked first."
@@ -66,7 +66,11 @@ func (a App) supervise(ctx context.Context, body bodyFolder, spec *bodyv1alpha1.
 	if err != nil {
 		return fmt.Errorf("encode the spec: %w", err)
 	}
-	for _, program := range []string{programs.core, programs.launcher} {
+	needed := []string{programs.core, programs.launcher}
+	if programs.bubblewrap != "" {
+		needed = append(needed, programs.bubblewrap)
+	}
+	for _, program := range needed {
 		if _, err := os.Stat(program); err != nil {
 			return fmt.Errorf("a program of adam is missing: %w", err)
 		}
@@ -115,7 +119,7 @@ func (a App) supervise(ctx context.Context, body bodyFolder, spec *bodyv1alpha1.
 
 	s := &supervision{app: a, body: body, client: client, spec: encoded, said: map[string]bool{}}
 	s.launcher = process{name: "launcher", command: func() (*exec.Cmd, func(), error) {
-		return launcherCommand(programs.launcher, body, parent, keys)
+		return launcherCommand(programs, body, parent, keys)
 	}}
 	s.core = process{name: "core", command: func() (*exec.Cmd, func(), error) {
 		// ExtraFiles begin at descriptor 3.
@@ -187,9 +191,12 @@ func logged(cmd *exec.Cmd, body bodyFolder, name string) (*exec.Cmd, func(), err
 
 // launcherCommand hands the launcher each key as an open file and names its descriptor, so that no
 // value is in an argument or in the environment.
-func launcherCommand(program string, body bodyFolder, parent *os.File, keys map[string][]byte) (*exec.Cmd, func(), error) {
+func launcherCommand(programs programs, body bodyFolder, parent *os.File, keys map[string][]byte) (*exec.Cmd, func(), error) {
 	// ExtraFiles begin at descriptor 3: the parent's pipe, then the keys.
-	cmd := exec.Command(program, "--dir", body.path, "--parent-fd", "3")
+	cmd := exec.Command(programs.launcher, "--dir", body.path, "--parent-fd", "3")
+	if programs.bubblewrap != "" {
+		cmd.Args = append(cmd.Args, "--bwrap", programs.bubblewrap)
+	}
 	files := []*os.File{parent}
 	closeFiles := func() {
 		// The pipe stays open for the next start.

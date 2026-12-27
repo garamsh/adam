@@ -32,6 +32,8 @@ pub(super) fn halt_state(state: crate::journal::halt::HaltState) -> HaltState {
         by: state.by,
         reason: state.reason,
         number: state.number,
+        unconfirmed: Vec::new(),
+        more_unconfirmed: false,
     }
 }
 
@@ -153,6 +155,7 @@ impl Core {
             by.clone_into(&mut state.by);
             state.reason = format!("{reason} ({UNWRITTEN})");
         }
+        (state.unconfirmed, state.more_unconfirmed) = self.actions.unconfirmed();
         Ok(state)
     }
 
@@ -235,11 +238,14 @@ impl Core {
         {
             Resumed::Done(state) => {
                 if !state.halted && self.halted.take().is_some() {
+                    self.actions.forget_more();
                     self.send_devices();
                     self.send_body_state();
                     self.halt_changed();
                 }
-                Ok(halt_state(state))
+                let mut state = halt_state(state);
+                (state.unconfirmed, state.more_unconfirmed) = self.actions.unconfirmed();
+                Ok(state)
             }
             Resumed::NoSuchHalt => Err(Failed::Invalid("no halt has had this number".to_owned())),
             Resumed::NewerHalt(state) => Err(Failed::Precondition(format!(
@@ -369,6 +375,17 @@ mod tests {
     fn plugins(core: &mut Core) -> Vec<String> {
         let status = core.status().unwrap();
         status.plugins.into_iter().map(|held| held.plugin).collect()
+    }
+
+    #[test]
+    fn a_reason_of_a_halt_is_cut_to_4_kib_between_two_characters() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut core = configured(&folder, &spec(&["brain"], None));
+        // Its character starts one byte before the end.
+        let long = format!("{}\u{e9}{}", "x".repeat(4095), "y".repeat(100));
+        halted(&mut core, &long);
+        let halt = core.status().unwrap().halt.unwrap();
+        assert_eq!(halt.reason, "x".repeat(4095));
     }
 
     #[test]

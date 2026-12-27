@@ -13,8 +13,6 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
-	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -59,8 +57,18 @@ func runTests(m *testing.M) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	return m.Run()
+	code := m.Run()
+	if err := removeImage(); err != nil {
+		fmt.Fprintln(os.Stderr, "remove the image of the forwarder:", err)
+		code = 1
+	}
+	// Said under `go test -v`, which `make test-bot` uses: a skip reads like a pass without it.
+	fmt.Printf("tests/bot: %d of %d scenarios with the brain ran\n", scenariosRan.Load(), scenariosAsked.Load())
+	return code
 }
+
+// How many scenarios were asked for, and how many were not skipped.
+var scenariosAsked, scenariosRan atomic.Int32
 
 // build builds the programs of a body into bin and libexec/adam below folder, and the fakes' program
 // into folder. The body's sluice is not built here: it is the one that ADAM_SLUICE names, as for the
@@ -85,6 +93,12 @@ func build(folder string) error {
 	}
 	if err := run("go", "build", "-o", libexec+"/", "./cmd/adam-launcher", "./cmd/adam-brain-llm", "./cmd/adam-sandbox", "./cmd/adam-tools"); err != nil {
 		return err
+	}
+	// Static, for a container that holds nothing else.
+	static := exec.CommandContext(ctx, "go", "build", "-o", filepath.Join(folder, "forward"), "./tests/bot/forward")
+	static.Dir, static.Env = "../..", append(os.Environ(), "CGO_ENABLED=0")
+	if output, err := static.CombinedOutput(); err != nil {
+		return fmt.Errorf("build the forwarder: %w\n%s", err, output)
 	}
 	if err := run("cargo", "build", "--locked", "-p", "adam-core", "-p", "adam-conformance"); err != nil {
 		return err
@@ -137,20 +151,20 @@ func newBot(t *testing.T, change func(spec map[string]any)) *bot {
 	require.NoError(t, os.MkdirAll(filepath.Join(home, work), 0o700))
 	b := &bot{t: t, home: home, spec: filepath.Join(home, "one-bot.yaml"), calls: &atomic.Int32{}}
 
-	// Both listen on 127.0.0.1. The body's sluice takes no address in a box's hosts, only a name.
-	model := byName(fakeModel(t))
-	server := byName(toolServer(t, b.calls))
+	// Where no box can reach the fakes, names that lead nowhere stand for them: a start needs none.
+	at := addresses{model: "model.invalid:443", tools: "tools.invalid:443"}
+	if os.Getenv(caVariable) != "" {
+		at = reach(t, fakeModel(t), toolServer(t, b.calls))
+	}
 	text, err := os.ReadFile(example)
 	require.NoError(t, err)
 	spec := map[string]any{}
 	require.NoError(t, yaml.Unmarshal(text, &spec))
 	llm, web := plugin(t, spec, "llm"), plugin(t, spec, "web")
-	llm["box"] = map[string]any{"hosts": []any{model}, "private_hosts": []any{model}}
-	llm["settings"] = map[string]any{"base_url": "http://" + model}
-	address, err := url.Parse(server)
-	require.NoError(t, err)
-	web["box"] = map[string]any{"hosts": []any{address.Host}, "private_hosts": []any{address.Host}}
-	web["settings"] = map[string]any{"url": server}
+	llm["box"] = map[string]any{"hosts": []any{at.model}, "private_hosts": []any{at.model}}
+	llm["settings"] = map[string]any{"base_url": "https://" + at.model}
+	web["box"] = map[string]any{"hosts": []any{at.tools}, "private_hosts": []any{at.tools}}
+	web["settings"] = map[string]any{"url": "https://" + at.tools + "/mcp"}
 	if change != nil {
 		change(spec)
 	}
@@ -160,8 +174,6 @@ func newBot(t *testing.T, change func(spec map[string]any)) *bot {
 	require.NoError(t, os.WriteFile(filepath.Join(home, "key"), []byte(key), 0o600))
 	return b
 }
-
-func byName(address string) string { return strings.Replace(address, "127.0.0.1", "localhost", 1) }
 
 func plugin(t *testing.T, spec map[string]any, name string) map[string]any {
 	t.Helper()
@@ -192,20 +204,15 @@ func fakeModel(t *testing.T) string {
 	return strings.TrimSpace(address)
 }
 
-// toolServer serves one tool, `count`, and returns its URL.
-func toolServer(t *testing.T, calls *atomic.Int32) string {
+// toolServer is a tool server with one tool, `count`, at any path.
+func toolServer(t *testing.T, calls *atomic.Int32) http.Handler {
 	t.Helper()
 	server := mcp.NewServer(&mcp.Implementation{Name: "fake", Version: "1"}, nil)
 	server.AddTool(&mcp.Tool{Name: "count", InputSchema: map[string]any{"type": "object"}},
 		func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprint(calls.Add(1))}}}, nil
 		})
-	served := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil))
-	t.Cleanup(func() {
-		served.CloseClientConnections()
-		served.Close()
-	})
-	return served.URL + "/mcp"
+	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
 }
 
 func (b *bot) command(ctx context.Context, arguments ...string) *exec.Cmd {
