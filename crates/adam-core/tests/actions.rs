@@ -358,7 +358,7 @@ async fn an_action_goes_to_its_connection_and_what_comes_of_it_to_its_brain() {
     let core_to_plugin::Message::ForgetActions(forget) = run.voice.told().await else {
         panic!("expected to forget");
     };
-    assert_eq!(forget.repeat_keys, [key.clone()]);
+    assert_eq!(forget.repeat_keys, std::slice::from_ref(&key));
     let forgotten = ActionsForgotten {
         unit: "voice".to_owned(),
         repeat_keys: forget.repeat_keys,

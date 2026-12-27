@@ -91,7 +91,10 @@ impl Plug {
 
     pub async fn told_at_any_time(&mut self) -> core_to_plugin::Message {
         loop {
-            match self.hear().await.expect("the socket closed") {
+            let Some(message) = self.hear().await else {
+                panic!("the socket closed");
+            };
+            match message {
                 core_to_plugin::Message::Ping(ping) => {
                     let pong = adam_contract::plugin::v1alpha1::Pong {
                         number: ping.number,
