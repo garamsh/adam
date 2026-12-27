@@ -1,6 +1,9 @@
 //! MICA's node API v1: the calls the connection makes and the answers it reads.
 
+mod gateway;
+
 use std::collections::{BTreeMap, VecDeque};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -23,6 +26,10 @@ pub struct Endpoint {
     pub token: String,
     /// PEM of the authority that signed the node API's certificate, in place of the system's.
     pub ca_pem: Option<Vec<u8>>,
+    /// The Unix socket of the box's gateway, where the box has one. Every call then goes to it, as
+    /// an `http` address in absolute form, and the gateway carries it on over TLS: `url` must be
+    /// `https`, and `ca_pem` is not looked at.
+    pub gateway: Option<PathBuf>,
 }
 
 /// Why a call gave no result.
@@ -242,12 +249,25 @@ pub struct NodeApi {
     client: reqwest::Client,
     base: Url,
     token: String,
+    gateway: Option<PathBuf>,
 }
 
 impl NodeApi {
     /// Makes no call.
     pub fn new(endpoint: &Endpoint) -> Result<Self, ApiError> {
         let mut base = Url::parse(&endpoint.url).map_err(|e| ApiError::Broken(e.to_string()))?;
+        if endpoint.gateway.is_some() {
+            if base.scheme() != "https" {
+                return Err(ApiError::Broken(
+                    "a URL that is not https behind a gateway".into(),
+                ));
+            }
+            // The gateway speaks TLS to the node. The port stays, also where it was the default.
+            let port = base.port_or_known_default();
+            base.set_scheme("http")
+                .and_then(|()| base.set_port(port))
+                .map_err(|()| ApiError::Broken("a URL the gateway cannot be given".into()))?;
+        }
         base.path_segments_mut()
             .map_err(|()| ApiError::Broken("a URL that takes no path".into()))?
             .pop_if_empty()
@@ -268,6 +288,7 @@ impl NodeApi {
             client: client.build()?,
             base,
             token: endpoint.token.clone(),
+            gateway: endpoint.gateway.clone(),
         })
     }
 
@@ -282,14 +303,23 @@ impl NodeApi {
             .bearer_auth(&self.token)
     }
 
+    /// Sends a request and gives the head of the answer; the body follows as it is read.
+    async fn send(&self, request: RequestBuilder) -> Result<Response, ApiError> {
+        let response = match &self.gateway {
+            None => request.send().await?,
+            Some(socket) => gateway::send(socket, request.build()?).await?,
+        };
+        accept(response).await
+    }
+
     /// Starts a command and answers when the node API has taken it.
     pub async fn exec(&self, exec: &Exec) -> Result<ExecStream, ApiError> {
         let request = self.call(Method::POST, &["exec"], &[]).json(exec);
-        let response = tokio::time::timeout(CALL_TIMEOUT, request.send())
+        let response = tokio::time::timeout(CALL_TIMEOUT, self.send(request))
             .await
             .map_err(|_| ApiError::Unreachable("no answer to an exec".into()))??;
         Ok(ExecStream {
-            response: accept(response).await?,
+            response,
             buffer: VecDeque::new(),
             scanned: 0,
         })
@@ -322,14 +352,15 @@ impl NodeApi {
         path: &str,
         mut take: impl FnMut(Bytes) + Send,
     ) -> Result<(), ApiError> {
-        let request = self
-            .call(Method::GET, &["file"], &[("path", path)])
-            .timeout(CALL_TIMEOUT);
-        let mut response = accept(request.send().await?).await?;
-        while let Some(chunk) = response.chunk().await? {
-            take(chunk);
-        }
-        Ok(())
+        let request = self.call(Method::GET, &["file"], &[("path", path)]);
+        within(async {
+            let mut response = self.send(request).await?;
+            while let Some(chunk) = response.chunk().await? {
+                take(chunk);
+            }
+            Ok(())
+        })
+        .await
     }
 
     /// Replaces or makes a file, and the folders above it, for `owner` as `uid:gid`.
@@ -337,9 +368,8 @@ impl NodeApi {
         let request = self
             .call(Method::PUT, &["file"], &[("path", path), ("owner", owner)])
             .header("Content-Type", "application/octet-stream")
-            .timeout(CALL_TIMEOUT)
             .body(content);
-        accept(request.send().await?).await?;
+        within(self.send(request)).await?;
         Ok(())
     }
 
@@ -358,30 +388,33 @@ impl NodeApi {
         };
         let request = self
             .call(Method::PATCH, &["file"], &[("path", path)])
-            .timeout(CALL_TIMEOUT)
             .json(&body);
-        accept(request.send().await?).await?;
+        within(self.send(request)).await?;
         Ok(())
     }
 
     /// The direct entries of a folder.
     pub async fn list(&self, path: &str) -> Result<Vec<Entry>, ApiError> {
-        let request = self
-            .call(Method::GET, &["files"], &[("path", path)])
-            .timeout(CALL_TIMEOUT);
-        let listing: Listing = accept(request.send().await?).await?.json().await?;
+        let request = self.call(Method::GET, &["files"], &[("path", path)]);
+        let listing: Listing =
+            within(async { Ok(self.send(request).await?.json().await?) }).await?;
         Ok(listing.entries.unwrap_or_default())
     }
 
     /// The paths below `path` that match the glob `pattern`.
     pub async fn search(&self, path: &str, pattern: &str) -> Result<Vec<String>, ApiError> {
         let query = [("path", path), ("pattern", pattern)];
-        let request = self
-            .call(Method::GET, &["files", "search"], &query)
-            .timeout(CALL_TIMEOUT);
-        let found: Matches = accept(request.send().await?).await?.json().await?;
+        let request = self.call(Method::GET, &["files", "search"], &query);
+        let found: Matches = within(async { Ok(self.send(request).await?.json().await?) }).await?;
         Ok(found.matches.unwrap_or_default())
     }
+}
+
+/// A whole call that is not an exec.
+async fn within<T>(call: impl Future<Output = Result<T, ApiError>>) -> Result<T, ApiError> {
+    tokio::time::timeout(CALL_TIMEOUT, call)
+        .await
+        .map_err(|_| ApiError::Unreachable("no answer to a call".into()))?
 }
 
 async fn accept(response: Response) -> Result<Response, ApiError> {

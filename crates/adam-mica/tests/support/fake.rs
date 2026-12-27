@@ -77,6 +77,7 @@ pub async fn start(folder: &Path) -> std::io::Result<Endpoint> {
         name: "computer".into(),
         token: "placeholder".into(),
         ca_pem: None,
+        gateway: None,
     })
 }
 
@@ -85,7 +86,7 @@ fn passes_link(path: &Path) -> bool {
     path.ancestors().any(|part| part.is_symlink())
 }
 
-async fn serve(
+pub async fn serve(
     folder: PathBuf,
     request: Request<Incoming>,
 ) -> Result<Response<Pieces>, hyper::Error> {

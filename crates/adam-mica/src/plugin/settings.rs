@@ -3,11 +3,13 @@
 //! - `url`, `namespace`, `sandbox`: the node API and the computer on it, needed.
 //! - `secret`: the name of the box's secret that holds the token. Or `token_file`: a file with a
 //!   token, for where no gateway puts one in. Exactly one of the two.
-//! - `ca_file`: the authority of the node API's certificate, in place of the machine's.
+//! - `ca_file`: the authority of the node API's certificate, in place of the machine's. Behind a
+//!   gateway it is the gateway that needs it.
 //! - `folder`: where commands start, in place of where an `exec` starts.
 //! - `state`: where the memory of past actions is, `.adam` in the folder unless it is said.
 
 use std::io;
+use std::path::PathBuf;
 
 use adam_contract::plugin::v1alpha1::StartInfo;
 
@@ -91,6 +93,11 @@ pub(super) fn read(info: &StartInfo) -> Result<Settings, SettingsError> {
             name,
             token,
             ca_pem,
+            gateway: info
+                .endpoints
+                .iter()
+                .find(|endpoint| endpoint.name == "gateway")
+                .map(|endpoint| PathBuf::from(&endpoint.path)),
         },
         folder: take("folder"),
         state: take("state"),

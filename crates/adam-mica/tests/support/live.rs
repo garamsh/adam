@@ -36,6 +36,7 @@ pub async fn connect(name: &str) -> Result<Live, Box<dyn Error>> {
         name: sandbox.into(),
         token: token.trim().into(),
         ca_pem,
+        gateway: None,
     };
     let api = NodeApi::new(&endpoint)?;
     let folder = format!("/workspace/.adam-test-{name}-{}", std::process::id());
