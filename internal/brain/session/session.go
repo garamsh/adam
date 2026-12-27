@@ -20,6 +20,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/garamsh/adam/internal/brain"
 	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
@@ -153,6 +154,11 @@ func readBaseURL(info *pluginv1.StartInfo) (string, error) {
 // checkHost refuses a host that names this machine, and one that is neither a name nor an IP address
 // as written in full.
 func checkHost(host string) error {
+	// A client reads other letters and dots as ASCII ones, so another spelling of a name would get past
+	// what follows.
+	if strings.HasPrefix(host, ".") || strings.Contains(host, "..") || strings.ContainsFunc(host, func(r rune) bool { return r > unicode.MaxASCII }) {
+		return errors.New("the setting base_url names a host that is not in ASCII or has an empty label: write an international name in its xn-- form")
+	}
 	name := strings.TrimSuffix(strings.ToLower(host), ".")
 	if name == "localhost" || strings.HasSuffix(name, ".localhost") {
 		return errThisMachine
@@ -160,7 +166,7 @@ func checkHost(host string) error {
 	ip, err := netip.ParseAddr(host)
 	if err != nil {
 		// A resolver reads a name that ends in a number, as 127.1 or 2130706433, as an address.
-		if last := name[strings.LastIndexByte(name, '.')+1:]; strings.Contains(host, ":") || isNumber(last) {
+		if last := name[strings.LastIndexByte(name, '.')+1:]; isNumber(last) {
 			return errors.New("the setting base_url holds numbers that are not an IP address written in full")
 		}
 		return nil

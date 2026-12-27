@@ -542,7 +542,7 @@ func TestRunSaysThatTheGatewayBlocksAnAddressAndStops(t *testing.T) {
 
 	words, sent := p.serveUntil(t, corev1.BrainActivity_BRAIN_ACTIVITY_STUCK)
 
-	assert.Contains(t, words+strings.Join(sent, "\n"), "the box's gateway blocked the model's address: look at the hosts of the brain's box")
+	assert.Contains(t, words+strings.Join(sent, "\n"), "the box's gateway blocked the model's address: look at the hosts and private_hosts of the brain's box")
 	assert.NotContains(t, strings.Join(sent, "\n"), "the key was refused")
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -567,6 +567,7 @@ func TestRunRefusesASettingThatCouldSendTheKeyAstray(t *testing.T) {
 	t.Parallel()
 	const (
 		notAnAddress = "is not an address"
+		spelling     = "is not in ASCII or has an empty label"
 		parts        = "holds a user name, a query or a fragment"
 		notHTTPS     = "is not https"
 		numbers      = "not an IP address written in full"
@@ -580,13 +581,17 @@ func TestRunRefusesASettingThatCouldSendTheKeyAstray(t *testing.T) {
 			"https://someone:secret-word@model.example", "https://model.example/api?to=secret-word",
 			"https://model.example/api?", "https://model.example/#secret-word", "https://model.example/api#",
 		},
+		spelling: {
+			"https://\uff4cocalhost", "https://%ef%bd%8cocalhost", "https://127\u30020\u30020\u30021", "https://localhost\u3002",
+			"https://localhost..", "https://127.0.0.1..", "https://.model.example", "https://m\u00fcnchen.example",
+		},
 		notHTTPS: {"http://model.example/api", "ftp://model.example", "http://10.0.0.5"},
 		numbers:  {"https://127.1", "https://2130706433", "https://0x7f000001", "https://10.0.0.5.", "https://model.0x1f"},
 		port:     {"https://model.example:0", "https://model.example:65536", "https://model.example:"},
 		thisMachine: {
 			"http://localhost:8080", "https://localhost", "https://LOCALHOST.", "https://model.localhost",
 			"https://127.0.0.1", "https://127.0.0.2:8443", "https://[::1]", "https://0.0.0.0", "https://[::]",
-			"https://[::ffff:127.0.0.1]", "https://[64:ff9b::7f00:1]", "https://[::127.0.0.1]",
+			"https://[::ffff:127.0.0.1]", "https://[::ffff:0.0.0.0]", "https://[::1%25lo]", "https://[64:ff9b::7f00:1]", "https://[::127.0.0.1]",
 		},
 	} {
 		for _, address := range addresses {

@@ -171,7 +171,7 @@ func usageOf(message sdk.Message) brain.Usage {
 // type alone: what the provider says in words may name the key.
 func (p *provider) failure(ctx context.Context, err error, request brain.Request, params sdk.MessageNewParams) error {
 	if errors.Is(err, brain.ErrGatewayRefused) {
-		return &brain.Failure{Kind: brain.FailureBlocked, Reason: "the box's gateway blocked the model's address: look at the hosts of the brain's box"}
+		return &brain.Failure{Kind: brain.FailureBlocked, Reason: "the box's gateway blocked the model's address: look at the hosts and private_hosts of the brain's box"}
 	}
 	var apiErr *sdk.Error
 	if !errors.As(err, &apiErr) {

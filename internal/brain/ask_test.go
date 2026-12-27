@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -322,6 +323,31 @@ func TestServiceRunSummarizesOnceForARequestThatIsTooLong(t *testing.T) {
 		assert.Len(t, a.at, 3)
 		assert.Contains(t, w.said[0].text, "too long, also after a summary")
 	})
+}
+
+// blockedLater is a provider whose gateway refuses every call after the first.
+type blockedLater struct {
+	provider brain.Provider
+	calls    atomic.Int32
+}
+
+func (b *blockedLater) Answer(ctx context.Context, request brain.Request, alive func()) (brain.Answer, error) {
+	if b.calls.Add(1) > 1 {
+		return brain.Answer{}, &brain.Failure{Kind: brain.FailureBlocked, Reason: "the gateway said no"}
+	}
+	return b.provider.Answer(ctx, request, alive)
+}
+
+func TestServiceRunStopsWhenTheGatewayBlocksTheCallForASummary(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	a := newAPI(t, w, status(413, "request_too_large"), says("ok"))
+	w.say("hello")
+	w.run(&blockedLater{provider: a.provider()}, settings(), w.saidTimes(1))
+
+	assert.Len(t, a.at, 1)
+	assert.Contains(t, w.said[0].text, "the gateway said no")
+	assert.Contains(t, activities(w), corev1.BrainActivity_BRAIN_ACTIVITY_STUCK)
 }
 
 func TestServiceRunActsOnNothingOfAnAnswerThatDidNotEnd(t *testing.T) {
