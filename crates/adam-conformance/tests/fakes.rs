@@ -274,6 +274,64 @@ fn the_core_suite_notices_a_broken_core() {
             "keeps-not-started",
             "a key that was not started can be given up",
         ),
+        (
+            "sends-while-asking",
+            "a unit gets no new action before it has answered for the open ones",
+        ),
+        (
+            "believes-not-started",
+            "`not started` reported of what was heard to run is uncertain",
+        ),
+        ("reuses-numbers", "a number is not given out twice"),
+        (
+            "waits-for-every-answer",
+            "an action not answered for within 30 s ends uncertain",
+        ),
+        (
+            "asks-without-mark",
+            "a unit without a mark is asked for no old action",
+        ),
+        (
+            "halts-for-anyone",
+            "only a plugin that may halt halts the body",
+        ),
+        (
+            "trusts-every-stream",
+            "a stream is trusted only when the spec says so",
+        ),
+        (
+            "trusts-every-text",
+            "a text of the host is trusted only from a named source",
+        ),
+        (
+            "takes-said-reach",
+            "a unit reaches as far as the spec says, at least",
+        ),
+        ("takes-any-holder", "a brain sends only to its own devices"),
+        (
+            "takes-any-report",
+            "a connection reports only its own actions",
+        ),
+        (
+            "takes-early-halt",
+            "message: a halt is answered before the hello -> ends the plugin",
+        ),
+        (
+            "ignores-reach",
+            "a unit that is out of reach gets no action",
+        ),
+        (
+            "takes-any-validity",
+            "action: an action that is valid for no time -> REFUSAL_INVALID",
+        ),
+        (
+            "expires-late",
+            "an action goes to its device with its own bytes",
+        ),
+        (
+            "takes-any-number-of-actions",
+            "no more actions are open on a device than it allows",
+        ),
     ] {
         CORE.notices(fault, check);
     }

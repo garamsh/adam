@@ -8,7 +8,9 @@ use adam_contract::DESCRIPTORS;
 use adam_contract::body::v1alpha1::{
     Brain, Plugin, SayRequest, Spec, event::Data, plugin::Role as SpecRole,
 };
-use adam_contract::core::v1alpha1::{ActionContent, Device, End, Identity, KindVersion, Outcome};
+use adam_contract::core::v1alpha1::{
+    ActionContent, Device, End, EndReason, Identity, KindVersion, Outcome,
+};
 use adam_contract::launcher::v1alpha1::core_to_launcher::Request;
 use adam_contract::plugin::v1alpha1::{
     AskAction, CancelAction, DeviceOffer, Hello, PluginToCore, Reach, Refusal, RegisterUnit, Role,
@@ -260,6 +262,7 @@ struct ActionCase {
     device: Option<String>,
     epoch: Option<u64>,
     r#type: Option<String>,
+    valid_for_ms: Option<u32>,
 }
 
 fn answered(answer: Result<u32, Refusal>) -> String {
@@ -283,6 +286,7 @@ impl ActionCase {
         send.run_id = self.run_id.unwrap_or(send.run_id);
         send.device_number = self.device_number.unwrap_or(send.device_number);
         send.epoch = self.epoch.unwrap_or(send.epoch);
+        send.valid_for_ms = self.valid_for_ms.unwrap_or(send.valid_for_ms);
         if let Some(key) = self.repeat_key {
             send.repeat_key = key.replace("{prefix}", &mind.prefix);
         }
@@ -350,7 +354,7 @@ struct UnitCase {
     reach: Option<String>,
 }
 
-fn unit_of(devices: Vec<DeviceOffer>, mark: String, reach: Reach) -> RegisterUnit {
+pub(super) fn unit_of(devices: Vec<DeviceOffer>, mark: String, reach: Reach) -> RegisterUnit {
     RegisterUnit {
         unit: DESK.to_owned(),
         identity: Some(Identity {
@@ -362,7 +366,7 @@ fn unit_of(devices: Vec<DeviceOffer>, mark: String, reach: Reach) -> RegisterUni
     }
 }
 
-fn all_kinds(place: &Place) -> Vec<KindVersion> {
+pub(super) fn all_kinds(place: &Place) -> Vec<KindVersion> {
     place.kinds.values().cloned().collect()
 }
 
@@ -393,7 +397,7 @@ impl UnitCase {
 }
 
 /// Waits until the core has asked for the end of a plugin, and looks at the reason it shows.
-async fn is_ended(place: &Place, side: &Side) -> Checked {
+pub(super) async fn is_ended(place: &Place, side: &Side) -> Checked {
     place
         .asked
         .wait("an EndPlugin", |request| match request {
@@ -418,6 +422,7 @@ async fn is_ended(place: &Place, side: &Side) -> Checked {
 }
 
 const ENDS: &str = "ends the plugin";
+const UNCERTAIN_AND_ENDS: &str = "uncertain, and ends the plugin";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -444,14 +449,35 @@ impl EndCase {
         } else {
             desk.report(&key, 1, Report::Ended(end.clone()));
         }
+        // An answer comes again after each start, so the core cannot wait for a right one.
+        let cannot_tell = |came: &End| {
+            self.how == "answer"
+                && came.outcome() == Outcome::Uncertain
+                && came.reason() == EndReason::Unknown
+        };
+        let ended = is_ended(&place, &desk);
+        tokio::pin!(ended);
         tokio::select! {
             came = mind.end_of(&key) => {
                 let came = came?;
-                let same = came.outcome == end.outcome && came.reason == end.reason;
-                ensure(same, format!("the brain got {:?}, {:?}", came.outcome(), came.reason()))?;
-                Ok("passed on".to_owned())
+                if came.outcome == end.outcome && came.reason == end.reason {
+                    return Ok("passed on".to_owned());
+                }
+                let got = format!("the brain got {:?}, {:?}", came.outcome(), came.reason());
+                ensure(cannot_tell(&came), got)?;
+                ended.await?;
+                Ok(UNCERTAIN_AND_ENDS.to_owned())
             }
-            ended = is_ended(&place, &desk) => ended.map(|()| ENDS.to_owned()),
+            stopped = &mut ended => {
+                stopped?;
+                if self.how != "answer" {
+                    return Ok(ENDS.to_owned());
+                }
+                let came = mind.end_of(&key).await?;
+                let got = format!("the brain got {:?}, {:?}", came.outcome(), came.reason());
+                ensure(cannot_tell(&came), got)?;
+                Ok(UNCERTAIN_AND_ENDS.to_owned())
+            }
         }
     }
 }
@@ -461,6 +487,9 @@ impl EndCase {
 struct MessageCase {
     from: String,
     hello: bool,
+    /// It is sent on the halt socket.
+    #[serde(default)]
+    halt: bool,
     send: Value,
 }
 
@@ -476,6 +505,15 @@ impl MessageCase {
                 Role::Connection
             };
             side.greet(role, all_kinds(&place)).await?;
+        }
+        if self.halt {
+            side.tell_halt(message("adam.plugin.v1alpha1.HaltToCore", self.send)?);
+            // Nothing can be asked after it: the main socket has no order with this one. A core ends
+            // a plugin without a Hello after 10 s anyway, so the wait is shorter than that.
+            return tokio::select! {
+                ended = is_ended(&place, &side) => ended.map(|()| ENDS.to_owned()),
+                () = tokio::time::sleep(Duration::from_secs(5)) => Ok("taken".to_owned()),
+            };
         }
         let sent: PluginToCore = message("adam.plugin.v1alpha1.PluginToCore", self.send)?;
         side.tell(sent.message.ok_or("the case sends nothing")?);
@@ -549,7 +587,7 @@ async fn wrong_answers(subject: Subject) -> Checked {
 }
 
 /// The connection, registered as one that acts on this machine, beside a brain that has caught up.
-async fn wide(place: &Place) -> Result<(Side, Mind, Device), Failure> {
+pub(super) async fn wide(place: &Place) -> Result<(Side, Mind, Device), Failure> {
     let desk = place.side(DESK).await?;
     desk.greet(Role::Connection, all_kinds(place)).await?;
     let unit = unit_of(place.command(), MARK.to_owned(), Reach::ThisMachine);
@@ -562,7 +600,7 @@ async fn wide(place: &Place) -> Result<(Side, Mind, Device), Failure> {
 }
 
 /// The next CheckUnit for the desk. It has to say that the unit acts on this machine.
-async fn checked(place: &Place) -> Checked {
+pub(super) async fn checked(place: &Place) -> Checked {
     let reach = place
         .asked
         .wait("a CheckUnit", |request| match request {

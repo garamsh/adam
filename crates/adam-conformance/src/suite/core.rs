@@ -25,11 +25,11 @@ use tonic::Code;
 
 use crate::suite::body::{ARM, COMMAND, DESK, Mind, Place, Side, killed};
 use crate::suite::place::now_ns;
-use crate::suite::{Check, Failure, Outcome, Subject, ensure};
+use crate::suite::{Check, Failure, Outcome, Subject, ensure, pending, walls};
 
 /// The checks.
 pub fn checks() -> Vec<Check> {
-    vec![
+    let mut checks = vec![
         Check::new(
             "a spec with a field that the core does not know is refused",
             unknown_field,
@@ -95,7 +95,10 @@ pub fn checks() -> Vec<Check> {
         Check::new("a text of the brain is an event, once", says),
         Check::new("events are read from a cursor, over a restart too", events),
         Check::new("a key is forgotten when the brain holds the end", forgets),
-    ]
+    ];
+    checks.extend(pending::checks());
+    checks.extend(walls::checks());
+    checks
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -106,7 +109,7 @@ enum Told {
     Unknown,
 }
 
-fn done() -> End {
+pub(super) fn done() -> End {
     End {
         outcome: Ended::Done.into(),
         ended_ns: now_ns(),
@@ -114,14 +117,14 @@ fn done() -> End {
     }
 }
 
-fn is(end: &End, outcome: Ended, reason: EndReason) -> Outcome {
+pub(super) fn is(end: &End, outcome: Ended, reason: EndReason) -> Outcome {
     ensure(
         end.outcome() == outcome && end.reason() == reason,
         format!("it ended {:?}, {:?}", end.outcome(), end.reason()),
     )
 }
 
-fn say(key: &str, text: &str) -> SayRequest {
+pub(super) fn say(key: &str, text: &str) -> SayRequest {
     SayRequest {
         key: key.to_owned(),
         brain: String::new(),
@@ -284,6 +287,8 @@ async fn other_digest(subject: Subject) -> Outcome {
     )
 }
 
+const SECOND_NS: i64 = 1_000_000_000;
+
 async fn passes_on(subject: Subject) -> Outcome {
     let place = Place::new(subject).await?;
     let (desk, asked) = place.desk().await?;
@@ -293,8 +298,12 @@ async fn passes_on(subject: Subject) -> Outcome {
     let key = mind.key("a");
     let send = mind.action(&device, &key, "echo hello");
     let content = send.content.clone();
+    let valid_ns = i64::from(send.valid_for_ms) * 1_000_000;
+    let before = now_ns();
     ensure(mind.sends(send).await? == 1, "the first sending is not 1")?;
     let act = desk.act().await?;
+    // It is valid from when the core got it, give or take what two clocks of one machine differ by.
+    let expires = before + valid_ns - SECOND_NS..=now_ns() + valid_ns + SECOND_NS;
     let envelope = act.envelope.unwrap_or_default();
     ensure(act.content == content, "the content was changed")?;
     ensure(
@@ -303,7 +312,7 @@ async fn passes_on(subject: Subject) -> Outcome {
             && envelope.sending == 1
             && envelope.device_number == device.number
             && envelope.epoch == device.epoch
-            && envelope.expires_ns > now_ns(),
+            && expires.contains(&envelope.expires_ns),
         format!("the envelope is {envelope:?}"),
     )?;
     desk.report(&key, 1, Report::Running(Running::default()));
@@ -381,7 +390,7 @@ async fn same_key(subject: Subject) -> Outcome {
 
 impl Place {
     /// The device as the status has it, for a brain that has taken the list already.
-    async fn device_again(&self, mind: &Mind) -> Result<Device, Failure> {
+    pub(super) async fn device_again(&self, mind: &Mind) -> Result<Device, Failure> {
         let status = self.status().await?;
         status
             .units
@@ -476,7 +485,7 @@ async fn answered(subject: Subject, how: Told) -> Outcome {
 
 impl Place {
     /// The connection dies.
-    fn lose(&self, side: &Side) {
+    pub(super) fn lose(&self, side: &Side) {
         side.hang_up();
         self.table().remove(&side.name);
         self.ends
@@ -484,7 +493,7 @@ impl Place {
     }
 
     /// The device, once the unit has answered for its open actions.
-    async fn usable(&self, mind: &Mind) -> Result<Device, Failure> {
+    pub(super) async fn usable(&self, mind: &Mind) -> Result<Device, Failure> {
         let now = self.device_again(mind).await?;
         loop {
             let device = mind.device(COMMAND).await?;

@@ -34,10 +34,10 @@ use adam_contract::plugin::v1alpha1::{
     HostSaid, Input, LateAnswer, NotKnownYet, NotStarted, OpenSending, OutputPiece, Ping,
     PluginToCore, Reach, Refusal, RegisterUnit, Release, Role, Running, SendAction, StartInfo,
     StatePart, StateRecord, StateRefusal, StateRefused, StateSnapshot, StateStored, StateWrite,
-    UnitRefusal, UnitRefused, UnitRegistered, UnitTakenOut, Welcome, action_report::Report,
-    action_state::State, core_to_plugin::Message as ToPlugin, halt_to_core, halt_to_plugin, input,
-    late_answer, open_answer::Answer, plugin_to_core::Message as FromPlugin, start_info,
-    state_refused, state_stored, state_write::What,
+    UnitRefusal, UnitRefused, UnitRegistered, UnitTakenOut, Unknown, Welcome,
+    action_report::Report, action_state::State, core_to_plugin::Message as ToPlugin, halt_to_core,
+    halt_to_plugin, input, late_answer, open_answer::Answer, plugin_to_core::Message as FromPlugin,
+    start_info, state_refused, state_stored, state_write::What,
 };
 use adam_contract::text::v1alpha1::Say;
 use adam_sdk::receive::{Receiver, is_repeat_key};
@@ -80,12 +80,28 @@ const HOST_TEXT: &str = "host.text";
 
 /// The rules that it can be told to break.
 pub const FAULTS: &[&str] = &[
+    "asks-without-mark",
+    "believes-not-started",
+    "expires-late",
     "forgets-intents",
+    "halts-for-anyone",
     "halts-only-open",
+    "ignores-reach",
     "keeps-not-started",
+    "reuses-numbers",
+    "sends-while-asking",
     "takes-any-digest",
+    "takes-any-holder",
+    "takes-any-number-of-actions",
+    "takes-any-report",
     "takes-any-spec",
+    "takes-any-validity",
+    "takes-early-halt",
+    "takes-said-reach",
     "takes-wrong-name",
+    "trusts-every-stream",
+    "trusts-every-text",
+    "waits-for-every-answer",
 ];
 
 /// Runs the core of the body in `folder` until `asked` is over. It then ends the plugins.
@@ -865,6 +881,8 @@ impl Core {
                 if let Answer::Ended(end) = &answer
                     && let Some(rule) = wrong_end(end)
                 {
+                    // It would answer the same after each start, and the action would never end.
+                    self.learn(&key, sending, Answer::Unknown(Unknown {}))?;
                     self.breaks(name, rule);
                     return Ok(());
                 }
@@ -889,6 +907,11 @@ impl Core {
                         None => self.learn(&key, sending, Answer::Ended(end)),
                     },
                     Some(Report::NotStarted(not)) => {
+                        if self.faults.has("believes-not-started")
+                            && let Some(action) = self.disk.actions.get_mut(&key)
+                        {
+                            action.heard = false;
+                        }
                         self.learn(&key, sending, Answer::NotStarted(not))
                     }
                     None => Ok(()),
@@ -942,7 +965,8 @@ impl Core {
     }
 
     fn on_halt_socket(&mut self, name: &str, message: HaltToCore) -> Result<(), FakeError> {
-        if self.start_of(name).is_some_and(|s| s.hello.is_none()) && message.message.is_some() {
+        let early = self.start_of(name).is_some_and(|s| s.hello.is_none());
+        if early && message.message.is_some() && !self.faults.has("takes-early-halt") {
             self.breaks(name, "a message before the Hello");
             return Ok(());
         }
@@ -956,11 +980,12 @@ impl Core {
                 Ok(())
             }
             Some(halt_to_core::Message::RequestHalt(request)) => {
-                let may = self
-                    .spec
-                    .plugins
-                    .iter()
-                    .any(|plugin| plugin.name == name && plugin.may_halt);
+                let may = self.faults.has("halts-for-anyone")
+                    || self
+                        .spec
+                        .plugins
+                        .iter()
+                        .any(|plugin| plugin.name == name && plugin.may_halt);
                 if may {
                     self.halt(name, &request.reason)?;
                 } else {
@@ -1120,7 +1145,8 @@ impl Core {
 
     fn action_unit(&self, plugin: &str, key: &str) -> Option<String> {
         let unit = &self.disk.actions.get(key)?.unit;
-        self.owns(plugin, unit).then(|| unit.clone())
+        let may = self.faults.has("takes-any-report") || self.owns(plugin, unit);
+        may.then(|| unit.clone())
     }
 
     fn reach_of(&self, plugin: &str, said: Reach) -> Reach {
@@ -1128,7 +1154,7 @@ impl Core {
             Some(SpecRole::Connection(connection)) => connection.reach(),
             _ => Reach::Unspecified,
         };
-        if (spec as i32) > (said as i32) {
+        if (spec as i32) > (said as i32) && !self.faults.has("takes-said-reach") {
             spec
         } else {
             said
@@ -1233,10 +1259,15 @@ impl Core {
             return Ok(());
         }
         let epoch = self.epoch;
+        let before = match self.units.get(&unit.unit) {
+            Some(run) if self.faults.has("reuses-numbers") => run.devices.clone(),
+            _ => Vec::new(),
+        };
         let mut devices = Vec::new();
-        for offer in &unit.devices {
+        for (at, offer) in unit.devices.iter().enumerate() {
+            let number = before.get(at).map_or(self.next_number, |d| d.number);
             devices.push(Device {
-                number: self.next_number,
+                number,
                 name: offer.name.clone(),
                 unit: unit.unit.clone(),
                 kind: offer.kind.clone(),
@@ -1307,7 +1338,10 @@ impl Core {
                     self.finish(&key, end)?;
                 }
                 self.drop_if_done(&key);
-            } else if open && (new.mark.is_empty() || !action.lookup) {
+            } else if open
+                && ((new.mark.is_empty() && !self.faults.has("asks-without-mark"))
+                    || !action.lookup)
+            {
                 self.finish(&key, uncertain(EndReason::NoLookup, "nobody can tell"))?;
             }
         }
@@ -1382,7 +1416,7 @@ impl Core {
     }
 
     fn on_reach(&mut self, plugin: &str, unit: &str, reachable: bool) -> Result<(), FakeError> {
-        if !self.owns(plugin, unit) {
+        if !self.owns(plugin, unit) || self.faults.has("ignores-reach") {
             return Ok(());
         }
         if let Some(run) = self.units.get_mut(unit) {
@@ -1457,10 +1491,13 @@ impl Core {
         let Some(device) = found else { return Ok(()) };
         let name = device.name.clone();
         let stream = format!("{name}/{}", event.stream);
-        let trusted = match self.spec_of(plugin) {
-            Some(SpecRole::Connection(connection)) => connection.trusted_streams.contains(&stream),
-            _ => false,
-        };
+        let trusted = self.faults.has("trusts-every-stream")
+            || match self.spec_of(plugin) {
+                Some(SpecRole::Connection(connection)) => {
+                    connection.trusted_streams.contains(&stream)
+                }
+                _ => false,
+            };
         event.arrived_ns = self.now_ns();
         event.trust = if trusted {
             Trust::Trusted
@@ -1541,13 +1578,16 @@ impl Core {
             return refuse(Refusal::Gone, "the device's number is dead");
         };
         let connection = unit.map_or(HOST, |unit| unit.plugin.as_str());
-        if self.brain_of(connection).as_deref() != Some(brain) {
+        if self.brain_of(connection).as_deref() != Some(brain)
+            && !self.faults.has("takes-any-holder")
+        {
             return refuse(Refusal::NotHeld, "another brain holds the device");
         }
         if send.epoch != device.epoch {
             return refuse(Refusal::OldEpoch, "the epoch is over");
         }
-        if unit.is_some_and(|unit| !unit.reachable || !unit.ready) {
+        let asked = |unit: &UnitRun| !unit.ready && !self.faults.has("sends-while-asking");
+        if unit.is_some_and(|unit| !unit.reachable || asked(unit)) {
             return refuse(Refusal::Away, "the unit is away or still asked");
         }
         let Ok(content) = ActionContent::decode(send.content.clone()) else {
@@ -1556,7 +1596,7 @@ impl Core {
         if content.device != device.name && !self.faults.has("takes-wrong-name") {
             return refuse(Refusal::Gone, "the number belongs to another device");
         }
-        if !(1..=600_000).contains(&send.valid_for_ms) {
+        if !(1..=600_000).contains(&send.valid_for_ms) && !self.faults.has("takes-any-validity") {
             return refuse(Refusal::Invalid, "it is valid for no time, or for too long");
         }
         if self.rule(device, &content.r#type).is_none() {
@@ -1572,7 +1612,9 @@ impl Core {
             .values()
             .filter(|action| action.device == device.name && action.stage() == Stage::Open);
         let most = if limit == 0 { 64 } else { limit };
-        if open.count() >= usize::try_from(most).unwrap_or(usize::MAX) {
+        if open.count() >= usize::try_from(most).unwrap_or(usize::MAX)
+            && !self.faults.has("takes-any-number-of-actions")
+        {
             return refuse(Refusal::TooManyOpen, "too many actions are open");
         }
         Ok((device.clone(), content))
@@ -1639,7 +1681,12 @@ impl Core {
                 cut: long,
             }),
         )?;
-        let valid_ns = i64::from(send.valid_for_ms) * 1_000_000;
+        let late_ms = if self.faults.has("expires-late") {
+            3_600_000
+        } else {
+            0
+        };
+        let valid_ns = (i64::from(send.valid_for_ms) + late_ms) * 1_000_000;
         let act = Act {
             content: send.content,
             envelope: Some(Envelope {
@@ -2287,9 +2334,10 @@ impl Core {
         if let Some(wrong) = wrong_text(request) {
             return Ok(Err(RpcStatus::invalid_argument(wrong)));
         }
-        let trusted = self.spec.routes.iter().any(|route| {
-            route.connection == HOST && route.trusted_sources.contains(&request.source)
-        });
+        let trusted = self.faults.has("trusts-every-text")
+            || self.spec.routes.iter().any(|route| {
+                route.connection == HOST && route.trusted_sources.contains(&request.source)
+            });
         let said = HostSaid {
             source: request.source.clone(),
             trust: if trusted {
@@ -2464,6 +2512,7 @@ impl Core {
             .units
             .iter()
             .filter(|(_, unit)| !unit.ready && unit.ask_until <= now)
+            .filter(|_| !self.faults.has("waits-for-every-answer"))
             .map(|(name, unit)| (name.clone(), unit.asking.clone()))
             .collect();
         for (unit, keys) in silent {

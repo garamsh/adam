@@ -64,6 +64,7 @@ pub struct Side {
     /// What came on the halt socket.
     pub halts: Mail<HaltToPlugin>,
     out: mpsc::UnboundedSender<PluginToCore>,
+    halt_out: mpsc::UnboundedSender<HaltToCore>,
     sockets: Arc<[std::os::unix::net::UnixStream; 2]>,
     /// It answers a halt.
     pub answers: Arc<Mutex<bool>>,
@@ -95,12 +96,21 @@ impl Side {
                 }
             }
         });
+        let (halt_out, mut halt_queue) = mpsc::unbounded_channel::<HaltToCore>();
+        tokio::spawn(async move {
+            while let Some(message) = halt_queue.recv().await {
+                if halt_sender.send(&message).await.is_err() {
+                    return;
+                }
+            }
+        });
         let side = Self {
             name: start.plugin.clone(),
             instance: start.instance.clone(),
             mail: Mail::default(),
             halts: Mail::default(),
             out,
+            halt_out,
             sockets,
             answers: Arc::new(Mutex::new(true)),
             pongs: Arc::default(),
@@ -134,9 +144,7 @@ impl Side {
                     let done = HaltToCore {
                         message: Some(halt_to_core::Message::HaltDone(HaltDone { epoch })),
                     };
-                    if halt_sender.send(&done).await.is_err() {
-                        return;
-                    }
+                    into.tell_halt(done);
                 }
             }
         });
@@ -148,6 +156,11 @@ impl Side {
         let _ = self.out.send(PluginToCore {
             message: Some(message),
         });
+    }
+
+    /// Sends on the halt socket.
+    pub fn tell_halt(&self, message: HaltToCore) {
+        let _ = self.halt_out.send(message);
     }
 
     /// The first message that `pick` takes, once it is there.
@@ -191,8 +204,13 @@ impl Side {
 
     /// Registers the unit `desk` with these devices.
     pub fn offer(&self, devices: Vec<DeviceOffer>, mark: &str) {
+        self.offer_as(DESK, devices, mark);
+    }
+
+    /// Registers a unit of this name.
+    pub fn offer_as(&self, unit: &str, devices: Vec<DeviceOffer>, mark: &str) {
         self.tell(ToCore::RegisterUnit(RegisterUnit {
-            unit: DESK.to_owned(),
+            unit: unit.to_owned(),
             identity: Some(Identity {
                 own: String::new(),
                 mark: mark.to_owned().into(),
@@ -840,7 +858,12 @@ impl Place {
 
     /// A brain that has sent a command, and the connection that got it.
     pub async fn sent(&self) -> Result<(Mind, Side, String), Failure> {
-        let (desk, _) = self.desk().await?;
+        self.sent_with("the-mark-of-the-desk").await
+    }
+
+    /// The same, with a connection of this mark.
+    pub async fn sent_with(&self, mark: &str) -> Result<(Mind, Side, String), Failure> {
+        let (desk, _) = self.desk_with(mark).await?;
         let mind = self.mind().await?;
         let device = mind.device(COMMAND).await?;
         let key = mind.key("a");

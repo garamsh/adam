@@ -20,10 +20,12 @@ pub mod core;
 pub mod files;
 pub mod launcher;
 pub mod mail;
+pub mod pending;
 pub mod place;
 pub mod probe;
 pub mod rules;
 pub mod tools;
+pub mod walls;
 pub mod work;
 
 const LONGEST: Duration = Duration::from_secs(60);
