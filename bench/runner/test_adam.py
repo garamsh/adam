@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -90,11 +91,12 @@ class WatchTest(unittest.TestCase):
         self.folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.folder)
 
-    def watch(self, latest: int) -> str:
+    def watch(self, latest: int, after: float = 0) -> str:
         env = os.environ | {
             "ENDED": str(self.folder / "ended"),
             "MARK": f"mark-of-{self.folder.name}",
             "LATEST": str(latest),
+            "AFTER": str(after),
         }
         words = ["sh", "-c", WATCH]
         done = subprocess.run(
@@ -109,6 +111,17 @@ class WatchTest(unittest.TestCase):
         self.addCleanup(running.kill)
 
         self.assertEqual(self.watch(20), "mark")
+
+    def test_it_says_the_mark_only_after_the_wait(self) -> None:
+        mark = f"mark-of-{self.folder.name}"
+        running = subprocess.Popen(["sh", "-c", "sleep 30; true", mark])
+        self.addCleanup(running.wait)
+        self.addCleanup(running.kill)
+        began = time.monotonic()
+
+        self.assertEqual(self.watch(20, after=2), "mark")
+
+        self.assertGreaterEqual(time.monotonic() - began, 2)
 
     def test_without_the_mark_it_waits_the_time_out(self) -> None:
         self.assertEqual(self.watch(1), "time")

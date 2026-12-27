@@ -22,6 +22,7 @@ from harbor.models.agent.context import AgentContext
 from harbor.models.task.config import MCPServerConfig
 
 from runner.prices import EFFORT, MAX_ANSWER_TOKENS, WINDOW_TOKENS
+from runner.trial import KILL_AFTER_MARK
 
 BINARY = "/opt/claude/claude"
 USER = "agent"
@@ -54,7 +55,8 @@ df --output=size / | tail -n 1
 
 # Run beside the agent, as its user: root in a container may not see which program
 # another user's process runs. It waits until a command of the agent with the mark
-# runs, or the time is up, and then kills the agent's own processes and no others.
+# runs, or the time is up, and then kills the agent's own processes and no others. With
+# the mark it first waits, and does nothing when the agent has ended meanwhile.
 KILL = f"""
 agent() {{ [ "$(readlink "$1/exe")" = {BINARY} ]; }}
 running() {{ for p in /proc/[0-9]*; do agent "$p" && return 0; done; return 1; }}
@@ -80,6 +82,8 @@ while [ "$(date +%s)" -lt "$end" ]; do
     done
     sleep 0.2
 done
+[ "$why" = mark ] && sleep "$AFTER"
+running || exit 0
 for p in /proc/[0-9]*; do agent "$p" && kill -9 "${{p#/proc/}}"; done
 echo "$why"
 """
@@ -242,6 +246,7 @@ class ClaudeCode(BaseAgent):
                 ENDED=ENDED,
                 MARK=self.settings.kill_mark,
                 LATEST=str(self.settings.kill_latest),
+                AFTER=str(KILL_AFTER_MARK),
             )
             code = await running
             context.metadata["killed_at"] = killed or None
