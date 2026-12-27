@@ -1,0 +1,31 @@
+schema_version = "1.1"
+artifacts = [{ source = "/app", exclude = ["node_modules"] }, { source = "/state", service = "toolserver" }]
+
+[task]
+name = "adam-bench/itsdangerous-changelog"
+
+[metadata]
+kind = "tool-server"
+language = "python"
+expert_minutes = 20
+source_url = "https://github.com/pallets/itsdangerous.git"
+source_commit = "672971d66a2ef9f85151e53283113f33d642dabd"
+licence = "BSD-3-Clause"
+
+[agent]
+timeout_sec = 3600
+
+[verifier]
+timeout_sec = 900
+environment_mode = "separate"
+
+[environment]
+build_timeout_sec = 1800
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+allow_internet = true
+[[environment.mcp_servers]]
+name = "tracker"
+transport = "streamable-http"
+url = "http://toolserver:8000/mcp"
