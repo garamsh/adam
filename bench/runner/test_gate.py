@@ -1,20 +1,24 @@
 """Tests of the gate against the fake model."""
 
 import json
+import shutil
+import ssl
 import tempfile
 import threading
 import time
 import unittest
 from collections.abc import Callable
 from pathlib import Path
-from urllib.error import HTTPError
+from unittest import mock
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from runner import RunnerError
+from runner.certs import Authority
 from runner.fake_model import FakeModel, Reply
 from runner.gate import Gate, Upstream
 from runner.ledger import Ledger, RunName
-from runner.prices import HAIKU_5_5, Usd
+from runner.prices import EFFORT, HAIKU_5_5, Usd
 
 MODEL = HAIKU_5_5.model
 RUN = RunName("a")
@@ -78,6 +82,38 @@ class GateTest(unittest.TestCase):
         spent = self.ledger.spent(RUN)
         self.assertEqual(spent.calls, 1)
         self.assertAlmostEqual(spent.cost_usd, (100 * 0.1 + 10 * 0.5) / 1_000_000)
+
+    def test_is_reached_over_tls_by_who_trusts_the_runner(self) -> None:
+        self.start()
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        authority = Authority.make(folder)
+        authority.issue("127.0.0.1", folder / "gate.pem", folder / "gate.key")
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(folder / "gate.pem", folder / "gate.key")
+        self.gate.listen_tls(0, context)
+        assert self.gate.tls
+        port = self.gate.tls.getsockname()[1]
+        url = f"https://127.0.0.1:{port}/{self.gate.open(RUN, DOLLAR)}/v1/messages"
+        body = {"model": MODEL, "max_tokens": 1_000, "messages": [], "stream": False}
+        request = Request(url, json.dumps(body).encode())
+        trusting = ssl.create_default_context(cafile=str(authority.bundle))
+
+        with urlopen(request, timeout=10, context=trusting) as answer:
+            self.assertEqual(answer.status, 200)
+
+        # The server says of the handshake it lost, which is what is asked for here.
+        with (
+            mock.patch.object(self.gate, "handle_error"),
+            self.assertRaises(URLError),
+        ):
+            urlopen(request, timeout=10, context=ssl.create_default_context())
+
+    def test_both_agents_think_with_the_one_effort(self) -> None:
+        self.start()
+        self.call(self.gate.open(RUN, DOLLAR), output_config={"effort": "max"})
+        sent = self.model.requests[0]["output_config"]
+        self.assertEqual(sent, {"effort": EFFORT})
 
     def test_counts_a_streamed_answer_from_its_last_usage(self) -> None:
         self.start()

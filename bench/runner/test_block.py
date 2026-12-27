@@ -7,6 +7,7 @@ import threading
 import unittest
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 from random import Random
 from typing import ClassVar
@@ -363,6 +364,11 @@ class PilotTest(Fixture):
             for task, cost in (("a", 0.001), ("b", 0.002), ("c", 0.009))
         }
         self.assertEqual(pilot.summary(ends).run_limit_usd, 0.02)
+
+    def test_the_agent_that_goes_first_changes_from_task_to_task(self) -> None:
+        executor = self.executor(pilot.PILOT)
+        first = [pair[0].agent for pair in pilot.to_do(executor, KINDS)]
+        self.assertTrue(all(a is not b for a, b in pairwise(first)))
 
     def test_each_task_runs_once_for_each_agent_and_the_summary_counts(self) -> None:
         kinds = {"b": Kind.MEND, "a": Kind.LONG}
