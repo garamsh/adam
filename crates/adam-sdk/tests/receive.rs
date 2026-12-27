@@ -21,6 +21,10 @@ struct Case {
     arguments: serde_json::Value,
     #[serde(default)]
     extra: String,
+    #[serde(default = "once")]
+    repeat: usize,
+    #[serde(default)]
+    content_extra: String,
     #[serde(default = "run")]
     run_id: String,
     #[serde(default = "one")]
@@ -33,6 +37,8 @@ struct Case {
     halted: u64,
     #[serde(default)]
     released: u64,
+    #[serde(default)]
+    released_early: u64,
     #[serde(default = "expires")]
     expires_ns: i64,
     #[serde(default)]
@@ -62,6 +68,9 @@ fn expires() -> i64 {
 fn key() -> String {
     "k-1".to_owned()
 }
+fn once() -> usize {
+    1
+}
 fn sending() -> u32 {
     1
 }
@@ -84,15 +93,17 @@ fn decide(case: Case, packages: &[Arc<Package>]) -> Result<String, Box<dyn Error
         }
         _ => Vec::new(),
     };
-    arguments.extend(unhex(&case.extra)?);
+    arguments.extend(unhex(&case.extra)?.repeat(case.repeat));
     let content = ActionContent {
         device: case.device,
         r#type: case.r#type,
         arguments: arguments.into(),
         observation: case.observation,
     };
+    let mut content = content.encode_to_vec();
+    content.extend(unhex(&case.content_extra)?);
     let act = Act {
-        content: content.encode_to_vec().into(),
+        content: content.into(),
         envelope: Some(Envelope {
             run_id: case.run_id,
             device_number: case.device_number,
@@ -103,6 +114,7 @@ fn decide(case: Case, packages: &[Arc<Package>]) -> Result<String, Box<dyn Error
         }),
     };
     let mut receiver = Receiver::new("run");
+    receiver.release(&[1], case.released_early);
     receiver.add(1, "desk.device", Arc::clone(package), 5);
     receiver.halt(case.halted);
     receiver.release(&[1], case.released);

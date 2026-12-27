@@ -111,6 +111,9 @@ func (p *Package) readMessages(messages protoreflect.MessageDescriptors, find fu
 		for j := range message.Fields().Len() {
 			field := message.Fields().Get(j)
 			if rule, ok := proto.GetExtension(field.Options(), kindv1alpha1.E_Field).(*kindv1alpha1.FieldRule); ok && rule != nil {
+				if err := checkRule(field, rule); err != nil {
+					return fmt.Errorf("%w: %s %v", ErrNotAPackage, field.FullName(), err)
+				}
 				p.Fields[field.FullName()] = rule
 			}
 		}
@@ -140,6 +143,44 @@ func (p *Package) readMessages(messages protoreflect.MessageDescriptors, find fu
 		if err := p.readMessages(message.Messages(), find); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// exactInAFloat is the largest whole number up to which a float holds each one.
+const exactInAFloat = 1 << 53
+
+// checkRule refuses a limit that the receiver's check has no meaning for, so that no kind relies on
+// one that nobody holds.
+func checkRule(field protoreflect.FieldDescriptor, rule *kindv1alpha1.FieldRule) error {
+	number, float, text := false, false, false
+	switch field.Kind() {
+	case protoreflect.StringKind, protoreflect.BytesKind:
+		text = true
+	case protoreflect.FloatKind, protoreflect.DoubleKind:
+		number, float = true, true
+	case protoreflect.BoolKind, protoreflect.EnumKind, protoreflect.MessageKind, protoreflect.GroupKind:
+	default:
+		number = true
+	}
+	low, high := rule.GetMin(), rule.GetMax()
+	switch {
+	case len(rule.ProtoReflect().GetUnknown()) > 0:
+		return errors.New("has a limit that this release does not know")
+	case rule.GetHasRange() && !number:
+		return errors.New("has a range and is no number")
+	case rule.GetHasRange() && low > high:
+		return errors.New("has a range that holds nothing")
+	case rule.GetHasRange() && float && (low < -exactInAFloat || high > exactInAFloat):
+		return errors.New("has a range that a float cannot hold")
+	case !rule.GetHasRange() && (low != 0 || high != 0):
+		return errors.New("has a smallest or largest number without has_range")
+	case (rule.GetMinBytes() != 0 || rule.GetMaxBytes() != 0) && !text:
+		return errors.New("has a length and is neither a string nor bytes")
+	case rule.GetMaxBytes() != 0 && rule.GetMinBytes() > rule.GetMaxBytes():
+		return errors.New("has a length that nothing has")
+	case rule.GetMaxItems() != 0 && !field.IsList() && !field.IsMap():
+		return errors.New("has a number of entries and is neither repeated nor a map")
 	}
 	return nil
 }

@@ -31,6 +31,17 @@ updates:
     ignore:
       - dependency-name: github.com/bufbuild/buf
         versions: [">= 1.75.0, < 1.77.0"]
+  - package-ecosystem: uv
+    directories:
+      - /bench
+    target-branch: dev
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+    groups:
+      python:
+        patterns: ["*"]
   - package-ecosystem: cargo
     directories:
       - /

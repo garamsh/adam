@@ -1,21 +1,22 @@
 //! A session against a core that the test plays by hand.
 
 use std::error::Error;
-use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream as StdUnixStream;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use adam_contract::command::v1alpha1::Start;
-use adam_contract::core::v1alpha1::{ActionContent, EndReason};
+use adam_contract::core::v1alpha1::{ActionContent, EndReason, Outcome};
 use adam_contract::kind::Package;
-use adam_contract::launcher::v1alpha1::{CoreToLauncher, List, core_to_launcher};
 use adam_contract::plugin::v1alpha1::{
-    Act, CoreToPlugin, DeviceOffer, Envelope, Halt, HaltToCore, HaltToPlugin, Hello, Ping,
-    PluginToCore, RegisterUnit, Role, UnitRegistered, Welcome, action_report::Report,
-    core_to_plugin, halt_to_core, halt_to_plugin, plugin_to_core,
+    Act, ActionReport, CoreToPlugin, DeviceOffer, Envelope, Halt, HaltToCore, HaltToPlugin, Hello,
+    Ping, PluginToCore, RegisterUnit, Release, Role, UnitRefused, UnitRegistered, UnitTakenOut,
+    Welcome, WithdrawUnit, action_report::Report, core_to_plugin, halt_to_core, halt_to_plugin,
+    plugin_to_core,
 };
-use adam_sdk::channel::{Receiver, Sender, channel};
-use adam_sdk::descriptors;
+use adam_sdk::channel::{ChannelError, Receiver, Sender, channel};
+use adam_sdk::frame::{FrameError, MAX_FRAME};
 use adam_sdk::session::{CONTRACT, Event, Session, SessionError};
 use prost::Message;
 use tokio::net::UnixStream;
@@ -41,6 +42,43 @@ impl Core {
     async fn halt(&mut self, epoch: u64) -> Result<(), Box<dyn Error>> {
         let message = Some(halt_to_plugin::Message::Halt(Halt { epoch }));
         Ok(self.halt_out.send(&HaltToPlugin { message }).await?)
+    }
+
+    async fn release(
+        &mut self,
+        epoch: u64,
+        device_numbers: Vec<u64>,
+    ) -> Result<(), Box<dyn Error>> {
+        let message = Some(halt_to_plugin::Message::Release(Release {
+            device_numbers,
+            epoch,
+        }));
+        Ok(self.halt_out.send(&HaltToPlugin { message }).await?)
+    }
+
+    async fn registered(&mut self, device_numbers: Vec<u64>) -> Result<(), Box<dyn Error>> {
+        self.say(core_to_plugin::Message::UnitRegistered(UnitRegistered {
+            unit: "desk".to_owned(),
+            device_numbers,
+            epoch: 1,
+        }))
+        .await
+    }
+
+    async fn ping(&mut self, number: u64, now_ns: i64) -> Result<(), Box<dyn Error>> {
+        self.say(core_to_plugin::Message::Ping(Ping { number, now_ns }))
+            .await
+    }
+
+    /// Lets the session answer what the core said and returns the report on the action.
+    async fn answered(&mut self, session: &mut Session) -> Result<Report, Box<dyn Error>> {
+        tokio::select! {
+            event = session.next() => Err(format!("not an answer: {event:?}").into()),
+            message = self.hear() => match message? {
+                plugin_to_core::Message::ActionReport(report) => Ok(report.report.ok_or("empty")?),
+                other => Err(format!("not a report: {other:?}").into()),
+            },
+        }
     }
 }
 
@@ -81,35 +119,53 @@ async fn open(lost_after_ms: u32) -> Result<(Core, Session), Box<dyn Error>> {
     Ok((core, session?))
 }
 
-async fn register(core: &mut Core, session: &mut Session) -> Result<(), Box<dyn Error>> {
+/// Says that the unit desk has devices of these names.
+async fn offer(core: &mut Core, session: &Session, names: &[&str]) -> Result<(), Box<dyn Error>> {
+    let device = |name: &&str| DeviceOffer {
+        name: (*name).to_owned(),
+        kind: session.kind("adam.garam.sh/command/v1alpha1"),
+        ..DeviceOffer::default()
+    };
     let unit = RegisterUnit {
         unit: "desk".to_owned(),
-        devices: vec![DeviceOffer {
-            name: "desk.command".to_owned(),
-            kind: session.kind("adam.garam.sh/command/v1alpha1"),
-            ..DeviceOffer::default()
-        }],
+        devices: names.iter().map(device).collect(),
         ..RegisterUnit::default()
     };
     session.register(unit).await?;
     core.hear().await?;
-    core.say(core_to_plugin::Message::UnitRegistered(UnitRegistered {
-        unit: "desk".to_owned(),
-        device_numbers: vec![7],
-        epoch: 1,
-    }))
-    .await?;
+    Ok(())
+}
+
+/// Makes desk.command the device 7, with the epoch 1.
+async fn register(core: &mut Core, session: &mut Session) -> Result<(), Box<dyn Error>> {
+    offer(core, session, &["desk.command"]).await?;
+    core.registered(vec![7]).await?;
     session.next().await?;
     Ok(())
 }
 
+async fn withdraw(core: &mut Core, session: &Session) -> Result<(), Box<dyn Error>> {
+    let unit = WithdrawUnit {
+        unit: "desk".to_owned(),
+        ..WithdrawUnit::default()
+    };
+    let message = plugin_to_core::Message::WithdrawUnit(unit);
+    session.outbox().send(message).await?;
+    core.hear().await?;
+    Ok(())
+}
+
 fn act(key: &str, epoch: u64) -> core_to_plugin::Message {
+    act_on(7, "desk.command", key, epoch)
+}
+
+fn act_on(device_number: u64, device: &str, key: &str, epoch: u64) -> core_to_plugin::Message {
     let start = Start {
         script: "true".to_owned(),
         ..Start::default()
     };
     let content = ActionContent {
-        device: "desk.command".to_owned(),
+        device: device.to_owned(),
         r#type: "start".to_owned(),
         arguments: start.encode_to_vec().into(),
         observation: 0,
@@ -118,13 +174,31 @@ fn act(key: &str, epoch: u64) -> core_to_plugin::Message {
         content: content.encode_to_vec().into(),
         envelope: Some(Envelope {
             run_id: "run".to_owned(),
-            device_number: 7,
+            device_number,
             epoch,
             expires_ns: i64::MAX,
             repeat_key: key.to_owned(),
             sending: 1,
         }),
     })
+}
+
+fn report(repeat_key: String) -> plugin_to_core::Message {
+    plugin_to_core::Message::ActionReport(ActionReport {
+        repeat_key,
+        ..ActionReport::default()
+    })
+}
+
+async fn action(session: &mut Session) -> Result<String, Box<dyn Error>> {
+    match session.next().await? {
+        Event::Act(action) => Ok(action.repeat_key),
+        other => Err(format!("not an action: {other:?}").into()),
+    }
+}
+
+fn is_gone(report: &Report) -> bool {
+    matches!(report, Report::Ended(end) if end.outcome() == Outcome::Gone)
 }
 
 #[tokio::test]
@@ -166,8 +240,7 @@ async fn a_halt_overtakes_what_was_sent_before_it() -> Result<(), Box<dyn Error>
 async fn a_ping_is_answered_and_sets_the_clock() -> Result<(), Box<dyn Error>> {
     let (mut core, mut session) = open(8000).await?;
     let now_ns = 5_000_000_000_000;
-    core.say(core_to_plugin::Message::Ping(Ping { number: 3, now_ns }))
-        .await?;
+    core.ping(3, now_ns).await?;
     core.halt(2).await?;
     // The halt comes first, so the ping is answered only in the second call.
     assert!(matches!(session.next().await?, Event::Halt { .. }));
@@ -192,29 +265,237 @@ async fn a_core_that_is_silent_or_gone_is_lost() -> Result<(), Box<dyn Error>> {
 }
 
 #[tokio::test]
-async fn open_files_arrive_with_their_message() -> Result<(), Box<dyn Error>> {
-    let (one, two) = UnixStream::pair()?;
-    let (file, other) = StdUnixStream::pair()?;
-    let list = |id| CoreToLauncher {
-        id,
-        request: Some(core_to_launcher::Request::List(List {})),
-    };
-    descriptors::send(&one, &list(1), &[]).await?;
-    descriptors::send(&one, &list(2), &[file.as_fd(), other.as_fd()]).await?;
-    drop((one, file, other));
-
-    let mut reader = descriptors::Reader::default();
-    let mut ids = Vec::new();
-    while let Some(message) = reader.receive::<CoreToLauncher>(&two).await? {
-        ids.push(message.id);
+async fn a_halt_comes_before_what_was_already_read() -> Result<(), Box<dyn Error>> {
+    let (mut core, mut session) = open(8000).await?;
+    register(&mut core, &mut session).await?;
+    for number in 0..60 {
+        core.say(act(&format!("k-{number}"), 1)).await?;
     }
-    assert_eq!(ids, vec![1, 2]);
-    let first = StdUnixStream::from(reader.take_file().ok_or("no file")?);
-    let second = StdUnixStream::from(reader.take_file().ok_or("one file")?);
-    assert!(reader.take_file().is_none());
-    std::io::Write::write_all(&mut &first, b"x")?;
-    let mut byte = [0];
-    std::io::Read::read_exact(&mut &second, &mut byte)?;
-    assert_eq!(&byte, b"x");
+    assert_eq!(action(&mut session).await?, "k-0");
+    core.halt(2).await?;
+    assert!(matches!(session.next().await?, Event::Halt { epoch: 2 }));
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_opening_waits_no_longer_than_it_says() -> Result<(), Box<dyn Error>> {
+    let (main, _core_main) = StdUnixStream::pair()?;
+    let (halt, _core_halt) = StdUnixStream::pair()?;
+    let began = tokio::time::Instant::now();
+    let session = Session::open(main, halt, Hello::default(), Vec::new()).await;
+    assert!(matches!(session, Err(SessionError::CoreLost)));
+    assert_eq!(began.elapsed().as_secs(), 30);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_core_that_does_not_read_holds_up_no_halt_and_is_lost() -> Result<(), Box<dyn Error>> {
+    let (mut core, mut session) = open(500).await?;
+    let outbox = session.outbox();
+    let sent = Arc::new(AtomicU64::new(0));
+    let count = Arc::clone(&sent);
+    let sender = tokio::spawn(async move {
+        loop {
+            if let Err(error) = outbox.send(report("a".repeat(64 * 1024))).await {
+                return error;
+            }
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    // The queue and the socket are full once the sender gets no further.
+    let mut before = u64::MAX;
+    while before != sent.load(Ordering::SeqCst) {
+        before = sent.load(Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    assert!(before > 200);
+
+    core.ping(1, 1).await?;
+    core.halt(2).await?;
+    assert!(matches!(session.next().await?, Event::Halt { epoch: 2 }));
+    let end = tokio::time::timeout(Duration::from_secs(3), session.next()).await?;
+    assert!(matches!(end, Err(SessionError::CoreLost)));
+    let end = tokio::time::timeout(Duration::from_secs(3), sender).await??;
+    assert!(matches!(end, SessionError::CoreLost));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_message_that_is_too_long_is_the_senders_error() -> Result<(), Box<dyn Error>> {
+    let (mut core, session) = open(8000).await?;
+    let sent = session.outbox().send(report("a".repeat(MAX_FRAME))).await;
+    assert!(matches!(
+        sent,
+        Err(SessionError::Channel(ChannelError::Frame(
+            FrameError::TooLong(_)
+        )))
+    ));
+    session.outbox().send(report("k".to_owned())).await?;
+    assert_eq!(core.hear().await?, report("k".to_owned()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_close_sends_what_waits() -> Result<(), Box<dyn Error>> {
+    let (mut core, session) = open(8000).await?;
+    let outbox = session.outbox();
+    for _ in 0..100 {
+        outbox.send(report("k".to_owned())).await?;
+    }
+    session.close().await;
+    for _ in 0..100 {
+        assert_eq!(core.hear().await?, report("k".to_owned()));
+    }
+    let late = outbox.send(report("late".to_owned())).await;
+    assert!(matches!(late, Err(SessionError::CoreLost)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_past_does_not_set_the_clock() -> Result<(), Box<dyn Error>> {
+    let (mut core, mut session) = open(8000).await?;
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    core.ping(1, 2000).await?;
+    let next = tokio::time::timeout(Duration::from_millis(30), session.next());
+    assert!(next.await.is_err());
+    assert!(matches!(
+        core.hear().await?,
+        plugin_to_core::Message::Pong(pong) if pong.number == 1
+    ));
+    assert!(session.clock().now_ns() > 50_000_000);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_ping_keeps_the_core_from_being_lost() -> Result<(), Box<dyn Error>> {
+    let (mut core, mut session) = open(500).await?;
+    let began = tokio::time::Instant::now();
+    let pings = async {
+        for number in 0..8 {
+            core.ping(number, 0).await?;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        // Kept open, so that the silence is what ends the session.
+        std::future::pending::<Result<(), Box<dyn Error>>>().await
+    };
+    tokio::select! {
+        done = pings => done?,
+        event = session.next() => assert!(matches!(event, Err(SessionError::CoreLost))),
+    }
+    assert!(began.elapsed() > Duration::from_millis(800));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_release_ends_what_has_not_started() -> Result<(), Box<dyn Error>> {
+    let (mut core, mut session) = open(8000).await?;
+    register(&mut core, &mut session).await?;
+    core.release(2, vec![7]).await?;
+    assert!(matches!(
+        session.next().await?,
+        Event::Release { epoch: 2, .. }
+    ));
+    core.say(act("old", 1)).await?;
+    let report = core.answered(&mut session).await?;
+    assert!(matches!(report, Report::NotStarted(_)));
+    core.say(act("new", 2)).await?;
+    assert_eq!(action(&mut session).await?, "new");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_release_may_overtake_the_registration() -> Result<(), Box<dyn Error>> {
+    let (mut core, mut session) = open(8000).await?;
+    offer(&mut core, &session, &["desk.command"]).await?;
+    core.registered(vec![7]).await?;
+    core.release(2, vec![7]).await?;
+    assert!(matches!(session.next().await?, Event::Release { .. }));
+    assert!(matches!(session.next().await?, Event::Message(_)));
+    core.say(act("old", 1)).await?;
+    let report = core.answered(&mut session).await?;
+    assert!(matches!(report, Report::NotStarted(_)));
+    core.say(act("new", 2)).await?;
+    assert_eq!(action(&mut session).await?, "new");
+    Ok(())
+}
+
+#[tokio::test]
+async fn numbers_die_with_the_registration() -> Result<(), Box<dyn Error>> {
+    for end in ["taken out", "registered again", "withdrawn"] {
+        let (mut core, mut session) = open(8000).await?;
+        register(&mut core, &mut session).await?;
+        core.say(act("before", 1)).await?;
+        assert_eq!(action(&mut session).await?, "before");
+        match end {
+            "taken out" => {
+                let unit = "desk".to_owned();
+                let message = core_to_plugin::Message::UnitTakenOut(UnitTakenOut { unit });
+                core.say(message).await?;
+                session.next().await?;
+            }
+            "registered again" => {
+                offer(&mut core, &session, &["desk.command"]).await?;
+                core.registered(vec![8]).await?;
+                session.next().await?;
+                core.say(act_on(8, "desk.command", "new", 1)).await?;
+                assert_eq!(action(&mut session).await?, "new");
+            }
+            _ => withdraw(&mut core, &session).await?,
+        }
+        core.say(act("after", 1)).await?;
+        assert!(is_gone(&core.answered(&mut session).await?), "{end}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn answers_belong_to_the_registrations_in_their_order() -> Result<(), Box<dyn Error>> {
+    let (mut core, mut session) = open(8000).await?;
+    let names = ["desk.command", "desk.other", "desk.third"];
+    offer(&mut core, &session, &names[..1]).await?;
+    offer(&mut core, &session, &names).await?;
+    offer(&mut core, &session, &names[..2]).await?;
+    core.registered(vec![7]).await?;
+    session.next().await?;
+    core.say(core_to_plugin::Message::UnitRefused(UnitRefused {
+        unit: "desk".to_owned(),
+        ..UnitRefused::default()
+    }))
+    .await?;
+    session.next().await?;
+    core.registered(vec![8, 9]).await?;
+    session.next().await?;
+    core.say(act_on(9, "desk.other", "k", 1)).await?;
+    assert_eq!(action(&mut session).await?, "k");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_registration_withdrawn_before_its_answer_has_no_numbers() -> Result<(), Box<dyn Error>> {
+    let (mut core, mut session) = open(8000).await?;
+    offer(&mut core, &session, &["desk.command"]).await?;
+    withdraw(&mut core, &session).await?;
+    core.registered(vec![7]).await?;
+    session.next().await?;
+    core.say(act("k", 1)).await?;
+    assert!(is_gone(&core.answered(&mut session).await?));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_registration_that_does_not_fit_the_offer_ends_the_session() -> Result<(), Box<dyn Error>>
+{
+    for (names, numbers) in [
+        (vec!["desk.command"], vec![]),
+        (vec!["desk.command"], vec![7, 8]),
+        (vec![], vec![]),
+    ] {
+        let (mut core, mut session) = open(8000).await?;
+        if !names.is_empty() {
+            offer(&mut core, &session, &names).await?;
+        }
+        core.registered(numbers).await?;
+        assert!(matches!(session.next().await, Err(SessionError::Broken(_))));
+    }
     Ok(())
 }

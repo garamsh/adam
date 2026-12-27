@@ -6,10 +6,12 @@ use std::sync::Arc;
 use adam_contract::core::v1alpha1::{ActionContent, End, EndReason, Outcome};
 use adam_contract::kind::{FieldRule, Package};
 use adam_contract::plugin::v1alpha1::{Act, ActionReport, NotStarted, action_report::Report};
-use adam_contract::unknown::unknown_parts;
+use adam_contract::unknown::unknown_in;
 use bytes::Bytes;
 use prost::Message;
 use prost_reflect::{DynamicMessage, ReflectMessage, Value};
+
+use crate::scan::scan;
 
 /// An action that passed the check.
 #[derive(Clone, Debug)]
@@ -43,6 +45,9 @@ pub struct Receiver {
     run_id: String,
     halted: u64,
     devices: HashMap<u64, Device>,
+    /// Epochs of releases that came before the number they name, since the two sockets have no order
+    /// between them.
+    released: HashMap<u64, u64>,
 }
 
 impl Receiver {
@@ -59,7 +64,7 @@ impl Receiver {
         let device = Device {
             name: name.into(),
             package,
-            released: epoch,
+            released: epoch.max(self.released.remove(&number).unwrap_or(0)),
         };
         self.devices.insert(number, device);
     }
@@ -79,9 +84,11 @@ impl Receiver {
     /// The holder of these devices is gone.
     pub fn release(&mut self, numbers: &[u64], epoch: u64) {
         for number in numbers {
-            if let Some(device) = self.devices.get_mut(number) {
-                device.released = device.released.max(epoch);
-            }
+            let released = match self.devices.get_mut(number) {
+                Some(device) => &mut device.released,
+                None => self.released.entry(*number).or_default(),
+            };
+            *released = epoch.max(*released);
         }
     }
 
@@ -147,18 +154,15 @@ impl Receiver {
         if action.rule.needs_observation && content.observation == 0 {
             return Err(invalid("the action names no observation"));
         }
-        match unknown_parts(&action.arguments, &content.arguments) {
-            Err(_) => return Err(invalid("the arguments cannot be read")),
-            Ok(unknown) => {
-                if let Some(field) = unknown.first() {
-                    return Err(invalid(&format!(
-                        "the arguments hold what the kind does not know: {field}"
-                    )));
-                }
-            }
-        }
+        scan(&device.package, &action.arguments, &content.arguments)
+            .map_err(|problem| invalid(&problem))?;
         let arguments = DynamicMessage::decode(action.arguments.clone(), content.arguments.clone())
             .map_err(|_| invalid("the arguments cannot be read"))?;
+        if let Some(part) = unknown_in(&arguments).first() {
+            return Err(invalid(&format!(
+                "the arguments hold what the kind does not know: {part}"
+            )));
+        }
         check_message(&device.package, &arguments).map_err(|problem| invalid(&problem))?;
         Ok(Action {
             repeat_key: envelope.repeat_key.clone(),
@@ -205,8 +209,10 @@ fn check_message(package: &Package, message: &DynamicMessage) -> Result<(), Stri
             if rule.required && !set {
                 return Err(format!("the field {} is missing", field.name()));
             }
-            if let Some(value) = &value {
-                check_value(rule, value)
+            // A number that nobody sent and that cannot say so is 0 for the connection.
+            let zero = value.is_none() && rule.has_range && !field.supports_presence();
+            if value.is_some() || zero {
+                check_value(rule, &message.get_field(&field))
                     .map_err(|problem| format!("the field {} {problem}", field.name()))?;
             }
         }
@@ -233,40 +239,57 @@ fn check_message(package: &Package, message: &DynamicMessage) -> Result<(), Stri
 }
 
 fn check_value(rule: &FieldRule, value: &Value) -> Result<(), &'static str> {
-    let length = match value {
-        Value::String(text) => Some(text.len()),
-        Value::Bytes(bytes) => Some(bytes.len()),
-        _ => None,
-    };
-    if let Some(length) = length.and_then(|length| u64::try_from(length).ok()) {
-        if rule.required && length == 0 {
-            return Err("is empty");
-        }
-        if length < rule.min_bytes {
-            return Err("is too short");
-        }
-        if rule.max_bytes != 0 && length > rule.max_bytes {
-            return Err("is too long");
-        }
+    let most = usize::try_from(rule.max_items).unwrap_or(usize::MAX);
+    let too_many = |entries: usize| most != 0 && entries > most;
+    match value {
+        Value::List(items) if too_many(items.len()) => Err("has too many entries"),
+        Value::Map(entries) if too_many(entries.len()) => Err("has too many entries"),
+        Value::List(items) => items.iter().try_for_each(|item| check_one(rule, item)),
+        Value::String(text) if rule.required && text.is_empty() => Err("is empty"),
+        Value::Bytes(bytes) if rule.required && bytes.is_empty() => Err("is empty"),
+        _ => check_one(rule, value),
     }
-    let number = match value {
-        Value::I32(number) | Value::EnumNumber(number) => Some(i64::from(*number)),
-        Value::U32(number) => Some(i64::from(*number)),
-        Value::I64(number) => Some(*number),
-        Value::U64(number) => Some(i64::try_from(*number).unwrap_or(i64::MAX)),
-        _ => None,
+}
+
+fn check_one(rule: &FieldRule, value: &Value) -> Result<(), &'static str> {
+    let in_range = match value {
+        Value::String(text) => return check_length(rule, text.len()),
+        Value::Bytes(bytes) => return check_length(rule, bytes.len()),
+        Value::I32(number) => holds(rule, (*number).into()),
+        Value::U32(number) => holds(rule, (*number).into()),
+        Value::I64(number) => holds(rule, (*number).into()),
+        Value::U64(number) => holds(rule, (*number).into()),
+        Value::F32(number) => holds_float(rule, (*number).into()),
+        Value::F64(number) => holds_float(rule, *number),
+        // No range is on these: the package would have been refused.
+        Value::Bool(_)
+        | Value::EnumNumber(_)
+        | Value::Message(_)
+        | Value::List(_)
+        | Value::Map(_) => true,
     };
-    if rule.has_range && number.is_some_and(|n| n < rule.min || n > rule.max) {
+    if rule.has_range && !in_range {
         return Err("is out of range");
     }
-    let items = match value {
-        Value::List(items) => Some(items.len()),
-        Value::Map(entries) => Some(entries.len()),
-        _ => None,
-    };
-    let most = usize::try_from(rule.max_items).unwrap_or(usize::MAX);
-    if most != 0 && items.is_some_and(|items| items > most) {
-        return Err("has too many entries");
+    Ok(())
+}
+
+fn holds(rule: &FieldRule, number: i128) -> bool {
+    (i128::from(rule.min)..=i128::from(rule.max)).contains(&number)
+}
+
+/// False for NaN. The bounds are exact, since a package with others is refused.
+fn holds_float(rule: &FieldRule, number: f64) -> bool {
+    (rule.min as f64..=rule.max as f64).contains(&number)
+}
+
+fn check_length(rule: &FieldRule, length: usize) -> Result<(), &'static str> {
+    let length = u64::try_from(length).unwrap_or(u64::MAX);
+    if length < rule.min_bytes {
+        return Err("is too short");
+    }
+    if rule.max_bytes != 0 && length > rule.max_bytes {
+        return Err("is too long");
     }
     Ok(())
 }

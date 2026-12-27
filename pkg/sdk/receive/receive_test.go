@@ -1,6 +1,7 @@
 package receive_test
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"os"
@@ -19,28 +20,31 @@ import (
 )
 
 type testCase struct {
-	Name         string
-	Kind         string
-	Type         string
-	Arguments    json.RawMessage
-	Extra        string
-	RunID        string `json:"run_id"`
-	DeviceNumber uint64 `json:"device_number"`
-	Device       string
-	Epoch        uint64
-	Halted       uint64
-	Released     uint64
-	ExpiresNs    int64 `json:"expires_ns"`
-	Observation  uint64
-	RepeatKey    string `json:"repeat_key"`
-	Sending      uint32
-	Want         string
+	Name          string
+	Kind          string
+	Type          string
+	Arguments     json.RawMessage
+	Extra         string
+	Repeat        int
+	ContentExtra  string `json:"content_extra"`
+	RunID         string `json:"run_id"`
+	DeviceNumber  uint64 `json:"device_number"`
+	Device        string
+	Epoch         uint64
+	Halted        uint64
+	Released      uint64
+	ReleasedEarly uint64 `json:"released_early"`
+	ExpiresNs     int64  `json:"expires_ns"`
+	Observation   uint64
+	RepeatKey     string `json:"repeat_key"`
+	Sending       uint32
+	Want          string
 }
 
 // UnmarshalJSON fills in what a case leaves out, as testdata/README.md says.
 func (c *testCase) UnmarshalJSON(data []byte) error {
 	type plain testCase
-	p := plain{RunID: "run", DeviceNumber: 1, Device: "desk.device", Epoch: 5, ExpiresNs: 2000, RepeatKey: "k-1", Sending: 1}
+	p := plain{RunID: "run", DeviceNumber: 1, Device: "desk.device", Epoch: 5, ExpiresNs: 2000, RepeatKey: "k-1", Sending: 1, Repeat: 1}
 	if err := json.Unmarshal(data, &p); err != nil {
 		return err
 	}
@@ -68,8 +72,8 @@ func TestCheck_DecidesAsTheFileSays(t *testing.T) {
 			k := kinds[tt.Kind]
 			require.NotNil(t, k)
 			var arguments []byte
-			if string(tt.Arguments) != "null" {
-				message := dynamicpb.NewMessage(k.Actions[tt.Type].Arguments)
+			if action, ok := k.Actions[tt.Type]; ok {
+				message := dynamicpb.NewMessage(action.Arguments)
 				require.NoError(t, protojson.Unmarshal(tt.Arguments, message))
 				arguments, err = proto.Marshal(message)
 				require.NoError(t, err)
@@ -77,11 +81,16 @@ func TestCheck_DecidesAsTheFileSays(t *testing.T) {
 			extra, err := hex.DecodeString(tt.Extra)
 			require.NoError(t, err)
 			content, err := proto.Marshal(&corev1alpha1.ActionContent{
-				Device: tt.Device, Type: tt.Type, Arguments: append(arguments, extra...), Observation: tt.Observation,
+				Device: tt.Device, Type: tt.Type, Arguments: append(arguments, bytes.Repeat(extra, tt.Repeat)...), Observation: tt.Observation,
 			})
 			require.NoError(t, err)
 
+			extra, err = hex.DecodeString(tt.ContentExtra)
+			require.NoError(t, err)
+			content = append(content, extra...)
+
 			r := receive.New("run")
+			r.Release([]uint64{1}, tt.ReleasedEarly)
 			r.Add(1, "desk.device", k, 5)
 			r.Halt(tt.Halted)
 			r.Release([]uint64{1}, tt.Released)

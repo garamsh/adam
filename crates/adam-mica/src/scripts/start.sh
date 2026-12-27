@@ -1,11 +1,27 @@
-# start <command folder> <supervisor> <what the supervisor takes after the folder>...
-d=$1 supervisor=$2
-shift 2
+# start <state folder> <mark> <command folder> <supervisor> <working folder> <most output> <shell>
+# <script> [name=value]...
+# A script's `pkill -f` must not end this between the folder and the supervisor.
+trap '' TERM INT HUP
+check_mark "$1" "$2"
+d=$3 supervisor=$4 folder=$5 max=$6 shell=$7 script=$8
+shift 8
 mkdir -p "${d%/*}" 2>/dev/null
 if ! mkdir "$d" 2>/dev/null; then
     if [ -d "$d" ]; then echo exists; else echo noroom; fi
     exit 0
 fi
+# The command's text goes to files: a supervisor that held it in its own arguments would be ended
+# by the `pkill -f` a script aims at its own processes.
+(
+    umask 077
+    printf '%s' "$script" >"$d/script" || exit 1
+    n=0
+    for variable; do
+        n=$((n + 1))
+        printf '%s' "$variable" >"$d/env.$n" || exit 1
+    done
+) || { rm -f "$d/script" "$d"/env.*; echo noroom; exit 0; }
 sync "$d" "${d%/*}"
-setsid -f sh -c "$supervisor" adam-supervisor "$d" "$@" </dev/null >/dev/null 2>&1
+setsid -f sh -c "$supervisor" adam-supervisor "$d" "$folder" "$max" "$shell" \
+    </dev/null >/dev/null 2>&1
 echo started

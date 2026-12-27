@@ -1,7 +1,8 @@
-# supervisor <command folder> <working folder> <most output> <shell> <script> [name=value]...
+# supervisor <command folder> <working folder> <most output> <shell>
 # Runs in a session of its own, holding nothing of the exec that started it.
-d=$1 folder=$2 max=$3 shell=$4 script=$5
-shift 5
+d=$1 folder=$2 max=$3 shell=$4
+# Only the command is to end by these; it gets them back below.
+trap '' TERM INT HUP
 started=$(sed 's/.*) //' "/proc/$$/stat" | cut -d' ' -f20)
 read -r boot </proc/sys/kernel/random/boot_id
 printf '%s %s %s\n' "$$" "$started" "$boot" >"$d/supervisor.tmp" &&
@@ -11,6 +12,7 @@ ln -sT supervisor "$d/start" 2>/dev/null || exit 0
 sync "$d"
 report() {
     printf '%s\n' "$*" >"$d/status.tmp" && sync "$d/status.tmp" && mv "$d/status.tmp" "$d/status"
+    rm -f "$d/script" "$d"/env.*
     sync "$d"
     exit 0
 }
@@ -23,14 +25,24 @@ cd -- "$folder" 2>/dev/null || report folder
 } <"$d/pipe" &
 # A shell ignores INT and QUIT in what it starts in the background. What setsid itself says goes to
 # a file of its own: it speaks when a signal ended the command.
-inner='d=$1 shell=$2 script=$3
-shift 3
+inner='d=$1 shell=$2
 exec 2>&1
-printf "%s\n" "$$" >"$d/pgid.tmp" && mv "$d/pgid.tmp" "$d/pgid" || exit 126
+began=$(sed "s/.*) //" "/proc/$$/stat" | cut -d" " -f20)
+read -r boot </proc/sys/kernel/random/boot_id
+printf "%s %s %s\n" "$$" "$began" "$boot" >"$d/pgid.tmp" && mv "$d/pgid.tmp" "$d/pgid" || exit 126
 [ ! -e "$d/stop" ] || kill -s TERM "$$"
-exec env -- "$@" "$shell" -c "$script"'
-env --default-signal=INT,QUIT setsid -f -w "$shell" -c "$inner" adam-command "$d" "$shell" \
-    "$script" "$@" </dev/null >"$d/pipe" 2>"$d/setsid" &
+script=$(cat "$d/script" && echo .) || exit 126
+set --
+n=1
+while [ -e "$d/env.$n" ]; do
+    variable=$(cat "$d/env.$n" && echo .) || exit 126
+    set -- "$@" "${variable%.}"
+    n=$((n + 1))
+done
+rm -f "$d/script" "$d"/env.*
+exec env -- "$@" "$shell" -c "${script%.}"'
+env --default-signal=INT,QUIT,TERM,HUP setsid -f -w "$shell" -c "$inner" adam-command "$d" \
+    "$shell" </dev/null >"$d/pipe" 2>"$d/setsid" &
 wait "$!"
 code=$?
 how=exit
@@ -41,9 +53,14 @@ while [ ! -e "$d/dropped" ] && [ "$waited" -lt 20 ]; do
     sleep 0.05
     waited=$((waited + 1))
 done
-dropped=0
-[ ! -e "$d/dropped" ] || read -r dropped <"$d/dropped"
 bytes=$(stat -c %s "$d/out")
+dropped=0
+if [ -e "$d/dropped" ]; then
+    read -r dropped <"$d/dropped"
+elif [ "$bytes" -ge "$max" ]; then
+    # Who holds the output open may have written past the most; how much is not known.
+    dropped=1
+fi
 stop=-
 [ ! -e "$d/stop" ] || read -r stop <"$d/stop"
 rm -f "$d/pipe" "$d/setsid"

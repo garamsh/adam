@@ -95,20 +95,27 @@ enum DeliveryClass {
   DELIVERY_CLASS_LOG = 3;
 }
 
-// A limit on one field of an action. A field without a rule is only checked to be known.
+// A limit on one field of an action. A field without a rule is only checked to be known. A package with
+// a limit that its field cannot have, or that the reader does not know, is refused: a limit that nobody
+// holds would be trusted. An action's arguments have at most 65,536 fields and entries in all, and at
+// most 64 messages inside each other.
 message FieldRule {
   // The field, or one member of the oneof it is in, has to be set and not empty.
   bool required = 1;
-  // Longest string or bytes, in bytes. 0: no limit but the frame's.
+  // Longest string or bytes, in bytes. 0: no limit but the frame's. Holds for each entry of a
+  // repeated field.
   uint64 max_bytes = 2;
   // Smallest number, when `has_range` is set.
   int64 min = 3;
   // Largest number, when `has_range` is set.
   int64 max = 4;
-  // `min` and `max` hold.
+  // `min` and `max` hold, for a field of whole numbers or floats, and for each entry of a repeated one.
+  // NaN is in no range, and a bound of a float is at most 2^53 from 0. A number that was not sent and
+  // that cannot say so is 0, which has to be in the range too.
   bool has_range = 5;
   // Most entries of a repeated field or a map. 0: no limit but the frame's.
   uint32 max_items = 6;
-  // Shortest string or bytes, in bytes, when the field is set.
+  // Shortest string or bytes, in bytes, when the field is set. Holds for each entry of a repeated
+  // field.
   uint64 min_bytes = 7;
 }

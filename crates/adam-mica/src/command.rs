@@ -52,6 +52,10 @@ pub enum Error {
     /// The arguments break the kind's rules; nothing was done.
     #[error("{0}")]
     Invalid(&'static str),
+    /// The memory on this computer is not the one that was registered: it was made anew, or
+    /// another computer took its place. Nothing was done.
+    #[error("another computer is there now")]
+    Changed,
     /// The computer gave no answer. What was asked for may have happened.
     #[error(transparent)]
     Api(#[from] ApiError),
@@ -95,6 +99,8 @@ pub enum Cancelled {
     Signalled,
     /// It had ended before.
     Ended,
+    /// Nothing of it is left to signal, and nobody wrote down its end.
+    Unseen,
 }
 
 /// How a `start` came to its end.
@@ -290,6 +296,8 @@ impl Computer {
         let variables = variables(&start.environment)?;
         let max = MAX_OUTPUT_BYTES.to_string();
         let mut arguments = vec![
+            self.state.as_str(),
+            self.mark(),
             folder.as_str(),
             concat!(
                 include_str!("scripts/alive.sh"),
@@ -301,10 +309,13 @@ impl Computer {
             &start.script,
         ];
         arguments.extend(variables.iter().map(String::as_str));
-        let said = self
-            .script(include_str!("scripts/start.sh"), &arguments)
-            .await?;
+        let script = concat!(
+            include_str!("scripts/mark.sh"),
+            include_str!("scripts/start.sh")
+        );
+        let said = self.script(script, &arguments).await?;
         match said.trim() {
+            "changed" => Err(Error::Changed),
             "started" => Ok(Started::Started),
             "exists" => Ok(Started::Repeated),
             "noroom" => Ok(Started::NoRoom),
@@ -349,11 +360,14 @@ impl Computer {
     pub async fn ask(&self, sending: Sending<'_>) -> Result<Open, Error> {
         let folder = self.command(sending)?;
         let script = concat!(
+            include_str!("scripts/mark.sh"),
             include_str!("scripts/alive.sh"),
             include_str!("scripts/ask.sh")
         );
-        let said = self.script(script, &[&folder]).await?;
+        let arguments = [self.state.as_str(), self.mark(), folder.as_str()];
+        let said = self.script(script, &arguments).await?;
         match said.trim() {
+            "changed" => Err(Error::Changed),
             "not-started" => Ok(Open::NotStarted),
             "running" => Ok(Open::Running),
             "unknown" => Ok(Open::Unknown),
@@ -414,31 +428,43 @@ impl Computer {
     pub async fn cancel(&self, sending: Sending<'_>, why: Stop) -> Result<Cancelled, Error> {
         self.command(sending)?;
         let name = format!("{}.{}", sending.key, sending.number);
-        let said = self.stop(why, &[&name]).await?;
+        let said = self.stop(why, &[name]).await?;
         match said.trim() {
             "never" => Ok(Cancelled::Never),
             "signalled" => Ok(Cancelled::Signalled),
             "ended" => Ok(Cancelled::Ended),
+            "unseen" => Ok(Cancelled::Unseen),
             _ => Err(ApiError::Broken(format!("a cancel said {said:?}")).into()),
         }
     }
 
-    /// Stops every command the computer holds. A `start` that is still on its way is not among
-    /// them: cancel it by its sending.
-    pub async fn halt(&self) -> Result<(), Error> {
-        self.stop(Stop::Halt, &[]).await?;
+    /// Stops these sendings, all in one `exec`. The caller names them: every command that runs
+    /// for its body, and none of another body's on the same computer.
+    pub async fn halt(&self, sendings: &[Sending<'_>]) -> Result<(), Error> {
+        let mut names = Vec::with_capacity(sendings.len());
+        for sending in sendings {
+            self.command(*sending)?;
+            names.push(format!("{}.{}", sending.key, sending.number));
+        }
+        if !names.is_empty() {
+            self.stop(Stop::Halt, &names).await?;
+        }
         Ok(())
     }
 
-    async fn stop(&self, why: Stop, name: &[&str]) -> Result<String, ApiError> {
-        let root = self.commands();
-        let mut arguments = vec![why.word(), root.as_str()];
-        arguments.extend(name);
+    async fn stop(&self, why: Stop, names: &[String]) -> Result<String, Error> {
+        let mut arguments = vec![why.word(), self.state.as_str(), self.mark()];
+        arguments.extend(names.iter().map(String::as_str));
         let script = concat!(
+            include_str!("scripts/mark.sh"),
             include_str!("scripts/alive.sh"),
             include_str!("scripts/stop.sh")
         );
-        self.script(script, &arguments).await
+        let said = self.script(script, &arguments).await?;
+        if said.trim() == "changed" {
+            return Err(Error::Changed);
+        }
+        Ok(said)
     }
 
     /// The action `signal`. The inner result is the action's end.

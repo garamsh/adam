@@ -1,28 +1,37 @@
 //! A plugin's side of the two sockets: hello, heartbeat, halt, and the receiver's check of every
 //! action. The plugin calls [`Session::next`] in the loop that does its work.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::os::unix::net::UnixStream as StdUnixStream;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use adam_contract::core::v1alpha1::KindVersion;
 use adam_contract::kind::Package;
 use adam_contract::plugin::v1alpha1::{
-    CoreToPlugin, HaltDone, HaltToCore, HaltToPlugin, Hello, PluginToCore, Pong, RegisterUnit,
-    RequestHalt, UnitRegistered, Welcome, core_to_plugin, halt_to_core, halt_to_plugin,
-    plugin_to_core,
+    CoreToPlugin, DeviceOffer, HaltDone, HaltToCore, HaltToPlugin, Hello, PluginToCore, Pong,
+    RegisterUnit, RequestHalt, UnitRegistered, Welcome, core_to_plugin, halt_to_core,
+    halt_to_plugin, plugin_to_core,
 };
 use tokio::net::UnixStream;
-use tokio::sync::mpsc;
-use tokio::time::Instant;
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, timeout};
 
-use crate::channel::{self, ChannelError, Receiver as Incoming, Sender};
+use crate::channel::{self, ChannelError, Ready, Receiver as Incoming, Sender};
+use crate::frame;
 use crate::receive::{Action, Receiver};
 
 /// The name of the contract this release speaks.
 pub const CONTRACT: &str = "adam.plugin.v1alpha1";
+
+/// How long the core has for its answer to a hello.
+const WELCOME_WITHIN: Duration = Duration::from_secs(30);
+/// How long [`Session::close`] waits until the core has read what was sent.
+const CLOSE_WITHIN: Duration = Duration::from_secs(1);
+/// Most messages that wait for the core to read them.
+const QUEUE: usize = 256;
 
 /// Why a session ended.
 #[derive(Debug, thiserror::Error)]
@@ -63,6 +72,11 @@ impl Clock {
         }
     }
 
+    /// A time that was told late is in the past, so the clock never goes back.
+    fn hear(&mut self, told_ns: i64) {
+        *self = Self::new(told_ns.max(self.now_ns()));
+    }
+
     /// The time now.
     pub fn now_ns(&self) -> i64 {
         let since = i64::try_from(self.at.elapsed().as_nanos()).unwrap_or(i64::MAX);
@@ -70,20 +84,78 @@ impl Clock {
     }
 }
 
+/// The units as this side has told the core of them.
+#[derive(Debug, Default)]
+struct Units {
+    /// The registrations that the core has not answered, oldest first.
+    offered: HashMap<String, VecDeque<Offer>>,
+    /// The numbers of the units that are registered.
+    numbers: HashMap<String, Vec<u64>>,
+    /// Numbers of withdrawn units that the receiver still takes for alive.
+    dead: Vec<u64>,
+}
+
+#[derive(Debug)]
+struct Offer {
+    devices: Vec<DeviceOffer>,
+    withdrawn: bool,
+}
+
+impl Units {
+    fn sent(&mut self, message: &plugin_to_core::Message) {
+        match message {
+            plugin_to_core::Message::RegisterUnit(unit) => {
+                let offers = self.offered.entry(unit.unit.clone()).or_default();
+                offers.push_back(Offer {
+                    devices: unit.devices.clone(),
+                    withdrawn: false,
+                });
+            }
+            plugin_to_core::Message::WithdrawUnit(unit) => {
+                self.dead
+                    .extend(self.numbers.remove(&unit.unit).unwrap_or_default());
+                for offer in self.offered.entry(unit.unit.clone()).or_default() {
+                    offer.withdrawn = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn answered(&mut self, unit: &str) -> Option<Offer> {
+        self.offered.get_mut(unit)?.pop_front()
+    }
+}
+
 /// Sends to the core from anywhere in the plugin.
 #[derive(Clone, Debug)]
-pub struct Outbox(mpsc::Sender<PluginToCore>);
+pub struct Outbox {
+    queue: mpsc::Sender<PluginToCore>,
+    units: Arc<Mutex<Units>>,
+}
 
 impl Outbox {
-    /// Sends one message. Waits while the core does not read.
+    /// Sends one message. Waits while many wait before it, and fails when the core has read nothing
+    /// for as long as makes it lost. No halt is seen in the meantime, so a plugin that sends much
+    /// does it in another task than [`Session::next`].
     pub async fn send(&self, message: plugin_to_core::Message) -> Result<(), SessionError> {
         let message = PluginToCore {
             message: Some(message),
         };
-        self.0
-            .send(message)
-            .await
-            .map_err(|_| SessionError::CoreLost)
+        frame::check_length(&message).map_err(ChannelError::from)?;
+        let room = self.queue.reserve().await;
+        let room = room.map_err(|_| SessionError::CoreLost)?;
+        // Held until the message is in the queue, so that the units are noted in the order sent.
+        let mut units = self.units();
+        if let Some(message) = &message.message {
+            units.sent(message);
+        }
+        room.send(message);
+        Ok(())
+    }
+
+    fn units(&self) -> MutexGuard<'_, Units> {
+        self.units.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -120,12 +192,14 @@ pub struct Session {
     halt_out: Sender<HaltToCore>,
     receiver: Receiver,
     packages: HashMap<String, Arc<Package>>,
-    offered: HashMap<String, RegisterUnit>,
-    numbers: HashMap<String, Vec<u64>>,
+    /// Taken from the core and not looked at yet, with the room for its answer.
+    pending: Option<Taken>,
+    closing: oneshot::Sender<()>,
+    writer: JoinHandle<()>,
 }
 
 impl Session {
-    /// Says hello and waits for the welcome. `packages` are the kinds of `hello`.
+    /// Says hello and waits for the welcome, at most 30 s. `packages` are the kinds of `hello`.
     pub async fn open(
         main: StdUnixStream,
         halt: StdUnixStream,
@@ -137,43 +211,31 @@ impl Session {
         let (mut sender, mut incoming) =
             channel::channel::<PluginToCore, CoreToPlugin>(UnixStream::from_std(main)?);
         let (halt_out, halts) = channel::channel(UnixStream::from_std(halt)?);
-        sender
-            .send(&PluginToCore {
-                message: Some(plugin_to_core::Message::Hello(hello)),
-            })
-            .await?;
-        let first = incoming.receive().await?.ok_or(SessionError::CoreLost)?;
-        let welcome = match first.message {
-            Some(core_to_plugin::Message::Welcome(welcome)) => welcome,
-            Some(core_to_plugin::Message::HelloRefused(refused)) => {
-                return Err(SessionError::Refused(refused.reason));
-            }
-            _ => return Err(SessionError::Broken("the first message is not a welcome")),
-        };
+        let welcome = timeout(WELCOME_WITHIN, greet(&mut sender, &mut incoming, hello));
+        let welcome = welcome.await.map_err(|_| SessionError::CoreLost)??;
         // Written by a task of its own, so that a core that does not read holds up no reading here.
-        let (outbox, mut queue) = mpsc::channel::<PluginToCore>(256);
-        tokio::spawn(async move {
-            while let Some(message) = queue.recv().await {
-                if sender.send(&message).await.is_err() {
-                    break;
-                }
-            }
-        });
+        let (queue, waiting) = mpsc::channel(QUEUE);
+        let (closing, closed) = oneshot::channel();
+        let writer = tokio::spawn(write(sender, waiting, closed, lost_after(&welcome)));
         Ok(Self {
             clock: Clock::new(welcome.now_ns),
             last_ping: Instant::now(),
             receiver: Receiver::new(welcome.run_id.clone()),
             welcome,
             incoming,
-            outbox: Outbox(outbox),
+            outbox: Outbox {
+                queue,
+                units: Arc::default(),
+            },
             halts,
             halt_out,
             packages: packages
                 .into_iter()
                 .map(|package| (package.version.name.clone(), Arc::new(package)))
                 .collect(),
-            offered: HashMap::new(),
-            numbers: HashMap::new(),
+            pending: None,
+            closing,
+            writer,
         })
     }
 
@@ -197,9 +259,16 @@ impl Session {
         self.packages.get(name).map(|p| p.version.clone())
     }
 
+    /// Sends what waits, for at most a second, and closes the sockets.
+    pub async fn close(self) {
+        drop(self.pending);
+        // An error says that the writer has ended already.
+        let _ = self.closing.send(());
+        let _ = timeout(CLOSE_WITHIN, self.writer).await;
+    }
+
     /// Registers a unit. The answer comes as an [`Event::Message`].
-    pub async fn register(&mut self, unit: RegisterUnit) -> Result<(), SessionError> {
-        self.offered.insert(unit.unit.clone(), unit.clone());
+    pub async fn register(&self, unit: RegisterUnit) -> Result<(), SessionError> {
         self.outbox
             .send(plugin_to_core::Message::RegisterUnit(unit))
             .await
@@ -222,14 +291,30 @@ impl Session {
         let message = HaltToCore {
             message: Some(message),
         };
-        Ok(self.halt_out.send(&message).await?)
+        let sent = timeout(lost_after(&self.welcome), self.halt_out.send(&message)).await;
+        Ok(sent.map_err(|_| SessionError::CoreLost)??)
     }
 
     /// The next thing the core says, a halt before all else. Answers pings and the actions that do
     /// not pass the check by itself. A call that is dropped before it ends loses nothing.
     pub async fn next(&mut self) -> Result<Event, SessionError> {
         loop {
-            let lost = Duration::from_millis(u64::from(self.welcome.lost_after_ms));
+            match self.halts.receive_ready()? {
+                Ready::Message(halt) => {
+                    if let Some(event) = self.on_halt(halt) {
+                        return Ok(event);
+                    }
+                    continue;
+                }
+                Ready::Ended => return Err(SessionError::CoreLost),
+                Ready::Nothing => {}
+            }
+            if let Some((message, room)) = self.pending.take() {
+                if let Some(event) = self.on_message(message, room)? {
+                    return Ok(event);
+                }
+                continue;
+            }
             tokio::select! {
                 biased;
                 halt = self.halts.receive() => {
@@ -237,15 +322,11 @@ impl Session {
                         return Ok(event);
                     }
                 }
-                // Room for the answer first, so that a call dropped here has not taken a message.
-                (room, message) = take(&self.outbox.0, &mut self.incoming) => {
-                    let message = message?.ok_or(SessionError::CoreLost)?;
-                    let room = room.map_err(|_| SessionError::CoreLost)?;
-                    if let Some(event) = self.on_message(message, room)? {
-                        return Ok(event);
-                    }
+                // Kept, and not looked at yet, since a halt may have come in the meantime.
+                taken = take(&self.outbox.queue, &mut self.incoming) => {
+                    self.pending = Some(taken?);
                 }
-                () = tokio::time::sleep_until(self.last_ping + lost) => {
+                () = tokio::time::sleep_until(self.last_ping + lost_after(&self.welcome)) => {
                     return Err(SessionError::CoreLost);
                 }
             }
@@ -285,7 +366,7 @@ impl Session {
         };
         match message {
             Message::Ping(ping) => {
-                self.clock = Clock::new(ping.now_ns);
+                self.clock.hear(ping.now_ns);
                 self.last_ping = Instant::now();
                 answer(plugin_to_core::Message::Pong(Pong {
                     number: ping.number,
@@ -293,6 +374,8 @@ impl Session {
                 return Ok(None);
             }
             Message::Act(act) => {
+                let withdrawn = std::mem::take(&mut self.outbox.units().dead);
+                self.receiver.remove(&withdrawn);
                 return Ok(match self.receiver.check(&act, self.clock.now_ns()) {
                     Ok(action) => Some(Event::Act(action)),
                     Err(report) => {
@@ -303,8 +386,11 @@ impl Session {
             }
             Message::UnitRegistered(ref registered) => self.on_registered(registered)?,
             Message::UnitTakenOut(ref taken) => {
-                let numbers = self.numbers.remove(&taken.unit).unwrap_or_default();
-                self.receiver.remove(&numbers);
+                let numbers = self.outbox.units().numbers.remove(&taken.unit);
+                self.receiver.remove(&numbers.unwrap_or_default());
+            }
+            Message::UnitRefused(ref refused) => {
+                self.outbox.units().answered(&refused.unit);
             }
             _ => {}
         }
@@ -312,16 +398,23 @@ impl Session {
     }
 
     fn on_registered(&mut self, registered: &UnitRegistered) -> Result<(), SessionError> {
-        let Some(offer) = self.offered.get(&registered.unit) else {
-            return Err(SessionError::Broken("a unit that was not offered"));
-        };
+        let mut units = self.outbox.units();
+        let offer = units
+            .answered(&registered.unit)
+            .ok_or(SessionError::Broken("a unit that was not offered"))?;
         if offer.devices.len() != registered.device_numbers.len() {
             return Err(SessionError::Broken("not one number for each device"));
         }
-        let old = self
+        let unit = registered.unit.clone();
+        let old = units.numbers.remove(&unit).unwrap_or_default();
+        self.receiver.remove(&old);
+        if offer.withdrawn {
+            return Ok(());
+        }
+        units
             .numbers
-            .insert(registered.unit.clone(), registered.device_numbers.clone());
-        self.receiver.remove(&old.unwrap_or_default());
+            .insert(unit, registered.device_numbers.clone());
+        drop(units);
         for (device, number) in offer.devices.iter().zip(&registered.device_numbers) {
             let kind = device.kind.as_ref().map(|kind| kind.name.as_str());
             let package = kind
@@ -334,12 +427,61 @@ impl Session {
     }
 }
 
-type Room = Result<mpsc::OwnedPermit<PluginToCore>, mpsc::error::SendError<()>>;
+type Taken = (CoreToPlugin, mpsc::OwnedPermit<PluginToCore>);
 
+/// Room for the answer first, so that a call dropped here has not taken a message.
 async fn take(
-    outbox: &mpsc::Sender<PluginToCore>,
+    queue: &mpsc::Sender<PluginToCore>,
     incoming: &mut Incoming<CoreToPlugin>,
-) -> (Room, Result<Option<CoreToPlugin>, ChannelError>) {
-    let room = outbox.clone().reserve_owned().await;
-    (room, incoming.receive().await)
+) -> Result<Taken, SessionError> {
+    let room = queue.clone().reserve_owned().await;
+    let room = room.map_err(|_| SessionError::CoreLost)?;
+    let message = incoming.receive().await?.ok_or(SessionError::CoreLost)?;
+    Ok((message, room))
+}
+
+fn lost_after(welcome: &Welcome) -> Duration {
+    Duration::from_millis(welcome.lost_after_ms.into())
+}
+
+async fn greet(
+    sender: &mut Sender<PluginToCore>,
+    incoming: &mut Incoming<CoreToPlugin>,
+    hello: Hello,
+) -> Result<Welcome, SessionError> {
+    let message = Some(plugin_to_core::Message::Hello(hello));
+    sender.send(&PluginToCore { message }).await?;
+    let first = incoming.receive().await?.ok_or(SessionError::CoreLost)?;
+    match first.message {
+        Some(core_to_plugin::Message::Welcome(welcome)) => Ok(welcome),
+        Some(core_to_plugin::Message::HelloRefused(refused)) => {
+            Err(SessionError::Refused(refused.reason))
+        }
+        _ => Err(SessionError::Broken("the first message is not a welcome")),
+    }
+}
+
+/// Writes the queue until it is closed or the core is lost. Who waits for room then hears of it.
+async fn write(
+    mut sender: Sender<PluginToCore>,
+    mut queue: mpsc::Receiver<PluginToCore>,
+    mut closing: oneshot::Receiver<()>,
+    lost_after: Duration,
+) {
+    let mut closed = false;
+    loop {
+        tokio::select! {
+            biased;
+            _ = &mut closing, if !closed => {
+                queue.close();
+                closed = true;
+            }
+            message = queue.recv() => {
+                let Some(message) = message else { return };
+                if !matches!(timeout(lost_after, sender.send(&message)).await, Ok(Ok(()))) {
+                    return;
+                }
+            }
+        }
+    }
 }

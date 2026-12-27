@@ -2,7 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use prost_reflect::{DescriptorPool, DynamicMessage, ExtensionDescriptor, MessageDescriptor};
+use prost::Message as _;
+use prost_reflect::{
+    DescriptorPool, DynamicMessage, ExtensionDescriptor, FieldDescriptor, Kind, MessageDescriptor,
+};
 use sha2::{Digest, Sha256};
 
 use crate::core::v1alpha1::KindVersion;
@@ -32,10 +35,10 @@ pub enum PackageError {
     /// Two messages carry the same action type or stream name.
     #[error("`{0}` is there twice")]
     Twice(String),
-    /// An action or a stream says too little.
+    /// An action or a stream says too little, or a field has a limit that no receiver would hold.
     #[error("`{message}` {problem}")]
     Rule {
-        /// The message that carries the option.
+        /// The message or the field that carries the option.
         message: String,
         /// What is wrong.
         problem: String,
@@ -131,6 +134,16 @@ impl Package {
             let options = message.options();
             for field in message.fields() {
                 if let Some(rule) = read::<FieldRule>(&field.options(), &field_option)? {
+                    let options = field.options();
+                    let carried = options.get_extension(&field_option);
+                    if carried.as_message().map(DynamicMessage::encoded_len)
+                        != Some(rule.encoded_len())
+                    {
+                        let problem = "has a limit that this release does not know";
+                        return Err(rule_error(field.full_name(), problem));
+                    }
+                    check_rule(&field, &rule)
+                        .map_err(|problem| rule_error(field.full_name(), problem))?;
                     fields.insert(field.full_name().to_owned(), rule);
                 }
             }
@@ -182,6 +195,41 @@ impl Package {
     pub fn common() -> Result<Vec<Self>, PackageError> {
         COMMON.iter().map(|bytes| Self::parse(bytes)).collect()
     }
+}
+
+/// Largest whole number up to which a float holds each one.
+const EXACT_IN_A_FLOAT: u64 = 1 << 53;
+
+/// Refuses a limit that the receiver's check has no meaning for, so that no kind relies on one that
+/// nobody holds.
+fn check_rule(field: &FieldDescriptor, rule: &FieldRule) -> Result<(), &'static str> {
+    let kind = field.kind();
+    let float = matches!(kind, Kind::Float | Kind::Double);
+    let text = matches!(kind, Kind::String | Kind::Bytes);
+    let number = !text && !matches!(kind, Kind::Bool | Kind::Enum(_) | Kind::Message(_));
+    if rule.has_range {
+        if !number {
+            return Err("has a range and is no number");
+        }
+        if rule.min > rule.max {
+            return Err("has a range that holds nothing");
+        }
+        if float && rule.min.unsigned_abs().max(rule.max.unsigned_abs()) > EXACT_IN_A_FLOAT {
+            return Err("has a range that a float cannot hold");
+        }
+    } else if rule.min != 0 || rule.max != 0 {
+        return Err("has a smallest or largest number without `has_range`");
+    }
+    if (rule.min_bytes != 0 || rule.max_bytes != 0) && !text {
+        return Err("has a length and is neither a string nor bytes");
+    }
+    if rule.max_bytes != 0 && rule.min_bytes > rule.max_bytes {
+        return Err("has a length that nothing has");
+    }
+    if rule.max_items != 0 && !field.is_list() && !field.is_map() {
+        return Err("has a number of entries and is neither repeated nor a map");
+    }
+    Ok(())
 }
 
 fn rule_error(message: &str, problem: impl Into<String>) -> PackageError {

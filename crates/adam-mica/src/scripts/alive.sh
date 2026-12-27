@@ -6,3 +6,17 @@ alive() {
     [ "$boot" = "$now" ] &&
         [ "$(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null | cut -d' ' -f20)" = "$started" ]
 }
+
+# running <command folder>: whether processes of the command are left, with `pgid` set to their
+# group. It does not ask the supervisor, which can die and leave the command running.
+running() {
+    read -r pgid began booted 2>/dev/null <"$1/pgid" || return 1
+    read -r now </proc/sys/kernel/random/boot_id
+    [ "$booted" = "$now" ] || return 1
+    if of=$(sed 's/.*) //' "/proc/$pgid/stat" 2>/dev/null) && [ -n "$of" ]; then
+        [ "$(echo "$of" | cut -d' ' -f20)" = "$began" ]
+    else
+        # The first process is gone. Its number goes to no new process while the group has one left.
+        kill -s 0 -- "-$pgid" 2>/dev/null
+    fi
+}

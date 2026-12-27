@@ -24,6 +24,44 @@ message Move {
   repeated string joints = 2 [(adam.kind.v1alpha1.field) = {max_items: 2}];
 }
 
+// Turns a joint, with a field for each form a limit can stand on.
+message Turn {
+  option (adam.kind.v1alpha1.action) = {
+    type: "turn"
+    lasting: LASTING_ALWAYS
+  };
+  // 0, which is what a field that nobody sent holds, is out of its range.
+  int32 turns = 1 [(adam.kind.v1alpha1.field) = {has_range: true, min: 10, max: 20}];
+  // Says whether it was sent.
+  optional int32 pause = 2 [(adam.kind.v1alpha1.field) = {has_range: true, min: 10, max: 20}];
+  // Turns in a second.
+  double speed = 3 [(adam.kind.v1alpha1.field) = {has_range: true, max: 20}];
+  // Newtons.
+  float force = 4 [(adam.kind.v1alpha1.field) = {has_range: true, max: 20}];
+  // Where to wait.
+  repeated int32 marks = 5 [(adam.kind.v1alpha1.field) = {has_range: true, min: 10, max: 20}];
+  // Shown while it turns.
+  repeated string notes = 6 [(adam.kind.v1alpha1.field) = {min_bytes: 2, max_bytes: 4}];
+  // As many as a signed number holds. The minimum is one that a number read as signed would pass.
+  uint64 steps = 7 [(adam.kind.v1alpha1.field) = {has_range: true, min: -1, max: 9223372036854775807}];
+  // Parts that turn too.
+  repeated Part parts = 8;
+  // The part that leads.
+  Part lead = 9;
+  // Parts by a name.
+  map<string, Part> named = 10 [(adam.kind.v1alpha1.field) = {max_items: 2}];
+  // Has no limit of its own.
+  repeated int32 free = 11;
+}
+
+// A part of the arm.
+message Part {
+  // Its name.
+  string name = 1 [(adam.kind.v1alpha1.field) = {required: true, max_bytes: 4}];
+  // A part of it.
+  Part inner = 2;
+}
+
 // Takes hold of what was seen.
 message Grip {
   option (adam.kind.v1alpha1.action) = {

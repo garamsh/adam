@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 
 use adam_contract::command::v1alpha1::start_end::How;
 use adam_contract::command::v1alpha1::{Signal, SignalFailureReason, Start, StartFailureReason};
-use adam_mica::command::{Cancelled, Event, Open, Outcome, Sending, Started, Stop};
+use adam_mica::command::{Cancelled, Error as CommandError, Event, Open, Outcome, Sending};
+use adam_mica::command::{Started, Stop};
 use adam_mica::{Computer, Settings};
 use tempfile::TempDir;
 
@@ -89,14 +90,14 @@ async fn a_command_runs_once_and_its_end_is_read_from_the_computer() -> Test {
     std::fs::create_dir(unit.folder.path().join("sub"))?;
     let start = Start {
         folder: "sub".into(),
-        environment: [("GREETING".into(), "a b\nc".into())].into(),
+        environment: [("GREETING".into(), "a 'b'\nc\n".into())].into(),
         ..script("pwd; printf '%s' \"$GREETING\"; echo err >&2; echo once >>../runs; exit 3")
     };
     let started = unit.computer.start(ONE, &start).await?;
     assert_eq!(started, Started::Started);
     let (output, outcome) = ended(&unit, ONE).await?;
     let working = unit.folder.path().join("sub").canonicalize()?;
-    assert_eq!(output, format!("{}\na b\ncerr\n", working.display()));
+    assert_eq!(output, format!("{}\na 'b'\nc\nerr\n", working.display()));
     assert_eq!(how(&outcome)?, (How::ExitStatus(3), None));
     let Outcome::Ended { end, .. } = &outcome else {
         return Err("no end".into());
@@ -238,11 +239,23 @@ async fn a_halt_ends_every_command() -> Test {
             .await?;
         printed(&unit, sending, "up").await?;
     }
-    unit.computer.halt().await?;
+    let three = Sending {
+        key: "k-3",
+        number: 1,
+    };
+    unit.computer
+        .start(three, &script("echo up; sleep 30"))
+        .await?;
+    printed(&unit, three, "up").await?;
+    unit.computer.halt(&[ONE, two]).await?;
     for sending in [ONE, two] {
         let (_, outcome) = ended(&unit, sending).await?;
         assert_eq!(how(&outcome)?, (How::Signal(15), Some(Stop::Halt)));
     }
+    // The one that was not named is another's.
+    assert_eq!(unit.computer.ask(three).await?, Open::Running);
+    unit.computer.cancel(three, Stop::Cancel).await?;
+    ended(&unit, three).await?;
     Ok(())
 }
 
@@ -329,5 +342,182 @@ async fn an_output_goes_only_after_the_core_let_go() -> Test {
         .set_modified(long_ago)?;
     unit.computer.forget_commands(&[]).await?;
     assert!(!folder.exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pkill_of_a_commands_text_leaves_the_supervisors() -> Test {
+    let unit = unit().await?;
+    let marker = format!("adam-pkill-{}", std::process::id());
+    let start = script(&format!("echo up; sleep 30; true {marker}"));
+    unit.computer.start(ONE, &start).await?;
+    printed(&unit, ONE, "up").await?;
+    let two = Sending {
+        key: "k-2",
+        number: 1,
+    };
+    let start = script(&format!("pkill -f {marker}; sleep 5"));
+    unit.computer.start(two, &start).await?;
+    for sending in [ONE, two] {
+        let (_, outcome) = ended(&unit, sending).await?;
+        assert_eq!(how(&outcome)?, (How::Signal(15), None));
+    }
+    Ok(())
+}
+
+/// Runs the supervisor of a command folder that holds `before`, as one that came late would.
+fn supervise(folder: &std::path::Path, before: &str) -> Result<std::path::PathBuf, Box<dyn Error>> {
+    let command = folder.join("command");
+    std::fs::create_dir(&command)?;
+    std::fs::write(command.join("script"), "echo ran >>../runs")?;
+    let prepared = std::process::Command::new("sh")
+        .args(["-c", before])
+        .current_dir(&command)
+        .status()?;
+    assert!(prepared.success());
+    let supervisor = concat!(
+        include_str!("../src/scripts/alive.sh"),
+        include_str!("../src/scripts/supervisor.sh")
+    );
+    std::process::Command::new("sh")
+        .args(["-c", supervisor, "adam-supervisor"])
+        .args([command.as_os_str(), folder.as_os_str()])
+        .args(["100", "/bin/sh"])
+        .status()?;
+    Ok(command)
+}
+
+#[test]
+fn a_supervisor_that_cannot_make_the_start_mark_starts_nothing() -> Test {
+    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let command = supervise(folder.path(), "ln -s connection start")?;
+    assert!(!folder.path().join("runs").exists());
+    assert!(!command.join("status").exists());
+    Ok(())
+}
+
+#[test]
+fn a_cancel_that_came_before_the_command_keeps_it_from_running() -> Test {
+    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let command = supervise(folder.path(), "echo cancel >stop")?;
+    assert!(!folder.path().join("runs").exists());
+    let status = std::fs::read_to_string(command.join("status"))?;
+    assert_eq!(status, "signal 15 0 0 cancel\n");
+    Ok(())
+}
+
+/// The words of a file that names a process: its number, its start time and the boot id.
+fn process(folder: &std::path::Path, name: &str) -> Result<[String; 3], Box<dyn Error>> {
+    let text = std::fs::read_to_string(folder.join(name))?;
+    let words: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
+    words.try_into().map_err(|_| "not three words".into())
+}
+
+fn kill(signal: &str, target: &str) -> Result<bool, Box<dyn Error>> {
+    Ok(std::process::Command::new("kill")
+        .args(["-s", signal, "--", target])
+        .stderr(std::process::Stdio::null())
+        .status()?
+        .success())
+}
+
+async fn gone(group: &str) -> Test {
+    let at = Instant::now();
+    while kill("0", &format!("-{group}"))? {
+        assert!(at.elapsed() < Duration::from_secs(5), "the group lives");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_supervisor_is_known_by_its_start_time_and_boot() -> Test {
+    let unit = unit().await?;
+    unit.computer
+        .start(ONE, &script("echo up; sleep 30"))
+        .await?;
+    printed(&unit, ONE, "up").await?;
+    let folder = unit.folder.path().join(".adam/commands/k-1.1");
+    let [pid, began, boot] = process(&folder, "supervisor")?;
+    for other in [
+        format!("{pid} 1 {boot}\n"),
+        format!("{pid} {began} other\n"),
+    ] {
+        std::fs::write(folder.join("supervisor"), other)?;
+        assert_eq!(unit.computer.ask(ONE).await?, Open::Unknown);
+    }
+    std::fs::write(folder.join("supervisor"), format!("{pid} {began} {boot}\n"))?;
+    assert_eq!(unit.computer.ask(ONE).await?, Open::Running);
+    unit.computer.cancel(ONE, Stop::Cancel).await?;
+    ended(&unit, ONE).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stop_reaches_a_command_whose_supervisor_is_gone() -> Test {
+    let unit = unit().await?;
+    // In the second, the group's first process ends and leaves another.
+    for (number, text) in [
+        (1, "echo up; sleep 30"),
+        (2, "sleep 30 >/dev/null & echo up; sleep 1"),
+    ] {
+        let sending = Sending { number, ..ONE };
+        unit.computer.start(sending, &script(text)).await?;
+        printed(&unit, sending, "up").await?;
+        let folder = unit
+            .folder
+            .path()
+            .join(format!(".adam/commands/k-1.{number}"));
+        let [supervisor, ..] = process(&folder, "supervisor")?;
+        assert!(kill("KILL", &supervisor)?);
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let [group, began, boot] = process(&folder, "pgid")?;
+
+        // A number whose process started at another time is someone else's.
+        if number == 1 {
+            std::fs::write(folder.join("pgid"), format!("{group} 1 {boot}\n"))?;
+            let cancelled = unit.computer.cancel(sending, Stop::Cancel).await?;
+            assert_eq!(cancelled, Cancelled::Unseen);
+            assert!(kill("0", &format!("-{group}"))?);
+            std::fs::write(folder.join("pgid"), format!("{group} {began} {boot}\n"))?;
+        }
+        let cancelled = unit.computer.cancel(sending, Stop::Cancel).await?;
+        assert_eq!(cancelled, Cancelled::Signalled);
+        gone(&group).await?;
+        let cancelled = unit.computer.cancel(sending, Stop::Cancel).await?;
+        assert_eq!(cancelled, Cancelled::Unseen);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn nothing_is_done_where_another_memory_is() -> Test {
+    let unit = unit().await?;
+    std::fs::write(unit.folder.path().join(".adam/mark"), "another\n")?;
+
+    let start = unit.computer.start(ONE, &script("true")).await;
+    let ask = unit.computer.ask(ONE).await;
+    let cancel = unit.computer.cancel(ONE, Stop::Cancel).await;
+    let halt = unit.computer.halt(&[ONE]).await;
+
+    assert!(matches!(start, Err(CommandError::Changed)), "{start:?}");
+    assert!(matches!(ask, Err(CommandError::Changed)), "{ask:?}");
+    assert!(matches!(cancel, Err(CommandError::Changed)), "{cancel:?}");
+    assert!(matches!(halt, Err(CommandError::Changed)), "{halt:?}");
+    assert!(!unit.folder.path().join(".adam/commands").exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn output_past_the_most_from_a_process_left_behind_is_said_to_be_cut() -> Test {
+    let unit = unit().await?;
+    let start = script("sleep 4 & head -c 16777226 /dev/zero");
+    unit.computer.start(ONE, &start).await?;
+    let (_, outcome) = ended(&unit, ONE).await?;
+    let Outcome::Ended { end, .. } = outcome else {
+        return Err("no end".into());
+    };
+    assert_eq!(end.output_bytes, 16 * 1024 * 1024);
+    assert!(end.dropped_bytes >= 1);
     Ok(())
 }
