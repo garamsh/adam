@@ -301,6 +301,10 @@ fn the_core_suite_notices_a_broken_core() {
             "a kind with another digest than its package is refused",
         ),
         (
+            "knows-no-brain-while-starting",
+            "a say or a cancel before the first spec is sent again",
+        ),
+        (
             "takes-wrong-name",
             "action: a number and the name of another device -> REFUSAL_GONE",
         ),

@@ -56,6 +56,54 @@ func TestSayWhoseAnswerIsLostIsOneInput(t *testing.T) {
 	assert.Contains(t, shown, "taken as input 2")
 }
 
+// startingBody is a body whose core answers and has no spec, until core/late is removed.
+func startingBody(t *testing.T) *machine {
+	t.Helper()
+	m := newMachine(t, demo)
+	m.write("state/adam/demo/core/late", "")
+	m.begin()
+	require.Eventually(t, func() bool {
+		shown, err := m.call("status", "demo")
+		return err == nil && strings.Contains(shown, "spec revision 0")
+	}, 30*time.Second, 20*time.Millisecond, "the core does not answer")
+	return m
+}
+
+func TestSayToABodyThatIsStartingWaitsAndIsOneInput(t *testing.T) {
+	m := startingBody(t)
+	shown, err := m.call("status", "demo")
+	require.NoError(t, err)
+	assert.Contains(t, shown, "starting: it has no spec yet")
+	assert.NotContains(t, shown, "idle")
+
+	said := make(chan string, 1)
+	go func() {
+		shown, err := m.call("say", "demo", "early")
+		assert.NoError(t, err)
+		said <- shown
+	}()
+	select {
+	case shown := <-said:
+		t.Fatalf("say did not wait: %q", shown)
+	case <-time.After(500 * time.Millisecond):
+	}
+	require.NoError(t, os.Remove(filepath.Join(m.body, "core", "late")))
+
+	assert.Contains(t, <-said, "taken as input 1")
+	shown, err = m.call("say", "demo", "later")
+	require.NoError(t, err)
+	assert.Contains(t, shown, "taken as input 2")
+}
+
+func TestSayToABodyThatGetsNoSpecGivesUpAndSaysWhy(t *testing.T) {
+	m := startingBody(t)
+	m.timing.CallWait = time.Second
+
+	_, err := m.call("say", "demo", "early")
+
+	assert.ErrorContains(t, err, "gave up on the core after 1s: the body is starting: it has no spec yet")
+}
+
 func TestStopEndsTheCoreBeforeTheLauncher(t *testing.T) {
 	m := newMachine(t, demo)
 	first := m.run()

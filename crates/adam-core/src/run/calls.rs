@@ -106,6 +106,12 @@ impl Core {
 
     /// The brain that a call means: the one it names, the one of the host's route, or the only one.
     fn brain_of(&self, named: &str) -> Result<String, Failed> {
+        // A body that has no spec yet has no brain either, and will have: the caller sends again.
+        if self.revision == 0 {
+            return Err(Failed::Unavailable(
+                "the body is starting: it has no spec yet".to_owned(),
+            ));
+        }
         let brains: Vec<&String> = self
             .plugins
             .iter()
@@ -125,7 +131,19 @@ impl Core {
             .into_iter()
             .find(|brain| *brain == meant)
             .cloned()
-            .ok_or_else(|| Failed::Invalid(format!("no brain `{meant}`")))
+            .ok_or_else(|| {
+                Failed::Invalid(if !meant.is_empty() {
+                    format!("no brain `{meant}`")
+                } else if self
+                    .plugins
+                    .values()
+                    .any(|slot| slot.wanted.role == Role::Brain)
+                {
+                    "the spec has several brains: name one".to_owned()
+                } else {
+                    "the spec has no brain".to_owned()
+                })
+            })
     }
 
     /// The number of the input that a call of the host became.
@@ -612,6 +630,44 @@ mod tests {
         ));
         // Work that waits for it.
         assert!(!core.status().unwrap().idle);
+    }
+
+    #[test]
+    fn a_body_with_no_spec_yet_is_starting_and_takes_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut core = core(&folder);
+        let cancel = CancelRequest {
+            key: "c1".to_owned(),
+            ..CancelRequest::default()
+        };
+        for refused in [
+            core.say(&said("", "k1", "person", "go")),
+            core.cancel(&cancel),
+        ] {
+            assert!(matches!(refused, Err(Failed::Unavailable(why)) if why.contains("starting")));
+        }
+
+        core.configure(&spec(&["brain"], None), 0).unwrap();
+        core.say(&said("", "k1", "person", "go")).unwrap();
+        assert!(matches!(
+            inputs(&mut core, "brain").as_slice(),
+            [What::Said(_)]
+        ));
+    }
+
+    #[test]
+    fn a_refusal_for_want_of_a_brain_says_which_want() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut core = configured(&folder, &spec(&[], None));
+        let why = |core: &mut Core, brain| match core.say(&said(brain, "k1", "person", "go")) {
+            Err(Failed::Invalid(why)) => why,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(why(&mut core, ""), "the spec has no brain");
+        assert_eq!(why(&mut core, "mind"), "no brain `mind`");
+
+        core.configure(&spec(&["brain", "other"], None), 0).unwrap();
+        assert_eq!(why(&mut core, ""), "the spec has several brains: name one");
     }
 
     type Asked = mpsc::UnboundedReceiver<crate::run::launcher::Request>;
