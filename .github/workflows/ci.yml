@@ -142,6 +142,8 @@ jobs:
       - uses: ./.github/actions/boxes
       - name: Test the Go packages
         run: make test-go build-go
+      - name: Run the tests that only root can
+        run: make test-go-root
 
   audit:
     runs-on: ubuntu-24.04
