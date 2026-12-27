@@ -1,101 +1,108 @@
-"""The gate as the program of its own container: gate.py, and a socket to steer it.
+"""The gate as the program of its own container: gate.py, steered over its input.
 
-The container has its own network address, on which only the gate listens. The runner
-opens and closes runs through a unix socket in a folder of the host that is mounted
-here; no task's container can reach it.
+The container has no file or folder of the host. The first line of its input holds the
+key, which stays in memory; after it the runner and the gate talk as `wire` says. The
+runner opens and closes runs. The gate asks the runner to count each call before it is
+sent and after its answer, so that the money is written where this container's end
+cannot lose it. When the input ends, the runner is gone, and the gate ends too.
 """
 
 import argparse
-import json
+import os
 import socket
 import ssl
 import sys
-from pathlib import Path
-from socketserver import StreamRequestHandler, ThreadingUnixStreamServer
 
 from runner import RunnerError, listeners
 from runner.gate import Gate, Token, Upstream
-from runner.ledger import Ledger, RunName
+from runner.ledger import RunName
 from runner.prices import HAIKU_5_5, Usd
+from runner.wire import Message, Wire, read_line, write_line
 
 PORT = 8080
 TLS_PORT = 8443
-FOLDER = Path("/run/gate")
-SOCKET = "gate.sock"
 
 
-class Control(ThreadingUnixStreamServer):
-    """One question and one answer on each connection, each a line of JSON."""
+class Counted:
+    """The runner's ledger, as the gate counts in it."""
 
-    daemon_threads = True
+    def __init__(self, wire: Wire) -> None:
+        self.wire = wire
 
-    def __init__(self, path: Path, gate: Gate) -> None:
-        super().__init__(str(path), Asked)
-        self.gate = gate
+    def reserve(
+        self, run: RunName, most: Usd, run_limit: Usd, total_limit: Usd
+    ) -> int | None:
+        call = self.wire.ask(
+            do="reserve",
+            run=run,
+            most_usd=most,
+            run_limit_usd=run_limit,
+            total_limit_usd=total_limit,
+        )["call"]
+        return None if call is None else int(str(call))
 
-    def answer(self, asked: dict[str, object]) -> dict[str, object]:
-        gate = self.gate
-        match asked:
-            case {"do": "open", "run": str(run), "limit_usd": float(limit)}:
-                return {"token": gate.open(RunName(run), Usd(limit))}
-            case {"do": "close", "token": str(token)}:
-                seen = gate.close(Token(token))
-                return {
-                    "run": seen.run,
-                    "limit_usd": seen.limit_usd,
-                    "refused_for_cost": seen.refused_for_cost,
-                    "unanswered": seen.unanswered,
-                }
-            case {"do": "spent", "run": str(run)}:
-                spent = gate.ledger.spent(RunName(run))
-                return {"cost_usd": spent.cost_usd, "calls": spent.calls}
-            case {"do": "listen_tls", "cert": str(cert), "key": str(key)}:
-                context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-                folder = FOLDER / "control"
-                context.load_cert_chain(folder / cert, folder / key)
-                gate.listen_tls(TLS_PORT, context)
-                return {"port": TLS_PORT}
-            case {"do": "total"}:
-                return {"cost_usd": gate.ledger.total()}
-        raise RunnerError(f"the gate is not asked so: {asked!r}")
+    def settle(self, run: RunName, call: int, cost_usd: Usd) -> None:
+        self.wire.ask(do="settle", run=run, call=call, cost_usd=cost_usd)
 
 
-class Asked(StreamRequestHandler):
-    server: Control
+def tls_context(pem: str) -> ssl.SSLContext:
+    """From a certificate and its key that are in memory alone."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    held = os.memfd_create("tls")
+    try:
+        os.write(held, pem.encode())
+        context.load_cert_chain(f"/proc/self/fd/{held}")
+    finally:
+        os.close(held)
+    return context
 
-    def handle(self) -> None:
-        try:
-            answer = self.server.answer(json.loads(self.rfile.readline()))
-        except (RunnerError, KeyError, ValueError) as error:
-            answer = {"error": str(error)}
-        self.wfile.write(json.dumps(answer).encode() + b"\n")
+
+def answer(gate: Gate[Counted], asked: Message) -> Message:
+    match asked:
+        case {"do": "open", "run": str(run), "limit_usd": float(limit)}:
+            return {"token": gate.open(RunName(run), Usd(limit))}
+        case {"do": "close", "token": str(token)}:
+            seen = gate.close(Token(token))
+            return {
+                "run": seen.run,
+                "limit_usd": seen.limit_usd,
+                "refused_for_cost": seen.refused_for_cost,
+                "unanswered": seen.unanswered,
+            }
+        case {"do": "listen_tls", "pem": str(pem)}:
+            gate.listen_tls(TLS_PORT, tls_context(pem))
+            return {"port": TLS_PORT}
+    # What was asked is not repeated: it can hold a key.
+    raise RunnerError("the gate is not asked so")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(prog="runner.gate_service", description=__doc__)
     parser.add_argument("--upstream", required=True)
     parser.add_argument("--total-limit", type=float, required=True)
-    parser.add_argument("--ledger", required=True, help="the ledger's file name")
     arguments = parser.parse_args()
+    # The output is the runner's line; whatever else is printed goes to the errors.
+    reading, writing = sys.stdin.buffer, sys.stdout.buffer
+    sys.stdout = sys.stderr
     try:
-        key = (FOLDER / "key").read_text(encoding="utf-8")
-        upstream = Upstream(arguments.upstream, key)
+        upstream = Upstream(arguments.upstream, str(read_line(reading)["key"]))
         upstream.check()
+        wire = Wire(reading, writing)
         gate = Gate(
             ("0.0.0.0", PORT),
             upstream,
-            Ledger(FOLDER / "ledger" / arguments.ledger),
+            Counted(wire),
             HAIKU_5_5,
             Usd(arguments.total_limit),
         )
         listeners.refuse_others(socket.gethostname(), {PORT})
-        path = FOLDER / "control" / SOCKET
-        with Control(path, gate) as control:
-            gate.serve_in_background()
-            control.serve_forever()
-    except (RunnerError, OSError) as error:
-        print(f"gate: {error}", file=sys.stderr)
+    except (RunnerError, OSError, KeyError, ValueError) as error:
+        write_line(writing, {"error": str(error)})
         return 2
+    gate.serve_in_background()
+    write_line(writing, {"ready": True})
+    wire.serve(lambda asked: answer(gate, asked))
+    # Calls still on their way stay counted in full by the runner.
     return 0
 
 

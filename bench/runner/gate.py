@@ -25,7 +25,7 @@ from urllib.request import Request, urlopen
 from runner import RunnerError
 from runner.allowed import Refused, check
 from runner.bound import Seen, input_bound
-from runner.ledger import Ledger, RunName
+from runner.ledger import Counting, RunName
 from runner.prices import EFFORT, NOTHING, Prices, Usage, Usd
 
 # What an agent's address carries to say which run it is.
@@ -90,14 +90,14 @@ class Upstream:
         return text.replace(self.key.encode(), b"[the key]")
 
 
-class Gate(ThreadingHTTPServer):
+class Gate[L: Counting](ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(
         self,
         address: tuple[str, int],
         upstream: Upstream,
-        ledger: Ledger,
+        ledger: L,
         prices: Prices,
         total_limit_usd: Usd,
     ) -> None:
@@ -210,7 +210,7 @@ def reported_usage(event: dict[str, object]) -> object:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server: Gate
+    server: Gate[Counting]
     # A streamed answer has no length, so the connection ends with it.
     protocol_version = "HTTP/1.0"
 

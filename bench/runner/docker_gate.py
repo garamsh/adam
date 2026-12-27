@@ -2,21 +2,21 @@
 
 A run's network is internal and the host has no address on it, so that from there
 neither the internet nor another port of this machine is reached: only the gate, under
-the name `gate`. The gate alone is also on a network that leads out. The key is a file
-that only the gate's container sees. Everything made here carries one label per ledger,
-and is removed when the runner ends, or when it next begins after being killed. The one
-thing not made here is a package mirror, which is only connected and disconnected.
+the name `gate`. The gate alone is also on a network that leads out. Its container has
+no file or folder of the host: its code is in an image, the key goes to it over its
+input and stays in memory, and it counts the money through this process, which writes
+the ledger. Everything made here carries one label per ledger, and is removed when the
+runner ends, or when it next begins after being killed. The one thing not made here is
+a package mirror, which is only connected and disconnected.
 """
 
-import fcntl
+import contextlib
 import hashlib
 import json
-import os
 import shutil
-import socket
 import subprocess
 import tempfile
-import time
+import threading
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -25,9 +25,10 @@ from pathlib import Path
 from runner import RunnerError
 from runner.certs import Authority
 from runner.gate import RunGate, Token
-from runner.gate_service import PORT, SOCKET, TLS_PORT
-from runner.ledger import RunName, Spent
+from runner.gate_service import PORT, TLS_PORT
+from runner.ledger import Ledger, RunName
 from runner.prices import Usd
+from runner.wire import Message, Wire, read_line, write_line
 
 IMAGE = (
     "python:3.14-slim-trixie@"
@@ -123,6 +124,28 @@ def short(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:10]
 
 
+def gate_image() -> str:
+    """The image of this code, built when this machine does not have it."""
+    sources = sorted(p for p in CODE.glob("*.py") if not p.name.startswith("test_"))
+    held = IMAGE + "".join(
+        f"{p.name}\n{p.read_text(encoding='utf-8')}" for p in sources
+    )
+    tag = f"adam-bench-gate:{short(held)}"
+    found = subprocess.run(
+        ["docker", "image", "inspect", tag], capture_output=True, check=False
+    )
+    if found.returncode != 0:
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "runner").mkdir()
+            for source in sources:
+                shutil.copy(source, Path(folder) / "runner")
+            (Path(folder) / "Dockerfile").write_text(
+                f"FROM {IMAGE}\nCOPY runner /app/runner\n", encoding="utf-8"
+            )
+            docker("build", "--load", "--tag", tag, folder)
+    return tag
+
+
 @dataclass
 class DockerGate:
     """The gate of one ledger, steered as `Gate` is. Use it in a `with`."""
@@ -140,33 +163,21 @@ class DockerGate:
         self.name = f"adam-bench-{short(str(self.ledger_path.resolve()))}"
         self.label = f"{LABEL}={self.name}"
         self.container = f"{self.name}-gate"
-
-    @property
-    def ledger(self) -> "DockerGate":
-        """The money is counted by the gate, which alone writes the ledger."""
-        return self
+        self.process: subprocess.Popen[bytes] | None = None
+        self.serving: threading.Thread | None = None
 
     def __enter__(self) -> "DockerGate":
         if not self.key_file.is_file():
             raise RunnerError(f"no key file at {self.key_file}")
-        folder = self.ledger_path.resolve().parent
-        folder.mkdir(parents=True, exist_ok=True)
-        # Held so that what another runner of this ledger uses is not swept away.
-        self.lock = (folder / f"{self.ledger_path.name}.lock").open("w")
-        try:
-            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as error:
-            self.lock.close()
-            raise RunnerError(
-                f"{self.ledger_path}: another runner holds this ledger"
-            ) from error
-        # Short, as the path of a unix socket has to be.
-        self.control = Path(tempfile.mkdtemp(prefix="adam-gate-"))
+        # Its lock is held for as long as this gate is, so that what another runner of
+        # this ledger uses is not swept away.
+        self.ledger = Ledger(self.ledger_path)
         # The runner's authority, which the gate's container does not see.
         self.secret = Path(tempfile.mkdtemp(prefix="adam-ca-"))
+        self.said = tempfile.TemporaryFile()
         try:
             self.sweep()
-            self.begin(folder)
+            self.begin()
         except BaseException:
             self.__exit__()
             raise
@@ -176,9 +187,23 @@ class DockerGate:
         try:
             self.sweep()
         finally:
-            shutil.rmtree(self.control, ignore_errors=True)
+            if self.process:
+                self.end(self.process)
+                self.process = None
+            self.said.close()
             shutil.rmtree(self.secret, ignore_errors=True)
-            self.lock.close()
+            self.ledger.close()
+
+    def end(self, process: subprocess.Popen[bytes]) -> None:
+        assert process.stdin and process.stdout
+        # The end of its input, on which the gate ends.
+        with contextlib.suppress(OSError):
+            process.stdin.close()
+        process.wait()
+        if self.serving:
+            self.serving.join()
+            self.serving = None
+        process.stdout.close()
 
     def sweep(self) -> None:
         for container in labelled("container", self.label):
@@ -186,31 +211,79 @@ class DockerGate:
         for network in labelled("network", self.label):
             remove_network(network)
 
-    def begin(self, folder: Path) -> None:
+    def begin(self) -> None:
         outside = self.outside
         if outside is None:
             outside = f"{self.name}-out"
             docker("network", "create", "--label", self.label, outside)
-        mounts = [
-            (self.key_file.resolve(), "/run/gate/key", ",readonly"),
-            (folder, "/run/gate/ledger", ""),
-            (self.control, "/run/gate/control", ""),
-            (CODE, "/app/runner", ",readonly"),
-        ]
-        words = ["run", "--detach", "--name", self.container, "--label", self.label]
-        words += ["--network", outside, "--user", f"{os.getuid()}:{os.getgid()}"]
-        words += ["--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
-        words += ["--read-only", "--workdir", "/app"]
+        words = ["docker", "run", "--interactive", "--sig-proxy=false"]
+        words += ["--name", self.container, "--label", self.label]
+        # What goes over the input and output is kept by no one.
+        words += ["--log-driver", "none", "--network", outside]
+        words += ["--user", "65534:65534", "--cap-drop", "ALL"]
+        words += ["--security-opt", "no-new-privileges", "--read-only"]
         # The gate answers on both of its networks and passes nothing between them.
-        words += ["--sysctl", "net.ipv4.ip_forward=0"]
-        for source, target, options in mounts:
-            words += ["--mount", f"type=bind,src={source},dst={target}{options}"]
-        words += [IMAGE, "python", "-B", "-m", "runner.gate_service"]
-        words += ["--upstream", self.upstream, "--ledger", self.ledger_path.name]
+        words += ["--sysctl", "net.ipv4.ip_forward=0", "--workdir", "/app"]
+        words += [gate_image(), "python", "-B", "-m", "runner.gate_service"]
+        words += ["--upstream", self.upstream]
         words += ["--total-limit", repr(float(self.total_limit_usd))]
-        docker(*words)
-        self.wait()
+        # A session of its own: a Ctrl-C at the terminal is for the runner alone.
+        self.process = subprocess.Popen(
+            words,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=self.said,
+            start_new_session=True,
+        )
+        self.start()
         self.serve_tls(outside)
+
+    def start(self) -> None:
+        """Gives the gate its key and waits until it serves."""
+        process = self.process
+        assert process and process.stdin and process.stdout
+        late = threading.Timer(STARTS_WITHIN, process.kill)
+        late.start()
+        try:
+            write_line(
+                process.stdin, {"key": self.key_file.read_text(encoding="utf-8")}
+            )
+            said = read_line(process.stdout)
+        except (OSError, ValueError, RunnerError):
+            process.kill()
+            process.wait()
+            self.said.seek(0)
+            said = {"error": self.said.read().decode(errors="replace").strip()}
+        finally:
+            late.cancel()
+        if "ready" not in said:
+            raise RunnerError(f"the gate did not start: {said.get('error')}")
+        self.wire = Wire(process.stdout, process.stdin)
+        self.serving = threading.Thread(
+            target=self.wire.serve, args=(self.count,), daemon=True
+        )
+        self.serving.start()
+
+    def count(self, asked: Message) -> Message:
+        """What the gate asks of the ledger. A line is on the disk before the answer."""
+        match asked:
+            case {
+                "do": "reserve",
+                "run": str(run),
+                "most_usd": float(most),
+                "run_limit_usd": float(run_limit),
+                "total_limit_usd": float(total_limit),
+            }:
+                call = self.ledger.reserve(
+                    RunName(run), Usd(most), Usd(run_limit), Usd(total_limit)
+                )
+                return {"call": call}
+            case {"do": "settle", "run": str(run), "call": int(call)}:
+                self.ledger.settle(
+                    RunName(run), call, Usd(float(str(asked["cost_usd"])))
+                )
+                return {}
+        raise RunnerError(f"the ledger is not asked so: {asked!r}")
 
     def serve_tls(self, outside: str) -> None:
         """Has the gate listen over TLS too, for Adam's brain, which takes no other."""
@@ -221,45 +294,18 @@ class DockerGate:
             f'{{{{(index .NetworkSettings.Networks "{outside}").IPAddress}}}}',
         )
         self.authority = Authority.make(self.secret)
-        certificate, key = self.control / "gate.pem", self.control / "gate.key"
+        certificate, key = self.secret / "gate.pem", self.secret / "gate.key"
         self.authority.issue(address, certificate, key)
-        self.ask(do="listen_tls", cert=certificate.name, key=key.name)
+        pem = certificate.read_text() + key.read_text()
+        key.unlink()
+        self.ask(do="listen_tls", pem=pem)
         self.tls_url = f"https://{address}:{TLS_PORT}"
 
-    def wait(self) -> None:
-        until = time.monotonic() + STARTS_WITHIN
-        while True:
-            try:
-                self.total()
-                return
-            except OSError:
-                state = docker(
-                    "inspect", self.container, "--format", "{{.State.Running}}"
-                )
-                if state != "true" or time.monotonic() > until:
-                    said = subprocess.run(
-                        ["docker", "logs", self.container],
-                        capture_output=True,
-                        text=True,
-                        check=False,
-                    )
-                    raise RunnerError(
-                        f"the gate did not start: {said.stderr.strip()}"
-                    ) from None
-                time.sleep(0.2)
-
-    def ask(self, **asked: object) -> dict[str, object]:
-        with socket.socket(socket.AF_UNIX) as line:
-            line.connect(str(self.control / SOCKET))
-            line.sendall(json.dumps(asked).encode() + b"\n")
-            with line.makefile("rb") as answered:
-                said = answered.readline()
-        if not said:
-            raise RunnerError("the gate gave no answer")
-        answer: dict[str, object] = json.loads(said)
-        if "error" in answer:
-            raise RunnerError(f"the gate: {answer['error']}")
-        return answer
+    def ask(self, **asked: object) -> Message:
+        try:
+            return self.wire.ask(**asked)
+        except RunnerError as error:
+            raise RunnerError(f"the gate: {error}") from error
 
     def open(self, run: RunName, limit_usd: Usd) -> Token:
         answer = self.ask(do="open", run=run, limit_usd=float(limit_usd))
@@ -273,13 +319,6 @@ class DockerGate:
             refused_for_cost=bool(answer["refused_for_cost"]),
             unanswered=int(str(answer["unanswered"])),
         )
-
-    def spent(self, run: RunName) -> Spent:
-        answer = self.ask(do="spent", run=run)
-        return Spent(Usd(float(str(answer["cost_usd"]))), int(str(answer["calls"])))
-
-    def total(self) -> Usd:
-        return Usd(float(str(self.ask(do="total")["cost_usd"])))
 
     @contextmanager
     def network(self, run: str, mirror: bool = False) -> Iterator[str]:
