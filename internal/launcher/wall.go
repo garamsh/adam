@@ -3,6 +3,7 @@ package launcher
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,10 @@ var errBodies = errors.New("it is, holds or is in the folder of the bodies, and 
 type wall struct {
 	// bodies is the folder that holds those of all bodies, with no link in its path.
 	bodies string
+	// named is that folder by the name that this launcher was given.
+	named string
+	// self is this program. It runs in no box, so what could change it could leave every box.
+	self string
 }
 
 func newWall(body string) (wall, error) {
@@ -24,7 +29,14 @@ func newWall(body string) (wall, error) {
 	if err != nil {
 		return wall{}, fmt.Errorf("the folder of the bodies: %w", err)
 	}
-	return wall{bodies: bodies}, nil
+	self, err := os.Executable()
+	if err == nil {
+		self, err = filepath.EvalSymlinks(self)
+	}
+	if err != nil {
+		return wall{}, fmt.Errorf("find this program: %w", err)
+	}
+	return wall{bodies: bodies, named: filepath.Dir(filepath.Clean(body)), self: self}, nil
 }
 
 // open opens a folder or a socket of a spec once, behind all links, and refuses one that breaks the
@@ -42,6 +54,26 @@ func (w wall) open(source string, socket bool) (*os.File, error) {
 		return nil, fmt.Errorf("%s: %w", source, err)
 	}
 	if err := w.check(f, socket); err != nil {
+		return nil, errors.Join(fmt.Errorf("%s: %w", source, err), f.Close())
+	}
+	return f, nil
+}
+
+// openFolder opens a folder of a spec. A box may not write in one that holds this program.
+func (w wall) openFolder(source string, writable bool) (*os.File, error) {
+	f, err := w.open(source, false)
+	if err != nil || !writable {
+		return f, err
+	}
+	holds, err := touches(f, w.self)
+	if errors.Is(err, fs.ErrNotExist) {
+		// Moved away for the moment, as an update does. What is put at its place would run next.
+		holds, err = overlap(f.Name(), w.self), nil
+	}
+	if err == nil && holds {
+		err = errors.New("a box may not write in the folder that holds the launcher's own program")
+	}
+	if err != nil {
 		return nil, errors.Join(fmt.Errorf("%s: %w", source, err), f.Close())
 	}
 	return f, nil
@@ -77,7 +109,9 @@ func overlap(a, b string) bool {
 // taken are the places in a box that a spec cannot put a folder at, in or over.
 var taken = []string{"/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/proc", "/dev", "/sys", runFolder}
 
-func checkTargets(folders []*corev1alpha1.Folder) error {
+// checkTargets refuses a folder at a place that a box has for something else. program is what runs in
+// the box, empty when that is a command.
+func (w wall) checkTargets(folders []*corev1alpha1.Folder, program string) error {
 	for i, folder := range folders {
 		target := folder.GetTarget()
 		if !filepath.IsAbs(target) || filepath.Clean(target) != target || strings.Contains(target, "\x00") {
@@ -87,6 +121,12 @@ func checkTargets(folders []*corev1alpha1.Folder) error {
 			if overlap(target, place) {
 				return fmt.Errorf("a folder cannot be put at %s, where every box has something else", target)
 			}
+		}
+		if program != "" && overlap(target, program) {
+			return fmt.Errorf("a folder cannot be put at %s, where the box has its program", target)
+		}
+		if overlap(target, w.bodies) || overlap(target, w.named) {
+			return fmt.Errorf("a folder cannot be put at %s, the place of the folder of the bodies", target)
 		}
 		if target == "/tmp" || overlap(target, homeTarget) {
 			return fmt.Errorf("a folder cannot be put at %s, which every box has for itself", target)
@@ -132,9 +172,9 @@ func (m *mounts) addData(target string, data []byte) {
 	m.list = append(m.list, box.Mount{Target: target, Data: data})
 }
 
-// addFolders puts in the folders of a spec.
-func (l *service) addFolders(m *mounts, folders []*corev1alpha1.Folder) error {
-	if err := checkTargets(folders); err != nil {
+// addFolders puts in the folders of a spec. program is as in checkTargets.
+func (l *service) addFolders(m *mounts, folders []*corev1alpha1.Folder, program string) error {
+	if err := l.wall.checkTargets(folders, program); err != nil {
 		return err
 	}
 	for _, folder := range folders {
@@ -147,7 +187,7 @@ func (l *service) addFolders(m *mounts, folders []*corev1alpha1.Folder) error {
 			}
 			continue
 		}
-		f, err := l.wall.open(folder.GetSource(), false)
+		f, err := l.wall.openFolder(folder.GetSource(), folder.GetWritable())
 		if err != nil {
 			return fmt.Errorf("a folder for the box: %w", err)
 		}

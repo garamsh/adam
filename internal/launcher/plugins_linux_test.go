@@ -357,6 +357,17 @@ func TestPlugin_IsRefused(t *testing.T) {
 	b.end(b.plugin("control"), 0)
 	hosts := []string{"code.example.com:443"}
 	secret := &corev1alpha1.Secret{Name: "code", Hosts: hosts, Placeholder: "placeholder-0123456789"}
+	inside := &corev1alpha1.Secret{Name: "model", Hosts: hosts, Placeholder: "a-placeholder-0123456789"}
+	place := filepath.Dir(itself().GetPath())
+	links := t.TempDir()
+	require.NoError(t, os.Symlink(b.folder, filepath.Join(links, "body")))
+	require.NoError(t, os.Symlink("body", filepath.Join(links, "link")))
+	commandsWith := func(change func(*corev1alpha1.Box)) func(*launcherv1alpha1.StartPlugin) { return b.commands(change) }
+	folder := func(source, target string) func(*launcherv1alpha1.StartPlugin) {
+		return commandsWith(func(r *corev1alpha1.Box) {
+			r.Folders = append(r.Folders, &corev1alpha1.Folder{Source: source, Target: target, Writable: true})
+		})
+	}
 	tests := map[string]struct {
 		change func(*launcherv1alpha1.StartPlugin)
 		want   string
@@ -377,6 +388,27 @@ func TestPlugin_IsRefused(t *testing.T) {
 			s.Program.Path = "/etc/hostname"
 			s.Program.Digest = digestOf("/etc/hostname")
 		}, ""},
+		"with a folder over its program":                        {withFolder(b.work, place, false), "has its program"},
+		"with a folder of the commands over its program":        {folder(links, place), "has its program"},
+		"with a folder where the bodies are":                    {withFolder(b.work, b.folder, false), "place of the folder of the bodies"},
+		"with a folder of the commands where the bodies are":    {folder(links, filepath.Dir(b.folder)), "place of the folder of the bodies"},
+		"with the folder of the body":                           {withFolder(b.folder, "/data", false), "every right"},
+		"with the folder of the body behind links":              {withFolder(filepath.Join(links, "link"), "/data", false), "every right"},
+		"with the folder of the bodies for the commands":        {folder(filepath.Dir(b.folder), "/data"), "every right"},
+		"with the launcher's program to write":                  {withFolder(place, "/data", true), "launcher's own program"},
+		"with the launcher's program for the commands to write": {folder(place, "/data"), "launcher's own program"},
+		"with a socket for the commands": {commandsWith(func(r *corev1alpha1.Box) {
+			r.Sockets = []*corev1alpha1.LocalSocket{{Name: "mica", Source: "/run/mica.sock"}}
+		}), "no socket of the machine"},
+		"with a secret for a host out of reach": {commandsWith(func(r *corev1alpha1.Box) {
+			r.Hosts, r.Secrets = []string{"other.example.com:443"}, []*corev1alpha1.Secret{secret}
+		}), "may not reach"},
+		"with placeholders that hold each other": {commandsWith(func(r *corev1alpha1.Box) {
+			r.Hosts, r.Secrets = hosts, []*corev1alpha1.Secret{secret, inside}
+		}), "hold each other"},
+		"with placeholders that hold each other the other way round": {commandsWith(func(r *corev1alpha1.Box) {
+			r.Hosts, r.Secrets = hosts, []*corev1alpha1.Secret{inside, secret}
+		}), "hold each other"},
 		"with command boxes without a folder":  {func(s *launcherv1alpha1.StartPlugin) { s.CommandBox = &corev1alpha1.Box{} }, "no folder"},
 		"with a folder of its own beside them": {func(s *launcherv1alpha1.StartPlugin) { b.commands()(s); withFolder(b.work, "/data", false)(s) }, "no folder of its own"},
 	}
@@ -391,6 +423,20 @@ func TestPlugin_IsRefused(t *testing.T) {
 			assert.Empty(t, b.Plugins())
 		})
 	}
+	t.Run("with the key of a brain as a secret, whichever comes first", func(t *testing.T) {
+		withKey := func(s *launcherv1alpha1.StartPlugin) { s.Key = "model" }
+		withSecret := b.commands(func(r *corev1alpha1.Box) {
+			r.Secrets = []*corev1alpha1.Secret{{Name: "model", Placeholder: "placeholder-0123456789"}}
+		})
+		brain := b.plugin("brain", withKey)
+		_, err := b.try("other", withSecret)
+		require.ErrorContains(t, err, "is the key of the brain")
+		b.end(brain, 0)
+		other := b.plugin("other", withSecret)
+		_, err = b.try("brain", withKey)
+		require.ErrorContains(t, err, "is the key of the brain")
+		b.end(other, 0)
+	})
 	t.Run("as the second that may open boxes", func(t *testing.T) {
 		b.hands()
 		_, err := b.try("others", b.commands())
@@ -443,4 +489,69 @@ func TestPlugin_EveryProcessHasCoreDumpsOff(t *testing.T) {
 	want := "Max core file size 0 0 bytes"
 	assert.Equal(t, want, strings.TrimSpace(b.plugin("one").shell(limits)))
 	assert.Equal(t, want, strings.TrimSpace(b.command(limits)))
+}
+
+// limits are the weight and the most memory of the box whose record is in a folder.
+func limits(t *testing.T, record string) string {
+	t.Helper()
+	group, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(supervisorOf(t, record)), "cgroup"))
+	require.NoError(t, err)
+	folder := filepath.Join("/sys/fs/cgroup", strings.TrimSpace(strings.TrimPrefix(string(group), "0::")))
+	weight, err := os.ReadFile(filepath.Join(folder, "cpu.weight"))
+	require.NoError(t, err)
+	memory, err := os.ReadFile(filepath.Join(folder, "memory.max"))
+	require.NoError(t, err)
+	return strings.TrimSpace(string(weight)) + " " + strings.TrimSpace(string(memory))
+}
+
+// supervisorOf is the process that holds the lock of a box's supervisor.
+func supervisorOf(t *testing.T, record string) int {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(record, "alive"), os.O_RDWR, 0)
+	require.NoError(t, err)
+	defer f.Close()
+	lock := unix.Flock_t{Type: unix.F_WRLCK}
+	require.NoError(t, unix.FcntlFlock(f.Fd(), unix.F_GETLK, &lock))
+	require.NotEqual(t, int16(unix.F_UNLCK), lock.Type)
+	return int(lock.Pid)
+}
+
+func (b *body) recordOf(p *running) string {
+	return filepath.Join(b.folder, "launcher", "plugins", p.name, p.instance)
+}
+
+func (b *body) recordOfBox(name *launcherv1alpha1.BoxName) string {
+	return filepath.Join(b.folder, "launcher", "boxes", name.GetRepeatKey(), strconv.Itoa(int(name.GetSending())))
+}
+
+func TestBoxes_HaveTheLimitsOfTheirRules(t *testing.T) {
+	t.Parallel()
+	b := newBody(t)
+	hands := b.plugin("hands", b.commands(func(r *corev1alpha1.Box) { r.MaxMemoryBytes, r.CpuWeight = 128<<20, 70 }),
+		func(s *launcherv1alpha1.StartPlugin) { s.Box.MaxMemoryBytes, s.Box.CpuWeight = 256<<20, 300 })
+	assert.Equal(t, "300 268435456", limits(t, b.recordOf(hands)))
+	name := named("long", 1)
+	_, err := b.OpenBox(opening(name, "sleep 600"))
+	require.NoError(t, err)
+	b.awaitRunning(name)
+	assert.Equal(t, "70 134217728", limits(t, b.recordOfBox(name)))
+}
+
+func TestBoxes_OneWhoseSupervisorHangsIsEnded(t *testing.T) {
+	t.Parallel()
+	b := newBody(t)
+	hands, name := b.hands(), named("hangs", 1)
+	_, err := b.OpenBox(opening(name, "sleep 600"))
+	require.NoError(t, err)
+	b.awaitRunning(name)
+	other := b.plugin("other")
+	for _, record := range []string{b.recordOfBox(name), b.recordOf(other)} {
+		require.NoError(t, unix.Kill(supervisorOf(t, record), unix.SIGSTOP))
+	}
+	_, err = b.SignalBox(&launcherv1alpha1.SignalBox{Name: name, Signal: 15, KillAfterMs: 1, Why: "cancel"})
+	require.NoError(t, err)
+	assert.NotNil(t, b.end(other, time.Millisecond).GetEnd().GetLost())
+	assert.NotNil(t, b.await(name).GetEnded().GetLost(), "nobody saw how it ended")
+	require.Len(t, b.Plugins(), 1)
+	assert.Equal(t, hands.instance, b.Plugins()[0].GetInstance())
 }

@@ -64,9 +64,9 @@ func TestBoxes_AStoppedCommandIsEndedWithItsChildren(t *testing.T) {
 	b := newBody(t)
 	b.hands()
 	name := named("stands", 1)
-	_, err := b.OpenBox(opening(name, "trap '' TERM; sleep 600 & kill -STOP $! $$"))
+	_, err := b.OpenBox(opening(name, "trap '' TERM; echo x > /work/ready; sleep 600 & kill -STOP $! $$"))
 	require.NoError(t, err)
-	b.awaitRunning(name)
+	require.Eventually(t, func() bool { _, err := os.Stat(filepath.Join(b.work, "ready")); return err == nil }, patience, 5*time.Millisecond)
 	_, err = b.SignalBox(&launcherv1alpha1.SignalBox{Name: name, Signal: 15, KillAfterMs: 200, Why: "cancel"})
 	require.NoError(t, err)
 	state := b.await(name)
@@ -108,11 +108,11 @@ func TestBoxes_ASecretIsInTheGatewaysTableAndNoBox(t *testing.T) {
 	want := launcher.Door{Box: "commands", Hosts: hosts, Secrets: []launcher.Secret{{Name: "code-host", Hosts: hosts[:1], Placeholder: placeholder, Value: []byte(value)}}}
 	assert.Equal(t, []launcher.Door{want}, g.table())
 
-	seen := b.command("env; cat /proc/[0-9]*/environ | tr '\\0' '\\n'; find /run /etc /home /work /tmp -type f -exec cat {} + 2>/dev/null; cat /proc/[0-9]*/cmdline")
+	seen := b.command("env; cat /proc/[0-9]*/environ | tr '\\0' '\\n'; find /run /etc /home /work /tmp -type f ! -name supervisor -exec cat {} + 2>/dev/null; cat /proc/[0-9]*/cmdline")
 	assert.Contains(t, seen, placeholder)
 	assert.Contains(t, seen, "the CA of this body")
 	assert.NotContains(t, seen, value)
-	assert.NotContains(t, hands.shell("env; cat /proc/[0-9]*/environ; find /run /etc /home /tmp -type f -exec cat {} + 2>/dev/null"), value)
+	assert.NotContains(t, hands.shell("env; cat /proc/[0-9]*/environ; find /run /etc /home /tmp -type f ! -name supervisor -exec cat {} + 2>/dev/null"), value)
 	assert.Empty(t, everyFile(t, b.folder, value), "on the disk")
 	// The way out is the door of the commands, through the loopback of the box.
 	assert.Equal(t, "the door of commands", b.command("cat < /dev/tcp/127.0.0.1/3128"))
@@ -215,4 +215,86 @@ func TestNewService_IsRefused(t *testing.T) {
 	require.NoError(t, os.Chmod(config.Folder, 0o750))
 	_, err = launcher.NewService(t.Context(), config)
 	require.ErrorContains(t, err, "its owner alone")
+}
+
+func TestBoxes_AFolderThatChangedSinceIsLookedAtAgain(t *testing.T) {
+	t.Parallel()
+	b := newBody(t)
+	link := filepath.Join(t.TempDir(), "link")
+	require.NoError(t, os.Symlink(b.work, link))
+	b.hands(func(r *corev1alpha1.Box) { r.Folders[0].Source = link })
+	for n, to := range []string{b.work, b.folder, filepath.Dir(b.folder), filepath.Dir(itself().GetPath())} {
+		require.NoError(t, os.Remove(link))
+		require.NoError(t, os.Symlink(to, link))
+		name := named("looks", uint32(n+1))
+		_, err := b.OpenBox(opening(name, "ls -a"))
+		require.NoError(t, err)
+		state := b.await(name)
+		assert.Equal(t, n == 0, state.GetEnded() != nil, "%s: %v", to, state)
+	}
+}
+
+func TestBoxes_OneThatRunsIsNotForgotten(t *testing.T) {
+	t.Parallel()
+	b := newBody(t)
+	b.hands()
+	name := named("long", 1)
+	_, err := b.OpenBox(opening(name, "sleep 600"))
+	require.NoError(t, err)
+	b.awaitRunning(name)
+	require.ErrorContains(t, b.ForgetBox("long"), "has not ended")
+	boxes, err := b.Boxes()
+	require.NoError(t, err)
+	require.Len(t, boxes, 1)
+	_, err = b.SignalBox(&launcherv1alpha1.SignalBox{Name: name, Signal: 9})
+	require.NoError(t, err)
+	b.await(name)
+	require.NoError(t, b.ForgetBox("long"))
+}
+
+func TestNewService_TakesUpWhatACrashOrADiskSpoiled(t *testing.T) {
+	t.Parallel()
+	b := newBody(t)
+	hands := b.hands()
+	for _, key := range []string{"whole", "broken", "closed"} {
+		_, err := b.OpenBox(opening(named(key, 1), ranScript))
+		require.NoError(t, err)
+		require.NotNil(t, b.await(named(key, 1)).GetEnded())
+	}
+	b.shut()
+	boxes := filepath.Join(b.folder, "launcher", "boxes")
+	require.NoError(t, os.WriteFile(filepath.Join(boxes, "broken", "1", "end"), []byte("{"), 0o600))
+	require.NoError(t, os.Chmod(filepath.Join(boxes, "closed"), 0))
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(boxes, "closed"), 0o700) })
+	require.NoError(t, os.MkdirAll(filepath.Join(boxes, "cut", "1"), 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Join(boxes, ".dropped-half", "1"), 0o700))
+	// A plugin whose record a crash cut short.
+	plugins := filepath.Join(b.folder, "launcher", "plugins")
+	require.NoError(t, os.MkdirAll(filepath.Join(plugins, "cut", "first"), 0o700))
+	order, err := os.ReadFile(filepath.Join(plugins, "hands", hands.instance+".start"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(plugins, "cut", "first.start"), order, 0o600))
+	b.open()
+
+	list, err := b.Boxes()
+	require.NoError(t, err)
+	seen := map[string]string{}
+	for _, state := range list {
+		seen[state.GetName().GetRepeatKey()] = fmt.Sprintf("%T", state.GetState())
+	}
+	// It may have run, so it is not called one that did not start.
+	broken, err := b.LookAtBox(named("broken", 1))
+	require.NoError(t, err)
+	assert.NotNil(t, broken.GetEnded().GetLost())
+	cut, err := b.LookAtBox(named("cut", 1))
+	require.NoError(t, err)
+	assert.Equal(t, asked, cut.GetNotStarted().GetCause())
+	assert.Contains(t, seen, "whole")
+	assert.Contains(t, seen, "broken")
+	assert.NotContains(t, seen, ".dropped-half")
+	assert.NoDirExists(t, filepath.Join(boxes, ".dropped-half"))
+	assert.Len(t, b.Plugins(), 1)
+	_, err = b.OpenBox(opening(named("next", 1), ranScript))
+	require.NoError(t, err, "the control: it works on")
+	require.NotNil(t, b.await(named("next", 1)).GetEnded())
 }

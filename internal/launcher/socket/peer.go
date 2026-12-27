@@ -42,7 +42,14 @@ func (p *peer) answer(work func() proto.Message) {
 	p.answering, p.events = false, nil
 }
 
-// tell sends something that waits for nothing: an event, or the answer to a request that took long.
+// reply sends the answer to a request at once, also while another request is answered.
+func (p *peer) reply(m proto.Message) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.send(m)
+}
+
+// tell sends an event, behind the answer that is worked on.
 func (p *peer) tell(m proto.Message) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

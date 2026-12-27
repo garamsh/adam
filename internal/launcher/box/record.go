@@ -134,8 +134,20 @@ func (r Record) Repair() error {
 	return r.fill()
 }
 
-// State reads what is known of the box and changes nothing.
+// errBroken is returned for a file of a Record that is not what was written.
+var errBroken = errors.New("it was changed or the disk has lost it")
+
+// State reads what is known of the box and changes nothing. Of a Record that is broken nobody can tell
+// what became of the program, which may have run.
 func (r Record) State() (State, error) {
+	state, err := r.state()
+	if errors.Is(err, errBroken) {
+		return State{Phase: Ended, End: End{How: Lost}}, nil
+	}
+	return state, err
+}
+
+func (r Record) state() (State, error) {
 	if s, ok, err := r.ended(); ok || err != nil {
 		return s, err
 	}
@@ -298,7 +310,7 @@ func (r Record) read(name string, into any) (bool, error) {
 		return false, nil
 	}
 	if err := json.Unmarshal(b, into); err != nil {
-		return false, fmt.Errorf("read %s of a box: %w", name, err)
+		return false, fmt.Errorf("read %s of a box: %w: %w", name, errBroken, err)
 	}
 	return true, nil
 }

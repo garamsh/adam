@@ -15,6 +15,7 @@ func (s *Server) serveBoxes(p *peer) {
 	read(p, func() *launcherv1alpha1.SandboxToLauncher { return &launcherv1alpha1.SandboxToLauncher{} },
 		func(m *launcherv1alpha1.SandboxToLauncher, files []*os.File) error {
 			if len(files) > 0 {
+				closeAll(files)
 				return errors.New("open files came with a request that takes none")
 			}
 			var failed error

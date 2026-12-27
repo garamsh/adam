@@ -27,8 +27,9 @@ import (
 const (
 	// startWithin is how long a plugin's box may take until its program starts.
 	startWithin = 20 * time.Second
-	// lateKill is how long after a SIGKILL inside a box the launcher ends the box itself.
-	lateKill = 2 * time.Second
+	// lateKill is how long after a SIGKILL inside a box the launcher ends the box itself. The supervisor
+	// has that time to bring the output and the end to the disk.
+	lateKill = 5 * time.Second
 	// maxKey is the most bytes of a model API's key. It fits in a pipe that nobody reads.
 	maxKey = 4096
 	// commandsDoor names the one door of all command boxes, which hold the same.
@@ -48,6 +49,8 @@ type plugin struct {
 	sockets map[string]string
 	// asked says that the core asked for the end, and so gets it as an answer.
 	asked bool
+	// takenUp says that a launcher before this one started it.
+	takenUp bool
 }
 
 func (l *service) StartPlugin(ctx context.Context, start *launcherv1alpha1.StartPlugin, sockets []*os.File) error {
@@ -252,13 +255,9 @@ func (l *service) pluginMounts(p *plugin, opening *Opening) (_ *mounts, err erro
 			m.close()
 		}
 	}()
-	program, err := l.program(p.start.GetProgram())
-	if err != nil {
-		return nil, fmt.Errorf("the program: %w", err)
-	}
-	m.add(p.start.GetProgram().GetPath(), program, false)
 	m.addMachine()
-	if err := l.addFolders(m, p.start.GetBox().GetFolders()); err != nil {
+	path := p.start.GetProgram().GetPath()
+	if err := l.addFolders(m, p.start.GetBox().GetFolders(), path); err != nil {
 		return nil, err
 	}
 	if err := m.addOpening(opening); err != nil {
@@ -288,7 +287,7 @@ func (l *service) pluginMounts(p *plugin, opening *Opening) (_ *mounts, err erro
 		}
 	}
 	if rules := p.start.GetCommandBox(); rules != nil {
-		if err := l.addFolders(m, rules.GetFolders()); err != nil {
+		if err := l.addFolders(m, rules.GetFolders(), path); err != nil {
 			return nil, err
 		}
 		if err := errors.Join(
@@ -299,6 +298,13 @@ func (l *service) pluginMounts(p *plugin, opening *Opening) (_ *mounts, err erro
 			return nil, err
 		}
 	}
+	// The open file whose digest was looked at is the one that the box has and starts. It comes last, so
+	// that nothing lies over it.
+	program, err := l.program(p.start.GetProgram())
+	if err != nil {
+		return nil, fmt.Errorf("the program: %w", err)
+	}
+	m.add(path, program, false)
 	return m, nil
 }
 
@@ -381,11 +387,12 @@ func (l *service) pluginGone(p *plugin) {
 	if err != nil {
 		l.config.Log.Error("the end of a plugin cannot be read", "plugin", p.start.GetPlugin(), "error", err)
 	}
-	if state.Phase == box.Ended || err != nil {
-		l.pluginsMu.Lock()
-		asked := p.asked
-		delete(l.plugins, p.start.GetPlugin())
-		l.pluginsMu.Unlock()
+	l.pluginsMu.Lock()
+	asked := p.asked
+	l.pluginsMu.Unlock()
+	l.forgetPlugin(p)
+	// One that a launcher before this one started was in the list, whatever came of it.
+	if state.Phase == box.Ended || err != nil || p.takenUp {
 		if !asked {
 			l.tellPluginEnded(ended(p.start.GetPlugin(), p.start.GetInstance(), state))
 		}
@@ -445,6 +452,12 @@ func (l *service) Plugins() []*launcherv1alpha1.RunningPlugin {
 	defer l.pluginsMu.Unlock()
 	out := make([]*launcherv1alpha1.RunningPlugin, 0, len(l.plugins))
 	for name, p := range l.plugins {
+		select {
+		case <-p.started:
+		default:
+			// Nobody was told yet that it runs.
+			continue
+		}
 		out = append(out, &launcherv1alpha1.RunningPlugin{Plugin: name, Instance: p.start.GetInstance()})
 	}
 	slices.SortFunc(out, func(a, b *launcherv1alpha1.RunningPlugin) int { return strings.Compare(a.GetPlugin(), b.GetPlugin()) })
@@ -513,7 +526,7 @@ func (l *service) takeUpPlugin(folder, instance string) (*plugin, error) {
 	}
 	p := &plugin{
 		record: box.At(filepath.Join(folder, instance)), start: start,
-		started: make(chan struct{}), ended: make(chan struct{}), sockets: map[string]string{},
+		started: make(chan struct{}), ended: make(chan struct{}), sockets: map[string]string{}, takenUp: true,
 	}
 	if _, err := os.Stat(p.record.Path()); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil

@@ -3,6 +3,7 @@ package socket
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"sync"
 
@@ -10,6 +11,9 @@ import (
 
 	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
 )
+
+// maxStarts is the most starts that wait for the one before.
+const maxStarts = 256
 
 func (s *Server) serveCore(ctx context.Context, p *peer) {
 	// The core tells of its units again on each connection.
@@ -20,22 +24,50 @@ func (s *Server) serveCore(ctx context.Context, p *peer) {
 			s.met(pid)
 		}
 	}
-	var ending sync.WaitGroup
-	defer ending.Wait()
+	// A start takes as long as a box takes to come up, and an end as long as the plugin is given. Neither
+	// holds up the others, but a plugin's end waits for the answer to its start.
+	var working sync.WaitGroup
+	defer working.Wait()
+	starts := make(chan func(), maxStarts)
+	defer close(starts)
+	working.Go(func() {
+		for start := range starts {
+			start()
+		}
+	})
+	answered := map[string]chan struct{}{}
 	read(p, func() *launcherv1alpha1.CoreToLauncher { return &launcherv1alpha1.CoreToLauncher{} },
 		func(m *launcherv1alpha1.CoreToLauncher, files []*os.File) error {
+			if request, ok := m.GetRequest().(*launcherv1alpha1.CoreToLauncher_StartPlugin); ok {
+				done := make(chan struct{})
+				start := func() {
+					defer close(done)
+					defer closeAll(files)
+					p.answer(func() proto.Message { return s.startPlugin(ctx, m.GetId(), request.StartPlugin, files) })
+				}
+				select {
+				case starts <- start:
+					answered[request.StartPlugin.GetPlugin()] = done
+					return nil
+				default:
+					closeAll(files)
+					return fmt.Errorf("more than %d plugins wait for their start", maxStarts)
+				}
+			}
+			closeAll(files)
 			switch request := m.GetRequest().(type) {
-			case *launcherv1alpha1.CoreToLauncher_StartPlugin:
-				p.answer(func() proto.Message { return s.startPlugin(ctx, m.GetId(), request.StartPlugin, files) })
 			case *launcherv1alpha1.CoreToLauncher_EndPlugin:
-				// It takes as long as the plugin is given, and other requests do not wait for that.
-				ending.Go(func() {
-					p.tell(&launcherv1alpha1.LauncherToCore{Id: m.GetId(), Message: &launcherv1alpha1.LauncherToCore_PluginEnded{
+				started := answered[request.EndPlugin.GetPlugin()]
+				working.Go(func() {
+					if started != nil {
+						<-started
+					}
+					p.reply(&launcherv1alpha1.LauncherToCore{Id: m.GetId(), Message: &launcherv1alpha1.LauncherToCore_PluginEnded{
 						PluginEnded: s.service.EndPlugin(request.EndPlugin),
 					}})
 				})
 			case *launcherv1alpha1.CoreToLauncher_List:
-				p.tell(&launcherv1alpha1.LauncherToCore{Id: m.GetId(), Message: &launcherv1alpha1.LauncherToCore_Listing{
+				p.reply(&launcherv1alpha1.LauncherToCore{Id: m.GetId(), Message: &launcherv1alpha1.LauncherToCore_Listing{
 					Listing: &launcherv1alpha1.Listing{Plugins: s.service.Plugins()},
 				}})
 			case *launcherv1alpha1.CoreToLauncher_CheckUnit:
@@ -43,7 +75,7 @@ func (s *Server) serveCore(ctx context.Context, p *peer) {
 				if err := s.service.CheckUnit(request.CheckUnit.GetUnit(), request.CheckUnit.GetReach()); err != nil {
 					checked = &launcherv1alpha1.UnitChecked{Reason: err.Error()}
 				}
-				p.tell(&launcherv1alpha1.LauncherToCore{Id: m.GetId(), Message: &launcherv1alpha1.LauncherToCore_UnitChecked{UnitChecked: checked}})
+				p.reply(&launcherv1alpha1.LauncherToCore{Id: m.GetId(), Message: &launcherv1alpha1.LauncherToCore_UnitChecked{UnitChecked: checked}})
 			case *launcherv1alpha1.CoreToLauncher_UnitGone:
 				s.service.ForgetUnit(request.UnitGone.GetUnit())
 			default:

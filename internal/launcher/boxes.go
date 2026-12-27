@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -25,6 +26,8 @@ const (
 	keptOutput = 1 << 30
 	// forgotten is the file in an action's folder that says when it was forgotten, by its own time.
 	forgotten = "forgotten"
+	// dropped begins the name of an action's folder that is being deleted. No key begins so.
+	dropped = ".dropped-"
 )
 
 // boxName is a BoxName that was checked.
@@ -164,7 +167,7 @@ func (l *service) commandMounts(rules *corev1alpha1.Box, opening *Opening) (_ *m
 		}
 	}()
 	m.addMachine()
-	if err := l.addFolders(m, rules.GetFolders()); err != nil {
+	if err := l.addFolders(m, rules.GetFolders(), ""); err != nil {
 		return nil, err
 	}
 	if err := m.addOpening(opening); err != nil {
@@ -282,8 +285,20 @@ func (l *service) ForgetBox(key string) error {
 	if _, err := os.Stat(filepath.Join(folder, forgotten)); err == nil {
 		return nil
 	}
+	names, err := l.sendings(key)
+	if err != nil {
+		return err
+	}
+	for _, n := range names.list {
+		// What runs would go on without anyone who could still find it.
+		if state, err := l.record(n).State(); err != nil {
+			return err
+		} else if state.Phase == box.Running || state.Phase == box.Waiting {
+			return fmt.Errorf("the box %s has not ended", n.output())
+		}
+	}
 	stop.At("forget.before")
-	err := writeWhole(filepath.Join(folder, forgotten), nil)
+	err = writeWhole(filepath.Join(folder, forgotten), nil)
 	stop.At("forget.after")
 	return err
 }
@@ -309,9 +324,14 @@ func (l *service) eachBox(do func(boxName, box.Record) error) error {
 		return err
 	}
 	for _, key := range keys {
+		if strings.HasPrefix(key.Name(), dropped) {
+			continue
+		}
 		names, err := l.sendings(key.Name())
 		if err != nil {
-			return err
+			// The others are no worse for it.
+			l.config.Log.Error("what is kept of an action cannot be read", "key", key.Name(), "error", err)
+			continue
 		}
 		if names.forgotten != nil {
 			continue
@@ -359,12 +379,17 @@ func (l *service) sendings(key string) (sendings, error) {
 // takeUpBoxes finds the commands of the launcher before this one, and follows those that may still run.
 func (l *service) takeUpBoxes() error {
 	return errors.Join(l.dropForgotten(time.Now()), l.eachBox(func(n boxName, record box.Record) error {
-		if err := record.Repair(); err != nil {
-			return err
+		var state box.State
+		err := record.Repair()
+		if err == nil {
+			state, err = record.State()
 		}
-		state, err := record.State()
-		if err != nil || state.Phase == box.Ended || state.Phase == box.NotStarted {
-			return err
+		if err != nil {
+			l.config.Log.Error("a command cannot be taken up", "key", n.key, "error", err)
+			return nil
+		}
+		if state.Phase == box.Ended || state.Phase == box.NotStarted {
+			return nil
 		}
 		go func() {
 			if err := record.Follow(func() { l.boxStarted(n, record) }); err != nil {
@@ -393,9 +418,15 @@ func (l *service) dropForgotten(now time.Time) error {
 	}
 	var outputs []output
 	for _, key := range keys {
+		if strings.HasPrefix(key.Name(), dropped) {
+			if err := os.RemoveAll(filepath.Join(l.at.boxes(), key.Name())); err != nil {
+				return err
+			}
+			continue
+		}
 		kept, err := l.sendings(key.Name())
 		if err != nil {
-			return err
+			continue
 		}
 		if kept.forgotten == nil {
 			continue
@@ -413,7 +444,13 @@ func (l *service) dropForgotten(now time.Time) error {
 		}
 		if old {
 			stop.At("drop.before")
-			if err := os.RemoveAll(filepath.Join(l.at.boxes(), key.Name())); err != nil {
+			// First under another name, so that a crash leaves no part of it that looks like a box.
+			gone := filepath.Join(l.at.boxes(), dropped+key.Name())
+			if err := errors.Join(os.Rename(filepath.Join(l.at.boxes(), key.Name()), gone), syncFolder(l.at.boxes())); err != nil {
+				return err
+			}
+			stop.At("drop-name.after")
+			if err := os.RemoveAll(gone); err != nil {
 				return err
 			}
 			stop.At("drop.after")

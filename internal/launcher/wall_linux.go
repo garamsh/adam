@@ -33,14 +33,14 @@ type mount struct {
 	place place
 }
 
-// touches reports whether what f is, with all that is mounted below it, is, holds or is in the folder
-// bodies. The same folder may be mounted at a second path, so the file systems' own paths are compared.
-func touches(f *os.File, bodies string) (bool, error) {
+// touches reports whether what f is, with all that is mounted below it, is, holds or is in the file or
+// folder at a path without links. The same folder may be mounted at a second path, so the file systems' own paths are compared.
+func touches(f *os.File, other string) (bool, error) {
 	mounts, err := mountTable()
 	if err != nil {
 		return false, err
 	}
-	root, err := openBehindNoLink(bodies)
+	root, err := openBehindNoLink(other)
 	if err != nil {
 		return false, err
 	}
@@ -65,7 +65,7 @@ func touches(f *os.File, bodies string) (bool, error) {
 		}
 	}
 	// Two file systems may show one folder, which their paths do not tell.
-	return overlap(path, bodies), nil
+	return overlap(path, other), nil
 }
 
 // placeOf finds the place of an open file and its path on the machine.

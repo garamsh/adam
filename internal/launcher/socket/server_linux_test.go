@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,7 +27,7 @@ import (
 	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
 	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
 	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
-	"github.com/garamsh/adam/pkg/sdk/frame"
+	"github.com/garamsh/adam/pkg/sdk/descriptor"
 )
 
 // These tests run the program adam-launcher with the points at which it stops, and are its core and its
@@ -71,8 +72,10 @@ type body struct {
 	// environment is added to that of the launcher.
 	environment []string
 	keys        map[string]string
-	launcher    *exec.Cmd
-	log         string
+	// program is another place of the launcher's program.
+	program  string
+	launcher *exec.Cmd
+	log      string
 	// watched is what the launcher gets by --parent-fd, and unnamed what it gets without a word.
 	watched, unnamed *os.File
 }
@@ -107,6 +110,9 @@ func (b *body) start() {
 	b.t.Helper()
 	path, err := binary()
 	require.NoError(b.t, err)
+	if b.program != "" {
+		path = b.program
+	}
 	log, err := os.OpenFile(b.log, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	require.NoError(b.t, err)
 	defer log.Close()
@@ -170,7 +176,7 @@ func (b *body) record(name *launcherv1alpha1.BoxName) string {
 type side struct {
 	b    *body
 	conn *net.UnixConn
-	in   reader
+	in   *descriptor.Reader
 	id   uint64
 }
 
@@ -185,29 +191,18 @@ func (b *body) dial(path string) side {
 		return err == nil
 	}, patience, 5*time.Millisecond, "nobody listens: %s", b.said())
 	b.t.Cleanup(func() { _ = conn.Close() })
-	return side{b: b, conn: conn, in: reader{conn: conn}}
+	return side{b: b, conn: conn, in: descriptor.NewReader(conn)}
 }
 
 func (s *side) send(m proto.Message, files ...*os.File) {
 	s.b.t.Helper()
-	content, err := frame.Append(nil, m)
-	require.NoError(s.b.t, err)
-	var rights []byte
-	if len(files) > 0 {
-		var fds []int
-		for _, f := range files {
-			fds = append(fds, int(f.Fd()))
-		}
-		rights = unix.UnixRights(fds...)
-	}
-	_, _, err = s.conn.WriteMsgUnix(content, rights, nil)
-	require.NoError(s.b.t, err)
+	require.NoError(s.b.t, descriptor.Write(s.conn, m, files...))
 }
 
 func (s *side) receive(m proto.Message) error {
 	s.b.t.Helper()
 	require.NoError(s.b.t, s.conn.SetReadDeadline(time.Now().Add(patience)))
-	files, err := s.in.next(m)
+	files, err := s.in.Next(m)
 	require.Empty(s.b.t, files)
 	return err
 }
@@ -650,16 +645,14 @@ func TestLauncher_NothingItStartsHoldsWhatItInherited(t *testing.T) {
 		list := boxes.list()
 		return len(list) == 1 && list[0].GetRunning() != nil
 	}, patience, 5*time.Millisecond)
-	for _, pipe := range []*os.File{parent, unnamed} {
-		_, err := pipe.WriteString("x")
-		require.NoError(t, err)
-	}
+	// A pipe that a process still reads from takes what is written. The launcher keeps what was named to it.
+	_, err = parent.WriteString("x")
+	require.NoError(t, err)
+	_, err = unnamed.WriteString("x")
+	require.ErrorIs(t, err, syscall.EPIPE)
 	b.kill()
-	// A pipe that a process still reads from takes what is written.
-	for _, pipe := range []*os.File{parent, unnamed} {
-		_, err := pipe.WriteString("x")
-		require.ErrorIs(t, err, syscall.EPIPE)
-	}
+	_, err = parent.WriteString("x")
+	require.ErrorIs(t, err, syscall.EPIPE)
 	b.start()
 	assert.NotNil(t, b.boxes().look(name).GetRunning(), "the command still ran")
 }
@@ -703,4 +696,103 @@ func TestLauncher_GivesTheCoreItsWeight(t *testing.T) {
 		weight, _ := os.ReadFile(filepath.Join("/sys/fs/cgroup", strings.TrimSpace(strings.TrimPrefix(string(group), "0::")), "cpu.weight"))
 		return string(weight) == "1000\n"
 	}, patience, 20*time.Millisecond, "%s", b.said())
+}
+
+// holdPlugin asks for the start of a plugin whose supervisor stands still at a point, and returns its
+// record. It is the start with that number of this launcher.
+func (b *body) holdPlugin(core *core, number int, m *launcherv1alpha1.CoreToLauncher, files []*os.File, point string) string {
+	b.t.Helper()
+	b.askToStop("launcher", "plugin-name.after")
+	require.NoError(b.t, os.WriteFile(filepath.Join(b.folder, "stop", "launcher", "stop-at"), fmt.Appendf(nil, "plugin-name.after %d\n", number), 0o600))
+	core.send(m, files...)
+	b.awaitStopped()
+	record := filepath.Join(b.folder, "launcher", "plugins", m.GetStartPlugin().GetPlugin(), m.GetStartPlugin().GetInstance())
+	require.NoError(b.t, os.WriteFile(filepath.Join(record, "stop-at"), []byte(point+" 1\n"), 0o600))
+	require.NoError(b.t, os.RemoveAll(filepath.Join(b.folder, "stop")))
+	require.NoError(b.t, b.launcher.Process.Signal(syscall.SIGCONT))
+	require.Eventually(b.t, func() bool {
+		_, err := os.Stat(filepath.Join(record, "stopped-at"))
+		return err == nil
+	}, patience, 2*time.Millisecond, "the supervisor does not stop: %s", b.said())
+	return record
+}
+
+func TestLauncher_AnswersWhileAPluginStarts(t *testing.T) {
+	t.Parallel()
+	b := newBody(t)
+	b.start()
+	core := b.core()
+	core.startHands("first")
+	m, files, _ := core.request("slow", "first", "/usr/bin/sleep", "600")
+	m.Id = 1000
+	record := b.holdPlugin(core, 2, m, files, "supervisor-start-mark.before")
+	list := core.plugins()
+	require.Len(t, list, 1, "what is still on its way is not there")
+	assert.Equal(t, "hands", list[0].GetPlugin())
+	assert.Equal(t, int32(9), core.end("hands", "first").GetEnd().GetSignal(), "another ends in the meantime")
+	// An end that comes before its plugin had its turn to start waits for it. Otherwise the plugin would
+	// run after the core was told of its end.
+	behind, files, _ := core.request("behind", "first", "/usr/bin/sleep", "600")
+	behind.Id = 1001
+	core.send(behind, files...)
+	for n, plugin := range []string{"slow", "behind"} {
+		core.send(&launcherv1alpha1.CoreToLauncher{Id: 1002 + uint64(n), Request: &launcherv1alpha1.CoreToLauncher_EndPlugin{
+			EndPlugin: &launcherv1alpha1.EndPlugin{Plugin: plugin, Instance: "first"},
+		}})
+	}
+	require.NoError(t, os.Remove(filepath.Join(record, "stop-at")))
+	var order []uint64
+	for range 4 {
+		answer := &launcherv1alpha1.LauncherToCore{}
+		require.NoError(t, core.receive(answer))
+		order = append(order, answer.GetId())
+	}
+	assert.ElementsMatch(t, []uint64{1000, 1001, 1002, 1003}, order)
+	assert.Less(t, slices.Index(order, 1000), slices.Index(order, 1002))
+	assert.Less(t, slices.Index(order, 1001), slices.Index(order, 1003))
+	assert.Empty(t, core.plugins())
+}
+
+func TestLauncher_APluginThatNeverRanLeavesTheListOfTheNext(t *testing.T) {
+	t.Parallel()
+	b := newBody(t)
+	b.start()
+	core := b.core()
+	m, files, _ := core.request("one", "first", "/etc/hostname")
+	record := b.holdPlugin(core, 1, m, files, "supervisor-start-mark.after")
+	b.kill()
+	b.start()
+	core = b.core()
+	require.Len(t, core.plugins(), 1, "it has the mark, so it may run")
+	require.NoError(t, os.Remove(filepath.Join(record, "stop-at")))
+	require.Eventually(t, func() bool { return len(core.plugins()) == 0 }, patience, 5*time.Millisecond)
+	require.Len(t, core.ended, 1, "and its end is told")
+	m, files, _ = core.request("one", "second", "/usr/bin/sleep", "600")
+	require.NotNil(t, core.ask(m, files...).GetPluginStarted())
+}
+
+func TestLauncher_NoCommandReplacesItsProgram(t *testing.T) {
+	t.Parallel()
+	b := newBody(t)
+	path, err := binary()
+	require.NoError(t, err)
+	b.program = filepath.Join(b.work, "bin", "adam-launcher")
+	require.NoError(t, os.Mkdir(filepath.Dir(b.program), 0o700))
+	content, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(b.program, content, 0o700))
+	b.start()
+	core := b.core()
+	for n, target := range []string{b.work, "/work"} {
+		m, files := core.hands(fmt.Sprintf("writes-%d", n))
+		m.GetStartPlugin().GetCommandBox().GetFolders()[0].Target = target
+		assert.Contains(t, core.ask(m, files...).GetPluginNotStarted().GetReason(), "launcher's own program", target)
+	}
+	m, files := core.hands("reads")
+	m.GetStartPlugin().GetCommandBox().Folders = []*corev1alpha1.Folder{{Source: b.work, Target: b.work}}
+	require.NotNil(t, core.ask(m, files...).GetPluginStarted())
+	boxes, name := b.boxes(), &launcherv1alpha1.BoxName{RepeatKey: "takes", Sending: 1}
+	require.NotNil(t, boxes.ask(opening(name, "mv bin/adam-launcher bin/old || cp /bin/true bin/adam-launcher")).GetBoxOpened())
+	assert.NotZero(t, boxes.await(name).GetEnded().GetExitStatus())
+	assert.Equal(t, digestOf(t, path), digestOf(t, b.program))
 }

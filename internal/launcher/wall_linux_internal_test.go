@@ -95,6 +95,31 @@ mount --bind "$1/other" "$1/of-other"; exec "$2" -test.run '^TestWall_SeesTheFol
 	assert.Contains(t, string(out), "--- PASS: TestWall_SeesTheFolderBehindAMount")
 }
 
+func TestWall_KeepsThePlaceOfTheLaunchersProgram(t *testing.T) {
+	t.Parallel()
+	top, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	bodies, bin, other := filepath.Join(top, "bodies"), filepath.Join(top, "code", "bin"), filepath.Join(top, "code", "other")
+	for _, folder := range []string{bodies, bin, other} {
+		require.NoError(t, os.MkdirAll(folder, 0o700))
+	}
+	w := wall{bodies: bodies, named: bodies, self: filepath.Join(bin, "adam-launcher")}
+	// Also while an update has it moved away.
+	for range 2 {
+		for path, writable := range map[string]bool{filepath.Join(top, "code"): false, bin: false, other: true} {
+			f, err := w.openFolder(path, false)
+			require.NoError(t, err)
+			require.NoError(t, f.Close())
+			f, err = w.openFolder(path, true)
+			assert.Equal(t, writable, err == nil, "%s: %v", path, err)
+			if err == nil {
+				require.NoError(t, f.Close())
+			}
+		}
+		require.NoError(t, os.WriteFile(w.self, nil, 0o700))
+	}
+}
+
 func TestCheckTargets(t *testing.T) {
 	t.Parallel()
 	folder := func(targets ...string) []*corev1alpha1.Folder {
@@ -104,15 +129,18 @@ func TestCheckTargets(t *testing.T) {
 		}
 		return out
 	}
-	for _, good := range [][]*corev1alpha1.Folder{folder("/work"), folder("/work", "/work-2"), folder("/tmp/x"), folder("/home/other")} {
-		assert.NoError(t, checkTargets(good), "%v", good)
+	w := wall{bodies: "/data/bodies", named: "/link/bodies"}
+	const program = "/work-3/bin/plugin"
+	for _, good := range [][]*corev1alpha1.Folder{folder("/work"), folder("/work", "/work-2"), folder("/tmp/x"), folder("/home/other"), folder("/work-3/other")} {
+		assert.NoError(t, w.checkTargets(good, program), "%v", good)
 	}
 	for _, bad := range [][]*corev1alpha1.Folder{
 		folder(""), folder("work"), folder("/work/"), folder("/work/../etc"), folder("/"), folder("/etc"), folder("/etc/x"), folder("/usr/lib"), folder("/proc"),
 		folder("/run"), folder("/run/adam"), folder("/run/adam/boxes"), folder("/tmp"), folder("/home"), folder("/home/agent"), folder("/home/agent/x"),
 		folder("/work", "/work"), folder("/work", "/work/in"), folder("/work/in", "/work"),
+		folder("/work-3"), folder("/work-3/bin/plugin"), folder("/data"), folder("/data/bodies/one"), folder("/link"),
 	} {
-		assert.Error(t, checkTargets(bad), "%v", bad)
+		assert.Error(t, w.checkTargets(bad, program), "%v", bad)
 	}
 }
 

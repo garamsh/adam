@@ -42,6 +42,10 @@ func main() {
 }
 
 func run(args []string) (err error) {
+	came, err := inherited()
+	if err != nil {
+		return err
+	}
 	// First, since the descriptors of the keys are open from the start.
 	if err := keepToItself(); err != nil {
 		return err
@@ -50,13 +54,20 @@ func run(args []string) (err error) {
 	flags := flag.NewFlagSet("adam-launcher", flag.ContinueOnError)
 	folder := flags.String("dir", "", "the body's `folder`")
 	parent := flags.Int("parent-fd", -1, "`descriptor` of the reading end of a pipe; the launcher ends when the writing end is closed")
-	flags.Var(secrets, "key", "`name=descriptor` of a brain's key or of a secret, an open file that is read once")
+	named := map[int]bool{}
+	flags.Func("key", "`name=descriptor` of a brain's key or of a secret, an open file that is read once", func(value string) error {
+		number, err := secrets.read(value)
+		named[number] = true
+		return err
+	})
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if *folder == "" || flags.NArg() > 0 {
 		return errors.New("it takes --dir, --key and --parent-fd, and --dir has to be there")
 	}
+	named[*parent] = true
+	closeUnnamed(came, named)
 	body, err := filepath.Abs(*folder)
 	if err != nil {
 		return err
@@ -118,28 +129,27 @@ func watch(descriptor int, gone func()) error {
 // keys are the values that came by --key.
 type keys map[string][]byte
 
-func (k keys) String() string { return "" }
-
-// Set reads one and closes its file, so that nothing the launcher starts can.
-func (k keys) Set(value string) error {
+// read reads one and closes its file, so that nothing the launcher starts can. It returns the number
+// of the file, which may be that of another by then.
+func (k keys) read(value string) (int, error) {
 	name, number, ok := strings.Cut(value, "=")
 	fd, err := strconv.ParseUint(number, 10, 16)
 	if !ok || name == "" || err != nil || fd < 3 {
-		return errors.New("not in the form name=descriptor, with a descriptor from 3 on")
+		return -1, errors.New("not in the form name=descriptor, with a descriptor from 3 on")
 	}
 	if _, ok := k[name]; ok {
-		return fmt.Errorf("%s is there twice", name)
+		return -1, fmt.Errorf("%s is there twice", name)
 	}
 	f := os.NewFile(uintptr(fd), name)
 	b, err := io.ReadAll(io.LimitReader(f, maxSecret+1))
 	if err := errors.Join(err, f.Close()); err != nil {
-		return err
+		return int(fd), err
 	}
 	// A file that an editor or a shell wrote ends with a newline, which is no part of the value.
 	b = []byte(strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r"))
 	if len(b) == 0 || len(b) > maxSecret {
-		return fmt.Errorf("the value of %s has %d bytes, not 1 to %d", name, len(b), maxSecret)
+		return int(fd), fmt.Errorf("the value of %s has %d bytes, not 1 to %d", name, len(b), maxSecret)
 	}
 	k[name] = b
-	return nil
+	return int(fd), nil
 }

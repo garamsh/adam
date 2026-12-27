@@ -16,6 +16,7 @@ import (
 
 	"github.com/garamsh/adam/internal/launcher"
 	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
+	"github.com/garamsh/adam/pkg/sdk/descriptor"
 )
 
 // Server is the launcher's side of both sockets.
@@ -34,13 +35,14 @@ type Server struct {
 
 // Listen opens the socket for the core and the one for the connection that may open boxes.
 func Listen(service launcher.Service, corePath, boxesPath string, met func(pid int), log *slog.Logger) (*Server, error) {
-	core, err := listen(corePath)
+	boxes, err := listen(boxesPath)
 	if err != nil {
 		return nil, err
 	}
-	boxes, err := listen(boxesPath)
+	// The last, since who waits for the launcher waits for this one.
+	core, err := listen(corePath)
 	if err != nil {
-		return nil, errors.Join(err, core.Close())
+		return nil, errors.Join(err, boxes.Close())
 	}
 	return &Server{service: service, log: log, met: met, core: core, boxes: boxes}, nil
 }
@@ -139,22 +141,19 @@ func (s *Server) BoxChanged(state *launcherv1alpha1.BoxState) {
 	}
 }
 
-// read calls take for each request, until the connection ends.
+// read calls take for each request, until the connection ends. take closes the files that came with it.
 func read[M proto.Message](p *peer, fresh func() M, take func(M, []*os.File) error) {
-	r := &reader{conn: p.conn}
+	r := descriptor.NewReader(p.conn)
 	for {
 		m := fresh()
-		files, err := r.next(m)
+		files, err := r.Next(m)
 		if err != nil {
-			closeAll(files)
 			if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
 				p.log.Warn("a connection to the launcher broke off", "error", err)
 			}
 			return
 		}
-		err = take(m, files)
-		closeAll(files)
-		if err != nil {
+		if err := take(m, files); err != nil {
 			// There is no answer that says so. The other side asks again on a new connection.
 			p.log.Error("a request could not be answered", "error", err)
 			return
