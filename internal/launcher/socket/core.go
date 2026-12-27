@@ -24,7 +24,10 @@ func (s *Server) serveCore(ctx context.Context, p *peer) {
 		s.log.Error("the process of the core is not known", "error", err)
 		return
 	}
-	s.service.CoreRuns(pid)
+	if err := s.service.CoreRuns(pid); err != nil {
+		s.log.Error("the core is not served", "error", err)
+		return
+	}
 	if s.met != nil {
 		s.met(pid)
 	}

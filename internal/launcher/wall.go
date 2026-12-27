@@ -77,13 +77,13 @@ func (w wall) openFolder(source string, writable bool, programs []program) (*os.
 	}
 	var held []string
 	for _, program := range programs {
-		for _, name := range program.names {
+		for _, name := range program.Names {
 			in, err := leads(f, name)
 			if err != nil {
 				return nil, errors.Join(fmt.Errorf("%s: %w", source, err), f.Close())
 			}
 			if in {
-				held = append(held, program.of)
+				held = append(held, program.Of)
 				break
 			}
 		}
