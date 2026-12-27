@@ -204,7 +204,7 @@ func (a App) stop(ctx context.Context, args []string) error {
 		if !running {
 			for _, socket := range []string{body.bodySocket(), body.launcherSocket()} {
 				if answers(socket) {
-					return fmt.Errorf("no `adam run` holds %s, so there is none to stop, but a program still answers on %s; end that program", body.name, socket)
+					return fmt.Errorf("no `adam run` holds %s, so there is none to stop, but a program still answers on %s; %s", body.name, socket, howToEnd(socket))
 				}
 			}
 			fmt.Fprintf(a.Stdout, "%s does not run\n", body.name)

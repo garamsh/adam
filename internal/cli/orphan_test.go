@@ -3,6 +3,7 @@ package cli_test
 // What is left when the command line dies without ending the two programs.
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,6 +42,11 @@ func (m *machine) runAndKill() {
 		30*time.Second, 10*time.Millisecond, "the body did not start: %s", &stderr)
 	require.NoError(m.t, cmd.Process.Kill())
 	_ = cmd.Wait()
+}
+
+// killOf is the command that ends the program, as an error names it.
+func (m *machine) killOf(program string) string {
+	return fmt.Sprintf("with `kill %d`", m.starts(program)[0].PID)
 }
 
 func (m *machine) awaitEnd(program string) {
@@ -86,8 +92,10 @@ func TestCoreThatOutlivesTheCommandLineIsReached(t *testing.T) {
 	require.ErrorContains(t, err, "its core still answers")
 	_, err = m.call("stop", "demo")
 	require.ErrorContains(t, err, "a program still answers on "+filepath.Join(m.body, "body.sock"))
+	assert.ErrorContains(t, err, m.killOf("core"))
 	_, err = m.call("run", m.spec)
 	require.ErrorContains(t, err, "a program still answers on "+filepath.Join(m.body, "body.sock"))
+	assert.ErrorContains(t, err, m.killOf("core"))
 	assert.Len(t, m.starts("core"), 1)
 	assert.Len(t, m.starts("launcher"), 1)
 }
@@ -101,6 +109,7 @@ func TestLauncherThatOutlivesTheCommandLineKeepsASecondOneOff(t *testing.T) {
 	_, err := m.call("run", m.spec)
 
 	require.ErrorContains(t, err, "a program still answers on "+filepath.Join(m.body, "launcher.sock"))
+	assert.ErrorContains(t, err, m.killOf("launcher"))
 	assert.Len(t, m.starts("launcher"), 1)
 	_, err = m.call("status", "demo")
 	require.ErrorContains(t, err, "demo does not run")
