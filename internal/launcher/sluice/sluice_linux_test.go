@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -463,11 +464,22 @@ func TestGateway_WaitsLongerForASluiceThatDoesNotStay(t *testing.T) {
 	door := f.serve(launcher.Door{Box: "one", Hosts: []string{hostOne}, PrivateHosts: []string{hostOne}})["one"]
 	back := f.replace("echo the disk is broken >&2; exit 7")
 	require.NoError(t, syscall.Kill(f.pids()[0], syscall.SIGKILL))
-	time.Sleep(3 * time.Second)
-	// At once and after 0.1, 0.2, 0.4, 0.8 and 1.6 seconds.
-	tries := len(f.pids()) - 1
-	assert.GreaterOrEqual(t, tries, 2)
-	assert.LessOrEqual(t, tries, 6)
+	killed := time.Now()
+	// Each failed try says how long the next one waits. Four are awaited, however long they take, and not
+	// counted in a time, of which a slow machine makes fewer.
+	next := regexp.MustCompile(`"next try in"=(\S+)`)
+	var tries [][]string
+	require.Eventually(t, func() bool {
+		tries = next.FindAllStringSubmatch(f.said(), -1)
+		return len(tries) >= 4
+	}, patience, 10*time.Millisecond)
+	var pauses []string
+	for _, try := range tries[:4] {
+		pauses = append(pauses, try[1])
+	}
+	assert.Equal(t, []string{"100ms", "200ms", "400ms", "800ms"}, pauses)
+	// And they are waited: the fourth comes after the first three, which a slow machine only makes longer.
+	assert.GreaterOrEqual(t, time.Since(killed), 700*time.Millisecond)
 	assert.Contains(t, f.said(), "signal: killed")
 	assert.Contains(t, f.said(), "exit status 7")
 	assert.Contains(t, f.said(), "the disk is broken")

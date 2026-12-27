@@ -45,6 +45,8 @@ const (
 	changeWithin = 40 * time.Second
 	// endWithin is how long one has to end by itself.
 	endWithin = 10 * time.Second
+	// seenEndedWithin is how long after a failed answer the end of one that died may still be unknown.
+	seenEndedWithin = time.Second
 	// maxLog is from how many bytes on the log begins anew with a new sluice.
 	maxLog = 1 << 20
 	// maxPause is the longest time between two starts of a sluice that does not stay.
@@ -422,7 +424,11 @@ func (g *Gateway) mend(ctx context.Context) (bool, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	why, gone := "it does not answer", false
-	if g.process != nil {
+	// takeEnd forgets the sluice that this launcher started, once it has ended, and keeps how.
+	takeEnd := func() {
+		if g.process == nil {
+			return
+		}
 		select {
 		case <-g.process.ended:
 			why = fmt.Sprintf("it ended (%v), and its log with: %s", g.process.how, lastLine(g.said(0)))
@@ -430,6 +436,7 @@ func (g *Gateway) mend(ctx context.Context) (bool, error) {
 		default:
 		}
 	}
+	takeEnd()
 	if len(g.doors) == 0 {
 		if gone {
 			g.config.Log.Warn("sluice is not there any more, and no box needs it", "why", why)
@@ -444,6 +451,14 @@ func (g *Gateway) mend(ctx context.Context) (bool, error) {
 		return false, ctx.Err()
 	}
 	if err != nil || health.Instance != g.instance {
+		// Its sockets close before it has been waited for, and a new one in its place would lose how it ended.
+		if g.process != nil {
+			select {
+			case <-g.process.ended:
+				takeEnd()
+			case <-time.After(seenEndedWithin):
+			}
+		}
 		g.config.Log.Warn("sluice is started again", "why", why)
 		if err := g.start(ctx); err != nil {
 			return true, err
