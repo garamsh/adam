@@ -283,11 +283,15 @@ func (x *Read) GetMaxBytes() uint64 {
 }
 
 // In End.detail of a `read`.
+//
+// `content` and `digest` come from one read of the file. A change that begins during the read is not
+// missed: the file is read again, or the read fails. A write that is already under way may be seen
+// halfway.
 type ReadEnd struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The bytes from `offset` on. Shorter than asked for at the end of the file.
 	Content []byte `protobuf:"bytes,1,opt,name=content,proto3" json:"content,omitempty"`
-	// Of the whole file, as it was when `content` was read.
+	// Of the whole file, from the same read as `content`.
 	Digest []byte `protobuf:"bytes,2,opt,name=digest,proto3" json:"digest,omitempty"`
 	// Bytes in the whole file.
 	Size          uint64 `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`

@@ -35,8 +35,11 @@ func (s seen) same(info unix.Stat_t) bool {
 	return s.info.Dev == info.Dev && s.info.Ino == info.Ino && s.info.Size == info.Size && changed(s.info) == changed(info)
 }
 
-// readFile reads a part of a file and the digest of the whole, both of one state of it.
-func readFile(dir *os.File, name string, offset, most uint64) (seen, []byte, error) {
+// readFile reads a part of a file and the digest of the whole, both from one read of it. A change that
+// begins during the read is seen by the stamp, and the file is read again. One write that was under way
+// before may be seen halfway: a kernel stamps a write when it begins, not while it copies. Each of beside
+// gets what is read, as it is read.
+func readFile(dir *os.File, name string, offset, most uint64, beside ...io.Writer) (seen, []byte, error) {
 	for range tries {
 		file, info, err := openFile(dir, name)
 		if err != nil {
@@ -50,7 +53,7 @@ func readFile(dir *os.File, name string, offset, most uint64) (seen, []byte, err
 		}
 		part := &window{skip: offset, room: most}
 		hash := sha256.New()
-		_, err = io.Copy(io.MultiWriter(hash, part), file)
+		_, err = io.Copy(io.MultiWriter(append(beside, hash, part)...), file)
 		var after unix.Stat_t
 		err = errors.Join(err, unix.Fstat(int(file.Fd()), &after), file.Close())
 		if err != nil {
@@ -75,6 +78,23 @@ func settle(file *os.File, info unix.Stat_t) (bool, error) {
 	var now unix.Stat_t
 	err := unix.Fstat(int(file.Fd()), &now)
 	return seen{info: info}.same(now), err
+}
+
+// afterWrites waits for the writes to a file that are under way, so that a change is not decided on a
+// half of one. Setting the rights a file has takes the lock that a write holds while it copies. A file of
+// another user is not waited for. A store through a mapping takes no such lock.
+func afterWrites(dir *os.File, name string) error {
+	file, info, err := openFile(dir, name)
+	if errors.Is(err, unix.ENOENT) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Uid == uint32(os.Geteuid()) {
+		err = unix.Fchmod(int(file.Fd()), uint32(info.Mode)&0o7777)
+	}
+	return errors.Join(err, file.Close())
 }
 
 // window keeps a part of what is written to it.
@@ -158,6 +178,9 @@ func (p place) write(key string, action *filesv1alpha1.Write) (*filesv1alpha1.Wr
 	defer dir.Close()
 	name := p.parts[len(p.parts)-1]
 	for range tries {
+		if err := afterWrites(dir, name); err != nil {
+			return nil, err
+		}
 		now, _, err := readFile(dir, name, 0, 0)
 		there := !errors.Is(err, unix.ENOENT)
 		if err != nil && there {
@@ -262,6 +285,9 @@ func (f *Files) Remove(action *filesv1alpha1.Remove) (*filesv1alpha1.RemoveEnd, 
 	defer dir.Close()
 	name := p.parts[len(p.parts)-1]
 	for range tries {
+		if err := afterWrites(dir, name); err != nil {
+			return nil, failure(p.String(), err)
+		}
 		now, _, err := readFile(dir, name, 0, 0)
 		if errors.Is(err, unix.ENOENT) {
 			return &filesv1alpha1.RemoveEnd{WasGone: true}, nil
