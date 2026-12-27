@@ -1,0 +1,468 @@
+//! The devices of one run of the core: the units that connections register, the numbers their
+//! devices get, the routes to brains, and the check of an action before it goes anywhere.
+//!
+//! Nothing here is on the disk. A number lives as long as the run at most.
+
+use std::collections::BTreeMap;
+
+use adam_contract::core::v1alpha1::{ActionContent, Device, DeviceLimits, Identity, KindVersion};
+use adam_contract::kind::{Action, Package};
+use adam_contract::plugin::v1alpha1::{DeviceOffer, Reach, Refusal, RegisterUnit, UnitRefusal};
+use adam_contract::unknown::unknown_parts;
+use prost::Message;
+
+/// Open actions on a device that says nothing else.
+const DEFAULT_MAX_OPEN: u32 = 64;
+
+/// How long a unit may be away when the spec says nothing.
+const DEFAULT_AWAY_MS: u64 = 15 * 60 * 1000;
+
+/// What the spec says of a connection, as far as devices need it.
+#[derive(Clone, Debug, Default)]
+pub struct Connection {
+    /// The brain that gets its devices.
+    pub brain: String,
+    /// How long a unit may be away. 0: 15 minutes.
+    pub away_limit_ms: u64,
+    /// Where its actions have their effect, when the spec says it.
+    pub reach: Option<Reach>,
+}
+
+/// A registration that holds.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Registered {
+    /// The numbers of its devices, in the order they were offered.
+    pub numbers: Vec<u64>,
+    /// Their epoch.
+    pub epoch: u64,
+    /// Where its actions have their effect: the wider of what the connection and the spec say.
+    pub reach: Reach,
+}
+
+/// Why a registration does not hold.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Refused {
+    /// The kind of reason.
+    pub refusal: UnitRefusal,
+    /// One plain sentence.
+    pub reason: String,
+}
+
+impl Refused {
+    fn new(refusal: UnitRefusal, reason: impl Into<String>) -> Self {
+        Self {
+            refusal,
+            reason: reason.into(),
+        }
+    }
+}
+
+/// An action that the core's check let pass.
+#[derive(Debug)]
+pub struct Admitted<'a> {
+    /// The unit of the device.
+    pub unit: &'a str,
+    /// Which thing is behind the unit.
+    pub identity: &'a Identity,
+    /// The connection that has the unit.
+    pub connection: &'a str,
+    /// The device's name.
+    pub device: &'a str,
+    /// The action type.
+    pub action_type: String,
+    /// What the kind says of the type.
+    pub action: &'a Action,
+}
+
+/// Why the core's check does not let an action pass.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Denied {
+    /// The kind of reason.
+    pub refusal: Refusal,
+    /// One plain sentence.
+    pub reason: &'static str,
+}
+
+const fn deny(refusal: Refusal, reason: &'static str) -> Denied {
+    Denied { refusal, reason }
+}
+
+struct Held {
+    number: u64,
+    offer: DeviceOffer,
+    kind: usize,
+}
+
+struct Unit {
+    connection: String,
+    identity: Identity,
+    devices: Vec<Held>,
+    epoch: u64,
+    /// The connection says that it reaches the unit.
+    reached: bool,
+    /// The connection has answered what the core asked after the registration.
+    answered: bool,
+    away_since_ns: Option<i64>,
+}
+
+impl Unit {
+    fn reachable(&self) -> bool {
+        self.reached && self.answered
+    }
+}
+
+/// The devices of one run.
+pub struct Registry {
+    connections: BTreeMap<String, Connection>,
+    kinds: Vec<Package>,
+    units: BTreeMap<String, Unit>,
+    next_number: u64,
+    epoch: u64,
+}
+
+impl Registry {
+    /// A run with no unit yet. `kinds` are the common ones and those of the spec.
+    pub fn new(connections: BTreeMap<String, Connection>, kinds: Vec<Package>) -> Self {
+        Self {
+            connections,
+            kinds,
+            units: BTreeMap::new(),
+            next_number: 1,
+            epoch: 1,
+        }
+    }
+
+    /// Takes a registration of `connection`. It replaces one of the same unit, whose numbers are
+    /// dead from then on. Its devices are not reachable until [`Registry::answered`].
+    pub fn register(
+        &mut self,
+        connection: &str,
+        register: RegisterUnit,
+    ) -> Result<Registered, Refused> {
+        let name = register.unit.as_str();
+        let Some(spec) = self.connections.get(connection) else {
+            return Err(Refused::new(
+                UnitRefusal::Name,
+                "the spec has no such connection",
+            ));
+        };
+        let own = name == connection
+            || name
+                .strip_prefix(connection)
+                .and_then(|rest| rest.strip_prefix('.'))
+                .is_some_and(is_part);
+        if !own {
+            return Err(Refused::new(
+                UnitRefusal::Name,
+                format!("`{name}` is not a unit of `{connection}`"),
+            ));
+        }
+        let offered = register.reach();
+        if offered == Reach::Unspecified {
+            return Err(Refused::new(
+                UnitRefusal::Reach,
+                "it does not say where its actions have their effect",
+            ));
+        }
+        let reach = spec
+            .reach
+            .filter(|&said| said as i32 > offered as i32)
+            .unwrap_or(offered);
+
+        let mut kinds = Vec::with_capacity(register.devices.len());
+        for (index, offer) in register.devices.iter().enumerate() {
+            let device = offer.name.as_str();
+            let inside = device
+                .strip_prefix(name)
+                .and_then(|rest| rest.strip_prefix('.'))
+                .is_some_and(is_part);
+            let twice = register.devices[..index]
+                .iter()
+                .any(|before| before.name == device);
+            if !inside || twice {
+                return Err(Refused::new(
+                    UnitRefusal::Name,
+                    format!("`{device}` is not one device of `{name}`"),
+                ));
+            }
+            let seen_on = offer.seen_on.as_str();
+            if !seen_on.is_empty() && register.devices.iter().all(|other| other.name != seen_on) {
+                return Err(Refused::new(
+                    UnitRefusal::Name,
+                    format!("`{device}` is seen on `{seen_on}`, which the unit does not offer"),
+                ));
+            }
+            kinds.push(self.kind_of(offer)?);
+        }
+
+        let identity = register.identity.unwrap_or_default();
+        let mut numbers = Vec::with_capacity(kinds.len());
+        let devices = register
+            .devices
+            .into_iter()
+            .zip(kinds)
+            .map(|(offer, kind)| {
+                let number = self.next_number;
+                self.next_number += 1;
+                numbers.push(number);
+                Held {
+                    number,
+                    offer,
+                    kind,
+                }
+            })
+            .collect();
+        self.units.insert(
+            register.unit,
+            Unit {
+                connection: connection.to_owned(),
+                identity,
+                devices,
+                epoch: self.epoch,
+                reached: true,
+                answered: false,
+                away_since_ns: None,
+            },
+        );
+        Ok(Registered {
+            numbers,
+            epoch: self.epoch,
+            reach,
+        })
+    }
+
+    fn kind_of(&self, offer: &DeviceOffer) -> Result<usize, Refused> {
+        let device = offer.name.as_str();
+        let KindVersion {
+            name,
+            minor,
+            digest,
+        } = offer.kind.clone().unwrap_or_default();
+        let index = self
+            .kinds
+            .iter()
+            .position(|kind| kind.version.name == name && kind.version.minor == minor)
+            .ok_or_else(|| {
+                Refused::new(
+                    UnitRefusal::Kind,
+                    format!("`{device}`: the kind `{name}` minor {minor} is not known"),
+                )
+            })?;
+        let package = &self.kinds[index];
+        if package.version.digest != digest {
+            return Err(Refused::new(
+                UnitRefusal::Kind,
+                format!("`{device}`: the digest is not that of `{name}` minor {minor}"),
+            ));
+        }
+        let fits = match &package.values {
+            Some(message) => {
+                unknown_parts(message, &offer.values).is_ok_and(|unknown| unknown.is_empty())
+            }
+            None => offer.values.is_empty(),
+        };
+        if !fits {
+            return Err(Refused::new(
+                UnitRefusal::Values,
+                format!("`{device}`: the values are not those of its kind"),
+            ));
+        }
+        Ok(index)
+    }
+
+    /// The connection has answered what the core asked of the unit.
+    pub fn answered(&mut self, unit: &str) {
+        if let Some(unit) = self.units.get_mut(unit) {
+            unit.answered = true;
+        }
+    }
+
+    /// The connection says whether it reaches the unit. Says whether there is such a unit of it.
+    pub fn reach(&mut self, connection: &str, unit: &str, reached: bool, now_ns: i64) -> bool {
+        match self.units.get_mut(unit) {
+            Some(unit) if unit.connection == connection => {
+                unit.reached = reached;
+                unit.away_since_ns = (!reached).then(|| unit.away_since_ns.unwrap_or(now_ns));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The unit is gone: its numbers are dead. Says whether the connection had it.
+    pub fn withdraw(&mut self, connection: &str, unit: &str) -> bool {
+        let had = self
+            .units
+            .get(unit)
+            .is_some_and(|unit| unit.connection == connection);
+        if had {
+            self.units.remove(unit);
+        }
+        had
+    }
+
+    /// The connection ended: all its numbers are dead. Returns its units.
+    pub fn lost(&mut self, connection: &str) -> Vec<String> {
+        self.take(|unit| unit.connection == connection)
+    }
+
+    /// Takes out the units that were away for longer than the spec allows, and returns them.
+    pub fn take_out_overdue(&mut self, now_ns: i64) -> Vec<String> {
+        let limits: BTreeMap<&str, u64> = self
+            .connections
+            .iter()
+            .map(|(name, connection)| {
+                let limit = match connection.away_limit_ms {
+                    0 => DEFAULT_AWAY_MS,
+                    said => said,
+                };
+                (name.as_str(), limit)
+            })
+            .collect();
+        let overdue: Vec<String> = self
+            .units
+            .iter()
+            .filter(|(_, unit)| {
+                unit.away_since_ns.is_some_and(|since| {
+                    let limit_ms = limits.get(unit.connection.as_str()).copied();
+                    let limit_ns = limit_ms
+                        .unwrap_or(DEFAULT_AWAY_MS)
+                        .saturating_mul(1_000_000);
+                    u64::try_from(now_ns.saturating_sub(since)).is_ok_and(|gone| gone > limit_ns)
+                })
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in &overdue {
+            self.units.remove(name);
+        }
+        overdue
+    }
+
+    fn take(&mut self, which: impl Fn(&Unit) -> bool) -> Vec<String> {
+        let taken: Vec<String> = self
+            .units
+            .iter()
+            .filter(|(_, unit)| which(unit))
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in &taken {
+            self.units.remove(name);
+        }
+        taken
+    }
+
+    /// Voids what was decided before now on every device, as a halt does.
+    pub fn raise_epochs(&mut self) {
+        self.epoch += 1;
+        for unit in self.units.values_mut() {
+            unit.epoch = self.epoch;
+        }
+    }
+
+    /// The devices of the brain's routes whose kind it can use.
+    pub fn devices_of(&self, brain: &str, kinds: &[KindVersion]) -> Vec<Device> {
+        let mut devices: Vec<Device> = self
+            .units
+            .iter()
+            .filter(|(_, unit)| self.routed(&unit.connection, brain))
+            .flat_map(|(name, unit)| {
+                unit.devices.iter().filter_map(move |held| {
+                    let version = &self.kinds[held.kind].version;
+                    let usable = kinds.iter().any(|kind| kind.name == version.name);
+                    usable.then(|| Device {
+                        number: held.number,
+                        name: held.offer.name.clone(),
+                        unit: name.clone(),
+                        kind: Some(version.clone()),
+                        values: held.offer.values.clone(),
+                        limits: Some(limits_of(&held.offer)),
+                        more_lasting: held.offer.more_lasting.clone(),
+                        seen_on: held.offer.seen_on.clone(),
+                        epoch: unit.epoch,
+                        reachable: unit.reachable(),
+                    })
+                })
+            })
+            .collect();
+        devices.sort_by_key(|device| device.number);
+        devices
+    }
+
+    fn routed(&self, connection: &str, brain: &str) -> bool {
+        self.connections
+            .get(connection)
+            .is_some_and(|connection| connection.brain == brain)
+    }
+
+    /// The core's check of an action: the number is alive and is the device the content names,
+    /// the brain holds it, its kind has the type, the epoch is the present one, the unit is reached,
+    /// and the device has room. `open` says how many actions are open on the device of that name.
+    pub fn admit(
+        &self,
+        brain: &str,
+        content: &[u8],
+        number: u64,
+        epoch: u64,
+        open: impl FnOnce(&str) -> u32,
+    ) -> Result<Admitted<'_>, Denied> {
+        let content = ActionContent::decode(content)
+            .map_err(|_| deny(Refusal::Invalid, "the content is not an action"))?;
+        let (name, unit, held) = self
+            .units
+            .iter()
+            .find_map(|(name, unit)| {
+                let held = unit.devices.iter().find(|held| held.number == number)?;
+                Some((name, unit, held))
+            })
+            .ok_or(deny(Refusal::Gone, "no device has this number"))?;
+        if held.offer.name != content.device {
+            return Err(deny(
+                Refusal::Gone,
+                "the number is not that of the device the content names",
+            ));
+        }
+        let action = self.kinds[held.kind].actions.get(&content.r#type);
+        let held_by_brain = self.routed(&unit.connection, brain);
+        if !held_by_brain && !action.is_some_and(|action| action.rule.needs_no_hold) {
+            return Err(deny(Refusal::NotHeld, "the brain does not hold the device"));
+        }
+        let action = action.ok_or(deny(
+            Refusal::NoSuchType,
+            "the device's kind has no such action",
+        ))?;
+        if epoch != unit.epoch {
+            return Err(deny(Refusal::OldEpoch, "the device's epoch is another"));
+        }
+        if !unit.reachable() {
+            return Err(deny(Refusal::Away, "the unit is away or still asked"));
+        }
+        if open(&held.offer.name) >= limits_of(&held.offer).max_open_actions {
+            return Err(deny(
+                Refusal::TooManyOpen,
+                "as many actions are open on the device as it allows",
+            ));
+        }
+        Ok(Admitted {
+            unit: name,
+            identity: &unit.identity,
+            connection: &unit.connection,
+            device: &held.offer.name,
+            action_type: content.r#type,
+            action,
+        })
+    }
+}
+
+/// One part of a name.
+fn is_part(part: &str) -> bool {
+    !part.is_empty() && !part.contains('.')
+}
+
+fn limits_of(offer: &DeviceOffer) -> DeviceLimits {
+    let mut limits = offer.limits.clone().unwrap_or_default();
+    if limits.max_open_actions == 0 {
+        limits.max_open_actions = DEFAULT_MAX_OPEN;
+    }
+    limits
+}
