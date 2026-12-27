@@ -1,0 +1,27 @@
+schema_version = "1.1"
+artifacts = [{ source = "/app", exclude = ["node_modules"] }]
+
+[task]
+name = "adam-bench/shellwords-substitution"
+
+[metadata]
+kind = "mend"
+language = "go"
+expert_minutes = 25
+source_url = "https://github.com/mattn/go-shellwords.git"
+source_commit = "5bec8b977480b704aa0a8ea88a8a4016e53a7460"
+licence = "MIT"
+
+[agent]
+timeout_sec = 3600
+
+[verifier]
+timeout_sec = 900
+environment_mode = "separate"
+
+[environment]
+build_timeout_sec = 1800
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+network_mode = "no-network"

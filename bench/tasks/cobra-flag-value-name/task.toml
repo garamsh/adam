@@ -1,0 +1,27 @@
+schema_version = "1.1"
+artifacts = [{ source = "/app", exclude = ["node_modules"] }]
+
+[task]
+name = "adam-bench/cobra-flag-value-name"
+
+[metadata]
+kind = "mend"
+language = "go"
+expert_minutes = 30
+source_url = "https://github.com/spf13/cobra.git"
+source_commit = "cc7e235fc26cfd0b5ae36c960f399eea4badaa3e"
+licence = "Apache-2.0"
+
+[agent]
+timeout_sec = 3600
+
+[verifier]
+timeout_sec = 900
+environment_mode = "separate"
+
+[environment]
+build_timeout_sec = 1800
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+network_mode = "no-network"

@@ -1,0 +1,151 @@
+--- a/src/hookable.ts
++++ b/src/hookable.ts
+@@ -3,6 +3,7 @@
+   parallelTaskCaller,
+   serialTaskCaller,
+   callEachWith,
++  callHooks,
+ } from "./utils.ts";
+ 
+ import type {
+@@ -269,3 +270,62 @@
+ export function createHooks<T extends Record<string, any>>(): Hookable<T> {
+   return new Hookable<T>();
+ }
++
++export class HookableCore<
++  HooksT extends Record<string, any> = Record<string, HookCallback>,
++  HookNameT extends HookKeys<HooksT> = HookKeys<HooksT>,
++> {
++  protected _hooks: { [key: string]: HookCallback[] | undefined };
++
++  constructor() {
++    this._hooks = {};
++  }
++
++  hook<NameT extends HookNameT>(
++    name: NameT,
++    fn: InferCallback<HooksT, NameT>,
++  ): () => void {
++    if (!name || typeof fn !== "function") {
++      return () => {};
++    }
++    this._hooks[name] = this._hooks[name] || [];
++    this._hooks[name]!.push(fn);
++    return () => {
++      if (fn) {
++        this.removeHook(name, fn);
++        // @ts-ignore
++        fn = undefined; // Free memory
++      }
++    };
++  }
++
++  removeHook<NameT extends HookNameT>(
++    name: NameT,
++    function_: InferCallback<HooksT, NameT>,
++  ): void {
++    const hooks = this._hooks[name];
++
++    if (hooks) {
++      const index = hooks.indexOf(function_);
++
++      if (index !== -1) {
++        hooks.splice(index, 1);
++      }
++
++      if (hooks.length === 0) {
++        this._hooks[name] = undefined;
++      }
++    }
++  }
++
++  callHook<NameT extends HookNameT>(
++    name: NameT,
++    ...args: Parameters<InferCallback<HooksT, NameT>>
++  ): Thenable<any> | void {
++    const hooks = this._hooks[name];
++    if (!hooks || hooks.length === 0) {
++      return;
++    }
++    return callHooks(hooks, args, 0);
++  }
++}
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -1,4 +1,4 @@
+-export { Hookable, createHooks } from "./hookable.ts";
++export { Hookable, HookableCore, createHooks } from "./hookable.ts";
+ 
+ export {
+   flatHooks,
+--- a/src/utils.ts
++++ b/src/utils.ts
+@@ -69,23 +69,27 @@
+   }
+ }
+ 
+-const defaultTask: ReturnType<CreateTask> = { run: (function_) => function_() };
+-const _createTask: CreateTask = () => defaultTask;
+-const createTask =
+-  console.createTask === undefined ? _createTask : console.createTask;
++const createTask = /* @__PURE__ */ (() => {
++  if (console.createTask) {
++    return console.createTask;
++  }
++  const defaultTask: ReturnType<CreateTask> = { run: (fn) => fn() };
++  return () => defaultTask;
++})();
+ 
+-function nextDispatch(
++export function callHooks(
+   hooks: HookCallback[],
+   args: any[],
+-  task: typeof defaultTask,
+   startIndex: number,
++  task?: ReturnType<CreateTask>,
+ ): Promise<any> | void {
+   for (let i = startIndex; i < hooks.length; i += 1) {
+     try {
+-      const result = task.run(() => hooks[i](...args));
+-
++      const result = task
++        ? task.run(() => hooks[i](...args))
++        : hooks[i](...args);
+       if (result instanceof Promise) {
+-        return result.then(() => nextDispatch(hooks, args, task, i + 1));
++        return result.then(() => callHooks(hooks, args, i + 1, task));
+       }
+     } catch (error) {
+       return Promise.reject(error);
+@@ -97,25 +101,19 @@
+   hooks: HookCallback[],
+   args: any[],
+ ): Promise<any> | void {
+-  if (hooks.length === 0) {
+-    return;
++  if (hooks.length > 0) {
++    return callHooks(hooks, args, 0, createTask(args.shift()));
+   }
+-
+-  const task = createTask(args.shift());
+-
+-  return nextDispatch(hooks, args, task, 0);
+ }
+ 
+ export function parallelTaskCaller(
+   hooks: HookCallback[],
+   args: any[],
+ ): Promise<any> | void {
+-  if (hooks.length === 0) {
+-    return;
++  if (hooks.length > 0) {
++    const task = createTask(args.shift());
++    return Promise.all(hooks.map((hook) => task.run(() => hook(...args))));
+   }
+-
+-  const task = createTask(args.shift());
+-  return Promise.all(hooks.map((hook) => task.run(() => hook(...args))));
+ }
+ 
+ /** @deprecated */

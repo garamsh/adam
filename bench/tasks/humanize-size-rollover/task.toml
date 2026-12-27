@@ -1,0 +1,27 @@
+schema_version = "1.1"
+artifacts = [{ source = "/app", exclude = ["node_modules"] }]
+
+[task]
+name = "adam-bench/humanize-size-rollover"
+
+[metadata]
+kind = "mend"
+language = "python"
+expert_minutes = 15
+source_url = "https://github.com/python-humanize/humanize.git"
+source_commit = "7574e0cc377d80db0d2756fc2c5e0b8799a6f8b4"
+licence = "MIT"
+
+[agent]
+timeout_sec = 3600
+
+[verifier]
+timeout_sec = 900
+environment_mode = "separate"
+
+[environment]
+build_timeout_sec = 1800
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+network_mode = "no-network"

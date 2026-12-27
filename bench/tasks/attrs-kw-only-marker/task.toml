@@ -1,0 +1,27 @@
+schema_version = "1.1"
+artifacts = [{ source = "/app", exclude = ["node_modules"] }]
+
+[task]
+name = "adam-bench/attrs-kw-only-marker"
+
+[metadata]
+kind = "feature"
+language = "python"
+expert_minutes = 90
+source_url = "https://github.com/python-attrs/attrs.git"
+source_commit = "71bcb936281a8649cc2fd29caa3c89bd5666af77"
+licence = "MIT"
+
+[agent]
+timeout_sec = 3600
+
+[verifier]
+timeout_sec = 900
+environment_mode = "separate"
+
+[environment]
+build_timeout_sec = 1800
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+network_mode = "no-network"
