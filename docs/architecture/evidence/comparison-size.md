@@ -15,7 +15,7 @@ Records the simulation of 2026-12-27 that the size of the [comparison](../compar
 
 ## What was simulated
 
-Every share and mean below, unless it says otherwise, is printed by [`bench/judge/simulate.py`](../../../bench/judge/simulate.py), which draws the runs and lets the code that judges, [`rule.py`](../../../bench/judge/rule.py), decide after each block. From `bench/`, `python3 -m judge.simulate --designs chosen --worlds same` prints one row of 10,000 comparisons; without choices it prints all. `--comparisons 40000` was used for the designs `chosen`, `before` and `without-stops`, and `--attempts 2 3 4` for the later attempts. The seed is fixed in the code, so the same choices give the same numbers. With 10,000 or 40,000 comparisons a share near 2% is good to about 0.3 or 0.15 points, and one near 90% to about 0.6 or 0.3.
+Every share and mean below, unless it says otherwise, is printed by [`bench/judge/simulate.py`](../../../bench/judge/simulate.py), which draws the runs and lets the code that judges, [`rule.py`](../../../bench/judge/rule.py), decide after each block. From `bench/`, `python3 -m judge.simulate --designs chosen --worlds same` prints one row of 10,000 comparisons; without choices it prints all. `--comparisons 40000` was used for the designs `chosen`, `before` and `without-stops`, and `--attempts 2` for the second attempt. The seed is fixed in the code, so the same choices give the same numbers. With 10,000 or 40,000 comparisons a share near 2% is good to about 0.3 or 0.15 points, and one near 90% to about 0.6 or 0.3.
 
 The assumptions start from those of the [earlier simulation](brain-methods.md#how-often-the-rule-for-moving-gives-the-right-answer):
 
@@ -61,6 +61,7 @@ How often Adam passes at the first attempt:
 | 10 points worse, half of it tasks lost whole | 3.7% | 2.1% | 2.4% | 1.9% | 1.9% | 2.1% |
 | 10 points worse, all of it tasks lost whole | 3.9% | 1.8% | 2.0% | 1.7% | 2.0% | 2.0% |
 | the same, and Claude Code does a task nearly always or nearly never | 5.5% | 1.0% | 1.3% | 1.2% | 1.2% | 1.9% |
+| 10 points worse, half of it tasks lost whole, and Claude Code does a task nearly always or nearly never | @@DESIGNS@@ |
 | 1.1 times the cost | 45% | 46% | 40% | 55% | 31% | 16% |
 | 1.2 times the cost | 1.3% | 1.5% | 1.3% | 1.7% | 1.3% | 1.0% |
 | 40 points worse in one kind of five tasks | 15% | 22% | 20% | 25% | 17% | 13% |
@@ -86,6 +87,7 @@ How often Adam passes at the first attempt:
 | 10 points worse, half of it tasks lost whole | 2.1% | 441 | 47%, 30%, 15%, 8% |
 | 10 points worse, all of it tasks lost whole | 1.8% | 443 | 47%, 29%, 15%, 8% |
 | the same, and Claude Code does a task nearly always or nearly never | 1.0% | 459 | 46%, 28%, 14%, 11% |
+| 10 points worse, half of it tasks lost whole, and Claude Code does a task nearly always or nearly never | 2.7% | 452 | 46%, 29%, 15%, 10% |
 | 1.1 times the cost | 46% | 759 | 10%, 19%, 16%, 55% |
 | 1.2 times the cost | 1.5% | 592 | 25%, 29%, 19%, 26% |
 | 40 points worse in one kind of five tasks | 22% | 754 | 13%, 15%, 16%, 56% |
@@ -97,42 +99,46 @@ How often Adam passes at the first attempt:
 | as good, and Claude Code does a task nearly always or nearly never | 98% | 366 | 62%, 28%, 6%, 4% |
 
 - Each look has a level of 0.75% for success and 0.3% for the cost. The early stops are 0, 0.7 and 1.4 standard errors above -10 points for success, and 2, 1.6 and 1.3 above 1.10 for the cost.
-- **The bound does not lean on the early stops.** If nobody obeyed them (design `without-stops`), an Adam 10 points worse would pass in 1.9%, one that loses half of the gap in whole tasks in 2.2%, and one at 1.2 times the cost in 1.5%.
+- **The bound does not lean on the early stops.** If nobody obeyed them (design `without-stops`), an Adam 10 points worse would pass in 1.9%, one that loses half of the gap in whole tasks in 2.2%, or 2.7% in the worst shape below, and one at 1.2 times the cost in 1.5%.
 - An Adam at 1.2 times the cost passes in 6.9% when the spread is wide. No rule here stops that: the ratio over all tasks is a geometric mean, and with a wide spread it lies below the ratio of the bills.
 
-Later attempts, each with half the level of the one before:
+The two attempts, the second with half the level of the first:
 
 | Attempt | Level of the success | Level of the cost | As good passes | 10 points worse passes | 1.2 times the cost passes | The same, wide spread |
 |---|---|---|---|---|---|---|
 | 1 | 99.250% | 99.700% | 89% | 1.9% | 1.5% | 6.9% |
 | 2 | 99.625% | 99.850% | 85% | 1.0% | 1.0% | 4.3% |
-| 3 | 99.812% | 99.925% | 80% | 0.5% | 0.5% | 2.4% |
-| 4 | 99.906% | 99.963% | 73% | 0.3% | 0.2% | 1.3% |
+
+- An Adam that is as good fails both in about 2% (10.5% of 15.0%), if the two are independent.
+- With a wide spread, one at 1.2 times the cost passes one of the two in up to 11%.
 
 ## Ten points worse in other shapes
 
-The owner's limits are 2.5% at the first attempt and about 5% over all. The last column adds the fourth attempt once more for all that follow, since each is about half the one before:
+The owner's limits are 2.5% at the first attempt and about 5% over all, and there are two. The last column is the sum of both:
 
-| Shape of the 10 points | Before, attempt 1 | Attempt 1 | Attempt 2 | Attempt 3 | Attempt 4 | All attempts |
-|---|---|---|---|---|---|---|
-| a little worse in every task, as assumed | 2.3% | 1.9% | 1.0% | 0.5% | 0.3% | 4.0% |
-| the same, wide spread | 2.3% | 1.8% | 1.1% | 0.5% | 0.3% | 3.9% |
-| half of the gap is tasks lost whole | 3.7% | 2.1% | 1.1% | 0.8% | 0.4% | 4.8% |
-| all of the gap is tasks lost whole | 3.9% | 1.8% | 1.0% | 0.6% | 0.4% | 4.1% |
-| the same, and Claude Code does a task nearly always or nearly never | 5.5% | 1.0% | 0.8% | 0.5% | 0.3% | 2.9% |
+| Shape of the 10 points | Before, attempt 1 | Attempt 1 | Attempt 2 | Both attempts |
+|---|---|---|---|---|
+| a little worse in every task, as assumed | 2.3% | 1.9% | 1.0% | @@S1@@ |
+| the same, wide spread | 2.3% | 1.8% | 1.1% | @@S2@@ |
+| half of the gap is tasks lost whole | 3.7% | 2.1% | 1.1% | @@S3@@ |
+| the same, and Claude Code does a task nearly always or nearly never | @@BEFORE@@ | **2.7%** | 2.0% | **4.7%** |
+| all of the gap is tasks lost whole | 3.9% | 1.8% | 1.0% | @@S4@@ |
+| the same, and Claude Code does a task nearly always or nearly never | 5.5% | 1.0% | 0.8% | 1.8% |
 
-- The highest first attempt is 2.1% and the highest sum 4.8%.
-- With Student's t alone and a level of 0.9%, as first proposed, a review of the pull request found up to 4.4% at the first attempt and 11.8% over four, in the last of these shapes.
-- The correction alone did not do it. At 0.9% a trial with a separate script, 20,000 comparisons for each attempt, gave the third shape 2.5%, 1.5%, 0.8% and 0.5%, so 5.7% over all. The level was therefore lowered to 0.75%.
+- The highest first attempt is 2.7% (2.66%, standard error 0.08) and the highest sum 4.7%, both in the fourth shape. **That first attempt is a little above the limit of 2.5%**; the sum is within its own. The review that found this shape got 2.4% and 1.9% from a separate program.
+- In that shape the second attempt passes in three quarters of what the first does, though its level is half. That is why attempts are not left open: the review found 6.9% over four and 9.3% over eight.
+- With Student's t alone and a level of 0.9%, as first proposed, a review of the pull request found up to 4.4% at the first attempt and 11.8% over four, in the last shape of the table.
+- The correction alone did not do it. At 0.9% a trial with a separate script, 20,000 comparisons for each attempt, gave the third shape 2.5%, 1.5%, 0.8% and 0.5%, so 5.7% over all attempts, which had no end then. The level was therefore lowered to 0.75%.
 - Shapes that were not tried may pass more often.
 
-**When the tasks turn out too easy or too hard.** A first look at which Claude Code did fewer than half or more than nine tenths of its runs right asks for other tasks. That throws away blocks in which Claude Code had luck, and so helps a worse Adam. The first change of the tasks is no attempt, the second is:
+**When the tasks turn out too easy or too hard.** A first look at which Claude Code did fewer than half or more than nine tenths of its runs right asks for other tasks. That throws away blocks in which Claude Code had luck, and so helps a worse Adam. The first change of the tasks is no attempt, the second is. At the first attempt:
 
 | An Adam 10 points worse, when | Asks for other tasks | Passes one comparison | Passes with one change of tasks |
 |---|---|---|---|
 | Claude Code does 75% in truth | 0% | 1.9% | 1.9% |
 | Claude Code does 90% | 46% | 1.5% | 2.2% |
 | Claude Code does 92% | 73% | 0.9% | 1.6% |
+| Claude Code does 90%, and half of the gap is tasks lost whole | 47% | 1.7% | 2.5% |
 
 **Luck that meets one agent only.** If all of Adam's runs in a block shared a luck of 3 points (standard deviation), an Adam 10 points worse would pass in 3.6%, with 6 points in 9.3%. The spread between tasks does not show such luck, so no bound here pays for it.
 

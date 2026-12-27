@@ -130,14 +130,14 @@ The judge gives one of five verdicts:
 
 - **With continue and the two reruns the judge shows no numbers.** A list of tasks to check does tell that the comparison is about to be passed. It changes nothing: a program makes the checks, and they can only take a pass away.
 - **More runs than the blocks are never added** because the result is close, and a block that has begun is finished. Runs made after the look that decided do not count, and the judge says how many there were.
-- If the code or a task turns out to be wrong during stage 2, it is mended by a new commit that says why, and stage 2 is done again. The cost limit comes from the last pilot before the first main run, and stays for all later attempts. After the first run of stage 4 nothing is changed.
+- If the code or a task turns out to be wrong during stage 2, it is mended by a new commit that says why, and stage 2 is done again. The cost limit comes from the last pilot before the first main run, and stays for the second attempt. After the first run of stage 4 nothing is changed.
 - If the budget ends while the verdict is continue, Adam has not passed. The next block may be run later, because the looks and their bounds stay the same, but only with the same commit of Adam, the same version of Claude Code and the same dated model. The judge refuses records of any other. [What it counts as](#what-counts-as-an-attempt) is fixed too.
 
 **Chance.** Runs of one task are alike, so the task is the unit: for each task the difference of the two success rates, then the mean of these. The mean has to lie above -10 points by enough standard errors, taken from the spread between tasks (Student's t with one degree of freedom less than there are tasks: 59 for all 60, fewer without the broken ones).
 
 **Tasks that are lost whole.** An Adam that lacks one ability fails a few tasks always and does the rest as well as Claude Code. The differences then lean to one side, and t lets it pass too often. So t is corrected for that lean, by [Hall's formula](evidence/comparison-size.md#the-correction-for-skew), when it goes against Adam.
 
-**Looking four times is paid for.** Each look gives chance one more turn, so each has a stricter bound than a single look would: 99.25% and not 97.5%. With them an Adam 10 points worse passes 1.9% of first attempts, at most 2.1% in every shape of that gap [that was tried](evidence/comparison-size.md#ten-points-worse-in-other-shapes). The early stops can only make a pass rarer.
+**Looking four times is paid for.** Each look gives chance one more turn, so each has a stricter bound than a single look would: 99.25% and not 97.5%. With them an Adam 10 points worse passes 1.9% of first attempts, and 2.7% in the worst shape of that gap [that was tried](evidence/comparison-size.md#ten-points-worse-in-other-shapes), a little above the 2.5% aimed at. [Luck that meets one agent only](#what-the-smaller-comparison-gives-up) is not in these numbers. The early stops can only make a pass rarer.
 
 ## The rule
 
@@ -145,7 +145,7 @@ Adam may become the default, and the bots may move, when all of these hold. The 
 
 | Rule | Number | Why this number |
 |---|---|---|
-| Success | the lower bound of the difference, corrected for a lean, is above -10 points; 99.25% at each look of the first attempt, [more at each later one](#after-a-failure) | "about as good" |
+| Success | the lower bound of the difference, corrected for a lean, is above -10 points; 99.25% at each look of the first attempt, [99.625% at the second](#after-a-failure) | "about as good" |
 | No weak kind | in no kind of task is Adam more than 30 points behind | a mean can hide a kind of work that does not go. It is judged on few runs at the first look, so there it can also hold back a good Adam, which then goes on to the next block |
 | Limits | in no kind of task did half or more of the runs, of both agents together, meet a time or cost limit | when both are cut off, both fail and look alike, and nothing was measured |
 | Cost ratio over all tasks | at most 1.10 | "about the same", not ruled by a few dear tasks |
@@ -165,6 +165,7 @@ How often all of it is passed at the first attempt, and after how many of the 96
 | 5 points worse | 31% | 652 |
 | 10 points worse | 1.9% | 437 |
 | 10 points worse, half of it tasks lost whole | 2.1% | 441 |
+| the same, and Claude Code does a task nearly always or nearly never | 2.7% | 452 |
 | 10 points worse, all of it tasks lost whole | 1.8% | 443 |
 | 1.1 times the cost | 46% | 759 |
 | 1.2 times the cost | 1.5% | 592 |
@@ -183,19 +184,18 @@ The result is published here with the tables, the versions, the look that decide
 ### After a failure
 
 - The brain is mended on the practice tasks. **The same commit of Adam is never compared again**, and the judge refuses it: only a new one is, and with a new main run of both agents.
-- **Each attempt has half the chance of a wrong pass at each look that the one before had**: 0.75%, 0.375%, 0.1875% and so on, and the same for the bound of the cost. So the chance that an Adam 10 points worse ever passes stays at about 4.0% over all attempts, and at 4.8% in the worst shape tried.
+- **Adam v0.1.0 has two attempts, its later builds included.** If both fail, the comparison stops. Whether it goes on is then settled by a new design and a decision of the owner. The judge refuses to begin a third attempt.
+- **The second attempt has a stricter bound**: at each look 0.375% is left to chance and not 0.75%, and for the bound of the cost 0.15% and not 0.3%. The chance that an Adam 10 points worse passes one of the two is about @@S1@@, and 4.7% in the worst shape tried. An Adam that is as good fails both in about 2%.
 
 | Attempt | Lower bound at each look | As good, for the same money: passes | 10 points worse: passes | The worst shape of it |
 |---|---|---|---|---|
-| 1 | 99.25% | 89% | 1.9% | 2.1% |
-| 2 | 99.625% | 85% | 1.0% | 1.1% |
-| 3 | 99.8125% | 80% | 0.5% | 0.8% |
-| 4 | 99.9062% | 73% | 0.3% | 0.4% |
+| 1 | 99.25% | 89% | 1.9% | 2.7% |
+| 2 | 99.625% | 85% | 1.0% | 2.0% |
+| one of the two | | 98% | @@S1@@ | 4.7% |
 
-- The count goes on until a comparison is passed. A new model, a new version of Claude Code or changed tasks do not set it back.
-- The pilot is done again before each attempt, to see that the new commit runs.
-- After a second failure, a third of the scored tasks, drawn by lot, is replaced by new ones before the third attempt, and so before every second one after that, so that nothing is fitted to them. The new ones are checked before use like the first.
-- The bound of the cost is halved too, so an Adam at 1.2 times the cost passes less often at each attempt. That holds only while the cost ratios of the tasks lie close together: if they lie far apart, it has 6.9% at the first attempt and still 1.3% at the fourth.
+- The count ends with a pass. A new model, a new version of Claude Code or changed tasks do not set it back.
+- The pilot is done again before the second attempt, to see that the new commit runs.
+- An Adam at 1.2 times the cost passes in 1.5% and 1.0%. If the cost ratios of the tasks lie far apart, it is 6.9% and 4.3%.
 
 ## What the smaller comparison gives up
 
