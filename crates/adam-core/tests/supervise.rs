@@ -94,8 +94,8 @@ fn a_plugin_that_does_not_say_hello_is_ended() {
 #[test]
 fn a_halt_that_is_not_answered_within_three_seconds_ends_the_plugin() {
     let (mut plugin, instance) = running();
-    plugin.halt_sent(SECOND);
-    plugin.halt_sent(3 * SECOND);
+    plugin.halt_sent(1, SECOND);
+    plugin.halt_sent(2, 3 * SECOND);
 
     assert!(!matches!(plugin.tick(4 * SECOND - 1), Some(Do::End { .. })));
     assert_eq!(plugin.tick(4 * SECOND), Some(Do::End { instance }));
@@ -104,8 +104,8 @@ fn a_halt_that_is_not_answered_within_three_seconds_ends_the_plugin() {
 #[test]
 fn a_halt_that_is_answered_ends_nothing() {
     let (mut plugin, _) = running();
-    plugin.halt_sent(SECOND);
-    plugin.halt_done();
+    plugin.halt_sent(1, SECOND);
+    plugin.halt_done(1, SECOND);
 
     assert!(!matches!(plugin.tick(5 * SECOND), Some(Do::End { .. })));
 }
@@ -170,4 +170,44 @@ fn a_launcher_that_is_silent_for_fifteen_seconds_hangs() {
     assert!(launcher.ask(21 * SECOND));
     launcher.answered(22 * SECOND);
     assert!(!launcher.hung(22 * SECOND));
+}
+
+#[test]
+fn an_answer_to_an_older_halt_gives_the_newer_one_its_own_time() {
+    let (mut plugin, instance) = running();
+    plugin.halt_sent(1, SECOND);
+    plugin.halt_sent(2, 2 * SECOND);
+    plugin.halt_done(1, 3 * SECOND);
+    // Neither an epoch that was never sent nor one that was answered counts.
+    plugin.halt_done(3, 3 * SECOND);
+    plugin.halt_done(1, 4 * SECOND);
+
+    assert!(!matches!(plugin.tick(6 * SECOND - 1), Some(Do::End { .. })));
+    assert_eq!(plugin.tick(6 * SECOND), Some(Do::End { instance }));
+}
+
+#[test]
+fn time_the_core_did_not_watch_counts_against_nobody() {
+    let (mut plugin, _) = running();
+    plugin.halt_sent(1, SECOND);
+    plugin.not_watched(20 * SECOND);
+    assert!(!matches!(plugin.tick(21 * SECOND), Some(Do::End { .. })));
+
+    let mut launcher = Launcher::new(0);
+    launcher.not_watched(20 * SECOND);
+    assert!(!launcher.hung(30 * SECOND));
+}
+
+#[test]
+fn a_plugin_that_ran_a_minute_and_was_ended_is_started_again_at_once() {
+    let mut plugin = Plugin::new("run");
+    for n in 0..4 {
+        let at = n * 100 * SECOND;
+        let instance = start(&mut plugin, at);
+        assert!(plugin.hello(at));
+        // Its socket closes before the launcher says that it is gone.
+        assert!(plugin.end().is_some());
+        assert!(plugin.ended(&instance, at + 60 * SECOND));
+    }
+    start(&mut plugin, 360 * SECOND);
 }
