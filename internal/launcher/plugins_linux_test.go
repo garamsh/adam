@@ -671,7 +671,7 @@ func TestPlugin_NoBoxSaysWhatAnotherGets(t *testing.T) {
 			r.Folders = append(r.Folders, &corev1alpha1.Folder{Source: source, Target: "/data"})
 		}
 	}
-	const want = "where a box may write"
+	const want = "where a box of"
 	for _, source := range []string{inner, link} {
 		_, err := b.try("hands", b.commands(and(source)))
 		require.ErrorContains(t, err, want, "in one box")
@@ -690,10 +690,124 @@ func TestPlugin_NoBoxSaysWhatAnotherGets(t *testing.T) {
 	b.open()
 	_, err = b.try("one", withFolder(inner, "/data", false))
 	require.ErrorContains(t, err, want)
-	// And in the other order, also when the first has ended.
+	// And in the other order.
 	b.end(hands, 0)
 	b.end(b.plugin("hands"), 0)
-	b.end(b.plugin("one", withFolder(inner, "/data", false)), 0)
+	one := b.plugin("one", withFolder(inner, "/data", false))
 	_, err = b.try("hands", b.commands())
 	require.ErrorContains(t, err, want)
+	b.end(one, 0)
+	b.hands()
+}
+
+func TestPlugin_ACommandOfAnEarlierSpecCounts(t *testing.T) {
+	t.Parallel()
+	for name, between := range map[string]func(*testing.T, *body){
+		"the same launcher": func(*testing.T, *body) {},
+		"a new launcher":    func(_ *testing.T, b *body) { b.shut(); b.open() },
+		"a new launcher without the list": func(t *testing.T, b *body) {
+			b.shut()
+			require.NoError(t, os.RemoveAll(filepath.Join(filepath.Dir(b.folder), ".machine", "given")))
+			b.open()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := newBody(t)
+			inner := filepath.Join(b.work, "data")
+			require.NoError(t, os.Mkdir(inner, 0o700))
+			hands, old := b.hands(), named("old", 1)
+			_, err := b.OpenBox(opening(old, "sleep 600"))
+			require.NoError(t, err)
+			b.awaitRunning(old)
+			if name != "a new launcher without the list" {
+				b.end(hands, 0)
+			}
+			between(t, b)
+			narrowed := b.commands(func(r *corev1alpha1.Box) { r.Folders[0].Source = inner })
+			if name == "a new launcher without the list" {
+				_, err = b.try("one", withFolder(inner, "/data", false))
+				require.ErrorContains(t, err, "where a box of hands")
+				return
+			}
+			_, err = b.try("hands", narrowed)
+			require.ErrorContains(t, err, "where a box of hands")
+			_, err = b.SignalBox(&launcherv1alpha1.SignalBox{Name: old, Signal: 9})
+			require.NoError(t, err)
+			b.await(old)
+			b.plugin("hands", narrowed)
+			require.Equal(t, "", b.command("ls -A /work"))
+		})
+	}
+}
+
+func TestPlugin_NoBoxSaysWhatThatOfAnotherBodyGets(t *testing.T) {
+	t.Parallel()
+	bodies := filepath.Join(shortFolder(t), "bodies")
+	a, b := bodyIn(t, folderOfBody(t, bodies, "a")), bodyIn(t, folderOfBody(t, bodies, "b"))
+	inner, link := filepath.Join(a.work, "data"), filepath.Join(a.work, "link")
+	secret := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(secret, "secret"), []byte("not in the spec"), 0o600))
+	require.NoError(t, os.Mkdir(inner, 0o700))
+	require.NoError(t, os.Symlink(secret, link))
+	const want = "where a box of hands of a may write"
+	refused := func(when string) {
+		t.Helper()
+		for _, source := range []string{inner, link} {
+			_, err := b.try("one", withFolder(source, "/data", false))
+			require.ErrorContains(t, err, want, when)
+			_, err = b.try("hands", b.commands(func(r *corev1alpha1.Box) { r.Folders[0].Source = source }))
+			require.ErrorContains(t, err, want, when)
+		}
+	}
+	hands := a.hands()
+	refused("while the plugin runs")
+	a.shut()
+	refused("while the plugin runs, and no launcher")
+	a.open()
+
+	// A command that swaps the folder for a link and back all the time.
+	swaps := named("swaps", 1)
+	_, err := a.OpenBox(opening(swaps, "cd /work; while :; do mv data kept; ln -s "+secret+" data; rm data; mv kept data; done"))
+	require.NoError(t, err)
+	a.awaitRunning(swaps)
+	for range 20 {
+		_, err := b.try("one", withFolder(inner, "/data", false))
+		require.Error(t, err)
+	}
+	a.end(hands, 0)
+	a.shut()
+	_, err = b.try("one", withFolder(inner, "/data", false))
+	require.Error(t, err, "while the command runs, and no launcher")
+	a.open()
+	_, err = a.SignalBox(&launcherv1alpha1.SignalBox{Name: swaps, Signal: 9})
+	require.NoError(t, err)
+	a.await(swaps)
+
+	// Nothing runs that could put a link there, but one may be left.
+	require.NoError(t, os.RemoveAll(inner))
+	require.NoError(t, os.Symlink(secret, inner))
+	b.shut()
+	b.open()
+	_, err = b.try("one", withFolder(inner, "/data", false))
+	require.ErrorContains(t, err, "passes the link "+inner)
+	require.NoError(t, os.Remove(inner))
+	require.NoError(t, os.Mkdir(inner, 0o700))
+	one := b.plugin("one", withFolder(inner, "/data", false))
+	require.NotContains(t, one.shell("ls /data"), "secret")
+
+	// And in the other order.
+	_, err = a.try("hands", a.commands())
+	require.ErrorContains(t, err, "for one of b")
+	b.end(one, 0)
+	a.hands()
+}
+
+func TestPlugin_GetsNothingThroughALinkInABodysFolder(t *testing.T) {
+	t.Parallel()
+	b := newBody(t)
+	b.hands()
+	b.command("ln -s /usr/share ~/project")
+	_, err := b.try("one", withFolder(filepath.Join(b.folder, "launcher", "agent", "home", "project"), "/data", false))
+	require.ErrorContains(t, err, "in the folder of the bodies")
 }

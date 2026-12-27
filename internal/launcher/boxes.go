@@ -67,15 +67,20 @@ func (l *service) take(n boxName) (box.Record, error) {
 	return box.Make(l.record(n).Path())
 }
 
-func (l *service) OpenBox(open *launcherv1alpha1.OpenBox) (string, error) {
+func (l *service) OpenBox(open *launcherv1alpha1.OpenBox) (_ string, err error) {
 	n, err := parseBoxName(open.GetName())
 	if err != nil {
 		return "", err
 	}
-	rules, err := l.commandRules()
+	rules, given, err := l.commandsGiven()
 	if err != nil {
 		return "", err
 	}
+	defer func() {
+		if err != nil {
+			given.close()
+		}
+	}()
 	if len(open.GetCommand()) == 0 || open.GetCommand()[0] == "" {
 		return "", errors.New("no program is named")
 	}
@@ -120,7 +125,7 @@ func (l *service) OpenBox(open *launcherv1alpha1.OpenBox) (string, error) {
 		MaxOutput: open.GetMaxOutputBytes(), MaxMemory: rules.GetMaxMemoryBytes(), CPUWeight: rules.GetCpuWeight(),
 	}
 	// The name is taken, so from here on what goes wrong is the end of the box.
-	go l.start(n, record, rules, spec)
+	go l.start(n, record, rules, given, spec)
 	return outputsTarget + "/" + n.output(), nil
 }
 
@@ -149,15 +154,16 @@ func (l *service) checkRoom() error {
 	return nil
 }
 
-func (l *service) start(n boxName, record box.Record, rules *corev1alpha1.Box, spec box.Spec) {
-	if err := l.tryStart(n, record, rules, spec); err != nil {
+func (l *service) start(n boxName, record box.Record, rules *corev1alpha1.Box, given *given, spec box.Spec) {
+	defer given.close()
+	if err := l.tryStart(n, record, rules, given, spec); err != nil {
 		l.settled(n, record, box.CauseNoRoom, err.Error())
 		return
 	}
 	stop.At("box-process.after")
 }
 
-func (l *service) tryStart(n boxName, record box.Record, rules *corev1alpha1.Box, spec box.Spec) error {
+func (l *service) tryStart(n boxName, record box.Record, rules *corev1alpha1.Box, given *given, spec box.Spec) error {
 	opening, err := l.opening(commandsDoor)
 	if err != nil {
 		return err
@@ -167,7 +173,10 @@ func (l *service) tryStart(n boxName, record box.Record, rules *corev1alpha1.Box
 		return err
 	}
 	defer m.close()
-	spec.Mounts = m.list
+	if err := given.check(m.sources); err != nil {
+		return err
+	}
+	spec.Mounts, spec.Held = m.list, []*os.File{given.file}
 	if opening != nil {
 		spec.Gateway = gatewayTarget + "/" + opening.Socket
 	}

@@ -140,8 +140,14 @@ func TestTrail(t *testing.T) {
 		"a/b/relative":     {"a/b/relative", "a/b", "a/absolute", "real/bin/p"},
 		"a/gone":           {"a/gone", "a/nowhere"},
 	} {
-		places, err := trail(in(name))
+		steps, err := trail(in(name))
 		require.NoError(t, err)
+		var places []string
+		for _, s := range steps {
+			places = append(places, s.path)
+			info, err := os.Lstat(s.path)
+			assert.Equal(t, err == nil && info.Mode().Type() == os.ModeSymlink, s.link, s.path)
+		}
 		for i := range want {
 			want[i] = in(want[i])
 		}
