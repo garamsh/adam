@@ -1,3 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Made from bwrap-userns-restrict of AppArmor:
+# https://gitlab.com/apparmor/apparmor/-/blob/aecf78014d02a7ed226387fc17a5b3e23b1df1e2/profiles/apparmor/profiles/extras/bwrap-userns-restrict
+# The original names no copyright holder and no licence of its own; that of AppArmor is version 2 of the
+# GNU General Public License. Its authors, by AppArmor's history: John Johansen, Georgia Garcia.
+# Changed for Adam on 2026-12-27: other names and another path, no io_uring, no user namespaces and mounts
+# for what bubblewrap starts, other comments.
+#
 # Lets Adam's own copy of bubblewrap make a box where AppArmor keeps programs it does not know from doing so.
 # No profile of /usr/bin/bwrap is touched. What runs in the box has no rights over the namespaces it is in
 # (docs/architecture/adr/0020). The package writes this file again; a person's own rules go in

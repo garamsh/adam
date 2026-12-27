@@ -302,7 +302,8 @@ STARTS = adam help >/dev/null; \
 		case "$$code $$said" in 0* | 12[4-7]* | *GLIBC_*) echo "$$program: $$code $$said" >&2; exit 1 ;; esac; \
 		echo "$$program starts"; done; \
 	command -v bwrap systemd-run busctl >/dev/null; \
-	test -s /usr/share/doc/adam/crates.txt; test -s /usr/share/doc/adam/sluice/NOTICE
+	test -s /usr/share/doc/adam/crates.txt; test -s /usr/share/doc/adam/sluice/NOTICE; \
+	if [ -e /usr/share/adam/apparmor ]; then test -s /usr/share/doc/adam/apparmor/NOTICE; test -s /usr/share/doc/adam/apparmor/GPL-2.0.txt; fi
 
 # $(call install,<image>,<command that installs>,<command that removes>)
 install = docker run --rm -v "$(CURDIR)/$(PACKAGES)/out:/out:ro" $(firstword $(1)) sh -ec '$(2); $(STARTS); $(3); \

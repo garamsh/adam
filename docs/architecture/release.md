@@ -25,6 +25,7 @@ Each for Linux on amd64 and arm64:
 
 - Adam has no licence, and no package says one.
 - The licences of the libraries that a program links are in the package, those of sluice too. go-licenses collects them for Go and cargo-about for Rust. The build fails for a library whose licence they do not find, and for a crate with a licence that `packaging/about.toml` does not name.
+- The AppArmor profile, `packaging/apparmor/adam-bwrap`, is made from one of AppArmor and is under GPL-2.0, the only file of the repository that is. No program holds any of it. Its notice and the text of the licence lie beside it and are in the `.deb`.
 
 ### How it is built
 
