@@ -2,6 +2,7 @@
 //! along. It is apart from the journal, which one connection holds alone, so that a slow reader
 //! never stands in the way of the core.
 
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -67,12 +68,11 @@ impl Open {
 }
 
 impl Log {
-    /// `lost` when some may be missing from before.
-    pub(super) fn open(folder: &Path, lost: bool) -> Self {
+    pub(super) fn open(folder: &Path) -> Self {
         let mut log = Self {
             folder: folder.to_owned(),
             open: None,
-            lost,
+            lost: !folder.join(WHOLE).exists(),
         };
         if let Err(error) = log.opened() {
             eprintln!("no events are kept for now: {error}");
@@ -87,7 +87,28 @@ impl Log {
         };
         Ok(self.open.insert(open))
     }
+
+    /// Notes whether the last event was left out.
+    fn set_lost(&mut self, lost: bool) {
+        if lost == self.lost {
+            return;
+        }
+        self.lost = lost;
+        let path = self.folder.join(WHOLE);
+        let noted = if lost {
+            fs::remove_file(path)
+        } else {
+            File::create(path).map(drop)
+        };
+        if let Err(error) = noted.and_then(|()| File::open(&self.folder)?.sync_all()) {
+            eprintln!("whether events are missing is not on the disk: {error}");
+        }
+    }
 }
+
+/// There while none was left out since the last one kept. It goes with the first that is, which a
+/// full disk allows, so that a core that starts again still knows.
+const WHOLE: &str = "events-whole";
 
 /// The number of the last event, 0 before the first.
 fn newest(db: &Connection) -> Result<u64, JournalError> {
@@ -130,7 +151,7 @@ impl Journal {
         } else {
             self.keep(source, data)
         };
-        self.log.lost = kept.is_err();
+        self.log.set_lost(kept.is_err());
         kept
     }
 
@@ -357,6 +378,33 @@ mod tests {
             .unwrap();
         keep(&mut journal, 4);
         assert_eq!(ids(events.after(2, 10)), [3, 4, 5]);
+    }
+
+    #[test]
+    fn one_left_out_is_told_also_after_a_restart() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut journal = Journal::open(folder.path(), Options::default()).unwrap();
+        keep(&mut journal, 1);
+        let db = &journal.log.opened().unwrap().db;
+        let pages: i64 = db
+            .query_row("PRAGMA page_count", [], |row| row.get(0))
+            .unwrap();
+        db.pragma_update(None, "max_page_count", pages).unwrap();
+        let said = Said {
+            brain: "x".repeat(1 << 20),
+            ..Said::default()
+        };
+        assert!(journal.happened("core", Data::Said(said)).is_err());
+        // No room was given up: only the events had none.
+        assert!(!journal.disk_full());
+        drop(journal);
+
+        let mut journal = Journal::open(folder.path(), Options::default()).unwrap();
+        assert_eq!(keep(&mut journal, 2), 3);
+        drop(journal);
+        // And only that once.
+        let mut journal = Journal::open(folder.path(), Options::default()).unwrap();
+        assert_eq!(keep(&mut journal, 3), 4);
     }
 
     #[test]
