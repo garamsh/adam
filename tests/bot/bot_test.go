@@ -145,11 +145,11 @@ func newBot(t *testing.T, change func(spec map[string]any)) *bot {
 	spec := map[string]any{}
 	require.NoError(t, yaml.Unmarshal(text, &spec))
 	llm, web := plugin(t, spec, "llm"), plugin(t, spec, "web")
-	llm["box"] = map[string]any{"hosts": []any{model}}
+	llm["box"] = map[string]any{"hosts": []any{model}, "private_hosts": []any{model}}
 	llm["settings"] = map[string]any{"base_url": "http://" + model}
 	address, err := url.Parse(server)
 	require.NoError(t, err)
-	web["box"] = map[string]any{"hosts": []any{address.Host}}
+	web["box"] = map[string]any{"hosts": []any{address.Host}, "private_hosts": []any{address.Host}}
 	web["settings"] = map[string]any{"url": server}
 	if change != nil {
 		change(spec)
