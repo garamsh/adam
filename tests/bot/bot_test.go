@@ -138,6 +138,8 @@ type bot struct {
 	// calls counts the calls of the tool server's one tool.
 	calls *atomic.Int32
 	run   *exec.Cmd
+	// ended is closed when run has ended.
+	ended chan struct{}
 }
 
 // newBot writes the example with the addresses of the fakes in place of the model's and the tool
@@ -224,22 +226,31 @@ func (b *bot) command(ctx context.Context, arguments ...string) *exec.Cmd {
 // folder is the body's.
 func (b *bot) folder() string { return filepath.Join(b.home, "state", "adam", name) }
 
-// start runs `adam run` until the test ends.
+// start runs `adam run` until the test ends or stop ends it.
 func (b *bot) start() {
 	b.t.Helper()
-	b.run = b.command(context.Background(), "run", b.spec, "--key", "model="+filepath.Join(b.home, "key"))
+	run := b.command(context.Background(), "run", b.spec, "--key", "model="+filepath.Join(b.home, "key"))
 	said := &bytes.Buffer{}
-	b.run.Stdout, b.run.Stderr = said, said
-	require.NoError(b.t, b.run.Start())
+	run.Stdout, run.Stderr = said, said
+	require.NoError(b.t, run.Start())
+	ended := make(chan struct{})
+	var failed error
+	go func() {
+		failed = run.Wait()
+		close(ended)
+	}()
+	b.run, b.ended = run, ended
 	b.t.Cleanup(func() {
-		require.NoError(b.t, b.run.Process.Signal(syscall.SIGTERM))
-		ended := make(chan error, 1)
-		go func() { ended <- b.run.Wait() }()
 		select {
-		case err := <-ended:
-			assert.NoError(b.t, err, "adam run")
+		case <-ended:
+		default:
+			require.NoError(b.t, run.Process.Signal(syscall.SIGTERM))
+		}
+		select {
+		case <-ended:
+			assert.NoError(b.t, failed, "adam run")
 		case <-time.After(within):
-			_ = b.run.Process.Kill()
+			_ = run.Process.Kill()
 			<-ended
 			b.t.Error("adam run did not end on SIGTERM")
 		}
@@ -251,6 +262,17 @@ func (b *bot) start() {
 		_, err := os.Stat(filepath.Join(b.folder(), "launcher.sock"))
 		return err == nil
 	})
+}
+
+// stop ends the body with `adam stop` and waits for its `adam run` to end.
+func (b *bot) stop() {
+	b.t.Helper()
+	b.adam("stop", name)
+	select {
+	case <-b.ended:
+	case <-time.After(within):
+		require.FailNow(b.t, "adam run did not end on adam stop")
+	}
 }
 
 func (b *bot) log(part string) string {

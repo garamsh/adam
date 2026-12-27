@@ -46,26 +46,32 @@ const (
 type addresses struct{ model, tools string }
 
 // reach serves the model at 127.0.0.1 and the tool server over TLS, at an address that a gateway opens:
-// that of a container on Docker's bridge, which carries the connections to this machine.
+// that of a container on Docker's bridge. The container carries the connections to Unix sockets of this
+// machine, so a firewall that lets no container call the machine is not in the way.
 func reach(t *testing.T, model string, tools http.Handler) addresses {
 	t.Helper()
-	gateway := docker(t, "network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}")
+	// Readable by the container's user, who is nobody.
+	sockets, err := os.MkdirTemp("", "fakes-")
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(sockets)) })
+	require.NoError(t, os.Chmod(sockets, 0o755))
 	var certificate atomic.Pointer[tls.Certificate]
-	serve := func(handler http.Handler) string {
-		listener, err := net.Listen("tcp", net.JoinHostPort(gateway, "0"))
+	serve := func(socket string, handler http.Handler) {
+		listener, err := net.Listen("unix", filepath.Join(sockets, socket))
 		require.NoError(t, err)
+		require.NoError(t, os.Chmod(filepath.Join(sockets, socket), 0o666))
 		server := &http.Server{Handler: handler, ReadHeaderTimeout: within, TLSConfig: &tls.Config{
 			GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return certificate.Load(), nil },
 		}}
 		go func() { _ = server.ServeTLS(listener, "", "") }()
 		t.Cleanup(func() { _ = server.Close() })
-		return listener.Addr().String()
 	}
-	modelAt := serve(httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: model}))
-	toolsAt := serve(tools)
+	serve("model", httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: model}))
+	serve("tools", tools)
 
 	id := docker(t, "run", "--detach", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"--user", "65534:65534", forwarder(t), "/forward", ":"+modelPort+"="+modelAt, ":"+toolPort+"="+toolsAt)
+		"--user", "65534:65534", "--volume", sockets+":/fakes:ro",
+		forwarder(t), "/forward", ":"+modelPort+"=/fakes/model", ":"+toolPort+"=/fakes/tools")
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("forwarder:\n%s", docker(t, "logs", id))
