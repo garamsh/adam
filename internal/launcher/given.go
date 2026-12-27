@@ -149,13 +149,14 @@ func (m machine) keep(name string, g *given) error {
 }
 
 func (m machine) readGiven(name string) (*given, error) {
-	content, err := os.ReadFile(filepath.Join(m.given(), name))
+	path := filepath.Join(m.given(), name)
+	content, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
 	g := &given{}
 	if err := json.Unmarshal(content, g); err != nil {
-		return nil, fmt.Errorf("what a plugin was given, %s: %w", name, err)
+		return nil, fmt.Errorf("what a plugin was given, %s: %w", path, err)
 	}
 	return g, nil
 }
@@ -176,11 +177,40 @@ func (m machine) drop(name string, wait time.Duration) (bool, error) {
 	}
 }
 
-// checkGiven compares g with itself, with all that runs, and with what boxes wrote before.
+// checkGiven compares g with itself, with all that runs, with the programs of the other bodies, and with
+// what boxes wrote before.
 func (m machine) checkGiven(g *given) error {
 	if err := conflict(g, g); err != nil {
 		return err
 	}
+	if err := m.eachGiven(func(other *given) error {
+		if err := conflict(other, g); err != nil {
+			return err
+		}
+		return conflict(g, other)
+	}); err != nil {
+		return err
+	}
+	if err := m.checkPrograms(g); err != nil {
+		return err
+	}
+	if err := m.checkWritten(g); err != nil {
+		return err
+	}
+	// The files were opened before all that, and a box that has ended since may have changed until then
+	// what a name leads to. From here on none can.
+	for _, s := range g.Sources {
+		if real, err := filepath.EvalSymlinks(s.Path); err != nil {
+			return err
+		} else if real != s.Real {
+			return fmt.Errorf("%s led to %s a moment ago, and leads to %s now", s.Path, s.Real, real)
+		}
+	}
+	return nil
+}
+
+// eachGiven looks at what each start was given of which something runs, and returns the first refusal.
+func (m machine) eachGiven(look func(*given) error) error {
 	files, err := os.ReadDir(m.given())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -195,10 +225,7 @@ func (m machine) checkGiven(g *given) error {
 		if err != nil {
 			return err
 		}
-		refused := conflict(other, g)
-		if refused == nil {
-			refused = conflict(g, other)
-		}
+		refused := look(other)
 		if refused == nil {
 			continue
 		}
@@ -206,7 +233,7 @@ func (m machine) checkGiven(g *given) error {
 			return errors.Join(refused, err)
 		}
 	}
-	return m.checkWritten(g)
+	return nil
 }
 
 // conflict says why a box of writer could say what one of reader gets, nil when none can.

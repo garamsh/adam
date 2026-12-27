@@ -14,13 +14,14 @@ import (
 // program is one that runs outside every box. What could change what its names lead to could leave
 // every box.
 type program struct {
-	// of says whose it is.
-	of string
-	// names are the paths by which it is started, or could be the next time.
-	names []string
+	// Of says whose it is.
+	Of string `json:"of"`
+	// Names are the paths by which it is started, or could be the next time.
+	Names []string `json:"names"`
 }
 
-// programOf finds the program that a process runs: its file, and the name by which it was started.
+// programOf finds the program that a process runs: its file, and the name by which it was started. When
+// it fails for want of the name, the file is there.
 func programOf(who string, pid int) (program, error) {
 	file, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
 	if err != nil {
@@ -30,9 +31,9 @@ func programOf(who string, pid int) (program, error) {
 	file = strings.TrimSuffix(file, " (deleted)")
 	name, err := startedAs(pid, file)
 	if err != nil {
-		return program{}, fmt.Errorf("by which name %s was started is not known: %w", who, err)
+		return program{Of: who, Names: []string{file}}, fmt.Errorf("by which name %s was started is not known: %w", who, err)
 	}
-	return program{of: who, names: []string{file, name}}, nil
+	return program{Of: who, Names: []string{file, name}}, nil
 }
 
 // startedAs finds the path by which a process was started. A process can say anything of its name, so
@@ -77,9 +78,9 @@ func startedAs(pid int, file string) (string, error) {
 // ownPrograms are this program, what it starts outside a box, and that of who started it. unknown says
 // which of the first and the last is not known.
 func ownPrograms(config Config) (programs []program, unknown error) {
-	programs = []program{{of: "what the launcher starts itself", names: config.Maker.Programs()}}
+	programs = []program{{Of: "what the launcher starts itself", Names: config.Maker.Programs()}}
 	if config.Gateway != nil {
-		programs = append(programs, program{of: "the gateway", names: []string{config.Gateway.Program()}})
+		programs = append(programs, program{Of: "the gateway", Names: []string{config.Gateway.Program()}})
 	}
 	pids := map[string]int{"the launcher": os.Getpid()}
 	if config.Parent != 0 {
@@ -89,19 +90,21 @@ func ownPrograms(config Config) (programs []program, unknown error) {
 		found, err := programOf(who, pid)
 		if err != nil {
 			unknown = errors.Join(unknown, err)
-			continue
+			if len(found.Names) == 0 {
+				continue
+			}
 		}
 		programs = append(programs, found)
 	}
 	return programs, unknown
 }
 
-// CoreRuns notes which program the core is.
-func (l *service) CoreRuns(pid int) {
+func (l *service) CoreRuns(pid int) error {
 	core, err := programOf("the core", pid)
 	l.coreMu.Lock()
-	defer l.coreMu.Unlock()
 	l.core, l.coreUnknown = &core, err
+	l.coreMu.Unlock()
+	return l.machine.notePrograms(filepath.Base(l.body), func(p *bodyPrograms) { p.Core = &core })
 }
 
 // outside are the programs outside every box. It fails when one is not known of a process that is there.
@@ -146,7 +149,7 @@ func trail(name string) ([]step, error) {
 		}
 		next := filepath.Join(at, part)
 		info, err := os.Lstat(next)
-		if errors.Is(err, fs.ErrNotExist) {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ENOTDIR) {
 			return append(steps, step{path: next}), nil
 		}
 		if err != nil {
