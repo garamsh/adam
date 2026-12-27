@@ -6,16 +6,22 @@ use adam_contract::files::v1alpha1::{EntryType, FailureReason};
 use bytes::Bytes;
 use sha2::{Digest as _, Sha256};
 
-use crate::api::{ApiError, EntryKind, Exec};
+use crate::api::{ApiError, EntryKind};
 use crate::computer::Computer;
+use crate::guest::{self, MAX_PATH_BYTES, clip};
 
 /// Most content of one read or write. The patch of a write holds the old and the new content, and
 /// MICA takes 16 MiB at most.
 pub const MAX_CONTENT_BYTES: u64 = 2 * 1024 * 1024;
 
+/// MICA carries a patch to the computer in one message of at most 4 MiB. The rest is for what else
+/// the message holds.
+const MAX_PATCH_BYTES: usize = 4 * 1024 * 1024 - 64 * 1024;
+
+const CONTEXT: usize = 3;
+
 const MAX_ENTRIES: usize = 10_000;
 const MAX_NAMES_BYTES: usize = 8 * 1024 * 1024;
-const MAX_PATH_BYTES: usize = 4096;
 
 /// Why an action on a file has no result.
 #[derive(Debug, thiserror::Error)]
@@ -50,17 +56,6 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn unhex(text: &str) -> Result<Vec<u8>, ApiError> {
-    let broken = || ApiError::Broken(format!("a digest {text:?}"));
-    (0..text.len())
-        .step_by(2)
-        .map(|at| {
-            let pair = text.get(at..at + 2).ok_or_else(broken)?;
-            u8::from_str_radix(pair, 16).map_err(|_| broken())
-        })
-        .collect()
-}
-
 /// A file read whole, keeping only the part wanted.
 struct Read {
     part: Vec<u8>,
@@ -90,16 +85,6 @@ impl Computer {
         Ok(whole)
     }
 
-    async fn script(&self, script: &str, arguments: &[&str]) -> Result<String, Error> {
-        let arguments = arguments.iter().map(|a| (*a).to_owned());
-        let finished = self.api.run(&Exec::script(script, arguments)).await?;
-        if finished.exit.code != 0 {
-            let said = String::from_utf8_lossy(&finished.stderr);
-            return Err(ApiError::Broken(format!("a script failed: {}", said.trim())).into());
-        }
-        Ok(String::from_utf8_lossy(&finished.stdout).into_owned())
-    }
-
     /// Refuses a path that passes a symbolic link, saying where it leads.
     async fn no_link(&self, path: &str) -> Result<(), Error> {
         let leads = self
@@ -108,6 +93,9 @@ impl Computer {
         let leads = leads.strip_suffix('\n').unwrap_or(&leads);
         if leads.is_empty() {
             return Ok(());
+        }
+        if leads.len() > MAX_PATH_BYTES {
+            return Err(ApiError::Broken("a link that leads to no path".into()).into());
         }
         Err(Error::Failed(kind::Failure {
             reason: FailureReason::Link.into(),
@@ -240,14 +228,14 @@ impl Computer {
                 Err(ApiError::Broken("a link came and went during a write".into()).into())
             }
             Some(("exists", digest)) => {
-                let digest = unhex(digest)?;
+                let digest = guest::digest(digest)?;
                 if digest[..] == write.to[..] {
                     Ok(kind::WriteEnd { was_there: true })
                 } else {
                     Err(other_content(digest))
                 }
             }
-            _ => Err(ApiError::Broken(format!("a link said {said:?}")).into()),
+            _ => Err(ApiError::Broken(format!("a link said {:?}", clip(&said))).into()),
         }
     }
 
@@ -274,6 +262,9 @@ impl Computer {
             return Err(failed(FailureReason::TooLarge));
         }
         let patch = replacement(&found.part, &write.content);
+        if patch.len() > MAX_PATCH_BYTES {
+            return Err(failed(FailureReason::TooLarge));
+        }
         let base = format!("sha256:{}", hex(from));
         let expected = format!("sha256:{}", hex(&write.to));
         match self.api.patch(path, &base, &expected, &patch).await {
@@ -293,13 +284,13 @@ impl Computer {
         let script = include_str!("scripts/remove.sh");
         let said = self.script(script, &[&path, &hex(&remove.digest)]).await?;
         match said.trim().split_once(' ') {
-            Some(("other", digest)) => Err(other_content(unhex(digest)?)),
+            Some(("other", digest)) => Err(other_content(guest::digest(digest)?)),
             _ => match said.trim() {
                 "removed" => Ok(kind::RemoveEnd { was_gone: false }),
                 "gone" => Ok(kind::RemoveEnd { was_gone: true }),
                 "type" => Err(failed(FailureReason::WrongType)),
                 "right" => Err(failed(FailureReason::NoRight)),
-                _ => Err(ApiError::Broken(format!("a removal said {said:?}")).into()),
+                _ => Err(ApiError::Broken(format!("a removal said {:?}", clip(&said))).into()),
             },
         }
     }
@@ -381,25 +372,49 @@ impl Computer {
         if !is_key(repeat_key) {
             return Err(Error::Invalid("the repeat key is not one"));
         }
-        let script = r#"[ -e "$1" ] || exit 0; rm -f -- "$(cat "$1")" "$1""#;
-        self.script(script, &[&self.note(repeat_key)]).await?;
+        let script = concat!(
+            include_str!("scripts/files.sh"),
+            include_str!("scripts/mark.sh"),
+            include_str!("scripts/forget-write.sh")
+        );
+        let note = self.note(repeat_key);
+        let arguments = [self.state.as_str(), self.mark(), &note, repeat_key];
+        self.script(script, &arguments).await?;
         Ok(())
     }
 }
 
-/// A unified diff of one hunk that takes every old line away and puts every new one in. Finding a
-/// smaller diff costs time quadratic in the lines, and the size bound holds without one.
+/// The unified diff from `old` to `new`: one hunk of the lines between the first and the last that
+/// differ, so that a small change of a large file is small. It is made in one pass.
 fn replacement(old: &[u8], new: &[u8]) -> Vec<u8> {
-    let lines = |of: &[u8]| of.split_inclusive(|b| *b == b'\n').count();
-    let (before, after) = (lines(old), lines(new));
-    let mut diff = format!(
-        "--- original\n+++ modified\n@@ -{},{before} +{},{after} @@\n",
-        before.min(1),
-        after.min(1),
-    )
-    .into_bytes();
-    for (mark, side) in [(b'-', old), (b'+', new)] {
-        for line in side.split_inclusive(|b| *b == b'\n') {
+    let old: Vec<&[u8]> = old.split_inclusive(|b| *b == b'\n').collect();
+    let new: Vec<&[u8]> = new.split_inclusive(|b| *b == b'\n').collect();
+    let same = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let most = old.len().min(new.len()) - same;
+    let ends = old.iter().rev().zip(new.iter().rev()).take(most);
+    let same_after = ends.take_while(|(a, b)| a == b).count();
+    // A few lines around the change say where it is.
+    let first = same.saturating_sub(CONTEXT);
+    let tail = same_after.min(CONTEXT);
+    let (old_change, new_change) = (old.len() - same_after, new.len() - same_after);
+    let range = |end: usize| {
+        let count = end + tail - first;
+        format!("{},{count}", first + usize::from(count > 0))
+    };
+    let header = format!(
+        "--- original\n+++ modified\n@@ -{} +{} @@\n",
+        range(old_change),
+        range(new_change),
+    );
+    let mut diff = header.into_bytes();
+    let parts = [
+        (b' ', &old[first..same]),
+        (b'-', &old[same..old_change]),
+        (b'+', &new[same..new_change]),
+        (b' ', &old[old_change..old_change + tail]),
+    ];
+    for (mark, lines) in parts {
+        for line in lines {
             diff.push(mark);
             diff.extend_from_slice(line);
             if !line.ends_with(b"\n") {
@@ -411,9 +426,44 @@ fn replacement(old: &[u8], new: &[u8]) -> Vec<u8> {
 }
 
 /// Whether a text can be a repeat key, and so a file name.
-fn is_key(key: &str) -> bool {
+pub(crate) fn is_key(key: &str) -> bool {
     (1..=64).contains(&key.len())
         && key
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::replacement;
+
+    #[test]
+    fn a_replacement_applies_and_holds_only_what_is_around_the_change() {
+        let many: String = (0..1000).map(|n| format!("{n}\n")).collect();
+        let cases = [
+            ("", "a\n"),
+            ("a\n", ""),
+            ("a", "b"),
+            ("a\nb", "a\nb\n"),
+            ("a\nb\n", "a\nb"),
+            ("a\na\na\n", "a\na\n"),
+            ("a\na\n", "a\na\na\n"),
+        ];
+        let changed = [
+            many.replacen("500\n", "x\n", 1),
+            many.replacen("0\n", "", 1),
+            many.replacen("999\n", "999\ny\n", 1),
+            format!("z\n{many}"),
+        ];
+        let large = changed.iter().map(|new| (many.as_str(), new.as_str()));
+        for (old, new) in cases.into_iter().chain(large) {
+            let diff = replacement(old.as_bytes(), new.as_bytes());
+
+            let patch = diffy::Patch::from_bytes(&diff).expect("a diff");
+            let applied = diffy::apply_bytes(old.as_bytes(), &patch).expect("it applies");
+
+            assert_eq!(applied, new.as_bytes(), "{old:.20?} to {new:.20?}");
+            assert!(diff.len() < 200, "{}", diff.len());
+        }
+    }
 }
