@@ -65,6 +65,14 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// writeProgram writes a file that is run next. No other process is started meanwhile: it would hold the
+// file open for writing for a moment, and Linux runs no such file.
+func writeProgram(path string, content []byte) error {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	return os.WriteFile(path, content, 0o700)
+}
+
 // body is the folder of a body and the launcher that runs for it.
 type body struct {
 	t            *testing.T
@@ -594,6 +602,39 @@ func TestLauncher_WhatRunsOutlivesItsEnd(t *testing.T) {
 	assert.Empty(t, core.plugins())
 }
 
+func TestLauncher_ComesUpAgainBesideWhatADeadOneLeft(t *testing.T) {
+	t.Parallel()
+	b := newBody(t)
+	path, err := binary()
+	require.NoError(t, err)
+	real := os.Getenv("ADAM_SLUICE")
+	require.NotEmpty(t, real, "ADAM_SLUICE is the path of a sluice, which make fetch-sluice brings")
+	at := t.TempDir()
+	b.program = filepath.Join(at, "adam-launcher")
+	require.NoError(t, os.Link(path, b.program))
+	require.NoError(t, os.Symlink(real, filepath.Join(at, "sluice")))
+	b.start()
+	core := b.core()
+	m, files := core.hands("first")
+	m.GetStartPlugin().GetCommandBox().Hosts = []string{"code.invalid:443"}
+	answer := core.ask(m, files...)
+	require.NotNil(t, answer.GetPluginStarted(), "%v", answer)
+	boxes, name := b.boxes(), &launcherv1alpha1.BoxName{RepeatKey: "long", Sending: 1}
+	require.NotNil(t, boxes.ask(opening(name, "sleep 600")).GetBoxOpened())
+	require.Eventually(t, func() bool {
+		list := boxes.list()
+		return len(list) == 1 && list[0].GetRunning() != nil
+	}, patience, 5*time.Millisecond)
+
+	b.kill()
+	conn, err := net.Dial("unix", filepath.Join(b.folder, "sluice", "control.sock"))
+	require.NoError(t, err, "the control: its sluice is left")
+	require.NoError(t, conn.Close())
+	b.start()
+	require.Len(t, b.core().plugins(), 1)
+	assert.NotNil(t, b.boxes().look(name).GetRunning(), "%s", b.said())
+}
+
 // parent has the launcher started with the reading end of a pipe, and returns the writing end.
 func (b *body) parent() *os.File {
 	from, to, err := os.Pipe()
@@ -683,7 +724,7 @@ func TestLauncher_MakesNoBodyForAMistypedFolder(t *testing.T) {
 	at, err := os.MkdirTemp(folderOfTests, "") // short enough for the path of a socket
 	require.NoError(t, err)
 	program, body := filepath.Join(at, "adam-launcher"), filepath.Join(at, "bodies", "mistyped")
-	require.NoError(t, os.WriteFile(program, content, 0o700))
+	require.NoError(t, writeProgram(program, content))
 	// With one beside it the launcher has more to make.
 	require.NoError(t, os.WriteFile(filepath.Join(at, "sluice"), content, 0o700))
 	// Nor does it write in a folder that others open, which is no body's.
@@ -843,7 +884,7 @@ func TestLauncher_NoCommandReplacesItsProgram(t *testing.T) {
 	require.NoError(t, os.Mkdir(filepath.Dir(b.program), 0o700))
 	content, err := os.ReadFile(path)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(b.program, content, 0o700))
+	require.NoError(t, writeProgram(b.program, content))
 	b.start()
 	core := b.core()
 	for n, target := range []string{b.work, "/work"} {
