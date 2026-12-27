@@ -12,7 +12,8 @@ ln -sT supervisor "$d/start" 2>/dev/null || exit 0
 sync "$d"
 report() {
     printf '%s\n' "$*" >"$d/status.tmp" && sync "$d/status.tmp" && mv "$d/status.tmp" "$d/status"
-    rm -f "$d/script" "$d"/env.*
+    # At once: it is done with the command, also while the disk takes its time below.
+    rm -f "$d/supervisor" "$d/script" "$d"/env.*
     sync "$d"
     exit 0
 }
@@ -31,6 +32,12 @@ began=$(sed "s/.*) //" "/proc/$$/stat" | cut -d" " -f20)
 read -r boot </proc/sys/kernel/random/boot_id
 printf "%s %s %s\n" "$$" "$began" "$boot" >"$d/pgid.tmp" && mv "$d/pgid.tmp" "$d/pgid" || exit 126
 if [ -e "$d/stop" ] || [ -L "$d/stop" ]; then kill -s TERM "$$"; fi
+# The connection reads the group first. Where it does not say so within 5 s, the command goes on.
+n=0
+while [ ! -L "$d/go" ] && [ "$n" -lt 250 ]; do
+    sleep 0.02
+    n=$((n + 1))
+done
 script=$(cat "$d/script" && echo .) || exit 126
 set --
 n=1

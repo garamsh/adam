@@ -1231,18 +1231,6 @@ async fn stopped(computer: &Computer, file: &str) -> Test {
     Ok(())
 }
 
-/// Ends the groups that a test left behind.
-fn kill_groups(computer: &Computer, files: &[&str]) {
-    for file in files {
-        let number = std::fs::read_to_string(computer.folder().join(file)).unwrap_or_default();
-        if !number.trim().is_empty() {
-            let group = format!("-{}", number.trim());
-            let mut kill = std::process::Command::new("kill");
-            drop(kill.args(["-9", "--", &group]).output());
-        }
-    }
-}
-
 fn cancel(key: &str) -> ToPlugin {
     ToPlugin::CancelSending(CancelSending {
         unit: "mica".into(),
@@ -1265,13 +1253,12 @@ async fn a_halt_stops_beside(first: &str) -> Test {
     let computer = Computer::new().await?;
     let mut core = computer.core().await?;
     core.registered(Vec::new()).await?;
-    core.start("a-1", &format!("{first}; echo $$ >a; sleep 60"))
-        .await?;
-    core.runs("a-1").await?;
     core.start("b-1", "echo $$ >b; sleep 60").await?;
     core.runs("b-1").await?;
-    computer.made("a").await?;
     computer.made("b").await?;
+    core.start("a-1", &format!("{first}; echo $$ >a; sleep 60"))
+        .await?;
+    computer.made("a").await?;
 
     core.halt().await?;
 
@@ -1366,16 +1353,17 @@ async fn a_question_without_an_answer_holds_up_no_other_command() -> Test {
     Ok(())
 }
 
-const KINDS: [&str; 4] = [
+const KINDS: [&str; 5] = [
+    "true",
     "mkfifo \"$f\"",
     "mkdir \"$f\"",
     "ln -s /dev/zero \"$f\"",
     "truncate -s 200000000 \"$f\"",
 ];
 
-/// One command puts each kind of thing in the place of one file; the commands beside it are
-/// cancelled, halted and end in time all the same. With another mark no end is told, and with no
-/// group known the halt is not said to be done.
+/// One command removes one file, or puts each kind of thing in its place; the commands beside it
+/// are cancelled, halted and end in time all the same. Without the mark or the state folder no end
+/// is told.
 async fn whatever_stands_for(file: &str) -> Test {
     for kind in KINDS {
         stands_for(file, kind)
@@ -1401,6 +1389,7 @@ async fn stands_for(file: &str, kind: &str) -> Test {
     }
     let path = match file {
         "mark" => ".adam/mark".to_owned(),
+        "state" => ".adam".to_owned(),
         "writes" => ".adam/writes/a-1".to_owned(),
         file => format!(".adam/commands/a-1.1/{file}"),
     };
@@ -1411,25 +1400,18 @@ async fn stands_for(file: &str, kind: &str) -> Test {
     core.say(follow_output("a-1")).await?;
     tokio::time::sleep(Duration::from_millis(500)).await;
 
-    std::fs::write(computer.folder().join("go"), "")?;
-    if file == "mark" {
-        stopped(&computer, "b").await?;
-    } else {
+    // Without them the end of no command can be told.
+    let untold = ["mark", "state"].contains(&file);
+    if !untold {
+        std::fs::write(computer.folder().join("go"), "")?;
         tokio::time::timeout(Duration::from_secs(8), core.ended("b-1")).await??;
     }
     core.say(cancel("c-1")).await?;
     stopped(&computer, "c").await?;
-    let done = tokio::time::timeout(Duration::from_secs(3), core.halt()).await;
-    stopped(&computer, "d").await?;
-    match done {
-        Ok(done) if file != "pgid" => drop(done?),
-        Err(_) if file == "pgid" => {}
-        done => return Err(format!("HaltDone: {done:?}").into()),
+    tokio::time::timeout(Duration::from_secs(3), core.halt()).await??;
+    for name in ["a", "b", "d"] {
+        stopped(&computer, name).await?;
     }
-    if file != "pgid" {
-        stopped(&computer, "a").await?;
-    }
-    kill_groups(&computer, &["a"]);
     Ok(())
 }
 
@@ -1471,4 +1453,58 @@ async fn whatever_stands_for_a_supervisors_number_holds_up_no_other_command() ->
 #[tokio::test]
 async fn whatever_stands_for_a_start_mark_holds_up_no_other_command() -> Test {
     whatever_stands_for("start").await
+}
+
+#[tokio::test]
+async fn whatever_stands_for_the_state_folder_holds_up_no_other_command() -> Test {
+    whatever_stands_for("state").await
+}
+
+#[tokio::test]
+async fn a_command_that_removes_the_state_folder_holds_up_no_halt() -> Test {
+    a_halt_stops_beside("rm -rf .adam").await?;
+    a_halt_stops_beside("git init -q . && git clean -fdxq -e a -e b -e token").await
+}
+
+#[tokio::test]
+async fn a_command_that_takes_back_its_start_mark_is_still_halted() -> Test {
+    a_halt_stops_beside("ln -sfT connection .adam/commands/a-1.1/start").await
+}
+
+#[tokio::test]
+async fn what_an_ended_command_left_is_stopped_by_a_halt_and_left_by_a_cancel() -> Test {
+    for how in ["cancel", "halt", "forget and halt"] {
+        let computer = Computer::new().await?;
+        let mut core = computer.core().await?;
+        core.registered(Vec::new()).await?;
+        core.start("a-1", "sleep 60 >/dev/null 2>&1 & echo $! >left")
+            .await?;
+        core.ended("a-1").await?;
+        match how {
+            "cancel" => core.say(cancel("a-1")).await?,
+            "forget and halt" => {
+                core.say(ToPlugin::ForgetActions(ForgetActions {
+                    unit: "mica".into(),
+                    repeat_keys: vec!["a-1".into()],
+                }))
+                .await?;
+                while !matches!(core.hear().await?, FromPlugin::ActionsForgotten(_)) {}
+            }
+            _ => {}
+        }
+
+        if how == "cancel" {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert!(runs_now(&computer, "left"), "{how}");
+            let number = std::fs::read_to_string(computer.folder().join("left"))?;
+            let mut kill = std::process::Command::new("kill");
+            drop(kill.args(["-9", number.trim()]).output());
+        } else {
+            core.halt().await?;
+            stopped(&computer, "left")
+                .await
+                .map_err(|error| format!("{how}: {error}"))?;
+        }
+    }
+    Ok(())
 }

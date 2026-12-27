@@ -1,15 +1,18 @@
 # ask <state folder> <mark> <command folder>: what became of a sending. Where nothing could have started it, makes sure
-# that nothing ever will. Prints `not-started`, `running`, `unknown` or `end <status>`.
+# that nothing ever will. Prints `not-started`,
+# `not-started absent` where there was no folder, `running <group>`, `unknown` or `end <status>`.
 check_mark "$1" "$2"
 d=$3
+absent=
+[ -d "$d" ] || absent=' absent'
 mkdir -p "$d" 2>/dev/null
 if [ ! -e "$d/status" ]; then
     if ln -sT connection "$d/start" 2>/dev/null || [ "$(readlink "$d/start")" = connection ]; then
-        sync "$d" "${d%/*}" && echo not-started || echo unknown
+        sync "$d" "${d%/*}" && echo "not-started$absent" || echo unknown
         exit 0
     fi
     if alive "$d" && [ ! -e "$d/status" ]; then
-        echo running
+        echo "running $(first "$d/pgid")"
         exit 0
     fi
 fi
