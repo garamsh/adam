@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -188,6 +189,23 @@ func TestBox_NoSignalFromInsideBringsTheSupervisorDown(t *testing.T) {
 	s := start(t, box.Spec{Command: append([]string{"sh", "-c", `"$@"; exit 3`, "sh"}, probing("signal-the-first")...)})
 	assert.Equal(t, exited(3), s.wait(t).End)
 	assert.Equal(t, "still here\n", s.printed(t))
+
+	// The moments in which a signal without a handler ends the first process are short, so many boxes
+	// try many times.
+	for range 8 {
+		t.Run("with those that Go does not handle", func(t *testing.T) {
+			t.Parallel()
+			s := start(t, box.Spec{Command: probing("flood-the-first")})
+			assert.Equal(t, exited(0), s.wait(t).End)
+			assert.Equal(t, "still here\n", s.printed(t))
+		})
+	}
+}
+
+func TestBox_ItsProgramsHaveTheDefaultForEverySignal(t *testing.T) {
+	s := start(t, box.Spec{Command: []string{"cat", "/proc/self/status"}})
+	require.Equal(t, exited(0), s.wait(t).End)
+	assert.Len(t, regexp.MustCompile(`Sig(Blk|Ign|Cgt):\s0{16}\n`).FindAllString(s.printed(t), -1), 3, "%s", s.printed(t))
 }
 
 func TestBox_AnEndThatNobodySawIsLost(t *testing.T) {

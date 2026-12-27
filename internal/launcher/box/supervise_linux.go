@@ -12,12 +12,14 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 
@@ -130,12 +132,48 @@ func alone() error {
 		}
 	}
 	signal.Notify(make(chan os.Signal, 1), dropped...)
+	if err := handleTheRest(); err != nil {
+		return fmt.Errorf("take every signal: %w", err)
+	}
 	// The person's session keyring came with the launcher.
 	if _, err := unix.KeyctlInt(unix.KEYCTL_JOIN_SESSION_KEYRING, 0, 0, 0, 0); err != nil && !errors.Is(err, unix.ENOSYS) && !errors.Is(err, unix.EPERM) {
 		return fmt.Errorf("leave the person's keyring: %w", err)
 	}
 	return nil
 }
+
+// handleTheRest gives the signals that Go leaves alone a handler. Without one they end this process
+// although it is the first: Linux ignores such a signal for a first process only while its main thread
+// does not block it, and Go's blocks all for moments. A handler, unlike ignoring, does not go on to
+// the programs it starts.
+func handleTheRest() error {
+	// The kernel's struct sigaction, the same size on amd64 and arm64.
+	var action [4]uint64
+	call := func(signal syscall.Signal, set, get *[4]uint64) error {
+		_, _, errno := unix.RawSyscall6(unix.SYS_RT_SIGACTION, uintptr(signal), uintptr(unsafe.Pointer(set)), uintptr(unsafe.Pointer(get)), 8, 0, 0)
+		if errno != 0 {
+			return errno
+		}
+		return nil
+	}
+	if err := call(syscall.SIGHUP, nil, &action); err != nil {
+		return err
+	}
+	// With the way back from a handler, the flags and the mask of Go's own.
+	action[0] = uint64(reflect.ValueOf(handled).Pointer())
+	for signal := syscall.Signal(32); signal <= 34; signal++ {
+		if err := call(signal, &action, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// handled is a handler of a signal. It runs on a stack that Go knows nothing of, so it does nothing.
+//
+//go:nosplit
+//go:norace
+func handled() {}
 
 // NoCoreDumps sets the limit on core dumps to 0 for this process and all it starts.
 func NoCoreDumps() error {

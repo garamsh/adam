@@ -68,6 +68,15 @@ func probe(name string, args []string) int {
 		}
 		time.Sleep(100 * time.Millisecond)
 		fmt.Println("still here")
+	case "flood-the-first":
+		for range 2000 {
+			// The first of each pair keeps its main thread in a handler.
+			for n := syscall.Signal(32); n <= 34; n++ {
+				_, _ = syscall.Kill(1, syscall.SIGUSR1), syscall.Kill(1, n)
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+		fmt.Println("still here")
 	case "dial":
 		conn, err := net.DialTimeout(args[0], args[1], 2*time.Second)
 		if err != nil {
