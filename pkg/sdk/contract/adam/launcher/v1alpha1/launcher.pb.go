@@ -1557,8 +1557,9 @@ func (x *BoxName) GetSending() uint32 {
 
 // Sandbox: run a command in a box of its own, with what StartPlugin.command_box names. The launcher
 // writes the name to its disk, then starts a supervisor in the box; the supervisor makes the start
-// mark and only then starts the command. Both inherit descriptors 0, 1 and 2 and nothing else open:
-// /dev/null, and the output twice. Answered by BoxOpened, BoxExists or BoxNotOpened.
+// mark and only then starts the command. The command inherits descriptors 0, 1 and 2 and nothing else
+// open: /dev/null, and the output twice. The supervisor also has the descriptors of its own box, such as
+// the folder of its marks, which no command gets. Answered by BoxOpened, BoxExists or BoxNotOpened.
 type OpenBox struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Used once. A second time is BoxExists, until the box is forgotten.
