@@ -26,7 +26,12 @@ const patience = 20 * time.Second
 
 func maker(t *testing.T) *box.Maker {
 	t.Helper()
-	m, err := box.NewMaker(slog.Default())
+	return makerWith(t, box.Tools{})
+}
+
+func makerWith(t *testing.T, tools box.Tools) *box.Maker {
+	t.Helper()
+	m, err := box.NewMaker(tools, slog.Default())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = m.Close() })
 	return m
@@ -438,6 +443,32 @@ func TestBox_MakesOnlySocketsThatItsWallsHold(t *testing.T) {
 	assert.Equal(t, want+fmt.Sprintln(unix.AF_PACKET, true)+fmt.Sprintln(unix.AF_VSOCK, true)+"io_uring true\n", s.printed(t))
 }
 
+func TestBox_TakesNoSystemCallOfAnotherArchitecture(t *testing.T) {
+	if runtime.GOARCH != "amd64" {
+		t.Skip("only amd64 has other numbers that this can try")
+	}
+	for _, kind := range []string{"32-bit", "x32"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			self, err := os.Executable()
+			require.NoError(t, err)
+			control := exec.Command(self, "probe", "other-numbers", kind)
+			if out, _ := control.CombinedOutput(); control.ProcessState.ExitCode() != 3 {
+				t.Skipf("this kernel does not take them outside a box either: %.200s", out)
+			}
+			s := start(t, box.Spec{Command: probing("other-numbers", kind)})
+			assert.Equal(t, exited(0), s.wait(t).End)
+			assert.Equal(t, "true\n", s.printed(t), "it is not said that there is no such call")
+		})
+	}
+}
+
+func TestBox_ItsProgramSetsNoLimitOfTheSupervisor(t *testing.T) {
+	s := start(t, box.Spec{Command: probing("limit-the-first")})
+	assert.Equal(t, exited(0), s.wait(t).End)
+	assert.Equal(t, strings.Repeat("true\n", 6), s.printed(t))
+}
+
 func TestBox_ItsSupervisorIsNoFileOfTheBox(t *testing.T) {
 	// A folder that takes the place at which the launcher's program is on the machine.
 	self, err := os.Executable()
@@ -542,6 +573,7 @@ func TestBox_HoldsItsMemory(t *testing.T) {
 		"in the shared memory":       {"head -c 300M /dev/zero > /dev/shm/f", []box.End{exited(1)}},
 		"in the folder /tmp":         {"head -c 300M /dev/zero > /tmp/f", []box.End{exited(1)}},
 		"in both":                    {"head -c 300M /dev/zero > /tmp/f; head -c 300M /dev/zero > /dev/shm/f", []box.End{exited(1)}},
+		"of many programs":           {"for n in 1 2 3 4 5 6 7 8; do head -c 300M /dev/zero | tail & done; wait", []box.End{exited(0), {How: box.Signalled, Code: 9}}},
 		"when less is enough for it": {"head -c 30M /dev/zero > /tmp/f", []box.End{exited(0)}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -552,18 +584,91 @@ func TestBox_HoldsItsMemory(t *testing.T) {
 	}
 }
 
-func TestMaker_RefusesALimitThatItCannotHold(t *testing.T) {
-	bubblewrap, err := exec.LookPath("bwrap")
+func TestBox_ItsProgramsEndBeforeTheSupervisor(t *testing.T) {
+	// The supervisor takes its own score back just after the start.
+	const script = `n=0; while [ $n -lt 500 ] && [ "$(cat /proc/1/oom_score_adj)" = 1000 ]; do n=$((n+1)); sleep 0.01; done
+cat /proc/self/oom_score_adj /proc/1/oom_score_adj`
+	s := start(t, box.Spec{Command: []string{"sh", "-c", script}, MaxMemory: 64 << 20})
+	require.Equal(t, exited(0), s.wait(t).End)
+	scores := strings.Fields(s.printed(t))
+	require.Len(t, scores, 2)
+	assert.Equal(t, "1000", scores[0])
+	first, err := strconv.Atoi(scores[1])
 	require.NoError(t, err)
-	programs := t.TempDir()
-	require.NoError(t, os.Symlink(bubblewrap, filepath.Join(programs, "bwrap")))
-	t.Setenv("PATH", programs)
+	assert.Less(t, first, 1000)
+}
+
+func TestBox_ItsEndForWantOfMemoryIsKnownWithoutTheSupervisor(t *testing.T) {
+	for name, tt := range map[string]struct {
+		script string
+		want   box.End
+	}{
+		"after the kernel ended a program":   {"head -c 300M /dev/zero | tail; echo; sleep 600", box.End{How: box.Signalled, Code: 9}},
+		"the control: when it ended nothing": {"echo; sleep 600", box.End{How: box.Lost}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var s started
+			// The kernel may end the shell too, and then the supervisor tells that end itself.
+			require.Eventually(t, func() bool {
+				s = start(t, box.Spec{Command: []string{"sh", "-c", tt.script}, MaxMemory: 64 << 20})
+				for {
+					select {
+					case <-s.ended:
+						return false
+					case <-time.After(5 * time.Millisecond):
+						if s.printed(t) != "" {
+							return true
+						}
+					}
+				}
+			}, patience, time.Millisecond)
+			// As the kernel does when it ends the supervisor too.
+			require.NoError(t, s.Kill())
+			assert.Equal(t, tt.want, s.wait(t).End)
+			// It is on the disk, for the next launcher too.
+			state, err := s.State()
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, state.End)
+		})
+	}
+}
+
+func TestMaker_RefusesALimitThatItCannotHold(t *testing.T) {
 	r, err := box.Make(filepath.Join(t.TempDir(), "a.1"))
 	require.NoError(t, err)
-	err = maker(t).Start(r, box.Spec{Command: []string{"true"}, MaxMemory: 1 << 30}, func() {}, func() {})
+	without := makerWith(t, box.Tools{SystemdRun: "/usr/bin/false"})
+	err = without.Start(r, box.Spec{Command: []string{"true"}, MaxMemory: 1 << 30}, func() {}, func() {})
 	require.ErrorIs(t, err, box.ErrNoLimits)
-	s := start(t, box.Spec{Command: []string{"true"}})
-	assert.Equal(t, exited(0), s.wait(t).End, "the control: one without a limit starts")
+	ended := make(chan struct{})
+	null, err := os.Open(os.DevNull)
+	require.NoError(t, err)
+	defer null.Close()
+	spec := box.Spec{Command: []string{"true"}, Environment: []string{"PATH=/usr/bin:/bin"}, Directory: "/tmp", Inherit: []*os.File{null, null, null}}
+	require.NoError(t, without.Start(r, spec, func() {}, func() { close(ended) }))
+	<-ended
+	state, err := r.State()
+	require.NoError(t, err)
+	assert.Equal(t, exited(0), state.End, "the control: one without a limit starts")
+}
+
+func TestMaker_StartsNothingThatPATHLeadsTo(t *testing.T) {
+	folder, taken := t.TempDir(), filepath.Join(t.TempDir(), "taken")
+	for _, name := range []string{"bwrap", "systemd-run", "busctl", "true"} {
+		require.NoError(t, os.WriteFile(filepath.Join(folder, name), []byte("#!/bin/sh\necho \"$0\" >> "+taken+"\n"), 0o700))
+	}
+	t.Setenv("PATH", folder+":"+os.Getenv("PATH"))
+	m := maker(t)
+	other := exec.Command("/usr/bin/sleep", "600")
+	require.NoError(t, other.Start())
+	defer func() { _, _ = other.Process.Kill(), other.Wait() }()
+	// Where this test is in a service, that is left where it is.
+	_ = m.Weigh(other.Process.Pid, "adam-test", 100)
+	s := start(t, box.Spec{Command: []string{"/usr/bin/true"}})
+	assert.Equal(t, exited(0), s.wait(t).End)
+	assert.NoFileExists(t, taken)
+	_, err := box.NewMaker(box.Tools{Bubblewrap: "bwrap"}, slog.Default())
+	assert.ErrorContains(t, err, "not an absolute path")
 }
 
 func TestBox_HasItsWeightAndALimitOnProcesses(t *testing.T) {

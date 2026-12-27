@@ -2,7 +2,7 @@
 
 Governs the boxes a body closes, the door to the network in each, where keys are, and what is not in a box.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The boxes of a PC are built for Linux ([how](plugins.md#the-launcher-on-linux)), without the body's sluice behind their door; nothing else described here is built.
 
 ## Current decisions
 
@@ -28,7 +28,9 @@ A **box** is something we close: nothing in it reaches a network except through 
 
 ### What a plugin's box holds
 
-Every box has the machine's programs and libraries, read-only: `/usr` with `/bin`, `/sbin` and `/lib*`, and of `/etc` only what programs need to start, with a `passwd` of its own that names one user, `agent`. The file of the program that the launcher starts in it, and of the supervisor of a command, is there too, read-only and at its own path, since what came with Adam need not be below `/usr`. It has a `/proc` of its own processes, a small `/dev`, and an empty `/tmp`.
+Every box has the machine's programs and libraries, read-only: `/usr` with `/bin`, `/sbin` and `/lib*`, and of `/etc` only what programs need to start, with a `passwd` of its own that names one user, `agent`. The file of the program that the launcher starts in it is there too, read-only and at its own path, since what came with Adam need not be below `/usr`, and its supervisor is at `/run/adam/supervisor`. It has a `/proc` of its own processes, a small `/dev`, and an empty `/tmp`.
+
+The spec puts a folder nowhere that a box has something else: not at, over or below these places, the program, or the folder of the bodies. It gives no folder to write in that holds [a program that runs in no box](plugins.md#the-launcher-on-linux).
 
 Beside that, a plugin's box holds only what the launcher put there: the core's sockets, at most one gateway socket, and the local endpoints its spec names, such as MICA's socket for the MICA connection or a USB device. The box of a brain that calls a model API also holds [that API's key](#the-key-of-a-model-api). There is one more exception: the PC sandbox connection's box also holds the [launcher](plugins.md#launcher)'s socket, and the launcher opens only boxes and files that the spec names. The folders of the commands are in the PC sandbox connection's box too, at the same places, since `files` works on them. The launcher puts MICA's socket into the MICA connection's box. No box holds [the body's folder](plugins.md#the-bodys-folder). A plugin has no network and no path to another plugin, which is claimed for a PC only until the cluster's tests pass.
 
