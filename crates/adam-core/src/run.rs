@@ -7,6 +7,7 @@
 mod brain;
 mod calls;
 mod launcher;
+mod role;
 mod session;
 mod spec;
 mod units;
@@ -196,8 +197,7 @@ pub async fn run(dir: &Path, stop: impl Future<Output = ()>) -> Result<(), RunEr
     core.told = inbox.last_event;
     core.announce();
     let (mut calls, mut halts) = (inbox.calls, inbox.halts);
-    // The server of the Body contract takes this.
-    drop(host);
+    let _serving = crate::body::serve(dir, host)?;
     loop {
         // A halt goes before whatever else waits.
         while let Ok(halt) = halts.try_recv() {
@@ -613,6 +613,9 @@ impl Core {
             }
             _ if !slot.watch.is_running() => {
                 self.give_up_on(name, "its first message is not a hello");
+            }
+            Some(ref said) if !role::may_send(slot.wanted.role, said) => {
+                self.give_up_on(name, "it sent what its role does not send");
             }
             Some(plugin_to_core::Message::Pong(pong)) => slot.watch.pong(pong.number, now),
             Some(plugin_to_core::Message::RegisterUnit(register))

@@ -69,6 +69,8 @@ const MAX_TEXT: usize = 1024 * 1024;
 const MAX_ATTACHMENTS: usize = 64;
 const MAX_ATTACHED: usize = 8 * 1024 * 1024;
 const MAX_LABEL: usize = 256;
+const MAX_SOURCE: usize = 256;
+const MAX_REASON: usize = 4 << 10;
 const MAX_DETAIL: usize = 9 * 1024 * 1024;
 const ANSWER_WITHIN: Duration = Duration::from_secs(30);
 const LIST_EVERY: Duration = Duration::from_secs(5);
@@ -290,7 +292,9 @@ fn wrong_text(request: &SayRequest) -> Option<&'static str> {
         .iter()
         .flat_map(|attachment| [&attachment.media_type, &attachment.name]);
     let attached: usize = heard.attachments.iter().map(|a| a.data.len()).sum();
-    if heard.text.len() > MAX_TEXT {
+    if request.source.len() > MAX_SOURCE {
+        Some("the source has more than 256 bytes")
+    } else if heard.text.len() > MAX_TEXT {
         Some("the text has more than 1 MiB")
     } else if heard.attachments.len() > MAX_ATTACHMENTS {
         Some("there are more than 64 attachments")
@@ -2218,7 +2222,8 @@ impl Core {
                 let _ = reply.send(self.cancel(&request)?);
             }
             Call::Halt(request, reply) => {
-                let number = self.halt(HOST, &request.reason)?;
+                let cut = request.reason.floor_char_boundary(MAX_REASON);
+                let number = self.halt(HOST, &request.reason[..cut])?;
                 let _ = reply.send(Ok(HaltResponse { number }));
             }
             Call::Resume(request, reply) => {
@@ -2363,6 +2368,11 @@ impl Core {
         };
         if let Some(input) = known {
             return Ok(Ok(CancelResponse { input }));
+        }
+        if request.reason.len() > MAX_REASON {
+            return Ok(Err(RpcStatus::invalid_argument(
+                "the reason has more than 4 KiB",
+            )));
         }
         let what = input::What::Cancel(HostCancel {
             reason: request.reason.clone(),
