@@ -65,6 +65,14 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// writeProgram writes a file that is run next. No other process is started meanwhile: it would hold the
+// file open for writing for a moment, and Linux runs no such file.
+func writeProgram(path string, content []byte) error {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	return os.WriteFile(path, content, 0o700)
+}
+
 // body is the folder of a body and the launcher that runs for it.
 type body struct {
 	t            *testing.T
@@ -683,7 +691,7 @@ func TestLauncher_MakesNoBodyForAMistypedFolder(t *testing.T) {
 	at, err := os.MkdirTemp(folderOfTests, "") // short enough for the path of a socket
 	require.NoError(t, err)
 	program, body := filepath.Join(at, "adam-launcher"), filepath.Join(at, "bodies", "mistyped")
-	require.NoError(t, os.WriteFile(program, content, 0o700))
+	require.NoError(t, writeProgram(program, content))
 	// With one beside it the launcher has more to make.
 	require.NoError(t, os.WriteFile(filepath.Join(at, "sluice"), content, 0o700))
 	// Nor does it write in a folder that others open, which is no body's.
@@ -843,7 +851,7 @@ func TestLauncher_NoCommandReplacesItsProgram(t *testing.T) {
 	require.NoError(t, os.Mkdir(filepath.Dir(b.program), 0o700))
 	content, err := os.ReadFile(path)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(b.program, content, 0o700))
+	require.NoError(t, writeProgram(b.program, content))
 	b.start()
 	core := b.core()
 	for n, target := range []string{b.work, "/work"} {
