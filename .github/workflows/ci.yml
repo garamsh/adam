@@ -1,26 +1,68 @@
 name: ci
 
-# Pull requests only: nothing runs a second time on the push that lands them. edited is for a changed PR title, which lint-commits reads.
+# Each pull request to dev runs the checks that its paths reach, and a new commit ends the run of the one
+# before. dev runs the whole set after merges: a run there is never ended, and the merges that land while it
+# goes on share the next one. title.yml checks the title of a pull request, so changing it runs nothing here.
 on:
   pull_request:
     branches: [dev, main]
-    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [dev]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
-  check:
+  # Says what the change reaches, by its paths (docs/convention/ci.md).
+  plan:
     # Names the runner's version; a step records what it resolved to. Moved by: the PM, when GitHub
     # announces the label's retirement.
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      base: ${{ steps.plan.outputs.base }}
+      code: ${{ steps.plan.outputs.code }}
+      tasks: ${{ steps.plan.outputs.tasks }}
+      slow: ${{ steps.plan.outputs.slow }}
     steps:
       # Moved by Dependabot (.github/dependabot.yml).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Record the runner this run resolved
+        run: |
+          test -n "$ImageOS" || { echo "ImageOS is empty"; exit 1; }
+          test -n "$ImageVersion" || { echo "ImageVersion is empty"; exit 1; }
+          echo "runner image: $ImageOS $ImageVersion"
+      - name: Choose the checks
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          if [ "$EVENT" = pull_request ]; then
+            make --no-print-directory plan BASE="$PR_BASE" | tee -a "$GITHUB_OUTPUT"
+          else
+            # One run stands for several merges, so it looks back to the last one that passed.
+            base=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch dev --event push --status success --limit 1 --json headSha --jq '.[].headSha')
+            printf '%s\n' "base=${base:-$BEFORE}" code=true tasks=true slow=true | tee -a "$GITHUB_OUTPUT"
+          fi
+
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -37,34 +79,69 @@ jobs:
           cache-dependency-path: |
             go.sum
             tools/go.sum
+      # A pull request reads the cache of dev, which alone writes it.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' }}
       # uv's version is in bench/pyproject.toml, Python's in bench/.python-version.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: bench/pyproject.toml
-      # The tests of the launcher make real boxes with bubblewrap, of the version the runner's distribution
-      # has. Ubuntu keeps programs from user namespaces unless told otherwise. A box's limits need the
-      # user's own systemd, which a runner does not start by itself.
-      - name: Let the tests make boxes
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends bubblewrap
-          sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
-          sudo loginctl enable-linger "$USER"
-          runtime="/run/user/$(id -u)"
-          for _ in $(seq 150); do test -S "$runtime/bus" && break; sleep 0.2; done
-          test -S "$runtime/bus"
-          echo "XDG_RUNTIME_DIR=$runtime" >>"$GITHUB_ENV"
-          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=$runtime/bus" >>"$GITHUB_ENV"
-          bwrap --version
-          bwrap --unshare-all --ro-bind / / true
-          XDG_RUNTIME_DIR="$runtime" systemd-run --user --scope --quiet -p CPUWeight=50 -p MemoryMax=64M true
-      - name: Run the whole check set
+      - name: Lint and look for breaks of the contracts
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD_REF: ${{ github.event.pull_request.head.sha }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-        run: make ci
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: make lint breaking
+
+  test-rust:
+    needs: plan
+    if: ${{ needs.plan.outputs.code == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Record the runner this run resolved
+        run: |
+          test -n "$ImageOS" || { echo "ImageOS is empty"; exit 1; }
+          test -n "$ImageVersion" || { echo "ImageVersion is empty"; exit 1; }
+          echo "runner image: $ImageOS $ImageVersion"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' }}
+      # uv's version is in bench/pyproject.toml, Python's in bench/.python-version.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: bench/pyproject.toml
+      # The stability tests make a small disk with bubblewrap.
+      - uses: ./.github/actions/boxes
+      - name: Test the crates and the comparison
+        run: make test-rust bench-check build-rust
+
+  test-go:
+    needs: plan
+    if: ${{ needs.plan.outputs.code == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Record the runner this run resolved
+        run: |
+          test -n "$ImageOS" || { echo "ImageOS is empty"; exit 1; }
+          test -n "$ImageVersion" || { echo "ImageVersion is empty"; exit 1; }
+          echo "runner image: $ImageOS $ImageVersion"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' }}
+      - uses: ./.github/actions/boxes
+      - name: Test the Go packages
+        run: make test-go build-go
 
   audit:
     runs-on: ubuntu-24.04
@@ -81,6 +158,8 @@ jobs:
 
   # The packages and archives of a release, on both processors that it is for. Nothing is published.
   package:
+    needs: plan
+    if: ${{ needs.plan.outputs.slow == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -103,6 +182,8 @@ jobs:
             go.sum
             tools/release/go.sum
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' }}
       - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: cargo-about@0.9.3
@@ -111,8 +192,10 @@ jobs:
       - name: Install them on clean systems
         run: make package-check
 
-  # The tests on the other processor that a release is for. check runs them on amd64.
+  # The tests on the other processor that a release is for. test-rust and test-go run them on amd64.
   test-arm64:
+    needs: plan
+    if: ${{ needs.plan.outputs.slow == 'true' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
@@ -128,29 +211,17 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # The tests of the launcher make real boxes with bubblewrap, of the version the runner's distribution
-      # has. Ubuntu keeps programs from user namespaces unless told otherwise. A box's limits need the
-      # user's own systemd, which a runner does not start by itself.
-      - name: Let the tests make boxes
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends bubblewrap
-          sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
-          sudo loginctl enable-linger "$USER"
-          runtime="/run/user/$(id -u)"
-          for _ in $(seq 150); do test -S "$runtime/bus" && break; sleep 0.2; done
-          test -S "$runtime/bus"
-          echo "XDG_RUNTIME_DIR=$runtime" >>"$GITHUB_ENV"
-          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=$runtime/bus" >>"$GITHUB_ENV"
-          bwrap --version
-          bwrap --unshare-all --ro-bind / / true
-          XDG_RUNTIME_DIR="$runtime" systemd-run --user --scope --quiet -p CPUWeight=50 -p MemoryMax=64M true
+        with:
+          save-if: ${{ github.event_name == 'push' }}
+      - uses: ./.github/actions/boxes
       - name: Run the tests
         run: make test
 
   # Each task of the comparison: its solution passes five times and doing nothing fails five times.
-  # Only the tasks a pull request touches are run, shared between the shards.
+  # Only the tasks that changed are run, shared between the shards.
   tasks:
+    needs: plan
+    if: ${{ needs.plan.outputs.tasks == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     strategy:
@@ -173,14 +244,15 @@ jobs:
           version-file: bench/pyproject.toml
       - name: Check the tasks
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ needs.plan.outputs.base }}
           SHARD: ${{ matrix.shard }}
         run: make bench-tasks
 
-  # The one check to require. A job added for code joins needs.
+  # The one check to require beside title. A job added for code joins needs. One that plan left out reads
+  # skipped, and nothing else does: when plan fails, this does too.
   ci-ok:
     if: ${{ always() }}
-    needs: [check, audit, package, test-arm64, tasks]
+    needs: [plan, lint, test-rust, test-go, audit, package, test-arm64, tasks]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -189,4 +261,4 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           jq -r 'to_entries[] | "\(.value.result)\t\(.key)"' <<<"$NEEDS"
-          jq -e 'all(.[]; .result == "success")' <<<"$NEEDS" >/dev/null
+          jq -e '.plan.result == "success" and .lint.result == "success" and all(.[]; .result == "success" or .result == "skipped")' <<<"$NEEDS" >/dev/null

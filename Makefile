@@ -1,6 +1,6 @@
 .PHONY: lint lint-docs lint-links lint-workflows lint-commits lint-proto lint-generated lint-rust lint-go lint-python \
 	breaking generate format test test-rust test-go test-stability bench-check bench-tasks build build-rust build-go \
-	build-conformance fetch-sluice audit package package-check ci
+	build-conformance fetch-sluice audit package package-check plan ci
 
 # The check tools run from images pinned by digest, with no network and the tree read-only, so a
 # machine and CI run the same bytes and need only Docker. Moved by: the PM, by hand.
@@ -307,5 +307,19 @@ STARTS = adam help >/dev/null; \
 # $(call install,<image>,<command that installs>,<command that removes>)
 install = docker run --rm -v "$(CURDIR)/$(PACKAGES)/out:/out:ro" $(firstword $(1)) sh -ec '$(2); $(STARTS); $(3); \
 	for left in /usr/bin/adam /usr/libexec/adam /usr/share/doc/adam; do test ! -e $$left || { echo "$$left is left"; exit 1; }; done; . /etc/os-release; echo "installed, started and removed on $$PRETTY_NAME"'
+
+# What the pipeline runs for the paths that differ from BASE, one name=true or name=false a line. code is all
+# but the prose. slow is the package and the tests on arm64: a path that PLAIN does not name gets them, and
+# so do the launcher, the sandbox and the command line, which hold a body's boxes and keys.
+PLAIN = \.md$$|^docs/|^bench/|^tests/|^pkg/|^crates/[^/]+/(src|tests)/|^internal/(brain|kindrules|tools)/
+plan:
+	@set -e; files=$$(git diff --name-only --no-renames "$(BASE)...HEAD"); \
+	if [ -z "$$files" ]; then echo "$@: nothing differs from $(BASE)" >&2; exit 1; fi; \
+	echo "$@: $$(echo "$$files" | wc -l) path(s) selected by git diff $(BASE)...HEAD" >&2; \
+	echo "base=$(BASE)"; \
+	other() { if echo "$$files" | grep -qvE "$$1"; then echo true; else echo false; fi; }; \
+	echo "code=$$(other '\.md$$')"; \
+	echo "slow=$$(other '$(PLAIN)')"; \
+	if echo "$$files" | grep -qE '^(bench/|Makefile$$|\.github/)'; then echo tasks=true; else echo tasks=false; fi
 
 ci: lint breaking test bench-check build
