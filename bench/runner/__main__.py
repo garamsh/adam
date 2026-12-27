@@ -3,6 +3,7 @@
 pilot    runs each practice task once for each agent, within the pilot's limits
 block    runs one block of an open comparison, after `python -m judge start`
 summary  prints what the pilot says about cost
+images   builds the images of the tasks of --tasks, so that the runs find them built
 
 The gate runs in a container of its own, and only it sees the file of --key-file, which
 holds the model's key. The pilot's money is counted in one ledger of this user, and a
@@ -36,7 +37,7 @@ from types import FrameType
 
 from judge.records import Agent
 from judge.rule import Kind
-from runner import RunnerError, binary, docker_gate, pilot
+from runner import RunnerError, binary, docker_gate, images, pilot
 from runner.block import BlockRunner
 from runner.docker_gate import DockerGate
 from runner.execute import Executor, Gating, Stage, Task
@@ -73,6 +74,8 @@ def parse_arguments(words: list[str] | None = None) -> argparse.Namespace:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     commands = parser.add_subparsers(dest="command", required=True)
+    images_command = commands.add_parser("images")
+    images_command.add_argument("--tasks", type=Path, default=BENCH / "practice")
     for name in ("pilot", "block", "summary"):
         command = commands.add_parser(name)
         command.add_argument("--out", type=Path, required=True, help="of this stage")
@@ -296,6 +299,8 @@ def main() -> int:
         match arguments.command:
             case "pilot":
                 put_off = run_pilot(arguments)
+            case "images":
+                images.build(arguments.tasks)
             case "block":
                 put_off = run_block(arguments)
             case "summary":
