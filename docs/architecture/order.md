@@ -2,7 +2,7 @@
 
 Governs what moves from where, the order of the work, and the points still open.
 
-This is the accepted design of Adam. The contracts of step 1 are defined in `proto/`; nothing else described here is built.
+This is the accepted design of Adam. The contracts of step 1 are defined in `proto/`, and of step 2 the launcher is built for Linux; nothing else described here is built.
 
 ## Current decisions
 

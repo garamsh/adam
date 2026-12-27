@@ -2,7 +2,7 @@
 
 Governs the boxes a body closes, the door to the network in each, where keys are, and what is not in a box.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The boxes of a PC are built for Linux ([how](plugins.md#the-launcher-on-linux)), with the body's sluice behind their door; nothing else described here is built.
 
 ## Current decisions
 
@@ -13,7 +13,7 @@ A **box** is something we close: nothing in it reaches a network except through 
 | Box | What runs in it | How it is closed | Its door |
 |---|---|---|---|
 | MICA computer | the computer's programs, and an engine of the kind [engine inside](computers.md#two-kinds-of-computer) | the VM; the node sends its traffic to the gateway and drops the rest | MICA's sluice |
-| OS sandbox on a PC | one plugin (a brain, a connection), or the commands of the PC sandbox | bubblewrap or Seatbelt: no network, one gateway socket at most | the sluice of its body |
+| OS sandbox on a PC | one plugin (a brain, a connection), or the commands of the PC sandbox | bubblewrap on Linux, [not built](computers.md#open-questions) on macOS: no network, one gateway socket at most | the sluice of its body |
 | Plugin container in a cluster | one plugin | a container with no added rights in the body's Pod, started through our [wrapper](#plugin-containers-in-a-cluster); the Pod's network policy lets it reach only the node's gateway, which refuses whoever shows no identity | the node's sluice, through a Unix socket mounted only in that container |
 
 - A brain plugin for an LLM API calls its model from its own box, with a [key it holds](#the-key-of-a-model-api), and the door lets it reach that API's hosts only. The core has no door and needs none.
@@ -28,7 +28,9 @@ A **box** is something we close: nothing in it reaches a network except through 
 
 ### What a plugin's box holds
 
-Every box has the machine's programs and libraries, read-only: `/usr` with `/bin`, `/sbin` and `/lib*`, and of `/etc` only what programs need to start, with a `passwd` of its own that names one user, `agent`. The file of the program that the launcher starts in it, and of the supervisor of a command, is there too, read-only and at its own path, since what came with Adam need not be below `/usr`. It has a `/proc` of its own processes, a small `/dev`, and an empty `/tmp`.
+Every box has the machine's programs and libraries, read-only: `/usr` with `/bin`, `/sbin` and `/lib*`, and of `/etc` only what programs need to start, with a `passwd` of its own that names one user, `agent`. The file of the program that the launcher starts in it is there too, read-only and at its own path, since what came with Adam need not be below `/usr`, and its supervisor is at `/run/adam/supervisor`. It has a `/proc` of its own processes, a small `/dev`, and an empty `/tmp`.
+
+The spec puts a folder nowhere that a box has something else: not at, over or below these places, the program, or the folder of the bodies. It gives no folder to write in that holds [a program that runs in no box](plugins.md#the-launcher-on-linux).
 
 Beside that, a plugin's box holds only what the launcher put there: the core's sockets, at most one gateway socket, and the local endpoints its spec names, such as MICA's socket for the MICA connection or a USB device. The box of a brain that calls a model API also holds [that API's key](#the-key-of-a-model-api). There is one more exception: the PC sandbox connection's box also holds the [launcher](plugins.md#launcher)'s socket, and the launcher opens only boxes and files that the spec names. The folders of the commands are in the PC sandbox connection's box too, at the same places, since `files` works on them. The launcher puts MICA's socket into the MICA connection's box. No box holds [the body's folder](plugins.md#the-bodys-folder). A plugin has no network and no path to another plugin, which is claimed for a PC only until the cluster's tests pass.
 
@@ -60,7 +62,7 @@ The key of a tool server, a token for a MICA computer over a network, or one tha
 - **What does not pass.** Such a request is HTTP/1.1, one for each connection, and cannot become a WebSocket. The calls the MICA connection uses in v0.1.0 are plain requests, `exec` with an answer that flows, so they pass. A host whose certificate comes from a CA of its own needs that CA in the roots of the machine sluice runs on.
 - A brain's box has none: its one key is [the model API's](#the-key-of-a-model-api).
 
-This was read in sluice's `docs/architecture/egress.md` and `docs/operations/egress-gateway.md` at commit `546f0461c56ad92ab2c2690def6ffda2d0074bed`, and MICA's calls in the [node API v1](https://github.com/garamsh/garam/blob/3b7f69973ab75d25e3218a711921522e03526c31/specs/sandbox-capabilities/node-api.md). It has not been tried.
+This was read in sluice's `docs/architecture/egress.md` and `docs/operations/egress-gateway.md` at commit `546f0461c56ad92ab2c2690def6ffda2d0074bed`, and MICA's calls in the [node API v1](https://github.com/garamsh/garam/blob/3b7f69973ab75d25e3218a711921522e03526c31/specs/sandbox-capabilities/node-api.md). With a real sluice of the release in `go.mod` tests have tried that a secret is put in for its host, that the box beside it does not get it, and that a box finds only the placeholder. MICA's calls have not been tried.
 
 ### The key of a model API
 
@@ -96,7 +98,7 @@ This yes is the door's, not the [approval checker](core.md#lasting-actions)'s: a
 
 ### A connection to something outside
 
-A connection to a phone, a robot or a remote computer runs in a box of ours. It has a door for exactly the address its spec names, a private one only if named in full. sluice carries HTTP, WebSocket and any TCP protocol through a tunnel to that address. UDP and discovery on a local network are not carried in v0.1.0. The launcher hands a USB device in.
+A connection to a phone, a robot or a remote computer runs in a box of ours. It has a door for exactly the address its spec names, a private one only if the spec also lists it in `private_hosts`, named in full. Without that mark a name leads to public addresses alone: whoever holds the DNS of a public service could otherwise send the box to a device in the person's own network. sluice carries HTTP, WebSocket and any TCP protocol through a tunnel to that address. UDP and discovery on a local network are not carried in v0.1.0. The launcher hands a USB device in.
 
 ### What is not in a box
 
@@ -109,7 +111,7 @@ The work is in [sluice#51](https://github.com/garamsh/sluice/issues/51):
 - being built into a product: Adam on a PC, and MICA on one host, start it, write its table of boxes and allowed hosts, seal its keys and restart it;
 - one process for many boxes, each with its own Unix socket or VM address, rules, keys and records;
 - a plugin of a body as a box of its own, apart from the body's computers; in a cluster each plugin container gets its own socket from the body's launcher, and a call without an identity is refused;
-- a connection allowed one named address, a private one only when named in full, with HTTP, WebSocket and TCP through a tunnel;
+- a connection allowed one named address, a private one only when the table says so of that host, with HTTP, WebSocket and TCP through a tunnel;
 - a route to a model that carries a list of models and a spending limit, for a computer with an engine inside; whether a cluster needs it is [open](order.md#open-questions);
 - a write token given out only after a person's yes, once and for a short time, told to it by the host through a versioned interface that it owns;
 - documents that say what sluice is, and what it does not stop.

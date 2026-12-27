@@ -2,7 +2,7 @@
 
 Governs the outer contract of Adam, between a host (garam or any other) and one body, and the adapters at that edge.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`. Of what speaks them, only the command line, a caller of this contract, is built; nothing serves it yet.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`. Of what speaks them, the command line, a caller of this contract, and the fake core in `crates/adam-conformance` are built.
 
 ## Current decisions
 
@@ -47,6 +47,8 @@ A person writes the spec as a YAML file. It is the message `Spec` of `proto/adam
 - The file holds the names of keys and secrets. Their values are given to the command line apart from it.
 - The core judges the spec. The reader refuses only what it cannot turn into the message, and shows the core's refusal as it came.
 
+A whole bot with a model, commands, files and a tool server is in [example/one-bot.yaml](../example/one-bot.yaml), which the test of a whole bot runs. In short:
+
 ```yaml
 name: demo
 plugins:
@@ -56,7 +58,8 @@ plugins:
       command_box:
         folders:
           - {source: ~/work/demo, target: /work, writable: true}
-        hosts: ["git.example.com:443"]
+        hosts: ["git.example.com:443", "nas.home.arpa:443"]
+        private_hosts: ["nas.home.arpa:443"]  # in a private network; any other host is reached at public addresses alone
         secrets:
           - {name: git, hosts: ["git.example.com:443"], placeholder: ADAM-PLACEHOLDER-GIT}
   - name: llm

@@ -1,0 +1,209 @@
+"""Tests of the gate against the fake model."""
+
+import json
+import tempfile
+import threading
+import time
+import unittest
+from collections.abc import Callable
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from runner import RunnerError
+from runner.fake_model import FakeModel, Reply
+from runner.gate import Gate, Upstream
+from runner.ledger import Ledger, RunName
+from runner.prices import HAIKU_5_5, Usd
+
+MODEL = HAIKU_5_5.model
+RUN = RunName("a")
+DOLLAR = Usd(1)
+TINY = Usd(0.0001)
+
+
+class GateTest(unittest.TestCase):
+    def start(
+        self,
+        reply: Callable[[dict[str, object]], Reply] = lambda _: Reply(),
+        total_limit: Usd = DOLLAR,
+        key: str = "a-key\n",
+    ) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.model = FakeModel(reply)
+        self.ledger = Ledger(Path(temporary.name) / "ledger.jsonl")
+        self.addCleanup(self.ledger.close)
+        self.gate = Gate(
+            ("127.0.0.1", 0),
+            Upstream(self.model.url, key),
+            self.ledger,
+            HAIKU_5_5,
+            total_limit,
+        )
+        self.gate.serve_in_background()
+        for server in (self.gate, self.model):
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+
+    def call(self, token: str, **changes: object) -> tuple[int, str]:
+        body = {
+            "model": MODEL,
+            "max_tokens": 1_000,
+            "messages": [{"role": "user", "content": "go"}],
+            **changes,
+        }
+        host, port = self.gate.server_address[:2]
+        url = f"http://{host!s}:{port}/{token}/v1/messages?beta=true"
+        try:
+            with urlopen(Request(url, json.dumps(body).encode()), timeout=10) as answer:
+                return answer.status, answer.read().decode()
+        except HTTPError as error:
+            with error:
+                return error.code, error.read().decode()
+
+    def test_passes_a_call_on_with_the_provider_limit_and_counts_it(self) -> None:
+        self.start()
+        token = self.gate.open(RUN, DOLLAR)
+        status, _ = self.call(token)
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            self.model.requests[0]["provider"],
+            {"only": ["Anthropic"], "allow_fallbacks": False},
+        )
+        spent = self.ledger.spent(RUN)
+        self.assertEqual(spent.calls, 1)
+        self.assertAlmostEqual(spent.cost_usd, (100 * 0.1 + 10 * 0.5) / 1_000_000)
+
+    def test_counts_a_streamed_answer_from_its_last_usage(self) -> None:
+        self.start()
+        status, body = self.call(self.gate.open(RUN, DOLLAR), stream=True)
+        self.assertEqual(status, 200)
+        self.assertIn("message_stop", body)
+        self.assertAlmostEqual(self.ledger.spent(RUN).cost_usd, 15 / 1_000_000)
+
+    def test_a_cut_off_answer_costs_all_that_was_reserved(self) -> None:
+        self.start(lambda _: Reply(cut_off=True))
+        token = self.gate.open(RUN, DOLLAR)
+        self.call(token, stream=True)
+        self.assertGreater(self.ledger.spent(RUN).cost_usd, 500 / 1_000_000)
+        self.assertEqual(self.gate.close(token).unanswered, 1)
+
+    def test_closing_a_run_waits_for_the_call_still_on_its_way(self) -> None:
+        def slow(_: dict[str, object]) -> Reply:
+            time.sleep(0.3)
+            return Reply()
+
+        self.start(slow)
+        token = self.gate.open(RUN, DOLLAR)
+        calling = threading.Thread(target=self.call, args=(token,))
+        calling.start()
+        while not self.model.requests:
+            time.sleep(0.01)
+        self.gate.close(token)
+        self.assertAlmostEqual(self.ledger.spent(RUN).cost_usd, 15 / 1_000_000)
+        calling.join()
+
+    def test_stops_before_the_limit_and_says_so(self) -> None:
+        self.start()
+        token = self.gate.open(RUN, TINY)
+        status, body = self.call(token)
+        self.assertEqual(status, 400)
+        self.assertIn("cost limit", body)
+        self.assertEqual(self.model.requests, [])
+        self.assertTrue(self.gate.close(token).refused_for_cost)
+
+    def test_holds_the_limit_of_all_runs(self) -> None:
+        self.start(total_limit=TINY)
+        self.assertEqual(self.call(self.gate.open(RUN, DOLLAR))[0], 400)
+
+    def test_the_one_model_and_provider_stand_in_place_of_any_asked(self) -> None:
+        self.start()
+        token = self.gate.open(RUN, DOLLAR)
+        self.call(token, model="another", provider={"only": ["Other"]})
+        self.assertEqual(self.model.requests[0]["model"], MODEL)
+        provider = self.model.requests[0]["provider"]
+        assert isinstance(provider, dict)
+        self.assertEqual(provider["only"], ["Anthropic"])
+
+    def test_refuses_what_could_change_the_price_or_reach_the_network(self) -> None:
+        self.start()
+        token = self.gate.open(RUN, DOLLAR)
+        url = {"type": "image", "source": {"type": "url", "url": "https://a.example"}}
+        result = {"type": "tool_result", "tool_use_id": "t", "content": [url]}
+        hour = {"type": "text", "text": "a", "cache_control": {"ttl": "1h"}}
+        cases: dict[str, dict[str, object]] = {
+            "other models": {"models": ["another"]},
+            "speed": {"speed": "fast"},
+            "plugins": {"plugins": [{"id": "web"}]},
+            "web search": {"tools": [{"type": "web_search_20250305", "name": "w"}]},
+            "a fetched image": {"messages": [{"role": "user", "content": [url]}]},
+            "inside a result": {"messages": [{"role": "user", "content": [result]}]},
+            "a cache of an hour": {"system": [hour]},
+            "compaction": {"context_management": {"edits": [{"type": "compact_1"}]}},
+            "a task budget": {"output_config": {"task_budget": {}}},
+            "no count of tokens": {"max_tokens": True},
+        }
+        for name, changes in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.call(token, **changes)[0], 400)
+        self.assertEqual(self.model.requests, [])
+        self.assertEqual(self.ledger.total(), 0)
+
+    def test_what_claude_code_sends_is_passed_on(self) -> None:
+        self.start()
+        status, _ = self.call(
+            self.gate.open(RUN, DOLLAR),
+            metadata={"user_id": "a"},
+            thinking={"type": "adaptive"},
+            output_config={"effort": "medium"},
+            context_management={"edits": [{"type": "clear_thinking_20251015"}]},
+            tools=[{"name": "Bash", "input_schema": {"type": "object"}}],
+        )
+        self.assertEqual(status, 200)
+
+    def test_the_key_is_in_nothing_that_goes_to_the_agent(self) -> None:
+        self.start(lambda _: Reply(status=401), key="a-secret-key")
+        status, body = self.call(self.gate.open(RUN, DOLLAR))
+        self.assertEqual(status, 401)
+        self.assertNotIn("a-secret-key", body)
+        self.assertNotIn("a-secret-key", repr(self.gate.upstream))
+
+    def test_a_key_of_other_signs_is_refused_without_being_shown(self) -> None:
+        with self.assertRaises(RunnerError) as refused:
+            Upstream("http://localhost", "a-secret\nkey")
+        self.assertNotIn("a-secret", str(refused.exception))
+
+    def test_a_call_dropped_without_an_answer_costs_its_most(self) -> None:
+        self.start(lambda _: Reply(dropped=True))
+        status, _ = self.call(self.gate.open(RUN, DOLLAR))
+        self.assertEqual(status, 502)
+        self.assertGreater(self.ledger.spent(RUN).cost_usd, 500 / 1_000_000)
+
+    def test_a_call_that_was_never_sent_costs_nothing(self) -> None:
+        self.start()
+        self.model.shutdown()
+        self.model.server_close()
+        status, _ = self.call(self.gate.open(RUN, DOLLAR))
+        self.assertEqual(status, 502)
+        self.assertEqual(self.ledger.total(), 0)
+
+    def test_a_server_that_failed_on_the_way_may_have_billed(self) -> None:
+        self.start(lambda _: Reply(status=504))
+        self.call(self.gate.open(RUN, DOLLAR))
+        self.assertGreater(self.ledger.total(), 500 / 1_000_000)
+
+    def test_a_failure_of_the_api_costs_nothing_and_is_counted_apart(self) -> None:
+        self.start(lambda _: Reply(status=503))
+        token = self.gate.open(RUN, DOLLAR)
+        self.assertEqual(self.call(token)[0], 503)
+        self.assertEqual(self.ledger.total(), 0)
+        self.assertEqual(self.gate.close(token).unanswered, 1)
+
+    def test_an_address_of_no_run_is_refused(self) -> None:
+        self.start()
+        self.assertEqual(self.call("unknown")[0], 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

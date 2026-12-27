@@ -1,0 +1,27 @@
+schema_version = "1.1"
+artifacts = [{ source = "/app", exclude = ["node_modules"] }]
+
+[task]
+name = "adam-bench/h3-rename-event"
+
+[metadata]
+kind = "many-files"
+language = "typescript"
+expert_minutes = 25
+source_url = "https://github.com/unjs/h3.git"
+source_commit = "238aa8ae9ec53ed0a70d37df9f0e525daaf62b1e"
+licence = "MIT"
+
+[agent]
+timeout_sec = 3600
+
+[verifier]
+timeout_sec = 900
+environment_mode = "separate"
+
+[environment]
+build_timeout_sec = 1800
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+network_mode = "no-network"

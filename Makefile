@@ -1,5 +1,6 @@
 .PHONY: lint lint-docs lint-links lint-workflows lint-commits lint-proto lint-generated lint-rust lint-go lint-python \
-	breaking generate format test test-rust test-go test-stability bench-check bench-tasks build build-rust build-go audit ci
+	breaking generate format test test-rust test-go test-stability bench-check bench-tasks build build-rust build-go \
+	build-conformance fetch-sluice audit package package-check plan ci
 
 # The check tools run from images pinned by digest, with no network and the tree read-only, so a
 # machine and CI run the same bytes and need only Docker. Moved by: the PM, by hand.
@@ -7,6 +8,17 @@ MARKDOWNLINT := davidanson/markdownlint-cli2@sha256:b08223e17462fa15145e5ec429cd
 LYCHEE := lycheeverse/lychee@sha256:eaff3e0a13603c9a701accfcc84f44158bb77bf36ecfa4622b626056c3463892 # 0.24.2
 ACTIONLINT := rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # 1.7.12
 COMMITLINT := commitlint/commitlint@sha256:62fd292ea9765218ae76b2db37d61d58b97ed11f1e15bc75d5419376e051ac5a # 21.3.0
+
+# The release of sluice that the tests of the launcher run has the version of its modules in go.mod. These
+# are the digests of its files, from the release's SHA256SUMS. Moved with that version: the PM, by hand.
+SLUICE_SHA256_linux_amd64 := 7f1899c2090f7ba39bec1df3c8ce58e5b22979217495c6d9496c6c15f73962a9
+SLUICE_SHA256_linux_arm64 := b488ec5c52a1b703838414d6592b4c673dfe185e999eb78bce7c41a31f144c7b
+
+# The systems that the packages are installed on, clean. Arch has no image for arm64. Moved by: the PM, by hand.
+UBUNTU := ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 # 24.04
+DEBIAN := debian@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 # 13-slim
+FEDORA := fedora@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e # 44
+ARCHLINUX := archlinux@sha256:ff915a70e9b20e35d4bd0b596df4d5955ad252c3df03b9fcc8f71890ea5ae334 # base
 
 RUN = docker run --rm --network none -v "$(CURDIR):/repo:ro" -w /repo
 
@@ -141,6 +153,7 @@ lint-go:
 	$(count_go)
 	@files=$$($(GO_FILES) | xargs -0 gofmt -l); if [ -n "$$files" ]; then echo "not formatted: $$files" >&2; exit 1; fi
 	go vet ./...
+	go vet -tags stoppoints ./...
 	go mod tidy -diff
 
 lint-python:
@@ -163,9 +176,11 @@ test-rust:
 	$(count_rust)
 	cargo test --workspace --locked
 
-test-go:
+# Go tests run the suites of crates/adam-conformance, and a real sluice.
+test-go: build-conformance fetch-sluice
 	$(count_go)
-	go test ./...
+	ADAM_SLUICE="$(CURDIR)/target/sluice/sluice" go test ./...
+	go test -tags stoppoints ./internal/brain/...
 
 # The two below belong to other areas, which bring the script. Without it there is nothing to run.
 test-stability:
@@ -184,6 +199,7 @@ build-rust:
 build-go:
 	$(count_go)
 	go build ./...
+	go build -tags stoppoints ./...
 
 # The task folders that differ from BASE, or the shard SHARD of them: solutions pass and doing nothing fails.
 # The comparison's own change brings the script. Without it there is nothing to run.
@@ -191,8 +207,119 @@ bench-tasks:
 	@if [ -f bench/tasks-check.sh ]; then BASE="$(BASE)" SHARD="$(SHARD)" bench/tasks-check.sh; \
 	else echo "$@: no bench/tasks-check.sh, nothing run"; fi
 
+build-conformance:
+	cargo build --locked -p adam-conformance
+
+# Without sluice in go.mod no test needs it.
+fetch-sluice:
+	@set -e; \
+	version=$$(go list -m -f '{{.Version}}' github.com/garamsh/sluice/egressapi 2>/dev/null) || { echo "$@: no sluice in go.mod, nothing fetched"; exit 0; }; \
+	platform="$$(go env GOOS)-$$(go env GOARCH)"; \
+	case "$$platform" in \
+	linux-amd64) digest=$(SLUICE_SHA256_linux_amd64) ;; \
+	linux-arm64) digest=$(SLUICE_SHA256_linux_arm64) ;; \
+	*) echo "$@: the launcher is not tested on $$platform, nothing fetched"; exit 0 ;; \
+	esac; \
+	name="sluice-$$version-$$platform"; \
+	mkdir -p target/sluice; cd target/sluice; \
+	check() { echo "$$digest  $$name.tar.gz" | sha256sum --check --status; }; \
+	check 2>/dev/null || curl --fail --silent --show-error --location --retry 3 --output "$$name.tar.gz" "https://dl.garam.sh/sluice/$$version/$$name.tar.gz"; \
+	check || { echo "$@: $$name.tar.gz does not have the digest in the Makefile" >&2; exit 1; }; \
+	tar --extract --gzip --file "$$name.tar.gz" --strip-components 1 "$$name/sluice"; \
+	echo "$@: $$name"
+
 # Needs cargo-deny and the network, so it is not a part of ci; the pipeline runs it as a job.
 audit:
 	cargo deny --locked check advisories sources
+
+# The tag that the packages are for.
+VERSION ?= v0.0.0-dev.0
+# nfpm and go-licenses, pinned in tools/release/go.mod. Moved by Dependabot.
+RELEASE_TOOL = go tool -modfile=tools/release/go.mod
+PACKAGES = target/package
+STAGE = $(PACKAGES)/stage
+CONFORMANCE = $(PACKAGES)/conformance
+
+# The packages and archives for this machine's processor. The tools for the notices fail for a library
+# whose licence they do not find or that packaging/about.toml does not name. Needs cargo-about and, for
+# its crates and sluice, the network, so it is not a part of ci; the pipeline runs it as a job.
+package: export SOURCE_DATE_EPOCH = $(shell git log -1 --format=%ct)
+package: fetch-sluice
+	rm -rf $(PACKAGES)
+	mkdir -p $(STAGE)/bin $(STAGE)/libexec/adam $(STAGE)/share/doc/adam $(CONFORMANCE)
+	CGO_ENABLED=0 go build -trimpath -o $(STAGE)/libexec/adam/ ./cmd/...
+	mv $(STAGE)/libexec/adam/adam $(STAGE)/bin/adam
+	cargo build --release --locked -p adam-core -p adam-conformance
+	cp target/release/adam-core target/sluice/sluice $(STAGE)/libexec/adam/
+	cp target/release/adam-conformance $(CONFORMANCE)/
+	$(RELEASE_TOOL) go-licenses save ./cmd/... --ignore github.com/garamsh --save_path $(STAGE)/share/doc/adam/go 2>$(PACKAGES)/go-licenses.log \
+		|| { cat $(PACKAGES)/go-licenses.log >&2; exit 1; }
+	cp "$$(ls "$$(go env GOROOT)/LICENSE" /usr/share/licenses/go/LICENSE 2>/dev/null | head -n 1)" $(STAGE)/share/doc/adam/go/LICENSE
+	$(call notices,adam-core,$(STAGE)/share/doc/adam)
+	$(call notices,adam-conformance,$(CONFORMANCE))
+	mkdir $(STAGE)/share/doc/adam/sluice
+	tar --extract --gzip --file "target/sluice/sluice-$$(go list -m -f '{{.Version}}' github.com/garamsh/sluice/egressapi)-linux-$$(go env GOARCH).tar.gz" --strip-components 1 \
+		--directory $(STAGE)/share/doc/adam/sluice --wildcards --exclude '*/sluice' '*/*'
+	chmod -R u=rwX,go=rX $(STAGE) $(CONFORMANCE)
+	find $(STAGE) $(CONFORMANCE) -exec touch --no-dereference --date "@$$SOURCE_DATE_EPOCH" {} +
+	mkdir $(PACKAGES)/out
+	set -e; for format in deb rpm archlinux; do \
+		ARCH="$$(go env GOARCH)" VERSION="$(VERSION)" STAGE="$(STAGE)" \
+			$(RELEASE_TOOL) nfpm package --config packaging/nfpm.yaml --packager "$$format" --target $(PACKAGES)/out/; done
+	$(call archive,adam,$(STAGE))
+	$(call archive,adam-conformance,$(CONFORMANCE))
+	cd $(PACKAGES)/out && sha256sum -- * && test "$$(ls | wc -l)" -eq 5
+
+# $(call notices,<crate>,<folder>)
+define notices
+	cargo about generate --locked --fail --config packaging/about.toml --manifest-path crates/$(1)/Cargo.toml --output-file $(2)/crates.txt packaging/crates.hbs
+	cp "$$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" $(2)/rust.html
+endef
+
+# $(call archive,<name>,<folder>): a .tar.gz with one folder of its own name in it.
+define archive
+	name="$(1)-$(VERSION)-linux-$$(go env GOARCH)"; \
+	tar --sort=name --owner=0 --group=0 --numeric-owner --directory $(2) --transform "s,^\.,$$name," --create . | gzip --no-name >"$(PACKAGES)/out/$$name.tar.gz"
+endef
+
+# The small images of Debian, Ubuntu and Arch leave out the folder with the notices, which a person's system
+# does not.
+DOCS = rm -f /etc/dpkg/dpkg.cfg.d/*; if [ -e /etc/pacman.conf ]; then sed -i /^NoExtract/d /etc/pacman.conf; fi
+
+# Installs what package made on clean systems, starts each program there and takes it off again.
+package-check:
+	$(call install,$(UBUNTU),$(DOCS); apt-get -qq update && apt-get -qq install -y /out/*.deb >/dev/null,apt-get -qq purge -y adam >/dev/null)
+	$(call install,$(DEBIAN),$(DOCS); apt-get -qq update && apt-get -qq install -y /out/*.deb >/dev/null,apt-get -qq purge -y adam >/dev/null)
+	$(call install,$(FEDORA),dnf -q -y install /out/*.rpm >/tmp/log 2>&1 || { cat /tmp/log; exit 1; },dnf -q -y remove adam >/dev/null 2>&1)
+	if [ "$$(go env GOARCH)" = amd64 ]; then \
+		$(call install,$(ARCHLINUX),$(DOCS); pacman -Syu --noconfirm >/dev/null && pacman -U --noconfirm /out/*.pkg.tar.zst >/dev/null,pacman -R --noconfirm adam >/dev/null); \
+	else echo "$@: Arch has no image for this processor, its package was not installed"; fi
+
+# Each program answers when it is started wrongly. One that lacks a library, or needs a later C library, does not.
+STARTS = adam help >/dev/null; \
+	for program in /usr/libexec/adam/*; do \
+		code=0; said=$$(timeout 10 $$program --no-such-flag 2>&1 </dev/null) || code=$$?; \
+		case "$$code $$said" in 0* | 12[4-7]* | *GLIBC_*) echo "$$program: $$code $$said" >&2; exit 1 ;; esac; \
+		echo "$$program starts"; done; \
+	command -v bwrap systemd-run busctl >/dev/null; \
+	test -s /usr/share/doc/adam/crates.txt; test -s /usr/share/doc/adam/sluice/NOTICE
+
+# $(call install,<image>,<command that installs>,<command that removes>)
+install = docker run --rm -v "$(CURDIR)/$(PACKAGES)/out:/out:ro" $(firstword $(1)) sh -ec '$(2); $(STARTS); $(3); \
+	for left in /usr/bin/adam /usr/libexec/adam /usr/share/doc/adam; do test ! -e $$left || { echo "$$left is left"; exit 1; }; done; . /etc/os-release; echo "installed, started and removed on $$PRETTY_NAME"'
+
+# What the pipeline runs for the paths that differ from BASE, one name=true or name=false a line. code is all
+# but the prose. slow is the package and the tests on arm64: a path that PLAIN does not name gets them, and
+# so do the launcher, the sandbox and the command line, which hold a body's boxes and keys.
+PLAIN = \.md$$|^docs/|^bench/|^tests/|^pkg/|^crates/[^/]+/(src|tests)/|^internal/(brain|kindrules|tools)/
+plan:
+	@set -e; files=$$(git diff --name-only --no-renames "$(BASE)...HEAD"); \
+	if [ -z "$$files" ]; then echo "$@: nothing differs from $(BASE)" >&2; exit 1; fi; \
+	echo "$@: $$(echo "$$files" | wc -l) path(s) selected by git diff $(BASE)...HEAD" >&2; \
+	echo "base=$(BASE)"; \
+	other() { if echo "$$files" | grep -qvE "$$1"; then echo true; else echo false; fi; }; \
+	echo "code=$$(other '\.md$$')"; \
+	echo "slow=$$(other '$(PLAIN)')"; \
+	if echo "$$files" | grep -qE '^(bench/|Makefile$$|\.github/)'; then echo tasks=true; else echo tasks=false; fi
 
 ci: lint breaking test bench-check build

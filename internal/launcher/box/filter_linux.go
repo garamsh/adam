@@ -20,6 +20,7 @@ var families = []uint32{unix.AF_UNIX, unix.AF_INET, unix.AF_INET6, unix.AF_NETLI
 //   - No io_uring: it makes sockets without the system call that is looked at here.
 //   - No system calls of another architecture, such as those of 32-bit programs, which have numbers of
 //     their own.
+//   - No limits of another process: its supervisor would take them too, and could not tell the end.
 func filter() ([]unix.SockFilter, error) {
 	architecture, ok := map[string]uint32{"amd64": unix.AUDIT_ARCH_X86_64, "arm64": unix.AUDIT_ARCH_AARCH64}[runtime.GOARCH]
 	if !ok {
@@ -54,6 +55,9 @@ func filter() ([]unix.SockFilter, error) {
 		out = append(out, unix.SockFilter{Code: equal, K: call, Jf: 1}, missing)
 	}
 	allow := unix.SockFilter{Code: decide, K: unix.SECCOMP_RET_ALLOW}
+	out = append(out,
+		unix.SockFilter{Code: equal, K: unix.SYS_PRLIMIT64, Jf: 4}, unix.SockFilter{Code: load, K: first},
+		unix.SockFilter{Code: equal, K: 0, Jf: 1}, allow, refuse(unix.EPERM))
 	out = append(out, unix.SockFilter{Code: equal, K: unix.SYS_SOCKET, Jt: 1}, allow, unix.SockFilter{Code: load, K: first})
 	for _, family := range families {
 		out = append(out, unix.SockFilter{Code: equal, K: family, Jf: 1}, allow)

@@ -45,6 +45,19 @@ type AskedError struct {
 // Error implements error. What the server asked is not in it.
 func (e *AskedError) Error() string { return "the server asked for more input" }
 
+// SaidError carries the message of the error that the server answered to a call. The message is for
+// the end of that call alone: it may hold any text, so Error leaves it out and no log holds it.
+type SaidError struct {
+	Said string
+	Err  error
+}
+
+// Error implements error.
+func (e *SaidError) Error() string { return e.Err.Error() }
+
+// Unwrap returns what the error means for the call.
+func (e *SaidError) Unwrap() error { return e.Err }
+
 var (
 	// ErrCancelled is the cause of the context of a call that was cancelled.
 	ErrCancelled = errors.New("the call was cancelled")

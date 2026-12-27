@@ -27,8 +27,8 @@ const (
 	maxResponse = 64 << 20
 	// maxPages is the most pages of one list.
 	maxPages = 1000
-	// maxSaid is the most bytes of an error that are kept, since it may hold any text of the server.
-	maxSaid = 1 << 10
+	// maxName is the most bytes of the server's name and version that are kept. They are its own text.
+	maxName = 1 << 10
 )
 
 // Config says where the server is and how it is reached.
@@ -72,26 +72,27 @@ func (s *server) Connect(ctx context.Context) (tools.Session, error) {
 	httpClient := *s.client
 	// A change before the stream was taken is not told on it, so the list is asked for once more.
 	httpClient.Transport = &watched{next: s.client.Transport, opened: session.change, lose: session.lose}
-	cs, err := client.Connect(ctx, &sdk.StreamableClientTransport{
+	seen := &noted{}
+	cs, err := client.Connect(context.WithValue(ctx, notedKey{}, seen), &sdk.StreamableClientTransport{
 		Endpoint:     s.config.URL,
 		HTTPClient:   &httpClient,
 		MaxEventSize: maxResponse,
 	}, nil)
 	if err != nil {
-		return nil, fmt.Errorf("connect to the tool server: %s", said(err))
+		return nil, fmt.Errorf("connect to the tool server: %s", seen.explain(err))
 	}
 	session.cs = cs
 	initialized := cs.InitializeResult()
 	if !slices.Contains(versions, initialized.ProtocolVersion) {
 		cs.Close()
-		return nil, fmt.Errorf("the server speaks the specification of %.32q, which is not taken", initialized.ProtocolVersion)
+		return nil, errors.New("the server speaks a specification that is not taken")
 	}
 	if info := initialized.ServerInfo; info != nil {
-		session.name = info.Name + " " + info.Version
+		session.name = start(info.Name+" "+info.Version, maxName)
 	}
 	go func() {
 		err := cs.Wait()
-		s.logger.Debug("the session ended", "error", said(err))
+		s.logger.Debug("the session ended", "error", seen.explain(err))
 		session.lose()
 	}()
 	return session, nil
@@ -126,7 +127,7 @@ func (s *session) Lost() <-chan struct{} { return s.lost }
 // Close closes the session.
 func (s *session) Close() error {
 	if err := s.cs.Close(); err != nil {
-		return fmt.Errorf("close the session: %s", said(err))
+		return fmt.Errorf("close the session: %s", said(err, 0))
 	}
 	return nil
 }
@@ -154,31 +155,52 @@ func (s *session) Call(ctx context.Context, tool string, arguments []byte) (*too
 	return callEnd(result)
 }
 
+// The messages of the errors that the library makes itself, under codes that a server may use too.
+var ownMessages = []string{
+	"unknown error", "server is closing", "client is closing", "connection is closing", "rejected by transport",
+}
+
+// withMessage adds to err the message of the JSON-RPC error that the server answered, if cause holds
+// one. No other text of cause is taken: it may hold the server's address.
+func withMessage(err, cause error) error {
+	var wire *jsonrpc.Error
+	if !errors.As(cause, &wire) || slices.Contains(ownMessages, wire.Message) {
+		return err
+	}
+	return &tools.SaidError{Err: err, Said: wire.Message}
+}
+
 // translate says what an error means for whether the tool ran.
 func (s *sending) translate(err error) error {
 	sent, status := s.state()
+	text := said(err, status)
 	if !sent {
-		return fmt.Errorf("%w: %s", tools.ErrNotSent, said(err))
+		return fmt.Errorf("%w: %s", tools.ErrNotSent, text)
 	}
+	return withMessage(meaning(err, status, text), err)
+}
+
+// meaning says it of a request that was sent, with text as what the log may hold of err.
+func meaning(err error, status int, text string) error {
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
-		return fmt.Errorf("%w: %s", tools.ErrNoRight, said(err))
+		return fmt.Errorf("%w: %s", tools.ErrNoRight, text)
 	}
 	var wire *jsonrpc.Error
 	if errors.As(err, &wire) {
 		switch wire.Code {
 		case jsonrpc.CodeInvalidParams:
-			return fmt.Errorf("%w: %s", tools.ErrArguments, said(err))
+			return fmt.Errorf("%w: %s", tools.ErrArguments, text)
 		case jsonrpc.CodeMethodNotFound, jsonrpc.CodeInvalidRequest, jsonrpc.CodeParseError,
 			sdk.CodeHeaderMismatch, sdk.CodeUnsupportedProtocolVersion:
-			return fmt.Errorf("%w: %s", tools.ErrRefused, said(err))
+			return fmt.Errorf("%w: %s", tools.ErrRefused, text)
 		}
 	}
 	// A request that the server did not take ran nothing. A request that timed out may have been
 	// read in part, so it is not one of these.
 	if status >= 400 && status < 500 && status != http.StatusRequestTimeout {
-		return fmt.Errorf("%w: %s", tools.ErrRefused, said(err))
+		return fmt.Errorf("%w: %s", tools.ErrRefused, text)
 	}
-	return fmt.Errorf("the call was broken off: %s", said(err))
+	return fmt.Errorf("the call was broken off: %s", text)
 }
 
 func callEnd(result *sdk.CallToolResult) (*toolsv1alpha1.CallEnd, error) {
@@ -221,18 +243,11 @@ func data(mediaType string, bytes []byte) *toolsv1alpha1.Part {
 	return &toolsv1alpha1.Part{What: &toolsv1alpha1.Part_Data{Data: &toolsv1alpha1.Data{MediaType: mediaType, Bytes: bytes}}}
 }
 
-// said returns the start of an error's text.
-func said(err error) string {
-	if err == nil {
-		return ""
-	}
-	return start(err.Error(), maxSaid)
-}
-
-// start returns the start of a text, at most size bytes and whole characters.
+// start returns the start of a text, at most size bytes and whole characters. A part that is cut off
+// is a copy, so that the whole is not held by it.
 func start(text string, size int) string {
 	if len(text) <= size {
 		return text
 	}
-	return strings.ToValidUTF8(text[:size], "")
+	return strings.Clone(strings.ToValidUTF8(text[:size], ""))
 }

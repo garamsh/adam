@@ -41,6 +41,12 @@ func (s *service) Call(ctx context.Context, call *toolsv1alpha1.Call) *corev1alp
 
 // broken returns the end of a call that has no answer.
 func (s *service) broken(ctx context.Context, err error) *corev1alpha1.End {
+	// What the server answered goes to the caller, which may call again with better arguments.
+	answered := ""
+	var said *SaidError
+	if errors.As(err, &said) {
+		answered = ": " + cut(said.Said, maxSaid)
+	}
 	var asked *AskedError
 	switch {
 	case errors.As(err, &asked):
@@ -49,11 +55,11 @@ func (s *service) broken(ctx context.Context, err error) *corev1alpha1.End {
 	case errors.Is(err, ErrNoTool):
 		return failed(toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_NO_TOOL, "the server has no such tool", "")
 	case errors.Is(err, ErrArguments):
-		return failed(toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_ARGUMENTS, "the server refused the arguments", "")
+		return failed(toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_ARGUMENTS, "the server refused the arguments"+answered, "")
 	case errors.Is(err, ErrNoRight):
-		return failed(toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_NO_RIGHT, "the server refused the caller", "")
+		return failed(toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_NO_RIGHT, "the server refused the caller"+answered, "")
 	case errors.Is(err, ErrRefused):
-		return failed(toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_UNSPECIFIED, "the server refused the request", "")
+		return failed(toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_UNSPECIFIED, "the server refused the request"+answered, "")
 	}
 
 	notSent := errors.Is(err, ErrNotSent)
@@ -75,7 +81,7 @@ func (s *service) broken(ctx context.Context, err error) *corev1alpha1.End {
 		return end(corev1alpha1.Outcome_OUTCOME_UNCERTAIN, corev1alpha1.EndReason_END_REASON_TIMEOUT, "the server gave no answer in time", nil)
 	default:
 		s.logger.WarnContext(ctx, "a call was broken off", "error", err)
-		return end(corev1alpha1.Outcome_OUTCOME_UNCERTAIN, corev1alpha1.EndReason_END_REASON_UNKNOWN, "the call was broken off", nil)
+		return end(corev1alpha1.Outcome_OUTCOME_UNCERTAIN, corev1alpha1.EndReason_END_REASON_UNKNOWN, "the call was broken off"+answered, nil)
 	}
 }
 
@@ -132,6 +138,9 @@ func trim(answer *toolsv1alpha1.CallEnd) {
 		answer.Structured = ""
 	}
 }
+
+// maxSaid is the most bytes of a server's error message that go into the end of a call.
+const maxSaid = 1 << 10
 
 // cut returns the start of text, at most size bytes and whole characters.
 func cut(text string, size int) string {

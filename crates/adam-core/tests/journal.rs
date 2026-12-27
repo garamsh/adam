@@ -18,6 +18,7 @@ use adam_core::journal::{Journal, Options, Unstarted};
 use adam_core::key::RepeatKey;
 use adam_core::stop::{Side, Stops, Write};
 use bytes::Bytes;
+use prost::Message;
 
 const BRAIN: &str = "llm";
 const UNIT: &str = "desk";
@@ -115,7 +116,7 @@ fn a_record_that_names_an_open_key_keeps_nothing() {
     let key = key(&mut journal);
     sent(&mut journal);
     let Taken::New(said) = journal
-        .host_said(BRAIN, "say", &HostSaid::default(), 1)
+        .host_said(BRAIN, "say", b"", &HostSaid::default(), 1)
         .unwrap()
     else {
         panic!("not taken");
@@ -139,7 +140,11 @@ fn a_host_key_stands_for_its_call_for_seven_days() {
     let folder = tempfile::tempdir().unwrap();
     let mut journal = open(folder.path());
     let first = HostSaid::default();
-    let mut say = |said: &HostSaid, at| journal.host_said(BRAIN, "say", said, at).unwrap();
+    let mut say = |said: &HostSaid, at| {
+        journal
+            .host_said(BRAIN, "say", &said.encode_to_vec(), said, at)
+            .unwrap()
+    };
     assert!(matches!(say(&first, 0), Taken::New(_)));
     assert_eq!(say(&first, week), Taken::Before(1));
     let other = HostSaid {
@@ -387,6 +392,26 @@ fn what_was_said_late_to_run_is_not_then_said_not_to_have_started() {
     ));
     let effects = journal.not_started(UNIT, &key, 1, 3).unwrap();
     assert_eq!(effects.inputs, Vec::new());
+}
+
+#[test]
+fn what_was_said_to_run_is_not_given_up_for_want_of_an_answer() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut journal = open(folder.path());
+    let key = key(&mut journal);
+    sent(&mut journal);
+    let computer = identity("computer", b"mark");
+    journal
+        .running(UNIT, &key, 1, &Running::default(), 1)
+        .unwrap();
+    let open = [(key.clone(), 1)];
+    let effects = journal.give_up(UNIT, &open, GivenUp::NoAnswer, 2).unwrap();
+    assert_eq!(effects.ends, Vec::new());
+    assert_eq!(effects.inputs, Vec::new());
+    // It is asked again after the next registration, and silent then.
+    journal.registered(UNIT, &computer, 3).unwrap();
+    journal.give_up(UNIT, &open, GivenUp::NoAnswer, 4).unwrap();
+    assert_eq!(reason(&mut journal), EndReason::NoAnswer);
 }
 
 #[test]
@@ -679,11 +704,11 @@ fn a_brain_that_has_not_started_is_answered_and_the_body_goes_on() {
     let folder = tempfile::tempdir().unwrap();
     let mut journal = open(folder.path());
     let said = journal
-        .host_said("nobody", "say", &HostSaid::default(), 1)
+        .host_said("nobody", "say", b"", &HostSaid::default(), 1)
         .unwrap();
     assert_eq!(said, Taken::NoSuchBrain);
     let cancelled = journal
-        .host_cancel("nobody", "cancel", &HostCancel::default(), 1)
+        .host_cancel("nobody", "cancel", b"", &HostCancel::default(), 1)
         .unwrap();
     assert_eq!(cancelled, Taken::NoSuchBrain);
 }

@@ -1,0 +1,124 @@
+//! What the core reads of the spec it keeps: the plugins to start, the routes and the kinds.
+
+use std::collections::BTreeMap;
+
+use adam_contract::body::v1alpha1::{Spec, plugin};
+use adam_contract::core::v1alpha1::{Box as Contents, Program};
+use adam_contract::kind::Package;
+use adam_contract::plugin::v1alpha1::{ConnectionSettings, Reach, Role, StartInfo, start_info};
+use prost::Message;
+
+use super::RunError;
+use crate::devices::Connection;
+
+/// One plugin as the spec wants it to run.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Wanted {
+    pub name: String,
+    pub role: Role,
+    pub may_halt: bool,
+    pub program: Option<Program>,
+    pub contents: Option<Contents>,
+    pub command_box: Option<Contents>,
+    pub key: String,
+    pub info: StartInfo,
+}
+
+/// What the spec says, as far as the core uses it.
+pub(super) struct Read {
+    pub plugins: Vec<Wanted>,
+    /// The connections that have a route, by name.
+    pub routes: BTreeMap<String, Connection>,
+    /// The common kinds and those of the spec.
+    pub kinds: Vec<Package>,
+    /// The way of what the host says, if the spec has one.
+    pub host: Option<HostRoute>,
+}
+
+/// The route of what the host says.
+pub(super) struct HostRoute {
+    pub brain: String,
+    /// The sources whose texts may be an instruction.
+    pub trusted_sources: Vec<String>,
+}
+
+/// Reads a serialized spec. No bytes are a spec with nothing in it.
+pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
+    let spec = Spec::decode(bytes)?;
+    let mut kinds = Package::common()?;
+    let mut more_kinds = Vec::new();
+    for package in &spec.kinds {
+        let package = Package::parse(&package.package)?;
+        more_kinds.push(package.version.clone());
+        kinds.push(package);
+    }
+    let mut routes = BTreeMap::new();
+    let host = spec.routes.iter().find(|route| route.connection == "host");
+    let host = host.map(|route| HostRoute {
+        brain: route.brain.clone(),
+        trusted_sources: route.trusted_sources.clone(),
+    });
+    let internet_limited = spec.internet_limited;
+    let mut wanted = Vec::new();
+    for plugin in spec.plugins {
+        let (role, info, key, command_box) = match plugin.role {
+            Some(plugin::Role::Brain(brain)) => {
+                let mut settings = brain.settings.unwrap_or_default();
+                settings.internet_limited = internet_limited;
+                let info = start_info::Role::Brain(settings);
+                (Role::Brain, info, brain.key, None)
+            }
+            Some(plugin::Role::Connection(connection)) => {
+                let route = spec
+                    .routes
+                    .iter()
+                    .find(|route| route.connection == plugin.name);
+                if let Some(route) = route {
+                    let said = connection.reach();
+                    let held = Connection {
+                        brain: route.brain.clone(),
+                        away_limit_ms: connection.away_limit_ms,
+                        reach: (said != Reach::Unspecified).then_some(said),
+                    };
+                    routes.insert(plugin.name.clone(), held);
+                }
+                let info = start_info::Role::Connection(ConnectionSettings {
+                    more_kinds: more_kinds.clone(),
+                });
+                (
+                    Role::Connection,
+                    info,
+                    String::new(),
+                    connection.command_box,
+                )
+            }
+            _ => {
+                eprintln!("`{}` has no role the core knows", plugin.name);
+                continue;
+            }
+        };
+        let secrets = plugin.r#box.as_ref().map(|held| held.secrets.clone());
+        wanted.push(Wanted {
+            info: StartInfo {
+                plugin: plugin.name.clone(),
+                settings: plugin.settings,
+                endpoints: Vec::new(),
+                secrets: secrets.unwrap_or_default(),
+                role: Some(info),
+            },
+            name: plugin.name,
+            role,
+            may_halt: plugin.may_halt,
+            program: plugin.program,
+            contents: plugin.r#box,
+            command_box,
+            key,
+        });
+    }
+    Ok(Read {
+        plugins: wanted,
+        routes,
+        kinds,
+        host,
+    })
+}

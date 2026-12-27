@@ -387,6 +387,9 @@ impl Journal {
         running: &Running,
         now_ns: i64,
     ) -> Result<Effects, JournalError> {
+        // Also when the write of it fails: it was said.
+        self.answered
+            .insert((unit.to_owned(), key.clone(), sending));
         if let Some(stops) = self.heard_before(unit, key, sending)? {
             return Ok(Effects {
                 stops,
@@ -485,7 +488,8 @@ impl Journal {
     }
 
     /// Writes `uncertain` for those of the sendings of `unit` that are still open. For
-    /// [`GivenUp::NoAnswer`] the caller passes only those the connection has not answered for.
+    /// [`GivenUp::NoAnswer`] those that the connection said run since it registered the unit are
+    /// left open, since it did answer for them.
     pub fn give_up(
         &mut self,
         unit: &str,
@@ -493,9 +497,18 @@ impl Journal {
         why: GivenUp,
         now_ns: i64,
     ) -> Result<Effects, JournalError> {
+        let answered: Vec<(RepeatKey, u32)> = self
+            .answered
+            .iter()
+            .filter(|(of, ..)| why == GivenUp::NoAnswer && of == unit)
+            .map(|(_, key, sending)| (key.clone(), *sending))
+            .collect();
         self.write(Write::Lost, Room::Ends, |tx| {
             let mut effects = Effects::default();
             for (key, sending) in sendings {
+                if answered.contains(&(key.clone(), *sending)) {
+                    continue;
+                }
                 let Some(mut action) = Action::find(tx, key)? else {
                     continue;
                 };
@@ -522,6 +535,7 @@ impl Journal {
         identity: &Identity,
         now_ns: i64,
     ) -> Result<Registration, JournalError> {
+        self.answered.retain(|(of, ..)| of != unit);
         self.write(Write::Registered, Room::Ends, |tx| {
             let mut registration = Registration::default();
             for mut action in Action::of_unit(tx, unit)? {

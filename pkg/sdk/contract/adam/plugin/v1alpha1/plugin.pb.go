@@ -14,6 +14,13 @@
 //
 // Start. The plugin sends Hello, and the core answers Welcome or HelloRefused.
 //
+// A plugin that breaks the contract is ended by the core, which tells the reason in PluginState:
+// anything but Hello before Welcome, also on the halt socket; a second Hello; a message of another
+// role; an End without an outcome, with a reason that only the core gives, or with more than 9 MiB of
+// detail. Such an End in an OpenAnswer also counts as "cannot tell": the core writes `uncertain`
+// (END_REASON_UNKNOWN) and then ends the plugin, which would otherwise answer the same after each
+// start, so that the action never ends.
+//
 // A connection then sends RegisterUnit for each unit it reaches. The core answers UnitRegistered or
 // UnitRefused. After UnitRegistered it asks for the unit's open actions (AskOpen), and only when all
 // are answered, or 30 s are over, it sends the unit a new Act.
