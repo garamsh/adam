@@ -19,7 +19,11 @@
 // Errors. INVALID_ARGUMENT: the request is wrong and stays wrong. FAILED_PRECONDITION: the body is
 // not in a state for it. RESOURCE_EXHAUSTED: the disk is full; the same call works again when there
 // is room; Halt and Cancel never answer it, since the core has set room aside for them.
-// PERMISSION_DENIED names the right that is missing. UNAVAILABLE: the core is starting.
+// PERMISSION_DENIED names the right that is missing. UNAVAILABLE: the core is starting, or too many
+// calls wait for it or too many read the events.
+//
+// Limits. The core holds 256 connections and, of those, 64 event streams. One connection more closes
+// the oldest that no call is on. At most 64 calls wait for the core; Halt is none of them.
 //
 // After a lost answer a caller sends the same call again: every call can be repeated without harm.
 
@@ -273,8 +277,8 @@ func (x *ConfigureRequest) GetReplaces() uint64 {
 	return 0
 }
 
-// The spec is on the disk. A spec that does not hold is INVALID_ARGUMENT, and the message names every
-// field that is wrong or belongs to a later version.
+// The spec is on the disk. A spec that does not hold is INVALID_ARGUMENT, and the message names the
+// fields that are wrong or belong to a later version. Past 4 KiB it is cut and says how many more.
 type ConfigureResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// One more with each spec that differs from the one before.
