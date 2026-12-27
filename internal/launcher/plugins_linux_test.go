@@ -160,19 +160,8 @@ func TestPlugin_EnvironmentIsExactlyWhatIsWrittenDown(t *testing.T) {
 func TestPlugin_InheritsWhatIsNamedForIt(t *testing.T) {
 	t.Parallel()
 	b := newBody(t, func(c *launcher.Config) { c.Secrets = map[string][]byte{"model": []byte("the-key")} })
-	const descriptors = `ls /proc/$PPID/fd | sort -n | tr '\n' ' '`
-	own := func(p *running) []string {
-		var out []string
-		for _, fd := range strings.Fields(p.shell(descriptors)) {
-			// Go's own, which it made itself, and the pipes of the shell.
-			if to := p.shell("readlink /proc/$PPID/fd/" + fd); !strings.Contains(to, "anon_inode") && !strings.HasPrefix(to, "pipe:") {
-				out = append(out, fd)
-			}
-		}
-		return out
-	}
 	p := b.plugin("one")
-	assert.Equal(t, []string{"0", "1", "2", "3", "4", "5"}, own(p))
+	assert.Equal(t, "0 1 2 3 4 5 6", p.do(task{Inherited: true}))
 	assert.Equal(t, filepath.Base("/dev/null"), filepath.Base(strings.TrimSpace(p.shell("readlink /proc/$PPID/fd/0"))))
 	assert.Contains(t, p.shell("readlink /proc/$PPID/fd/5"), "memfd")
 	// Reading a pipe that somebody could still write to would fail here.
