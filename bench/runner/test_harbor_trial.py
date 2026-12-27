@@ -1,5 +1,8 @@
 import json
+import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -37,6 +40,28 @@ class HarborTrialTest(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.folder = Path(self.temporary.name)
 
+    def test_only_a_run_with_its_output_and_a_test_apart_is_graded_again(self) -> None:
+        separate = '[verifier]\nenvironment_mode = "separate"\n'
+        original = task(self.folder, extra=separate)
+        trial = HarborTrial(0, self.folder / "jobs", "http://gate:81", Path("/c"))
+        job = Job(
+            RunId("a-task", 1, 1, Agent.CLAUDE_CODE),
+            original,
+            3600,
+            "1.0.0",
+            "a/model",
+            Token("t0"),
+        )
+        self.assertFalse(trial.can_regrade(job))
+
+        left = self.folder / "jobs" / trial.name_of(job) / "a-task__x" / "artifacts"
+        left.mkdir(parents=True)
+        (left / "manifest.json").write_text("[]")
+        self.assertTrue(trial.can_regrade(job))
+
+        (original / "task.toml").write_text('[metadata]\nkind = "mend"\n')
+        self.assertFalse(trial.can_regrade(job))
+
     def test_the_computer_has_sudo_and_no_answers(self) -> None:
         original = task(self.folder)
 
@@ -70,6 +95,44 @@ class HarborTrialTest(unittest.TestCase):
         self.assertEqual(words[words.index("--allow-agent-host") + 1], "10.0.0.1")
         settings = json.loads(words[-1].removeprefix("settings="))
         self.assertEqual(settings["gate_url"], "http://10.0.0.1:81/t0")
+
+    def test_a_task_that_says_so_may_also_reach_the_mirror(self) -> None:
+        original = task(self.folder, extra="mirror = true\n")
+        trial = HarborTrial(0, self.folder / "jobs", "http://gate:81", Path("/c"))
+        job = Job(
+            RunId("a-task", 1, 1, Agent.CLAUDE_CODE),
+            original,
+            3600,
+            "1.0.0",
+            "a/model",
+            Token("t0"),
+        )
+
+        words = trial.command(job, original, "name")
+
+        allowed = [
+            words[i + 1] for i, w in enumerate(words) if w == "--allow-agent-host"
+        ]
+        self.assertEqual(allowed, ["gate", "mirror"])
+
+    def test_stopping_ends_a_harbor_that_is_running(self) -> None:
+        trial = HarborTrial(0, self.folder, "http://gate:81", Path("/c"))
+        program = "import time; print(1, flush=True); time.sleep(60)"
+        words = [sys.executable, "-c", program]
+        log = self.folder / "log"
+        going = threading.Thread(target=trial.harbor, args=(words, log), daemon=True)
+        going.start()
+        # Said by the program itself, so that stop() finds it going.
+        while not (log.exists() and log.read_bytes()):
+            time.sleep(0.01)
+
+        began = time.monotonic()
+        trial.stop()
+        going.join(10)
+
+        self.assertFalse(going.is_alive())
+        # Ended by the signal, not by its own end or by the kill that comes late.
+        self.assertLess(time.monotonic() - began, 20)
 
     def test_only_a_resumed_task_is_killed(self) -> None:
         self.assertEqual(kill_of(task(self.folder), 3600), {})

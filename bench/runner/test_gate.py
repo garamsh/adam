@@ -22,6 +22,10 @@ DOLLAR = Usd(1)
 TINY = Usd(0.0001)
 
 
+def reply_of(status: int) -> Callable[[dict[str, object]], Reply]:
+    return lambda _: Reply(status=status)
+
+
 class GateTest(unittest.TestCase):
     def start(
         self,
@@ -173,6 +177,37 @@ class GateTest(unittest.TestCase):
         with self.assertRaises(RunnerError) as refused:
             Upstream("http://localhost", "a-secret\nkey")
         self.assertNotIn("a-secret", str(refused.exception))
+
+    def test_a_key_file_that_holds_more_than_the_key_is_refused(self) -> None:
+        for text in (
+            "NAME=a-secret\n",
+            "a-secret\n\n",
+            "a-secret\nmore\n",
+            " a-secret",
+        ):
+            with self.subTest(text=text), self.assertRaises(RunnerError):
+                Upstream("http://localhost", text)
+        for text in ("a-secret", "a-secret\n", "a-secret\r\n"):
+            self.assertEqual(Upstream("http://localhost", text).key, "a-secret")
+
+    def test_a_key_the_api_does_not_take_is_found_without_a_call(self) -> None:
+        self.start(key="a-secret-key")
+        self.gate.upstream.check()
+
+        self.model.key_status = 401
+        with self.assertRaisesRegex(RunnerError, "401") as refused:
+            self.gate.upstream.check()
+
+        self.assertNotIn("a-secret-key", str(refused.exception))
+        self.assertEqual(self.model.requests, [])
+
+    def test_a_refused_key_counts_as_a_call_the_api_did_not_answer(self) -> None:
+        for status, counted in ((401, 1), (402, 1), (400, 0)):
+            with self.subTest(status=status):
+                self.start(reply_of(status))
+                token = self.gate.open(RUN, DOLLAR)
+                self.call(token)
+                self.assertEqual(self.gate.close(token).unanswered, counted)
 
     def test_a_call_dropped_without_an_answer_costs_its_most(self) -> None:
         self.start(lambda _: Reply(dropped=True))
