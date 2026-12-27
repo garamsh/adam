@@ -24,8 +24,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/structpb"
 
-	"github.com/garamsh/adam/internal/brain"
 	"github.com/garamsh/adam/internal/brain/anthropic"
 	"github.com/garamsh/adam/internal/brain/session"
 	corev1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
@@ -37,8 +37,9 @@ import (
 // asProgram is set for a process of this test binary that is to be the brain.
 const asProgram = "ADAM_TEST_BRAIN"
 
-// modelURL is reached through the gateway only: the name leads nowhere.
-const modelURL = "http://model.invalid"
+// modelURL is reached through the gateway only, which answers itself: nothing listens at the
+// address.
+const modelURL = "http://127.0.0.1:1/api"
 
 // apiKey is not a key of anything.
 const apiKey = "test-key-that-must-not-leak"
@@ -61,13 +62,11 @@ func TestMain(m *testing.M) {
 	}
 }
 
-// program is what the command does, with the model at another address.
+// program is what the command does.
 func program() error {
 	return session.Main("test", session.Model{
 		Provider: anthropic.Provider,
-		New: func(key string, client *http.Client) brain.Provider {
-			return anthropic.NewProvider(key, client, modelURL)
-		},
+		New:      anthropic.NewProvider,
 	})
 }
 
@@ -77,6 +76,8 @@ type gateway struct {
 	mu     sync.Mutex
 	keys   []string
 	bodies []string
+	// asked is the method and target of each request.
+	asked []string
 	// hold keeps each answer back until the brain gives the request up, which dropped then says.
 	hold    bool
 	arrived chan struct{}
@@ -92,9 +93,10 @@ func newGateway(t *testing.T, folder string) *gateway {
 		g.mu.Lock()
 		g.keys = append(g.keys, r.Header.Get("Authorization"))
 		g.bodies = append(g.bodies, string(body))
+		g.asked = append(g.asked, r.Method+" "+r.RequestURI)
 		hold := g.hold
 		g.mu.Unlock()
-		if r.URL.Host != "model.invalid" {
+		if r.URL.Host != "127.0.0.1:1" {
 			http.Error(w, "not the model's host", http.StatusForbidden)
 			return
 		}
@@ -168,15 +170,27 @@ func pipe(t *testing.T, data []byte) *os.File {
 	return read
 }
 
-func start(t *testing.T, g *gateway) *process {
-	info := &pluginv1.StartInfo{
+// startInfo is what a launcher gives a brain whose box leads to the gateway and whose model is at
+// modelURL.
+func startInfo(t *testing.T, g *gateway) *pluginv1.StartInfo {
+	settings, err := structpb.NewStruct(map[string]any{"base_url": modelURL})
+	require.NoError(t, err)
+	return &pluginv1.StartInfo{
 		Plugin:    "llm",
+		Settings:  settings,
 		Endpoints: []*pluginv1.Endpoint{{Name: "gateway", Path: g.path}},
 		Role: &pluginv1.StartInfo_Brain{Brain: &pluginv1.BrainSettings{
 			Instructions: "Do the work.",
 			Models:       []*pluginv1.Model{{Provider: "anthropic", Name: "m", WindowTokens: 200_000, MaxAnswerTokens: 1000}},
 		}},
 	}
+}
+
+func start(t *testing.T, g *gateway) *process {
+	return startWith(t, startInfo(t, g))
+}
+
+func startWith(t *testing.T, info *pluginv1.StartInfo) *process {
 	encoded, err := proto.Marshal(info)
 	require.NoError(t, err)
 	p := &process{folder: t.TempDir(), output: &bytes.Buffer{}}
@@ -266,6 +280,7 @@ func TestRunTalksToTheModelThroughTheGatewayAndAnswersTheHost(t *testing.T) {
 	assert.Len(t, hello.GetKinds(), 4)
 	assert.Equal(t, "hello to you", words)
 	assert.Equal(t, []string{"Bearer " + apiKey}, g.keys)
+	assert.Equal(t, []string{"POST " + modelURL + "/v1/messages"}, g.asked)
 	require.Len(t, g.bodies, 1)
 	assert.NotContains(t, g.bodies[0], apiKey)
 	for _, message := range append(sent, hello.String()) {
@@ -387,4 +402,86 @@ func TestRunLeavesNoCoreDumpAndNoKeyAfterACrash(t *testing.T) {
 		assert.NotContains(t, string(data), apiKey, "the key is in %s", path)
 		return err
 	}))
+}
+
+// refused waits for a brain that does not start and returns what it said.
+func (p *process) refused(t *testing.T) string {
+	var exit *exec.ExitError
+	require.ErrorAs(t, p.command.Wait(), &exit)
+	require.Equal(t, 1, exit.ExitCode(), p.output.String())
+	return p.output.String()
+}
+
+func TestRunRefusesToStartWithoutAGateway(t *testing.T) {
+	t.Parallel()
+	info := startInfo(t, newGateway(t, t.TempDir()))
+	info.Endpoints = nil
+
+	p := startWith(t, info)
+
+	assert.Contains(t, p.refused(t), "the start gave no gateway endpoint")
+}
+
+func TestRunAsksTheProvidersOwnAddressByDefault(t *testing.T) {
+	t.Parallel()
+	g := newGateway(t, t.TempDir())
+	info := startInfo(t, g)
+	info.Settings = nil
+	p := startWith(t, info)
+	p.greet(t)
+
+	go p.store()
+
+	assert.Eventually(t, func() bool {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		return len(g.asked) > 0 && g.asked[0] == "CONNECT api.anthropic.com:443"
+	}, 20*time.Second, 10*time.Millisecond)
+}
+
+func TestRunRefusesASettingThatCouldSendTheKeyAstray(t *testing.T) {
+	t.Parallel()
+	tests := map[string]map[string]any{
+		"http to another machine": {"base_url": "http://model.example/api"},
+		"another scheme":          {"base_url": "ftp://127.0.0.1"},
+		"a user name":             {"base_url": "https://someone:secret-word@model.example"},
+		"a query":                 {"base_url": "https://model.example/api?to=secret-word"},
+		"a fragment":              {"base_url": "https://model.example/#secret-word"},
+		"no address":              {"base_url": "model.example"},
+		"not a text":              {"base_url": 7},
+		"a setting of no one":     {"base_uri": "https://model.example"},
+	}
+	g := newGateway(t, t.TempDir())
+	for name, settings := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			info := startInfo(t, g)
+			var err error
+			info.Settings, err = structpb.NewStruct(settings)
+			require.NoError(t, err)
+
+			p := startWith(t, info)
+
+			said := p.refused(t)
+			assert.Contains(t, said, "the setting")
+			assert.NotContains(t, said, "secret-word")
+		})
+	}
+}
+
+func TestRunEndsAtOnceWhenItIsToldToEndBeforeTheWelcome(t *testing.T) {
+	t.Parallel()
+	p := start(t, newGateway(t, t.TempDir()))
+	require.NotNil(t, p.read(t).GetHello())
+
+	require.NoError(t, p.command.Process.Signal(syscall.SIGTERM))
+
+	ended := make(chan error, 1)
+	go func() { ended <- p.command.Wait() }()
+	select {
+	case err := <-ended:
+		assert.NoError(t, err, p.output.String())
+	case <-time.After(10 * time.Second):
+		assert.Fail(t, "it waits for the welcome still")
+	}
 }

@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
@@ -23,15 +24,19 @@ import (
 	"github.com/garamsh/adam/pkg/sdk/plugin"
 )
 
-// gatewayEndpoint is the name of the endpoint that leads to a network.
-const gatewayEndpoint = "gateway"
+const (
+	// gatewayEndpoint is the name of the endpoint that leads to a network.
+	gatewayEndpoint = "gateway"
+	baseURLSetting  = "base_url"
+)
 
 // Model is the model API the program is built with.
 type Model struct {
 	// Provider is the name under which a spec lists its models.
 	Provider string
-	// New returns the adapter for a key, sending its requests through a client.
-	New func(key string, client *http.Client) brain.Provider
+	// New returns the adapter for a key, sending its requests through a client to an address. An
+	// empty address is the provider's own.
+	New func(key string, client *http.Client, baseURL string) brain.Provider
 }
 
 // Main is all the program does: it forbids dumps, takes what it inherited and runs the brain until
@@ -58,6 +63,10 @@ func Run(ctx context.Context, in *plugin.Inherited, version string, model Model)
 	if in.Key == nil {
 		return errors.New("the start gave no key for the model's API")
 	}
+	baseURL, err := readBaseURL(in.Info)
+	if err != nil {
+		return err
+	}
 	client, err := gatewayClient(in.Info.GetEndpoints())
 	if err != nil {
 		return err
@@ -66,7 +75,10 @@ func Run(ctx context.Context, in *plugin.Inherited, version string, model Model)
 	if err != nil {
 		return fmt.Errorf("read the common kinds: %w", err)
 	}
+	// Waiting for the core's welcome does not look at ctx: the closed socket ends it.
+	stop := context.AfterFunc(ctx, func() { _ = in.Main.Close() })
 	opened, err := plugin.Open(in.Main, in.Halt, &pluginv1.Hello{Program: "adam-brain-llm", Version: version, Role: pluginv1.Role_ROLE_BRAIN}, kinds)
+	stop()
 	if err != nil {
 		return fmt.Errorf("open the session: %w", err)
 	}
@@ -74,7 +86,7 @@ func Run(ctx context.Context, in *plugin.Inherited, version string, model Model)
 	defer func() { _ = opened.Close() }()
 
 	core := &core{session: opened}
-	service, err := brain.NewService(core, model.New(in.Key.Expose(), client), core, brain.Config{
+	service, err := brain.NewService(core, model.New(in.Key.Expose(), client, baseURL), core, brain.Config{
 		Settings: in.Info.GetBrain(),
 		Provider: model.Provider,
 		RunID:    opened.Welcome().GetRunId(),
@@ -86,26 +98,52 @@ func Run(ctx context.Context, in *plugin.Inherited, version string, model Model)
 	return service.Run(ctx)
 }
 
+// readBaseURL reads the one setting of the brain, base_url: the address of the model's API, when it
+// is not the provider's own. An error does not repeat the address, which may hold a password.
+func readBaseURL(info *pluginv1.StartInfo) (string, error) {
+	values := info.GetSettings().AsMap()
+	for name := range values {
+		if name != baseURLSetting {
+			return "", fmt.Errorf("the setting %s is not one of the brain", name)
+		}
+	}
+	value, set := values[baseURLSetting]
+	if !set {
+		return "", nil
+	}
+	text, _ := value.(string)
+	address, err := url.Parse(text)
+	switch {
+	case err != nil || address.Hostname() == "":
+		return "", errors.New("the setting base_url is not an address")
+	case address.User != nil || address.RawQuery != "" || address.ForceQuery || address.Fragment != "":
+		return "", errors.New("the setting base_url holds a user name, a query or a fragment")
+	case address.Scheme == "https":
+	case address.Scheme == "http" && (address.Hostname() == "127.0.0.1" || address.Hostname() == "localhost"):
+	default:
+		return "", errors.New("the setting base_url is not https: http is for 127.0.0.1 and localhost alone")
+	}
+	return text, nil
+}
+
 // gatewayClient returns a client whose connections go through the box's door, an HTTP proxy on a
-// Unix socket. A box without one has its network as it is.
+// Unix socket. Without one the key would leave by a way that no spec allows, so there is no client.
 func gatewayClient(endpoints []*pluginv1.Endpoint) (*http.Client, error) {
+	at := slices.IndexFunc(endpoints, func(e *pluginv1.Endpoint) bool { return e.GetName() == gatewayEndpoint })
+	if at < 0 {
+		return nil, errors.New("the start gave no gateway endpoint: the hosts of the brain's box have to name the model API's")
+	}
+	path := endpoints[at].GetPath()
 	transport, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		return nil, errors.New("the default transport was replaced")
 	}
 	transport = transport.Clone()
-	// The environment names no proxy: the start says where the door is.
-	transport.Proxy = nil
-	for _, endpoint := range endpoints {
-		if endpoint.GetName() != gatewayEndpoint {
-			continue
-		}
-		path := endpoint.GetPath()
-		// The address only names the proxy: every connection is one to the socket.
-		transport.Proxy = func(*http.Request) (*url.URL, error) { return &url.URL{Scheme: "http", Host: gatewayEndpoint}, nil }
-		transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", path)
-		}
+	// The address only names the proxy: every connection is one to the socket. The environment's
+	// proxies are not read.
+	transport.Proxy = func(*http.Request) (*url.URL, error) { return &url.URL{Scheme: "http", Host: gatewayEndpoint}, nil }
+	transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", path)
 	}
 	return &http.Client{Transport: transport}, nil
 }
