@@ -23,6 +23,14 @@ pub const KEY: RawFd = 6;
 pub struct Key(String);
 
 impl Key {
+    /// Reads a key from an inherited descriptor and closes it. A line break at the end is no part of it.
+    /// Called once for a number, before anything else could have opened it.
+    pub fn read(number: RawFd) -> io::Result<Self> {
+        let text = String::from_utf8(read(claim(number)?)?)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "the key is not text"))?;
+        Ok(Self(text.trim_end_matches(['\r', '\n']).to_owned()))
+    }
+
     /// The key itself, for the header of a request.
     pub fn expose(&self) -> &str {
         &self.0
@@ -54,12 +62,12 @@ impl Inherited {
     pub fn take() -> io::Result<Self> {
         let info = StartInfo::decode(read(claim(INFO)?)?.as_slice())
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        let key = match claim(KEY) {
-            Ok(file) => Some(Key(String::from_utf8(read(file)?)
-                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "the key is not text"))?
-                .trim_end_matches(['\r', '\n'])
-                .to_owned())),
-            Err(_) => None,
+        let key = match Key::read(KEY) {
+            Ok(key) => Some(key),
+            Err(error) if error.raw_os_error() == Some(rustix::io::Errno::BADF.raw_os_error()) => {
+                None
+            }
+            Err(error) => return Err(error),
         };
         Ok(Self {
             main: claim(MAIN)?.into(),
