@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -425,4 +426,12 @@ func (g *gateway) table() []launcher.Door {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return slices.Clone(g.doors)
+}
+
+// writeProgram writes a file that is run next. No other process is started meanwhile: it would hold the
+// file open for writing for a moment, and Linux runs no such file.
+func writeProgram(path string, content []byte) error {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	return os.WriteFile(path, content, 0o700)
 }
