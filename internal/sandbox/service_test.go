@@ -514,6 +514,8 @@ func TestService_RegistersAgainWhenItWasTakenOut(t *testing.T) {
 	b.running("a")
 	b.launcher.turn(false)
 	b.tell(&pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_UnitTakenOut{UnitTakenOut: &pluginv1alpha1.UnitTakenOut{Unit: "desk"}}})
+	// The next event is taken when that one has been worked on.
+	b.cancel("nobody")
 	b.launcher.finish("a.1")
 	b.launcher.turn(true)
 	b.registered(2)
