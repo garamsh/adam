@@ -10,7 +10,8 @@ pilot that has begun is continued only with the --out it began with. Before any 
 gate asks the model's API about the key, and nothing begins when it is not taken.
 Ctrl-C or SIGTERM stops the runs, removes what was made and leaves no record of them,
 so that they are run again.
-A computer that breaks before the model was called is tried again. A test that cannot
+While the command of --hold-while ends with 0, no new pair begins; the pairs that run
+go on. A computer that breaks before the model was called is tried again. A test that cannot
 be run is tried again on what the run left, and the run that still has no result gets no
 record: "not graded" is printed, and the same command grades it without the model.
 """
@@ -20,8 +21,9 @@ import json
 import math
 import os
 import signal
+import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -84,6 +86,11 @@ def parse_arguments(words: list[str] | None = None) -> argparse.Namespace:
             "hold an answer; a task that says `mirror` reaches it by the name mirror",
         )
         command.add_argument("--house-rules", type=Path)
+        command.add_argument(
+            "--hold-while",
+            metavar="COMMAND",
+            help="a shell command; while it ends with 0, no new pair of runs begins",
+        )
     commands.choices["pilot"].add_argument("--claude-code", required=True)
     commands.choices["pilot"].add_argument(
         "--tasks", type=Path, default=BENCH / "practice"
@@ -154,7 +161,14 @@ def executor(
         arguments.house_rules,
         gate if isinstance(gate, DockerGate) else None,
     )
-    return Executor(stage, gate, journal, trial)
+    return Executor(stage, gate, journal, trial, held_by(arguments.hold_while))
+
+
+def held_by(command: str | None) -> Callable[[], bool]:
+    """Whether other work wants the machine, as the command of --hold-while says."""
+    if command is None:
+        return lambda: False
+    return lambda: subprocess.run(command, shell=True, check=False).returncode == 0
 
 
 def keep_to_first_out(out: Path, ledger: Path) -> None:

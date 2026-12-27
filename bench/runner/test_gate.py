@@ -144,6 +144,7 @@ class GateTest(unittest.TestCase):
             "a fetched image": {"messages": [{"role": "user", "content": [url]}]},
             "inside a result": {"messages": [{"role": "user", "content": [result]}]},
             "a cache of an hour": {"system": [hour]},
+            "the whole cached for an hour": {"cache_control": {"ttl": "1h"}},
             "compaction": {"context_management": {"edits": [{"type": "compact_1"}]}},
             "a task budget": {"output_config": {"task_budget": {}}},
             "no count of tokens": {"max_tokens": True},
@@ -165,6 +166,19 @@ class GateTest(unittest.TestCase):
             tools=[{"name": "Bash", "input_schema": {"type": "object"}}],
         )
         self.assertEqual(status, 200)
+
+    def test_what_adams_brain_sends_is_passed_on(self) -> None:
+        self.start()
+        mark = {"type": "ephemeral"}
+
+        status, _ = self.call(
+            self.gate.open(RUN, DOLLAR),
+            cache_control=mark,
+            system=[{"type": "text", "text": "a", "cache_control": mark}],
+        )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(self.model.requests[0]["cache_control"], mark)
 
     def test_the_key_is_in_nothing_that_goes_to_the_agent(self) -> None:
         self.start(lambda _: Reply(status=401), key="a-secret-key")
