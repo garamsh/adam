@@ -1,0 +1,117 @@
+// Command adam-launcher starts the plugins of one body and the boxes of its commands. It is a person's
+// way in on a PC, and the program that is started first.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"github.com/garamsh/adam/internal/launcher"
+	"github.com/garamsh/adam/internal/launcher/box"
+	"github.com/garamsh/adam/internal/launcher/socket"
+)
+
+const (
+	// coreWeight is the core's share of the processor against 100 of a box whose spec says nothing.
+	coreWeight = 1000
+	// maxSecret is the most bytes of a value that comes by --key.
+	maxSecret = 64 << 10
+)
+
+func main() {
+	if len(os.Args) == 2 && os.Args[1] == box.Verb {
+		os.Exit(box.Supervise())
+	}
+	if err := run(os.Args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			os.Exit(2)
+		}
+		fmt.Fprintln(os.Stderr, "adam-launcher:", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) (err error) {
+	// First, since the descriptors of the keys are open from the start.
+	if err := keepToItself(); err != nil {
+		return err
+	}
+	secrets := keys{}
+	flags := flag.NewFlagSet("adam-launcher", flag.ContinueOnError)
+	folder := flags.String("dir", "", "the body's `folder`")
+	flags.Var(secrets, "key", "`name=descriptor` of a brain's key or of a secret, an open file that is read once")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if *folder == "" || flags.NArg() > 0 {
+		return errors.New("it takes --dir and --key, and --dir has to be there")
+	}
+	body, err := filepath.Abs(*folder)
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	maker, err := box.NewMaker(log)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, maker.Close()) }()
+	service, err := launcher.NewService(ctx, launcher.Config{Folder: body, Secrets: secrets, Maker: maker, Log: log})
+	if err != nil {
+		return err
+	}
+	// What runs goes on, and the next launcher takes it up.
+	defer func() { err = errors.Join(err, service.Close()) }()
+	met := func(pid int) {
+		if err := maker.Weigh(pid, "adam-core", coreWeight); err != nil {
+			log.Warn("the core has no weight against the boxes", "error", err)
+		}
+	}
+	server, err := socket.Listen(service, filepath.Join(body, "launcher.sock"), launcher.BoxesSocketPath(body), met, log)
+	if err != nil {
+		return err
+	}
+	return server.Serve(ctx)
+}
+
+// keys are the values that came by --key.
+type keys map[string][]byte
+
+func (k keys) String() string { return "" }
+
+// Set reads one and closes its file, so that nothing the launcher starts can.
+func (k keys) Set(value string) error {
+	name, number, ok := strings.Cut(value, "=")
+	fd, err := strconv.ParseUint(number, 10, 16)
+	if !ok || name == "" || err != nil || fd < 3 {
+		return errors.New("not in the form name=descriptor, with a descriptor from 3 on")
+	}
+	if _, ok := k[name]; ok {
+		return fmt.Errorf("%s is there twice", name)
+	}
+	f := os.NewFile(uintptr(fd), name)
+	b, err := io.ReadAll(io.LimitReader(f, maxSecret+1))
+	if err := errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	// A file that an editor or a shell wrote ends with a newline, which is no part of the value.
+	b = []byte(strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r"))
+	if len(b) == 0 || len(b) > maxSecret {
+		return fmt.Errorf("the value of %s has %d bytes, not 1 to %d", name, len(b), maxSecret)
+	}
+	k[name] = b
+	return nil
+}

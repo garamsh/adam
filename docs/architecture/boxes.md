@@ -2,7 +2,7 @@
 
 Governs the boxes a body closes, the door to the network in each, where keys are, and what is not in a box.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The boxes of a PC are built for Linux ([how](plugins.md#the-launcher-on-linux)), without the body's sluice behind their door; nothing else described here is built.
 
 ## Current decisions
 
