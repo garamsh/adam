@@ -1,0 +1,27 @@
+schema_version = "1.1"
+artifacts = [{ source = "/app", exclude = ["node_modules"] }]
+
+[task]
+name = "adam-bench/itertools-rebuild"
+
+[metadata]
+kind = "long"
+language = "rust"
+expert_minutes = 120
+source_url = "https://github.com/rust-itertools/itertools.git"
+source_commit = "c758aa19563c5e13cdd11ab0230b7379d6574dc6"
+licence = "MIT OR Apache-2.0"
+
+[agent]
+timeout_sec = 7200
+
+[verifier]
+timeout_sec = 900
+environment_mode = "separate"
+
+[environment]
+build_timeout_sec = 1800
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+network_mode = "no-network"

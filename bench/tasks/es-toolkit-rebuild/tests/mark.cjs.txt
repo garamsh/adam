@@ -1,0 +1,45 @@
+// mark.cjs stub|add|check FILE...: stubs the functions, marks them, or checks the marks.
+const fs = require("node:fs");
+const ts = require(process.env.TYPESCRIPT || "typescript");
+
+const [mode, ...files] = process.argv.slice(2);
+let missing = false;
+
+const functionOf = (node) =>
+  ts.isFunctionLike(node) && node.body !== undefined ? node : undefined;
+
+for (const file of files) {
+  const text = fs.readFileSync(file, "utf8");
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const edits = [];
+  const stub = (node) => {
+    const body = node.body;
+    edits.push([body.getStart(source), body.end, "{\n  throw new Error('unimplemented');\n}"]);
+  };
+  const visit = (node) => {
+    const found = functionOf(node);
+    if (mode === "stub") {
+      // Only the outermost functions: what is inside them goes with them.
+      if (found) return stub(found);
+    } else if (found && ts.isBlock(found.body)) {
+      const after = found.body.getStart(source) + 1;
+      if (mode === "add") {
+        const rest = text[after] === "\n" ? "" : "\n";
+        edits.push([after, after, `\n// rebuilt${rest}`]);
+      } else if (text.slice(after).trimStart().split("\n")[0].trim() !== "// rebuilt") {
+        const line = source.getLineAndCharacterOfPosition(after).line + 1;
+        console.log(`${file}:${line}: a function does not begin with // rebuilt`);
+        missing = true;
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  if (mode === "check") continue;
+  let out = text;
+  for (const [from, to, put] of edits.sort((a, b) => b[0] - a[0])) {
+    out = out.slice(0, from) + put + out.slice(to);
+  }
+  fs.writeFileSync(file, out);
+}
+process.exit(missing ? 1 : 0);

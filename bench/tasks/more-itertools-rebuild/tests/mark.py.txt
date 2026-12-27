@@ -1,0 +1,60 @@
+"""mark.py stub|add|check FILE...: stubs the functions, marks them, or checks the marks."""
+
+import ast
+import sys
+from pathlib import Path
+
+MARK = "# rebuilt"
+FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+def outer(node):
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, FUNCTIONS):
+            yield child
+        else:
+            yield from outer(child)
+
+
+def top(node):
+    return min([node.lineno, *[d.lineno for d in node.decorator_list]]) - 1
+
+
+def stub(lines, tree):
+    for node in sorted(outer(tree), key=lambda f: f.lineno, reverse=True):
+        body = node.body
+        first = body[0]
+        documented = isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant)
+        if documented and isinstance(first.value.value, str):
+            body = body[1:]
+        if not body:
+            continue
+        start = min([body[0].lineno, *[d.lineno for d in getattr(body[0], "decorator_list", [])]])
+        line = lines[start - 1]
+        head = line[: len(line.encode()[: body[0].col_offset].decode())]
+        lines[start - 1 : node.end_lineno] = [head + "raise NotImplementedError\n"]
+
+
+def main():
+    mode, missing = sys.argv[1], False
+    for name in sys.argv[2:]:
+        lines = Path(name).read_text().splitlines(keepends=True)
+        tree = ast.parse("".join(lines))
+        if mode == "stub":
+            stub(lines, tree)
+        else:
+            nodes = [n for n in ast.walk(tree) if isinstance(n, FUNCTIONS)]
+            for node in sorted(nodes, key=top, reverse=True):
+                at = top(node)
+                if mode == "add":
+                    indent = lines[at][: len(lines[at]) - len(lines[at].lstrip())]
+                    lines.insert(at, f"{indent}{MARK}\n")
+                elif at == 0 or lines[at - 1].strip() != MARK:
+                    print(f"{name}: {node.name} has no {MARK} above it")
+                    missing = True
+        if mode != "check":
+            Path(name).write_text("".join(lines))
+    sys.exit(1 if missing else 0)
+
+
+main()
