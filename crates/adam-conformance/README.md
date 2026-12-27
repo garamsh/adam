@@ -52,7 +52,7 @@ It listens on 127.0.0.1 and speaks Anthropic's Messages API, streamed. The brain
 
 A brain says that it asks a model by a setting of its own with `{model}` as the value, such as `--setting base_url={model}`; it then speaks to that URL through `gateway`, over plain HTTP. Without one the checks of the model are `skipped`, and every other check still refuses it a way to any other place.
 
-The model calls the tool `run` with `{"command": <script>}` for each line `run <script>` it was told. The checks of it make it go wrong: a stream that breaks off, a 429, a 500 and a 529, and an answer that stops at `max_tokens`.
+The model calls the tool `run` with `{"command": <script>}` for each line `run <script>` it was told, and any tool for each line `call <tool> <arguments>` with the arguments as a JSON object. `adam-conformance fake model --model-key <made-up key>` serves it alone and prints where it listens. The checks of the suite make it go wrong: a stream that breaks off, a 429, a 500 and a 529, and an answer that stops at `max_tokens`.
 
 ## What the suites do not show
 
