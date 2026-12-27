@@ -1,6 +1,7 @@
 """Tests of a block and the pilot: the real judge, the gate and a fake model."""
 
 import json
+import signal
 import tempfile
 import threading
 import unittest
@@ -226,6 +227,30 @@ class BudgetTest(Fixture):
 
 
 class PilotTest(Fixture):
+    def test_a_stopped_stage_records_no_run_it_cut(self) -> None:
+        running = self.executor(0)
+        stopped, once = threading.Event(), threading.Lock()
+
+        class Held(FakeTrial):
+            def run(self, job: Job) -> Finished:
+                if once.acquire(blocking=False):
+                    main = threading.main_thread().ident or 0
+                    signal.pthread_kill(main, signal.SIGINT)
+                stopped.wait(10)
+                return done
+
+            def stop(self) -> None:
+                stopped.set()
+
+        running.trial = Held("")
+
+        with self.assertRaises(KeyboardInterrupt):
+            running.do(pilot.to_do(running, KINDS))
+
+        self.assertTrue(stopped.is_set())
+        self.assertEqual(self.journal.ends(0), {})
+        self.assertTrue(self.journal.recover(running.gate.ledger))
+
     def test_a_run_the_place_failed_is_tried_again_after_a_restart(self) -> None:
         kinds = {"a": Kind.MEND}
 

@@ -7,10 +7,12 @@ A MICA computer and Adam have neither yet.
 import json
 import os
 import shutil
+import signal
 import subprocess
+import threading
 import tomllib
 from contextlib import AbstractContextManager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol
@@ -24,6 +26,8 @@ from runner.trial import AgentEnd, ComputerFailed, Finished, Job
 
 BENCH = Path(__file__).resolve().parent.parent
 CLAUDE_CODE = "runner.claude_code:ClaudeCode"
+# How long a stopped Harbor has to take its computer down before it is killed.
+STOP_WITHIN = 120.0
 # The agent is not root, as a bot's is not, and may use sudo. The computer has no
 # network once it runs, so this is put in when its image is built.
 SUDO = """
@@ -46,6 +50,11 @@ def computer_of(folder: Path, into: Path) -> Path:
     with (copy / "environment" / "Dockerfile").open("a", encoding="utf-8") as file:
         file.write(SUDO)
     return copy
+
+
+def wants_mirror(folder: Path) -> bool:
+    with (folder / "task.toml").open("rb") as file:
+        return tomllib.load(file)["metadata"].get("mirror", False) is True
 
 
 def kill_of(folder: Path, time_limit: float) -> dict[str, object]:
@@ -97,7 +106,9 @@ def read_result(job: Path) -> Finished:
 
 
 class Networks(Protocol):
-    def network(self, run: str) -> AbstractContextManager[str]: ...
+    def network(
+        self, run: str, mirror: bool = False
+    ) -> AbstractContextManager[str]: ...
 
 
 @dataclass(frozen=True)
@@ -110,6 +121,37 @@ class HarborTrial:
     house_rules: Path | None = None
     # Gives each run a network of its own with the gate on it.
     networks: Networks | None = None
+    running: set[subprocess.Popen[bytes]] = field(default_factory=set)
+    stopped: threading.Event = field(default_factory=threading.Event)
+
+    def stop(self) -> None:
+        self.stopped.set()
+        going = list(self.running)
+        for harbor in going:
+            # As Ctrl-C does, on which Harbor takes its computers down.
+            harbor.send_signal(signal.SIGINT)
+        for harbor in going:
+            try:
+                harbor.wait(STOP_WITHIN)
+            except subprocess.TimeoutExpired:
+                harbor.kill()
+
+    def harbor(self, words: list[str], log: Path) -> None:
+        # Harbor is a program of its own, and imports the agent from here.
+        path = os.environ | {"PYTHONPATH": str(BENCH)}
+        with (
+            log.open("wb") as into,
+            subprocess.Popen(
+                words, cwd=BENCH, env=path, stdout=into, stderr=into
+            ) as harbor,
+        ):
+            self.running.add(harbor)
+            try:
+                if self.stopped.is_set():
+                    harbor.send_signal(signal.SIGINT)
+                harbor.wait()
+            finally:
+                self.running.discard(harbor)
 
     def command(
         self, job: Job, folder: Path, name: str, network: str | None = None
@@ -130,6 +172,8 @@ class HarborTrial:
         words += ["--jobs-dir", str(self.jobs.resolve()), "--job-name", name, "--yes"]
         # The one way out of a task without network: the way to the model.
         words += ["--allow-agent-host", str(urlsplit(self.gate_url).hostname)]
+        if wants_mirror(job.folder):
+            words += ["--allow-agent-host", "mirror"]
         if network:
             # The task's computer is on the run's network and on no other.
             override = self.jobs.resolve() / f"{name}.network.json"
@@ -142,23 +186,14 @@ class HarborTrial:
         name = run_name(self.comparison, job.run_id).replace("/", "-")
         self.jobs.mkdir(parents=True, exist_ok=True)
         folder = computer_of(job.folder, self.jobs / "computers" / name)
-        on = self.networks.network(name) if self.networks else nullcontext()
+        mirror = wants_mirror(job.folder)
+        on = self.networks.network(name, mirror) if self.networks else nullcontext()
         with on as network:
             words = self.command(job, folder, name, network)
-            with (self.jobs / f"{name}.log").open("w", encoding="utf-8") as log:
-                # Harbor is a program of its own, and imports the agent from here.
-                path = os.environ | {"PYTHONPATH": str(BENCH)}
-                try:
-                    subprocess.run(
-                        words,
-                        cwd=BENCH,
-                        env=path,
-                        stdout=log,
-                        stderr=log,
-                        check=False,
-                    )
-                finally:
-                    if self.networks:
-                        trials = (self.jobs / name).glob("*/")
-                        docker_gate.remove_compose(trial.name for trial in trials)
+            try:
+                self.harbor(words, self.jobs / f"{name}.log")
+            finally:
+                if self.networks:
+                    trials = (self.jobs / name).glob("*/")
+                    docker_gate.remove_compose(trial.name for trial in trials)
         return read_result(self.jobs / name)

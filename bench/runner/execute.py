@@ -57,10 +57,13 @@ class Executor:
         self.journal = journal
         self.trial = trial
         self.lock = threading.Lock()
+        self.stopping = threading.Event()
         # The limits of the pairs that are running.
         self.held: dict[int, tuple[list[RunId], Usd]] = {}
 
     def run(self, run_id: RunId) -> None:
+        if self.stopping.is_set():
+            return
         stage = self.stage
         task = stage.tasks[run_id.task]
         version = stage.versions[run_id.agent]
@@ -78,6 +81,9 @@ class Executor:
             # One broken run does not stop the others; its record says what broke.
             explain["failed"] = repr(error)
         seen = self.gate.close(token)
+        if self.stopping.is_set():
+            # Cut off by the runner: no record, so that the next one finds it so.
+            return
         spent = self.gate.ledger.spent(name)
         end, seconds = End.COMPUTER_FAILED, 0.0
         if finished is not None:
@@ -136,7 +142,7 @@ class Executor:
 
         def one(number: int) -> None:
             pair = pairs[number]
-            if stop() or not self.may_spend(number, pair):
+            if self.stopping.is_set() or stop() or not self.may_spend(number, pair):
                 left.extend(pair)
                 return
             with ThreadPoolExecutor(len(pair)) as runs:
@@ -145,5 +151,11 @@ class Executor:
                 del self.held[number]
 
         with ThreadPoolExecutor(PAIRS_AT_ONCE) as workers:
-            list(workers.map(one, range(len(pairs))))
+            try:
+                list(workers.map(one, range(len(pairs))))
+            except BaseException:
+                # Without this the pool waits for the runs to end by themselves.
+                self.stopping.set()
+                self.trial.stop()
+                raise
         return left

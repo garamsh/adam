@@ -51,6 +51,10 @@ class Trial(Protocol):
         """Runs one agent on one task. Raises ComputerFailed."""
         ...
 
+    def stop(self) -> None:
+        """Ends the runs that are going on, from another thread."""
+        ...
+
 
 def end_of(
     finished: Finished, *, refused_for_cost: bool, unanswered: int, calls: int
@@ -61,6 +65,8 @@ def end_of(
     """
     if refused_for_cost and calls:
         return End.COST_LIMIT
+    if unanswered and not calls:
+        return End.MODEL_API_DOWN
     if finished.agent is AgentEnd.TIMED_OUT:
         return End.TIME_LIMIT
     if finished.agent is AgentEnd.FAILED:

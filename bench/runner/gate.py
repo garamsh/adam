@@ -36,9 +36,13 @@ REMEMBERED = 8
 UPSTREAM_TIMEOUT = 600
 LARGEST_REQUEST = 32 * 1024 * 1024
 # A key is one word of these signs, so that no text written of it can differ from it.
-KEY_SIGNS = r"[A-Za-z0-9_.=-]+"
+KEY_SIGNS = r"[A-Za-z0-9_.-]+"
 # The answers of the model's API that say it did no work, besides the 4xx.
 NOT_BEGUN = (503, 529)
+# The answers that say the key or its account is not in order.
+KEY_REFUSED = (401, 402)
+# How long the check of the key waits.
+CHECK_TIMEOUT = 30
 
 
 @dataclass
@@ -60,9 +64,25 @@ class Upstream:
     key: str = field(repr=False)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "key", self.key.strip())
+        # One line and the key alone: `NAME=key` would be sent as it is, and refused.
+        object.__setattr__(self, "key", self.key.removesuffix("\n").removesuffix("\r"))
         if not re.fullmatch(KEY_SIGNS, self.key):
-            raise RunnerError("the model's key is not one word of a key's signs")
+            raise RunnerError("the model's key is not one line that holds the key only")
+
+    def check(self) -> None:
+        """Asks what the key is, which costs nothing. Raises when it is not taken."""
+        headers = {"Authorization": f"Bearer {self.key}"}
+        try:
+            with urlopen(
+                Request(f"{self.url}/v1/key", headers=headers), timeout=CHECK_TIMEOUT
+            ):
+                return
+        except HTTPError as error:
+            error.close()
+            said = f"answered {error.code}"
+        except (OSError, HTTPException, ValueError) as error:
+            said = f"did not answer: {type(error).__name__}"
+        raise RunnerError(f"the key was not checked: the model's API {said}")
 
     def hidden(self, text: bytes) -> bytes:
         return text.replace(self.key.encode(), b"[the key]")
@@ -212,7 +232,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             answer = urlopen(sent, timeout=UPSTREAM_TIMEOUT)
         except HTTPError as error:
-            run.unanswered += error.code == 429 or error.code >= 500
+            run.unanswered += (
+                error.code == 429 or error.code >= 500 or error.code in KEY_REFUSED
+            )
             # A refused request is not billed. A server that failed on the way may
             # have had the model's work done and billed.
             free = error.code < 500 or error.code in NOT_BEGUN
