@@ -19,6 +19,15 @@ class FakeTrial:
         self.gate_url = gate_url
         self.outcome = outcome
 
+    def can_regrade(self, job: Job) -> bool:
+        return False
+
+    def regrade(self, job: Job) -> float | None:
+        return None
+
+    def stop(self) -> None:
+        """Its one call ends by itself."""
+
     def run(self, job: Job) -> Finished:
         body = {
             "model": job.model,

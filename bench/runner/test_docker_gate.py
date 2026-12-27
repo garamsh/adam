@@ -10,20 +10,22 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import time
 import unittest
 from ipaddress import ip_address, ip_network
 from pathlib import Path
 
-from runner import docker_gate
+from runner import RunnerError, docker_gate
 from runner.docker_gate import CODE, IMAGE, URL, DockerGate, docker
 from runner.ledger import RunName
 from runner.prices import Usd
 
 KEY = "a-key-that-only-the-gate-sees"
 FAKE_MODEL = """
-import time
+import sys, time
 from runner.fake_model import FakeModel, Reply
-FakeModel(lambda _: Reply(), ("0.0.0.0", 8000))
+model = FakeModel(lambda _: Reply(), ("0.0.0.0", 8000))
+model.key_status = int(sys.argv[1])
 time.sleep(600)
 """
 # What of the targets answers a TCP connection from here.
@@ -38,6 +40,7 @@ for host, port in json.loads(sys.argv[1]):
         pass
 print(json.dumps(reached))
 """
+LISTENS = "import socket; socket.create_connection(('127.0.0.1', 8000), 1)"
 ASK = """
 import json, sys, urllib.request
 body = {"model": "m", "max_tokens": 100, "messages": [{"role": "user", "content": "a"}]}
@@ -75,6 +78,7 @@ class DockerGateTest(unittest.TestCase):
         self.outside = f"adam-bench-test-{os.getpid()}"
         docker("network", "create", self.outside)
         self.addCleanup(docker_gate.remove_network, self.outside)
+        self.addCleanup(docker, "rm", "--force", f"{self.outside}-model")
         docker(
             "run",
             "--detach",
@@ -93,7 +97,32 @@ class DockerGateTest(unittest.TestCase):
             "-B",
             "-c",
             FAKE_MODEL,
+            "200",
         )
+        self.model_listens()
+
+    def model_listens(self) -> None:
+        for _ in range(100):
+            done = subprocess.run(
+                ["docker", "exec", f"{self.outside}-model", "python", "-c", LISTENS],
+                capture_output=True,
+                check=False,
+            )
+            if done.returncode == 0:
+                return
+            time.sleep(0.1)
+        self.fail("the fake model did not start")
+
+    def stays(self, name: str, *words: str) -> str:
+        """A container that only stays up, removed after the test."""
+        docker("run", "--detach", "--name", name, *words, IMAGE, "sleep", "600")
+        self.addCleanup(
+            subprocess.run,
+            ["docker", "rm", "--force", name],
+            capture_output=True,
+            check=False,
+        )
+        return name
 
     def gate(self) -> DockerGate:
         return DockerGate(
@@ -176,6 +205,68 @@ class DockerGateTest(unittest.TestCase):
             left = docker("network", "ls", "--format", "{{.Name}}").split()
 
         self.assertNotIn(f"{gate.name}-left", left)
+
+    def test_the_gate_passes_nothing_between_its_networks(self) -> None:
+        with self.gate() as gate, gate.network("a"):
+            forwards = docker(
+                "exec", gate.container, "cat", "/proc/sys/net/ipv4/ip_forward"
+            )
+
+        self.assertEqual(forwards, "0")
+
+    def test_a_key_that_is_not_taken_stops_before_any_run(self) -> None:
+        docker("rm", "--force", f"{self.outside}-model")
+        docker(
+            "run", "--detach", "--name", f"{self.outside}-model",
+            "--network", self.outside, "--network-alias", "model",
+            "--mount", f"type=bind,src={CODE},dst=/app/runner,readonly",
+            "--workdir", "/app", IMAGE, "python", "-B", "-c", FAKE_MODEL, "401",
+        )  # fmt: skip
+        self.model_listens()
+        gate = self.gate()
+
+        with self.assertRaisesRegex(RunnerError, "401"), gate:
+            self.fail("the gate started")
+
+        self.assertEqual(docker_gate.labelled("container", gate.label), [])
+
+    def test_the_computer_a_killed_run_left_goes_with_its_project(self) -> None:
+        gate = self.gate()
+        network = f"{gate.name}-left"
+        docker("network", "create", "--label", gate.label, network)
+        project = f"com.docker.compose.project={self.outside}-left"
+        sidecar = self.stays(
+            f"{self.outside}-sidecar", "--label", project, "--network", network
+        )
+        # As a task's computer, which is on the network only through the sidecar.
+        main = self.stays(
+            f"{self.outside}-main",
+            "--label",
+            project,
+            "--network",
+            f"container:{sidecar}",
+        )
+        bystander = self.stays(f"{self.outside}-bystander", "--network", network)
+
+        with gate:
+            names = docker("ps", "--all", "--format", "{{.Names}}").split()
+
+        self.assertNotIn(sidecar, names)
+        self.assertNotIn(main, names)
+        self.assertIn(bystander, names)
+
+    def test_a_run_has_the_mirror_only_when_it_asks(self) -> None:
+        target = json.dumps([["mirror", 8000]])
+        gate = self.gate()
+        gate.mirror = f"{self.outside}-model"
+        with gate:
+            with gate.network("a", mirror=True) as network:
+                asked = self.inside(network, PROBE, target)
+            with gate.network("b") as network:
+                not_asked = self.inside(network, PROBE, target)
+
+        self.assertEqual(json.loads(asked), [["mirror", 8000]])
+        self.assertEqual(json.loads(not_asked), [])
 
 
 if __name__ == "__main__":
