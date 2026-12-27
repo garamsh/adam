@@ -571,14 +571,14 @@ impl Shared {
                     _ => return,
                 }
             }
-            // `HaltDone` cannot name them, so it is not sent: it would say all were told. These are
-            // what `UnconfirmedStop` will carry (#77).
+            // `HaltDone` cannot name them yet, and is sent all the same: without it the core kills the
+            // plugin, and what it knows of its commands goes with it. These are what
+            // `UnconfirmedStop` will carry (#77).
             Ok(Ok(Ok(unconfirmed))) if !unconfirmed.is_empty() => {
                 eprintln!(
                     "adam-mica: not confirmed stopped: {}",
                     unconfirmed.join(", ")
                 );
-                return;
             }
             _ => {}
         }

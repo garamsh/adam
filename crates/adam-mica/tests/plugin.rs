@@ -22,8 +22,8 @@ use adam_contract::plugin::v1alpha1::action_report::Report;
 use adam_contract::plugin::v1alpha1::{
     Act, AskOpen, CancelSending, CoreToPlugin, Envelope, FollowOutput, ForgetActions, Halt,
     HaltToCore, HaltToPlugin, OpenSending, Ping, PluginToCore, RegisterUnit, Release,
-    UnitRegistered, UnitTakenOut, Welcome, core_to_plugin, halt_to_plugin, open_answer::Answer,
-    plugin_to_core,
+    UnitRegistered, UnitTakenOut, Welcome, core_to_plugin, halt_to_core, halt_to_plugin,
+    open_answer::Answer, plugin_to_core,
 };
 use adam_mica::command::MAX_OUTPUT_BYTES;
 use adam_sdk::channel::{Receiver, Sender, channel};
@@ -432,6 +432,16 @@ impl Core {
         .await
     }
 
+    /// Waits for the `HaltDone` of the latest epoch. A closed socket is no answer.
+    async fn halt_done(&mut self) -> Test {
+        let said =
+            tokio::time::timeout(Duration::from_secs(10), self.halt_from.receive()).await??;
+        match said.and_then(|said| said.message) {
+            Some(halt_to_core::Message::HaltDone(done)) if done.epoch == self.epoch => Ok(()),
+            other => Err(format!("no HaltDone: {other:?}").into()),
+        }
+    }
+
     /// Says that the holder of the devices is gone, and waits for the answer.
     async fn release(&mut self) -> Test {
         self.epoch += 1;
@@ -444,7 +454,7 @@ impl Core {
                 message: Some(release),
             })
             .await?;
-        tokio::time::timeout(Duration::from_secs(10), self.halt_from.receive()).await??;
+        self.halt_done().await?;
         Ok(())
     }
 
@@ -458,7 +468,7 @@ impl Core {
                 message: Some(halt),
             })
             .await?;
-        tokio::time::timeout(Duration::from_secs(10), self.halt_from.receive()).await??;
+        self.halt_done().await?;
         Ok(started.elapsed())
     }
 
@@ -1469,6 +1479,42 @@ async fn a_command_that_removes_the_state_folder_holds_up_no_halt() -> Test {
 #[tokio::test]
 async fn a_command_that_takes_back_its_start_mark_is_still_halted() -> Test {
     a_halt_stops_beside("ln -sfT connection .adam/commands/a-1.1/start").await
+}
+
+#[tokio::test]
+async fn a_halt_that_cannot_signal_a_command_is_still_answered() -> Test {
+    for removed in [false, true] {
+        let computer = Computer::new().await?;
+        if removed {
+            let mut first = computer.core().await?;
+            first.registered(Vec::new()).await?;
+            first.start("a-1", "echo $$ >a; sleep 60").await?;
+            first.runs("a-1").await?;
+            computer.made("a").await?;
+            drop(first);
+            std::fs::remove_dir_all(computer.folder().join(".adam"))?;
+        }
+        let mut core = computer.core().await?;
+        core.registered(vec![open("a-1")]).await?;
+        while !matches!(core.hear().await?, FromPlugin::OpenAnswer(_)) {}
+        core.start("b-1", "echo $$ >b; sleep 60").await?;
+        core.runs("b-1").await?;
+        computer.made("b").await?;
+
+        core.halt()
+            .await
+            .map_err(|error| format!("removed {removed}: {error}"))?;
+
+        stopped(&computer, "b").await?;
+        if removed {
+            assert!(runs_now(&computer, "a"));
+            let number = std::fs::read_to_string(computer.folder().join("a"))?;
+            let group = format!("-{}", number.trim());
+            let mut kill = std::process::Command::new("kill");
+            drop(kill.args(["-9", "--", &group]).output());
+        }
+    }
+    Ok(())
 }
 
 #[tokio::test]
