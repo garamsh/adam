@@ -161,10 +161,12 @@ impl Side {
             .await
     }
 
-    /// Closes both sockets, as a plugin that dies.
+    /// Ends what the plugin says on both sockets, as a plugin that dies. What the core says to it is
+    /// still taken: it may write its last words, such as a HelloRefused, after it has asked for the
+    /// end.
     pub fn hang_up(&self) {
         for socket in self.sockets.iter() {
-            let _ = socket.shutdown(std::net::Shutdown::Both);
+            let _ = socket.shutdown(std::net::Shutdown::Write);
         }
     }
 

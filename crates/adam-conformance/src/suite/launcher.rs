@@ -7,11 +7,12 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::ErrorKind;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::path::Path;
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use adam_contract::core::v1alpha1::{
     Box as Contents, Folder, LocalSocket, ProcessEnd, Program, Secret, process_end::How,
@@ -597,14 +598,33 @@ async fn forgets_units(subject: Subject) -> Outcome {
     Ok(())
 }
 
-/// Whether something still writes to a file.
-async fn beats(path: &Path) -> Result<bool, Failure> {
-    let before = fs::read_to_string(path)?;
-    tokio::time::sleep(Duration::from_millis(400)).await;
-    Ok(fs::read_to_string(path)? != before)
+/// The size of a file that may not be there yet.
+fn size(path: &Path) -> Result<u64, Failure> {
+    match fs::metadata(path) {
+        Ok(file) => Ok(file.len()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(0),
+        Err(error) => Err(error.into()),
+    }
 }
 
-const BEAT: &str = "(while :; do date +%N > beat; sleep 0.05; done) > /dev/null 2>&1 &";
+/// Waits until a file is longer than this, and gives its size then.
+async fn grown(path: &Path, from: u64) -> Result<u64, Failure> {
+    let waited = tokio::time::timeout(SOON, async {
+        loop {
+            let size = size(path)?;
+            if size > from {
+                return Ok(size);
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    waited
+        .await
+        .unwrap_or_else(|_| Err(Failure("the child does not work".to_owned())))
+}
+
+/// It only appends, with what the shell does itself: the file is never empty between two beats.
+const BEAT: &str = "(while :; do echo >> beat; sleep 0.05; done) > /dev/null 2>&1 &";
 
 async fn ends_all(subject: Subject) -> Outcome {
     let mut place = Place::new(subject).await?;
@@ -619,11 +639,16 @@ async fn ends_all(subject: Subject) -> Outcome {
         .script(&format!("cd {}; {BEAT}", work.display()))
         .await?;
     let beat = place.path("beat");
-    there(&beat).await?;
-    ensure(beats(&beat).await?, "the child does not work")?;
+    let first = grown(&beat, 0).await?;
+    let since = Instant::now();
+    grown(&beat, first).await?;
+    // Long enough for a child that goes on to show it, however slow the machine is now.
+    let quiet = (since.elapsed() * 4).max(Duration::from_millis(400));
     let instance = probe.instance.clone();
     place.end("plain", &instance, 0).await?;
-    ensure(!beats(&beat).await?, "a child of the plugin goes on")?;
+    let left = size(&beat)?;
+    tokio::time::sleep(quiet).await;
+    ensure(size(&beat)? == left, "a child of the plugin goes on")?;
     ensure(place.list().await?.is_empty(), "it is still listed")
 }
 
