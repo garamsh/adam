@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use adam_contract::body::v1alpha1::body_service_client::BodyServiceClient;
 use adam_contract::body::v1alpha1::{
-    Event, GetStatusRequest, HaltRequest, ReadEventsRequest, SayRequest, Status as BodyStatus,
-    read_events_response::Message,
+    ConfigureRequest, Event, GetStatusRequest, HaltRequest, ReadEventsRequest, SayRequest,
+    Status as BodyStatus, read_events_response::Message,
 };
 use adam_contract::text::v1alpha1::Heard;
 use adam_core::body::{Serving, serve};
@@ -311,4 +311,82 @@ async fn a_core_that_is_gone_is_unavailable() {
 
     assert_eq!(refused.code(), Code::Unavailable);
     drop(folder);
+}
+
+/// Streams of events that the server holds at once.
+const READERS: usize = 64;
+
+#[tokio::test]
+async fn a_host_that_is_gone_gives_up_its_place_among_those_that_read() {
+    let body = Body::new(Log::new(1, 0));
+    let mut host = body.host().await;
+    let mut streams = Vec::new();
+    for _ in 0..READERS {
+        let stream = host.read_events(ReadEventsRequest::default()).await;
+        streams.push(stream.unwrap());
+    }
+    let full = host.read_events(ReadEventsRequest::default()).await;
+    assert_eq!(full.unwrap_err().code(), Code::Unavailable);
+
+    drop(streams);
+    drop(host);
+
+    let mut host = body.host().await;
+    timeout(WITHIN, async {
+        while host
+            .read_events(ReadEventsRequest::default())
+            .await
+            .is_err()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_host_that_is_gone_before_its_answer_leaves_the_others_served() {
+    let mut body = Body::new(Log::new(1, 0));
+    let mut host = body.host().await;
+    let gone = tokio::spawn(async move { host.say(say("k")).await });
+    let asked = timeout(WITHIN, body.core.calls.recv()).await.unwrap();
+    let Some(Call::Say { answer, .. }) = asked else {
+        panic!("the core is not asked");
+    };
+    gone.abort();
+    assert!(gone.await.unwrap_err().is_cancelled());
+    // Nobody may be there to take it.
+    drop(answer.send(Ok(1)));
+
+    let mut host = body.host().await;
+    let next = tokio::spawn(async move { host.halt(HaltRequest::default()).await });
+    let halt = timeout(WITHIN, body.core.halts.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(halt.answer.send(Ok(2)).is_ok());
+    let number = timeout(WITHIN, next).await.unwrap().unwrap().unwrap();
+    assert_eq!(number.into_inner().number, 2);
+}
+
+#[tokio::test]
+async fn a_request_that_is_too_large_does_not_reach_the_core() {
+    let body = Body::new(Log::new(1, 0));
+    let mut host = body.host().await;
+    let spec = ConfigureRequest {
+        spec: vec![0; (8 << 20) + 1].into(),
+        replaces: 0,
+    };
+    let refused = host.configure(spec).await.unwrap_err();
+    assert_eq!(refused.code(), Code::InvalidArgument);
+
+    // More than a message of the contract may have, which the server does not read to its end.
+    let halt = HaltRequest {
+        reason: "x".repeat(17 << 20),
+    };
+    let refused = host.halt(halt).await.unwrap_err();
+    assert_eq!(refused.code(), Code::OutOfRange, "{refused:?}");
+
+    assert_eq!(body.core.calls.len() + body.core.halts.len(), 0);
 }
