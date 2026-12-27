@@ -69,6 +69,7 @@ RULE = Rule(
     cost_level=0.003,
 )
 
+MOST_ATTEMPTS = 2
 KIND_LIMIT_PERCENT = 30
 LIMITED_PERCENT = 50
 COST_LIMIT = 1.10
@@ -200,7 +201,7 @@ def measure(tasks: Sequence[TaskRuns], runs: int) -> Measures:
 
 
 def level_at(first_level: float, attempt: int) -> float:
-    """Halves the level with each attempt, which bounds the sum over all of them."""
+    """Halves the level with each attempt, so that a second try adds less chance."""
     return first_level * 0.5 ** (attempt - 1)
 
 

@@ -110,6 +110,12 @@ WORLDS = {
     "10 worse, all missing, steady": World(
         success=-0.10, missing=1.0, claude_weight=0.2
     ),
+    "10 worse, half missing, steady": World(
+        success=-0.10, missing=0.5, claude_weight=0.2
+    ),
+    "10 worse, half missing, Claude at 90": World(
+        success=-0.10, missing=0.5, claude_mean=0.90
+    ),
     "same, steady": World(claude_weight=0.2),
     "10 worse, Claude at 90": World(success=-0.10, claude_mean=0.90),
     "10 worse, Claude at 92": World(success=-0.10, claude_mean=0.92),

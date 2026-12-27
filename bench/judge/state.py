@@ -1,16 +1,18 @@
 """The state: every comparison begun so far. Only the judge's commands write it.
 
-It counts the attempts. A comparison is an attempt from its first run on. Two ends are
-no attempt: the place failed too often, and, once, the tasks were too easy or too hard.
+It counts the attempts and allows two. A comparison is an attempt from its first run on.
+Two ends are no attempt: the place failed too often, and, once, the tasks were too easy
+or too hard.
 """
 
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, replace
 from enum import StrEnum
 
 from judge.fields import Fields, InputError
-from judge.rule import Verdict
+from judge.rule import MOST_ATTEMPTS, Verdict
 
 
 class Check(StrEnum):
@@ -81,6 +83,8 @@ class State:
 
 def start(state: State, versions: Versions, plan: str) -> State:
     """Begins a comparison, right before its first run."""
+    if not re.fullmatch("[0-9a-f]{40}", versions.adam):
+        raise InputError("the commit of Adam is not a full name of 40 digits")
     for earlier in state.comparisons:
         if earlier.ending is Ending.OPEN:
             raise InputError("a comparison is open: go on with it or abandon it")
@@ -91,7 +95,13 @@ def start(state: State, versions: Versions, plan: str) -> State:
             raise InputError("this commit of Adam was compared and did not pass")
         if earlier.ending is Ending.RERUN_TASKS and earlier.plan == plan:
             raise InputError("these tasks were too easy or too hard: change them")
-    return State((*state.comparisons, Comparison(versions, plan)))
+    begun = State((*state.comparisons, Comparison(versions, plan)))
+    if begun.attempt > MOST_ATTEMPTS:
+        raise InputError(
+            f"{MOST_ATTEMPTS} attempts did not pass: going on needs a new design"
+            " and a decision of the owner"
+        )
+    return begun
 
 
 def abandon(state: State) -> State:

@@ -31,7 +31,8 @@ from judge.test_rule import KINDS
 NAMES = [f"task-{index:02}" for index in range(len(KINDS))]
 ALL_SOUND = dict.fromkeys(NAMES, Check.SOUND)
 PLAN = parse_plan(json.dumps({"tasks": dict(zip(NAMES, KINDS, strict=True))}))
-VERSIONS = Versions("commit-1", "2.1.0", "model-20261007")
+COMMIT, OTHER_COMMIT = "1" * 40, "2" * 40
+VERSIONS = Versions(COMMIT, "2.1.0", "model-20261007")
 
 type Records = dict[RunId, Record]
 
@@ -248,15 +249,19 @@ class CountOfAttempts(unittest.TestCase):
                 self.assertEqual(self.attempt_after(*endings), attempt)
 
     def test_the_verdict_uses_the_attempt_of_the_state(self) -> None:
-        records = records_up_to(8, lost=5, won=5)
+        records = records_up_to(8, lost=5, won=1)
         first = verdict_on(records)
         self.assertIs(first.verdict, Verdict.PASS)
-        failed = Comparison(Versions("commit-0", "", ""), "", Ending.FAIL)
-        state = State((failed,) * 9 + state_with().comparisons)
+        failed = Comparison(Versions(OTHER_COMMIT, "", ""), "", Ending.FAIL)
+        state = State((failed, *state_with().comparisons))
         report = judge(PLAN, state, records)
         self.assertIs(report.verdict, Verdict.FAIL)
         assert report.all_tasks is not None
-        self.assertEqual(report.all_tasks.attempt, 10)
+        self.assertEqual(report.all_tasks.attempt, 2)
+        unchecked = State((failed, *state_with({}).comparisons))
+        report = judge(PLAN, unchecked, records_up_to(2, lost=5, won=1))
+        self.assertIs(report.verdict, Verdict.CONTINUE)
+        self.assertEqual(report.tasks_to_check, [])
 
     def test_a_commit_that_did_not_pass_is_not_compared_again(self) -> None:
         for ending, refused in (
@@ -271,12 +276,12 @@ class CountOfAttempts(unittest.TestCase):
                         start(state, VERSIONS, "plan")
                 else:
                     self.assertEqual(start(state, VERSIONS, "plan").number, 2)
-                other = replace(VERSIONS, adam="commit-2")
+                other = replace(VERSIONS, adam=OTHER_COMMIT)
                 self.assertEqual(start(state, other, "plan").number, 2)
 
     def test_an_open_comparison_is_abandoned_before_the_next(self) -> None:
         state = start(State(), VERSIONS, "plan")
-        other = replace(VERSIONS, adam="commit-2")
+        other = replace(VERSIONS, adam=OTHER_COMMIT)
         with self.assertRaisesRegex(InputError, "is open"):
             start(state, other, "plan")
         self.assertEqual(start(abandon(state), other, "plan").attempt, 2)
@@ -286,6 +291,43 @@ class CountOfAttempts(unittest.TestCase):
         with self.assertRaisesRegex(InputError, "change them"):
             start(state, VERSIONS, "plan")
         self.assertEqual(start(state, VERSIONS, "changed").attempt, 1)
+
+    def test_a_third_attempt_is_refused(self) -> None:
+        for endings, refused in (
+            ((Ending.FAIL,), False),
+            ((Ending.FAIL, Ending.RERUN_PLACE), False),
+            ((Ending.FAIL, Ending.RERUN_TASKS), False),
+            ((Ending.FAIL, Ending.PASS), False),
+            ((Ending.FAIL, Ending.FAIL), True),
+            ((Ending.FAIL, Ending.ABANDONED), True),
+            ((Ending.FAIL, Ending.RERUN_TASKS, Ending.RERUN_TASKS), True),
+            ((Ending.FAIL, Ending.FAIL, Ending.RERUN_PLACE), True),
+        ):
+            state = State(tuple(Comparison(VERSIONS, "plan", e) for e in endings))
+            versions = replace(VERSIONS, adam=OTHER_COMMIT)
+            with self.subTest(endings=endings):
+                if refused:
+                    with self.assertRaisesRegex(InputError, "2 attempts did not pass"):
+                        start(state, versions, "changed")
+                else:
+                    begun = start(state, versions, "changed")
+                    self.assertEqual(begun.number, len(endings) + 1)
+
+    def test_a_commit_is_given_by_its_full_name(self) -> None:
+        for adam in (COMMIT[:7], COMMIT + "1", "v0.1.0"):
+            with (
+                self.subTest(adam=adam),
+                self.assertRaisesRegex(InputError, "full name"),
+            ):
+                start(State(), replace(VERSIONS, adam=adam), "plan")
+
+    def test_the_same_tasks_in_another_spelling_are_the_same_plan(self) -> None:
+        backwards = dict(reversed(list(PLAN.tasks.items())))
+        respelled = parse_plan(json.dumps({"tasks": backwards}, indent=4))
+        self.assertEqual(respelled.digest, PLAN.digest)
+        renamed = {name.replace("00", "99"): kind for name, kind in PLAN.tasks.items()}
+        changed = parse_plan(json.dumps({"tasks": renamed}))
+        self.assertNotEqual(changed.digest, PLAN.digest)
 
     def test_an_end_is_never_changed(self) -> None:
         failed = settle(start(State(), VERSIONS, "plan"), Verdict.FAIL)
@@ -300,9 +342,9 @@ class CountOfAttempts(unittest.TestCase):
 class Files(unittest.TestCase):
     LINE = (
         '{"comparison": 1, "task": "task-01", "agent": "adam", "run": 1, "try": 1,'
-        ' "version": "commit-1", "model": "model-20261007", "end": "right",'
+        ' "version": "COMMIT", "model": "model-20261007", "end": "right",'
         ' "seconds": 1.5, "model_calls": 3, "cost_usd": 0.2}'
-    )
+    ).replace("COMMIT", COMMIT)
 
     def test_a_line_is_read_as_one_run(self) -> None:
         self.assertEqual(
@@ -315,7 +357,7 @@ class Files(unittest.TestCase):
             ("task-01", "task-99", "not in the plan"),
             ('"adam"', '"codex"', "none of"),
             ('"adam"', '"claude-code"', "not the version"),
-            ("commit-1", "commit-2", "not the version"),
+            (COMMIT, OTHER_COMMIT, "not the version"),
             ("model-20261007", "model-20261101", "not the model"),
             ('"comparison": 1', '"comparison": 2', "not a run of comparison 1"),
             ('"run": 1', '"run": 0', "whole number"),
@@ -409,7 +451,7 @@ class CommandLine(unittest.TestCase):
         )
 
     def start(self, stability: str = "passed") -> subprocess.CompletedProcess[str]:
-        versions = ("--adam=commit-1", "--claude-code=2.1.0", "--model=model-20261007")
+        versions = (f"--adam={COMMIT}", "--claude-code=2.1.0", "--model=model-20261007")
         return self.judge("start", *versions, f"--stability={stability}")
 
     def write_records(self, records: Records) -> None:
@@ -422,7 +464,7 @@ class CommandLine(unittest.TestCase):
                         "agent": i.agent,
                         "run": i.run,
                         "try": i.try_number,
-                        "version": "commit-1" if i.agent is Agent.ADAM else "2.1.0",
+                        "version": COMMIT if i.agent is Agent.ADAM else "2.1.0",
                         "model": "model-20261007",
                         "end": record.end,
                         "seconds": record.seconds,
