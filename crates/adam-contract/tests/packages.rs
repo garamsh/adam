@@ -1,9 +1,10 @@
 //! Packages of kinds, read as the core reads them.
 
 use adam_contract::DESCRIPTORS;
-use adam_contract::body::v1alpha1::{Plugin, Spec};
+use adam_contract::body::v1alpha1::{Connection, Grant, Grants, Plugin, Spec, plugin};
 use adam_contract::kind::{Lasting, Package, PackageError};
-use adam_contract::unknown::unknown_fields;
+use adam_contract::plugin::v1alpha1::Reach;
+use adam_contract::unknown::unknown_parts;
 use prost::Message;
 use prost_reflect::DescriptorPool;
 
@@ -82,7 +83,7 @@ fn an_unknown_field_deep_in_a_spec_is_found() {
     }
     .encode_to_vec();
     assert_eq!(
-        unknown_fields(&descriptor, &known).unwrap(),
+        unknown_parts(&descriptor, &known).unwrap(),
         Vec::<String>::new()
     );
 
@@ -92,7 +93,44 @@ fn an_unknown_field_deep_in_a_spec_is_found() {
     let mut bytes = vec![0x12, u8::try_from(inner.len()).unwrap()];
     bytes.extend(inner);
     assert_eq!(
-        unknown_fields(&descriptor, &bytes).unwrap(),
+        unknown_parts(&descriptor, &bytes).unwrap(),
         vec!["plugins[0]#99"]
+    );
+}
+
+#[test]
+fn an_unknown_value_of_an_enum_is_found() {
+    let pool = DescriptorPool::decode(DESCRIPTORS).unwrap();
+    let find = |message: &str, bytes: Vec<u8>| {
+        let descriptor = pool.get_message_by_name(message).unwrap();
+        unknown_parts(&descriptor, &bytes).unwrap()
+    };
+    let spec = |reach: i32| {
+        let role = plugin::Role::Connection(Connection {
+            reach,
+            ..Connection::default()
+        });
+        Spec {
+            plugins: vec![Plugin {
+                role: Some(role),
+                ..Plugin::default()
+            }],
+            ..Spec::default()
+        }
+        .encode_to_vec()
+    };
+    let name = "adam.body.v1alpha1.Spec";
+    assert!(find(name, spec(Reach::ThisMachine.into())).is_empty());
+    assert_eq!(find(name, spec(9)), vec!["plugins[0].connection.reach=9"]);
+
+    let grants = Grants {
+        grants: vec![Grant {
+            rights: vec![1, 77],
+            ..Grant::default()
+        }],
+    };
+    assert_eq!(
+        find("adam.body.v1alpha1.Grants", grants.encode_to_vec()),
+        vec!["grants[0].rights[1]=77"]
     );
 }
