@@ -10,6 +10,9 @@ pilot that has begun is continued only with the --out it began with. Before any 
 gate asks the model's API about the key, and nothing begins when it is not taken.
 Ctrl-C or SIGTERM stops the runs, removes what was made and leaves no record of them,
 so that they are run again.
+A computer that breaks before the model was called is tried again. A test that cannot
+be run is tried again on what the run left, and the run that still has no result gets no
+record: "not graded" is printed, and the same command grades it without the model.
 """
 
 import argparse
@@ -33,7 +36,7 @@ from runner.docker_gate import DockerGate
 from runner.execute import Executor, Gating, Stage, Task
 from runner.harbor_checker import HarborChecker
 from runner.harbor_trial import HarborTrial, wants_mirror
-from runner.journal import Journal
+from runner.journal import Journal, run_name
 from runner.judging import Judge
 from runner.prices import HAIKU_5_5, Usd
 from taskcheck import CheckError
@@ -180,6 +183,7 @@ def run_pilot(arguments: argparse.Namespace) -> None:
         running = executor(arguments, stage, gate, arguments.claude_code)
         left = running.do(pilot.to_do(running, kinds))
     print(f"runs not begun for lack of budget: {len(left)}")
+    print_ungraded(running)
 
 
 def run_block(arguments: argparse.Namespace) -> None:
@@ -199,8 +203,9 @@ def run_block(arguments: argparse.Namespace) -> None:
     need_mirror(arguments, tasks)
     ledger, budget = arguments.out / "ledger.jsonl", Usd(arguments.budget)
     with gate_of(arguments, ledger, budget) as gate:
+        running = executor(arguments, stage, gate, versions.claude_code)
         blocks = BlockRunner(
-            executor(arguments, stage, gate, versions.claude_code),
+            running,
             judge,
             HarborChecker(arguments.tasks),
             lambda: datetime.now(UTC),
@@ -209,6 +214,14 @@ def run_block(arguments: argparse.Namespace) -> None:
         answer = blocks.run()
     print(f"{answer.verdict}: {answer.reason}")
     print(f"runs still to do: {len(answer.runs_to_do)}")
+    print_ungraded(running)
+
+
+def print_ungraded(running: Executor) -> None:
+    for run_id in running.ungraded:
+        print(f"not graded: {run_name(running.stage.comparison, run_id)}")
+    if running.ungraded:
+        print("the same command grades them again without calling the model")
 
 
 def interrupt(_: int, __: FrameType | None) -> None:

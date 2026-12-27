@@ -51,6 +51,14 @@ class Trial(Protocol):
         """Runs one agent on one task. Raises ComputerFailed."""
         ...
 
+    def can_regrade(self, job: Job) -> bool:
+        """Says if what the run left can be graded without the agent."""
+        ...
+
+    def regrade(self, job: Job) -> float | None:
+        """Grades what a run left once more; None when the test could not be run."""
+        ...
+
     def stop(self) -> None:
         """Ends the runs that are going on, from another thread."""
         ...

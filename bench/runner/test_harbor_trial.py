@@ -40,6 +40,28 @@ class HarborTrialTest(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.folder = Path(self.temporary.name)
 
+    def test_only_a_run_with_its_output_and_a_test_apart_is_graded_again(self) -> None:
+        separate = '[verifier]\nenvironment_mode = "separate"\n'
+        original = task(self.folder, extra=separate)
+        trial = HarborTrial(0, self.folder / "jobs", "http://gate:81", Path("/c"))
+        job = Job(
+            RunId("a-task", 1, 1, Agent.CLAUDE_CODE),
+            original,
+            3600,
+            "1.0.0",
+            "a/model",
+            Token("t0"),
+        )
+        self.assertFalse(trial.can_regrade(job))
+
+        left = self.folder / "jobs" / trial.name_of(job) / "a-task__x" / "artifacts"
+        left.mkdir(parents=True)
+        (left / "manifest.json").write_text("[]")
+        self.assertTrue(trial.can_regrade(job))
+
+        (original / "task.toml").write_text('[metadata]\nkind = "mend"\n')
+        self.assertFalse(trial.can_regrade(job))
+
     def test_the_computer_has_sudo_and_no_answers(self) -> None:
         original = task(self.folder)
 

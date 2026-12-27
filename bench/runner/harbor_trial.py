@@ -182,9 +182,52 @@ class HarborTrial:
             words += ["--extra-docker-compose", str(override)]
         return [*words, "--ak", f"settings={json.dumps(settings)}"]
 
+    def name_of(self, job: Job) -> str:
+        return run_name(self.comparison, job.run_id).replace("/", "-")
+
+    def left_by(self, job: Job) -> Path | None:
+        """The trial folder of a run that holds what a test can be run on."""
+        found = list((self.jobs / self.name_of(job)).glob("*/artifacts/manifest.json"))
+        return found[0].parent.parent if len(found) == 1 else None
+
+    def can_regrade(self, job: Job) -> bool:
+        # A test that runs in the agent's computer needs that computer.
+        with (job.folder / "task.toml").open("rb") as file:
+            verifier = tomllib.load(file).get("verifier", {})
+        separate = verifier.get("environment_mode") == "separate"
+        return separate and self.left_by(job) is not None
+
+    def regrade(self, job: Job) -> float | None:
+        name, source = self.name_of(job), self.left_by(job)
+        if source is None:
+            return None
+        into = self.jobs.resolve() / "regrades"
+        number = len(list(into.glob(f"{name}-*"))) + 1
+        trial = f"{name}-{number}"
+        words = ["harbor", "trial", "regrade", str(source.resolve())]
+        words += ["--task-path", str(job.folder.resolve())]
+        words += ["--trials-dir", str(into), "--trial-name", trial]
+        try:
+            self.harbor(words, self.jobs / f"{trial}.log")
+        finally:
+            if self.networks:
+                docker_gate.remove_compose([trial])
+        result = into / trial / "result.json"
+        if not result.exists():
+            return None
+        graded = json.loads(result.read_text(encoding="utf-8"))
+        rewards = (graded.get("verifier_result") or {}).get("rewards") or {}
+        reward = rewards.get("reward")
+        return None if reward is None else float(reward)
+
     def run(self, job: Job) -> Finished:
-        name = run_name(self.comparison, job.run_id).replace("/", "-")
+        name = self.name_of(job)
         self.jobs.mkdir(parents=True, exist_ok=True)
+        # Harbor goes on with a job it finds; a try before this one is put aside.
+        earlier = self.jobs / name
+        if earlier.exists():
+            number = len(list(self.jobs.glob(f"{name}.earlier-*"))) + 1
+            earlier.rename(self.jobs / f"{name}.earlier-{number}")
         folder = computer_of(job.folder, self.jobs / "computers" / name)
         mirror = wants_mirror(job.folder)
         on = self.networks.network(name, mirror) if self.networks else nullcontext()
