@@ -44,6 +44,14 @@ const modelURL = "http://model.invalid"
 const apiKey = "test-key-that-must-not-leak"
 
 func TestMain(m *testing.M) {
+	// The suite's launcher sets no environment: an argument says what the process is to be.
+	if len(os.Args) > 1 && os.Args[1] == asSuiteSubject {
+		if err := suiteSubject(); err != nil {
+			slog.Error("the brain ends", "error", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if os.Getenv(asProgram) == "" {
 		os.Exit(m.Run())
 	}
