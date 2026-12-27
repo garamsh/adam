@@ -40,7 +40,7 @@ A `fake plugin` is started by a launcher, not by hand: name this program and tho
 | `suite tools -- <program>` | the same for `tools`, on a server that has the first four tools of the fake one |
 
 - `--setting <name>=<value>` goes into the plugin's settings. `{folder}` stands for the folder of the check.
-- `--command-box yes` gives the folder as a command box, for a connection that opens boxes at the launcher.
+- `--command-box yes` gives the folder as a command box, for a connection that opens boxes at the launcher. A check that needs it is `skipped` without it.
 - `--folder-shell <program>` is for `command` and `files` when their folder is not on this machine. The suite then makes, writes, reads and removes everything in the folder through this program alone: it gives it a script for `sh` on the standard input, and takes its standard output and its exit status. It is called without arguments, and what runs the script needs `sh`, `cat`, `ln`, `mkdir` and `rm`.
 - `--only <words>` runs the checks with these words in their name.
 

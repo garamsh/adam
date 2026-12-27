@@ -120,7 +120,7 @@ pub async fn run(checks: Vec<Check>, subject: &Subject, only: &str) -> Option<us
             continue;
         }
         if check.needs_box && !subject.command_box {
-            println!("skipped {}: it is for a program with a command box", check.name);
+            println!("skipped {}", check.name);
             continue;
         }
         let (subject, places) = (subject.clone(), Arc::clone(&places));
