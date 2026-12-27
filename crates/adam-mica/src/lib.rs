@@ -1,10 +1,12 @@
-//! The MICA connection's computer side: the `files` kind of one computer over MICA's node API v1.
+//! The MICA connection: the `command` and `files` kinds of one computer over MICA's node API v1.
 //!
-//! What speaks to the core is not here: a caller hands each action to [`Computer`] and reports what
-//! it answers.
+//! [`plugin`] speaks to the core; [`Computer`] does the actions on the computer.
 
 pub mod api;
+pub mod command;
 mod computer;
 pub mod files;
+mod guest;
+pub mod plugin;
 
 pub use computer::{Computer, ConnectError, Settings};
