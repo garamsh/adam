@@ -6,12 +6,19 @@ root=$1/commands
 shift 2
 for key; do
     for d in "$root/$key".*; do
-        [ ! -d "$d" ] || [ -e "$d/forgotten" ] || : >"$d/forgotten"
+        # A link is a file of its own time, and making one opens nothing.
+        [ ! -d "$d" ] || ln -sT forgotten "$d/forgotten" 2>/dev/null
+    done
+done
+# `left <key>` for each whose processes are not gone: a halt still has to reach them.
+for key; do
+    for d in "$root/$key".*; do
+        ! running "$d" || echo "left $key"
     done
 done
 now=$(date +%s)
 total=0
-ls -t -- "$root"/*/forgotten 2>/dev/null | while IFS= read -r mark; do
+ls -td -- "$root"/*/forgotten 2>/dev/null | while IFS= read -r mark; do
     d=${mark%/forgotten}
     if [ $((now - $(stat -c %Y -- "$mark"))) -gt 604800 ]; then
         rm -rf -- "$d"

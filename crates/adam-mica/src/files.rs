@@ -393,9 +393,14 @@ impl Computer {
         if !is_key(repeat_key) {
             return Err(Error::Invalid("the repeat key is not one"));
         }
-        let script = r#"[ -e "$1" ] || exit 0; rm -f -- "$(cat "$1")" "$1""#;
+        let script = concat!(
+            include_str!("scripts/files.sh"),
+            include_str!("scripts/mark.sh"),
+            include_str!("scripts/forget-write.sh")
+        );
         let note = self.note(repeat_key);
-        stop::at(Write::Forget, self.script(script, &[&note])).await?;
+        let arguments = [self.state.as_str(), self.mark(), &note, repeat_key];
+        stop::at(Write::Forget, self.script(script, &arguments)).await?;
         Ok(())
     }
 }

@@ -4,7 +4,7 @@
 //! `exec` starts a supervisor on the computer, and the supervisor keeps what becomes of the command
 //! in a folder of its own, under the state folder.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use adam_contract::command::v1alpha1 as kind;
@@ -270,7 +270,7 @@ impl Computer {
             self.mark(),
             folder.as_str(),
             concat!(
-                include_str!("scripts/first.sh"),
+                include_str!("scripts/files.sh"),
                 include_str!("scripts/alive.sh"),
                 include_str!("scripts/supervisor.sh")
             ),
@@ -281,7 +281,7 @@ impl Computer {
         ];
         arguments.extend(variables.iter().map(String::as_str));
         let script = concat!(
-            include_str!("scripts/first.sh"),
+            include_str!("scripts/files.sh"),
             include_str!("scripts/mark.sh"),
             include_str!("scripts/start.sh")
         );
@@ -323,7 +323,7 @@ impl Computer {
             followed.push((name, folder, *offset));
         }
         let script = concat!(
-            include_str!("scripts/first.sh"),
+            include_str!("scripts/files.sh"),
             include_str!("scripts/mark.sh"),
             include_str!("scripts/alive.sh"),
             include_str!("scripts/follow.sh")
@@ -341,7 +341,7 @@ impl Computer {
     pub async fn ask(&self, sending: Sending<'_>) -> Result<Open, Error> {
         let folder = self.command(sending)?;
         let script = concat!(
-            include_str!("scripts/first.sh"),
+            include_str!("scripts/files.sh"),
             include_str!("scripts/mark.sh"),
             include_str!("scripts/alive.sh"),
             include_str!("scripts/ask.sh")
@@ -374,7 +374,10 @@ impl Computer {
                 stopped,
             } => (how, bytes, dropped, stopped),
         };
-        let script = include_str!("scripts/ends.sh");
+        let script = concat!(
+            include_str!("scripts/files.sh"),
+            include_str!("scripts/ends.sh")
+        );
         let arguments = [
             folder.to_owned(),
             bytes.to_string(),
@@ -406,34 +409,43 @@ impl Computer {
         self.command(sending)?;
         let name = format!("{}.{}", sending.key, sending.number);
         let said = self.stop(why, &[name]).await?;
-        match said.trim() {
+        match said.split_whitespace().next().unwrap_or_default() {
             "never" => Ok(Cancelled::Never),
             "signalled" => Ok(Cancelled::Signalled),
             "ended" => Ok(Cancelled::Ended),
-            "unseen" => Ok(Cancelled::Unseen),
+            "unseen" | "stuck" => Ok(Cancelled::Unseen),
             _ => Err(ApiError::Broken(format!("a cancel said {:?}", guest::clip(&said))).into()),
         }
     }
 
     /// Stops these sendings, all in one `exec`. The caller names them: every command that runs
-    /// for its body, and none of another body's on the same computer.
-    pub async fn halt(&self, sendings: &[Sending<'_>]) -> Result<(), Error> {
+    /// for its body, and none of another body's on the same computer. Gives the names of those
+    /// that may still run without having been told.
+    pub async fn halt(&self, sendings: &[Sending<'_>]) -> Result<Vec<String>, Error> {
         let mut names = Vec::with_capacity(sendings.len());
         for sending in sendings {
             self.command(*sending)?;
             names.push(format!("{}.{}", sending.key, sending.number));
         }
-        if !names.is_empty() {
-            self.stop(Stop::Halt, &names).await?;
+        if names.is_empty() {
+            return Ok(names);
         }
-        Ok(())
+        let said = self.stop(Stop::Halt, &names).await?;
+        let told: HashSet<&str> = said
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .filter(|(word, _)| matches!(*word, "never" | "ended" | "signalled" | "unseen"))
+            .map(|(_, name)| name)
+            .collect();
+        names.retain(|name| !told.contains(name.as_str()));
+        Ok(names)
     }
 
     async fn stop(&self, why: Stop, names: &[String]) -> Result<String, Error> {
         let mut arguments = vec![why.word(), self.state.as_str(), self.mark()];
         arguments.extend(names.iter().map(String::as_str));
         let script = concat!(
-            include_str!("scripts/first.sh"),
+            include_str!("scripts/files.sh"),
             include_str!("scripts/mark.sh"),
             include_str!("scripts/alive.sh"),
             include_str!("scripts/stop.sh")
@@ -457,7 +469,7 @@ impl Computer {
             return Ok(Err(SignalFailureReason::UnknownSignal));
         }
         let script = concat!(
-            include_str!("scripts/first.sh"),
+            include_str!("scripts/files.sh"),
             include_str!("scripts/mark.sh"),
             include_str!("scripts/alive.sh"),
             include_str!("scripts/signal.sh")
@@ -478,22 +490,25 @@ impl Computer {
     }
 
     /// The core let go of the ends under these keys: their outputs and folders are removed in time.
-    pub async fn forget_commands(&self, keys: &[&str]) -> Result<(), Error> {
+    pub async fn forget_commands(&self, keys: &[&str]) -> Result<Vec<String>, Error> {
         if !keys.iter().all(|key| is_key(key)) {
             return Err(Error::Invalid("a repeat key is not one"));
         }
         let mut arguments = vec![self.state.as_str(), self.mark()];
         arguments.extend(keys);
         let script = concat!(
-            include_str!("scripts/first.sh"),
+            include_str!("scripts/files.sh"),
             include_str!("scripts/mark.sh"),
+            include_str!("scripts/alive.sh"),
             include_str!("scripts/forget.sh")
         );
         let forgotten = self.script(script, &arguments);
-        if stop::at(Write::Forget, forgotten).await?.trim() == "changed" {
+        let said = stop::at(Write::Forget, forgotten).await?;
+        if said.trim() == "changed" {
             return Err(Error::Changed);
         }
-        Ok(())
+        let left = said.lines().filter_map(|line| line.strip_prefix("left "));
+        Ok(left.filter(|key| is_key(key)).map(str::to_owned).collect())
     }
 }
 

@@ -510,6 +510,21 @@ async fn what_an_interrupted_write_left_is_noted_and_forgotten() -> Test {
 }
 
 #[tokio::test]
+async fn a_note_that_names_another_file_removes_nothing_else() -> Test {
+    let unit = unit().await?;
+    let kept = unit.folder.join("kept");
+    std::fs::write(&kept, "x")?;
+    let note = unit.folder.join(".adam/writes/k-1");
+    std::fs::create_dir_all(unit.folder.join(".adam/writes"))?;
+    std::fs::write(&note, kept.to_string_lossy().as_bytes())?;
+
+    unit.computer.forget_write("k-1").await?;
+
+    assert!(kept.exists() && !note.exists());
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_computer_keeps_its_first_mark() -> Test {
     let unit = unit().await?;
     let settings = Settings {

@@ -144,7 +144,11 @@ pub async fn serve<B: Body>(
 
 fn exec(folder: &Path, execs: &Execs, body: &[u8]) -> Response<Pieces> {
     let Some(place) = execs.enter() else {
-        return problem(StatusCode::BAD_GATEWAY, "runtime-failed", "too many execs");
+        return problem(
+            StatusCode::BAD_GATEWAY,
+            "runtime-failed",
+            "exec: the guest runs the most commands",
+        );
     };
     let request: Value = serde_json::from_slice(body).unwrap_or_default();
     let words: Vec<&str> = request["command"]

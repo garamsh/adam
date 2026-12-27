@@ -30,7 +30,7 @@ exec 2>&1
 began=$(sed "s/.*) //" "/proc/$$/stat" | cut -d" " -f20)
 read -r boot </proc/sys/kernel/random/boot_id
 printf "%s %s %s\n" "$$" "$began" "$boot" >"$d/pgid.tmp" && mv "$d/pgid.tmp" "$d/pgid" || exit 126
-[ ! -e "$d/stop" ] || kill -s TERM "$$"
+if [ -e "$d/stop" ] || [ -L "$d/stop" ]; then kill -s TERM "$$"; fi
 script=$(cat "$d/script" && echo .) || exit 126
 set --
 n=1
@@ -62,7 +62,7 @@ elif [ "$bytes" -ge "$max" ]; then
     dropped=1
 fi
 stop=-
-[ ! -e "$d/stop" ] || read -r stop <"$d/stop"
+[ ! -L "$d/stop" ] || stop=$(readlink "$d/stop")
 rm -f "$d/pipe" "$d/setsid"
 sync "$d/out"
 report "$how $code $bytes $dropped $stop"
