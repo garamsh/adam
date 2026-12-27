@@ -152,6 +152,10 @@ impl World {
             stops: Some(Box::new(self.stops.clone())),
         };
         self.core = Some(Journal::open(&self.folder, options)?);
+        // The host's part: the same spec again after a death changes nothing.
+        self.core().configure(b"spec", 0)?;
+        let in_force = self.core().spec()?.map(|spec| spec.revision);
+        assert_eq!(in_force, Some(1), "the spec is not kept once");
         self.register()
     }
 

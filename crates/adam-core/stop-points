@@ -34,3 +34,5 @@ snapshot.before
 snapshot.after
 forgotten.before
 forgotten.after
+spec.before
+spec.after

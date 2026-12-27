@@ -9,6 +9,7 @@ pub mod actions;
 pub mod brains;
 pub mod halt;
 mod reserve;
+pub mod spec;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -24,7 +25,7 @@ use adam_contract::plugin::v1alpha1::Input;
 use reserve::Reserve;
 
 /// The layout of the tables. A journal of another is not opened.
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 
 const SCHEMA: &str = "
 CREATE TABLE body (
@@ -81,6 +82,7 @@ CREATE TABLE record (
     PRIMARY KEY (brain, number)
 );
 CREATE TABLE snapshot (brain TEXT PRIMARY KEY, up_to INTEGER NOT NULL, content BLOB NOT NULL);
+CREATE TABLE spec (revision INTEGER NOT NULL, content BLOB NOT NULL);
 ";
 
 /// Why the journal did not do what it was asked. Nothing of a failed write is kept.

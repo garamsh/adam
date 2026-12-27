@@ -105,6 +105,11 @@ impl Plugin {
         }
     }
 
+    /// How often it was started.
+    pub fn starts(&self) -> u64 {
+        self.starts
+    }
+
     /// Whether it has said Hello and is not being ended.
     pub fn is_running(&self) -> bool {
         matches!(self.state, State::Running { .. })

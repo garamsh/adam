@@ -49,6 +49,20 @@ impl Units {
         }
     }
 
+    /// Takes the routes of a new spec.
+    pub(super) fn set_routes(&mut self, routes: BTreeMap<String, Connection>) {
+        self.routes = routes;
+    }
+
+    /// Whether the routes of a new spec say another thing of this connection.
+    pub(super) fn route_changes(
+        &self,
+        connection: &str,
+        routes: &BTreeMap<String, Connection>,
+    ) -> bool {
+        self.routes.get(connection) != routes.get(connection)
+    }
+
     /// Whether the launcher has answered for every unit since it was connected to.
     pub(super) fn checked_again(&self) -> bool {
         self.again.is_empty() && self.to_ask.is_empty()
