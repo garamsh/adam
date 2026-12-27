@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"slices"
 	"strings"
@@ -33,11 +34,32 @@ func keyNames(spec *bodyv1alpha1.Spec) []string {
 	return slices.Compact(names)
 }
 
-// readKeys reads the value of each name of the spec from the file given for it. The values are read
-// once and held, so that a file that can be read once, such as a pipe, serves each start of the
-// launcher.
-func readKeys(spec *bodyv1alpha1.Spec, files map[string]string) (map[string][]byte, error) {
+// readKeys reads the value of each name of the spec from the file given for it, as
+// `<name>=<file>`. The values are read once and held, so that a file that can be read once, such as
+// a pipe, serves each start of the launcher.
+//
+// No error repeats a text that was given, other than a name the spec has: a person may have given a
+// value where a name or a file belongs.
+func readKeys(spec *bodyv1alpha1.Spec, given []string) (map[string][]byte, error) {
 	names := keyNames(spec)
+	files := map[string]string{}
+	for _, one := range given {
+		name, path, found := strings.Cut(one, "=")
+		if !found || name == "" || path == "" {
+			return nil, errors.New("--key wants <name>=<file>")
+		}
+		if !slices.Contains(names, name) {
+			have := "it names none"
+			if len(names) > 0 {
+				have = "it names " + strings.Join(names, ", ")
+			}
+			return nil, fmt.Errorf("--key: the spec names no such key or secret; %s", have)
+		}
+		if _, twice := files[name]; twice {
+			return nil, fmt.Errorf("the key %q is given twice", name)
+		}
+		files[name] = path
+	}
 	var missing []string
 	for _, name := range names {
 		if _, given := files[name]; !given {
@@ -49,10 +71,12 @@ func readKeys(spec *bodyv1alpha1.Spec, files map[string]string) (map[string][]by
 	}
 	values := map[string][]byte{}
 	for name, path := range files {
-		if !slices.Contains(names, name) {
-			return nil, fmt.Errorf("--key %s: the spec names no key or secret %q", name, name)
-		}
 		value, err := readKey(path)
+		// The path is left out of the error.
+		var pathError *fs.PathError
+		if errors.As(err, &pathError) {
+			err = fmt.Errorf("%s the file: %w", pathError.Op, pathError.Err)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("--key %s: %w", name, err)
 		}

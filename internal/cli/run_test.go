@@ -44,6 +44,8 @@ type machine struct {
 	body   string
 	spec   string
 	timing cli.Timing
+	// stateHome is XDG_STATE_HOME.
+	stateHome string
 }
 
 func quick() cli.Timing {
@@ -79,6 +81,8 @@ func newMachine(t *testing.T, spec string) *machine {
 		body:   filepath.Join(dir, "state", "adam", "demo"),
 		spec:   filepath.Join(dir, "spec.yaml"),
 		timing: quick(),
+
+		stateHome: filepath.Join(dir, "state"),
 	}
 	m.write("spec.yaml", spec)
 	return m
@@ -97,7 +101,7 @@ func (m *machine) app(stdout, stderr *output) cli.App {
 		Stdout:     stdout,
 		Stderr:     stderr,
 		Home:       filepath.Join(m.dir, "home"),
-		StateHome:  filepath.Join(m.dir, "state"),
+		StateHome:  m.stateHome,
 		Executable: filepath.Join(m.dir, "bin", "adam"),
 		Timing:     m.timing,
 	}
@@ -368,6 +372,8 @@ func TestProgramsThatDieOrHangAreStartedAgain(t *testing.T) {
 			time.Sleep(3 * m.timing.Hang)
 			assert.Len(t, m.starts(test.program), 2)
 			assert.Len(t, m.starts(other), 1, "%s", &body.stderr)
+			assert.Contains(t, body.stderr.String(), filepath.Join(m.body, "logs", test.program+".log"),
+				"where to look for why it ended")
 		})
 	}
 }
@@ -393,7 +399,7 @@ plugins:
 	_, err := m.call("run", m.spec, "--key", "model="+model)
 	require.ErrorContains(t, err, "--key git=<file>")
 	_, err = m.call("run", m.spec, "--key", "model="+model, "--key", "git="+git, "--key", "other="+git)
-	require.ErrorContains(t, err, `no key or secret "other"`)
+	require.ErrorContains(t, err, "no such key or secret; it names git, model")
 
 	m.run("--key", "model="+model, "--key", "git="+git)
 	require.NoError(t, os.Remove(model), "the value is read once, so a new launcher needs no file")
@@ -453,6 +459,7 @@ func TestRefusalOfTheCoreEndsTheRun(t *testing.T) {
 	_, err := m.call("run", m.spec)
 
 	require.ErrorContains(t, err, "internet_limited: refused by the stand-in")
+	assert.NotContains(t, err.Error(), "\x1b")
 	assert.ErrorIs(t, syscall.Kill(m.starts("core")[0].PID, 0), syscall.ESRCH)
 }
 

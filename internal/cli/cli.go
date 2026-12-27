@@ -80,8 +80,21 @@ type App struct {
 // errUsage is returned when the arguments do not make a command.
 var errUsage = errors.New("wrong arguments; `adam help` shows the commands")
 
-// Run runs one command.
+// Run runs one command. Its error is fit to be shown on a terminal.
 func (a App) Run(ctx context.Context, args []string) error {
+	if err := a.run(ctx, args); err != nil {
+		return shown{err}
+	}
+	return nil
+}
+
+// shown is an error whose sentence may hold words of the core, a model or a plugin.
+type shown struct{ err error }
+
+func (s shown) Error() string { return printable(s.err.Error()) }
+func (s shown) Unwrap() error { return s.err }
+
+func (a App) run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		fmt.Fprint(a.Stderr, usage)
 		return errUsage
@@ -134,27 +147,21 @@ func (a App) parse(set *flag.FlagSet, args []string) ([]string, error) {
 	}
 }
 
-// keyFlags collects `--key <name>=<file>`.
-type keyFlags map[string]string
+// keyFlags collects `--key <name>=<file>`. It takes every text and leaves the looking to readKeys:
+// package flag writes a refused one into its error, and it may be the key itself.
+type keyFlags []string
 
-func (k keyFlags) String() string { return "" }
+func (k *keyFlags) String() string { return "" }
 
-func (k keyFlags) Set(value string) error {
-	name, path, found := strings.Cut(value, "=")
-	if !found || name == "" || path == "" {
-		return errors.New("want <name>=<file>")
-	}
-	if _, twice := k[name]; twice {
-		return fmt.Errorf("the key %q is given twice", name)
-	}
-	k[name] = path
+func (k *keyFlags) Set(value string) error {
+	*k = append(*k, value)
 	return nil
 }
 
 func (a App) runBody(ctx context.Context, args []string) error {
 	set := flag.NewFlagSet("run", flag.ContinueOnError)
-	keys := keyFlags{}
-	set.Var(keys, "key", "a key or secret the spec names, as <name>=<file>")
+	var keys keyFlags
+	set.Var(&keys, "key", "a key or secret the spec names, as <name>=<file>")
 	core := set.String("core", filepath.Join(a.libexec(), "adam-core"), "the core's program")
 	launcher := set.String("launcher", filepath.Join(a.libexec(), "adam-launcher"), "the launcher's program")
 	rest, err := a.parse(set, args)
@@ -178,6 +185,12 @@ func (a App) runBody(ctx context.Context, args []string) error {
 	}
 	if err := checkPlaces(spec, filepath.Dir(body.path)); err != nil {
 		return err
+	}
+	// A bare name would be looked for here by one call and in PATH by the other.
+	for _, program := range []*string{core, launcher} {
+		if *program, err = filepath.Abs(*program); err != nil {
+			return fmt.Errorf("find the program %s: %w", *program, err)
+		}
 	}
 	return a.supervise(ctx, body, spec, values, programs{core: *core, launcher: *launcher})
 }

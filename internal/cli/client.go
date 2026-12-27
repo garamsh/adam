@@ -56,7 +56,25 @@ func dial(body bodyFolder) (*client, error) {
 
 func (c *client) close() { _ = c.conn.Close() }
 
-// withCore calls with a client of a body that runs.
+// answers says whether a program accepts a connection on a socket.
+func answers(socket string) bool {
+	conn, err := net.DialTimeout("unix", socket, time.Second)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
+// notRunning says why a body that no `adam run` holds is not served.
+func notRunning(body bodyFolder) error {
+	if answers(body.bodySocket()) {
+		return fmt.Errorf("no `adam run` holds %s, but its core still answers: `adam status`, `say`, `halt` and `resume` reach it", body.name)
+	}
+	return fmt.Errorf("%s does not run; `adam run <spec.yaml>` starts it", body.name)
+}
+
+// withCore calls with a client of a body that runs, or whose core outlived its `adam run`.
 func (a App) withCore(name string, use func(*client) error) error {
 	body, err := a.folder(name)
 	if err != nil {
@@ -66,8 +84,8 @@ func (a App) withCore(name string, use func(*client) error) error {
 	if err != nil {
 		return err
 	}
-	if !running {
-		return fmt.Errorf("%s does not run; `adam run <spec.yaml>` starts it", name)
+	if !running && !answers(body.bodySocket()) {
+		return notRunning(body)
 	}
 	c, err := dial(body)
 	if err != nil {
@@ -160,7 +178,7 @@ func (c *client) resume(ctx context.Context, out io.Writer, name string, number 
 		return err
 	}
 	if halt := response.GetHalt(); halt.GetHalted() {
-		fmt.Fprintf(out, "halt %d is over, and %s is halted since: %s\n", number, name, haltText(halt))
+		fmt.Fprintf(out, "halt %d is over, and %s is halted since: %s\n", number, name, printable(haltText(halt)))
 		return nil
 	}
 	fmt.Fprintf(out, "%s goes on\n", name)
@@ -184,6 +202,11 @@ func (a App) stop(ctx context.Context, args []string) error {
 			return err
 		}
 		if !running {
+			for _, socket := range []string{body.bodySocket(), body.launcherSocket()} {
+				if answers(socket) {
+					return fmt.Errorf("no `adam run` holds %s, so there is none to stop, but a program still answers on %s; end that program", body.name, socket)
+				}
+			}
 			fmt.Fprintf(a.Stdout, "%s does not run\n", body.name)
 			return nil
 		}

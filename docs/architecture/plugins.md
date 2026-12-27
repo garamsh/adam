@@ -61,8 +61,8 @@ The body has one folder on its machine, and [no box holds it](#the-bodys-folder)
 
 | Program | Started by | Told on its command line |
 |---|---|---|
-| `adam-launcher` | the command line on a PC, the container in a cluster | `--dir <body folder>`; `--key <name>=<descriptor>` for each brain's key and each [secret](boxes.md#a-secret-that-is-used-and-not-held) the spec names, an open file it inherits and reads once; in a cluster `--wrappers <folder>` in place of the keys |
-| `adam-core` | the same | `--dir <body folder>`; for callers over a network `--listen <address>`, `--tls-cert`, `--tls-key`, `--client-ca` and `--grants`, each a file |
+| `adam-launcher` | the command line on a PC, the container in a cluster | `--dir <body folder>`; on a PC [`--parent-fd <number>`](#how-a-body-is-started); `--key <name>=<descriptor>` for each brain's key and each [secret](boxes.md#a-secret-that-is-used-and-not-held) the spec names, an open file it inherits and reads once; in a cluster `--wrappers <folder>` in place of the keys |
+| `adam-core` | the same | `--dir <body folder>`; on a PC `--parent-fd <number>`; for callers over a network `--listen <address>`, `--tls-cert`, `--tls-key`, `--client-ca` and `--grants`, each a file |
 | `adam-wrapper` | each plugin container | `--plugin <name>`, `--socket <path>`, `--key <name>=<path>` where its plugin has one, and `--ca <path>` where its box has a secret |
 | a plugin | the launcher, or the wrapper when the launcher says so | what the spec says |
 
@@ -70,6 +70,7 @@ The body has one folder on its machine, and [no box holds it](#the-bodys-folder)
 - **What a plugin inherits**: the main and the halt socket, already connected; an open file with its settings; and an open file with a model API's key where it has one. The numbers of the descriptors are in `proto/adam/plugin/v1alpha1/start.proto`. In a cluster the launcher hands the two sockets to the wrapper, so a plugin sees no difference.
 - **What it finds by a path** in its box: its gateway socket, the launcher's for the PC sandbox connection, and the sockets its spec names. It connects to these many times, and again after the other side was started anew, which a descriptor cannot do.
 - **To stop a body** and go on later, whoever started it sends `SIGTERM` to the core, which ends the plugins, and then to the launcher. A command that runs goes on, and its end is there at the next start. Who wants it stopped cancels or halts first.
+- **The core and the launcher see for themselves that the command line is gone.** The command line keeps a pipe, holds its writing end, which no program it starts gets, and tells both `--parent-fd <number>`, the reading end, which they inherit. A read that returns the end of the file means that the parent has ended, and the program ends as on `SIGTERM`. Both see it at the same moment, so the order of a stop does not hold then. A program that is not told the flag watches no parent, as under another supervisor. On Linux the command line also has the kernel send both `SIGTERM` when it dies.
 - A plugin whose main socket closes ends. So a core that starts again finds no old plugin that still works; it ends what is left and starts them anew.
 
 ### The body's folder
@@ -79,6 +80,9 @@ The body has one folder on its machine, and [no box holds it](#the-bodys-folder)
 - **No folder or socket of a spec may be that folder, be in it or hold it.** A command that reaches `body.sock` runs as the same user and so has every right on the body, and a socket can be connected to in a folder that is read-only. So a person cannot give an agent their whole home folder, whose shell and autostart files would run outside every box at the next login anyway. A command line that is started there says why it refuses, and offers a folder below it or the agent's own.
 - **The launcher is the wall**: at each start of a plugin it resolves all links, refuses the plugin when the rule is broken, and mounts what it resolved. It opens the resolved place once and mounts that open folder, not its name again, since a command that may write in a folder above could put a link there in between. The core refuses the same in `Configure`, so that a person hears of it at once. The core's look is a help and not the wall, since a link can change after it.
 - What the launcher itself makes for the agent is the one exception: the folder that an empty `source` stands for, the agent's home, and the outputs of commands.
+
+- **The command line keeps for itself `cli.sock` and `cli/`** in the body's folder. `adam stop` connects to `cli.sock`. `cli/run.lock` is locked as long as an `adam run` holds the body, and `cli/cursor` is the number of the last event `adam events` showed.
+- **A core or a launcher may outlive its `adam run`.** `adam run` refuses a body whose `body.sock` or `launcher.sock` accepts a connection and says why, so that no second pair is started. `adam status`, `say`, `halt` and `resume` call a core that answers, whether an `adam run` holds the body or not.
 
 ### What a process is started with
 

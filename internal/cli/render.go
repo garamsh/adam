@@ -13,11 +13,27 @@ import (
 // printable keeps a text of a model or a program from driving the terminal it is shown on.
 func printable(text string) string {
 	return strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\t' || unicode.IsPrint(r) {
+		// unicode.IsPrint leaves out the spaces other than U+0020 and the two joiners of letters and
+		// emoji, which drive nothing.
+		if r == '\n' || r == '\t' || unicode.IsPrint(r) || unicode.Is(unicode.Zs, r) || r == '\u200c' || r == '\u200d' {
 			return r
 		}
 		return unicode.ReplacementChar
 	}, text)
+}
+
+// escapeControls writes the control characters that protojson leaves as they are, DEL and U+0080
+// to U+009F, in JSON's escaped form. They stand only in strings, so the line says the same.
+func escapeControls(line []byte) string {
+	var b strings.Builder
+	for _, r := range string(line) {
+		if r >= 0x7f && r <= 0x9f {
+			fmt.Fprintf(&b, "\\u%04x", r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func writeEvent(out io.Writer, event *bodyv1alpha1.Event) error {

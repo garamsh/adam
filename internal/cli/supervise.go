@@ -37,6 +37,8 @@ type probe struct {
 	revision uint64
 	// refused is set when the core will not take the spec.
 	refused error
+	// failed is why the core did not take the spec this time.
+	failed string
 }
 
 // supervision runs the two programs of one body until it is stopped.
@@ -53,6 +55,8 @@ type supervision struct {
 	configured bool
 	// launcherSeen is set when the core said that this start of the launcher answers it.
 	launcherSeen bool
+	// said holds the reasons for not taking the spec that the person was told.
+	said map[string]bool
 }
 
 // supervise starts the launcher and the core, gives the core the spec, and starts each again when it
@@ -75,6 +79,13 @@ func (a App) supervise(ctx context.Context, body bodyFolder, spec *bodyv1alpha1.
 		return err
 	}
 	defer held.Close()
+	// A core or a launcher whose `adam run` died may still be there. A second one beside it would
+	// take its socket away, and nobody could reach the first.
+	for _, socket := range []string{body.bodySocket(), body.launcherSocket()} {
+		if answers(socket) {
+			return fmt.Errorf("a program still answers on %s, though no `adam run` holds %s; a second core and launcher are not started beside it, so end that program first", socket, body.name)
+		}
+	}
 	// The command line holds the keys, so it leaves no core dump, and neither do the two programs.
 	if err := syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{}); err != nil {
 		return fmt.Errorf("turn core dumps off: %w", err)
@@ -92,12 +103,25 @@ func (a App) supervise(ctx context.Context, body bodyFolder, spec *bodyv1alpha1.
 	}
 	defer client.close()
 
-	s := &supervision{app: a, body: body, client: client, spec: encoded}
+	// The two programs learn from this pipe that the command line is gone: a read of parent ends
+	// when the last writing end closes, and only the command line holds one, alive. os.Pipe has both
+	// ends close when a program is started, so a program gets only what ExtraFiles names.
+	parent, alive, err := os.Pipe()
+	if err != nil {
+		return fmt.Errorf("make the pipe the programs watch: %w", err)
+	}
+	defer alive.Close()
+	defer parent.Close()
+
+	s := &supervision{app: a, body: body, client: client, spec: encoded, said: map[string]bool{}}
 	s.launcher = process{name: "launcher", command: func() (*exec.Cmd, func(), error) {
-		return launcherCommand(programs.launcher, body, keys)
+		return launcherCommand(programs.launcher, body, parent, keys)
 	}}
 	s.core = process{name: "core", command: func() (*exec.Cmd, func(), error) {
-		return logged(exec.Command(programs.core, "--dir", body.path), body, "core")
+		// ExtraFiles begin at descriptor 3.
+		cmd := exec.Command(programs.core, "--dir", body.path, "--parent-fd", "3")
+		cmd.ExtraFiles = []*os.File{parent}
+		return logged(cmd, body, "core")
 	}}
 
 	fmt.Fprintf(a.Stderr, "%s\nIt works with what its spec gives it. `adam halt %s` stops all it does.\n", noApproval, body.name)
@@ -163,11 +187,13 @@ func logged(cmd *exec.Cmd, body bodyFolder, name string) (*exec.Cmd, func(), err
 
 // launcherCommand hands the launcher each key as an open file and names its descriptor, so that no
 // value is in an argument or in the environment.
-func launcherCommand(program string, body bodyFolder, keys map[string][]byte) (*exec.Cmd, func(), error) {
-	cmd := exec.Command(program, "--dir", body.path)
-	var files []*os.File
+func launcherCommand(program string, body bodyFolder, parent *os.File, keys map[string][]byte) (*exec.Cmd, func(), error) {
+	// ExtraFiles begin at descriptor 3: the parent's pipe, then the keys.
+	cmd := exec.Command(program, "--dir", body.path, "--parent-fd", "3")
+	files := []*os.File{parent}
 	closeFiles := func() {
-		for _, file := range files {
+		// The pipe stays open for the next start.
+		for _, file := range files[1:] {
 			_ = file.Close()
 		}
 	}
@@ -178,7 +204,6 @@ func launcherCommand(program string, body bodyFolder, keys map[string][]byte) (*
 			return nil, nil, err
 		}
 		files = append(files, file)
-		// ExtraFiles begin at descriptor 3.
 		cmd.Args = append(cmd.Args, "--key", fmt.Sprintf("%s=%d", name, 2+len(files)))
 	}
 	cmd.ExtraFiles = files
@@ -211,10 +236,10 @@ func (s *supervision) run(ctx context.Context, asked <-chan net.Conn) (net.Conn,
 		case conn := <-asked:
 			return conn, nil
 		case err := <-s.core.exited:
-			s.report("the core ended (%v); it is started again", exitText(err))
+			s.ended("core", err)
 			s.core.ended(time.Now(), timing)
 		case err := <-s.launcher.exited:
-			s.report("the launcher ended (%v); it is started again", exitText(err))
+			s.ended("launcher", err)
 			s.launcher.ended(time.Now(), timing)
 		case <-s.core.restart:
 			if err := s.startCore(); err != nil {
@@ -281,6 +306,10 @@ func (s *supervision) probe(ctx context.Context, core int, configured bool, out 
 		found.revision = answer.GetRevision()
 	case codes.InvalidArgument, codes.FailedPrecondition, codes.PermissionDenied:
 		found.refused = errors.New(grpcstatus.Convert(err).Message())
+	case codes.Unavailable, codes.DeadlineExceeded:
+		// No answer; judge sees to a core that gives none.
+	default:
+		found.failed = grpcstatus.Convert(err).Message()
 	}
 }
 
@@ -299,6 +328,10 @@ func (s *supervision) judge(found probe) {
 		return
 	}
 	s.answered = now
+	if found.failed != "" && !s.said[found.failed] {
+		s.said[found.failed] = true
+		s.report("the core did not take the spec, which is sent again: %s", found.failed)
+	}
 	if found.revision != 0 {
 		s.configured = true
 		s.report("%s runs with revision %d of its spec", s.body.name, found.revision)
@@ -319,8 +352,17 @@ func (s *supervision) judge(found probe) {
 	}
 }
 
-func (s *supervision) report(format string, args ...any) {
-	fmt.Fprintf(s.app.Stderr, "adam: "+format+"\n", args...)
+// ended says that a program is gone, and where it may have said why.
+func (s *supervision) ended(name string, err error) {
+	s.report("the %s ended (%s); it is started again. Its output is in %s",
+		name, exitText(err), filepath.Join(s.body.logs(), name+".log"))
+}
+
+func (s *supervision) report(format string, args ...any) { s.app.report(format, args...) }
+
+// report tells the person something beside the output of a command.
+func (a App) report(format string, args ...any) {
+	fmt.Fprintf(a.Stderr, "adam: %s\n", printable(fmt.Sprintf(format, args...)))
 }
 
 func exitText(err error) string {

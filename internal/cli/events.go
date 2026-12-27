@@ -38,6 +38,14 @@ func (a App) events(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	running, err := body.running()
+	if err != nil {
+		return err
+	}
+	// A core that no `adam run` holds is not followed: nothing tells when it is over.
+	if !running {
+		return notRunning(body)
+	}
 	return a.withCore(rest[0], func(c *client) error {
 		place := *after
 		if keep {
@@ -53,13 +61,20 @@ func (a App) events(ctx context.Context, args []string) error {
 				return err
 			}
 		}
+		unkept := false
+		keepPlace := func() {
+			if !keep {
+				return
+			}
+			// What can be shown is shown, also when the place cannot be written, as on a full disk.
+			err := writeCursor(body.cursor(), place)
+			if err != nil && !unkept {
+				a.report("%v; the events go on, and a later `adam events` may show some again", err)
+			}
+			unkept = err != nil
+		}
 		for {
-			err := a.follow(ctx, c, *asJSON, &place, func() error {
-				if !keep {
-					return nil
-				}
-				return writeCursor(body.cursor(), place)
-			})
+			err := a.follow(ctx, c, *asJSON, &place, keepPlace)
 			if ctx.Err() != nil {
 				return nil
 			}
@@ -86,7 +101,7 @@ func (a App) events(ctx context.Context, args []string) error {
 
 // follow shows one stream of events. Each is shown before the place behind it is kept, so a
 // follower that is killed shows at most that one again and loses none.
-func (a App) follow(ctx context.Context, c *client, asJSON bool, place *uint64, kept func() error) error {
+func (a App) follow(ctx context.Context, c *client, asJSON bool, place *uint64, kept func()) error {
 	stream, err := c.body.ReadEvents(ctx, &bodyv1alpha1.ReadEventsRequest{After: *place})
 	if err != nil {
 		return err
@@ -109,7 +124,7 @@ func (a App) follow(ctx context.Context, c *client, asJSON bool, place *uint64, 
 				if err != nil {
 					return fmt.Errorf("encode an event: %w", err)
 				}
-				if _, err := fmt.Fprintf(a.Stdout, "%s\n", line); err != nil {
+				if _, err := fmt.Fprintln(a.Stdout, escapeControls(line)); err != nil {
 					return err
 				}
 			} else if err := writeEvent(a.Stdout, message.Event); err != nil {
@@ -123,9 +138,7 @@ func (a App) follow(ctx context.Context, c *client, asJSON bool, place *uint64, 
 			return errors.New("the core sent a message of the events that this command line does not know")
 		}
 		*place = next
-		if err := kept(); err != nil {
-			return err
-		}
+		kept()
 	}
 }
 
