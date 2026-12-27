@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"maps"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/adam/internal/brain"
+	corev1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
 	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
 )
 
@@ -207,4 +209,20 @@ func TestServiceRunIsNotHeldByAHaltThatIsOverAtTheStart(t *testing.T) {
 	w.run(newModel(text("going on")), settings(), w.saidTimes(1))
 
 	assert.Equal(t, []string{"going on"}, w.texts())
+}
+
+func TestServiceRunWritesAgainWhatAFullDiskRefused(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.refusals = 3
+	w.say("start")
+	w.run(newModel(calls(run("echo once")), text("done")), settings(), w.saidTimes(1))
+
+	assert.Equal(t, []string{"done"}, w.texts())
+	assert.Equal(t, []string{"echo once"}, w.ran)
+	assert.Contains(t, activities(w), corev1.BrainActivity_BRAIN_ACTIVITY_WAITING_FOR_DISK)
+	require.Len(t, w.refusedAt, 3)
+	assert.GreaterOrEqual(t, w.refusedAt[1]-w.refusedAt[0], (500 * time.Millisecond).Nanoseconds())
+	assert.GreaterOrEqual(t, w.refusedAt[2]-w.refusedAt[1], time.Second.Nanoseconds())
+	assert.Less(t, w.refusedAt[2]-w.refusedAt[0], (3 * time.Second).Nanoseconds())
 }

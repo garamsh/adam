@@ -75,6 +75,10 @@ type world struct {
 	// killAt stops the brain at the write of that number, before or after it is stored.
 	killAt    int
 	killAfter bool
+	// refusals is how many records are still refused as if the disk were full, and refusedAt
+	// holds the time of each refusal.
+	refusals  int
+	refusedAt []int64
 
 	// onSend runs when an action of this command script, text or file is first sent.
 	onSend map[string]func()
@@ -286,6 +290,12 @@ func (w *world) write(write *pluginv1.StateWrite) error {
 	var hooks []func()
 	switch what := write.GetWhat().(type) {
 	case *pluginv1.StateWrite_Record:
+		if w.refusals > 0 {
+			w.refusals--
+			w.refusedAt = append(w.refusedAt, w.now)
+			w.push(&pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_StateRefused{StateRefused: &pluginv1.StateRefused{Refusal: pluginv1.StateRefusal_STATE_REFUSAL_DISK_FULL}}})
+			return nil
+		}
 		if what.Record != w.nextRecord {
 			w.violations = append(w.violations, fmt.Sprintf("record %d where %d is next", what.Record, w.nextRecord))
 		}

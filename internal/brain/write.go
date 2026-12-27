@@ -12,7 +12,10 @@ import (
 
 const (
 	statePartBytes = 8 << 20
-	diskRetry      = 5 * time.Second
+	// A write that a full disk refused goes out again after diskRetryFirst, then after twice as
+	// long each time, up to diskRetryMost.
+	diskRetryFirst = 500 * time.Millisecond
+	diskRetryMost  = time.Minute
 )
 
 // write puts a record into the log, waits until it is on the disk and takes it into the state.
@@ -59,7 +62,7 @@ func (s *service) writeSnapshot(ctx context.Context) error {
 // store sends one write in its parts and waits for the core's answer. A full disk holds the brain
 // here, with the same write.
 func (s *service) store(ctx context.Context, data []byte, head *pluginv1.StateWrite, inputs []uint64, settled []string) error {
-	for {
+	for delay := diskRetryFirst; ; delay = min(2*delay, diskRetryMost) {
 		s.stored = nil
 		for start := 0; ; start += statePartBytes {
 			end := min(start+statePartBytes, len(data))
@@ -88,7 +91,7 @@ func (s *service) store(ctx context.Context, data []byte, head *pluginv1.StateWr
 		if err := s.report(corev1.BrainActivity_BRAIN_ACTIVITY_WAITING_FOR_DISK, "the state cannot be written"); err != nil {
 			return err
 		}
-		if err := s.sleep(ctx, diskRetry); err != nil {
+		if err := s.sleep(ctx, delay); err != nil {
 			return err
 		}
 	}
