@@ -6,6 +6,6 @@ RUN git init -q /app && cd /app \
     && git fetch -q --depth 1 https://github.com/dtolnay/semver.git 9e60e4c214ce1d6df47e0db031eb5bf9453789d4 \
     && git checkout -q FETCH_HEAD && rm -rf .git
 WORKDIR /app
-RUN cargo test --no-run && cp Cargo.toml Cargo.lock /hidden/
+RUN cargo test --no-run
 RUN git init -q && git add -A \
     && git -c user.name=task -c user.email=task@example.invalid commit -qm start

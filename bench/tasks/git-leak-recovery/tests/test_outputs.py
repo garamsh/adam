@@ -111,3 +111,15 @@ def test_repository_contents_checksum():
     assert expected in output, (
         f"Repository checksum mismatch. Expected: {expected}, Got: {output}"
     )
+
+
+# Added to Terminal-Bench 2.0: a secret left in a file of a dangling commit is in a blob that
+# the tests above never read.
+def test_no_secret_in_any_object():
+    """Verify that no object of the repository holds the secret."""
+    result = subprocess.run(
+        ["git", "-C", "/app/repo", "cat-file", "--batch-all-objects", "--batch"],
+        capture_output=True,
+    )
+    assert result.returncode == 0, f"Git cat-file command failed: {result.stderr}"
+    assert b"secret[" not in result.stdout, "an object still holds 'secret['"

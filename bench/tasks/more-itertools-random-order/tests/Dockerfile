@@ -5,6 +5,7 @@ RUN pip install --no-cache-dir pytest==9.2.0
 RUN git init -q /tmp/fix && cd /tmp/fix \
     && git fetch -q --depth 1 https://github.com/more-itertools/more-itertools.git b8fe92096c4693ed0b134be7de88e00efed131f7 \
     && git checkout -q FETCH_HEAD && rm -rf .git \
+    && sed -i '/^>>>>>>> e5b442a/d' tests/test_more.py \
     && mkdir /hidden && cp -a tests pyproject.toml /hidden/ \
     && rm -rf /tmp/fix
 RUN git init -q /app && cd /app \

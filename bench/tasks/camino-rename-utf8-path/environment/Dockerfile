@@ -6,6 +6,6 @@ RUN git init -q /app && cd /app \
     && git fetch -q --depth 1 https://github.com/camino-rs/camino.git 86ed28351d83fa7ef8287bcd5af36b8a4f073c0c \
     && git checkout -q FETCH_HEAD && rm -rf .git
 WORKDIR /app
-RUN cargo test --no-run && cp Cargo.toml Cargo.lock /hidden/
+RUN cargo test --no-run
 RUN git init -q && git add -A \
     && git -c user.name=task -c user.email=task@example.invalid commit -qm start

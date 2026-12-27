@@ -3,6 +3,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir pytest==9.2.0
 RUN pip install --no-cache-dir ephemeral-port-reserve==1.1.4
+RUN pip install --no-cache-dir pytest-xprocess==1.0.2
 RUN git init -q /app && cd /app \
     && git fetch -q --depth 1 https://github.com/pallets/werkzeug.git 564397967adee74f4212d7bbab83da47ce0bb190 \
     && git checkout -q FETCH_HEAD && rm -rf .git
