@@ -8,6 +8,7 @@ here; no task's container can reach it.
 import argparse
 import json
 import socket
+import ssl
 import sys
 from pathlib import Path
 from socketserver import StreamRequestHandler, ThreadingUnixStreamServer
@@ -18,6 +19,7 @@ from runner.ledger import Ledger, RunName
 from runner.prices import HAIKU_5_5, Usd
 
 PORT = 8080
+TLS_PORT = 8443
 FOLDER = Path("/run/gate")
 SOCKET = "gate.sock"
 
@@ -47,6 +49,12 @@ class Control(ThreadingUnixStreamServer):
             case {"do": "spent", "run": str(run)}:
                 spent = gate.ledger.spent(RunName(run))
                 return {"cost_usd": spent.cost_usd, "calls": spent.calls}
+            case {"do": "listen_tls", "cert": str(cert), "key": str(key)}:
+                context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                folder = FOLDER / "control"
+                context.load_cert_chain(folder / cert, folder / key)
+                gate.listen_tls(TLS_PORT, context)
+                return {"port": TLS_PORT}
             case {"do": "total"}:
                 return {"cost_usd": gate.ledger.total()}
         raise RunnerError(f"the gate is not asked so: {asked!r}")
@@ -71,9 +79,11 @@ def main() -> int:
     arguments = parser.parse_args()
     try:
         key = (FOLDER / "key").read_text(encoding="utf-8")
+        upstream = Upstream(arguments.upstream, key)
+        upstream.check()
         gate = Gate(
             ("0.0.0.0", PORT),
-            Upstream(arguments.upstream, key),
+            upstream,
             Ledger(FOLDER / "ledger" / arguments.ledger),
             HAIKU_5_5,
             Usd(arguments.total_limit),

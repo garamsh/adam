@@ -28,12 +28,18 @@ func (s *service) askRunning(ctx context.Context) error {
 		if !got.notSent {
 			continue
 		}
-		note := noteEntry{Text: fmt.Sprintf("The command %s (%s) that was called still running was not started after all.", key, s.state.Running[key].Script)}
+		note := s.lostNote(key)
 		if err := s.write(ctx, &record{Notes: []noteEntry{note}, Ended: []string{key}}, nil, []string{key}); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// lostNote tells the model of a command that was called still running and that the core says was
+// not started.
+func (s *service) lostNote(key string) noteEntry {
+	return noteEntry{Text: fmt.Sprintf("The command %s (%s) that was called still running was not started after all.", key, s.state.Running[key].Script)}
 }
 
 // awaited is the handle that the next call of the newest answer waits for or stops.
@@ -54,12 +60,22 @@ func (s *service) awaited() string {
 	return input.Handle
 }
 
-// takeEnds adds the ends of the commands that were left running to the record.
+// takeEnds adds to the record what became of the commands that were left running.
 func (s *service) takeEnds(r *record, settled *[]string) {
 	awaited := s.awaited()
 	for _, key := range slices.Sorted(maps.Keys(s.state.Running)) {
 		end := s.ends[key]
-		if end == nil || key == awaited {
+		if key == awaited {
+			continue
+		}
+		// The core may say so without being asked.
+		if end == nil && s.states[key].GetNotStarted() != nil {
+			r.Notes = append(r.Notes, s.lostNote(key))
+			r.Ended = append(r.Ended, key)
+			*settled = append(*settled, key)
+			continue
+		}
+		if end == nil {
 			continue
 		}
 		command := s.state.Running[key]
@@ -94,20 +110,11 @@ func (s *service) stopOverdue() error {
 	return nil
 }
 
-// recordOf is the number of the answer's record in an action's key, which ends
-// "<record>-<call>-<step>".
-func recordOf(key string) uint64 {
-	parts := strings.Split(key, "-")
-	if len(parts) < 3 {
-		return 0
-	}
-	// A part that may hold more than the number holds the prefix before it.
-	record := parts[len(parts)-3]
-	digits := len(record)
-	for digits > 0 && record[digits-1] >= '0' && record[digits-1] <= '9' {
-		digits--
-	}
-	number, _ := strconv.ParseUint(record[digits:], 10, 64)
+// recordOf is the number of the record in a key of an action, "<prefix><record>-<call>-<step>", or
+// of a text, "<prefix><record>".
+func (s *service) recordOf(key string) uint64 {
+	record, _, _ := strings.Cut(strings.TrimPrefix(key, s.prefix), "-")
+	number, _ := strconv.ParseUint(record, 10, 64)
 	return number
 }
 
@@ -121,7 +128,7 @@ func (s *service) takeLate(late *pluginv1.LateAnswer, r *record) {
 	case *pluginv1.LateAnswer_Running:
 		text = fmt.Sprintf("The action %s that was uncertain is running.", key)
 		// One from before a stop is not to run, whatever came after the stop.
-		if recordOf(key) < s.state.Wall {
+		if s.recordOf(key) < s.state.Wall {
 			_ = s.cancel(key)
 		}
 	case *pluginv1.LateAnswer_NotStarted:

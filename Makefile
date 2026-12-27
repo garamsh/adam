@@ -1,5 +1,5 @@
 .PHONY: lint lint-docs lint-links lint-workflows lint-commits lint-proto lint-generated lint-rust lint-go lint-python \
-	breaking generate format test test-rust test-go test-cluster test-stability bench-check bench-tasks build build-rust build-go \
+	breaking generate format test test-rust test-go test-go-root test-cluster test-bot test-stability bench-check bench-tasks build build-rust build-go \
 	build-conformance fetch-sluice audit package package-check package-apparmor image plan ci
 
 # The check tools run from images pinned by digest, with no network and the tree read-only, so a
@@ -190,6 +190,17 @@ test-go: build-conformance fetch-sluice
 # name. It makes one Pod there and deletes it.
 test-cluster:
 	go test -tags cluster -count=1 -v -run '^TestCluster_' ./internal/wrapper
+
+# Holding a write halfway takes userfaultfd, which only root has: the tests skip in test-go. Only the
+# built test runs as root.
+test-go-root:
+	go test -c -o target/files.test ./internal/sandbox/files
+	cd internal/sandbox/files && sudo "$(CURDIR)/target/files.test" -test.run HalfOfAWrite -test.v -test.timeout 5m
+
+# The whole bot, said test by test: how many scenarios ran has to be readable. ADAM_BOT_CA names an
+# authority that the machine trusts; without it the scenarios with the brain are skipped.
+test-bot: build-conformance fetch-sluice
+	ADAM_SLUICE="$(CURDIR)/target/sluice/sluice" go test -count=1 -v ./tests/bot
 
 # The two below belong to other areas, which bring the script. Without it there is nothing to run.
 test-stability:

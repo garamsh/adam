@@ -5,11 +5,9 @@ package main
 
 import (
 	"log/slog"
-	"net/http"
 	"os"
 	"runtime/debug"
 
-	"github.com/garamsh/adam/internal/brain"
 	"github.com/garamsh/adam/internal/brain/anthropic"
 	"github.com/garamsh/adam/internal/brain/session"
 )
@@ -28,8 +26,6 @@ func run() error {
 	}
 	return session.Main(version, session.Model{
 		Provider: anthropic.Provider,
-		New: func(key string, client *http.Client) brain.Provider {
-			return anthropic.NewProvider(key, client, "")
-		},
+		New:      anthropic.NewProvider,
 	})
 }

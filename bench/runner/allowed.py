@@ -8,6 +8,7 @@ from runner import RunnerError
 
 FIELDS = frozenset(
     {
+        "cache_control",
         "context_management",
         "max_tokens",
         "messages",

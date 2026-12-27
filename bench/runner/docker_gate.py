@@ -4,7 +4,8 @@ A run's network is internal and the host has no address on it, so that from ther
 neither the internet nor another port of this machine is reached: only the gate, under
 the name `gate`. The gate alone is also on a network that leads out. The key is a file
 that only the gate's container sees. Everything made here carries one label per ledger,
-and is removed when the runner ends, or when it next begins after being killed.
+and is removed when the runner ends, or when it next begins after being killed. The one
+thing not made here is a package mirror, which is only connected and disconnected.
 """
 
 import fcntl
@@ -16,14 +17,15 @@ import socket
 import subprocess
 import tempfile
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 from runner import RunnerError
+from runner.certs import Authority
 from runner.gate import RunGate, Token
-from runner.gate_service import PORT, SOCKET
+from runner.gate_service import PORT, SOCKET, TLS_PORT
 from runner.ledger import RunName, Spent
 from runner.prices import Usd
 
@@ -61,26 +63,59 @@ def labelled(kind: str, label: str) -> list[str]:
     return docker(*words, "--quiet", "--filter", f"label={label}").split()
 
 
+def compose_projects() -> dict[str, str]:
+    """The compose project of each container of this machine that is of one."""
+    listed = docker(
+        "ps",
+        "--all",
+        "--no-trunc",
+        "--format",
+        '{{.ID}} {{.Label "com.docker.compose.project"}}',
+    )
+    split = (line.partition(" ") for line in listed.splitlines())
+    return {container: project for container, _, project in split if project}
+
+
+def remove_projects(wanted: Callable[[str], bool]) -> None:
+    for container, project in compose_projects().items():
+        if wanted(project):
+            docker("rm", "--force", "--volumes", container)
+
+
+def attached_to(network: str) -> list[str]:
+    found = docker("network", "inspect", network, "--format", "{{json .Containers}}")
+    return list(json.loads(found) or {})
+
+
 def remove_network(network: str) -> None:
-    """With every container still on it, which only a killed run leaves there."""
-    attached = docker("network", "inspect", network, "--format", "{{json .Containers}}")
-    for container in json.loads(attached) or {}:
-        docker("rm", "--force", "--volumes", container)
+    """With the compose projects still on it, which only a killed run leaves there.
+
+    A whole project goes: the computer of a task shares the network of another of its
+    containers and is not listed here. What is of no project is only disconnected.
+    """
+    projects = compose_projects()
+    on_it = {projects[c] for c in attached_to(network) if c in projects}
+    remove_projects(on_it.__contains__)
+    for container in attached_to(network):
+        docker("network", "disconnect", "--force", network, container)
     docker("network", "rm", network)
 
 
 def remove_compose(trials: Iterable[str]) -> None:
-    """Removes the networks that Harbor's compose projects of the trials left."""
+    """Removes what Harbor's compose projects of the trials left."""
+    prefixes = tuple(f"{trial.lower()}__" for trial in trials)
+    if not prefixes:
+        return
+    remove_projects(lambda project: project.startswith(prefixes))
     listed = docker(
         "network",
         "ls",
         "--format",
         '{{.ID}} {{.Label "com.docker.compose.project"}}',
     )
-    prefixes = tuple(f"{trial.lower()}__" for trial in trials)
     for line in listed.splitlines():
         network, _, project = line.partition(" ")
-        if prefixes and project.startswith(prefixes):
+        if project.startswith(prefixes):
             remove_network(network)
 
 
@@ -98,6 +133,8 @@ class DockerGate:
     upstream: str
     # An existing network by which the gate goes out; one of its own when not given.
     outside: str | None = None
+    # A running container that serves packages, for the tasks that get them.
+    mirror: str | None = None
 
     def __post_init__(self) -> None:
         self.name = f"adam-bench-{short(str(self.ledger_path.resolve()))}"
@@ -125,6 +162,8 @@ class DockerGate:
             ) from error
         # Short, as the path of a unix socket has to be.
         self.control = Path(tempfile.mkdtemp(prefix="adam-gate-"))
+        # The runner's authority, which the gate's container does not see.
+        self.secret = Path(tempfile.mkdtemp(prefix="adam-ca-"))
         try:
             self.sweep()
             self.begin(folder)
@@ -138,6 +177,7 @@ class DockerGate:
             self.sweep()
         finally:
             shutil.rmtree(self.control, ignore_errors=True)
+            shutil.rmtree(self.secret, ignore_errors=True)
             self.lock.close()
 
     def sweep(self) -> None:
@@ -161,6 +201,8 @@ class DockerGate:
         words += ["--network", outside, "--user", f"{os.getuid()}:{os.getgid()}"]
         words += ["--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
         words += ["--read-only", "--workdir", "/app"]
+        # The gate answers on both of its networks and passes nothing between them.
+        words += ["--sysctl", "net.ipv4.ip_forward=0"]
         for source, target, options in mounts:
             words += ["--mount", f"type=bind,src={source},dst={target}{options}"]
         words += [IMAGE, "python", "-B", "-m", "runner.gate_service"]
@@ -168,6 +210,21 @@ class DockerGate:
         words += ["--total-limit", repr(float(self.total_limit_usd))]
         docker(*words)
         self.wait()
+        self.serve_tls(outside)
+
+    def serve_tls(self, outside: str) -> None:
+        """Has the gate listen over TLS too, for Adam's brain, which takes no other."""
+        address = docker(
+            "inspect",
+            self.container,
+            "--format",
+            f'{{{{(index .NetworkSettings.Networks "{outside}").IPAddress}}}}',
+        )
+        self.authority = Authority.make(self.secret)
+        certificate, key = self.control / "gate.pem", self.control / "gate.key"
+        self.authority.issue(address, certificate, key)
+        self.ask(do="listen_tls", cert=certificate.name, key=key.name)
+        self.tls_url = f"https://{address}:{TLS_PORT}"
 
     def wait(self) -> None:
         until = time.monotonic() + STARTS_WITHIN
@@ -225,12 +282,16 @@ class DockerGate:
         return Usd(float(str(self.ask(do="total")["cost_usd"])))
 
     @contextmanager
-    def network(self, run: str) -> Iterator[str]:
+    def network(self, run: str, mirror: bool = False) -> Iterator[str]:
         """A network for one run, with the gate on it, for as long as the run lasts."""
         network = f"{self.name}-{short(run)}"
         docker("network", "create", *ISOLATED, "--label", self.label, network)
         try:
             docker("network", "connect", "--alias", "gate", network, self.container)
+            if mirror:
+                if self.mirror is None:
+                    raise RunnerError(f"{run}: there is no package mirror")
+                docker("network", "connect", "--alias", "mirror", network, self.mirror)
             yield network
         finally:
             docker("network", "disconnect", "--force", network, self.container)

@@ -12,6 +12,9 @@ pub const PING_EVERY_NS: i64 = 2 * SECOND;
 pub const LOST_AFTER_NS: i64 = 8 * SECOND;
 /// A plugin says Hello within this time of its start.
 pub const HELLO_WITHIN_NS: i64 = 10 * SECOND;
+/// A launcher that has not said `PluginStarted` has this long for the start: it starts one plugin
+/// at a time, so one may wait for those before it.
+pub const START_WITHIN_NS: i64 = 120 * SECOND;
 /// A plugin answers a halt or a release within this time.
 pub const HALT_WITHIN_NS: i64 = 3 * SECOND;
 /// The core asks the launcher what runs this often.
@@ -48,7 +51,12 @@ enum State {
     /// Not running. Started at `from_ns` or later.
     Down { from_ns: i64 },
     /// Asked of the launcher, and no Hello yet.
-    Starting { instance: String, since_ns: i64 },
+    Starting {
+        instance: String,
+        since_ns: i64,
+        /// The launcher said that it runs, at `since_ns`.
+        started: bool,
+    },
     Running {
         instance: String,
         since_ns: i64,
@@ -79,6 +87,8 @@ pub struct Plugin {
     prefix: String,
     starts: u64,
     pings: u64,
+    /// The newest Ping that was answered.
+    ponged: u64,
     failures: u32,
     state: State,
 }
@@ -90,6 +100,7 @@ impl Plugin {
             prefix: prefix.into(),
             starts: 0,
             pings: 0,
+            ponged: 0,
             failures: 0,
             state: State::Down { from_ns: i64::MIN },
         }
@@ -124,10 +135,21 @@ impl Plugin {
                 self.state = State::Starting {
                     instance: instance.clone(),
                     since_ns: now_ns,
+                    started: false,
                 };
                 Some(Do::Start { instance })
             }
-            State::Starting { since_ns, .. } if now_ns - *since_ns >= HELLO_WITHIN_NS => self.end(),
+            State::Starting {
+                since_ns, started, ..
+            } if now_ns - *since_ns
+                >= if *started {
+                    HELLO_WITHIN_NS
+                } else {
+                    START_WITHIN_NS
+                } =>
+            {
+                self.end()
+            }
             State::Running { pong_ns, halt, .. }
                 if now_ns - *pong_ns >= LOST_AFTER_NS
                     || halt.is_some_and(|halt| now_ns >= halt.by_ns) =>
@@ -159,6 +181,21 @@ impl Plugin {
         Some(Do::End { instance })
     }
 
+    /// The launcher says that this start runs: the time for its Hello begins.
+    pub fn started(&mut self, instance: &str, now_ns: i64) {
+        if let State::Starting {
+            instance: of,
+            since_ns,
+            started,
+        } = &mut self.state
+            && of == instance
+            && !*started
+        {
+            *since_ns = now_ns;
+            *started = true;
+        }
+    }
+
     /// The plugin said Hello. Says whether that was awaited.
     pub fn hello(&mut self, now_ns: i64) -> bool {
         let State::Starting { instance, .. } = &self.state else {
@@ -174,11 +211,14 @@ impl Plugin {
         true
     }
 
-    /// The plugin answered a Ping. A Pong of a Ping that was never sent counts for nothing.
+    /// The plugin answered a Ping. A Pong of a Ping that was never sent counts for nothing, nor
+    /// does one that was counted or is older than one that was.
     pub fn pong(&mut self, number: u64, now_ns: i64) {
         if let State::Running { pong_ns, .. } = &mut self.state
-            && (1..=self.pings).contains(&number)
+            && number > self.ponged
+            && number <= self.pings
         {
+            self.ponged = number;
             *pong_ns = now_ns;
         }
     }

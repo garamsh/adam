@@ -24,11 +24,10 @@ type part string
 const (
 	bodyServer part = "the core's server of the Body contract (adam#3)"
 	actionWay  part = "the core's way for actions (adam#3)"
-	baseURL    part = "the brain's setting base_url (adam#5)"
 )
 
 // missing holds what is not there. The pull request that brings a part takes it out of here.
-var missing = map[part]bool{bodyServer: true, actionWay: true, baseURL: true}
+var missing = map[part]bool{bodyServer: true, actionWay: true}
 
 // allVariable makes every scenario run, to see how far the parts of a branch get.
 const allVariable = "ADAM_BOT_ALL"
@@ -50,7 +49,12 @@ func needs(t *testing.T, parts ...part) {
 // scenario is a running bot, once every part that a task needs is there.
 func scenario(t *testing.T, change func(spec map[string]any)) *bot {
 	t.Helper()
-	needs(t, bodyServer, actionWay, baseURL)
+	scenariosAsked.Add(1)
+	needs(t, bodyServer, actionWay)
+	if os.Getenv(caVariable) == "" {
+		t.Skip(noCA)
+	}
+	scenariosRan.Add(1)
 	b := newBot(t, change)
 	b.start()
 	b.wait("the body takes what is said", func() bool {

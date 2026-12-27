@@ -1,0 +1,238 @@
+//! What the body's spec says for the plugin, all of it texts:
+//!
+//! - `url`, `namespace`, `sandbox`: the node API and the computer on it, needed.
+//! - `secret`: the name of the box's secret that holds the token. Or `token_file`: a file with a
+//!   token, for where no gateway puts one in. Exactly one of the two.
+//! - `ca_file`: the authority of the node API's certificate, in place of the machine's. Behind a
+//!   gateway it is the gateway that needs it.
+//! - `folder`: where commands start, in place of where an `exec` starts, and the folder that `files`
+//!   stays in.
+//! - `state`: where the memory of past actions is, `.adam` in the folder unless it is said.
+
+use std::io;
+use std::path::PathBuf;
+
+use adam_contract::plugin::v1alpha1::StartInfo;
+
+use crate::api::Endpoint;
+use crate::computer::Settings;
+
+const NAMES: [&str; 8] = [
+    "url",
+    "namespace",
+    "sandbox",
+    "secret",
+    "token_file",
+    "ca_file",
+    "folder",
+    "state",
+];
+
+/// Why the settings name no computer.
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsError {
+    /// A setting that the plugin needs is not there.
+    #[error("the setting `{0}` is needed")]
+    Missing(&'static str),
+    /// A setting that the plugin does not know.
+    #[error("there is no setting `{0}`")]
+    Unknown(String),
+    /// A setting that is not a text.
+    #[error("the setting `{0}` is not a text")]
+    NotText(String),
+    /// Not exactly one of `secret` and `token_file`.
+    #[error("one of the settings `secret` and `token_file` is needed, not both")]
+    Token,
+    /// `secret` names no secret of the plugin's box.
+    #[error("the box has no secret `{0}`")]
+    Secret(String),
+    /// `secret` where no gateway puts the token in its place.
+    #[error("the setting `secret` needs a gateway, and the box has none")]
+    Gateway,
+    /// A token that would cross a network in the clear.
+    #[error("a `token_file` goes only to an `https` url, or to this machine")]
+    Open,
+    /// A file that a setting names cannot be read.
+    #[error("the file of the setting `{0}` cannot be read: {1}")]
+    File(&'static str, io::Error),
+}
+
+/// Whether a token sent to `url` is seen by no one on the way: over TLS, or not leaving the machine.
+/// An address that is none is refused by who uses it.
+fn private(url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(url) else {
+        return true;
+    };
+    let host = url.host_str().unwrap_or_default();
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    url.scheme() != "http"
+        || host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|a| a.is_loopback())
+}
+
+/// The computer the spec names.
+pub(super) fn read(info: &StartInfo) -> Result<Settings, SettingsError> {
+    let fields = info.settings.iter().flat_map(|settings| &settings.fields);
+    let mut texts = std::collections::HashMap::new();
+    for (name, value) in fields {
+        let name = NAMES
+            .iter()
+            .find(|known| *known == name)
+            .ok_or_else(|| SettingsError::Unknown(name.clone()))?;
+        match &value.kind {
+            Some(prost_types::value::Kind::StringValue(text)) => texts.insert(*name, text.clone()),
+            _ => return Err(SettingsError::NotText((*name).to_owned())),
+        };
+    }
+    let mut take = |name: &'static str| texts.remove(name);
+    let url = take("url").ok_or(SettingsError::Missing("url"))?;
+    let namespace = take("namespace").ok_or(SettingsError::Missing("namespace"))?;
+    let name = take("sandbox").ok_or(SettingsError::Missing("sandbox"))?;
+    let gateway = info
+        .endpoints
+        .iter()
+        .find(|endpoint| endpoint.name == "gateway")
+        .map(|endpoint| PathBuf::from(&endpoint.path));
+    let file = take("token_file");
+    let token = match (take("secret"), file.as_ref()) {
+        // The placeholder is not secret: sluice puts the token in its place.
+        // Without a gateway nothing puts it in.
+        (Some(_), None) if gateway.is_none() => return Err(SettingsError::Gateway),
+        (Some(secret), None) => info
+            .secrets
+            .iter()
+            .find(|known| known.name == secret)
+            .map(|known| known.placeholder.clone())
+            .ok_or(SettingsError::Secret(secret))?,
+        (None, Some(file)) => std::fs::read_to_string(file)
+            .map_err(|error| SettingsError::File("token_file", error))?
+            .trim()
+            .to_owned(),
+        _ => return Err(SettingsError::Token),
+    };
+    if file.is_some() && gateway.is_none() && !private(&url) {
+        return Err(SettingsError::Open);
+    }
+    let ca_pem = take("ca_file")
+        .map(std::fs::read)
+        .transpose()
+        .map_err(|error| SettingsError::File("ca_file", error))?;
+    Ok(Settings {
+        endpoint: Endpoint {
+            url,
+            namespace,
+            name,
+            token,
+            ca_pem,
+            token_file: file.map(PathBuf::from),
+            gateway,
+        },
+        folder: take("folder"),
+        state: take("state"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use adam_contract::core::v1alpha1::Secret;
+    use prost_types::{Struct, Value, value::Kind};
+
+    use super::*;
+
+    fn info(settings: &[(&str, &str)]) -> StartInfo {
+        let fields = settings.iter().map(|(name, text)| {
+            let kind = Some(Kind::StringValue((*text).to_owned()));
+            ((*name).to_owned(), Value { kind })
+        });
+        StartInfo {
+            plugin: "mica".to_owned(),
+            endpoints: vec![adam_contract::plugin::v1alpha1::Endpoint {
+                name: "gateway".to_owned(),
+                path: "/run/gateway.sock".to_owned(),
+            }],
+            settings: Some(Struct {
+                fields: fields.collect(),
+            }),
+            secrets: vec![Secret {
+                name: "node".to_owned(),
+                placeholder: "placeholder-of-the-node".to_owned(),
+                ..Secret::default()
+            }],
+            ..StartInfo::default()
+        }
+    }
+
+    const COMPUTER: [(&str, &str); 3] = [
+        ("url", "https://node:7443"),
+        ("namespace", "team"),
+        ("sandbox", "computer"),
+    ];
+
+    fn with(more: &[(&'static str, &'static str)]) -> Result<Settings, SettingsError> {
+        read(&info(&[&COMPUTER[..], more].concat()))
+    }
+
+    #[test]
+    fn a_token_file_is_not_sent_over_an_address_anyone_can_read() {
+        let file = format!("{}/Cargo.toml", env!("CARGO_MANIFEST_DIR"));
+        let mut info = info(&[
+            ("url", "http://node:7443"),
+            ("namespace", "n"),
+            ("sandbox", "s"),
+            ("token_file", &file),
+        ]);
+        info.endpoints.clear();
+
+        assert!(matches!(read(&info), Err(SettingsError::Open)));
+    }
+
+    #[test]
+    fn what_is_sent_as_the_token_of_a_secret_is_its_placeholder() {
+        let settings = with(&[("secret", "node")]).expect("settings");
+        assert_eq!(settings.endpoint.token, "placeholder-of-the-node");
+        assert!(settings.folder.is_none() && settings.state.is_none());
+    }
+
+    #[test]
+    fn a_secret_that_the_box_lacks_is_refused() {
+        assert!(matches!(
+            with(&[("secret", "other")]),
+            Err(SettingsError::Secret(name)) if name == "other"
+        ));
+    }
+
+    #[test]
+    fn exactly_one_source_of_the_token_is_needed() {
+        assert!(matches!(with(&[]), Err(SettingsError::Token)));
+        assert!(matches!(
+            with(&[("secret", "node"), ("token_file", "token")]),
+            Err(SettingsError::Token)
+        ));
+    }
+
+    #[test]
+    fn a_secret_without_a_gateway_is_refused() {
+        let mut info = info(&[&COMPUTER[..], &[("secret", "node")]].concat());
+        info.endpoints.clear();
+        assert!(matches!(read(&info), Err(SettingsError::Gateway)));
+    }
+
+    #[test]
+    fn a_token_file_does_not_cross_a_network_in_the_clear() {
+        assert!(private("https://node:7443"));
+        assert!(private("http://127.0.0.1:7443"));
+        assert!(private("http://[::1]:7443"));
+        assert!(!private("http://node:7443"));
+        assert!(!private("http://10.0.0.1:7443"));
+    }
+
+    #[test]
+    fn a_setting_it_does_not_know_is_refused() {
+        assert!(matches!(
+            with(&[("secret", "node"), ("fodler", "/workspace")]),
+            Err(SettingsError::Unknown(name)) if name == "fodler"
+        ));
+    }
+}

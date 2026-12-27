@@ -1,14 +1,16 @@
 //! A brain: what it starts from, what it is told, and the writes of its state.
 
-use adam_contract::body::v1alpha1::{InputTaken, event::Data};
+use adam_contract::body::v1alpha1::{ActionLearned, InputTaken, event::Data};
 use adam_contract::core::v1alpha1::{Device, KindVersion};
 use adam_contract::plugin::v1alpha1::{
     ActionEnd, ActionState, BodyState, BrainStart, CaughtUp, DeviceList, NotStarted, Role,
     StatePart, StateRecord, StateRefusal, StateRefused, StateSnapshot, StateStored, StateWrite,
-    action_state, core_to_plugin, state_refused, state_stored, state_write,
+    action_state, core_to_plugin, input::What, state_refused, state_stored, state_write,
 };
 use bytes::{Bytes, BytesMut};
+use std::collections::BTreeSet;
 
+use super::session::Session;
 use super::{Core, to_plugin};
 use crate::journal::actions::Ending;
 use crate::journal::brains;
@@ -34,6 +36,13 @@ pub(super) struct Brain {
     started: bool,
 }
 
+impl Brain {
+    /// Whether it had been started, which it has not been from now on.
+    pub(super) fn take_started(&mut self) -> bool {
+        std::mem::take(&mut self.started)
+    }
+}
+
 /// The parts of a state.
 fn parts(content: &Bytes) -> impl Iterator<Item = StatePart> {
     let count = content.len().div_ceil(PART).max(1);
@@ -55,7 +64,7 @@ fn action_end(ending: Ending) -> core_to_plugin::Message {
 
 impl Core {
     /// Tells a plugin that is a brain something, after all that it was told before.
-    fn tell_brain(&self, name: &str, message: core_to_plugin::Message) {
+    pub(super) fn tell_brain(&self, name: &str, message: core_to_plugin::Message) {
         if let Some(session) = self
             .plugins
             .get(name)
@@ -66,6 +75,12 @@ impl Core {
         }
     }
 
+    /// The session of a brain that has been told all that was kept.
+    pub(super) fn caught_up_session(&self, name: &str) -> Option<&Session> {
+        let slot = self.plugins.get(name).filter(|slot| slot.brain.started)?;
+        slot.session.as_ref()
+    }
+
     /// The brains that have been told all that was kept, and so are told what changes.
     fn started_brains(&self) -> Vec<String> {
         self.plugins
@@ -74,6 +89,13 @@ impl Core {
             .filter(|(_, slot)| slot.session.is_some())
             .map(|(name, _)| name.clone())
             .collect()
+    }
+
+    /// Whether the brain was told of a device of this number.
+    pub(super) fn brain_has(&self, name: &str, number: u64) -> bool {
+        self.plugins
+            .get(name)
+            .is_some_and(|slot| slot.brain.devices.iter().any(|held| held.number == number))
     }
 
     /// Sends what was kept for a brain that said hello, in the order of the contract.
@@ -91,6 +113,8 @@ impl Core {
             }
         };
         let devices = self.registry.devices_of(name, &kinds);
+        let numbers = devices.iter().map(|device| device.number).collect();
+        let events = self.latest_of(&numbers);
         if let Some(slot) = self.plugins.get_mut(name) {
             slot.brain.kinds = kinds;
             slot.brain.devices = devices.clone();
@@ -128,6 +152,9 @@ impl Core {
             name,
             core_to_plugin::Message::DeviceList(DeviceList { devices }),
         );
+        for event in events {
+            self.tell_brain(name, core_to_plugin::Message::StreamEvent(event));
+        }
         for input in kept.inputs {
             self.tell_brain(name, core_to_plugin::Message::Input(input));
         }
@@ -166,6 +193,12 @@ impl Core {
     pub(super) fn deliver(&mut self, effects: Effects) {
         let brains = self.started_brains();
         for BrainInput { brain, input } in effects.inputs {
+            if let Some(What::LateAnswer(answer)) = &input.what {
+                let learned = ActionLearned {
+                    answer: Some(answer.clone()),
+                };
+                self.action_learned(&brain, learned);
+            }
             let taken = InputTaken {
                 brain: brain.clone(),
                 input: Some(input.clone()),
@@ -175,12 +208,26 @@ impl Core {
                 self.tell_brain(&brain, core_to_plugin::Message::Input(input));
             }
         }
-        for ending in effects.ends {
-            if brains.contains(&ending.brain) {
-                let brain = ending.brain.clone();
-                self.tell_brain(&brain, action_end(ending));
+        for started in effects.started {
+            if brains.contains(&started.brain) {
+                let state = ActionState {
+                    repeat_key: started.key.as_str().to_owned(),
+                    state: Some(action_state::State::Running(started.running)),
+                };
+                self.tell_brain(&started.brain, core_to_plugin::Message::ActionState(state));
             }
         }
+        for ending in effects.ends {
+            self.action_ended(&ending.brain, &ending.key, &ending.end);
+            if brains.contains(&ending.brain)
+                && let Some(session) = self.session_of(&ending.brain)
+            {
+                // The output that still waits goes before the end.
+                let stream = ending.key.as_str().to_owned();
+                session.send_after(&stream, to_plugin(action_end(ending)));
+            }
+        }
+        self.send_stops(effects.stops);
         for unstarted in effects.not_started {
             if brains.contains(&unstarted.brain) {
                 let state = ActionState {
@@ -239,8 +286,22 @@ impl Core {
                 brains::StateWrite::Snapshot { up_to, content }
             }
         };
+        // Whose they are is known only before the write drops them.
+        let units: BTreeSet<String> = match &write {
+            brains::StateWrite::Record { settled_keys, .. } => settled_keys
+                .iter()
+                .filter_map(|key| self.journal.of_key(key).ok().flatten())
+                .map(|(unit, _)| unit)
+                .collect(),
+            brains::StateWrite::Snapshot { .. } => BTreeSet::new(),
+        };
         let answer = match self.journal.write_state(name, &write) {
-            Ok(brains::Stored::Yes) => stored(what),
+            Ok(brains::Stored::Yes) => {
+                for unit in units {
+                    self.send_forget(&unit);
+                }
+                stored(what)
+            }
             Ok(brains::Stored::WrongNumber) => refused(
                 what,
                 StateRefusal::Number,

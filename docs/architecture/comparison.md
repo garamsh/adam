@@ -11,6 +11,7 @@ This is the accepted design of Adam. [Order](order.md#the-steps) says when the c
 - What counts as right
 - What is measured
 - The same conditions
+- What a container does not show
 - The order of the runs
 - The rule
 - What the smaller comparison gives up
@@ -66,9 +67,10 @@ Fifteen more tasks, at least one of each kind, are for practice. The brain's pro
 | Cost ratio of a task | the mean cost of Adam's runs of the task / the mean cost of Claude Code's. Failed runs are in it, with all they spent; one stopped at a limit counts what it had spent by then |
 | Cost ratio over all tasks | the geometric mean of the ratios, so that no dear task outweighs the others. A ratio below 0.25 counts as 0.25 and one above 4 as 4, so that one very cheap failure does not pull it down |
 | Cost for each task done | the cost of all runs, failed ones too / the number of right runs |
-| Time | from the instruction to the agent's last answer; for each task the middle value of its runs |
+| Time, for reference only | from the instruction to the agent's last answer; for each task the middle value of its runs. Reported for each agent, the middle of the tasks, and as the middle of the tasks' ratios |
 | To explain a difference | model calls, tokens of each sort, share read from the cache, summaries, retries, tool errors |
 
+- **No rule reads the time**, since the runs are timed on a PC that does other work too. A run stopped at its time limit is still a failure.
 - **Cost comes from tokens and one price table**, OpenRouter's public one of the day, the same for both agents. It is worked out call by call, because a [long request costs more for each token](evidence/comparison-size.md#the-model-and-its-price). The tokens are the sorts the API reports: input, written to the cache, read from it, and output. Writing for an hour costs more than writing for five minutes, so both agents write for five minutes only. Every call counts, also a helper model's.
 - **Both run with an API key, never with a subscription login.** Each agent has a key of its own, and the sum is checked against the provider's usage report. A gap above 2% is explained before the result counts.
 - A failed run that gave up early is cheap, and would make an agent look cheap in the first two. Cost for each task done catches that, so there is a rule for both.
@@ -78,18 +80,29 @@ Fifteen more tasks, at least one of each kind, are for practice. The brain's pro
 
 ## The same conditions
 
-- **Model:** Claude Haiku 5.5, called through OpenRouter. The same exact model id with its date, effort, largest answer and window. No other model as a fallback, no fast mode, and every model setting of Claude Code, its helpers' too, names the same one.
+- **Model:** Claude Haiku 5.5, called through OpenRouter. The same exact model id with its date, medium effort, answers of at most 32,000 tokens and a window of 200,000. No other model as a fallback, no fast mode, and every model setting of Claude Code, its helpers' too, names the same one.
 - **Provider:** OpenRouter may send a request to any of several providers, so every request of both agents carries the same limit: Anthropic only, with no other to fall back on. Adam's brain sends it itself, and Claude Code by [a setting that adds fields to its requests](evidence/comparison-size.md#the-model-and-its-price). If that does not work, the same limit is put on each of the two keys of the comparison.
 - **Claude Code** as a bot runs it: one exact version, in a clean home, its usual tools and prompt, without a person's settings, memory or plugins. Updates are off. It runs with `claude -p` in the mode `bypassPermissions`, as a user who is not root, so that it never waits for a yes. Adam has no approval by default, so neither is asked.
 - **Adam:** one commit of this repository, with the LLM brain and the MICA connection.
-- **Place:** a new MICA computer for each run, from the same image, with the same CPU, memory and disk. Memory has a guaranteed amount and a hard limit three times as high.
-- **Where each runs:** Claude Code inside the computer, Adam's brain outside, as each will be used. The key is in no computer: the door puts Claude Code's in ([engines](plugins.md#engines-that-act-by-themselves)).
+- **Place:** a new container for each run, on one PC, from the image of the task, the same for both. Both have the task's CPU and memory as a hard limit, no guaranteed amount of memory and no limit on the disk, and the same network. [What a container does not show](#what-a-container-does-not-show) is published with the result.
+- **Where each runs:** Claude Code inside the container, Adam's body outside it, as each will be used. Adam's MICA connection reaches the container through a door that the runner serves on the PC: it does the calls of MICA's node API with `docker exec`, as the user that Claude Code runs as, and no container gets the Docker socket. Neither agent and no container of a task holds the model's key: the runner's gate, the only way to the model, adds it.
 - **Network:** none but the way to the model, for both agents, with web search and fetching off: what a task depends on is in its image, only a task whose work includes getting packages says in its task file that the package mirror is on, from which the version that holds the answer cannot be got, and a task that retraces a public project's fix or feature never has the mirror.
 - **Text:** the same instruction, word for word, and the same file of house rules.
 - **Limits:** the same for both on each task. Time: that of the [task](#the-tasks). Cost: ten times the middle cost of Claude Code's [pilot](#the-order-of-the-runs) runs, and 2 US dollars for long work, whose requests grow past the size at which [each token costs five times as much](evidence/comparison-size.md#what-a-run-of-long-work-may-cost).
 - **Killing and starting again**, for the tasks of that kind: the agent's own processes get `SIGKILL` once, at the moment a mark appears that the task fixes, such as the first run of its test command. If the mark has not appeared at a third of the time limit, they get it then. Commands the agent had started are left alone. After 10 s the agent is started again, with no new instruction: Claude Code with `--resume`, the id of its session and `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1`, Adam by starting its body.
 - **Order:** the two agents run a task as a pair, one right after the other or together, on the same machine, in random order. At most four runs at once on a machine. More machines of the same kind may share the work.
 - **Blocks begin at different times of the day:** each at least 6 hours after the one before began, and its clock time at least 3 hours from that of every earlier one. A block of 240 runs takes about 10 hours, so four of them begin at 0, 10, 20 and 6 o'clock and nobody waits. With more machines a block is shorter, and the wait is then the price for not measuring one hour only. There is no least number of days.
+
+## What a container does not show
+
+The comparison measures Adam's brain, core and MICA connection, not a MICA computer:
+
+- **The kernel is the PC's**, shared by every run and by the PC's other work, and no virtual machine stands around a run.
+- **Memory is not MICA's.** A MICA computer has a guaranteed amount and a hard limit three times as high; here the task's memory is the hard limit and nothing is guaranteed.
+- **The disk has no limit**, so no run fills it.
+- **Adam's body is outside the task's limits.** Claude Code's processes share the task's CPU and memory with the commands they start; Adam's body uses the PC's, and only the commands it runs are under the limits.
+- **The door is not MICA's node.** Its limits, delays and faults, a computer that sleeps, moves or is lost, and its network rules are not met. The [suites](computers.md#the-mica-connection) and the stability tests cover the connection.
+- **Time is that of a shared PC.** What else runs on it can slow a run.
 
 ## The order of the runs
 
@@ -151,10 +164,9 @@ Adam may become the default, and the bots may move, when all of these hold. The 
 | Cost ratio over all tasks | at most 1.10 | "about the same", not ruled by a few dear tasks |
 | Bound of the cost ratio | the upper bound of the ratio over all tasks is below 1.20; 99.7% at each look | with few runs a dear Adam can look cheap by luck. This bound pays for that and for looking four times |
 | Cost for each task done | at most 1.10 | what is really paid |
-| Time | the middle of the tasks' time ratios is at most 1.5 | nobody waits at a bot's elbow, but twice as slow would be noticed |
 | Stability | every [stability test](failure.md#what-has-to-pass) passes | a lost piece of work is worse than a slow one. They need no run of the comparison, so the judge begins none without them |
 
-A pass needs every part at the same look. Early stops look at success and cost only; a weak kind, a slow Adam or a kind cut off by the limits goes on, and fails at the last look. The cost rules hold always, whatever the pilot shows.
+A pass needs every part at the same look. Early stops look at success and cost only; a weak kind or a kind cut off by the limits goes on, and fails at the last look. The cost rules hold always, whatever the pilot shows.
 
 How often all of it is passed at the first attempt, and after how many of the 960 runs it is decided, by the [simulation](evidence/comparison-size.md#the-chosen-design), which uses the code that judges:
 
@@ -231,12 +243,14 @@ The design before this one always made 960 runs in one go, after 120 of Claude C
 
 - [ADR 0017](adr/0017-the-first-version-runs-the-cluster-bots-on-commands-and-files.md): a comparison before the move, and why stability blocks and speed does not.
 - Claude Code is the measure because the bots run on it now.
+- A new MICA computer for each run was rejected: both agents work in the same kind of container on one PC, which needs no cluster, and [what that leaves out](#what-a-container-does-not-show) is the computer and not the agents.
 - Public results of other people were rejected as a basis: they measure another place, version and limit, and the place alone can shift a score by [6 points](evidence/brain-methods.md#comparing-agents).
 - One look after 960 runs was rejected: most comparisons are clear long before. A single look after 240 or 480 runs was rejected too: an Adam that is as good would fail too often.
 - 120 tasks with half as many runs of each were rejected for now: they gain most when the agents differ much from task to task, which is not known, and 60 more tasks would have to be made. The first main run shows the spread.
 - At least three days for the main run were rejected: the two runs of a pair share their hour, so what an hour does to both alike falls out of the difference. For what it does to one of them only, blocks begin at different times of the day.
 - Student's t without a correction was rejected: an Adam that loses some tasks whole passed it too often. Johnson's formula was rejected for Hall's: it corrects as much, but with few lost tasks a better Adam can score lower by it.
 - Runs of Claude Code alone before the main run were rejected: 120 runs that are not in the result. Its runs in the first block show whether the tasks are too easy or too hard.
+- A rule that the middle of the tasks' time ratios is at most 1.5 was rejected: the runs are timed on a PC that does other work too, so the ratio says as much about that work as about the agents. It is reported for reference.
 - Limits from a person's guess of the time were rejected: a person's time says little about an agent's. The cost limit does come from the pilot, whose tasks are others; that is why it is ten times the middle and not three.
 - One cost limit for all tasks was rejected: long work would be cut off for both agents, and two agents that both fail look alike.
 - One cost rule alone was rejected. The sum of all costs over the right runs can hide, behind a few dear tasks, that most tasks cost more; the ratio over all tasks can be made to look good by cheap failures.
@@ -247,7 +261,6 @@ The design before this one always made 960 runs in one go, after 120 of Claude C
 
 ## Open questions
 
-- Whether Harbor runs a MICA computer as its environment and lets Adam work from outside: tried first in [step 4](order.md#the-steps). If not, a small runner of our own reads the same task folders.
 - What the main run costs: the pilot.
 - How far the agents lie apart from task to task, which the simulation guesses: the first main run. The rule is not changed by it within that comparison.
 - Whether the limit to one provider reaches every request of Claude Code: tried before the commit that fixes everything. The setting [leaves out some requests outside the conversation](evidence/comparison-size.md#the-model-and-its-price).

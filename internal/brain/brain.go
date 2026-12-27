@@ -10,6 +10,12 @@ import (
 var (
 	// ErrModelNotListed is returned for a model that the spec does not list. No request is made.
 	ErrModelNotListed = errors.New("the spec does not list the model")
+	// ErrModelNotPriced is returned where the spec limits the cost and gives the model no price: the
+	// limit would never be reached. No request is made.
+	ErrModelNotPriced = errors.New("the spec limits the cost and gives the model no price")
+	// ErrGatewayRefused is returned by the connection to a model's API when the box's gateway does not
+	// let it be made.
+	ErrGatewayRefused = errors.New("the box's gateway refused the address")
 	// ErrDamagedLog is returned for a log that is damaged before its last record.
 	ErrDamagedLog = errors.New("the log is damaged")
 	// ErrStateRefused is returned when the core refuses a write for a fault of the brain.

@@ -1,7 +1,9 @@
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
@@ -10,7 +12,7 @@ from unittest import mock
 
 from runner import RunnerError, binary, pilot
 from runner import __main__ as main
-from runner.execute import Executor
+from runner.execute import Executor, Task
 from runner.gate import Gate, Upstream
 from runner.ledger import Ledger, RunName
 from runner.prices import HAIKU_5_5, Usd
@@ -83,6 +85,60 @@ class MainTest(unittest.TestCase):
 
         with self.assertRaisesRegex(RunnerError, "--out .*first"):
             self.pilot("second")
+
+    def test_sigterm_lets_what_was_made_be_removed(self) -> None:
+        for number in (signal.SIGTERM, signal.SIGINT):
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
+        removed = []
+
+        def killed(_: object) -> None:
+            try:
+                os.kill(os.getpid(), signal.SIGTERM)
+                time.sleep(10)
+            finally:
+                removed.append(True)
+
+        words = ["pilot", "--out", "o", "--key-file", "k", "--claude-code", "1.0.0"]
+        arguments = main.parse_arguments(words)
+        with (
+            mock.patch.object(main, "parse_arguments", return_value=arguments),
+            mock.patch.object(main, "run_pilot", killed),
+            redirect_stderr(StringIO()),
+        ):
+            ended = main.main()
+
+        self.assertEqual((ended, removed), (130, [True]))
+
+    def test_a_task_that_needs_the_mirror_stops_a_runner_without_one(self) -> None:
+        folder = self.folder / "a-task"
+        folder.mkdir()
+        (folder / "task.toml").write_text("[metadata]\nmirror = true\n")
+        words = ["pilot", "--out", "o", "--key-file", "k", "--claude-code", "1.0.0"]
+        tasks = {"a-task": Task(folder, 60, Usd(1))}
+
+        with self.assertRaisesRegex(RunnerError, "--mirror is needed by a-task"):
+            main.need_mirror(main.parse_arguments(words), tasks)
+
+        main.need_mirror(main.parse_arguments([*words, "--mirror", "m"]), tasks)
+
+    def test_adam_is_given_with_the_commit_it_is_built_from(self) -> None:
+        words = ["pilot", "--out", "o", "--key-file", "k", "--claude-code", "1.0.0"]
+        for half in (["--adam", "a"], ["--adam-version", "b"]):
+            with (
+                self.subTest(half=half),
+                mock.patch.object(main, "kinds_in", return_value={}),
+                self.assertRaisesRegex(RunnerError, "go together"),
+            ):
+                main.run_pilot(main.parse_arguments([*words, *half]))
+
+    def test_the_runner_holds_while_the_command_succeeds(self) -> None:
+        flag = self.folder / "wanted"
+        held = main.held_by(f"test -e '{flag}'")
+
+        self.assertFalse(held())
+        flag.touch()
+        self.assertTrue(held())
+        self.assertFalse(main.held_by(None)())
 
     def test_a_budget_that_does_not_limit_is_refused(self) -> None:
         words = ["block", "--out", "o", "--key-file", "k", "--plan", "p"]

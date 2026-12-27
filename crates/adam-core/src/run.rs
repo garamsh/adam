@@ -4,11 +4,15 @@
 //! One task owns all of it. What comes from a socket reaches it as an [`Event`], and what it writes
 //! goes into a queue, so it never waits for another program.
 
+mod actions;
 mod brain;
 mod calls;
 mod launcher;
+mod role;
+mod say;
 mod session;
 mod spec;
+mod streams;
 mod units;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,7 +22,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 use std::pin::pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use adam_contract::body::v1alpha1::{BrainState, PluginState, SpecChanged, event::Data};
 use adam_contract::kind::PackageError;
@@ -34,17 +38,20 @@ use adam_sdk::session::CONTRACT;
 use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, MissedTickBehavior};
 
-use crate::devices::Registry;
+use crate::devices::{self, Registry};
 use crate::host;
 use crate::journal::{Effects, Journal, JournalError, Options};
 use crate::queue::Class;
 use crate::supervise::{self, Do, LOST_AFTER_NS, PING_EVERY_NS};
+use actions::Actions;
 use brain::Brain;
 use session::{Came, Session};
 use spec::Wanted;
 use units::Units;
 
 /// How often the core looks at what is due.
+/// Most bytes of the reason of a halt. What is more is cut off.
+const MOST_HALT_REASON: usize = 4 << 10;
 const TICK: Duration = Duration::from_millis(50);
 /// A longer time between two ticks was the core's own, such as a slow disk.
 const STALLED_NS: i64 = 1_000_000_000;
@@ -57,6 +64,8 @@ const STOP_WITHIN: Duration = Duration::from_secs(10);
 /// Time for a refused plugin to read why.
 const REFUSED_GRACE_MS: u32 = 1000;
 const REPORT_EVERY_NS: i64 = 1_000_000_000;
+/// How often the core tries again what the disk did not take.
+const RETRY_EVERY_NS: i64 = 2_000_000_000;
 
 /// Why the core does not run.
 #[derive(Debug, thiserror::Error)]
@@ -102,6 +111,8 @@ struct Slot {
     report_told_ns: Option<i64>,
     /// Why it was ended or did not start last.
     reason: String,
+    /// It asked for a halt that it may not ask for, and the log has said so.
+    halt_refused: bool,
 }
 
 /// What the `Body` contract says of a plugin.
@@ -127,6 +138,7 @@ impl Slot {
             report_untold: false,
             report_told_ns: None,
             reason: String::new(),
+            halt_refused: false,
             wanted,
         }
     }
@@ -136,10 +148,14 @@ struct Core {
     journal: Journal,
     registry: Registry,
     units: Units,
+    actions: Actions,
     run_id: String,
     started: Instant,
+    /// The body's clock when the core started.
+    epoch_ns: i64,
     /// When the last tick was.
     ticked_ns: i64,
+    retried_ns: i64,
     plugins: BTreeMap<String, Slot>,
     events: mpsc::Sender<Event>,
     launcher: Option<mpsc::UnboundedSender<launcher::Request>>,
@@ -155,6 +171,7 @@ struct Core {
     /// The revision of the spec in force, 0 while there is none.
     revision: u64,
     host_route: Option<spec::HostRoute>,
+    streams: streams::Streams,
     /// The number of the last event, for those who wait for the next.
     told: watch::Sender<u64>,
     stopping: bool,
@@ -193,8 +210,7 @@ pub async fn run(dir: &Path, stop: impl Future<Output = ()>) -> Result<(), RunEr
     core.told = inbox.last_event;
     core.announce();
     let (mut calls, mut halts) = (inbox.calls, inbox.halts);
-    // The server of the Body contract takes this.
-    drop(host);
+    let _serving = crate::body::serve(dir, host)?;
     loop {
         // A halt goes before whatever else waits.
         while let Ok(halt) = halts.try_recv() {
@@ -227,6 +243,7 @@ impl Core {
         getrandom::fill(&mut bytes)?;
         let run_id = format!("{:016x}", u64::from_be_bytes(bytes));
         let mut registry = Registry::new(spec.routes.clone(), spec.kinds);
+        registry.set_host(spec.host.as_ref().map(|host| host.brain.as_str()));
         let halted = journal.halt_state()?.halted.then(|| {
             registry.raise_epochs();
             registry.epoch()
@@ -236,32 +253,51 @@ impl Core {
             .into_iter()
             .map(|wanted| (wanted.name.clone(), Slot::new(&run_id, revision, wanted)))
             .collect();
-        Ok(Self {
+        // The body's clock: the time of day as the core found it, and monotonic from then on.
+        let epoch_ns = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|since| i64::try_from(since.as_nanos()).ok())
+            .unwrap_or(0);
+        // Their units are away from now on: none has registered with this core yet.
+        let away = epoch_ns.saturating_add(registry.away_limit_ns(""));
+        let mut waiting = journal.units_with_open()?;
+        // The core is the receiver of its own device, and settles what is left of it itself.
+        waiting.remove(devices::HOST);
+        let actions = Actions::new(waiting, away);
+        let mut core = Self {
             journal,
             registry,
             units: Units::new(spec.routes),
+            actions,
             run_id,
             started: Instant::now(),
-            ticked_ns: 0,
+            epoch_ns,
+            ticked_ns: epoch_ns,
+            retried_ns: epoch_ns,
             plugins,
             events,
             launcher: None,
             listed: false,
-            launcher_watch: supervise::Launcher::new(0),
+            launcher_watch: supervise::Launcher::new(epoch_ns),
             hung_told: false,
             requests: 0,
             halted,
             unwritten: None,
             revision,
             host_route: spec.host,
+            streams: streams::Streams::new(spec.trusted),
             told: watch::Sender::new(0),
             stopping: false,
-        })
+        };
+        core.recover_says()?;
+        Ok(core)
     }
 
     /// The body's clock.
     fn now(&self) -> i64 {
-        i64::try_from(self.started.elapsed().as_nanos()).unwrap_or(i64::MAX)
+        let since = i64::try_from(self.started.elapsed().as_nanos()).unwrap_or(i64::MAX);
+        self.epoch_ns.saturating_add(since)
     }
 
     /// Sends a request and returns its id, when there is a connection.
@@ -326,7 +362,10 @@ impl Core {
         }
         self.units.set_routes(spec.routes.clone());
         self.registry.reconfigure(spec.routes, spec.kinds);
+        self.registry
+            .set_host(spec.host.as_ref().map(|host| host.brain.as_str()));
         self.host_route = spec.host;
+        self.streams.trusted = spec.trusted;
         self.send_devices();
         let changed = SpecChanged {
             revision: self.revision,
@@ -440,7 +479,12 @@ impl Core {
         }
         self.hung_told = hung;
         self.take_out_overdue();
+        self.give_up_overdue_actions();
         self.tell_reports();
+        if now - self.retried_ns >= RETRY_EVERY_NS {
+            self.retried_ns = now;
+            self.try_again();
+        }
         let names: Vec<String> = self.plugins.keys().cloned().collect();
         for name in names {
             let Some(slot) = self.plugins.get_mut(&name) else {
@@ -488,6 +532,7 @@ impl Core {
             }
         };
         slot.session = Some(session);
+        slot.halt_refused = false;
         slot.brain = Brain::default();
         slot.report = BrainReport::default();
         slot.report_untold = false;
@@ -587,7 +632,13 @@ impl Core {
             Some(launcher_to_core::Message::UnitChecked(checked)) => {
                 self.unit_checked(message.id, checked);
             }
-            Some(launcher_to_core::Message::PluginStarted(_)) | None => {}
+            Some(launcher_to_core::Message::PluginStarted(started)) => {
+                let now = self.now();
+                if let Some(slot) = self.plugins.get_mut(&started.plugin) {
+                    slot.watch.started(&started.instance, now);
+                }
+            }
+            None => {}
         }
     }
 
@@ -605,6 +656,9 @@ impl Core {
             }
             _ if !slot.watch.is_running() => {
                 self.give_up_on(name, "its first message is not a hello");
+            }
+            Some(ref said) if !role::may_send(slot.wanted.role, said) => {
+                self.give_up_on(name, "it sent what its role does not send");
             }
             Some(plugin_to_core::Message::Pong(pong)) => slot.watch.pong(pong.number, now),
             Some(plugin_to_core::Message::RegisterUnit(register))
@@ -632,7 +686,38 @@ impl Core {
                 slot.report_untold = true;
                 self.tell_reports();
             }
-            // The rest has no way yet: actions and streams.
+            Some(plugin_to_core::Message::SendAction(send)) if slot.wanted.role == Role::Brain => {
+                self.send_action(name, send);
+            }
+            Some(plugin_to_core::Message::CancelAction(cancel))
+                if slot.wanted.role == Role::Brain =>
+            {
+                self.cancel_action(name, &cancel);
+            }
+            Some(plugin_to_core::Message::AskAction(ask)) if slot.wanted.role == Role::Brain => {
+                self.ask_action(name, &ask);
+            }
+            Some(plugin_to_core::Message::ActionReport(report))
+                if slot.wanted.role == Role::Connection =>
+            {
+                self.action_report(name, report);
+            }
+            Some(plugin_to_core::Message::OpenAnswer(answer))
+                if slot.wanted.role == Role::Connection =>
+            {
+                self.open_answer(name, answer);
+            }
+            Some(plugin_to_core::Message::ActionsForgotten(forgotten))
+                if slot.wanted.role == Role::Connection =>
+            {
+                self.actions_forgotten(name, &forgotten);
+            }
+            Some(plugin_to_core::Message::StreamPiece(piece))
+                if slot.wanted.role == Role::Connection =>
+            {
+                self.stream_piece(name, piece);
+            }
+            // The rest has no way yet.
             _ => {}
         }
     }
@@ -681,6 +766,10 @@ impl Core {
         }
     }
 
+    fn session_of(&self, plugin: &str) -> Option<&Session> {
+        self.plugins.get(plugin)?.session.as_ref()
+    }
+
     /// Tells a plugin that runs of the halt in force, if there is one.
     fn send_halt(&mut self, name: &str) {
         let now = self.now();
@@ -709,6 +798,9 @@ impl Core {
         match message {
             Some(halt_to_core::Message::HaltDone(done)) => {
                 slot.watch.halt_done(done.epoch, now);
+                if Some(done.epoch) == self.halted {
+                    self.unconfirmed_stops(name, done);
+                }
             }
             Some(halt_to_core::Message::RequestHalt(request)) => {
                 if slot.wanted.may_halt {
@@ -716,7 +808,8 @@ impl Core {
                     if let Err(error) = self.halt(Some(name), &request.reason) {
                         eprintln!("the halt is not on the disk: {error}");
                     }
-                } else {
+                } else if !std::mem::replace(&mut slot.halt_refused, true) {
+                    // Once for each start: a plugin that asks on and on does not fill the log.
                     eprintln!("`{name}` asked for a halt and may not");
                 }
             }
@@ -727,6 +820,10 @@ impl Core {
     /// Halts the body: the others are told at once, the state is written, and only then the one
     /// that asked, for whom the Halt is the answer. Returns the number of the halt.
     fn halt(&mut self, asking: Option<&str>, reason: &str) -> Result<u64, JournalError> {
+        // Who asks does not decide how much the status, the events and a brain have to carry. No
+        // halt is refused for it.
+        let reason = &reason[..reason.floor_char_boundary(MOST_HALT_REASON)];
+        self.actions.forget_more();
         self.registry.raise_epochs();
         self.halted = Some(self.registry.epoch());
         let others: Vec<String> = self
@@ -738,18 +835,27 @@ impl Core {
         for name in others {
             self.send_halt(&name);
         }
-        let now = self.now();
         // It stays halted also when the write fails.
         let by = asking.unwrap_or("host");
-        let written = self.journal.halt(by, reason, now);
-        self.unwritten = written.is_err().then(|| (by.to_owned(), reason.to_owned()));
-        let (number, effects) = match written {
+        let (number, effects) = match self.write_halt(by, reason) {
             Ok((number, effects)) => (Ok(number), effects),
             Err(error) => (Err(error), Effects::default()),
         };
-        if let Some(by) = asking
-            && self.journal.halt_state().is_ok_and(|state| state.halted)
-        {
+        self.halt_written(by, effects);
+        number
+    }
+
+    fn write_halt(&mut self, by: &str, reason: &str) -> Result<(u64, Effects), JournalError> {
+        let now = self.now();
+        let written = self.journal.halt(by, reason, now);
+        self.unwritten = written.is_err().then(|| (by.to_owned(), reason.to_owned()));
+        written
+    }
+
+    /// Tells of a halt once the disk has had its turn. `by` hears of it only now, when a halt is on
+    /// the disk.
+    fn halt_written(&mut self, by: &str, effects: Effects) {
+        if self.journal.halt_state().is_ok_and(|state| state.halted) {
             self.send_halt(by);
         }
         // A brain has the input about the halt before the new epochs and the word of it.
@@ -757,7 +863,18 @@ impl Core {
         self.send_devices();
         self.send_body_state();
         self.halt_changed();
-        number
+    }
+
+    /// Does what the disk did not take: the room set aside, and a halt.
+    fn try_again(&mut self) {
+        if let Err(error) = self.journal.take_room_again() {
+            eprintln!("the room set aside is not taken again: {error}");
+        }
+        if let Some((by, reason)) = self.unwritten.clone()
+            && let Ok((_, effects)) = self.write_halt(&by, &reason)
+        {
+            self.halt_written(&by, effects);
+        }
     }
 
     /// Tells the readers of the body what a halt or a resume left.

@@ -80,6 +80,7 @@ fn on_a_small_filesystem() {
             action_type: "start",
             content: b"make",
             end_can_be_looked_up: true,
+            intent: true,
         })
         .collect();
     journal.intend(&requests).unwrap();
@@ -169,6 +170,8 @@ fn on_a_small_filesystem() {
     std::fs::remove_file(other).unwrap();
     std::fs::remove_file(folder.join("slack")).unwrap();
     std::fs::remove_file(folder.join("after")).unwrap();
+    journal.take_room_again().unwrap();
+    assert!(!journal.disk_full());
     journal.ended(UNIT, &keys[taken], 1, &large, 7).unwrap();
     assert!(matches!(
         journal.host_said("llm", "say", b"", &HostSaid::default(), 8),

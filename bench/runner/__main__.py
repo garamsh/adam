@@ -6,19 +6,30 @@ summary  prints what the pilot says about cost
 
 The gate runs in a container of its own, and only it sees the file of --key-file, which
 holds the model's key. The pilot's money is counted in one ledger of this user, and a
-pilot that has begun is continued only with the --out it began with.
+pilot that has begun is continued only with the --out it began with. Before any run the
+gate asks the model's API about the key, and nothing begins when it is not taken.
+Ctrl-C or SIGTERM stops the runs, removes what was made and leaves no record of them,
+so that they are run again.
+While the command of --hold-while ends with 0, no new pair begins; the pairs that run go
+on. A computer that breaks before the model was called is tried again. A test that
+cannot be run is tried again on what the run left, and the run that still has no result
+gets no record: "not graded" is printed, and the same command grades it without the
+model.
 """
 
 import argparse
 import json
 import math
 import os
+import signal
+import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from random import Random
+from types import FrameType
 
 from judge.records import Agent
 from judge.rule import Kind
@@ -27,8 +38,8 @@ from runner.block import BlockRunner
 from runner.docker_gate import DockerGate
 from runner.execute import Executor, Gating, Stage, Task
 from runner.harbor_checker import HarborChecker
-from runner.harbor_trial import HarborTrial
-from runner.journal import Journal
+from runner.harbor_trial import AdamHere, HarborTrial, wants_mirror
+from runner.journal import Journal, run_name
 from runner.judging import Judge
 from runner.prices import HAIKU_5_5, Usd
 from taskcheck import CheckError
@@ -70,8 +81,27 @@ def parse_arguments(words: list[str] | None = None) -> argparse.Namespace:
             help="a docker network by which the gate goes out, when not one of its own",
         )
         command.add_argument("--upstream", default=UPSTREAM)
+        command.add_argument(
+            "--mirror",
+            help="a running container that serves packages, without the versions that "
+            "hold an answer; a task that says `mirror` reaches it by the name mirror",
+        )
         command.add_argument("--house-rules", type=Path)
+        command.add_argument(
+            "--adam",
+            type=Path,
+            metavar="FOLDER",
+            help="Adam as it is installed: a folder with bin/adam and libexec/adam/",
+        )
+        command.add_argument(
+            "--hold-while",
+            metavar="COMMAND",
+            help="a shell command; while it ends with 0, no new pair of runs begins",
+        )
     commands.choices["pilot"].add_argument("--claude-code", required=True)
+    commands.choices["pilot"].add_argument(
+        "--adam-version", help="the commit that --adam is built from"
+    )
     commands.choices["pilot"].add_argument(
         "--tasks", type=Path, default=BENCH / "practice"
     )
@@ -107,6 +137,12 @@ def tasks_of(
     }
 
 
+def need_mirror(arguments: argparse.Namespace, tasks: Mapping[str, Task]) -> None:
+    wanting = sorted(name for name, task in tasks.items() if wants_mirror(task.folder))
+    if wanting and not arguments.mirror:
+        raise RunnerError(f"--mirror is needed by {', '.join(wanting)}")
+
+
 def gate_of(arguments: argparse.Namespace, ledger: Path, total: Usd) -> DockerGate:
     # The key is a file of the gate's alone; no program started from here has it.
     os.environ.pop(KEY, None)
@@ -116,6 +152,7 @@ def gate_of(arguments: argparse.Namespace, ledger: Path, total: Usd) -> DockerGa
         total,
         arguments.upstream,
         arguments.gate_network,
+        arguments.mirror,
     )
 
 
@@ -126,6 +163,9 @@ def executor(
     claude_version: str,
 ) -> Executor:
     journal = Journal(arguments.out)
+    here = None
+    if arguments.adam and isinstance(gate, DockerGate):
+        here = AdamHere(arguments.adam, gate.tls_url, gate.secret, gate.label)
     trial = HarborTrial(
         stage.comparison,
         arguments.out / "jobs",
@@ -133,8 +173,16 @@ def executor(
         binary.fetch(claude_version, arguments.out / "claude").resolve(),
         arguments.house_rules,
         gate if isinstance(gate, DockerGate) else None,
+        here,
     )
-    return Executor(stage, gate, journal, trial)
+    return Executor(stage, gate, journal, trial, held_by(arguments.hold_while))
+
+
+def held_by(command: str | None) -> Callable[[], bool]:
+    """Whether other work wants the machine, as the command of --hold-while says."""
+    if command is None:
+        return lambda: False
+    return lambda: subprocess.run(command, shell=True, check=False).returncode == 0
 
 
 def keep_to_first_out(out: Path, ledger: Path) -> None:
@@ -154,14 +202,19 @@ def keep_to_first_out(out: Path, ledger: Path) -> None:
 def run_pilot(arguments: argparse.Namespace) -> None:
     kinds = kinds_in(arguments.tasks)
     tasks = tasks_of(arguments.tasks, kinds, pilot.RUN_LIMIT, pilot.LONG_RUN_LIMIT)
-    # Adam joins when it has a connection to a computer.
+    need_mirror(arguments, tasks)
     versions = {Agent.CLAUDE_CODE: arguments.claude_code}
+    if bool(arguments.adam) != bool(arguments.adam_version):
+        raise RunnerError("--adam and --adam-version go together")
+    if arguments.adam:
+        versions[Agent.ADAM] = arguments.adam_version
     stage = Stage(pilot.PILOT, tasks, versions, HAIKU_5_5.model)
     with gate_of(arguments, PILOT_LEDGER, pilot.TOTAL_LIMIT) as gate:
         keep_to_first_out(arguments.out, PILOT_LEDGER)
         running = executor(arguments, stage, gate, arguments.claude_code)
         left = running.do(pilot.to_do(running, kinds))
     print(f"runs not begun for lack of budget: {len(left)}")
+    print_ungraded(running)
 
 
 def run_block(arguments: argparse.Namespace) -> None:
@@ -178,10 +231,14 @@ def run_block(arguments: argparse.Namespace) -> None:
     )
     if versions.model != HAIKU_5_5.model:
         raise RunnerError(f"there is no price table for {versions.model}")
+    need_mirror(arguments, tasks)
+    if not arguments.adam:
+        raise RunnerError("--adam is needed: a block runs both agents")
     ledger, budget = arguments.out / "ledger.jsonl", Usd(arguments.budget)
     with gate_of(arguments, ledger, budget) as gate:
+        running = executor(arguments, stage, gate, versions.claude_code)
         blocks = BlockRunner(
-            executor(arguments, stage, gate, versions.claude_code),
+            running,
             judge,
             HarborChecker(arguments.tasks),
             lambda: datetime.now(UTC),
@@ -190,10 +247,27 @@ def run_block(arguments: argparse.Namespace) -> None:
         answer = blocks.run()
     print(f"{answer.verdict}: {answer.reason}")
     print(f"runs still to do: {len(answer.runs_to_do)}")
+    print_ungraded(running)
+
+
+def print_ungraded(running: Executor) -> None:
+    for run_id in running.ungraded:
+        print(f"not graded: {run_name(running.stage.comparison, run_id)}")
+    if running.ungraded:
+        print("the same command grades them again without calling the model")
+
+
+def interrupt(_: int, __: FrameType | None) -> None:
+    # Once is enough: a second one would cut the removing of what was made.
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    raise KeyboardInterrupt
 
 
 def main() -> int:
     arguments = parse_arguments()
+    signal.signal(signal.SIGTERM, interrupt)
+    signal.signal(signal.SIGINT, interrupt)
     try:
         match arguments.command:
             case "pilot":
@@ -206,6 +280,9 @@ def main() -> int:
     except (RunnerError, CheckError, OSError) as error:
         print(f"runner: {error}", file=sys.stderr)
         return 2
+    except KeyboardInterrupt:
+        print("runner: stopped", file=sys.stderr)
+        return 130
     return 0
 
 

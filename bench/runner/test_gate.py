@@ -1,25 +1,33 @@
 """Tests of the gate against the fake model."""
 
 import json
+import shutil
+import ssl
 import tempfile
 import threading
 import time
 import unittest
 from collections.abc import Callable
 from pathlib import Path
-from urllib.error import HTTPError
+from unittest import mock
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from runner import RunnerError
+from runner.certs import Authority
 from runner.fake_model import FakeModel, Reply
 from runner.gate import Gate, Upstream
 from runner.ledger import Ledger, RunName
-from runner.prices import HAIKU_5_5, Usd
+from runner.prices import EFFORT, HAIKU_5_5, Usd
 
 MODEL = HAIKU_5_5.model
 RUN = RunName("a")
 DOLLAR = Usd(1)
 TINY = Usd(0.0001)
+
+
+def reply_of(status: int) -> Callable[[dict[str, object]], Reply]:
+    return lambda _: Reply(status=status)
 
 
 class GateTest(unittest.TestCase):
@@ -74,6 +82,38 @@ class GateTest(unittest.TestCase):
         spent = self.ledger.spent(RUN)
         self.assertEqual(spent.calls, 1)
         self.assertAlmostEqual(spent.cost_usd, (100 * 0.1 + 10 * 0.5) / 1_000_000)
+
+    def test_is_reached_over_tls_by_who_trusts_the_runner(self) -> None:
+        self.start()
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        authority = Authority.make(folder)
+        authority.issue("127.0.0.1", folder / "gate.pem", folder / "gate.key")
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(folder / "gate.pem", folder / "gate.key")
+        self.gate.listen_tls(0, context)
+        assert self.gate.tls
+        port = self.gate.tls.getsockname()[1]
+        url = f"https://127.0.0.1:{port}/{self.gate.open(RUN, DOLLAR)}/v1/messages"
+        body = {"model": MODEL, "max_tokens": 1_000, "messages": [], "stream": False}
+        request = Request(url, json.dumps(body).encode())
+        trusting = ssl.create_default_context(cafile=str(authority.bundle))
+
+        with urlopen(request, timeout=10, context=trusting) as answer:
+            self.assertEqual(answer.status, 200)
+
+        # The server says of the handshake it lost, which is what is asked for here.
+        with (
+            mock.patch.object(self.gate, "handle_error"),
+            self.assertRaises(URLError),
+        ):
+            urlopen(request, timeout=10, context=ssl.create_default_context())
+
+    def test_both_agents_think_with_the_one_effort(self) -> None:
+        self.start()
+        self.call(self.gate.open(RUN, DOLLAR), output_config={"effort": "max"})
+        sent = self.model.requests[0]["output_config"]
+        self.assertEqual(sent, {"effort": EFFORT})
 
     def test_counts_a_streamed_answer_from_its_last_usage(self) -> None:
         self.start()
@@ -140,6 +180,7 @@ class GateTest(unittest.TestCase):
             "a fetched image": {"messages": [{"role": "user", "content": [url]}]},
             "inside a result": {"messages": [{"role": "user", "content": [result]}]},
             "a cache of an hour": {"system": [hour]},
+            "the whole cached for an hour": {"cache_control": {"ttl": "1h"}},
             "compaction": {"context_management": {"edits": [{"type": "compact_1"}]}},
             "a task budget": {"output_config": {"task_budget": {}}},
             "no count of tokens": {"max_tokens": True},
@@ -162,6 +203,19 @@ class GateTest(unittest.TestCase):
         )
         self.assertEqual(status, 200)
 
+    def test_what_adams_brain_sends_is_passed_on(self) -> None:
+        self.start()
+        mark = {"type": "ephemeral"}
+
+        status, _ = self.call(
+            self.gate.open(RUN, DOLLAR),
+            cache_control=mark,
+            system=[{"type": "text", "text": "a", "cache_control": mark}],
+        )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(self.model.requests[0]["cache_control"], mark)
+
     def test_the_key_is_in_nothing_that_goes_to_the_agent(self) -> None:
         self.start(lambda _: Reply(status=401), key="a-secret-key")
         status, body = self.call(self.gate.open(RUN, DOLLAR))
@@ -173,6 +227,37 @@ class GateTest(unittest.TestCase):
         with self.assertRaises(RunnerError) as refused:
             Upstream("http://localhost", "a-secret\nkey")
         self.assertNotIn("a-secret", str(refused.exception))
+
+    def test_a_key_file_that_holds_more_than_the_key_is_refused(self) -> None:
+        for text in (
+            "NAME=a-secret\n",
+            "a-secret\n\n",
+            "a-secret\nmore\n",
+            " a-secret",
+        ):
+            with self.subTest(text=text), self.assertRaises(RunnerError):
+                Upstream("http://localhost", text)
+        for text in ("a-secret", "a-secret\n", "a-secret\r\n"):
+            self.assertEqual(Upstream("http://localhost", text).key, "a-secret")
+
+    def test_a_key_the_api_does_not_take_is_found_without_a_call(self) -> None:
+        self.start(key="a-secret-key")
+        self.gate.upstream.check()
+
+        self.model.key_status = 401
+        with self.assertRaisesRegex(RunnerError, "401") as refused:
+            self.gate.upstream.check()
+
+        self.assertNotIn("a-secret-key", str(refused.exception))
+        self.assertEqual(self.model.requests, [])
+
+    def test_a_refused_key_counts_as_a_call_the_api_did_not_answer(self) -> None:
+        for status, counted in ((401, 1), (402, 1), (400, 0)):
+            with self.subTest(status=status):
+                self.start(reply_of(status))
+                token = self.gate.open(RUN, DOLLAR)
+                self.call(token)
+                self.assertEqual(self.gate.close(token).unanswered, counted)
 
     def test_a_call_dropped_without_an_answer_costs_its_most(self) -> None:
         self.start(lambda _: Reply(dropped=True))

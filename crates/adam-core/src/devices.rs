@@ -6,10 +6,22 @@
 use std::collections::BTreeMap;
 
 use adam_contract::core::v1alpha1::{ActionContent, Device, DeviceLimits, Identity, KindVersion};
+use adam_contract::kind::DeliveryClass;
 use adam_contract::kind::{Action, Package};
 use adam_contract::plugin::v1alpha1::{DeviceOffer, Reach, Refusal, RegisterUnit, UnitRefusal};
 use adam_contract::unknown::unknown_parts;
 use prost::Message;
+
+/// The connection and unit of the core's own device. No plugin has this name.
+pub const HOST: &str = "host";
+/// The one device the core serves itself.
+pub const HOST_TEXT: &str = "host.text";
+const TEXT_KIND: &str = "adam.garam.sh/text/v1alpha1";
+/// The core's own device has no thing behind it that could be another one.
+static HOST_IDENTITY: Identity = Identity {
+    own: String::new(),
+    mark: bytes::Bytes::new(),
+};
 
 /// Open actions on a device that says nothing else.
 const DEFAULT_MAX_OPEN: u32 = 64;
@@ -95,6 +107,16 @@ const fn deny(refusal: Refusal, reason: &'static str) -> Denied {
     Denied { refusal, reason }
 }
 
+/// A stream of a device that is alive.
+pub struct StreamOf<'a> {
+    /// The brain that holds the device.
+    pub brain: &'a str,
+    /// The device's name.
+    pub device: &'a str,
+    /// How the kind says it is delivered.
+    pub delivery: DeliveryClass,
+}
+
 struct Held {
     number: u64,
     offer: DeviceOffer,
@@ -122,6 +144,8 @@ impl Unit {
 
 /// The devices of one run.
 pub struct Registry {
+    /// The brain that holds `host.text`, the device's number and its epoch.
+    host: Option<(String, u64, u64)>,
     connections: BTreeMap<String, Connection>,
     kinds: Vec<Package>,
     units: BTreeMap<String, Unit>,
@@ -134,6 +158,7 @@ impl Registry {
     /// A run with no unit yet. `kinds` are the common ones and those of the spec.
     pub fn new(connections: BTreeMap<String, Connection>, kinds: Vec<Package>) -> Self {
         Self {
+            host: None,
             connections,
             kinds,
             units: BTreeMap::new(),
@@ -141,6 +166,40 @@ impl Registry {
             next_registration: 1,
             epoch: 1,
         }
+    }
+
+    /// Gives `host.text` to the brain that the spec routes `host` to. Another holder gets another
+    /// number, and the one of before is dead.
+    pub fn set_host(&mut self, brain: Option<&str>) {
+        if self.host.as_ref().map(|(holder, ..)| holder.as_str()) == brain {
+            return;
+        }
+        self.host = brain.map(|brain| {
+            let number = self.next_number;
+            self.next_number += 1;
+            (brain.to_owned(), number, self.epoch)
+        });
+    }
+
+    fn host_kind(&self) -> Option<&Package> {
+        self.kinds
+            .iter()
+            .find(|kind| kind.version.name == TEXT_KIND)
+    }
+
+    fn host_device(&self, number: u64, epoch: u64) -> Option<Device> {
+        Some(Device {
+            number,
+            name: HOST_TEXT.to_owned(),
+            unit: HOST.to_owned(),
+            kind: Some(self.host_kind()?.version.clone()),
+            values: bytes::Bytes::new(),
+            limits: Some(limits_of(&DeviceOffer::default())),
+            more_lasting: Vec::new(),
+            seen_on: String::new(),
+            epoch,
+            reachable: true,
+        })
     }
 
     /// Takes a registration of `connection`. It replaces one of the same unit, whose numbers are
@@ -305,6 +364,22 @@ impl Registry {
         }
     }
 
+    /// The connection that has the unit, while it reaches it.
+    pub fn reached_by(&self, unit: &str) -> Option<&str> {
+        let unit = self.units.get(unit).filter(|unit| unit.reached)?;
+        Some(&unit.connection)
+    }
+
+    /// How long a unit of the connection may be away.
+    pub fn away_limit_ns(&self, connection: &str) -> i64 {
+        let said = self
+            .connections
+            .get(connection)
+            .map_or(0, |connection| connection.away_limit_ms);
+        let limit_ms = if said == 0 { DEFAULT_AWAY_MS } else { said };
+        i64::try_from(limit_ms.saturating_mul(1_000_000)).unwrap_or(i64::MAX)
+    }
+
     /// The connection says whether it reaches the unit. Says whether there is such a unit of it.
     pub fn reach(&mut self, connection: &str, unit: &str, reached: bool, now_ns: i64) -> bool {
         match self.units.get_mut(unit) {
@@ -386,6 +461,37 @@ impl Registry {
         for unit in self.units.values_mut() {
             unit.epoch = self.epoch;
         }
+        if let Some((.., epoch)) = &mut self.host {
+            *epoch = self.epoch;
+        }
+    }
+
+    /// The holder of these devices is gone: they get a new epoch, so that what it sent and has not
+    /// started does not start. Returns the epoch and the numbers each connection has, or nothing
+    /// when the brain holds no device.
+    pub fn release(&mut self, brain: &str) -> Option<(u64, BTreeMap<String, Vec<u64>>)> {
+        let own = self
+            .host
+            .as_ref()
+            .is_some_and(|(holder, ..)| holder == brain);
+        let next = self.epoch + 1;
+        let mut released: BTreeMap<String, Vec<u64>> = BTreeMap::new();
+        for unit in self.units.values_mut() {
+            let routed = self.connections.get(&unit.connection);
+            if routed.is_some_and(|connection| connection.brain == brain) {
+                unit.epoch = next;
+                let numbers = released.entry(unit.connection.clone()).or_default();
+                numbers.extend(unit.devices.iter().map(|held| held.number));
+            }
+        }
+        if released.is_empty() && !own {
+            return None;
+        }
+        self.epoch = next;
+        if own && let Some((.., epoch)) = &mut self.host {
+            *epoch = next;
+        }
+        Some((next, released))
     }
 
     /// The epoch the last raise gave every device.
@@ -411,6 +517,29 @@ impl Registry {
         })
     }
 
+    /// Who is told an event of a stream of a device of this connection, if the device is alive
+    /// and its kind names the stream.
+    pub fn stream(&self, connection: &str, number: u64, stream: &str) -> Option<StreamOf<'_>> {
+        let (held, unit) = self
+            .units
+            .values()
+            .filter(|unit| unit.connection == connection)
+            .flat_map(|unit| unit.devices.iter().map(move |held| (held, unit)))
+            .find(|(held, _)| held.number == number)?;
+        let rule = &self.kinds[held.kind].streams.get(stream)?.rule;
+        Some(StreamOf {
+            brain: &self.connections.get(&unit.connection)?.brain,
+            device: &held.offer.name,
+            delivery: rule.delivery(),
+        })
+    }
+
+    /// Whether a device of this number is alive.
+    pub fn has_number(&self, number: u64) -> bool {
+        let mut devices = self.units.values().flat_map(|unit| &unit.devices);
+        devices.any(|held| held.number == number)
+    }
+
     /// The devices of the brain's routes whose kind it can use.
     pub fn devices_of(&self, brain: &str, kinds: &[KindVersion]) -> Vec<Device> {
         let mut devices: Vec<Device> = self
@@ -425,6 +554,13 @@ impl Registry {
                 })
             })
             .collect();
+        if let Some((holder, number, epoch)) = &self.host
+            && holder == brain
+            && let Some(device) = self.host_device(*number, *epoch)
+            && kinds.iter().any(|kind| kind.name == TEXT_KIND)
+        {
+            devices.push(device);
+        }
         devices.sort_by_key(|device| device.number);
         devices
     }
@@ -463,6 +599,11 @@ impl Registry {
     ) -> Result<Admitted<'_>, Denied> {
         let content = ActionContent::decode(content)
             .map_err(|_| deny(Refusal::Invalid, "the content is not an action"))?;
+        if let Some((holder, own, current)) = &self.host
+            && *own == number
+        {
+            return self.admit_host(holder == brain, content, epoch == *current);
+        }
         let (name, unit, held) = self
             .units
             .iter()
@@ -504,6 +645,45 @@ impl Registry {
             connection: &unit.connection,
             device: &held.offer.name,
             more_lasting: held.offer.more_lasting.contains(&content.r#type),
+            action_type: content.r#type,
+            action,
+        })
+    }
+}
+
+impl Registry {
+    /// The same check for the core's own device, which is always reached.
+    fn admit_host(
+        &self,
+        held: bool,
+        content: ActionContent,
+        current: bool,
+    ) -> Result<Admitted<'_>, Denied> {
+        if content.device != HOST_TEXT {
+            return Err(deny(
+                Refusal::Gone,
+                "the number is not that of the device the content names",
+            ));
+        }
+        if !held {
+            return Err(deny(Refusal::NotHeld, "the brain does not hold the device"));
+        }
+        let action = self
+            .host_kind()
+            .and_then(|kind| kind.actions.get(&content.r#type))
+            .ok_or(deny(
+                Refusal::NoSuchType,
+                "the device's kind has no such action",
+            ))?;
+        if !current {
+            return Err(deny(Refusal::OldEpoch, "the device's epoch is another"));
+        }
+        Ok(Admitted {
+            unit: HOST,
+            identity: &HOST_IDENTITY,
+            connection: HOST,
+            device: HOST_TEXT,
+            more_lasting: false,
             action_type: content.r#type,
             action,
         })

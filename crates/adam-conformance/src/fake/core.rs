@@ -21,6 +21,7 @@ use adam_contract::body::v1alpha1::{
 };
 use adam_contract::core::v1alpha1::{
     ActionContent, BrainActivity, Device, End, EndReason, Outcome, ProcessEnd, Trust,
+    UnconfirmedStop,
 };
 use adam_contract::kind::Package;
 use adam_contract::launcher::v1alpha1::{
@@ -30,11 +31,11 @@ use adam_contract::launcher::v1alpha1::{
 use adam_contract::plugin::v1alpha1::{
     Act, ActionAccepted, ActionEnd, ActionOutput, ActionRefused, ActionState, AskAction, AskOpen,
     BodyHalted, BodyState, BrainStart, CancelSending, CaughtUp, ConnectionSettings, DeviceList,
-    Envelope, FollowOutput, ForgetActions, Halt, HaltToCore, Hello, HelloRefused, HostCancel,
-    HostSaid, Input, LateAnswer, NotKnownYet, NotStarted, OpenSending, OutputPiece, Ping,
-    PluginToCore, Reach, Refusal, RegisterUnit, Release, Role, Running, SendAction, StartInfo,
-    StatePart, StateRecord, StateRefusal, StateRefused, StateSnapshot, StateStored, StateWrite,
-    UnitRefusal, UnitRefused, UnitRegistered, UnitTakenOut, Unknown, Welcome,
+    Envelope, FollowOutput, ForgetActions, Halt, HaltDone, HaltToCore, Hello, HelloRefused,
+    HostCancel, HostSaid, Input, LateAnswer, NotKnownYet, NotStarted, OpenSending, OutputPiece,
+    Ping, PluginToCore, Reach, Refusal, RegisterUnit, Release, Role, Running, SendAction,
+    StartInfo, StatePart, StateRecord, StateRefusal, StateRefused, StateSnapshot, StateStored,
+    StateWrite, UnitRefusal, UnitRefused, UnitRegistered, UnitTakenOut, Unknown, Welcome,
     action_report::Report, action_state::State, core_to_plugin::Message as ToPlugin, halt_to_core,
     halt_to_plugin, input, late_answer, open_answer::Answer, plugin_to_core::Message as FromPlugin,
     start_info, state_refused, state_stored, state_write::What,
@@ -69,6 +70,8 @@ const MAX_TEXT: usize = 1024 * 1024;
 const MAX_ATTACHMENTS: usize = 64;
 const MAX_ATTACHED: usize = 8 * 1024 * 1024;
 const MAX_LABEL: usize = 256;
+const MAX_SOURCE: usize = 256;
+const MAX_REASON: usize = 4 << 10;
 const MAX_DETAIL: usize = 9 * 1024 * 1024;
 const ANSWER_WITHIN: Duration = Duration::from_secs(30);
 const LIST_EVERY: Duration = Duration::from_secs(5);
@@ -85,6 +88,8 @@ pub const FAULTS: &[&str] = &[
     "expires-late",
     "forgets-intents",
     "halts-for-anyone",
+    "forgets-unconfirmed",
+    "takes-any-unconfirmed",
     "halts-only-open",
     "ignores-reach",
     "keeps-not-started",
@@ -290,7 +295,9 @@ fn wrong_text(request: &SayRequest) -> Option<&'static str> {
         .iter()
         .flat_map(|attachment| [&attachment.media_type, &attachment.name]);
     let attached: usize = heard.attachments.iter().map(|a| a.data.len()).sum();
-    if heard.text.len() > MAX_TEXT {
+    if request.source.len() > MAX_SOURCE {
+        Some("the source has more than 256 bytes")
+    } else if heard.text.len() > MAX_TEXT {
         Some("the text has more than 1 MiB")
     } else if heard.attachments.len() > MAX_ATTACHMENTS {
         Some("there are more than 64 attachments")
@@ -977,6 +984,10 @@ impl Core {
                 {
                     start.halting = None;
                 }
+                // The list counts for the halt that is in force.
+                if done.epoch == self.epoch && self.halted() {
+                    self.unconfirmed(name, &done)?;
+                }
                 Ok(())
             }
             Some(halt_to_core::Message::RequestHalt(request)) => {
@@ -995,6 +1006,38 @@ impl Core {
             }
             None => Ok(()),
         }
+    }
+
+    /// Keeps the actions that a connection could not confirm to have stopped.
+    fn unconfirmed(&mut self, name: &str, done: &HaltDone) -> Result<(), FakeError> {
+        if self.faults.has("forgets-unconfirmed")
+            || (done.unconfirmed.is_empty() && !done.more_unconfirmed)
+        {
+            return Ok(());
+        }
+        let connection = matches!(self.spec_of(name), Some(SpecRole::Connection(_)));
+        let its_own = done.unconfirmed.iter().all(|stop| {
+            let action = self.disk.actions.get(&stop.repeat_key);
+            action.is_some_and(|action| {
+                let held = self.units.get(&action.unit);
+                held.is_none_or(|unit| unit.plugin == name)
+            })
+        });
+        let taken = connection && its_own && done.unconfirmed.len() <= 64;
+        if !taken && !self.faults.has("takes-any-unconfirmed") {
+            self.breaks(name, "its answer to a halt is not one");
+            return Ok(());
+        }
+        if let Some(halt) = &mut self.disk.halt {
+            for stop in &done.unconfirmed {
+                let listed = |one: &UnconfirmedStop| one.repeat_key == stop.repeat_key;
+                if !halt.unconfirmed.iter().any(listed) {
+                    halt.unconfirmed.push(stop.clone());
+                }
+            }
+            halt.more_unconfirmed |= done.more_unconfirmed;
+        }
+        self.save()
     }
 
     fn on_hello(&mut self, name: &str, hello: Hello) -> Result<(), FakeError> {
@@ -2014,6 +2057,8 @@ impl Core {
             by: by.to_owned(),
             reason: reason.to_owned(),
             number: before.number + 1,
+            unconfirmed: before.unconfirmed,
+            ..HaltState::default()
         };
         self.disk.halt = Some(state.clone());
         let keys: Vec<_> = self.disk.actions.keys().cloned().collect();
@@ -2218,7 +2263,8 @@ impl Core {
                 let _ = reply.send(self.cancel(&request)?);
             }
             Call::Halt(request, reply) => {
-                let number = self.halt(HOST, &request.reason)?;
+                let cut = request.reason.floor_char_boundary(MAX_REASON);
+                let number = self.halt(HOST, &request.reason[..cut])?;
                 let _ = reply.send(Ok(HaltResponse { number }));
             }
             Call::Resume(request, reply) => {
@@ -2364,6 +2410,11 @@ impl Core {
         if let Some(input) = known {
             return Ok(Ok(CancelResponse { input }));
         }
+        if request.reason.len() > MAX_REASON {
+            return Ok(Err(RpcStatus::invalid_argument(
+                "the reason has more than 4 KiB",
+            )));
+        }
         let what = input::What::Cancel(HostCancel {
             reason: request.reason.clone(),
         });
@@ -2386,6 +2437,7 @@ impl Core {
             self.disk.halt = Some(HaltState {
                 halted: false,
                 number: halt.number,
+                unconfirmed: halt.unconfirmed,
                 ..HaltState::default()
             });
             self.save()?;
@@ -2416,6 +2468,16 @@ impl Core {
             .unwrap_or(0)
     }
 
+    /// The newest halt, without the listed actions that have ended since.
+    fn halt_state(&self) -> Option<HaltState> {
+        let mut halt = self.disk.halt.clone()?;
+        halt.unconfirmed.retain(|stop| {
+            let action = self.disk.actions.get(&stop.repeat_key);
+            action.is_some_and(Action::may_run)
+        });
+        Some(halt)
+    }
+
     fn status(&self) -> Status {
         let open: Vec<_> = self
             .disk
@@ -2437,7 +2499,7 @@ impl Core {
         Status {
             revision: self.disk.revision,
             run_id: self.run_id.clone(),
-            halt: Some(self.disk.halt.clone().unwrap_or_default()),
+            halt: Some(self.halt_state().unwrap_or_default()),
             idle: quiet && open.is_empty(),
             disk_full: false,
             last_event: self.events.last(),

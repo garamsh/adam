@@ -44,6 +44,14 @@ message End {
   int64 ended_ns = 5;
 }
 
+// An action that a plugin could not confirm to have stopped for a halt (HaltDone, HaltState).
+message UnconfirmedStop {
+  // The action.
+  string repeat_key = 1;
+  // Why, in one plain sentence. Holds no key and no secret. At most 200 bytes.
+  string reason = 2;
+}
+
 // The ends an action can have.
 enum Outcome {
   // Never sent.

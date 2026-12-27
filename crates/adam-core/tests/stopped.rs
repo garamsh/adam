@@ -32,6 +32,7 @@ fn intend(journal: &mut Journal, key: &RepeatKey) {
         action_type: "start",
         content: b"make",
         end_can_be_looked_up: true,
+        intent: true,
     };
     journal.intend(&[request]).unwrap();
 }
