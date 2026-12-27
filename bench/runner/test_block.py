@@ -116,9 +116,10 @@ class BlockTest(Fixture):
         def outcome(job: Job) -> Finished:
             # Mixed ends of each task, so that the judge wants no check.
             reward = 1 if job.run_id.run == 1 else 0
-            # A slow Adam is neither passed nor stopped early.
-            seconds = 2 if job.run_id.agent is Agent.ADAM else 1
-            return Finished(AgentEnd.DONE, seconds, reward)
+            # Adam behind on one task of each kind is neither passed nor stopped early.
+            if job.run_id.agent is Agent.ADAM and job.run_id.task.endswith("-00"):
+                reward = 0
+            return Finished(AgentEnd.DONE, 1, reward)
 
         answer = self.block(self.executor(1, outcome)).run()
         self.assertIs(answer.verdict, Verdict.CONTINUE)
