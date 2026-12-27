@@ -1,0 +1,295 @@
+//go:build linux
+
+package session_test
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/garamsh/adam/internal/brain"
+	"github.com/garamsh/adam/internal/brain/anthropic"
+	"github.com/garamsh/adam/internal/brain/session"
+	corev1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
+	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	textv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1alpha1"
+	"github.com/garamsh/adam/pkg/sdk/frame"
+	"github.com/garamsh/adam/pkg/sdk/plugin"
+)
+
+// asProgram is set for a process of this test binary that is to be the brain.
+const asProgram = "ADAM_TEST_BRAIN"
+
+// modelURL is reached through the gateway only: the name leads nowhere.
+const modelURL = "http://model.invalid"
+
+// apiKey is not a key of anything.
+const apiKey = "test-key-that-must-not-leak"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(asProgram) == "" {
+		os.Exit(m.Run())
+	}
+	if err := program(); err != nil {
+		slog.Error("the brain ends", "error", err)
+		os.Exit(1)
+	}
+}
+
+// program is what the command does, with the model at another address.
+func program() error {
+	if err := session.ForbidDumps(); err != nil {
+		return err
+	}
+	in, err := plugin.Inherit()
+	if err != nil {
+		return err
+	}
+	return session.Run(context.Background(), in, "test", session.Model{
+		Provider: anthropic.Provider,
+		New: func(key string, client *http.Client) brain.Provider {
+			return anthropic.NewProvider(key, client, modelURL)
+		},
+	})
+}
+
+// gateway is a proxy on a Unix socket that answers for the model API itself.
+type gateway struct {
+	path string
+	mu   sync.Mutex
+	keys []string
+}
+
+func newGateway(t *testing.T, folder string) *gateway {
+	g := &gateway{path: filepath.Join(folder, "gateway")}
+	listener, err := net.Listen("unix", g.path)
+	require.NoError(t, err)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		g.mu.Lock()
+		g.keys = append(g.keys, r.Header.Get("Authorization"))
+		g.mu.Unlock()
+		if r.URL.Host != "model.invalid" {
+			http.Error(w, "not the model's host", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, answer)
+	}))
+	server.Listener = listener
+	server.Start()
+	t.Cleanup(server.Close)
+	return g
+}
+
+const answer = `event: message_start
+data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"m","content":[],"stop_reason":null,"usage":{"input_tokens":1,"output_tokens":1}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello to you"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+`
+
+// process is a brain as the launcher starts it, with this test as its core.
+type process struct {
+	command *exec.Cmd
+	main    net.Conn
+	halt    net.Conn
+	folder  string
+	output  *bytes.Buffer
+}
+
+// socketPair returns one end as a connection and the other as a file for the brain.
+func socketPair(t *testing.T) (net.Conn, *os.File) {
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	require.NoError(t, err)
+	ours := os.NewFile(uintptr(fds[0]), "core")
+	defer ours.Close()
+	conn, err := net.FileConn(ours)
+	require.NoError(t, err)
+	require.NoError(t, conn.SetDeadline(time.Now().Add(20*time.Second)))
+	t.Cleanup(func() { _ = conn.Close() })
+	theirs := os.NewFile(uintptr(fds[1]), "plugin")
+	t.Cleanup(func() { _ = theirs.Close() })
+	return conn, theirs
+}
+
+// pipe gives data as a file that is read to its end, without putting it on a disk.
+func pipe(t *testing.T, data []byte) *os.File {
+	read, write, err := os.Pipe()
+	require.NoError(t, err)
+	_, err = write.Write(data)
+	require.NoError(t, err)
+	require.NoError(t, write.Close())
+	t.Cleanup(func() { _ = read.Close() })
+	return read
+}
+
+func start(t *testing.T, g *gateway) *process {
+	info := &pluginv1.StartInfo{
+		Plugin:    "llm",
+		Endpoints: []*pluginv1.Endpoint{{Name: "gateway", Path: g.path}},
+		Role: &pluginv1.StartInfo_Brain{Brain: &pluginv1.BrainSettings{
+			Instructions: "Do the work.",
+			Models:       []*pluginv1.Model{{Provider: "anthropic", Name: "m", WindowTokens: 200_000, MaxAnswerTokens: 1000}},
+		}},
+	}
+	encoded, err := proto.Marshal(info)
+	require.NoError(t, err)
+	p := &process{folder: t.TempDir(), output: &bytes.Buffer{}}
+	main, theirMain := socketPair(t)
+	halt, theirHalt := socketPair(t)
+	p.main, p.halt = main, halt
+	p.command = exec.CommandContext(t.Context(), os.Args[0])
+	p.command.Env = []string{asProgram + "=1", "GOTRACEBACK=crash"}
+	p.command.Dir = p.folder
+	p.command.Stdout, p.command.Stderr = p.output, p.output
+	p.command.ExtraFiles = []*os.File{theirMain, theirHalt, pipe(t, encoded), pipe(t, []byte(apiKey+"\n"))}
+	require.NoError(t, p.command.Start())
+	require.NoError(t, theirMain.Close())
+	require.NoError(t, theirHalt.Close())
+	t.Cleanup(func() { _ = p.command.Process.Kill() })
+	return p
+}
+
+func (p *process) read(t *testing.T) *pluginv1.PluginToCore {
+	message := &pluginv1.PluginToCore{}
+	require.NoError(t, frame.Read(p.main, message), "the brain's output: %s", p.output)
+	return message
+}
+
+func (p *process) send(t *testing.T, message *pluginv1.CoreToPlugin) {
+	require.NoError(t, frame.Write(p.main, message))
+}
+
+// greet takes the hello and tells the brain what a core tells one that has just started.
+func (p *process) greet(t *testing.T) *pluginv1.Hello {
+	hello := p.read(t).GetHello()
+	require.NotNil(t, hello)
+	p.send(t, &pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_Welcome{Welcome: &pluginv1.Welcome{RunId: "run", NowNs: time.Now().UnixNano(), PingEveryMs: 2000, LostAfterMs: 60_000}}})
+	p.send(t, &pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_BrainStart{BrainStart: &pluginv1.BrainStart{KeyPrefix: "t-", NextRecord: 1}}})
+	p.send(t, &pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_BodyState{BodyState: &pluginv1.BodyState{}}})
+	chat := &corev1.Device{Number: 1, Name: "chat", Kind: &corev1.KindVersion{Name: "adam.garam.sh/text/v1alpha1"}}
+	p.send(t, &pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_DeviceList{DeviceList: &pluginv1.DeviceList{Devices: []*corev1.Device{chat}}}})
+	said := &pluginv1.Input{Number: 1, What: &pluginv1.Input_Said{Said: &pluginv1.HostSaid{Source: "a person", Heard: &textv1.Heard{Text: "hello"}}}}
+	p.send(t, &pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_Input{Input: said}})
+	p.send(t, &pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_CaughtUp{CaughtUp: &pluginv1.CaughtUp{}}})
+	return hello
+}
+
+// serve plays the core until the brain has said something and is idle. It returns the words and
+// all that the brain sent.
+func (p *process) serve(t *testing.T) (string, []string) {
+	var words string
+	var sent []string
+	for {
+		message := p.read(t)
+		sent = append(sent, message.String())
+		switch m := message.GetMessage().(type) {
+		case *pluginv1.PluginToCore_StateWrite:
+			if m.StateWrite.GetPart().GetLast() {
+				p.send(t, &pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_StateStored{StateStored: &pluginv1.StateStored{}}})
+				sent = append(sent, string(m.StateWrite.GetPart().GetData()))
+			}
+		case *pluginv1.PluginToCore_AskAction:
+			state := &pluginv1.ActionState{RepeatKey: m.AskAction.GetRepeatKey(), State: &pluginv1.ActionState_NotStarted{NotStarted: &pluginv1.NotStarted{}}}
+			p.send(t, &pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_ActionState{ActionState: state}})
+		case *pluginv1.PluginToCore_SendAction:
+			content := &corev1.ActionContent{}
+			require.NoError(t, proto.Unmarshal(m.SendAction.GetContent(), content))
+			say := &textv1.Say{}
+			require.NoError(t, proto.Unmarshal(content.GetArguments(), say))
+			words = say.GetText()
+			key := m.SendAction.GetRepeatKey()
+			p.send(t, &pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_ActionAccepted{ActionAccepted: &pluginv1.ActionAccepted{RepeatKey: key}}})
+			p.send(t, &pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_ActionEnd{ActionEnd: &pluginv1.ActionEnd{RepeatKey: key, End: &corev1.End{Outcome: corev1.Outcome_OUTCOME_DONE}}}})
+		case *pluginv1.PluginToCore_BrainReport:
+			if words != "" && m.BrainReport.GetActivity() == corev1.BrainActivity_BRAIN_ACTIVITY_IDLE {
+				return words, sent
+			}
+		}
+	}
+}
+
+func TestRunTalksToTheModelThroughTheGatewayAndAnswersTheHost(t *testing.T) {
+	t.Parallel()
+	g := newGateway(t, t.TempDir())
+	p := start(t, g)
+
+	hello := p.greet(t)
+	words, sent := p.serve(t)
+
+	assert.Equal(t, pluginv1.Role_ROLE_BRAIN, hello.GetRole())
+	assert.Len(t, hello.GetKinds(), 4)
+	assert.Equal(t, "hello to you", words)
+	assert.Equal(t, []string{"Bearer " + apiKey}, g.keys)
+	for _, message := range append(sent, hello.String()) {
+		assert.NotContains(t, message, apiKey)
+	}
+
+	require.NoError(t, frame.Write(p.halt, &pluginv1.HaltToPlugin{Message: &pluginv1.HaltToPlugin_Halt{Halt: &pluginv1.Halt{Epoch: 7}}}))
+	done := &pluginv1.HaltToCore{}
+	require.NoError(t, frame.Read(p.halt, done))
+	assert.Equal(t, uint64(7), done.GetHaltDone().GetEpoch())
+
+	require.NoError(t, p.main.Close())
+	assert.Error(t, p.command.Wait(), "a brain that lost its core ends")
+	assert.NotContains(t, p.output.String(), apiKey)
+}
+
+// The launcher starts a plugin with a limit of 0 on a core's size. The test sets none, so that what
+// is shown is that the brain forbids the dump itself.
+func TestRunLeavesNoCoreDumpAndNoKeyAfterACrash(t *testing.T) {
+	t.Parallel()
+	var limit syscall.Rlimit
+	require.NoError(t, syscall.Getrlimit(syscall.RLIMIT_CORE, &limit))
+	p := start(t, newGateway(t, t.TempDir()))
+	p.greet(t)
+	p.serve(t)
+
+	require.NoError(t, p.command.Process.Signal(syscall.SIGQUIT))
+	_ = p.command.Wait()
+
+	status, ok := p.command.ProcessState.Sys().(syscall.WaitStatus)
+	require.True(t, ok)
+	require.True(t, status.Signaled(), "the brain did not crash: %s", p.command.ProcessState)
+	assert.False(t, status.CoreDump(), "a core was dumped, with the limit at %d", limit.Cur)
+	assert.Contains(t, p.output.String(), "goroutine ")
+	assert.NotContains(t, p.output.String(), apiKey)
+	require.NoError(t, filepath.WalkDir(p.folder, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		assert.NotContains(t, string(data), apiKey, "the key is in %s", path)
+		return err
+	}))
+}
