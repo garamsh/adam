@@ -24,13 +24,13 @@ use adam_contract::launcher::v1alpha1::{
     BoxExists, BoxForgotten, BoxListing, BoxName, BoxNotOpened, BoxOpened, BoxState,
     CoreToLauncher, LauncherToCore, LauncherToSandbox, Listing, NotStartedCause, OpenBox,
     PluginEnded, PluginNotStarted, PluginStarted, RunningPlugin, SandboxToLauncher, StartPlugin,
-    Unit, UnitChecked, box_state::State, core_to_launcher, launcher_to_core, launcher_to_sandbox,
-    sandbox_to_launcher,
+    Unit, UnitChecked, UnitFolder, box_state::State, core_to_launcher, launcher_to_core,
+    launcher_to_sandbox, sandbox_to_launcher,
 };
 use adam_contract::plugin::v1alpha1::{Endpoint, Reach, start_info::Role};
 use adam_sdk::channel::{self, ChannelError};
 use adam_sdk::descriptors::{self, Reader};
-use adam_sdk::start::{HALT, INFO, KEY, Key, MAIN};
+use adam_sdk::start::{HALT, INFO, KEY, MAIN};
 use command_fds::{CommandFdExt, FdMapping};
 use prost::Message;
 use rustix::process::{Pid, Resource, Rlimit, Signal, getrlimit, kill_process_group, setrlimit};
@@ -39,11 +39,25 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc;
 
 use crate::boxes::{Boxes, Order, now_ms, process_end, process_identity, random_text, write_whole};
+use crate::children::{Secret, give_nothing_else};
 use crate::fake::{FakeError, Faults};
 use crate::gateway;
 
 const LOOK: Duration = Duration::from_millis(20);
 const MAX_SCRIPT_ENVIRONMENT: usize = 512 * 1024;
+
+/// The rules that it can be told to break.
+pub const FAULTS: &[&str] = &[
+    "allows-every-unit",
+    "leaks-descriptors",
+    "leaves-children",
+    "lets-cores-dump",
+    "only-looks",
+    "opens-body",
+    "opens-twice",
+    "passes-environment",
+    "starts-any",
+];
 
 type ToCore = mpsc::UnboundedSender<LauncherToCore>;
 
@@ -66,7 +80,7 @@ struct Known {
 /// The launcher of one body.
 pub struct Launcher {
     folder: PathBuf,
-    keys: HashMap<String, Key>,
+    keys: HashMap<String, Secret>,
     boxes: Boxes,
     faults: Faults,
     known: Mutex<Known>,
@@ -75,7 +89,7 @@ pub struct Launcher {
 /// Runs the launcher of the body in `folder` until the process ends.
 pub async fn run(
     folder: &Path,
-    keys: HashMap<String, Key>,
+    keys: HashMap<String, Secret>,
     faults: Faults,
 ) -> Result<(), FakeError> {
     let folder = folder.canonicalize()?;
@@ -209,8 +223,8 @@ impl Launcher {
                     descriptors::send(&socket, &message, &[]).await?;
                 }
                 request = reader.receive::<CoreToLauncher>(&socket) => {
-                    let Some(request) = request? else { return Ok(()) };
-                    if let Some(message) = self.on_request(request, &mut reader) {
+                    let Some((request, files)) = request? else { return Ok(()) };
+                    if let Some(message) = self.on_request(request, files) {
                         let _ = sender.send(message);
                     }
                 }
@@ -221,14 +235,13 @@ impl Launcher {
     fn on_request(
         self: &Arc<Self>,
         request: CoreToLauncher,
-        reader: &mut Reader,
+        files: Vec<OwnedFd>,
     ) -> Option<LauncherToCore> {
         use core_to_launcher::Request;
         use launcher_to_core::Message as M;
         let id = request.id;
         let message = match request.request? {
             Request::StartPlugin(start) => {
-                let files = [reader.take_file(), reader.take_file()];
                 let (plugin, instance) = (start.plugin.clone(), start.instance.clone());
                 match self.start(start, files) {
                     Ok(()) => M::PluginStarted(PluginStarted { plugin, instance }),
@@ -270,15 +283,20 @@ impl Launcher {
                 let mut known = self.known();
                 let acts_here = check.reach() == Reach::ThisMachine;
                 let holds_key = known.plugins.values().any(|plugin| plugin.holds_key);
-                let allowed = !(acts_here && holds_key) || self.faults.has("allows-every-unit");
+                let reason = if self.faults.has("allows-every-unit") {
+                    ""
+                } else if check.reach() == Reach::Unspecified {
+                    "nobody says where it acts"
+                } else if acts_here && holds_key {
+                    "it acts on this machine outside a box, and a brain here holds a key"
+                } else {
+                    ""
+                };
+                let allowed = reason.is_empty();
                 if acts_here && allowed {
                     known.units.insert(check.unit);
                 }
-                let reason = if allowed {
-                    String::new()
-                } else {
-                    "it acts on this machine outside a box, and a brain here holds a key".to_owned()
-                };
+                let reason = reason.to_owned();
                 M::UnitChecked(UnitChecked { allowed, reason })
             }
             Request::UnitGone(gone) => {
@@ -363,14 +381,9 @@ impl Launcher {
         Ok(path)
     }
 
-    fn start(
-        self: &Arc<Self>,
-        start: StartPlugin,
-        files: [Option<OwnedFd>; 2],
-    ) -> Result<(), String> {
-        let [Some(main), Some(halt)] = files else {
-            return Err("the two sockets did not come".to_owned());
-        };
+    fn start(self: &Arc<Self>, start: StartPlugin, files: Vec<OwnedFd>) -> Result<(), String> {
+        let [main, halt] = <[OwnedFd; 2]>::try_from(files)
+            .map_err(|files| format!("{} open files came in place of two", files.len()))?;
         if self.known().plugins.contains_key(&start.plugin) {
             return Err("a plugin of this name runs".to_owned());
         }
@@ -426,14 +439,15 @@ impl Launcher {
             info.endpoints.push(endpoint("boxes", &path));
         }
 
-        let mut open = vec![
+        // Without a key it is empty, and never missing: a program cannot tell a number that was not
+        // given from a file of its own runtime.
+        let key_file = unnamed(key.map_or("", Secret::expose).as_bytes()).map_err(problem)?;
+        let open = [
             (main, MAIN),
             (halt, HALT),
             (unnamed(&info.encode_to_vec()).map_err(problem)?, INFO),
+            (key_file, KEY),
         ];
-        if let Some(key) = key {
-            open.push((unnamed(key.expose().as_bytes()).map_err(problem)?, KEY));
-        }
         let log = OpenOptions::new()
             .create(true)
             .append(true)
@@ -443,6 +457,9 @@ impl Launcher {
         command.args(&program.arguments);
         if !self.faults.has("passes-environment") {
             command.env_clear();
+        }
+        if !self.faults.has("leaks-descriptors") {
+            give_nothing_else(&mut command);
         }
         command
             .envs([
@@ -642,7 +659,25 @@ impl Launcher {
             }),
             folder: self.place(folder),
             outputs: self.boxes.root().to_string_lossy().into_owned(),
+            folders: self.unit_folders(contents),
         })
+    }
+
+    /// Every folder of the command box, where this launcher has it: at its source.
+    fn unit_folders(&self, contents: &Contents) -> Vec<UnitFolder> {
+        if contents.folders.is_empty() {
+            return vec![UnitFolder {
+                target: self.place(""),
+                writable: true,
+            }];
+        }
+        let folders = contents.folders.iter();
+        folders
+            .map(|folder| UnitFolder {
+                target: self.place(&folder.source),
+                writable: folder.writable,
+            })
+            .collect()
     }
 
     fn place(&self, source: &str) -> String {

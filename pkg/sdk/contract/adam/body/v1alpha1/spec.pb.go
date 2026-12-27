@@ -354,7 +354,7 @@ func (x *Brain) GetActsAlone() bool {
 type Connection struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Streams whose content may be an instruction, `<device>/<stream>`. All others are untrusted. The
-	// output of a command cannot be named.
+	// output of a command cannot be named: a spec with a stream `output` here is refused.
 	TrustedStreams []string `protobuf:"bytes,1,rep,name=trusted_streams,json=trustedStreams,proto3" json:"trusted_streams,omitempty"`
 	// How long a unit may be away before its open actions are `uncertain`. 0: 15 minutes.
 	AwayLimitMs uint64 `protobuf:"varint,2,opt,name=away_limit_ms,json=awayLimitMs,proto3" json:"away_limit_ms,omitempty"`

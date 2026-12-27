@@ -14,6 +14,7 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 | Connection dies, or its thing is unplugged | its devices go neutral and their numbers are dead, it restarts with growing delay and registers again under the same names, with new numbers and the same routes; the core then [asks it for its open actions](core.md#open-actions-after-a-loss), which are `uncertain` only when it cannot tell; an approval is void if the thing now behind a name has another identity, or gives none |
 | Halt | every waiting `ask` and unused approval is void; the halted state is on the disk and outlives the core |
 | A plugin stops reading | it is ended |
+| A plugin breaks the contract | it is ended, and its state says how |
 | A cursor older than the events kept | answered `expired`, with the present state |
 | A checker dies | its routes refuse until it is back; other routes go on |
 | Brain dies | devices go neutral; it restarts from its last state with the inputs since then |

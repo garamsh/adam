@@ -17,6 +17,8 @@ use adam_contract::launcher::v1alpha1::{
 use prost::Message;
 use rustix::process::{Pid, Signal, kill_process_group};
 
+use crate::children::give_nothing_else;
+
 const SUPERVISOR: &str = "supervisor";
 const POLL: Duration = Duration::from_millis(10);
 
@@ -127,7 +129,8 @@ impl Boxes {
         }
         fs::write(folder.join("output"), b"")?;
         write_whole(&folder.join("order"), &order.encode_to_vec())?;
-        let mut supervisor = Command::new(&self.program)
+        let mut supervisor = Command::new(&self.program);
+        let mut supervisor = give_nothing_else(&mut supervisor)
             .arg("supervise")
             .arg(&folder)
             .env_clear()
@@ -336,7 +339,8 @@ pub fn supervise(folder: &Path) -> io::Result<()> {
     }
 
     let (mut output, input) = io::pipe()?;
-    let started = Command::new(order.command.first().map_or("", String::as_str))
+    let mut command = Command::new(order.command.first().map_or("", String::as_str));
+    let started = give_nothing_else(&mut command)
         .args(order.command.iter().skip(1))
         .env_clear()
         .envs(&order.environment)

@@ -3,9 +3,10 @@
 
 use std::io;
 
-use adam_sdk::start::Key;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UnixListener, UnixStream};
+
+use crate::children::Secret;
 
 const MAX_HEAD: usize = 64 * 1024;
 
@@ -17,7 +18,7 @@ pub struct Bound {
     /// What the box sends.
     pub placeholder: String,
     /// What the host gets.
-    pub value: Key,
+    pub value: Secret,
 }
 
 /// What one box may reach.

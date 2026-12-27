@@ -67,7 +67,7 @@ message Brain {
 // What a spec says of a connection.
 message Connection {
   // Streams whose content may be an instruction, `<device>/<stream>`. All others are untrusted. The
-  // output of a command cannot be named.
+  // output of a command cannot be named: a spec with a stream `output` here is refused.
   repeated string trusted_streams = 1;
   // How long a unit may be away before its open actions are `uncertain`. 0: 15 minutes.
   uint64 away_limit_ms = 2;

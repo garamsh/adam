@@ -6,6 +6,7 @@
 //! after which a host's key may be forgotten.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::future::Future;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -39,7 +40,7 @@ use adam_contract::plugin::v1alpha1::{
     state_refused, state_stored, state_write::What,
 };
 use adam_contract::text::v1alpha1::Say;
-use adam_sdk::receive::is_repeat_key;
+use adam_sdk::receive::{Receiver, is_repeat_key};
 use adam_sdk::session::CONTRACT;
 use prost::Message;
 use prost_reflect::DynamicMessage;
@@ -62,6 +63,13 @@ const TICK: Duration = Duration::from_millis(20);
 const PING_EVERY: Duration = Duration::from_secs(2);
 const LOST_AFTER: Duration = Duration::from_secs(8);
 const HALT_WITHIN: Duration = Duration::from_secs(3);
+const HELLO_WITHIN: Duration = Duration::from_secs(10);
+const STOP_WITHIN: Duration = Duration::from_secs(2);
+const MAX_TEXT: usize = 1024 * 1024;
+const MAX_ATTACHMENTS: usize = 64;
+const MAX_ATTACHED: usize = 8 * 1024 * 1024;
+const MAX_LABEL: usize = 256;
+const MAX_DETAIL: usize = 9 * 1024 * 1024;
 const ANSWER_WITHIN: Duration = Duration::from_secs(30);
 const LIST_EVERY: Duration = Duration::from_secs(5);
 const LAUNCHER_LOST: Duration = Duration::from_secs(15);
@@ -70,8 +78,22 @@ const AWAY_LIMIT_MS: u64 = 15 * 60 * 1000;
 const HOST: &str = "host";
 const HOST_TEXT: &str = "host.text";
 
-/// Runs the core of the body in `folder` until the process ends.
-pub async fn run(folder: &Path, faults: Faults) -> Result<(), FakeError> {
+/// The rules that it can be told to break.
+pub const FAULTS: &[&str] = &[
+    "forgets-intents",
+    "halts-only-open",
+    "keeps-not-started",
+    "takes-any-digest",
+    "takes-any-spec",
+    "takes-wrong-name",
+];
+
+/// Runs the core of the body in `folder` until `asked` is over. It then ends the plugins.
+pub async fn run(
+    folder: &Path,
+    faults: Faults,
+    asked: impl Future<Output = ()>,
+) -> Result<(), FakeError> {
     let folder = folder.canonicalize()?;
     std::fs::create_dir_all(folder.join("core"))?;
     let (sender, mut messages) = mpsc::unbounded_channel();
@@ -96,8 +118,13 @@ pub async fn run(folder: &Path, faults: Faults) -> Result<(), FakeError> {
 
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    tokio::pin!(asked);
     loop {
+        if core.has_stopped() {
+            return Ok(());
+        }
         tokio::select! {
+            () = &mut asked, if core.stopping.is_none() => core.end_all(),
             message = messages.recv() => {
                 let Some(message) = message else { return Ok(()) };
                 core.on(message)?;
@@ -111,13 +138,28 @@ pub async fn run(folder: &Path, faults: Faults) -> Result<(), FakeError> {
 struct Start {
     instance: String,
     link: Link,
-    running: bool,
+    /// The launcher said that it runs.
+    started: bool,
     hello: Option<Hello>,
     since: Instant,
     last_pong: Instant,
-    /// Until when a HaltDone has to come.
-    halting: Option<Instant>,
+    /// The pings that it has not answered.
+    pings: BTreeSet<u64>,
+    /// The epoch of which a HaltDone has to come, and until when.
+    halting: Option<(u64, Instant)>,
     ending: bool,
+    /// The rule it broke. Nothing more is taken from it.
+    broke: String,
+    /// Why the core ends it, when it broke none.
+    why: String,
+}
+
+/// What was asked of the launcher about a unit.
+enum Checked {
+    /// A registration waits for it.
+    New(String, RegisterUnit),
+    /// It is registered, and the launcher was started anew.
+    Again(String),
 }
 
 #[derive(Default)]
@@ -131,6 +173,8 @@ struct PluginRun {
 
 struct UnitRun {
     plugin: String,
+    /// What the connection said.
+    reach: Reach,
     devices: Vec<Device>,
     reachable: bool,
     /// The keys that the connection has not answered for.
@@ -150,6 +194,7 @@ struct Core {
     started: (Instant, i64),
     spec: Spec,
     kinds: HashMap<String, Package>,
+    text: Arc<Package>,
     plugins: BTreeMap<String, PluginRun>,
     units: BTreeMap<String, UnitRun>,
     /// Since when a unit with actions that may run is out of reach.
@@ -164,7 +209,9 @@ struct Core {
     /// Plugins of a core before this one that still run.
     leftovers: BTreeSet<String>,
     next_request: u64,
-    checks: HashMap<u64, (String, RegisterUnit)>,
+    checks: HashMap<u64, Checked>,
+    /// Until when the plugins have to end, once the core was asked to.
+    stopping: Option<Instant>,
     next_ping: Instant,
     pings: u64,
     brains: BTreeMap<String, BrainState>,
@@ -179,6 +226,64 @@ fn uncertain(reason: EndReason, message: &str) -> End {
         reason: reason.into(),
         message: message.to_owned(),
         ..End::default()
+    }
+}
+
+/// Why a connection may not say this end, if it may not.
+fn wrong_end(end: &End) -> Option<&'static str> {
+    use EndReason as R;
+    if end.outcome() == Outcome::Unspecified {
+        Some("an end without an outcome")
+    } else if matches!(
+        end.reason(),
+        R::NoAnswer | R::AwayTooLong | R::OtherIdentity | R::NoLookup | R::MemoryLost
+    ) {
+        Some("an end with a reason that only the core gives")
+    } else if end.detail.len() > MAX_DETAIL {
+        Some("an end with more than 9 MiB of detail")
+    } else {
+        None
+    }
+}
+
+/// The role that sends this message, or `None` when every role does.
+fn sender_of(message: &FromPlugin) -> Option<Role> {
+    match message {
+        FromPlugin::Hello(_) | FromPlugin::Pong(_) => None,
+        FromPlugin::RegisterUnit(_)
+        | FromPlugin::UnitReach(_)
+        | FromPlugin::WithdrawUnit(_)
+        | FromPlugin::StreamPiece(_)
+        | FromPlugin::OpenAnswer(_)
+        | FromPlugin::ActionReport(_)
+        | FromPlugin::ActionsForgotten(_) => Some(Role::Connection),
+        FromPlugin::SendAction(_)
+        | FromPlugin::CancelAction(_)
+        | FromPlugin::AskAction(_)
+        | FromPlugin::StateWrite(_)
+        | FromPlugin::BrainReport(_)
+        | FromPlugin::ModelUseReport(_) => Some(Role::Brain),
+    }
+}
+
+/// Why a host may not say this, if it may not.
+fn wrong_text(request: &SayRequest) -> Option<&'static str> {
+    let heard = request.heard.clone().unwrap_or_default();
+    let labels = heard
+        .attachments
+        .iter()
+        .flat_map(|attachment| [&attachment.media_type, &attachment.name]);
+    let attached: usize = heard.attachments.iter().map(|a| a.data.len()).sum();
+    if heard.text.len() > MAX_TEXT {
+        Some("the text has more than 1 MiB")
+    } else if heard.attachments.len() > MAX_ATTACHMENTS {
+        Some("there are more than 64 attachments")
+    } else if attached > MAX_ATTACHED {
+        Some("the attachments have more than 8 MiB together")
+    } else if labels.into_iter().any(|label| label.len() > MAX_LABEL) {
+        Some("a media type or a name has more than 256 bytes")
+    } else {
+        None
     }
 }
 
@@ -211,7 +316,7 @@ impl Core {
         let text = Package::common()?
             .into_iter()
             .find(|package| package.version.name == "adam.garam.sh/text/v1alpha1")
-            .map(|package| package.version);
+            .ok_or_else(|| FakeError::Broken("the kind `text` is not there".to_owned()))?;
         let away = disk
             .actions
             .values()
@@ -235,11 +340,12 @@ impl Core {
                 number: 1,
                 name: HOST_TEXT.to_owned(),
                 unit: HOST.to_owned(),
-                kind: text,
+                kind: Some(text.version.clone()),
                 epoch: 1,
                 reachable: true,
                 ..Device::default()
             },
+            text: Arc::new(text),
             next_number: 2,
             epoch: 1,
             launcher: None,
@@ -249,6 +355,7 @@ impl Core {
             leftovers: BTreeSet::new(),
             next_request: 1,
             checks: HashMap::new(),
+            stopping: None,
             next_ping: now,
             pings: 0,
             brains: BTreeMap::new(),
@@ -302,10 +409,10 @@ impl Core {
 
     fn on(&mut self, message: Msg) -> Result<(), FakeError> {
         match message {
-            Msg::Plugin(name, instance, message) if self.is_now(&name, &instance) => {
+            Msg::Plugin(name, instance, message) if self.may_speak(&name, &instance) => {
                 self.on_plugin(&name, message)
             }
-            Msg::Halt(name, instance, message) if self.is_now(&name, &instance) => {
+            Msg::Halt(name, instance, message) if self.may_speak(&name, &instance) => {
                 self.on_halt_socket(&name, message)
             }
             Msg::Plugin(..) | Msg::Halt(..) => Ok(()),
@@ -317,14 +424,17 @@ impl Core {
                 let units: Vec<_> = self
                     .units
                     .iter()
-                    .map(|(name, unit)| (name.clone(), unit.plugin.clone()))
+                    .map(|(name, unit)| (name.clone(), unit.plugin.clone(), unit.reach))
                     .collect();
-                for (unit, plugin) in units {
-                    let reach = self.reach_of(&plugin, Reach::Unspecified);
-                    self.request(Request::CheckUnit(CheckUnit {
-                        unit,
-                        reach: reach.into(),
-                    }));
+                // An answer that has not come on the connection before never will.
+                let waiting = std::mem::take(&mut self.checks);
+                for (unit, plugin, reach) in units {
+                    self.check_unit(&plugin, reach, Checked::Again(unit));
+                }
+                for check in waiting.into_values() {
+                    if let Checked::New(plugin, unit) = check {
+                        self.register(&plugin, unit);
+                    }
                 }
                 Ok(())
             }
@@ -344,6 +454,36 @@ impl Core {
     fn is_now(&self, name: &str, instance: &str) -> bool {
         self.start_of(name)
             .is_some_and(|start| start.instance == instance)
+    }
+
+    fn may_speak(&self, name: &str, instance: &str) -> bool {
+        self.start_of(name)
+            .is_some_and(|start| start.instance == instance && start.broke.is_empty())
+    }
+
+    /// Asks all plugins to end, because the core does.
+    fn end_all(&mut self) {
+        self.stopping = Some(Instant::now() + STOP_WITHIN);
+        let names: Vec<_> = self.plugins.keys().cloned().collect();
+        for name in names {
+            self.end_plugin(&name, 1000);
+        }
+    }
+
+    fn has_stopped(&self) -> bool {
+        self.stopping.is_some_and(|until| {
+            let none = self.plugins.values().all(|plugin| plugin.start.is_none());
+            none || self.launcher.is_none() || until <= Instant::now()
+        })
+    }
+
+    /// The plugin broke the contract: nothing more is taken from it, and it ends.
+    fn breaks(&mut self, name: &str, rule: &str) {
+        eprintln!("fake core: {name} broke the contract: {rule}");
+        if let Some(start) = self.start_mut(name) {
+            rule.clone_into(&mut start.broke);
+        }
+        self.end_plugin(name, 0);
     }
 
     fn start_of(&self, name: &str) -> Option<&Start> {
@@ -417,8 +557,11 @@ impl Core {
                 self.start_missing()
             }
             Some(launcher_to_core::Message::PluginStarted(started)) => {
-                if self.is_now(&started.plugin, &started.instance) {
-                    self.now_runs(&started.plugin)?;
+                if self.is_now(&started.plugin, &started.instance)
+                    && let Some(start) = self.start_mut(&started.plugin)
+                {
+                    start.started = true;
+                    start.since = Instant::now();
                 }
                 Ok(())
             }
@@ -437,16 +580,11 @@ impl Core {
         }
     }
 
+    /// It was welcomed.
     fn now_runs(&mut self, name: &str) -> Result<(), FakeError> {
         let Some(plugin) = self.plugins.get_mut(name) else {
             return Ok(());
         };
-        if let Some(start) = &mut plugin.start {
-            if start.running {
-                return Ok(());
-            }
-            start.running = true;
-        }
         plugin.state.running = true;
         plugin.state.end = None;
         plugin.state.reason.clear();
@@ -455,7 +593,7 @@ impl Core {
     }
 
     fn start_missing(&mut self) -> Result<(), FakeError> {
-        if !self.launcher_ready {
+        if !self.launcher_ready || self.stopping.is_some() {
             return Ok(());
         }
         let now = Instant::now();
@@ -482,12 +620,15 @@ impl Core {
         plugin.start = Some(Start {
             instance: instance.clone(),
             link,
-            running: false,
+            started: false,
             hello: None,
             since: now,
             last_pong: now,
+            pings: BTreeSet::new(),
             halting: None,
             ending: false,
+            broke: String::new(),
+            why: String::new(),
         });
         let (role, key, command_box) = match &spec.role {
             Some(SpecRole::Brain(brain)) => {
@@ -566,7 +707,7 @@ impl Core {
         let Some(start) = plugin.start.take() else {
             return Ok(());
         };
-        if start.running && start.since.elapsed() > SLOWEST_RESTART {
+        if start.hello.is_some() && start.since.elapsed() > SLOWEST_RESTART {
             plugin.failures = 0;
         }
         let delay = Duration::from_millis(50 << plugin.failures.min(7)).min(SLOWEST_RESTART);
@@ -574,6 +715,8 @@ impl Core {
         plugin.not_before = Some(now + delay);
         plugin.state.running = false;
         plugin.state.end = end;
+        let said = [start.broke.as_str(), &start.why, reason];
+        let reason = said.into_iter().find(|r| !r.is_empty()).unwrap_or_default();
         reason.clone_into(&mut plugin.state.reason);
         let state = plugin.state.clone();
         self.event(name, Data::Plugin(state))?;
@@ -632,7 +775,7 @@ impl Core {
                 }
             }
             if let Some(start) = self.start_mut(&connection) {
-                start.halting = Some(Instant::now() + HALT_WITHIN);
+                start.halting = Some((epoch, Instant::now() + HALT_WITHIN));
                 start
                     .link
                     .send_halt(halt_to_plugin::Message::Release(Release {
@@ -670,18 +813,29 @@ impl Core {
         let Some(message) = message.message else {
             return Ok(());
         };
-        let said_hello = self
+        let role = self
             .start_of(name)
-            .is_some_and(|start| start.hello.is_some());
-        if let FromPlugin::Hello(hello) = message {
-            return self.on_hello(name, hello);
-        }
-        if !said_hello {
+            .and_then(|start| start.hello.as_ref())
+            .map(Hello::role);
+        let broken = match (&message, role) {
+            (FromPlugin::Hello(_), None) => "",
+            (FromPlugin::Hello(_), Some(_)) => "a second Hello",
+            (_, None) => "a message before the Hello",
+            (message, Some(role)) if sender_of(message).is_some_and(|of| of != role) => {
+                "a message that its role does not send"
+            }
+            _ => "",
+        };
+        if !broken.is_empty() {
+            self.breaks(name, broken);
             return Ok(());
         }
         match message {
-            FromPlugin::Pong(_) => {
-                if let Some(start) = self.start_mut(name) {
+            FromPlugin::Hello(hello) => self.on_hello(name, hello),
+            FromPlugin::Pong(pong) => {
+                if let Some(start) = self.start_mut(name)
+                    && start.pings.remove(&pong.number)
+                {
                     start.last_pong = Instant::now();
                 }
                 Ok(())
@@ -699,12 +853,23 @@ impl Core {
             }
             FromPlugin::StreamPiece(piece) => self.on_stream(name, piece.event.unwrap_or_default()),
             FromPlugin::OpenAnswer(answer) => {
-                let unit = self.action_unit(name, &answer.repeat_key);
-                self.learn(&answer.repeat_key, answer.sending, answer.answer)?;
-                if let Some(unit) = unit {
-                    self.answered(&unit, &answer.repeat_key)?;
+                let (key, sending) = (answer.repeat_key, answer.sending);
+                let Some(unit) = self.action_unit(name, &key) else {
+                    return Ok(());
+                };
+                let asked = self.disk.actions.get(&key).map(|action| action.sending);
+                // Any other is no answer, and the unit is still asked.
+                let (Some(answer), true) = (answer.answer, asked == Some(sending)) else {
+                    return Ok(());
+                };
+                if let Answer::Ended(end) = &answer
+                    && let Some(rule) = wrong_end(end)
+                {
+                    self.breaks(name, rule);
+                    return Ok(());
                 }
-                Ok(())
+                self.learn(&key, sending, answer)?;
+                self.answered(&unit, &key)
             }
             FromPlugin::ActionReport(report) => {
                 if self.action_unit(name, &report.repeat_key).is_none() {
@@ -713,12 +878,18 @@ impl Core {
                 let (key, sending) = (report.repeat_key, report.sending);
                 match report.report {
                     Some(Report::Running(running)) => {
-                        self.learn(&key, sending, Some(Answer::Running(running)))
+                        self.learn(&key, sending, Answer::Running(running))
                     }
                     Some(Report::Output(piece)) => self.on_output(&key, sending, piece),
-                    Some(Report::Ended(end)) => self.learn(&key, sending, Some(Answer::Ended(end))),
+                    Some(Report::Ended(end)) => match wrong_end(&end) {
+                        Some(rule) => {
+                            self.breaks(name, rule);
+                            Ok(())
+                        }
+                        None => self.learn(&key, sending, Answer::Ended(end)),
+                    },
                     Some(Report::NotStarted(not)) => {
-                        self.learn(&key, sending, Some(Answer::NotStarted(not)))
+                        self.learn(&key, sending, Answer::NotStarted(not))
                     }
                     None => Ok(()),
                 }
@@ -733,6 +904,9 @@ impl Core {
             }
             FromPlugin::SendAction(send) => self.on_send(name, send),
             FromPlugin::CancelAction(cancel) => {
+                if !self.sent_by(name, &cancel.repeat_key) {
+                    return Ok(());
+                }
                 self.stop(&cancel.repeat_key, EndReason::Cancel)?;
                 self.save()?;
                 self.send_stop(&cancel.repeat_key);
@@ -759,15 +933,23 @@ impl Core {
                     r#use: used.r#use,
                 }),
             ),
-            FromPlugin::Hello(_) => Ok(()),
         }
     }
 
+    fn sent_by(&self, brain: &str, key: &str) -> bool {
+        let action = self.disk.actions.get(key);
+        action.is_some_and(|action| action.brain == brain)
+    }
+
     fn on_halt_socket(&mut self, name: &str, message: HaltToCore) -> Result<(), FakeError> {
+        if self.start_of(name).is_some_and(|s| s.hello.is_none()) && message.message.is_some() {
+            self.breaks(name, "a message before the Hello");
+            return Ok(());
+        }
         match message.message {
             Some(halt_to_core::Message::HaltDone(done)) => {
-                if done.epoch == self.epoch
-                    && let Some(start) = self.start_mut(name)
+                if let Some(start) = self.start_mut(name)
+                    && start.halting.is_some_and(|(epoch, _)| done.epoch >= epoch)
                 {
                     start.halting = None;
                 }
@@ -791,7 +973,6 @@ impl Core {
     }
 
     fn on_hello(&mut self, name: &str, hello: Hello) -> Result<(), FakeError> {
-        self.now_runs(name)?;
         let wanted = match self.spec_of(name) {
             Some(SpecRole::Brain(_)) => Role::Brain,
             _ => Role::Connection,
@@ -813,6 +994,7 @@ impl Core {
             start.link.send(ToPlugin::HelloRefused(HelloRefused {
                 reason: reason.to_owned(),
             }));
+            reason.clone_into(&mut start.broke);
             self.end_plugin(name, 1000);
             return Ok(());
         }
@@ -825,6 +1007,7 @@ impl Core {
             lost_after_ms: millis(LOST_AFTER),
             features: Vec::new(),
         }));
+        self.now_runs(name)?;
         if is_brain {
             self.greet_brain(name)?;
         }
@@ -958,12 +1141,18 @@ impl Core {
             self.refuse_unit(plugin, &unit.unit, refusal, &reason);
             return;
         }
-        let reach = self.reach_of(plugin, unit.reach());
-        let id = self.request(Request::CheckUnit(CheckUnit {
-            unit: unit.unit.clone(),
-            reach: reach.into(),
-        }));
-        self.checks.insert(id, (plugin.to_owned(), unit));
+        self.check_unit(plugin, unit.reach(), Checked::New(plugin.to_owned(), unit));
+    }
+
+    /// Asks the launcher whether the unit may be here.
+    fn check_unit(&mut self, plugin: &str, said: Reach, what: Checked) {
+        let unit = match &what {
+            Checked::New(_, unit) => unit.unit.clone(),
+            Checked::Again(unit) => unit.clone(),
+        };
+        let reach = self.reach_of(plugin, said).into();
+        let id = self.request(Request::CheckUnit(CheckUnit { unit, reach }));
+        self.checks.insert(id, what);
     }
 
     fn refuse_unit(&self, plugin: &str, unit: &str, refusal: UnitRefusal, reason: &str) {
@@ -990,6 +1179,11 @@ impl Core {
         if unit.reach() == Reach::Unspecified {
             let reason = "it does not say where it acts".to_owned();
             return Some((UnitRefusal::Reach, reason));
+        }
+        let mark = unit.identity.as_ref().map_or(0, |i| i.mark.len());
+        if (1..16).contains(&mark) {
+            let reason = "the mark of its identity has less than 16 bytes".to_owned();
+            return Some((UnitRefusal::Unspecified, reason));
         }
         let mut names = BTreeSet::new();
         for device in &unit.devices {
@@ -1019,9 +1213,21 @@ impl Core {
     }
 
     fn unit_checked(&mut self, id: u64, checked: &UnitChecked) -> Result<(), FakeError> {
-        let Some((plugin, unit)) = self.checks.remove(&id) else {
-            return Ok(());
+        let (plugin, unit) = match self.checks.remove(&id) {
+            Some(Checked::New(plugin, unit)) => (plugin, unit),
+            Some(Checked::Again(unit)) => {
+                if !checked.allowed {
+                    self.take_out(&unit, &checked.reason)?;
+                }
+                return Ok(());
+            }
+            None => return Ok(()),
         };
+        if self.start_of(&plugin).is_none() {
+            // It ended meanwhile, so nobody would take the unit out again.
+            self.request(Request::UnitGone(UnitGone { unit: unit.unit }));
+            return Ok(());
+        }
         if !checked.allowed {
             self.refuse_unit(&plugin, &unit.unit, UnitRefusal::Reach, &checked.reason);
             return Ok(());
@@ -1066,6 +1272,7 @@ impl Core {
             unit.unit.clone(),
             UnitRun {
                 plugin: plugin.clone(),
+                reach: unit.reach(),
                 devices,
                 reachable: true,
                 asking: sendings.iter().map(|s| s.repeat_key.clone()).collect(),
@@ -1194,6 +1401,15 @@ impl Core {
         Ok(())
     }
 
+    /// The unit may not stay. Its connection is told.
+    fn take_out(&mut self, name: &str, reason: &str) -> Result<(), FakeError> {
+        if let Some(run) = self.units.get(name) {
+            let unit = name.to_owned();
+            self.tell(&run.plugin, ToPlugin::UnitTakenOut(UnitTakenOut { unit }));
+        }
+        self.unit_gone(name, reason)
+    }
+
     /// The numbers of a unit are dead.
     fn unit_gone(&mut self, name: &str, reason: &str) -> Result<(), FakeError> {
         let Some(unit) = self.units.remove(name) else {
@@ -1307,7 +1523,7 @@ impl Core {
             }
         }
         if send.run_id != self.run_id {
-            return refuse(Refusal::Gone, "the action is from another run");
+            return refuse(Refusal::Invalid, "the action is from another run");
         }
         if self.halted() {
             return refuse(Refusal::Halted, "the body is halted");
@@ -1338,7 +1554,7 @@ impl Core {
             return refuse(Refusal::Invalid, "the content cannot be read");
         };
         if content.device != device.name && !self.faults.has("takes-wrong-name") {
-            return refuse(Refusal::Invalid, "the number belongs to another device");
+            return refuse(Refusal::Gone, "the number belongs to another device");
         }
         if !(1..=600_000).contains(&send.valid_for_ms) {
             return refuse(Refusal::Invalid, "it is valid for no time, or for too long");
@@ -1423,10 +1639,26 @@ impl Core {
                 cut: long,
             }),
         )?;
+        let valid_ns = i64::from(send.valid_for_ms) * 1_000_000;
+        let act = Act {
+            content: send.content,
+            envelope: Some(Envelope {
+                run_id: self.run_id.clone(),
+                device_number: device.number,
+                epoch: device.epoch,
+                expires_ns: self.now_ns().saturating_add(valid_ns),
+                repeat_key: key.clone(),
+                sending,
+            }),
+        };
         if device.unit == HOST {
-            let say = Say::decode(content.arguments).ok();
-            let end = match say.filter(|say| !say.text.is_empty()) {
-                Some(say) => {
+            // The core is the receiver here, so it makes the receiver's check.
+            let mut receiver = Receiver::new(self.run_id.clone());
+            let text = Arc::clone(&self.text);
+            receiver.add(device.number, HOST_TEXT, text, device.epoch);
+            let end = match receiver.check(&act, self.now_ns()) {
+                Ok(action) => {
+                    let say = Say::decode(action.arguments).unwrap_or_default();
                     self.event(
                         HOST_TEXT,
                         Data::Said(Said {
@@ -1440,47 +1672,28 @@ impl Core {
                         ..End::default()
                     }
                 }
-                None => End {
-                    outcome: Outcome::Failed.into(),
-                    reason: EndReason::Invalid.into(),
-                    message: "there is no text".to_owned(),
-                    ..End::default()
+                Err(refused) => match refused.report {
+                    Some(Report::Ended(end)) => end,
+                    _ => End::default(),
                 },
             };
             return self.finish(&key, end);
         }
-        let expires_ns = self
-            .now_ns()
-            .saturating_add(i64::from(send.valid_for_ms) * 1_000_000);
         let plugin = self.units.get(&device.unit).map(|unit| unit.plugin.clone());
         if let Some(plugin) = plugin {
-            self.tell(
-                &plugin,
-                ToPlugin::Act(Act {
-                    content: send.content,
-                    envelope: Some(Envelope {
-                        run_id: self.run_id.clone(),
-                        device_number: device.number,
-                        epoch: device.epoch,
-                        expires_ns,
-                        repeat_key: key,
-                        sending,
-                    }),
-                }),
-            );
+            self.tell(&plugin, ToPlugin::Act(act));
         }
         Ok(())
     }
 
     /// What a connection says of a sending, asked or not.
-    fn learn(&mut self, key: &str, sending: u32, answer: Option<Answer>) -> Result<(), FakeError> {
+    fn learn(&mut self, key: &str, sending: u32, answer: Answer) -> Result<(), FakeError> {
         let Some(action) = self.disk.actions.get_mut(key) else {
             return Ok(());
         };
         if action.sending != sending {
             return Ok(());
         }
-        let Some(answer) = answer else { return Ok(()) };
         if action.stage() == Stage::Open {
             return match answer {
                 Answer::Ended(end) => self.finish(key, end),
@@ -1668,6 +1881,10 @@ impl Core {
     }
 
     fn on_ask(&self, brain: &str, ask: &AskAction) {
+        if !self.sent_by(brain, &ask.repeat_key) {
+            self.tell_action(brain, &ask.repeat_key, State::NotStarted(NotStarted {}));
+            return;
+        }
         self.tell_state(brain, &ask.repeat_key);
         let Some(action) = self.disk.actions.get(&ask.repeat_key) else {
             return;
@@ -1737,7 +1954,7 @@ impl Core {
             if let Some(start) = &mut plugin.start
                 && start.hello.is_some()
             {
-                start.halting = Some(until);
+                start.halting = Some((epoch, until));
                 start
                     .link
                     .send_halt(halt_to_plugin::Message::Halt(Halt { epoch }));
@@ -1874,8 +2091,10 @@ impl Core {
         inputs: &[u64],
         settled: &[String],
     ) -> Result<(), (StateRefusal, String)> {
+        let settled: Vec<_> = settled.iter().filter(|k| self.sent_by(name, k)).collect();
+        let settled = settled.as_slice();
         for key in settled {
-            let stage = self.disk.actions.get(key).map(Action::stage);
+            let stage = self.disk.actions.get(*key).map(Action::stage);
             let open = stage == Some(Stage::Open)
                 || (stage == Some(Stage::NotStarted) && self.faults.has("keeps-not-started"));
             if open {
@@ -1899,7 +2118,7 @@ impl Core {
         brain.records.insert(number, content);
         brain.inputs.retain(|input| !inputs.contains(&input.number));
         for key in settled {
-            if let Some(action) = self.disk.actions.get_mut(key) {
+            if let Some(action) = self.disk.actions.get_mut(*key) {
                 action.settled = true;
             }
             self.drop_if_done(key);
@@ -2065,6 +2284,9 @@ impl Core {
         if let Some(input) = known {
             return Ok(Ok(SayResponse { input }));
         }
+        if let Some(wrong) = wrong_text(request) {
+            return Ok(Err(RpcStatus::invalid_argument(wrong)));
+        }
         let trusted = self.spec.routes.iter().any(|route| {
             route.connection == HOST && route.trusted_sources.contains(&request.source)
         });
@@ -2207,23 +2429,35 @@ impl Core {
                 number: self.pings,
                 now_ns: self.now_ns(),
             };
-            for name in self.plugins.keys() {
-                self.tell(name, ToPlugin::Ping(ping));
+            for plugin in self.plugins.values_mut() {
+                if let Some(start) = plugin.start.as_mut().filter(|s| s.hello.is_some()) {
+                    start.pings.insert(ping.number);
+                    start.link.send(ToPlugin::Ping(ping));
+                }
             }
         }
         let hanging: Vec<_> = self
             .plugins
             .iter()
-            .filter(|(_, plugin)| {
-                plugin.start.as_ref().is_some_and(|start| {
-                    start.running
-                        && (start.halting.is_some_and(|until| until <= now)
-                            || start.last_pong + LOST_AFTER <= now)
-                })
+            .filter_map(|(name, plugin)| {
+                let start = plugin.start.as_ref().filter(|start| start.started)?;
+                let (answers_until, why) = match start.hello {
+                    Some(_) => (start.last_pong + LOST_AFTER, "it did not answer a ping"),
+                    None => (start.since + HELLO_WITHIN, "it did not say Hello"),
+                };
+                if start.halting.is_some_and(|(_, until)| until <= now) {
+                    Some((name.clone(), "it did not answer a halt"))
+                } else if answers_until <= now {
+                    Some((name.clone(), why))
+                } else {
+                    None
+                }
             })
-            .map(|(name, _)| name.clone())
             .collect();
-        for name in hanging {
+        for (name, why) in hanging {
+            if let Some(start) = self.start_mut(&name) {
+                why.clone_into(&mut start.why);
+            }
             self.end_plugin(&name, 0);
         }
         let silent: Vec<_> = self
@@ -2257,12 +2491,8 @@ impl Core {
                     self.finish(&key, end)?;
                 }
             }
-            if let Some(run) = self.units.get(&unit) {
-                self.tell(
-                    &run.plugin,
-                    ToPlugin::UnitTakenOut(UnitTakenOut { unit: unit.clone() }),
-                );
-                self.unit_gone(&unit, "it was away for too long")?;
+            if self.units.contains_key(&unit) {
+                self.take_out(&unit, "it was away for too long")?;
                 self.away.remove(&unit);
             }
         }

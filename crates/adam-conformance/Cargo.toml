@@ -13,17 +13,17 @@ adam-contract = { version = "0.0.0", path = "../adam-contract" }
 adam-sdk = { version = "0.0.0", path = "../adam-sdk" }
 bytes = "1.12.2"
 command-fds = "0.3.4"
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+libc = "0.2.192"
 prost = "0.14.6"
-prost-reflect = "0.16.5"
+prost-reflect = { version = "0.16.5", features = ["serde"] }
 prost-types = "0.14.6"
 rustix = { version = "1.1.7", features = ["process", "fs", "rand", "event", "net"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
 thiserror = "2.0.24"
 tokio = { version = "1.55.0", features = ["net", "io-util", "sync", "time", "rt-multi-thread", "macros", "process", "signal"] }
 tokio-stream = { version = "0.1.19", features = ["net"] }
 tonic = "0.14.11"
-
-[dev-dependencies]
-hyper-util = { version = "0.1.22", features = ["tokio"] }
 tower = "0.5.3"

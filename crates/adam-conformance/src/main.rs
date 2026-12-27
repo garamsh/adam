@@ -7,21 +7,27 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use adam_conformance::boxes;
+use adam_conformance::children::Secret;
 use adam_conformance::fake::{self, FakeError, FakePlugin, Faults};
-use adam_sdk::start::Key;
+use adam_conformance::stop::{self, Parent};
+use adam_conformance::suite::{self, Subject};
 
 const USAGE: &str = "\
 usage:
-  adam-conformance fake body --dir <folder> [--key <name>=<descriptor>]... [--broken <how>]...
-  adam-conformance fake core --dir <folder> [--broken <how>]...
-  adam-conformance fake launcher --dir <folder> [--key <name>=<descriptor>]... [--broken <how>]...
-  adam-conformance fake plugin <brain|computer|tools> [--broken <how>]...";
+  adam-conformance fake body --dir <folder> [--parent-fd <descriptor>]
+      [--key <name>=<descriptor>]... [--broken <how>]...
+  adam-conformance fake core --dir <folder> [--parent-fd <descriptor>] [--broken <how>]...
+  adam-conformance fake launcher --dir <folder> [--parent-fd <descriptor>]
+      [--key <name>=<descriptor>]... [--broken <how>]...
+  adam-conformance fake plugin <brain|computer|tools> [--broken <how>]...
+  adam-conformance suite core [--only <part of a check's name>] -- <program> [<argument>]...";
 
 #[derive(Default)]
 struct Options {
     folder: Option<PathBuf>,
-    keys: HashMap<String, Key>,
+    keys: HashMap<String, Secret>,
     broken: Vec<String>,
+    parent: Option<Parent>,
 }
 
 fn main() -> ExitCode {
@@ -30,14 +36,30 @@ fn main() -> ExitCode {
     let result = match words.as_slice() {
         ["supervise", folder] => boxes::supervise(folder.as_ref()).map_err(FakeError::from),
         ["fake", "plugin", name, rest @ ..] => match (FakePlugin::named(name), options(rest)) {
-            (Some(plugin), Ok(options)) => plugin.run_inherited(Faults::new(options.broken)),
+            (Some(plugin), Ok(options)) => match Faults::new(options.broken, plugin.faults()) {
+                Ok(faults) => plugin.run_inherited(faults),
+                Err(problem) => return usage(&problem),
+            },
             (None, _) => return usage("there is no such plugin"),
             (_, Err(problem)) => return usage(&problem),
         },
         ["fake", part @ ("body" | "core" | "launcher"), rest @ ..] => match options(rest) {
-            Ok(options) => run_part(part, options),
+            Ok(options) => {
+                let known: &[_] = match *part {
+                    "core" => &[fake::core::FAULTS],
+                    "launcher" => &[fake::launcher::FAULTS],
+                    _ => &[fake::core::FAULTS, fake::launcher::FAULTS],
+                };
+                match Faults::new(options.broken, known) {
+                    Ok(faults) => {
+                        run_part(part, options.folder, options.keys, options.parent, faults)
+                    }
+                    Err(problem) => return usage(&problem),
+                }
+            }
             Err(problem) => return usage(&problem),
         },
+        ["suite", name, rest @ ..] => return run_suite(name, rest),
         _ => return usage("that is no command"),
     };
     match result {
@@ -62,11 +84,17 @@ fn options(words: &[&str]) -> Result<Options, String> {
         };
         match *name {
             "--dir" => options.folder = Some(PathBuf::from(value)),
+            "--parent-fd" => {
+                let number: RawFd = value.parse().map_err(|_| "a descriptor is a number")?;
+                let parent = Parent::inherited(number).map_err(|e| format!("the parent: {e}"))?;
+                options.parent = Some(parent);
+            }
             "--broken" => options.broken.push((*value).to_owned()),
             "--key" => {
                 let (name, number) = value.split_once('=').ok_or("a key is `<name>=<number>`")?;
                 let number: RawFd = number.parse().map_err(|_| "a descriptor is a number")?;
-                let key = Key::read(number).map_err(|error| format!("the key {name}: {error}"))?;
+                let key = Secret::inherited(number)
+                    .map_err(|error| format!("the key {name}: {error}"))?;
                 options.keys.insert(name.to_owned(), key);
             }
             other => return Err(format!("{other} is not known")),
@@ -75,19 +103,57 @@ fn options(words: &[&str]) -> Result<Options, String> {
     Ok(options)
 }
 
-fn run_part(part: &str, options: Options) -> Result<(), FakeError> {
-    let folder = options
-        .folder
-        .ok_or_else(|| FakeError::Broken("--dir is needed".to_owned()))?;
+fn run_suite(name: &str, words: &[&str]) -> ExitCode {
+    let Some(checks) = suite::named(name) else {
+        return usage("there is no such suite");
+    };
+    let (only, program, arguments) = match words {
+        ["--only", only, "--", program, arguments @ ..] => (*only, program, arguments),
+        ["--", program, arguments @ ..] => ("", program, arguments),
+        _ => return usage("name the program under test after `--`"),
+    };
+    let subject = Subject {
+        program: match std::path::absolute(program) {
+            Ok(path) => path,
+            Err(error) => return usage(&format!("{program}: {error}")),
+        },
+        arguments: arguments.iter().map(|&word| word.to_owned()).collect(),
+    };
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => return usage(&error.to_string()),
+    };
+    match runtime.block_on(suite::run(checks, &subject, only)) {
+        Some(0) => ExitCode::SUCCESS,
+        Some(failed) => {
+            println!("{failed} failed");
+            ExitCode::FAILURE
+        }
+        None => usage("no check has that in its name"),
+    }
+}
+
+fn run_part(
+    part: &str,
+    folder: Option<PathBuf>,
+    keys: HashMap<String, Secret>,
+    parent: Option<Parent>,
+    faults: Faults,
+) -> Result<(), FakeError> {
+    let folder = folder.ok_or_else(|| FakeError::Broken("--dir is needed".to_owned()))?;
     std::fs::create_dir_all(&folder)?;
-    let faults = Faults::new(options.broken);
     tokio::runtime::Runtime::new()?.block_on(async {
+        let asked = stop::asked(parent)?;
         match part {
-            "core" => fake::core::run(&folder, faults).await,
-            "launcher" => fake::launcher::run(&folder, options.keys, faults).await,
+            "core" => fake::core::run(&folder, faults, asked).await,
+            "launcher" => tokio::select! {
+                ended = fake::launcher::run(&folder, keys, faults) => ended,
+                () = asked => Ok(()),
+            },
+            // The core is the one that ends the plugins, so the launcher goes on until it is over.
             _ => tokio::select! {
-                ended = fake::core::run(&folder, faults.clone()) => ended,
-                ended = fake::launcher::run(&folder, options.keys, faults.clone()) => ended,
+                ended = fake::core::run(&folder, faults.clone(), asked) => ended,
+                ended = fake::launcher::run(&folder, keys, faults) => ended,
             },
         }
     })
