@@ -2,7 +2,7 @@
 
 Governs what a release of Adam holds, how it is packed and where it is put.
 
-The packages and archives are built and installed in CI. Nothing is published yet, and there is no image.
+The packages and archives are built and installed in CI, and a pre-release tag publishes them with the image. No release with a signature of the project's own can be made yet, and the image lacks `adam-wrapper`, so in a cluster it runs no plugin of its own.
 
 ## Current decisions
 
@@ -14,6 +14,7 @@ Each for Linux on amd64 and arm64:
 |---|---|---|
 | Package `adam`: `.deb`, `.rpm`, `.pkg.tar.zst` | a PC | `/usr/bin/adam`, the other programs and [sluice](boxes.md#which-sluice-serves-which-boxes) in `/usr/libexec/adam/`, the notices in `/usr/share/doc/adam/` |
 | Archive `adam` | a PC without one of these package managers | the same tree. `adam` finds the others at `../libexec/adam/`, so it works wherever it is unpacked |
+| Image | a body in a cluster | the same programs without `adam` and sluice, and the notices. It starts the core, as a user with no rights, and holds no shell |
 | Archive `adam-conformance` | who writes a plugin | the suites and the fakes, and the notices |
 
 - The packages need bubblewrap, systemd and glibc 2.39 or later. They are tried on Ubuntu 24.04, Debian 13, Fedora 44 and Arch.
@@ -34,7 +35,25 @@ Each for Linux on amd64 and arm64:
 - A tag is `v0.1.0`, or `v0.1.0-dev.1` and `v0.1.0-rc.1` before it. The package managers sort these before the release.
 - A tool taken for this is open source and has no paid edition.
 
+### How it is published
+
+- A tag `v*` starts `.github/workflows/release.yml`. It takes only a commit that the whole set of checks passed on, on `dev`.
+- The files are at `https://dl.garam.sh/adam/<tag>/` and the image is `registry.garam.sh/adam:<tag>`. `SHA256SUMS` lists the files and is put last, after the image too, so a tag that has it is complete.
+- **Nothing that is published is written over.** A run compares every file and the image with what is there, before it writes. Where one is another, it fails and changes nothing. What is there and the same stays, and only what is missing is put, so a run that stopped is finished by the next.
+- **A dry run** goes the same way to a store and a registry on the runner, signs with a key that it throws away, and gets no secret. Only the provenance is left out. Every pull request that changes the workflow or the image makes one, and `workflow_dispatch` starts one by hand.
+- One job builds nothing and has all the rights: it alone gets the secrets, and signs.
+- cosign signs `SHA256SUMS` and the digest of the image as the workflow, with no key to keep, and GitHub holds the provenance of each file. A person checks a download so, and the image by `cosign verify` with the same two options:
+
+  ```sh
+  cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+    --certificate-identity https://github.com/garamsh/adam/.github/workflows/release.yml@refs/tags/<tag> \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+  sha256sum --check --ignore-missing SHA256SUMS
+  ```
+
+- A tag without `-dev.` or `-rc.` is refused until the packages are signed with the project's OpenPGP key.
+
 ## Open questions
 
-- Publishing, signatures and the image for a cluster ([adam#10](https://github.com/garamsh/adam/issues/10)).
+- The OpenPGP signature of the packages, which v0.1.0 needs, and `adam-wrapper` in the image ([adam#10](https://github.com/garamsh/adam/issues/10)).
 - Which tool makes the package repositories is chosen together with garam.
