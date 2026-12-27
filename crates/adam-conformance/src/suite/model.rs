@@ -221,9 +221,7 @@ fn call_of(line: &str) -> Option<Call> {
     }
     let (tool, arguments) = line.strip_prefix("call ")?.split_once(' ')?;
     let arguments: Value = serde_json::from_str(arguments).ok()?;
-    arguments
-        .is_object()
-        .then(|| (tool.to_owned(), arguments))
+    arguments.is_object().then(|| (tool.to_owned(), arguments))
 }
 
 fn run_of(script: &str) -> Call {
