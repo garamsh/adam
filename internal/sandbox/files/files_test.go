@@ -245,7 +245,8 @@ func TestFiles_Read(t *testing.T) {
 	}
 }
 
-func TestFiles_ReadOneStateOfAFile(t *testing.T) {
+// A read during a write may see it halfway, but what it gives and the digest are of the same bytes.
+func TestFiles_ReadGivesTheDigestOfWhatItGives(t *testing.T) {
 	d := newDesk(t)
 	const size = 4 << 20
 	contents := []string{strings.Repeat("a", size), strings.Repeat("b", size)}
@@ -260,7 +261,7 @@ func TestFiles_ReadOneStateOfAFile(t *testing.T) {
 		}
 		defer file.Close()
 		for n := 1; !stop.Load(); n++ {
-			// In place and at one time, so there are two states.
+			// In place, so that a read can come while the file is half of each.
 			_, _ = file.WriteAt([]byte(contents[n%2]), 0)
 			time.Sleep(time.Duration(n%5) * 5 * time.Millisecond)
 		}
@@ -269,14 +270,34 @@ func TestFiles_ReadOneStateOfAFile(t *testing.T) {
 	for range 60 {
 		if end, err := d.Read(&filesv1alpha1.Read{Path: "f"}); err == nil {
 			whole++
-			content := string(end.GetContent())
-			require.True(t, content == contents[0] || content == contents[1], "it is a mix")
-			require.Equal(t, digest(content), end.GetDigest())
+			require.Equal(t, digest(string(end.GetContent())), end.GetDigest())
 		}
 	}
 	stop.Store(true)
 	<-ended
 	assert.NotZero(t, whole)
+}
+
+// The file is left as a write of another leaves it halfway, which is what a read may see.
+func TestFiles_WriteFromAHalfWrittenContentIsRefusedOnceTheWriteEnds(t *testing.T) {
+	d := newDesk(t)
+	put(t, d.work+"/f", "theirs, old")
+	other, err := os.OpenFile(d.work+"/f", os.O_WRONLY, 0)
+	require.NoError(t, err)
+	defer other.Close()
+	_, err = other.WriteAt([]byte("THEIRS"), 0)
+	require.NoError(t, err)
+	half, err := d.Read(&filesv1alpha1.Read{Path: "f"})
+	require.NoError(t, err)
+	require.Equal(t, "THEIRS, old", string(half.GetContent()))
+	_, err = other.WriteAt([]byte("NEW"), 8)
+	require.NoError(t, err)
+
+	_, err = d.Write("k", from("THEIRS, old", toNew("f", "mine")))
+	assert.Equal(t, otherContent, reason(t, err).GetReason())
+	assert.Equal(t, "THEIRS, NEW", holds(t, d.work+"/f"))
+	_, err = d.Write("k", from("THEIRS, NEW", toNew("f", "mine")))
+	require.NoError(t, err, "from what is there it is written")
 }
 
 func TestFiles_Write(t *testing.T) {

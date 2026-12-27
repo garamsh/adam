@@ -88,6 +88,8 @@ class FakeModel(ThreadingHTTPServer):
     ) -> None:
         super().__init__(address, Handler)
         self.reply = reply
+        # What the question about the key is answered with.
+        self.key_status = 200
         self.requests: list[dict[str, object]] = []
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
@@ -103,6 +105,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: object) -> None:
         """Silent in tests."""
+
+    def do_GET(self) -> None:
+        self.send_response(self.server.key_status if self.path == "/v1/key" else 404)
+        self.end_headers()
 
     def do_POST(self) -> None:
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))

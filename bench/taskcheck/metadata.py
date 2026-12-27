@@ -51,6 +51,8 @@ def read_task(folder: Path) -> Task:
     minutes = metadata.get("expert_minutes")
     if not isinstance(minutes, int) or not 5 <= minutes <= 120:
         raise refuse("expert_minutes is not from 5 to 120")
+    if not isinstance(metadata.get("mirror", False), bool):
+        raise refuse("[metadata] mirror is not true or false")
     limit = LONG_TIME_LIMIT if kind is Kind.LONG else TIME_LIMIT
     if agent.get("timeout_sec") != limit:
         raise refuse(f"the time limit of a {kind.value} task is {limit} s")

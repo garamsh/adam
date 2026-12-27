@@ -57,7 +57,8 @@ class BlockRunner:
                     return answer
                 self.begin(block, list(begun.values()))
             began_one = True
-            if self.executor.do(pairs(answer.runs_to_do, self.random)):
+            left = self.executor.do(pairs(answer.runs_to_do, self.random))
+            if left or self.executor.ungraded:
                 return self.judge.verdict()
             answer = self.judge.verdict()
         if answer.tasks_to_check:

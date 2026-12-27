@@ -68,12 +68,15 @@ name = "adam-mica"
 version = "0.0.0"
 dependencies = [
  "adam-contract",
+ "adam-sdk",
  "base64 0.23.1",
  "bytes",
  "diffy",
  "http-body-util",
  "hyper",
  "hyper-util",
+ "prost",
+ "prost-types",
  "reqwest",
  "serde",
  "serde_json",

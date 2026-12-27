@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from typing import cast
 
 from judge.records import Agent, End, RunId
 from runner import RunnerError, lines
@@ -76,6 +77,7 @@ class Journal:
         self.records = folder / "records.jsonl"
         self.starts = folder / "starts.jsonl"
         self.blocks = folder / "blocks.jsonl"
+        self.held_back = folder / "ungraded.jsonl"
         self.records.touch()
         self.lock = threading.Lock()
 
@@ -87,6 +89,38 @@ class Journal:
     def record(self, record: Record) -> None:
         with self.lock:
             lines.append(self.records, record.entry())
+
+    def hold(self, record: Record) -> None:
+        """Keeps a run whose agent is done until its test has been run.
+
+        Its end and its cost are not kept: the test gives one, the ledger the other.
+        """
+        entry = record.entry()
+        for later in ("end", "model_calls", "cost_usd"):
+            del entry[later]
+        with self.lock:
+            lines.append(self.held_back, entry)
+
+    def ungraded(self, comparison: int) -> dict[RunId, Record]:
+        """The runs that are held and have no record, with no end and no cost yet."""
+        with self.lock:
+            recorded = self.ends(comparison)
+            return {
+                run_id: Record(
+                    comparison,
+                    run_id,
+                    str(entry["version"]),
+                    str(entry["model"]),
+                    End.TESTS_NOT_RUN,
+                    float(str(entry["seconds"])),
+                    0,
+                    0.0,
+                    dict(cast("Mapping[str, object]", entry["explain"])),
+                )
+                for entry in lines.read(self.held_back)
+                if entry["comparison"] == comparison
+                and (run_id := run_id_of(entry)) not in recorded
+            }
 
     def ends(self, comparison: int) -> dict[RunId, tuple[End, float]]:
         """The end and the cost of each run of a comparison that has a record."""
@@ -103,11 +137,10 @@ class Journal:
         """Writes a record for each run that was cut off, and returns those runs.
 
         Its test was not run, so the place failed it. What it cost is in the ledger.
+        A run that is held for its test is not cut off.
         """
-        recorded = {
-            (entry["comparison"], run_id_of(entry))
-            for entry in lines.read(self.records)
-        }
+        done = [*lines.read(self.records), *lines.read(self.held_back)]
+        recorded = {(entry["comparison"], run_id_of(entry)) for entry in done}
         cut_off = []
         for entry in lines.read(self.starts):
             comparison, run_id = int(str(entry["comparison"])), run_id_of(entry)
