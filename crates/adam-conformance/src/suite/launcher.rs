@@ -1,0 +1,1044 @@
+//! The suite of the launcher. The program under test is started with `--dir` and with `--key` for the
+//! keys `model` and `git`; the suite plays the core and has a [probe](super::probe) started.
+//!
+//! Folders are given with the same path as source and target, so a launcher that closes no box can
+//! pass too. What the box keeps out, the gateway and what goes into sluice's table are not looked at
+//! here: they need sluice and the sandbox of a system, and are the launcher's own tests.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::ErrorKind;
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream as StdUnixStream;
+use std::path::Path;
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+use adam_contract::core::v1alpha1::{
+    Box as Contents, Folder, LocalSocket, ProcessEnd, Program, Secret, process_end::How,
+};
+use adam_contract::launcher::v1alpha1::{
+    BoxName, BoxState, CheckUnit, EndPlugin, ForgetBox, GetUnit, LauncherToSandbox, List,
+    ListBoxes, LookAtBox, NotStartedCause, OpenBox, SandboxToLauncher, SignalBox, StartPlugin,
+    UnitGone, box_state::State, core_to_launcher::Request, launcher_to_core,
+    launcher_to_sandbox::Message as FromLauncher, sandbox_to_launcher::Request as ToLauncher,
+};
+use adam_contract::plugin::v1alpha1::{Reach, StartInfo};
+use adam_sdk::channel::{self, Sender};
+use command_fds::{CommandFdExt, FdMapping};
+use tokio::net::UnixStream;
+use tokio::process::Child;
+
+use crate::boxes::random_text;
+use crate::fake::launcher::unnamed;
+use crate::suite::bench::LauncherLink;
+use crate::suite::mail::{Mail, SOON};
+use crate::suite::place::{TempFolder, this_program};
+use crate::suite::probe::{Do, Found, Order, Started, Told};
+use crate::suite::{Check, Failure, Outcome, Subject, ensure};
+
+const KEY: &str = "the-key-of-the-model";
+const PLACEHOLDER: &str = "ADAM-PLACEHOLDER-GIT";
+
+/// The checks.
+pub fn checks() -> Vec<Check> {
+    vec![
+        Check::new(
+            "a plugin inherits its descriptors and nothing else",
+            descriptors,
+        ),
+        Check::new(
+            "a plugin's environment is what is written down",
+            environment,
+        ),
+        Check::new("nothing dumps a core", no_core),
+        Check::new("a program with another digest is not started", other_digest),
+        Check::new("no box holds the body's folder", body_folder),
+        Check::new("a key that was not given is refused", unknown_key),
+        Check::new("a key and a unit outside a box are kept apart", kept_apart),
+        Check::new(
+            "the units are forgotten when the core is gone",
+            forgets_units,
+        ),
+        Check::new("a plugin is ended with all it started", ends_all),
+        Check::new("a plugin that is stopped is ended", ends_stopped),
+        Check::new("the end of a plugin is told as an event", tells_end),
+        Check::new("what runs is listed, and a name runs once", lists),
+        Check::new("a launcher started anew knows what runs", restarts),
+        Check::new(
+            "a connection is told every folder of its boxes",
+            tells_folders,
+        ),
+        Check::new(
+            "a command runs, and its start and end are told",
+            command_runs,
+        ),
+        Check::new(
+            "a command's environment is what is written down",
+            command_environment,
+        ),
+        Check::new("a command inherits 0, 1 and 2 only", command_descriptors),
+        Check::new("a name is opened once", opened_once),
+        Check::new("a name that was asked about never starts", asked_first),
+        Check::new(
+            "a stop before the start keeps a command from starting",
+            stopped_first,
+        ),
+        Check::new("a stop ends a command that does not want to end", stopped),
+        Check::new(
+            "a command that is too late or has no folder does not start",
+            not_started,
+        ),
+        Check::new("output over the limit is dropped and counted", limited),
+        Check::new("a command outlives the launcher", outlives_launcher),
+        Check::new("a command outlives the connection", outlives_connection),
+        Check::new("a box that is let go is not listed any more", let_go),
+    ]
+}
+
+struct Place {
+    folder: TempFolder,
+    subject: Subject,
+    process: Child,
+    link: LauncherLink,
+}
+
+struct Probe {
+    out: Sender<Order>,
+    mail: Mail<Told>,
+    instance: String,
+    next: u64,
+}
+
+fn start_launcher(subject: &Subject, folder: &TempFolder) -> Result<Child, Failure> {
+    let log = fs::File::options()
+        .create(true)
+        .append(true)
+        .open(folder.body().join("launcher.log"))?;
+    let mut command = std::process::Command::new(&subject.program);
+    command
+        .args(&subject.arguments)
+        .arg("--dir")
+        .arg(folder.body())
+        .args(["--key", "model=10", "--key", "git=11"])
+        .env("ADAM_SUITE_LEAK", KEY)
+        .stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .fd_mappings(vec![
+            FdMapping {
+                parent_fd: unnamed(format!("{KEY}\n").as_bytes())?,
+                child_fd: 10,
+            },
+            FdMapping {
+                parent_fd: unnamed(b"the-secret-of-git")?,
+                child_fd: 11,
+            },
+            // Of no use to the launcher, and so nothing that it may pass on.
+            FdMapping {
+                parent_fd: unnamed(b"left-open")?,
+                child_fd: 12,
+            },
+        ])?;
+    let mut command = tokio::process::Command::from(command);
+    Ok(command.kill_on_drop(true).spawn()?)
+}
+
+impl Place {
+    async fn new(subject: Subject) -> Result<Self, Failure> {
+        let folder = TempFolder::new()?;
+        let process = start_launcher(&subject, &folder)?;
+        Ok(Self {
+            link: LauncherLink::open(&folder.body()).await?,
+            folder,
+            subject,
+            process,
+        })
+    }
+
+    async fn restart(&mut self) -> Outcome {
+        self.process.kill().await?;
+        self.process = start_launcher(&self.subject, &self.folder)?;
+        self.link = LauncherLink::open(&self.folder.body()).await?;
+        Ok(())
+    }
+
+    fn work(&self) -> Folder {
+        let path = self.folder.work().to_string_lossy().into_owned();
+        Folder {
+            source: path.clone(),
+            target: path,
+            writable: true,
+        }
+    }
+
+    fn request(&self, name: &str) -> Result<StartPlugin, Failure> {
+        Ok(StartPlugin {
+            plugin: name.to_owned(),
+            instance: random_text(12),
+            program: Some(this_program(&["probe"])?),
+            info: Some(StartInfo {
+                plugin: name.to_owned(),
+                ..StartInfo::default()
+            }),
+            r#box: Some(Contents::default()),
+            ..StartPlugin::default()
+        })
+    }
+
+    async fn try_start(&mut self, request: StartPlugin) -> Result<Result<Probe, String>, Failure> {
+        let (main, their_main) = StdUnixStream::pair()?;
+        let (halt, their_halt) = StdUnixStream::pair()?;
+        let instance = request.instance.clone();
+        let files: Vec<OwnedFd> = vec![their_main.into(), their_halt.into()];
+        let answer = self.link.ask(Request::StartPlugin(request), files).await?;
+        match answer {
+            launcher_to_core::Message::PluginStarted(_) => {
+                main.set_nonblocking(true)?;
+                // The probe says nothing on the halt socket.
+                drop(halt);
+                let (out, receiver) = channel::channel(UnixStream::from_std(main)?);
+                Ok(Ok(Probe {
+                    out,
+                    mail: Mail::of(receiver),
+                    instance,
+                    next: 1,
+                }))
+            }
+            launcher_to_core::Message::PluginNotStarted(not) => Ok(Err(not.reason)),
+            other => Err(Failure(format!("the answer is {other:?}"))),
+        }
+    }
+
+    async fn start(&mut self, request: StartPlugin) -> Result<Probe, Failure> {
+        self.try_start(request)
+            .await?
+            .map_err(|reason| Failure(format!("the probe was not started: {reason}")))
+    }
+
+    async fn refuses(&mut self, request: StartPlugin, what: &str) -> Outcome {
+        match self.try_start(request).await? {
+            Ok(_) => Err(Failure(format!("it started a plugin {what}"))),
+            Err(reason) => ensure(!reason.is_empty(), "it gives no reason"),
+        }
+    }
+
+    /// Starts a probe that may open boxes on the work folder.
+    async fn sandbox(&mut self) -> Result<Probe, Failure> {
+        let mut request = self.request("desk")?;
+        request.command_box = Some(Contents {
+            folders: vec![self.work()],
+            secrets: vec![Secret {
+                name: "git".to_owned(),
+                hosts: Vec::new(),
+                placeholder: PLACEHOLDER.to_owned(),
+            }],
+            ..Contents::default()
+        });
+        self.start(request).await
+    }
+
+    async fn end(&mut self, name: &str, instance: &str, grace_ms: u32) -> Result<(), Failure> {
+        let end = EndPlugin {
+            plugin: name.to_owned(),
+            instance: instance.to_owned(),
+            grace_ms,
+        };
+        match self.link.ask(Request::EndPlugin(end), Vec::new()).await? {
+            launcher_to_core::Message::PluginEnded(ended) if ended.plugin == name => Ok(()),
+            other => Err(Failure(format!("the answer is {other:?}"))),
+        }
+    }
+
+    async fn list(&mut self) -> Result<Vec<String>, Failure> {
+        match self.link.ask(Request::List(List {}), Vec::new()).await? {
+            launcher_to_core::Message::Listing(listing) => Ok(listing
+                .plugins
+                .into_iter()
+                .map(|plugin| plugin.instance)
+                .collect()),
+            other => Err(Failure(format!("the answer is {other:?}"))),
+        }
+    }
+
+    async fn check_unit(&mut self, reach: Reach) -> Result<bool, Failure> {
+        let check = CheckUnit {
+            unit: "phone".to_owned(),
+            reach: reach.into(),
+        };
+        match self.link.ask(Request::CheckUnit(check), Vec::new()).await? {
+            launcher_to_core::Message::UnitChecked(checked) => Ok(checked.allowed),
+            other => Err(Failure(format!("the answer is {other:?}"))),
+        }
+    }
+
+    fn open(&self, key: &str, script: &str) -> OpenBox {
+        OpenBox {
+            name: Some(name(key)),
+            command: ["/bin/sh", "-c", script].map(str::to_owned).to_vec(),
+            folder: self.folder.work().to_string_lossy().into_owned(),
+            max_output_bytes: 1 << 20,
+            start_within: Some(prost_types::Duration {
+                seconds: 60,
+                nanos: 0,
+            }),
+            ..OpenBox::default()
+        }
+    }
+
+    fn path(&self, name: &str) -> std::path::PathBuf {
+        self.folder.work().join(name)
+    }
+}
+
+impl Probe {
+    async fn order(&mut self, what: Do) -> Outcome {
+        Ok(self.out.send(&Order { what: Some(what) }).await?)
+    }
+
+    async fn started(&self) -> Result<Started, Failure> {
+        self.mail
+            .wait("the probe's first word", |told| match &told.what {
+                Some(Found::Start(started)) => Some(started.clone()),
+                _ => None,
+            })
+            .await
+    }
+
+    async fn script(&mut self, script: &str) -> Result<String, Failure> {
+        self.order(Do::Script(script.to_owned())).await?;
+        self.mail
+            .wait("what a script printed", |told| match &told.what {
+                Some(Found::Printed(text)) => Some(text.clone()),
+                _ => None,
+            })
+            .await
+    }
+
+    async fn ask(&mut self, request: ToLauncher) -> Result<FromLauncher, Failure> {
+        let id = self.next;
+        self.next += 1;
+        self.order(Do::Sandbox(SandboxToLauncher {
+            id,
+            request: Some(request),
+        }))
+        .await?;
+        self.mail
+            .wait("an answer to the sandbox", |told| match &told.what {
+                Some(Found::Sandbox(LauncherToSandbox {
+                    id: of,
+                    message: Some(message),
+                })) if *of == id => Some(message.clone()),
+                _ => None,
+            })
+            .await
+    }
+
+    /// Waits for an event about a box.
+    async fn event(
+        &self,
+        key: &str,
+        what: &str,
+        pick: impl Fn(&State) -> bool,
+    ) -> Result<BoxState, Failure> {
+        self.mail
+            .wait(&format!("{what} of {key}"), |told| match &told.what {
+                Some(Found::Sandbox(LauncherToSandbox {
+                    id: 0,
+                    message: Some(FromLauncher::BoxState(state)),
+                })) if state.name.as_ref() == Some(&name(key))
+                    && state.state.as_ref().is_some_and(&pick) =>
+                {
+                    Some(state.clone())
+                }
+                _ => None,
+            })
+            .await
+    }
+
+    async fn end_of(&self, key: &str) -> Result<BoxState, Failure> {
+        self.event(key, "the end", |state| !matches!(state, State::Running(_)))
+            .await
+    }
+
+    async fn opens(&mut self, open: OpenBox) -> Outcome {
+        match self.ask(ToLauncher::OpenBox(open)).await? {
+            FromLauncher::BoxOpened(_) => Ok(()),
+            other => Err(Failure(format!("the answer to OpenBox is {other:?}"))),
+        }
+    }
+
+    async fn look(&mut self, key: &str) -> Result<BoxState, Failure> {
+        let look = LookAtBox {
+            name: Some(name(key)),
+        };
+        match self.ask(ToLauncher::LookAtBox(look)).await? {
+            FromLauncher::BoxState(state) => Ok(state),
+            other => Err(Failure(format!("the answer to LookAtBox is {other:?}"))),
+        }
+    }
+
+    async fn signal(
+        &mut self,
+        key: &str,
+        signal: i32,
+        kill_after_ms: u32,
+        why: &str,
+    ) -> Result<BoxState, Failure> {
+        let signal = SignalBox {
+            name: Some(name(key)),
+            signal,
+            kill_after_ms,
+            why: why.to_owned(),
+        };
+        match self.ask(ToLauncher::SignalBox(signal)).await? {
+            FromLauncher::BoxState(state) => Ok(state),
+            other => Err(Failure(format!("the answer to SignalBox is {other:?}"))),
+        }
+    }
+}
+
+fn name(key: &str) -> BoxName {
+    BoxName {
+        repeat_key: key.to_owned(),
+        sending: 1,
+    }
+}
+
+async fn there(path: &Path) -> Outcome {
+    let waited = tokio::time::timeout(SOON, async {
+        while !path.exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    waited
+        .await
+        .map_err(|_| Failure(format!("{} was never made", path.display())))
+}
+
+fn cause(state: &BoxState) -> Option<NotStartedCause> {
+    match &state.state {
+        Some(State::NotStarted(not)) => Some(not.cause()),
+        _ => None,
+    }
+}
+
+fn status(state: &BoxState) -> Option<How> {
+    match &state.state {
+        Some(State::Ended(ProcessEnd { how })) => *how,
+        _ => None,
+    }
+}
+
+async fn descriptors(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let request = place.request("plain")?;
+    let started = place.start(request).await?.started().await?;
+    ensure(
+        started.descriptors == [0, 1, 2, 3, 4, 5, 6] && started.key.is_none(),
+        format!("without a key it has {:?}", started.descriptors),
+    )?;
+    let mut request = place.request("mind")?;
+    request.key = "model".to_owned();
+    let started = place.start(request).await?.started().await?;
+    ensure(
+        started.descriptors == [0, 1, 2, 3, 4, 5, 6],
+        format!("with a key it has {:?}", started.descriptors),
+    )?;
+    ensure(
+        started.key.as_deref() == Some(KEY),
+        "the key is not the one that was given",
+    )?;
+    ensure(
+        started.info.is_some_and(|info| info.plugin == "mind"),
+        "the start info is another",
+    )
+}
+
+/// `PWD` and what a shell sets for itself are left out: the program that closes the box may set the
+/// first.
+fn same_environment(found: BTreeMap<String, String>, wanted: &[(&str, &str)]) -> Outcome {
+    let found: BTreeMap<_, _> = found
+        .into_iter()
+        .filter(|(name, _)| !["PWD", "OLDPWD", "SHLVL", "_"].contains(&name.as_str()))
+        .collect();
+    let wanted: BTreeMap<_, _> = wanted
+        .iter()
+        .map(|&(name, value)| (name.to_owned(), value.to_owned()))
+        .collect();
+    // Only names: what leaked into it may be a secret.
+    let names: Vec<_> = found.keys().collect();
+    ensure(found == wanted, format!("it has {names:?}"))
+}
+
+async fn environment(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let request = place.request("plain")?;
+    let started = place.start(request).await?.started().await?;
+    same_environment(
+        started.environment,
+        &[
+            ("PATH", "/usr/local/bin:/usr/bin:/bin"),
+            ("HOME", "/tmp"),
+            ("USER", "agent"),
+            ("LOGNAME", "agent"),
+            ("LANG", "C.UTF-8"),
+            ("TMPDIR", "/tmp"),
+        ],
+    )
+}
+
+async fn no_core(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let request = place.request("plain")?;
+    let started = place.start(request).await?.started().await?;
+    let limits: Vec<_> = started.core_limit.split_whitespace().skip(4).collect();
+    ensure(
+        limits.starts_with(&["0", "0"]),
+        format!("the limit is `{}`", started.core_limit),
+    )
+}
+
+async fn other_digest(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let mut request = place.request("plain")?;
+    if let Some(Program { digest, .. }) = &mut request.program {
+        *digest = vec![7; 32].into();
+    }
+    place
+        .refuses(request, "whose program has another digest")
+        .await
+}
+
+async fn body_folder(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let body = place.folder.body();
+    let link = place.path("link");
+    std::os::unix::fs::symlink(&body, &link)?;
+    let all = body.parent().unwrap_or(&body).to_owned();
+    let above = all.parent().unwrap_or(&all).to_owned();
+    fs::create_dir(body.join("inner"))?;
+    for source in [body.clone(), all, above, body.join("inner"), link] {
+        let folder = Folder {
+            source: source.to_string_lossy().into_owned(),
+            target: source.to_string_lossy().into_owned(),
+            writable: false,
+        };
+        let holds = Contents {
+            folders: vec![folder],
+            ..Contents::default()
+        };
+        let mut request = place.request("plain")?;
+        request.r#box = Some(holds.clone());
+        let what = format!("with {} in its box", source.display());
+        place.refuses(request, &what).await?;
+        let mut request = place.request("desk")?;
+        request.command_box = Some(holds);
+        let what = format!("with {} for its commands", source.display());
+        place.refuses(request, &what).await?;
+    }
+    let mut request = place.request("plain")?;
+    request.r#box = Some(Contents {
+        sockets: vec![LocalSocket {
+            name: "body".to_owned(),
+            source: body.join("launcher.sock").to_string_lossy().into_owned(),
+        }],
+        ..Contents::default()
+    });
+    place.refuses(request, "with a socket of the body").await
+}
+
+async fn unknown_key(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let mut request = place.request("mind")?;
+    request.key = "nobodys".to_owned();
+    place.refuses(request, "without the key it names").await
+}
+
+async fn kept_apart(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let mut request = place.request("mind")?;
+    request.key = "model".to_owned();
+    ensure(
+        place.check_unit(Reach::ThisMachine).await?,
+        "a unit outside a box is refused where nothing holds a key",
+    )?;
+    place
+        .refuses(request.clone(), "with a key beside a unit outside a box")
+        .await?;
+    let gone = UnitGone {
+        unit: "phone".to_owned(),
+    };
+    place.link.send(Request::UnitGone(gone), Vec::new());
+    let _mind = place.start(request).await?;
+    ensure(
+        !place.check_unit(Reach::ThisMachine).await?,
+        "a unit outside a box is allowed beside a key",
+    )?;
+    ensure(
+        place.check_unit(Reach::InBox).await?,
+        "a unit in a box is refused",
+    )
+}
+
+async fn forgets_units(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    ensure(
+        place.check_unit(Reach::ThisMachine).await?,
+        "a unit outside a box is refused where nothing holds a key",
+    )?;
+    let body = place.folder.body();
+    let link = LauncherLink::open(&body);
+    // The core of before is gone with its connection.
+    place.link.close();
+    place.link = link.await?;
+    let mut request = place.request("mind")?;
+    request.key = "model".to_owned();
+    place.start(request).await?;
+    Ok(())
+}
+
+/// The size of a file that may not be there yet.
+fn size(path: &Path) -> Result<u64, Failure> {
+    match fs::metadata(path) {
+        Ok(file) => Ok(file.len()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(0),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Waits until a file is longer than this, and gives its size then.
+async fn grown(path: &Path, from: u64) -> Result<u64, Failure> {
+    let waited = tokio::time::timeout(SOON, async {
+        loop {
+            let size = size(path)?;
+            if size > from {
+                return Ok(size);
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    waited
+        .await
+        .unwrap_or_else(|_| Err(Failure("the child does not work".to_owned())))
+}
+
+/// It only appends, with what the shell does itself: the file is never empty between two beats.
+const BEAT: &str = "(while :; do echo >> beat; sleep 0.05; done) > /dev/null 2>&1 &";
+
+async fn ends_all(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let mut request = place.request("plain")?;
+    request.r#box = Some(Contents {
+        folders: vec![place.work()],
+        ..Contents::default()
+    });
+    let mut probe = place.start(request).await?;
+    let work = place.folder.work();
+    probe
+        .script(&format!("cd {}; {BEAT}", work.display()))
+        .await?;
+    let beat = place.path("beat");
+    let first = grown(&beat, 0).await?;
+    let since = Instant::now();
+    grown(&beat, first).await?;
+    // Long enough for a child that goes on to show it, however slow the machine is now.
+    let quiet = (since.elapsed() * 4).max(Duration::from_millis(400));
+    let instance = probe.instance.clone();
+    place.end("plain", &instance, 0).await?;
+    let left = size(&beat)?;
+    tokio::time::sleep(quiet).await;
+    ensure(size(&beat)? == left, "a child of the plugin goes on")?;
+    ensure(place.list().await?.is_empty(), "it is still listed")
+}
+
+async fn ends_stopped(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let request = place.request("plain")?;
+    let mut probe = place.start(request).await?;
+    probe.started().await?;
+    probe
+        .order(Do::Script("kill -STOP $PPID".to_owned()))
+        .await?;
+    let instance = probe.instance.clone();
+    place.end("plain", &instance, 300).await
+}
+
+async fn tells_end(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let request = place.request("plain")?;
+    let mut probe = place.start(request).await?;
+    probe.order(Do::Exit(7)).await?;
+    let end = place
+        .link
+        .mail
+        .wait("the end of the plugin", |message| match &message.message {
+            Some(launcher_to_core::Message::PluginEnded(ended)) if message.id == 0 => {
+                Some(ended.clone())
+            }
+            _ => None,
+        })
+        .await?;
+    ensure(
+        end.instance == probe.instance
+            && end.end.as_ref().and_then(|end| end.how) == Some(How::ExitStatus(7)),
+        format!("it told {end:?}"),
+    )?;
+    // Asked for afterwards, it is still answered.
+    place.end("plain", &probe.instance, 0).await
+}
+
+async fn lists(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let request = place.request("plain")?;
+    let probe = place.start(request).await?;
+    let request = place.request("plain")?;
+    place.refuses(request, "whose name runs already").await?;
+    let running = place.list().await?;
+    ensure(running == [probe.instance], format!("it lists {running:?}"))
+}
+
+async fn restarts(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let request = place.request("plain")?;
+    let probe = place.start(request).await?;
+    probe.started().await?;
+    place.restart().await?;
+    let running = place.list().await?;
+    // A launcher whose plugins end with it says so too.
+    ensure(
+        running.is_empty() || running == [probe.instance.as_str()],
+        format!("it lists {running:?}"),
+    )?;
+    place.end("plain", &probe.instance, 0).await?;
+    ensure(place.list().await?.is_empty(), "it is still listed")?;
+    let request = place.request("plain")?;
+    place.start(request).await?;
+    Ok(())
+}
+
+async fn tells_folders(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let path = place.folder.path().join("read-only");
+    fs::create_dir(&path)?;
+    let path = path.to_string_lossy().into_owned();
+    let mut request = place.request("desk")?;
+    request.command_box = Some(Contents {
+        folders: vec![
+            place.work(),
+            Folder {
+                source: path.clone(),
+                target: path.clone(),
+                writable: false,
+            },
+        ],
+        ..Contents::default()
+    });
+    let mut probe = place.start(request).await?;
+    let unit = match probe.ask(ToLauncher::GetUnit(GetUnit {})).await? {
+        FromLauncher::Unit(unit) => unit,
+        other => return Err(Failure(format!("the answer to GetUnit is {other:?}"))),
+    };
+    let folders: BTreeMap<_, _> = unit
+        .folders
+        .iter()
+        .map(|folder| (folder.target.clone(), folder.writable))
+        .collect();
+    ensure(
+        folders == BTreeMap::from([(place.work().target, true), (path, false)]),
+        format!("the folders are {folders:?}"),
+    )?;
+    ensure(
+        folders.contains_key(&unit.folder),
+        "commands start in a folder that is none of them",
+    )
+}
+
+async fn command_runs(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let mut probe = place.sandbox().await?;
+    let unit = match probe.ask(ToLauncher::GetUnit(GetUnit {})).await? {
+        FromLauncher::Unit(unit) => unit,
+        other => return Err(Failure(format!("the answer to GetUnit is {other:?}"))),
+    };
+    let identity = unit.identity.unwrap_or_default();
+    ensure(
+        identity.mark.len() >= 16 && identity.own.is_empty(),
+        "a person's folder has a mark and no identity of its own",
+    )?;
+    let open = place.open("a", "echo out; echo err >&2; exit 3");
+    let path = match probe.ask(ToLauncher::OpenBox(open)).await? {
+        FromLauncher::BoxOpened(opened) => opened.output_path,
+        other => return Err(Failure(format!("the answer to OpenBox is {other:?}"))),
+    };
+    ensure(
+        path.starts_with(&unit.outputs),
+        "the output is not in the folder of the outputs",
+    )?;
+    let end = probe.end_of("a").await?;
+    ensure(
+        status(&end) == Some(How::ExitStatus(3)) && end.output_bytes == 8,
+        format!("it ended as {end:?}"),
+    )?;
+    let output = probe.script(&format!("cat {path}")).await?;
+    ensure(
+        output == "out\nerr\n",
+        format!("the connection reads `{output}`"),
+    )?;
+    let again = probe.look("a").await?;
+    ensure(
+        again.state == end.state,
+        format!("asked for later it is {again:?}"),
+    )
+}
+
+async fn output_of(
+    place: &Place,
+    probe: &mut Probe,
+    key: &str,
+    script: &str,
+) -> Result<String, Failure> {
+    let mut open = place.open(key, script);
+    open.environment
+        .insert("WORD".to_owned(), "two words".to_owned());
+    probe.opens(open).await?;
+    let end = probe.end_of(key).await?;
+    ensure(
+        status(&end) == Some(How::ExitStatus(0)),
+        format!("it ended as {end:?}"),
+    )?;
+    probe.script(&format!("cat {}", end.output_path)).await
+}
+
+async fn command_environment(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let mut probe = place.sandbox().await?;
+    let output = output_of(&place, &mut probe, "a", "env").await?;
+    let mut found: BTreeMap<String, String> = output
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect();
+    // Without a box around it, the agent's home is where the launcher made it.
+    ensure(
+        found.remove("HOME").is_some_and(|home| home != "/tmp"),
+        "it has no home of its own",
+    )?;
+    same_environment(
+        found,
+        &[
+            ("PATH", "/usr/local/bin:/usr/bin:/bin"),
+            ("USER", "agent"),
+            ("LOGNAME", "agent"),
+            ("SHELL", "/bin/sh"),
+            ("TERM", "dumb"),
+            ("LANG", "C.UTF-8"),
+            ("TMPDIR", "/tmp"),
+            ("ADAM_SECRET_GIT", PLACEHOLDER),
+            ("WORD", "two words"),
+        ],
+    )
+}
+
+async fn command_descriptors(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let mut probe = place.sandbox().await?;
+    let output = output_of(&place, &mut probe, "a", "ls /proc/$$/fd; true").await?;
+    ensure(output == "0\n1\n2\n", format!("it has {output}"))
+}
+
+async fn opened_once(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let mut probe = place.sandbox().await?;
+    let open = place.open("a", "echo run >> runs");
+    probe.opens(open.clone()).await?;
+    probe.end_of("a").await?;
+    match probe.ask(ToLauncher::OpenBox(open)).await? {
+        FromLauncher::BoxExists(_) => {}
+        other => return Err(Failure(format!("the second time it is {other:?}"))),
+    }
+    probe.opens(place.open("b", "true")).await?;
+    probe.end_of("b").await?;
+    let runs = fs::read_to_string(place.path("runs"))?;
+    ensure(runs == "run\n", "the command ran twice")
+}
+
+/// A name that was settled before is not opened any more.
+async fn stays_shut(place: &Place, probe: &mut Probe, key: &str) -> Outcome {
+    let late = place.open(key, "touch late");
+    match probe.ask(ToLauncher::OpenBox(late)).await? {
+        FromLauncher::BoxExists(_) => {}
+        other => return Err(Failure(format!("opened later it is {other:?}"))),
+    }
+    probe.opens(place.open("after", "sleep 0.2")).await?;
+    probe.end_of("after").await?;
+    ensure(!place.path("late").exists(), "the command has started")
+}
+
+async fn asked_first(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let mut probe = place.sandbox().await?;
+    let state = probe.look("a").await?;
+    ensure(
+        cause(&state) == Some(NotStartedCause::Asked),
+        format!("the answer is {state:?}"),
+    )?;
+    stays_shut(&place, &mut probe, "a").await
+}
+
+async fn stopped_first(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let mut probe = place.sandbox().await?;
+    let state = probe.signal("a", 15, 1000, "cancel").await?;
+    ensure(
+        cause(&state) == Some(NotStartedCause::Cancelled),
+        format!("the answer is {state:?}"),
+    )?;
+    stays_shut(&place, &mut probe, "a").await?;
+    // Right behind each other: whichever is first, the command does not run to its end.
+    let open = place.open("b", "sleep 0.5; touch end");
+    probe.opens(open).await?;
+    probe.signal("b", 15, 1000, "halt").await?;
+    let end = probe.look("b").await?;
+    let end = match end.state {
+        Some(State::Running(_)) => probe.end_of("b").await?,
+        _ => end,
+    };
+    ensure(
+        cause(&end) == Some(NotStartedCause::Cancelled)
+            || (status(&end) == Some(How::Signal(15)) && end.why == "halt"),
+        format!("it ended as {end:?}"),
+    )?;
+    ensure(!place.path("end").exists(), "the command ran to its end")
+}
+
+async fn stopped(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let mut probe = place.sandbox().await?;
+    let script = "trap '' TERM; touch up; while :; do sleep 0.05; done";
+    probe.opens(place.open("a", script)).await?;
+    there(&place.path("up")).await?;
+    let state = probe.signal("a", 15, 300, "cancel").await?;
+    ensure(
+        matches!(state.state, Some(State::Running(_))),
+        format!("right after the signal it is {state:?}"),
+    )?;
+    let end = probe.end_of("a").await?;
+    ensure(
+        status(&end) == Some(How::Signal(9)) && end.why == "cancel",
+        format!("it ended as {end:?}"),
+    )
+}
+
+async fn not_started(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let mut probe = place.sandbox().await?;
+    let mut late = place.open("a", "touch late");
+    late.start_within = Some(prost_types::Duration::default());
+    probe.opens(late).await?;
+    let mut lost = place.open("b", "touch late");
+    lost.folder.push_str("/nowhere");
+    probe.opens(lost).await?;
+    for (key, wanted) in [
+        ("a", NotStartedCause::Expired),
+        ("b", NotStartedCause::Folder),
+    ] {
+        let end = probe.end_of(key).await?;
+        ensure(
+            cause(&end) == Some(wanted),
+            format!("{key} is told as {end:?}"),
+        )?;
+    }
+    ensure(!place.path("late").exists(), "the command has started")
+}
+
+async fn limited(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let mut probe = place.sandbox().await?;
+    let mut open = place.open("a", "printf 0123456789");
+    open.max_output_bytes = 4;
+    probe.opens(open).await?;
+    let end = probe.end_of("a").await?;
+    let kept = probe.script(&format!("cat {}", end.output_path)).await?;
+    ensure(
+        kept == "0123" && end.output_bytes == 4 && end.dropped_bytes == 6,
+        format!("it kept `{kept}` and says {end:?}"),
+    )
+}
+
+async fn waits(place: &Place, probe: &mut Probe) -> Outcome {
+    let script = "echo run >> runs; touch up; while [ ! -e go ]; do sleep 0.02; done; echo over";
+    probe.opens(place.open("a", script)).await?;
+    there(&place.path("up")).await
+}
+
+async fn goes_on(place: &Place, probe: &mut Probe) -> Outcome {
+    let state = probe.look("a").await?;
+    ensure(
+        matches!(state.state, Some(State::Running(_))),
+        format!("it is told as {state:?}"),
+    )?;
+    fs::write(place.path("go"), "")?;
+    let end = probe.end_of("a").await?;
+    ensure(
+        status(&end) == Some(How::ExitStatus(0)) && end.output_bytes == 5,
+        format!("it ended as {end:?}"),
+    )?;
+    let runs = fs::read_to_string(place.path("runs"))?;
+    ensure(runs == "run\n", "the command ran twice")
+}
+
+async fn outlives_launcher(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let mut probe = place.sandbox().await?;
+    waits(&place, &mut probe).await?;
+    place.restart().await?;
+    // As the core does, which has a new connection to the launcher.
+    let instance = probe.instance.clone();
+    place.end("desk", &instance, 0).await?;
+    let mut probe = place.sandbox().await?;
+    goes_on(&place, &mut probe).await
+}
+
+async fn outlives_connection(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let mut probe = place.sandbox().await?;
+    waits(&place, &mut probe).await?;
+    let instance = probe.instance.clone();
+    place.end("desk", &instance, 0).await?;
+    let mut probe = place.sandbox().await?;
+    goes_on(&place, &mut probe).await
+}
+
+async fn let_go(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let mut probe = place.sandbox().await?;
+    probe.opens(place.open("a", "true")).await?;
+    probe.end_of("a").await?;
+    for (forgotten, count) in [(false, 1), (true, 0)] {
+        if forgotten {
+            let forget = ForgetBox {
+                repeat_key: "a".to_owned(),
+            };
+            match probe.ask(ToLauncher::ForgetBox(forget)).await? {
+                FromLauncher::BoxForgotten(_) => {}
+                other => return Err(Failure(format!("the answer to ForgetBox is {other:?}"))),
+            }
+        }
+        match probe.ask(ToLauncher::ListBoxes(ListBoxes {})).await? {
+            FromLauncher::BoxListing(listing) => ensure(
+                listing.boxes.len() == count,
+                format!("it lists {:?}", listing.boxes),
+            )?,
+            other => return Err(Failure(format!("the answer to ListBoxes is {other:?}"))),
+        }
+    }
+    // The name stays taken.
+    match probe
+        .ask(ToLauncher::OpenBox(place.open("a", "true")))
+        .await?
+    {
+        FromLauncher::BoxExists(_) => Ok(()),
+        other => Err(Failure(format!("opened again it is {other:?}"))),
+    }
+}

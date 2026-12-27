@@ -9,6 +9,8 @@ import (
 	"math"
 	"net"
 	"os"
+	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -173,10 +175,6 @@ func TestSession_AHaltOvertakesWhatWasSentBeforeIt(t *testing.T) {
 	}
 	c.stop(t, 2)
 	c.say(t, act(t, "after", 2))
-	// The two sockets are read by two goroutines, so the halt is only sure to be ahead once it was
-	// read; the actions stay unread meanwhile.
-	time.Sleep(50 * time.Millisecond)
-
 	event := next(t, session)
 	assert.Equal(t, uint64(2), event.Halt.GetEpoch())
 	require.NoError(t, session.HaltDone(2))
@@ -192,6 +190,97 @@ func TestSession_AHaltOvertakesWhatWasSentBeforeIt(t *testing.T) {
 		assert.Equal(t, fmt.Sprintf("k-%d", i), report.GetRepeatKey())
 		assert.Equal(t, corev1alpha1.EndReason_END_REASON_HALT, report.GetEnded().GetReason())
 	}
+}
+
+func TestSession_AHaltComesBeforeWhatWasAlreadyRead(t *testing.T) {
+	// One turn at a time: a goroutine that would read the halt does not get one before Next does.
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+	for range 20 {
+		c, session := open(t, 8000)
+		register(t, c, session)
+		for i := range 60 {
+			c.say(t, act(t, fmt.Sprintf("k-%d", i), 1))
+		}
+		require.NotNil(t, next(t, session).Action)
+		// One is read by now, and waits.
+		time.Sleep(time.Millisecond)
+		c.stop(t, 2)
+		assert.Equal(t, uint64(2), next(t, session).Halt.GetEpoch())
+	}
+}
+
+func TestSession_AHaltComesBeforeAnActionThatWakesNext(t *testing.T) {
+	c, session := open(t, 8000)
+	register(t, c, session)
+	// More than have room in the queue of answers.
+	for epoch := range uint64(400) {
+		event := make(chan *plugin.Event, 1)
+		go func() {
+			got, _ := session.Next(t.Context())
+			event <- got
+		}()
+		time.Sleep(100 * time.Microsecond)
+		c.stop(t, epoch+2)
+		c.say(t, act(t, fmt.Sprintf("k-%d", epoch), epoch+1))
+		require.Equal(t, epoch+2, (<-event).Halt.GetEpoch())
+	}
+	c.say(t, act(t, "after", 401))
+	event := next(t, session)
+	require.NotNil(t, event.Action)
+	assert.Equal(t, "after", event.Action.RepeatKey)
+}
+
+func TestSession_AHaltSocketThatEndsOrBreaksLosesTheCore(t *testing.T) {
+	halt, err := frame.Append(nil, &pluginv1alpha1.HaltToPlugin{
+		Message: &pluginv1alpha1.HaltToPlugin_Halt{Halt: &pluginv1alpha1.Halt{Epoch: 300}},
+	})
+	require.NoError(t, err)
+	for name, test := range map[string]struct {
+		bytes []byte
+		halts int
+		why   error
+	}{
+		"ends":              {why: plugin.ErrCoreLost},
+		"ends after halts":  {bytes: slices.Concat(halt, halt), halts: 2, why: plugin.ErrCoreLost},
+		"ends in a frame":   {bytes: slices.Concat(halt, halt[:5]), halts: 1, why: io.ErrUnexpectedEOF},
+		"a frame too long":  {bytes: []byte{0xff, 0, 0, 0}, why: frame.ErrTooLong},
+		"not a halt at all": {bytes: []byte{0, 0, 0, 1, 0xff}, why: proto.Error},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, session := open(t, 8000)
+			_, err := c.halt.Write(test.bytes)
+			require.NoError(t, err)
+			require.NoError(t, c.halt.Close())
+			for range test.halts {
+				assert.Equal(t, uint64(300), next(t, session).Halt.GetEpoch())
+			}
+			// It stays so.
+			for range 2 {
+				_, err = session.Next(t.Context())
+				require.ErrorIs(t, err, plugin.ErrCoreLost)
+				require.ErrorIs(t, err, test.why)
+			}
+		})
+	}
+}
+
+func TestSession_AHaltThatComesInPiecesIsWhole(t *testing.T) {
+	c, session := open(t, 8000)
+	numbers := make([]uint64, 5000)
+	for i := range numbers {
+		numbers[i] = math.MaxUint64
+	}
+	release, err := frame.Append(nil, &pluginv1alpha1.HaltToPlugin{
+		Message: &pluginv1alpha1.HaltToPlugin_Release{Release: &pluginv1alpha1.Release{Epoch: 2, DeviceNumbers: numbers}},
+	})
+	require.NoError(t, err)
+	go func() {
+		for _, piece := range [][]byte{release[:2], release[2:9], release[9:]} {
+			_, _ = c.halt.Write(piece)
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	assert.Len(t, next(t, session).Release.GetDeviceNumbers(), len(numbers))
 }
 
 func TestSession_APingIsAnsweredAndSetsTheClock(t *testing.T) {
@@ -229,9 +318,9 @@ func TestOpen_SaysWhyTheCoreRefused(t *testing.T) {
 }
 
 func TestOpen_WaitsNoLongerThanItSays(t *testing.T) {
+	haltPlugin, _ := pair(t)
 	synctest.Test(t, func(t *testing.T) {
 		mainPlugin, mainCore := net.Pipe()
-		haltPlugin, _ := net.Pipe()
 		go func() { _, _ = io.Copy(io.Discard, mainCore) }()
 		began := time.Now()
 		_, err := plugin.Open(mainPlugin, haltPlugin, &pluginv1alpha1.Hello{}, nil)
@@ -264,6 +353,11 @@ func TestSession_ACoreThatDoesNotReadHoldsUpNoHaltAndIsLost(t *testing.T) {
 	c.ping(t, 1, 1)
 	c.stop(t, 2)
 	assert.Equal(t, uint64(2), next(t, session).Halt.GetEpoch())
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		c.stop(t, 3)
+	}()
+	assert.Equal(t, uint64(3), next(t, session).Halt.GetEpoch())
 	_, err := session.Next(t.Context())
 	require.ErrorIs(t, err, plugin.ErrCoreLost)
 	select {
