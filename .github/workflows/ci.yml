@@ -84,9 +84,12 @@ jobs:
         with:
           save-if: ${{ github.event_name == 'push' }}
       # uv's version is in bench/pyproject.toml, Python's in bench/.python-version.
+      # Its cache is keyed on the one lock: a search of the whole tree goes into target/,
+      # where a restored build cache can hold the loop of links that a test made.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: bench/pyproject.toml
+          cache-dependency-glob: bench/uv.lock
       - name: Lint and look for breaks of the contracts
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -114,6 +117,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: bench/pyproject.toml
+          cache-dependency-glob: bench/uv.lock
       # The stability tests make a small disk with bubblewrap.
       - uses: ./.github/actions/boxes
       - name: Test the crates and the comparison
@@ -247,6 +251,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: bench/pyproject.toml
+          cache-dependency-glob: bench/uv.lock
       - name: Check the tasks
         env:
           BASE: ${{ needs.plan.outputs.base }}
