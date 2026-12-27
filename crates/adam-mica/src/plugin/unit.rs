@@ -258,6 +258,11 @@ impl Shared {
         self.dead.load(Ordering::SeqCst)
     }
 
+    /// Whether the computer does not answer.
+    pub(super) fn away(&self) -> bool {
+        self.away.load(Ordering::SeqCst)
+    }
+
     async fn send(&self, message: plugin_to_core::Message) {
         if !self.dead() {
             // Fails only when the core is lost, which the session loop sees for itself.
@@ -613,7 +618,7 @@ impl Served {
         for key in &sendings {
             self.shared.set_stop(key.clone(), Stop::Halt);
         }
-        if sendings.is_empty() || self.shared.away.load(Ordering::SeqCst) {
+        if sendings.is_empty() || self.shared.away() {
             return false;
         }
         tokio::spawn(Arc::clone(&self.shared).halt(sendings, epoch));
@@ -633,7 +638,7 @@ impl Served {
             return false;
         }
         let settled = tokio::spawn(Arc::clone(&self.shared).settle(starting));
-        if self.shared.away.load(Ordering::SeqCst) {
+        if self.shared.away() {
             return false;
         }
         let internal = self.shared.internal.clone();
@@ -707,7 +712,7 @@ impl Served {
             M::UnitTakenOut(_) => {
                 self.taken_out = true;
                 // One that is away is looked at already.
-                if !self.shared.away.load(Ordering::SeqCst) {
+                if !self.shared.away() {
                     tokio::spawn(Arc::clone(&self.shared).check());
                 }
             }
@@ -741,12 +746,14 @@ impl Served {
         computer: Computer,
     ) -> Result<(), SessionError> {
         if computer.mark() == self.shared.computer.mark() {
-            self.shared.away.store(false, Ordering::SeqCst);
             self.shared.changed.store(false, Ordering::SeqCst);
             if std::mem::take(&mut self.taken_out) {
-                return session.register(self.registration.clone()).await;
+                session.register(self.registration.clone()).await?;
+            } else {
+                self.shared.reach(true).await;
             }
-            self.shared.reach(true).await;
+            // Only now, so that nothing of its work is said before.
+            self.shared.away.store(false, Ordering::SeqCst);
             return Ok(());
         }
         let old = &self.shared;

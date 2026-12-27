@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use adam_contract::command::v1alpha1::{Output, StartRunning};
 use adam_contract::plugin::v1alpha1::{OutputPiece, action_report::Report};
@@ -16,6 +17,8 @@ use crate::command::{self, Event, Open};
 
 /// How often a follow may give an answer that cannot be read before its commands are given up.
 const BROKEN_AT_MOST: u32 = 5;
+/// How often it looks whether an away computer is back.
+const AWAY_LOOK: Duration = Duration::from_millis(50);
 
 /// What the follower is told.
 pub(super) enum Watch {
@@ -71,6 +74,19 @@ pub(super) async fn run(shared: Arc<Shared>, mut told: mpsc::UnboundedReceiver<W
             }
         }
         if follower.watched.is_empty() {
+            continue;
+        }
+        // Nothing is said of a computer that is away before the word that it is back.
+        if follower.shared.away() {
+            tokio::select! {
+                watch = told.recv() => {
+                    let Some(watch) = watch else { return };
+                    if !follower.take(watch).await {
+                        return;
+                    }
+                }
+                () = tokio::time::sleep(AWAY_LOOK) => {}
+            }
             continue;
         }
         let keys: Vec<Key> = follower.watched.keys().cloned().collect();
