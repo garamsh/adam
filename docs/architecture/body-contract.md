@@ -58,7 +58,8 @@ plugins:
       command_box:
         folders:
           - {source: ~/work/demo, target: /work, writable: true}
-        hosts: ["git.example.com:443"]
+        hosts: ["git.example.com:443", "nas.home.arpa:443"]
+        private_hosts: ["nas.home.arpa:443"]  # in a private network; any other host is reached at public addresses alone
         secrets:
           - {name: git, hosts: ["git.example.com:443"], placeholder: ADAM-PLACEHOLDER-GIT}
   - name: llm

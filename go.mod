@@ -10,6 +10,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/stretchr/testify v1.12.1
 	go.yaml.in/yaml/v3 v3.0.5
+	golang.org/x/mod v0.44.0
 	golang.org/x/sys v0.48.0
 	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12

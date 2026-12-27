@@ -260,8 +260,8 @@ func TestBox_Signal(t *testing.T) {
 		assert.Equal(t, "cancel", s.wait(t).Why)
 	})
 	t.Run("kills what is left, also what was stopped", func(t *testing.T) {
-		s := start(t, box.Spec{Command: []string{"sh", "-c", "trap '' TERM; kill -STOP $$"}})
-		s.running(t)
+		s := start(t, box.Spec{Command: []string{"sh", "-c", "trap '' TERM; echo ready; kill -STOP $$"}})
+		require.Eventually(t, func() bool { return s.printed(t) == "ready\n" }, patience, time.Millisecond)
 		require.NoError(t, s.Signal(unix.SIGTERM, 300*time.Millisecond, "halt"))
 		assert.Equal(t, box.State{Phase: box.Ended, End: box.End{How: box.Signalled, Code: 9}, Why: "halt"}, s.wait(t))
 	})

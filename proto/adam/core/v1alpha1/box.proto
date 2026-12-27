@@ -21,8 +21,8 @@ message Box {
   // Unix sockets of the machine put into it, such as MICA's. The plugin finds them as endpoints.
   // Refused in a command box.
   repeated LocalSocket sockets = 2;
-  // Hosts its gateway lets it reach, `<host>:<port>`. A private address counts only when it is
-  // written here in full. Empty: it has no gateway.
+  // Hosts its gateway lets it reach, `<host>:<port>`. Empty: it has no gateway. One is reached
+  // only at a public address, whatever its name resolves to, unless private_hosts has it too.
   repeated string hosts = 3;
   // Memory. 0: no limit.
   uint64 max_memory_bytes = 4;
@@ -30,6 +30,9 @@ message Box {
   uint32 cpu_weight = 5;
   // Secrets used from it. Refused in the box of a brain, whose one key is Brain.key.
   repeated Secret secrets = 6;
+  // Those of `hosts` that are in a private network, each written as it is there and without a `*`. Such
+  // a host may be at a private address too. The machine's own addresses are open to none.
+  repeated string private_hosts = 7;
 }
 
 // A secret that is used from a box and is never in it. Whoever starts the launcher gives it the value

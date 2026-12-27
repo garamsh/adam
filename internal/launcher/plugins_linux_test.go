@@ -406,6 +406,12 @@ func TestPlugin_IsRefused(t *testing.T) {
 		"with a secret for a host out of reach": {commandsWith(func(r *corev1alpha1.Box) {
 			r.Hosts, r.Secrets = []string{"other.example.com:443"}, []*corev1alpha1.Secret{secret}
 		}), "may not reach"},
+		"with a private host that is no host": {commandsWith(func(r *corev1alpha1.Box) {
+			r.Hosts, r.PrivateHosts = []string{"a.example.com:443"}, []string{"b.example.com:443"}
+		}), "is not among the hosts"},
+		"with a private host with a wildcard": {commandsWith(func(r *corev1alpha1.Box) {
+			r.Hosts, r.PrivateHosts = []string{"*.example.com:443"}, []string{"*.example.com:443"}
+		}), "not named in full"},
 		"with placeholders that hold each other": {commandsWith(func(r *corev1alpha1.Box) {
 			r.Hosts, r.Secrets = hosts, []*corev1alpha1.Secret{secret, inside}
 		}), "hold each other"},
