@@ -104,9 +104,12 @@ const ASK: &str = "what became of a sending";
 const STOP: &str = "# stop <cancel|halt>";
 const FOLLOW: &str = "follows several commands";
 
+/// What is done instead for which script, and the scripts that came.
+type Ruling = (Vec<(&'static str, Instead)>, Vec<String>);
+
 /// The rules of the `exec`s, and the scripts that came.
 #[derive(Clone, Default)]
-struct Rules(Arc<Mutex<(Vec<(&'static str, Instead)>, Vec<String>)>>);
+struct Rules(Arc<Mutex<Ruling>>);
 
 impl Rules {
     fn set(&self, word: &'static str, instead: Instead) {
@@ -117,7 +120,7 @@ impl Rules {
         self.lock().0.retain(|(known, _)| *known != word);
     }
 
-    fn lock(&self) -> MutexGuard<'_, (Vec<(&'static str, Instead)>, Vec<String>)> {
+    fn lock(&self) -> MutexGuard<'_, Ruling> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
