@@ -24,7 +24,9 @@ version = "0.0.0"
 dependencies = [
  "adam-contract",
  "adam-core",
+ "adam-sdk",
  "bytes",
+ "command-fds",
  "getrandom 0.4.4",
  "nix",
  "prost",
@@ -33,6 +35,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "thiserror",
+ "tokio",
 ]
 
 [[package]]

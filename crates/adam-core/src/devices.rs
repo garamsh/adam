@@ -77,6 +77,9 @@ pub struct Admitted<'a> {
     pub action_type: String,
     /// What the kind says of the type.
     pub action: &'a Action,
+    /// The type is lasting on this device beyond what its kind says. Who decides whether an intent
+    /// is needed asks this beside the kind.
+    pub more_lasting: bool,
 }
 
 /// Why the core's check does not let an action pass.
@@ -385,6 +388,11 @@ impl Registry {
         }
     }
 
+    /// The epoch the last raise gave every device.
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
     /// The devices of the brain's routes whose kind it can use.
     pub fn devices_of(&self, brain: &str, kinds: &[KindVersion]) -> Vec<Device> {
         let mut devices: Vec<Device> = self
@@ -473,6 +481,7 @@ impl Registry {
             identity: &unit.identity,
             connection: &unit.connection,
             device: &held.offer.name,
+            more_lasting: held.offer.more_lasting.contains(&content.r#type),
             action_type: content.r#type,
             action,
         })
