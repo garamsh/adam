@@ -29,6 +29,7 @@ dependencies = [
  "nix",
  "prost",
  "rusqlite",
+ "rustix",
  "sha2",
  "tempfile",
  "thiserror",

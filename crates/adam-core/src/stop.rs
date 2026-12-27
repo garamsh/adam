@@ -29,6 +29,12 @@ macro_rules! writes {
 }
 
 writes! {
+    /// The tables of a new journal.
+    Schema = "schema",
+    /// Room is set aside.
+    ReserveTake = "reserve-take",
+    /// Room set aside is given up, on a full disk.
+    ReserveRelease = "reserve-release",
     /// A brain is known for the first time: its key prefix.
     BrainStart = "brain-start",
     /// The intents of actions.

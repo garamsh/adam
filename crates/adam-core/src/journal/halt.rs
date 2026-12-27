@@ -71,7 +71,7 @@ impl Journal {
         reason: &str,
         now_ns: i64,
     ) -> Result<(u64, Effects), JournalError> {
-        self.write(Write::Halt, Room::SetAside, |tx| {
+        self.write(Write::Halt, Room::Stops, |tx| {
             let (before, _) = state(tx)?;
             let number = before.number + 1;
             tx.execute(

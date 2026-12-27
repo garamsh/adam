@@ -3,8 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 
 use adam_contract::core::v1alpha1::{End, EndReason, Identity, Outcome};
 use adam_contract::plugin::v1alpha1::{HostCancel, HostSaid, Running, input::What};
@@ -19,18 +19,29 @@ use bytes::Bytes;
 const BRAIN: &str = "llm";
 const UNIT: &str = "desk";
 
+/// What a killed core would leave of its journal. A panic alone closes the journal on the way out,
+/// which tidies the files.
+const FILES: [&str; 2] = ["journal.db", "journal.db-wal"];
+
+/// One file of the journal and what it held.
+type Left = (&'static str, Option<Vec<u8>>);
+
 /// Dies, as a panic, the first time the core is at one side of one write.
 #[derive(Clone)]
 pub struct DieOnce {
     at: Option<(Write, Side)>,
+    folder: PathBuf,
     passes: Arc<AtomicU32>,
+    left: Arc<Mutex<Vec<Left>>>,
 }
 
 impl DieOnce {
-    pub fn new(at: Option<(Write, Side)>) -> Self {
+    pub fn new(folder: &Path, at: Option<(Write, Side)>) -> Self {
         Self {
             at,
+            folder: folder.to_owned(),
             passes: Arc::default(),
+            left: Arc::default(),
         }
     }
 
@@ -38,11 +49,27 @@ impl DieOnce {
     pub fn died(&self) -> bool {
         self.passes.load(Ordering::SeqCst) > 0
     }
+
+    /// Puts the files back as they were at the death. Called once the dead core is dropped.
+    pub fn restore(&self) {
+        for (name, content) in self.left.lock().unwrap().drain(..) {
+            let path = self.folder.join(name);
+            match content {
+                Some(content) => std::fs::write(path, content).unwrap(),
+                None => {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+        }
+    }
 }
 
 impl Stops for DieOnce {
     fn at(&self, write: Write, side: Side) {
         if self.at == Some((write, side)) && self.passes.fetch_add(1, Ordering::SeqCst) == 0 {
+            *self.left.lock().unwrap() = FILES
+                .map(|name| (name, std::fs::read(self.folder.join(name)).ok()))
+                .into();
             panic!("the core dies here: {write:?} {side:?}");
         }
     }
@@ -118,8 +145,10 @@ impl World {
     /// Starts a core, and lets the connection register with it.
     pub fn start(&mut self) -> Done {
         self.core = None;
+        self.stops.restore();
         let options = Options {
             reserve_bytes: 4096,
+            stop_reserve_bytes: 4096,
             stops: Some(Box::new(self.stops.clone())),
         };
         self.core = Some(Journal::open(&self.folder, options)?);
@@ -136,7 +165,9 @@ impl World {
                 Some(None) => self.report_running(&asked.key, asked.sending)?,
                 None => {
                     self.connection.refused.insert(sending);
-                    let effects = self.core().not_started(&asked.key, asked.sending, 2)?;
+                    let effects = self
+                        .core()
+                        .not_started(UNIT, &asked.key, asked.sending, 2)?;
                     self.apply(effects)?;
                 }
             }
@@ -192,12 +223,14 @@ impl World {
     }
 
     fn report_running(&mut self, key: &RepeatKey, sending: u32) -> Done {
-        let effects = self.core().running(key, sending, &Running::default(), 3)?;
+        let effects = self
+            .core()
+            .running(UNIT, key, sending, &Running::default(), 3)?;
         self.apply(effects)
     }
 
     fn report_end(&mut self, key: &RepeatKey, sending: u32, end: &End) -> Done {
-        let effects = self.core().ended(key, sending, end, 4)?;
+        let effects = self.core().ended(UNIT, key, sending, end, 4)?;
         self.apply(effects)
     }
 
@@ -243,7 +276,7 @@ impl World {
                 self.connection
                     .refused
                     .insert((key.clone(), intent.sending()));
-                let effects = self.core().not_started(key, intent.sending(), 5)?;
+                let effects = self.core().not_started(UNIT, key, intent.sending(), 5)?;
                 self.apply(effects)
             }
             Accepted::Known(_) => Ok(()),
@@ -347,7 +380,7 @@ impl World {
             if !self.ended(&silent)? {
                 self.send(&silent, Kind::Silent, true)?;
                 let open = self.core().open_of(UNIT)?;
-                let effects = self.core().give_up(&open, GivenUp::NoAnswer, 8)?;
+                let effects = self.core().give_up(UNIT, &open, GivenUp::NoAnswer, 8)?;
                 self.apply(effects)?;
             }
             assert!(self.ended(&silent)?);

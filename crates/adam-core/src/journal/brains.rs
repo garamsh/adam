@@ -7,7 +7,7 @@ use prost::Message;
 use rusqlite::{OptionalExtension, Transaction};
 use sha2::{Digest, Sha256};
 
-use super::actions::{Ending, any_open, ends_of, settle};
+use super::actions::{Ending, any_open, ends_of, of_brain, settle};
 use super::{BrainInput, Journal, JournalError, Room, add_input, read_number, stored};
 use crate::key::RepeatKey;
 use crate::stop::Write;
@@ -51,6 +51,8 @@ pub enum Taken {
     Before(u64),
     /// The key stands for another call.
     OtherContent,
+    /// No brain of this name has started.
+    NoSuchBrain,
 }
 
 /// One whole write of a brain's state.
@@ -81,8 +83,11 @@ pub enum StateWrite {
 pub enum Stored {
     /// It is on the disk.
     Yes,
-    /// The number was used for other content, or is not the next.
+    /// A number was used for other content, is not the next, or is too large to be one.
     WrongNumber,
+    /// A settled key is not one of this brain's. A fault of the brain, for which the contract has
+    /// no word of its own.
+    ForeignKey,
     /// A settled key is of an action that is open.
     OpenKey,
 }
@@ -138,7 +143,7 @@ impl Journal {
         now_ns: i64,
     ) -> Result<Taken, JournalError> {
         let digest = digest_of(brain, &cancel.encode_to_vec());
-        if self.reserve.ensure().is_err() {
+        if self.take_all().is_err() {
             let tx = self.db.transaction()?;
             let waiting = inputs_of(&tx, brain)?
                 .into_iter()
@@ -147,7 +152,7 @@ impl Journal {
                 return Ok(Taken::Before(input.number));
             }
         }
-        self.write(Write::HostCancel, Room::SetAside, |tx| {
+        self.write(Write::HostCancel, Room::Stops, |tx| {
             take(
                 tx,
                 CANCEL,
@@ -264,6 +269,9 @@ fn take(
     what: What,
     now_ns: i64,
 ) -> Result<Taken, JournalError> {
+    if start_of(tx, brain)?.is_none() {
+        return Ok(Taken::NoSuchBrain);
+    }
     tx.execute(
         "DELETE FROM host_call WHERE at_ns < ?1",
         [now_ns.saturating_sub(HOST_KEY_NS)],
@@ -313,11 +321,16 @@ fn record(
     let Some(start) = start_of(tx, brain)? else {
         return Ok(Stored::WrongNumber);
     };
+    // What a brain says can be any number; one that SQLite cannot hold names nothing.
+    let held: Result<Vec<i64>, _> = held_inputs.iter().map(|&input| input.try_into()).collect();
+    let (Ok(as_stored), Ok(held)) = (i64::try_from(number), held) else {
+        return Ok(Stored::WrongNumber);
+    };
     if number != start.next_record {
         let same = tx
             .query_row(
                 "SELECT content = ?3 FROM record WHERE brain = ?1 AND number = ?2",
-                (brain, stored(number)?, content.as_ref()),
+                (brain, as_stored, content.as_ref()),
                 |row| row.get::<_, bool>(0),
             )
             .optional()?;
@@ -328,21 +341,26 @@ fn record(
         });
     }
     // Looked at before anything is changed, since a refused write keeps nothing.
+    for key in settled_keys {
+        if !of_brain(tx, brain, key)? {
+            return Ok(Stored::ForeignKey);
+        }
+    }
     if any_open(tx, settled_keys)? {
         return Ok(Stored::OpenKey);
     }
     tx.execute(
         "INSERT INTO record VALUES (?1, ?2, ?3)",
-        (brain, stored(number)?, content.as_ref()),
+        (brain, as_stored, content.as_ref()),
     )?;
     tx.execute(
         "UPDATE brain SET next_record = next_record + 1 WHERE name = ?1",
         [brain],
     )?;
-    for input in held_inputs {
+    for input in held {
         tx.execute(
             "DELETE FROM input WHERE brain = ?1 AND number = ?2",
-            (brain, stored(*input)?),
+            (brain, input),
         )?;
     }
     settle(tx, settled_keys)?;
@@ -358,7 +376,7 @@ fn snapshot(
     let Some(start) = start_of(tx, brain)? else {
         return Ok(Stored::WrongNumber);
     };
-    if up_to == 0 || up_to + 1 != start.next_record {
+    if up_to == 0 || up_to.checked_add(1) != Some(start.next_record) {
         return Ok(Stored::WrongNumber);
     }
     tx.execute(

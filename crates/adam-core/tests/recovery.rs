@@ -14,7 +14,7 @@ use world::{DieOnce, World};
 
 fn run_with(at: Option<(Write, Side)>) {
     let folder = tempfile::tempdir().unwrap();
-    let stops = DieOnce::new(at);
+    let stops = DieOnce::new(folder.path(), at);
     let mut world = World::new(folder.path(), stops.clone());
     let first = catch_unwind(AssertUnwindSafe(|| {
         world.start().unwrap();
@@ -34,16 +34,24 @@ fn the_work_ends_well_without_a_death() {
     run_with(None);
 }
 
+/// Every write of a disk that is not full. Giving up the room set aside is in `full_disk.rs`.
+fn writes() -> impl Iterator<Item = Write> {
+    Write::ALL
+        .iter()
+        .copied()
+        .filter(|&write| write != Write::ReserveRelease)
+}
+
 #[test]
 fn a_death_before_any_write_loses_nothing_and_repeats_nothing() {
-    for &write in Write::ALL {
+    for write in writes() {
         run_with(Some((write, Side::Before)));
     }
 }
 
 #[test]
 fn a_death_after_any_write_loses_nothing_and_repeats_nothing() {
-    for &write in Write::ALL {
+    for write in writes() {
         run_with(Some((write, Side::After)));
     }
 }

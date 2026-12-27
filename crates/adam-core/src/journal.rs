@@ -1,19 +1,21 @@
 //! What the core has on its disk, and the one rule of it: nothing is sent before it is there. What a
 //! method returns to be sent comes out only after its write is committed.
 //!
-//! A write that a halt, a cancel or the end of an open action needs has room set aside: a file the
-//! journal gives up when the disk is full. Until that file is back, every other write is refused.
+//! Room is set aside on the disk in two files, which the journal gives up when the disk is full:
+//! one that the end of an open action may use, and a smaller one that only a halt or a cancel may
+//! use. Until both are back, every write that is neither is refused.
 
 pub mod actions;
 pub mod brains;
 pub mod halt;
 mod reserve;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use prost::Message;
 use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
 
+use crate::key::RepeatKey;
 use crate::stop::Write;
 #[cfg(feature = "stop-points")]
 use crate::stop::{Side, StopFile, Stops};
@@ -49,6 +51,7 @@ CREATE TABLE action (
     looked_up INTEGER NOT NULL,
     phase INTEGER NOT NULL,
     heard INTEGER NOT NULL,
+    told INTEGER NOT NULL,
     stop INTEGER NOT NULL,
     ended BLOB,
     ask_again INTEGER NOT NULL,
@@ -124,6 +127,16 @@ pub struct BrainInput {
     pub input: Input,
 }
 
+/// An action of which the connection promised that this sending never starts. Its brain may send it
+/// again under the same key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unstarted {
+    /// The brain.
+    pub brain: String,
+    /// The action's key.
+    pub key: RepeatKey,
+}
+
 /// What a write lets the core send.
 #[derive(Debug, Default, PartialEq)]
 pub struct Effects {
@@ -133,12 +146,16 @@ pub struct Effects {
     pub inputs: Vec<BrainInput>,
     /// Stops for connections, where the unit is reached.
     pub stops: Vec<actions::Stop>,
+    /// Sendings that are closed as "not started", for their brains.
+    pub not_started: Vec<Unstarted>,
 }
 
 /// How a journal is opened.
 pub struct Options {
-    /// Bytes set aside for halts, cancels and ends.
+    /// Bytes set aside for ends.
     pub reserve_bytes: u64,
+    /// Bytes set aside for halts and cancels alone.
+    pub stop_reserve_bytes: u64,
     /// Told of each write. `None`: the body's `stop/core/stop-at` file says where to stop.
     #[cfg(feature = "stop-points")]
     pub stops: Option<Box<dyn Stops>>,
@@ -148,32 +165,100 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             reserve_bytes: 32 * 1024 * 1024,
+            stop_reserve_bytes: 4 * 1024 * 1024,
             #[cfg(feature = "stop-points")]
             stops: None,
         }
     }
 }
 
-/// Whether a write may use the room set aside.
+/// What a write may use of the room set aside.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Room {
+    /// None: it is refused while any is given up.
     Ordinary,
-    SetAside,
+    /// The room for ends.
+    Ends,
+    /// All of it.
+    Stops,
+}
+
+/// What is told of the writes, for the stop points. Without the feature it is nothing.
+struct Points {
+    #[cfg(feature = "stop-points")]
+    stops: Box<dyn Stops>,
+}
+
+#[cfg_attr(
+    not(feature = "stop-points"),
+    expect(
+        unused_variables,
+        clippy::unused_self,
+        reason = "only a stop point is told"
+    )
+)]
+impl Points {
+    fn before(&self, site: Write) {
+        #[cfg(feature = "stop-points")]
+        self.stops.at(site, Side::Before);
+    }
+
+    fn after(&self, site: Write) {
+        #[cfg(feature = "stop-points")]
+        self.stops.at(site, Side::After);
+    }
+
+    /// Takes the room of `reserve` again where it was given up.
+    fn take(&self, reserve: &Reserve) -> Result<(), JournalError> {
+        if reserve.held() {
+            return Ok(());
+        }
+        self.before(Write::ReserveTake);
+        reserve.take()?;
+        self.after(Write::ReserveTake);
+        Ok(())
+    }
+
+    /// Gives the room of `reserve` up. Says whether there was any.
+    fn give_up(&self, reserve: &Reserve) -> Result<bool, JournalError> {
+        if !reserve.has_file() {
+            return Ok(false);
+        }
+        self.before(Write::ReserveRelease);
+        reserve.release()?;
+        self.after(Write::ReserveRelease);
+        Ok(true)
+    }
 }
 
 /// The journal of one body. One core has it at a time.
 pub struct Journal {
     db: Connection,
-    reserve: Reserve,
-    #[cfg(feature = "stop-points")]
-    stops: Option<Box<dyn Stops>>,
+    folder: PathBuf,
+    for_ends: Reserve,
+    for_stops: Reserve,
+    points: Points,
 }
 
 impl Journal {
     /// Opens the journal in the body's `folder`, and makes it when there is none.
     pub fn open(folder: &Path, options: Options) -> Result<Self, JournalError> {
         std::fs::create_dir_all(folder)?;
-        let mut db = Connection::open(folder.join("journal.db"))?;
+        let path = folder.join("journal.db");
+        let length = |path: &Path| std::fs::metadata(path).map_or(0, |file| file.len());
+        // SQLite would take it for a new journal, and the body would not be halted any more.
+        if length(&path) == 0 && length(&folder.join("journal.db-wal")) > 0 {
+            return Err(JournalError::Broken(
+                "journal.db is empty and its log is not".to_owned(),
+            ));
+        }
+        let points = Points {
+            #[cfg(feature = "stop-points")]
+            stops: options
+                .stops
+                .unwrap_or_else(|| Box::new(StopFile::new(folder))),
+        };
+        let mut db = Connection::open(path)?;
         // Held for as long as the journal is open, so that a second core cannot write it.
         db.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
         db.pragma_update(None, "journal_mode", "WAL")?;
@@ -186,7 +271,9 @@ impl Journal {
             0 => {
                 tx.execute_batch(SCHEMA)?;
                 tx.pragma_update(None, "user_version", VERSION)?;
+                points.before(Write::Schema);
                 tx.commit()?;
+                points.after(Write::Schema);
             }
             VERSION => tx.commit()?,
             other => {
@@ -195,64 +282,70 @@ impl Journal {
                 )));
             }
         }
-        let mut reserve = Reserve::new(folder.join("reserve"), options.reserve_bytes);
-        // A full disk does not keep the core from starting: it still has to halt and take ends.
-        match reserve.ensure() {
-            Ok(()) | Err(JournalError::DiskFull) => {}
-            Err(broken) => return Err(broken),
-        }
-        #[cfg(feature = "stop-points")]
-        let stops = match options.stops {
-            Some(stops) => Some(stops),
-            None => Some(Box::new(StopFile::new(folder)) as Box<dyn Stops>),
-        };
-        Ok(Self {
+        let journal = Self {
             db,
-            reserve,
-            #[cfg(feature = "stop-points")]
-            stops,
-        })
+            folder: folder.to_owned(),
+            for_ends: Reserve::new(folder.join("reserve"), options.reserve_bytes),
+            for_stops: Reserve::new(folder.join("reserve-stops"), options.stop_reserve_bytes),
+            points,
+        };
+        // A full disk does not keep the core from starting: it still has to halt and take ends.
+        match journal.take_all() {
+            Ok(()) | Err(JournalError::DiskFull) => Ok(journal),
+            Err(broken) => Err(broken),
+        }
     }
 
-    /// Whether the room set aside is given up, so that nothing new is taken.
+    /// Whether room set aside is given up, so that nothing new is taken.
     pub fn disk_full(&self) -> bool {
-        !self.reserve.held()
+        !(self.for_ends.held() && self.for_stops.held())
     }
 
-    /// The one place that commits.
+    /// The room for stops first: it is the one that must not be missing.
+    fn take_all(&self) -> Result<(), JournalError> {
+        self.points.take(&self.for_stops)?;
+        self.points.take(&self.for_ends)
+    }
+
+    /// The one place that commits what the core is told.
     fn write<T>(
         &mut self,
-        #[cfg_attr(
-            not(feature = "stop-points"),
-            expect(unused_variables, reason = "only a stop point is told the place")
-        )]
         site: Write,
         room: Room,
         mut work: impl FnMut(&Transaction<'_>) -> Result<T, JournalError>,
     ) -> Result<T, JournalError> {
-        if room == Room::Ordinary {
-            self.reserve.ensure()?;
+        match room {
+            Room::Ordinary => self.take_all()?,
+            // What is set aside for stops is never an end's: without it an end waits.
+            Room::Ends => self.points.take(&self.for_stops)?,
+            Room::Stops => {}
         }
-        #[cfg(feature = "stop-points")]
-        let stops = self.stops.as_deref();
+        let points = &self.points;
         let mut attempt = |db: &mut Connection| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let value = work(&tx)?;
-            #[cfg(feature = "stop-points")]
-            if let Some(stops) = stops {
-                stops.at(site, Side::Before);
-            }
+            points.before(site);
             tx.commit()?;
-            #[cfg(feature = "stop-points")]
-            if let Some(stops) = stops {
-                stops.at(site, Side::After);
-            }
+            points.after(site);
             Ok(value)
         };
-        match attempt(&mut self.db) {
-            Err(JournalError::DiskFull) if room == Room::SetAside && self.reserve.held() => {
-                self.reserve.release()?;
-                attempt(&mut self.db)
+        let mut done = attempt(&mut self.db);
+        if room != Room::Ordinary
+            && matches!(done, Err(JournalError::DiskFull))
+            && points.give_up(&self.for_ends)?
+        {
+            done = attempt(&mut self.db);
+        }
+        if room == Room::Stops
+            && matches!(done, Err(JournalError::DiskFull))
+            && points.give_up(&self.for_stops)?
+        {
+            done = attempt(&mut self.db);
+        }
+        // SQLite calls a full quota a failed read or write, so the disk is asked.
+        match done {
+            Err(JournalError::Broken(_)) if reserve::no_room(&self.folder) => {
+                Err(JournalError::DiskFull)
             }
             done => done,
         }
@@ -296,6 +389,32 @@ mod tests {
 
     use super::*;
     use crate::journal::brains::{StateWrite, Stored};
+
+    #[test]
+    fn a_commit_waits_for_the_disk() {
+        let folder = tempfile::tempdir().unwrap();
+        let journal = Journal::open(folder.path(), Options::default()).unwrap();
+        let full: i64 = journal
+            .db
+            .query_row("PRAGMA synchronous", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(full, 2);
+    }
+
+    #[test]
+    fn a_journal_of_another_layout_is_not_opened() {
+        let folder = tempfile::tempdir().unwrap();
+        let journal = Journal::open(folder.path(), Options::default()).unwrap();
+        journal
+            .db
+            .pragma_update(None, "user_version", VERSION + 1)
+            .unwrap();
+        drop(journal);
+        assert!(matches!(
+            Journal::open(folder.path(), Options::default()),
+            Err(JournalError::Broken(_))
+        ));
+    }
 
     #[test]
     fn a_write_that_sqlite_has_no_room_for_keeps_nothing() {

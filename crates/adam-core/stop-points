@@ -1,3 +1,9 @@
+schema.before
+schema.after
+reserve-take.before
+reserve-take.after
+reserve-release.before
+reserve-release.after
 brain-start.before
 brain-start.after
 intent.before

@@ -16,6 +16,11 @@ use nix::unistd::Pid;
 
 const FOLDER: &str = "ADAM_CORE_TEST_FOLDER";
 
+fn key(journal: &mut Journal, name: &str) -> RepeatKey {
+    let prefix = journal.brain_start("llm").unwrap().key_prefix;
+    RepeatKey::parse(&format!("{prefix}{name}")).unwrap()
+}
+
 fn intend(journal: &mut Journal, key: &RepeatKey) {
     let identity = Identity::default();
     let request = Request {
@@ -37,9 +42,9 @@ fn intend(journal: &mut Journal, key: &RepeatKey) {
 fn a_core_that_is_told_where_to_stop() {
     let folder = std::env::var_os(FOLDER).expect("started by the test");
     let mut journal = Journal::open(Path::new(&folder), Options::default()).unwrap();
-    journal.brain_start("llm").unwrap();
     for name in ["first", "second"] {
-        intend(&mut journal, &RepeatKey::parse(name).unwrap());
+        let key = key(&mut journal, name);
+        intend(&mut journal, &key);
     }
 }
 
@@ -72,7 +77,7 @@ fn a_core_killed_at_a_stop_point_keeps_what_was_committed() {
         std::fs::remove_file(&file).unwrap();
         let mut journal = Journal::open(folder.path(), Options::default()).unwrap();
         for (name, kept) in [("first", first), ("second", second)] {
-            let key = RepeatKey::parse(name).unwrap();
+            let key = key(&mut journal, name);
             assert_eq!(journal.state_of("llm", &key).unwrap(), kept, "{at}: {name}");
         }
     }
