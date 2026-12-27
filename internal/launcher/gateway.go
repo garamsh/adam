@@ -49,7 +49,7 @@ type Opening struct {
 
 // checkSecrets proves what a box says of its secrets, and finds their values.
 func (l *service) checkSecrets(b *corev1alpha1.Box) ([]Secret, error) {
-	var out []Secret
+	var checked, out []Secret
 	for _, s := range b.GetSecrets() {
 		if !secretName.MatchString(s.GetName()) {
 			return nil, fmt.Errorf("%q is not the name of a secret", s.GetName())
@@ -57,9 +57,6 @@ func (l *service) checkSecrets(b *corev1alpha1.Box) ([]Secret, error) {
 		value, ok := l.config.Secrets[s.GetName()]
 		if !ok {
 			return nil, fmt.Errorf("the launcher was not given the secret %s", s.GetName())
-		}
-		if len(s.GetHosts()) == 0 {
-			return nil, fmt.Errorf("the secret %s names no host", s.GetName())
 		}
 		for _, host := range s.GetHosts() {
 			if !slices.Contains(b.GetHosts(), host) {
@@ -69,7 +66,7 @@ func (l *service) checkSecrets(b *corev1alpha1.Box) ([]Secret, error) {
 		if p := s.GetPlaceholder(); len(p) < 16 || len(p) > 256 || strings.ContainsFunc(p, func(r rune) bool { return r <= ' ' || r > '~' }) {
 			return nil, fmt.Errorf("the placeholder of the secret %s is not 16 to 256 visible ASCII characters", s.GetName())
 		}
-		for _, other := range out {
+		for _, other := range checked {
 			if strings.Contains(other.Placeholder, s.GetPlaceholder()) || strings.Contains(s.GetPlaceholder(), other.Placeholder) {
 				return nil, fmt.Errorf("the placeholder of the secret %s and that of %s hold each other", s.GetName(), other.Name)
 			}
@@ -77,7 +74,12 @@ func (l *service) checkSecrets(b *corev1alpha1.Box) ([]Secret, error) {
 				return nil, fmt.Errorf("the secret %s is there twice", s.GetName())
 			}
 		}
-		out = append(out, Secret{Name: s.GetName(), Hosts: s.GetHosts(), Placeholder: s.GetPlaceholder(), Value: value})
+		secret := Secret{Name: s.GetName(), Hosts: s.GetHosts(), Placeholder: s.GetPlaceholder(), Value: value}
+		checked = append(checked, secret)
+		// One without a host is put in nowhere, and the gateway need not know it.
+		if len(secret.Hosts) > 0 {
+			out = append(out, secret)
+		}
 	}
 	return out, nil
 }

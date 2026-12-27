@@ -131,6 +131,10 @@ func TestPlugin_EnvironmentIsExactlyWhatIsWrittenDown(t *testing.T) {
 	assert.ElementsMatch(t, plain, lines(b.plugin("plain").shell(environ)))
 	assert.ElementsMatch(t, append(plain, trust...), lines(b.plugin("trusting", func(s *launcherv1alpha1.StartPlugin) { rules(s.Box) }).shell(environ)))
 
+	assert.ElementsMatch(t, plain, lines(b.plugin("nowhere", func(s *launcherv1alpha1.StartPlugin) {
+		s.Box.Secrets = []*corev1alpha1.Secret{{Name: "code-host", Placeholder: "placeholder-0123456789"}}
+	}).shell(environ)), "a secret for no host needs no CA")
+
 	hands := b.hands()
 	command := []string{
 		"HOME=/home/agent", "LANG=C.UTF-8", "LOGNAME=agent", "PATH=/usr/local/bin:/usr/bin:/bin", "SHELL=/bin/sh", "TERM=dumb", "TMPDIR=/tmp", "USER=agent",

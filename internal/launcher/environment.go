@@ -49,7 +49,8 @@ func commandEnvironment(b *corev1alpha1.Box, own map[string]string) ([]string, e
 }
 
 func trust(e map[string]string, b *corev1alpha1.Box) {
-	if len(b.GetSecrets()) == 0 {
+	// The CA is made for the hosts of the secrets.
+	if !slices.ContainsFunc(b.GetSecrets(), func(s *corev1alpha1.Secret) bool { return len(s.GetHosts()) > 0 }) {
 		return
 	}
 	for _, name := range []string{"SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO", "NODE_EXTRA_CA_CERTS"} {
