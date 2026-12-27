@@ -2,8 +2,10 @@ package tools_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,6 +28,10 @@ type fakeCore struct {
 	events chan *plugin.Event
 	// What the connection told the core, in order.
 	told chan any
+	// stuck, when set, holds back every sending until it is closed, as a core that does not read.
+	stuck chan struct{}
+	// refuse is how many registrations fail.
+	refuse atomic.Int32
 }
 
 func (f *fakeCore) Next(ctx context.Context) (*plugin.Event, error) {
@@ -37,10 +43,23 @@ func (f *fakeCore) Next(ctx context.Context) (*plugin.Event, error) {
 	}
 }
 
-func (f *fakeCore) Send(m *pluginv1alpha1.PluginToCore) error     { f.told <- m.GetMessage(); return nil }
-func (f *fakeCore) Report(r *pluginv1alpha1.ActionReport) error   { f.told <- r; return nil }
-func (f *fakeCore) Register(u *pluginv1alpha1.RegisterUnit) error { f.told <- u; return nil }
-func (f *fakeCore) HaltDone(epoch uint64) error                   { f.told <- epoch; return nil }
+func (f *fakeCore) say1(told any) error {
+	if f.stuck != nil {
+		<-f.stuck
+	}
+	f.told <- told
+	return nil
+}
+
+func (f *fakeCore) Send(m *pluginv1alpha1.PluginToCore) error   { return f.say1(m.GetMessage()) }
+func (f *fakeCore) Report(r *pluginv1alpha1.ActionReport) error { return f.say1(r) }
+func (f *fakeCore) Register(u *pluginv1alpha1.RegisterUnit) error {
+	if f.refuse.Add(-1) >= 0 {
+		return errors.New("not sent")
+	}
+	return f.say1(u)
+}
+func (f *fakeCore) HaltDone(epoch uint64) error { f.told <- epoch; return nil }
 func (f *fakeCore) Kind(name string) *corev1alpha1.KindVersion {
 	return &corev1alpha1.KindVersion{Name: name}
 }
@@ -91,6 +110,11 @@ func (s *heldService) Call(ctx context.Context, call *toolsv1alpha1.Call) *corev
 func serve(t *testing.T) (*fakeCore, *heldService) {
 	t.Helper()
 	core := &fakeCore{events: make(chan *plugin.Event), told: make(chan any, 16)}
+	return core, serveTo(t, core)
+}
+
+func serveTo(t *testing.T, core *fakeCore) *heldService {
+	t.Helper()
 	service := &heldService{updates: make(chan tools.Update), calls: make(chan string, 16)}
 	ctx, cancel := context.WithCancel(t.Context())
 	served := make(chan error)
@@ -101,7 +125,7 @@ func serve(t *testing.T) (*fakeCore, *heldService) {
 		cancel()
 		assert.ErrorIs(t, <-served, context.Canceled)
 	})
-	return core, service
+	return service
 }
 
 var atServer = tools.Update{Reachable: true, Server: "fake 1", List: &toolsv1alpha1.ToolList{Tools: []*toolsv1alpha1.Tool{{Name: "echo"}}}}
@@ -160,6 +184,48 @@ func TestTheUnitFollowsTheReachOfItsServer(t *testing.T) {
 	assert.Equal(t, uint64(8), number)
 }
 
+func TestARegistrationThatWasNotSentIsMadeAgain(t *testing.T) {
+	core, service := serve(t)
+	core.refuse.Store(1)
+
+	service.updates <- atServer
+	require.Eventually(t, func() bool { return core.refuse.Load() <= 0 }, 5*time.Second, time.Millisecond)
+	// Updates until one comes after the failure was noted.
+	var told any
+	require.Eventually(t, func() bool {
+		service.updates <- atServer
+		select {
+		case told = <-core.told:
+			return true
+		default:
+			return false
+		}
+	}, 5*time.Second, 10*time.Millisecond)
+
+	assert.IsType(t, &pluginv1alpha1.RegisterUnit{}, told)
+}
+
+func TestAHaltIsAnsweredWhileTheCoreTakesNothing(t *testing.T) {
+	core := &fakeCore{events: make(chan *plugin.Event), told: make(chan any, 64), stuck: make(chan struct{})}
+	service := serveTo(t, core)
+	// Before the connection is ended, which waits for what it sends.
+	t.Cleanup(func() { close(core.stuck) })
+	service.updates <- atServer
+	service.updates <- tools.Update{}
+	service.updates <- atServer
+	core.say(registered(7))
+	core.say(&pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_AskOpen{
+		AskOpen: &pluginv1alpha1.AskOpen{Unit: "notes", Sendings: []*pluginv1alpha1.OpenSending{{RepeatKey: "a", Sending: 1}}},
+	}})
+
+	select {
+	case core.events <- &plugin.Event{Halt: &pluginv1alpha1.Halt{Epoch: 3}}:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the halt was not read")
+	}
+	assert.Equal(t, uint64(3), next[uint64](t, core))
+}
+
 func TestASendingIsCarriedOutOnce(t *testing.T) {
 	core, service := serve(t)
 	arguments, err := proto.Marshal(&toolsv1alpha1.Call{Tool: "echo", Arguments: "{}"})
@@ -185,7 +251,7 @@ func TestASendingIsCarriedOutOnce(t *testing.T) {
 
 	// It is over, and still not carried out again.
 	core.events <- act
-	assert.NotNil(t, ask().GetUnknown(), "after its end")
+	assert.Equal(t, tools.ErrHalted.Error(), ask().GetEnded().GetMessage(), "after its end")
 	assert.Len(t, service.calls, 1)
 
 	core.say(&pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_ForgetActions{
@@ -193,6 +259,7 @@ func TestASendingIsCarriedOutOnce(t *testing.T) {
 	}})
 	forgotten := next[*pluginv1alpha1.PluginToCore_ActionsForgotten](t, core).ActionsForgotten
 	assert.Equal(t, []string{"a"}, forgotten.GetRepeatKeys())
+	assert.NotNil(t, ask().GetUnknown(), "after it was forgotten")
 }
 
 func TestAReleaseIsAnsweredAndLetsACallRun(t *testing.T) {
