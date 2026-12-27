@@ -214,6 +214,36 @@ fn the_fake_brain_passes_its_suite() {
     BRAIN.passes();
 }
 
+/// The same fake brain, told to ask the model of the suite.
+const ASKING: Case = Case {
+    settings: &["--setting", "model_url={model}"],
+    ..BRAIN
+};
+
+#[test]
+fn the_fake_brain_that_asks_a_model_passes_its_suite() {
+    ASKING.passes();
+}
+
+#[test]
+fn the_brain_suite_notices_a_brain_that_asks_a_model_wrongly() {
+    for (fault, check) in [
+        (
+            "goes-elsewhere",
+            "it connects to no place but the one it was given",
+        ),
+        ("gives-up", "after a stream that breaks off it asks again"),
+        ("gives-up", "after a 429 it asks again"),
+        ("gives-up", "after a 5xx it asks again"),
+        (
+            "runs-cut-off-answers",
+            "the calls of an answer that was too long are not run",
+        ),
+    ] {
+        ASKING.notices(fault, check);
+    }
+}
+
 #[test]
 fn the_brain_suite_notices_a_broken_brain() {
     for (fault, check) in [

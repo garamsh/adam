@@ -66,7 +66,8 @@ type Subject struct {
 	Program string
 	// Arguments are given to it.
 	Arguments []string
-	// Settings go into the plugin's settings. `{folder}` stands for the folder of the check.
+	// Settings go into the plugin's settings. `{folder}` stands for the folder of the check, and `{model}`
+	// for the URL of the fake model of the suite `brain`.
 	Settings map[string]string
 	// CommandBox gives the folder of the check as a command box, for a connection that opens boxes at the
 	// launcher.
@@ -115,7 +116,7 @@ func Run(t *testing.T, suite string, subject Subject) {
 	for _, check := range checks {
 		t.Run(check.name, func(t *testing.T) {
 			if check.skipped {
-				t.Skip("it is for a program with a command box")
+				t.Skip("the suite has no way to test it on this program")
 			}
 			if check.failed {
 				t.Error(check.problem)
