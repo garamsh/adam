@@ -1,6 +1,6 @@
 .PHONY: lint lint-docs lint-links lint-workflows lint-commits lint-proto lint-generated lint-rust lint-go lint-python \
 	breaking generate format test test-rust test-go test-go-root test-stability bench-check bench-tasks build build-rust build-go \
-	build-conformance fetch-sluice audit package package-check package-apparmor plan ci
+	build-conformance fetch-sluice audit package package-check package-apparmor image plan ci
 
 # The check tools run from images pinned by digest, with no network and the tree read-only, so a
 # machine and CI run the same bytes and need only Docker. Moved by: the PM, by hand.
@@ -19,6 +19,9 @@ UBUNTU := ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e790424
 DEBIAN := debian@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 # 13-slim
 FEDORA := fedora@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e # 44
 ARCHLINUX := archlinux@sha256:ff915a70e9b20e35d4bd0b596df4d5955ad252c3df03b9fcc8f71890ea5ae334 # base
+
+# What builds the image. Another version may write another image of the same programs. Moved by: the PM, by hand.
+BUILDKIT := moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c # v0.35.2
 
 RUN = docker run --rm --network none -v "$(CURDIR):/repo:ro" -w /repo
 
@@ -330,6 +333,27 @@ package-apparmor:
 	sudo apt-get remove --yes adam
 	@for left in $(OWN) /etc/apparmor.d/adam-bwrap; do test ! -e $$left || { echo "$$left is left" >&2; exit 1; }; done; \
 	if sudo grep adam /sys/kernel/security/apparmor/profiles; then echo "$@: a profile is still loaded" >&2; exit 1; fi
+
+# The image for a cluster, for both processors, in one file. It holds what the archives of both in
+# $(PACKAGES)/out hold, without the command line and sluice, which a body in a cluster has no use for. Each
+# program is started once in it for this machine's processor.
+IMAGE = target/image
+image: export SOURCE_DATE_EPOCH = $(shell git log -1 --format=%ct)
+image: BUILD = docker buildx build --builder adam-image --file packaging/image/Dockerfile --provenance=false --sbom=false
+image:
+	rm -rf $(IMAGE)
+	set -e; for arch in amd64 arm64; do \
+		mkdir -p $(IMAGE)/context/$$arch; \
+		tar --extract --gzip --file $(PACKAGES)/out/adam-$(VERSION)-linux-$$arch.tar.gz --strip-components 1 \
+			--exclude '*/bin' --exclude '*/sluice' --directory $(IMAGE)/context/$$arch; done
+	docker buildx create --name adam-image --driver docker-container --driver-opt image=$(firstword $(BUILDKIT))
+	trap 'docker buildx rm adam-image' EXIT; set -e; \
+	$(BUILD) --platform linux/amd64,linux/arm64 --output type=oci,dest=$(IMAGE)/image.tar,rewrite-timestamp=true $(IMAGE)/context; \
+	$(BUILD) --tag adam-image --load $(IMAGE)/context; \
+	for program in $(IMAGE)/context/amd64/libexec/adam/*; do \
+		code=0; said=$$(timeout 20 docker run --rm --entrypoint "/usr/libexec/adam/$${program##*/}" adam-image --no-such-flag 2>&1) || code=$$?; \
+		case "$$code $$said" in 0* | 12[4-7]* | *GLIBC_*) echo "$$program: $$code $$said" >&2; exit 1 ;; esac; \
+		echo "$${program##*/} starts in the image"; done
 
 # What the pipeline runs for the paths that differ from BASE, one name=true or name=false a line. code is all
 # but the prose. slow is the package and the tests on arm64: a path that PLAIN does not name gets them, and
