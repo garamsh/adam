@@ -5,7 +5,7 @@ ENV CARGO_TARGET_DIR=/target
 RUN git init -q /tmp/fix && cd /tmp/fix \
     && git fetch -q --depth 1 https://github.com/console-rs/indicatif.git e42a8031e837efa55642c410b20be83738d9f304 \
     && git checkout -q FETCH_HEAD && rm -rf .git \
-    && mkdir /hidden && cp -a tests /hidden/ \
+    && mkdir /hidden && cp -a tests Cargo.toml Cargo.lock /hidden/ \
     && rm -rf /tmp/fix
 RUN git init -q /app && cd /app \
     && git fetch -q --depth 1 https://github.com/console-rs/indicatif.git a876008415b7b58fa6592aa3a78ff8bd41963696 \
@@ -13,3 +13,4 @@ RUN git init -q /app && cd /app \
 WORKDIR /app
 RUN cargo test --features in_memory --no-run
 COPY test.sh /tests/test.sh
+COPY extra_precision.rs /hidden/tests/extra_precision.rs

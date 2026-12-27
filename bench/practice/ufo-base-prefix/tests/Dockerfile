@@ -13,3 +13,4 @@ RUN git init -q /app && cd /app \
 WORKDIR /app
 RUN pnpm install --frozen-lockfile && mv node_modules /hidden/node_modules
 COPY test.sh /tests/test.sh
+COPY extra-base.test.ts /hidden/test/extra-base.test.ts
