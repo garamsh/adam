@@ -20,10 +20,13 @@ use tonic::{Request, Response, Status};
 
 use super::events::{self, WAITING_EVENTS};
 use super::spec;
-use crate::host::{Call, Failed, Host};
+use crate::host::{Answer, Call, Failed, Host};
 
 /// Most streams of events at once. Each holds events in memory.
 const READERS: usize = 64;
+/// Most calls that wait for the core at once. Each holds its request in memory. A halt is none of
+/// them.
+const CALLS: usize = 64;
 const MAX_SPEC: usize = 8 << 20;
 const MAX_KEY: usize = 128;
 const MAX_TEXT: usize = 1 << 20;
@@ -35,6 +38,7 @@ pub(super) struct Service {
     dir: PathBuf,
     host: Host,
     readers: Arc<Semaphore>,
+    calls: Semaphore,
 }
 
 impl Service {
@@ -43,7 +47,20 @@ impl Service {
             dir,
             host,
             readers: Arc::new(Semaphore::new(READERS)),
+            calls: Semaphore::new(CALLS),
         }
+    }
+
+    /// Has the core do a call, unless too many wait for it already.
+    async fn ask<T>(&self, call: impl FnOnce(Answer<T>) -> Call + Send) -> Result<T, Status>
+    where
+        T: Send,
+    {
+        let _place = self
+            .calls
+            .try_acquire()
+            .map_err(|_| Status::unavailable("too many calls wait for the core"))?;
+        self.host.call(call).await.map_err(status_of)
     }
 }
 
@@ -119,25 +136,19 @@ impl BodyService for Service {
         }
         spec::check(&spec, &self.dir).map_err(Status::invalid_argument)?;
         let revision = self
-            .host
-            .call(|answer| Call::Configure {
+            .ask(|answer| Call::Configure {
                 spec,
                 replaces,
                 answer,
             })
-            .await
-            .map_err(status_of)?;
+            .await?;
         Ok(Response::new(ConfigureResponse { revision }))
     }
 
     async fn say(&self, request: Request<SayRequest>) -> Result<Response<SayResponse>, Status> {
         let request = request.into_inner();
         check_said(&request)?;
-        let input = self
-            .host
-            .call(|answer| Call::Say { request, answer })
-            .await
-            .map_err(status_of)?;
+        let input = self.ask(|answer| Call::Say { request, answer }).await?;
         Ok(Response::new(SayResponse { input }))
     }
 
@@ -147,11 +158,7 @@ impl BodyService for Service {
     ) -> Result<Response<CancelResponse>, Status> {
         let request = request.into_inner();
         check_key(&request.key)?;
-        let input = self
-            .host
-            .call(|answer| Call::Cancel { request, answer })
-            .await
-            .map_err(status_of)?;
+        let input = self.ask(|answer| Call::Cancel { request, answer }).await?;
         Ok(Response::new(CancelResponse { input }))
     }
 
@@ -166,11 +173,7 @@ impl BodyService for Service {
         request: Request<ResumeRequest>,
     ) -> Result<Response<ResumeResponse>, Status> {
         let number = request.into_inner().number;
-        let halt = self
-            .host
-            .call(|answer| Call::Resume { number, answer })
-            .await
-            .map_err(status_of)?;
+        let halt = self.ask(|answer| Call::Resume { number, answer }).await?;
         Ok(Response::new(ResumeResponse { halt: Some(halt) }))
     }
 
@@ -200,11 +203,7 @@ impl BodyService for Service {
         &self,
         _: Request<GetStatusRequest>,
     ) -> Result<Response<GetStatusResponse>, Status> {
-        let status = self
-            .host
-            .call(|answer| Call::Status { answer })
-            .await
-            .map_err(status_of)?;
+        let status = self.ask(|answer| Call::Status { answer }).await?;
         Ok(Response::new(GetStatusResponse {
             status: Some(status),
         }))

@@ -163,8 +163,8 @@ async fn the_socket_is_the_users_alone_and_takes_the_place_of_an_old_one() {
 async fn a_halt_reaches_the_core_while_other_calls_fill_their_queue() {
     let mut body = Body::new(Log::new(1, 0));
     let host = body.host().await;
-    // One more than the queue holds, and the core takes none of them.
-    for number in 0..=WAITING_CALLS {
+    // As many as may wait, and the core takes none of them.
+    for number in 0..WAITING_CALLS {
         let mut host = host.clone();
         tokio::spawn(async move { host.say(say(&number.to_string())).await });
     }
@@ -175,6 +175,11 @@ async fn a_halt_reaches_the_core_while_other_calls_fill_their_queue() {
     })
     .await
     .unwrap();
+    let mut one_more = host.clone();
+    let refused = timeout(WITHIN, one_more.say(say("one more")))
+        .await
+        .unwrap();
+    assert_eq!(refused.unwrap_err().code(), Code::Unavailable);
 
     let mut caller = host.clone();
     let answer = tokio::spawn(async move { caller.halt(HaltRequest::default()).await });
@@ -372,7 +377,7 @@ async fn a_host_that_is_gone_before_its_answer_leaves_the_others_served() {
 
 #[tokio::test]
 async fn a_request_that_is_too_large_does_not_reach_the_core() {
-    let body = Body::new(Log::new(1, 0));
+    let mut body = Body::new(Log::new(1, 0));
     let mut host = body.host().await;
     let spec = ConfigureRequest {
         spec: vec![0; (8 << 20) + 1].into(),
@@ -380,6 +385,7 @@ async fn a_request_that_is_too_large_does_not_reach_the_core() {
     };
     let refused = host.configure(spec).await.unwrap_err();
     assert_eq!(refused.code(), Code::InvalidArgument);
+    assert_eq!(refused.message(), "the spec has more than 8 MiB");
 
     // More than a message of the contract may have, which the server does not read to its end.
     let halt = HaltRequest {
@@ -389,4 +395,16 @@ async fn a_request_that_is_too_large_does_not_reach_the_core() {
     assert_eq!(refused.code(), Code::OutOfRange, "{refused:?}");
 
     assert_eq!(body.core.calls.len() + body.core.halts.len(), 0);
+
+    // A large one within the limit is taken.
+    let halt = HaltRequest {
+        reason: "x".repeat(5 << 20),
+    };
+    let taken = tokio::spawn(async move { host.halt(halt).await });
+    let asked = timeout(WITHIN, body.core.halts.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(asked.answer.send(Ok(1)).is_ok());
+    timeout(WITHIN, taken).await.unwrap().unwrap().unwrap();
 }
