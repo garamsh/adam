@@ -155,6 +155,21 @@ func (s *session) Call(ctx context.Context, tool string, arguments []byte) (*too
 	return callEnd(result)
 }
 
+// The messages of the errors that the library makes itself, under codes that a server may use too.
+var ownMessages = []string{
+	"unknown error", "server is closing", "client is closing", "connection is closing", "rejected by transport",
+}
+
+// withMessage adds to err the message of the JSON-RPC error that the server answered, if cause holds
+// one. No other text of cause is taken: it may hold the server's address.
+func withMessage(err, cause error) error {
+	var wire *jsonrpc.Error
+	if !errors.As(cause, &wire) || slices.Contains(ownMessages, wire.Message) {
+		return err
+	}
+	return &tools.SaidError{Err: err, Said: wire.Message}
+}
+
 // translate says what an error means for whether the tool ran.
 func (s *sending) translate(err error) error {
 	sent, status := s.state()
@@ -162,6 +177,11 @@ func (s *sending) translate(err error) error {
 	if !sent {
 		return fmt.Errorf("%w: %s", tools.ErrNotSent, text)
 	}
+	return withMessage(meaning(err, status, text), err)
+}
+
+// meaning says it of a request that was sent, with text as what the log may hold of err.
+func meaning(err error, status int, text string) error {
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
 		return fmt.Errorf("%w: %s", tools.ErrNoRight, text)
 	}
