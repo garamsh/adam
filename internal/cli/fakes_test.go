@@ -84,6 +84,7 @@ func asProgram(program string, args []string) (dir string, keys []string) {
 			parent = fd
 		case "--key":
 			keys = append(keys, args[i+1])
+		case "--bwrap":
 		default:
 			must(fmt.Errorf("unknown argument %q", args[i]))
 		}

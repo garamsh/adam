@@ -3,6 +3,7 @@ package cli_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -161,6 +162,75 @@ func TestProgramNamedWithoutAFolderIsTheOneHere(t *testing.T) {
 	m.run("--core", "adam-core", "--launcher", "adam-launcher")
 
 	assert.Len(t, m.starts("core"), 1)
+}
+
+func TestLauncherIsToldOfTheBubblewrapThatCameWithAdamOrThatIsNamed(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		packaged bool
+		flags    []string
+		want     string
+	}{
+		{name: "neither"},
+		{name: "came with adam", packaged: true, want: "libexec/adam/bwrap"},
+		{name: "named", packaged: true, flags: []string{"--bwrap", "other"}, want: "other"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := newMachine(t, demo)
+			t.Chdir(m.dir)
+			m.write("other", "program")
+			if c.packaged {
+				m.write("libexec/adam/bwrap", "program")
+			}
+
+			m.run(c.flags...)
+
+			args := m.starts("launcher")[0].Args
+			at := slices.Index(args, "--bwrap")
+			if c.want == "" {
+				assert.Equal(t, -1, at, "%v", args)
+				return
+			}
+			require.NotEqual(t, -1, at, "%v", args)
+			assert.True(t, filepath.IsAbs(args[at+1]), args[at+1])
+			assert.Equal(t, filepath.Join(m.dir, c.want), args[at+1])
+		})
+	}
+}
+
+func TestBubblewrapThatCameWithAdamAndIsNotThatOfTheSystemIsWarnedOf(t *testing.T) {
+	for name, c := range map[string]struct {
+		system string
+		flags  []string
+		warned bool
+	}{
+		"the same":            {system: "program"},
+		"another":             {system: "updated", warned: true},
+		"none in the system":  {warned: true},
+		"another, not in use": {system: "updated", flags: []string{"--bwrap", "other"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMachine(t, demo)
+			t.Chdir(m.dir)
+			m.write("other", "program")
+			m.write("libexec/adam/bwrap", "program")
+			if c.system != "" {
+				m.write("system/bwrap", c.system)
+			}
+
+			body := m.run(c.flags...)
+
+			assert.Equal(t, c.warned, strings.Contains(body.stderr.String(), "may lack a security update"), "%s", &body.stderr)
+		})
+	}
+}
+
+func TestBubblewrapThatIsNamedAndNotThereIsSaidAtOnce(t *testing.T) {
+	m := newMachine(t, demo)
+
+	_, err := m.call("run", m.spec, "--bwrap", filepath.Join(m.dir, "missing"))
+
+	require.ErrorContains(t, err, "a program of adam is missing")
 }
 
 func TestKeyThatIsGivenAsItsFileOrItsNameIsNotShown(t *testing.T) {
