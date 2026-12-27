@@ -1,6 +1,6 @@
 .PHONY: lint lint-docs lint-links lint-workflows lint-commits lint-proto lint-generated lint-rust lint-go lint-python \
 	breaking generate format test test-rust test-go test-go-root test-stability bench-check bench-tasks build build-rust build-go \
-	build-conformance fetch-sluice audit package package-check plan ci
+	build-conformance fetch-sluice audit package package-check package-apparmor plan ci
 
 # The check tools run from images pinned by digest, with no network and the tree read-only, so a
 # machine and CI run the same bytes and need only Docker. Moved by: the PM, by hand.
@@ -308,11 +308,28 @@ STARTS = adam help >/dev/null; \
 		case "$$code $$said" in 0* | 12[4-7]* | *GLIBC_*) echo "$$program: $$code $$said" >&2; exit 1 ;; esac; \
 		echo "$$program starts"; done; \
 	command -v bwrap systemd-run busctl >/dev/null; \
-	test -s /usr/share/doc/adam/crates.txt; test -s /usr/share/doc/adam/sluice/NOTICE
+	test -s /usr/share/doc/adam/crates.txt; test -s /usr/share/doc/adam/sluice/NOTICE; \
+	if [ -e /usr/share/adam/apparmor ]; then test -s /usr/share/doc/adam/apparmor/NOTICE; test -s /usr/share/doc/adam/apparmor/GPL-2.0.txt; fi
 
 # $(call install,<image>,<command that installs>,<command that removes>)
 install = docker run --rm -v "$(CURDIR)/$(PACKAGES)/out:/out:ro" $(firstword $(1)) sh -ec '$(2); $(STARTS); $(3); \
-	for left in /usr/bin/adam /usr/libexec/adam /usr/share/doc/adam; do test ! -e $$left || { echo "$$left is left"; exit 1; }; done; . /etc/os-release; echo "installed, started and removed on $$PRETTY_NAME"'
+	for left in /usr/bin/adam /usr/libexec/adam /usr/share/doc/adam /usr/share/adam; do test ! -e $$left || { echo "$$left is left"; exit 1; }; done; . /etc/os-release; echo "installed, started and removed on $$PRETTY_NAME"'
+
+# Installs the .deb on this machine and makes boxes with it, while AppArmor keeps bubblewrap from it. It
+# changes the machine, so it is for a runner that is thrown away.
+package-apparmor: OWN = /usr/libexec/adam/bwrap
+package-apparmor:
+	sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=1
+	sudo apt-get install --yes ./$(PACKAGES)/out/*.deb
+	@if /usr/bin/bwrap --unshare-user --unshare-net --ro-bind / / true 2>/dev/null; then \
+		echo "$@: AppArmor lets the system's bubblewrap make a box, so this shows nothing" >&2; exit 1; fi
+	$(OWN) --unshare-user --unshare-net --cap-add ALL --ro-bind / / cat /proc/self/attr/current | grep adam-box
+	@if $(OWN) --unshare-user --unshare-net --cap-add ALL --ro-bind / / ip link add other type dummy; then \
+		echo "$@: what runs in a box has rights over its network" >&2; exit 1; fi
+	ADAM_BWRAP=$(OWN) go test -count=1 ./internal/launcher/box
+	sudo apt-get remove --yes adam
+	@for left in $(OWN) /etc/apparmor.d/adam-bwrap; do test ! -e $$left || { echo "$$left is left" >&2; exit 1; }; done; \
+	if sudo grep adam /sys/kernel/security/apparmor/profiles; then echo "$@: a profile is still loaded" >&2; exit 1; fi
 
 # What the pipeline runs for the paths that differ from BASE, one name=true or name=false a line. code is all
 # but the prose. slow is the package and the tests on arm64: a path that PLAIN does not name gets them, and

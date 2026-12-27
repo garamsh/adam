@@ -35,6 +35,7 @@ func run() int {
 		Home:       home,
 		StateHome:  os.Getenv("XDG_STATE_HOME"),
 		Executable: executable,
+		Bubblewrap: "/usr/bin/bwrap",
 		Timing:     cli.DefaultTiming(),
 	}
 	if err := app.Run(ctx, os.Args[1:]); err != nil {

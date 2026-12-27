@@ -1,0 +1,4 @@
+adam-bwrap, the AppArmor profile, is made from the profile bwrap-userns-restrict of AppArmor and is under
+version 2 of the GNU General Public License, whose text is in GPL-2.0.txt. Its head names the original and
+what was changed. It is the only file of Adam under these terms: the package puts it in place for AppArmor
+to read, and no program of Adam holds any of it.

@@ -16,15 +16,28 @@ contents:
   - {src: "${STAGE}/bin/adam", dst: /usr/bin/adam, expand: true}
   - {src: "${STAGE}/libexec/adam", dst: /usr/libexec/adam, type: tree, expand: true}
   - {src: "${STAGE}/share/doc/adam", dst: /usr/share/doc/adam, type: tree, expand: true}
+  # postinstall.sh puts the profile in place where AppArmor keeps the system's bubblewrap from making a box.
+  # The other formats are for distributions that do not have that limit on.
+  - {src: packaging/apparmor/adam-bwrap, dst: /usr/share/adam/apparmor/adam-bwrap, packager: deb, file_info: {mode: 0644}}
+  - {src: packaging/apparmor/NOTICE, dst: /usr/share/doc/adam/apparmor/NOTICE, packager: deb, file_info: {mode: 0644}}
+  - {src: packaging/apparmor/GPL-2.0.txt, dst: /usr/share/doc/adam/apparmor/GPL-2.0.txt, packager: deb, file_info: {mode: 0644}}
+  - {src: packaging/deb/remove.sh, dst: /usr/share/adam/apparmor/remove.sh, packager: deb, file_info: {mode: 0644}}
 # The programs in Rust need the C library of the machine that built them or a later one. systemd-run and
 # busctl are in systemd.
 overrides:
   deb:
     depends: [bubblewrap, systemd, "libc6 (>= 2.39)"]
+    scripts:
+      postinstall: packaging/deb/postinstall.sh
+      preremove: packaging/deb/preremove.sh
   rpm:
     depends: [bubblewrap, systemd, "glibc >= 2.39"]
   archlinux:
     depends: [bubblewrap, systemd, "glibc>=2.39"]
+deb:
+  # The copy of bubblewrap follows the updates of the system's, and goes when Ubuntu brings a profile for it.
+  triggers:
+    interest_noawait: [/usr/bin/bwrap, /etc/apparmor.d/bwrap-userns-restrict]
 rpm:
   # nfpm writes the name of the machine that builds, so each would give another file.
   buildhost: reproducible
