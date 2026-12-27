@@ -42,6 +42,23 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: bench/pyproject.toml
+      # The tests of the launcher make real boxes with bubblewrap, of the version the runner's distribution
+      # has. Ubuntu keeps programs from user namespaces unless told otherwise. A box's limits need the
+      # user's own systemd, which a runner does not start by itself.
+      - name: Let the tests make boxes
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends bubblewrap
+          sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
+          sudo loginctl enable-linger "$USER"
+          runtime="/run/user/$(id -u)"
+          for _ in $(seq 150); do test -S "$runtime/bus" && break; sleep 0.2; done
+          test -S "$runtime/bus"
+          echo "XDG_RUNTIME_DIR=$runtime" >>"$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=$runtime/bus" >>"$GITHUB_ENV"
+          bwrap --version
+          bwrap --unshare-all --ro-bind / / true
+          XDG_RUNTIME_DIR="$runtime" systemd-run --user --scope --quiet -p CPUWeight=50 -p MemoryMax=64M true
       - name: Run the whole check set
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
