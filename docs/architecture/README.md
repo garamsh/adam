@@ -47,6 +47,7 @@ Responsibility documents:
 - [speed.md](speed.md): targets, what was measured, how it is measured.
 - [compatibility.md](compatibility.md): what attaches later and how the contracts change.
 - [order.md](order.md): what v0.1.0 builds, what moves from where, the steps, what blocks a release, the trial before the contracts settle, open points.
+- [release.md](release.md): what a release holds, how it is packed and the notices of what it links.
 
 ADRs:
 
