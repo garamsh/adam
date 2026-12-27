@@ -19,6 +19,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-sdk"
+version = "0.0.0"
+dependencies = [
+ "adam-contract",
+ "bytes",
+ "prost",
+ "thiserror",
+]
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
