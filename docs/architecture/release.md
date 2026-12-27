@@ -2,7 +2,7 @@
 
 Governs what a release of Adam holds, how it is packed and where it is put.
 
-The packages and archives are built and installed in CI, and a pre-release tag publishes them with the image. No release with a signature of the project's own can be made yet, and the image lacks `adam-wrapper`, so in a cluster it runs no plugin of its own.
+The packages and archives are built and installed in CI, and a pre-release tag publishes them with the image. No release with a signature of the project's own can be made yet, and the image lacks `adam-wrapper`, so in a cluster it starts no plugin yet. Only an image with `adam-wrapper` goes out as v0.1.0.
 
 ## Current decisions
 
