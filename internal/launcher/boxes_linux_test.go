@@ -223,7 +223,7 @@ func TestBoxes_AFolderThatChangedSinceIsLookedAtAgain(t *testing.T) {
 	link := filepath.Join(t.TempDir(), "link")
 	require.NoError(t, os.Symlink(b.work, link))
 	b.hands(func(r *corev1alpha1.Box) { r.Folders[0].Source = link })
-	for n, to := range []string{b.work, b.folder, filepath.Dir(b.folder), filepath.Dir(itself().GetPath())} {
+	for n, to := range []string{b.work, t.TempDir(), b.folder, filepath.Dir(b.folder), filepath.Dir(itself().GetPath())} {
 		require.NoError(t, os.Remove(link))
 		require.NoError(t, os.Symlink(to, link))
 		name := named("looks", uint32(n+1))

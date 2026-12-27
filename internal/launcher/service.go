@@ -60,8 +60,10 @@ type Service interface {
 }
 
 type service struct {
-	config  Config
-	at      folders
+	config Config
+	at     folders
+	// body is the body's folder with no link in its path.
+	body    string
 	wall    wall
 	machine machine
 	mark    []byte
@@ -70,9 +72,6 @@ type service struct {
 	stopped sync.WaitGroup
 
 	agentMu sync.Mutex
-
-	// sources are what the last start of each plugin was given of the machine. startMu guards it.
-	sources map[string][]source
 
 	// programs run outside every box, beside the core's.
 	programs []program
@@ -119,6 +118,10 @@ func NewService(ctx context.Context, config Config) (Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	body, err := filepath.EvalSymlinks(config.Folder)
+	if err != nil {
+		return nil, err
+	}
 	if config.MaxBoxes == 0 {
 		config.MaxBoxes = DefaultMaxBoxes
 	}
@@ -127,7 +130,7 @@ func NewService(ctx context.Context, config Config) (Service, error) {
 	}
 	programs, unknown := ownPrograms(config)
 	l := &service{
-		programs: programs, unknown: unknown, sources: map[string][]source{},
+		programs: programs, unknown: unknown, body: body,
 		config: config, at: folders{config.Folder}, wall: w, machine: machine{folder: w.bodies + "/.machine"},
 		stop: make(chan struct{}), doors: map[string]Door{}, plugins: map[string]*plugin{}, units: map[string]*os.File{},
 	}
@@ -215,5 +218,11 @@ func (l *service) Close() error {
 	close(l.stop)
 	l.stopped.Wait()
 	l.ForgetUnits()
+	l.pluginsMu.Lock()
+	defer l.pluginsMu.Unlock()
+	for _, p := range l.plugins {
+		// Its box holds it too.
+		p.given.close()
+	}
 	return l.lock.Close()
 }
