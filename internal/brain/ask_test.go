@@ -220,6 +220,26 @@ func TestServiceRunAsksTheModelAgain(t *testing.T) {
 	}
 }
 
+// late is a provider whose calls begin only after the world has seen nothing happen for a while, as
+// on a busy machine.
+type late struct{ provider brain.Provider }
+
+func (l late) Answer(ctx context.Context, request brain.Request, alive func()) (brain.Answer, error) {
+	time.Sleep(4 * settle)
+	return l.provider.Answer(ctx, request, alive)
+}
+
+func TestServiceRunWaitsForACallThatIsSlowToBegin(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	a := newAPI(t, w, brokenStream(), says("ok"))
+	w.say("hello")
+	w.run(late{a.provider()}, settings(), w.saidTimes(1))
+
+	assert.Equal(t, []string{"ok"}, w.texts())
+	assert.Equal(t, []time.Duration{500 * ms}, a.waits())
+}
+
 func TestServiceRunWaitsForTheModelAfterTenTries(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
