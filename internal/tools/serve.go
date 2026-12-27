@@ -48,6 +48,12 @@ const (
 	reachSlot = "reach"
 )
 
+// call is what is kept of one sending: the way to stop it while it runs, and its end afterwards.
+type call struct {
+	cancel context.CancelCauseFunc
+	end    *corev1alpha1.End
+}
+
 type connection struct {
 	core    Core
 	unit    Unit
@@ -73,9 +79,9 @@ type connection struct {
 	registering, offered bool
 	takenOut             uint64
 	number               uint64
-	// Every sending that came, with the way to stop it while it runs and nil afterwards, so that
-	// none of them is carried out twice. They go with ForgetActions.
-	sendings map[sending]context.CancelCauseFunc
+	// Every sending that came, so that none of them is carried out twice and each end can be told
+	// again. They go with ForgetActions.
+	sendings map[sending]*call
 }
 
 // Serve registers the server of service as one device and does what the core says, until ctx ends or
@@ -86,7 +92,7 @@ func Serve(ctx context.Context, core Core, unit Unit, service Service, logger *s
 	}
 	c := &connection{
 		core: core, unit: unit, service: service, logger: logger,
-		sendings: map[sending]context.CancelCauseFunc{},
+		sendings: map[sending]*call{},
 		queued:   make(chan struct{}, 1),
 	}
 	stop, sent := make(chan struct{}), make(chan struct{})
@@ -264,8 +270,8 @@ func (c *connection) publish() {
 // act starts the call of an action that passed the receiver's check. A call that runs does not hold up
 // the next one.
 func (c *connection) act(ctx context.Context, action *receive.Action) {
-	call := &toolsv1alpha1.Call{}
-	unread := proto.Unmarshal(action.Arguments, call)
+	asked := &toolsv1alpha1.Call{}
+	unread := proto.Unmarshal(action.Arguments, asked)
 	key := sending{action.RepeatKey, action.Sending}
 
 	c.mu.Lock()
@@ -274,21 +280,21 @@ func (c *connection) act(ctx context.Context, action *receive.Action) {
 		return
 	}
 	if unread != nil {
-		c.sendings[key] = nil
-		c.report(key, &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_FAILED, Reason: corev1alpha1.EndReason_END_REASON_INVALID, Message: "the arguments cannot be read"})
+		end := &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_FAILED, Reason: corev1alpha1.EndReason_END_REASON_INVALID, Message: "the arguments cannot be read"}
+		c.sendings[key] = &call{end: end}
+		c.report(key, end)
 		return
 	}
 	calling, cancel := context.WithCancelCause(ctx)
-	c.sendings[key] = cancel
+	kept := &call{cancel: cancel}
+	c.sendings[key] = kept
 	c.calls.Go(func() {
 		defer cancel(nil)
-		end := c.service.Call(calling, call)
+		end := c.service.Call(calling, asked)
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		if _, kept := c.sendings[key]; kept {
-			c.sendings[key] = nil
-		}
 		c.report(key, end)
+		kept.end = end
 	})
 }
 
@@ -306,9 +312,9 @@ func (c *connection) report(key sending, end *corev1alpha1.End) {
 func (c *connection) halt() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, cancel := range c.sendings {
-		if cancel != nil {
-			cancel(ErrHalted)
+	for _, kept := range c.sendings {
+		if kept.end == nil {
+			kept.cancel(ErrHalted)
 		}
 	}
 }
@@ -339,28 +345,31 @@ func (c *connection) message(ctx context.Context, message *pluginv1alpha1.CoreTo
 			c.answer(sending{open.GetRepeatKey(), open.GetSending()})
 		}
 	case *pluginv1alpha1.CoreToPlugin_CancelSending:
-		cancel := c.sendings[sending{m.CancelSending.GetRepeatKey(), m.CancelSending.GetSending()}]
-		if cancel == nil {
+		kept := c.sendings[sending{m.CancelSending.GetRepeatKey(), m.CancelSending.GetSending()}]
+		if kept == nil || kept.end != nil {
 			break
 		}
 		cause := ErrCancelled
 		if m.CancelSending.GetHalt() {
 			cause = ErrHalted
 		}
-		cancel(cause)
+		kept.cancel(cause)
 	case *pluginv1alpha1.CoreToPlugin_ForgetActions:
 		c.forget(m.ForgetActions)
 	}
 }
 
-// answer says what is known of an open sending. Nothing is kept across a start of the plugin, so all
-// but a call that runs now is unknown. c.mu is held.
+// answer says what is known of an open sending. Nothing is kept across a start of the plugin, so a
+// sending from before it is unknown. c.mu is held.
 func (c *connection) answer(key sending) {
 	answer := &pluginv1alpha1.OpenAnswer{RepeatKey: key.key, Sending: key.number}
-	if c.sendings[key] != nil {
-		answer.Answer = &pluginv1alpha1.OpenAnswer_Running{Running: &pluginv1alpha1.Running{}}
-	} else {
+	switch kept := c.sendings[key]; {
+	case kept == nil:
 		answer.Answer = &pluginv1alpha1.OpenAnswer_Unknown{Unknown: &pluginv1alpha1.Unknown{}}
+	case kept.end == nil:
+		answer.Answer = &pluginv1alpha1.OpenAnswer_Running{Running: &pluginv1alpha1.Running{}}
+	default:
+		answer.Answer = &pluginv1alpha1.OpenAnswer_Ended{Ended: kept.end}
 	}
 	c.tell("", &pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_OpenAnswer{OpenAnswer: answer}})
 }
@@ -371,9 +380,9 @@ func (c *connection) forget(forget *pluginv1alpha1.ForgetActions) {
 	for _, key := range forget.GetRepeatKeys() {
 		gone[key] = true
 	}
-	for key, cancel := range c.sendings {
+	for key, kept := range c.sendings {
 		// A call that runs is still open.
-		if gone[key.key] && cancel == nil {
+		if gone[key.key] && kept.end != nil {
 			delete(c.sendings, key)
 		}
 	}

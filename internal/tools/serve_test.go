@@ -251,7 +251,7 @@ func TestASendingIsCarriedOutOnce(t *testing.T) {
 
 	// It is over, and still not carried out again.
 	core.events <- act
-	assert.NotNil(t, ask().GetUnknown(), "after its end")
+	assert.Equal(t, tools.ErrHalted.Error(), ask().GetEnded().GetMessage(), "after its end")
 	assert.Len(t, service.calls, 1)
 
 	core.say(&pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_ForgetActions{
@@ -259,6 +259,7 @@ func TestASendingIsCarriedOutOnce(t *testing.T) {
 	}})
 	forgotten := next[*pluginv1alpha1.PluginToCore_ActionsForgotten](t, core).ActionsForgotten
 	assert.Equal(t, []string{"a"}, forgotten.GetRepeatKeys())
+	assert.NotNil(t, ask().GetUnknown(), "after it was forgotten")
 }
 
 func TestAReleaseIsAnsweredAndLetsACallRun(t *testing.T) {
