@@ -73,6 +73,8 @@ type body struct {
 	keys        map[string]string
 	launcher    *exec.Cmd
 	log         string
+	// watched is what the launcher gets by --parent-fd, and unnamed what it gets without a word.
+	watched, unnamed *os.File
 }
 
 func newBody(t *testing.T) *body {
@@ -120,6 +122,13 @@ func (b *body) start() {
 		require.NoError(b.t, errors.Join(err, to.Close()))
 		b.launcher.ExtraFiles = append(b.launcher.ExtraFiles, from)
 		b.launcher.Args = append(b.launcher.Args, "--key", name+"="+strconv.Itoa(2+len(b.launcher.ExtraFiles)))
+	}
+	if b.watched != nil {
+		b.launcher.ExtraFiles = append(b.launcher.ExtraFiles, b.watched)
+		b.launcher.Args = append(b.launcher.Args, "--parent-fd", strconv.Itoa(2+len(b.launcher.ExtraFiles)))
+	}
+	if b.unnamed != nil {
+		b.launcher.ExtraFiles = append(b.launcher.ExtraFiles, b.unnamed)
 	}
 	require.NoError(b.t, b.launcher.Start())
 }
@@ -590,13 +599,79 @@ func TestLauncher_WhatRunsOutlivesItsEnd(t *testing.T) {
 	assert.Empty(t, core.plugins())
 }
 
+// parent has the launcher started with the reading end of a pipe, and returns the writing end.
+func (b *body) parent() *os.File {
+	from, to, err := os.Pipe()
+	require.NoError(b.t, err)
+	b.t.Cleanup(func() { _ = to.Close() })
+	b.watched = from
+	b.start()
+	b.watched = nil
+	require.NoError(b.t, from.Close())
+	return to
+}
+
+func TestLauncher_EndsWithItsParent(t *testing.T) {
+	t.Parallel()
+	b := newBody(t)
+	parent := b.parent()
+	b.core().startHands("first")
+	_, err := parent.WriteString("not an end")
+	require.NoError(t, err)
+	require.Len(t, b.core().plugins(), 1, "what is written into the pipe is not its end")
+	require.NoError(t, parent.Close())
+	ended := make(chan error, 1)
+	go func() { ended <- b.launcher.Wait() }()
+	select {
+	case err := <-ended:
+		require.NoError(t, err, "%s", b.said())
+	case <-time.After(patience):
+		t.Fatal("it goes on without its parent")
+	}
+	b.start()
+	assert.Len(t, b.core().plugins(), 1, "as after SIGTERM, what ran goes on")
+}
+
+func TestLauncher_NothingItStartsHoldsWhatItInherited(t *testing.T) {
+	t.Parallel()
+	b := newBody(t)
+	from, unnamed, err := os.Pipe()
+	require.NoError(t, err)
+	defer unnamed.Close()
+	b.unnamed = from
+	parent := b.parent()
+	b.unnamed = nil
+	require.NoError(t, from.Close())
+	core := b.core()
+	core.startHands("first")
+	boxes, name := b.boxes(), &launcherv1alpha1.BoxName{RepeatKey: "long", Sending: 1}
+	require.NotNil(t, boxes.ask(opening(name, "sleep 600")).GetBoxOpened())
+	require.Eventually(t, func() bool {
+		list := boxes.list()
+		return len(list) == 1 && list[0].GetRunning() != nil
+	}, patience, 5*time.Millisecond)
+	for _, pipe := range []*os.File{parent, unnamed} {
+		_, err := pipe.WriteString("x")
+		require.NoError(t, err)
+	}
+	b.kill()
+	// A pipe that a process still reads from takes what is written.
+	for _, pipe := range []*os.File{parent, unnamed} {
+		_, err := pipe.WriteString("x")
+		require.ErrorIs(t, err, syscall.EPIPE)
+	}
+	b.start()
+	assert.NotNil(t, b.boxes().look(name).GetRunning(), "the command still ran")
+}
+
 func TestLauncher_IsNotStartedWrongly(t *testing.T) {
 	t.Parallel()
 	path, err := binary()
 	require.NoError(t, err)
 	for want, args := range map[string][]string{
 		"--dir has to be there": {}, "takes --dir": {"--dir", "x", "y"}, "descriptor from 3 on": {"--dir", "x", "--key", "a=0"},
-		"bad file descriptor": {"--dir", "x", "--key", "a=77"}, "no such file": {"--dir", "/nowhere/at/all"},
+		"bad file descriptor": {"--dir", "x", "--key", "a=77"}, "--parent-fd: bad file descriptor": {"--dir", "x", "--parent-fd", "77"},
+		"--parent-fd is not a descriptor from 3 on": {"--dir", "x", "--parent-fd", "0"}, "no such file": {"--dir", "/nowhere/at/all"},
 	} {
 		ctx, stop := context.WithTimeout(t.Context(), patience)
 		out, err := exec.CommandContext(ctx, path, args...).CombinedOutput()

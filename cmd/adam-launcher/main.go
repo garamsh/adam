@@ -49,12 +49,13 @@ func run(args []string) (err error) {
 	secrets := keys{}
 	flags := flag.NewFlagSet("adam-launcher", flag.ContinueOnError)
 	folder := flags.String("dir", "", "the body's `folder`")
+	parent := flags.Int("parent-fd", -1, "`descriptor` of the reading end of a pipe; the launcher ends when the writing end is closed")
 	flags.Var(secrets, "key", "`name=descriptor` of a brain's key or of a secret, an open file that is read once")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if *folder == "" || flags.NArg() > 0 {
-		return errors.New("it takes --dir and --key, and --dir has to be there")
+		return errors.New("it takes --dir, --key and --parent-fd, and --dir has to be there")
 	}
 	body, err := filepath.Abs(*folder)
 	if err != nil {
@@ -63,6 +64,11 @@ func run(args []string) (err error) {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
+	if *parent != -1 {
+		if err := watch(*parent, stop); err != nil {
+			return err
+		}
+	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	maker, err := box.NewMaker(log)
 	if err != nil {
@@ -85,6 +91,28 @@ func run(args []string) (err error) {
 		return err
 	}
 	return server.Serve(ctx)
+}
+
+// watch calls gone when the other end of the pipe on a descriptor is closed.
+func watch(descriptor int, gone func()) error {
+	var info syscall.Stat_t
+	if descriptor < 3 {
+		return errors.New("--parent-fd is not a descriptor from 3 on")
+	}
+	if err := syscall.Fstat(descriptor, &info); err != nil {
+		return fmt.Errorf("--parent-fd: %w", err)
+	}
+	if info.Mode&syscall.S_IFMT != syscall.S_IFIFO {
+		return errors.New("--parent-fd is not a pipe")
+	}
+	pipe := os.NewFile(uintptr(descriptor), "parent")
+	go func() {
+		defer pipe.Close()
+		// A parent that cannot be watched any more counts as gone too.
+		_, _ = io.Copy(io.Discard, pipe)
+		gone()
+	}()
+	return nil
 }
 
 // keys are the values that came by --key.
