@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from runner.body import Body, kill_all, processes_below
+from runner.body import SYSTEM_HOSTS, Body, kill_all, processes_below
 from runner.certs import SYSTEM_BUNDLE
 
 
@@ -49,6 +49,16 @@ class BodyTest(unittest.TestCase):
         self.assertEqual(words[-2:], ["--key", "model=k"])
         self.assertNotIn("OPENROUTER_API_KEY", environment)
         self.assertEqual(environment["HOME"], "/h")
+
+    def test_a_name_of_its_own_is_in_the_bodys_table_of_hosts(self) -> None:
+        names = {"door.test": "10.0.0.2"}
+        body = Body(Path("/i"), Path("/h"), Path("/b"), names=names)
+
+        words = body.run_words(Path("/h/spec.yaml"))
+
+        over = words.index("/h/hosts")
+        self.assertEqual(words[over - 1], "--ro-bind")
+        self.assertEqual(words[over + 1], str(SYSTEM_HOSTS.resolve()))
 
 
 if __name__ == "__main__":

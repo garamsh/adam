@@ -7,8 +7,9 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from runner.adam import WATCH, Settings, spec_of
+from runner.adam import WATCH, Adam, Settings, spec_of
 from runner.claude_code import environment_of
 from runner.prices import HAIKU_5_5
 
@@ -50,6 +51,21 @@ class SpecTest(unittest.TestCase):
                 "t",
             },
         )
+
+
+class ReadyTest(unittest.IsolatedAsyncioTestCase):
+    async def test_it_waits_until_every_plugin_runs(self) -> None:
+        spec = {"plugins": [{"name": "llm"}, {"name": "desk"}]}
+        body = mock.Mock()
+        body.status.side_effect = [
+            [],
+            ["plugin llm: running "],
+            ["plugin llm: running ", "plugin desk: running "],
+        ]
+
+        await Adam.ready(mock.Mock(), body, spec)
+
+        self.assertEqual(body.status.call_count, 3)
 
 
 class WatchTest(unittest.TestCase):
