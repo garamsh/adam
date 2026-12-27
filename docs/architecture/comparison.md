@@ -129,7 +129,7 @@ The most it can take, if every run went to its limits, with L for the cost limit
 
 Expected time is at 10 minutes for a run, longest at 60 and 120 minutes, both with four runs at once. The owner's budget stops the runs before the highest cost.
 
-**Three files.** The judge reads [the plan](../../bench/judge/plan.py), the 60 tasks, which is fixed by the first commit; [the records](../../bench/judge/records.py), one line for each run, written by the runner; and [the state](../../bench/judge/state.py), which only the judge's own commands write. The state holds every comparison begun, its versions, the checks of its tasks and its end.
+**Three files.** The judge reads the plan, [`bench/plan.json`](../../bench/plan.json), in the form [that it sets](../../bench/judge/plan.py): the 60 tasks, fixed by the first commit; [the records](../../bench/judge/records.py), one line for each run, written by the runner; and [the state](../../bench/judge/state.py), which only the judge's own commands write. The state holds every comparison begun, its versions, the checks of its tasks and its end.
 
 The judge gives one of five verdicts:
 
