@@ -134,3 +134,19 @@ fn an_unknown_value_of_an_enum_is_found() {
         vec!["grants[0].rights[1]=77"]
     );
 }
+
+#[test]
+fn the_package_of_the_test_kind_is_that_of_its_definition() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../pkg/sdk/receive/testdata/arm.binpb"
+    );
+    let made = compile(&["acme/arm/v1alpha1/arm.proto"]).unwrap();
+    if std::env::var_os("WRITE_ARM").is_some() {
+        std::fs::write(path, &made).unwrap();
+    }
+    assert!(
+        std::fs::read(path).is_ok_and(|kept| kept == made),
+        "write it again with WRITE_ARM=1 cargo test -p adam-contract"
+    );
+}

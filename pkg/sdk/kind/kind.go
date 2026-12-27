@@ -43,6 +43,8 @@ type Package struct {
 	Actions map[string]Action
 	// Streams is by name.
 	Streams map[string]Stream
+	// Fields holds the limits on fields, by the field's full name.
+	Fields map[protoreflect.FullName]*kindv1alpha1.FieldRule
 }
 
 // Parse reads a package.
@@ -56,7 +58,7 @@ func Parse(data []byte) (*Package, error) {
 		return nil, fmt.Errorf("%w: %v", ErrNotAPackage, err)
 	}
 	digest := sha256.Sum256(data)
-	p := &Package{Actions: map[string]Action{}, Streams: map[string]Stream{}}
+	p := &Package{Actions: map[string]Action{}, Streams: map[string]Stream{}, Fields: map[protoreflect.FullName]*kindv1alpha1.FieldRule{}}
 
 	var rule *kindv1alpha1.KindRule
 	for _, file := range set.GetFile() {
@@ -106,6 +108,12 @@ func Parse(data []byte) (*Package, error) {
 func (p *Package) readMessages(messages protoreflect.MessageDescriptors, find func(string) (protoreflect.MessageDescriptor, error)) error {
 	for i := range messages.Len() {
 		message := messages.Get(i)
+		for j := range message.Fields().Len() {
+			field := message.Fields().Get(j)
+			if rule, ok := proto.GetExtension(field.Options(), kindv1alpha1.E_Field).(*kindv1alpha1.FieldRule); ok && rule != nil {
+				p.Fields[field.FullName()] = rule
+			}
+		}
 		if rule, ok := proto.GetExtension(message.Options(), kindv1alpha1.E_Action).(*kindv1alpha1.ActionRule); ok && rule != nil {
 			if rule.GetType() == "" {
 				return fmt.Errorf("%w: %s has an action without a type", ErrNotAPackage, message.FullName())

@@ -1,6 +1,7 @@
 syntax = "proto3";
 
-// A kind that belongs to nobody here, to show that one can be read without a change to this crate.
+// A kind that belongs to nobody here. The tests and suites use it to show that a kind needs no change
+// to the core or the SDK, and for the rules that no common kind uses yet.
 package acme.arm.v1alpha1;
 
 import "adam/kind/v1alpha1/kind.proto";
@@ -12,14 +13,31 @@ option (adam.kind.v1alpha1.kind) = {
 
 // Moves a joint.
 message Move {
-  option (adam.kind.v1alpha1.action) = {type: "move" lasting: LASTING_ALWAYS};
-  // Radians.
-  double angle = 1;
+  option (adam.kind.v1alpha1.action) = {
+    type: "move"
+    lasting: LASTING_ALWAYS
+    end_can_be_looked_up: true
+  };
+  // Millidegrees.
+  int32 angle = 1 [(adam.kind.v1alpha1.field) = {has_range: true, min: -90000, max: 90000}];
+  // Names of the joints.
+  repeated string joints = 2 [(adam.kind.v1alpha1.field) = {max_items: 2}];
+}
+
+// Takes hold of what was seen.
+message Grip {
+  option (adam.kind.v1alpha1.action) = {
+    type: "grip"
+    needs_observation: true
+  };
 }
 
 // Where the joint is.
 message Position {
-  option (adam.kind.v1alpha1.stream) = {name: "position" delivery: DELIVERY_CLASS_STATE};
-  // Radians.
-  double angle = 1;
+  option (adam.kind.v1alpha1.stream) = {
+    name: "position"
+    delivery: DELIVERY_CLASS_STATE
+  };
+  // Millidegrees.
+  int32 angle = 1;
 }
