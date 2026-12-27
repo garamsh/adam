@@ -30,9 +30,10 @@ def to_do(executor: Executor, kinds: Mapping[str, Kind]) -> list[list[RunId]]:
     ends = executor.journal.ends(PILOT)
     agents = sorted(executor.stage.versions)
     found = []
-    for name in pilot_order(kinds):
+    for number, name in enumerate(pilot_order(kinds)):
         pair = []
-        for agent in agents:
+        # Each agent goes first in every other pair, so that neither always does.
+        for agent in agents[:: -1 if number % 2 else 1]:
             tries = [run for run in ends if (run.task, run.agent) == (name, agent)]
             last = max(tries, key=lambda run: run.try_number, default=None)
             if last is None:

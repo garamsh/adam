@@ -21,6 +21,8 @@ from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 from harbor.models.task.config import MCPServerConfig
 
+from runner.prices import EFFORT, MAX_ANSWER_TOKENS, WINDOW_TOKENS
+
 BINARY = "/opt/claude/claude"
 USER = "agent"
 HOME = f"/home/{USER}"
@@ -40,6 +42,14 @@ mkdir -p /opt/claude
 for folder in "$WORK" /target /logs/agent; do
     mkdir -p "$folder" && chown -R {USER}: "$folder"
 done
+"""
+
+# What an agent's computer is, read the same way for both agents and kept with the run.
+CONDITIONS = """
+cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.min /sys/fs/cgroup/cpu.max
+ls /sys/class/net
+id -un
+df --output=size / | tail -n 1
 """
 
 # Run beside the agent, as its user: root in a container may not see which program
@@ -90,6 +100,9 @@ def environment_of(model: str, gate_url: str) -> dict[str, str]:
         "CLAUDE_CODE_EXTRA_BODY": json.dumps(
             {"provider": {"only": ["Anthropic"], "allow_fallbacks": False}}
         ),
+        "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(MAX_ANSWER_TOKENS),
+        "CLAUDE_CODE_AUTO_COMPACT_WINDOW": str(WINDOW_TOKENS),
+        "CLAUDE_CODE_EFFORT_LEVEL": EFFORT,
         "FORCE_PROMPT_CACHING_5M": "1",
         "DISABLE_AUTOUPDATER": "1",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
@@ -214,6 +227,9 @@ class ClaudeCode(BaseAgent):
         session = str(uuid.uuid4())
         env = environment_of(self.settings.model, self.settings.gate_url)
         mcp = bool(self.mcp_servers)
+        context.metadata = {
+            "computer": await self.script(environment, CONDITIONS, USER)
+        }
         first = command(instruction, self.settings.model, session, mcp=mcp)
         if self.settings.kill_mark is None:
             code = await self.claude(environment, first, env)
@@ -228,7 +244,7 @@ class ClaudeCode(BaseAgent):
                 LATEST=str(self.settings.kill_latest),
             )
             code = await running
-            context.metadata = {"killed_at": killed or None}
+            context.metadata["killed_at"] = killed or None
             if killed:
                 await asyncio.sleep(RESTART_AFTER)
                 env = env | {"CLAUDE_CODE_RESUME_INTERRUPTED_TURN": "1"}

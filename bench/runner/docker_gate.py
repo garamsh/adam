@@ -23,8 +23,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from runner import RunnerError
+from runner.certs import Authority
 from runner.gate import RunGate, Token
-from runner.gate_service import PORT, SOCKET
+from runner.gate_service import PORT, SOCKET, TLS_PORT
 from runner.ledger import RunName, Spent
 from runner.prices import Usd
 
@@ -161,6 +162,8 @@ class DockerGate:
             ) from error
         # Short, as the path of a unix socket has to be.
         self.control = Path(tempfile.mkdtemp(prefix="adam-gate-"))
+        # The runner's authority, which the gate's container does not see.
+        self.secret = Path(tempfile.mkdtemp(prefix="adam-ca-"))
         try:
             self.sweep()
             self.begin(folder)
@@ -174,6 +177,7 @@ class DockerGate:
             self.sweep()
         finally:
             shutil.rmtree(self.control, ignore_errors=True)
+            shutil.rmtree(self.secret, ignore_errors=True)
             self.lock.close()
 
     def sweep(self) -> None:
@@ -206,6 +210,21 @@ class DockerGate:
         words += ["--total-limit", repr(float(self.total_limit_usd))]
         docker(*words)
         self.wait()
+        self.serve_tls(outside)
+
+    def serve_tls(self, outside: str) -> None:
+        """Has the gate listen over TLS too, for Adam's brain, which takes no other."""
+        address = docker(
+            "inspect",
+            self.container,
+            "--format",
+            f'{{{{(index .NetworkSettings.Networks "{outside}").IPAddress}}}}',
+        )
+        self.authority = Authority.make(self.secret)
+        certificate, key = self.control / "gate.pem", self.control / "gate.key"
+        self.authority.issue(address, certificate, key)
+        self.ask(do="listen_tls", cert=certificate.name, key=key.name)
+        self.tls_url = f"https://{address}:{TLS_PORT}"
 
     def wait(self) -> None:
         until = time.monotonic() + STARTS_WITHIN

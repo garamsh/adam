@@ -58,6 +58,13 @@ HAIKU_5_5 = Prices(
 )
 
 
+# The same for both agents, as comparison.md asks: the window of the model that each
+# assumes, the largest answer and the effort. The gate puts the effort on each request.
+WINDOW_TOKENS = 200_000
+MAX_ANSWER_TOKENS = 32_000
+EFFORT = "medium"
+
+
 @dataclass(frozen=True)
 class Usage:
     """The tokens of one call, as the Messages API reports them."""
