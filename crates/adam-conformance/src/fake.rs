@@ -23,9 +23,15 @@ pub mod tools;
 pub struct Faults(Vec<String>);
 
 impl Faults {
-    /// From the values of `--broken`.
-    pub fn new(names: Vec<String>) -> Self {
-        Self(names)
+    /// From the values of `--broken`, for a part that knows these. Another name is an error, since the
+    /// fake would keep every rule and a test would think that it does not.
+    pub fn new(names: Vec<String>, known: &[&[&str]]) -> Result<Self, String> {
+        for name in &names {
+            if !known.iter().any(|part| part.contains(&name.as_str())) {
+                return Err(format!("there is no `{name}` to break in it"));
+            }
+        }
+        Ok(Self(names))
     }
 
     /// Whether this one is to be broken.
@@ -78,6 +84,15 @@ impl FakePlugin {
             "computer" => Some(Self::Computer),
             "tools" => Some(Self::Tools),
             _ => None,
+        }
+    }
+
+    /// The rules that it can be told to break.
+    pub fn faults(self) -> &'static [&'static [&'static str]] {
+        match self {
+            Self::Brain => &[brain::FAULTS],
+            Self::Computer => &[computer::FAULTS, files::FAULTS, mend::FAULTS],
+            Self::Tools => &[tools::FAULTS, mend::FAULTS],
         }
     }
 

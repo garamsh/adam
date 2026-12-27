@@ -26,6 +26,9 @@ use tokio::time::Instant;
 
 use crate::fake::{FakeError, Faults, text_setting};
 
+/// The rules that it can be told to break.
+pub const FAULTS: &[&str] = &["ignores-cancel", "ignores-halt", "knows-every-tool"];
+
 struct Slow {
     key: String,
     sending: u32,
@@ -175,11 +178,11 @@ fn tools() -> Vec<Tool> {
     let any = r#"{"type":"object"}"#;
     let ms = r#"{"type":"object","properties":{"ms":{"type":"integer"}},"required":["ms"]}"#;
     vec![
-        tool("echo", "Gives back its arguments.", any, true),
+        tool("broken", "Loses the server during the call.", any, false),
         tool("count", "Counts how often it was called.", any, false),
+        tool("echo", "Gives back its arguments.", any, true),
         tool("fail", "Answers with an error.", any, true),
         tool("slow", "Answers after a time.", ms, true),
-        tool("broken", "Loses the server during the call.", any, false),
     ]
 }
 

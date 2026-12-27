@@ -107,6 +107,19 @@ impl Look<'_> {
             );
             self.must(!route.approval, &format!("{field}.approval"), later);
         }
+        let mut opens_boxes = false;
+        for (at, plugin) in spec.plugins.iter().enumerate() {
+            let Some(Role::Connection(connection)) = &plugin.role else {
+                continue;
+            };
+            let has = routed.contains(plugin.name.as_str());
+            self.must(has, &format!("plugins[{at}]"), "has no route");
+            if connection.command_box.is_some() {
+                let field = format!("plugins[{at}].connection.command_box");
+                self.must(!opens_boxes, &field, "is a second one");
+                opens_boxes = true;
+            }
+        }
         kinds
     }
 
@@ -156,6 +169,15 @@ impl Look<'_> {
                     &format!("{field}.connection.contained"),
                     "belongs to a later version",
                 );
+                for (at, stream) in connection.trusted_streams.iter().enumerate() {
+                    // The kinds are known only when a unit registers, so the name of the stream decides.
+                    let is_output = stream.rsplit('/').next() == Some("output");
+                    self.must(
+                        !is_output,
+                        &format!("{field}.connection.trusted_streams[{at}]"),
+                        "is the output of a command",
+                    );
+                }
                 if let Some(commands) = &connection.command_box {
                     let field = format!("{field}.connection.command_box");
                     self.contents(commands, &field);
@@ -201,7 +223,13 @@ impl Look<'_> {
             &format!("{field}.internet_limited"),
             "is set by the core",
         );
+        let limits = settings.limits.unwrap_or_default();
         for (at, model) in settings.models.iter().enumerate() {
+            self.must(
+                limits.max_cost_microusd == 0 || model.price.is_some(),
+                &format!("{field}.models[{at}].price"),
+                "is needed for the limit of the cost",
+            );
             let holds = !model.provider.is_empty()
                 && !model.name.is_empty()
                 && model.max_answer_tokens > 0

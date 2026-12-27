@@ -2,7 +2,8 @@
 //!
 //! Its settings: `folder`, needed, where commands start; `state`, where the folders of the commands
 //! are, `.adam` in `folder` unless it is said; `devices`, a list of `command` and `files`, both unless
-//! it is said; `own`, the thing's own identity; `max_output_bytes`.
+//! it is said; `own`, the thing's own identity; `max_output_bytes`. With an endpoint `boxes` in its
+//! spec it is a unit of a launcher: `folder` and the folders of `files` come from there.
 
 use std::collections::BTreeMap;
 use std::io::{self, Read, Seek, SeekFrom};
@@ -18,17 +19,20 @@ use adam_contract::core::v1alpha1::{
 };
 use adam_contract::files::v1alpha1::Values as FilesValues;
 use adam_contract::launcher::v1alpha1::{
-    BoxName, BoxNotStarted, BoxState, NotStartedCause, box_state::State,
+    BoxName, BoxNotStarted, BoxState, GetUnit, LauncherToSandbox, NotStartedCause,
+    SandboxToLauncher, box_state::State, launcher_to_sandbox, sandbox_to_launcher,
 };
 use adam_contract::plugin::v1alpha1::{
     ActionReport, ActionsForgotten, AskOpen, DeviceOffer, NotStarted, OpenAnswer, OutputPiece,
     Reach, RegisterUnit, Running, StartInfo, Unknown, action_report::Report, core_to_plugin,
     open_answer::Answer, plugin_to_core,
 };
+use adam_sdk::channel::channel;
 use adam_sdk::receive::Action;
 use adam_sdk::session::{Clock, Event, Outbox, Session, SessionError};
 use prost::Message;
 use rustix::process::Signal;
+use tokio::net::UnixStream;
 
 use crate::boxes::{Boxes, Order, now_ms, write_whole};
 use crate::fake::files::{Files, MAX_CONTENT};
@@ -40,9 +44,19 @@ const PIECE: usize = 64 * 1024;
 const HEAD: u64 = 16 * 1024;
 const TAIL: u64 = 24 * 1024;
 
+/// The rules that it can be told to break.
+pub const FAULTS: &[&str] = &[
+    "guesses-not-started",
+    "ignores-cancel",
+    "ignores-halt",
+    "runs-twice",
+];
+
 #[derive(Debug, Default)]
 struct Following {
     told_running: bool,
+    /// Its end was told, and only output is asked for again.
+    told_end: bool,
     offset: u64,
 }
 
@@ -59,9 +73,16 @@ struct Computer {
 
 /// Runs the plugin until the core is lost.
 pub async fn run(mut session: Session, info: StartInfo, faults: Faults) -> Result<(), FakeError> {
-    let folder = PathBuf::from(
-        text_setting(&info, "folder").ok_or(FakeError::Setting("folder", "is needed"))?,
-    );
+    let boxes = info.endpoints.iter().find(|e| e.name == "boxes");
+    let (folder, folders) = match boxes {
+        Some(boxes) => unit_folders(&boxes.path).await?,
+        None => {
+            let folder =
+                text_setting(&info, "folder").ok_or(FakeError::Setting("folder", "is needed"))?;
+            let folder = PathBuf::from(folder);
+            (folder.clone(), vec![(folder, true)])
+        }
+    };
     let state = text_setting(&info, "state").map_or_else(|| folder.join(".adam"), PathBuf::from);
     let boxes = Boxes::new(state.join("commands"))?;
     let max_output_bytes = text_setting(&info, "max_output_bytes")
@@ -69,7 +90,8 @@ pub async fn run(mut session: Session, info: StartInfo, faults: Faults) -> Resul
         .unwrap_or(16 * 1024 * 1024);
     let mut computer = Computer {
         files: Files {
-            folder: folder.clone(),
+            folder,
+            folders,
             outputs: boxes.root().to_owned(),
             faults: faults.clone(),
         },
@@ -110,6 +132,36 @@ pub async fn run(mut session: Session, info: StartInfo, faults: Faults) -> Resul
             _ = tick.tick() => computer.follow().await?,
         }
     }
+}
+
+/// The folder of commands and all folders, from the launcher. The commands still run without it.
+async fn unit_folders(boxes: &str) -> Result<(PathBuf, Vec<(PathBuf, bool)>), FakeError> {
+    let broken = |problem: String| FakeError::Broken(format!("the launcher: {problem}"));
+    let socket = UnixStream::connect(boxes).await?;
+    let (mut sender, mut receiver) = channel::<SandboxToLauncher, LauncherToSandbox>(socket);
+    let ask = SandboxToLauncher {
+        id: 1,
+        request: Some(sandbox_to_launcher::Request::GetUnit(GetUnit {})),
+    };
+    let sent = sender.send(&ask).await;
+    sent.map_err(|error| broken(error.to_string()))?;
+    let answer = receiver.receive().await;
+    let answer = answer.map_err(|error| broken(error.to_string()))?;
+    let Some(launcher_to_sandbox::Message::Unit(unit)) = answer.and_then(|a| a.message) else {
+        return Err(broken("it did not say what the unit is".to_owned()));
+    };
+    let folder = PathBuf::from(unit.folder);
+    let folders: Vec<_> = unit
+        .folders
+        .into_iter()
+        .map(|folder| (PathBuf::from(folder.target), folder.writable))
+        .collect();
+    if folders.iter().all(|(known, _)| *known != folder) {
+        return Err(broken(
+            "the folder of commands is none of its folders".to_owned(),
+        ));
+    }
+    Ok((folder, folders))
 }
 
 fn registration(
@@ -324,15 +376,19 @@ impl Computer {
                 }
             }
             M::FollowOutput(follow) => {
-                if self
-                    .boxes
-                    .peek(&name(&follow.repeat_key, follow.sending))?
-                    .is_some()
-                {
+                if let Some(state) = self.boxes.peek(&name(&follow.repeat_key, follow.sending))? {
+                    // What ended and is not followed any more has been told.
+                    let is_over = !matches!(
+                        state.state,
+                        None | Some(State::Running(_) | State::Waiting(_))
+                    );
                     let following = self
                         .following
                         .entry((follow.repeat_key, follow.sending))
-                        .or_default();
+                        .or_insert(Following {
+                            told_end: is_over,
+                            ..Following::default()
+                        });
                     following.offset = follow.from_offset;
                     following.told_running = true;
                 }
@@ -375,6 +431,7 @@ impl Computer {
                             (open.repeat_key.clone(), open.sending),
                             Following {
                                 told_running: true,
+                                told_end: false,
                                 offset: open.output_from,
                             },
                         );
@@ -478,6 +535,7 @@ impl Computer {
             let more = matches!(state.state, Some(State::Ended(_)))
                 && following.offset < state.output_bytes;
             match self.ended(&name, &state)? {
+                Some(_) if !more && following.told_end => {}
                 Some(report) if !more => self.report(&key, sending, report).await?,
                 _ => {
                     self.following.insert((key, sending), following);

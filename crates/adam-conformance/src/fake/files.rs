@@ -20,11 +20,16 @@ pub const MAX_CONTENT: u64 = 8 * 1024 * 1024;
 const MOST_ENTRIES: usize = 10_000;
 const MOST_BYTES: usize = 8 * 1024 * 1024;
 
+/// The rules that it can be told to break.
+pub const FAULTS: &[&str] = &["follows-links", "ignores-digest"];
+
 /// The files a device reaches.
 #[derive(Clone, Debug)]
 pub struct Files {
-    /// What a relative path starts from, and what can be changed.
+    /// What a relative path starts from.
     pub folder: PathBuf,
+    /// Every folder that it reaches, and whether it may change what is in it.
+    pub folders: Vec<(PathBuf, bool)>,
     /// The outputs of commands. Only read.
     pub outputs: PathBuf,
     /// What is wrong with it.
@@ -97,12 +102,20 @@ impl Files {
             return Err(refused(FailureReason::NoRight, "a path has no `.` or `..`"));
         }
         let full = self.folder.join(given);
-        let base = if full.starts_with(&self.folder) {
-            &self.folder
-        } else if !change && full.starts_with(&self.outputs) {
-            &self.outputs
-        } else {
-            return Err(refused(FailureReason::NoRight, "outside the folder"));
+        // The innermost one says what may be done.
+        let holds = self
+            .folders
+            .iter()
+            .map(|(folder, writable)| (folder, *writable))
+            .chain([(&self.outputs, false)])
+            .filter(|(folder, _)| full.starts_with(folder))
+            .max_by_key(|(folder, _)| folder.components().count());
+        let base = match holds {
+            None => return Err(refused(FailureReason::NoRight, "outside every folder")),
+            Some((_, false)) if change => {
+                return Err(refused(FailureReason::NoRight, "the folder is only read"));
+            }
+            Some((folder, _)) => folder,
         };
         let mut now = base.clone();
         for part in full.strip_prefix(base).unwrap_or(&full).components() {

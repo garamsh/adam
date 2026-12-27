@@ -34,6 +34,9 @@ use crate::fake::{FakeError, Faults};
 
 const AGAIN: Duration = Duration::from_millis(50);
 
+/// The rules that it can be told to break.
+pub const FAULTS: &[&str] = &["acts-first", "ignores-stop", "new-keys"];
+
 /// What the brain knows. The snapshot is this message.
 #[derive(Clone, PartialEq, Message)]
 struct Memory {
@@ -135,6 +138,8 @@ struct Brain<'a> {
     memory: Memory,
     next_record: u64,
     snapshot: u64,
+    /// The last record that the core gave back.
+    last_seen: u64,
     /// What waits to be written, the first of it perhaps on its way.
     pending: VecDeque<Pending>,
     writing: bool,
@@ -156,6 +161,7 @@ pub async fn run(mut session: Session, faults: &Faults) -> Result<(), FakeError>
         memory: Memory::default(),
         next_record: 0,
         snapshot: 0,
+        last_seen: 0,
         pending: VecDeque::new(),
         writing: false,
         snapshotting: false,
@@ -213,11 +219,18 @@ impl Brain<'_> {
                 if let Some(bytes) = collect(part, snapshot.part) {
                     self.memory = decode(&bytes)?;
                     self.snapshot = snapshot.last_record;
+                    self.last_seen = snapshot.last_record;
                 }
             }
             M::StateRecord(record) => {
+                if record.number != self.last_seen + 1 {
+                    let (number, last) = (record.number, self.last_seen);
+                    let problem = format!("record {number} came after {last}");
+                    return Err(FakeError::Broken(problem));
+                }
                 if let Some(bytes) = collect(part, record.part) {
                     self.memory.note(&decode(&bytes)?);
+                    self.last_seen += 1;
                 }
             }
             M::BodyState(state) => self.halted = state.halted,
@@ -229,7 +242,19 @@ impl Brain<'_> {
                     .collect();
             }
             M::Input(input) => self.take_in(input).await?,
-            M::CaughtUp(_) => self.caught_up = true,
+            M::CaughtUp(_) => {
+                if self.next_record != self.last_seen + 1 {
+                    let (next, last) = (self.next_record, self.last_seen);
+                    let problem = format!("record {next} is the next, and {last} came last");
+                    return Err(FakeError::Broken(problem));
+                }
+                self.caught_up = true;
+                // It may have died before it told these. The host knows them by their call.
+                let begun = self.memory.tasks.iter().filter(|t| t.results.is_empty());
+                for task in begun {
+                    self.use_of(task).await?;
+                }
+            }
             M::ActionRefused(refused) if self.is_at_work(&refused.repeat_key) => {
                 match refused.refusal() {
                     Refusal::Gone
@@ -256,7 +281,13 @@ impl Brain<'_> {
                 self.ended(&ended.end.unwrap_or_default());
             }
             M::StateStored(stored) => match stored.what {
-                Some(state_stored::What::Record(_)) => self.stored(),
+                Some(state_stored::What::Record(number)) => {
+                    if !self.writing || number != self.next_record {
+                        let problem = format!("record {number} is stored and was not written");
+                        return Err(FakeError::Broken(problem));
+                    }
+                    self.stored().await?;
+                }
                 Some(state_stored::What::SnapshotUpTo(last)) => {
                     self.snapshotting = false;
                     self.snapshot = last;
@@ -286,6 +317,12 @@ impl Brain<'_> {
         let known = self.pending.iter().any(|p| p.inputs.contains(&number));
         if known || number <= self.memory.last_input {
             return Ok(());
+        }
+        let pending = self.pending.iter().flat_map(|p| &p.inputs).max();
+        let last = self.memory.last_input.max(pending.copied().unwrap_or(0));
+        if number != last + 1 {
+            let problem = format!("input {number} came after {last}");
+            return Err(FakeError::Broken(problem));
         }
         let (note, keys) = match input.what {
             Some(input::What::Said(said)) => {
@@ -397,13 +434,19 @@ impl Brain<'_> {
         });
     }
 
-    fn stored(&mut self) {
+    async fn stored(&mut self) -> Result<(), SessionError> {
         self.writing = false;
         self.next_record += 1;
-        if let Some(done) = self.pending.pop_front()
-            && !self.faults.has("acts-first")
-        {
+        let Some(done) = self.pending.pop_front() else {
+            return Ok(());
+        };
+        if !self.faults.has("acts-first") {
             self.noted(&done.note);
+        }
+        // Only now: the record holds the answer of the model.
+        match &done.note.what {
+            Some(Noted::Heard(task)) => self.use_of(task).await,
+            _ => Ok(()),
         }
     }
 
@@ -429,7 +472,6 @@ impl Brain<'_> {
             let note = next.note.clone();
             self.writing = true;
             self.report(true).await?;
-            self.use_of(&note).await?;
             if self.faults.has("acts-first") {
                 self.noted(&note);
                 self.act().await?;
@@ -479,10 +521,7 @@ impl Brain<'_> {
     }
 
     /// One made-up model call for each text.
-    async fn use_of(&self, note: &Note) -> Result<(), SessionError> {
-        let Some(Noted::Heard(task)) = &note.what else {
-            return Ok(());
-        };
+    async fn use_of(&self, task: &Task) -> Result<(), SessionError> {
         let bytes: usize = task.lines.iter().map(String::len).sum();
         let model_use = ModelUse {
             model: "fake".to_owned(),

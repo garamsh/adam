@@ -180,7 +180,7 @@ async fn talk(
             }
             message = reader.receive(socket) => {
                 let Some(message) = message? else { return Ok(()) };
-                let _ = core.send(Msg::Launcher(message));
+                let _ = core.send(Msg::Launcher(message.0));
             }
         }
     }

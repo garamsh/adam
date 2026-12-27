@@ -19,7 +19,8 @@ use tokio::net::UnixStream;
 
 use crate::fake::{FakeError, Faults};
 
-const MENDED: [&str; 5] = [
+/// The rules that it can be told to break.
+pub const FAULTS: &[&str] = &[
     "takes-any-epoch",
     "takes-any-name",
     "takes-any-run",
@@ -29,7 +30,7 @@ const MENDED: [&str; 5] = [
 
 /// The socket for the plugin: the core's own, or one behind the mender when a fault asks for it.
 pub fn behind(core: StdUnixStream, faults: &Faults) -> Result<StdUnixStream, FakeError> {
-    if !MENDED.iter().any(|fault| faults.has(fault)) {
+    if !FAULTS.iter().any(|fault| faults.has(fault)) {
         return Ok(core);
     }
     let (ours, plugin) = StdUnixStream::pair()?;
