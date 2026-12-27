@@ -74,6 +74,10 @@ type Subject struct {
 	// FolderShell is a program that runs a shell where the folder of the check is, for the suites `command`
 	// and `files` when that is not this machine.
 	FolderShell string
+	// Model is the one model of the suite `brain`, as `<provider>/<name>`. Empty: the suite's own.
+	Model string
+	// ModelKey is the key that the suite `brain` gives for it, never a real one. Empty: the suite's own.
+	ModelKey string
 	// Only runs the checks with these words in their name.
 	Only string
 }
@@ -91,6 +95,12 @@ func Run(t *testing.T, suite string, subject Subject) {
 	}
 	if subject.FolderShell != "" {
 		arguments = append(arguments, "--folder-shell", subject.FolderShell)
+	}
+	if subject.Model != "" {
+		arguments = append(arguments, "--model", subject.Model)
+	}
+	if subject.ModelKey != "" {
+		arguments = append(arguments, "--model-key", subject.ModelKey)
 	}
 	program := subject.Program
 	if program == "" {

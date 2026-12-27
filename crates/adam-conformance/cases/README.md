@@ -11,7 +11,7 @@ A core that starts for a case gets a spec with the brain `mind`, the connection 
 | `action` | a `SendAction` of the brain that is right but for the fields named. `{prefix}` is that of the brain's keys | `accepted` or the refusal |
 | `say` | the action `say`; `extra` is hexadecimal and added to the arguments | `done` or `invalid` |
 | `unit` | a `RegisterUnit` of the connection with one device | `registered` or the refusal |
-| `end` | the end of an action the connection got, in an `ActionReport` or, after a restart of the core, in an `OpenAnswer` | `passed on` to the brain, or `ends the plugin` |
-| `message` | any `PluginToCore`, after the hello or before it | `taken`, or `ends the plugin` |
+| `end` | the end of an action the connection got, in an `ActionReport` or, after a restart of the core, in an `OpenAnswer` | `passed on` to the brain, `ends the plugin`, or `uncertain, and ends the plugin` |
+| `message` | any `PluginToCore`, after the hello or before it. With `halt`, a message of the halt socket, sent before the hello | `taken`, or `ends the plugin` |
 
 `ends the plugin` means that the core asks the launcher to end it and gives a reason in `PluginState`.

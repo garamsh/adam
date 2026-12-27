@@ -42,6 +42,8 @@ A `fake plugin` is started by a launcher, not by hand: name this program and tho
 - `--setting <name>=<value>` goes into the plugin's settings. `{folder}` stands for the folder of the check.
 - `--command-box yes` gives the folder as a command box, for a connection that opens boxes at the launcher. A check that needs it is `skipped` without it.
 - `--folder-shell <program>` is for `command` and `files` when their folder is not on this machine. The suite then makes, writes, reads and removes everything in the folder through this program alone: it gives it a script for `sh` on the standard input, and takes its standard output and its exit status. It is called without arguments, and what runs the script needs `sh`, `cat`, `ln`, `mkdir` and `rm`.
+- `--model <provider>/<name>` is the one model that `brain` puts into the brain's settings, `anthropic/suite-model` unless said otherwise.
+- `--model-key <key>` is the key that `brain` gives for that model, on descriptor 6, instead of its own made-up one. Never a real one: it stands on the command line. A check fails when the key is in what the brain writes, says or prints. Every other plugin finds an empty file there.
 - `--only <words>` runs the checks with these words in their name.
 
 ## What the suites do not show

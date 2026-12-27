@@ -21,7 +21,8 @@ usage:
       [--key <name>=<descriptor>]... [--broken <how>]...
   adam-conformance fake plugin <brain|computer|tools> [--broken <how>]...
   adam-conformance suite <brain|command|core|files|launcher|tools> [--setting <name>=<value>]...
-      [--command-box yes] [--folder-shell <program>] [--only <part of a check's name>]
+      [--command-box yes] [--folder-shell <program>] [--model <provider>/<name>]
+      [--model-key <made-up key>] [--only <part of a check's name>]
       -- <program> [<argument>]...";
 
 #[derive(Default)]
@@ -33,6 +34,8 @@ struct Options {
     settings: Vec<(String, String)>,
     command_box: bool,
     folder_shell: Option<PathBuf>,
+    model: Option<(String, String)>,
+    model_key: Option<String>,
     only: String,
 }
 
@@ -112,6 +115,18 @@ fn options(words: &[&str]) -> Result<Options, String> {
             }
             "--command-box" => options.command_box = *value == "yes",
             "--folder-shell" => options.folder_shell = Some(found(value)?),
+            "--model" => {
+                let (provider, name) = value
+                    .split_once('/')
+                    .ok_or("a model is `<provider>/<name>`")?;
+                options.model = Some((provider.to_owned(), name.to_owned()));
+            }
+            "--model-key" => {
+                if value.is_empty() {
+                    return Err("a key is not empty".to_owned());
+                }
+                options.model_key = Some((*value).to_owned());
+            }
             "--only" => (*value).clone_into(&mut options.only),
             other => return Err(format!("{other} is not known")),
         }
@@ -142,6 +157,9 @@ fn run_suite(name: &str, words: &[&str]) -> ExitCode {
     if options.folder_shell.is_some() && !matches!(name, "command" | "files") {
         return usage("only the suites `command` and `files` take --folder-shell");
     }
+    if (options.model.is_some() || options.model_key.is_some()) && name != "brain" {
+        return usage("only the suite `brain` takes --model and --model-key");
+    }
     let subject = Subject {
         program: match found(program) {
             Ok(path) => path,
@@ -151,6 +169,8 @@ fn run_suite(name: &str, words: &[&str]) -> ExitCode {
         settings: options.settings,
         command_box: options.command_box,
         folder_shell: options.folder_shell,
+        model: options.model,
+        model_key: options.model_key,
     };
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
