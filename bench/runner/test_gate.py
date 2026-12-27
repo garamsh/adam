@@ -122,7 +122,9 @@ class GateTest(unittest.TestCase):
         token = self.gate.open(RUN, DOLLAR)
         self.call(token, model="another", provider={"only": ["Other"]})
         self.assertEqual(self.model.requests[0]["model"], MODEL)
-        self.assertEqual(self.model.requests[0]["provider"]["only"], ["Anthropic"])
+        provider = self.model.requests[0]["provider"]
+        assert isinstance(provider, dict)
+        self.assertEqual(provider["only"], ["Anthropic"])
 
     def test_refuses_what_could_change_the_price_or_reach_the_network(self) -> None:
         self.start()
