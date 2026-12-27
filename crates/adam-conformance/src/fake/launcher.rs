@@ -461,6 +461,11 @@ impl Launcher {
         if !self.faults.has("leaks-descriptors") {
             give_nothing_else(&mut command);
         }
+        let authority = self.folder.join(gateway::AUTHORITY);
+        if !contents.hosts.is_empty() && authority.is_file() {
+            // The standard way to name the authorities that a program trusts.
+            command.env("SSL_CERT_FILE", authority);
+        }
         command
             .envs([
                 ("PATH", "/usr/local/bin:/usr/bin:/bin"),

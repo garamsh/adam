@@ -2,7 +2,7 @@
 
 Governs the latency targets of a body, what has been measured, and how it is measured.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built; the measurements come from a throwaway benchmark.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The measurements of the table below come from a throwaway benchmark, and [those of the core](#the-core-as-built) from the program.
 
 ## Current decisions
 
@@ -25,6 +25,21 @@ T is a target and M is measured. The targets hold on one machine with the PC oth
 - A model's own thinking comes on top and is far larger.
 - The whole path is also not measured over a network, and no target is set there.
 - The targets and numbers inside a computer (pixel change, click, redraw, first frame after a wake) are [MICA's](https://github.com/garamsh/mica/blob/dev/docs/architecture/target.md).
+
+### The core as built
+
+Measured on 2026-12-27 by `ADAM_SPEED_ROUNDS=500 cargo bench -p adam-core --bench speed`: the program `adam-core` in an optimized build, an empty brain, and one process that plays the brain and the connection over their sockets. Three runs of 500 rounds on an AMD Ryzen 5 9600X (6 cores, 12 threads) that was running other jobs, with a load average of 15 to 24 over one minute. The benchmark ran at low CPU weight with a quota of 2 CPUs.
+
+Each cell is the middle of the three runs, then the slowest.
+
+| Measured | p50 | p99 | Target p50 / p99 |
+|---|---|---|---|
+| Core loop: the connection sends an event and has the brain's action, which needs no intent | 0.46 / 0.46 ms | 7.2 / 43 ms | 20 / 100 µs |
+| New input to the cancel of what runs, at the connection | 0.27 / 0.33 ms | 2.5 / 22 ms | 0.1 / 1 ms, set for the last stale piece of an answer |
+| Halt, from the request of a plugin to the connection having it | 0.06 / 0.38 ms | 1.0 / 8.7 ms | 0.1 / 1 ms |
+| The same behind 1,000 actions that the connection had not read, 5 rounds a run | 0.06 / 0.06 ms | 0.06 / 0.06 ms | 0.1 / 1 ms |
+
+The core loop and the cancel miss their targets, and so does the p99 of the halt. A run on an idle machine is not done.
 
 ### What the measurements decided
 

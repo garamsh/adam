@@ -104,6 +104,9 @@ const (
 	FailureKey
 	// FailureTooLong is a request that is too long for the model.
 	FailureTooLong
+	// FailureBlocked is an address that the box's gateway does not let the brain reach. The brain
+	// needs a person.
+	FailureBlocked
 )
 
 // Failure is a failed call of a model's API. Its text is written and reported, so it holds no key and

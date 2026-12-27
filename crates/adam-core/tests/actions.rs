@@ -1,0 +1,752 @@
+// Says to clippy that the helpers here are test code too.
+#![cfg(test)]
+#![cfg(target_os = "linux")]
+
+//! The way of an action, through the program `adam-core`.
+
+#[path = "fake_body/body.rs"]
+mod body;
+#[path = "fake_body/voice.rs"]
+mod voice_unit;
+
+use adam_contract::body::v1alpha1::{Route, Spec, event::Data};
+use adam_contract::core::v1alpha1::{ActionContent, End, EndReason, Outcome, UnconfirmedStop};
+use adam_contract::files::v1alpha1::Values as FilesValues;
+use adam_contract::kind::Package;
+use adam_contract::launcher::v1alpha1::core_to_launcher;
+use adam_contract::plugin::v1alpha1::{
+    ActionReport, ActionsForgotten, AskAction, AskOpen, CancelAction, DeviceOffer, HaltDone,
+    NotStarted, OpenAnswer, OutputPiece, Reach, Refusal, RequestHalt, Role, Running, SendAction,
+    StatePart, StateWrite, UnitReach, Unknown, WithdrawUnit, action_report, action_state,
+    core_to_plugin, halt_to_core, input, late_answer, open_answer, plugin_to_core, state_write,
+};
+use adam_contract::text::v1alpha1::Say;
+use adam_core::host::{Events, Found};
+use adam_core::journal::events::KeptEvents;
+use body::{Body, Launcher, Plug, hello};
+use bytes::Bytes;
+use prost::Message;
+use std::time::Duration;
+use voice_unit::{check, command_kind, gone, register, routed};
+
+/// A running core, its brain caught up and the unit registered.
+struct Run {
+    body: Body,
+    launcher: Launcher,
+    brain: Plug,
+    voice: Plug,
+    run_id: String,
+    prefix: String,
+    number: u64,
+    epoch: u64,
+}
+
+/// The brain says hello, and all that it is told up to `CaughtUp` comes back, with the run's id.
+async fn hello_of_brain(brain: &mut Plug) -> (String, Vec<core_to_plugin::Message>) {
+    let mut said = hello(Role::Brain);
+    said.kinds = vec![command_kind(), files_kind().version, kind("/text/").version];
+    brain.say(plugin_to_core::Message::Hello(said)).await;
+    let Some(core_to_plugin::Message::Welcome(welcome)) = brain.hear().await else {
+        panic!("expected a welcome");
+    };
+    let mut told = Vec::new();
+    loop {
+        match brain.told().await {
+            core_to_plugin::Message::CaughtUp(_) => return (welcome.run_id, told),
+            message => told.push(message),
+        }
+    }
+}
+
+fn files_kind() -> Package {
+    kind("/files/")
+}
+
+fn kind(named: &str) -> Package {
+    Package::common()
+        .unwrap()
+        .into_iter()
+        .find(|package| package.version.name.contains(named))
+        .unwrap()
+}
+
+/// The number of `host.text`, the first that a core gives.
+const HOST_TEXT: u64 = 1;
+
+/// [`routed`], with what the host says and hears routed to the brain too.
+fn with_host() -> Spec {
+    let mut spec = routed(0, Reach::InBox);
+    spec.routes.push(Route {
+        connection: "host".to_owned(),
+        brain: "brain".to_owned(),
+        ..Route::default()
+    });
+    spec
+}
+
+/// The unit with a second device, of which some actions need no intent.
+fn with_files() -> plugin_to_core::Message {
+    let plugin_to_core::Message::RegisterUnit(mut register) = register(Reach::InBox) else {
+        panic!("not a registration");
+    };
+    register.identity = Some(adam_contract::core::v1alpha1::Identity {
+        mark: Bytes::from_static(b"the very same thing"),
+        ..Default::default()
+    });
+    register.devices.push(DeviceOffer {
+        name: "voice.files".to_owned(),
+        kind: Some(files_kind().version),
+        values: FilesValues {
+            folder: "/work".to_owned(),
+            ..FilesValues::default()
+        }
+        .encode_to_vec()
+        .into(),
+        ..DeviceOffer::default()
+    });
+    plugin_to_core::Message::RegisterUnit(register)
+}
+
+async fn register_both(launcher: &mut Launcher, voice: &mut Plug) -> (Vec<u64>, u64, AskOpen) {
+    voice.say(with_files()).await;
+    check(launcher, true).await;
+    let registered = match voice.told().await {
+        core_to_plugin::Message::UnitRegistered(registered) => registered,
+        other => panic!("expected a registration: {other:?}"),
+    };
+    let core_to_plugin::Message::AskOpen(ask) = voice.told().await else {
+        panic!("expected the question about open actions");
+    };
+    (registered.device_numbers, registered.epoch, ask)
+}
+
+async fn start(spec: &Spec) -> Run {
+    let mut body = Body::new(spec);
+    body.start();
+    let mut launcher = body.launcher().await;
+    let [brain, voice] = launcher.start_both().await;
+    let (mut brain, mut voice) = (Plug::new(brain), Plug::new(voice));
+    let (run_id, told) = hello_of_brain(&mut brain).await;
+    let Some(core_to_plugin::Message::BrainStart(begin)) = told.first() else {
+        panic!("expected the start: {told:?}");
+    };
+    voice.hello().await;
+    let (numbers, epoch, _) = register_both(&mut launcher, &mut voice).await;
+    brain.devices().await;
+    Run {
+        body,
+        launcher,
+        brain,
+        voice,
+        run_id,
+        prefix: begin.key_prefix.clone(),
+        number: numbers[0],
+        epoch,
+    }
+}
+
+impl Run {
+    fn key(&self, name: &str) -> String {
+        format!("{}{name}", self.prefix)
+    }
+
+    fn command(&self, name: &str) -> SendAction {
+        SendAction {
+            content: ActionContent {
+                device: "voice.command".to_owned(),
+                r#type: "start".to_owned(),
+                arguments: Bytes::from_static(b"arguments"),
+                observation: 0,
+            }
+            .encode_to_vec()
+            .into(),
+            run_id: self.run_id.clone(),
+            device_number: self.number,
+            epoch: self.epoch,
+            valid_for_ms: 60_000,
+            repeat_key: self.key(name),
+        }
+    }
+
+    fn say(&self, name: &str, text: &str) -> SendAction {
+        let say = Say {
+            text: text.to_owned(),
+            ..Say::default()
+        };
+        SendAction {
+            content: ActionContent {
+                device: "host.text".to_owned(),
+                r#type: "say".to_owned(),
+                arguments: say.encode_to_vec().into(),
+                observation: 0,
+            }
+            .encode_to_vec()
+            .into(),
+            device_number: HOST_TEXT,
+            ..self.command(name)
+        }
+    }
+
+    /// Each text that was kept, with its key.
+    fn said(&self) -> Vec<(String, String)> {
+        let said = self.events().into_iter().filter_map(|data| match data {
+            Data::Said(said) => Some((said.repeat_key, said.say.unwrap().text)),
+            _ => None,
+        });
+        said.collect()
+    }
+
+    async fn brain_says(&mut self, message: plugin_to_core::Message) {
+        self.brain.say(message).await;
+    }
+
+    async fn refused(&mut self, send: SendAction) -> Refusal {
+        let key = send.repeat_key.clone();
+        self.brain_says(plugin_to_core::Message::SendAction(send))
+            .await;
+        let core_to_plugin::Message::ActionRefused(refused) = self.brain.told().await else {
+            panic!("expected a refusal");
+        };
+        assert_eq!(refused.repeat_key, key);
+        refused.refusal()
+    }
+
+    /// Sends a command and takes the `Act` and the answer to the brain.
+    async fn sent(&mut self, name: &str) -> String {
+        let send = self.command(name);
+        self.brain_says(plugin_to_core::Message::SendAction(send.clone()))
+            .await;
+        let core_to_plugin::Message::Act(act) = self.voice.told().await else {
+            panic!("expected the action");
+        };
+        assert_eq!(act.content, send.content);
+        let envelope = act.envelope.unwrap();
+        assert_eq!(envelope.repeat_key, send.repeat_key);
+        assert_eq!((envelope.sending, envelope.epoch), (1, self.epoch));
+        let core_to_plugin::Message::ActionAccepted(accepted) = self.brain.told().await else {
+            panic!("expected it accepted");
+        };
+        assert_eq!(accepted.repeat_key, send.repeat_key);
+        send.repeat_key
+    }
+
+    async fn report(&mut self, key: &str, report: action_report::Report) {
+        let report = ActionReport {
+            repeat_key: key.to_owned(),
+            sending: 1,
+            report: Some(report),
+        };
+        self.voice
+            .say(plugin_to_core::Message::ActionReport(report))
+            .await;
+    }
+
+    async fn state(&mut self) -> action_state::State {
+        let core_to_plugin::Message::ActionState(state) = self.brain.told().await else {
+            panic!("expected the state of an action");
+        };
+        state.state.unwrap()
+    }
+
+    async fn end_of(&mut self, key: &str) -> End {
+        let core_to_plugin::Message::ActionEnd(end) = self.brain.told().await else {
+            panic!("expected an end");
+        };
+        assert_eq!(end.repeat_key, key);
+        end.end.unwrap()
+    }
+
+    async fn stop(&mut self, key: &str) -> bool {
+        let core_to_plugin::Message::CancelSending(stop) = self.voice.told().await else {
+            panic!("expected a stop");
+        };
+        assert_eq!((stop.repeat_key.as_str(), stop.sending), (key, 1));
+        stop.halt
+    }
+
+    /// Ends the core and starts it again, with the same launcher, a new brain and connection.
+    async fn restart(&mut self) -> (Vec<core_to_plugin::Message>, AskOpen) {
+        self.body.kill();
+        self.body.start();
+        let mut launcher = self.body.launcher().await;
+        launcher.running = self.launcher.running.clone();
+        for _ in 0..2 {
+            launcher.end().await;
+        }
+        let [brain, voice] = launcher.start_both().await;
+        self.launcher = launcher;
+        self.brain = Plug::new(brain);
+        self.voice = Plug::new(voice);
+        let (run_id, told) = hello_of_brain(&mut self.brain).await;
+        self.run_id = run_id;
+        self.voice.hello().await;
+        let (numbers, epoch, ask) = register_both(&mut self.launcher, &mut self.voice).await;
+        self.number = numbers[0];
+        self.epoch = epoch;
+        self.brain.devices().await;
+        (told, ask)
+    }
+
+    fn events(&self) -> Vec<Data> {
+        let events = KeptEvents::of(&self.body.folder.path().join("core"));
+        let Found::Kept(events) = events.after(0, 1000).unwrap() else {
+            panic!("expired");
+        };
+        events.into_iter().filter_map(|event| event.data).collect()
+    }
+}
+
+fn done() -> End {
+    End {
+        outcome: Outcome::Done.into(),
+        ..End::default()
+    }
+}
+
+#[tokio::test]
+async fn an_action_goes_to_its_connection_and_what_comes_of_it_to_its_brain() {
+    let mut run = start(&routed(0, Reach::InBox)).await;
+    let key = run.sent("one").await;
+    let running = Running {
+        detail: Bytes::from_static(b"where"),
+    };
+    run.report(&key, action_report::Report::Running(running.clone()))
+        .await;
+    assert_eq!(run.state().await, action_state::State::Running(running));
+    let piece = OutputPiece {
+        stream: "stdout".to_owned(),
+        offset: 0,
+        data: Bytes::from_static(b"out"),
+        next_offset: 3,
+    };
+    run.report(&key, action_report::Report::Output(piece.clone()))
+        .await;
+    run.report(&key, action_report::Report::Ended(done())).await;
+    let core_to_plugin::Message::ActionOutput(output) = run.brain.told().await else {
+        panic!("expected the output before the end");
+    };
+    assert_eq!(output.piece, Some(piece));
+    assert_eq!(run.end_of(&key).await, done());
+
+    // Asked for again, it is not sent again.
+    let again = run.command("one");
+    run.brain_says(plugin_to_core::Message::SendAction(again))
+        .await;
+    assert_eq!(run.state().await, action_state::State::Ended(done()));
+    let mut other = run.command("one");
+    other.content = ActionContent {
+        device: "voice.command".to_owned(),
+        r#type: "start".to_owned(),
+        ..ActionContent::default()
+    }
+    .encode_to_vec()
+    .into();
+    assert_eq!(run.refused(other).await, Refusal::KeyUsed);
+
+    // Once the brain's state holds the end, the connection is told to forget the key.
+    let settle = StateWrite {
+        what: Some(state_write::What::Record(1)),
+        part: Some(StatePart {
+            data: Bytes::from_static(b"record"),
+            last: true,
+        }),
+        settled_keys: vec![key.clone()],
+        ..StateWrite::default()
+    };
+    run.brain_says(plugin_to_core::Message::StateWrite(settle))
+        .await;
+    let core_to_plugin::Message::ForgetActions(forget) = run.voice.told().await else {
+        panic!("expected to forget");
+    };
+    assert_eq!(forget.repeat_keys, std::slice::from_ref(&key));
+    let forgotten = ActionsForgotten {
+        unit: "voice".to_owned(),
+        repeat_keys: forget.repeat_keys,
+    };
+    run.voice
+        .say(plugin_to_core::Message::ActionsForgotten(forgotten))
+        .await;
+
+    let kinds: Vec<&str> = run
+        .events()
+        .iter()
+        .filter_map(|data| match data {
+            Data::ActionSent(sent) if sent.repeat_key == key => Some("sent"),
+            Data::ActionOutput(_) => Some("output"),
+            Data::ActionEnded(_) => Some("ended"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(kinds, ["sent", "output", "ended"]);
+}
+
+#[tokio::test]
+async fn an_action_the_core_does_not_take_is_refused_with_why() {
+    let mut run = start(&routed(0, Reach::InBox)).await;
+    let mut send = run.command("run");
+    send.run_id = "another".to_owned();
+    assert_eq!(run.refused(send).await, Refusal::Invalid);
+    let mut send = run.command("long");
+    send.valid_for_ms = 600_001;
+    assert_eq!(run.refused(send).await, Refusal::Invalid);
+    let mut send = run.command("number");
+    send.device_number += 100;
+    assert_eq!(run.refused(send).await, Refusal::Gone);
+    let mut send = run.command("epoch");
+    send.epoch += 1;
+    assert_eq!(run.refused(send).await, Refusal::OldEpoch);
+    let mut send = run.command("own");
+    send.repeat_key = "another-brain-1".to_owned();
+    assert_eq!(run.refused(send).await, Refusal::Invalid);
+    // One at a time on this device.
+    run.sent("first").await;
+    let send = run.command("second");
+    assert_eq!(run.refused(send).await, Refusal::TooManyOpen);
+}
+
+#[tokio::test]
+async fn an_action_that_needs_no_intent_goes_the_same_way() {
+    let mut run = start(&routed(0, Reach::InBox)).await;
+    let mut send = run.command("read");
+    send.content = ActionContent {
+        device: "voice.files".to_owned(),
+        r#type: "read".to_owned(),
+        ..ActionContent::default()
+    }
+    .encode_to_vec()
+    .into();
+    send.device_number = run.number + 1;
+    let key = send.repeat_key.clone();
+    run.brain_says(plugin_to_core::Message::SendAction(send))
+        .await;
+    let core_to_plugin::Message::Act(_) = run.voice.told().await else {
+        panic!("expected the action");
+    };
+    let core_to_plugin::Message::ActionAccepted(_) = run.brain.told().await else {
+        panic!("expected it accepted");
+    };
+    run.brain_says(plugin_to_core::Message::CancelAction(CancelAction {
+        repeat_key: key.clone(),
+    }))
+    .await;
+    assert!(!run.stop(&key).await);
+    run.report(&key, action_report::Report::Ended(done())).await;
+    assert_eq!(run.end_of(&key).await, done());
+    // The core keeps none of it on the disk: a core that starts again does not know it.
+    let (told, ask) = run.restart().await;
+    assert!(ask.sendings.is_empty());
+    let ended = |message: &core_to_plugin::Message| {
+        matches!(message, core_to_plugin::Message::ActionEnd(_))
+    };
+    assert!(!told.iter().any(ended), "{told:?}");
+}
+
+#[tokio::test]
+async fn a_core_that_died_asks_the_connection_before_it_gives_up() {
+    let mut run = start(&routed(0, Reach::InBox)).await;
+    let key = run.sent("one").await;
+    let (_, ask) = run.restart().await;
+    let [open] = ask.sendings.as_slice() else {
+        panic!("expected the one open sending: {ask:?}");
+    };
+    assert_eq!((open.repeat_key.as_str(), open.sending), (key.as_str(), 1));
+    assert_eq!(open.r#type, "start");
+    // Nothing new goes to the unit while it is asked.
+    let send = run.command("two");
+    assert_eq!(run.refused(send).await, Refusal::Away);
+    let answer = OpenAnswer {
+        repeat_key: key.clone(),
+        sending: 1,
+        answer: Some(open_answer::Answer::Ended(done())),
+    };
+    run.voice
+        .say(plugin_to_core::Message::OpenAnswer(answer))
+        .await;
+    assert_eq!(run.end_of(&key).await, done());
+    let devices = run.brain.devices().await;
+    assert!(devices.iter().all(|device| device.reachable));
+}
+
+#[tokio::test]
+async fn what_a_connection_cannot_tell_is_uncertain() {
+    let mut run = start(&routed(0, Reach::InBox)).await;
+    let key = run.sent("one").await;
+    run.restart().await;
+    let answer = OpenAnswer {
+        repeat_key: key.clone(),
+        sending: 1,
+        answer: Some(open_answer::Answer::Unknown(Unknown {})),
+    };
+    run.voice
+        .say(plugin_to_core::Message::OpenAnswer(answer))
+        .await;
+    let end = run.end_of(&key).await;
+    assert_eq!(
+        (end.outcome(), end.reason()),
+        (Outcome::Uncertain, EndReason::Unknown)
+    );
+}
+
+#[tokio::test]
+async fn an_action_of_a_unit_that_stays_away_is_uncertain_and_asked_about_when_it_is_back() {
+    let mut run = start(&routed(200, Reach::InBox)).await;
+    let key = run.sent("one").await;
+    let withdrawn = WithdrawUnit {
+        unit: "voice".to_owned(),
+        reason: String::new(),
+    };
+    run.voice
+        .say(plugin_to_core::Message::WithdrawUnit(withdrawn))
+        .await;
+    gone(&mut run.launcher).await;
+    assert!(run.brain.devices().await.is_empty());
+    let end = run.end_of(&key).await;
+    assert_eq!(end.reason(), EndReason::AwayTooLong);
+
+    let (_, _, ask) = register_both(&mut run.launcher, &mut run.voice).await;
+    assert_eq!(ask.sendings[0].repeat_key, key);
+    run.brain.devices().await;
+    let answer = OpenAnswer {
+        repeat_key: key.clone(),
+        sending: 1,
+        answer: Some(open_answer::Answer::Ended(done())),
+    };
+    run.voice
+        .say(plugin_to_core::Message::OpenAnswer(answer))
+        .await;
+    let core_to_plugin::Message::Input(late) = run.brain.told().await else {
+        panic!("expected what was learned");
+    };
+    let Some(input::What::LateAnswer(late)) = late.what else {
+        panic!("not a late answer");
+    };
+    assert_eq!(late.answer, Some(late_answer::Answer::Ended(done())));
+    let learned = |data: &Data| matches!(data, Data::ActionLearned(_));
+    assert!(run.events().iter().any(learned));
+}
+
+#[tokio::test]
+async fn a_cancel_is_sent_again_until_the_end_is_there() {
+    let mut run = start(&routed(0, Reach::InBox)).await;
+    let key = run.sent("one").await;
+    let cancel = CancelAction {
+        repeat_key: key.clone(),
+    };
+    run.brain_says(plugin_to_core::Message::CancelAction(cancel))
+        .await;
+    assert!(!run.stop(&key).await);
+    let running = action_report::Report::Running(Running::default());
+    run.report(&key, running).await;
+    assert!(!run.stop(&key).await);
+    // Also after the core's own death.
+    run.restart().await;
+    assert!(!run.stop(&key).await);
+    let ask = AskAction {
+        repeat_key: key.clone(),
+        output_from: 7,
+    };
+    run.brain_says(plugin_to_core::Message::AskAction(ask))
+        .await;
+    assert!(matches!(run.state().await, action_state::State::Running(_)));
+    let core_to_plugin::Message::FollowOutput(follow) = run.voice.told().await else {
+        panic!("expected the output asked for");
+    };
+    assert_eq!(follow.from_offset, 7);
+}
+
+#[tokio::test]
+async fn a_stop_is_sent_once_the_unit_is_reached_again() {
+    let mut run = start(&routed(0, Reach::InBox)).await;
+    let key = run.sent("one").await;
+    let reach = |reachable| {
+        plugin_to_core::Message::UnitReach(UnitReach {
+            unit: "voice".to_owned(),
+            reachable,
+        })
+    };
+    run.voice.say(reach(false)).await;
+    run.brain.devices().await;
+    let cancel = CancelAction {
+        repeat_key: key.clone(),
+    };
+    run.brain_says(plugin_to_core::Message::CancelAction(cancel))
+        .await;
+    // Answered after the cancel, so the core has taken that while the unit was away.
+    let ask = AskAction {
+        repeat_key: key.clone(),
+        output_from: 0,
+    };
+    run.brain_says(plugin_to_core::Message::AskAction(ask))
+        .await;
+    run.state().await;
+    run.voice.say(reach(true)).await;
+    assert!(!run.stop(&key).await);
+}
+
+#[tokio::test]
+async fn a_halt_stops_what_runs_and_names_what_no_plugin_confirmed() {
+    let mut run = start(&routed(0, Reach::InBox)).await;
+    let key = run.sent("one").await;
+    let request = halt_to_core::Message::RequestHalt(RequestHalt {
+        reason: "stop".to_owned(),
+    });
+    run.voice.say_on_halt(request).await;
+    let epoch = run.voice.halted().await;
+    assert!(run.stop(&key).await);
+    let unconfirmed = UnconfirmedStop {
+        repeat_key: key.clone(),
+        reason: "out of reach".to_owned(),
+    };
+    let answer = halt_to_core::Message::HaltDone(HaltDone {
+        epoch,
+        unconfirmed: vec![unconfirmed.clone()],
+        more_unconfirmed: false,
+    });
+    run.voice.say_on_halt(answer).await;
+
+    // The input of the halt, the devices with their new epochs, and the word of it.
+    for _ in 0..3 {
+        run.brain.told().await;
+    }
+    let mut send = run.command("two");
+    send.epoch = epoch;
+    assert_eq!(run.refused(send).await, Refusal::Halted);
+    run.report(&key, action_report::Report::Ended(done())).await;
+    run.end_of(&key).await;
+
+    let listed: Vec<Vec<UnconfirmedStop>> = run
+        .events()
+        .into_iter()
+        .filter_map(|data| match data {
+            Data::Halt(halt) => Some(halt.unconfirmed),
+            _ => None,
+        })
+        .collect();
+    // As the core starts, at the halt, with what was not confirmed, and once that has ended.
+    assert_eq!(listed, [vec![], vec![], vec![unconfirmed], vec![]]);
+}
+
+#[tokio::test]
+async fn a_plugin_that_names_an_action_that_is_not_its_own_is_ended() {
+    let mut run = start(&routed(0, Reach::InBox)).await;
+    let request = halt_to_core::Message::RequestHalt(RequestHalt {
+        reason: "stop".to_owned(),
+    });
+    run.voice.say_on_halt(request).await;
+    let epoch = run.voice.halted().await;
+    let answer = halt_to_core::Message::HaltDone(HaltDone {
+        epoch,
+        unconfirmed: vec![UnconfirmedStop {
+            repeat_key: run.key("never"),
+            reason: String::new(),
+        }],
+        more_unconfirmed: false,
+    });
+    run.voice.say_on_halt(answer).await;
+    loop {
+        match run.launcher.next().await.0 {
+            core_to_launcher::Request::EndPlugin(end) if end.plugin == "voice" => break,
+            core_to_launcher::Request::UnitGone(_) => {}
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_report_with_a_reason_that_only_the_core_gives_ends_the_connection() {
+    let mut run = start(&routed(0, Reach::InBox)).await;
+    let key = run.sent("one").await;
+    let end = End {
+        outcome: Outcome::Uncertain.into(),
+        reason: EndReason::MemoryLost.into(),
+        ..End::default()
+    };
+    run.report(&key, action_report::Report::Ended(end)).await;
+    assert_eq!(run.launcher.end().await.plugin, "voice");
+}
+
+#[tokio::test]
+async fn a_say_is_done_when_the_text_is_kept_and_the_same_key_is_one_text() {
+    let mut run = start(&with_host()).await;
+    let say = run.say("hello", "hello");
+    let key = say.repeat_key.clone();
+    run.brain_says(plugin_to_core::Message::SendAction(say.clone()))
+        .await;
+    let core_to_plugin::Message::ActionAccepted(accepted) = run.brain.told().await else {
+        panic!("expected it accepted");
+    };
+    assert_eq!(accepted.repeat_key, key);
+    let end = run.end_of(&key).await;
+    assert_eq!(end.outcome(), Outcome::Done);
+    run.brain_says(plugin_to_core::Message::SendAction(say))
+        .await;
+    assert_eq!(run.state().await, action_state::State::Ended(end));
+    assert_eq!(run.said(), [(key, "hello".to_owned())]);
+}
+
+#[tokio::test]
+async fn a_core_that_dies_in_a_say_does_not_keep_the_text_twice() {
+    // Before the text is kept, and after it is and before its end is written.
+    for (at, kept) in [("intent.after 1", false), ("end.before 1", true)] {
+        let mut run = start(&with_host()).await;
+        let file = run.body.folder.path().join("stop/core/stop-at");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, at).unwrap();
+        let say = run.say("hello", "hello");
+        let key = say.repeat_key.clone();
+        run.brain_says(plugin_to_core::Message::SendAction(say.clone()))
+            .await;
+        // The core has stopped itself by then.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        std::fs::remove_file(&file).unwrap();
+        run.restart().await;
+        assert_eq!(run.said().len(), usize::from(kept), "{at}");
+
+        let again = SendAction {
+            run_id: run.run_id.clone(),
+            epoch: run.epoch,
+            ..say
+        };
+        run.brain_says(plugin_to_core::Message::SendAction(again))
+            .await;
+        if kept {
+            let core_to_plugin::Message::ActionState(state) = run.brain.told().await else {
+                panic!("{at}: expected the state");
+            };
+            let Some(action_state::State::Ended(end)) = state.state else {
+                panic!("{at}: expected an end");
+            };
+            assert_eq!(end.outcome(), Outcome::Done, "{at}");
+        } else {
+            let core_to_plugin::Message::ActionAccepted(accepted) = run.brain.told().await else {
+                panic!("{at}: expected it accepted");
+            };
+            assert_eq!(accepted.sending, 2, "{at}");
+            run.end_of(&key).await;
+        }
+        assert_eq!(run.said(), [(key, "hello".to_owned())], "{at}");
+    }
+}
+
+#[tokio::test]
+async fn what_a_brain_that_died_had_sent_and_has_not_started_is_released() {
+    let mut run = start(&routed(0, Reach::InBox)).await;
+    let key = run.sent("one").await;
+    // The core has a brain ended that says hello twice.
+    run.brain_says(plugin_to_core::Message::Hello(hello(Role::Brain)))
+        .await;
+    assert_eq!(run.launcher.end().await.plugin, "brain");
+    let release = run.voice.released().await;
+    assert!(release.device_numbers.contains(&run.number));
+    assert!(release.epoch > run.epoch);
+    let done = HaltDone {
+        epoch: release.epoch,
+        unconfirmed: Vec::new(),
+        more_unconfirmed: false,
+    };
+    run.voice
+        .say_on_halt(halt_to_core::Message::HaltDone(done))
+        .await;
+    run.report(&key, action_report::Report::NotStarted(NotStarted {}))
+        .await;
+}

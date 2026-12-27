@@ -61,6 +61,7 @@ fn request<'a>(
         action_type: "start",
         content,
         end_can_be_looked_up: true,
+        intent: true,
     }
 }
 

@@ -15,8 +15,8 @@ use adam_contract::launcher::v1alpha1::{
     core_to_launcher, launcher_to_core,
 };
 use adam_contract::plugin::v1alpha1::{
-    CoreToPlugin, HaltToCore, HaltToPlugin, Hello, PluginToCore, Role, Welcome, core_to_plugin,
-    halt_to_core, halt_to_plugin, plugin_to_core,
+    CoreToPlugin, HaltToCore, HaltToPlugin, Hello, PluginToCore, Release, Role, Welcome,
+    core_to_plugin, halt_to_core, halt_to_plugin, plugin_to_core,
 };
 use adam_core::journal::{Journal, Options};
 use adam_sdk::channel::{self, Receiver, Sender};
@@ -149,7 +149,7 @@ pub struct Launcher {
     /// What it says runs.
     pub running: Vec<RunningPlugin>,
     /// The id of the request that came last.
-    last: u64,
+    pub last: u64,
 }
 
 impl Launcher {
@@ -162,7 +162,8 @@ impl Launcher {
         self.answer(self.last, message).await;
     }
 
-    async fn answer(&mut self, id: u64, message: launcher_to_core::Message) {
+    /// The answer to the request of this id.
+    pub async fn answer(&mut self, id: u64, message: launcher_to_core::Message) {
         let message = LauncherToCore {
             id,
             message: Some(message),
@@ -299,6 +300,15 @@ impl Plug {
             panic!("expected a halt");
         };
         halt.epoch
+    }
+
+    pub async fn released(&mut self) -> Release {
+        let received = timeout(WITHIN, self.halt.1.receive()).await.unwrap();
+        let Some(halt_to_plugin::Message::Release(release)) = received.unwrap().unwrap().message
+        else {
+            panic!("expected a release");
+        };
+        release
     }
 
     pub async fn say_on_halt(&mut self, message: halt_to_core::Message) {

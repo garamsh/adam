@@ -151,6 +151,12 @@ impl Session {
         self.outbox.more.notify_one();
     }
 
+    /// Puts a message behind all that waits of a stream, which is over.
+    pub(super) fn send_after(&self, stream: &str, message: CoreToPlugin) {
+        self.outbox.lock().0.put_after(stream, message);
+        self.outbox.more.notify_one();
+    }
+
     /// Writes on the halt socket, which nothing else waits on. What the socket takes is written
     /// when this returns.
     pub(super) fn halt(&self, message: &HaltToPlugin) {
