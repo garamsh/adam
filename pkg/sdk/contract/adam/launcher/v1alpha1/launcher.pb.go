@@ -14,9 +14,10 @@
 //   <body folder>/launcher.sock          the core: CoreToLauncher, LauncherToCore
 //   a socket in the box of the connection that may open boxes, given to it as the endpoint `boxes`:
 //                                        SandboxToLauncher, LauncherToSandbox
-//   <wrappers folder>/<plugin>.sock      in a cluster, one for each plugin container, on a volume
-//                                        only that container mounts: WrapperToLauncher,
-//                                        LauncherToWrapper
+//   <wrappers folder>/<plugin>/launcher.sock
+//                                        in a cluster, one for each plugin container, in a volume
+//                                        only that container mounts beside the launcher's:
+//                                        WrapperToLauncher, LauncherToWrapper
 //
 // `id` of a request is the asker's, and the answer repeats it. Events have none.
 

@@ -220,6 +220,52 @@ jobs:
       - name: Run the tests
         run: make test
 
+  # Two plugin containers of one Pod, in a cluster of this runner's own. A plugin starts only on Linux 6.12
+  # or later, so on an older runner this fails.
+  test-cluster:
+    needs: plan
+    if: ${{ needs.plan.outputs.slow == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Record the runner this run resolved
+        run: |
+          test -n "$ImageOS" || { echo "ImageOS is empty"; exit 1; }
+          test -n "$ImageVersion" || { echo "ImageVersion is empty"; exit 1; }
+          echo "runner image: $ImageOS $ImageVersion"
+          echo "kernel: $(uname -r), security modules: $(cat /sys/kernel/security/lsm)"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Start a cluster
+        env:
+          # With the digest of its release's sha256sum-amd64.txt. Moved by: the PM, by hand.
+          K3S: v1.37.4%2Bk3s1
+          K3S_SHA256: ad6b0a993104a25431e33689048daa021c446e0dbe084da22ab3efe4cea65107
+        run: |
+          set -o pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 --output k3s "https://github.com/k3s-io/k3s/releases/download/$K3S/k3s"
+          echo "$K3S_SHA256  k3s" | sha256sum --check
+          chmod +x k3s
+          sudo systemd-run --unit k3s "$PWD/k3s" server --write-kubeconfig "$PWD/kubeconfig" --write-kubeconfig-mode 644 \
+            --disable traefik,metrics-server,servicelb,local-storage,coredns
+          export KUBECONFIG="$RUNNER_TEMP/kubeconfig"
+          # A Pod needs the account that the cluster makes for a new namespace a moment later.
+          timeout 120 sh -c 'until kubectl create namespace adam-test; do sleep 1; done
+            until kubectl --namespace adam-test get serviceaccount default; do sleep 1; done
+            until kubectl wait --for=condition=Ready node --all --timeout=60s; do sleep 1; done' || { sudo journalctl --unit k3s --lines 50; exit 1; }
+          {
+            echo "KUBECONFIG=$KUBECONFIG"
+            echo "ADAM_TEST_CONTEXT=default"
+            echo "ADAM_TEST_NAMESPACE=adam-test"
+          } >>"$GITHUB_ENV"
+      - name: Test plugin containers in the cluster
+        run: make test-cluster
+
   # Each task of the comparison: its solution passes five times and doing nothing fails five times.
   # Only the tasks that changed are run, shared between the shards.
   tasks:
@@ -255,7 +301,7 @@ jobs:
   # skipped, and nothing else does: when plan fails, this does too.
   ci-ok:
     if: ${{ always() }}
-    needs: [plan, lint, test-rust, test-go, audit, package, test-arm64, tasks]
+    needs: [plan, lint, test-rust, test-go, audit, package, test-arm64, test-cluster, tasks]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

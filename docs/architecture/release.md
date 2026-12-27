@@ -2,7 +2,7 @@
 
 Governs what a release of Adam holds, how it is packed and where it is put.
 
-The packages and archives are built and installed in CI, and a pre-release tag publishes them with the image. No release with a signature of the project's own can be made yet, and the image lacks `adam-wrapper`, so in a cluster it starts no plugin yet. Only an image with `adam-wrapper` goes out as v0.1.0.
+The packages and archives are built and installed in CI, and a pre-release tag publishes them with the image. No release with a signature of the project's own can be made yet.
 
 ## Current decisions
 
@@ -63,5 +63,5 @@ Each for Linux on amd64 and arm64:
 
 ## Open questions
 
-- The OpenPGP signature of the packages, which v0.1.0 needs, and `adam-wrapper` in the image ([adam#10](https://github.com/garamsh/adam/issues/10)).
+- The OpenPGP signature of the packages, which v0.1.0 needs ([adam#10](https://github.com/garamsh/adam/issues/10)).
 - Which tool makes the package repositories is chosen together with garam.

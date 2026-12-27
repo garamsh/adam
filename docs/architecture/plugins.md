@@ -2,7 +2,7 @@
 
 Governs what a plugin is: manifest, roles, the launcher, brains, memory and the languages they are written in.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`. Of what is described here are built the command line's part, the plugin's side of the two sockets with the receiver's check, in `crates/adam-sdk` and `pkg/sdk`, the core's side of starting, watching and halting a plugin, in `crates/adam-core`, and the [launcher](#launcher) for a PC with Linux, with the body's sluice.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`. Of what is described here are built the command line's part, the plugin's side of the two sockets with the receiver's check, in `crates/adam-sdk` and `pkg/sdk`, the core's side of starting, watching and halting a plugin, in `crates/adam-core`, the [launcher](#launcher) for a PC with Linux, with the body's sluice, and the [launcher and the wrapper of a cluster](#the-launcher-in-a-cluster).
 
 ## Current decisions
 
@@ -78,21 +78,32 @@ What the core and the launcher say to each other is a protobuf contract of its o
 - **Bodies on one machine** see each other's keys, units, folders and programs by files and locks in `.machine/` in the folder that holds the bodies. The supervisor of a brain with a key holds a lock for as long as the brain lives, also while no launcher runs, and that of every box one on what its start was given. Bodies in different folders do not see each other.
 - Of a value that comes by `--key`, one newline at its end is dropped.
 
+### The launcher in a cluster
+
+`adam-launcher --wrappers <folder>` makes no box. It listens at `<folder>/<plugin>/launcher.sock` for the wrapper of each plugin container and passes the core's calls on. Each `<folder>/<plugin>` is a volume that only that container has beside the launcher's. `deploy/` holds an example of such a Pod.
+
+- **The wrapper is the first process of its container** and refuses to be another, so a Pod does not share one namespace of processes. The plugin is its child, and what a plugin leaves ends with it. No container runs as root.
+- **A plugin gets what one on a PC gets**: the same descriptors, variables and endpoints, and a `/tmp` that is emptied before each start. Whoever makes the Pod mounts a folder of the spec at its `target`, a socket of the spec at `/run/adam/sockets/<name>`, and a volume to write in at `/tmp`. The wrapper refuses a start when one is missing. The spec's limits on memory and the processor are those of the container.
+- **What a container has and its plugin does not**: the file of the key, the launcher's socket, and any folder that the spec does not name. The wrapper refuses a start in which a folder of the spec holds one of the first two. [Boxes](boxes.md#plugin-containers-in-a-cluster) says how a plugin is kept in.
+- **A plugin outlives the launcher.** The wrapper connects again and says what runs, or how it ended in the meantime. The other way round, a plugin whose wrapper is away for 10 s, or comes back without it, is lost.
+- **One connection for each container.** The plugin runs as the user of its wrapper, and Landlock of Linux 6.12 does not keep it from connecting to a socket by its path. So the launcher closes a second connection while the first is there. A plugin that is faster than its wrapper after a restart of the launcher could speak for its own container and for no other. The wrapper then ends it after 30 s, and the container starts anew.
+- A box of commands is refused, and so is a unit that acts on the node outside a box.
+
 ### How a body is started
 
 The body has one folder on its machine, and [no box holds it](#the-bodys-folder).
 
 | Program | Started by | Told on its command line |
 |---|---|---|
-| `adam-launcher` | the command line on a PC, the container in a cluster | `--dir <body folder>`; on a PC [`--parent-fd <number>`](#how-a-body-is-started); `--key <name>=<descriptor>` for each brain's key and each [secret](boxes.md#a-secret-that-is-used-and-not-held) the spec names, an open file it inherits and reads once; in a cluster `--wrappers <folder>` in place of the keys |
+| `adam-launcher` | the command line on a PC, the container in a cluster | `--dir <body folder>`; on a PC [`--parent-fd <number>`](#how-a-body-is-started); `--key <name>=<descriptor>` for each brain's key and each [secret](boxes.md#a-secret-that-is-used-and-not-held) the spec names, an open file it inherits and reads once; in a cluster `--wrappers <folder>` in place of the keys, a folder that holds [one for each plugin](#the-launcher-in-a-cluster) |
 | `adam-core` | the same | `--dir <body folder>`; on a PC `--parent-fd <number>`; for callers over a network `--listen <address>`, `--tls-cert`, `--tls-key`, `--client-ca` and `--grants`, each a file |
-| `adam-wrapper` | each plugin container | `--plugin <name>`, `--socket <path>`, `--key <name>=<path>` where its plugin has one, and `--ca <path>` where its box has a secret |
+| `adam-wrapper` | each plugin container | `--plugin <name>`, `--socket <path>`, `--key <name>=<path>` where its plugin has one, `--gateway <path>`, the gateway's socket, where its box names hosts, and `--ca <path>` where its box has a secret |
 | a plugin | the launcher, or the wrapper when the launcher says so | what the spec says |
 
 - `<body folder>/launcher.sock` is the launcher's, `<body folder>/body.sock` is the core's for its callers, `<body folder>/core/` holds what the core keeps and `<body folder>/launcher/` what the launcher keeps. Either may start first, and each is started again when it ends.
 - **What a plugin inherits**: the main and the halt socket, already connected; an open file with its settings; and an open file with a model API's key, which is empty for a plugin without one. The numbers of the descriptors are in `proto/adam/plugin/v1alpha1/start.proto`. A plugin always gets all four, and one that misses any does not start: at a free number a program can find a file that its own runtime opened, and would take that for the key. In a cluster the launcher hands the two sockets to the wrapper, so a plugin sees no difference.
 - **What it finds by a path** in its box: its gateway socket, the launcher's for the PC sandbox connection, and the sockets its spec names. It connects to these many times, and again after the other side was started anew, which a descriptor cannot do. A socket that the other side made anew is another file, which a box that runs cannot get. So when there is a new socket at the place of one that the spec names, the launcher ends the plugin, and the core starts it again with the new one. A socket that is only gone ends nothing.
-- **To stop a body** and go on later, whoever started it sends `SIGTERM` to the core, which ends the plugins, and then to the launcher. A command that runs goes on, and its end is there at the next start. Who wants it stopped cancels or halts first.
+- **To stop a body** and go on later, whoever started it sends `SIGTERM` to the core, which ends the plugins, and then to the launcher. A command that runs goes on, and its end is there at the next start. Who wants it stopped cancels or halts first. A cluster tells all containers of a Pod to stop at once, so there the launcher and the wrappers wait up to 15 s for the core to end the plugins.
 - **The core and the launcher see for themselves that the command line is gone.** The command line keeps a pipe, holds its writing end, which no program it starts gets, and tells both `--parent-fd <number>`, the reading end, which they inherit. A read that returns the end of the file means that the parent has ended, and the program ends as on `SIGTERM`. Both see it at the same moment, so the order of a stop does not hold then. A program that is not told the flag watches no parent, as under another supervisor. On Linux the command line also has the kernel send both `SIGTERM` when it dies.
 - **The core leaves itself dumpable.** The launcher reads `/proc/<pid>/exe` of the core to refuse a writable folder that holds the core's program. It cannot read that of a core that turned dumping off, and then gives no writable folder at all.
 - A plugin whose main socket closes ends. So a core that starts again finds no old plugin that still works; it ends what is left and starts them anew.
@@ -124,7 +135,7 @@ The body has one folder on its machine, and [no box holds it](#the-bodys-folder)
 | `TMPDIR` | `/tmp` | plugin, command |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, and the same in small letters | `http://127.0.0.1:3128` | command, where its box names hosts |
 | `NO_PROXY`, `no_proxy` | `localhost,127.0.0.1,::1` | command, where its box names hosts |
-| `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `NODE_EXTRA_CA_CERTS` | `/run/adam/ca.pem` | plugin, command, where its box has a [secret](boxes.md#a-secret-that-is-used-and-not-held) |
+| `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `NODE_EXTRA_CA_CERTS` | `/run/adam/ca.pem`, in a cluster the path of `--ca` | plugin, command, where its box has a [secret](boxes.md#a-secret-that-is-used-and-not-held) |
 | `ADAM_SECRET_<NAME>` | the secret's placeholder; the name in capitals, `_` for `-` | command, where its box has a secret |
 
 - An action's own `environment` is added last and wins.

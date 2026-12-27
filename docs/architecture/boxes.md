@@ -2,7 +2,7 @@
 
 Governs the boxes a body closes, the door to the network in each, where keys are, and what is not in a box.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The boxes of a PC are built for Linux ([how](plugins.md#the-launcher-on-linux)), with the body's sluice behind their door; nothing else described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The boxes of a PC are built for Linux ([how](plugins.md#the-launcher-on-linux)), with the body's sluice behind their door, and so is the wrapper of [plugin containers in a cluster](#plugin-containers-in-a-cluster); nothing else described here is built.
 
 ## Current decisions
 
@@ -22,9 +22,13 @@ A **box** is something we close: nothing in it reaches a network except through 
 
 - The containers of one Pod share a network, so the network policy alone cannot tell plugins apart.
 - Every plugin container starts through a small wrapper of ours. Without added rights it forbids IP sockets (seccomp) and abstract Unix sockets outside the container's own box (Landlock scoping, Linux 6.12 or later), then runs the plugin.
+  - **seccomp** lets a plugin make Unix sockets and no others. It also closes [what it closes on a PC](plugins.md#the-launcher-on-linux), and the shared memory, semaphores and message queues of System V and the message queues of POSIX, which the containers of a Pod share.
+  - **Landlock** lets it read the image's `/usr`, `/bin`, `/sbin`, `/lib*` and `/etc`, its own program, `/proc` and the CA of its gateway, use `/tmp` and the folders of its spec, and nothing else. `/dev/shm`, which the containers of a Pod share, is closed. It reaches abstract sockets and signals only processes of its own.
+  - On a node without all of this the plugin does not start, and the reason says what is missing.
 - All that a plugin needs goes through its mounted sockets. The launcher holds the Pod's identity and gives each plugin container its own socket, on a volume that no other container mounts. What a plugin may reach is decided by its socket, and one that goes to the gateway by the network instead is refused.
 - A plugin that needs an IP network inside its own box cannot run in a cluster in v0.1.0.
-- None of this is tested. Until its cluster tests in [step 3](order.md#the-steps) pass ([adam#4](https://github.com/garamsh/adam/issues/4)), isolation between plugins is claimed for a PC only.
+- The node's side provides the gateway's socket, and the wrapper is told where it is. A box that names hosts does not start without one.
+- `make test-cluster` tries in one Pod that a plugin reaches nothing of another. It passes in a small cluster made for the test, which CI makes too, and has not run in one that is in use. Until it passes there, in [step 3](order.md#the-steps) ([adam#4](https://github.com/garamsh/adam/issues/4)), isolation between plugins is claimed for a PC only.
 
 ### What a plugin's box holds
 

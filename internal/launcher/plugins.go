@@ -30,8 +30,8 @@ const (
 	// lateKill is how long after a SIGKILL inside a box the launcher ends the box itself. The supervisor
 	// has that time to bring the output and the end to the disk.
 	lateKill = 5 * time.Second
-	// maxKey is the most bytes of a model API's key. It fits in a pipe that nobody reads.
-	maxKey = 4096
+	// MaxKey is the most bytes of a model API's key. It fits in a pipe that nobody reads.
+	MaxKey = 4096
 	// commandsDoor names the one door of all command boxes, which hold the same.
 	commandsDoor = "commands"
 	// startFile and socketsFile end the names of what the next launcher has to know of a plugin.
@@ -150,7 +150,7 @@ func (l *service) StartPlugin(ctx context.Context, start *launcherv1alpha1.Start
 	l.pluginsMu.Unlock()
 	command := append([]string{start.GetProgram().GetPath()}, start.GetProgram().GetArguments()...)
 	err = l.config.Maker.Start(p.record, box.Spec{
-		Mounts: m.list, Command: command, Environment: pluginEnvironment(start.GetBox()), Directory: "/tmp",
+		Mounts: m.list, Command: command, Environment: PluginEnvironment(start.GetBox(), caTarget), Directory: "/tmp",
 		StartWithin: startWithin, Inherit: inherit, Held: held,
 		MaxMemory: start.GetBox().GetMaxMemoryBytes(), CPUWeight: start.GetBox().GetCpuWeight(),
 	}, sync1(p.started), func() { l.pluginGone(p) })
@@ -202,7 +202,7 @@ func (l *service) awaitStart(p *plugin) error {
 // checkStart refuses what can be refused before anything is touched.
 func (l *service) checkStart(start *launcherv1alpha1.StartPlugin, sockets []*os.File) error {
 	switch name := start.GetPlugin(); {
-	case !pluginName.MatchString(name) || name == "core" || name == "launcher" || name == "host":
+	case !IsPluginName(name):
 		return fmt.Errorf("%q is not the name of a plugin", name)
 	case !instanceName.MatchString(start.GetInstance()) || strings.HasSuffix(start.GetInstance(), startFile) || strings.HasSuffix(start.GetInstance(), socketsFile):
 		return fmt.Errorf("%q does not name a start", start.GetInstance())
@@ -218,8 +218,8 @@ func (l *service) checkStart(start *launcherv1alpha1.StartPlugin, sockets []*os.
 		if !ok {
 			return fmt.Errorf("the launcher was not given the key %s", key)
 		}
-		if len(value) == 0 || len(value) > maxKey {
-			return fmt.Errorf("the key %s has %d bytes, not 1 to %d", key, len(value), maxKey)
+		if len(value) == 0 || len(value) > MaxKey {
+			return fmt.Errorf("the key %s has %d bytes, not 1 to %d", key, len(value), MaxKey)
 		}
 	}
 	if rules := start.GetCommandBox(); rules != nil {
@@ -288,7 +288,7 @@ func (l *service) pluginMounts(p *plugin, opening *Opening) (_ *mounts, err erro
 		if err != nil {
 			return nil, fmt.Errorf("a socket for the box: %w", err)
 		}
-		if err := m.addSource(socketsTarget+"/"+s.GetName(), s.GetSource(), f, false); err != nil {
+		if err := m.addSource(SocketsTarget+"/"+s.GetName(), s.GetSource(), f, false); err != nil {
 			return nil, err
 		}
 		info, err := f.Stat()
@@ -352,43 +352,62 @@ func (l *service) pluginFiles(start *launcherv1alpha1.StartPlugin, sockets []*os
 	}
 	own = append(own, log)
 
+	var gateway, boxes string
+	if opening != nil {
+		gateway = gatewayTarget + "/" + opening.Socket
+	}
+	if start.GetCommandBox() != nil {
+		boxes = boxesTarget + "/" + BoxesSocket
+	}
+	info, err := InfoFile(start, gateway, boxes)
+	if err != nil {
+		return nil, nil, err
+	}
+	own = append(own, info)
+	key, err := KeyPipe(l.config.Secrets[start.GetKey()])
+	if err != nil {
+		return nil, nil, err
+	}
+	own = append(own, key)
+	return []*os.File{null, log, log, sockets[0], sockets[1], info, key}, done, nil
+}
+
+// InfoFile is what a plugin is told, with the endpoints of its box. gateway and boxes are empty where
+// it has none.
+func InfoFile(start *launcherv1alpha1.StartPlugin, gateway, boxes string) (*os.File, error) {
 	info := &pluginv1alpha1.StartInfo{}
 	if start.GetInfo() != nil {
 		info = proto.CloneOf(start.GetInfo())
 	}
 	info.Endpoints = nil
 	for _, s := range start.GetBox().GetSockets() {
-		info.Endpoints = append(info.Endpoints, &pluginv1alpha1.Endpoint{Name: s.GetName(), Path: socketsTarget + "/" + s.GetName()})
+		info.Endpoints = append(info.Endpoints, &pluginv1alpha1.Endpoint{Name: s.GetName(), Path: SocketsTarget + "/" + s.GetName()})
 	}
-	if opening != nil {
-		info.Endpoints = append(info.Endpoints, &pluginv1alpha1.Endpoint{Name: "gateway", Path: gatewayTarget + "/" + opening.Socket})
+	if gateway != "" {
+		info.Endpoints = append(info.Endpoints, &pluginv1alpha1.Endpoint{Name: "gateway", Path: gateway})
 	}
-	if start.GetCommandBox() != nil {
-		info.Endpoints = append(info.Endpoints, &pluginv1alpha1.Endpoint{Name: "boxes", Path: boxesTarget + "/" + BoxesSocket})
+	if boxes != "" {
+		info.Endpoints = append(info.Endpoints, &pluginv1alpha1.Endpoint{Name: "boxes", Path: boxes})
 	}
 	content, err := proto.Marshal(info)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	told, err := box.Memory(content)
-	if err != nil {
-		return nil, nil, err
-	}
-	own = append(own, told)
-	// A pipe: when the brain has read the key, nobody can read it again. A plugin without a key has it
-	// too, empty, so that it never takes another file of its own with this number for a key.
+	return box.Memory(content)
+}
+
+// KeyPipe hands a key over: when the brain has read it, nobody can read it again. A plugin without a key
+// has a pipe too, an empty one, so that it never takes another file of its own with this number for a key.
+func KeyPipe(key []byte) (*os.File, error) {
 	from, to, err := os.Pipe()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	own = append(own, from)
-	if start.GetKey() != "" {
-		_, err = to.Write(l.config.Secrets[start.GetKey()])
+	_, err = to.Write(key)
+	if err := errors.Join(err, to.Close()); err != nil {
+		return nil, fmt.Errorf("hand the key over: %w", errors.Join(err, from.Close()))
 	}
-	if err = errors.Join(err, to.Close()); err != nil {
-		return nil, nil, fmt.Errorf("hand the key over: %w", err)
-	}
-	return []*os.File{null, log, log, sockets[0], sockets[1], told, from}, done, nil
+	return from, nil
 }
 
 func (l *service) forgetPlugin(p *plugin) {

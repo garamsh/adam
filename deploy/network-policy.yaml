@@ -1,0 +1,11 @@
+# The Pods of bodies reach no network and nobody reaches them. All that a plugin needs comes through its
+# sockets. Whoever talks to a body over the network (adam-core --listen) is let in by a rule of the host's.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: adam-example
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: adam
+  policyTypes: [Ingress, Egress]

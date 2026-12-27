@@ -1,0 +1,96 @@
+# One body in a cluster: the core, the launcher and a container for each plugin, here a brain. The host
+# makes such a Pod from the body's spec (docs/architecture/plugins.md, "How a body is started").
+#
+# What keeps the plugins apart, and so has to stay:
+#   - no container but the launcher's mounts the folder of another plugin's wrapper, and none but the core's
+#     and the launcher's the folder of the body
+#   - the key of a plugin is a volume of its container alone
+#   - every container runs as a user without rights, and the node has Linux 6.12 or later with Landlock
+#   - the Pod reaches no network (network-policy.yaml)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: adam-example
+  labels:
+    app.kubernetes.io/name: adam
+spec:
+  # A changed set of plugins is a new Pod.
+  restartPolicy: Always
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  # With one namespace of processes the wrapper would not be the first of its container, and would not start.
+  shareProcessNamespace: false
+  terminationGracePeriodSeconds: 30
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: core
+      # In use, name it by digest: no program in it is looked at again.
+      image: registry.garam.sh/adam:v0.1.0
+      command: [/usr/libexec/adam/adam-core, --dir, /var/lib/adam]
+      securityContext: &closed
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      volumeMounts:
+        - name: body
+          mountPath: /var/lib/adam
+    - name: launcher
+      image: registry.garam.sh/adam:v0.1.0
+      command: [/usr/libexec/adam/adam-launcher, --dir, /var/lib/adam, --wrappers, /run/adam/wrappers]
+      securityContext: *closed
+      volumeMounts:
+        - name: body
+          mountPath: /var/lib/adam
+        # One for each plugin, under its name.
+        - name: brain-wrapper
+          mountPath: /run/adam/wrappers/brain
+    - name: brain
+      image: registry.garam.sh/adam:v0.1.0
+      command:
+        - /usr/libexec/adam/adam-wrapper
+        - --plugin=brain
+        - --socket=/run/adam/launcher/launcher.sock
+        - --key=model=/run/adam/keys/model
+        - --gateway=/run/adam/gateway/gateway.sock
+      securityContext: *closed
+      # The limits of the spec's box are those of the container.
+      resources:
+        limits:
+          memory: 256Mi
+      volumeMounts:
+        - name: brain-wrapper
+          mountPath: /run/adam/launcher
+        - name: brain-tmp
+          mountPath: /tmp
+        - name: brain-key
+          mountPath: /run/adam/keys
+          readOnly: true
+        - name: brain-gateway
+          mountPath: /run/adam/gateway
+          readOnly: true
+  volumes:
+    # What the body keeps. In use, a volume that stays.
+    - name: body
+      emptyDir: {}
+    - name: brain-wrapper
+      emptyDir: {}
+    - name: brain-tmp
+      emptyDir: {}
+    - name: brain-key
+      secret:
+        secretName: adam-example-model-key
+        items:
+          - key: key
+            path: model
+    # The folder in which the node's gateway has the socket of this one box.
+    - name: brain-gateway
+      hostPath:
+        path: /run/adam-example/brain
+        type: Directory

@@ -65,9 +65,8 @@ jobs:
             || { echo "$TAG is not v0.1.0, v0.1.0-dev.1 or v0.1.0-rc.1" >&2; exit 1; }
           if [ "$PUBLISH" = true ]; then
             test "$TYPE" = tag || { echo "started on a $TYPE, not on a tag" >&2; exit 1; }
-            # A release has to have packages signed with the project's OpenPGP key and adam-wrapper in its image,
-            # and nothing here makes either yet.
-            case "$TAG" in *-*) ;; *) echo "$TAG is a release: its packages would not be signed, and its image has no adam-wrapper" >&2; exit 1 ;; esac
+            # A release has to have packages signed with the project's OpenPGP key, and nothing here does that yet.
+            case "$TAG" in *-*) ;; *) echo "$TAG is a release: its packages would not be signed" >&2; exit 1 ;; esac
           fi
       # docs/convention/ci.md: only a commit that the whole set passed on is released.
       - name: Check that the whole set passed on dev

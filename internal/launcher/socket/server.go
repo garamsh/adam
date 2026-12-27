@@ -26,28 +26,37 @@ type Server struct {
 	// met is told of the process at the other end of each connection of the core. It may be nil.
 	met func(pid int)
 
-	core, boxes *net.UnixListener
+	core *net.UnixListener
+	// boxes is nil where no box of commands is opened.
+	boxes *net.UnixListener
 
 	mu sync.Mutex
 	// atCore and atBoxes are the present connections. A new one takes the place of the one before.
 	atCore, atBoxes *peer
 }
 
-// Listen opens the socket for the core and the one for the connection that may open boxes.
+// Listen opens the socket for the core and the one for the connection that may open boxes. boxesPath is
+// empty where no box of commands is opened.
 func Listen(service launcher.Service, corePath, boxesPath string, met func(pid int), log *slog.Logger) (*Server, error) {
-	boxes, err := listen(boxesPath)
-	if err != nil {
-		return nil, err
+	s := &Server{service: service, log: log, met: met}
+	var err error
+	if boxesPath != "" {
+		if s.boxes, err = ListenAt(boxesPath); err != nil {
+			return nil, err
+		}
 	}
 	// The last, since who waits for the launcher waits for this one.
-	core, err := listen(corePath)
-	if err != nil {
-		return nil, errors.Join(err, boxes.Close())
+	if s.core, err = ListenAt(corePath); err != nil {
+		if s.boxes != nil {
+			err = errors.Join(err, s.boxes.Close())
+		}
+		return nil, err
 	}
-	return &Server{service: service, log: log, met: met, core: core, boxes: boxes}, nil
+	return s, nil
 }
 
-func listen(path string) (*net.UnixListener, error) {
+// ListenAt opens a socket that only this user connects to, in place of the one that is there.
+func ListenAt(path string) (*net.UnixListener, error) {
 	// Longer ones do not fit in the address of a Unix socket on macOS.
 	if len(path) > 103 {
 		return nil, fmt.Errorf("the path of a socket has at most 103 bytes: %s", path)
@@ -71,7 +80,9 @@ func (s *Server) Serve(ctx context.Context) error {
 	s.service.Tell(s)
 	stop := context.AfterFunc(ctx, func() {
 		_ = s.core.Close()
-		_ = s.boxes.Close()
+		if s.boxes != nil {
+			_ = s.boxes.Close()
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		for _, p := range []*peer{s.atCore, s.atBoxes} {
@@ -83,7 +94,13 @@ func (s *Server) Serve(ctx context.Context) error {
 	defer stop()
 	failed := make(chan error, 2)
 	go func() { failed <- s.accept(s.core, &s.atCore, func(p *peer) { s.serveCore(ctx, p) }) }()
-	go func() { failed <- s.accept(s.boxes, &s.atBoxes, s.serveBoxes) }()
+	go func() {
+		if s.boxes == nil {
+			failed <- nil
+			return
+		}
+		failed <- s.accept(s.boxes, &s.atBoxes, s.serveBoxes)
+	}()
 	err := errors.Join(<-failed, <-failed)
 	if ctx.Err() != nil {
 		return nil
