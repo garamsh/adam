@@ -594,6 +594,39 @@ func TestLauncher_WhatRunsOutlivesItsEnd(t *testing.T) {
 	assert.Empty(t, core.plugins())
 }
 
+func TestLauncher_ComesUpAgainBesideWhatADeadOneLeft(t *testing.T) {
+	t.Parallel()
+	b := newBody(t)
+	path, err := binary()
+	require.NoError(t, err)
+	real := os.Getenv("ADAM_SLUICE")
+	require.NotEmpty(t, real, "ADAM_SLUICE is the path of a sluice, which make fetch-sluice brings")
+	at := t.TempDir()
+	b.program = filepath.Join(at, "adam-launcher")
+	require.NoError(t, os.Link(path, b.program))
+	require.NoError(t, os.Symlink(real, filepath.Join(at, "sluice")))
+	b.start()
+	core := b.core()
+	m, files := core.hands("first")
+	m.GetStartPlugin().GetCommandBox().Hosts = []string{"code.invalid:443"}
+	answer := core.ask(m, files...)
+	require.NotNil(t, answer.GetPluginStarted(), "%v", answer)
+	boxes, name := b.boxes(), &launcherv1alpha1.BoxName{RepeatKey: "long", Sending: 1}
+	require.NotNil(t, boxes.ask(opening(name, "sleep 600")).GetBoxOpened())
+	require.Eventually(t, func() bool {
+		list := boxes.list()
+		return len(list) == 1 && list[0].GetRunning() != nil
+	}, patience, 5*time.Millisecond)
+
+	b.kill()
+	conn, err := net.Dial("unix", filepath.Join(b.folder, "sluice", "control.sock"))
+	require.NoError(t, err, "the control: its sluice is left")
+	require.NoError(t, conn.Close())
+	b.start()
+	require.Len(t, b.core().plugins(), 1)
+	assert.NotNil(t, b.boxes().look(name).GetRunning(), "%s", b.said())
+}
+
 // parent has the launcher started with the reading end of a pipe, and returns the writing end.
 func (b *body) parent() *os.File {
 	from, to, err := os.Pipe()

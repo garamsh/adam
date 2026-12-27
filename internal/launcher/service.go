@@ -19,6 +19,9 @@ import (
 // lookEvery is how often the logs and the sockets of the specs are looked at.
 const lookEvery = 5 * time.Second
 
+// lockPatience is how long a new launcher waits for the lock of the one before.
+const lockPatience = 2 * time.Second
+
 // Service is what the launcher does for the core and for the connection that may open boxes.
 type Service interface {
 	// Tell has events told to e from now on, beginning with the ends of plugins nobody was told of.
@@ -146,7 +149,7 @@ func NewService(ctx context.Context, config Config) (Service, error) {
 		return nil, err
 	}
 	fail := func(err error) (Service, error) { return nil, errors.Join(err, l.lock.Close()) }
-	if err := unix.Flock(int(l.lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+	if err := takeLock(ctx, l.lock); err != nil {
 		return fail(fmt.Errorf("another launcher runs for %s: %w", config.Folder, err))
 	}
 	if l.mark, err = l.ownMark(); err != nil {
@@ -163,6 +166,24 @@ func NewService(ctx context.Context, config Config) (Service, error) {
 	}
 	l.stopped.Go(l.look)
 	return l, nil
+}
+
+// takeLock waits a while for a lock that stays after its launcher: a process that the launcher was
+// starting when it ended holds every open file of the launcher until it becomes its program.
+func takeLock(ctx context.Context, lock *os.File) error {
+	ctx, cancel := context.WithTimeout(ctx, lockPatience)
+	defer cancel()
+	for {
+		err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EINTR) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
 }
 
 // look does what is done from time to time.

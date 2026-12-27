@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/garamsh/adam/internal/launcher"
@@ -203,6 +204,21 @@ func TestBoxes_AForgottenActionIsNotRunAgain(t *testing.T) {
 		_, err = b.OpenBox(opening(named("done", n), ranScript))
 		require.ErrorIs(t, err, launcher.ErrBoxExists)
 	}
+}
+
+func TestNewService_WaitsForWhatTheLastOneWasStarting(t *testing.T) {
+	t.Parallel()
+	b := newBody(t)
+	b.shut()
+	// As a process holds it that was to become a program when its launcher ended.
+	held, err := os.Open(filepath.Join(b.folder, "launcher", "lock"))
+	require.NoError(t, err)
+	defer held.Close()
+	require.NoError(t, unix.Flock(int(held.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+	freed := make(chan error, 1)
+	time.AfterFunc(100*time.Millisecond, func() { freed <- unix.Flock(int(held.Fd()), unix.LOCK_UN) })
+	b.open()
+	require.NoError(t, <-freed)
 }
 
 func TestNewService_IsRefused(t *testing.T) {
