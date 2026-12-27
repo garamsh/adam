@@ -1,0 +1,220 @@
+package tools_test
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/garamsh/adam/internal/tools"
+	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
+	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	toolsv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/tools/v1alpha1"
+	"github.com/garamsh/adam/pkg/sdk/plugin"
+	"github.com/garamsh/adam/pkg/sdk/receive"
+)
+
+// What the suite of adam-conformance does not look at: the reach of the server, a unit that was taken
+// out, a sending that comes twice and what is asked of an open one.
+
+type fakeCore struct {
+	events chan *plugin.Event
+	// What the connection told the core, in order.
+	told chan any
+}
+
+func (f *fakeCore) Next(ctx context.Context) (*plugin.Event, error) {
+	select {
+	case event := <-f.events:
+		return event, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (f *fakeCore) Send(m *pluginv1alpha1.PluginToCore) error     { f.told <- m.GetMessage(); return nil }
+func (f *fakeCore) Report(r *pluginv1alpha1.ActionReport) error   { f.told <- r; return nil }
+func (f *fakeCore) Register(u *pluginv1alpha1.RegisterUnit) error { f.told <- u; return nil }
+func (f *fakeCore) HaltDone(epoch uint64) error                   { f.told <- epoch; return nil }
+func (f *fakeCore) Kind(name string) *corev1alpha1.KindVersion {
+	return &corev1alpha1.KindVersion{Name: name}
+}
+func (f *fakeCore) NowNs() int64 { return 1 }
+
+func (f *fakeCore) say(message *pluginv1alpha1.CoreToPlugin) {
+	f.events <- &plugin.Event{Message: message}
+}
+
+// next returns what the connection told the core next, which has to be a T.
+func next[T any](t *testing.T, core *fakeCore) T {
+	t.Helper()
+	select {
+	case told := <-core.told:
+		message, ok := told.(T)
+		require.True(t, ok, "it told %T %v", told, told)
+		return message
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "it told nothing")
+	}
+	var none T
+	return none
+}
+
+// heldService reports what the test hands it, and its calls end when they are broken off.
+type heldService struct {
+	updates chan tools.Update
+	calls   chan string
+}
+
+func (s *heldService) Watch(ctx context.Context, report func(tools.Update)) {
+	for {
+		select {
+		case update := <-s.updates:
+			report(update)
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+func (s *heldService) Call(ctx context.Context, call *toolsv1alpha1.Call) *corev1alpha1.End {
+	s.calls <- call.GetTool()
+	<-ctx.Done()
+	return &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_UNCERTAIN, Message: context.Cause(ctx).Error()}
+}
+
+func serve(t *testing.T) (*fakeCore, *heldService) {
+	t.Helper()
+	core := &fakeCore{events: make(chan *plugin.Event), told: make(chan any, 16)}
+	service := &heldService{updates: make(chan tools.Update), calls: make(chan string, 16)}
+	ctx, cancel := context.WithCancel(t.Context())
+	served := make(chan error)
+	go func() {
+		served <- tools.Serve(ctx, core, tools.Unit{Name: "notes"}, service, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}()
+	t.Cleanup(func() {
+		cancel()
+		assert.ErrorIs(t, <-served, context.Canceled)
+	})
+	return core, service
+}
+
+var atServer = tools.Update{Reachable: true, Server: "fake 1", List: &toolsv1alpha1.ToolList{Tools: []*toolsv1alpha1.Tool{{Name: "echo"}}}}
+
+func registered(number uint64) *pluginv1alpha1.CoreToPlugin {
+	return &pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_UnitRegistered{
+		UnitRegistered: &pluginv1alpha1.UnitRegistered{Unit: "notes", DeviceNumbers: []uint64{number}},
+	}}
+}
+
+// list returns the names in the list that the connection sends next, and the device it is of.
+func list(t *testing.T, core *fakeCore) (uint64, []string) {
+	t.Helper()
+	event := next[*pluginv1alpha1.PluginToCore_StreamPiece](t, core).StreamPiece.GetEvent()
+	sent := &toolsv1alpha1.ToolList{}
+	require.NoError(t, proto.Unmarshal(event.GetData(), sent))
+	var names []string
+	for _, tool := range sent.GetTools() {
+		names = append(names, tool.GetName())
+	}
+	return event.GetDeviceNumber(), names
+}
+
+func TestTheUnitFollowsTheReachOfItsServer(t *testing.T) {
+	core, service := serve(t)
+	// A server that was never reached is not registered.
+	service.updates <- tools.Update{}
+	service.updates <- atServer
+
+	unit := next[*pluginv1alpha1.RegisterUnit](t, core)
+	require.Len(t, unit.GetDevices(), 1)
+	assert.Equal(t, "notes.tools", unit.GetDevices()[0].GetName())
+	assert.Equal(t, pluginv1alpha1.Reach_REACH_ELSEWHERE, unit.GetReach())
+	values := &toolsv1alpha1.Values{}
+	require.NoError(t, proto.Unmarshal(unit.GetDevices()[0].GetValues(), values))
+	assert.Equal(t, "fake 1", values.GetServer())
+	assert.Equal(t, uint64(120_000), values.GetCallTimeoutMs())
+
+	core.say(registered(7))
+	number, names := list(t, core)
+	assert.Equal(t, uint64(7), number)
+	assert.Equal(t, []string{"echo"}, names)
+
+	service.updates <- tools.Update{}
+	assert.False(t, next[*pluginv1alpha1.PluginToCore_UnitReach](t, core).UnitReach.GetReachable())
+	service.updates <- atServer
+	assert.True(t, next[*pluginv1alpha1.PluginToCore_UnitReach](t, core).UnitReach.GetReachable())
+	list(t, core)
+
+	core.say(&pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_UnitTakenOut{
+		UnitTakenOut: &pluginv1alpha1.UnitTakenOut{Unit: "notes"},
+	}})
+	next[*pluginv1alpha1.RegisterUnit](t, core)
+	core.say(registered(8))
+	number, _ = list(t, core)
+	assert.Equal(t, uint64(8), number)
+}
+
+func TestASendingIsCarriedOutOnce(t *testing.T) {
+	core, service := serve(t)
+	arguments, err := proto.Marshal(&toolsv1alpha1.Call{Tool: "echo", Arguments: "{}"})
+	require.NoError(t, err)
+	act := &plugin.Event{Action: &receive.Action{RepeatKey: "a", Sending: 1, Arguments: arguments}}
+	ask := func() *pluginv1alpha1.OpenAnswer {
+		core.say(&pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_AskOpen{
+			AskOpen: &pluginv1alpha1.AskOpen{Unit: "notes", Sendings: []*pluginv1alpha1.OpenSending{{RepeatKey: "a", Sending: 1}}},
+		}})
+		return next[*pluginv1alpha1.PluginToCore_OpenAnswer](t, core).OpenAnswer
+	}
+	assert.NotNil(t, ask().GetUnknown(), "before it came")
+
+	core.events <- act
+	core.events <- act
+	assert.NotNil(t, ask().GetRunning(), "while it runs")
+	core.say(&pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_CancelSending{
+		CancelSending: &pluginv1alpha1.CancelSending{Unit: "notes", RepeatKey: "a", Sending: 1, Halt: true},
+	}})
+	end := next[*pluginv1alpha1.ActionReport](t, core).GetEnded()
+	assert.Equal(t, tools.ErrHalted.Error(), end.GetMessage())
+	assert.Equal(t, core.NowNs(), end.GetEndedNs())
+
+	// It is over, and still not carried out again.
+	core.events <- act
+	assert.NotNil(t, ask().GetUnknown(), "after its end")
+	assert.Len(t, service.calls, 1)
+
+	core.say(&pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_ForgetActions{
+		ForgetActions: &pluginv1alpha1.ForgetActions{Unit: "notes", RepeatKeys: []string{"a"}},
+	}})
+	forgotten := next[*pluginv1alpha1.PluginToCore_ActionsForgotten](t, core).ActionsForgotten
+	assert.Equal(t, []string{"a"}, forgotten.GetRepeatKeys())
+}
+
+func TestAReleaseIsAnsweredAndLetsACallRun(t *testing.T) {
+	core, service := serve(t)
+	arguments, err := proto.Marshal(&toolsv1alpha1.Call{Tool: "echo", Arguments: "{}"})
+	require.NoError(t, err)
+	core.events <- &plugin.Event{Action: &receive.Action{RepeatKey: "a", Sending: 1, Arguments: arguments}}
+	<-service.calls
+
+	core.events <- &plugin.Event{Release: &pluginv1alpha1.Release{Epoch: 3}}
+	assert.Equal(t, uint64(3), next[uint64](t, core))
+	// A halt ends it, so it ran until then.
+	core.events <- &plugin.Event{Halt: &pluginv1alpha1.Halt{Epoch: 4}}
+	var halted, done bool
+	for range 2 {
+		switch told := (<-core.told).(type) {
+		case uint64:
+			done = told == 4
+		case *pluginv1alpha1.ActionReport:
+			halted = told.GetEnded().GetMessage() == tools.ErrHalted.Error()
+		}
+	}
+	assert.True(t, halted, "the call was ended by the halt")
+	assert.True(t, done, "the halt was answered")
+}
