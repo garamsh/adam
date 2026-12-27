@@ -9,7 +9,14 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from runner.adam import WATCH, Adam, Settings, spec_of
+from runner.adam import (
+    READY_LOOKS,
+    WATCH,
+    Adam,
+    Settings,
+    spec_of,
+    task_container,
+)
 from runner.claude_code import environment_of
 from runner.prices import HAIKU_5_5
 
@@ -57,15 +64,25 @@ class ReadyTest(unittest.IsolatedAsyncioTestCase):
     async def test_it_waits_until_every_plugin_runs(self) -> None:
         spec = {"plugins": [{"name": "llm"}, {"name": "desk"}]}
         body = mock.Mock()
-        body.status.side_effect = [
-            [],
-            ["plugin llm: running "],
-            ["plugin llm: running ", "plugin desk: running "],
-        ]
+        both = ["plugin llm: running ", "plugin desk: running "]
+        ended = ["plugin llm: running ", "plugin desk: not running its socket closed"]
+        body.status.side_effect = [[], both, ended, *[both] * READY_LOOKS]
 
-        await Adam.ready(mock.Mock(), body, spec)
+        with mock.patch("asyncio.sleep"):
+            await Adam.ready(mock.Mock(), body, spec)
 
-        self.assertEqual(body.status.call_count, 3)
+        self.assertEqual(body.status.call_count, 3 + READY_LOOKS)
+
+
+class TaskContainerTest(unittest.TestCase):
+    def test_it_is_the_tasks_service_of_the_project_not_the_hostnames(self) -> None:
+        answers = ["run-1", "the-task"]
+        with mock.patch("runner.adam.docker", side_effect=answers) as docker:
+            found = task_container("the-sidecar")
+
+        self.assertEqual(found, ("the-task", "run-1"))
+        self.assertEqual(docker.call_args_list[0].args[1], "the-sidecar")
+        self.assertIn("label=com.docker.compose.service=main", docker.call_args.args)
 
 
 class WatchTest(unittest.TestCase):

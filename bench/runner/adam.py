@@ -40,6 +40,11 @@ NAMESPACE, SANDBOX = "bench", "task"
 DOOR_HOST = "door.adam-bench.test"
 COMPOSE = "com.docker.compose"
 READY_WITHIN = 120.0
+# A plugin that ends as soon as it has started runs for a moment too: each has to be
+# seen running this many times in a row.
+READY_LOOKS = 10
+# The name Harbor gives the service of the task's own computer.
+TASK_SERVICE = "main"
 LOOK_EVERY = 2.0
 # Far above what a run may spend: the gate holds the limit, the same for both agents.
 MOST_STEPS = 1000
@@ -158,6 +163,23 @@ def spec_of(
     return {"name": "bot", "plugins": plugins, "routes": routes}
 
 
+def task_container(hostname: str) -> tuple[str, str]:
+    """The container of the task's computer, and the compose project of its run.
+
+    The task's hostname is not its own: where Harbor holds the run's network in a
+    container beside the task, the two share that one's.
+    """
+    label = '{{index .Config.Labels "com.docker.compose.project"}}'
+    project = docker("inspect", hostname, "--format", label)
+    found = ["ps", "--quiet", "--no-trunc"]
+    found += ["--filter", f"label={COMPOSE}.project={project}"]
+    found += ["--filter", f"label={COMPOSE}.service={TASK_SERVICE}"]
+    containers = docker(*found).split()
+    if len(containers) != 1:
+        raise RuntimeError(f"{len(containers)} containers of the task in {project}")
+    return containers[0], project
+
+
 class Adam(BaseAgent):
     capabilities = AgentCapabilities(mcp_servers=True)
 
@@ -194,14 +216,10 @@ class Adam(BaseAgent):
         await self.script(environment, PREPARE, WORK=work)
 
     def targets(
-        self, container: str, servers: Sequence[MCPServerConfig], door: int
+        self, project: str, servers: Sequence[MCPServerConfig], door: int
     ) -> dict[str, Target]:
         """The door, and each tool server of the task by the words that reach it."""
         targets: dict[str, Target] = {"door": door}
-        if not servers:
-            return targets
-        label = '{{index .Config.Labels "com.docker.compose.project"}}'
-        project = docker("inspect", container, "--format", label)
         for server in servers:
             url = urlsplit(server.url or "")
             found = ["ps", "--quiet", "--filter", f"label={COMPOSE}.project={project}"]
@@ -217,9 +235,12 @@ class Adam(BaseAgent):
         """Waits until every plugin of the spec runs: a body answers before that."""
         wanted = [f"plugin {plugin['name']}: running" for plugin in spec["plugins"]]
         until = time.monotonic() + READY_WITHIN
+        seen = 0
         while True:
             lines = await asyncio.to_thread(body.status)
-            if all(any(x.startswith(w) for x in lines) for w in wanted):
+            running = all(any(x.startswith(w) for x in lines) for w in wanted)
+            seen = seen + 1 if running else 0
+            if seen >= READY_LOOKS:
                 return
             if not body.running() or time.monotonic() > until:
                 said = [x for x in lines if x.startswith("plugin ")]
@@ -292,7 +313,8 @@ class Adam(BaseAgent):
         context.metadata = {
             "computer": await self.script(environment, CONDITIONS, USER)
         }
-        container = await self.script(environment, "cat /etc/hostname")
+        hostname = await self.script(environment, "cat /etc/hostname")
+        container, project = await asyncio.to_thread(task_container, hostname)
         # Short, as the paths of the body's sockets have to be.
         home = Path(tempfile.mkdtemp(prefix="adam-", dir="/tmp"))
         try:
@@ -303,7 +325,7 @@ class Adam(BaseAgent):
             door = Door(docker_computer(container, USER), NAMESPACE, SANDBOX, token)
             server = DoorServer(door)
             try:
-                targets = self.targets(container, self.mcp_servers, server.server_port)
+                targets = self.targets(project, self.mcp_servers, server.server_port)
                 name = f"adam-bench-relay-{secrets.token_hex(6)}"
                 with Relay(name, settings.label, targets) as relay:
                     certificate, key = home / "door.pem", home / "door.key"
