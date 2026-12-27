@@ -11,7 +11,7 @@ import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NewType
+from typing import NewType, Protocol
 
 from runner import RunnerError, lines
 from runner.prices import NOTHING, Usd
@@ -23,6 +23,14 @@ RunName = NewType("RunName", str)
 class Spent:
     cost_usd: Usd = NOTHING
     calls: int = 0
+
+
+class Spending(Protocol):
+    """What has been spent, asked of the ledger or of the gate that holds it."""
+
+    def spent(self, run: RunName) -> Spent: ...
+
+    def total(self) -> Usd: ...
 
 
 class Ledger:

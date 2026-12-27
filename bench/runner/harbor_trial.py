@@ -9,14 +9,16 @@ import os
 import shutil
 import subprocess
 import tomllib
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Protocol
 from urllib.parse import urlsplit
 
 from judge.records import Agent
 from judge.rule import Kind
-from runner import RunnerError
+from runner import RunnerError, docker_gate
 from runner.journal import run_name
 from runner.trial import AgentEnd, ComputerFailed, Finished, Job
 
@@ -94,6 +96,10 @@ def read_result(job: Path) -> Finished:
     return Finished(agent, seconds, None if reward is None else float(reward), explain)
 
 
+class Networks(Protocol):
+    def network(self, run: str) -> AbstractContextManager[str]: ...
+
+
 @dataclass(frozen=True)
 class HarborTrial:
     comparison: int
@@ -102,8 +108,12 @@ class HarborTrial:
     gate_url: str
     claude: Path
     house_rules: Path | None = None
+    # Gives each run a network of its own with the gate on it.
+    networks: Networks | None = None
 
-    def command(self, job: Job, folder: Path, name: str) -> list[str]:
+    def command(
+        self, job: Job, folder: Path, name: str, network: str | None = None
+    ) -> list[str]:
         if job.run_id.agent is not Agent.CLAUDE_CODE:
             raise ComputerFailed("Adam has no connection to a computer yet")
         settings: dict[str, object] = {
@@ -120,17 +130,35 @@ class HarborTrial:
         words += ["--jobs-dir", str(self.jobs.resolve()), "--job-name", name, "--yes"]
         # The one way out of a task without network: the way to the model.
         words += ["--allow-agent-host", str(urlsplit(self.gate_url).hostname)]
+        if network:
+            # The task's computer is on the run's network and on no other.
+            override = self.jobs.resolve() / f"{name}.network.json"
+            default = {"name": network, "external": True}
+            override.write_text(json.dumps({"networks": {"default": default}}))
+            words += ["--extra-docker-compose", str(override)]
         return [*words, "--ak", f"settings={json.dumps(settings)}"]
 
     def run(self, job: Job) -> Finished:
         name = run_name(self.comparison, job.run_id).replace("/", "-")
         self.jobs.mkdir(parents=True, exist_ok=True)
         folder = computer_of(job.folder, self.jobs / "computers" / name)
-        words = self.command(job, folder, name)
-        with (self.jobs / f"{name}.log").open("w", encoding="utf-8") as log:
-            # Harbor is a program of its own, and imports the agent from here.
-            path = os.environ | {"PYTHONPATH": str(BENCH)}
-            subprocess.run(
-                words, cwd=BENCH, env=path, stdout=log, stderr=log, check=False
-            )
+        on = self.networks.network(name) if self.networks else nullcontext()
+        with on as network:
+            words = self.command(job, folder, name, network)
+            with (self.jobs / f"{name}.log").open("w", encoding="utf-8") as log:
+                # Harbor is a program of its own, and imports the agent from here.
+                path = os.environ | {"PYTHONPATH": str(BENCH)}
+                try:
+                    subprocess.run(
+                        words,
+                        cwd=BENCH,
+                        env=path,
+                        stdout=log,
+                        stderr=log,
+                        check=False,
+                    )
+                finally:
+                    if self.networks:
+                        trials = (self.jobs / name).glob("*/")
+                        docker_gate.remove_compose(trial.name for trial in trials)
         return read_result(self.jobs / name)
