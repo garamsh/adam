@@ -25,6 +25,9 @@ pub enum Program {
     Brain,
 }
 
+/// The programs that have stop points.
+pub const PROGRAMS: [Program; 3] = [Program::Core, Program::Launcher, Program::Brain];
+
 impl Program {
     /// Where the program keeps the list of its points, in the repository.
     pub fn list_file(self) -> &'static str {

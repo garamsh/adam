@@ -9,10 +9,13 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-rustix = { version = "1.1", features = ["process"] }
+rustix = { version = "1.1", features = ["fs", "process"] }
 adam-contract = { version = "0.0.0", path = "../adam-contract" }
 tokio = { version = "1.53", features = ["macros", "net", "rt-multi-thread", "time"] }
 tonic = "0.14.11"
+
+[dev-dependencies]
+tokio = { version = "1.53", features = ["test-util"] }
 
 [features]
 # The rows of S2, which need a MICA computer and are run by hand.

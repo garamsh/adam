@@ -1,6 +1,7 @@
 //! The server of the fake model. What it answers is `model::reply`; the wire form it speaks is that
 //! of the brain's provider, which the brain plugin chooses, so it is not written yet.
 
+use crate::model::{Call, Outcome};
 use crate::needs::Missing;
 
 /// What the fake model lacks.
@@ -24,6 +25,8 @@ pub struct FakeModel {
     address: String,
     requests: Vec<String>,
     failing: Option<ApiFailure>,
+    exchanges: Vec<(Call, Option<Outcome>)>,
+    failed: usize,
 }
 
 impl FakeModel {
@@ -40,6 +43,16 @@ impl FakeModel {
     /// The requests it was sent, in order, without what differs between two runs.
     pub fn requests(&self) -> &[String] {
         &self.requests
+    }
+
+    /// Every call it asked for, with what a later request said came of it.
+    pub fn exchanges(&self) -> &[(Call, Option<Outcome>)] {
+        &self.exchanges
+    }
+
+    /// How many requests it answered with a failure.
+    pub fn failed_requests(&self) -> usize {
+        self.failed
     }
 
     /// Answers every request with `failure` until it is told `None`.

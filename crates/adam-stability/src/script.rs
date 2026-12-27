@@ -14,6 +14,11 @@ pub const EDITED_FILE: &str = "edited";
 
 /// How long `run` is told to wait for a command.
 pub const RUN_WAIT_SECONDS: u32 = 2;
+/// The tasks from this number on have a command that goes on far longer than anything a row times,
+/// so that it ends by a signal and not by itself.
+pub const HELD_FROM: u32 = 1_000_000;
+/// How long such a command goes on by itself.
+pub const HELD_SECONDS: u32 = 180;
 
 /// What one input asks for: one command that adds one line, and one edit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,7 +46,9 @@ impl Task {
     /// The command that adds the line of this task. The line is the number alone, so a command
     /// that ran twice shows as a number that is there twice.
     pub fn command(&self) -> String {
-        let pause = if self.outlasts_run() {
+        let pause = if self.number >= HELD_FROM {
+            format!("sleep {HELD_SECONDS}; ")
+        } else if self.outlasts_run() {
             format!("sleep {}; ", 2 * RUN_WAIT_SECONDS)
         } else {
             String::new()
