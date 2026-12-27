@@ -1,0 +1,409 @@
+//! MICA's node API v1: the calls the connection makes and the answers it reads.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::time::Duration;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use bytes::Bytes;
+use reqwest::{Method, RequestBuilder, Response, StatusCode, Url};
+use serde::{Deserialize, Serialize};
+
+/// Where the node API is and which computer is meant.
+#[derive(Clone)]
+pub struct Endpoint {
+    /// Such as `https://node:7443`.
+    pub url: String,
+    /// The Sandbox's namespace.
+    pub namespace: String,
+    /// The Sandbox's name.
+    pub name: String,
+    /// What is sent as the bearer token. Behind sluice it is the placeholder that the spec names,
+    /// never the token.
+    pub token: String,
+    /// PEM of the authority that signed the node API's certificate, in place of the system's.
+    pub ca_pem: Option<Vec<u8>>,
+}
+
+/// Why a call gave no result.
+#[derive(Debug, thiserror::Error)]
+pub enum ApiError {
+    /// No answer: the computer cannot be reached, or the answer broke off.
+    #[error("the node API cannot be reached: {0}")]
+    Unreachable(String),
+    /// The node API refused or failed the call.
+    #[error("the node API answered {status} {name}: {detail}")]
+    Problem {
+        /// The last part of the problem's type, such as `file-not-found`.
+        name: String,
+        /// The HTTP status.
+        status: u16,
+        /// The problem's detail.
+        detail: String,
+    },
+    /// An answer that the node API's contract does not allow.
+    #[error("the node API broke its contract: {0}")]
+    Broken(String),
+}
+
+impl ApiError {
+    /// Whether the node API answered with the problem of this name.
+    pub fn is(&self, problem: &str) -> bool {
+        matches!(self, Self::Problem { name, .. } if name == problem)
+    }
+}
+
+impl From<reqwest::Error> for ApiError {
+    fn from(error: reqwest::Error) -> Self {
+        // The URL names the path of a file, which does not belong in a log.
+        let error = error.without_url();
+        let mut text = error.to_string();
+        let mut source = std::error::Error::source(&error);
+        while let Some(cause) = source {
+            text = format!("{text}: {cause}");
+            source = cause.source();
+        }
+        Self::Unreachable(text)
+    }
+}
+
+/// A command for `exec`.
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Exec {
+    /// The program and its arguments.
+    pub command: Vec<String>,
+    /// Added over the computer's environment.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
+}
+
+impl Exec {
+    /// `sh -c script` with `arguments` as `$1` and on.
+    pub fn script(script: &str, arguments: impl IntoIterator<Item = String>) -> Self {
+        let mut command = vec!["sh".to_owned(), "-c".to_owned(), script.to_owned()];
+        command.push("sh".to_owned());
+        command.extend(arguments);
+        Self {
+            command,
+            env: BTreeMap::new(),
+        }
+    }
+}
+
+/// How an exec ended.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Exit {
+    /// The exit code, or 128 plus the signal.
+    #[serde(default)]
+    pub code: i32,
+    /// Set when the command did not run to its end or some output was lost.
+    #[serde(default)]
+    pub reason: String,
+}
+
+/// One line of an exec's answer.
+#[derive(Debug)]
+pub enum ExecEvent {
+    /// Output on standard output.
+    Stdout(Vec<u8>),
+    /// Output on standard error.
+    Stderr(Vec<u8>),
+    /// The end. Nothing follows.
+    Exit(Exit),
+}
+
+#[derive(Deserialize)]
+struct Line {
+    #[serde(default)]
+    stream: String,
+    #[serde(default)]
+    data: String,
+    exit: Option<Exit>,
+}
+
+/// The answer of a running exec. The computer kills the process when it is dropped.
+#[derive(Debug)]
+pub struct ExecStream {
+    response: Response,
+    buffer: VecDeque<u8>,
+    scanned: usize,
+}
+
+impl ExecStream {
+    /// The next event. An answer that ends without an exit is [`ApiError::Unreachable`].
+    pub async fn next(&mut self) -> Result<ExecEvent, ApiError> {
+        loop {
+            if let Some(at) = self
+                .buffer
+                .iter()
+                .skip(self.scanned)
+                .position(|b| *b == b'\n')
+            {
+                let line: Vec<u8> = self.buffer.drain(..=self.scanned + at).collect();
+                self.scanned = 0;
+                return parse(&line);
+            }
+            self.scanned = self.buffer.len();
+            let Some(chunk) = self.response.chunk().await? else {
+                return Err(ApiError::Unreachable("the exec's answer broke off".into()));
+            };
+            self.buffer.extend(chunk);
+        }
+    }
+}
+
+fn parse(line: &[u8]) -> Result<ExecEvent, ApiError> {
+    let line: Line = serde_json::from_slice(line).map_err(|e| ApiError::Broken(e.to_string()))?;
+    if let Some(exit) = line.exit {
+        return Ok(ExecEvent::Exit(exit));
+    }
+    let data = STANDARD
+        .decode(line.data)
+        .map_err(|e| ApiError::Broken(e.to_string()))?;
+    match line.stream.as_str() {
+        "stdout" => Ok(ExecEvent::Stdout(data)),
+        "stderr" => Ok(ExecEvent::Stderr(data)),
+        other => Err(ApiError::Broken(format!("an output stream {other:?}"))),
+    }
+}
+
+/// What a finished exec gave.
+#[derive(Debug, Default)]
+pub struct Finished {
+    /// How it ended.
+    pub exit: Exit,
+    /// All of its standard output.
+    pub stdout: Vec<u8>,
+    /// All of its standard error.
+    pub stderr: Vec<u8>,
+}
+
+/// What a listed path is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EntryKind {
+    /// A regular file.
+    File,
+    /// A folder.
+    Directory,
+    /// A symbolic link.
+    Symlink,
+    /// Anything else.
+    #[serde(other)]
+    Other,
+}
+
+/// One entry of a listing.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Entry {
+    /// Absolute.
+    pub path: String,
+    /// What it is.
+    pub kind: EntryKind,
+    /// In bytes.
+    pub size: u64,
+}
+
+#[derive(Deserialize)]
+struct Listing {
+    #[serde(default)]
+    entries: Option<Vec<Entry>>,
+}
+
+#[derive(Deserialize)]
+struct Matches {
+    #[serde(default)]
+    matches: Option<Vec<String>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Patch<'a> {
+    base_digest: &'a str,
+    expected_digest: &'a str,
+    patch: String,
+}
+
+#[derive(Deserialize)]
+struct Problem {
+    #[serde(default, rename = "type")]
+    kind: String,
+    #[serde(default)]
+    detail: String,
+}
+
+/// The longest a call that is not an exec may take.
+const CALL_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// A client of one computer's node API.
+#[derive(Clone)]
+pub struct NodeApi {
+    client: reqwest::Client,
+    base: Url,
+    token: String,
+}
+
+impl NodeApi {
+    /// Makes no call.
+    pub fn new(endpoint: &Endpoint) -> Result<Self, ApiError> {
+        let mut base = Url::parse(&endpoint.url).map_err(|e| ApiError::Broken(e.to_string()))?;
+        base.path_segments_mut()
+            .map_err(|()| ApiError::Broken("a URL that takes no path".into()))?
+            .pop_if_empty()
+            .extend([
+                "v1",
+                "namespaces",
+                &endpoint.namespace,
+                "sandboxes",
+                &endpoint.name,
+            ]);
+        let mut client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .tcp_keepalive(Duration::from_secs(15))
+            // A redirected exec would run a second time.
+            .redirect(reqwest::redirect::Policy::none());
+        if let Some(pem) = &endpoint.ca_pem {
+            client = client.tls_certs_only([reqwest::Certificate::from_pem(pem)?]);
+        }
+        Ok(Self {
+            client: client.build()?,
+            base,
+            token: endpoint.token.clone(),
+        })
+    }
+
+    fn call(&self, method: Method, parts: &[&str], query: &[(&str, &str)]) -> RequestBuilder {
+        let mut url = self.base.clone();
+        if let Ok(mut segments) = url.path_segments_mut() {
+            segments.extend(parts);
+        }
+        self.client
+            .request(method, url)
+            .query(query)
+            .bearer_auth(&self.token)
+    }
+
+    /// Starts a command and answers when the node API has taken it.
+    pub async fn exec(&self, exec: &Exec) -> Result<ExecStream, ApiError> {
+        let request = self.call(Method::POST, &["exec"], &[]).json(exec);
+        let response = tokio::time::timeout(CALL_TIMEOUT, request.send())
+            .await
+            .map_err(|_| ApiError::Unreachable("no answer to an exec".into()))??;
+        Ok(ExecStream {
+            response: accept(response).await?,
+            buffer: VecDeque::new(),
+            scanned: 0,
+        })
+    }
+
+    /// Runs a short command to its end.
+    pub async fn run(&self, exec: &Exec) -> Result<Finished, ApiError> {
+        let all = async {
+            let mut stream = self.exec(exec).await?;
+            let mut finished = Finished::default();
+            loop {
+                match stream.next().await? {
+                    ExecEvent::Stdout(data) => finished.stdout.extend(data),
+                    ExecEvent::Stderr(data) => finished.stderr.extend(data),
+                    ExecEvent::Exit(exit) => {
+                        finished.exit = exit;
+                        return Ok(finished);
+                    }
+                }
+            }
+        };
+        tokio::time::timeout(CALL_TIMEOUT, all)
+            .await
+            .map_err(|_| ApiError::Unreachable("a short command did not end".into()))?
+    }
+
+    /// A file's bytes, given piece by piece. A large file takes long, so what is bounded is each
+    /// wait, not the whole call.
+    pub async fn read(
+        &self,
+        path: &str,
+        mut take: impl FnMut(Bytes) + Send,
+    ) -> Result<(), ApiError> {
+        let request = self.call(Method::GET, &["file"], &[("path", path)]);
+        let response = next(request.send()).await??;
+        let mut response = next(accept(response)).await??;
+        while let Some(chunk) = next(response.chunk()).await?? {
+            take(chunk);
+        }
+        Ok(())
+    }
+
+    /// Replaces or makes a file, and the folders above it, for `owner` as `uid:gid`.
+    pub async fn write(&self, path: &str, content: Bytes, owner: &str) -> Result<(), ApiError> {
+        let request = self
+            .call(Method::PUT, &["file"], &[("path", path), ("owner", owner)])
+            .header("Content-Type", "application/octet-stream")
+            .timeout(CALL_TIMEOUT)
+            .body(content);
+        accept(request.send().await?).await?;
+        Ok(())
+    }
+
+    /// Patches a file from the digest `base` to `expected`, each as `sha256:<hex>`.
+    pub async fn patch(
+        &self,
+        path: &str,
+        base: &str,
+        expected: &str,
+        unified_diff: &[u8],
+    ) -> Result<(), ApiError> {
+        let body = Patch {
+            base_digest: base,
+            expected_digest: expected,
+            patch: STANDARD.encode(unified_diff),
+        };
+        let request = self
+            .call(Method::PATCH, &["file"], &[("path", path)])
+            .timeout(CALL_TIMEOUT)
+            .json(&body);
+        accept(request.send().await?).await?;
+        Ok(())
+    }
+
+    /// The direct entries of a folder.
+    pub async fn list(&self, path: &str) -> Result<Vec<Entry>, ApiError> {
+        let request = self
+            .call(Method::GET, &["files"], &[("path", path)])
+            .timeout(CALL_TIMEOUT);
+        let listing: Listing = accept(request.send().await?).await?.json().await?;
+        Ok(listing.entries.unwrap_or_default())
+    }
+
+    /// The paths below `path` that match the glob `pattern`.
+    pub async fn search(&self, path: &str, pattern: &str) -> Result<Vec<String>, ApiError> {
+        let query = [("path", path), ("pattern", pattern)];
+        let request = self
+            .call(Method::GET, &["files", "search"], &query)
+            .timeout(CALL_TIMEOUT);
+        let found: Matches = accept(request.send().await?).await?.json().await?;
+        Ok(found.matches.unwrap_or_default())
+    }
+}
+
+async fn next<T>(part: impl Future<Output = T>) -> Result<T, ApiError> {
+    tokio::time::timeout(CALL_TIMEOUT, part)
+        .await
+        .map_err(|_| ApiError::Unreachable("an answer stopped".into()))
+}
+
+async fn accept(response: Response) -> Result<Response, ApiError> {
+    let status = response.status();
+    if status == StatusCode::OK || status == StatusCode::NO_CONTENT {
+        return Ok(response);
+    }
+    let body = response.bytes().await?;
+    let problem: Problem =
+        serde_json::from_slice(&body).map_err(|_| ApiError::Broken(format!("status {status}")))?;
+    let name = problem.kind.rsplit('/').next().unwrap_or_default();
+    Err(ApiError::Problem {
+        name: name.to_owned(),
+        status: status.as_u16(),
+        detail: problem.detail,
+    })
+}
