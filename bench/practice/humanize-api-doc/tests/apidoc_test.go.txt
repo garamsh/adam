@@ -30,6 +30,18 @@ func shape(function *ast.FuncDecl) string {
 	return function.Name.Name + list(function.Type.Params) + list(function.Type.Results)
 }
 
+// prose is every line of the document that is neither a list item nor blank.
+func prose(document string) string {
+	var kept []string
+	for line := range strings.Lines(document) {
+		text := strings.TrimSpace(line)
+		if text != "" && !strings.HasPrefix(text, "- `func ") && !strings.HasPrefix(text, "* `func ") {
+			kept = append(kept, text)
+		}
+	}
+	return strings.Join(kept, "\n")
+}
+
 func TestDocumentMatchesCode(t *testing.T) {
 	dir := os.Getenv("API_DIR")
 	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
@@ -54,6 +66,13 @@ func TestDocumentMatchesCode(t *testing.T) {
 	document, err := os.ReadFile(filepath.Join(dir, "API.md"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	stale, err := os.ReadFile("/pristine/API.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prose(string(document)) != prose(string(stale)) {
+		t.Errorf("the headings and the introduction changed")
 	}
 	var listed []string
 	for _, match := range regexp.MustCompile("(?m)^\\s*[-*] `(func [^`]+)`").FindAllStringSubmatch(string(document), -1) {
