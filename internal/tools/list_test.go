@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"runtime"
 	"strings"
 	"sync"
@@ -285,14 +286,14 @@ func (l *lockedLog) Write(p []byte) (int, error) {
 	return l.text.Write(p)
 }
 
-func TestTheLogKeepsOnlyTheStartOfWhatAServerSaid(t *testing.T) {
+func TestTheLogKeepsNoneOfWhatAServerSaidAndNoQuery(t *testing.T) {
 	f := newFake(t, "")
 	f.wrap = func(w http.ResponseWriter, r *http.Request, method string, next http.Handler) {
 		if method != "tools/list" {
 			next.ServeHTTP(w, r)
 			return
 		}
-		answer(w, rawID(r), "error", object{"code": -32603, "message": "broken " + strings.Repeat("a", 1<<20)})
+		answer(w, rawID(r), "error", object{"code": -32603, "message": "broken secret-in-the-text"})
 	}
 	log := &lockedLog{}
 
@@ -306,6 +307,25 @@ func TestTheLogKeepsOnlyTheStartOfWhatAServerSaid(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond)
 	log.mu.Lock()
 	defer log.mu.Unlock()
-	assert.Contains(t, log.text.String(), "broken aaa")
-	assert.Less(t, log.text.Len(), 8<<10)
+	assert.Contains(t, log.text.String(), "JSON-RPC error -32603")
+	assert.NotContains(t, log.text.String(), "secret")
+}
+
+func TestTheLogOfAServerThatIsNotThereKeepsNoQuery(t *testing.T) {
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	log := &lockedLog{}
+
+	j := join(t, mcp.Config{URL: gone.URL + "?key=secret-in-the-query"}, tools.Options{RetryFirst: time.Hour}, log)
+
+	assert.False(t, j.next(t).Reachable)
+	require.Eventually(t, func() bool {
+		log.mu.Lock()
+		defer log.mu.Unlock()
+		return strings.Contains(log.text.String(), "not reached")
+	}, 5*time.Second, 10*time.Millisecond)
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	assert.Contains(t, log.text.String(), "the network failed at dial")
+	assert.NotContains(t, log.text.String(), "secret")
 }

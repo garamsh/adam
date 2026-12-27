@@ -30,6 +30,11 @@ type listing struct {
 
 type listingKey struct{}
 
+var (
+	errNoPlace      = errors.New("a list was asked for without a place for it")
+	errTooManyPages = errors.New("too many pages")
+)
+
 // listed is a sending middleware for the pages of a list. The library keeps every page it was given,
 // under the cursor that the server chose, and answers from what it kept while the server says it
 // may. So a page is made stale at once, only the last page carries tools, those that have room, and
@@ -45,10 +50,10 @@ func listed(next sdk.MethodHandler) sdk.MethodHandler {
 		list, _ := ctx.Value(listingKey{}).(*listing)
 		params, _ := request.GetParams().(*sdk.ListToolsParams)
 		if list == nil || params == nil {
-			return nil, errors.New("a list was asked for without a place for it")
+			return nil, errNoPlace
 		}
 		if list.pages++; list.pages > maxPages {
-			return nil, errors.New("too many pages")
+			return nil, errTooManyPages
 		}
 		for _, tool := range page.Tools {
 			if list.more > 0 {
@@ -108,13 +113,13 @@ func convert(tool *sdk.Tool) (*toolsv1alpha1.Tool, error) {
 
 // List returns the tools in the server's order, those that have room, and how many are beyond them.
 func (s *session) List(ctx context.Context) ([]*toolsv1alpha1.Tool, int, error) {
-	list := &listing{}
-	ctx = context.WithValue(ctx, listingKey{}, list)
+	list, seen := &listing{}, &noted{}
+	ctx = context.WithValue(context.WithValue(ctx, listingKey{}, list), notedKey{}, seen)
 	params := &sdk.ListToolsParams{}
 	for {
 		page, err := s.cs.ListTools(ctx, params)
 		if err != nil {
-			return nil, 0, fmt.Errorf("list the tools: %s", said(err))
+			return nil, 0, fmt.Errorf("list the tools: %s", seen.explain(err))
 		}
 		if page.NextCursor != "" {
 			params = &sdk.ListToolsParams{Cursor: page.NextCursor}
@@ -124,7 +129,7 @@ func (s *session) List(ctx context.Context) ([]*toolsv1alpha1.Tool, int, error) 
 		for _, tool := range page.Tools {
 			converted, err := convert(tool)
 			if err != nil {
-				return nil, 0, fmt.Errorf("list the tools: %s", said(err))
+				return nil, 0, fmt.Errorf("list the tools: %s", said(err, 0))
 			}
 			found = append(found, converted)
 		}
