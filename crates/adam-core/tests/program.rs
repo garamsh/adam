@@ -15,11 +15,12 @@ use adam_contract::launcher::v1alpha1::{PluginNotStarted, core_to_launcher, laun
 use adam_contract::plugin::v1alpha1::{
     HaltDone, Pong, RequestHalt, Role, core_to_plugin, halt_to_core, plugin_to_core, start_info,
 };
+use adam_core::journal::{Journal, Options};
 use adam_sdk::session::Session;
 use command_fds::{CommandFdExt, FdMapping};
 use tokio::time::timeout;
 
-use body::{Body, Plug, WITHIN, command, hello, spec};
+use body::{Body, Launcher, Plug, WITHIN, command, hello, spec};
 
 #[tokio::test]
 async fn each_plugin_of_the_spec_is_started_with_two_sockets_and_welcomed() {
@@ -261,4 +262,142 @@ fn a_parent_fd_that_is_no_inherited_pipe_is_refused() {
             .unwrap();
         assert!(!status.success(), "{number}");
     }
+}
+
+fn halt_request() -> halt_to_core::Message {
+    halt_to_core::Message::RequestHalt(RequestHalt {
+        reason: "stop".to_owned(),
+    })
+}
+
+/// Makes the core stop itself before it writes the first halt.
+fn stop_before_the_halt_is_written(body: &Body) {
+    let file = body.folder.path().join("stop/core/stop-at");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, "halt.before 1").unwrap();
+}
+
+async fn both(body: &mut Body) -> (Launcher, Plug, Plug) {
+    body.start();
+    let mut launcher = body.launcher().await;
+    let [brain, voice] = launcher.start_both().await;
+    let (mut brain, mut voice) = (Plug::new(brain), Plug::new(voice));
+    brain.hello().await;
+    voice.hello().await;
+    (launcher, brain, voice)
+}
+
+/// No end of a plugin is asked for in this time.
+async fn nothing_ended(launcher: &mut Launcher, time: Duration) {
+    let ended = timeout(time, async {
+        loop {
+            if let (core_to_launcher::Request::EndPlugin(end), _) = launcher.next().await {
+                return end.plugin;
+            }
+        }
+    });
+    if let Ok(plugin) = ended.await {
+        panic!("`{plugin}` was ended");
+    }
+}
+
+/// Answers every ping, for as long as the socket is open.
+fn answering(mut plug: Plug) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        while let Some(message) = plug.hear().await {
+            if let core_to_plugin::Message::Ping(ping) = message {
+                let pong = Pong {
+                    number: ping.number,
+                };
+                plug.say(plugin_to_core::Message::Pong(pong)).await;
+            }
+        }
+    })
+}
+
+#[tokio::test]
+async fn a_halt_goes_out_before_the_disk_has_it_and_its_answer_after() {
+    let mut body = Body::new(&spec());
+    let (mut launcher, mut brain, mut voice) = both(&mut body).await;
+    stop_before_the_halt_is_written(&body);
+    voice.say_on_halt(halt_request()).await;
+
+    // The core stands still in front of the disk. The other one has its halt.
+    let epoch = brain.halted().await;
+    let early = timeout(Duration::from_secs(4), voice.halt.1.receive()).await;
+    assert!(early.is_err(), "answered before the halt is on the disk");
+    let done = halt_to_core::Message::HaltDone(HaltDone { epoch });
+    brain.say_on_halt(done.clone()).await;
+
+    // The time it stood still is not held against the one that answered meanwhile.
+    body.signal(nix::sys::signal::Signal::SIGCONT);
+    assert_eq!(voice.halted().await, epoch);
+    voice.say_on_halt(done).await;
+    let _brain = answering(brain);
+    let _voice = answering(voice);
+    nothing_ended(&mut launcher, Duration::from_secs(5)).await;
+}
+
+#[tokio::test]
+async fn a_core_that_stood_still_ends_no_plugin_for_it() {
+    let mut body = Body::new(&spec());
+    let (mut launcher, brain, voice) = both(&mut body).await;
+    let _brain = answering(brain);
+    let _voice = answering(voice);
+    body.signal(nix::sys::signal::Signal::SIGSTOP);
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    body.signal(nix::sys::signal::Signal::SIGCONT);
+    nothing_ended(&mut launcher, Duration::from_secs(5)).await;
+}
+
+#[tokio::test]
+async fn the_one_that_asked_gets_no_halt_that_the_disk_did_not_take() {
+    let mut body = Body::new(&spec());
+    // A journal that refuses the write of a halt, made before the core has it for itself.
+    let folder = body.folder.path().join("core");
+    drop(Journal::open(&folder, Options::default()).unwrap());
+    let journal = rusqlite::Connection::open(folder.join("journal.db")).unwrap();
+    journal
+        .execute_batch(
+            "CREATE TRIGGER no_halt BEFORE UPDATE ON body BEGIN SELECT RAISE(ABORT, 'no'); END",
+        )
+        .unwrap();
+    drop(journal);
+    let (_launcher, mut brain, mut voice) = both(&mut body).await;
+    voice.say_on_halt(halt_request()).await;
+    brain.halted().await;
+    let answer = timeout(Duration::from_secs(2), voice.halt.1.receive()).await;
+    assert!(answer.is_err(), "answered without the halt on the disk");
+}
+
+#[tokio::test]
+async fn a_word_on_the_halt_socket_before_hello_ends_the_plugin() {
+    let mut body = Body::new(&spec());
+    body.start();
+    let mut launcher = body.launcher().await;
+    let [_brain, voice] = launcher.start_both().await;
+    let mut voice = Plug::new(voice);
+    voice.say_on_halt(halt_request()).await;
+    assert_eq!(launcher.end().await.plugin, "voice");
+}
+
+#[tokio::test]
+async fn a_core_that_stops_starts_nothing_again_and_waits_ten_seconds_at_most() {
+    let mut body = Body::new(&spec());
+    let (mut launcher, brain, voice) = both(&mut body).await;
+    let asked = Instant::now();
+    body.signal(nix::sys::signal::Signal::SIGTERM);
+    let first = launcher.end().await;
+    launcher.end().await;
+    // Only one of them is ever said to be gone.
+    launcher.ended(&first.plugin, &first.instance).await;
+    let after = timeout(Duration::from_secs(3), launcher.next()).await;
+    assert!(after.is_err(), "asked for something while it stops");
+    assert!(body.exit().await.success());
+    let took = asked.elapsed();
+    assert!(
+        took >= Duration::from_secs(9) && took < Duration::from_secs(15),
+        "{took:?}"
+    );
+    drop((brain, voice));
 }

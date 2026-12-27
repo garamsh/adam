@@ -54,10 +54,22 @@ enum State {
         since_ns: i64,
         pong_ns: i64,
         ping_ns: i64,
-        halt_by_ns: Option<i64>,
+        halt: Option<Unanswered>,
     },
     /// Asked to be ended, and not ended yet.
-    Ending { instance: String },
+    Ending {
+        instance: String,
+        /// Since when it ran, if it did.
+        ran_since_ns: Option<i64>,
+    },
+}
+
+/// The halts that a plugin has yet to answer, by their epochs.
+#[derive(Clone, Copy, Debug)]
+struct Unanswered {
+    oldest: u64,
+    newest: u64,
+    by_ns: i64,
 }
 
 /// The watch over one plugin.
@@ -89,7 +101,7 @@ impl Plugin {
             State::Down { .. } => None,
             State::Starting { instance, .. }
             | State::Running { instance, .. }
-            | State::Ending { instance } => Some(instance),
+            | State::Ending { instance, .. } => Some(instance),
         }
     }
 
@@ -111,12 +123,9 @@ impl Plugin {
                 Some(Do::Start { instance })
             }
             State::Starting { since_ns, .. } if now_ns - *since_ns >= HELLO_WITHIN_NS => self.end(),
-            State::Running {
-                pong_ns,
-                halt_by_ns,
-                ..
-            } if now_ns - *pong_ns >= LOST_AFTER_NS
-                || halt_by_ns.is_some_and(|by| now_ns >= by) =>
+            State::Running { pong_ns, halt, .. }
+                if now_ns - *pong_ns >= LOST_AFTER_NS
+                    || halt.is_some_and(|halt| now_ns >= halt.by_ns) =>
             {
                 self.end()
             }
@@ -131,12 +140,16 @@ impl Plugin {
 
     /// Ends the present start: the plugin broke the contract, or one of its sockets closed.
     pub fn end(&mut self) -> Option<Do> {
-        let instance = match &self.state {
-            State::Starting { instance, .. } | State::Running { instance, .. } => instance.clone(),
+        let (instance, ran_since_ns) = match &self.state {
+            State::Starting { instance, .. } => (instance.clone(), None),
+            State::Running {
+                instance, since_ns, ..
+            } => (instance.clone(), Some(*since_ns)),
             State::Down { .. } | State::Ending { .. } => return None,
         };
         self.state = State::Ending {
             instance: instance.clone(),
+            ran_since_ns,
         };
         Some(Do::End { instance })
     }
@@ -151,7 +164,7 @@ impl Plugin {
             since_ns: now_ns,
             pong_ns: now_ns,
             ping_ns: now_ns,
-            halt_by_ns: None,
+            halt: None,
         };
         true
     }
@@ -165,17 +178,46 @@ impl Plugin {
         }
     }
 
-    /// A Halt or a Release was sent to it. A second one does not move the time of the first.
-    pub fn halt_sent(&mut self, now_ns: i64) {
-        if let State::Running { halt_by_ns, .. } = &mut self.state {
-            halt_by_ns.get_or_insert(now_ns + HALT_WITHIN_NS);
+    /// A Halt or a Release of this epoch was sent to it. A second one does not move the time of
+    /// the first.
+    pub fn halt_sent(&mut self, epoch: u64, now_ns: i64) {
+        if let State::Running { halt, .. } = &mut self.state {
+            let waited = halt.get_or_insert(Unanswered {
+                oldest: epoch,
+                newest: epoch,
+                by_ns: now_ns + HALT_WITHIN_NS,
+            });
+            waited.newest = epoch;
         }
     }
 
-    /// The plugin said that it told its devices to stop, and no halt is waited for any more.
-    pub fn halt_done(&mut self) {
-        if let State::Running { halt_by_ns, .. } = &mut self.state {
-            *halt_by_ns = None;
+    /// The plugin said that it told its devices to stop for this epoch. An answer to the newest
+    /// ends the wait; one to an older that is waited for gives the newer ones their own time.
+    pub fn halt_done(&mut self, epoch: u64, now_ns: i64) {
+        if let State::Running { halt, .. } = &mut self.state
+            && let Some(waited) = halt
+            && (waited.oldest..=waited.newest).contains(&epoch)
+        {
+            if epoch == waited.newest {
+                *halt = None;
+            } else {
+                waited.oldest = epoch + 1;
+                waited.by_ns = now_ns + HALT_WITHIN_NS;
+            }
+        }
+    }
+
+    /// The core was not looking for this long, so none of it counts against the plugin.
+    pub fn not_watched(&mut self, lost_ns: i64) {
+        match &mut self.state {
+            State::Starting { since_ns, .. } => *since_ns += lost_ns,
+            State::Running { pong_ns, halt, .. } => {
+                *pong_ns += lost_ns;
+                if let Some(waited) = halt {
+                    waited.by_ns += lost_ns;
+                }
+            }
+            State::Down { .. } | State::Ending { .. } => {}
         }
     }
 
@@ -185,10 +227,12 @@ impl Plugin {
         if self.instance() != Some(instance) {
             return false;
         }
-        let steady = matches!(
-            self.state,
-            State::Running { since_ns, .. } if now_ns - since_ns >= STEADY_AFTER_NS
-        );
+        let ran_since = match self.state {
+            State::Running { since_ns, .. } => Some(since_ns),
+            State::Ending { ran_since_ns, .. } => ran_since_ns,
+            State::Down { .. } | State::Starting { .. } => None,
+        };
+        let steady = ran_since.is_some_and(|since| now_ns - since >= STEADY_AFTER_NS);
         if steady {
             self.failures = 0;
         }
@@ -231,6 +275,11 @@ impl Launcher {
             self.asked_ns = Some(now_ns);
         }
         due
+    }
+
+    /// The core was not looking for this long, so none of it counts against the launcher.
+    pub fn not_watched(&mut self, lost_ns: i64) {
+        self.answered_ns += lost_ns;
     }
 
     /// Something came from it in answer.

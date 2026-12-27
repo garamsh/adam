@@ -527,7 +527,7 @@ func (l *service) takeUpPlugins(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	used := map[string]bool{}
+	used, boxes := map[string]bool{}, map[string]*corev1alpha1.Box{}
 	for _, folder := range folders {
 		files, err := os.ReadDir(filepath.Join(l.at.plugins(), folder.Name()))
 		if err != nil {
@@ -546,15 +546,14 @@ func (l *service) takeUpPlugins(ctx context.Context) error {
 				continue
 			}
 			used[hex.EncodeToString(p.start.GetProgram().GetDigest())] = true
-			if _, err := l.openDoor(ctx, "plugin-"+folder.Name(), p.start.GetBox()); err != nil {
-				l.config.Log.Error("a plugin that runs has lost its door", "plugin", folder.Name(), "error", err)
-			}
+			boxes["plugin-"+folder.Name()] = p.start.GetBox()
 			if rules := p.start.GetCommandBox(); rules != nil {
-				if _, err := l.openDoor(ctx, commandsDoor, rules); err != nil {
-					l.config.Log.Error("the commands have lost their door", "error", err)
-				}
+				boxes[commandsDoor] = rules
 			}
 		}
+	}
+	if err := l.takeUpDoors(ctx, boxes); err != nil {
+		l.config.Log.Error("the boxes that run have lost their doors", "error", err)
 	}
 	return l.dropPrograms(used)
 }

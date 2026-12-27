@@ -32,8 +32,9 @@ type Service interface {
 	// Plugins returns what runs.
 	Plugins() []*launcherv1alpha1.RunningPlugin
 
-	// CoreRuns says which process is the core, whose program no box may change.
-	CoreRuns(pid int)
+	// CoreRuns says which process is the core, whose program no box may change. It fails when one of
+	// another body may, and the core is not to be served then.
+	CoreRuns(pid int) error
 
 	// CheckUnit returns why a unit may not be on this machine, nil when it may.
 	CheckUnit(unit string, reach pluginv1alpha1.Reach) error
@@ -151,6 +152,9 @@ func NewService(ctx context.Context, config Config) (Service, error) {
 	if l.mark, err = l.ownMark(); err != nil {
 		return fail(fmt.Errorf("the mark: %w", err))
 	}
+	if err := l.machine.notePrograms(filepath.Base(l.body), func(p *bodyPrograms) { p.Others = programs }); err != nil {
+		return fail(err)
+	}
 	if err := l.takeUpPlugins(ctx); err != nil {
 		return fail(fmt.Errorf("take up the plugins: %w", err))
 	}
@@ -218,11 +222,15 @@ func (l *service) Close() error {
 	close(l.stop)
 	l.stopped.Wait()
 	l.ForgetUnits()
+	l.closeGiven()
+	return errors.Join(l.closeDoors(), l.lock.Close())
+}
+
+// closeGiven leaves what the plugins were given to their boxes, which hold it too.
+func (l *service) closeGiven() {
 	l.pluginsMu.Lock()
 	defer l.pluginsMu.Unlock()
 	for _, p := range l.plugins {
-		// Its box holds it too.
 		p.given.close()
 	}
-	return l.lock.Close()
 }
