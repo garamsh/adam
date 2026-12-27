@@ -196,8 +196,7 @@ pub async fn run(dir: &Path, stop: impl Future<Output = ()>) -> Result<(), RunEr
     core.told = inbox.last_event;
     core.announce();
     let (mut calls, mut halts) = (inbox.calls, inbox.halts);
-    // The server of the Body contract takes this.
-    drop(host);
+    let _serving = crate::body::serve(dir, host)?;
     loop {
         // A halt goes before whatever else waits.
         while let Ok(halt) = halts.try_recv() {

@@ -13,13 +13,14 @@ use adam_contract::body::v1alpha1::{
 };
 use adam_contract::kind::Package;
 use adam_sdk::session::CONTRACT;
-use tokio::sync::{Semaphore, mpsc, oneshot};
+use tokio::sync::{Semaphore, mpsc};
 use tokio_stream::Stream;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status};
 
-use super::events::{self, EventLog, WAITING_EVENTS};
-use super::{Call, HaltCall, Reply, spec};
+use super::events::{self, WAITING_EVENTS};
+use super::spec;
+use crate::host::{Call, Failed, Host};
 
 /// Most streams of events at once. Each holds events in memory.
 const READERS: usize = 64;
@@ -32,37 +33,29 @@ const MAX_LABEL: usize = 256;
 
 pub(super) struct Service {
     dir: PathBuf,
-    halts: mpsc::Sender<HaltCall>,
-    calls: mpsc::Sender<Call>,
-    events: Arc<dyn EventLog>,
+    host: Host,
     readers: Arc<Semaphore>,
 }
 
 impl Service {
-    pub(super) fn new(
-        dir: PathBuf,
-        halts: mpsc::Sender<HaltCall>,
-        calls: mpsc::Sender<Call>,
-        events: Arc<dyn EventLog>,
-    ) -> Self {
+    pub(super) fn new(dir: PathBuf, host: Host) -> Self {
         Self {
             dir,
-            halts,
-            calls,
-            events,
+            host,
             readers: Arc::new(Semaphore::new(READERS)),
         }
     }
-
-    async fn ask<T>(&self, call: impl FnOnce(Reply<T>) -> Call) -> Result<T, Status> {
-        let (reply, answer) = oneshot::channel();
-        self.calls.send(call(reply)).await.map_err(|_| stopping())?;
-        answer.await.map_err(|_| stopping())?
-    }
 }
 
-fn stopping() -> Status {
-    Status::unavailable("the core is stopping")
+/// The status code of the contract for what the core says.
+pub(super) fn status_of(failed: Failed) -> Status {
+    let message = failed.to_string();
+    match failed {
+        Failed::Invalid(_) => Status::invalid_argument(message),
+        Failed::Precondition(_) => Status::failed_precondition(message),
+        Failed::DiskFull => Status::resource_exhausted(message),
+        Failed::Unavailable(_) => Status::unavailable(message),
+    }
 }
 
 fn check_key(key: &str) -> Result<(), Status> {
@@ -126,19 +119,25 @@ impl BodyService for Service {
         }
         spec::check(&spec, &self.dir).map_err(Status::invalid_argument)?;
         let revision = self
-            .ask(|reply| Call::Configure {
+            .host
+            .call(|answer| Call::Configure {
                 spec,
                 replaces,
-                reply,
+                answer,
             })
-            .await?;
+            .await
+            .map_err(status_of)?;
         Ok(Response::new(ConfigureResponse { revision }))
     }
 
     async fn say(&self, request: Request<SayRequest>) -> Result<Response<SayResponse>, Status> {
         let request = request.into_inner();
         check_said(&request)?;
-        let input = self.ask(|reply| Call::Say(request, reply)).await?;
+        let input = self
+            .host
+            .call(|answer| Call::Say { request, answer })
+            .await
+            .map_err(status_of)?;
         Ok(Response::new(SayResponse { input }))
     }
 
@@ -148,18 +147,17 @@ impl BodyService for Service {
     ) -> Result<Response<CancelResponse>, Status> {
         let request = request.into_inner();
         check_key(&request.key)?;
-        let input = self.ask(|reply| Call::Cancel(request, reply)).await?;
+        let input = self
+            .host
+            .call(|answer| Call::Cancel { request, answer })
+            .await
+            .map_err(status_of)?;
         Ok(Response::new(CancelResponse { input }))
     }
 
     async fn halt(&self, request: Request<HaltRequest>) -> Result<Response<HaltResponse>, Status> {
-        let (reply, answer) = oneshot::channel();
-        let halt = HaltCall {
-            reason: request.into_inner().reason,
-            reply,
-        };
-        self.halts.send(halt).await.map_err(|_| stopping())?;
-        let number = answer.await.map_err(|_| stopping())??;
+        let reason = request.into_inner().reason;
+        let number = self.host.halt(reason).await.map_err(status_of)?;
         Ok(Response::new(HaltResponse { number }))
     }
 
@@ -168,7 +166,11 @@ impl BodyService for Service {
         request: Request<ResumeRequest>,
     ) -> Result<Response<ResumeResponse>, Status> {
         let number = request.into_inner().number;
-        let halt = self.ask(|reply| Call::Resume(number, reply)).await?;
+        let halt = self
+            .host
+            .call(|answer| Call::Resume { number, answer })
+            .await
+            .map_err(status_of)?;
         Ok(Response::new(ResumeResponse { halt: Some(halt) }))
     }
 
@@ -185,8 +187,7 @@ impl BodyService for Service {
             .map_err(|_| Status::unavailable("too many read the events"))?;
         let (stream, messages) = mpsc::channel(WAITING_EVENTS);
         tokio::spawn(events::follow(
-            Arc::clone(&self.events),
-            self.calls.clone(),
+            self.host.clone(),
             after,
             types,
             stream,
@@ -199,7 +200,11 @@ impl BodyService for Service {
         &self,
         _: Request<GetStatusRequest>,
     ) -> Result<Response<GetStatusResponse>, Status> {
-        let status = self.ask(Call::Status).await?;
+        let status = self
+            .host
+            .call(|answer| Call::Status { answer })
+            .await
+            .map_err(status_of)?;
         Ok(Response::new(GetStatusResponse {
             status: Some(status),
         }))

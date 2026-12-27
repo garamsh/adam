@@ -16,22 +16,25 @@ use adam_contract::body::v1alpha1::{
     read_events_response::Message,
 };
 use adam_contract::text::v1alpha1::Heard;
-use adam_core::body::{Call, EventLog, Read, Serving, WAITING_CALLS, serve};
+use adam_core::body::{Serving, serve};
+use adam_core::host::{self, Call, Events, Failed, Found, Inbox};
 use hyper_util::rt::TokioIo;
 use tempfile::TempDir;
 use tokio::net::UnixStream;
-use tokio::sync::watch;
 use tokio::time::timeout;
+use tonic::Code;
 use tonic::transport::{Channel, Endpoint, Uri};
-use tonic::{Code, Status};
 
 /// No step of a test takes longer.
 const WITHIN: Duration = Duration::from_secs(30);
 
+/// Calls that the core's channel holds.
+const WAITING_CALLS: usize = 64;
+
 /// Events numbered from `first` to the last one told, each with a large source.
 struct Log {
     first: u64,
-    last: watch::Sender<u64>,
+    last: AtomicU64,
     /// How many events were read from the log.
     read: AtomicU64,
 }
@@ -40,17 +43,19 @@ impl Log {
     fn new(first: u64, last: u64) -> Arc<Self> {
         Arc::new(Self {
             first,
-            last: watch::Sender::new(last),
+            last: AtomicU64::new(last),
             read: AtomicU64::new(0),
         })
     }
 }
 
-impl EventLog for Log {
-    fn read(&self, after: u64, most: usize) -> Result<Read, Status> {
-        let last = *self.last.borrow();
+impl Events for Log {
+    fn after(&self, after: u64, most: usize) -> Result<Found, Failed> {
+        let last = self.last.load(Ordering::SeqCst);
         if after > last || after + 1 < self.first {
-            return Ok(Read::Expired(self.first - 1));
+            return Ok(Found::Expired {
+                after: self.first - 1,
+            });
         }
         let events: Vec<_> = (after + 1..=last)
             .take(most)
@@ -62,24 +67,29 @@ impl EventLog for Log {
             })
             .collect();
         self.read.fetch_add(events.len() as u64, Ordering::SeqCst);
-        Ok(Read::Events(events))
-    }
-
-    fn last(&self) -> watch::Receiver<u64> {
-        self.last.subscribe()
+        Ok(Found::Kept(events))
     }
 }
 
 struct Body {
     folder: TempDir,
-    serving: Serving,
+    /// The core's end.
+    core: Inbox,
+    _serving: Serving,
 }
 
 impl Body {
     fn new(log: Arc<Log>) -> Self {
         let folder = TempDir::new().unwrap();
-        let serving = serve(folder.path(), log).unwrap();
-        Self { folder, serving }
+        let last = log.last.load(Ordering::SeqCst);
+        let (host, core) = host::channel(log);
+        core.last_event.send_replace(last);
+        let serving = serve(folder.path(), host).unwrap();
+        Self {
+            folder,
+            core,
+            _serving: serving,
+        }
     }
 
     fn socket(&self) -> PathBuf {
@@ -141,7 +151,8 @@ async fn the_socket_is_the_users_alone_and_takes_the_place_of_an_old_one() {
     let path = folder.path().join("body.sock");
     drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
 
-    let _serving = serve(folder.path(), Log::new(1, 0)).unwrap();
+    let (host, _core) = host::channel(Log::new(1, 0));
+    let _serving = serve(folder.path(), host).unwrap();
 
     let mode = std::fs::metadata(&path).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
@@ -158,7 +169,7 @@ async fn a_halt_reaches_the_core_while_other_calls_fill_their_queue() {
         tokio::spawn(async move { host.say(say(&number.to_string())).await });
     }
     timeout(WITHIN, async {
-        while body.serving.calls.len() < WAITING_CALLS {
+        while body.core.calls.len() < WAITING_CALLS {
             tokio::task::yield_now().await;
         }
     })
@@ -167,11 +178,11 @@ async fn a_halt_reaches_the_core_while_other_calls_fill_their_queue() {
 
     let mut caller = host.clone();
     let answer = tokio::spawn(async move { caller.halt(HaltRequest::default()).await });
-    let halt = timeout(WITHIN, body.serving.halts.recv())
+    let halt = timeout(WITHIN, body.core.halts.recv())
         .await
         .unwrap()
         .unwrap();
-    assert!(halt.reply.send(Ok(7)).is_ok());
+    assert!(halt.answer.send(Ok(7)).is_ok());
 
     let number = timeout(WITHIN, answer).await.unwrap().unwrap().unwrap();
     assert_eq!(number.into_inner().number, 7);
@@ -207,10 +218,12 @@ async fn a_host_that_comes_again_goes_on_after_its_cursor_and_gets_what_comes() 
     let log = Log::new(1, 40);
     let body = Body::new(Arc::clone(&log));
     assert_eq!(ids(&body, 0, 3).await, [1, 2, 3]);
+    let told = body.core.last_event.clone();
 
     let later = tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(100)).await;
-        log.last.send_replace(41);
+        log.last.store(41, Ordering::SeqCst);
+        told.send_replace(41);
     });
 
     assert_eq!(ids(&body, 38, 3).await, [39, 40, 41]);
@@ -226,15 +239,15 @@ async fn a_cursor_that_is_not_kept_is_answered_with_the_body_as_it_is() {
         .await
         .unwrap()
         .into_inner();
-    let Some(Call::Status(reply)) = timeout(WITHIN, body.serving.calls.recv()).await.unwrap()
-    else {
+    let asked = timeout(WITHIN, body.core.calls.recv()).await.unwrap();
+    let Some(Call::Status { answer }) = asked else {
         panic!("the core is not asked for its status");
     };
     let status = BodyStatus {
         run_id: "run".to_owned(),
         ..BodyStatus::default()
     };
-    assert!(reply.send(Ok(status)).is_ok());
+    assert!(answer.send(Ok(status)).is_ok());
 
     let first = timeout(WITHIN, stream.message()).await.unwrap().unwrap();
     let Some(Message::Expired(expired)) = first.unwrap().message else {
@@ -254,7 +267,33 @@ async fn a_call_that_cannot_hold_does_not_reach_the_core() {
     let refused = host.say(say("")).await.unwrap_err();
 
     assert_eq!(refused.code(), Code::InvalidArgument);
-    assert_eq!(body.serving.calls.len(), 0);
+    assert_eq!(body.core.calls.len(), 0);
+}
+
+#[tokio::test]
+async fn what_the_core_says_is_the_status_code_of_the_contract() {
+    let mut body = Body::new(Log::new(1, 0));
+    let host = body.host().await;
+    for (failed, code) in [
+        (Failed::Invalid("no".to_owned()), Code::InvalidArgument),
+        (
+            Failed::Precondition("no".to_owned()),
+            Code::FailedPrecondition,
+        ),
+        (Failed::DiskFull, Code::ResourceExhausted),
+        (Failed::Unavailable("no".to_owned()), Code::Unavailable),
+    ] {
+        let mut caller = host.clone();
+        let answered = tokio::spawn(async move { caller.say(say("k")).await });
+        let asked = timeout(WITHIN, body.core.calls.recv()).await.unwrap();
+        let Some(Call::Say { answer, .. }) = asked else {
+            panic!("the core is not asked");
+        };
+        assert!(answer.send(Err(failed)).is_ok());
+
+        let refused = timeout(WITHIN, answered).await.unwrap().unwrap();
+        assert_eq!(refused.unwrap_err().code(), code);
+    }
 }
 
 #[tokio::test]
@@ -262,10 +301,11 @@ async fn a_core_that_is_gone_is_unavailable() {
     let body = Body::new(Log::new(1, 0));
     let mut host = body.host().await;
     let Body {
+        core,
         folder,
-        mut serving,
+        _serving,
     } = body;
-    serving.calls.close();
+    drop(core);
 
     let refused = host.get_status(GetStatusRequest {}).await.unwrap_err();
 
