@@ -39,9 +39,18 @@ pub(super) async fn connect(path: PathBuf, events: mpsc::Sender<Event>) {
 async fn read(socket: &UnixStream, events: &mpsc::Sender<Event>) {
     let mut reader = Reader::default();
     // It sends no open file; one that came anyway is closed here.
-    while let Ok(Some((message, _))) = reader.receive::<LauncherToCore>(socket).await {
-        if events.send(Event::Launcher(message)).await.is_err() {
-            return;
+    loop {
+        match reader.receive::<LauncherToCore>(socket).await {
+            Ok(Some((message, _))) => {
+                if events.send(Event::Launcher(message)).await.is_err() {
+                    return;
+                }
+            }
+            Ok(None) => return,
+            Err(error) => {
+                eprintln!("the connection to the launcher broke: {error}");
+                return;
+            }
         }
     }
 }
@@ -49,7 +58,8 @@ async fn read(socket: &UnixStream, events: &mpsc::Sender<Event>) {
 async fn write(socket: &UnixStream, mut waiting: mpsc::UnboundedReceiver<Request>) {
     while let Some((message, files)) = waiting.recv().await {
         let files: Vec<_> = files.iter().map(AsFd::as_fd).collect();
-        if descriptors::send(socket, &message, &files).await.is_err() {
+        if let Err(error) = descriptors::send(socket, &message, &files).await {
+            eprintln!("the connection to the launcher broke: {error}");
             return;
         }
     }

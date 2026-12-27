@@ -136,9 +136,18 @@ async fn read<M: Message + Default>(
     told: Told,
     wrap: impl Fn(M) -> Came,
 ) {
-    while let Ok(Some(message)) = receiver.receive().await {
-        if !told.tell(wrap(message)).await {
-            return;
+    loop {
+        match receiver.receive().await {
+            Ok(Some(message)) => {
+                if !told.tell(wrap(message)).await {
+                    return;
+                }
+            }
+            Ok(None) => break,
+            Err(error) => {
+                eprintln!("a socket of `{}` broke: {error}", told.plugin);
+                break;
+            }
         }
     }
     told.tell(Came::Closed).await;
@@ -153,7 +162,8 @@ async fn write(mut sender: Sender<CoreToPlugin>, outbox: Arc<Outbox>) {
         match next {
             // A socket that cannot be written ends its reading too, and that is told.
             Some(next) => {
-                if sender.send(&next.message).await.is_err() {
+                if let Err(error) = sender.send(&next.message).await {
+                    eprintln!("a message to a plugin was not written: {error}");
                     return;
                 }
             }
@@ -168,7 +178,8 @@ async fn write_halts(
     mut waiting: mpsc::UnboundedReceiver<HaltToPlugin>,
 ) {
     while let Some(message) = waiting.recv().await {
-        if sender.send(&message).await.is_err() {
+        if let Err(error) = sender.send(&message).await {
+            eprintln!("a halt to a plugin was not written: {error}");
             return;
         }
     }
