@@ -2,7 +2,8 @@
 
 Its home is a folder of its own, its environment holds nothing of the runner's, and its
 boxes trust the runner's authority beside the machine's: the body runs where the
-machine's bundle of authorities is another file.
+machine's bundle of authorities is another file, and, when it is given names, its table
+of hosts too.
 """
 
 import contextlib
@@ -17,6 +18,7 @@ from pathlib import Path
 from runner.certs import SYSTEM_BUNDLE
 
 NAME = "bot"
+SYSTEM_HOSTS = Path("/etc/hosts")
 # Of the runner's environment, what a body on a person's machine needs.
 PASSED_ON = ("PATH", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "LANG", "USER")
 COMMAND_WITHIN = 60.0
@@ -60,6 +62,8 @@ class Body:
     bundle: Path
     # The keys and secrets the spec names, each a file.
     keys: Mapping[str, Path] = field(default_factory=dict)
+    # Names that only this body knows, each with its address.
+    names: Mapping[str, str] = field(default_factory=dict)
     process: subprocess.Popen[bytes] | None = None
 
     @property
@@ -77,7 +81,11 @@ class Body:
 
     def run_words(self, spec: Path) -> list[str]:
         words = ["bwrap", "--dev-bind", "/", "/"]
-        words += ["--ro-bind", str(self.bundle), str(SYSTEM_BUNDLE.resolve()), "--"]
+        words += ["--ro-bind", str(self.bundle), str(SYSTEM_BUNDLE.resolve())]
+        if self.names:
+            hosts = self.home / "hosts"
+            words += ["--ro-bind", str(hosts), str(SYSTEM_HOSTS.resolve())]
+        words += ["--"]
         words += self.words("run", str(spec))
         for name, file in self.keys.items():
             words += ["--key", f"{name}={file}"]
@@ -87,6 +95,10 @@ class Body:
         file = self.home / "spec.yaml"
         # JSON is YAML too.
         file.write_text(json.dumps(spec), encoding="utf-8")
+        if self.names:
+            lines = [f"{address} {name}\n" for name, address in self.names.items()]
+            known = SYSTEM_HOSTS.read_text(encoding="utf-8")
+            (self.home / "hosts").write_text(known + "\n" + "".join(lines))
         with (self.home / "run.log").open("ab") as log:
             self.process = subprocess.Popen(
                 self.run_words(file),

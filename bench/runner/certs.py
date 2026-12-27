@@ -4,6 +4,7 @@ Made with the machine's `openssl`. The authority lives as long as the runner doe
 folder of its own, and is trusted by nothing but the bodies that the runner starts.
 """
 
+import ipaddress
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +22,14 @@ def openssl(*words: str) -> None:
     )
     if done.returncode != 0:
         raise RunnerError(f"openssl: {done.stderr.strip()}")
+
+
+def alt_name(address: str) -> str:
+    try:
+        ipaddress.ip_address(address)
+    except ValueError:
+        return f"DNS:{address}"
+    return f"IP:{address}"
 
 
 def key_words(key: Path) -> list[str]:
@@ -58,12 +67,12 @@ class Authority:
         return authority
 
     def issue(self, address: str, certificate: Path, key: Path) -> None:
-        """A certificate of a server that is reached at this IP address."""
+        """A certificate of a server that is reached at this address or name."""
         words = ["req", "-x509", *key_words(key), "-out", str(certificate)]
         words += ["-CA", str(self.certificate), "-CAkey", str(self.key)]
         words += ["-subj", "/CN=adam-bench-server"]
         for extension in (
-            f"subjectAltName=IP:{address}",
+            f"subjectAltName={alt_name(address)}",
             "basicConstraints=critical,CA:FALSE",
             "keyUsage=critical,digitalSignature",
             "extendedKeyUsage=serverAuth",

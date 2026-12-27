@@ -195,22 +195,27 @@ class BudgetTest(Fixture):
         self.assertEqual(self.journal.ends(1), {})
         self.assertEqual(self.model.requests, [])
 
-    def test_no_pair_begins_while_the_machine_is_wanted(self) -> None:
+    def test_no_run_begins_while_the_machine_is_wanted(self) -> None:
         executor = self.executor(1)
-        executor.held_wait = 0.01
-        looked: list[dict[RunId, tuple[End, float]]] = []
-        answers = [True, True, False]
+        executor.held_back = lambda: True
 
-        def held_back() -> bool:
-            looked.append(self.journal.ends(1))
-            return answers.pop(0)
-
-        executor.held_back = held_back
         left = executor.do([pair("mend-00")])
 
-        self.assertEqual((left, answers), ([], []))
-        self.assertEqual(looked, [{}, {}, {}])
-        self.assertEqual(len(self.journal.ends(1)), 2)
+        self.assertEqual((left, executor.put_off), ([], pair("mend-00")))
+        self.assertEqual(self.journal.ends(1), {})
+        self.assertEqual(self.model.requests, [])
+
+    def test_the_run_that_goes_is_ended_and_the_next_waits(self) -> None:
+        executor = self.executor(1)
+        executor.one_at_a_time = True
+        wanted = [False, False]
+        executor.held_back = lambda: wanted.pop(0) if wanted else True
+
+        executor.do([pair("mend-00"), pair("mend-01")])
+
+        first, second = pair("mend-00")
+        self.assertEqual(list(self.journal.ends(1)), [first])
+        self.assertEqual(executor.put_off, [second, *pair("mend-01")])
 
     def test_the_limits_of_a_running_pair_are_held(self) -> None:
         executor = self.executor(1, total=Usd(0.03))
@@ -321,6 +326,37 @@ class BrokenTest(Fixture):
 
 
 class PilotTest(Fixture):
+    def test_a_run_that_memory_ran_out_on_is_of_the_place(self) -> None:
+        running = self.executor(0)
+        counted = iter([0, 1])
+        running.killed = lambda: next(counted)
+        run = RunId("mend-00", 1, 1, Agent.ADAM)
+
+        running.run(run)
+
+        end, cost = self.journal.ends(0)[run]
+        self.assertEqual(end, End.COMPUTER_FAILED)
+        self.assertEqual(running.gate.ledger.total(), cost)
+        self.assertIn("memory ran out", self.journal.records.read_text())
+
+    def test_what_a_cut_run_and_its_next_try_spent_is_counted_once(self) -> None:
+        first = self.executor(0)
+        cut = RunId("mend-00", 1, 1, Agent.ADAM)
+        first.journal.start(0, cut, ADAM, HAIKU_5_5.model)
+        assert self.ledger
+        self.ledger.reserve(run_name(0, cut), Usd(0.004), Usd(1), Usd(1))
+
+        again = self.executor(0, kinds={"mend-00": Kind.MEND})
+        again.do(pilot.to_do(again, {"mend-00": Kind.MEND}))
+
+        ends = self.journal.ends(0)
+        self.assertEqual(ends[cut], (End.TESTS_NOT_RUN, 0.004))
+        self.assertIn(RunId("mend-00", 1, 2, Agent.ADAM), ends)
+        self.assertAlmostEqual(
+            again.gate.ledger.total(), sum(cost for _, cost in ends.values())
+        )
+        self.assertIn("the runner ended", self.journal.records.read_text())
+
     def test_a_stopped_stage_records_no_run_it_cut(self) -> None:
         running = self.executor(0)
         stopped, once = threading.Event(), threading.Lock()

@@ -36,8 +36,15 @@ from runner.prices import HAIKU_5_5, MAX_ANSWER_TOKENS, WINDOW_TOKENS
 from runner.relay import TO_PORT, Relay, Target
 
 NAMESPACE, SANDBOX = "bench", "task"
+# The gateway holds no secret for a bare address: the door has a name in Adam's body.
+DOOR_HOST = "door.adam-bench.test"
 COMPOSE = "com.docker.compose"
 READY_WITHIN = 120.0
+# A plugin that ends as soon as it has started runs for a moment too: each has to be
+# seen running this many times in a row.
+READY_LOOKS = 10
+# The name Harbor gives the service of the task's own computer.
+TASK_SERVICE = "main"
 LOOK_EVERY = 2.0
 # Far above what a run may spend: the gate holds the limit, the same for both agents.
 MOST_STEPS = 1000
@@ -156,6 +163,23 @@ def spec_of(
     return {"name": "bot", "plugins": plugins, "routes": routes}
 
 
+def task_container(hostname: str) -> tuple[str, str]:
+    """The container of the task's computer, and the compose project of its run.
+
+    The task's hostname is not its own: where Harbor holds the run's network in a
+    container beside the task, the two share that one's.
+    """
+    label = '{{index .Config.Labels "com.docker.compose.project"}}'
+    project = docker("inspect", hostname, "--format", label)
+    found = ["ps", "--quiet", "--no-trunc"]
+    found += ["--filter", f"label={COMPOSE}.project={project}"]
+    found += ["--filter", f"label={COMPOSE}.service={TASK_SERVICE}"]
+    containers = docker(*found).split()
+    if len(containers) != 1:
+        raise RuntimeError(f"{len(containers)} containers of the task in {project}")
+    return containers[0], project
+
+
 class Adam(BaseAgent):
     capabilities = AgentCapabilities(mcp_servers=True)
 
@@ -192,14 +216,10 @@ class Adam(BaseAgent):
         await self.script(environment, PREPARE, WORK=work)
 
     def targets(
-        self, container: str, servers: Sequence[MCPServerConfig], door: int
+        self, project: str, servers: Sequence[MCPServerConfig], door: int
     ) -> dict[str, Target]:
         """The door, and each tool server of the task by the words that reach it."""
         targets: dict[str, Target] = {"door": door}
-        if not servers:
-            return targets
-        label = '{{index .Config.Labels "com.docker.compose.project"}}'
-        project = docker("inspect", container, "--format", label)
         for server in servers:
             url = urlsplit(server.url or "")
             found = ["ps", "--quiet", "--filter", f"label={COMPOSE}.project={project}"]
@@ -211,11 +231,21 @@ class Adam(BaseAgent):
             targets[server.name] = [*relayed, str(url.port or 80)]
         return targets
 
-    async def ready(self, body: Body) -> None:
+    async def ready(self, body: Body, spec: Mapping[str, Any]) -> None:
+        """Waits until every plugin of the spec runs: a body answers before that."""
+        wanted = [f"plugin {plugin['name']}: running" for plugin in spec["plugins"]]
         until = time.monotonic() + READY_WITHIN
-        while not await asyncio.to_thread(body.status):
+        seen = 0
+        while True:
+            lines = await asyncio.to_thread(body.status)
+            running = all(any(x.startswith(w) for x in lines) for w in wanted)
+            seen = seen + 1 if running else 0
+            if seen >= READY_LOOKS:
+                return
             if not body.running() or time.monotonic() > until:
-                raise NonZeroAgentExitCodeError("the body did not start")
+                said = [x for x in lines if x.startswith("plugin ")]
+                reason = "; ".join(["the body did not start", *said])
+                raise NonZeroAgentExitCodeError(reason)
             await asyncio.sleep(0.2)
 
     async def done(self, body: Body) -> None:
@@ -239,7 +269,7 @@ class Adam(BaseAgent):
     ) -> str | None:
         """Gives the instruction and waits it out; what the body was killed at."""
         body.start(spec)
-        await self.ready(body)
+        await self.ready(body, spec)
         said = await asyncio.to_thread(body.say, instruction)
         if said.returncode != 0:
             raise NonZeroAgentExitCodeError(f"adam say: {said.stderr.strip()}")
@@ -268,7 +298,7 @@ class Adam(BaseAgent):
         await asyncio.to_thread(body.kill)
         await asyncio.sleep(RESTART_AFTER)
         body.start(spec)
-        await self.ready(body)
+        await self.ready(body, spec)
         await self.done(body)
         return killed
 
@@ -283,7 +313,8 @@ class Adam(BaseAgent):
         context.metadata = {
             "computer": await self.script(environment, CONDITIONS, USER)
         }
-        container = await self.script(environment, "cat /etc/hostname")
+        hostname = await self.script(environment, "cat /etc/hostname")
+        container, project = await asyncio.to_thread(task_container, hostname)
         # Short, as the paths of the body's sockets have to be.
         home = Path(tempfile.mkdtemp(prefix="adam-", dir="/tmp"))
         try:
@@ -294,12 +325,11 @@ class Adam(BaseAgent):
             door = Door(docker_computer(container, USER), NAMESPACE, SANDBOX, token)
             server = DoorServer(door)
             try:
-                targets = self.targets(container, self.mcp_servers, server.server_port)
+                targets = self.targets(project, self.mcp_servers, server.server_port)
                 name = f"adam-bench-relay-{secrets.token_hex(6)}"
                 with Relay(name, settings.label, targets) as relay:
-                    # Its certificate names the address that only now is known.
                     certificate, key = home / "door.pem", home / "door.key"
-                    authority.issue(relay.address, certificate, key)
+                    authority.issue(DOOR_HOST, certificate, key)
                     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
                     tls.load_cert_chain(certificate, key)
                     server.context = tls
@@ -307,9 +337,16 @@ class Adam(BaseAgent):
                         s.name: f"http://{relay.at(s.name)}{urlsplit(s.url or '').path}"
                         for s in self.mcp_servers
                     }
-                    spec = spec_of(settings, work, relay.at("door"), servers)
+                    port = relay.at("door").rpartition(":")[2]
+                    spec = spec_of(settings, work, f"{DOOR_HOST}:{port}", servers)
                     keys = {"model": home / "model", "node": home / "node"}
-                    body = Body(Path(settings.install), home, authority.bundle, keys)
+                    body = Body(
+                        Path(settings.install),
+                        home,
+                        authority.bundle,
+                        keys,
+                        names={DOOR_HOST: relay.address},
+                    )
                     try:
                         killed = await self.work(environment, body, spec, instruction)
                         context.metadata["killed_at"] = killed

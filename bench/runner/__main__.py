@@ -3,6 +3,7 @@
 pilot    runs each practice task once for each agent, within the pilot's limits
 block    runs one block of an open comparison, after `python -m judge start`
 summary  prints what the pilot says about cost
+images   builds the images of the tasks of --tasks, so that the runs find them built
 
 The gate runs in a container of its own, and only it sees the file of --key-file, which
 holds the model's key. The pilot's money is counted in one ledger of this user, and a
@@ -10,11 +11,14 @@ pilot that has begun is continued only with the --out it began with. Before any 
 gate asks the model's API about the key, and nothing begins when it is not taken.
 Ctrl-C or SIGTERM stops the runs, removes what was made and leaves no record of them,
 so that they are run again.
-While the command of --hold-while ends with 0, no new pair begins; the pairs that run go
-on. A computer that breaks before the model was called is tried again. A test that
-cannot be run is tried again on what the run left, and the run that still has no result
-gets no record: "not graded" is printed, and the same command grades it without the
-model.
+While the command of --hold-while ends with 0, no new run begins: what runs goes on, and
+then the runner ends with the code 75, so that whatever it holds of the machine is free.
+The same command goes on where it stopped. With --one-at-a-time the machine has one run
+at a time. A computer that breaks before the model was called is tried again. A run
+during which memory ran out for a process of the runner is recorded as a failure of the
+place, and is run again. A test that cannot be run is tried again on what the run left,
+and the run that still has no result gets no record: "not graded" is printed, and the
+same command grades it without the model.
 """
 
 import argparse
@@ -33,7 +37,7 @@ from types import FrameType
 
 from judge.records import Agent
 from judge.rule import Kind
-from runner import RunnerError, binary, docker_gate, pilot
+from runner import RunnerError, binary, docker_gate, images, pilot
 from runner.block import BlockRunner
 from runner.docker_gate import DockerGate
 from runner.execute import Executor, Gating, Stage, Task
@@ -50,6 +54,8 @@ KEY = "OPENROUTER_API_KEY"
 UPSTREAM = "https://openrouter.ai/api"
 LONG_LIMIT = Usd(2.0)
 # Not under --out: a second --out would begin the pilot's limit anew.
+# "Try again later", as sysexits.h has it.
+PUT_OFF = 75
 PILOT_LEDGER = Path.home() / ".local" / "state" / "adam-bench" / "pilot-ledger.jsonl"
 
 
@@ -68,6 +74,8 @@ def parse_arguments(words: list[str] | None = None) -> argparse.Namespace:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     commands = parser.add_subparsers(dest="command", required=True)
+    images_command = commands.add_parser("images")
+    images_command.add_argument("--tasks", type=Path, default=BENCH / "practice")
     for name in ("pilot", "block", "summary"):
         command = commands.add_parser(name)
         command.add_argument("--out", type=Path, required=True, help="of this stage")
@@ -96,7 +104,13 @@ def parse_arguments(words: list[str] | None = None) -> argparse.Namespace:
         command.add_argument(
             "--hold-while",
             metavar="COMMAND",
-            help="a shell command; while it ends with 0, no new pair of runs begins",
+            help="a shell command; while it ends with 0, no new run begins and the "
+            "runner ends",
+        )
+        command.add_argument(
+            "--one-at-a-time",
+            action="store_true",
+            help="one run on the machine at a time",
         )
     commands.choices["pilot"].add_argument("--claude-code", required=True)
     commands.choices["pilot"].add_argument(
@@ -175,7 +189,10 @@ def executor(
         gate if isinstance(gate, DockerGate) else None,
         here,
     )
-    return Executor(stage, gate, journal, trial, held_by(arguments.hold_while))
+    held = held_by(arguments.hold_while)
+    running = Executor(stage, gate, journal, trial, held)
+    running.one_at_a_time = arguments.one_at_a_time
+    return running
 
 
 def held_by(command: str | None) -> Callable[[], bool]:
@@ -199,7 +216,7 @@ def keep_to_first_out(out: Path, ledger: Path) -> None:
     kept.write_text(now + "\n", encoding="utf-8")
 
 
-def run_pilot(arguments: argparse.Namespace) -> None:
+def run_pilot(arguments: argparse.Namespace) -> bool:
     kinds = kinds_in(arguments.tasks)
     tasks = tasks_of(arguments.tasks, kinds, pilot.RUN_LIMIT, pilot.LONG_RUN_LIMIT)
     need_mirror(arguments, tasks)
@@ -215,9 +232,10 @@ def run_pilot(arguments: argparse.Namespace) -> None:
         left = running.do(pilot.to_do(running, kinds))
     print(f"runs not begun for lack of budget: {len(left)}")
     print_ungraded(running)
+    return print_put_off(running)
 
 
-def run_block(arguments: argparse.Namespace) -> None:
+def run_block(arguments: argparse.Namespace) -> bool:
     judge = Judge(arguments.plan, arguments.state, arguments.out / "records.jsonl")
     state = judge.read_state()
     versions = state.last.versions
@@ -248,6 +266,7 @@ def run_block(arguments: argparse.Namespace) -> None:
     print(f"{answer.verdict}: {answer.reason}")
     print(f"runs still to do: {len(answer.runs_to_do)}")
     print_ungraded(running)
+    return print_put_off(running)
 
 
 def print_ungraded(running: Executor) -> None:
@@ -255,6 +274,13 @@ def print_ungraded(running: Executor) -> None:
         print(f"not graded: {run_name(running.stage.comparison, run_id)}")
     if running.ungraded:
         print("the same command grades them again without calling the model")
+
+
+def print_put_off(running: Executor) -> bool:
+    if running.put_off:
+        print(f"runs put off because the machine is wanted: {len(running.put_off)}")
+        print("the same command goes on")
+    return bool(running.put_off)
 
 
 def interrupt(_: int, __: FrameType | None) -> None:
@@ -268,12 +294,15 @@ def main() -> int:
     arguments = parse_arguments()
     signal.signal(signal.SIGTERM, interrupt)
     signal.signal(signal.SIGINT, interrupt)
+    put_off = False
     try:
         match arguments.command:
             case "pilot":
-                run_pilot(arguments)
+                put_off = run_pilot(arguments)
+            case "images":
+                images.build(arguments.tasks)
             case "block":
-                run_block(arguments)
+                put_off = run_block(arguments)
             case "summary":
                 ends = Journal(arguments.out).ends(pilot.PILOT)
                 print(json.dumps(asdict(pilot.summary(ends)), indent=2))
@@ -283,7 +312,7 @@ def main() -> int:
     except KeyboardInterrupt:
         print("runner: stopped", file=sys.stderr)
         return 130
-    return 0
+    return PUT_OFF if put_off else 0
 
 
 if __name__ == "__main__":

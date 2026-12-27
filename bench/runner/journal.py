@@ -157,7 +157,7 @@ class Journal:
                     0,
                     spent.calls,
                     spent.cost_usd,
-                    {"cut_off": True},
+                    {"cut_off": "the runner ended before the run did"},
                 )
             )
             cut_off.append(run_id)
