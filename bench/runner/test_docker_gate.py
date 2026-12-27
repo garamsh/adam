@@ -11,6 +11,7 @@ import socket
 import subprocess
 import tempfile
 import unittest
+from ipaddress import ip_address, ip_network
 from pathlib import Path
 
 from runner import docker_gate
@@ -140,13 +141,24 @@ class DockerGateTest(unittest.TestCase):
             with self.gate() as gate, gate.network("a") as network:
                 # Asked now, so that an address of this machine on the run's network
                 # would be among them.
-                targets = [[host, port] for host in addresses_of_this_machine()]
+                mine = addresses_of_this_machine()
+                subnet = docker(
+                    "network",
+                    "inspect",
+                    network,
+                    "--format",
+                    "{{(index .IPAM.Config 0).Subnet}}",
+                )
+                targets = [[host, port] for host in mine]
                 targets += [["1.1.1.1", 443], ["model", 8000], ["gate", 8000]]
                 reached = self.inside(
                     network, PROBE, json.dumps([["gate", 8080], *targets])
                 )
 
         self.assertEqual(json.loads(reached), [["gate", 8080]])
+        # A firewall can hide such an address from the probe, so it is looked for too.
+        held = [a for a in mine if ip_address(a) in ip_network(subnet)]
+        self.assertEqual(held, [])
 
     def test_nothing_is_left_behind(self) -> None:
         gate = self.gate()
