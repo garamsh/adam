@@ -266,24 +266,46 @@ func (r Record) Follow(changed func()) error {
 	if err != nil {
 		return err
 	}
-	return follow(pipe, changed)
+	return r.follow(pipe, changed)
 }
 
-func follow(pipe *os.File, changed func()) error {
+func (r Record) follow(pipe *os.File, changed func()) error {
 	defer pipe.Close()
+	memory := r.watchMemory()
+	defer func() { memory.close() }()
 	b := make([]byte, 16)
 	for {
 		n, err := pipe.Read(b)
+		if memory == nil && n > 0 {
+			memory = r.watchMemory()
+		}
 		if n > 0 {
 			changed()
 		}
 		if errors.Is(err, io.EOF) {
+			if memory.close() {
+				return r.endForMemory()
+			}
 			return nil
 		}
 		if err != nil {
 			return err
 		}
 	}
+}
+
+// endForMemory writes the end of a box in which the kernel ended a process for want of memory, when the
+// supervisor could not since it was ended too. All that was left in the box got this signal then.
+func (r Record) endForMemory() error {
+	state, err := r.State()
+	if err != nil || state.Phase != Ended || state.End.How != Lost {
+		return err
+	}
+	dir, err := os.Open(r.path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(writeEnd(dir, ending{End: End{How: Signalled, Code: int32(unix.SIGKILL)}, Why: state.Why}), dir.Close())
 }
 
 // Notes is the end of what the programs that make a box printed.

@@ -126,7 +126,7 @@ func NewService(ctx context.Context, config Config) (Service, error) {
 	}
 	l := &service{
 		programs: programs,
-		config: config, at: folders{config.Folder}, wall: w, machine: machine{folder: w.bodies + "/.machine"},
+		config:   config, at: folders{config.Folder}, wall: w, machine: machine{folder: w.bodies + "/.machine"},
 		stop: make(chan struct{}), doors: map[string]Door{}, plugins: map[string]*plugin{}, units: map[string]*os.File{},
 	}
 	for _, folder := range []string{

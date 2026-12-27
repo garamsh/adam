@@ -338,7 +338,7 @@ func (m *Maker) Start(r Record, spec Spec, changed func(), ended func()) error {
 		return fail(fmt.Errorf("start a box: %w", err))
 	}
 	go func() {
-		err := follow(watched, changed)
+		err := r.follow(watched, changed)
 		// What it exits with says nothing that is not in the Record.
 		_ = cmd.Wait()
 		if err != nil {

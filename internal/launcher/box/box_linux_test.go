@@ -438,6 +438,32 @@ func TestBox_MakesOnlySocketsThatItsWallsHold(t *testing.T) {
 	assert.Equal(t, want+fmt.Sprintln(unix.AF_PACKET, true)+fmt.Sprintln(unix.AF_VSOCK, true)+"io_uring true\n", s.printed(t))
 }
 
+func TestBox_TakesNoSystemCallOfAnotherArchitecture(t *testing.T) {
+	if runtime.GOARCH != "amd64" {
+		t.Skip("only amd64 has other numbers that this can try")
+	}
+	for _, kind := range []string{"32-bit", "x32"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			self, err := os.Executable()
+			require.NoError(t, err)
+			control := exec.Command(self, "probe", "other-numbers", kind)
+			if out, _ := control.CombinedOutput(); control.ProcessState.ExitCode() != 3 {
+				t.Skipf("this kernel does not take them outside a box either: %.200s", out)
+			}
+			s := start(t, box.Spec{Command: probing("other-numbers", kind)})
+			assert.Equal(t, exited(0), s.wait(t).End)
+			assert.Equal(t, "true\n", s.printed(t), "it is not said that there is no such call")
+		})
+	}
+}
+
+func TestBox_ItsProgramSetsNoLimitOfTheSupervisor(t *testing.T) {
+	s := start(t, box.Spec{Command: probing("limit-the-first")})
+	assert.Equal(t, exited(0), s.wait(t).End)
+	assert.Equal(t, strings.Repeat("true\n", 6), s.printed(t))
+}
+
 func TestBox_ItsSupervisorIsNoFileOfTheBox(t *testing.T) {
 	// A folder that takes the place at which the launcher's program is on the machine.
 	self, err := os.Executable()
@@ -542,12 +568,60 @@ func TestBox_HoldsItsMemory(t *testing.T) {
 		"in the shared memory":       {"head -c 300M /dev/zero > /dev/shm/f", []box.End{exited(1)}},
 		"in the folder /tmp":         {"head -c 300M /dev/zero > /tmp/f", []box.End{exited(1)}},
 		"in both":                    {"head -c 300M /dev/zero > /tmp/f; head -c 300M /dev/zero > /dev/shm/f", []box.End{exited(1)}},
+		"of many programs":           {"for n in 1 2 3 4 5 6 7 8; do head -c 300M /dev/zero | tail & done; wait", []box.End{exited(0), {How: box.Signalled, Code: 9}}},
 		"when less is enough for it": {"head -c 30M /dev/zero > /tmp/f", []box.End{exited(0)}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			s := start(t, box.Spec{Command: []string{"sh", "-c", tt.script}, MaxMemory: limit})
 			assert.Contains(t, tt.want, s.wait(t).End, "%s; %s", s.printed(t), s.Notes())
+		})
+	}
+}
+
+func TestBox_ItsProgramsEndBeforeTheSupervisor(t *testing.T) {
+	s := start(t, box.Spec{Command: []string{"cat", "/proc/self/oom_score_adj", "/proc/1/oom_score_adj"}, MaxMemory: 64 << 20})
+	require.Equal(t, exited(0), s.wait(t).End)
+	scores := strings.Fields(s.printed(t))
+	require.Len(t, scores, 2)
+	assert.Equal(t, "1000", scores[0])
+	first, err := strconv.Atoi(scores[1])
+	require.NoError(t, err)
+	assert.Less(t, first, 1000)
+}
+
+func TestBox_ItsEndForWantOfMemoryIsKnownWithoutTheSupervisor(t *testing.T) {
+	for name, tt := range map[string]struct {
+		script string
+		want   box.End
+	}{
+		"after the kernel ended a program":   {"head -c 300M /dev/zero | tail; echo; sleep 600", box.End{How: box.Signalled, Code: 9}},
+		"the control: when it ended nothing": {"echo; sleep 600", box.End{How: box.Lost}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var s started
+			// The kernel may end the shell too, and then the supervisor tells that end itself.
+			require.Eventually(t, func() bool {
+				s = start(t, box.Spec{Command: []string{"sh", "-c", tt.script}, MaxMemory: 64 << 20})
+				for {
+					select {
+					case <-s.ended:
+						return false
+					case <-time.After(5 * time.Millisecond):
+						if s.printed(t) != "" {
+							return true
+						}
+					}
+				}
+			}, patience, time.Millisecond)
+			// As the kernel does when it ends the supervisor too.
+			require.NoError(t, s.Kill())
+			assert.Equal(t, tt.want, s.wait(t).End)
+			// It is on the disk, for the next launcher too.
+			state, err := s.State()
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, state.End)
 		})
 	}
 }
