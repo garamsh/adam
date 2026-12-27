@@ -2,7 +2,7 @@
 
 Governs what a plugin is: manifest, roles, the launcher, brains, memory and the languages they are written in.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`. Of what is described here, only the command line's part is built, the plugin's side of the two sockets with the receiver's check, in `crates/adam-sdk` and `pkg/sdk`, and the core's side of starting, watching and halting a plugin, in `crates/adam-core`.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`. Of what is described here are built the command line's part, the plugin's side of the two sockets with the receiver's check, in `crates/adam-sdk` and `pkg/sdk`, the core's side of starting, watching and halting a plugin, in `crates/adam-core`, and the [launcher](#launcher) for a PC with Linux, without the body's sluice.
 
 ## Current decisions
 
@@ -54,6 +54,21 @@ What the core and the launcher say to each other is a protobuf contract of its o
 - So a launcher that died at any moment and is asked for a name finds out like the MICA connection: it takes the name if it is not there, and the mark if it is free, and then answers "not started", which is final. If the supervisor has the mark, the answer is "running", the end, or "unknown". It never opens a box again whose name it knows.
 - A cancel or a halt that comes before the start mark takes the mark in the same way, so the command never starts after it.
 - In a cluster the launcher runs in the body's Pod, and the [wrapper](boxes.md#plugin-containers-in-a-cluster) in each plugin container starts and kills the plugin when the launcher says so. The calls are the same, without those for a box.
+
+### The launcher on Linux
+
+- **A box is one bubblewrap** with namespaces of its own for users, processes, network, IPC, names and control groups, no rights, no new user namespaces, and a root that is read-only once it is built. Landlock is not used on a PC: the mounts and the network namespace leave nothing for it to close.
+- **What the namespaces leave open is closed by seccomp**, for the supervisor too: the kernel's keyrings, since that of a user belongs to all processes of that user; sockets of any family but Unix, IPv4, IPv6 and netlink, since not every family is kept apart by a network namespace; `io_uring`, which makes sockets past that rule; the limits of another process, since a program could take from its supervisor what it needs to tell the end; and the system calls of 32-bit programs, which so do not run in a box.
+- **The supervisor is the first process of the box**, and the program its child. So no signal from inside stops or ends it, all processes of the box end with it, and a plugin or a command that is stopped can still be ended. It keeps its memory and its descriptors from the program, though both run as one user. When it is killed from outside, the end of the command is "unknown".
+- **A box outlives the launcher.** Its folder below `<body folder>/launcher/` holds the start mark, the end and two pipes, by which the next launcher follows and signals it. The room for the mark and the end is taken before the start, so a full disk does not keep an end from being written.
+- **A command ends when its first process does.** What it left in the background is ended with the box.
+- **No box changes a program that runs outside the boxes.** A folder that a box may write in holds neither the launcher's program nor that of the core, of the command line that started it, or of what the launcher starts outside a box; nor does it hold a link on the way from the name by which one was started. The core is the process at the other end of its socket, the command line the parent when `--parent-fd` is given. When the program or the name of one of them is not known, no box gets a folder of the machine to write in.
+- **bubblewrap, `systemd-run` and `busctl` are not looked for in `PATH`**, which may name a folder that a box writes in, but once, at the start, in `/usr/bin`, `/bin` and `/usr/local/bin`. Who has one elsewhere gives its absolute path with `--bwrap`, `--systemd-run` or `--busctl`.
+- **No box says what another one gets.** A start is refused when a folder or a socket that a box gets lies in a folder in which one may write, or is reached by a link in it: whoever writes there could put a link at its place. All plugins of the body and the boxes of their commands count, each as it was started last. Two boxes may have the same folder.
+- **At most 64 commands run at the same time**, and no new one starts from 2 GiB of output of commands that are not forgotten on. What runs goes on. `--max-boxes` and `--max-output` change both. The answer is that the box was not opened, and why.
+- **Weights** come from the user's systemd: every box is a scope in `adam.slice` with the weight its spec names, 100 without one, and the core gets 1000 when it connects, unless it is a service, which keeps the weight of its unit. A box has at most 4096 processes and threads. With a memory limit, `/tmp` holds at most half of it and `/dev/shm` a quarter, and the kernel ends the programs before the supervisor. When it ends the supervisor too, the launcher sees that from the count of the control group and tells the end as signal 9; when no launcher ran then, the end is "unknown". Without a systemd of the user there are no weights and no limit on processes, and a box with a memory limit is refused.
+- **Bodies on one machine** see each other's keys and units by locks in `.machine/` in the folder that holds the bodies. The supervisor of a brain with a key holds one for as long as the brain lives, also while no launcher runs.
+- Of a value that comes by `--key`, one newline at its end is dropped.
 
 ### How a body is started
 

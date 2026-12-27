@@ -428,12 +428,13 @@ func (k *output) keep() {
 func (k *output) finish() {
 	_ = k.from.SetReadDeadline(time.Now())
 	<-k.done
-	_ = k.from.SetReadDeadline(time.Time{})
 	left := 0
 	// Not by Fd, which makes a read wait whatever its deadline.
 	if raw, err := k.from.SyscallConn(); err == nil {
 		_ = raw.Control(func(fd uintptr) { left, _ = unix.IoctlGetInt(int(fd), unix.TIOCINQ) })
 	}
+	// Whoever has the other end outside may have this one too, and take what was counted.
+	_ = k.from.SetReadDeadline(time.Now().Add(time.Second))
 	b := make([]byte, left)
 	n, _ := io.ReadFull(k.from, b)
 	k.take(b[:n])
