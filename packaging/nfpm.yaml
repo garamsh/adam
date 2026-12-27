@@ -1,0 +1,32 @@
+# The packages of Adam for a PC with Linux. `make package` runs nfpm on it, with the variables it names.
+name: adam
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+# Arch keeps the pre-release in its version only when an epoch is there. 0 is what the others have without one.
+epoch: 0
+section: utils
+maintainer: garamsh <https://github.com/garamsh/adam>
+vendor: garamsh
+homepage: https://github.com/garamsh/adam
+description: |-
+  The body for an AI.
+  Adam connects what an AI senses, the brain that decides, and what it does, as plugins over one contract.
+contents:
+  - {src: "${STAGE}/bin/adam", dst: /usr/bin/adam, expand: true}
+  - {src: "${STAGE}/libexec/adam", dst: /usr/libexec/adam, type: tree, expand: true}
+  - {src: "${STAGE}/share/doc/adam", dst: /usr/share/doc/adam, type: tree, expand: true}
+# The programs in Rust need the C library of the machine that built them or a later one. systemd-run and
+# busctl are in systemd.
+overrides:
+  deb:
+    depends: [bubblewrap, systemd, "libc6 (>= 2.39)"]
+  rpm:
+    depends: [bubblewrap, systemd, "glibc >= 2.39"]
+  archlinux:
+    depends: [bubblewrap, systemd, "glibc>=2.39"]
+rpm:
+  # nfpm writes the name of the machine that builds, so each would give another file.
+  buildhost: reproducible
+archlinux:
+  packager: garamsh <https://github.com/garamsh/adam>

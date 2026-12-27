@@ -17,6 +17,7 @@ updates:
     directories:
       - /
       - /tools
+      - /tools/release
     target-branch: dev
     schedule:
       interval: weekly
