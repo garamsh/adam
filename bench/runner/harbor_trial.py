@@ -129,9 +129,7 @@ class HarborTrial:
         words = self.command(job, folder, name)
         with (self.jobs / f"{name}.log").open("w", encoding="utf-8") as log:
             # Harbor is a program of its own, and imports the agent from here.
-            # Harbor has no use for the model's key, and writes logs.
-            path = {k: v for k, v in os.environ.items() if k != "OPENROUTER_API_KEY"}
-            path["PYTHONPATH"] = str(BENCH)
+            path = os.environ | {"PYTHONPATH": str(BENCH)}
             subprocess.run(
                 words, cwd=BENCH, env=path, stdout=log, stderr=log, check=False
             )

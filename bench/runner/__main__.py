@@ -5,10 +5,12 @@ block    runs one block of an open comparison, after `python -m judge start`
 summary  prints what the pilot says about cost
 
 The model's key is read from the variable OPENROUTER_API_KEY, and stays in the gate.
+The pilot's money is counted in one ledger of this user, whatever --out is.
 """
 
 import argparse
 import json
+import math
 import os
 import sys
 from collections.abc import Mapping
@@ -16,10 +18,11 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from random import Random
+from urllib.parse import urlsplit
 
 from judge.records import Agent
 from judge.rule import Kind
-from runner import RunnerError, binary, pilot
+from runner import RunnerError, binary, listeners, pilot
 from runner.block import BlockRunner
 from runner.execute import Executor, Stage, Task
 from runner.gate import Gate, Upstream
@@ -36,6 +39,16 @@ BENCH = Path(__file__).resolve().parent.parent
 KEY = "OPENROUTER_API_KEY"
 UPSTREAM = "https://openrouter.ai/api"
 LONG_LIMIT = Usd(2.0)
+# Not under --out: a second --out would begin the pilot's limit anew.
+PILOT_LEDGER = Path.home() / ".local" / "state" / "adam-bench" / "pilot-ledger.jsonl"
+
+
+def dollars(text: str) -> float:
+    """A limit that limits: a finite sum above nothing."""
+    amount = float(text)
+    if not (math.isfinite(amount) and amount > 0):
+        raise argparse.ArgumentTypeError(f"not a finite sum above 0: {text}")
+    return amount
 
 
 def parse_arguments(words: list[str] | None = None) -> argparse.Namespace:
@@ -70,8 +83,8 @@ def parse_arguments(words: list[str] | None = None) -> argparse.Namespace:
     block.add_argument("--plan", type=Path, required=True)
     block.add_argument("--state", type=Path, required=True)
     block.add_argument("--tasks", type=Path, default=BENCH / "tasks")
-    block.add_argument("--run-limit", type=float, required=True, help="US dollars")
-    block.add_argument("--budget", type=float, required=True, help="US dollars")
+    block.add_argument("--run-limit", type=dollars, required=True, help="US dollars")
+    block.add_argument("--budget", type=dollars, required=True, help="US dollars")
     return parser.parse_args(words)
 
 
@@ -99,25 +112,36 @@ def tasks_of(
 
 
 def executor(
-    arguments: argparse.Namespace, stage: Stage, total: Usd, claude_version: str
+    arguments: argparse.Namespace,
+    stage: Stage,
+    ledger: Path,
+    total: Usd,
+    claude_version: str,
 ) -> Executor:
-    key = os.environ.get(KEY, "")
+    # Taken out of the environment, so that no program started from here has it.
+    key = os.environ.pop(KEY, "")
     if not key.strip():
         raise RunnerError(f"{KEY} is not set")
     journal = Journal(arguments.out)
     gate = Gate(
         (arguments.gate_host, arguments.gate_port),
         Upstream(arguments.upstream, key),
-        Ledger(arguments.out / "ledger.jsonl"),
+        Ledger(ledger),
         HAIKU_5_5,
         total,
     )
+    port = gate.server_address[1]
+    reached = arguments.gate_url or f"http://{arguments.gate_host}:{port}"
+    parts = urlsplit(reached)
+    mine = {parts.port or 80}
+    if parts.hostname == arguments.gate_host:
+        mine.add(port)
+    listeners.refuse_others(str(parts.hostname), mine)
     gate.serve_in_background()
-    listening = f"http://{arguments.gate_host}:{gate.server_address[1]}"
     trial = HarborTrial(
         stage.comparison,
         arguments.out / "jobs",
-        arguments.gate_url or listening,
+        reached,
         binary.fetch(claude_version, arguments.out / "claude").resolve(),
         arguments.house_rules,
     )
@@ -130,7 +154,9 @@ def run_pilot(arguments: argparse.Namespace) -> None:
     # Adam joins when it has a connection to a computer.
     versions = {Agent.CLAUDE_CODE: arguments.claude_code}
     stage = Stage(pilot.PILOT, tasks, versions, HAIKU_5_5.model)
-    running = executor(arguments, stage, pilot.TOTAL_LIMIT, arguments.claude_code)
+    running = executor(
+        arguments, stage, PILOT_LEDGER, pilot.TOTAL_LIMIT, arguments.claude_code
+    )
     left = running.do(pilot.to_do(running, kinds))
     print(f"runs not begun for lack of budget: {len(left)}")
 
@@ -149,7 +175,13 @@ def run_block(arguments: argparse.Namespace) -> None:
     )
     if versions.model != HAIKU_5_5.model:
         raise RunnerError(f"there is no price table for {versions.model}")
-    running = executor(arguments, stage, Usd(arguments.budget), versions.claude_code)
+    running = executor(
+        arguments,
+        stage,
+        arguments.out / "ledger.jsonl",
+        Usd(arguments.budget),
+        versions.claude_code,
+    )
     blocks = BlockRunner(
         running,
         judge,
