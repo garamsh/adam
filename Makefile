@@ -11,8 +11,8 @@ COMMITLINT := commitlint/commitlint@sha256:62fd292ea9765218ae76b2db37d61d58b97ed
 
 # The release of sluice that the tests of the launcher run has the version of its modules in go.mod. These
 # are the digests of its files, from the release's SHA256SUMS. Moved with that version: the PM, by hand.
-SLUICE_SHA256_linux_amd64 := 53bacc210d19d12412a2e96aaf8937c13c06e40aa168fd796bb39876ff239d82
-SLUICE_SHA256_linux_arm64 := c63445a289161612ed35d1ba4036de39822b8edfd668f4256e9714e970c1d529
+SLUICE_SHA256_linux_amd64 := 7f1899c2090f7ba39bec1df3c8ce58e5b22979217495c6d9496c6c15f73962a9
+SLUICE_SHA256_linux_arm64 := b488ec5c52a1b703838414d6592b4c673dfe185e999eb78bce7c41a31f144c7b
 
 RUN = docker run --rm --network none -v "$(CURDIR):/repo:ro" -w /repo
 
