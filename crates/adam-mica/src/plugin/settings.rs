@@ -5,7 +5,8 @@
 //!   token, for where no gateway puts one in. Exactly one of the two.
 //! - `ca_file`: the authority of the node API's certificate, in place of the machine's. Behind a
 //!   gateway it is the gateway that needs it.
-//! - `folder`: where commands start, in place of where an `exec` starts.
+//! - `folder`: where commands start, in place of where an `exec` starts, and the folder that `files`
+//!   stays in.
 //! - `state`: where the memory of past actions is, `.adam` in the folder unless it is said.
 
 use std::io;

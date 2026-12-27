@@ -1,4 +1,5 @@
-# remove.sh <path> <hex digest>: removes the file only while it has the digest. Prints one word.
+# remove.sh <path> <hex digest> <folder or empty>: removes the file only while it has the digest, and
+# only where it is in the folder. Prints one word.
 if [ ! -e "$1" ] && [ ! -L "$1" ]; then
     # A name in a folder that cannot be entered reads as absent. The nearest part that can be seen
     # tells the two apart.
@@ -8,6 +9,14 @@ if [ ! -e "$1" ] && [ ! -L "$1" ]; then
     exit 0
 fi
 [ -f "$1" ] || { echo type; exit 0; }
+if [ -n "$3" ]; then
+    # Held by being in it: a folder above swapped for a link from here on leads nowhere else.
+    of=$(cd -P -- "$3" && pwd -P) || exit 1
+    cd -P -- "${1%/*}/" 2>/dev/null || { echo right; exit 0; }
+    case $(pwd -P)/ in "${of%/}"/*) ;; *) echo right && exit 0 ;; esac
+    set -- "./${1##*/}" "$2"
+    [ ! -L "$1" ] || { echo right; exit 0; }
+fi
 [ -r "$1" ] || { echo right; exit 0; }
 have=$(sha256sum <"$1") || exit 1
 have=${have%% *}

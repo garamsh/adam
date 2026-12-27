@@ -2,8 +2,7 @@
 
 #![cfg(feature = "live")]
 
-#[path = "support/live.rs"]
-mod live;
+mod real_computer;
 
 use std::error::Error;
 use std::time::Duration;
@@ -63,7 +62,7 @@ fn how(outcome: &Outcome) -> Result<(How, Option<Stop>), String> {
 
 #[tokio::test]
 async fn the_command_actions_hold_on_a_real_computer() -> Test {
-    let unit = live::connect("commands").await?;
+    let unit = real_computer::connect("commands").await?;
     unit.sh("true").await?;
     let computer = &unit.computer;
 

@@ -7,5 +7,6 @@ pub mod command;
 mod computer;
 pub mod files;
 pub mod plugin;
+mod stop;
 
 pub use computer::{Computer, ConnectError, Settings};

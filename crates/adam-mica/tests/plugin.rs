@@ -1,12 +1,11 @@
 //! The plugin as a whole: the test is the core, on the two sockets, and the node API is the fake,
 //! behind a switch that cuts it off or makes it refuse.
 
-#[path = "support/fake.rs"]
 #[expect(
     dead_code,
     reason = "this file serves the fake itself, so what starts it is unused"
 )]
-mod fake;
+mod fake_node;
 
 use std::error::Error;
 use std::os::unix::net::UnixStream as Blocking;
@@ -65,7 +64,7 @@ impl Switch {
     }
 }
 
-fn refusal(status: u16, of: &str, body: &str) -> Response<Either<Full<Bytes>, fake::Pieces>> {
+fn refusal(status: u16, of: &str, body: &str) -> Response<Either<Full<Bytes>, fake_node::Pieces>> {
     let mut response = Response::new(Either::Left(Full::new(Bytes::from(body.to_owned()))));
     *response.status_mut() = hyper::StatusCode::from_u16(status).unwrap_or_default();
     if let Ok(of) = of.parse() {
@@ -86,7 +85,7 @@ async fn node(folder: &Path) -> Made<Node> {
     let url = format!("http://{}", listener.local_addr()?);
     let switch = Switch::default();
     let (folder, turned) = (folder.to_owned(), switch.clone());
-    let execs = fake::Execs::default();
+    let execs = fake_node::Execs::default();
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
             let (folder, switch, execs) = (folder.clone(), turned.clone(), execs.clone());
@@ -96,7 +95,12 @@ async fn node(folder: &Path) -> Made<Node> {
     Ok(Node { url, switch })
 }
 
-async fn serve(stream: tokio::net::TcpStream, folder: PathBuf, switch: Switch, execs: fake::Execs) {
+async fn serve(
+    stream: tokio::net::TcpStream,
+    folder: PathBuf,
+    switch: Switch,
+    execs: fake_node::Execs,
+) {
     if switch.get() == DOWN {
         return;
     }
@@ -114,7 +118,7 @@ async fn serve(stream: tokio::net::TcpStream, folder: PathBuf, switch: Switch, e
                     "application/problem+json",
                     r#"{"type":"tag:x/unauthenticated","detail":"no credential"}"#,
                 ),
-                _ => fake::serve(folder, execs, request)
+                _ => fake_node::serve(folder, execs, request)
                     .await?
                     .map(Either::Right),
             })
@@ -749,5 +753,129 @@ async fn a_halt_of_one_body_leaves_the_commands_of_another_in_the_same_folder() 
 
     assert_eq!(halted.reason(), EndReason::Halt);
     assert_eq!((output.as_str(), end.outcome()), ("on\n", Outcome::Done));
+    Ok(())
+}
+
+/// Two commands of a plugin that is gone, each of which leaves a file if it is not stopped.
+async fn left_running(computer: &Computer) -> Made<Core> {
+    let mut first = computer.core().await?;
+    first.registered(Vec::new()).await?;
+    for key in ["a-1", "a-2"] {
+        let script = format!("until [ -e go ]; do sleep 0.1; done; touch ran-{key}");
+        first.start(key, &script).await?;
+        first.runs(key).await?;
+    }
+    drop(first);
+    let mut second = computer.core().await?;
+    second.registered(vec![open("a-1"), open("a-2")]).await?;
+    let mut running = 0;
+    while running < 2 {
+        if let FromPlugin::OpenAnswer(answer) = second.hear().await? {
+            assert!(matches!(answer.answer, Some(Answer::Running(_))));
+            running += 1;
+        }
+    }
+    Ok(second)
+}
+
+#[tokio::test]
+async fn a_cancel_that_comes_to_a_plugin_started_again_stops_the_command() -> Test {
+    let computer = Computer::new().await?;
+    let mut core = left_running(&computer).await?;
+
+    core.say(ToPlugin::CancelSending(CancelSending {
+        unit: "mica".into(),
+        repeat_key: "a-1".into(),
+        sending: 1,
+        halt: false,
+    }))
+    .await?;
+    let (_, cancelled) = core.ended("a-1").await?;
+    std::fs::write(computer.folder().join("go"), "")?;
+    let (_, other) = core.ended("a-2").await?;
+
+    assert_eq!(cancelled.reason(), EndReason::Cancel);
+    assert_eq!(other.outcome(), Outcome::Done);
+    assert!(!computer.folder().join("ran-a-1").exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_halt_that_comes_to_a_plugin_started_again_stops_the_commands() -> Test {
+    let computer = Computer::new().await?;
+    let mut core = left_running(&computer).await?;
+
+    core.halt().await?;
+    let mut reasons = Vec::new();
+    while reasons.len() < 2 {
+        if let FromPlugin::ActionReport(report) = core.hear().await?
+            && let Some(Report::Ended(end)) = report.report
+        {
+            reasons.push(end.reason());
+        }
+    }
+    std::fs::write(computer.folder().join("go"), "")?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    assert_eq!(reasons, [EndReason::Halt, EndReason::Halt]);
+    assert!(!computer.folder().join("ran-a-1").exists());
+    assert!(!computer.folder().join("ran-a-2").exists());
+    Ok(())
+}
+
+/// The plugin's clock is moved, so that nothing waits 20 minutes. What runs on the computer keeps its
+/// own time.
+#[tokio::test]
+async fn after_a_cut_of_20_minutes_a_command_that_still_runs_is_answered_as_running() -> Test {
+    let computer = Computer::new().await?;
+    let mut core = computer.core().await?;
+    core.registered(Vec::new()).await?;
+    core.start(
+        "a-1",
+        "echo one; until [ -e go ]; do sleep 0.1; done; echo two",
+    )
+    .await?;
+    core.runs("a-1").await?;
+    computer.node.switch.set(DOWN);
+    core.reach(false).await?;
+
+    tokio::time::pause();
+    let began = tokio::time::Instant::now();
+    while began.elapsed() < Duration::from_secs(20 * 60) {
+        tokio::time::advance(Duration::from_secs(1)).await;
+        core.say(ToPlugin::Ping(Ping {
+            number: 1,
+            now_ns: 1000,
+        }))
+        .await?;
+        tokio::task::yield_now().await;
+    }
+    tokio::time::resume();
+    computer.node.switch.set(OK);
+    let mut output = core.reach(true).await?;
+    core.say(ToPlugin::AskOpen(AskOpen {
+        unit: "mica".into(),
+        sendings: vec![open("a-1")],
+    }))
+    .await?;
+    let answer = loop {
+        match core.hear().await? {
+            FromPlugin::OpenAnswer(answer) => break answer.answer,
+            FromPlugin::ActionReport(report) => match report.report {
+                Some(Report::Output(piece)) => {
+                    output.push_str(std::str::from_utf8(&Output::decode(piece.data)?.data)?);
+                }
+                Some(Report::Ended(end)) => return Err(format!("ended: {end:?}").into()),
+                _ => {}
+            },
+            _ => {}
+        }
+    };
+    std::fs::write(computer.folder().join("go"), "")?;
+    let (rest, end) = core.ended("a-1").await?;
+
+    assert!(matches!(answer, Some(Answer::Running(_))), "{answer:?}");
+    assert_eq!(end.outcome(), Outcome::Done);
+    assert!((output + &rest).ends_with("two\n"));
     Ok(())
 }

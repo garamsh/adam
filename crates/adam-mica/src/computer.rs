@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use sha2::{Digest as _, Sha256};
 
 use crate::api::{ApiError, Endpoint, Exec, Finished, NodeApi};
+use crate::stop::{self, Write};
 
 /// What the spec says of a computer.
 #[derive(Clone)]
@@ -38,6 +39,8 @@ pub struct Computer {
     pub(crate) owner: String,
     user: String,
     folder: String,
+    /// The folder that file actions stay in: the one the spec says, `None` for all of the computer.
+    within: Option<String>,
     shell: String,
     mark: String,
 }
@@ -52,7 +55,7 @@ impl Computer {
             settings.folder.clone().unwrap_or_default(),
         ];
         let check = Exec::script(include_str!("scripts/check.sh"), arguments);
-        let finished = api.run(&check).await?;
+        let finished = stop::at(Write::Mark, api.run(&check)).await?;
         if finished.exit.code != 0 {
             let said = String::from_utf8_lossy(&finished.stderr);
             return Err(ConnectError::Unfit(said.trim().to_owned()));
@@ -72,6 +75,7 @@ impl Computer {
             owner: format!("{uid}:{gid}"),
             user,
             folder,
+            within: settings.folder.clone(),
             shell,
             mark,
         })
@@ -121,6 +125,12 @@ impl Computer {
     /// Where a command starts and a relative path starts from.
     pub fn folder(&self) -> &str {
         &self.folder
+    }
+
+    /// The folder that file actions stay in. It keeps no command in: those reach all that their
+    /// user reaches.
+    pub(crate) fn within(&self) -> Option<&str> {
+        self.within.as_deref()
     }
 }
 

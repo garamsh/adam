@@ -1,8 +1,7 @@
 //! The `command` actions against the fake node API, which runs the scripts with this machine's
 //! shell.
 
-#[path = "support/fake.rs"]
-mod fake;
+mod fake_node;
 
 use std::error::Error;
 use std::time::{Duration, Instant};
@@ -23,7 +22,7 @@ struct Unit {
 
 async fn unit() -> Result<Unit, Box<dyn Error>> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let endpoint = fake::start(folder.path()).await?;
+    let endpoint = fake_node::start(folder.path()).await?;
     let state = format!("{}/.adam", folder.path().display());
     let computer = Computer::connect(&Settings {
         endpoint,

@@ -1,9 +1,8 @@
 //! What a suite puts and reads files of a check with, when the computer is not this machine: it
-//! takes a `sh` script on standard input, runs it in a folder of the computer and gives back what it
-//! printed and its exit status. It calls the node API's `exec` itself, apart from the plugin under
-//! test.
+//! takes a `sh` script on standard input, runs it on the computer and gives back what it printed and
+//! its exit status. It calls the node API's `exec` itself, apart from the plugin under test.
 //!
-//! `folder-shell <folder>`, with `ADAM_TEST_MICA_URL`, `ADAM_TEST_MICA_COMPUTER` as
+//! `folder-shell`, as `--folder-shell` calls it, with `ADAM_TEST_MICA_URL`, `ADAM_TEST_MICA_COMPUTER` as
 //! `namespace/name`, `ADAM_TEST_MICA_TOKEN_FILE` and, where the node's certificate has an authority
 //! of its own, `ADAM_TEST_MICA_CA_FILE`.
 
@@ -18,9 +17,6 @@ fn variable(name: &str) -> Result<String, String> {
 }
 
 async fn run() -> Result<i32, Box<dyn Error>> {
-    let folder = std::env::args()
-        .nth(1)
-        .ok_or("the folder on the computer is needed")?;
     let computer = variable("ADAM_TEST_MICA_COMPUTER")?;
     let (namespace, name) = computer
         .split_once('/')
@@ -41,8 +37,7 @@ async fn run() -> Result<i32, Box<dyn Error>> {
     })?;
     let mut script = String::new();
     std::io::stdin().read_to_string(&mut script)?;
-    let script = format!("mkdir -p -- \"$1\" && cd -- \"$1\" || exit 125\n{script}");
-    let finished = api.run(&Exec::script(&script, [folder])).await?;
+    let finished = api.run(&Exec::script(&script, [])).await?;
     std::io::stdout().write_all(&finished.stdout)?;
     std::io::stderr().write_all(&finished.stderr)?;
     Ok(finished.exit.code)

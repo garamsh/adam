@@ -15,6 +15,7 @@ use bytes::Bytes;
 use crate::api::{ApiError, Exec, ExecEvent, ExecStream};
 use crate::computer::Computer;
 use crate::files::is_key;
+use crate::stop::{self, Write};
 
 /// Most bytes kept of one command's output.
 pub const MAX_OUTPUT_BYTES: u64 = 16 * 1024 * 1024;
@@ -358,7 +359,7 @@ impl Computer {
             include_str!("scripts/mark.sh"),
             include_str!("scripts/start.sh")
         );
-        let said = self.script(script, &arguments).await?;
+        let said = stop::at(Write::Start, self.script(script, &arguments)).await?;
         match said.trim() {
             "changed" => Err(Error::Changed),
             "started" => Ok(Started::Started),
@@ -423,7 +424,7 @@ impl Computer {
             include_str!("scripts/ask.sh")
         );
         let arguments = [self.state.as_str(), self.mark(), folder.as_str()];
-        let said = self.script(script, &arguments).await?;
+        let said = stop::at(Write::Ask, self.script(script, &arguments)).await?;
         match said.trim() {
             "changed" => Err(Error::Changed),
             "not-started" => Ok(Open::NotStarted),
@@ -518,7 +519,7 @@ impl Computer {
             include_str!("scripts/alive.sh"),
             include_str!("scripts/stop.sh")
         );
-        let said = self.urgent(script, &arguments).await?;
+        let said = stop::at(Write::Stop, self.urgent(script, &arguments)).await?;
         if said.trim() == "changed" {
             return Err(Error::Changed);
         }
@@ -559,8 +560,8 @@ impl Computer {
         let root = self.commands();
         let mut arguments = vec![root.as_str()];
         arguments.extend(keys);
-        self.script(include_str!("scripts/forget.sh"), &arguments)
-            .await?;
+        let forgotten = self.script(include_str!("scripts/forget.sh"), &arguments);
+        stop::at(Write::Forget, forgotten).await?;
         Ok(())
     }
 }

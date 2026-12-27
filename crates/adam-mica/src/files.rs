@@ -8,6 +8,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::api::{ApiError, EntryKind};
 use crate::computer::Computer;
+use crate::stop::{self, Write};
 
 /// Most content of one read or write. The patch of a write holds the old and the new content, and
 /// MICA takes 16 MiB at most.
@@ -84,6 +85,12 @@ impl Computer {
         if path.is_empty() || whole.len() > MAX_PATH_BYTES || whole.contains('\0') {
             return Err(Error::Invalid("the path is empty or too long"));
         }
+        // By the names alone: where links lead is looked at on the computer.
+        if let Some(within) = self.within()
+            && !parts(&whole).starts_with(&parts(within))
+        {
+            return Err(failed(FailureReason::NoRight));
+        }
         if whole == "/" {
             return Ok(whole);
         }
@@ -96,20 +103,24 @@ impl Computer {
         Ok(whole)
     }
 
-    /// Refuses a path that passes a symbolic link, saying where it leads.
+    /// Refuses a path that passes a symbolic link, saying where it leads. One that leads out of the
+    /// folder of the file actions is refused as outside it.
     async fn no_link(&self, path: &str) -> Result<(), Error> {
-        let leads = self
-            .script(include_str!("scripts/links.sh"), &[path])
+        let within = self.within().unwrap_or_default();
+        let said = self
+            .script(include_str!("scripts/links.sh"), &[path, within])
             .await?;
-        let leads = leads.strip_suffix('\n').unwrap_or(&leads);
-        if leads.is_empty() {
-            return Ok(());
+        let said = said.strip_suffix('\n').unwrap_or(&said);
+        match said.strip_prefix("link ") {
+            Some(leads) => Err(Error::Failed(kind::Failure {
+                reason: FailureReason::Link.into(),
+                leads_to: leads.to_owned(),
+                ..kind::Failure::default()
+            })),
+            None if said == "outside" => Err(failed(FailureReason::NoRight)),
+            None if said.is_empty() => Ok(()),
+            None => Err(ApiError::Broken(format!("a look for links said {said:?}")).into()),
         }
-        Err(Error::Failed(kind::Failure {
-            reason: FailureReason::Link.into(),
-            leads_to: leads.to_owned(),
-            ..kind::Failure::default()
-        }))
     }
 
     /// What a refusal of a file call means.
@@ -219,17 +230,23 @@ impl Computer {
         self.no_link(path).await?;
         let temporary = format!("{folder}/.adam-{repeat_key}.tmp");
         let note = self.note(repeat_key);
-        self.script(include_str!("scripts/note.sh"), &[&note, &temporary])
-            .await?;
+        let noted = [note.as_str(), temporary.as_str()];
+        let script = self.script(include_str!("scripts/note.sh"), &noted);
+        stop::at(Write::Note, script).await?;
         let content = write.content.clone();
-        if let Err(error) = self.api.write(&temporary, content, &self.owner).await {
+        let written = self.api.write(&temporary, content, &self.owner);
+        if let Err(error) = stop::at(Write::Content, written).await {
             return Err(self.refusal(&temporary, error).await);
         }
         let link = include_str!("scripts/link-new.sh");
-        let said = self.script(link, &[&temporary, path, &note]).await?;
+        let within = self.within().unwrap_or_default();
+        let names = [temporary.as_str(), path, note.as_str(), within];
+        let said = stop::at(Write::Link, self.script(link, &names)).await?;
         match said.trim().split_once(' ') {
             None if said.trim() == "linked" => Ok(kind::WriteEnd { was_there: false }),
             None if said.trim() == "type" => Err(failed(FailureReason::WrongType)),
+            // The folder of the file was swapped for a link since the check above.
+            None if said.trim() == "outside" => Err(failed(FailureReason::NoRight)),
             // A link that appeared since the check above.
             None if said.trim() == "link" => {
                 self.no_link(path).await?;
@@ -275,7 +292,8 @@ impl Computer {
         }
         let base = format!("sha256:{}", hex(from));
         let expected = format!("sha256:{}", hex(&write.to));
-        match self.api.patch(path, &base, &expected, &patch).await {
+        let patched = self.api.patch(path, &base, &expected, &patch);
+        match stop::at(Write::Patch, patched).await {
             Ok(()) => Ok(kind::WriteEnd { was_there: false }),
             // It changed since it was read above.
             Err(error) if error.is("file-conflict") => {
@@ -290,7 +308,10 @@ impl Computer {
         let path = self.resolve(&remove.path)?;
         self.no_link(&path).await?;
         let script = include_str!("scripts/remove.sh");
-        let said = self.script(script, &[&path, &hex(&remove.digest)]).await?;
+        let digest = hex(&remove.digest);
+        let within = self.within().unwrap_or_default();
+        let named = [path.as_str(), digest.as_str(), within];
+        let said = stop::at(Write::Remove, self.script(script, &named)).await?;
         match said.trim().split_once(' ') {
             Some(("other", digest)) => Err(other_content(unhex(digest)?)),
             _ => match said.trim() {
@@ -381,9 +402,23 @@ impl Computer {
             return Err(Error::Invalid("the repeat key is not one"));
         }
         let script = r#"[ -e "$1" ] || exit 0; rm -f -- "$(cat "$1")" "$1""#;
-        self.script(script, &[&self.note(repeat_key)]).await?;
+        let note = self.note(repeat_key);
+        stop::at(Write::Forget, self.script(script, &[&note])).await?;
         Ok(())
     }
+}
+
+/// The names a path is made of, with `.` and `..` taken as they read.
+fn parts(path: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => drop(parts.pop()),
+            name => parts.push(name),
+        }
+    }
+    parts
 }
 
 /// The unified diff from `old` to `new`: one hunk of the lines between the first and the last that
