@@ -16,6 +16,13 @@ mkdir -p "$1"
 case $(stat -f -c %T "$1") in
 tmpfs | ramfs) echo "the folder $1 is in memory" >&2 && exit 3 ;;
 esac
+# A mark that is none, which a command can make of it, is another memory: it gets a new one.
+if [ -e "$1/mark" ] || [ -L "$1/mark" ]; then
+    held=
+    if [ -f "$1/mark" ] && [ ! -L "$1/mark" ]; then held=$(head -c 40 "$1/mark"); fi
+    case $held in *[!0-9a-f]*) held= ;; esac
+    [ "${#held}" -eq 32 ] || rm -rf -- "$1/mark"
+fi
 if [ ! -e "$1/mark" ]; then
     printf '%s\n' "$2" >"$1/mark.$$"
     ln -T "$1/mark.$$" "$1/mark" 2>/dev/null || [ -e "$1/mark" ]
@@ -31,5 +38,5 @@ id -g
 id -un
 printf '%s\n' "$folder"
 command -v sh
-cat "$1/mark"
+head -n 1 "$1/mark"
 printf '%s\n' "$1"

@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use sha2::{Digest as _, Sha256};
 
 use crate::api::{ApiError, Endpoint, Exec, Finished, NodeApi};
+use crate::guest::{self, clip};
 
 /// What the spec says of a computer.
 #[derive(Clone)]
@@ -55,25 +56,17 @@ impl Computer {
         let finished = api.run(&check).await?;
         if finished.exit.code != 0 {
             let said = String::from_utf8_lossy(&finished.stderr);
-            return Err(ConnectError::Unfit(said.trim().to_owned()));
+            return Err(ConnectError::Unfit(clip(said.trim())));
         }
-        let said = String::from_utf8_lossy(&finished.stdout);
-        let mut lines = said.lines().map(str::to_owned);
-        let mut line = || {
-            lines
-                .next()
-                .ok_or_else(|| ApiError::Broken("the check said too little".into()))
-        };
-        let (uid, gid) = (line()?, line()?);
-        let (user, folder, shell, mark, state) = (line()?, line()?, line()?, line()?, line()?);
+        let found = guest::check(&String::from_utf8_lossy(&finished.stdout))?;
         Ok(Self {
             api,
-            state,
-            owner: format!("{uid}:{gid}"),
-            user,
-            folder,
-            shell,
-            mark,
+            state: found.state,
+            owner: found.owner,
+            user: found.user,
+            folder: found.folder,
+            shell: found.shell,
+            mark: found.mark,
         })
     }
 
@@ -133,7 +126,7 @@ fn said(finished: Finished) -> Result<String, ApiError> {
         let said = String::from_utf8_lossy(&finished.stderr);
         return Err(ApiError::Broken(format!(
             "a script failed: {}",
-            said.trim()
+            clip(said.trim())
         )));
     }
     Ok(String::from_utf8_lossy(&finished.stdout).into_owned())

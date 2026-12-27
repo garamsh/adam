@@ -1,8 +1,9 @@
-# forget <commands folder> <key>...: the core let go of these. Their outputs stay 7 days, or until
+# forget <state folder> <mark> <key>...: the core let go of these. Their outputs stay 7 days, or until
 # all that were let go of hold more than 1 GiB, the oldest first; the folders stay 7 days, against
 # an exec that comes very late.
-root=$1
-shift
+check_mark "$1" "$2"
+root=$1/commands
+shift 2
 for key; do
     for d in "$root/$key".*; do
         [ ! -d "$d" ] || [ -e "$d/forgotten" ] || : >"$d/forgotten"

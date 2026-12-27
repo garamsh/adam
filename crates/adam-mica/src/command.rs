@@ -4,22 +4,21 @@
 //! `exec` starts a supervisor on the computer, and the supervisor keeps what becomes of the command
 //! in a folder of its own, under the state folder.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::time::Duration;
 
 use adam_contract::command::v1alpha1 as kind;
-use adam_contract::command::v1alpha1::start_end::How;
 use adam_contract::command::v1alpha1::{SignalFailureReason, StartFailureReason};
 use bytes::Bytes;
 
 use crate::api::{ApiError, Exec, ExecEvent, ExecStream};
 use crate::computer::Computer;
 use crate::files::is_key;
+use crate::guest::{self, Said, Status, Words};
 
 /// Most bytes kept of one command's output.
 pub const MAX_OUTPUT_BYTES: u64 = 16 * 1024 * 1024;
 
-const MAX_PIECE_BYTES: usize = 64 * 1024;
 const MAX_HEAD_BYTES: u64 = 16 * 1024;
 const MAX_TAIL_BYTES: u64 = 24 * 1024;
 const MAX_SCRIPT_BYTES: usize = 131_071;
@@ -148,50 +147,43 @@ pub enum Event {
     Never,
     /// No supervisor is left and there is no end: [`Computer::ask`] says what to report.
     Lost,
+    /// What the computer says of this command cannot be read, so nothing tells what becomes of it.
+    /// Nothing follows.
+    Unreadable(String),
 }
 
 /// The output and the end of several commands, as they come, all from one `exec`.
 pub struct Follows {
     computer: Computer,
-    /// The name and the folder of each followed sending, in the order asked.
-    followed: Vec<(String, String)>,
-    offsets: Vec<u64>,
-    running: Vec<bool>,
-    over: Vec<bool>,
     stream: ExecStream,
-    said: Vec<u8>,
-    /// The piece of output being read: which command's, and how many bytes are still to come.
-    piece: Option<(usize, usize)>,
-    ready: VecDeque<(usize, Said)>,
-}
-
-/// An event, or an end whose head and tail are still to be read.
-enum Said {
-    Event(Event),
-    Status(String),
+    words: Words,
 }
 
 impl std::fmt::Debug for Follows {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Follows")
-            .field("followed", &self.followed)
-            .field("offsets", &self.offsets)
-            .finish_non_exhaustive()
+        f.debug_struct("Follows").finish_non_exhaustive()
     }
 }
 
 impl Follows {
     /// The next event and the place of its sending in what was asked for. `None` when every one has
-    /// come to its `Ended`, `Never` or `Lost`. After an error, or when a call is dropped before it
-    /// ends, follow again from the offsets behind the last output.
+    /// come to its `Ended`, `Never`, `Lost` or `Unreadable`. After an error, or when a call is
+    /// dropped before it ends, follow again from the offsets behind the last output.
     pub async fn next(&mut self) -> Result<Option<(usize, Event)>, Error> {
         loop {
-            if let Some((which, said)) = self.ready.pop_front() {
+            if let Some((which, said)) = self.words.ready.pop_front() {
                 let event = match said {
                     Said::Event(event) => event,
                     Said::Status(status) => {
-                        let folder = &self.followed[which].1;
-                        Event::Ended(self.computer.outcome(folder, &status).await?)
+                        let folder = self.words.folder(which);
+                        match self.computer.outcome(folder, &status).await {
+                            Ok(outcome) => Event::Ended(outcome),
+                            // This command's words, not the follow's.
+                            Err(error @ ApiError::Broken(_)) => {
+                                Event::Unreadable(error.to_string())
+                            }
+                            Err(error) => return Err(error.into()),
+                        }
                     }
                 };
                 return Ok(Some((which, event)));
@@ -200,84 +192,16 @@ impl Follows {
                 .await
                 .map_err(|_| ApiError::Unreachable("a follow fell silent".into()))??;
             match event {
-                ExecEvent::Stdout(data) => self.read(&data)?,
+                ExecEvent::Stdout(data) => self.words.read(&data)?,
                 ExecEvent::Stderr(_) => {}
                 ExecEvent::Exit(_) => {
-                    if self.over.iter().all(|over| *over) {
+                    if self.words.all_over() {
                         return Ok(None);
                     }
                     return Err(ApiError::Unreachable("a follow broke off".into()).into());
                 }
             }
         }
-    }
-
-    fn read(&mut self, data: &[u8]) -> Result<(), Error> {
-        self.said.extend_from_slice(data);
-        loop {
-            if let Some((which, left)) = self.piece {
-                let length = left.min(self.said.len()).min(MAX_PIECE_BYTES);
-                if length == 0 {
-                    return Ok(());
-                }
-                let data: Vec<u8> = self.said.drain(..length).collect();
-                let offset = self.offsets[which];
-                self.offsets[which] += length as u64;
-                self.piece = (left > length).then_some((which, left - length));
-                let data = data.into();
-                let output = Event::Output { offset, data };
-                self.ready.push_back((which, Said::Event(output)));
-                continue;
-            }
-            let Some(at) = self.said.iter().position(|b| *b == b'\n') else {
-                return Ok(());
-            };
-            let line: Vec<u8> = self.said.drain(..=at).collect();
-            self.line(String::from_utf8_lossy(&line).trim())?;
-        }
-    }
-
-    fn line(&mut self, line: &str) -> Result<(), Error> {
-        let broken = || Error::from(ApiError::Broken(format!("a follow said {line:?}")));
-        match line {
-            "." => return Ok(()),
-            "changed" => return Err(Error::Changed),
-            _ => {}
-        }
-        let (word, rest) = line.split_once(' ').ok_or_else(broken)?;
-        let (name, rest) = rest.split_once(' ').unwrap_or((rest, ""));
-        let which = self.followed.iter().position(|(known, _)| known == name);
-        let which = which.ok_or_else(broken)?;
-        match word {
-            "running" => self.started(which),
-            "out" => {
-                let (offset, length) = rest.split_once(' ').ok_or_else(broken)?;
-                if offset.parse() != Ok(self.offsets[which]) {
-                    return Err(broken());
-                }
-                self.started(which);
-                self.piece = Some((which, length.parse().map_err(|_| broken())?));
-            }
-            "end" => self.last(which, Said::Status(rest.to_owned())),
-            "never" => self.last(which, Said::Event(Event::Never)),
-            "gone" => self.last(which, Said::Event(Event::Lost)),
-            _ => return Err(broken()),
-        }
-        Ok(())
-    }
-
-    fn started(&mut self, which: usize) {
-        if !self.running[which] {
-            self.running[which] = true;
-            let output_path = format!("{}/out", self.followed[which].1);
-            let running = Event::Running(kind::StartRunning { output_path });
-            self.ready.push_back((which, Said::Event(running)));
-        }
-    }
-
-    fn last(&mut self, which: usize, said: Said) {
-        self.over[which] = true;
-        self.ready.push_back((which, said));
     }
 }
 
@@ -345,6 +269,7 @@ impl Computer {
             self.mark(),
             folder.as_str(),
             concat!(
+                include_str!("scripts/first.sh"),
                 include_str!("scripts/alive.sh"),
                 include_str!("scripts/supervisor.sh")
             ),
@@ -355,6 +280,7 @@ impl Computer {
         ];
         arguments.extend(variables.iter().map(String::as_str));
         let script = concat!(
+            include_str!("scripts/first.sh"),
             include_str!("scripts/mark.sh"),
             include_str!("scripts/start.sh")
         );
@@ -364,7 +290,7 @@ impl Computer {
             "started" => Ok(Started::Started),
             "exists" => Ok(Started::Repeated),
             "noroom" => Ok(Started::NoRoom),
-            _ => Err(ApiError::Broken(format!("a start said {said:?}")).into()),
+            _ => Err(ApiError::Broken(format!("a start said {:?}", guest::clip(&said))).into()),
         }
     }
 
@@ -386,15 +312,17 @@ impl Computer {
 
     /// Follows several commands, each from an offset of its output, in one `exec`.
     pub async fn follow_all(&self, sendings: &[(Sending<'_>, u64)]) -> Result<Follows, Error> {
-        let mut arguments = vec![self.state.clone(), self.mark().to_owned()];
+        let most = MAX_OUTPUT_BYTES.to_string();
+        let mut arguments = vec![self.state.clone(), self.mark().to_owned(), most];
         let mut followed = Vec::with_capacity(sendings.len());
         for (sending, offset) in sendings {
             let folder = self.command(*sending)?;
             let name = format!("{}.{}", sending.key, sending.number);
             arguments.push(format!("{name} {offset}"));
-            followed.push((name, folder));
+            followed.push((name, folder, *offset));
         }
         let script = concat!(
+            include_str!("scripts/first.sh"),
             include_str!("scripts/mark.sh"),
             include_str!("scripts/alive.sh"),
             include_str!("scripts/follow.sh")
@@ -402,14 +330,8 @@ impl Computer {
         let stream = self.api.exec(&Exec::script(script, arguments)).await?;
         Ok(Follows {
             computer: self.clone(),
-            offsets: sendings.iter().map(|(_, offset)| *offset).collect(),
-            running: vec![false; followed.len()],
-            over: vec![false; followed.len()],
-            followed,
             stream,
-            said: Vec::new(),
-            piece: None,
-            ready: VecDeque::new(),
+            words: Words::new(followed),
         })
     }
 
@@ -418,6 +340,7 @@ impl Computer {
     pub async fn ask(&self, sending: Sending<'_>) -> Result<Open, Error> {
         let folder = self.command(sending)?;
         let script = concat!(
+            include_str!("scripts/first.sh"),
             include_str!("scripts/mark.sh"),
             include_str!("scripts/alive.sh"),
             include_str!("scripts/ask.sh")
@@ -431,28 +354,25 @@ impl Computer {
             "unknown" => Ok(Open::Unknown),
             other => match other.strip_prefix("end ") {
                 Some(status) => Ok(Open::Ended(self.outcome(&folder, status).await?)),
-                None => Err(ApiError::Broken(format!("a question said {said:?}")).into()),
+                None => Err(
+                    ApiError::Broken(format!("a question said {:?}", guest::clip(&said))).into(),
+                ),
             },
         }
     }
 
     /// The end of a command from its status line, the same however often it is read.
     async fn outcome(&self, folder: &str, status: &str) -> Result<Outcome, ApiError> {
-        let broken = || ApiError::Broken(format!("a status {status:?}"));
-        let words: Vec<&str> = status.split_whitespace().collect();
-        let (how, code, bytes, dropped, stop) = match words[..] {
-            ["folder"] => return Ok(Outcome::Failed(StartFailureReason::Folder)),
-            ["noroom"] => return Ok(Outcome::Failed(StartFailureReason::NoRoom)),
-            [how, code, bytes, dropped, stop] => (how, code, bytes, dropped, stop),
-            _ => return Err(broken()),
+        let (how, bytes, dropped, stopped) = match guest::status(status)? {
+            Status::Folder => return Ok(Outcome::Failed(StartFailureReason::Folder)),
+            Status::NoRoom => return Ok(Outcome::Failed(StartFailureReason::NoRoom)),
+            Status::Ran {
+                how,
+                bytes,
+                dropped,
+                stopped,
+            } => (how, bytes, dropped, stopped),
         };
-        let code: i32 = code.parse().map_err(|_| broken())?;
-        let how = match how {
-            "exit" => How::ExitStatus(code),
-            "signal" => How::Signal(code),
-            _ => return Err(broken()),
-        };
-        let bytes: u64 = bytes.parse().map_err(|_| broken())?;
         let script = include_str!("scripts/ends.sh");
         let arguments = [
             folder.to_owned(),
@@ -461,7 +381,9 @@ impl Computer {
             MAX_TAIL_BYTES.to_string(),
         ];
         let ends = self.api.run(&Exec::script(script, arguments)).await?;
-        if ends.exit.code != 0 {
+        let long =
+            ends.stdout.len() as u64 > MAX_HEAD_BYTES || ends.stderr.len() as u64 > MAX_TAIL_BYTES;
+        if ends.exit.code != 0 || long {
             return Err(ApiError::Broken("the output cannot be read".into()));
         }
         Ok(Outcome::Ended {
@@ -471,13 +393,9 @@ impl Computer {
                 output_bytes: bytes,
                 head: ends.stdout.into(),
                 tail: ends.stderr.into(),
-                dropped_bytes: dropped.parse().map_err(|_| broken())?,
+                dropped_bytes: dropped,
             },
-            stopped: match stop {
-                "cancel" => Some(Stop::Cancel),
-                "halt" => Some(Stop::Halt),
-                _ => None,
-            },
+            stopped,
         })
     }
 
@@ -492,7 +410,7 @@ impl Computer {
             "signalled" => Ok(Cancelled::Signalled),
             "ended" => Ok(Cancelled::Ended),
             "unseen" => Ok(Cancelled::Unseen),
-            _ => Err(ApiError::Broken(format!("a cancel said {said:?}")).into()),
+            _ => Err(ApiError::Broken(format!("a cancel said {:?}", guest::clip(&said))).into()),
         }
     }
 
@@ -514,6 +432,7 @@ impl Computer {
         let mut arguments = vec![why.word(), self.state.as_str(), self.mark()];
         arguments.extend(names.iter().map(String::as_str));
         let script = concat!(
+            include_str!("scripts/first.sh"),
             include_str!("scripts/mark.sh"),
             include_str!("scripts/alive.sh"),
             include_str!("scripts/stop.sh")
@@ -537,17 +456,23 @@ impl Computer {
             return Ok(Err(SignalFailureReason::UnknownSignal));
         }
         let script = concat!(
+            include_str!("scripts/first.sh"),
+            include_str!("scripts/mark.sh"),
             include_str!("scripts/alive.sh"),
             include_str!("scripts/signal.sh")
         );
-        let root = self.commands();
-        let said = self
-            .script(script, &[&root, &signal.start_key, &signal.signal])
-            .await?;
+        let arguments = [
+            self.state.as_str(),
+            self.mark(),
+            &signal.start_key,
+            &signal.signal,
+        ];
+        let said = self.script(script, &arguments).await?;
         match said.trim() {
+            "changed" => Err(Error::Changed),
             "sent" => Ok(Ok(())),
             "not-running" => Ok(Err(SignalFailureReason::NotRunning)),
-            _ => Err(ApiError::Broken(format!("a signal said {said:?}")).into()),
+            _ => Err(ApiError::Broken(format!("a signal said {:?}", guest::clip(&said))).into()),
         }
     }
 
@@ -556,11 +481,16 @@ impl Computer {
         if !keys.iter().all(|key| is_key(key)) {
             return Err(Error::Invalid("a repeat key is not one"));
         }
-        let root = self.commands();
-        let mut arguments = vec![root.as_str()];
+        let mut arguments = vec![self.state.as_str(), self.mark()];
         arguments.extend(keys);
-        self.script(include_str!("scripts/forget.sh"), &arguments)
-            .await?;
+        let script = concat!(
+            include_str!("scripts/first.sh"),
+            include_str!("scripts/mark.sh"),
+            include_str!("scripts/forget.sh")
+        );
+        if self.script(script, &arguments).await?.trim() == "changed" {
+            return Err(Error::Changed);
+        }
         Ok(())
     }
 }

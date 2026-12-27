@@ -13,8 +13,9 @@ if [ ! -e "$d/status" ]; then
         exit 0
     fi
 fi
-if read -r status <"$d/status" 2>/dev/null; then
-    echo "end $status"
+status=$(first "$d/status")
+if [ -n "$status" ]; then
+    printf 'end %s\n' "$status"
 else
     echo unknown
 fi

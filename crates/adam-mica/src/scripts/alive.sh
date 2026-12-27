@@ -1,7 +1,10 @@
 # alive <command folder>: whether the supervisor that wrote its number there still lives. Process
 # numbers are used again, so its start time and the boot id count too.
 alive() {
-    read -r pid started boot <"$1/supervisor" 2>/dev/null || return 1
+    read -r pid started boot <<END
+$(first "$1/supervisor")
+END
+    case $pid in "" | *[!0-9]*) return 1 ;; esac
     read -r now </proc/sys/kernel/random/boot_id
     [ "$boot" = "$now" ] &&
         [ "$(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null | cut -d' ' -f20)" = "$started" ]
@@ -10,7 +13,11 @@ alive() {
 # running <command folder>: whether processes of the command are left, with `pgid` set to their
 # group. It does not ask the supervisor, which can die and leave the command running.
 running() {
-    read -r pgid began booted 2>/dev/null <"$1/pgid" || return 1
+    read -r pgid began booted <<END
+$(first "$1/pgid")
+END
+    # What is signalled is this number's group: a command can write anything here.
+    case $pgid in "" | 0* | 1 | *[!0-9]*) return 1 ;; esac
     read -r now </proc/sys/kernel/random/boot_id
     [ "$booted" = "$now" ] || return 1
     if of=$(sed 's/.*) //' "/proc/$pgid/stat" 2>/dev/null) && [ -n "$of" ]; then

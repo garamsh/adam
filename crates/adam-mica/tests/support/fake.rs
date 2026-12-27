@@ -15,7 +15,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
 use http_body_util::BodyExt as _;
-use hyper::body::{Body, Frame, Incoming};
+use hyper::body::{Body, Frame};
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
@@ -25,7 +25,7 @@ use tokio::io::AsyncReadExt as _;
 use tokio::sync::mpsc;
 
 /// A body whose pieces come from a task.
-pub struct Pieces(mpsc::Receiver<Bytes>);
+pub struct Pieces(pub mpsc::Receiver<Bytes>);
 
 impl Body for Pieces {
     type Data = Bytes;
@@ -115,11 +115,11 @@ fn passes_link(path: &Path) -> bool {
     path.ancestors().any(|part| part.is_symlink())
 }
 
-pub async fn serve(
+pub async fn serve<B: Body>(
     folder: PathBuf,
     execs: Execs,
-    request: Request<Incoming>,
-) -> Result<Response<Pieces>, hyper::Error> {
+    request: Request<B>,
+) -> Result<Response<Pieces>, B::Error> {
     let route = request.uri().path().to_owned();
     let query: HashMap<String, String> =
         url::form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())

@@ -1,8 +1,9 @@
-# signal <commands folder> <key> <name>: to the whole group of the command under that key, if it
+# signal <state folder> <mark> <key> <name>: to the whole group of the command under that key, if it
 # runs. Prints one word.
-for d in "$1/$2".*; do
+check_mark "$1" "$2"
+for d in "$1/commands/$3".*; do
     if [ -d "$d" ] && [ ! -e "$d/status" ] && running "$d" &&
-        kill -s "$3" -- "-$pgid" 2>/dev/null; then
+        kill -s "$4" -- "-$pgid" 2>/dev/null; then
         echo sent
         exit 0
     fi
