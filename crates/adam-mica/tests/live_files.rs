@@ -59,6 +59,16 @@ async fn the_files_actions_hold_on_a_real_computer() -> Result<(), Box<dyn Error
     let change = write(at("deep/new"), from.clone(), "a\nB\nno newline");
     assert!(!computer.write("k-4", &change).await?.was_there);
     assert!(computer.write("k-4", &change).await?.was_there);
+    let mut seen = "a\nB\nno newline";
+    for (key, next) in [("e-1", ""), ("e-2", "\n\nx\n"), ("e-3", "a\nB\nno newline")] {
+        let step = write(
+            at("deep/new"),
+            Before::Digest(digest(seen.as_bytes()).into()),
+            next,
+        );
+        assert!(!computer.write(key, &step).await?.was_there);
+        seen = next;
+    }
     let stale = write(at("deep/new"), from, "z");
     assert_eq!(
         reason(computer.write("k-5", &stale).await)?,

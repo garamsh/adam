@@ -4,15 +4,21 @@
 mod fake;
 
 use std::error::Error;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::PathBuf;
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use adam_contract::files::v1alpha1::write::From as Before;
 use adam_contract::files::v1alpha1::{EntryType, FailureReason, List, Read, Remove, Search, Write};
+use adam_mica::api::{Endpoint, Exec, NodeApi};
 use adam_mica::files::{Error as FileError, MAX_CONTENT_BYTES};
-use adam_mica::{Computer, Settings};
+use adam_mica::{Computer, ConnectError, Settings};
 use sha2::{Digest as _, Sha256};
 use tempfile::TempDir;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 type Test = Result<(), Box<dyn Error>>;
 
@@ -129,6 +135,30 @@ async fn a_path_through_a_link_is_refused_with_where_it_leads() -> Test {
     let path = "link/file".to_owned();
 
     let leads_to = format!("{}/real/file", unit.folder.display());
+    let folder = "link".to_owned();
+    let listed = unit
+        .computer
+        .list(&List {
+            path: folder.clone(),
+        })
+        .await
+        .map(drop);
+    let searched = unit
+        .computer
+        .search(&Search {
+            path: folder,
+            pattern: "**/file".into(),
+        })
+        .await
+        .map(drop);
+    for result in [listed, searched] {
+        let Err(FileError::Failed(failure)) = result else {
+            unreachable!("a link was passed: {result:?}");
+        };
+        assert_eq!(failure.reason(), FailureReason::Link);
+        assert_eq!(failure.leads_to, format!("{}/real", unit.folder.display()));
+    }
+
     let results = [
         unit.computer
             .read(&Read {
@@ -267,5 +297,309 @@ async fn arguments_that_break_the_rules_do_nothing() -> Test {
         FailureReason::TooLarge
     );
     assert!(!unit.folder.join("b").exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_file_is_refused_where_its_name_is_a_link() -> Test {
+    let unit = unit().await?;
+    std::fs::write(unit.folder.join("real"), "x")?;
+    symlink("real", unit.folder.join("same"))?;
+    symlink("nothing", unit.folder.join("dangling"))?;
+    std::fs::create_dir(unit.folder.join("folder"))?;
+    symlink("folder", unit.folder.join("to-folder"))?;
+
+    for (name, content, target) in [
+        ("same", "x", "real"),
+        ("same", "y", "real"),
+        ("dangling", "x", "nothing"),
+        ("to-folder/new", "x", "folder/new"),
+    ] {
+        let refused = unit
+            .computer
+            .write("k-1", &write(name, Before::Absent(true), content))
+            .await;
+        let Err(FileError::Failed(failure)) = refused else {
+            unreachable!("a link was passed: {refused:?}");
+        };
+        assert_eq!(failure.reason(), FailureReason::Link);
+        assert_eq!(
+            failure.leads_to,
+            format!("{}/{target}", unit.folder.display())
+        );
+    }
+    Ok(())
+}
+
+/// The link can also appear after the path was looked at.
+#[tokio::test]
+async fn a_new_file_takes_no_name_that_became_a_link() -> Test {
+    let keep = TempDir::new()?;
+    let at = |name: &str| keep.path().join(name);
+    std::fs::write(at("temporary"), "x")?;
+    std::fs::write(at("real"), "x")?;
+    symlink("real", at("name"))?;
+
+    let out = Command::new("sh")
+        .args(["-c", include_str!("../src/scripts/link-new.sh"), "sh"])
+        .args([at("temporary"), at("name"), at("note")])
+        .output()?;
+
+    assert_eq!(out.stdout, b"link\n");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_removal_that_cannot_look_at_the_file_does_not_say_it_is_gone() -> Test {
+    let unit = unit().await?;
+    let closed = unit.folder.join("closed");
+    std::fs::create_dir(&closed)?;
+    std::fs::write(closed.join("file"), "x")?;
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000))?;
+
+    let results = [
+        (
+            "closed/file",
+            unit.computer.remove(&removal("closed/file", "x")).await,
+        ),
+        (
+            "closed/a/b",
+            unit.computer.remove(&removal("closed/a/b", "x")).await,
+        ),
+    ];
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755))?;
+
+    for (path, result) in results {
+        assert!(
+            matches!(&result, Err(FileError::Failed(f)) if f.reason() == FailureReason::NoRight),
+            "{path}: {result:?}"
+        );
+    }
+    assert!(closed.join("file").exists());
+    Ok(())
+}
+
+fn removal(path: &str, content: &str) -> Remove {
+    Remove {
+        path: path.into(),
+        digest: digest(content.as_bytes()).into(),
+    }
+}
+
+#[tokio::test]
+async fn a_change_of_many_lines_ends_soon() -> Test {
+    let unit = unit().await?;
+    let lines = |start: u32| (start..start + 100_000).map(|n| format!("{n}\n"));
+    let before: String = lines(0).collect();
+    let after: String = lines(100_000).collect();
+    std::fs::write(unit.folder.join("file"), &before)?;
+
+    let change = write("file", from(&before), &after);
+    let started = Instant::now();
+    let changed = unit.computer.write("k-1", &change).await?;
+
+    assert!(!changed.was_there);
+    assert!(started.elapsed() < Duration::from_secs(30));
+    assert_eq!(std::fs::read_to_string(unit.folder.join("file"))?, after);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_file_over_the_bound_is_read_in_part_and_not_changed() -> Test {
+    let unit = unit().await?;
+    let content = "a".repeat(MAX_CONTENT_BYTES as usize + 5);
+    std::fs::write(unit.folder.join("large"), &content)?;
+
+    let read = unit
+        .computer
+        .read(&Read {
+            path: "large".into(),
+            offset: 0,
+            max_bytes: u64::MAX,
+        })
+        .await?;
+    let changed = unit
+        .computer
+        .write("k-1", &write("large", from(&content), "b"))
+        .await;
+
+    assert_eq!(read.content.len() as u64, MAX_CONTENT_BYTES);
+    assert_eq!(read.size, MAX_CONTENT_BYTES + 5);
+    assert_eq!(reason(changed), FailureReason::TooLarge);
+    assert_eq!(std::fs::read_to_string(unit.folder.join("large"))?, content);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_long_listing_is_cut() -> Test {
+    let unit = unit().await?;
+    std::fs::create_dir(unit.folder.join("many"))?;
+    for n in 0..10_001 {
+        std::fs::write(unit.folder.join(format!("many/{n}")), "")?;
+    }
+
+    let list = unit
+        .computer
+        .list(&List {
+            path: "many".into(),
+        })
+        .await?;
+
+    assert_eq!(list.entries.len(), 10_000);
+    assert!(list.cut);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_key_that_is_no_file_name_makes_nothing() -> Test {
+    let unit = unit().await?;
+
+    let written = unit
+        .computer
+        .write("../k", &write("file", Before::Absent(true), "x"))
+        .await;
+    let forgotten = unit.computer.forget_write("../k").await;
+
+    assert!(matches!(written, Err(FileError::Invalid(_))), "{written:?}");
+    assert!(matches!(forgotten, Err(FileError::Invalid(_))));
+    assert!(!unit.folder.join("file").exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_an_interrupted_write_left_is_noted_and_forgotten() -> Test {
+    let unit = unit().await?;
+    let closed = unit.folder.join("closed");
+    std::fs::create_dir(&closed)?;
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o555))?;
+
+    let stopped = unit
+        .computer
+        .write("k-1", &write("closed/file", Before::Absent(true), "x"))
+        .await;
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755))?;
+    assert!(stopped.is_err());
+    let note = unit.folder.join(".adam/writes/k-1");
+    let temporary = closed.join(".adam-k-1.tmp");
+    assert_eq!(std::fs::read_to_string(&note)?, temporary.to_string_lossy());
+
+    std::fs::write(&temporary, "x")?;
+    unit.computer.forget_write("k-1").await?;
+
+    assert!(!note.exists() && !temporary.exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_computer_keeps_its_first_mark() -> Test {
+    let unit = unit().await?;
+    let settings = Settings {
+        endpoint: fake::start(&unit.folder).await?,
+        state: format!("{}/.adam", unit.folder.display()),
+    };
+
+    let again = Computer::connect(&settings).await?;
+
+    assert_eq!(again.mark(), unit.computer.mark());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_memory_that_a_restart_would_lose_is_refused() -> Test {
+    let keep = TempDir::new_in("/dev/shm")?;
+    let settings = Settings {
+        endpoint: fake::start(keep.path()).await?,
+        state: format!("{}/.adam", keep.path().display()),
+    };
+
+    let refused = Computer::connect(&settings).await.map(drop);
+
+    assert!(
+        matches!(refused, Err(ConnectError::Unfit(_))),
+        "{refused:?}"
+    );
+    Ok(())
+}
+
+/// A node API that answers every request with the same bytes and counts the requests.
+async fn answering(answer: &'static str) -> Result<(NodeApi, Arc<AtomicUsize>), Box<dyn Error>> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&asked);
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            counted.fetch_add(1, Ordering::SeqCst);
+            let mut request = [0; 4096];
+            if stream.read(&mut request).await.is_ok() {
+                let _ = stream.write_all(answer.as_bytes()).await;
+            }
+        }
+    });
+    let api = NodeApi::new(&Endpoint {
+        url,
+        namespace: "test".into(),
+        name: "computer".into(),
+        token: "placeholder".into(),
+        ca_pem: None,
+    })?;
+    Ok((api, asked))
+}
+
+#[tokio::test]
+async fn a_redirected_command_is_not_sent_again() -> Test {
+    let (api, asked) = answering(
+        "HTTP/1.1 307 Temporary Redirect\r\nLocation: /again\r\nContent-Length: 0\r\n\
+         Connection: close\r\n\r\n",
+    )
+    .await?;
+
+    let ran = api.run(&Exec::script("true", std::iter::empty())).await;
+
+    assert!(ran.is_err());
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_command_whose_answer_has_no_exit_did_not_end() -> Test {
+    let (api, _) = answering("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n").await?;
+
+    let ran = api.run(&Exec::script("true", std::iter::empty())).await;
+
+    assert!(ran.is_err(), "{ran:?}");
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_may_take_longer_than_one_wait() -> Test {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    tokio::spawn(async move {
+        let Ok((mut stream, _)) = listener.accept().await else {
+            return;
+        };
+        let mut request = [0; 4096];
+        let _ = stream.read(&mut request).await;
+        let head = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n";
+        let _ = stream.write_all(head.as_bytes()).await;
+        for byte in b"abc" {
+            tokio::time::sleep(Duration::from_secs(40)).await;
+            let _ = stream.write_all(&[*byte]).await;
+        }
+    });
+    let api = NodeApi::new(&Endpoint {
+        url,
+        namespace: "test".into(),
+        name: "computer".into(),
+        token: "placeholder".into(),
+        ca_pem: None,
+    })?;
+
+    let mut content = Vec::new();
+    api.read("/file", |chunk| content.extend_from_slice(&chunk))
+        .await?;
+
+    assert_eq!(content, b"abc");
     Ok(())
 }

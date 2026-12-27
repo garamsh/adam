@@ -219,6 +219,8 @@ impl Computer {
             .rsplit_once('/')
             .filter(|(_, name)| !name.is_empty())
             .ok_or(Error::Invalid("the path names no file"))?;
+        // Also the file's own name: a link there would read as the file it leads to.
+        self.no_link(path).await?;
         let temporary = format!("{folder}/.adam-{repeat_key}.tmp");
         let note = self.note(repeat_key);
         self.script(include_str!("scripts/note.sh"), &[&note, &temporary])
@@ -232,6 +234,11 @@ impl Computer {
         match said.trim().split_once(' ') {
             None if said.trim() == "linked" => Ok(kind::WriteEnd { was_there: false }),
             None if said.trim() == "type" => Err(failed(FailureReason::WrongType)),
+            // A link that appeared since the check above.
+            None if said.trim() == "link" => {
+                self.no_link(path).await?;
+                Err(ApiError::Broken("a link came and went during a write".into()).into())
+            }
             Some(("exists", digest)) => {
                 let digest = unhex(digest)?;
                 if digest[..] == write.to[..] {
@@ -266,7 +273,7 @@ impl Computer {
         if found.size > MAX_CONTENT_BYTES {
             return Err(failed(FailureReason::TooLarge));
         }
-        let patch = diffy::create_patch_bytes(&found.part, &write.content).to_bytes();
+        let patch = replacement(&found.part, &write.content);
         let base = format!("sha256:{}", hex(from));
         let expected = format!("sha256:{}", hex(&write.to));
         match self.api.patch(path, &base, &expected, &patch).await {
@@ -378,6 +385,29 @@ impl Computer {
         self.script(script, &[&self.note(repeat_key)]).await?;
         Ok(())
     }
+}
+
+/// A unified diff of one hunk that takes every old line away and puts every new one in. Finding a
+/// smaller diff costs time quadratic in the lines, and the size bound holds without one.
+fn replacement(old: &[u8], new: &[u8]) -> Vec<u8> {
+    let lines = |of: &[u8]| of.split_inclusive(|b| *b == b'\n').count();
+    let (before, after) = (lines(old), lines(new));
+    let mut diff = format!(
+        "--- original\n+++ modified\n@@ -{},{before} +{},{after} @@\n",
+        before.min(1),
+        after.min(1),
+    )
+    .into_bytes();
+    for (mark, side) in [(b'-', old), (b'+', new)] {
+        for line in side.split_inclusive(|b| *b == b'\n') {
+            diff.push(mark);
+            diff.extend_from_slice(line);
+            if !line.ends_with(b"\n") {
+                diff.extend_from_slice(b"\n\\ No newline at end of file\n");
+            }
+        }
+    }
+    diff
 }
 
 /// Whether a text can be a repeat key, and so a file name.

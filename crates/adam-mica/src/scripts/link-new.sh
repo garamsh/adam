@@ -2,12 +2,14 @@
 # exists, also as a folder. Prints one word.
 if ln -T -- "$1" "$2" 2>/dev/null; then
     said=linked
+elif [ -L "$2" ]; then
+    said=link
 elif [ -d "$2" ]; then
     said=type
 elif [ -f "$2" ]; then
     have=$(sha256sum <"$2") || exit 1
     said="exists ${have%% *}"
-elif [ -e "$2" ] || [ -L "$2" ]; then
+elif [ -e "$2" ]; then
     said=type
 else
     exit 1
