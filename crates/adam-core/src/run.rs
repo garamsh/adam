@@ -57,6 +57,8 @@ const STOP_WITHIN: Duration = Duration::from_secs(10);
 /// Time for a refused plugin to read why.
 const REFUSED_GRACE_MS: u32 = 1000;
 const REPORT_EVERY_NS: i64 = 1_000_000_000;
+/// How often the core tries again what the disk did not take.
+const RETRY_EVERY_NS: i64 = 2_000_000_000;
 
 /// Why the core does not run.
 #[derive(Debug, thiserror::Error)]
@@ -140,6 +142,7 @@ struct Core {
     started: Instant,
     /// When the last tick was.
     ticked_ns: i64,
+    retried_ns: i64,
     plugins: BTreeMap<String, Slot>,
     events: mpsc::Sender<Event>,
     launcher: Option<mpsc::UnboundedSender<launcher::Request>>,
@@ -243,6 +246,7 @@ impl Core {
             run_id,
             started: Instant::now(),
             ticked_ns: 0,
+            retried_ns: 0,
             plugins,
             events,
             launcher: None,
@@ -441,6 +445,10 @@ impl Core {
         self.hung_told = hung;
         self.take_out_overdue();
         self.tell_reports();
+        if now - self.retried_ns >= RETRY_EVERY_NS {
+            self.retried_ns = now;
+            self.try_again();
+        }
         let names: Vec<String> = self.plugins.keys().cloned().collect();
         for name in names {
             let Some(slot) = self.plugins.get_mut(&name) else {
@@ -738,18 +746,27 @@ impl Core {
         for name in others {
             self.send_halt(&name);
         }
-        let now = self.now();
         // It stays halted also when the write fails.
         let by = asking.unwrap_or("host");
-        let written = self.journal.halt(by, reason, now);
-        self.unwritten = written.is_err().then(|| (by.to_owned(), reason.to_owned()));
-        let (number, effects) = match written {
+        let (number, effects) = match self.write_halt(by, reason) {
             Ok((number, effects)) => (Ok(number), effects),
             Err(error) => (Err(error), Effects::default()),
         };
-        if let Some(by) = asking
-            && self.journal.halt_state().is_ok_and(|state| state.halted)
-        {
+        self.halt_written(by, effects);
+        number
+    }
+
+    fn write_halt(&mut self, by: &str, reason: &str) -> Result<(u64, Effects), JournalError> {
+        let now = self.now();
+        let written = self.journal.halt(by, reason, now);
+        self.unwritten = written.is_err().then(|| (by.to_owned(), reason.to_owned()));
+        written
+    }
+
+    /// Tells of a halt once the disk has had its turn. `by` hears of it only now, when a halt is on
+    /// the disk.
+    fn halt_written(&mut self, by: &str, effects: Effects) {
+        if self.journal.halt_state().is_ok_and(|state| state.halted) {
             self.send_halt(by);
         }
         // A brain has the input about the halt before the new epochs and the word of it.
@@ -757,7 +774,18 @@ impl Core {
         self.send_devices();
         self.send_body_state();
         self.halt_changed();
-        number
+    }
+
+    /// Does what the disk did not take: the room set aside, and a halt.
+    fn try_again(&mut self) {
+        if let Err(error) = self.journal.take_room_again() {
+            eprintln!("the room set aside is not taken again: {error}");
+        }
+        if let Some((by, reason)) = self.unwritten.clone()
+            && let Ok((_, effects)) = self.write_halt(&by, &reason)
+        {
+            self.halt_written(&by, effects);
+        }
     }
 
     /// Tells the readers of the body what a halt or a resume left.

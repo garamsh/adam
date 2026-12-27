@@ -22,6 +22,10 @@ fn failed(error: &JournalError) -> Failed {
     Failed::Unavailable(error.to_string())
 }
 
+/// What status says of a halt that is not on the disk, and what a resume is refused with then.
+const UNWRITTEN: &str =
+    "a halt is not on the disk yet: no resume ends it before it is and has a number";
+
 pub(super) fn halt_state(state: crate::journal::halt::HaltState) -> HaltState {
     HaltState {
         halted: state.halted,
@@ -150,7 +154,7 @@ impl Core {
         if let Some((by, reason)) = &self.unwritten {
             state.halted = true;
             by.clone_into(&mut state.by);
-            reason.clone_into(&mut state.reason);
+            state.reason = format!("{reason} ({UNWRITTEN})");
         }
         Ok(state)
     }
@@ -222,7 +226,7 @@ impl Core {
             return if number == 0 || number > state.number {
                 Err(Failed::Invalid("no halt has had this number".to_owned()))
             } else if kept.halted {
-                Err(Failed::Precondition("a newer halt is in force".to_owned()))
+                Err(Failed::Precondition(UNWRITTEN.to_owned()))
             } else {
                 Ok(state)
             };
@@ -443,10 +447,8 @@ mod tests {
         assert!(answered.try_recv().unwrap().is_err());
 
         let state = core.status().unwrap().halt.unwrap();
-        assert_eq!(
-            (state.halted, state.by.as_str(), state.reason.as_str()),
-            (true, "host", "unwritable")
-        );
+        assert_eq!((state.halted, state.by.as_str()), (true, "host"));
+        assert_eq!(state.reason, format!("unwritable ({UNWRITTEN})"));
         assert!(core.resume(first).unwrap().halted);
         assert!(core.halted.is_some());
 
@@ -731,5 +733,47 @@ mod tests {
         assert!(core.status().unwrap().launcher_answers);
         core.started -= Duration::from_secs(20);
         assert!(!core.status().unwrap().launcher_answers);
+    }
+
+    #[test]
+    fn a_halt_that_the_disk_did_not_take_is_written_later_and_ended_by_its_number() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut core = configured(&folder, &spec(&["brain"], None));
+        let first = halted(&mut core, "stop");
+        core.journal.refuse_halts_that_say("unwritable");
+        assert!(core.halt(None, "unwritable").is_err());
+        // The number that status says is refused with what status says.
+        assert_eq!(core.status().unwrap().halt.unwrap().number, first);
+        let Err(Failed::Precondition(refused)) = core.resume(first) else {
+            panic!("not refused");
+        };
+        assert!(
+            core.status()
+                .unwrap()
+                .halt
+                .unwrap()
+                .reason
+                .contains(&refused)
+        );
+
+        core.journal.take_halts_again();
+        core.retried_ns = -super::super::RETRY_EVERY_NS;
+        core.tick();
+        let state = core.status().unwrap().halt.unwrap();
+        assert_eq!((state.halted, state.reason.as_str()), (true, "unwritable"));
+        assert!(state.number > first);
+        assert!(core.halted.is_some());
+        assert!(!core.resume(state.number).unwrap().halted);
+    }
+
+    #[test]
+    fn room_that_was_given_up_is_taken_again_with_no_other_write() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut core = configured(&folder, &spec(&["brain"], None));
+        std::fs::remove_file(folder.path().join("reserve-stops")).unwrap();
+        assert!(core.status().unwrap().disk_full);
+        core.retried_ns = -super::super::RETRY_EVERY_NS;
+        core.tick();
+        assert!(!core.status().unwrap().disk_full);
     }
 }
