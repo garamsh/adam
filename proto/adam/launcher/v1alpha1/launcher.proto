@@ -229,6 +229,20 @@ message Unit {
   // The folder with the outputs of all commands. It is in every command's box and in the
   // connection's, at this path, read-only.
   string outputs = 3;
+  // Every folder of `command_box` that a box of this unit and the connection hold. The launcher
+  // always names them all, and `folder` is one of them. A connection that gets none, or none that is
+  // `folder`, does not register. `outputs` is not among them.
+  repeated UnitFolder folders = 4;
+}
+
+// A folder that a unit's boxes hold, as they see it. A `files` action that ends outside all of them,
+// also by a link inside one, is refused.
+message UnitFolder {
+  // As in `adam.core.v1alpha1.Folder`.
+  string target = 1;
+  // As in `adam.core.v1alpha1.Folder`. `files` answers a change in a folder without it with NO_RIGHT
+  // before it writes.
+  bool writable = 2;
 }
 
 // The name of a box: one sending of one action.
@@ -241,8 +255,9 @@ message BoxName {
 
 // Sandbox: run a command in a box of its own, with what StartPlugin.command_box names. The launcher
 // writes the name to its disk, then starts a supervisor in the box; the supervisor makes the start
-// mark and only then starts the command. Both inherit descriptors 0, 1 and 2 and nothing else open:
-// /dev/null, and the output twice. Answered by BoxOpened, BoxExists or BoxNotOpened.
+// mark and only then starts the command. The command inherits descriptors 0, 1 and 2 and nothing else
+// open: /dev/null, and the output twice. The supervisor also has the descriptors of its own box, such as
+// the folder of its marks, which no command gets. Answered by BoxOpened, BoxExists or BoxNotOpened.
 message OpenBox {
   // Used once. A second time is BoxExists, until the box is forgotten.
   BoxName name = 1;
