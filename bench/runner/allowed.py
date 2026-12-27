@@ -64,7 +64,7 @@ def check_cache(value: object) -> None:
 
 
 def check_management(management: object) -> None:
-    """Any edit but clearing, such as compaction, is work of the model that is billed."""
+    """An edit other than clearing, such as compaction, is billed work of the model."""
     if not isinstance(management, dict):
         return
     if set(management) - {"edits"} or any(
