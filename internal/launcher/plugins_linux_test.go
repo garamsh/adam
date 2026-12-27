@@ -2,6 +2,7 @@ package launcher_test
 
 import (
 	"crypto/rand"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -646,6 +647,11 @@ func TestPlugin_GetsNoFolderToWriteWhenAProgramOutsideIsNotKnown(t *testing.T) {
 	disguised.Args[0] = "/usr/bin/env"
 	require.NoError(t, disguised.Start())
 	defer func() { _, _ = disguised.Process.Kill(), disguised.Wait() }()
+	// For a moment after the start it is still seen as the program that started it.
+	require.Eventually(t, func() bool {
+		said, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", disguised.Process.Pid))
+		return err == nil && string(said) == "/usr/bin/env\x00600\x00"
+	}, 10*time.Second, time.Millisecond)
 	// The first process of the machine is another user's.
 	for pid, want := range map[int]string{1: "cannot be read", disguised.Process.Pid: "does not lead to"} {
 		require.NoError(t, b.CoreRuns(pid))
