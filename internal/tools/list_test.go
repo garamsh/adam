@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -137,13 +138,6 @@ func TestWhatIsNotCountedOfAToolIsNotHeld(t *testing.T) {
 		})
 	})
 	session := connect(t, f.url)
-	heap := func() int64 {
-		var stats runtime.MemStats
-		runtime.GC()
-		runtime.GC()
-		runtime.ReadMemStats(&stats)
-		return int64(stats.HeapAlloc)
-	}
 	before := heap()
 
 	listed, _, err := session.List(t.Context())
@@ -155,6 +149,66 @@ func TestWhatIsNotCountedOfAToolIsNotHeld(t *testing.T) {
 	// the 60 MiB that came.
 	assert.Less(t, heap()-before, int64(10<<20))
 	runtime.KeepAlive(session)
+}
+
+// A schema of many small values takes many times its bytes once it is decoded.
+func TestASchemaIsHeldAsTheBytesThatAreCounted(t *testing.T) {
+	const pages, values = 4, 1 << 16
+	f := newFake(t, "")
+	empty := make([]any, values)
+	for i := range empty {
+		empty[i] = []any{}
+	}
+	f.lists(func(cursor string) object {
+		next := cursor + "x"
+		if len(next) == pages {
+			next = ""
+		}
+		return listResult(next, 0, object{"name": "tool" + cursor, "inputSchema": object{"type": "object", "enum": empty}})
+	})
+	session := connect(t, f.url)
+	before := heap()
+
+	listed, _, err := session.List(t.Context())
+
+	require.NoError(t, err)
+	require.Len(t, listed, pages)
+	listed = nil
+	assert.Less(t, heap()-before, int64(4<<20))
+	runtime.KeepAlive(session)
+}
+
+// The library reads the schema again at a call, to copy an argument into a header.
+func TestAnArgumentThatTheSchemaNamesForAHeaderIsSentInIt(t *testing.T) {
+	f := newFake(t, "")
+	f.mcp.AddTool(&sdk.Tool{Name: "where", InputSchema: object{
+		"type":       "object",
+		"properties": object{"region": object{"type": "string", "x-mcp-header": "Region"}},
+	}}, func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) { return text("here"), nil })
+	var header atomic.Value
+	f.wrap = func(w http.ResponseWriter, r *http.Request, method string, next http.Handler) {
+		if method == "tools/call" {
+			header.Store(r.Header.Get("Mcp-Param-Region"))
+		}
+		next.ServeHTTP(w, r)
+	}
+	session := connect(t, f.url)
+	_, _, err := session.List(t.Context())
+	require.NoError(t, err)
+
+	end, err := session.Call(t.Context(), "where", []byte(`{"region":"north"}`))
+
+	require.NoError(t, err)
+	assert.False(t, end.GetIsError(), end.GetParts())
+	assert.Equal(t, "north", header.Load())
+}
+
+func heap() int64 {
+	var stats runtime.MemStats
+	runtime.GC()
+	runtime.GC()
+	runtime.ReadMemStats(&stats)
+	return int64(stats.HeapAlloc)
 }
 
 func TestAToolThatAModelWouldRefuseDoesNotReachIt(t *testing.T) {

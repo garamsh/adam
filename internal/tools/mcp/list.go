@@ -64,7 +64,7 @@ func listed(next sdk.MethodHandler) sdk.MethodHandler {
 				list.more++
 				continue
 			}
-			list.kept = append(list.kept, slim(tool))
+			list.kept = append(list.kept, slim(tool, converted))
 		}
 		if page.NextCursor != "" {
 			page.Tools, params.Cursor = nil, partPage
@@ -77,16 +77,17 @@ func listed(next sdk.MethodHandler) sdk.MethodHandler {
 
 // slim returns what of a tool is kept: the name and the schema, which the library reads again at a
 // call, and the start of the description. Whatever else the server sent is let go, since only these
-// are counted against the list's room.
-func slim(tool *sdk.Tool) *sdk.Tool {
+// are counted against the list's room. The schema is kept as the JSON that was counted: decoded, it
+// takes many times those bytes.
+func slim(tool *sdk.Tool, converted *toolsv1alpha1.Tool) *sdk.Tool {
 	if tool == nil {
 		return nil
 	}
-	return &sdk.Tool{
-		Name:        strings.Clone(tool.Name),
-		Description: start(tool.Description, tools.MaxDescription),
-		InputSchema: tool.InputSchema,
+	kept := &sdk.Tool{Name: strings.Clone(converted.Name), Description: converted.Description}
+	if converted.ArgumentsSchema != "" {
+		kept.InputSchema = json.RawMessage(converted.ArgumentsSchema)
 	}
+	return kept
 }
 
 // convert returns a tool as the kind holds it.
