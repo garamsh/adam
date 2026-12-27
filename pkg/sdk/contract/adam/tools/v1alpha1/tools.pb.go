@@ -205,9 +205,9 @@ type Tool struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The server's name for it.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// The server's text.
+	// The server's text, cut at 64 KiB.
 	Description string `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
-	// JSON Schema of the arguments, as the server gave it.
+	// JSON Schema of the arguments, as the server gave it. `{"type":"object"}` where it gave none.
 	ArgumentsSchema string `protobuf:"bytes,3,opt,name=arguments_schema,json=argumentsSchema,proto3" json:"arguments_schema,omitempty"`
 	// The spec says that this tool only reads. Never taken from the server's own hints.
 	OnlyReads     bool `protobuf:"varint,4,opt,name=only_reads,json=onlyReads,proto3" json:"only_reads,omitempty"`
