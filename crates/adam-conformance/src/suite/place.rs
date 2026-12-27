@@ -38,6 +38,11 @@ impl TempFolder {
     pub fn work(&self) -> PathBuf {
         self.0.join("work")
     }
+
+    /// The folder itself.
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
 }
 
 impl Drop for TempFolder {

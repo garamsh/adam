@@ -11,10 +11,20 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
+pub mod bench;
 pub mod body;
+pub mod brain;
+pub mod command;
+pub mod connection;
+pub mod core;
+pub mod files;
+pub mod launcher;
 pub mod mail;
 pub mod place;
+pub mod probe;
 pub mod rules;
+pub mod tools;
+pub mod work;
 
 const LONGEST: Duration = Duration::from_secs(60);
 const AT_ONCE: usize = 6;
@@ -48,6 +58,12 @@ pub struct Subject {
     pub program: PathBuf,
     /// Its arguments.
     pub arguments: Vec<String>,
+    /// The settings it gets from the spec. `{folder}` stands for the folder of the check.
+    pub settings: Vec<(String, String)>,
+    /// It opens boxes at the launcher: the folder of the check is given as its command box.
+    pub command_box: bool,
+    /// The program that runs a shell where the folder of the check is, when that is not here.
+    pub folder_shell: Option<PathBuf>,
 }
 
 type Run = Box<dyn Fn(Subject) -> Pin<Box<dyn Future<Output = Outcome> + Send>> + Send + Sync>;
@@ -56,6 +72,7 @@ type Run = Box<dyn Fn(Subject) -> Pin<Box<dyn Future<Output = Outcome> + Send>> 
 pub struct Check {
     name: String,
     run: Run,
+    needs_box: bool,
 }
 
 impl Check {
@@ -68,14 +85,27 @@ impl Check {
         Self {
             name: name.into(),
             run: Box::new(move |subject| Box::pin(run(subject))),
+            needs_box: false,
         }
+    }
+
+    /// The rule is one of a program that opens boxes at the launcher.
+    #[must_use]
+    pub fn for_a_box(mut self) -> Self {
+        self.needs_box = true;
+        self
     }
 }
 
 /// The checks of a suite, by its name.
 pub fn named(name: &str) -> Option<Vec<Check>> {
     match name {
-        "core" => Some(rules::checks()),
+        "brain" => Some(brain::checks()),
+        "command" => Some(command::checks()),
+        "core" => Some(core::checks().into_iter().chain(rules::checks()).collect()),
+        "files" => Some(files::checks()),
+        "launcher" => Some(launcher::checks()),
+        "tools" => Some(tools::checks()),
         _ => None,
     }
 }
@@ -87,6 +117,10 @@ pub async fn run(checks: Vec<Check>, subject: &Subject, only: &str) -> Option<us
     let mut running = JoinSet::new();
     for check in checks {
         if !check.name.contains(only) {
+            continue;
+        }
+        if check.needs_box && !subject.command_box {
+            println!("skipped {}: it is for a program with a command box", check.name);
             continue;
         }
         let (subject, places) = (subject.clone(), Arc::clone(&places));

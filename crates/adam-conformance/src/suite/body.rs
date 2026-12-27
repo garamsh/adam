@@ -471,7 +471,8 @@ fn sent(id: u64, message: launcher_to_core::Message) -> LauncherToCore {
     }
 }
 
-fn killed(plugin: String, instance: String) -> PluginEnded {
+/// How the launcher tells that it was killed.
+pub fn killed(plugin: String, instance: String) -> PluginEnded {
     PluginEnded {
         plugin,
         instance,

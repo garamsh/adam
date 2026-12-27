@@ -1,5 +1,5 @@
-//! `adam-conformance`: the fakes as a program, for every language. `README.md` says how
-//! to call it.
+//! `adam-conformance`: the fakes and the suites as a program, for every language. `README.md`
+//! says how to call it.
 
 use std::collections::HashMap;
 use std::os::fd::RawFd;
@@ -20,7 +20,9 @@ usage:
   adam-conformance fake launcher --dir <folder> [--parent-fd <descriptor>]
       [--key <name>=<descriptor>]... [--broken <how>]...
   adam-conformance fake plugin <brain|computer|tools> [--broken <how>]...
-  adam-conformance suite core [--only <part of a check's name>] -- <program> [<argument>]...";
+  adam-conformance suite <brain|command|core|files|launcher|tools> [--setting <name>=<value>]...
+      [--command-box yes] [--folder-shell <program>] [--only <part of a check's name>]
+      -- <program> [<argument>]...";
 
 #[derive(Default)]
 struct Options {
@@ -28,6 +30,10 @@ struct Options {
     keys: HashMap<String, Secret>,
     broken: Vec<String>,
     parent: Option<Parent>,
+    settings: Vec<(String, String)>,
+    command_box: bool,
+    folder_shell: Option<PathBuf>,
+    only: String,
 }
 
 fn main() -> ExitCode {
@@ -35,6 +41,7 @@ fn main() -> ExitCode {
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let result = match words.as_slice() {
         ["supervise", folder] => boxes::supervise(folder.as_ref()).map_err(FakeError::from),
+        ["probe"] => suite::probe::run(),
         ["fake", "plugin", name, rest @ ..] => match (FakePlugin::named(name), options(rest)) {
             (Some(plugin), Ok(options)) => match Faults::new(options.broken, plugin.faults()) {
                 Ok(faults) => plugin.run_inherited(faults),
@@ -97,33 +104,59 @@ fn options(words: &[&str]) -> Result<Options, String> {
                     .map_err(|error| format!("the key {name}: {error}"))?;
                 options.keys.insert(name.to_owned(), key);
             }
+            "--setting" => {
+                let (name, value) = value
+                    .split_once('=')
+                    .ok_or("a setting is `<name>=<value>`")?;
+                options.settings.push((name.to_owned(), value.to_owned()));
+            }
+            "--command-box" => options.command_box = *value == "yes",
+            "--folder-shell" => options.folder_shell = Some(found(value)?),
+            "--only" => (*value).clone_into(&mut options.only),
             other => return Err(format!("{other} is not known")),
         }
     }
     Ok(options)
 }
 
+fn found(program: &str) -> Result<PathBuf, String> {
+    std::path::absolute(program).map_err(|error| format!("{program}: {error}"))
+}
+
 fn run_suite(name: &str, words: &[&str]) -> ExitCode {
     let Some(checks) = suite::named(name) else {
         return usage("there is no such suite");
     };
-    let (only, program, arguments) = match words {
-        ["--only", only, "--", program, arguments @ ..] => (*only, program, arguments),
-        ["--", program, arguments @ ..] => ("", program, arguments),
-        _ => return usage("name the program under test after `--`"),
+    let mut halves = words.splitn(2, |word| *word == "--");
+    let (before, after) = (
+        halves.next().unwrap_or_default(),
+        halves.next().unwrap_or_default(),
+    );
+    let [program, arguments @ ..] = after else {
+        return usage("name the program under test after `--`");
     };
+    let options = match options(before) {
+        Ok(options) => options,
+        Err(problem) => return usage(&problem),
+    };
+    if options.folder_shell.is_some() && !matches!(name, "command" | "files") {
+        return usage("only the suites `command` and `files` take --folder-shell");
+    }
     let subject = Subject {
-        program: match std::path::absolute(program) {
+        program: match found(program) {
             Ok(path) => path,
-            Err(error) => return usage(&format!("{program}: {error}")),
+            Err(problem) => return usage(&problem),
         },
         arguments: arguments.iter().map(|&word| word.to_owned()).collect(),
+        settings: options.settings,
+        command_box: options.command_box,
+        folder_shell: options.folder_shell,
     };
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
         Err(error) => return usage(&error.to_string()),
     };
-    match runtime.block_on(suite::run(checks, &subject, only)) {
+    match runtime.block_on(suite::run(checks, &subject, &options.only)) {
         Some(0) => ExitCode::SUCCESS,
         Some(failed) => {
             println!("{failed} failed");
