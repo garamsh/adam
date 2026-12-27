@@ -1,6 +1,7 @@
 //! A session against a core that the test plays by hand.
 
 use std::error::Error;
+use std::io::{Read, Write};
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::time::Duration;
@@ -192,16 +193,17 @@ async fn a_core_that_is_silent_or_gone_is_lost() -> Result<(), Box<dyn Error>> {
 }
 
 #[tokio::test]
-async fn open_files_arrive_with_their_message() -> Result<(), Box<dyn Error>> {
+async fn open_files_arrive_with_their_message_and_in_its_order() -> Result<(), Box<dyn Error>> {
     let (one, two) = UnixStream::pair()?;
-    let (file, other) = StdUnixStream::pair()?;
+    let (main, our_main) = StdUnixStream::pair()?;
+    let (halt, our_halt) = StdUnixStream::pair()?;
     let list = |id| CoreToLauncher {
         id,
         request: Some(core_to_launcher::Request::List(List {})),
     };
     descriptors::send(&one, &list(1), &[]).await?;
-    descriptors::send(&one, &list(2), &[file.as_fd(), other.as_fd()]).await?;
-    drop((one, file, other));
+    descriptors::send(&one, &list(2), &[main.as_fd(), halt.as_fd()]).await?;
+    drop((one, main, halt));
 
     let mut reader = descriptors::Reader::default();
     let mut ids = Vec::new();
@@ -209,12 +211,15 @@ async fn open_files_arrive_with_their_message() -> Result<(), Box<dyn Error>> {
         ids.push(message.id);
     }
     assert_eq!(ids, vec![1, 2]);
-    let first = StdUnixStream::from(reader.take_file().ok_or("no file")?);
-    let second = StdUnixStream::from(reader.take_file().ok_or("one file")?);
+    for word in ["main", "halt"] {
+        let mut file = StdUnixStream::from(reader.take_file().ok_or("a file is missing")?);
+        file.write_all(word.as_bytes())?;
+    }
+    for (mut ours, word) in [(our_main, "main"), (our_halt, "halt")] {
+        let mut got = String::new();
+        ours.read_to_string(&mut got)?;
+        assert_eq!(got, word);
+    }
     assert!(reader.take_file().is_none());
-    std::io::Write::write_all(&mut &first, b"x")?;
-    let mut byte = [0];
-    std::io::Read::read_exact(&mut &second, &mut byte)?;
-    assert_eq!(&byte, b"x");
     Ok(())
 }

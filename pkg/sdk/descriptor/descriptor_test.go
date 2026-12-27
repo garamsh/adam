@@ -3,6 +3,7 @@
 package descriptor_test
 
 import (
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -16,7 +17,7 @@ import (
 	"github.com/garamsh/adam/pkg/sdk/descriptor"
 )
 
-func TestReader_OpenFilesArriveWithTheirMessage(t *testing.T) {
+func TestReader_OpenFilesArriveWithTheirMessageAndInItsOrder(t *testing.T) {
 	numbers, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
 	require.NoError(t, err)
 	var ends [2]*net.UnixConn
@@ -28,13 +29,17 @@ func TestReader_OpenFilesArriveWithTheirMessage(t *testing.T) {
 		ends[i] = conn.(*net.UnixConn)
 	}
 	defer ends[1].Close()
-	read, write, err := os.Pipe()
-	require.NoError(t, err)
-	defer read.Close()
+	words := [2]string{"main", "halt"}
+	var reads, writes [2]*os.File
+	for i := range words {
+		reads[i], writes[i], err = os.Pipe()
+		require.NoError(t, err)
+		defer reads[i].Close()
+	}
 
 	require.NoError(t, descriptor.Write(ends[0], &launcherv1alpha1.CoreToLauncher{Id: 1}))
-	require.NoError(t, descriptor.Write(ends[0], &launcherv1alpha1.CoreToLauncher{Id: 2}, write))
-	require.NoError(t, write.Close())
+	require.NoError(t, descriptor.Write(ends[0], &launcherv1alpha1.CoreToLauncher{Id: 2}, writes[0], writes[1]))
+	require.NoError(t, errors.Join(writes[0].Close(), writes[1].Close()))
 	require.NoError(t, ends[0].Close())
 
 	r := descriptor.NewReader(ends[1])
@@ -45,13 +50,17 @@ func TestReader_OpenFilesArriveWithTheirMessage(t *testing.T) {
 	}
 	require.ErrorIs(t, r.Next(message), io.EOF)
 
-	file := r.TakeFile()
-	require.NotNil(t, file)
+	for _, word := range words {
+		file := r.TakeFile()
+		require.NotNil(t, file)
+		_, err = file.WriteString(word)
+		require.NoError(t, err)
+		require.NoError(t, file.Close())
+	}
+	for i, word := range words {
+		got, err := io.ReadAll(reads[i])
+		require.NoError(t, err)
+		assert.Equal(t, word, string(got))
+	}
 	assert.Nil(t, r.TakeFile())
-	_, err = file.WriteString("x")
-	require.NoError(t, err)
-	require.NoError(t, file.Close())
-	got, err := io.ReadAll(read)
-	require.NoError(t, err)
-	assert.Equal(t, "x", string(got))
 }
