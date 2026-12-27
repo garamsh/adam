@@ -1,11 +1,14 @@
 package box_test
 
 import (
+	"fmt"
 	"log/slog"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -29,9 +32,11 @@ func maker(t *testing.T) *box.Maker {
 	return m
 }
 
+// supervisorPath is where a box has the program that makes it, which is this test.
+const supervisorPath = "/run/adam/supervisor"
+
 func probing(args ...string) []string {
-	self, _ := os.Executable()
-	return append([]string{self, "probe"}, args...)
+	return append([]string{supervisorPath, "probe"}, args...)
 }
 
 // started is a box that was started, with the file of its output.
@@ -397,31 +402,180 @@ func TestBox_EveryProcessHasCoreDumpsOff(t *testing.T) {
 	assert.Equal(t, "Max core file size 0 0 bytes", s.printed(t))
 }
 
-func TestBox_ItsProgramHasNoKeyOfThePersonsSession(t *testing.T) {
-	_, err := unix.AddKey("user", "adam-box-test", []byte("secret"), unix.KEY_SPEC_SESSION_KEYRING)
+func TestBox_ItsProgramHasNoKeyOfThePerson(t *testing.T) {
+	// One keyring belongs to a thread, and what it starts.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	name := "adam-box-test-" + strconv.Itoa(os.Getpid())
+	of, err := unix.KeyctlGetKeyringID(unix.KEY_SPEC_USER_KEYRING, true)
 	require.NoError(t, err)
-	_, err = unix.KeyctlSearch(unix.KEY_SPEC_SESSION_KEYRING, "user", "adam-box-test", 0)
-	require.NoError(t, err, "the control: outside a box it is found")
-	s := start(t, box.Spec{Command: probing("key", "adam-box-test")})
+	inUser, err := unix.AddKey("user", name, []byte("of the user"), unix.KEY_SPEC_USER_KEYRING)
+	require.NoError(t, err)
+	defer func() { _, _ = unix.KeyctlInt(unix.KEYCTL_UNLINK, inUser, unix.KEY_SPEC_USER_KEYRING, 0, 0) }()
+	_, err = unix.KeyctlInt(unix.KEYCTL_JOIN_SESSION_KEYRING, 0, 0, 0, 0)
+	require.NoError(t, err)
+	_, err = unix.AddKey("user", name, []byte("of the session"), unix.KEY_SPEC_SESSION_KEYRING)
+	require.NoError(t, err)
+
+	command := probing("key", name, strconv.Itoa(of))
+	self, err := os.Executable()
+	require.NoError(t, err)
+	out, err := exec.Command(self, command[1:]...).CombinedOutput()
+	require.NoError(t, err)
+	assert.Equal(t, "session: of the session\nuser: of the user\nnamed in /proc/keys\n", string(out), "the control: outside a box each way works")
+	s := start(t, box.Spec{Command: command})
 	require.Equal(t, exited(0), s.wait(t).End)
-	assert.Equal(t, "no key\n", s.printed(t))
+	assert.Empty(t, s.printed(t))
+}
+
+func TestBox_MakesOnlySocketsThatItsWallsHold(t *testing.T) {
+	s := start(t, box.Spec{Command: probing("sockets")})
+	require.Equal(t, exited(0), s.wait(t).End)
+	want := ""
+	for _, family := range []int{unix.AF_UNIX, unix.AF_INET, unix.AF_INET6, unix.AF_NETLINK} {
+		want += fmt.Sprintln(family, false)
+	}
+	assert.Equal(t, want+fmt.Sprintln(unix.AF_PACKET, true)+fmt.Sprintln(unix.AF_VSOCK, true)+"io_uring true\n", s.printed(t))
+}
+
+func TestBox_ItsSupervisorIsNoFileOfTheBox(t *testing.T) {
+	// A folder that takes the place at which the launcher's program is on the machine.
+	self, err := os.Executable()
+	require.NoError(t, err)
+	folder := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(folder, filepath.Base(self)), []byte("#!/bin/sh\necho x > /work/taken\n"), 0o700))
+	work := t.TempDir()
+	mount := func(path, target string) box.Mount {
+		f, err := os.OpenFile(path, unix.O_PATH, 0)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = f.Close() })
+		return box.Mount{Target: target, File: f, Writable: true}
+	}
+	s := start(t, box.Spec{Command: []string{"echo", "hi"}, Mounts: []box.Mount{mount(work, "/work"), mount(folder, filepath.Dir(self))}})
+	assert.Equal(t, exited(0), s.wait(t).End, "%s", s.Notes())
+	assert.Equal(t, "hi\n", s.printed(t))
+	assert.NoFileExists(t, filepath.Join(work, "taken"))
+
+	for _, target := range []string{"/", "/run", "/run/adam", supervisorPath, supervisorPath + "/x", "/work/../run", "work"} {
+		r, err := box.Make(filepath.Join(t.TempDir(), "a.1"))
+		require.NoError(t, err)
+		err = maker(t).Start(r, box.Spec{Command: []string{"true"}, Mounts: []box.Mount{mount(folder, target)}}, func() {}, func() {})
+		assert.Error(t, err, target)
+	}
+}
+
+func TestBox_HoldsWhatItIsGivenToHold(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lock")
+	free := func() bool {
+		f, err := os.Create(path)
+		require.NoError(t, err)
+		defer f.Close()
+		return unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB) == nil
+	}
+	held, err := os.Create(path)
+	require.NoError(t, err)
+	require.NoError(t, unix.Flock(int(held.Fd()), unix.LOCK_SH))
+	s := start(t, box.Spec{Command: []string{"sleep", "600"}, Held: []*os.File{held}})
+	require.NoError(t, held.Close())
+	s.running(t)
+	// The supervisor of these tests collects its memory all the time.
+	for range 50 {
+		require.False(t, free(), "the box let go of it")
+		time.Sleep(10 * time.Millisecond)
+	}
+	require.NoError(t, s.Kill())
+	s.wait(t)
+	assert.True(t, free(), "the control")
+}
+
+func TestBox_EndsWhoeverElseHasItsOutput(t *testing.T) {
+	folder := t.TempDir()
+	listener, err := net.Listen("unix", filepath.Join(folder, "s"))
+	require.NoError(t, err)
+	defer listener.Close()
+	mounted, err := os.OpenFile(folder, unix.O_PATH, 0)
+	require.NoError(t, err)
+	defer mounted.Close()
+	s := start(t, box.Spec{Command: probing("hand-over", "/work/s"), Mounts: []box.Mount{{Target: "/work", File: mounted}}})
+	conn, err := listener.Accept()
+	require.NoError(t, err)
+	defer conn.Close()
+	control := make([]byte, unix.CmsgSpace(4))
+	_, n, _, _, err := conn.(*net.UnixConn).ReadMsgUnix(make([]byte, 1), control)
+	require.NoError(t, err)
+	messages, err := unix.ParseSocketControlMessage(control[:n])
+	require.NoError(t, err)
+	taken, err := unix.ParseUnixRights(&messages[0])
+	require.NoError(t, err)
+	defer unix.Close(taken[0])
+	assert.Equal(t, exited(0), s.wait(t).End)
+	assert.Equal(t, "before\n", s.printed(t))
+}
+
+func TestBox_TellsItsEndAlsoWhenTheOutputIsNotOnTheDisk(t *testing.T) {
+	// The kernel brings nothing of it to a disk, and says so.
+	output, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	require.NoError(t, err)
+	defer output.Close()
+	require.Error(t, output.Sync(), "the control")
+	r, err := box.Make(filepath.Join(t.TempDir(), "a.1"))
+	require.NoError(t, err)
+	ended := make(chan struct{})
+	require.NoError(t, maker(t).Start(r, box.Spec{
+		Command: []string{"sh", "-c", "echo x; exit 5"}, Environment: []string{"PATH=/usr/bin"}, Directory: "/tmp", Output: output, MaxOutput: 10,
+		Inherit: []*os.File{output},
+	}, func() {}, func() { close(ended) }))
+	<-ended
+	state, err := r.State()
+	require.NoError(t, err)
+	assert.Equal(t, exited(5), state.End)
 }
 
 func TestBox_HoldsItsMemory(t *testing.T) {
-	s := start(t, box.Spec{Command: []string{"sh", "-c", "head -c 300M /dev/zero > /dev/shm/f"}, MaxMemory: 64 << 20})
-	state := s.wait(t)
-	assert.NotEqual(t, exited(0), state.End)
-	s = start(t, box.Spec{Command: []string{"sh", "-c", "head -c 30M /dev/zero > /dev/shm/f"}, MaxMemory: 64 << 20})
-	assert.Equal(t, exited(0), s.wait(t).End, "the control: less memory is there")
+	const limit = 64 << 20
+	for name, tt := range map[string]struct {
+		script string
+		want   []box.End
+	}{
+		// The kernel may end the shell too.
+		"of its programs":            {"head -c 300M /dev/zero | tail", []box.End{exited(137), {How: box.Signalled, Code: 9}}},
+		"in the shared memory":       {"head -c 300M /dev/zero > /dev/shm/f", []box.End{exited(1)}},
+		"in the folder /tmp":         {"head -c 300M /dev/zero > /tmp/f", []box.End{exited(1)}},
+		"in both":                    {"head -c 300M /dev/zero > /tmp/f; head -c 300M /dev/zero > /dev/shm/f", []box.End{exited(1)}},
+		"when less is enough for it": {"head -c 30M /dev/zero > /tmp/f", []box.End{exited(0)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := start(t, box.Spec{Command: []string{"sh", "-c", tt.script}, MaxMemory: limit})
+			assert.Contains(t, tt.want, s.wait(t).End, "%s; %s", s.printed(t), s.Notes())
+		})
+	}
 }
 
-func TestBox_HasItsWeight(t *testing.T) {
+func TestMaker_RefusesALimitThatItCannotHold(t *testing.T) {
+	bubblewrap, err := exec.LookPath("bwrap")
+	require.NoError(t, err)
+	programs := t.TempDir()
+	require.NoError(t, os.Symlink(bubblewrap, filepath.Join(programs, "bwrap")))
+	t.Setenv("PATH", programs)
+	r, err := box.Make(filepath.Join(t.TempDir(), "a.1"))
+	require.NoError(t, err)
+	err = maker(t).Start(r, box.Spec{Command: []string{"true"}, MaxMemory: 1 << 30}, func() {}, func() {})
+	require.ErrorIs(t, err, box.ErrNoLimits)
+	s := start(t, box.Spec{Command: []string{"true"}})
+	assert.Equal(t, exited(0), s.wait(t).End, "the control: one without a limit starts")
+}
+
+func TestBox_HasItsWeightAndALimitOnProcesses(t *testing.T) {
 	s := start(t, box.Spec{Command: []string{"sleep", "600"}, CPUWeight: 321})
 	s.running(t)
 	group := groupOf(t, s.Path())
 	b, err := os.ReadFile(filepath.Join("/sys/fs/cgroup", group, "cpu.weight"))
 	require.NoError(t, err)
 	assert.Equal(t, "321\n", string(b))
+	b, err = os.ReadFile(filepath.Join("/sys/fs/cgroup", group, "pids.max"))
+	require.NoError(t, err)
+	assert.Equal(t, "4096\n", string(b))
 }
 
 // groupOf is the control group of the box that has the folder open.

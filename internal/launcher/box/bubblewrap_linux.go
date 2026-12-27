@@ -24,10 +24,18 @@ type Maker struct {
 	bubblewrap string
 	// scope is systemd-run, empty where it can make no scope for this user.
 	scope string
-	// self is this program, whose verb Verb is the supervisor, and selfPath where boxes see it.
-	self     *os.File
-	selfPath string
+	// scopePolicy is what this systemd is told beside the limits.
+	scopePolicy []string
+	// self is this program, whose verb Verb is the supervisor.
+	self  *os.File
+	apart *apart
 }
+
+// supervisorPath is where a box has its supervisor. Nothing else is put at, over or below it.
+const supervisorPath = "/run/adam/supervisor"
+
+// maxTasks is the most processes and threads of a box.
+const maxTasks = 4096
 
 // NewMaker finds what this machine makes boxes with, and tries it.
 func NewMaker(log *slog.Logger) (*Maker, error) {
@@ -43,7 +51,7 @@ func NewMaker(log *slog.Logger) (*Maker, error) {
 		return nil, fmt.Errorf("%s --help: %w", path, err)
 	}
 	// Without it a folder could be swapped for a link between the launcher's look and the mount.
-	for _, option := range []string{"--ro-bind-fd", "--disable-userns"} {
+	for _, option := range []string{"--ro-bind-fd", "--disable-userns", "--seccomp", "--size"} {
 		if !bytes.Contains(help, []byte(option)) {
 			return nil, fmt.Errorf("%s is too old: it does not know %s", path, option)
 		}
@@ -53,25 +61,43 @@ func NewMaker(log *slog.Logger) (*Maker, error) {
 	if out, err := try.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("this machine lets %s make no box: %w: %s", path, err, bytes.TrimSpace(out))
 	}
-	if m.selfPath, err = os.Executable(); err != nil {
-		return nil, fmt.Errorf("find this program: %w", err)
-	}
 	if m.self, err = os.OpenFile("/proc/self/exe", unix.O_PATH, 0); err != nil {
 		return nil, fmt.Errorf("open this program: %w", err)
 	}
-	if scope, err := exec.LookPath("systemd-run"); err == nil {
-		if out, err := exec.Command(scope, append(scopeOptions(Spec{}), "true")...).CombinedOutput(); err == nil {
-			m.scope = scope
-		} else {
-			log.Warn("no control groups: boxes have no weight, and one with a memory limit does not start",
-				"error", err, "output", string(bytes.TrimSpace(out)))
-		}
+	if m.apart, err = newApart(); err != nil {
+		return nil, errors.Join(err, m.self.Close())
+	}
+	if err := m.findScopes(); err != nil {
+		log.Warn("no control groups: boxes have no weight and no limit on processes, and one with a memory limit does not start", "error", err)
 	}
 	return m, nil
 }
 
+// findScopes finds what gives a box its control group.
+func (m *Maker) findScopes() error {
+	scope, err := exec.LookPath("systemd-run")
+	if err != nil {
+		return err
+	}
+	// Otherwise systemd ends the whole box, the supervisor too, when the kernel ended one program in it
+	// for its memory, and the end is lost. Versions before 253 do not know it for a scope.
+	for _, policy := range [][]string{{"-p", "OOMPolicy=continue"}, nil} {
+		m.scopePolicy = policy
+		var out []byte
+		if out, err = exec.Command(scope, append(m.scopeOptions(Spec{}), "true")...).CombinedOutput(); err == nil {
+			m.scope = scope
+			return nil
+		}
+		err = fmt.Errorf("%w: %s", err, bytes.TrimSpace(out))
+	}
+	return err
+}
+
 // Close lets go of what the Maker holds. Boxes go on.
-func (m *Maker) Close() error { return m.self.Close() }
+func (m *Maker) Close() error {
+	m.apart.close()
+	return m.self.Close()
+}
 
 // walls are the options that close every box.
 func walls() []string {
@@ -84,18 +110,19 @@ func walls() []string {
 	}
 }
 
-func scopeOptions(spec Spec) []string {
+func (m *Maker) scopeOptions(spec Spec) []string {
 	weight := spec.CPUWeight
 	if weight == 0 {
 		weight = 100
 	}
 	options := []string{
 		"--user", "--scope", "--quiet", "--collect", "--slice=" + slice, "-p", fmt.Sprintf("CPUWeight=%d", weight),
+		"-p", fmt.Sprintf("TasksMax=%d", maxTasks),
 	}
 	if spec.MaxMemory != 0 {
 		options = append(options, "-p", fmt.Sprintf("MemoryMax=%d", spec.MaxMemory), "-p", "MemorySwapMax=0")
 	}
-	return append(options, "--")
+	return append(append(options, m.scopePolicy...), "--")
 }
 
 // options are what bubblewrap is told of the box, with the number of each file it opens. add takes a
@@ -107,9 +134,33 @@ func (m *Maker) options(spec Spec, add, made func(*os.File) string) ([]string, e
 		return nil, err
 	}
 	out = append(out, system...)
+	out = append(out, "--proc", "/proc")
+	// They name the keys of the person.
+	for _, name := range []string{"/proc/keys", "/proc/key-users"} {
+		if _, err := os.Stat(name); err == nil {
+			out = append(out, "--ro-bind", os.DevNull, name)
+		}
+	}
+	// What is written to these two is memory. When it takes all of the box's, the kernel ends the whole
+	// box and nobody is left to tell the end, so together they get less.
+	tmpfs := func(path string, part uint64) {
+		if spec.MaxMemory != 0 {
+			out = append(out, "--size", strconv.FormatUint(max(spec.MaxMemory/part, 1), 10))
+		}
+		out = append(out, "--perms", "1777", "--tmpfs", path)
+	}
 	// The folder for shared memory is the one place in /dev a program may write in.
-	out = append(out, "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/dev/shm", "--remount-ro", "/dev", "--perms", "1777", "--tmpfs", "/tmp")
-	for _, mount := range append([]Mount{{Target: m.selfPath, File: m.self}}, spec.Mounts...) {
+	out = append(out, "--dev", "/dev")
+	tmpfs("/dev/shm", 4)
+	out = append(out, "--remount-ro", "/dev")
+	tmpfs("/tmp", 2)
+	for _, mount := range spec.Mounts {
+		if !filepath.IsAbs(mount.Target) || filepath.Clean(mount.Target) != mount.Target {
+			return nil, fmt.Errorf("%q is not a clean absolute path in a box", mount.Target)
+		}
+		if mount.Target == "/" || strings.HasPrefix(supervisorPath+"/", mount.Target+"/") || strings.HasPrefix(mount.Target, supervisorPath+"/") {
+			return nil, fmt.Errorf("nothing can be put at %s, where the supervisor of the box is", mount.Target)
+		}
 		switch {
 		case mount.File != nil && mount.Writable:
 			out = append(out, "--bind-fd", add(mount.File), mount.Target)
@@ -125,7 +176,12 @@ func (m *Maker) options(spec Spec, add, made func(*os.File) string) ([]string, e
 			out = append(out, "--perms", "0444", "--ro-bind-data", made(f), mount.Target)
 		}
 	}
-	return append(out, "--remount-ro", "/", "--chdir", "/"), nil
+	seccomp, err := filterFile()
+	if err != nil {
+		return nil, err
+	}
+	// The supervisor last, over whatever else is there.
+	return append(out, "--ro-bind-fd", add(m.self), supervisorPath, "--seccomp", made(seccomp), "--remount-ro", "/", "--chdir", "/"), nil
 }
 
 // systemMounts are the machine's programs and libraries, and of /etc what programs need to start.
@@ -205,7 +261,7 @@ func (m *Maker) Start(r Record, spec Spec, changed func(), ended func()) error {
 	}
 	o := order{
 		Command: spec.Command, Environment: spec.Environment, Directory: spec.Directory, Inherit: len(spec.Inherit),
-		Output: spec.Output != nil, MaxOutput: spec.MaxOutput, Gateway: spec.Gateway, Held: len(spec.Held),
+		Output: spec.Output != nil, MaxOutput: spec.MaxOutput, Gateway: spec.Gateway, Held: len(spec.Held), Limited: spec.MaxMemory != 0,
 	}
 	if spec.StartWithin != 0 {
 		o.StartBy = awakeAndAsleep() + int64(spec.StartWithin)
@@ -247,9 +303,9 @@ func (m *Maker) Start(r Record, spec Spec, changed func(), ended func()) error {
 		return fail(err)
 	}
 	opened = append(opened, optionsFile)
-	argv := []string{m.bubblewrap, "--args", add(optionsFile), "--", m.selfPath, Verb}
+	argv := []string{m.bubblewrap, "--args", add(optionsFile), "--", supervisorPath, Verb}
 	if m.scope != "" {
-		argv = append(append([]string{m.scope}, scopeOptions(spec)...), argv...)
+		argv = append(append([]string{m.scope}, m.scopeOptions(spec)...), argv...)
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	// systemd-run finds the user's manager by the last two. The box gets none of it.
@@ -265,7 +321,7 @@ func (m *Maker) Start(r Record, spec Spec, changed func(), ended func()) error {
 	cmd.ExtraFiles = files
 	// It outlives the launcher, and no signal of a terminal reaches it.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
+	if err := m.apart.start(cmd); err != nil {
 		return fail(fmt.Errorf("start a box: %w", err))
 	}
 	go func() {

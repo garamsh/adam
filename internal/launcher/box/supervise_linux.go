@@ -48,12 +48,12 @@ type order struct {
 	MaxOutput uint64 `json:"max_output"`
 	Gateway   string `json:"gateway"`
 	Held      int    `json:"held"`
+	// Limited says that the box has a limit on its memory.
+	Limited bool `json:"limited"`
 }
 
 // Supervise is the program of a box's first process. It returns the exit status.
 func Supervise() int {
-	// The children get what belongs to this thread, such as its keyring.
-	runtime.LockOSThread()
 	if err := supervise(); err != nil {
 		fmt.Fprintln(os.Stderr, "the supervisor of a box:", err)
 		return 1
@@ -62,6 +62,11 @@ func Supervise() int {
 }
 
 func supervise() error {
+	// Before alone, after which this process cannot open it any more.
+	score, err := os.OpenFile("/proc/self/oom_score_adj", os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
 	if err := alone(); err != nil {
 		return err
 	}
@@ -69,6 +74,8 @@ func supervise() error {
 	if err != nil {
 		return err
 	}
+	// Also those that nothing here uses again, such as order.Held: Go closes a file that it can collect.
+	defer runtime.KeepAlive(files)
 	dir, life, control := files[recordFD], files[lifeFD], files[controlFD]
 	alive, err := holdAlive(dir)
 	if err != nil {
@@ -105,7 +112,11 @@ func supervise() error {
 		return nil
 	}
 	stop.At("supervisor-start-mark.after")
-	return run(o, files, dir, life, control)
+	if !o.Limited {
+		_ = score.Close()
+		score = nil
+	}
+	return run(o, files, score, dir, life, control)
 }
 
 // alone keeps the supervisor's memory and descriptors from the programs of the box, which run as the
@@ -134,10 +145,6 @@ func alone() error {
 	signal.Notify(make(chan os.Signal, 1), dropped...)
 	if err := handleTheRest(); err != nil {
 		return fmt.Errorf("take every signal: %w", err)
-	}
-	// The person's session keyring came with the launcher.
-	if _, err := unix.KeyctlInt(unix.KEYCTL_JOIN_SESSION_KEYRING, 0, 0, 0, 0); err != nil && !errors.Is(err, unix.ENOSYS) && !errors.Is(err, unix.EPERM) {
-		return fmt.Errorf("leave the person's keyring: %w", err)
 	}
 	return nil
 }
@@ -244,7 +251,26 @@ func awakeAndAsleep() int64 {
 	return t.Nano()
 }
 
-func run(o order, files []*os.File, dir, life, control *os.File) error {
+// startFirstToEnd starts a program that the kernel ends before this process when their box is out of
+// memory, so that somebody is left to tell the end. score is this process's own, which a child starts
+// with.
+func startFirstToEnd(score *os.File, start func() (int, error)) (int, error) {
+	own := make([]byte, 16)
+	n, err := score.ReadAt(own, 0)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return 0, err
+	}
+	if _, err := score.WriteAt([]byte("1000"), 0); err != nil {
+		return 0, err
+	}
+	pid, err := start()
+	if _, err := score.WriteAt(own[:n], 0); err != nil {
+		fmt.Fprintln(os.Stderr, "the supervisor may end before its programs:", err)
+	}
+	return pid, err
+}
+
+func run(o order, files []*os.File, score, dir, life, control *os.File) error {
 	fds := make([]uintptr, 0, 3)
 	for _, f := range files[firstFreeFD : firstFreeFD+o.Inherit] {
 		fds = append(fds, f.Fd())
@@ -258,16 +284,25 @@ func run(o order, files []*os.File, dir, life, control *os.File) error {
 		}
 		end = to
 		kept = &output{to: files[firstFreeFD+o.Inherit], room: o.MaxOutput, done: make(chan struct{})}
-		go kept.keep(from)
+		kept.from = from
+		go kept.keep()
 		fds = append(fds, to.Fd(), to.Fd())
 	}
 	path, err := lookUp(o.Command[0], o.Environment)
 	if err != nil {
 		return writeEnd(dir, ending{NotStarted: true, Reason: err.Error()})
 	}
-	pid, err := syscall.ForkExec(path, o.Command, &syscall.ProcAttr{
-		Env: o.Environment, Files: fds, Sys: &syscall.SysProcAttr{Setsid: true},
-	})
+	start := func() (int, error) {
+		return syscall.ForkExec(path, o.Command, &syscall.ProcAttr{
+			Env: o.Environment, Files: fds, Sys: &syscall.SysProcAttr{Setsid: true},
+		})
+	}
+	var pid int
+	if score != nil {
+		pid, err = startFirstToEnd(score, start)
+	} else {
+		pid, err = start()
+	}
 	if err != nil {
 		e := ending{NotStarted: true, Reason: fmt.Sprintf("start %s: %v", o.Command[0], err)}
 		if errors.Is(err, syscall.ENOMEM) || errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.ENOSPC) {
@@ -299,10 +334,11 @@ func run(o order, files []*os.File, dir, life, control *os.File) error {
 		return err
 	}
 	if kept != nil {
-		<-kept.done
+		kept.finish()
 		stop.At("supervisor-output.before")
+		// The end is known all the same, and is told.
 		if err := kept.to.Sync(); err != nil {
-			return fmt.Errorf("bring the output to the disk: %w", err)
+			fmt.Fprintln(os.Stderr, "the output may not be whole on the disk:", err)
 		}
 		stop.At("supervisor-output.after")
 		e.Dropped = kept.dropped
@@ -367,29 +403,52 @@ func endAll() error {
 
 // output keeps the first bytes that a program writes and counts the others.
 type output struct {
+	from    *os.File
 	to      *os.File
 	room    uint64
 	dropped uint64
 	done    chan struct{}
 }
 
-func (k *output) keep(from *os.File) {
+// keep takes what comes until nobody can write any more, or finish is called.
+func (k *output) keep() {
 	defer close(k.done)
 	b := make([]byte, 64*1024)
 	for {
-		n, err := from.Read(b)
-		take := min(uint64(n), k.room)
-		written := 0
-		if take > 0 {
-			// What a full disk does not take is dropped, so that the program is not held up.
-			written, _ = k.to.Write(b[:take])
-		}
-		k.room -= uint64(written)
-		k.dropped += uint64(n - written)
+		n, err := k.from.Read(b)
+		k.take(b[:n])
 		if err != nil {
 			return
 		}
 	}
+}
+
+// finish takes what is still in the pipe when the processes of the box are gone. One outside may have
+// the other end too, handed to it over a socket, and what it writes from now on does not count.
+func (k *output) finish() {
+	_ = k.from.SetReadDeadline(time.Now())
+	<-k.done
+	_ = k.from.SetReadDeadline(time.Time{})
+	left := 0
+	// Not by Fd, which makes a read wait whatever its deadline.
+	if raw, err := k.from.SyscallConn(); err == nil {
+		_ = raw.Control(func(fd uintptr) { left, _ = unix.IoctlGetInt(int(fd), unix.TIOCINQ) })
+	}
+	b := make([]byte, left)
+	n, _ := io.ReadFull(k.from, b)
+	k.take(b[:n])
+	_ = k.from.Close()
+}
+
+func (k *output) take(b []byte) {
+	taken := b[:min(uint64(len(b)), k.room)]
+	written := 0
+	if len(taken) > 0 {
+		// What a full disk does not take is dropped, so that the program is not held up.
+		written, _ = k.to.Write(taken)
+	}
+	k.room -= uint64(written)
+	k.dropped += uint64(len(b) - written)
 }
 
 // orders are the signals the launcher sends.

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,6 +28,7 @@ func TestMain(m *testing.M) {
 			for range 4 {
 				go openAndClose()
 			}
+			go collect()
 			os.Exit(box.Supervise())
 		case "probe":
 			os.Exit(probe(os.Args[2], os.Args[3:]))
@@ -44,6 +46,14 @@ func openAndClose() {
 		if err == nil {
 			_ = f.Close()
 		}
+	}
+}
+
+// collect stands for a supervisor that has work, whose memory Go collects from time to time.
+func collect() {
+	for {
+		runtime.GC()
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
@@ -108,13 +118,59 @@ func probe(name string, args []string) int {
 			}
 		}
 	case "key":
-		if _, err := unix.KeyctlSearch(unix.KEY_SPEC_SESSION_KEYRING, "user", args[0], 0); err != nil {
-			fmt.Println("no key")
+		of, _ := strconv.Atoi(args[1])
+		for _, way := range findKey(args[0], of) {
+			fmt.Println(way)
+		}
+	case "sockets":
+		for _, family := range []int{unix.AF_UNIX, unix.AF_INET, unix.AF_INET6, unix.AF_NETLINK, unix.AF_PACKET, unix.AF_VSOCK} {
+			_, err := unix.Socket(family, unix.SOCK_RAW, 0)
+			fmt.Println(family, errors.Is(err, unix.EAFNOSUPPORT))
+		}
+		_, _, errno := unix.Syscall(unix.SYS_IO_URING_SETUP, 0, 0, 0)
+		fmt.Println("io_uring", errno == unix.ENOSYS)
+	case "hand-over":
+		// Gives its standard output to whoever listens on a socket outside.
+		conn, err := net.Dial("unix", args[0])
+		if err != nil {
+			fmt.Println(err)
+			return 1
+		}
+		fmt.Println("before")
+		if _, _, err := conn.(*net.UnixConn).WriteMsgUnix([]byte("x"), unix.UnixRights(1), nil); err != nil {
+			fmt.Println(err)
+			return 1
 		}
 	default:
 		return 2
 	}
 	return 0
+}
+
+// findKey tries each way to a key of the person and returns those that worked. of is the keyring of
+// the user.
+func findKey(name string, of int) []string {
+	var worked []string
+	read := func(way string) {
+		id, err := unix.KeyctlSearch(unix.KEY_SPEC_SESSION_KEYRING, "user", name, 0)
+		if err != nil {
+			return
+		}
+		value := make([]byte, 64)
+		if n, err := unix.KeyctlBuffer(unix.KEYCTL_READ, id, value, 0); err == nil {
+			worked = append(worked, way+string(value[:n]))
+		}
+	}
+	read("session: ")
+	// Whoever has the keyring of the user in one of its own may read what is in it.
+	_, _ = unix.KeyctlInt(unix.KEYCTL_JOIN_SESSION_KEYRING, 0, 0, 0, 0)
+	if _, err := unix.KeyctlInt(unix.KEYCTL_LINK, of, unix.KEY_SPEC_SESSION_KEYRING, 0, 0); err == nil {
+		read("user: ")
+	}
+	if b, _ := os.ReadFile("/proc/keys"); strings.Contains(string(b), name) {
+		worked = append(worked, "named in /proc/keys")
+	}
+	return worked
 }
 
 // steal tries each way to the memory and the descriptors of another process of the same user and
