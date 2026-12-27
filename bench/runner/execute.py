@@ -20,8 +20,19 @@ ATTEMPTS = 3
 WAIT = 10.0
 # Two pairs of two runs: at most four runs at once on a machine.
 PAIRS_AT_ONCE = 2
-# Seconds between two looks at whether a new pair may begin.
-HELD_WAIT = 30.0
+# Where the kernel counts what it killed in the runner's own control group.
+CGROUPS = Path("/sys/fs/cgroup")
+
+
+def killed_for_memory(own: Path = Path("/proc/self/cgroup")) -> int:
+    """How many processes of the runner's group, and below, memory ran out for."""
+    try:
+        group = own.read_text(encoding="utf-8").rpartition("::")[2].strip()
+        events = CGROUPS / group.lstrip("/") / "memory.events"
+        counted = dict(x.split() for x in events.read_text("utf-8").splitlines())
+        return int(counted["oom_kill"])
+    except (OSError, KeyError, ValueError):
+        return 0
 
 
 @dataclass(frozen=True)
@@ -63,9 +74,14 @@ class Executor:
         trial: Trial,
         held_back: Callable[[], bool] = lambda: False,
     ) -> None:
-        # Says whether the machine is wanted for other work, so that no pair begins.
+        # Says whether the machine is wanted for other work, so that no run begins.
         self.held_back = held_back
-        self.held_wait = HELD_WAIT
+        # One run of the machine at a time, the two of a pair one after the other.
+        self.one_at_a_time = False
+        # Counts the processes that memory has run out for.
+        self.killed: Callable[[], int] = killed_for_memory
+        # The runs not begun because the machine is wanted.
+        self.put_off: list[RunId] = []
         self.stage = stage
         self.gate = gate
         self.journal = journal
@@ -101,7 +117,9 @@ class Executor:
         self.journal.start(stage.comparison, run_id, version, stage.model)
         token = self.gate.open(name, task.run_limit)
         job = Job(run_id, task.folder, task.time_limit, version, stage.model, token)
+        killed = self.killed()
         finished, explain = self.tried(job, name)
+        cut = self.killed() > killed
         seen = self.gate.close(token)
         if self.stopping.is_set():
             # Cut off by the runner: no record, so that the next one finds it so.
@@ -117,6 +135,11 @@ class Executor:
             )
             seconds = max(finished.seconds, 0.001)
             explain.update(finished.explain)
+        if cut:
+            # The place cut it, whatever it looks like: it is run again, and what it
+            # spent stays in the ledger.
+            end = End.COMPUTER_FAILED
+            explain["cut_by"] = "memory ran out on the runner's side"
         if end is End.TESTS_NOT_RUN and spent.calls and self.trial.can_regrade(job):
             # Kept before the next try, so that a stop in it does not lose the run.
             self.journal.hold(
@@ -230,24 +253,38 @@ class Executor:
     ) -> list[RunId]:
         """Does the pairs and returns the runs not begun for lack of budget.
 
-        The two runs of a pair run together. No pair begins whose limits the budget
-        of all runs cannot take, so that the budget never cuts a run.
+        The two runs of a pair run together, or one after the other. No pair begins
+        whose limits the budget of all runs cannot take, so that the budget never
+        cuts a run. No run begins while the machine is wanted: those are in put_off,
+        and the runs that were going go on.
         """
         left: list[RunId] = []
 
+        def begin(run_id: RunId) -> None:
+            if self.held_back():
+                self.put_off.append(run_id)
+            else:
+                self.run(run_id)
+
         def one(number: int) -> None:
             pair = pairs[number]
-            while not self.stopping.is_set() and self.held_back():
-                self.stopping.wait(self.held_wait)
+            if self.put_off or self.held_back():
+                self.put_off.extend(pair)
+                return
             if self.stopping.is_set() or stop() or not self.may_spend(number, pair):
                 left.extend(pair)
                 return
-            with ThreadPoolExecutor(len(pair)) as runs:
-                list(runs.map(self.run, pair))
+            if self.one_at_a_time:
+                for run_id in pair:
+                    begin(run_id)
+            else:
+                with ThreadPoolExecutor(len(pair)) as runs:
+                    list(runs.map(self.run, pair))
             with self.lock:
                 del self.held[number]
 
-        with ThreadPoolExecutor(PAIRS_AT_ONCE) as workers:
+        at_once = 1 if self.one_at_a_time else PAIRS_AT_ONCE
+        with ThreadPoolExecutor(at_once) as workers:
             try:
                 list(workers.map(one, range(len(pairs))))
             except BaseException:
