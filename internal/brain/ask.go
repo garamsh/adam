@@ -98,13 +98,21 @@ func (s *service) stop(ctx context.Context, reason string) error {
 
 // rejected stops the task for a failure that asking again does not help.
 func (s *service) rejected(ctx context.Context, failure *Failure) error {
-	if err := s.stop(ctx, "the model's API did not take the request: "+failure.Reason); err != nil {
+	reason, stuck := "the model's API did not take the request: "+failure.Reason, ""
+	switch failure.Kind {
+	case FailureKey:
+		stuck = "the model's API refused the key"
+	case FailureBlocked:
+		// The request never got to the model's API.
+		reason, stuck = failure.Reason, failure.Reason
+	}
+	if err := s.stop(ctx, reason); err != nil {
 		return err
 	}
-	if failure.Kind == FailureKey {
-		return s.report(corev1.BrainActivity_BRAIN_ACTIVITY_STUCK, "the model's API refused the key")
+	if stuck == "" {
+		return nil
 	}
-	return nil
+	return s.report(corev1.BrainActivity_BRAIN_ACTIVITY_STUCK, stuck)
 }
 
 // call asks the model, again for as long as that can help. It returns false when a cancel, a halt

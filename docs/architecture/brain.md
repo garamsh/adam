@@ -2,7 +2,7 @@
 
 Governs how the brain plugin for LLM APIs works: its loop, its log, long conversations, edits, failures, tools, resuming and tool servers.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Of what is described here, the loop, the log, long conversations, files, tools, the Anthropic adapter and the plugin program are built in `internal/brain/` and `cmd/adam-brain-llm`; tool servers are not.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Of what is described here, the loop, the log, long conversations, files, tools, the Anthropic adapter and the plugin program are built in `internal/brain/` and `cmd/adam-brain-llm`, and the connection to a tool server in `internal/tools/` and `cmd/adam-tools`.
 
 What every brain is held to is under [plugins](plugins.md#brains). What other agents do today, with sources and dates, is in the [report on their methods](evidence/brain-methods.md).
 
@@ -33,10 +33,13 @@ One step of the brain:
 - The brain writes a snapshot with each [summary](#long-conversations) and at the end of a task. It holds all that the next request is built from, and the core deletes what it stands for. So the log does not grow for ever. Who wants the whole history subscribes to the body's events.
 - A record holds the provider's answer as it came. Some providers refuse an answer that was changed when it is sent back.
 - The key of an API and the text of an authentication error are never written. A request with the key follows no redirect.
+- Every request to a model goes through the box's door, its `gateway`. A brain that is started without one does not start and says why, so the box's hosts have to name the model API's.
+- The setting `base_url` names another address that speaks the provider's API. Without it the provider's own is asked. It is `https`, to a name in ASCII with no empty label, an international one in its `xn--` form, or to an IP address written in full, without a user name, a query or a fragment. `localhost`, a name under it, a loopback address and the unspecified one are refused at the start: the box's gateway opens no address of its own machine. The key goes as `Authorization: Bearer` and the model's name goes as the spec writes it. The brain has no other setting and refuses one.
+- Prices come from the spec. Where the spec limits the cost and a model lacks the price of the input or of the answer, the brain does not start.
 - New input during a model call waits for the next step. `cancel` and `halt` end the call at once, the answer is not used, and the record of the [stop](#resuming-work) says so. A command that a call still waits for gets a `cancel`, also after a restart, since the log says that the call waits before it does; one that the model left running on purpose goes on after a `cancel`, and `halt` signals all.
 - Text goes out as `say` only from a whole answer. It is an action with a repeat key like the others. A brain that speaks is another brain.
 - A task ends when the model answers without a tool call, or at a limit of the spec: steps, cost or time. At a limit the brain writes it to the log and reports what is done and what is left.
-- Time and money count every call of the model: a repeated one, one for a summary and one after a restart. What a call used whose answer is not kept is written to the log and reported like an answer's, as far as the provider had counted it. A step is an answer to the task.
+- Time and money count every call of the model whose end the brain saw: a repeated one, one for a summary and one after a restart. What a call used whose answer is not kept is written to the log and reported like an answer's, as far as the provider had counted it. A step is an answer to the task.
 
 ### Commands that take long
 
@@ -169,6 +172,7 @@ The brain reads the file, makes the new content, and sends a write to `files` th
 | A stream that cannot be read, or a reason for the end of an answer that is not known | asks again, and after the third stops the task |
 | An answer with no text and no call | is not kept, since a provider takes no request with it, and the model is told. Three in a row stop the task |
 | 401, 403, a spending limit, another 4xx | does not ask again, stops the task and reports it, without the key |
+| The box's gateway blocks the address | does not ask again, stops the task and says to look at the hosts and private_hosts of the brain's box |
 | The request is too long | [a summary](#long-conversations), once |
 | An answer cut off at the limit for its length | [marked as cut off](#resuming-work): no call in it is sent, whole ones neither, and no text. The model is told that it was cut and to go on in smaller parts. Three in a row stop the task |
 | The model refuses, or the provider's filter stops the answer | [marked as refused](#resuming-work), and not asked again in the same words. The task stops with a report that says so |

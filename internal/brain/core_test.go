@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -110,6 +111,8 @@ type hook struct {
 type timer struct {
 	at   int64
 	fire func()
+	// ofCall is set for the timers of a call of the model.
+	ofCall bool
 }
 
 type saying struct {
@@ -178,22 +181,37 @@ func (w *world) After(d time.Duration) <-chan time.Time {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.events++
-	w.timers = append(w.timers, timer{at: w.now + d.Nanoseconds(), fire: func() { ch <- time.Time{} }})
+	w.timers = append(w.timers, timer{at: w.now + d.Nanoseconds(), ofCall: setByACall(), fire: func() { ch <- time.Time{} }})
 	return ch
 }
 
-// advance moves the clock to the next timer and fires it.
+// setByACall says whether the caller of After is a call of the model, which sets the limits of its
+// silence and of its task's time.
+func setByACall() bool {
+	// Skips Callers, this function and After.
+	callers := make([]uintptr, 1)
+	runtime.Callers(3, callers)
+	frame, _ := runtime.CallersFrames(callers).Next()
+	return strings.HasSuffix(frame.Function, ".(*service).callOnce")
+}
+
+// advance moves the clock to the next timer that may fire and fires it. A timer of a call may fire
+// only while a call is silent: a call that will end by itself takes no time here, also when the
+// machine is so busy that it has not begun yet.
 func (w *world) advance() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if len(w.timers) == 0 {
-		return false
-	}
-	next := 0
+	next := -1
 	for i, t := range w.timers {
-		if t.at < w.timers[next].at {
+		if t.ofCall && w.silent == 0 {
+			continue
+		}
+		if next < 0 || t.at < w.timers[next].at {
 			next = i
 		}
+	}
+	if next < 0 {
+		return false
 	}
 	t := w.timers[next]
 	w.timers = slices.Delete(w.timers, next, next+1)
@@ -693,25 +711,15 @@ func (w *world) run(model brain.Provider, settings *pluginv1.BrainSettings, unti
 				require.Empty(w.t, w.violations)
 				return
 			}
-			// What until did may be all there is to take in: with nothing new, the brain has to
-			// wait for a time.
-			if !w.advance() && !w.pending() {
-				cancel()
-				require.Failf(w.t, "the brain waits for nothing", "said %v, ran %v", w.said, w.ran)
-			}
+			// What until did may be all there is to take in: with nothing new, the brain waits for
+			// a time. With no time to wait for, it has not got there yet, or it never will and the
+			// run does not end.
+			w.advance()
 			last = -1
 		}
 	}
 }
 
-// pending says that a message is on its way to the brain.
-func (w *world) pending() bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return len(w.conn.queue) > 0
-}
-
-// texts are what was said, without the handles, which differ with the number of records.
 func (w *world) texts() []string {
 	var texts []string
 	for _, s := range w.said {

@@ -91,12 +91,17 @@ func NewService(core Core, provider Provider, clock Clock, config Config) (Servi
 	if i < 0 {
 		return nil, fmt.Errorf("%w: none of the provider %q", ErrModelNotListed, config.Provider)
 	}
+	model := config.Settings.GetModels()[i]
+	price := model.GetPrice()
+	if config.Settings.GetLimits().GetMaxCostMicrousd() > 0 && (price.GetInput() == 0 || price.GetOutput() == 0) {
+		return nil, fmt.Errorf("%w: %s", ErrModelNotPriced, model.GetName())
+	}
 	return &service{
 		core:     core,
 		provider: provider,
 		clock:    clock,
 		config:   config,
-		model:    config.Settings.GetModels()[i],
+		model:    model,
 		messages: make(chan Message),
 		closed:   make(chan error, 1),
 		known:    map[uint64]bool{},
