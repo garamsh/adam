@@ -9,7 +9,13 @@ from pathlib import Path
 from judge.records import Agent, RunId
 from runner import RunnerError
 from runner.gate import Token
-from runner.harbor_trial import HarborTrial, computer_of, kill_of, read_result
+from runner.harbor_trial import (
+    AdamHere,
+    HarborTrial,
+    computer_of,
+    kill_of,
+    read_result,
+)
 from runner.trial import AgentEnd, ComputerFailed, Job
 
 TIMES = {
@@ -95,6 +101,40 @@ class HarborTrialTest(unittest.TestCase):
         self.assertEqual(words[words.index("--allow-agent-host") + 1], "10.0.0.1")
         settings = json.loads(words[-1].removeprefix("settings="))
         self.assertEqual(settings["gate_url"], "http://10.0.0.1:81/t0")
+
+    def test_both_agents_are_given_the_same_computer_and_run(self) -> None:
+        original = task(self.folder, kind="resumed", extra='kill_mark = "make"\n')
+        rules = self.folder / "rules.md"
+        rules.write_text("Be careful.\n")
+        here = AdamHere(self.folder, "https://10.0.0.1:8443", self.folder, "label")
+        trial = HarborTrial(
+            0,
+            self.folder / "jobs",
+            "http://10.0.0.1:81",
+            Path("/claude"),
+            rules,
+            adam=here,
+        )
+        (self.folder / "jobs").mkdir()
+        given = []
+        for agent in (Agent.CLAUDE_CODE, Agent.ADAM):
+            run = RunId("a-task", 1, 1, agent)
+            job = Job(run, original, 3600, "1.0.0", "a/model", Token("t0"))
+            words = trial.command(job, original, "name", "a-network")
+            settings = json.loads(words[-1].removeprefix("settings="))
+            words[words.index("--agent") + 1] = "the agent"
+            given.append((words[:-1], settings))
+
+        (claude, its), (adam, adams) = given
+        self.assertEqual(claude, adam)
+        apart = {"binary", "install", "authority", "label", "gate_url"}
+        self.assertEqual(
+            {name: value for name, value in its.items() if name not in apart},
+            {name: value for name, value in adams.items() if name not in apart},
+        )
+        self.assertEqual(its["kill_latest"], 1200)
+        self.assertEqual(its["gate_url"], "http://10.0.0.1:81/t0")
+        self.assertEqual(adams["gate_url"], "https://10.0.0.1:8443/t0")
 
     def test_a_task_that_says_so_may_also_reach_the_mirror(self) -> None:
         original = task(self.folder, extra="mirror = true\n")

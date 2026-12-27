@@ -38,7 +38,7 @@ from runner.block import BlockRunner
 from runner.docker_gate import DockerGate
 from runner.execute import Executor, Gating, Stage, Task
 from runner.harbor_checker import HarborChecker
-from runner.harbor_trial import HarborTrial, wants_mirror
+from runner.harbor_trial import AdamHere, HarborTrial, wants_mirror
 from runner.journal import Journal, run_name
 from runner.judging import Judge
 from runner.prices import HAIKU_5_5, Usd
@@ -88,11 +88,20 @@ def parse_arguments(words: list[str] | None = None) -> argparse.Namespace:
         )
         command.add_argument("--house-rules", type=Path)
         command.add_argument(
+            "--adam",
+            type=Path,
+            metavar="FOLDER",
+            help="Adam as it is installed: a folder with bin/adam and libexec/adam/",
+        )
+        command.add_argument(
             "--hold-while",
             metavar="COMMAND",
             help="a shell command; while it ends with 0, no new pair of runs begins",
         )
     commands.choices["pilot"].add_argument("--claude-code", required=True)
+    commands.choices["pilot"].add_argument(
+        "--adam-version", help="the commit that --adam is built from"
+    )
     commands.choices["pilot"].add_argument(
         "--tasks", type=Path, default=BENCH / "practice"
     )
@@ -154,6 +163,9 @@ def executor(
     claude_version: str,
 ) -> Executor:
     journal = Journal(arguments.out)
+    here = None
+    if arguments.adam and isinstance(gate, DockerGate):
+        here = AdamHere(arguments.adam, gate.tls_url, gate.secret, gate.label)
     trial = HarborTrial(
         stage.comparison,
         arguments.out / "jobs",
@@ -161,6 +173,7 @@ def executor(
         binary.fetch(claude_version, arguments.out / "claude").resolve(),
         arguments.house_rules,
         gate if isinstance(gate, DockerGate) else None,
+        here,
     )
     return Executor(stage, gate, journal, trial, held_by(arguments.hold_while))
 
@@ -190,8 +203,11 @@ def run_pilot(arguments: argparse.Namespace) -> None:
     kinds = kinds_in(arguments.tasks)
     tasks = tasks_of(arguments.tasks, kinds, pilot.RUN_LIMIT, pilot.LONG_RUN_LIMIT)
     need_mirror(arguments, tasks)
-    # Adam joins when it has a connection to a computer.
     versions = {Agent.CLAUDE_CODE: arguments.claude_code}
+    if bool(arguments.adam) != bool(arguments.adam_version):
+        raise RunnerError("--adam and --adam-version go together")
+    if arguments.adam:
+        versions[Agent.ADAM] = arguments.adam_version
     stage = Stage(pilot.PILOT, tasks, versions, HAIKU_5_5.model)
     with gate_of(arguments, PILOT_LEDGER, pilot.TOTAL_LIMIT) as gate:
         keep_to_first_out(arguments.out, PILOT_LEDGER)
@@ -216,6 +232,8 @@ def run_block(arguments: argparse.Namespace) -> None:
     if versions.model != HAIKU_5_5.model:
         raise RunnerError(f"there is no price table for {versions.model}")
     need_mirror(arguments, tasks)
+    if not arguments.adam:
+        raise RunnerError("--adam is needed: a block runs both agents")
     ledger, budget = arguments.out / "ledger.jsonl", Usd(arguments.budget)
     with gate_of(arguments, ledger, budget) as gate:
         running = executor(arguments, stage, gate, versions.claude_code)

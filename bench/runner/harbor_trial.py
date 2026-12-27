@@ -1,7 +1,7 @@
 """A run in a container of this machine, by Harbor, with the task's own test.
 
-The place is swapped behind Harbor's environment and the agent behind its import path.
-A MICA computer and Adam have neither yet.
+Each agent is behind its import path, and both get the same of Harbor: the image, the
+limits and the network of the task are those of the task, whichever agent works in it.
 """
 
 import json
@@ -26,6 +26,7 @@ from runner.trial import AgentEnd, ComputerFailed, Finished, Job
 
 BENCH = Path(__file__).resolve().parent.parent
 CLAUDE_CODE = "runner.claude_code:ClaudeCode"
+ADAM = "runner.adam:Adam"
 # How long a stopped Harbor has to take its computer down before it is killed.
 STOP_WITHIN = 120.0
 # The agent is not root, as a bot's is not, and may use sudo. The computer has no
@@ -112,6 +113,19 @@ class Networks(Protocol):
 
 
 @dataclass(frozen=True)
+class AdamHere:
+    """What Adam's body on this machine is started from and reaches the model by."""
+
+    # A folder with bin/adam and libexec/adam/, as it is installed.
+    install: Path
+    # The gate as the body reaches it, over TLS, and the authority of its certificate.
+    gate_url: str
+    authority: Path
+    # The label of what the runner removes when it ends.
+    label: str
+
+
+@dataclass(frozen=True)
 class HarborTrial:
     comparison: int
     jobs: Path
@@ -121,6 +135,7 @@ class HarborTrial:
     house_rules: Path | None = None
     # Gives each run a network of its own with the gate on it.
     networks: Networks | None = None
+    adam: AdamHere | None = None
     running: set[subprocess.Popen[bytes]] = field(default_factory=set)
     stopped: threading.Event = field(default_factory=threading.Event)
 
@@ -156,19 +171,24 @@ class HarborTrial:
     def command(
         self, job: Job, folder: Path, name: str, network: str | None = None
     ) -> list[str]:
-        if job.run_id.agent is not Agent.CLAUDE_CODE:
-            raise ComputerFailed("Adam has no connection to a computer yet")
-        settings: dict[str, object] = {
-            "binary": str(self.claude),
-            "version": job.version,
-            "model": job.model,
-            "gate_url": f"{self.gate_url}/{job.token}",
-        }
+        settings: dict[str, object] = {"version": job.version, "model": job.model}
+        if job.run_id.agent is Agent.CLAUDE_CODE:
+            agent = CLAUDE_CODE
+            settings["binary"] = str(self.claude)
+            settings["gate_url"] = f"{self.gate_url}/{job.token}"
+        elif self.adam:
+            agent = ADAM
+            settings["install"] = str(self.adam.install.resolve())
+            settings["gate_url"] = f"{self.adam.gate_url}/{job.token}"
+            settings["authority"] = str(self.adam.authority)
+            settings["label"] = self.adam.label
+        else:
+            raise ComputerFailed("the runner was given no Adam")
         settings |= kill_of(job.folder, job.time_limit)
         if self.house_rules:
             settings["house_rules"] = str(self.house_rules.resolve())
         words = ["harbor", "run", "--path", str(folder.resolve())]
-        words += ["--agent", CLAUDE_CODE, "--n-attempts", "1"]
+        words += ["--agent", agent, "--n-attempts", "1"]
         words += ["--jobs-dir", str(self.jobs.resolve()), "--job-name", name, "--yes"]
         # The one way out of a task without network: the way to the model.
         words += ["--allow-agent-host", str(urlsplit(self.gate_url).hostname)]

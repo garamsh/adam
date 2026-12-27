@@ -121,6 +121,16 @@ class MainTest(unittest.TestCase):
 
         main.need_mirror(main.parse_arguments([*words, "--mirror", "m"]), tasks)
 
+    def test_adam_is_given_with_the_commit_it_is_built_from(self) -> None:
+        words = ["pilot", "--out", "o", "--key-file", "k", "--claude-code", "1.0.0"]
+        for half in (["--adam", "a"], ["--adam-version", "b"]):
+            with (
+                self.subTest(half=half),
+                mock.patch.object(main, "kinds_in", return_value={}),
+                self.assertRaisesRegex(RunnerError, "go together"),
+            ):
+                main.run_pilot(main.parse_arguments([*words, *half]))
+
     def test_the_runner_holds_while_the_command_succeeds(self) -> None:
         flag = self.folder / "wanted"
         held = main.held_by(f"test -e '{flag}'")

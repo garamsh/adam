@@ -6,10 +6,12 @@ passes the answer on as it comes, and counts its cost. The key stays here: nothi
 that goes to an agent holds it.
 """
 
+import contextlib
 import json
 import re
 import secrets
 import socket
+import ssl
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -24,7 +26,7 @@ from runner import RunnerError
 from runner.allowed import Refused, check
 from runner.bound import Seen, input_bound
 from runner.ledger import Ledger, RunName
-from runner.prices import NOTHING, Prices, Usage, Usd
+from runner.prices import EFFORT, NOTHING, Prices, Usage, Usd
 
 # What an agent's address carries to say which run it is.
 Token = NewType("Token", str)
@@ -105,6 +107,7 @@ class Gate(ThreadingHTTPServer):
         self.prices = prices
         self.total_limit_usd = total_limit_usd
         self.runs: dict[Token, RunGate] = {}
+        self.tls: socket.socket | None = None
         self.idle = threading.Condition()
 
     def open(self, run: RunName, limit_usd: Usd) -> Token:
@@ -141,6 +144,43 @@ class Gate(ThreadingHTTPServer):
 
     def serve_in_background(self) -> None:
         threading.Thread(target=self.serve_forever, daemon=True).start()
+
+    def listen_tls(self, port: int, context: ssl.SSLContext) -> None:
+        """Serves the same addresses over TLS too, on a port of their own."""
+        server = socket.create_server(("0.0.0.0", port))
+
+        def accept() -> None:
+            with server:
+                while True:
+                    try:
+                        connection, address = server.accept()
+                        # The handshake is made by the thread that serves it.
+                        wrapped = context.wrap_socket(
+                            connection,
+                            server_side=True,
+                            do_handshake_on_connect=False,
+                        )
+                    except OSError:
+                        return
+                    self.process_request(wrapped, address)
+
+        self.tls = server
+        threading.Thread(target=accept, daemon=True).start()
+
+    def server_close(self) -> None:
+        if self.tls:
+            # Wakes the thread that waits on it.
+            with contextlib.suppress(OSError):
+                self.tls.shutdown(socket.SHUT_RDWR)
+        super().server_close()
+
+    def shutdown_request(self, request: object) -> None:
+        if isinstance(request, ssl.SSLSocket):
+            # Says that the answer is whole: without it a cut answer looks the same.
+            with contextlib.suppress(OSError, ValueError):
+                request.settimeout(1)
+                request.unwrap()
+        super().shutdown_request(request)  # type: ignore[arg-type]
 
 
 def events(answer: HTTPResponse) -> Iterator[tuple[bytes, dict[str, object] | None]]:
@@ -204,6 +244,11 @@ class Handler(BaseHTTPRequestHandler):
         # Whatever was asked for, the one model and the one provider answer.
         request["model"] = gate.prices.model
         request["provider"] = PROVIDER
+        asked = request.get("output_config")
+        request["output_config"] = {
+            **(asked if isinstance(asked, dict) else {}),
+            "effort": EFFORT,
+        }
         bound = input_bound(request, run.seen)
         output = int(str(request["max_tokens"]))
         most = gate.prices.most(bound, output, hour=False)

@@ -80,7 +80,7 @@ Fifteen more tasks, at least one of each kind, are for practice. The brain's pro
 
 ## The same conditions
 
-- **Model:** Claude Haiku 5.5, called through OpenRouter. The same exact model id with its date, effort, largest answer and window. No other model as a fallback, no fast mode, and every model setting of Claude Code, its helpers' too, names the same one.
+- **Model:** Claude Haiku 5.5, called through OpenRouter. The same exact model id with its date, medium effort, answers of at most 32,000 tokens and a window of 200,000. No other model as a fallback, no fast mode, and every model setting of Claude Code, its helpers' too, names the same one.
 - **Provider:** OpenRouter may send a request to any of several providers, so every request of both agents carries the same limit: Anthropic only, with no other to fall back on. Adam's brain sends it itself, and Claude Code by [a setting that adds fields to its requests](evidence/comparison-size.md#the-model-and-its-price). If that does not work, the same limit is put on each of the two keys of the comparison.
 - **Claude Code** as a bot runs it: one exact version, in a clean home, its usual tools and prompt, without a person's settings, memory or plugins. Updates are off. It runs with `claude -p` in the mode `bypassPermissions`, as a user who is not root, so that it never waits for a yes. Adam has no approval by default, so neither is asked.
 - **Adam:** one commit of this repository, with the LLM brain and the MICA connection.
@@ -100,6 +100,7 @@ The comparison measures Adam's brain, core and MICA connection, not a MICA compu
 - **The kernel is the PC's**, shared by every run and by the PC's other work, and no virtual machine stands around a run.
 - **Memory is not MICA's.** A MICA computer has a guaranteed amount and a hard limit three times as high; here the task's memory is the hard limit and nothing is guaranteed.
 - **The disk has no limit**, so no run fills it.
+- **Adam's body is outside the task's limits.** Claude Code's processes share the task's CPU and memory with the commands they start; Adam's body uses the PC's, and only the commands it runs are under the limits.
 - **The door is not MICA's node.** Its limits, delays and faults, a computer that sleeps, moves or is lost, and its network rules are not met. The [suites](computers.md#the-mica-connection) and the stability tests cover the connection.
 - **Time is that of a shared PC.** What else runs on it can slow a run.
 
