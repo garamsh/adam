@@ -151,8 +151,8 @@ class BlockTest(Fixture):
         cut = RunId("mend-00", 1, 1, Agent.ADAM)
         first = self.executor(1)
         first.journal.start(1, cut, ADAM, HAIKU_5_5.model)
-        ledger = first.gate.ledger
-        ledger.reserve(run_name(1, cut), Usd(0.004), Usd(1), Usd(1))
+        assert self.ledger
+        self.ledger.reserve(run_name(1, cut), Usd(0.004), Usd(1), Usd(1))
         self.block(first).run()
         ends = self.journal.ends(1)
         self.assertEqual(ends[cut], (End.TESTS_NOT_RUN, 0.004))
@@ -198,7 +198,8 @@ class BudgetTest(Fixture):
         executor = self.executor(1, total=Usd(0.04))
         self.assertTrue(executor.may_spend(0, pair("mend-00")))
         name = run_name(1, pair("mend-00")[0])
-        executor.gate.ledger.reserve(name, Usd(0.004), Usd(1), Usd(1))
+        assert self.ledger
+        self.ledger.reserve(name, Usd(0.004), Usd(1), Usd(1))
         self.assertTrue(executor.may_spend(1, pair("mend-01")))
 
     def test_two_pairs_run_at_once_and_the_two_of_a_pair_together(self) -> None:

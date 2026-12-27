@@ -4,8 +4,9 @@ pilot    runs each practice task once for each agent, within the pilot's limits
 block    runs one block of an open comparison, after `python -m judge start`
 summary  prints what the pilot says about cost
 
-The model's key is read from the variable OPENROUTER_API_KEY, and stays in the gate.
-The pilot's money is counted in one ledger of this user, whatever --out is.
+The gate runs in a container of its own, and only it sees the file of --key-file, which
+holds the model's key. The pilot's money is counted in one ledger of this user, and a
+pilot that has begun is continued only with the --out it began with.
 """
 
 import argparse
@@ -18,19 +19,17 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from random import Random
-from urllib.parse import urlsplit
 
 from judge.records import Agent
 from judge.rule import Kind
-from runner import RunnerError, binary, listeners, pilot
+from runner import RunnerError, binary, docker_gate, pilot
 from runner.block import BlockRunner
-from runner.execute import Executor, Stage, Task
-from runner.gate import Gate, Upstream
+from runner.docker_gate import DockerGate
+from runner.execute import Executor, Gating, Stage, Task
 from runner.harbor_checker import HarborChecker
 from runner.harbor_trial import HarborTrial
 from runner.journal import Journal
 from runner.judging import Judge
-from runner.ledger import Ledger
 from runner.prices import HAIKU_5_5, Usd
 from taskcheck import CheckError
 from taskcheck.metadata import LONG_TIME_LIMIT, TIME_LIMIT, read_task
@@ -64,14 +63,11 @@ def parse_arguments(words: list[str] | None = None) -> argparse.Namespace:
         if name == "summary":
             continue
         command.add_argument(
-            "--gate-host",
-            required=True,
-            help="an address of this machine that the gate listens on",
+            "--key-file", type=Path, required=True, help="holds the model's key"
         )
-        command.add_argument("--gate-port", type=int, default=0)
         command.add_argument(
-            "--gate-url",
-            help="where containers reach the gate, when it is not where it listens",
+            "--gate-network",
+            help="a docker network by which the gate goes out, when not one of its own",
         )
         command.add_argument("--upstream", default=UPSTREAM)
         command.add_argument("--house-rules", type=Path)
@@ -111,41 +107,48 @@ def tasks_of(
     }
 
 
+def gate_of(arguments: argparse.Namespace, ledger: Path, total: Usd) -> DockerGate:
+    # The key is a file of the gate's alone; no program started from here has it.
+    os.environ.pop(KEY, None)
+    return DockerGate(
+        ledger,
+        arguments.key_file,
+        total,
+        arguments.upstream,
+        arguments.gate_network,
+    )
+
+
 def executor(
     arguments: argparse.Namespace,
     stage: Stage,
-    ledger: Path,
-    total: Usd,
+    gate: Gating,
     claude_version: str,
 ) -> Executor:
-    # Taken out of the environment, so that no program started from here has it.
-    key = os.environ.pop(KEY, "")
-    if not key.strip():
-        raise RunnerError(f"{KEY} is not set")
     journal = Journal(arguments.out)
-    gate = Gate(
-        (arguments.gate_host, arguments.gate_port),
-        Upstream(arguments.upstream, key),
-        Ledger(ledger),
-        HAIKU_5_5,
-        total,
-    )
-    port = gate.server_address[1]
-    reached = arguments.gate_url or f"http://{arguments.gate_host}:{port}"
-    parts = urlsplit(reached)
-    mine = {parts.port or 80}
-    if parts.hostname == arguments.gate_host:
-        mine.add(port)
-    listeners.refuse_others(str(parts.hostname), mine)
-    gate.serve_in_background()
     trial = HarborTrial(
         stage.comparison,
         arguments.out / "jobs",
-        reached,
+        docker_gate.URL,
         binary.fetch(claude_version, arguments.out / "claude").resolve(),
         arguments.house_rules,
+        gate if isinstance(gate, DockerGate) else None,
     )
     return Executor(stage, gate, journal, trial)
+
+
+def keep_to_first_out(out: Path, ledger: Path) -> None:
+    """Under another --out the runs would take the money of the first for their own."""
+    kept = ledger.with_name("pilot-out")
+    now = str(out.resolve())
+    first = kept.read_text(encoding="utf-8").strip() if kept.exists() else now
+    if first != now:
+        raise RunnerError(
+            f"the pilot was begun with --out {first}. Its runs and their records are "
+            "there, and under another --out the money already spent would be counted "
+            f"to them a second time. Continue it with --out {first}"
+        )
+    kept.write_text(now + "\n", encoding="utf-8")
 
 
 def run_pilot(arguments: argparse.Namespace) -> None:
@@ -154,10 +157,10 @@ def run_pilot(arguments: argparse.Namespace) -> None:
     # Adam joins when it has a connection to a computer.
     versions = {Agent.CLAUDE_CODE: arguments.claude_code}
     stage = Stage(pilot.PILOT, tasks, versions, HAIKU_5_5.model)
-    running = executor(
-        arguments, stage, PILOT_LEDGER, pilot.TOTAL_LIMIT, arguments.claude_code
-    )
-    left = running.do(pilot.to_do(running, kinds))
+    with gate_of(arguments, PILOT_LEDGER, pilot.TOTAL_LIMIT) as gate:
+        keep_to_first_out(arguments.out, PILOT_LEDGER)
+        running = executor(arguments, stage, gate, arguments.claude_code)
+        left = running.do(pilot.to_do(running, kinds))
     print(f"runs not begun for lack of budget: {len(left)}")
 
 
@@ -175,21 +178,16 @@ def run_block(arguments: argparse.Namespace) -> None:
     )
     if versions.model != HAIKU_5_5.model:
         raise RunnerError(f"there is no price table for {versions.model}")
-    running = executor(
-        arguments,
-        stage,
-        arguments.out / "ledger.jsonl",
-        Usd(arguments.budget),
-        versions.claude_code,
-    )
-    blocks = BlockRunner(
-        running,
-        judge,
-        HarborChecker(arguments.tasks),
-        lambda: datetime.now(UTC),
-        Random(),
-    )
-    answer = blocks.run()
+    ledger, budget = arguments.out / "ledger.jsonl", Usd(arguments.budget)
+    with gate_of(arguments, ledger, budget) as gate:
+        blocks = BlockRunner(
+            executor(arguments, stage, gate, versions.claude_code),
+            judge,
+            HarborChecker(arguments.tasks),
+            lambda: datetime.now(UTC),
+            Random(),
+        )
+        answer = blocks.run()
     print(f"{answer.verdict}: {answer.reason}")
     print(f"runs still to do: {len(answer.runs_to_do)}")
 

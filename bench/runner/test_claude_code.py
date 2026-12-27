@@ -12,6 +12,7 @@ from runner.claude_code import (
     BINARY,
     KILL,
     MCP_CONFIG,
+    ClaudeCode,
     command,
     environment_of,
     mcp_config,
@@ -48,6 +49,9 @@ class EnvironmentTest(unittest.TestCase):
 
 
 class McpConfigTest(unittest.TestCase):
+    def test_harbor_is_told_that_the_agent_takes_tool_servers(self) -> None:
+        self.assertTrue(ClaudeCode.capabilities.mcp_servers)
+
     def test_a_server_over_http_is_named_by_its_address(self) -> None:
         server = MCPServerConfig(
             name="tools", transport="streamable-http", url="http://toolserver:8000/mcp"
