@@ -144,6 +144,19 @@ jobs:
         run: make test-go build-go
       - name: Run the tests that only root can
         run: make test-go-root
+      # The fakes of tests/bot answer over TLS, as a model does, so the runner, which is thrown away,
+      # trusts an authority made for this run alone.
+      - name: Trust an authority made for this run
+        run: |
+          ca="$RUNNER_TEMP/bot-ca"
+          mkdir --mode=700 "$ca"
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+            -subj "/CN=adam test authority" -keyout "$ca/ca.key" -out "$ca/ca.pem"
+          sudo cp "$ca/ca.pem" /usr/local/share/ca-certificates/adam-test.crt
+          sudo update-ca-certificates
+          echo "ADAM_BOT_CA=$ca" >>"$GITHUB_ENV"
+      - name: Test one whole bot with a brain that reaches its model
+        run: make test-bot
 
   audit:
     runs-on: ubuntu-24.04
