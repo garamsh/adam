@@ -28,7 +28,12 @@ async fn unit() -> Result<Unit, Box<dyn Error>> {
     let folder = keep.path().canonicalize()?;
     let endpoint = fake::start(&folder).await?;
     let state = format!("{}/.adam", folder.display());
-    let computer = Computer::connect(&Settings { endpoint, state }).await?;
+    let computer = Computer::connect(&Settings {
+        endpoint,
+        folder: None,
+        state: Some(state),
+    })
+    .await?;
     Ok(Unit {
         computer,
         folder,

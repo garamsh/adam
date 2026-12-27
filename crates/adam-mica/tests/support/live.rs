@@ -40,7 +40,12 @@ pub async fn connect(name: &str) -> Result<Live, Box<dyn Error>> {
     let api = NodeApi::new(&endpoint)?;
     let folder = format!("/workspace/.adam-test-{name}-{}", std::process::id());
     let state = format!("{folder}/.adam");
-    let computer = Computer::connect(&Settings { endpoint, state }).await?;
+    let computer = Computer::connect(&Settings {
+        endpoint,
+        folder: None,
+        state: Some(state),
+    })
+    .await?;
     Ok(Live {
         computer,
         api,

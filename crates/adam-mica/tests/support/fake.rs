@@ -289,9 +289,33 @@ fn list(path: &Path) -> Response<Pieces> {
     answer(StatusCode::OK, json!({ "entries": entries }).to_string())
 }
 
-/// Knows the one form of glob the tests ask for: `**/name`.
+/// Whether a name matches a pattern of one part, in which `*` stands for any text.
+fn part_matches(pattern: &str, name: &str) -> bool {
+    match pattern.split_once('*') {
+        None => pattern == name,
+        Some((start, rest)) => name.strip_prefix(start).is_some_and(|after| {
+            (0..=after.len())
+                .filter(|at| after.is_char_boundary(*at))
+                .any(|at| part_matches(rest, &after[at..]))
+        }),
+    }
+}
+
+/// Whether a path matches a pattern, part by part; `**` stands for any number of parts.
+fn path_matches(pattern: &[&str], path: &[&str]) -> bool {
+    match (pattern.split_first(), path.split_first()) {
+        (None, None) => true,
+        (Some((&"**", rest)), _) => (0..=path.len()).any(|at| path_matches(rest, &path[at..])),
+        (Some((part, rest)), Some((name, below))) => {
+            part_matches(part, name) && path_matches(rest, below)
+        }
+        _ => false,
+    }
+}
+
+/// The files below `path` that match the glob, relative to it.
 fn search(path: &Path, pattern: &str) -> Response<Pieces> {
-    let name = pattern.rsplit('/').next().unwrap_or_default();
+    let pattern: Vec<&str> = pattern.split('/').collect();
     let mut matches = Vec::new();
     let mut folders = vec![path.to_owned()];
     while let Some(folder) = folders.pop() {
@@ -299,8 +323,14 @@ fn search(path: &Path, pattern: &str) -> Response<Pieces> {
         for entry in entries.filter_map(Result::ok) {
             if entry.file_type().is_ok_and(|t| t.is_dir()) {
                 folders.push(entry.path());
-            } else if entry.file_name() == name {
-                matches.push(entry.path());
+                continue;
+            }
+            let found = entry.path();
+            let Some(below) = found.strip_prefix(path).ok().and_then(Path::to_str) else {
+                continue;
+            };
+            if path_matches(&pattern, &below.split('/').collect::<Vec<_>>()) {
+                matches.push(below.to_owned());
             }
         }
     }

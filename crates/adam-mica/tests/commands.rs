@@ -24,7 +24,12 @@ async fn unit() -> Result<Unit, Box<dyn Error>> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
     let endpoint = fake::start(folder.path()).await?;
     let state = format!("{}/.adam", folder.path().display());
-    let computer = Computer::connect(&Settings { endpoint, state }).await?;
+    let computer = Computer::connect(&Settings {
+        endpoint,
+        folder: None,
+        state: Some(state),
+    })
+    .await?;
     Ok(Unit { computer, folder })
 }
 

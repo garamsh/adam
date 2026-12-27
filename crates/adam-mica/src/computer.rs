@@ -11,9 +11,12 @@ use crate::api::{ApiError, Endpoint, Exec, NodeApi};
 pub struct Settings {
     /// Its node API.
     pub endpoint: Endpoint,
+    /// Absolute path where commands start and relative paths start from. `None`: where an `exec`
+    /// starts.
+    pub folder: Option<String>,
     /// Absolute path on a disk of the computer that stays over a restart, for the connection's
-    /// memory of past actions.
-    pub state: String,
+    /// memory of past actions. `None`: `.adam` in the folder.
+    pub state: Option<String>,
 }
 
 /// Why a computer cannot be registered.
@@ -43,7 +46,11 @@ impl Computer {
     /// Checks the computer and reads or makes the mark of its memory.
     pub async fn connect(settings: &Settings) -> Result<Self, ConnectError> {
         let api = NodeApi::new(&settings.endpoint)?;
-        let arguments = [settings.state.clone(), fresh_mark(&settings.endpoint)];
+        let arguments = [
+            settings.state.clone().unwrap_or_default(),
+            fresh_mark(&settings.endpoint),
+            settings.folder.clone().unwrap_or_default(),
+        ];
         let check = Exec::script(include_str!("scripts/check.sh"), arguments);
         let finished = api.run(&check).await?;
         if finished.exit.code != 0 {
@@ -58,14 +65,15 @@ impl Computer {
                 .ok_or_else(|| ApiError::Broken("the check said too little".into()))
         };
         let (uid, gid) = (line()?, line()?);
+        let (user, folder, shell, mark, state) = (line()?, line()?, line()?, line()?, line()?);
         Ok(Self {
             api,
-            state: settings.state.clone(),
+            state,
             owner: format!("{uid}:{gid}"),
-            user: line()?,
-            folder: line()?,
-            shell: line()?,
-            mark: line()?,
+            user,
+            folder,
+            shell,
+            mark,
         })
     }
 
@@ -85,6 +93,12 @@ impl Computer {
             )));
         }
         Ok(String::from_utf8_lossy(&finished.stdout).into_owned())
+    }
+
+    /// Makes the smallest call there is, to see whether the computer answers.
+    pub async fn probe(&self) -> Result<(), ApiError> {
+        self.script(":", &[]).await?;
+        Ok(())
     }
 
     /// The random mark kept on the computer's disk, the second part of its identity.

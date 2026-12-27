@@ -272,6 +272,11 @@ impl Computer {
         ))
     }
 
+    /// The file that gets the whole output of this sending.
+    pub fn output_path(&self, sending: Sending<'_>) -> Result<String, Error> {
+        Ok(format!("{}/out", self.command(sending)?))
+    }
+
     /// The action `start`. It answers when the supervisor is started, not when the command ends.
     pub async fn start(&self, sending: Sending<'_>, start: &kind::Start) -> Result<Started, Error> {
         let folder = self.command(sending)?;

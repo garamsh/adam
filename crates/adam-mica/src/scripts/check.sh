@@ -1,6 +1,13 @@
-# check.sh <state folder> <new mark>: refuses a computer the connection cannot work on, and prints
-# one line each: uid, gid, user, working folder, shell, mark.
+# check.sh <state folder or empty> <new mark> <folder or empty>: refuses a computer the connection
+# cannot work on, and prints one line each: uid, gid, user, working folder, shell, mark, state folder.
 set -eu
+if [ -n "$3" ]; then
+    case $3 in /*) ;; *) echo "the folder $3 is not absolute" >&2 && exit 3 ;; esac
+    cd -- "$3" 2>/dev/null || { echo "the folder $3 cannot be entered" >&2 && exit 3; }
+fi
+folder=$(pwd)
+state=${1:-${folder%/}/.adam}
+set -- "$state" "$2"
 for tool in sh setsid ln env sync sha256sum readlink stat stdbuf mkfifo head tail wc sed cut date; do
     command -v "$tool" >/dev/null || { echo "the computer has no $tool" >&2; exit 3; }
 done
@@ -22,6 +29,7 @@ esac
 id -u
 id -g
 id -un
-pwd
+printf '%s\n' "$folder"
 command -v sh
 cat "$1/mark"
+printf '%s\n' "$1"
