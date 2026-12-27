@@ -343,7 +343,7 @@ impl World {
 
         if self.step()? < 1 {
             self.core()
-                .host_said(BRAIN, "say-1", &HostSaid::default(), 6)?;
+                .host_said(BRAIN, "say-1", b"", &HostSaid::default(), 6)?;
             self.send(&quick, Kind::Quick, true)?;
             if !self.ended(&quick)? {
                 // It was "not started": sent again under the same key.
@@ -397,7 +397,7 @@ impl World {
             // The unit comes back, and an `uncertain` command is asked about once more.
             self.register()?;
             self.core()
-                .host_cancel(BRAIN, "cancel-1", &HostCancel::default(), 9)?;
+                .host_cancel(BRAIN, "cancel-1", b"", &HostCancel::default(), 9)?;
             self.write_step(5, &[])?;
         }
         if self.step()? < 6 {

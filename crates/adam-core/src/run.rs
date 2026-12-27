@@ -56,6 +56,7 @@ const STOP_GRACE_MS: u32 = 5000;
 const STOP_WITHIN: Duration = Duration::from_secs(10);
 /// Time for a refused plugin to read why.
 const REFUSED_GRACE_MS: u32 = 1000;
+const REPORT_EVERY_NS: i64 = 1_000_000_000;
 
 /// Why the core does not run.
 #[derive(Debug, thiserror::Error)]
@@ -96,6 +97,9 @@ struct Slot {
     brain: Brain,
     /// What a brain said last that it does.
     report: BrainReport,
+    /// The report is newer than its last event, and when that was.
+    report_untold: bool,
+    report_told_ns: Option<i64>,
     /// Why it was ended or did not start last.
     reason: String,
 }
@@ -120,6 +124,8 @@ impl Slot {
             session: None,
             brain: Brain::default(),
             report: BrainReport::default(),
+            report_untold: false,
+            report_told_ns: None,
             reason: String::new(),
             wanted,
         }
@@ -144,10 +150,10 @@ struct Core {
     requests: u64,
     /// The epoch of the halt that is in force.
     halted: Option<u64>,
+    /// Who asked for a halt that is not on the disk, and why, until one is.
+    unwritten: Option<(String, String)>,
     /// The revision of the spec in force, 0 while there is none.
     revision: u64,
-    /// The packages of its kinds, to see when they change.
-    packages: Vec<Vec<u8>>,
     host_route: Option<spec::HostRoute>,
     /// The number of the last event, for those who wait for the next.
     told: watch::Sender<u64>,
@@ -185,6 +191,7 @@ pub async fn run(dir: &Path, stop: impl Future<Output = ()>) -> Result<(), RunEr
     let mut give_up = Instant::now();
     let (host, inbox) = host::channel(Arc::new(core.journal.kept_events()));
     core.told = inbox.last_event;
+    core.announce();
     let (mut calls, mut halts) = (inbox.calls, inbox.halts);
     // The server of the Body contract takes this.
     drop(host);
@@ -244,8 +251,8 @@ impl Core {
             hung_told: false,
             requests: 0,
             halted,
+            unwritten: None,
             revision,
-            packages: spec.packages,
             host_route: spec.host,
             told: watch::Sender::new(0),
             stopping: false,
@@ -286,7 +293,6 @@ impl Core {
     /// Runs what a new spec says: the plugins that it changed or left out are ended, and those
     /// it wants are started.
     fn apply(&mut self, spec: spec::Read) {
-        let kinds_changed = self.packages != spec.packages;
         let left_out: Vec<String> = self
             .plugins
             .keys()
@@ -304,7 +310,7 @@ impl Core {
             let changed = self.plugins.get(&name).is_some_and(|slot| {
                 slot.wanted != wanted
                     || (wanted.role == Role::Connection
-                        && (kinds_changed || self.units.route_changes(&name, &spec.routes)))
+                        && self.units.route_changes(&name, &spec.routes))
             });
             if changed {
                 self.give_up_on(&name, "the spec changed");
@@ -320,13 +326,54 @@ impl Core {
         }
         self.units.set_routes(spec.routes.clone());
         self.registry.reconfigure(spec.routes, spec.kinds);
-        self.packages = spec.packages;
         self.host_route = spec.host;
         self.send_devices();
         let changed = SpecChanged {
             revision: self.revision,
         };
         self.happened("core", Data::Spec(changed));
+    }
+
+    /// Says where the body is as it starts: the events of the last changes may be missing, when
+    /// the core died between a write and its event.
+    fn announce(&mut self) {
+        let last = self.journal.last_event().unwrap_or(0);
+        self.told.send_replace(last);
+        if self.revision > 0 {
+            let spec = SpecChanged {
+                revision: self.revision,
+            };
+            self.happened("core", Data::Spec(spec));
+            self.halt_changed();
+        }
+    }
+
+    /// Tells the readers what each brain says it does, the newest only and not often.
+    fn tell_reports(&mut self) {
+        let now = self.now();
+        let due: Vec<String> = self
+            .plugins
+            .iter()
+            .filter(|(_, slot)| slot.report_untold)
+            .filter(|(_, slot)| {
+                slot.report_told_ns
+                    .is_none_or(|told| now - told >= REPORT_EVERY_NS)
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in due {
+            let Some(slot) = self.plugins.get_mut(&name) else {
+                continue;
+            };
+            slot.report_untold = false;
+            slot.report_told_ns = Some(now);
+            let state = BrainState {
+                brain: name.clone(),
+                activity: slot.report.activity,
+                message: slot.report.message.clone(),
+            };
+            self.happened(&name, Data::Brain(state));
+        }
     }
 
     /// Keeps an event. One that the disk does not take is lost: what it tells of has happened.
@@ -393,6 +440,7 @@ impl Core {
         }
         self.hung_told = hung;
         self.take_out_overdue();
+        self.tell_reports();
         let names: Vec<String> = self.plugins.keys().cloned().collect();
         for name in names {
             let Some(slot) = self.plugins.get_mut(&name) else {
@@ -442,6 +490,7 @@ impl Core {
         slot.session = Some(session);
         slot.brain = Brain::default();
         slot.report = BrainReport::default();
+        slot.report_untold = false;
         let wanted = &slot.wanted;
         let request = core_to_launcher::Request::StartPlugin(StartPlugin {
             plugin: name.to_owned(),
@@ -577,17 +626,11 @@ impl Core {
                 self.state_write(name, write);
             }
             Some(plugin_to_core::Message::BrainReport(report))
-                if slot.wanted.role == Role::Brain =>
+                if slot.wanted.role == Role::Brain && slot.report != report =>
             {
-                if slot.report != report {
-                    slot.report = report;
-                    let state = BrainState {
-                        brain: name.to_owned(),
-                        activity: slot.report.activity,
-                        message: slot.report.message.clone(),
-                    };
-                    self.happened(name, Data::Brain(state));
-                }
+                slot.report = report;
+                slot.report_untold = true;
+                self.tell_reports();
             }
             // The rest has no way yet: actions and streams.
             _ => {}
@@ -697,7 +740,9 @@ impl Core {
         }
         let now = self.now();
         // It stays halted also when the write fails.
-        let written = self.journal.halt(asking.unwrap_or("host"), reason, now);
+        let by = asking.unwrap_or("host");
+        let written = self.journal.halt(by, reason, now);
+        self.unwritten = written.is_err().then(|| (by.to_owned(), reason.to_owned()));
         let (number, effects) = match written {
             Ok((number, effects)) => (Ok(number), effects),
             Err(error) => (Err(error), Effects::default()),
@@ -717,8 +762,8 @@ impl Core {
 
     /// Tells the readers of the body what a halt or a resume left.
     fn halt_changed(&mut self) {
-        match self.journal.halt_state() {
-            Ok(state) => self.happened("core", Data::Halt(calls::halt_state(state))),
+        match self.halt_now() {
+            Ok(state) => self.happened("core", Data::Halt(state)),
             Err(error) => eprintln!("the halt cannot be read: {error}"),
         }
     }

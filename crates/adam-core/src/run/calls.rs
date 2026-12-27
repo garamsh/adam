@@ -5,10 +5,11 @@ use adam_contract::body::v1alpha1::{
 };
 use adam_contract::core::v1alpha1::{BrainActivity, Trust};
 use adam_contract::plugin::v1alpha1::{HostCancel, HostSaid, Role};
+use prost::Message;
 
 use super::{Core, plugin_state, spec};
 use crate::host::{self, Call, Failed};
-use crate::journal::brains::Taken;
+use crate::journal::brains::{HostCall, Taken};
 use crate::journal::halt::Resumed;
 use crate::journal::spec::Configured;
 use crate::journal::{Effects, JournalError};
@@ -54,17 +55,17 @@ impl Core {
 
     fn status(&mut self) -> Result<Status, Failed> {
         let now = self.now();
-        let halt = self.journal.halt_state().map_err(|error| failed(&error))?;
+        let halt = self.halt_now().map_err(|error| failed(&error))?;
         let mut idle = true;
         let mut brains = Vec::new();
         for (name, slot) in &self.plugins {
             if slot.wanted.role != Role::Brain {
                 continue;
             }
-            let kept = self.journal.kept(name).map_err(|error| failed(&error))?;
+            let waiting = self.journal.has_inputs(name);
             // One that has not said what it does counts as one with a task.
             idle &= slot.report.activity() == BrainActivity::Idle
-                && kept.is_none_or(|kept| kept.inputs.is_empty());
+                && !waiting.map_err(|error| failed(&error))?;
             brains.push(BrainState {
                 brain: name.clone(),
                 activity: slot.report.activity,
@@ -80,7 +81,7 @@ impl Core {
         Ok(Status {
             revision: self.revision,
             run_id: self.run_id.clone(),
-            halt: Some(halt_state(halt)),
+            halt: Some(halt),
             idle,
             disk_full: self.journal.disk_full(),
             last_event: self.journal.last_event().map_err(|error| failed(&error))?,
@@ -140,7 +141,33 @@ impl Core {
         }
     }
 
+    /// Whether the body is halted, as the disk has it or, for a halt that is not on it, the core.
+    pub(super) fn halt_now(&mut self) -> Result<HaltState, JournalError> {
+        let mut state = halt_state(self.journal.halt_state()?);
+        if let Some((by, reason)) = &self.unwritten {
+            state.halted = true;
+            by.clone_into(&mut state.by);
+            reason.clone_into(&mut state.reason);
+        }
+        Ok(state)
+    }
+
+    /// The number of the input that this call became before, if it did.
+    fn before(&mut self, call: HostCall, key: &str, asked: &[u8]) -> Result<Option<u64>, Failed> {
+        let now = self.now();
+        let taken = self.journal.host_taken(call, key, asked, now);
+        match taken.map_err(|error| failed(&error))? {
+            Some(taken) => self.taken(Ok(taken)).map(Some),
+            None => Ok(None),
+        }
+    }
+
     fn say(&mut self, request: &SayRequest) -> Result<u64, Failed> {
+        // Before the brain and the trust are chosen: a new spec may choose others.
+        let asked = request.encode_to_vec();
+        if let Some(number) = self.before(HostCall::Say, &request.key, &asked)? {
+            return Ok(number);
+        }
         let brain = self.brain_of(&request.brain)?;
         self.journal
             .brain_start(&brain)
@@ -159,24 +186,44 @@ impl Core {
             heard: request.heard.clone(),
         };
         let now = self.now();
-        let taken = self.journal.host_said(&brain, &request.key, &said, now);
+        let taken = self
+            .journal
+            .host_said(&brain, &request.key, &asked, &said, now);
         self.taken(taken)
     }
 
     fn cancel(&mut self, request: &CancelRequest) -> Result<u64, Failed> {
+        let asked = request.encode_to_vec();
+        if let Some(number) = self.before(HostCall::Cancel, &request.key, &asked)? {
+            return Ok(number);
+        }
         let brain = self.brain_of(&request.brain)?;
         self.journal
-            .brain_start(&brain)
+            .brain_start_to_stop(&brain)
             .map_err(|error| failed(&error))?;
         let cancel = HostCancel {
             reason: request.reason.clone(),
         };
         let now = self.now();
-        let taken = self.journal.host_cancel(&brain, &request.key, &cancel, now);
+        let taken = self
+            .journal
+            .host_cancel(&brain, &request.key, &asked, &cancel, now);
         self.taken(taken)
     }
 
     fn resume(&mut self, number: u64) -> Result<HaltState, Failed> {
+        // A halt that is not on the disk has no number yet, so no resume can mean it.
+        if self.unwritten.is_some() {
+            let state = self.halt_now().map_err(|error| failed(&error))?;
+            let kept = self.journal.halt_state().map_err(|error| failed(&error))?;
+            return if number == 0 || number > state.number {
+                Err(Failed::Invalid("no halt has had this number".to_owned()))
+            } else if kept.halted {
+                Err(Failed::Precondition("a newer halt is in force".to_owned()))
+            } else {
+                Ok(state)
+            };
+        }
         match self
             .journal
             .resume(number)
@@ -218,18 +265,28 @@ impl Core {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+    use std::os::unix::net::UnixStream as StdUnixStream;
+    use std::time::Duration;
+
     use adam_contract::body::v1alpha1::{
-        Brain, Connection, Plugin, Route, Spec, event::Data, plugin,
+        Brain, Connection, KindPackage, Plugin, Route, Spec, event::Data, plugin,
     };
     use adam_contract::command::v1alpha1::Values;
     use adam_contract::core::v1alpha1::{DeviceLimits, Identity, Program};
     use adam_contract::kind::Package;
+    use adam_contract::launcher::v1alpha1::core_to_launcher::Request;
     use adam_contract::plugin::v1alpha1::input::What;
-    use adam_contract::plugin::v1alpha1::{DeviceOffer, Reach, RegisterUnit};
+    use adam_contract::plugin::v1alpha1::{
+        BrainReport, CoreToPlugin, DeviceOffer, Hello, PluginToCore, Reach, RegisterUnit,
+        core_to_plugin, plugin_to_core,
+    };
     use adam_contract::text::v1alpha1::Heard;
-    use prost::Message;
+    use adam_sdk::channel::{self, Receiver};
+    use adam_sdk::session::CONTRACT;
     use tempfile::TempDir;
-    use tokio::sync::mpsc;
+    use tokio::net::UnixStream;
+    use tokio::sync::{mpsc, oneshot};
 
     use super::*;
     use crate::host::{Events, Found};
@@ -369,6 +426,45 @@ mod tests {
     }
 
     #[test]
+    fn a_halt_that_is_not_on_the_disk_is_ended_by_no_resume_of_an_earlier_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut core = configured(&folder, &spec(&["brain"], None));
+        let first = halted(&mut core, "stop");
+        core.resume(first).unwrap();
+        core.journal.refuse_halts_that_say("unwritable");
+        let (answer, mut answered) = oneshot::channel();
+        core.host_halt(host::Halt {
+            reason: "unwritable".to_owned(),
+            answer,
+        });
+        assert!(answered.try_recv().unwrap().is_err());
+
+        let state = core.status().unwrap().halt.unwrap();
+        assert_eq!(
+            (state.halted, state.by.as_str(), state.reason.as_str()),
+            (true, "host", "unwritable")
+        );
+        assert!(core.resume(first).unwrap().halted);
+        assert!(core.halted.is_some());
+
+        // One that is written is ended by its own resume.
+        let second = halted(&mut core, "stop");
+        assert!(!core.resume(second).unwrap().halted);
+        assert!(core.halted.is_none());
+    }
+
+    #[test]
+    fn a_say_that_comes_again_is_the_same_input_under_a_new_spec() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut core = configured(&folder, &spec(&["brain"], Some("brain")));
+        let said_by_name = said("", "k1", "person", "go");
+        let number = core.say(&said_by_name).unwrap();
+        // Neither the trust nor the brain that the call meant is the same.
+        core.configure(&spec(&["other"], None), 0).unwrap();
+        assert_eq!(core.say(&said_by_name).unwrap(), number);
+    }
+
+    #[test]
     fn what_the_host_says_is_one_input_for_one_key_and_trusted_by_the_route() {
         let folder = tempfile::tempdir().unwrap();
         let mut core = configured(&folder, &spec(&["brain", "other"], Some("brain")));
@@ -460,7 +556,6 @@ mod tests {
                 own: "computer".to_owned(),
                 mark: vec![1; 16].into(),
             }),
-            ..RegisterUnit::default()
         };
         core.registry.register("voice", register).unwrap();
         let units = |core: &mut Core| core.status().unwrap().units.len();
@@ -498,5 +593,140 @@ mod tests {
         ));
         // Work that waits for it.
         assert!(!core.status().unwrap().idle);
+    }
+
+    type Asked = mpsc::UnboundedReceiver<crate::run::launcher::Request>;
+
+    /// Has a launcher that starts what the spec wants. Returns what it is asked from then on and
+    /// the main socket of each plugin, as the plugin holds it.
+    fn launched(core: &mut Core) -> (Asked, BTreeMap<String, Receiver<CoreToPlugin>>) {
+        let (launcher, mut asked) = mpsc::unbounded_channel();
+        core.take(crate::run::Event::LauncherUp(launcher));
+        core.listed = true;
+        core.tick();
+        let mut sockets = BTreeMap::new();
+        while let Ok((message, files)) = asked.try_recv() {
+            if let Some(Request::StartPlugin(start)) = message.request {
+                let main = StdUnixStream::from(files.into_iter().next().unwrap());
+                main.set_nonblocking(true).unwrap();
+                let main = UnixStream::from_std(main).unwrap();
+                let (_, receiver) = channel::channel::<PluginToCore, CoreToPlugin>(main);
+                sockets.insert(start.plugin, receiver);
+            }
+        }
+        (asked, sockets)
+    }
+
+    fn says(core: &mut Core, plugin: &str, message: plugin_to_core::Message) {
+        let message = PluginToCore {
+            message: Some(message),
+        };
+        core.plugin_said(plugin, message);
+    }
+
+    fn greets(core: &mut Core, plugin: &str, role: Role) {
+        let hello = Hello {
+            contract: CONTRACT.to_owned(),
+            role: role.into(),
+            ..Hello::default()
+        };
+        says(core, plugin, plugin_to_core::Message::Hello(hello));
+    }
+
+    fn ended(asked: &mut Asked) -> Vec<String> {
+        let mut ended = Vec::new();
+        while let Ok((message, _)) = asked.try_recv() {
+            if let Some(Request::EndPlugin(end)) = message.request {
+                ended.push(end.plugin);
+            }
+        }
+        ended
+    }
+
+    #[tokio::test]
+    async fn a_brain_that_runs_is_told_of_a_halt_and_of_its_resume() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut core = configured(&folder, &spec(&["brain"], None));
+        let (_asked, mut sockets) = launched(&mut core);
+        greets(&mut core, "brain", Role::Brain);
+        let socket = sockets.get_mut("brain").unwrap();
+        let number = halted(&mut core, "stop");
+        told_of_the_body(socket, true).await;
+        core.resume(number).unwrap();
+        told_of_the_body(socket, false).await;
+    }
+
+    /// Reads until the brain is told that the body is `halted`, or not. A state that is not read
+    /// yet gives way to a newer one.
+    async fn told_of_the_body(socket: &mut Receiver<CoreToPlugin>, halted: bool) {
+        loop {
+            let next = tokio::time::timeout(Duration::from_secs(10), socket.receive()).await;
+            let message = next.unwrap().unwrap().unwrap().message;
+            if matches!(message, Some(core_to_plugin::Message::BodyState(state)) if state.halted == halted)
+            {
+                return;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_spec_ends_what_it_leaves_out_and_restarts_connections_on_new_kinds() {
+        let folder = tempfile::tempdir().unwrap();
+        let both = Spec::decode(spec(&["brain"], None).as_slice()).unwrap();
+        let mut core = configured(&folder, &both.encode_to_vec());
+        let (mut asked, _sockets) = launched(&mut core);
+
+        let mut more = both.clone();
+        let command = include_bytes!("../../../../proto/kindpkg/command.v1alpha1.binpb");
+        more.kinds = vec![KindPackage {
+            package: command.to_vec().into(),
+        }];
+        core.configure(&more.encode_to_vec(), 0).unwrap();
+        assert_eq!(ended(&mut asked), ["voice"]);
+
+        more.plugins.retain(|plugin| plugin.name == "voice");
+        core.configure(&more.encode_to_vec(), 0).unwrap();
+        assert_eq!(ended(&mut asked), ["brain"]);
+        assert_eq!(plugins(&mut core), ["voice"]);
+    }
+
+    #[tokio::test]
+    async fn what_a_brain_says_it_does_is_an_event_and_is_gone_when_it_starts_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut core = configured(&folder, &spec(&["brain"], None));
+        let (_asked, _sockets) = launched(&mut core);
+        greets(&mut core, "brain", Role::Brain);
+        let report = BrainReport {
+            message: "reading".to_owned(),
+            ..BrainReport::default()
+        };
+        says(
+            &mut core,
+            "brain",
+            plugin_to_core::Message::BrainReport(report),
+        );
+        assert_eq!(core.status().unwrap().brains[0].message, "reading");
+
+        let Found::Kept(events) = core.journal.kept_events().after(0, 100).unwrap() else {
+            panic!("expired");
+        };
+        assert!(events.iter().any(|event| matches!(
+            &event.data,
+            Some(Data::Brain(state)) if state.message == "reading"
+        )));
+
+        core.start("brain", "again".to_owned());
+        assert_eq!(core.status().unwrap().brains[0].message, "");
+    }
+
+    #[test]
+    fn a_full_disk_and_a_launcher_that_is_silent_are_said_as_they_are() {
+        assert!(matches!(failed(&JournalError::DiskFull), Failed::DiskFull));
+
+        let folder = tempfile::tempdir().unwrap();
+        let mut core = configured(&folder, &spec(&["brain"], None));
+        assert!(core.status().unwrap().launcher_answers);
+        core.started -= Duration::from_secs(20);
+        assert!(!core.status().unwrap().launcher_answers);
     }
 }

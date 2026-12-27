@@ -31,8 +31,6 @@ pub(super) struct Read {
     pub routes: BTreeMap<String, Connection>,
     /// The common kinds and those of the spec.
     pub kinds: Vec<Package>,
-    /// The packages of the spec as it has them.
-    pub packages: Vec<Vec<u8>>,
     /// The way of what the host says, if the spec has one.
     pub host: Option<HostRoute>,
 }
@@ -121,11 +119,6 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
         plugins: wanted,
         routes,
         kinds,
-        packages: spec
-            .kinds
-            .into_iter()
-            .map(|package| package.package.to_vec())
-            .collect(),
         host,
     })
 }
