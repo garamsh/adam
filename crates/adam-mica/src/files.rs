@@ -6,7 +6,7 @@ use adam_contract::files::v1alpha1::{EntryType, FailureReason};
 use bytes::Bytes;
 use sha2::{Digest as _, Sha256};
 
-use crate::api::{ApiError, EntryKind, Exec};
+use crate::api::{ApiError, EntryKind};
 use crate::computer::Computer;
 
 /// Most content of one read or write. The patch of a write holds the old and the new content, and
@@ -88,16 +88,6 @@ impl Computer {
             return Err(Error::Invalid("the path has an empty, `.` or `..` part"));
         }
         Ok(whole)
-    }
-
-    async fn script(&self, script: &str, arguments: &[&str]) -> Result<String, Error> {
-        let arguments = arguments.iter().map(|a| (*a).to_owned());
-        let finished = self.api.run(&Exec::script(script, arguments)).await?;
-        if finished.exit.code != 0 {
-            let said = String::from_utf8_lossy(&finished.stderr);
-            return Err(ApiError::Broken(format!("a script failed: {}", said.trim())).into());
-        }
-        Ok(String::from_utf8_lossy(&finished.stdout).into_owned())
     }
 
     /// Refuses a path that passes a symbolic link, saying where it leads.
@@ -381,7 +371,7 @@ impl Computer {
 }
 
 /// Whether a text can be a repeat key, and so a file name.
-fn is_key(key: &str) -> bool {
+pub(crate) fn is_key(key: &str) -> bool {
     (1..=64).contains(&key.len())
         && key
             .bytes()

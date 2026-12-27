@@ -35,6 +35,7 @@ pub struct Computer {
     pub(crate) owner: String,
     user: String,
     folder: String,
+    shell: String,
     mark: String,
 }
 
@@ -63,8 +64,27 @@ impl Computer {
             owner: format!("{uid}:{gid}"),
             user: line()?,
             folder: line()?,
+            shell: line()?,
             mark: line()?,
         })
+    }
+
+    /// Runs a short script of the connection's own and gives what it printed.
+    pub(crate) async fn script(
+        &self,
+        script: &str,
+        arguments: &[&str],
+    ) -> Result<String, ApiError> {
+        let arguments = arguments.iter().map(|a| (*a).to_owned());
+        let finished = self.api.run(&Exec::script(script, arguments)).await?;
+        if finished.exit.code != 0 {
+            let said = String::from_utf8_lossy(&finished.stderr);
+            return Err(ApiError::Broken(format!(
+                "a script failed: {}",
+                said.trim()
+            )));
+        }
+        Ok(String::from_utf8_lossy(&finished.stdout).into_owned())
     }
 
     /// The random mark kept on the computer's disk, the second part of its identity.
@@ -75,6 +95,11 @@ impl Computer {
     /// The user commands run as.
     pub fn user(&self) -> &str {
         &self.user
+    }
+
+    /// The shell that runs scripts.
+    pub fn shell(&self) -> &str {
+        &self.shell
     }
 
     /// Where a command starts and a relative path starts from.
