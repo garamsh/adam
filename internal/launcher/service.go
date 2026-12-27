@@ -218,11 +218,15 @@ func (l *service) Close() error {
 	close(l.stop)
 	l.stopped.Wait()
 	l.ForgetUnits()
+	l.closeGiven()
+	return errors.Join(l.closeDoors(), l.lock.Close())
+}
+
+// closeGiven leaves what the plugins were given to their boxes, which hold it too.
+func (l *service) closeGiven() {
 	l.pluginsMu.Lock()
 	defer l.pluginsMu.Unlock()
 	for _, p := range l.plugins {
-		// Its box holds it too.
 		p.given.close()
 	}
-	return l.lock.Close()
 }

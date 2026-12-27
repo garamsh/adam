@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/garamsh/adam/internal/launcher"
 	"github.com/garamsh/adam/internal/launcher/box"
+	"github.com/garamsh/adam/internal/launcher/sluice"
 	"github.com/garamsh/adam/internal/launcher/socket"
 )
 
@@ -97,8 +99,13 @@ func run(args []string) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, maker.Close()) }()
+	gateway, closeGateway, err := findGateway(body, log)
+	if err != nil {
+		return err
+	}
+	defer closeGateway()
 	service, err := launcher.NewService(ctx, launcher.Config{
-		Folder: body, Secrets: secrets, Maker: maker, Parent: commandLine, MaxBoxes: *maxBoxes, MaxOutput: *maxOutput, Log: log,
+		Gateway: gateway, Folder: body, Secrets: secrets, Maker: maker, Parent: commandLine, MaxBoxes: *maxBoxes, MaxOutput: *maxOutput, Log: log,
 	})
 	if err != nil {
 		return err
@@ -115,6 +122,27 @@ func run(args []string) (err error) {
 		return err
 	}
 	return server.Serve(ctx)
+}
+
+// findGateway returns the body's sluice when it came with this program, nil when it did not.
+func findGateway(body string, log *slog.Logger) (_ launcher.Gateway, end func(), err error) {
+	self, err := os.Executable()
+	if err != nil {
+		return nil, nil, err
+	}
+	program, err := sluice.Find(self)
+	if errors.Is(err, fs.ErrNotExist) {
+		log.Warn("no sluice lies beside this program, so no box that names a host starts")
+		return nil, func() {}, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	gateway, err := sluice.New(sluice.Config{Program: program, Folder: filepath.Join(body, "sluice"), Log: log})
+	if err != nil {
+		return nil, nil, err
+	}
+	return gateway, gateway.Close, nil
 }
 
 // watch calls gone when the other end of the pipe on a descriptor is closed.

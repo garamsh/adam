@@ -2,7 +2,7 @@
 
 Governs what a plugin is: manifest, roles, the launcher, brains, memory and the languages they are written in.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`. Of what is described here are built the command line's part, the plugin's side of the two sockets with the receiver's check, in `crates/adam-sdk` and `pkg/sdk`, the core's side of starting, watching and halting a plugin, in `crates/adam-core`, and the [launcher](#launcher) for a PC with Linux, without the body's sluice.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`. Of what is described here are built the command line's part, the plugin's side of the two sockets with the receiver's check, in `crates/adam-sdk` and `pkg/sdk`, the core's side of starting, watching and halting a plugin, in `crates/adam-core`, and the [launcher](#launcher) for a PC with Linux, with the body's sluice.
 
 ## Current decisions
 
@@ -69,6 +69,12 @@ What the core and the launcher say to each other is a protobuf contract of its o
 - **What was looked at is what is mounted.** The launcher opens a folder, looks at the open folder, and mounts that. Each command opens its folders again and does not start when a name leads to another place than when the connection was started; the connection is then to be started again. A folder that a person made anew at the same place is taken.
 - **At most 64 commands run at the same time**, and no new one starts from 2 GiB of output of commands that are not forgotten on. What runs goes on. `--max-boxes` and `--max-output` change both. The answer is that the box was not opened, and why.
 - **Weights** come from the user's systemd: every box is a scope in `adam.slice` with the weight its spec names, 100 without one, and the core gets 1000 when it connects, unless it is a service, which keeps the weight of its unit. A box has at most 4096 processes and threads. With a memory limit, `/tmp` holds at most half of it and `/dev/shm` a quarter, and the kernel ends the programs before the supervisor. When it ends the supervisor too, the launcher sees that from the count of the control group and tells the end as signal 9; when no launcher ran then, the end is "unknown". Without a systemd of the user there are no weights and no limit on processes, and a box with a memory limit is refused.
+- **The body's sluice** is the program `sluice` that lies beside the launcher's. Without one, a box that names hosts does not start.
+  - It runs in no box while a box has a door, and is started with the first. Its keys, state, sockets and log are in `<body folder>/sluice/`. The box gets the folder with its own socket and nothing else of it, so that it finds the socket of a sluice that was started anew.
+  - It outlives the launcher as the boxes do, so a command keeps its connections. The next launcher takes it up when it is of the release that the launcher was built for, and starts its own in its place otherwise. It ends with the launcher when nothing runs.
+  - The launcher looks at it every 3 s and starts it again when it has ended or does not answer. One that hangs is replaced within about 15 s, since it gets 10 s to end by itself.
+  - Values of secrets are sealed to its key before they are handed to it, and are on no disk.
+  - A host that is named in full may have a private address, but sluice leads to none of the machine's own, loopback included.
 - **Bodies on one machine** see each other's keys, units and folders by files and locks in `.machine/` in the folder that holds the bodies. The supervisor of a brain with a key holds a lock for as long as the brain lives, also while no launcher runs, and that of every box one on what its start was given. Bodies in different folders do not see each other.
 - Of a value that comes by `--key`, one newline at its end is dropped.
 

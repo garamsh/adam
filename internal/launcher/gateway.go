@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
 
+	"github.com/garamsh/adam/internal/launcher/box"
 	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
 )
 
@@ -106,13 +108,7 @@ func (l *service) openDoor(ctx context.Context, name string, b *corev1alpha1.Box
 	} else {
 		l.doors[name] = Door{Box: name, Hosts: b.GetHosts(), Secrets: secrets}
 	}
-	doors := make([]Door, 0, len(l.doors))
-	for _, door := range l.doors {
-		doors = append(doors, door)
-	}
-	slices.SortFunc(doors, func(a, b Door) int { return strings.Compare(a.Box, b.Box) })
-	openings, err := l.config.Gateway.Serve(ctx, doors)
-	if err != nil {
+	if err := l.serveDoors(ctx); err != nil {
 		if had {
 			l.doors[name] = before
 		} else {
@@ -120,11 +116,10 @@ func (l *service) openDoor(ctx context.Context, name string, b *corev1alpha1.Box
 		}
 		return nil, fmt.Errorf("the gateway: %w", err)
 	}
-	l.openings = openings
 	if len(b.GetHosts()) == 0 {
 		return nil, nil
 	}
-	opening, ok := openings[name]
+	opening, ok := l.openings[name]
 	if !ok {
 		return nil, errors.New("the gateway opened no door for the box")
 	}
@@ -132,6 +127,61 @@ func (l *service) openDoor(ctx context.Context, name string, b *corev1alpha1.Box
 		return nil, errors.New("the gateway gave no CA for a box with a secret")
 	}
 	return &opening, nil
+}
+
+// serveDoors gives the gateway all doors. The caller holds doorsMu.
+func (l *service) serveDoors(ctx context.Context) error {
+	doors := slices.SortedFunc(maps.Values(l.doors), func(a, b Door) int { return strings.Compare(a.Box, b.Box) })
+	openings, err := l.config.Gateway.Serve(ctx, doors)
+	if err == nil {
+		l.openings = openings
+	}
+	return err
+}
+
+// takeUpDoors gives the boxes that a launcher before this one started their doors, all at once, so that a
+// gateway that still runs cuts none of them off. Without a box it lets that gateway end.
+func (l *service) takeUpDoors(ctx context.Context, boxes map[string]*corev1alpha1.Box) error {
+	l.doorsMu.Lock()
+	defer l.doorsMu.Unlock()
+	for name, b := range boxes {
+		if len(b.GetHosts()) == 0 {
+			continue
+		}
+		secrets, err := l.checkSecrets(b)
+		if err != nil {
+			l.config.Log.Error("a box that runs has lost its door", "box", name, "error", err)
+			continue
+		}
+		l.doors[name] = Door{Box: name, Hosts: b.GetHosts(), Secrets: secrets}
+	}
+	if l.config.Gateway != nil {
+		return l.serveDoors(ctx)
+	}
+	if len(l.doors) > 0 {
+		return errors.New("this launcher has no gateway")
+	}
+	return nil
+}
+
+// closeDoors lets the gateway end when nothing runs that needs it. What runs keeps it.
+func (l *service) closeDoors() error {
+	if l.config.Gateway == nil || len(l.Plugins()) > 0 {
+		return nil
+	}
+	busy := false
+	err := l.eachBox(func(_ boxName, record box.Record) error {
+		state, err := record.State()
+		busy = busy || err != nil || state.Phase == box.Running || state.Phase == box.Waiting
+		return nil
+	})
+	if err != nil || busy {
+		return err
+	}
+	l.doorsMu.Lock()
+	defer l.doorsMu.Unlock()
+	clear(l.doors)
+	return l.serveDoors(context.Background())
 }
 
 // opening is the door of a box that was opened before, nil when the box has none.
