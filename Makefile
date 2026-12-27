@@ -267,7 +267,7 @@ package: export SOURCE_DATE_EPOCH = $(shell git log -1 --format=%ct)
 package: fetch-sluice
 	rm -rf $(PACKAGES)
 	mkdir -p $(STAGE)/bin $(STAGE)/libexec/adam $(STAGE)/share/doc/adam $(CONFORMANCE)
-	CGO_ENABLED=0 go build -trimpath -o $(STAGE)/libexec/adam/ ./cmd/...
+	CGO_ENABLED=0 go build -trimpath -ldflags '-X main.version=$(VERSION)' -o $(STAGE)/libexec/adam/ ./cmd/...
 	mv $(STAGE)/libexec/adam/adam $(STAGE)/bin/adam
 	cargo build --release --locked -p adam-core -p adam-conformance
 	cp target/release/adam-core target/sluice/sluice $(STAGE)/libexec/adam/
@@ -316,7 +316,7 @@ package-check:
 	else echo "$@: Arch has no image for this processor, its package was not installed"; fi
 
 # Each program answers when it is started wrongly. One that lacks a library, or needs a later C library, does not.
-STARTS = adam help >/dev/null; \
+STARTS = adam help >/dev/null; test "$$(adam version)" = "adam $(VERSION)"; \
 	for program in /usr/libexec/adam/*; do \
 		code=0; said=$$(timeout 10 $$program --no-such-flag 2>&1 </dev/null) || code=$$?; \
 		case "$$code $$said" in 0* | 12[4-7]* | *GLIBC_*) echo "$$program: $$code $$said" >&2; exit 1 ;; esac; \
@@ -357,6 +357,7 @@ image:
 		mkdir -p $(IMAGE)/context/$$arch; \
 		tar --extract --gzip --file $(PACKAGES)/out/adam-$(VERSION)-linux-$$arch.tar.gz --strip-components 1 \
 			--exclude '*/bin' --exclude '*/sluice' --directory $(IMAGE)/context/$$arch; done
+	test -x $(IMAGE)/context/amd64/libexec/adam/adam-wrapper
 	docker buildx create --name adam-image --driver docker-container --driver-opt image=$(firstword $(BUILDKIT))
 	trap 'docker buildx rm adam-image' EXIT; set -e; \
 	$(BUILD) --platform linux/amd64,linux/arm64 --output type=oci,dest=$(IMAGE)/image.tar,rewrite-timestamp=true $(IMAGE)/context; \

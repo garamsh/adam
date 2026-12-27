@@ -106,7 +106,7 @@ jobs:
       - name: Build the packages
         run: make package VERSION="$TAG"
       - name: Install them on clean systems
-        run: make package-check
+        run: make package-check VERSION="$TAG"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.runner }}
