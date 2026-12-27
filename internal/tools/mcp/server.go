@@ -27,6 +27,8 @@ const (
 	maxResponse = 64 << 20
 	// maxPages is the most pages of one list.
 	maxPages = 1000
+	// maxName is the most bytes of the server's name and version that are kept. They are its own text.
+	maxName = 1 << 10
 	// maxSaid is the most bytes of an error that are kept, since it may hold any text of the server.
 	maxSaid = 1 << 10
 )
@@ -87,7 +89,7 @@ func (s *server) Connect(ctx context.Context) (tools.Session, error) {
 		return nil, fmt.Errorf("the server speaks the specification of %.32q, which is not taken", initialized.ProtocolVersion)
 	}
 	if info := initialized.ServerInfo; info != nil {
-		session.name = info.Name + " " + info.Version
+		session.name = start(info.Name+" "+info.Version, maxName)
 	}
 	go func() {
 		err := cs.Wait()

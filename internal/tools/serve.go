@@ -137,8 +137,7 @@ func (c *connection) register() error {
 	if err != nil {
 		return err
 	}
-	c.offered = true
-	return c.core.Register(&pluginv1alpha1.RegisterUnit{
+	err = c.core.Register(&pluginv1alpha1.RegisterUnit{
 		Unit: c.unit.Name,
 		Devices: []*pluginv1alpha1.DeviceOffer{{
 			Name:   c.unit.Name + ".tools",
@@ -148,6 +147,8 @@ func (c *connection) register() error {
 		}},
 		Reach: pluginv1alpha1.Reach_REACH_ELSEWHERE,
 	})
+	c.offered = err == nil
+	return err
 }
 
 // reach tells whether the unit is reached. c.mu is held.

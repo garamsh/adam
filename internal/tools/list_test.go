@@ -211,6 +211,13 @@ func heap() int64 {
 	return int64(stats.HeapAlloc)
 }
 
+func TestTheServersNameAndVersionAreCut(t *testing.T) {
+	f := newFake(t, "")
+	f.mcp = sdk.NewServer(&sdk.Implementation{Name: strings.Repeat("a", 1<<20), Version: "1"}, nil)
+
+	assert.Len(t, connect(t, f.url).Name(), 1<<10)
+}
+
 func TestAToolThatAModelWouldRefuseDoesNotReachIt(t *testing.T) {
 	f := newFake(t, "")
 	f.lists(func(string) object {
