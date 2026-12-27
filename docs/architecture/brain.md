@@ -2,7 +2,7 @@
 
 Governs how the brain plugin for LLM APIs works: its loop, its log, long conversations, edits, failures, tools, resuming and tool servers.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Of what is described here, the loop, the log, long conversations, files, tools and the Anthropic adapter are built in `internal/brain/`; the plugin program and tool servers are not.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Of what is described here, the loop, the log, long conversations, files, tools, the Anthropic adapter and the plugin program are built in `internal/brain/` and `cmd/adam-brain-llm`; tool servers are not.
 
 What every brain is held to is under [plugins](plugins.md#brains). What other agents do today, with sources and dates, is in the [report on their methods](evidence/brain-methods.md).
 
