@@ -498,7 +498,7 @@ func TestLauncher_APluginFindsItsOwnStopFileAndACommandFindsNone(t *testing.T) {
 	assert.Equal(t, "intent.before 1\n", string(said))
 	core.startHands("first")
 	boxes, name := b.boxes(), &launcherv1alpha1.BoxName{RepeatKey: "looks", Sending: 1}
-	require.NotNil(t, boxes.ask(opening(name, "find / -name 'stop*' -path '/run/*' 2>/dev/null; ls /proc/*/fd/4/ 2>/dev/null; true")).GetBoxOpened())
+	require.NotNil(t, boxes.ask(opening(name, "find /run -name 'stop*' 2>/dev/null; ls /proc/*/fd/4/ 2>/dev/null; true")).GetBoxOpened())
 	require.NotNil(t, boxes.await(name).GetEnded())
 	require.FileExists(t, filepath.Join(b.record(name), "stop-at"), "the control: its supervisor has it")
 	seen, err := os.ReadFile(filepath.Join(b.folder, "launcher", "outputs", "looks.1.log"))
@@ -693,7 +693,8 @@ func TestLauncher_GivesTheCoreItsWeight(t *testing.T) {
 	b.environment = nil
 	self, err := os.Executable()
 	require.NoError(t, err)
-	core := exec.Command(self, "core", filepath.Join(b.folder, "launcher.sock"))
+	// In a scope of its own, since a core within a service keeps the weight of that, and tests may run in one.
+	core := exec.Command("systemd-run", "--user", "--scope", "--quiet", "--collect", self, "core", filepath.Join(b.folder, "launcher.sock"))
 	require.NoError(t, core.Start())
 	defer func() { _, _ = core.Process.Kill(), core.Wait() }()
 	require.Eventually(t, func() bool {
