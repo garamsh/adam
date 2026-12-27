@@ -15,3 +15,4 @@ RUN git init -q /app && cd /app \
 WORKDIR /app
 RUN pip install --no-cache-dir -e .
 COPY test.sh /tests/test.sh
+COPY test_envvar_extra.py /hidden/tests/test_envvar_extra.py

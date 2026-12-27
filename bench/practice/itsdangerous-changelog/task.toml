@@ -24,7 +24,8 @@ build_timeout_sec = 1800
 cpus = 2
 memory_mb = 4096
 storage_mb = 10240
-allow_internet = true
+network_mode = "allowlist"
+allowed_hosts = ["toolserver"]
 [[environment.mcp_servers]]
 name = "tracker"
 transport = "streamable-http"

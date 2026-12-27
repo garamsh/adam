@@ -5,6 +5,7 @@ tuple. The hint in its error messages then prints the Python form of the sequenc
 list the names instead, each in single quotes and separated by a comma and a space, as in
 `(env var: 'FIRST', 'SECOND')`.
 
-An empty `envvar` (an empty string or sequence) must count as no `envvar` at all, both in
-the error hint and in the help text: the automatic name from `auto_envvar_prefix` is used
-where it applies, and otherwise no variable is shown. The existing tests must still pass.
+An empty `envvar` (an empty string or sequence) must count as no `envvar` at all: the
+error hint names no variable, and the help text shows the automatic name from
+`auto_envvar_prefix` where it applies, and otherwise none. The existing tests must still
+pass.
