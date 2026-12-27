@@ -9,6 +9,6 @@ COPY stub.go.txt /tmp/stub/main.go
 RUN cd /tmp/stub && go run main.go /app slice.go map.go find.go intersect.go string.go tuples.go \
     && cd /app && go run golang.org/x/tools/cmd/goimports@v0.54.0 -w slice.go map.go find.go intersect.go string.go tuples.go \
     && rm -rf /tmp/stub && find . -name '*_test.go' -delete \
-    && go build ./...
+    && go clean -cache && go build ./...
 RUN git init -q && git add -A \
     && git -c user.name=task -c user.email=task@example.invalid commit -qm start
