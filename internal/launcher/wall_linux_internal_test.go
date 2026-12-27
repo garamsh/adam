@@ -105,7 +105,7 @@ func TestWall_KeepsThePlaceOfTheLaunchersProgram(t *testing.T) {
 	}
 	w := wall{bodies: bodies, named: bodies}
 	place := filepath.Join(bin, "adam-launcher")
-	programs := []program{{of: "another", names: []string{"/usr/bin/env"}}, {of: "the launcher", names: []string{place}}}
+	programs := []program{{Of: "another", Names: []string{"/usr/bin/env"}}, {Of: "the launcher", Names: []string{place}}}
 	// Also while an update has it moved away.
 	for range 2 {
 		for path, writable := range map[string]bool{filepath.Join(top, "code"): false, bin: false, other: true} {

@@ -2,7 +2,7 @@
 
 Governs the boxes a body closes, the door to the network in each, where keys are, and what is not in a box.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The boxes of a PC are built for Linux ([how](plugins.md#the-launcher-on-linux)), without the body's sluice behind their door; nothing else described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The boxes of a PC are built for Linux ([how](plugins.md#the-launcher-on-linux)), with the body's sluice behind their door; nothing else described here is built.
 
 ## Current decisions
 
@@ -62,7 +62,7 @@ The key of a tool server, a token for a MICA computer over a network, or one tha
 - **What does not pass.** Such a request is HTTP/1.1, one for each connection, and cannot become a WebSocket. The calls the MICA connection uses in v0.1.0 are plain requests, `exec` with an answer that flows, so they pass. A host whose certificate comes from a CA of its own needs that CA in the roots of the machine sluice runs on.
 - A brain's box has none: its one key is [the model API's](#the-key-of-a-model-api).
 
-This was read in sluice's `docs/architecture/egress.md` and `docs/operations/egress-gateway.md` at commit `546f0461c56ad92ab2c2690def6ffda2d0074bed`, and MICA's calls in the [node API v1](https://github.com/garamsh/garam/blob/3b7f69973ab75d25e3218a711921522e03526c31/specs/sandbox-capabilities/node-api.md). It has not been tried.
+This was read in sluice's `docs/architecture/egress.md` and `docs/operations/egress-gateway.md` at commit `546f0461c56ad92ab2c2690def6ffda2d0074bed`, and MICA's calls in the [node API v1](https://github.com/garamsh/garam/blob/3b7f69973ab75d25e3218a711921522e03526c31/specs/sandbox-capabilities/node-api.md). With a real sluice of the release in `go.mod` tests have tried that a secret is put in for its host, that the box beside it does not get it, and that a box finds only the placeholder. MICA's calls have not been tried.
 
 ### The key of a model API
 
