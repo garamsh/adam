@@ -54,9 +54,13 @@ class Summary:
     spent_usd: float
     run_limit_usd: float | None
     bill_usd: tuple[float, float] | None
+    # Runs the model was asked in and never answered; they are run again.
+    runs_the_model_never_answered: int
 
 
-def summary(ends: Mapping[RunId, tuple[End, float]]) -> Summary:
+def summary(
+    ends: Mapping[RunId, tuple[End, float]], never_answered: int = 0
+) -> Summary:
     counted = {run: end for run, end in ends.items() if not end[0].is_of_the_place}
     claude = [
         cost for run, (_, cost) in counted.items() if run.agent is Agent.CLAUDE_CODE
@@ -68,4 +72,5 @@ def summary(ends: Mapping[RunId, tuple[End, float]]) -> Summary:
         spent_usd=sum(cost for _, cost in ends.values()),
         run_limit_usd=LIMIT_TIMES * median(claude) if claude else None,
         bill_usd=None if mean is None else (mean * FEWEST_RUNS, mean * MOST_RUNS),
+        runs_the_model_never_answered=never_answered,
     )

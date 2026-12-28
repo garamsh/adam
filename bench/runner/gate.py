@@ -40,8 +40,13 @@ LARGEST_REQUEST = 32 * 1024 * 1024
 KEY_SIGNS = r"[A-Za-z0-9_.-]+"
 # The answers of the model's API that say it did no work, besides the 4xx.
 NOT_BEGUN = (503, 529)
-# The answers that say the key or its account is not in order.
-KEY_REFUSED = (401, 402)
+# The words of a refusal that the agent's request has earned: it was too large. Every
+# other error is of the provider's side and is not held against the agent.
+TOO_LARGE = re.compile(
+    rb"prompt is too long|context length|context window|too many tokens", re.IGNORECASE
+)
+# How much of what the provider said of an error is kept.
+SAID_WITHIN = 500
 # How long the check of the key waits.
 CHECK_TIMEOUT = 30
 
@@ -53,10 +58,25 @@ class RunGate:
     run: RunName
     limit_usd: Usd
     refused_for_cost: bool = False
-    # Calls since the last answered one that the model's API did not answer.
+    # Calls since the last answered one that the provider's side did not answer.
     unanswered: int = 0
+    # Calls that were answered, and calls that ended in an error of any kind.
+    answered: int = 0
+    errors: int = 0
+    # What the provider said of the last error.
+    said: str = ""
     seen: list[Seen] = field(default_factory=list)
     in_flight: int = 0
+
+    @property
+    def never_answered(self) -> bool:
+        """Whether the model was asked and answered not once."""
+        return not self.answered and self.errors > 0
+
+    def failed(self, said: str, *, of_the_request: bool = False) -> None:
+        self.errors += 1
+        self.unanswered += not of_the_request
+        self.said = said
 
 
 @dataclass(frozen=True)
@@ -276,25 +296,29 @@ class Handler(BaseHTTPRequestHandler):
         try:
             answer = urlopen(sent, timeout=UPSTREAM_TIMEOUT)
         except HTTPError as error:
-            run.unanswered += (
-                error.code == 429 or error.code >= 500 or error.code in KEY_REFUSED
-            )
             # A refused request is not billed. A server that failed on the way may
             # have had the model's work done and billed.
             free = error.code < 500 or error.code in NOT_BEGUN
             with error:
-                self.answer(error.code, error.headers.get_content_type(), error.read())
+                body = error.read()
+                said = upstream.hidden(body)[:SAID_WITHIN].decode(errors="replace")
+                too_large = error.code == 413 or (
+                    error.code == 400 and TOO_LARGE.search(body) is not None
+                )
+                run.failed(f"{error.code} {said}", of_the_request=too_large)
+                self.answer(error.code, error.headers.get_content_type(), body)
             return NOTHING if free else most
         except (OSError, HTTPException, ValueError) as error:
-            run.unanswered += 1
+            run.failed(f"no answer: {type(error).__name__}")
             self.refuse(502, "api_error", "the model's API did not answer")
             return NOTHING if never_sent(error) else most
         with answer:
             usage = self.copy(answer)
         if usage is None:
-            run.unanswered += 1
+            run.failed("the answer was cut off")
             return most
         run.unanswered = 0
+        run.answered += 1
         run.seen = [*run.seen, Seen.of(request, usage.all_input)][-REMEMBERED:]
         return self.server.prices.cost(usage)
 

@@ -26,8 +26,12 @@ DOLLAR = Usd(1)
 TINY = Usd(0.0001)
 
 
+def always(reply: Reply) -> Callable[[dict[str, object]], Reply]:
+    return lambda _: reply
+
+
 def reply_of(status: int) -> Callable[[dict[str, object]], Reply]:
-    return lambda _: Reply(status=status)
+    return always(Reply(status=status))
 
 
 class GateTest(unittest.TestCase):
@@ -251,13 +255,50 @@ class GateTest(unittest.TestCase):
         self.assertNotIn("a-secret-key", str(refused.exception))
         self.assertEqual(self.model.requests, [])
 
-    def test_a_refused_key_counts_as_a_call_the_api_did_not_answer(self) -> None:
-        for status, counted in ((401, 1), (402, 1), (400, 0)):
+    def test_a_refusal_counts_as_a_call_the_api_did_not_answer(self) -> None:
+        for status, counted in ((400, 1), (401, 1), (402, 1), (404, 1), (413, 0)):
             with self.subTest(status=status):
                 self.start(reply_of(status))
                 token = self.gate.open(RUN, DOLLAR)
                 self.call(token)
                 self.assertEqual(self.gate.close(token).unanswered, counted)
+
+    def test_keeps_what_the_provider_said_while_the_model_never_answered(self) -> None:
+        cases = {
+            "404": (Reply(status=404), "404 "),
+            "429": (Reply(status=429), "429 "),
+            "529": (Reply(status=529), "529 "),
+            "cut off": (Reply(cut_off=True), "cut off"),
+            "no answer": (Reply(dropped=True), "no answer"),
+        }
+        for name, (reply, said) in cases.items():
+            with self.subTest(name):
+                self.start(always(reply), key="a-secret-key")
+                token = self.gate.open(RUN, DOLLAR)
+                self.call(token, stream=True)
+                seen = self.gate.close(token)
+                self.assertTrue(seen.never_answered)
+                self.assertEqual((seen.answered, seen.unanswered), (0, 1))
+                self.assertIn(said, seen.said)
+                self.assertNotIn("a-secret-key", seen.said)
+
+    def test_an_answer_ends_the_count_of_errors_before_it(self) -> None:
+        replies = iter([Reply(status=529), Reply(), Reply(status=429)])
+        self.start(lambda _: next(replies))
+        token = self.gate.open(RUN, DOLLAR)
+        for unanswered in (1, 0, 1):
+            self.call(token)
+            self.assertEqual(self.gate.runs[token].unanswered, unanswered)
+        seen = self.gate.close(token)
+        self.assertFalse(seen.never_answered)
+        self.assertEqual((seen.answered, seen.errors), (1, 2))
+
+    def test_a_request_too_large_is_the_agents_own_error(self) -> None:
+        self.start(lambda _: Reply(status=413))
+        token = self.gate.open(RUN, DOLLAR)
+        self.call(token)
+        seen = self.gate.close(token)
+        self.assertEqual((seen.unanswered, seen.never_answered), (0, True))
 
     def test_a_call_dropped_without_an_answer_costs_its_most(self) -> None:
         self.start(lambda _: Reply(dropped=True))

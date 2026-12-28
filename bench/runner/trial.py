@@ -70,20 +70,30 @@ class Trial(Protocol):
 
 
 def end_of(
-    finished: Finished, *, refused_for_cost: bool, unanswered: int, calls: int
+    finished: Finished,
+    *,
+    refused_for_cost: bool,
+    unanswered: int,
+    never_answered: bool,
+    calls: int,
 ) -> End:
     """How a run ended, from what the trial and the gate saw.
 
-    A limit and a crash are the agent's failure whatever the test says.
+    A limit and a crash are the agent's failure whatever the test says, but not when
+    the provider did not answer: a run the model never answered is a failure of the
+    computer, and one whose last calls were not answered is of the model's API unless
+    the agent did the task all the same.
     """
+    if never_answered:
+        return End.COMPUTER_FAILED
     if refused_for_cost and calls:
         return End.COST_LIMIT
-    if unanswered and not calls:
+    done = finished.agent is AgentEnd.DONE and finished.reward == 1
+    if unanswered and not done:
         return End.MODEL_API_DOWN
-    if finished.agent is AgentEnd.TIMED_OUT:
-        return End.TIME_LIMIT
-    if finished.agent is AgentEnd.FAILED:
-        return End.MODEL_API_DOWN if unanswered else End.CRASH
+    if finished.agent is not AgentEnd.DONE:
+        timed_out = finished.agent is AgentEnd.TIMED_OUT
+        return End.TIME_LIMIT if timed_out else End.CRASH
     if finished.reward is None:
         return End.TESTS_NOT_RUN
     # A run that never reached the model did not do the task.

@@ -68,6 +68,9 @@ def answer(gate: Gate[Counted], asked: Message) -> Message:
                 "limit_usd": seen.limit_usd,
                 "refused_for_cost": seen.refused_for_cost,
                 "unanswered": seen.unanswered,
+                "answered": seen.answered,
+                "errors": seen.errors,
+                "said": seen.said,
             }
         case {"do": "listen_tls", "pem": str(pem)}:
             gate.listen_tls(TLS_PORT, tls_context(pem))

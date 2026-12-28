@@ -16,7 +16,22 @@ def ended(
 ) -> End:
     finished = Finished(agent, 10, reward)
     return end_of(
-        finished, refused_for_cost=refused, unanswered=unanswered, calls=calls
+        finished,
+        refused_for_cost=refused,
+        unanswered=unanswered,
+        never_answered=False,
+        calls=calls,
+    )
+
+
+def silent(agent: AgentEnd, reward: float | None, calls: int) -> End:
+    """How a run ends that the model never answered."""
+    return end_of(
+        Finished(agent, 10, reward),
+        refused_for_cost=False,
+        unanswered=1,
+        never_answered=True,
+        calls=calls,
     )
 
 
@@ -30,15 +45,26 @@ class EndTest(unittest.TestCase):
         self.assertIs(ended(refused=True), End.COST_LIMIT)
         self.assertIs(ended(AgentEnd.TIMED_OUT), End.TIME_LIMIT)
 
-    def test_a_failure_with_unanswered_calls_is_of_the_model_api(self) -> None:
-        self.assertIs(ended(AgentEnd.FAILED), End.CRASH)
-        self.assertIs(ended(AgentEnd.FAILED, unanswered=2), End.MODEL_API_DOWN)
-
-    def test_a_run_the_model_api_never_answered_is_of_the_place(self) -> None:
+    def test_a_run_the_model_never_answered_is_of_the_place(self) -> None:
         for agent in AgentEnd:
-            with self.subTest(agent=agent):
-                end = ended(agent, 0, unanswered=1, calls=0)
-                self.assertIs(end, End.MODEL_API_DOWN)
+            for reward in (None, 0, 1):
+                with self.subTest(agent=agent, reward=reward):
+                    self.assertIs(silent(agent, reward, 0), End.COMPUTER_FAILED)
+                    # A call that may have been billed is no answer either.
+                    self.assertIs(silent(agent, reward, 1), End.COMPUTER_FAILED)
+
+    def test_a_run_that_ended_on_the_providers_errors_is_not_the_agents(self) -> None:
+        for agent in AgentEnd:
+            for reward in (None, 0):
+                with self.subTest(agent=agent, reward=reward):
+                    end = ended(agent, reward, unanswered=1)
+                    self.assertIs(end, End.MODEL_API_DOWN)
+
+    def test_work_that_is_right_stays_right_after_the_providers_errors(self) -> None:
+        self.assertIs(ended(unanswered=2), End.RIGHT)
+
+    def test_the_cost_limit_is_apart_from_the_providers_errors(self) -> None:
+        self.assertIs(ended(reward=0, refused=True, unanswered=1), End.COST_LIMIT)
 
     def test_a_run_without_a_call_is_not_right(self) -> None:
         self.assertIs(ended(calls=0), End.WRONG)

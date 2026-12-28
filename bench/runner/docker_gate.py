@@ -14,6 +14,7 @@ import contextlib
 import hashlib
 import json
 import shutil
+import ssl
 import subprocess
 import tempfile
 import threading
@@ -301,6 +302,11 @@ class DockerGate:
         self.ask(do="listen_tls", pem=pem)
         self.tls_url = f"https://{address}:{TLS_PORT}"
 
+    def reach(self) -> tuple[str, ssl.SSLContext]:
+        """The gate's address as this machine reaches it, and what to trust there."""
+        trusted = ssl.create_default_context(cafile=self.authority.certificate)
+        return self.tls_url, trusted
+
     def ask(self, **asked: object) -> Message:
         try:
             return self.wire.ask(**asked)
@@ -318,6 +324,9 @@ class DockerGate:
             Usd(float(str(answer["limit_usd"]))),
             refused_for_cost=bool(answer["refused_for_cost"]),
             unanswered=int(str(answer["unanswered"])),
+            answered=int(str(answer["answered"])),
+            errors=int(str(answer["errors"])),
+            said=str(answer["said"]),
         )
 
     @contextmanager

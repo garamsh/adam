@@ -9,7 +9,7 @@ from typing import Protocol
 
 from judge.records import Agent, End, RunId
 from runner.gate import RunGate, Token
-from runner.journal import Journal, Record, run_name
+from runner.journal import NEVER_ANSWERED, Journal, Record, run_name
 from runner.ledger import RunName, Spending
 from runner.prices import Usd
 from runner.trial import AgentEnd, ComputerFailed, Finished, Job, Trial, end_of
@@ -18,6 +18,8 @@ from runner.trial import AgentEnd, ComputerFailed, Finished, Job, Trial, end_of
 ATTEMPTS = 3
 # Seconds before the next try, times the tries made.
 WAIT = 10.0
+# After so many runs in a row that the model never answered, no run begins.
+SILENT_IN_A_ROW = 2
 # Two pairs of two runs: at most four runs at once on a machine.
 PAIRS_AT_ONCE = 2
 # Where the kernel counts what it killed in the runner's own control group.
@@ -82,6 +84,10 @@ class Executor:
         self.killed: Callable[[], int] = killed_for_memory
         # The runs not begun because the machine is wanted.
         self.put_off: list[RunId] = []
+        # The runs in a row that the model never answered, and, once they are too
+        # many, what the provider said of the last one.
+        self.silent = 0
+        self.halted: str | None = None
         self.stage = stage
         self.gate = gate
         self.journal = journal
@@ -124,6 +130,7 @@ class Executor:
         if self.stopping.is_set():
             # Cut off by the runner: no record, so that the next one finds it so.
             return
+        self.heard(seen)
         spent = self.gate.ledger.spent(name)
         end, seconds = End.COMPUTER_FAILED, 0.0
         if finished is not None:
@@ -131,10 +138,15 @@ class Executor:
                 finished,
                 refused_for_cost=seen.refused_for_cost,
                 unanswered=seen.unanswered,
+                never_answered=seen.never_answered,
                 calls=spent.calls,
             )
             seconds = max(finished.seconds, 0.001)
             explain.update(finished.explain)
+        if seen.never_answered:
+            explain[NEVER_ANSWERED] = True
+        if seen.unanswered or seen.never_answered:
+            explain["provider_said"] = seen.said
         if cut:
             # The place cut it, whatever it looks like: it is run again, and what it
             # spent stays in the ledger.
@@ -158,6 +170,16 @@ class Executor:
             self.grade(job, seconds, explain)
             return
         self.record(job, end, seconds, explain)
+
+    def heard(self, seen: RunGate) -> None:
+        """Counts the runs in a row that the model never answered."""
+        with self.lock:
+            if seen.never_answered:
+                self.silent += 1
+            elif seen.answered:
+                self.silent = 0
+            if self.silent >= SILENT_IN_A_ROW:
+                self.halted = seen.said
 
     def tried(
         self, job: Job, name: RunName
@@ -199,7 +221,11 @@ class Executor:
                 ).calls
                 finished = Finished(AgentEnd.DONE, seconds, reward)
                 end = end_of(
-                    finished, refused_for_cost=False, unanswered=0, calls=calls
+                    finished,
+                    refused_for_cost=False,
+                    unanswered=0,
+                    never_answered=False,
+                    calls=calls,
                 )
                 self.record(job, end, seconds, {**explain, "graded_again": attempt})
                 return
@@ -256,11 +282,14 @@ class Executor:
         The two runs of a pair run together, or one after the other. No pair begins
         whose limits the budget of all runs cannot take, so that the budget never
         cuts a run. No run begins while the machine is wanted: those are in put_off,
-        and the runs that were going go on.
+        and the runs that were going go on. None begins either once the model has
+        answered none of SILENT_IN_A_ROW runs: then `halted` says why.
         """
         left: list[RunId] = []
 
         def begin(run_id: RunId) -> None:
+            if self.halted is not None:
+                return
             if self.held_back():
                 self.put_off.append(run_id)
             else:
@@ -268,6 +297,8 @@ class Executor:
 
         def one(number: int) -> None:
             pair = pairs[number]
+            if self.halted is not None:
+                return
             if self.put_off or self.held_back():
                 self.put_off.extend(pair)
                 return
