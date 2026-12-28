@@ -13,7 +13,7 @@ from unittest import mock
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from runner import RunnerError
+from runner import RunnerError, lines
 from runner.certs import Authority
 from runner.fake_model import FakeModel, Reply
 from runner.gate import Gate, Upstream
@@ -62,6 +62,10 @@ class GateTest(unittest.TestCase):
         for server in (self.gate, self.model):
             self.addCleanup(server.server_close)
             self.addCleanup(server.shutdown)
+
+    def settled(self) -> dict[str, object]:
+        """The line of the ledger that settled the last call."""
+        return [x for x in lines.read(self.ledger.path) if x["event"] == "settle"][-1]
 
     def call(self, token: str, **changes: object) -> tuple[int, str]:
         body = {
@@ -137,6 +141,31 @@ class GateTest(unittest.TestCase):
         self.call(token, stream=True)
         self.assertGreater(self.ledger.spent(RUN).cost_usd, 500 / 1_000_000)
         self.assertTrue(self.gate.close(token).provider_failed)
+        self.assertIs(self.settled()["whole"], False)
+
+    def test_the_line_of_a_call_keeps_how_its_answer_went(self) -> None:
+        self.start()
+        token = self.gate.open(RUN, DOLLAR)
+
+        self.call(token, stream=True)
+        self.gate.close(token)
+
+        kept = self.settled()
+        self.assertEqual(
+            (kept["whole"], kept["stop"], kept["agent_left"]), (True, "end_turn", False)
+        )
+        self.assertEqual(
+            kept["usage"],
+            {
+                "input": 100,
+                "output": 10,
+                "cache_read": 0,
+                "cache_write_5m": 0,
+                "cache_write_1h": 0,
+            },
+        )
+        self.assertIn("seconds", kept)
+        self.assertNotIn("text", kept)
 
     def test_closing_a_run_waits_for_the_call_still_on_its_way(self) -> None:
         def slow(_: dict[str, object]) -> Reply:

@@ -281,10 +281,14 @@ class DockerGate:
                 if isinstance(call, Limit):
                     return {"refused": call.value}
                 return {"call": call}
-            case {"do": "settle", "run": str(run), "call": int(call)}:
-                self.ledger.settle(
-                    RunName(run), call, Usd(float(str(asked["cost_usd"])))
-                )
+            case {
+                "do": "settle",
+                "run": str(run),
+                "call": int(call),
+                "heard": dict(heard),
+            }:
+                cost = Usd(float(str(asked["cost_usd"])))
+                self.ledger.settle(RunName(run), call, cost, heard)
                 return {}
         raise RunnerError(f"the ledger is not asked so: {asked!r}")
 

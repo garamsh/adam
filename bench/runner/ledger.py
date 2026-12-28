@@ -8,6 +8,9 @@ is never passed. The limit of one run is held against what is settled alone: a
 reservation is far above the usual cost, and would end a run that had spent little of
 its limit. So the last call of a run can take it over its limit.
 
+Each line says when it was written, and that of a settled call also what was heard of
+the answer: its tokens, how long it took and how it ended. No text of it is kept.
+
 One JSON object on each line, only ever added to. One process at a time holds the file,
 by a lock on it, so that two cannot each spend up to the same limit.
 """
@@ -16,6 +19,7 @@ import fcntl
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import NewType, Protocol
@@ -54,7 +58,9 @@ class Counting(Protocol):
         self, run: RunName, most: Usd, run_limit: Usd, total_limit: Usd
     ) -> int | Limit: ...
 
-    def settle(self, run: RunName, call: int, cost_usd: Usd) -> None: ...
+    def settle(
+        self, run: RunName, call: int, cost_usd: Usd, heard: Mapping[str, object]
+    ) -> None: ...
 
 
 class Ledger:
@@ -94,8 +100,22 @@ class Ledger:
         spent.cost_usd = Usd(spent.cost_usd + cost)
         spent.calls += cost > 0
 
-    def write(self, event: str, run: RunName, call: int, cost_usd: Usd) -> None:
-        entry = {"event": event, "run": run, "call": call, "cost_usd": cost_usd}
+    def write(
+        self,
+        event: str,
+        run: RunName,
+        call: int,
+        cost_usd: Usd,
+        heard: Mapping[str, object] | None = None,
+    ) -> None:
+        entry = {
+            **(heard or {}),
+            "event": event,
+            "run": run,
+            "call": call,
+            "cost_usd": cost_usd,
+            "at": datetime.now(UTC).isoformat(),
+        }
         lines.append(self.path, entry)
         self.count(entry)
 
@@ -130,6 +150,12 @@ class Ledger:
             self.write("reserve", run, call, most)
             return call
 
-    def settle(self, run: RunName, call: int, cost_usd: Usd) -> None:
+    def settle(
+        self,
+        run: RunName,
+        call: int,
+        cost_usd: Usd,
+        heard: Mapping[str, object] | None = None,
+    ) -> None:
         with self.lock:
-            self.write("settle", run, call, cost_usd)
+            self.write("settle", run, call, cost_usd, heard)
