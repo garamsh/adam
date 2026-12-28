@@ -165,6 +165,15 @@ def spec_of(
     return {"name": "bot", "plugins": plugins, "routes": routes}
 
 
+def finished(lines: Sequence[str]) -> bool:
+    """Whether the lines of `adam status` say that the agent has nothing left to do."""
+    # A command it left running, as a server, keeps the body from being idle, and ends
+    # no more of the run than it keeps a `claude -p` from ending.
+    waits = any(x.startswith("brain llm: idle") for x in lines)
+    left = any(x.startswith("open action ") for x in lines)
+    return "idle" in lines or (waits and left)
+
+
 def task_container(hostname: str) -> tuple[str, str]:
     """The container of the task's computer, and the compose project of its run.
 
@@ -254,7 +263,7 @@ class Adam(BaseAgent):
         """Waits until the body has nothing left to do. Raises when it cannot."""
         while True:
             lines = await asyncio.to_thread(body.status)
-            if "idle" in lines:
+            if finished(lines):
                 return
             if stuck := [x for x in lines if x.startswith("brain llm: stuck")]:
                 raise NonZeroAgentExitCodeError(stuck[0])

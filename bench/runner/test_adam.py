@@ -15,6 +15,7 @@ from runner.adam import (
     WATCH,
     Adam,
     Settings,
+    finished,
     spec_of,
     task_container,
 )
@@ -73,6 +74,17 @@ class ReadyTest(unittest.IsolatedAsyncioTestCase):
             await Adam.ready(mock.Mock(), body, spec)
 
         self.assertEqual(body.status.call_count, 3 + READY_LOOKS)
+
+
+class FinishedTest(unittest.TestCase):
+    def test_a_command_left_running_does_not_keep_the_run_from_its_end(self) -> None:
+        waits, works = "brain llm: idle ", "brain llm: working "
+        left = "open action k-1"
+
+        self.assertTrue(finished([waits, left]))
+        self.assertTrue(finished(["idle", waits]))
+        self.assertFalse(finished([works, left]))
+        self.assertFalse(finished([waits]))
 
 
 class TaskContainerTest(unittest.TestCase):
