@@ -52,7 +52,9 @@ class EnvironmentTest(unittest.TestCase):
         self.assertEqual({env[name] for name in models}, {MODEL})
         self.assertEqual(env["ANTHROPIC_BASE_URL"], "http://gate/token")
         provider = json.loads(env["CLAUDE_CODE_EXTRA_BODY"])["provider"]
-        self.assertEqual(provider, {"only": ["Anthropic"], "allow_fallbacks": False})
+        self.assertEqual(
+            provider, {"only": ["google-vertex"], "allow_fallbacks": False}
+        )
 
 
 class McpConfigTest(unittest.TestCase):

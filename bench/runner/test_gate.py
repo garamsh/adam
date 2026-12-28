@@ -77,7 +77,7 @@ class GateTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(
             self.model.requests[0]["provider"],
-            {"only": ["Anthropic"], "allow_fallbacks": False},
+            {"only": ["google-vertex"], "allow_fallbacks": False},
         )
         spent = self.ledger.spent(RUN)
         self.assertEqual(spent.calls, 1)
@@ -164,7 +164,7 @@ class GateTest(unittest.TestCase):
         self.assertEqual(self.model.requests[0]["model"], MODEL)
         provider = self.model.requests[0]["provider"]
         assert isinstance(provider, dict)
-        self.assertEqual(provider["only"], ["Anthropic"])
+        self.assertEqual(provider["only"], ["google-vertex"])
 
     def test_refuses_what_could_change_the_price_or_reach_the_network(self) -> None:
         self.start()

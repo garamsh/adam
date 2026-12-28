@@ -26,12 +26,11 @@ from runner import RunnerError
 from runner.allowed import Refused, check
 from runner.bound import Seen, input_bound
 from runner.ledger import Counting, RunName
-from runner.prices import EFFORT, NOTHING, Prices, Usage, Usd
+from runner.prices import EFFORT, NOTHING, PROVIDER, Prices, Usage, Usd
 
 # What an agent's address carries to say which run it is.
 Token = NewType("Token", str)
 
-PROVIDER = {"only": ["Anthropic"], "allow_fallbacks": False}
 PASSED_ON = ("anthropic-version", "anthropic-beta")
 # The model's answers of one run that are kept to bound its later requests.
 REMEMBERED = 8
