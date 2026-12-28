@@ -63,6 +63,9 @@ HAIKU_5_5 = Prices(
 WINDOW_TOKENS = 200_000
 MAX_ANSWER_TOKENS = 32_000
 EFFORT = "medium"
+# Every request names the one provider, with no other to fall back on: the account of
+# the comparison's keys allows this one only. The gate puts it on each request.
+PROVIDER = {"only": ["google-vertex"], "allow_fallbacks": False}
 
 
 @dataclass(frozen=True)

@@ -15,6 +15,9 @@ from judge.records import Agent, End, RunId
 from runner import RunnerError, lines
 from runner.ledger import RunName, Spending
 
+# In a record's `explain`: the model was asked and answered not once.
+NEVER_ANSWERED = "model_never_answered"
+
 
 def run_name(comparison: int, run_id: RunId) -> RunName:
     """The name of a run in the ledger."""
@@ -132,6 +135,14 @@ class Journal:
             for entry in lines.read(self.records)
             if entry["comparison"] == comparison
         }
+
+    def never_answered(self, comparison: int) -> int:
+        """How many of the runs with a record the model answered not once."""
+        return sum(
+            bool(cast("Mapping[str, object]", entry["explain"]).get(NEVER_ANSWERED))
+            for entry in lines.read(self.records)
+            if entry["comparison"] == comparison
+        )
 
     def recover(self, ledger: Spending) -> list[RunId]:
         """Writes a record for each run that was cut off, and returns those runs.

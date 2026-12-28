@@ -21,7 +21,7 @@ from ipaddress import ip_address, ip_network
 from pathlib import Path
 
 from judge.records import Agent, RunId
-from runner import RunnerError, docker_gate
+from runner import RunnerError, docker_gate, preflight
 from runner.docker_gate import CODE, IMAGE, URL, DockerGate, docker, gate_image
 from runner.harbor_trial import HarborTrial
 from runner.ledger import RunName
@@ -37,7 +37,7 @@ from runner.fake_model import FakeModel, Reply
 def reply(_):
     print("asked", flush=True)
     time.sleep(float(sys.argv[2]))
-    return Reply()
+    return Reply(status=int(sys.argv[3]))
 model = FakeModel(reply, ("0.0.0.0", 8000))
 model.key_status = int(sys.argv[1])
 time.sleep(600)
@@ -208,11 +208,13 @@ class DockerGateTest(unittest.TestCase):
         self.addCleanup(docker, "rm", "--force", f"{self.outside}-model")
         self.start_model()
 
-    def start_model(self, key_status: int = 200, delay: float = 0) -> None:
+    def start_model(
+        self, key_status: int = 200, delay: float = 0, status: int = 200
+    ) -> None:
         words = ["run", "--detach", "--name", f"{self.outside}-model"]
         words += ["--network", self.outside, "--network-alias", "model"]
         words += ["--workdir", "/app", gate_image(), "python", "-B", "-c"]
-        docker(*words, FAKE_MODEL, str(key_status), str(delay))
+        docker(*words, FAKE_MODEL, str(key_status), str(delay), str(status))
         self.model_listens()
 
     def model_listens(self) -> None:
@@ -271,7 +273,7 @@ class DockerGateTest(unittest.TestCase):
             inspected = docker("inspect", gate.container)
 
         self.assertTrue(said.startswith("200 "), said)
-        self.assertEqual((spent.calls, seen.unanswered), (1, 0))
+        self.assertEqual((spent.calls, seen.provider_failed), (1, False))
         self.assertAlmostEqual(spent.cost_usd, (100 * 0.1 + 10 * 0.5) / 1_000_000)
         self.assertNotIn(KEY, inspected)
         self.assertNotIn(KEY, said)
@@ -512,6 +514,21 @@ class DockerGateTest(unittest.TestCase):
             self.fail("the gate started")
 
         self.assertEqual(docker_gate.labelled("container", gate.label), [])
+
+    def test_the_model_is_asked_through_the_gate_before_the_runs(self) -> None:
+        with self.gate() as gate:
+            preflight.ask_the_model(gate)
+            asked = gate.ledger.total()
+
+        docker("rm", "--force", f"{self.outside}-model")
+        self.start_model(status=404)
+        with (
+            self.gate() as gate,
+            self.assertRaisesRegex(RunnerError, "did not answer the check.*404"),
+        ):
+            preflight.ask_the_model(gate)
+
+        self.assertGreater(asked, 0)
 
     def test_the_computer_a_killed_run_left_goes_with_its_project(self) -> None:
         gate = self.gate()

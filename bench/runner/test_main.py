@@ -1,5 +1,6 @@
 import os
 import signal
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -10,9 +11,11 @@ from io import StringIO
 from pathlib import Path
 from unittest import mock
 
+from judge.records import Agent, RunId
 from runner import RunnerError, binary, pilot
 from runner import __main__ as main
 from runner.execute import Executor, Task
+from runner.fake_model import FakeModel, Reply
 from runner.gate import Gate, Upstream
 from runner.ledger import Ledger, RunName
 from runner.prices import HAIKU_5_5, Usd
@@ -21,9 +24,15 @@ from runner.prices import HAIKU_5_5, Usd
 class GateHere(Gate[Ledger]):
     """In place of the gate's container: the gate in this process."""
 
+    # Where the model is: nothing listens here, unless a test puts the fake model.
+    model_url = "http://127.0.0.1:9"
+
     def __init__(self, ledger: Path, _: Path, total: Usd, *__: object) -> None:
-        upstream = Upstream("http://127.0.0.1:9", "not-a-real-key")
+        upstream = Upstream(self.model_url, "not-a-real-key")
         super().__init__(("127.0.0.1", 0), upstream, Ledger(ledger), HAIKU_5_5, total)
+
+    def reach(self) -> tuple[str, ssl.SSLContext | None]:
+        return f"http://127.0.0.1:{self.server_address[1]}", None
 
     def __enter__(self) -> "GateHere":
         return self
@@ -31,6 +40,18 @@ class GateHere(Gate[Ledger]):
     def __exit__(self, *_: object) -> None:
         self.server_close()
         self.ledger.close()
+
+
+class ServedGate(GateHere):
+    """The gate that answers, for a test that asks it something."""
+
+    def __enter__(self) -> "ServedGate":
+        self.serve_in_background()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.shutdown()
+        super().__exit__()
 
 
 class MainTest(unittest.TestCase):
@@ -72,6 +93,47 @@ class MainTest(unittest.TestCase):
             done = subprocess.run(child, capture_output=True, text=True, check=True)
             self.assertEqual(done.stdout.strip(), "False")
         return calls[0]
+
+    def pilot_with_runs(
+        self, reply: Reply, halted: str | None = None
+    ) -> list[list[list[RunId]]]:
+        """A pilot with a run to do; what was handed on to be run."""
+        words = ["pilot", "--out", str(self.folder / "out"), "--key-file", "k"]
+        words += ["--claude-code", "1.0.0"]
+        pairs = [[RunId("a", 1, 1, Agent.CLAUDE_CODE)]]
+        handed: list[list[list[RunId]]] = []
+
+        def doing(running: Executor, to_do: list[list[RunId]]) -> list[RunId]:
+            handed.append(to_do)
+            running.halted = halted
+            return []
+
+        model = FakeModel(lambda _: reply)
+        self.addCleanup(model.server_close)
+        self.addCleanup(model.shutdown)
+        gate = type("Faked", (ServedGate,), {"model_url": model.url})
+        with (
+            mock.patch.dict(os.environ, {main.KEY: "not-a-real-key"}),
+            mock.patch.object(main, "PILOT_LEDGER", self.folder / "ledger.jsonl"),
+            mock.patch.object(main, "kinds_in", return_value={}),
+            mock.patch.object(binary, "fetch", return_value=self.folder),
+            mock.patch.object(main, "DockerGate", gate),
+            mock.patch.object(pilot, "to_do", return_value=pairs),
+            mock.patch.object(Executor, "do", doing),
+            redirect_stdout(StringIO()),
+        ):
+            main.run_pilot(main.parse_arguments(words))
+        return handed
+
+    def test_the_model_is_asked_before_any_run_begins(self) -> None:
+        self.assertEqual(len(self.pilot_with_runs(Reply())), 1)
+
+        with self.assertRaisesRegex(RunnerError, "did not answer the check.*404"):
+            self.pilot_with_runs(Reply(status=404))
+
+    def test_a_pilot_that_stopped_for_silence_fails_with_why(self) -> None:
+        with self.assertRaisesRegex(RunnerError, "2 runs in a row.*no endpoint"):
+            self.pilot_with_runs(Reply(), halted="404 no endpoint")
 
     def test_the_pilot_limit_outlives_the_runner(self) -> None:
         first = self.pilot("first")

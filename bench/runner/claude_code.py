@@ -21,7 +21,7 @@ from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 from harbor.models.task.config import MCPServerConfig
 
-from runner.prices import EFFORT, MAX_ANSWER_TOKENS, WINDOW_TOKENS
+from runner.prices import EFFORT, MAX_ANSWER_TOKENS, PROVIDER, WINDOW_TOKENS
 from runner.trial import KILL_AFTER_MARK
 
 BINARY = "/opt/claude/claude"
@@ -101,9 +101,7 @@ def environment_of(model: str, gate_url: str) -> dict[str, str]:
         "ANTHROPIC_DEFAULT_OPUS_MODEL": model,
         "CLAUDE_CODE_SUBAGENT_MODEL": model,
         "CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "1",
-        "CLAUDE_CODE_EXTRA_BODY": json.dumps(
-            {"provider": {"only": ["Anthropic"], "allow_fallbacks": False}}
-        ),
+        "CLAUDE_CODE_EXTRA_BODY": json.dumps({"provider": PROVIDER}),
         "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(MAX_ANSWER_TOKENS),
         "CLAUDE_CODE_AUTO_COMPACT_WINDOW": str(WINDOW_TOKENS),
         "CLAUDE_CODE_EFFORT_LEVEL": EFFORT,

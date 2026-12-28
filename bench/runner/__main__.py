@@ -9,7 +9,9 @@ The gate runs in a container of its own, which has no file or folder of the host
 model's key is read from --key-file and goes to the gate over its input. The pilot's
 money is counted in one ledger of this user, and a pilot that has begun is continued
 only with the --out it began with. Before any run the gate asks the model's API about
-the key, and nothing begins when it is not taken.
+the key, and then the model one very small question as the agents ask it, through the
+gate and counted in the ledger: nothing begins unless both are answered. A runner stops
+when the model has answered none of two runs in a row.
 Ctrl-C or SIGTERM stops the runs, removes what was made and leaves no record of them,
 so that they are run again.
 While the command of --hold-while ends with 0, no new run begins: what runs goes on, and
@@ -38,10 +40,10 @@ from types import FrameType
 
 from judge.records import Agent
 from judge.rule import Kind
-from runner import RunnerError, binary, docker_gate, images, pilot
+from runner import RunnerError, binary, docker_gate, images, pilot, preflight
 from runner.block import BlockRunner
 from runner.docker_gate import DockerGate
-from runner.execute import Executor, Gating, Stage, Task
+from runner.execute import SILENT_IN_A_ROW, Executor, Gating, Stage, Task
 from runner.harbor_checker import HarborChecker
 from runner.harbor_trial import AdamHere, HarborTrial, wants_mirror
 from runner.journal import Journal, run_name
@@ -230,9 +232,13 @@ def run_pilot(arguments: argparse.Namespace) -> bool:
     with gate_of(arguments, PILOT_LEDGER, pilot.TOTAL_LIMIT) as gate:
         keep_to_first_out(arguments.out, PILOT_LEDGER)
         running = executor(arguments, stage, gate, arguments.claude_code)
-        left = running.do(pilot.to_do(running, kinds))
+        pairs_left = pilot.to_do(running, kinds)
+        if pairs_left:
+            preflight.ask_the_model(gate)
+        left = running.do(pairs_left)
     print(f"runs not begun for lack of budget: {len(left)}")
     print_ungraded(running)
+    stop_if_halted(running)
     return print_put_off(running)
 
 
@@ -263,11 +269,21 @@ def run_block(arguments: argparse.Namespace) -> bool:
             lambda: datetime.now(UTC),
             Random(),
         )
+        preflight.ask_the_model(gate)
         answer = blocks.run()
     print(f"{answer.verdict}: {answer.reason}")
     print(f"runs still to do: {len(answer.runs_to_do)}")
     print_ungraded(running)
+    stop_if_halted(running)
     return print_put_off(running)
+
+
+def stop_if_halted(running: Executor) -> None:
+    if running.halted is not None:
+        raise RunnerError(
+            f"stopped: the model answered none of {SILENT_IN_A_ROW} runs in a row. "
+            f"The provider said: {running.halted}"
+        )
 
 
 def print_ungraded(running: Executor) -> None:
@@ -305,8 +321,11 @@ def main() -> int:
             case "block":
                 put_off = run_block(arguments)
             case "summary":
-                ends = Journal(arguments.out).ends(pilot.PILOT)
-                print(json.dumps(asdict(pilot.summary(ends)), indent=2))
+                journal = Journal(arguments.out)
+                said = pilot.summary(
+                    journal.ends(pilot.PILOT), journal.never_answered(pilot.PILOT)
+                )
+                print(json.dumps(asdict(said), indent=2))
     except (RunnerError, CheckError, OSError) as error:
         print(f"runner: {error}", file=sys.stderr)
         return 2

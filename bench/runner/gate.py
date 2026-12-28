@@ -26,12 +26,11 @@ from runner import RunnerError
 from runner.allowed import Refused, check
 from runner.bound import Seen, input_bound
 from runner.ledger import Counting, RunName
-from runner.prices import EFFORT, NOTHING, Prices, Usage, Usd
+from runner.prices import EFFORT, NOTHING, PROVIDER, Prices, Usage, Usd
 
 # What an agent's address carries to say which run it is.
 Token = NewType("Token", str)
 
-PROVIDER = {"only": ["Anthropic"], "allow_fallbacks": False}
 PASSED_ON = ("anthropic-version", "anthropic-beta")
 # The model's answers of one run that are kept to bound its later requests.
 REMEMBERED = 8
@@ -41,8 +40,11 @@ LARGEST_REQUEST = 32 * 1024 * 1024
 KEY_SIGNS = r"[A-Za-z0-9_.-]+"
 # The answers of the model's API that say it did no work, besides the 4xx.
 NOT_BEGUN = (503, 529)
-# The answers that say the key or its account is not in order.
-KEY_REFUSED = (401, 402)
+# The 4xx that are of the provider's side: the key, the money, the account, the model or
+# the load. Every other 4xx says that the request was wrong, which is the agent's.
+OF_THE_PROVIDER = (401, 402, 403, 404, 408, 429)
+# How much of what the provider said of an error is kept.
+SAID_WITHIN = 500
 # How long the check of the key waits.
 CHECK_TIMEOUT = 30
 
@@ -54,10 +56,25 @@ class RunGate:
     run: RunName
     limit_usd: Usd
     refused_for_cost: bool = False
-    # Calls since the last answered one that the model's API did not answer.
-    unanswered: int = 0
+    # Whether the last error since the last answered call was of the provider's side.
+    provider_failed: bool = False
+    # Calls that were answered, and calls that ended in an error of any kind.
+    answered: int = 0
+    errors: int = 0
+    # What was said of the last error, by the provider or by the gate.
+    said: str = ""
     seen: list[Seen] = field(default_factory=list)
     in_flight: int = 0
+
+    @property
+    def never_answered(self) -> bool:
+        """Whether the model was asked and answered not once."""
+        return not self.answered and self.errors > 0
+
+    def failed(self, said: str, *, of_the_provider: bool) -> None:
+        self.errors += 1
+        self.provider_failed = of_the_provider
+        self.said = said
 
 
 @dataclass(frozen=True)
@@ -232,12 +249,17 @@ class Handler(BaseHTTPRequestHandler):
                 raise Refused("no body, or one too large")
             request = check(json.loads(self.rfile.read(length)))
         except Refused as error:
-            self.refuse(400, "invalid_request_error", str(error))
+            self.refuse_request(run, str(error))
             return
         except (ValueError, RecursionError):
-            self.refuse(400, "invalid_request_error", "the request cannot be read")
+            self.refuse_request(run, "the request cannot be read")
             return
         self.relay(run, request)
+
+    def refuse_request(self, run: RunGate, why: str) -> None:
+        """Refuses what the agent asked, which is its own error."""
+        run.failed(f"400 the gate refused: {why}", of_the_provider=False)
+        self.refuse(400, "invalid_request_error", why)
 
     def relay(self, run: RunGate, request: dict[str, object]) -> None:
         gate = self.server
@@ -277,25 +299,30 @@ class Handler(BaseHTTPRequestHandler):
         try:
             answer = urlopen(sent, timeout=UPSTREAM_TIMEOUT)
         except HTTPError as error:
-            run.unanswered += (
-                error.code == 429 or error.code >= 500 or error.code in KEY_REFUSED
-            )
             # A refused request is not billed. A server that failed on the way may
             # have had the model's work done and billed.
             free = error.code < 500 or error.code in NOT_BEGUN
             with error:
-                self.answer(error.code, error.headers.get_content_type(), error.read())
+                body = error.read()
+                said = upstream.hidden(body)[:SAID_WITHIN].decode(errors="replace")
+                wrong_request = 400 <= error.code < 500
+                run.failed(
+                    f"{error.code} {said}",
+                    of_the_provider=not wrong_request or error.code in OF_THE_PROVIDER,
+                )
+                self.answer(error.code, error.headers.get_content_type(), body)
             return NOTHING if free else most
         except (OSError, HTTPException, ValueError) as error:
-            run.unanswered += 1
+            run.failed(f"no answer: {type(error).__name__}", of_the_provider=True)
             self.refuse(502, "api_error", "the model's API did not answer")
             return NOTHING if never_sent(error) else most
         with answer:
             usage = self.copy(answer)
         if usage is None:
-            run.unanswered += 1
+            run.failed("the answer was cut off", of_the_provider=True)
             return most
-        run.unanswered = 0
+        run.provider_failed = False
+        run.answered += 1
         run.seen = [*run.seen, Seen.of(request, usage.all_input)][-REMEMBERED:]
         return self.server.prices.cost(usage)
 

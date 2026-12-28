@@ -185,3 +185,10 @@ Read on 2026-12-27:
 - `FORCE_PROMPT_CACHING_5M` holds Claude Code to writing the cache for five minutes. `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` puts its helpers on one model: [variables](https://code.claude.com/docs/en/env-vars).
 
 Not verified: that OpenRouter obeys the field when Claude Code sends it, and which requests go without it. Nothing was run against a model.
+
+Read on 2026-12-28:
+
+- The OpenRouter account of the comparison's keys allows one provider of the model, and not Anthropic. The same request, sent by hand once each way, was answered 404 with `only` set to `["Anthropic"]`, and 200 with `["google-vertex"]`, with a tool, medium effort and the dated name of the model.
+- A pilot begun with Anthropic got 404 for all 45 of its requests. No model had answered any request of the comparison when the provider was changed, and nothing was spent.
+- For `google-vertex` OpenRouter lists the price it lists for Anthropic, five times from 100,000 input tokens on too: [endpoints](https://openrouter.ai/api/v1/models/anthropic/claude-haiku-5.5/endpoints).
+- The guarantee of Claude Code with Anthropic only, above, therefore does not cover this comparison.
