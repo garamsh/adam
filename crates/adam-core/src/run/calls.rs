@@ -62,7 +62,8 @@ impl Core {
     fn status(&mut self) -> Result<Status, Failed> {
         let now = self.now();
         let halt = self.halt_now().map_err(|error| failed(&error))?;
-        let mut idle = true;
+        let open = self.journal.open_keys().map_err(|error| failed(&error))?;
+        let mut idle = open.is_empty();
         let mut brains = Vec::new();
         for (name, slot) in &self.plugins {
             if slot.wanted.role != Role::Brain {
@@ -98,8 +99,7 @@ impl Core {
                 .map(|(name, slot)| plugin_state(name, slot))
                 .collect(),
             units: units.collect(),
-            // No action is accepted yet.
-            open_actions: Vec::new(),
+            open_actions: open.iter().map(|key| key.as_str().to_owned()).collect(),
             launcher_answers: !self.launcher_watch.hung(now),
         })
     }

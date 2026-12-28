@@ -9,24 +9,32 @@ mod body;
 #[path = "fake_body/voice.rs"]
 mod voice_unit;
 
-use adam_contract::body::v1alpha1::{Route, Spec, event::Data};
-use adam_contract::core::v1alpha1::{ActionContent, End, EndReason, Outcome, UnconfirmedStop};
+use adam_contract::body::v1alpha1::{
+    GetStatusRequest, Route, Spec, body_service_client::BodyServiceClient, event::Data,
+};
+use adam_contract::core::v1alpha1::{
+    ActionContent, BrainActivity, End, EndReason, Outcome, UnconfirmedStop,
+};
 use adam_contract::files::v1alpha1::Values as FilesValues;
 use adam_contract::kind::Package;
 use adam_contract::launcher::v1alpha1::core_to_launcher;
 use adam_contract::plugin::v1alpha1::{
-    ActionReport, ActionsForgotten, AskAction, AskOpen, CancelAction, DeviceOffer, HaltDone,
-    NotStarted, OpenAnswer, OutputPiece, Reach, Refusal, RequestHalt, Role, Running, SendAction,
-    StatePart, StateWrite, UnitReach, Unknown, WithdrawUnit, action_report, action_state,
-    core_to_plugin, halt_to_core, input, late_answer, open_answer, plugin_to_core, state_write,
+    ActionReport, ActionsForgotten, AskAction, AskOpen, BrainReport, CancelAction, DeviceOffer,
+    HaltDone, NotStarted, OpenAnswer, OutputPiece, Reach, Refusal, RequestHalt, Role, Running,
+    SendAction, StatePart, StateWrite, UnitReach, Unknown, WithdrawUnit, action_report,
+    action_state, core_to_plugin, halt_to_core, input, late_answer, open_answer, plugin_to_core,
+    state_write,
 };
 use adam_contract::text::v1alpha1::Say;
 use adam_core::host::{Events, Found};
 use adam_core::journal::events::KeptEvents;
 use body::{Body, Launcher, Plug, hello};
 use bytes::Bytes;
+use hyper_util::rt::TokioIo;
 use prost::Message;
 use std::time::Duration;
+use tokio::net::UnixStream;
+use tonic::transport::{Endpoint, Uri};
 use voice_unit::{check, command_kind, gone, register, routed};
 
 /// A running core, its brain caught up and the unit registered.
@@ -287,6 +295,30 @@ impl Run {
         (told, ask)
     }
 
+    /// Whether the host is told that the body is idle, and the open actions it is told of.
+    async fn idle_and_open(&self) -> (bool, Vec<String>) {
+        let path = self.body.folder.path().join("body.sock");
+        let channel =
+            Endpoint::try_from("http://body")
+                .unwrap()
+                .connect_with_connector(tower::service_fn(move |_: Uri| {
+                    let path = path.clone();
+                    async move {
+                        Ok::<_, std::io::Error>(TokioIo::new(UnixStream::connect(path).await?))
+                    }
+                }))
+                .await
+                .unwrap();
+        let status = BodyServiceClient::new(channel)
+            .get_status(GetStatusRequest {})
+            .await
+            .unwrap()
+            .into_inner()
+            .status
+            .unwrap();
+        (status.idle, status.open_actions)
+    }
+
     fn events(&self) -> Vec<Data> {
         let events = KeptEvents::of(&self.body.folder.path().join("core"));
         let Found::Kept(events) = events.after(0, 1000).unwrap() else {
@@ -301,6 +333,23 @@ fn done() -> End {
         outcome: Outcome::Done.into(),
         ..End::default()
     }
+}
+
+#[tokio::test]
+async fn a_body_with_an_open_action_is_idle_only_after_the_action_ends() {
+    let mut run = start(&routed(0, Reach::InBox)).await;
+    run.brain_says(plugin_to_core::Message::BrainReport(BrainReport {
+        activity: BrainActivity::Idle.into(),
+        message: String::new(),
+    }))
+    .await;
+    let key = run.sent("one").await;
+
+    assert_eq!(run.idle_and_open().await, (false, vec![key.clone()]));
+
+    run.report(&key, action_report::Report::Ended(done())).await;
+    assert_eq!(run.end_of(&key).await, done());
+    assert_eq!(run.idle_and_open().await, (true, Vec::new()));
 }
 
 #[tokio::test]
