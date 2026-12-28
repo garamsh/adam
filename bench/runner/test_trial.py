@@ -11,14 +11,14 @@ def ended(
     reward: float | None = 1,
     *,
     refused: bool = False,
-    unanswered: int = 0,
+    provider_failed: bool = False,
     calls: int = 3,
 ) -> End:
     finished = Finished(agent, 10, reward)
     return end_of(
         finished,
         refused_for_cost=refused,
-        unanswered=unanswered,
+        provider_failed=provider_failed,
         never_answered=False,
         calls=calls,
     )
@@ -29,7 +29,7 @@ def silent(agent: AgentEnd, reward: float | None, calls: int) -> End:
     return end_of(
         Finished(agent, 10, reward),
         refused_for_cost=False,
-        unanswered=1,
+        provider_failed=True,
         never_answered=True,
         calls=calls,
     )
@@ -57,14 +57,33 @@ class EndTest(unittest.TestCase):
         for agent in AgentEnd:
             for reward in (None, 0):
                 with self.subTest(agent=agent, reward=reward):
-                    end = ended(agent, reward, unanswered=1)
+                    end = ended(agent, reward, provider_failed=True)
                     self.assertIs(end, End.MODEL_API_DOWN)
 
+    def test_a_run_never_answered_for_its_own_requests_is_the_agents(self) -> None:
+        cases = {
+            AgentEnd.DONE: End.WRONG,
+            AgentEnd.FAILED: End.CRASH,
+            AgentEnd.TIMED_OUT: End.TIME_LIMIT,
+        }
+        for agent, expected in cases.items():
+            with self.subTest(agent=agent):
+                end = end_of(
+                    Finished(agent, 10, 0),
+                    refused_for_cost=False,
+                    provider_failed=False,
+                    never_answered=True,
+                    calls=0,
+                )
+                self.assertIs(end, expected)
+
     def test_work_that_is_right_stays_right_after_the_providers_errors(self) -> None:
-        self.assertIs(ended(unanswered=2), End.RIGHT)
+        self.assertIs(ended(provider_failed=True), End.RIGHT)
 
     def test_the_cost_limit_is_apart_from_the_providers_errors(self) -> None:
-        self.assertIs(ended(reward=0, refused=True, unanswered=1), End.COST_LIMIT)
+        self.assertIs(
+            ended(reward=0, refused=True, provider_failed=True), End.COST_LIMIT
+        )
 
     def test_a_run_without_a_call_is_not_right(self) -> None:
         self.assertIs(ended(calls=0), End.WRONG)

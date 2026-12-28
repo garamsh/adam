@@ -5,6 +5,7 @@ import signal
 import tempfile
 import threading
 import unittest
+from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
@@ -173,6 +174,18 @@ class UnansweredTest(Fixture):
         assert running.halted is not None
         self.assertIn("no endpoint", running.halted)
 
+    def test_two_wrong_requests_in_a_row_stop_the_runs_too(self) -> None:
+        self.model.reply = lambda _: Reply(status=400, text="bad field")
+        running = self.executor(pilot.PILOT, kinds=MENDS)
+        running.one_at_a_time = True
+
+        running.do(pilot.to_do(running, MENDS))
+
+        ends = self.journal.ends(pilot.PILOT)
+        self.assertEqual([end for end, _ in ends.values()], [End.WRONG] * 2)
+        assert running.halted is not None
+        self.assertIn("bad field", running.halted)
+
     def test_pairs_that_run_together_stop_too(self) -> None:
         self.model.reply = lambda _: Reply(status=529)
         running = self.executor(pilot.PILOT, kinds=MENDS)
@@ -243,6 +256,50 @@ class BlockTest(Fixture):
         for agent in Agent:
             self.assertIn(RunId("mend-00", 1, 2, agent), ends)
         self.assertEqual(len(ends), 242)
+
+    def ends_on_400(self, never_answered: RunId, answered_first: RunId) -> None:
+        """A block in which two runs end on a request the provider calls wrong."""
+        calls: Counter[str] = Counter()
+
+        def reply(request: dict[str, object]) -> Reply:
+            messages = request["messages"]
+            assert isinstance(messages, list)
+            run = str(messages[0]["content"])
+            calls[run] += 1
+            wrong = run == str(never_answered) or (
+                run == str(answered_first) and calls[run] == 2
+            )
+            return Reply(status=400) if wrong else Reply()
+
+        def outcome(job: Job) -> Finished:
+            targets = (never_answered, answered_first)
+            right = job.run_id.run == 1 and job.run_id not in targets
+            return Finished(AgentEnd.DONE, 1, 1 if right else 0)
+
+        self.model.reply = reply
+        executor = self.executor(1, outcome)
+        assert isinstance(executor.trial, FakeTrial)
+        executor.trial = CallsTwice(executor.trial.gate_url, outcome)
+
+        self.block(executor).run()
+
+        ends = self.journal.ends(1)
+        for run in (never_answered, answered_first):
+            self.assertEqual(ends[run][0], End.WRONG)
+        self.assertEqual({run.try_number for run in ends}, {1})
+        self.assertEqual(len(ends), 240)
+
+    def test_a_run_of_adam_that_ends_on_400_is_not_run_again(self) -> None:
+        self.ends_on_400(
+            RunId("mend-00", 1, 1, Agent.ADAM),
+            RunId("mend-01", 1, 1, Agent.CLAUDE_CODE),
+        )
+
+    def test_a_run_of_claude_code_that_ends_on_400_is_not_run_again(self) -> None:
+        self.ends_on_400(
+            RunId("mend-00", 1, 1, Agent.CLAUDE_CODE),
+            RunId("mend-01", 1, 1, Agent.ADAM),
+        )
 
     def test_a_budget_that_cannot_take_a_pair_stops_before_it(self) -> None:
         executor = self.executor(1, total=Usd(0.05))

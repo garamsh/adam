@@ -137,7 +137,7 @@ class Executor:
             end = end_of(
                 finished,
                 refused_for_cost=seen.refused_for_cost,
-                unanswered=seen.unanswered,
+                provider_failed=seen.provider_failed,
                 never_answered=seen.never_answered,
                 calls=spent.calls,
             )
@@ -145,7 +145,7 @@ class Executor:
             explain.update(finished.explain)
         if seen.never_answered:
             explain[NEVER_ANSWERED] = True
-        if seen.unanswered or seen.never_answered:
+        if seen.provider_failed or seen.never_answered:
             explain["provider_said"] = seen.said
         if cut:
             # The place cut it, whatever it looks like: it is run again, and what it
@@ -223,7 +223,7 @@ class Executor:
                 end = end_of(
                     finished,
                     refused_for_cost=False,
-                    unanswered=0,
+                    provider_failed=False,
                     never_answered=False,
                     calls=calls,
                 )

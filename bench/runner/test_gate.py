@@ -30,6 +30,11 @@ def always(reply: Reply) -> Callable[[dict[str, object]], Reply]:
     return lambda _: reply
 
 
+def in_turn(*replies: Reply) -> Callable[[dict[str, object]], Reply]:
+    left = iter(replies)
+    return lambda _: next(left)
+
+
 def reply_of(status: int) -> Callable[[dict[str, object]], Reply]:
     return always(Reply(status=status))
 
@@ -131,7 +136,7 @@ class GateTest(unittest.TestCase):
         token = self.gate.open(RUN, DOLLAR)
         self.call(token, stream=True)
         self.assertGreater(self.ledger.spent(RUN).cost_usd, 500 / 1_000_000)
-        self.assertEqual(self.gate.close(token).unanswered, 1)
+        self.assertTrue(self.gate.close(token).provider_failed)
 
     def test_closing_a_run_waits_for_the_call_still_on_its_way(self) -> None:
         def slow(_: dict[str, object]) -> Reply:
@@ -255,13 +260,17 @@ class GateTest(unittest.TestCase):
         self.assertNotIn("a-secret-key", str(refused.exception))
         self.assertEqual(self.model.requests, [])
 
-    def test_a_refusal_counts_as_a_call_the_api_did_not_answer(self) -> None:
-        for status, counted in ((400, 1), (401, 1), (402, 1), (404, 1), (413, 0)):
+    def test_tells_the_providers_errors_from_a_wrong_request(self) -> None:
+        cases = {status: False for status in (400, 413, 418, 422)}
+        cases |= {status: True for status in (401, 402, 403, 404, 408, 429, 500, 529)}
+        for status, of_the_provider in cases.items():
             with self.subTest(status=status):
                 self.start(reply_of(status))
                 token = self.gate.open(RUN, DOLLAR)
                 self.call(token)
-                self.assertEqual(self.gate.close(token).unanswered, counted)
+                seen = self.gate.close(token)
+                self.assertEqual(seen.provider_failed, of_the_provider)
+                self.assertTrue(seen.never_answered)
 
     def test_keeps_what_the_provider_said_while_the_model_never_answered(self) -> None:
         cases = {
@@ -278,27 +287,35 @@ class GateTest(unittest.TestCase):
                 self.call(token, stream=True)
                 seen = self.gate.close(token)
                 self.assertTrue(seen.never_answered)
-                self.assertEqual((seen.answered, seen.unanswered), (0, 1))
+                self.assertEqual((seen.answered, seen.provider_failed), (0, True))
                 self.assertIn(said, seen.said)
                 self.assertNotIn("a-secret-key", seen.said)
 
-    def test_an_answer_ends_the_count_of_errors_before_it(self) -> None:
-        replies = iter([Reply(status=529), Reply(), Reply(status=429)])
-        self.start(lambda _: next(replies))
-        token = self.gate.open(RUN, DOLLAR)
-        for unanswered in (1, 0, 1):
-            self.call(token)
-            self.assertEqual(self.gate.runs[token].unanswered, unanswered)
-        seen = self.gate.close(token)
-        self.assertFalse(seen.never_answered)
-        self.assertEqual((seen.answered, seen.errors), (1, 2))
+    def test_the_last_error_since_the_last_answer_decides(self) -> None:
+        cases = {
+            "the request after the provider": ([529, 400], False),
+            "the provider after the request": ([400, 529], True),
+            "an answer in between": ([529, 200], False),
+            "the provider after an answer": ([400, 200, 429], True),
+        }
+        for name, (statuses, of_the_provider) in cases.items():
+            with self.subTest(name):
+                self.start(in_turn(*(Reply(status=status) for status in statuses)))
+                token = self.gate.open(RUN, DOLLAR)
+                for _ in statuses:
+                    self.call(token)
+                seen = self.gate.close(token)
+                self.assertEqual(seen.provider_failed, of_the_provider)
+                self.assertEqual(seen.never_answered, 200 not in statuses)
 
-    def test_a_request_too_large_is_the_agents_own_error(self) -> None:
-        self.start(lambda _: Reply(status=413))
+    def test_a_request_the_gate_refuses_is_the_agents_own_error(self) -> None:
+        self.start(reply_of(529))
         token = self.gate.open(RUN, DOLLAR)
         self.call(token)
+        self.call(token, speed="fast")
         seen = self.gate.close(token)
-        self.assertEqual((seen.unanswered, seen.never_answered), (0, True))
+        self.assertEqual((seen.provider_failed, seen.never_answered), (False, True))
+        self.assertIn("the gate refused", seen.said)
 
     def test_a_call_dropped_without_an_answer_costs_its_most(self) -> None:
         self.start(lambda _: Reply(dropped=True))
@@ -324,7 +341,7 @@ class GateTest(unittest.TestCase):
         token = self.gate.open(RUN, DOLLAR)
         self.assertEqual(self.call(token)[0], 503)
         self.assertEqual(self.ledger.total(), 0)
-        self.assertEqual(self.gate.close(token).unanswered, 1)
+        self.assertTrue(self.gate.close(token).provider_failed)
 
     def test_an_address_of_no_run_is_refused(self) -> None:
         self.start()

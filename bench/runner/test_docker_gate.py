@@ -273,7 +273,7 @@ class DockerGateTest(unittest.TestCase):
             inspected = docker("inspect", gate.container)
 
         self.assertTrue(said.startswith("200 "), said)
-        self.assertEqual((spent.calls, seen.unanswered), (1, 0))
+        self.assertEqual((spent.calls, seen.provider_failed), (1, False))
         self.assertAlmostEqual(spent.cost_usd, (100 * 0.1 + 10 * 0.5) / 1_000_000)
         self.assertNotIn(KEY, inspected)
         self.assertNotIn(KEY, said)

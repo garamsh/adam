@@ -323,7 +323,7 @@ class DockerGate:
             RunName(str(answer["run"])),
             Usd(float(str(answer["limit_usd"]))),
             refused_for_cost=bool(answer["refused_for_cost"]),
-            unanswered=int(str(answer["unanswered"])),
+            provider_failed=answer["provider_failed"] is True,
             answered=int(str(answer["answered"])),
             errors=int(str(answer["errors"])),
             said=str(answer["said"]),
