@@ -732,6 +732,15 @@ impl Journal {
         Ok(open)
     }
 
+    /// The keys of the open actions.
+    pub fn open_keys(&mut self) -> Result<Vec<RepeatKey>, JournalError> {
+        let tx = self.db.transaction()?;
+        Ok(Action::select(&tx, "phase = ?1", [OPEN])?
+            .into_iter()
+            .map(|action| action.key)
+            .collect())
+    }
+
     /// The units that have an open action.
     pub fn units_with_open(&mut self) -> Result<BTreeSet<String>, JournalError> {
         let tx = self.db.transaction()?;
