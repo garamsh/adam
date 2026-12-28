@@ -86,7 +86,9 @@ This rests on nothing the model can ask for reading the brain's process or its f
 - when a brain plugin has a tool of its own that runs commands or reads files. Claude Code and Codex are such engines, and [no API key is in their computer](plugins.md#engines-that-act-by-themselves);
 - when any device, of this body or another, can act outside a box on the machine the brain runs on: by commands or files, by a screen with a keyboard or pointer, or by a browser. A person's own PC with the brain on it is such a case.
 
-The launcher refuses such a device and a brain with a key on one machine: it checks when a body starts and when a device is added.
+The launcher refuses such a device and a brain with a key on one machine: it checks when a body starts and when a device is added. The device counts for as long as the core has it registered, [also while no launcher runs](plugins.md#the-launcher-on-linux).
+
+What a device outside a box has started and left running does not count: neither the core nor the launcher can see all of it, and neither ends it when the device or the core goes. Its open actions are [asked for](core.md#open-actions-after-a-loss) when the device registers again, and are `uncertain` when it is refused then and stays away too long. Before a person starts a brain with a key on a machine where such a device was, they end what it left there.
 
 The cluster bots that work by commands move to Adam in [step 5](order.md#the-steps), the others in step 11. The present engines get their key at the gateway, so the way a cluster swaps a model's key in there stays until the last bot on such an engine has moved, and is removed then. sluice's other work stays: allowed hosts, records, the door of the computer, [write tokens](#a-yes-for-a-write-token), and keys that are not a model's.
 
@@ -142,7 +144,7 @@ sluice cannot count use inside a tunnel, so the brain [reports it](#the-key-of-a
 - Where a person's key rests on a PC before the launcher gives it to the brain, so that no box can read it: [step 2](order.md#the-steps).
 - Who stops a brain that is over the limit on use the host set, since sluice sees no use in a tunnel: [step 2](order.md#the-steps).
 - How the launcher learns of the devices of another body on its machine: [step 2](order.md#the-steps). For those of its own body, a registration says where the unit acts, the spec can say it too, and the core asks the launcher with the wider of the two before it answers the registration.
-- How a brain calls a model API on a machine where a device acts outside a box: before the first such device is attached.
+- How a brain calls a model API on a machine where a device acts outside a box, and whether a brain with a key is refused for what such a device left running: before the first such device is attached.
 - Whether plugin containers in a cluster are isolated from each other: the tests of [step 3](order.md#the-steps).
 - How a device that speaks UDP or is found on a local network is reached: settled when the first phone or robot needs it, after v0.1.0.
 - The work sluice needs is in [steps 2, 3, 6 and 12](order.md#the-steps).

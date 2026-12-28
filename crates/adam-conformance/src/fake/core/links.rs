@@ -39,7 +39,7 @@ pub enum Msg {
     /// A connection to the launcher is there.
     LauncherUp(mpsc::UnboundedSender<ToLauncher>),
     /// The launcher said something.
-    Launcher(LauncherToCore),
+    Launcher(LauncherToCore, Vec<OwnedFd>),
     /// The connection to the launcher is gone.
     LauncherDown,
     /// A caller of the Body contract.
@@ -179,8 +179,8 @@ async fn talk(
                 descriptors::send(socket, &next.message, &files).await?;
             }
             message = reader.receive(socket) => {
-                let Some(message) = message? else { return Ok(()) };
-                let _ = core.send(Msg::Launcher(message.0));
+                let Some((message, files)) = message? else { return Ok(()) };
+                let _ = core.send(Msg::Launcher(message, files));
             }
         }
     }

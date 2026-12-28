@@ -13,8 +13,8 @@ import (
 // given of it, whether a brain that holds a key runs, and whether a unit acts here outside a box. The
 // last two cannot be at once.
 //
-// Each of those is a lock that many may hold. That of a brain is held by its box, which outlives the launcher;
-// that of a unit by the launcher, which the core tells of its units again.
+// Each of those is a lock that many may hold, and none is held by a launcher, which may be gone while
+// they count: that of a brain is held by its box, that of a unit by the core that has it.
 type machine struct {
 	folder string
 }
@@ -50,7 +50,7 @@ func (m machine) hold(own, other string, refused error) (*os.File, error) {
 
 // release gives a lock up at once, and closes its file. Closing alone leaves the lock held while a
 // process that is being started has the file too, until it becomes its program. A lock that a box
-// is given is closed only, as it is the box's too.
+// or the core was given is closed only, as it is theirs too.
 func release(f *os.File) error {
 	return errors.Join(unix.Flock(int(f.Fd()), unix.LOCK_UN), f.Close())
 }
