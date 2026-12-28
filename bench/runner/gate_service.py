@@ -12,6 +12,7 @@ import os
 import socket
 import ssl
 import sys
+from collections.abc import Mapping
 
 from runner import RunnerError, listeners
 from runner.gate import Gate, Token, Upstream
@@ -43,8 +44,12 @@ class Counted:
             return Limit(str(answer["refused"]))
         return int(str(answer["call"]))
 
-    def settle(self, run: RunName, call: int, cost_usd: Usd) -> None:
-        self.wire.ask(do="settle", run=run, call=call, cost_usd=cost_usd)
+    def settle(
+        self, run: RunName, call: int, cost_usd: Usd, heard: Mapping[str, object]
+    ) -> None:
+        self.wire.ask(
+            do="settle", run=run, call=call, cost_usd=cost_usd, heard=dict(heard)
+        )
 
 
 def tls_context(pem: str) -> ssl.SSLContext:

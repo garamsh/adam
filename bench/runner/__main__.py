@@ -7,8 +7,9 @@ images   builds the images of the tasks of --tasks, so that the runs find them b
 
 The gate runs in a container of its own, which has no file or folder of the host. The
 model's key is read from --key-file and goes to the gate over its input. The pilot's
-money is counted in one ledger of this user, and a pilot that has begun is continued
-only with the --out it began with. Before any run the gate asks the model's API about
+money is counted in one ledger of this user, whatever --out it is given: the limit of
+all runs holds over all of them, and a run's cost and limit count the calls of its own
+--out alone. Before any run the gate asks the model's API about
 the key, and then the model one very small question as the agents ask it, through the
 gate and counted in the ledger: nothing begins unless both are answered. A runner stops
 when the model has answered none of two runs in a row.
@@ -56,9 +57,9 @@ BENCH = Path(__file__).resolve().parent.parent
 KEY = "OPENROUTER_API_KEY"
 UPSTREAM = "https://openrouter.ai/api"
 LONG_LIMIT = Usd(2.0)
-# Not under --out: a second --out would begin the pilot's limit anew.
 # "Try again later", as sysexits.h has it.
 PUT_OFF = 75
+# Not under --out: a second --out would begin the pilot's limit anew.
 PILOT_LEDGER = Path.home() / ".local" / "state" / "adam-bench" / "pilot-ledger.jsonl"
 
 
@@ -205,20 +206,6 @@ def held_by(command: str | None) -> Callable[[], bool]:
     return lambda: subprocess.run(command, shell=True, check=False).returncode == 0
 
 
-def keep_to_first_out(out: Path, ledger: Path) -> None:
-    """Under another --out the runs would take the money of the first for their own."""
-    kept = ledger.with_name("pilot-out")
-    now = str(out.resolve())
-    first = kept.read_text(encoding="utf-8").strip() if kept.exists() else now
-    if first != now:
-        raise RunnerError(
-            f"the pilot was begun with --out {first}. Its runs and their records are "
-            "there, and under another --out the money already spent would be counted "
-            f"to them a second time. Continue it with --out {first}"
-        )
-    kept.write_text(now + "\n", encoding="utf-8")
-
-
 def run_pilot(arguments: argparse.Namespace) -> bool:
     kinds = kinds_in(arguments.tasks)
     tasks = tasks_of(arguments.tasks, kinds, pilot.RUN_LIMIT, pilot.LONG_RUN_LIMIT)
@@ -230,7 +217,6 @@ def run_pilot(arguments: argparse.Namespace) -> bool:
         versions[Agent.ADAM] = arguments.adam_version
     stage = Stage(pilot.PILOT, tasks, versions, HAIKU_5_5.model)
     with gate_of(arguments, PILOT_LEDGER, pilot.TOTAL_LIMIT) as gate:
-        keep_to_first_out(arguments.out, PILOT_LEDGER)
         running = executor(arguments, stage, gate, arguments.claude_code)
         pairs_left = pilot.to_do(running, kinds)
         if pairs_left:

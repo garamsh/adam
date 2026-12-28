@@ -13,9 +13,10 @@ import secrets
 import socket
 import ssl
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from http.client import HTTPException, HTTPResponse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import NewType
@@ -45,6 +46,8 @@ NOT_BEGUN = (503, 529)
 OF_THE_PROVIDER = (401, 402, 403, 404, 408, 429)
 # How much of what the provider said of an error is kept.
 SAID_WITHIN = 500
+# The most that is kept of the word an answer ended with.
+STOP_WITHIN = 40
 # How long the check of the key waits.
 CHECK_TIMEOUT = 30
 
@@ -222,6 +225,13 @@ def never_sent(error: BaseException) -> bool:
     )
 
 
+def stop_reason(event: dict[str, object]) -> str | None:
+    """The word the answer ended with, where this part of it says one."""
+    delta = event.get("delta")
+    said = (delta if isinstance(delta, dict) else event).get("stop_reason")
+    return said[:STOP_WITHIN] if isinstance(said, str) else None
+
+
 def reported_usage(event: dict[str, object]) -> object:
     message = event.get("message")
     if isinstance(message, dict):
@@ -288,12 +298,22 @@ class Handler(BaseHTTPRequestHandler):
             return
         # Until the answer says otherwise, the call has cost all that was reserved.
         cost = most
+        # What is kept of the answer beside its cost, to tell afterwards how it went.
+        heard: dict[str, object] = {}
+        began = time.monotonic()
         try:
-            cost = self.forward(run, request, most)
+            cost = self.forward(run, request, most, heard)
         finally:
-            gate.ledger.settle(run.run, call, cost)
+            heard["seconds"] = round(time.monotonic() - began, 3)
+            gate.ledger.settle(run.run, call, cost, heard)
 
-    def forward(self, run: RunGate, request: dict[str, object], most: Usd) -> Usd:
+    def forward(
+        self,
+        run: RunGate,
+        request: dict[str, object],
+        most: Usd,
+        heard: dict[str, object],
+    ) -> Usd:
         upstream = self.server.upstream
         headers = {
             name: self.headers[name] for name in PASSED_ON if name in self.headers
@@ -309,6 +329,7 @@ class Handler(BaseHTTPRequestHandler):
             # A refused request is not billed. A server that failed on the way may
             # have had the model's work done and billed.
             free = error.code < 500 or error.code in NOT_BEGUN
+            heard["status"] = error.code
             with error:
                 body = error.read()
                 said = upstream.hidden(body)[:SAID_WITHIN].decode(errors="replace")
@@ -324,7 +345,7 @@ class Handler(BaseHTTPRequestHandler):
             self.refuse(502, "api_error", "the model's API did not answer")
             return NOTHING if never_sent(error) else most
         with answer:
-            usage = self.copy(answer)
+            usage = self.copy(answer, heard)
         if usage is None:
             run.failed("the answer was cut off", of_the_provider=True)
             return most
@@ -333,7 +354,7 @@ class Handler(BaseHTTPRequestHandler):
         run.seen = [*run.seen, Seen.of(request, usage.all_input)][-REMEMBERED:]
         return self.server.prices.cost(usage)
 
-    def copy(self, answer: HTTPResponse) -> Usage | None:
+    def copy(self, answer: HTTPResponse, heard: dict[str, object]) -> Usage | None:
         """Passes the answer on and returns its usage, or None when it was cut off.
 
         The answer is read to its end also when the agent has gone away, as after a
@@ -353,6 +374,9 @@ class Handler(BaseHTTPRequestHandler):
                 complete = True
             for chunk, event in parts:
                 if event is not None:
+                    stop = stop_reason(event)
+                    if stop is not None:
+                        heard["stop"] = stop
                     reported = reported_usage(event)
                     if isinstance(reported, dict):
                         usage = usage.updated(reported)
@@ -364,8 +388,11 @@ class Handler(BaseHTTPRequestHandler):
                     except OSError:
                         listening = False
         except (OSError, HTTPException, ValueError, RunnerError):
-            return None
-        return usage if complete and usage.all_input else None
+            complete = False
+        # Of a cut answer too: as far as it came.
+        whole = complete and bool(usage.all_input)
+        heard.update(usage=asdict(usage), whole=whole, agent_left=not listening)
+        return usage if whole else None
 
     def answer(self, status: int, kind: str, body: bytes) -> None:
         """No length is sent: the agent has the answer whole when the connection

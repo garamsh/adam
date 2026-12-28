@@ -9,7 +9,7 @@ from typing import Protocol
 
 from judge.records import Agent, End, RunId
 from runner.gate import RunGate, Token
-from runner.journal import NEVER_ANSWERED, Journal, Record, run_name
+from runner.journal import NEVER_ANSWERED, Journal, Record
 from runner.ledger import RunName, Spending
 from runner.prices import NOTHING, Usd
 from runner.trial import AgentEnd, ComputerFailed, Finished, Job, Trial, end_of
@@ -106,7 +106,7 @@ class Executor:
         stage = self.stage
         task = stage.tasks[run_id.task]
         version = stage.versions[run_id.agent]
-        name = run_name(stage.comparison, run_id)
+        name = self.journal.name(stage.comparison, run_id)
         held = self.journal.ungraded(stage.comparison).get(run_id)
         if held:
             # The agent is done: only the test is run, and the model is not called.
@@ -212,7 +212,7 @@ class Executor:
             except Exception:
                 reward = None
             if reward is not None:
-                name = run_name(self.stage.comparison, job.run_id)
+                name = self.journal.name(self.stage.comparison, job.run_id)
                 calls = self.gate.ledger.spent(name).calls
                 finished = Finished(AgentEnd.DONE, seconds, reward)
                 # The agent was done before: nothing of the gate bears on it now.
@@ -225,7 +225,9 @@ class Executor:
     def record(
         self, job: Job, end: End, seconds: float, explain: Mapping[str, object]
     ) -> None:
-        spent = self.gate.ledger.spent(run_name(self.stage.comparison, job.run_id))
+        spent = self.gate.ledger.spent(
+            self.journal.name(self.stage.comparison, job.run_id)
+        )
         self.journal.record(
             Record(
                 self.stage.comparison,
@@ -249,7 +251,9 @@ class Executor:
         with self.lock:
             # What running pairs have spent is in the total and in their limits.
             twice = sum(
-                self.gate.ledger.spent(run_name(self.stage.comparison, run)).cost_usd
+                self.gate.ledger.spent(
+                    self.journal.name(self.stage.comparison, run)
+                ).cost_usd
                 for running, _ in self.held.values()
                 for run in running
             )
