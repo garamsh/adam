@@ -15,7 +15,7 @@ import sys
 
 from runner import RunnerError, listeners
 from runner.gate import Gate, Token, Upstream
-from runner.ledger import RunName
+from runner.ledger import Limit, RunName
 from runner.prices import HAIKU_5_5, Usd
 from runner.wire import Message, Wire, read_line, write_line
 
@@ -31,15 +31,17 @@ class Counted:
 
     def reserve(
         self, run: RunName, most: Usd, run_limit: Usd, total_limit: Usd
-    ) -> int | None:
-        call = self.wire.ask(
+    ) -> int | Limit:
+        answer = self.wire.ask(
             do="reserve",
             run=run,
             most_usd=most,
             run_limit_usd=run_limit,
             total_limit_usd=total_limit,
-        )["call"]
-        return None if call is None else int(str(call))
+        )
+        if "refused" in answer:
+            return Limit(str(answer["refused"]))
+        return int(str(answer["call"]))
 
     def settle(self, run: RunName, call: int, cost_usd: Usd) -> None:
         self.wire.ask(do="settle", run=run, call=call, cost_usd=cost_usd)
@@ -67,6 +69,7 @@ def answer(gate: Gate[Counted], asked: Message) -> Message:
                 "run": seen.run,
                 "limit_usd": seen.limit_usd,
                 "refused_for_cost": seen.refused_for_cost,
+                "refused_for_budget": seen.refused_for_budget,
                 "provider_failed": seen.provider_failed,
                 "answered": seen.answered,
                 "errors": seen.errors,

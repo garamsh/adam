@@ -153,18 +153,31 @@ class GateTest(unittest.TestCase):
         self.assertAlmostEqual(self.ledger.spent(RUN).cost_usd, 15 / 1_000_000)
         calling.join()
 
-    def test_stops_before_the_limit_and_says_so(self) -> None:
+    def test_stops_after_the_call_that_reaches_the_limit_and_says_so(self) -> None:
         self.start()
-        token = self.gate.open(RUN, TINY)
+        # Below what is reserved for a call, and below what the call costs.
+        token = self.gate.open(RUN, Usd(0.00001))
+        self.assertEqual(self.call(token)[0], 200)
         status, body = self.call(token)
         self.assertEqual(status, 400)
         self.assertIn("cost limit", body)
-        self.assertEqual(self.model.requests, [])
-        self.assertTrue(self.gate.close(token).refused_for_cost)
+        self.assertEqual(len(self.model.requests), 1)
+        seen = self.gate.close(token)
+        self.assertEqual(
+            (seen.refused_for_cost, seen.refused_for_budget), (True, False)
+        )
 
     def test_holds_the_limit_of_all_runs(self) -> None:
         self.start(total_limit=TINY)
-        self.assertEqual(self.call(self.gate.open(RUN, DOLLAR))[0], 400)
+        token = self.gate.open(RUN, DOLLAR)
+        status, body = self.call(token)
+        self.assertEqual(status, 400)
+        self.assertIn("budget", body)
+        self.assertEqual(self.model.requests, [])
+        seen = self.gate.close(token)
+        self.assertEqual(
+            (seen.refused_for_cost, seen.refused_for_budget), (False, True)
+        )
 
     def test_the_one_model_and_provider_stand_in_place_of_any_asked(self) -> None:
         self.start()

@@ -17,7 +17,7 @@ from runner import __main__ as main
 from runner.execute import Executor, Task
 from runner.fake_model import FakeModel, Reply
 from runner.gate import Gate, Upstream
-from runner.ledger import Ledger, RunName
+from runner.ledger import Ledger, Limit, RunName
 from runner.prices import HAIKU_5_5, Usd
 
 
@@ -60,11 +60,11 @@ class MainTest(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.folder = Path(self.temporary.name)
 
-    def pilot(self, out: str) -> int | None:
+    def pilot(self, out: str) -> int | Limit:
         """A pilot that reserves 1.5 dollars for one call, and no more."""
         words = ["pilot", "--out", str(self.folder / out), "--key-file", "k"]
         words += ["--claude-code", "1.0.0"]
-        calls: list[int | None] = []
+        calls: list[int | Limit] = []
 
         def reserving(running: Executor, _: object) -> list[object]:
             gate = running.gate
@@ -139,8 +139,8 @@ class MainTest(unittest.TestCase):
         first = self.pilot("first")
         again = self.pilot("first")
 
-        self.assertIsNotNone(first)
-        self.assertIsNone(again)
+        self.assertIsInstance(first, int)
+        self.assertIs(again, Limit.TOTAL)
 
     def test_a_begun_pilot_is_continued_only_with_its_first_out(self) -> None:
         self.pilot("first")

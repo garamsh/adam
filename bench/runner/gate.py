@@ -1,9 +1,9 @@
 """The gate: the only way from an agent to the model, and where the limits are held.
 
 Each run gets its own address. The gate takes only the comparison's model, adds the
-provider limit, refuses a call that could pass the run's limit or that of all runs,
-passes the answer on as it comes, and counts its cost. The key stays here: nothing
-that goes to an agent holds it.
+provider limit, refuses a call of a run that has spent its limit and a call that could
+pass the limit of all runs, passes the answer on as it comes, and counts its cost.
+The key stays here: nothing that goes to an agent holds it.
 """
 
 import contextlib
@@ -25,7 +25,7 @@ from urllib.request import Request, urlopen
 from runner import RunnerError
 from runner.allowed import Refused, check
 from runner.bound import Seen, input_bound
-from runner.ledger import Counting, RunName
+from runner.ledger import Counting, Limit, RunName
 from runner.prices import EFFORT, NOTHING, PROVIDER, Prices, Usage, Usd
 
 # What an agent's address carries to say which run it is.
@@ -55,7 +55,10 @@ class RunGate:
 
     run: RunName
     limit_usd: Usd
+    # A call was refused because the run had spent its limit, or because the budget
+    # of all runs could not take it, which is not the agent's doing.
     refused_for_cost: bool = False
+    refused_for_budget: bool = False
     # Whether the last error since the last answered call was of the provider's side.
     provider_failed: bool = False
     # Calls that were answered, and calls that ended in an error of any kind.
@@ -275,9 +278,13 @@ class Handler(BaseHTTPRequestHandler):
         output = int(str(request["max_tokens"]))
         most = gate.prices.most(bound, output, hour=False)
         call = gate.ledger.reserve(run.run, most, run.limit_usd, gate.total_limit_usd)
-        if call is None:
+        if call is Limit.RUN:
             run.refused_for_cost = True
             self.refuse(400, "invalid_request_error", "the cost limit is reached")
+            return
+        if call is Limit.TOTAL:
+            run.refused_for_budget = True
+            self.refuse(400, "invalid_request_error", "the budget of all runs is spent")
             return
         # Until the answer says otherwise, the call has cost all that was reserved.
         cost = most

@@ -352,6 +352,16 @@ class BudgetTest(Fixture):
         self.assertEqual(self.journal.ends(1), {})
         self.assertEqual(self.model.requests, [])
 
+    def test_a_run_that_the_budget_cuts_is_of_the_place(self) -> None:
+        executor = self.executor(1, ends_as(Finished(AgentEnd.FAILED, 1, 0)), Usd(0))
+        run = pair("mend-00")[0]
+
+        executor.run(run)
+
+        end, _ = self.journal.ends(1)[run]
+        self.assertEqual(end, End.COMPUTER_FAILED)
+        self.assertIn("budget of all runs", self.journal.records.read_text())
+
     def test_no_run_begins_while_the_machine_is_wanted(self) -> None:
         executor = self.executor(1)
         executor.held_back = lambda: True

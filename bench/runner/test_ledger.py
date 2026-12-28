@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from runner import RunnerError
-from runner.ledger import Ledger, RunName, Spent
+from runner.ledger import Ledger, Limit, RunName, Spent
 from runner.prices import Usd
 
 A, B = RunName("a"), RunName("b")
@@ -27,20 +27,37 @@ class LedgerTest(unittest.TestCase):
     def test_a_settled_call_counts_its_cost(self) -> None:
         ledger = self.open()
         call = ledger.reserve(A, Usd(0.5), ONE, ONE)
-        assert call is not None
+        assert isinstance(call, int)
         ledger.settle(A, call, COST)
         self.assertEqual(ledger.spent(A), Spent(COST, 1))
 
-    def test_refuses_a_call_that_could_pass_the_limit_of_the_run(self) -> None:
+    def spend(self, ledger: Ledger, cost: Usd) -> None:
+        call = ledger.reserve(A, cost, ONE, TEN)
+        assert isinstance(call, int)
+        ledger.settle(A, call, cost)
+
+    def test_a_reservation_past_the_limit_of_the_run_does_not_cut_it(self) -> None:
         ledger = self.open()
-        ledger.reserve(A, MOST, ONE, TEN)
-        self.assertIsNone(ledger.reserve(A, MOST, ONE, TEN))
-        self.assertIsNotNone(ledger.reserve(B, MOST, ONE, TEN))
+        self.spend(ledger, Usd(0.02))
+        call = ledger.reserve(A, Usd(0.18), Usd(0.20), TEN)
+        self.assertIsInstance(call, int)
+        # Nor does one that is still on its way.
+        self.assertIsInstance(ledger.reserve(A, Usd(0.18), Usd(0.20), TEN), int)
+
+    def test_a_run_that_has_spent_its_limit_is_refused(self) -> None:
+        ledger = self.open()
+        self.spend(ledger, COST)
+        self.spend(ledger, MOST)
+        self.assertIsInstance(ledger.reserve(A, COST, ONE, TEN), int)
+        self.spend(ledger, Usd(QUARTER + COST))
+        self.assertIs(ledger.reserve(A, COST, Usd(COST + MOST), TEN), Limit.RUN)
+        self.assertIsInstance(ledger.reserve(B, COST, ONE, TEN), int)
 
     def test_refuses_a_call_that_could_pass_the_limit_of_all_runs(self) -> None:
         ledger = self.open()
         ledger.reserve(A, MOST, ONE, ONE)
-        self.assertIsNone(ledger.reserve(B, MOST, ONE, ONE))
+        self.assertIs(ledger.reserve(B, MOST, ONE, ONE), Limit.TOTAL)
+        self.assertIs(ledger.reserve(A, MOST, ONE, ONE), Limit.TOTAL)
 
     def test_a_call_never_settled_stays_counted_after_a_restart(self) -> None:
         first = self.open()
