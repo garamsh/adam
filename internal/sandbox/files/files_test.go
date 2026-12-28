@@ -168,7 +168,10 @@ func TestFiles_PassNoLinkThatIsMadeWhileTheyWork(t *testing.T) {
 		}
 	}()
 	inside, refused := 0, 0
-	for n := range 3000 {
+	// Past its 3000 reads it goes on until both cases were met: a busy machine can give the command
+	// the other half of every turn for longer than that.
+	until := time.Now().Add(time.Minute)
+	for n := 0; (n < 3000 || inside == 0 || refused == 0) && time.Now().Before(until); n++ {
 		end, err := d.Read(&filesv1alpha1.Read{Path: "at/f"})
 		if err == nil {
 			require.Equal(t, "inside", string(end.GetContent()))
