@@ -18,6 +18,19 @@ def plain(value: object) -> object:
     return value
 
 
+def message(value: object) -> object:
+    """A message as the model reads it, however its one text was written.
+
+    Claude Code sends its newest message as a list of one text block, so as to mark
+    it for the cache, and as a plain string from then on.
+    """
+    match plain(value):
+        case {"content": [{"type": "text", "text": text, **rest}], **said} if not rest:
+            return {**said, "content": text}
+        case other:
+            return other
+
+
 def size(value: object) -> int:
     return len(json.dumps(value, ensure_ascii=False).encode())
 
@@ -41,7 +54,7 @@ def split(request: dict[str, object]) -> tuple[str, tuple[str, ...]]:
     frame = [plain(request.get(name)) for name in ("system", "tools")]
     messages = request.get("messages")
     listed = messages if isinstance(messages, list) else []
-    return json.dumps(frame), tuple(json.dumps(plain(item)) for item in listed)
+    return json.dumps(frame), tuple(json.dumps(message(item)) for item in listed)
 
 
 def input_bound(request: dict[str, object], seen: list[Seen]) -> int:
