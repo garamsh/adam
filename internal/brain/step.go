@@ -156,6 +156,13 @@ func (s *service) takeIn(ctx context.Context) error {
 	if s.state.Task == nil && !stopped && slices.ContainsFunc(r.Notes, func(n noteEntry) bool { return n.Input != 0 }) {
 		r.Begin = s.begin()
 	}
+	// The core forgets an input with the record that holds it, so an idle brain says first that it
+	// has work: between the two, the body would be idle.
+	if len(held) > 0 && s.activity == corev1.BrainActivity_BRAIN_ACTIVITY_IDLE {
+		if err := s.report(corev1.BrainActivity_BRAIN_ACTIVITY_WORKING, ""); err != nil {
+			return err
+		}
+	}
 	if err := s.write(ctx, r, held, settled); err != nil {
 		return err
 	}

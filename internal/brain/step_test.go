@@ -184,6 +184,31 @@ func TestServiceRunDropsALastRecordThatIsCutOff(t *testing.T) {
 	assert.Equal(t, []string{"hello to you"}, w.texts())
 }
 
+// The core forgets an input with the record that holds it. From then on only the brain's report
+// says that the body is not idle.
+func TestServiceRunReportsWorkingBeforeItWritesAnInputDown(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	var reported []string
+	// Each input gets a hook of its own: the second one finds an idle brain after a task.
+	look := hook{
+		match: func(_ []byte, inputs []uint64) bool { return len(inputs) > 0 },
+		run: func() {
+			reported = append(reported, w.reports[len(w.reports)-1].GetActivity().String())
+		},
+	}
+	w.onStored = append(w.onStored, look)
+	w.say("hello")
+	w.run(newModel(text("hello to you")), settings(), w.saidTimes(1))
+	w.do(func() {
+		w.onStored = append(w.onStored, look)
+		w.say("again")
+	})
+	w.run(newModel(text("once more")), settings(), w.saidTimes(2))
+
+	assert.Equal(t, []string{"BRAIN_ACTIVITY_WORKING", "BRAIN_ACTIVITY_WORKING"}, reported)
+}
+
 func TestServiceRunStopsAfterFiveDeathsAtOneRecord(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
