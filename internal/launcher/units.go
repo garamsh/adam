@@ -46,7 +46,7 @@ func (l *service) ForgetUnits() {
 func (l *service) forgetUnit(unit string) {
 	if held := l.units[unit]; held != nil {
 		// Nothing was written to it, so there is nothing that closing could fail to keep.
-		_ = held.Close()
+		_ = release(held)
 		delete(l.units, unit)
 	}
 }
