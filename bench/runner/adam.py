@@ -34,6 +34,7 @@ from runner.docker_gate import docker
 from runner.door import Door, DoorServer, docker_computer
 from runner.prices import HAIKU_5_5, MAX_ANSWER_TOKENS, WINDOW_TOKENS
 from runner.relay import TO_PORT, Relay, Target
+from runner.trial import KILL_AFTER_MARK
 
 NAMESPACE, SANDBOX = "bench", "task"
 # The gateway holds no secret for a bare address: the door has a name in Adam's body.
@@ -51,7 +52,8 @@ MOST_STEPS = 1000
 MOST_MICRO_USD = 1_000_000_000
 
 # Run beside the agent, as its user. It waits until a command of that user with the mark
-# runs, or the time is up, and says which; nothing when the agent ended before.
+# runs, or the time is up, and says which; nothing when the agent ended before. With the
+# mark it says so only after the wait that Claude Code is given too.
 WATCH = """
 end=$(($(date +%s) + LATEST))
 while [ "$(date +%s)" -lt "$end" ]; do
@@ -59,7 +61,7 @@ while [ "$(date +%s)" -lt "$end" ]; do
     for p in /proc/[0-9]*; do
         [ -O "$p" ] && [ "${p#/proc/}" != "$$" ] || continue
         case "$(tr '\\0' ' ' 2>/dev/null < "$p/cmdline")" in
-            *"$MARK"*) echo mark; exit 0 ;;
+            *"$MARK"*) sleep "$AFTER"; [ -e "$ENDED" ] || echo mark; exit 0 ;;
         esac
     done
     sleep 0.2
@@ -284,6 +286,7 @@ class Adam(BaseAgent):
                 ENDED=ENDED,
                 MARK=self.settings.kill_mark,
                 LATEST=str(self.settings.kill_latest),
+                AFTER=str(KILL_AFTER_MARK),
             )
         )
         finishing = asyncio.create_task(self.done(body))

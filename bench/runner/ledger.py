@@ -33,6 +33,16 @@ class Spending(Protocol):
     def total(self) -> Usd: ...
 
 
+class Counting(Protocol):
+    """How the gate counts a call: in the ledger, or through the runner that has it."""
+
+    def reserve(
+        self, run: RunName, most: Usd, run_limit: Usd, total_limit: Usd
+    ) -> int | None: ...
+
+    def settle(self, run: RunName, call: int, cost_usd: Usd) -> None: ...
+
+
 class Ledger:
     def __init__(self, path: Path) -> None:
         self.path = path

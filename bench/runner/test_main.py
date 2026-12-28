@@ -18,7 +18,7 @@ from runner.ledger import Ledger, RunName
 from runner.prices import HAIKU_5_5, Usd
 
 
-class GateHere(Gate):
+class GateHere(Gate[Ledger]):
     """In place of the gate's container: the gate in this process."""
 
     def __init__(self, ledger: Path, _: Path, total: Usd, *__: object) -> None:

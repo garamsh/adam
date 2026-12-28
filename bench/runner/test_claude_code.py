@@ -84,13 +84,20 @@ class KillTest(unittest.TestCase):
         self.ended = folder / "ended"
         self.mark = f"mark-{folder.name}"
 
-    def kill(self, latest: int) -> str:
+    def kill(self, latest: int, after: float = 0, at_the_wait: str = "") -> str:
+        """`at_the_wait` is run when the script begins the wait of `after`."""
         env = os.environ | {
             "MARK": self.mark,
             "LATEST": str(latest),
             "ENDED": str(self.ended),
+            "AFTER": str(after),
         }
         script = KILL.replace(BINARY, str(self.agent))
+        if at_the_wait:
+            # A wait by the clock proves nothing: one look through the processes of a
+            # busy machine can take as long.
+            waits = f'[ "$1" = "$AFTER" ] && {{ {at_the_wait}; }}'
+            script = f'sleep() {{ {waits}; command sleep "$1"; }}\n{script}'
         done = subprocess.run(
             ["bash", "-c", script],
             env=env,
@@ -116,6 +123,24 @@ class KillTest(unittest.TestCase):
 
         self.assertEqual(self.kill(60), "mark")
         self.assertEqual(agent.wait(5), -9)
+
+    def test_the_kill_waits_after_the_mark(self) -> None:
+        agent = self.start(f"bash -c 'sleep 60; true' {self.mark}")
+        waited = self.ended.with_name("waited")
+
+        said = self.kill(60, after=2, at_the_wait=f'echo "$1" > {waited}')
+
+        self.assertEqual(said, "mark")
+        self.assertEqual(waited.read_text().strip(), "2")
+        self.assertEqual(agent.wait(5), -9)
+
+    def test_an_agent_that_ends_within_the_wait_is_not_killed(self) -> None:
+        agent = self.start(f"bash -c 'sleep 60; true' {self.mark}")
+
+        said = self.kill(60, after=2, at_the_wait=f"kill -TERM {agent.pid}")
+
+        self.assertEqual(said, "")
+        self.assertEqual(agent.wait(5), -15)
 
     def test_without_the_mark_it_is_killed_when_the_time_is_up(self) -> None:
         agent = self.start("sleep 60")

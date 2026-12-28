@@ -5,10 +5,11 @@ block    runs one block of an open comparison, after `python -m judge start`
 summary  prints what the pilot says about cost
 images   builds the images of the tasks of --tasks, so that the runs find them built
 
-The gate runs in a container of its own, and only it sees the file of --key-file, which
-holds the model's key. The pilot's money is counted in one ledger of this user, and a
-pilot that has begun is continued only with the --out it began with. Before any run the
-gate asks the model's API about the key, and nothing begins when it is not taken.
+The gate runs in a container of its own, which has no file or folder of the host. The
+model's key is read from --key-file and goes to the gate over its input. The pilot's
+money is counted in one ledger of this user, and a pilot that has begun is continued
+only with the --out it began with. Before any run the gate asks the model's API about
+the key, and nothing begins when it is not taken.
 Ctrl-C or SIGTERM stops the runs, removes what was made and leaves no record of them,
 so that they are run again.
 While the command of --hold-while ends with 0, no new run begins: what runs goes on, and
@@ -158,7 +159,7 @@ def need_mirror(arguments: argparse.Namespace, tasks: Mapping[str, Task]) -> Non
 
 
 def gate_of(arguments: argparse.Namespace, ledger: Path, total: Usd) -> DockerGate:
-    # The key is a file of the gate's alone; no program started from here has it.
+    # The key goes from the file to the gate alone; no program started from here has it.
     os.environ.pop(KEY, None)
     return DockerGate(
         ledger,

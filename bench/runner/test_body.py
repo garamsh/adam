@@ -14,7 +14,7 @@ from runner.certs import SYSTEM_BUNDLE
 def lives(process: int) -> bool:
     try:
         stat = Path(f"/proc/{process}/stat").read_text()
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):  # gone, or goes as it is read
         return False
     return stat.rpartition(")")[2].split()[0] != "Z"
 

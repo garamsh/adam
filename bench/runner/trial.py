@@ -14,6 +14,11 @@ from judge.records import End, RunId
 from runner import RunnerError
 from runner.gate import Token
 
+# Seconds from the mark of a resumed task to the kill, the same for both agents. An
+# agent writes its session down a moment after it acts: Claude Code, killed within
+# 0.05 s of its command's start, had written no conversation to go on with.
+KILL_AFTER_MARK = 2.0
+
 
 class AgentEnd(StrEnum):
     DONE = "done"
