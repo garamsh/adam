@@ -142,11 +142,10 @@ class MainTest(unittest.TestCase):
         self.assertIsInstance(first, int)
         self.assertIs(again, Limit.TOTAL)
 
-    def test_a_begun_pilot_is_continued_only_with_its_first_out(self) -> None:
+    def test_another_out_is_held_by_the_same_pilot_limit(self) -> None:
         self.pilot("first")
 
-        with self.assertRaisesRegex(RunnerError, "--out .*first"):
-            self.pilot("second")
+        self.assertIs(self.pilot("second"), Limit.TOTAL)
 
     def test_sigterm_lets_what_was_made_be_removed(self) -> None:
         for number in (signal.SIGTERM, signal.SIGINT):

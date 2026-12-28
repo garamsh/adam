@@ -22,7 +22,7 @@ from runner.execute import Executor, Stage, Task
 from runner.fake_model import FakeModel, Reply
 from runner.fake_trial import FakeTrial
 from runner.gate import Gate, Upstream
-from runner.journal import Journal, Record, run_name
+from runner.journal import Journal, Record
 from runner.judging import Judge
 from runner.ledger import Ledger
 from runner.prices import HAIKU_5_5, Usd
@@ -315,7 +315,7 @@ class BlockTest(Fixture):
         first = self.executor(1)
         first.journal.start(1, cut, ADAM, HAIKU_5_5.model)
         assert self.ledger
-        self.ledger.reserve(run_name(1, cut), Usd(0.004), Usd(1), Usd(1))
+        self.ledger.reserve(first.journal.name(1, cut), Usd(0.004), Usd(1), Usd(1))
         self.block(first).run()
         ends = self.journal.ends(1)
         self.assertEqual(ends[cut], (End.TESTS_NOT_RUN, 0.004))
@@ -392,7 +392,7 @@ class BudgetTest(Fixture):
     def test_what_a_running_pair_spent_is_not_counted_twice(self) -> None:
         executor = self.executor(1, total=Usd(0.04))
         self.assertTrue(executor.may_spend(0, pair("mend-00")))
-        name = run_name(1, pair("mend-00")[0])
+        name = executor.journal.name(1, pair("mend-00")[0])
         assert self.ledger
         self.ledger.reserve(name, Usd(0.004), Usd(1), Usd(1))
         self.assertTrue(executor.may_spend(1, pair("mend-01")))
@@ -493,6 +493,26 @@ class BrokenTest(Fixture):
 
 
 class PilotTest(Fixture):
+    def test_another_folder_counts_to_its_runs_their_own_money_only(self) -> None:
+        run = RunId("mend-00", 1, 1, Agent.ADAM)
+        self.executor(0).run(run)
+        first = self.journal.ends(0)[run]
+
+        self.journal = Journal(self.folder / "second")
+        again = self.executor(0)
+        again.run(run)
+
+        self.assertEqual(self.journal.ends(0)[run], first)
+        self.assertAlmostEqual(again.gate.ledger.total(), 2 * first[1])
+
+    def test_a_folder_begun_without_a_mark_keeps_the_names_it_had(self) -> None:
+        folder = self.folder / "begun-before"
+        folder.mkdir()
+        (folder / "starts.jsonl").write_text("{}\n")
+        run = RunId("mend-00", 1, 1, Agent.ADAM)
+
+        self.assertEqual(Journal(folder).name(0, run), "0/mend-00/1/1/adam")
+
     def test_a_run_that_memory_ran_out_on_is_of_the_place(self) -> None:
         running = self.executor(0)
         counted = iter([0, 1])
@@ -511,7 +531,7 @@ class PilotTest(Fixture):
         cut = RunId("mend-00", 1, 1, Agent.ADAM)
         first.journal.start(0, cut, ADAM, HAIKU_5_5.model)
         assert self.ledger
-        self.ledger.reserve(run_name(0, cut), Usd(0.004), Usd(1), Usd(1))
+        self.ledger.reserve(first.journal.name(0, cut), Usd(0.004), Usd(1), Usd(1))
 
         again = self.executor(0, kinds={"mend-00": Kind.MEND})
         again.do(pilot.to_do(again, {"mend-00": Kind.MEND}))

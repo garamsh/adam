@@ -4,6 +4,7 @@ The records file is the one the judge reads, and it is the truth about what is d
 run that started and has no record was cut off with the runner.
 """
 
+import secrets
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -47,6 +48,21 @@ def run_id_of(entry: Mapping[str, object]) -> RunId:
         raise RunnerError(f"not a run: {entry!r}") from error
 
 
+def mark_of(path: Path, starts: Path) -> str:
+    """What tells the runs of one folder from those of others; made with the folder.
+
+    A folder whose runs started before there were marks has none, so that they keep
+    the names that the ledger has them under.
+    """
+    if path.exists():
+        return path.read_text(encoding="utf-8").strip()
+    if starts.exists():
+        return ""
+    mark = secrets.token_hex(4)
+    path.write_text(mark + "\n", encoding="utf-8")
+    return mark
+
+
 @dataclass(frozen=True)
 class Record:
     """One line of the records file; judge/records.py says what each field is."""
@@ -83,6 +99,16 @@ class Journal:
         self.held_back = folder / "ungraded.jsonl"
         self.records.touch()
         self.lock = threading.Lock()
+        self.mark = mark_of(folder / "mark", self.starts)
+
+    def name(self, comparison: int, run_id: RunId) -> RunName:
+        """The name of a run of this folder in the ledger.
+
+        A ledger can be older than the folder, and hold a run of another folder that
+        did the same task: the mark keeps the money of the two apart.
+        """
+        name = run_name(comparison, run_id)
+        return RunName(f"{self.mark}/{name}") if self.mark else name
 
     def start(self, comparison: int, run_id: RunId, version: str, model: str) -> None:
         entry = id_fields(comparison, run_id) | {"version": version, "model": model}
@@ -157,7 +183,7 @@ class Journal:
             comparison, run_id = int(str(entry["comparison"])), run_id_of(entry)
             if (comparison, run_id) in recorded:
                 continue
-            spent = ledger.spent(run_name(comparison, run_id))
+            spent = ledger.spent(self.name(comparison, run_id))
             self.record(
                 Record(
                     comparison,
