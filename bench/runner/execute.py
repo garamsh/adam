@@ -11,7 +11,7 @@ from judge.records import Agent, End, RunId
 from runner.gate import RunGate, Token
 from runner.journal import NEVER_ANSWERED, Journal, Record, run_name
 from runner.ledger import RunName, Spending
-from runner.prices import Usd
+from runner.prices import NOTHING, Usd
 from runner.trial import AgentEnd, ComputerFailed, Finished, Job, Trial, end_of
 
 # How often a computer that the model was not called from, or a test, is tried.
@@ -134,19 +134,15 @@ class Executor:
         spent = self.gate.ledger.spent(name)
         end, seconds = End.COMPUTER_FAILED, 0.0
         if finished is not None:
-            end = end_of(
-                finished,
-                refused_for_cost=seen.refused_for_cost,
-                provider_failed=seen.provider_failed,
-                never_answered=seen.never_answered,
-                calls=spent.calls,
-            )
+            end = end_of(finished, seen, calls=spent.calls)
             seconds = max(finished.seconds, 0.001)
             explain.update(finished.explain)
         if seen.never_answered:
             explain[NEVER_ANSWERED] = True
         if seen.provider_failed or seen.never_answered:
             explain["provider_said"] = seen.said
+        if seen.refused_for_budget:
+            explain["refused"] = "the budget of all runs could not take a call"
         if cut:
             # The place cut it, whatever it looks like: it is run again, and what it
             # spent stays in the ledger.
@@ -216,17 +212,11 @@ class Executor:
             except Exception:
                 reward = None
             if reward is not None:
-                calls = self.gate.ledger.spent(
-                    run_name(self.stage.comparison, job.run_id)
-                ).calls
+                name = run_name(self.stage.comparison, job.run_id)
+                calls = self.gate.ledger.spent(name).calls
                 finished = Finished(AgentEnd.DONE, seconds, reward)
-                end = end_of(
-                    finished,
-                    refused_for_cost=False,
-                    provider_failed=False,
-                    never_answered=False,
-                    calls=calls,
-                )
+                # The agent was done before: nothing of the gate bears on it now.
+                end = end_of(finished, RunGate(name, NOTHING), calls=calls)
                 self.record(job, end, seconds, {**explain, "graded_again": attempt})
                 return
         with self.lock:
@@ -280,10 +270,11 @@ class Executor:
         """Does the pairs and returns the runs not begun for lack of budget.
 
         The two runs of a pair run together, or one after the other. No pair begins
-        whose limits the budget of all runs cannot take, so that the budget never
-        cuts a run. No run begins while the machine is wanted: those are in put_off,
-        and the runs that were going go on. None begins either once the model has
-        answered none of SILENT_IN_A_ROW runs: then `halted` says why.
+        whose limits the budget of all runs cannot take, so that the budget seldom
+        cuts a run: a run can pass its limit by its last call. No run begins while
+        the machine is wanted: those are in put_off, and the runs that were going go
+        on. None begins either once the model has answered none of SILENT_IN_A_ROW
+        runs: then `halted` says why.
         """
         left: list[RunId] = []
 

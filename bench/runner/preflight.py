@@ -65,7 +65,7 @@ def ask_the_model(gate: Asked) -> None:
     finally:
         seen = gate.close(token)
     # With the budget spent no run would begin either, and the runs say so.
-    if not seen.answered and not seen.refused_for_cost:
+    if not seen.answered and not seen.refused_for_budget:
         said = seen.said or "nothing: the gate did not send the question on"
         raise RunnerError(
             f"the model did not answer the check, so no run begins. The provider "

@@ -12,7 +12,7 @@ from typing import Protocol
 
 from judge.records import End, RunId
 from runner import RunnerError
-from runner.gate import Token
+from runner.gate import RunGate, Token
 
 # Seconds from the mark of a resumed task to the kill, the same for both agents. An
 # agent writes its session down a moment after it acts: Claude Code, killed within
@@ -69,28 +69,22 @@ class Trial(Protocol):
         ...
 
 
-def end_of(
-    finished: Finished,
-    *,
-    refused_for_cost: bool,
-    provider_failed: bool,
-    never_answered: bool,
-    calls: int,
-) -> End:
+def end_of(finished: Finished, seen: RunGate, *, calls: int) -> End:
     """How a run ended, from what the trial and the gate saw.
 
     A limit and a crash are the agent's failure whatever the test says, but not when
     the last error since the last answer was of the provider's side: a run the model
     never answered is then a failure of the computer, and any other of the model's API
-    unless the agent did the task all the same.
+    unless the agent did the task all the same. A run that the budget of all runs cut
+    is likewise a failure of the computer, unless its task was done.
     """
-    if never_answered and provider_failed:
+    if seen.never_answered and seen.provider_failed:
         return End.COMPUTER_FAILED
-    if refused_for_cost and calls:
+    if seen.refused_for_cost and calls:
         return End.COST_LIMIT
     done = finished.agent is AgentEnd.DONE and finished.reward == 1
-    if provider_failed and not done:
-        return End.MODEL_API_DOWN
+    if (seen.refused_for_budget or seen.provider_failed) and not done:
+        return End.COMPUTER_FAILED if seen.refused_for_budget else End.MODEL_API_DOWN
     if finished.agent is not AgentEnd.DONE:
         timed_out = finished.agent is AgentEnd.TIMED_OUT
         return End.TIME_LIMIT if timed_out else End.CRASH

@@ -426,7 +426,7 @@ class DockerGateTest(unittest.TestCase):
                     check=False,
                 )
             self.assertIn("HTTP Error 400", refused.stderr)
-            self.assertTrue(again.close(token).refused_for_cost)
+            self.assertTrue(again.close(token).refused_for_budget)
 
     def test_a_gate_whose_runner_is_killed_ends(self) -> None:
         gate = self.gate()

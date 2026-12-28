@@ -27,7 +27,7 @@ from runner import RunnerError
 from runner.certs import Authority
 from runner.gate import RunGate, Token
 from runner.gate_service import PORT, TLS_PORT
-from runner.ledger import Ledger, RunName
+from runner.ledger import Ledger, Limit, RunName
 from runner.prices import Usd
 from runner.wire import Message, Wire, read_line, write_line
 
@@ -278,6 +278,8 @@ class DockerGate:
                 call = self.ledger.reserve(
                     RunName(run), Usd(most), Usd(run_limit), Usd(total_limit)
                 )
+                if isinstance(call, Limit):
+                    return {"refused": call.value}
                 return {"call": call}
             case {"do": "settle", "run": str(run), "call": int(call)}:
                 self.ledger.settle(
@@ -323,6 +325,7 @@ class DockerGate:
             RunName(str(answer["run"])),
             Usd(float(str(answer["limit_usd"]))),
             refused_for_cost=bool(answer["refused_for_cost"]),
+            refused_for_budget=answer["refused_for_budget"] is True,
             provider_failed=answer["provider_failed"] is True,
             answered=int(str(answer["answered"])),
             errors=int(str(answer["errors"])),
