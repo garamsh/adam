@@ -97,13 +97,13 @@ fn serve(arguments: Arguments) -> Result<(), Box<dyn std::error::Error>> {
 
 fn main() -> ExitCode {
     let Some(arguments) = arguments(std::env::args().skip(1)) else {
-        eprintln!("{USAGE}");
+        adam_core::log::line(format_args!("{USAGE}"));
         return ExitCode::from(2);
     };
     match serve(arguments) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("adam-core: {error}");
+            adam_core::log::line(format_args!("adam-core: {error}"));
             ExitCode::FAILURE
         }
     }
