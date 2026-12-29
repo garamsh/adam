@@ -17,8 +17,8 @@ jobs:
       fail-fast: false
       max-parallel: 6
       matrix:
-        row:
-          - a_halt_over_a_cut_link
+        row: [a_plugin_hangs]
+        copy: [1, 2, 3, 4]
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:

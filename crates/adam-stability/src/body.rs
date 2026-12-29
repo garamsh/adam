@@ -721,6 +721,10 @@ impl Subject for Body {
         let calls = self.model.exchanges();
         let calls = calls.iter().map(|call| format!("{call:?}")).collect();
         part("calls of the model", calls, CALLS);
+        part("open calls", self.model.open(), 50);
+        for line in self.model.trace() {
+            println!("TRACE {line}");
+        }
         let logs = fs::read_dir(self.folder().join("logs"));
         for log in logs.into_iter().flatten().flatten() {
             let text = fs::read(log.path()).unwrap_or_default();

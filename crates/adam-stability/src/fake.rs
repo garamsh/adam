@@ -57,6 +57,7 @@ struct State {
     learned: BTreeSet<String>,
     failed: usize,
     cut: BTreeSet<u32>,
+    trace: Vec<String>,
 }
 
 /// The fake model of one run. Dropping it ends it.
@@ -101,6 +102,20 @@ impl FakeModel {
             .filter(|one| one.call != Call::Wait)
             .map(|one| (one.call.clone(), one.outcome.clone()))
             .collect()
+    }
+
+    /// The last message of each request and what it was answered.
+    pub fn trace(&self) -> Vec<String> {
+        lock(&self.state).trace.clone()
+    }
+
+    /// The calls that no request said the end of.
+    pub fn open(&self) -> Vec<String> {
+        let state = lock(&self.state);
+        let open = state.asked.iter().filter(|one| {
+            one.call != Call::Wait && matches!(one.outcome, None | Some(Outcome::StillRunning))
+        });
+        open.map(|one| format!("{one:?}")).collect()
     }
 
     /// What the requests said of actions that had ended uncertain.
@@ -191,6 +206,12 @@ impl State {
     /// The events of the answer to a request, which is cut in its middle when it is to `fail`.
     fn answer(&mut self, request: &Value, talk: &Conversation, fail: bool) -> Vec<Value> {
         self.take(talk);
+        let last = request["messages"].as_array().and_then(|all| all.last());
+        self.trace.push(format!(
+            "asked {} with {}",
+            last.map(Value::to_string).unwrap_or_default(),
+            self.answers + 1
+        ));
         self.answers += 1;
         let id = format!("call-{}", self.answers);
         let answer = talk.answer();
@@ -210,6 +231,7 @@ impl State {
         {
             self.gists.push(gist);
         }
+        self.trace.push(format!("answered {id}: {answer:?}"));
         if let crate::conversation::Answer::Call(call, _) = answer {
             self.asked.push(Asked {
                 id,
