@@ -200,7 +200,7 @@ func bodyIn(t *testing.T, folder string, change ...func(*launcher.Config)) *body
 
 func (b *body) open() {
 	b.t.Helper()
-	service, err := launcher.NewService(b.t.Context(), b.config)
+	service, err := launcher.NewService(context.WithoutCancel(b.t.Context()), b.config)
 	require.NoError(b.t, err)
 	b.Service, b.closed = service, false
 	b.events = events{plugins: make(chan *launcherv1alpha1.PluginEnded, 64), boxes: make(chan *launcherv1alpha1.BoxState, 1024)}
