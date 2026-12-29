@@ -100,11 +100,25 @@ async fn the_tool_server_connection_dies_and_hangs() -> Row {
     in_time(rows::a_connection_dies_and_hangs(start, Target::ToolServer)).await
 }
 
-#[tokio::test]
-#[ignore = "needs the programs of a body; run.sh runs it"]
-async fn restart_no_loss() -> Row {
-    in_time(rows::restart_no_loss(start)).await
+/// The deaths of each target are a row of their own: together their full numbers take longer than one
+/// job of CI may.
+macro_rules! restart_no_loss {
+    ($($row:ident: $target:ident),+) => {$(
+        #[tokio::test]
+        #[ignore = "needs the programs of a body; run.sh runs it"]
+        async fn $row() -> Row {
+            in_time(rows::restart_no_loss(start, Target::$target)).await
+        }
+    )+};
 }
+
+restart_no_loss!(
+    restart_no_loss_of_the_brain: Brain,
+    restart_no_loss_of_the_core: Core,
+    restart_no_loss_of_the_launcher: Launcher,
+    restart_no_loss_of_the_computer: Computer,
+    restart_no_loss_of_the_whole_body: WholeBody
+);
 
 #[tokio::test]
 #[ignore = "needs the programs of a body; run.sh runs it"]
