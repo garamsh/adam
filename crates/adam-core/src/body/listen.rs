@@ -215,7 +215,7 @@ async fn accept(
                 }
             }
             Err(error) => {
-                eprintln!("body.sock accepts no connection: {error}");
+                crate::log::line(format_args!("body.sock accepts no connection: {error}"));
                 // The limit of open files can be under the most connections held here.
                 let full = [Errno::MFILE, Errno::NFILE].map(Errno::raw_os_error);
                 if error

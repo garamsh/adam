@@ -45,7 +45,7 @@ pub fn serve(dir: &Path, host: Host) -> io::Result<Serving> {
             .serve_with_incoming(incoming)
             .await;
         if let Err(error) = served {
-            eprintln!("body.sock is not served: {error}");
+            crate::log::line(format_args!("body.sock is not served: {error}"));
         }
     });
     Ok(Serving(server))

@@ -18,7 +18,7 @@ fn failed(error: &JournalError) -> Failed {
     if matches!(error, JournalError::DiskFull) {
         return Failed::DiskFull;
     }
-    eprintln!("a call of the host failed: {error}");
+    crate::log::line(format_args!("a call of the host failed: {error}"));
     Failed::Unavailable(error.to_string())
 }
 

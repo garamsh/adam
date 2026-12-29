@@ -120,6 +120,7 @@ pub const FAULTS: &[&str] = &[
     "takes-any-spec",
     "takes-any-validity",
     "takes-early-halt",
+    "takes-later-parts",
     "takes-said-reach",
     "takes-wrong-name",
     "trusts-every-stream",

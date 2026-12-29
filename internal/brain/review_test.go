@@ -68,6 +68,81 @@ func TestServiceRunDoesNotForgetWhatItSentToADeviceThatIsAwayAfterAKill(t *testi
 	}
 }
 
+// awayCalls are calls to a device, each with the number of the device and what its answer holds.
+var awayCalls = map[string]struct {
+	call   use
+	device uint64
+	kind   string
+	result string
+}{
+	"a command": {run("echo late"), 1, "command", "exit status 0"},
+	"a write":   {use{"write", `{"path":"/work/f","content":"one\n"}`}, 2, "files", "created /work/f"},
+	"a read":    {use{"read", `{"path":"/work/g"}`}, 2, "files", "what is in it"},
+}
+
+func TestServiceRunWaitsForADeviceThatComesBack(t *testing.T) {
+	t.Parallel()
+	for name, test := range awayCalls {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			w.files["/work/g"] = "what is in it"
+			all := w.devices
+			w.takeAway(test.device)
+			w.timers = append(w.timers, timer{at: w.now + (40 * time.Second).Nanoseconds(), fire: func() {
+				w.devices = all
+				w.takeAway(0)
+			}})
+			m := newModel(calls(test.call), text("done"))
+			w.say("do it")
+
+			w.run(m, settings(), w.saidTimes(1))
+
+			assert.Contains(t, encoded(t, m), test.result)
+			assert.NotContains(t, encoded(t, m), "is away")
+		})
+	}
+}
+
+func TestServiceRunTellsOfADeviceThatStaysAway(t *testing.T) {
+	t.Parallel()
+	for name, test := range awayCalls {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			w.takeAway(test.device)
+			from := w.now
+			m := newModel(calls(test.call), text("done"))
+			w.say("do it")
+
+			w.run(m, settings(), w.saidTimes(1))
+
+			assert.Contains(t, encoded(t, m), "the "+test.kind+" device is away")
+			assert.Less(t, w.now-from, (2 * time.Minute).Nanoseconds())
+		})
+	}
+}
+
+func TestServiceRunStopsWhileItWaitsForADevice(t *testing.T) {
+	t.Parallel()
+	for name, test := range awayCalls {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			w.takeAway(test.device)
+			w.timers = append(w.timers, timer{at: w.now + (5 * time.Second).Nanoseconds(), fire: w.cancel})
+			m := newModel(calls(test.call), text("never"))
+			w.say("do it")
+
+			w.run(m, settings(), w.saidTimes(1))
+
+			assert.NotContains(t, w.texts(), "never")
+			assert.Empty(t, w.ran)
+			assert.Less(t, w.now, (30 * time.Second).Nanoseconds())
+		})
+	}
+}
+
 func TestServiceRunEndsAWaitAndAStopForACommandThatTheCoreDoesNotHave(t *testing.T) {
 	t.Parallel()
 	for name, call := range map[string]reply{

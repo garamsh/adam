@@ -435,7 +435,9 @@ impl Core {
             Ok(number) => {
                 self.told.send_replace(number);
             }
-            Err(error) => eprintln!("an event of `{source}` is not on the disk: {error}"),
+            Err(error) => crate::log::line(format_args!(
+                "an event of `{source}` is not on the disk: {error}"
+            )),
         }
     }
 
@@ -453,7 +455,7 @@ impl Core {
             return;
         };
         if let Some(Do::End { instance }) = slot.watch.end() {
-            eprintln!("`{name}` is ended: {why}");
+            crate::log::line(format_args!("`{name}` is ended: {why}"));
             why.clone_into(&mut slot.reason);
             slot.session = None;
             self.end_plugin(name, &instance, 0);
@@ -489,7 +491,7 @@ impl Core {
         }
         let hung = self.launcher_watch.hung(now);
         if hung && !self.hung_told {
-            eprintln!("the launcher does not answer");
+            crate::log::line(format_args!("the launcher does not answer"));
         }
         self.hung_told = hung;
         self.take_out_overdue();
@@ -511,7 +513,7 @@ impl Core {
             match slot.watch.tick(now) {
                 Some(Do::Start { instance }) => self.start(&name, instance),
                 Some(Do::End { instance }) => {
-                    eprintln!("`{name}` is ended: it hangs");
+                    crate::log::line(format_args!("`{name}` is ended: it hangs"));
                     "it hangs".clone_into(&mut slot.reason);
                     slot.session = None;
                     self.end_plugin(&name, &instance, 0);
@@ -540,7 +542,7 @@ impl Core {
         let (session, files) = match Session::open(name, &instance, &self.events) {
             Ok(opened) => opened,
             Err(error) => {
-                eprintln!("no sockets for `{name}`: {error}");
+                crate::log::line(format_args!("no sockets for `{name}`: {error}"));
                 slot.watch.ended(&instance, now);
                 return;
             }
@@ -643,7 +645,10 @@ impl Core {
                 }
             }
             Some(launcher_to_core::Message::PluginNotStarted(refused)) => {
-                eprintln!("`{}` was not started: {}", refused.plugin, refused.reason);
+                crate::log::line(format_args!(
+                    "`{}` was not started: {}",
+                    refused.plugin, refused.reason
+                ));
                 if let Some(slot) = self.plugins.get_mut(&refused.plugin) {
                     slot.reason = refused.reason;
                 }
@@ -761,7 +766,7 @@ impl Core {
             None
         };
         if let Some(reason) = refused {
-            eprintln!("`{name}` is refused: {reason}");
+            crate::log::line(format_args!("`{name}` is refused: {reason}"));
             reason.clone_into(&mut slot.reason);
             if let Some(session) = slot.session.take() {
                 let refusal = core_to_plugin::Message::HelloRefused(HelloRefused { reason });
@@ -833,11 +838,11 @@ impl Core {
                 if slot.wanted.may_halt {
                     // Its answer is the Halt; without one it asks again.
                     if let Err(error) = self.halt(Some(name), &request.reason) {
-                        eprintln!("the halt is not on the disk: {error}");
+                        crate::log::line(format_args!("the halt is not on the disk: {error}"));
                     }
                 } else if !std::mem::replace(&mut slot.halt_refused, true) {
                     // Once for each start: a plugin that asks on and on does not fill the log.
-                    eprintln!("`{name}` asked for a halt and may not");
+                    crate::log::line(format_args!("`{name}` asked for a halt and may not"));
                 }
             }
             _ => {}
@@ -895,7 +900,9 @@ impl Core {
     /// Does what the disk did not take: the room set aside, and a halt.
     fn try_again(&mut self) {
         if let Err(error) = self.journal.take_room_again() {
-            eprintln!("the room set aside is not taken again: {error}");
+            crate::log::line(format_args!(
+                "the room set aside is not taken again: {error}"
+            ));
         }
         if let Some((by, reason)) = self.unwritten.clone()
             && let Ok((_, effects)) = self.write_halt(&by, &reason)
@@ -908,7 +915,7 @@ impl Core {
     fn halt_changed(&mut self) {
         match self.halt_now() {
             Ok(state) => self.happened("core", Data::Halt(state)),
-            Err(error) => eprintln!("the halt cannot be read: {error}"),
+            Err(error) => crate::log::line(format_args!("the halt cannot be read: {error}")),
         }
     }
 

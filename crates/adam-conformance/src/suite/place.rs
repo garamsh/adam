@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::io;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -25,7 +26,11 @@ impl TempFolder {
     /// Makes one.
     pub fn new() -> io::Result<Self> {
         let path = std::env::temp_dir().join(format!("adam-{}", random_text(8)));
-        fs::create_dir_all(path.join("bodies/b"))?;
+        fs::create_dir_all(path.join("bodies"))?;
+        // A launcher takes no body's folder that others can open.
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(path.join("bodies/b"))?;
         fs::create_dir(path.join("work"))?;
         Ok(Self(path.canonicalize()?))
     }

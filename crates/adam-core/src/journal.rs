@@ -258,6 +258,8 @@ pub struct Journal {
     for_ends: Reserve,
     for_stops: Reserve,
     points: Points,
+    /// Whether something new was refused for want of room, and no room was seen since.
+    refused: bool,
     /// The sendings that a connection said run, since it last registered their unit.
     answered: BTreeSet<(String, RepeatKey, u32)>,
     /// How far the outputs that flow got, as far as it was told. Not on the disk, since none goes on
@@ -310,13 +312,14 @@ impl Journal {
         // The actions that need no intent. They are never on the disk.
         db.pragma_update(None, "temp_store", "MEMORY")?;
         db.execute_batch(&format!("CREATE TEMP TABLE passing ({ACTION})"))?;
-        let journal = Self {
+        let mut journal = Self {
             db,
             log: events::Log::open(folder),
             folder: folder.to_owned(),
             for_ends: Reserve::new(folder.join("reserve"), options.reserve_bytes),
             for_stops: Reserve::new(folder.join("reserve-stops"), options.stop_reserve_bytes),
             points,
+            refused: false,
             answered: BTreeSet::new(),
             reached: BTreeMap::new(),
         };
@@ -341,17 +344,19 @@ impl Journal {
         self.db.execute_batch("DROP TRIGGER refused").unwrap();
     }
 
-    /// Whether room set aside is given up, so that nothing new is taken.
+    /// Whether nothing new is taken for want of room: it was refused, or room set aside is given up.
     pub fn disk_full(&self) -> bool {
-        !(self.for_ends.held() && self.for_stops.held())
+        self.refused || !(self.for_ends.held() && self.for_stops.held())
     }
 
-    /// Takes the room set aside again where it was given up and there is room for it now.
+    /// Takes the room set aside again where it was given up and there is room for it now, and looks
+    /// whether there is room for something new.
     ///
     /// # Errors
     ///
     /// When the disk fails otherwise than by having no room.
-    pub fn take_room_again(&self) -> Result<(), JournalError> {
+    pub fn take_room_again(&mut self) -> Result<(), JournalError> {
+        self.refused = self.refused && reserve::no_room(&self.folder);
         match self.take_all() {
             Err(JournalError::DiskFull) => Ok(()),
             done => done,
@@ -366,6 +371,19 @@ impl Journal {
 
     /// The one place that commits what the core is told.
     fn write<T>(
+        &mut self,
+        site: Write,
+        room: Room,
+        work: impl FnMut(&Transaction<'_>) -> Result<T, JournalError>,
+    ) -> Result<T, JournalError> {
+        let done = self.write_into(site, room, work);
+        if room == Room::Ordinary {
+            self.refused = matches!(done, Err(JournalError::DiskFull));
+        }
+        done
+    }
+
+    fn write_into<T>(
         &mut self,
         site: Write,
         room: Room,

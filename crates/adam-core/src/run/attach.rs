@@ -43,7 +43,7 @@ impl Core {
                 Ok(Attached { main, halt, ended })
             }
             Err(error) => {
-                eprintln!("no sockets for `{name}`: {error}");
+                crate::log::line(format_args!("no sockets for `{name}`: {error}"));
                 slot.watch.ended(&instance, now);
                 Err(Failed::Unavailable("no sockets for it".to_owned()))
             }
