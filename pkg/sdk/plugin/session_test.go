@@ -76,6 +76,11 @@ func open(t *testing.T, lostAfterMs uint32) (core, *plugin.Session) {
 	}}})
 	kinds, err := kind.Common()
 	require.NoError(t, err)
+	data, err := os.ReadFile("../receive/testdata/arm.binpb")
+	require.NoError(t, err)
+	arm, err := kind.Parse(data)
+	require.NoError(t, err)
+	kinds[arm.Version.GetName()] = arm
 	session, err := plugin.Open(mainPlugin, haltPlugin, &pluginv1alpha1.Hello{Role: pluginv1alpha1.Role_ROLE_CONNECTION}, kinds)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = session.Close() })
@@ -114,7 +119,11 @@ func offer(t *testing.T, c core, session *plugin.Session, names ...string) {
 	t.Helper()
 	unit := &pluginv1alpha1.RegisterUnit{Unit: "desk"}
 	for _, name := range names {
-		unit.Devices = append(unit.Devices, &pluginv1alpha1.DeviceOffer{Name: name, Kind: session.Kind("adam.garam.sh/command/v1alpha1")})
+		of := "adam.garam.sh/command/v1alpha1"
+		if strings.HasSuffix(name, ".arm") {
+			of = "acme.example/arm/v1alpha1"
+		}
+		unit.Devices = append(unit.Devices, &pluginv1alpha1.DeviceOffer{Name: name, Kind: session.Kind(of)})
 	}
 	require.NoError(t, session.Register(unit))
 	assert.NotNil(t, c.hear(t).GetRegisterUnit())
@@ -552,4 +561,125 @@ func TestSession_ARegistrationThatDoesNotFitTheOffer(t *testing.T) {
 	c.registered(t)
 	_, err := session.Next(t.Context())
 	require.ErrorIs(t, err, plugin.ErrBroken)
+}
+
+func (c core) cutOff(t *testing.T, key string) {
+	t.Helper()
+	require.NoError(t, frame.Write(c.halt, &pluginv1alpha1.HaltToPlugin{
+		Message: &pluginv1alpha1.HaltToPlugin_CutOff{CutOff: &pluginv1alpha1.CutOff{Unit: "desk", RepeatKey: key, Sending: 1}},
+	}))
+}
+
+func (c core) cancel(t *testing.T, key string) {
+	t.Helper()
+	c.say(t, &pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_CancelSending{
+		CancelSending: &pluginv1alpha1.CancelSending{Unit: "desk", RepeatKey: key, Sending: 1},
+	}})
+}
+
+// piece sends a piece of one target, 0.
+func (c core) piece(t *testing.T, key string, position uint64, last bool) {
+	t.Helper()
+	c.say(t, &pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_TakePiece{TakePiece: &pluginv1alpha1.TakePiece{
+		RepeatKey: key, Sending: 1,
+		Piece: &corev1alpha1.Piece{Position: position, NextPosition: position + 1, Data: []byte{0x0a, 1, 0}, Last: last},
+	}}})
+}
+
+// follow makes desk.arm the device 7, with the epoch 1, and opens an output on it for each of these
+// keys.
+func follow(t *testing.T, c core, session *plugin.Session, keys ...string) {
+	t.Helper()
+	offer(t, c, session, "desk.arm")
+	c.registered(t, 7)
+	assert.NotNil(t, next(t, session).Message.GetUnitRegistered())
+	for _, key := range keys {
+		// The step is 20.
+		content, err := proto.Marshal(&corev1alpha1.ActionContent{Device: "desk.arm", Type: "follow", Arguments: []byte{0x08, 20}})
+		require.NoError(t, err)
+		c.say(t, &pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_Act{Act: &pluginv1alpha1.Act{
+			Content: content,
+			Envelope: &pluginv1alpha1.Envelope{
+				RunId: "run", DeviceNumber: 7, Epoch: 1, ExpiresNs: math.MaxInt64, RepeatKey: key, Sending: 1,
+			},
+		}}})
+		action := next(t, session).Action
+		require.NotNil(t, action)
+		assert.Equal(t, key, action.RepeatKey)
+	}
+}
+
+func TestSession_ACutOvertakesThePiecesSentBeforeIt(t *testing.T) {
+	c, session := open(t, 8000)
+	follow(t, c, session, "k", "l")
+	for position := range uint64(20) {
+		c.piece(t, "k", position, false)
+	}
+	require.NotNil(t, next(t, session).Piece)
+	c.cutOff(t, "k")
+	// Of an output that is not open here there is nothing to cut.
+	c.cutOff(t, "no-such-key")
+	c.cancel(t, "k")
+	c.piece(t, "l", 0, false)
+	cut := next(t, session).Cut
+	require.NotNil(t, cut)
+	assert.Equal(t, "k", cut.RepeatKey)
+	assert.Equal(t, uint32(1), cut.Sending)
+	assert.Equal(t, corev1alpha1.EndReason_END_REASON_CANCEL, cut.End.GetReason())
+	// The other 19 are gone. The cancel is passed on as that of any action, and l flows on.
+	assert.NotNil(t, next(t, session).Message.GetCancelSending())
+	piece := next(t, session).Piece
+	require.NotNil(t, piece)
+	assert.Equal(t, "l", piece.RepeatKey)
+}
+
+func TestSession_ACancelAloneEndsThePiecesToo(t *testing.T) {
+	c, session := open(t, 8000)
+	follow(t, c, session, "k", "l")
+	c.cancel(t, "k")
+	c.piece(t, "k", 0, false)
+	c.piece(t, "l", 0, false)
+	assert.NotNil(t, next(t, session).Message.GetCancelSending())
+	piece := next(t, session).Piece
+	require.NotNil(t, piece)
+	assert.Equal(t, "l", piece.RepeatKey)
+}
+
+func TestSession_AReleaseCutsTheOutputsThatAreNotWhole(t *testing.T) {
+	c, session := open(t, 8000)
+	follow(t, c, session, "k", "l", "m")
+	c.piece(t, "l", 0, true)
+	require.NotNil(t, next(t, session).Piece)
+	c.release(t, 2, 7)
+	var cuts []string
+	for range 2 {
+		cut := next(t, session).Cut
+		require.NotNil(t, cut)
+		assert.Equal(t, corev1alpha1.EndReason_END_REASON_SENDER_GONE, cut.End.GetReason())
+		cuts = append(cuts, cut.RepeatKey)
+	}
+	assert.ElementsMatch(t, []string{"k", "m"}, cuts)
+	assert.Equal(t, uint64(2), next(t, session).Release.GetEpoch())
+}
+
+func TestSession_AnOutputWhoseEndWasReportedIsNotCut(t *testing.T) {
+	c, session := open(t, 8000)
+	follow(t, c, session, "k", "l")
+	require.NoError(t, session.Report(&pluginv1alpha1.ActionReport{
+		RepeatKey: "k", Sending: 1, Report: &pluginv1alpha1.ActionReport_Ended{Ended: &corev1alpha1.End{}},
+	}))
+	c.cutOff(t, "k")
+	c.cutOff(t, "l")
+	cut := next(t, session).Cut
+	require.NotNil(t, cut)
+	assert.Equal(t, "l", cut.RepeatKey)
+}
+
+func TestSession_APieceThatDoesNotPassEndsItsOutput(t *testing.T) {
+	c, session := open(t, 8000)
+	follow(t, c, session, "k")
+	c.piece(t, "k", 1, false)
+	cut := next(t, session).Cut
+	require.NotNil(t, cut)
+	assert.Equal(t, corev1alpha1.EndReason_END_REASON_INVALID, cut.End.GetReason())
 }

@@ -1,0 +1,157 @@
+[
+  {"name": "pieces in order, to the last", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "to": 2, "angles": [1, 2], "want": "taken"},
+    {"do": "piece", "position": 2, "to": 3, "angles": [3], "last": true, "want": "taken"}
+  ]},
+  {"name": "a last piece that holds nothing", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "to": 2, "angles": [1, 2], "want": "taken"},
+    {"do": "piece", "position": 2, "to": 2, "last": true, "want": "taken"}
+  ]},
+  {"name": "an output that holds nothing", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "last": true, "want": "taken"}
+  ]},
+  {"name": "a gap", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "to": 2, "angles": [1, 2], "want": "taken"},
+    {"do": "piece", "position": 3, "to": 4, "angles": [4], "want": "invalid"},
+    {"do": "piece", "position": 2, "to": 3, "angles": [3], "want": "nothing"}
+  ]},
+  {"name": "a piece twice", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "to": 2, "angles": [1, 2], "want": "taken"},
+    {"do": "piece", "to": 2, "angles": [1, 2], "want": "invalid"}
+  ]},
+  {"name": "a piece after the last", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "to": 1, "angles": [1], "last": true, "want": "taken"},
+    {"do": "piece", "position": 1, "to": 2, "angles": [2], "want": "invalid"}
+  ]},
+  {"name": "a piece that holds nothing and is not the last", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "want": "invalid"}
+  ]},
+  {"name": "a last piece that holds nothing and has data", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "angles": [1], "last": true, "want": "invalid"}
+  ]},
+  {"name": "a piece that goes back", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "to": 2, "angles": [1, 2], "want": "taken"},
+    {"do": "piece", "position": 2, "to": 1, "last": true, "want": "invalid"}
+  ]},
+  {"name": "a message without its piece", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "no piece", "want": "invalid"}
+  ]},
+  {"name": "beyond the range of the kind", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "to": 1, "angles": [90001], "want": "invalid"}
+  ]},
+  {"name": "more entries than the kind takes", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "to": 51, "extra": "0800", "repeat": 51, "want": "invalid"}
+  ]},
+  {"name": "a field that the kind does not know", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "to": 1, "angles": [1], "extra": "1001", "want": "invalid"}
+  ]},
+  {"name": "data that cannot be read", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "to": 1, "extra": "0a05", "want": "invalid"}
+  ]},
+  {"name": "a piece before its action", "steps": [
+    {"do": "piece", "to": 1, "angles": [1], "want": "nothing"},
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "to": 1, "angles": [1], "want": "taken"}
+  ]},
+  {"name": "a piece of another sending", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "sending": 2, "to": 1, "angles": [1], "want": "nothing"}
+  ]},
+  {"name": "a piece of an action that takes none", "steps": [
+    {"do": "act", "type": "move", "want": "taken"},
+    {"do": "piece", "to": 1, "angles": [1], "want": "nothing"}
+  ]},
+  {"name": "the same sending once more does not begin again", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "to": 1, "angles": [1], "want": "taken"},
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "position": 1, "to": 2, "angles": [2], "want": "taken"}
+  ]},
+  {"name": "cut off", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "to": 1, "angles": [1], "want": "taken"},
+    {"do": "cut off", "want": "cancelled"},
+    {"do": "piece", "position": 1, "to": 2, "angles": [2], "want": "nothing"},
+    {"do": "cut off", "want": "nothing"}
+  ]},
+  {"name": "cut off after its last piece", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "to": 1, "angles": [1], "last": true, "want": "taken"},
+    {"do": "cut off", "want": "cancelled"}
+  ]},
+  {"name": "a cut of another sending", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "cut off", "sending": 2, "want": "nothing"},
+    {"do": "piece", "to": 1, "angles": [1], "want": "taken"}
+  ]},
+  {"name": "its sender is gone", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "to": 1, "angles": [1], "want": "taken"},
+    {"do": "release", "epoch": 6, "want": "sender gone"},
+    {"do": "piece", "position": 1, "to": 2, "angles": [2], "want": "nothing"}
+  ]},
+  {"name": "its sender is gone after the last piece", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "to": 1, "angles": [1], "last": true, "want": "taken"},
+    {"do": "release", "epoch": 6, "want": "nothing"},
+    {"do": "cut off", "want": "cancelled"}
+  ]},
+  {"name": "a release from before it", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "release", "epoch": 5, "want": "nothing"},
+    {"do": "piece", "to": 1, "angles": [1], "want": "taken"}
+  ]},
+  {"name": "a release of another device", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "release", "device_number": 2, "epoch": 6, "want": "nothing"},
+    {"do": "piece", "to": 1, "angles": [1], "want": "taken"}
+  ]},
+  {"name": "halted", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "halt", "epoch": 6, "want": "nothing"},
+    {"do": "piece", "to": 1, "angles": [1], "want": "nothing"},
+    {"do": "cut off", "want": "nothing"}
+  ]},
+  {"name": "sent after the halt", "steps": [
+    {"do": "halt", "epoch": 6, "want": "nothing"},
+    {"do": "act", "epoch": 6, "want": "taken"},
+    {"do": "halt", "epoch": 6, "want": "nothing"},
+    {"do": "piece", "to": 1, "angles": [1], "want": "taken"}
+  ]},
+  {"name": "its device's number died", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "remove", "want": "nothing"},
+    {"do": "piece", "to": 1, "angles": [1], "want": "nothing"}
+  ]},
+  {"name": "its end was reported", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "ended", "want": "nothing"},
+    {"do": "piece", "to": 1, "angles": [1], "want": "nothing"}
+  ]},
+  {"name": "an output that is refused ends at 0", "steps": [
+    {"do": "act", "step": 0, "want": "invalid at 0"},
+    {"do": "piece", "to": 1, "angles": [1], "want": "nothing"}
+  ]},
+  {"name": "an output that is refused after a halt ends at 0", "steps": [
+    {"do": "halt", "epoch": 6, "want": "nothing"},
+    {"do": "act", "want": "halted at 0"}
+  ]},
+  {"name": "another action that is refused has no position", "steps": [
+    {"do": "halt", "epoch": 6, "want": "nothing"},
+    {"do": "act", "type": "move", "want": "halted"}
+  ]}
+]

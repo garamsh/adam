@@ -38,6 +38,8 @@ type outbox struct {
 	numbers map[string][]uint64
 	// dead holds numbers of withdrawn units that the receiver still takes for alive.
 	dead []uint64
+	// ended holds sendings whose end was reported and that the receiver may still take for open.
+	ended []*pluginv1alpha1.ActionReport
 }
 
 func newOutbox() *outbox {
@@ -65,6 +67,10 @@ func (o *outbox) put(message *pluginv1alpha1.PluginToCore) {
 		delete(o.numbers, unit)
 		for _, offer := range o.offered[unit] {
 			offer.withdrawn = true
+		}
+	case *pluginv1alpha1.PluginToCore_ActionReport:
+		if m.ActionReport.GetEnded() != nil || m.ActionReport.GetNotStarted() != nil {
+			o.ended = append(o.ended, m.ActionReport)
 		}
 	}
 	// Under the lock, so that the units are noted in the order sent. There is room.
@@ -96,12 +102,13 @@ func (o *outbox) setNumbers(unit string, numbers []uint64) []uint64 {
 	return old
 }
 
-func (o *outbox) takeDead() []uint64 {
+// takeEnds returns the numbers and the sendings that ended since it was called last.
+func (o *outbox) takeEnds() ([]uint64, []*pluginv1alpha1.ActionReport) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	dead := o.dead
-	o.dead = nil
-	return dead
+	dead, ended := o.dead, o.ended
+	o.dead, o.ended = nil, nil
+	return dead, ended
 }
 
 // write writes the queue until the session closes or the core is lost.
