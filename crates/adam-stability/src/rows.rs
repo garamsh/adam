@@ -802,12 +802,10 @@ async fn hang<S: Subject>(body: &mut S, targets: &[Target], limit: Duration) -> 
             )
             .await?;
             println!("{target:?} was ended after {gone:?}");
-            until(
-                body,
-                "it is started again",
-                Duration::from_secs(30),
-                async |body| Ok(!body.processes(*target)?.is_empty()),
-            )
+            // One that keeps ending waits up to 30 s before its next start.
+            until(body, "it is started again", STARTS, async |body| {
+                Ok(!body.processes(*target)?.is_empty())
+            })
             .await?;
         }
     }
