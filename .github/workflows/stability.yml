@@ -18,7 +18,7 @@ jobs:
       max-parallel: 6
       matrix:
         row:
-          - the_tool_server_connection_dies_and_hangs
+          - a_halt_over_a_cut_link
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
