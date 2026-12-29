@@ -44,14 +44,21 @@ func TestExamplePod_KeepsWhatHoldsThePluginsApart(t *testing.T) {
 	assert.Equal(t, false, spec["shareProcessNamespace"])
 	security := spec["securityContext"].(object)
 	assert.Equal(t, true, security["runAsNonRoot"])
+	assert.Equal(t, 65532, security["runAsUser"])
+	assert.Equal(t, security["runAsGroup"], security["fsGroup"], "what the launcher writes is for the wrappers too")
 	assert.Equal(t, object{"type": "RuntimeDefault"}, security["seccompProfile"])
 
 	containers := objects(t, spec, "containers")
 	users := map[string][]string{}
 	for name, container := range containers {
-		assert.Equal(t, object{
+		closed := object{
 			"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": object{"drop": []any{"ALL"}},
-		}, container["securityContext"], name)
+		}
+		if name == "brain" {
+			// So that its processes are counted for it alone.
+			closed["runAsUser"] = 65533
+		}
+		assert.Equal(t, closed, container["securityContext"], name)
 		resources := container["resources"].(object)
 		assert.Contains(t, resources["requests"], "cpu", name)
 		assert.Contains(t, resources["limits"], "memory", name)

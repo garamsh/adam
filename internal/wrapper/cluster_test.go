@@ -141,6 +141,8 @@ func testPod(t *testing.T, name, arch string) object {
 	}
 	require.Len(t, own, 2)
 	eyes["volumeMounts"] = own
+	// The kernel counts the processes of a user, so no two plugin containers have the same.
+	eyes["securityContext"].(object)["runAsUser"] = hands["securityContext"].(object)["runAsUser"].(float64) + 1
 
 	mount := func(container object, volume, path string, readOnly bool) {
 		mounts, _ := container["volumeMounts"].([]any)
@@ -211,6 +213,11 @@ func TestInPod(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ownOnly, hands.rest())
 	assert.EqualValues(t, 7, p.nextEnd().GetEnd().GetExitStatus())
+
+	hands, err = p.run(p.order("room"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"<nil>"}, hands.rest(), "the processes of eyes count for eyes alone")
+	p.nextEnd()
 
 	order = p.order("key")
 	order.Key = "model"

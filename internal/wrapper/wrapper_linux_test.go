@@ -506,6 +506,15 @@ func TestRun_KeepsItsMemoryAndGivesNoRights(t *testing.T) {
 	assert.Equal(t, says(false), plugin.rest())
 }
 
+func TestRun_LimitsTheProcessesOfAPlugin(t *testing.T) {
+	t.Parallel()
+	p := newPod(t)
+	p.start()
+	plugin, err := p.run(p.order("limit"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"at most 4096, and never more than 4096 <nil>", "raised: false"}, plugin.rest())
+}
+
 func TestRun_IsNotForRoot(t *testing.T) {
 	t.Parallel()
 	p := newPod(t)

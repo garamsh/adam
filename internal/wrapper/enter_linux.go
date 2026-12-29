@@ -67,6 +67,11 @@ func enter() error {
 	if err := unix.Capset(&unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}, &none[0]); err != nil {
 		return fmt.Errorf("give up all rights: %w", err)
 	}
+	// The kernel counts those of a user, and each plugin container of a node runs as one of its own. Nobody
+	// raises it again without a right that is given up here.
+	if err := unix.Setrlimit(unix.RLIMIT_NPROC, &unix.Rlimit{Cur: box.MaxTasks, Max: box.MaxTasks}); err != nil {
+		return fmt.Errorf("limit the plugin's processes: %w", err)
+	}
 	if err := os.Chdir(temporary); err != nil {
 		return err
 	}

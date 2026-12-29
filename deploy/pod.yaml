@@ -8,15 +8,19 @@
 #     gateway, socket or folder that its spec does not name
 #   - the key of a plugin is a volume of its container alone
 #   - every container runs as a user without rights, and the node has Linux 6.12 or later with Landlock
+#   - each plugin container runs as a user that no other container of the node has. The kernel counts the
+#     processes of a user, and the wrapper lets a plugin have 4096 of them. All containers have one group,
+#     by which a wrapper opens what the launcher and the node put into its container.
 #   - the Pod reaches no network (network-policy.yaml). That holds only where the cluster's network enforces
 #     network policies. Where it does not, the plugins still make no IP socket, and the core and the launcher
 #     reach the network.
 #
-# What a Pod cannot say and the node has to: the number of processes (podPidsLimit of the kubelet), which all
-# containers of the Pod share.
+# What a Pod cannot say and the node has to: a limit on the processes of the whole Pod (podPidsLimit of the
+# kubelet). A plugin that uses up one that is not above those of all its plugins leaves the others none.
 #
 # The gateway's folder is a hostPath, which a namespace with the Pod Security level baseline or restricted
-# refuses. There the node's side has to bring the socket in another way, such as a CSI volume.
+# refuses. There the node's side has to bring the socket in another way, such as a CSI volume. Either way the
+# user of the plugin's container, or the Pod's group, has to be let into the folder and to the socket.
 apiVersion: v1
 kind: Pod
 metadata:
@@ -82,7 +86,9 @@ spec:
         - --socket=/run/adam/launcher/launcher.sock
         - --key=model=/run/adam/keys/model
         - --gateway=/run/adam/gateway/gateway.sock
-      securityContext: *closed
+      securityContext:
+        <<: *closed
+        runAsUser: 65533
       # The limits of the spec's box are those of the container. What is in /tmp counts as its memory, and may
       # be half of it, as on a PC.
       resources:

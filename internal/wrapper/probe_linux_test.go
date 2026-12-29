@@ -76,6 +76,9 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// crowd is how many processes a neighbour in the Pod starts, more than a plugin of these tests has.
+const crowd = 100
+
 func probe(to *os.File, name string, args []string) {
 	say := func(format string, args ...any) { fmt.Fprintf(to, format+"\n", args...) }
 	switch name {
@@ -138,7 +141,22 @@ func probe(to *os.File, name string, args []string) {
 		child.ExtraFiles = []*os.File{to}
 		child.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 		say("%v", child.Start())
+	case "limit":
+		var is unix.Rlimit
+		err := unix.Getrlimit(unix.RLIMIT_NPROC, &is)
+		say("at most %d, and never more than %d %v", is.Cur, is.Max, err)
+		say("raised: %t", unix.Setrlimit(unix.RLIMIT_NPROC, &unix.Rlimit{Cur: is.Max + 1, Max: is.Max + 1}) == nil)
+	case "room":
+		// The kernel counts what runs as this user when it looks at the limit.
+		err := unix.Setrlimit(unix.RLIMIT_NPROC, &unix.Rlimit{Cur: crowd, Max: crowd})
+		say("%v", errors.Join(err, exec.Command("/bin/sh", "-c", "exit 0").Run()))
 	case "share":
+		for range crowd {
+			if err := exec.Command("/bin/sleep", "3600").Start(); err != nil {
+				say("%v", err)
+				return
+			}
+		}
 		// What a neighbour in the Pod could be reached by.
 		listener, err := net.Listen("unix", args[0])
 		if err != nil {
