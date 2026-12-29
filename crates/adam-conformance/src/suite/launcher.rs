@@ -12,6 +12,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use adam_contract::core::v1alpha1::{
@@ -20,7 +21,7 @@ use adam_contract::core::v1alpha1::{
 use adam_contract::launcher::v1alpha1::{
     BoxName, BoxState, CheckUnit, EndPlugin, ForgetBox, GetUnit, LauncherToSandbox, List,
     ListBoxes, LookAtBox, NotStartedCause, OpenBox, SandboxToLauncher, SignalBox, StartPlugin,
-    UnitGone, box_state::State, core_to_launcher::Request, launcher_to_core,
+    box_state::State, core_to_launcher::Request, launcher_to_core,
     launcher_to_sandbox::Message as FromLauncher, sandbox_to_launcher::Request as ToLauncher,
 };
 use adam_contract::plugin::v1alpha1::{Reach, StartInfo};
@@ -31,6 +32,7 @@ use tokio::process::Child;
 
 use crate::boxes::random_text;
 use crate::fake::launcher::unnamed;
+use crate::outside::Outside;
 use crate::suite::bench::LauncherLink;
 use crate::suite::mail::{Mail, SOON};
 use crate::suite::place::{TempFolder, this_program};
@@ -57,8 +59,8 @@ pub fn checks() -> Vec<Check> {
         Check::new("a key that was not given is refused", unknown_key),
         Check::new("a key and a unit outside a box are kept apart", kept_apart),
         Check::new(
-            "the units are forgotten when the core is gone",
-            forgets_units,
+            "a unit outside a box keeps a key out also when its launcher was killed",
+            outlives_units_launcher,
         ),
         Check::new("a plugin is ended with all it started", ends_all),
         Check::new("a plugin that is stopped is ended", ends_stopped),
@@ -270,6 +272,20 @@ impl Place {
             launcher_to_core::Message::UnitChecked(checked) => Ok(checked.allowed),
             other => Err(Failure(format!("the answer is {other:?}"))),
         }
+    }
+
+    /// Asks for a unit that acts on this machine outside a box. There is a lock when it may.
+    async fn outside(&mut self) -> Result<Option<Arc<Outside>>, Failure> {
+        let allowed = self.check_unit(Reach::ThisMachine).await?;
+        let lock = self.link.locks.take(|lock| Some(Arc::clone(lock)));
+        ensure(
+            allowed == lock.is_some(),
+            format!(
+                "it is allowed: {allowed}, and a lock came: {}",
+                lock.is_some()
+            ),
+        )?;
+        Ok(lock)
     }
 
     fn open(&self, key: &str, script: &str) -> OpenBox {
@@ -559,20 +575,18 @@ async fn kept_apart(subject: Subject) -> Outcome {
     let mut place = Place::new(subject).await?;
     let mut request = place.request("mind")?;
     request.key = "model".to_owned();
+    let lock = place.outside().await?;
     ensure(
-        place.check_unit(Reach::ThisMachine).await?,
+        lock.is_some(),
         "a unit outside a box is refused where nothing holds a key",
     )?;
     place
         .refuses(request.clone(), "with a key beside a unit outside a box")
         .await?;
-    let gone = UnitGone {
-        unit: "phone".to_owned(),
-    };
-    place.link.send(Request::UnitGone(gone), Vec::new());
+    drop(lock);
     let _mind = place.start(request).await?;
     ensure(
-        !place.check_unit(Reach::ThisMachine).await?,
+        place.outside().await?.is_none(),
         "a unit outside a box is allowed beside a key",
     )?;
     ensure(
@@ -581,19 +595,20 @@ async fn kept_apart(subject: Subject) -> Outcome {
     )
 }
 
-async fn forgets_units(subject: Subject) -> Outcome {
+async fn outlives_units_launcher(subject: Subject) -> Outcome {
     let mut place = Place::new(subject).await?;
+    let lock = place.outside().await?;
     ensure(
-        place.check_unit(Reach::ThisMachine).await?,
+        lock.is_some(),
         "a unit outside a box is refused where nothing holds a key",
     )?;
-    let body = place.folder.body();
-    let link = LauncherLink::open(&body);
-    // The core of before is gone with its connection.
-    place.link.close();
-    place.link = link.await?;
+    place.restart().await?;
     let mut request = place.request("mind")?;
     request.key = "model".to_owned();
+    place
+        .refuses(request.clone(), "with a key beside a unit from before")
+        .await?;
+    drop(lock);
     place.start(request).await?;
     Ok(())
 }

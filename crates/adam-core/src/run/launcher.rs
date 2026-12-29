@@ -38,11 +38,10 @@ pub(super) async fn connect(path: PathBuf, events: mpsc::Sender<Event>) {
 
 async fn read(socket: &UnixStream, events: &mpsc::Sender<Event>) {
     let mut reader = Reader::default();
-    // It sends no open file; one that came anyway is closed here.
     loop {
         match reader.receive::<LauncherToCore>(socket).await {
-            Ok(Some((message, _))) => {
-                if events.send(Event::Launcher(message)).await.is_err() {
+            Ok(Some((message, files))) => {
+                if events.send(Event::Launcher(message, files)).await.is_err() {
                     return;
                 }
             }

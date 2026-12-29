@@ -23,8 +23,12 @@ use adam_contract::plugin::v1alpha1::{
 use adam_core::host::{Events, Found};
 use adam_core::journal::events::KeptEvents;
 use body::{Body, Launcher, Plug, hello};
+use rustix::fs::{CWD, RenameFlags, renameat_with};
 use tokio::time::timeout;
-use voice_unit::{caught_up, check, command_kind, gone, register, registered, routed, running};
+use voice_unit::{
+    allow, asked, caught_up, check, command_kind, register, registered, registered_as, routed,
+    running,
+};
 
 #[tokio::test]
 async fn a_unit_is_registered_once_the_launcher_allows_it_and_the_brain_is_told() {
@@ -35,6 +39,7 @@ async fn a_unit_is_registered_once_the_launcher_allows_it_and_the_brain_is_told(
     let core_to_plugin::Message::UnitRegistered(registered) = voice.told().await else {
         panic!("expected a registration");
     };
+    assert!(!launcher.is_free());
     let devices = brain.devices().await;
     assert_eq!(devices.len(), 1);
     assert_eq!(devices[0].number, registered.device_numbers[0]);
@@ -50,7 +55,7 @@ async fn a_unit_is_registered_once_the_launcher_allows_it_and_the_brain_is_told(
     // The connection's process is gone, and its unit with it.
     drop(voice);
     assert_eq!(launcher.end().await.plugin, "voice");
-    gone(&mut launcher).await;
+    launcher.freed().await;
     assert!(brain.devices().await.is_empty());
 }
 
@@ -61,7 +66,6 @@ async fn what_plugins_and_units_do_is_kept_as_events() {
     brain.devices().await;
     drop(voice);
     assert_eq!(launcher.end().await.plugin, "voice");
-    gone(&mut launcher).await;
     brain.devices().await;
 
     let events = KeptEvents::of(&body.folder.path().join("core"));
@@ -98,18 +102,77 @@ async fn a_unit_the_launcher_refuses_is_refused() {
     assert_eq!(refused.reason, "no");
 }
 
-/// Sends a registration and takes the question about it, without the launcher's answer.
-async fn asked_about(launcher: &mut Launcher, voice: &mut Plug) {
+#[tokio::test]
+async fn a_unit_outside_a_box_is_refused_when_no_lock_comes_with_the_answer() {
+    let (_body, mut launcher, _brain, mut voice) = running(&routed(0, Reach::InBox)).await;
+    let allowed = launcher_to_core::Message::UnitChecked(UnitChecked {
+        allowed: true,
+        reason: String::new(),
+    });
+    voice.say(register(Reach::ThisMachine)).await;
+    asked(&mut launcher).await;
+    launcher.answer_last(allowed.clone()).await;
+    let core_to_plugin::Message::UnitRefused(refused) = voice.told().await else {
+        panic!("expected a refusal");
+    };
+    assert_eq!(refused.refusal(), UnitRefusal::Reach);
+
+    // The control: one in a box needs none.
     voice.say(register(Reach::InBox)).await;
-    let (core_to_launcher::Request::CheckUnit(_), _) = launcher.next().await else {
-        panic!("expected the question about the unit");
+    asked(&mut launcher).await;
+    launcher.answer_last(allowed).await;
+    let core_to_plugin::Message::UnitRegistered(_) = voice.told().await else {
+        panic!("expected a registration");
     };
 }
 
 #[tokio::test]
-async fn a_unit_the_launcher_allowed_and_the_core_refuses_is_gone() {
+async fn a_unit_outside_a_box_is_refused_when_two_locks_come_with_the_answer() {
     let (_body, mut launcher, _brain, mut voice) = running(&routed(0, Reach::InBox)).await;
-    let plugin_to_core::Message::RegisterUnit(mut register) = register(Reach::InBox) else {
+    let allowed = launcher_to_core::Message::UnitChecked(UnitChecked {
+        allowed: true,
+        reason: String::new(),
+    });
+    asked_about(&mut launcher, &mut voice).await;
+    let locks = [launcher.lock(), launcher.lock()];
+    launcher.answer_with(launcher.last, allowed, &locks).await;
+    drop(locks);
+    let core_to_plugin::Message::UnitRefused(refused) = voice.told().await else {
+        panic!("expected a refusal");
+    };
+    assert_eq!(refused.refusal(), UnitRefusal::Reach);
+    launcher.freed().await;
+
+    // The control: with one it is registered.
+    registered_as(Reach::ThisMachine, &mut launcher, &mut voice).await;
+    assert!(!launcher.is_free());
+}
+
+/// Sends a registration and takes the question about it, without the launcher's answer.
+async fn asked_about(launcher: &mut Launcher, voice: &mut Plug) {
+    voice.say(register(Reach::ThisMachine)).await;
+    asked(launcher).await;
+}
+
+/// Says that the core has read what came before: what does not say where it acts is refused at once.
+async fn read_so_far(voice: &mut Plug) {
+    voice.say(register(Reach::Unspecified)).await;
+    let core_to_plugin::Message::UnitRefused(_) = voice.told().await else {
+        panic!("expected a refusal");
+    };
+}
+
+fn withdraw(unit: &str) -> plugin_to_core::Message {
+    plugin_to_core::Message::WithdrawUnit(WithdrawUnit {
+        unit: unit.to_owned(),
+        reason: String::new(),
+    })
+}
+
+#[tokio::test]
+async fn a_unit_the_launcher_allowed_and_the_core_refuses_keeps_no_lock() {
+    let (_body, mut launcher, _brain, mut voice) = running(&routed(0, Reach::InBox)).await;
+    let plugin_to_core::Message::RegisterUnit(mut register) = register(Reach::ThisMachine) else {
         panic!("not a registration");
     };
     register.devices[0].kind = Some(KindVersion {
@@ -124,49 +187,221 @@ async fn a_unit_the_launcher_allowed_and_the_core_refuses_is_gone() {
         panic!("expected a refusal");
     };
     assert_eq!(refused.refusal(), UnitRefusal::Kind);
-    gone(&mut launcher).await;
+    launcher.freed().await;
 }
 
 #[tokio::test]
-async fn a_unit_withdrawn_while_it_is_asked_about_is_gone() {
-    let (_body, mut launcher, _brain, mut voice) = running(&routed(0, Reach::InBox)).await;
+async fn a_unit_whose_new_registration_is_not_on_the_disk_keeps_no_lock() {
+    let (mut body, mut launcher, _brain, mut voice) = running(&routed(0, Reach::InBox)).await;
+    registered_as(Reach::ThisMachine, &mut launcher, &mut voice).await;
+    assert!(!launcher.is_free());
+    // In the place of the room set aside for stops, without which the journal writes no registration.
+    let folder = body.folder.path().join("no-room");
+    std::fs::create_dir(&folder).unwrap();
+    let room = body.folder.path().join("core/reserve-stops");
+    renameat_with(CWD, &folder, CWD, &room, RenameFlags::EXCHANGE).unwrap();
+
     asked_about(&mut launcher, &mut voice).await;
-    let withdrawn = WithdrawUnit {
-        unit: "voice".to_owned(),
-        reason: String::new(),
-    };
-    voice
-        .say(plugin_to_core::Message::WithdrawUnit(withdrawn))
-        .await;
-    gone(&mut launcher).await;
+    let id = launcher.last;
+    allow(&mut launcher, id, Reach::ThisMachine).await;
+    assert_eq!(launcher.end().await.plugin, "voice");
+    launcher.freed().await;
+    let ended = body.core.as_mut().unwrap().try_wait().unwrap();
+    assert!(ended.is_none(), "the core runs");
 }
 
 #[tokio::test]
-async fn a_unit_whose_connection_ends_while_it_is_asked_about_is_gone() {
+async fn a_unit_withdrawn_while_it_is_asked_about_is_not_registered_and_keeps_no_lock() {
     let (_body, mut launcher, _brain, mut voice) = running(&routed(0, Reach::InBox)).await;
     asked_about(&mut launcher, &mut voice).await;
+    voice.say(withdraw("voice")).await;
+    read_so_far(&mut voice).await;
+    let id = launcher.last;
+    allow(&mut launcher, id, Reach::ThisMachine).await;
+    launcher.freed().await;
+    // Not a registration.
+    read_so_far(&mut voice).await;
+}
+
+#[tokio::test]
+async fn a_unit_whose_connection_ends_while_it_is_asked_about_keeps_no_lock() {
+    let (_body, mut launcher, _brain, mut voice) = running(&routed(0, Reach::InBox)).await;
+    asked_about(&mut launcher, &mut voice).await;
+    let id = launcher.last;
     drop(voice);
     assert_eq!(launcher.end().await.plugin, "voice");
-    gone(&mut launcher).await;
+    allow(&mut launcher, id, Reach::ThisMachine).await;
+    launcher.freed().await;
+}
+
+#[tokio::test]
+async fn a_unit_outside_a_box_has_its_lock_with_no_launcher_and_until_the_core_is_gone() {
+    let (mut body, mut launcher, _brain, mut voice) = running(&routed(0, Reach::InBox)).await;
+    registered_as(Reach::ThisMachine, &mut launcher, &mut voice).await;
+    let still = launcher.running.clone();
+    drop(launcher);
+    let mut launcher = body.launcher().await;
+    launcher.running = still;
+    assert_eq!(asked(&mut launcher).await, Reach::ThisMachine);
+    assert!(!launcher.is_free());
+
+    // The lock of the new answer takes the place of the one before.
+    let id = launcher.last;
+    allow(&mut launcher, id, Reach::ThisMachine).await;
+    read_so_far(&mut voice).await;
+    assert!(!launcher.is_free());
+
+    body.kill();
+    launcher.freed().await;
+}
+
+#[tokio::test]
+async fn a_unit_outside_a_box_is_taken_out_when_no_lock_comes_with_a_later_answer() {
+    let (body, mut launcher, _brain, mut voice) = running(&routed(0, Reach::InBox)).await;
+    registered_as(Reach::ThisMachine, &mut launcher, &mut voice).await;
+    let still = launcher.running.clone();
+    drop(launcher);
+    let mut launcher = body.launcher().await;
+    launcher.running = still;
+    asked(&mut launcher).await;
+    let allowed = UnitChecked {
+        allowed: true,
+        reason: String::new(),
+    };
+    launcher
+        .answer_last(launcher_to_core::Message::UnitChecked(allowed))
+        .await;
+    let core_to_plugin::Message::UnitTakenOut(_) = voice.told().await else {
+        panic!("expected the unit taken out");
+    };
+    launcher.freed().await;
+}
+
+#[tokio::test]
+async fn a_unit_registered_again_has_a_lock_when_it_was_taken_out_before_the_answer() {
+    let (_body, mut launcher, _brain, mut voice) = running(&routed(200, Reach::InBox)).await;
+    registered_as(Reach::ThisMachine, &mut launcher, &mut voice).await;
+    let away = UnitReach {
+        unit: "voice".to_owned(),
+        reachable: false,
+    };
+    voice.say(plugin_to_core::Message::UnitReach(away)).await;
+    asked_about(&mut launcher, &mut voice).await;
+    let id = launcher.last;
+    let core_to_plugin::Message::UnitTakenOut(_) = voice.told().await else {
+        panic!("expected the unit taken out");
+    };
+    launcher.freed().await;
+
+    allow(&mut launcher, id, Reach::ThisMachine).await;
+    let core_to_plugin::Message::UnitRegistered(_) = voice.told().await else {
+        panic!("expected a registration");
+    };
+    assert!(!launcher.is_free());
+}
+
+#[tokio::test]
+async fn a_unit_that_another_connection_takes_over_has_a_lock_of_its_own() {
+    let mut spec = routed(0, Reach::InBox);
+    let mut left = spec.plugins[1].clone();
+    left.name = "voice.left".to_owned();
+    let mut route = spec.routes[0].clone();
+    route.connection.clone_from(&left.name);
+    spec.plugins.push(left);
+    spec.routes.push(route);
+    let mut body = Body::new(&spec);
+    body.start();
+    let mut launcher = body.launcher().await;
+    let mut plugs = Vec::new();
+    for _ in 0..3 {
+        plugs.push(Plug::new(launcher.start().await));
+    }
+    plugs.sort_by(|a, b| a.name.cmp(&b.name));
+    let [_brain, mut voice, mut left] = <[Plug; 3]>::try_from(plugs).ok().unwrap();
+    voice.hello().await;
+    left.hello().await;
+    let plugin_to_core::Message::RegisterUnit(mut unit) = register(Reach::ThisMachine) else {
+        panic!("not a registration");
+    };
+    unit.unit = "voice.left".to_owned();
+    unit.devices[0].name = "voice.left.command".to_owned();
+    let unit = plugin_to_core::Message::RegisterUnit(unit);
+
+    voice.say(unit.clone()).await;
+    check(&mut launcher, true).await;
+    let core_to_plugin::Message::UnitRegistered(_) = voice.told().await else {
+        panic!("expected a registration");
+    };
+    left.say(unit).await;
+    asked(&mut launcher).await;
+    let id = launcher.last;
+    voice.say(withdraw("voice.left")).await;
+    launcher.freed().await;
+
+    allow(&mut launcher, id, Reach::ThisMachine).await;
+    let core_to_plugin::Message::UnitRegistered(_) = left.told().await else {
+        panic!("expected a registration");
+    };
+    assert!(!launcher.is_free());
+}
+
+#[tokio::test]
+async fn a_lock_is_given_up_while_a_process_that_is_being_started_has_a_copy() {
+    let (_body, mut launcher, _brain, mut voice) = running(&routed(0, Reach::InBox)).await;
+    asked_about(&mut launcher, &mut voice).await;
+    let allowed = UnitChecked {
+        allowed: true,
+        reason: String::new(),
+    };
+    let copy = [launcher.lock()];
+    launcher
+        .answer_with(
+            launcher.last,
+            launcher_to_core::Message::UnitChecked(allowed),
+            &copy,
+        )
+        .await;
+    let core_to_plugin::Message::UnitRegistered(_) = voice.told().await else {
+        panic!("expected a registration");
+    };
+    assert!(!launcher.is_free());
+    voice.say(withdraw("voice")).await;
+    launcher.freed().await;
+    drop(copy);
+}
+
+#[tokio::test]
+async fn no_program_that_the_core_would_start_gets_the_lock() {
+    let (body, mut launcher, _brain, mut voice) = running(&routed(0, Reach::InBox)).await;
+    registered_as(Reach::ThisMachine, &mut launcher, &mut voice).await;
+    let process = format!("/proc/{}", body.core.as_ref().unwrap().id());
+    let mut found = 0;
+    for entry in std::fs::read_dir(format!("{process}/fd")).unwrap() {
+        let entry = entry.unwrap();
+        if !std::fs::read_link(entry.path()).is_ok_and(|to| to.ends_with("outside")) {
+            continue;
+        }
+        let number = entry.file_name().into_string().unwrap();
+        let about = std::fs::read_to_string(format!("{process}/fdinfo/{number}")).unwrap();
+        let flags = about.lines().find_map(|line| line.strip_prefix("flags:"));
+        let flags = i32::from_str_radix(flags.unwrap().trim(), 8).unwrap();
+        assert_ne!(flags & 0o2_000_000, 0, "an exec does not close it: {about}");
+        found += 1;
+    }
+    assert_eq!(found, 1);
 }
 
 #[tokio::test]
 async fn a_unit_out_of_reach_while_it_is_asked_about_is_registered_out_of_reach() {
     let (_body, mut launcher, mut brain, mut voice) = running(&routed(0, Reach::InBox)).await;
     voice.say(register(Reach::InBox)).await;
-    let (core_to_launcher::Request::CheckUnit(_), _) = launcher.next().await else {
-        panic!("expected the question about the unit");
-    };
+    asked(&mut launcher).await;
     let away = UnitReach {
         unit: "voice".to_owned(),
         reachable: false,
     };
     voice.say(plugin_to_core::Message::UnitReach(away)).await;
-    // Refused at once, so its answer says that the core has read what came before.
-    voice.say(register(Reach::Unspecified)).await;
-    let core_to_plugin::Message::UnitRefused(_) = voice.told().await else {
-        panic!("expected a refusal");
-    };
+    read_so_far(&mut voice).await;
     let allowed = UnitChecked {
         allowed: true,
         reason: String::new(),
@@ -207,7 +442,6 @@ async fn a_unit_that_stays_away_too_long_is_taken_out() {
         panic!("expected the unit taken out");
     };
     assert_eq!(taken.unit, "voice");
-    gone(&mut launcher).await;
     assert!(!brain.devices().await[0].reachable);
     assert!(brain.devices().await.is_empty());
 }

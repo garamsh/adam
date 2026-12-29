@@ -7,10 +7,10 @@
 //! placeholder is replaced only in a request that is sent to it in absolute form, and that goes on
 //! without TLS.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Seek, Write};
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -41,7 +41,7 @@ use tokio::sync::mpsc;
 use crate::boxes::{Boxes, Order, now_ms, process_end, process_identity, random_text, write_whole};
 use crate::children::{Secret, give_nothing_else};
 use crate::fake::{FakeError, Faults};
-use crate::gateway;
+use crate::{gateway, outside};
 
 const LOOK: Duration = Duration::from_millis(20);
 const MAX_SCRIPT_ENVIRONMENT: usize = 512 * 1024;
@@ -51,6 +51,7 @@ pub const FAULTS: &[&str] = &[
     "allows-every-unit",
     "leaks-descriptors",
     "leaves-children",
+    "lends-no-lock",
     "lets-cores-dump",
     "only-looks",
     "opens-body",
@@ -59,7 +60,9 @@ pub const FAULTS: &[&str] = &[
     "starts-any",
 ];
 
-type ToCore = mpsc::UnboundedSender<LauncherToCore>;
+/// A message, and the lock that goes with it.
+type Answer = (LauncherToCore, Option<OwnedFd>);
+type ToCore = mpsc::UnboundedSender<Answer>;
 
 struct Plugin {
     instance: String,
@@ -73,7 +76,6 @@ struct Plugin {
 struct Known {
     plugins: BTreeMap<String, Plugin>,
     ended: HashMap<String, ProcessEnd>,
-    units: BTreeSet<String>,
     core: Option<ToCore>,
 }
 
@@ -120,7 +122,6 @@ pub async fn run(
         let served = launcher.serve_core(socket).await;
         let mut known = launcher.known();
         known.core = None;
-        known.units.clear();
         drop(known);
         if let Err(error) = served {
             eprintln!("fake launcher: the core's connection: {error}");
@@ -218,9 +219,10 @@ impl Launcher {
         let mut reader = Reader::default();
         loop {
             tokio::select! {
-                message = queue.recv() => {
-                    let Some(message) = message else { return Ok(()) };
-                    descriptors::send(&socket, &message, &[]).await?;
+                answer = queue.recv() => {
+                    let Some((message, lock)) = answer else { return Ok(()) };
+                    let lock = lock.as_ref().map(AsFd::as_fd);
+                    descriptors::send(&socket, &message, lock.as_slice()).await?;
                 }
                 request = reader.receive::<CoreToLauncher>(&socket) => {
                     let Some((request, files)) = request? else { return Ok(()) };
@@ -236,10 +238,11 @@ impl Launcher {
         self: &Arc<Self>,
         request: CoreToLauncher,
         files: Vec<OwnedFd>,
-    ) -> Option<LauncherToCore> {
+    ) -> Option<Answer> {
         use core_to_launcher::Request;
         use launcher_to_core::Message as M;
         let id = request.id;
+        let mut lock = None;
         let message = match request.request? {
             Request::StartPlugin(start) => {
                 let (plugin, instance) = (start.plugin.clone(), start.instance.clone());
@@ -280,9 +283,8 @@ impl Launcher {
                     .collect(),
             }),
             Request::CheckUnit(check) => {
-                let mut known = self.known();
                 let acts_here = check.reach() == Reach::ThisMachine;
-                let holds_key = known.plugins.values().any(|plugin| plugin.holds_key);
+                let holds_key = self.known().plugins.values().any(|plugin| plugin.holds_key);
                 let reason = if self.faults.has("allows-every-unit") {
                     ""
                 } else if check.reach() == Reach::Unspecified {
@@ -292,22 +294,35 @@ impl Launcher {
                 } else {
                     ""
                 };
-                let allowed = reason.is_empty();
-                if acts_here && allowed {
-                    known.units.insert(check.unit);
+                let mut reason = reason.to_owned();
+                if acts_here && reason.is_empty() {
+                    match self.lend() {
+                        Ok(lent) => lock = Some(lent),
+                        Err(error) => reason = format!("its lock: {error}"),
+                    }
                 }
-                let reason = reason.to_owned();
-                M::UnitChecked(UnitChecked { allowed, reason })
-            }
-            Request::UnitGone(gone) => {
-                self.known().units.remove(&gone.unit);
-                return None;
+                M::UnitChecked(UnitChecked {
+                    allowed: reason.is_empty(),
+                    reason,
+                })
             }
         };
-        Some(LauncherToCore {
+        let message = LauncherToCore {
             id,
             message: Some(message),
-        })
+        };
+        Some((message, lock))
+    }
+
+    fn outside(&self) -> PathBuf {
+        self.folder.join("launcher/outside")
+    }
+
+    fn lend(&self) -> io::Result<OwnedFd> {
+        if self.faults.has("lends-no-lock") {
+            return outside::open(&self.outside());
+        }
+        outside::lend(&self.outside())
     }
 
     fn end_group(self: &Arc<Self>, number: u32, grace_ms: u32) {
@@ -347,14 +362,15 @@ impl Launcher {
         let _ = fs::remove_file(self.gateway_path(name));
         let _ = fs::remove_file(self.boxes_path(name));
         if let Some(core) = &known.core {
-            let _ = core.send(LauncherToCore {
+            let ended = LauncherToCore {
                 id: asked.unwrap_or(0),
                 message: Some(launcher_to_core::Message::PluginEnded(PluginEnded {
                     plugin: name.to_owned(),
                     instance: instance.to_owned(),
                     end: Some(end),
                 })),
-            });
+            };
+            let _ = core.send((ended, None));
         }
     }
 
@@ -405,11 +421,9 @@ impl Launcher {
         let key = if start.key.is_empty() {
             None
         } else {
-            let known = self.known();
-            if let Some(unit) = known.units.first()
-                && !self.faults.has("allows-every-unit")
-            {
-                return Err(format!("{unit} acts on this machine outside a box"));
+            let free = outside::is_free(&self.outside()).map_err(|error| error.to_string())?;
+            if !free && !self.faults.has("allows-every-unit") {
+                return Err("a unit acts on this machine outside a box".to_owned());
             }
             Some(
                 self.keys

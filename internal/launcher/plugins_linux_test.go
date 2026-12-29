@@ -1,7 +1,9 @@
 package launcher_test
 
 import (
+	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -223,34 +226,162 @@ func TestPlugin_ABrainWithAKeyAndAUnitOutsideAreNeverOnOneMachine(t *testing.T) 
 		s.Key, s.Info = "model", &pluginv1alpha1.StartInfo{Role: &pluginv1alpha1.StartInfo_Brain{Brain: &pluginv1alpha1.BrainSettings{}}}
 	}
 	here := pluginv1alpha1.Reach_REACH_THIS_MACHINE
+	refusedHere := func(b *body) {
+		t.Helper()
+		lock, err := b.CheckUnit(here)
+		require.ErrorContains(t, err, "holds a key")
+		require.Nil(t, lock)
+	}
 
 	for _, b := range []*body{one, two} {
 		// The unit was there first.
-		require.NoError(t, one.CheckUnit("arm", here))
-		_, err := b.try("brain", withKey)
+		lock, err := one.CheckUnit(here)
+		require.NoError(t, err)
+		_, err = b.try("brain", withKey)
 		require.ErrorContains(t, err, "outside a box")
 		b.end(b.plugin("brain"), 0)
-		one.ForgetUnit("arm")
+		// Also when the launcher that allowed it is started anew.
+		one.shut()
+		_, err = two.try("brain", withKey)
+		require.ErrorContains(t, err, "outside a box")
+		one.open()
+		_, err = b.try("brain", withKey)
+		require.ErrorContains(t, err, "outside a box")
+		giveUp(t, lock)
 
 		// The brain was there first.
 		brain := b.plugin("brain", withKey)
-		require.ErrorContains(t, one.CheckUnit("arm", here), "holds a key")
-		require.Error(t, one.CheckUnit("arm", pluginv1alpha1.Reach_REACH_UNSPECIFIED))
-		require.NoError(t, one.CheckUnit("arm", pluginv1alpha1.Reach_REACH_IN_BOX), "the control")
-		require.NoError(t, one.CheckUnit("arm", pluginv1alpha1.Reach_REACH_ELSEWHERE), "the control")
+		refusedHere(one)
+		_, err = one.CheckUnit(pluginv1alpha1.Reach_REACH_UNSPECIFIED)
+		require.Error(t, err)
+		for _, reach := range []pluginv1alpha1.Reach{pluginv1alpha1.Reach_REACH_IN_BOX, pluginv1alpha1.Reach_REACH_ELSEWHERE} {
+			lock, err := one.CheckUnit(reach)
+			require.NoError(t, err, "the control")
+			require.Nil(t, lock)
+		}
 		// Also when the launcher of the brain is started anew.
 		b.shut()
-		require.ErrorContains(t, func() error {
-			if b == one {
-				return two.CheckUnit("arm", here)
-			}
-			return one.CheckUnit("arm", here)
-		}(), "holds a key")
+		if b == one {
+			refusedHere(two)
+		} else {
+			refusedHere(one)
+		}
 		b.open()
 		b.end(brain, 0)
-		require.NoError(t, one.CheckUnit("arm", here), "the brain is gone")
-		one.ForgetUnits()
+		lock, err = one.CheckUnit(here)
+		require.NoError(t, err, "the brain is gone")
+		giveUp(t, lock)
 	}
+}
+
+// awaitWaiting returns when something waits for the lock of the file.
+func awaitWaiting(t *testing.T, path string) {
+	t.Helper()
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	inode := fmt.Sprintf(":%d ", info.Sys().(*syscall.Stat_t).Ino)
+	require.Eventually(t, func() bool {
+		locks, err := os.ReadFile("/proc/locks")
+		return err == nil && slices.ContainsFunc(strings.Split(string(locks), "\n"), func(line string) bool {
+			return strings.Contains(line, "-> FLOCK") && strings.Contains(line, inode)
+		})
+	}, patience, 5*time.Millisecond, "nothing waits for %s", path)
+}
+
+func TestPlugin_AUnitIsCheckedOnlyOnceABrainThatStartsHasItsLock(t *testing.T) {
+	t.Parallel()
+	bodies := filepath.Join(shortFolder(t), "bodies")
+	one := bodyIn(t, folderOfBody(t, bodies, "one"), func(c *launcher.Config) {
+		c.Secrets = map[string][]byte{"model": []byte("the-key")}
+	})
+	two := bodyIn(t, folderOfBody(t, bodies, "two"))
+	// Holds the start of the brain where it has seen no unit and does not have its lock yet.
+	keys, err := os.OpenFile(filepath.Join(bodies, ".machine", "keys"), os.O_CREATE|os.O_RDWR, 0o600)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = keys.Close() })
+	require.NoError(t, unix.Flock(int(keys.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+
+	started := make(chan error, 1)
+	go func() {
+		_, err := one.try("brain", func(s *launcherv1alpha1.StartPlugin) {
+			s.Key, s.Info = "model", &pluginv1alpha1.StartInfo{Role: &pluginv1alpha1.StartInfo_Brain{Brain: &pluginv1alpha1.BrainSettings{}}}
+		})
+		started <- err
+	}()
+	awaitWaiting(t, keys.Name())
+	checked := make(chan error, 1)
+	go func() {
+		_, err := two.CheckUnit(pluginv1alpha1.Reach_REACH_THIS_MACHINE)
+		checked <- err
+	}()
+	awaitWaiting(t, filepath.Join(bodies, ".machine", "guard"))
+
+	giveUp(t, keys)
+	require.NoError(t, <-started)
+	require.ErrorContains(t, <-checked, "holds a key")
+}
+
+// giveUp gives the lock of a unit up as the core does: at once, also when a process that another test is
+// starting has the file.
+func giveUp(t *testing.T, lock *os.File) {
+	t.Helper()
+	require.NoError(t, unix.Flock(int(lock.Fd()), unix.LOCK_UN))
+	require.NoError(t, lock.Close())
+}
+
+// copying is a gateway that opens no door. When it is asked for one it takes a copy of each file of this
+// process with the name, as a process that is being started has one.
+type copying struct {
+	*gateway
+	t    *testing.T
+	name string
+	// copies is how many it took.
+	copies int
+}
+
+func (c *copying) Serve(_ context.Context, doors []launcher.Door) (map[string]launcher.Opening, error) {
+	if len(doors) == 0 {
+		return nil, nil
+	}
+	open, err := os.ReadDir("/proc/self/fd")
+	require.NoError(c.t, err)
+	// Found first and copied then, since a copy may get a number that is still ahead in the list.
+	var found []int
+	for _, entry := range open {
+		if to, _ := os.Readlink("/proc/self/fd/" + entry.Name()); to != c.name {
+			continue
+		}
+		number, err := strconv.Atoi(entry.Name())
+		require.NoError(c.t, err)
+		found = append(found, number)
+	}
+	for _, number := range found {
+		copied, err := unix.FcntlInt(uintptr(number), unix.F_DUPFD_CLOEXEC, 0)
+		require.NoError(c.t, err)
+		c.t.Cleanup(func() { _ = unix.Close(copied) })
+	}
+	c.copies += len(found)
+	return nil, errors.New("no door opens")
+}
+
+func TestPlugin_ABrainWithAKeyThatDoesNotStartKeepsNoUnitOut(t *testing.T) {
+	t.Parallel()
+	bodies := filepath.Join(shortFolder(t), "bodies")
+	g := &copying{gateway: newGateway(t), t: t, name: filepath.Join(bodies, ".machine", "keys")}
+	b := bodyIn(t, folderOfBody(t, bodies, "one"), func(c *launcher.Config) {
+		c.Secrets, c.Gateway = map[string][]byte{"model": []byte("the-key")}, g
+	})
+
+	_, err := b.try("brain", func(s *launcherv1alpha1.StartPlugin) {
+		s.Key, s.Info = "model", &pluginv1alpha1.StartInfo{Role: &pluginv1alpha1.StartInfo_Brain{Brain: &pluginv1alpha1.BrainSettings{}}}
+		s.Box.Hosts = []string{"model.example"}
+	})
+	require.ErrorContains(t, err, "no door opens")
+	require.Equal(t, 1, g.copies)
+
+	lock, err := b.CheckUnit(pluginv1alpha1.Reach_REACH_THIS_MACHINE)
+	require.NoError(t, err)
+	require.NoError(t, lock.Close())
 }
 
 func TestPlugin_IsEndedWithAllItsProcesses(t *testing.T) {
