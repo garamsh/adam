@@ -595,6 +595,7 @@ func (x *HostConnection) GetReach() v1alpha11.Reach {
 // (adam.plugin.v1alpha1.Release), so what the brain before had flowing out is cut off, and that brain
 // is told each end with its position. The other brain gets the devices under the same numbers, and
 // they are not reachable for it until the connection has answered the release.
+// What the host says goes over in the same way, with nothing to stop first.
 type Route struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Name of the connection, a plugin or one of the host. `host` for what the host says, which goes to
