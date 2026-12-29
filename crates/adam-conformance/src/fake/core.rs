@@ -2540,7 +2540,7 @@ impl Core {
         self.disk.revision += 1;
         self.save()?;
         let revision = self.disk.revision;
-        let before = self.holders();
+        let (before, before_host) = (self.holders(), self.brain_of(HOST));
         let old = std::mem::replace(&mut self.spec, spec);
         self.kinds = kinds;
         self.event("core", Data::Spec(SpecChanged { revision }))?;
@@ -2571,6 +2571,10 @@ impl Core {
                 self.plugins.remove(&name);
             }
             self.end_plugin(&name, 1000);
+        }
+        if before_host.is_some() && self.brain_of(HOST).is_some_and(|b| Some(b) != before_host) {
+            self.epoch += 1;
+            self.host_text.epoch = self.epoch;
         }
         let handed = self.hand_over(&before);
         self.start_missing()?;

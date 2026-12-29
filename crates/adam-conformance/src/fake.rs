@@ -109,7 +109,7 @@ impl FakePlugin {
 
     fn kinds(self) -> &'static [&'static str] {
         match self {
-            Self::Brain => &["text", "command", "files", "tools"],
+            Self::Brain => &["text", "command", "files", "tools", "speaker"],
             Self::Computer => &["command", "files"],
             Self::Microphone => &["microphone"],
             Self::Speaker => &["speaker"],

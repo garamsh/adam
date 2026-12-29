@@ -10,6 +10,7 @@ use adam_contract::plugin::v1alpha1::{
     HaltDone, HaltToCore, Refusal, Release, StreamPiece, core_to_plugin::Message as FromCore,
     halt_to_core, halt_to_plugin, plugin_to_core::Message as ToCore,
 };
+use adam_contract::text::v1alpha1::Say;
 use prost::Message;
 
 use crate::suite::attach::{self, Held};
@@ -41,6 +42,7 @@ pub fn checks() -> Vec<Check> {
             "a seat takes a connection of the host with it, which stays attached",
             attached_stays,
         ),
+        Check::new("what the host hears goes with its seat", host_goes),
         Check::new("a seat that stays is not touched", stays),
     ]
 }
@@ -244,6 +246,36 @@ async fn attached_stays(subject: Subject) -> Outcome {
     other.sends(attach::play(&other, &speaker, &key)).await?;
     let act = held.side.act().await?.envelope.unwrap_or_default();
     ensure(act.repeat_key == key, "another action came to the host")
+}
+
+async fn host_goes(subject: Subject) -> Outcome {
+    let (flow, other) = two_brains(subject).await?;
+    let with_host = |brains| {
+        let mut spec = seated(&flow.place, brains)?;
+        spec.routes.push(to_seat("host", DEEP));
+        Ok::<_, Failure>(spec)
+    };
+    change(&flow.place, &with_host([BRAIN, BRAIN])?).await?;
+    let text = flow.mind.device("host.text").await?;
+    change(&flow.place, &with_host([BRAIN, OTHER])?).await?;
+    let text = told(&other, &text, true).await?;
+    let said = Say {
+        text: "hello".to_owned(),
+        ..Say::default()
+    };
+    let refused = flow
+        .mind
+        .action_of(&text, &flow.mind.key("late"), "say", &said);
+    let answer = flow.mind.send(refused).await?;
+    ensure(
+        answer == Err(Refusal::NotHeld),
+        format!("the brain before is told {answer:?}"),
+    )?;
+    other
+        .sends(other.action_of(&text, &other.key("a"), "say", &said))
+        .await?;
+    // The devices of the other seat are not touched.
+    not_released(&flow.desk)
 }
 
 async fn stays(subject: Subject) -> Outcome {

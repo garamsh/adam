@@ -6,6 +6,7 @@
 //! | `read <path>` | reads a file |
 //! | `write <path> <text>` | writes a new file |
 //! | `call <tool> <JSON>` | calls a tool |
+//! | `play <samples>` | plays silence on a speaker and waits for its end |
 //! | `say <text>` | says something |
 //! | anything else | is noted, and nothing is done |
 //!
@@ -32,9 +33,12 @@ use adam_sdk::start::Key;
 use prost::Message;
 use sha2::{Digest, Sha256};
 
+use self::sound::Playing;
 use crate::boxes::random_text;
 use crate::fake::model::Model;
 use crate::fake::{FakeError, Faults};
+
+mod sound;
 
 pub(super) const AGAIN: Duration = Duration::from_millis(50);
 
@@ -163,6 +167,8 @@ struct Brain<'a> {
     halted: bool,
     devices: BTreeMap<String, Device>,
     step: Step,
+    /// The sound of the line at work.
+    playing: Option<Playing>,
     told: Option<bool>,
 }
 
@@ -194,6 +200,7 @@ pub async fn run(
         halted: false,
         devices: BTreeMap::new(),
         step: Step::Fresh,
+        playing: None,
         told: None,
     };
     let mut part = Vec::new();
@@ -302,6 +309,12 @@ impl Brain<'_> {
                 }
                 _ => {}
             },
+            M::OutputReached(reached) => {
+                if let Some(playing) = &mut self.playing {
+                    playing.reaches(&reached.repeat_key, reached.position);
+                }
+                self.play_on().await?;
+            }
             M::ActionEnd(ended) if self.is_at_work(&ended.repeat_key) => {
                 self.ended(&ended.end.unwrap_or_default());
             }
@@ -493,6 +506,7 @@ impl Brain<'_> {
     fn noted(&mut self, note: &Note) {
         self.memory.note(note);
         self.step = Step::Fresh;
+        self.playing = None;
     }
 
     async fn go_on(&mut self) -> Result<(), FakeError> {
@@ -601,7 +615,7 @@ impl Brain<'_> {
             self.step = Step::Again;
             return Ok(());
         }
-        let (kind, action, arguments) = match task.lines.get(task.results.len()) {
+        let (kind, action, mut arguments) = match task.lines.get(task.results.len()) {
             Some(line) => match step(line) {
                 Ok(step) => step,
                 Err(note) => {
@@ -611,6 +625,10 @@ impl Brain<'_> {
             },
             None => ("text", "say", report_of(task).encode_to_vec()),
         };
+        let samples = task.lines.get(task.results.len()).and_then(|line| {
+            let samples = line.strip_prefix("play ")?;
+            samples.parse::<u64>().ok()
+        });
         let wanted = format!("adam.garam.sh/{kind}/v1alpha1");
         let device = self
             .devices
@@ -621,6 +639,12 @@ impl Brain<'_> {
             self.step = Step::Again;
             return Ok(());
         };
+        if let Some(samples) = samples {
+            self.playing = Playing::on(device, key.clone(), samples);
+            if let Some(playing) = &self.playing {
+                arguments = playing.arguments();
+            }
+        }
         let content = ActionContent {
             device: device.name.clone(),
             r#type: action.to_owned(),
@@ -635,10 +659,20 @@ impl Brain<'_> {
             valid_for_ms: 60_000,
             repeat_key: key,
         };
-        Ok(self
-            .out
+        self.out
             .send(plugin_to_core::Message::SendAction(send))
-            .await?)
+            .await?;
+        Ok(self.play_on().await?)
+    }
+
+    /// Sends what the speaker has room for.
+    async fn play_on(&mut self) -> Result<(), SessionError> {
+        while let Some(piece) = self.playing.as_mut().and_then(Playing::next) {
+            self.out
+                .send(plugin_to_core::Message::SendPiece(piece))
+                .await?;
+        }
+        Ok(())
     }
 
     /// Writes what `act` found out by itself.
@@ -694,6 +728,8 @@ fn step(line: &str) -> Result<(&'static str, &'static str, Vec<u8>), String> {
             };
             ("tools", "call", call.encode_to_vec())
         }
+        // The speaker says in which format.
+        "play" if rest.parse::<u64>().is_ok() => ("speaker", "play", Vec::new()),
         "say" if !rest.is_empty() => {
             let say = Say {
                 text: rest.to_owned(),
@@ -730,8 +766,14 @@ fn describe(word: &str, end: &End) -> String {
                     _ => "answer".to_owned(),
                 }
             }
+            "play" => format!("played to {}", end.position.unwrap_or(0)),
             _ => "done".to_owned(),
         },
+        Outcome::Cancelled if word == "play" => format!(
+            "cut off at {}: {}",
+            end.position.unwrap_or(0),
+            end.reason().as_str_name()
+        ),
         Outcome::Uncertain => format!("uncertain: {}", end.message),
         Outcome::Cancelled => "cancelled".to_owned(),
         outcome => format!("{}: {}", outcome.as_str_name(), end.message),

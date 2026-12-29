@@ -32,6 +32,7 @@ pub mod seats;
 pub mod speaker;
 pub mod tools;
 pub mod walls;
+pub mod whole;
 pub mod work;
 
 const LONGEST: Duration = Duration::from_secs(60);

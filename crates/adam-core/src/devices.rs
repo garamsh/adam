@@ -179,15 +179,23 @@ impl Registry {
         }
     }
 
-    /// Gives `host.text` to the brain that the spec routes `host` to. Another holder gets another
-    /// number, and the one of before is dead.
+    /// Gives `host.text` to the brain that the spec routes `host` to. Another holder gets it with a
+    /// new epoch, as in [`Registry::hand_over`]. Nothing has to stop first: a text is over at once.
     pub fn set_host(&mut self, brain: Option<&str>) {
-        if self.host.as_ref().map(|(holder, ..)| holder.as_str()) == brain {
+        let had = self.host.as_ref();
+        if had.map(|(holder, ..)| holder.as_str()) == brain {
             return;
         }
+        let number = had.map(|&(_, number, _)| number);
         self.host = brain.map(|brain| {
-            let number = self.next_number;
-            self.next_number += 1;
+            if number.is_some() {
+                self.epoch += 1;
+            }
+            let number = number.unwrap_or_else(|| {
+                let number = self.next_number;
+                self.next_number += 1;
+                number
+            });
             (brain.to_owned(), number, self.epoch)
         });
     }
