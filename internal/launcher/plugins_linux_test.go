@@ -345,17 +345,22 @@ func (c *copying) Serve(_ context.Context, doors []launcher.Door) (map[string]la
 	}
 	open, err := os.ReadDir("/proc/self/fd")
 	require.NoError(c.t, err)
+	// Found first and copied then, since a copy may get a number that is still ahead in the list.
+	var found []int
 	for _, entry := range open {
 		if to, _ := os.Readlink("/proc/self/fd/" + entry.Name()); to != c.name {
 			continue
 		}
 		number, err := strconv.Atoi(entry.Name())
 		require.NoError(c.t, err)
+		found = append(found, number)
+	}
+	for _, number := range found {
 		copied, err := unix.FcntlInt(uintptr(number), unix.F_DUPFD_CLOEXEC, 0)
 		require.NoError(c.t, err)
 		c.t.Cleanup(func() { _ = unix.Close(copied) })
-		c.copies++
 	}
+	c.copies += len(found)
 	return nil, errors.New("no door opens")
 }
 
