@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/garamsh/adam/internal/brain"
 	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
 )
 
@@ -55,6 +56,24 @@ func TestServiceRunInputDuringTheWait(t *testing.T) {
 	assert.True(t, requestsHold(m, "still running. handle: "))
 	assert.True(t, requestsHold(m, "how is it going?"), "the input did not reach the model")
 	assert.Equal(t, int64(1_000_000_000), w.NowNs(), "the input waited for the time of the command")
+}
+
+func TestServiceRunWaitsOnForAPersonWhoWritesAgainAndAgain(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	script := []reply{calls(run("sleep 300"))}
+	for range 10 {
+		script = append(script, func(request brain.Request) (brain.Answer, error) {
+			w.do(func() { w.say("and now?") })
+			return handleCalls("wait")(request)
+		})
+	}
+	m := newModel(append(script, handleCalls("wait"), handleCalls("wait"), text("done"))...)
+	w.say("build it")
+	w.run(m, settings(), w.saidTimes(1))
+
+	assert.Equal(t, []string{"done"}, w.texts())
+	assert.False(t, requestsHold(m, "several times in a row"), "a wait that an input ended counts as a repeat")
 }
 
 func TestServiceRunRestartBetweenTheTimeAndTheEnd(t *testing.T) {
