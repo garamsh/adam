@@ -94,8 +94,8 @@ impl Events {
             .collect()
     }
 
-    /// The same, without the actions that are safe to repeat. The core writes none of these down, so
-    /// one that is asked for again after its death goes out as the first sending again.
+    /// The same, without the actions that need no intent, as a read. The core writes none of these
+    /// down, so one that is asked for again after its death goes out as the first sending again.
     pub fn sent_with_an_intent(&self) -> Result<Vec<(String, u32)>, PackageError> {
         let mut without = BTreeSet::new();
         for kind in Package::common()? {
@@ -244,7 +244,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_what_is_not_safe_to_repeat_has_an_intent() {
+    fn a_read_has_no_intent() {
         let sent = |r#type: &str| contract::Event {
             data: Some(Data::ActionSent(contract::ActionSent {
                 repeat_key: r#type.to_owned(),
@@ -261,6 +261,7 @@ mod tests {
 
         let kept = Events { all }.sent_with_an_intent().unwrap();
 
-        assert_eq!(kept, [("start".to_owned(), 1), ("say".to_owned(), 1)]);
+        let with_one = ["start", "write", "say"].map(|name| (name.to_owned(), 1));
+        assert_eq!(kept, with_one);
     }
 }
