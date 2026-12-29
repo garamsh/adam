@@ -105,6 +105,19 @@ class DoneTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(NonZeroAgentExitCodeError, "stuck refused"):
             await self.agent.done(body)
 
+    def test_it_counts_the_actions_still_open_at_the_end(self) -> None:
+        body = mock.Mock()
+        body.status.return_value = ["open action k-1", "open action k-2"]
+        body.events.return_value = ""
+        body.home = self.agent.logs_dir / "home"
+        body.home.mkdir()
+        (body.home / "run.log").touch()
+        body.logs = body.home / "none"
+
+        self.assertEqual(self.agent.keep(body), 2)
+        body.status.return_value = []
+        self.assertIsNone(self.agent.keep(body))
+
 
 class TaskContainerTest(unittest.TestCase):
     def test_it_is_the_tasks_service_of_the_project_not_the_hostnames(self) -> None:
