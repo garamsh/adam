@@ -29,7 +29,7 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 | A device that can act outside a box is on the machine of a brain that [holds a key](boxes.md#the-key-of-a-model-api) | the launcher refuses the start of the body, or the device when it is added later |
 | A brain is asked for a model its spec does not list | the brain plugin refuses before any request leaves |
 | A model API refuses the key, or its connection ends | the brain plugin reports it, and the report does not hold the key |
-| Disk full | new inputs, `ask` and every action that needs an [intent](core.md#what-stays-in-the-core-on-every-route) are refused. The LLM brain waits, since it cannot write its next record. The core's own loop goes on: events, `cancel` and `halt`. For the ends of open actions the core has set room aside beforehand, so they are kept; when there is room again, all goes on by itself |
+| Disk full | new inputs, `ask` and every action that needs an [intent](core.md#what-stays-in-the-core-on-every-route) are refused. The LLM brain waits, since it cannot write its next record. The core's own loop goes on: events, `cancel` and `halt`. A `resume` is refused until there is room. For the ends of open actions the core has set room aside beforehand, so they are kept; when there is room again, all goes on by itself |
 
 For a `command` device, neutral after the loss of a brain or of the core means that no new command starts. One that had not started yet is closed as "not started", not as cancelled, so that the brain that comes back sends it again. One that runs goes on, and its output is kept for the brain that comes back. `halt` signals it.
 

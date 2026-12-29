@@ -1195,8 +1195,15 @@ pub async fn the_disk_is_full(body: &mut impl Subject) -> Row {
     )
     .await?;
     let number = body.halt().await?;
-    body.resume(number).await?;
     body.free_disk()?;
+    // A resume is a new write, and the core has none taken before it has its room back.
+    until(
+        body,
+        "the resume is taken",
+        Duration::from_secs(30),
+        async |body| Ok(body.resume(number).await.is_ok()),
+    )
+    .await?;
 
     idle(body).await?;
     body.say(&last).await?;
