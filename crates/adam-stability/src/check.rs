@@ -66,7 +66,8 @@ pub struct Run {
     pub edited: String,
     /// The texts the body said, in order.
     pub said: Vec<String>,
-    /// The repeat key and sending number of each `action_sent` event, each event once.
+    /// The repeat key and sending number of each `action_sent` event of an action that has an intent,
+    /// each event once.
     pub sent: Vec<(String, u32)>,
 }
 

@@ -8,6 +8,7 @@ use std::time::Duration;
 use adam_contract::body::v1alpha1 as contract;
 use adam_contract::body::v1alpha1::event::Data;
 use adam_contract::core::v1alpha1::End;
+use adam_contract::kind::{Package, PackageError};
 use adam_contract::plugin::v1alpha1::LateAnswer;
 
 use crate::Error;
@@ -91,6 +92,27 @@ impl Events {
                 _ => None,
             })
             .collect()
+    }
+
+    /// The same, without the actions that are safe to repeat. The core writes none of these down, so
+    /// one that is asked for again after its death goes out as the first sending again.
+    pub fn sent_with_an_intent(&self) -> Result<Vec<(String, u32)>, PackageError> {
+        let mut without = BTreeSet::new();
+        for kind in Package::common()? {
+            let actions = kind.actions.into_iter();
+            without.extend(actions.filter_map(|(name, one)| (!one.needs_intent()).then_some(name)));
+        }
+        let sent = self.data().filter_map(|data| match data {
+            Data::ActionSent(sent) => Some(sent),
+            _ => None,
+        });
+        let kept = sent.filter(|sent| {
+            let content = sent.content.as_ref();
+            !content.is_some_and(|content| without.contains(&content.r#type))
+        });
+        Ok(kept
+            .map(|sent| (sent.repeat_key.clone(), sent.sending))
+            .collect())
     }
 
     /// The repeat keys of the actions with which the body says something to its host.
@@ -213,4 +235,32 @@ pub trait Subject {
 
     /// Prints the last that is known of the body, for a row that failed.
     async fn tell(&mut self);
+}
+
+#[cfg(test)]
+mod tests {
+    use adam_contract::core::v1alpha1::ActionContent;
+
+    use super::*;
+
+    #[test]
+    fn only_what_is_not_safe_to_repeat_has_an_intent() {
+        let sent = |r#type: &str| contract::Event {
+            data: Some(Data::ActionSent(contract::ActionSent {
+                repeat_key: r#type.to_owned(),
+                sending: 1,
+                content: Some(ActionContent {
+                    r#type: r#type.to_owned(),
+                    ..ActionContent::default()
+                }),
+                ..contract::ActionSent::default()
+            })),
+            ..contract::Event::default()
+        };
+        let all = ["start", "read", "write", "say"].map(sent).to_vec();
+
+        let kept = Events { all }.sent_with_an_intent().unwrap();
+
+        assert_eq!(kept, [("start".to_owned(), 1), ("say".to_owned(), 1)]);
+    }
 }

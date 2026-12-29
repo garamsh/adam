@@ -131,7 +131,7 @@ async fn verdict(body: &mut impl Subject, tasks: &[Task]) -> Row {
         numbers: body.numbers(),
         edited: body.edited(),
         said: events.said(),
-        sent: events.sent(),
+        sent: events.sent_with_an_intent()?,
     };
     let mut failures = judge(&run, tasks);
     failures.extend(judge_ends(&events, &body.exchanges()));
