@@ -25,6 +25,8 @@ func TestCommon(t *testing.T) {
 	}{
 		{"adam.garam.sh/command/v1alpha1", []string{"start", "signal"}, []string{"output"}},
 		{"adam.garam.sh/files/v1alpha1", []string{"read", "write", "remove", "list", "search"}, nil},
+		{"adam.garam.sh/microphone/v1alpha1", nil, []string{"sound"}},
+		{"adam.garam.sh/speaker/v1alpha1", []string{"play"}, nil},
 		{"adam.garam.sh/text/v1alpha1", []string{"say"}, nil},
 		{"adam.garam.sh/tools/v1alpha1", []string{"call"}, []string{"tools"}},
 	}

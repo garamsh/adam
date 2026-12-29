@@ -1,6 +1,8 @@
 //! What a plugin and the core need to speak the Plugin contract: frames, sockets and descriptors,
-//! what a plugin inherits, the receiver's check, and a session that puts them together.
+//! what a plugin inherits, the receiver's check, a session that puts them together, and the way in for
+//! devices that a host holds.
 
+pub mod attach;
 pub mod channel;
 pub mod descriptors;
 pub mod frame;

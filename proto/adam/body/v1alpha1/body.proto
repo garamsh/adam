@@ -17,7 +17,7 @@ syntax = "proto3";
 // is room; Halt and Cancel never answer it, since the core has set room aside for them.
 // PERMISSION_DENIED names the right that is missing. UNAVAILABLE: the core is starting, which for
 // Say and Cancel it still is while it has no spec, or too many calls wait for it or too many read the
-// events.
+// events. ABORTED: the core ended an attached device's calls, and the message says why.
 //
 // Limits. The core holds 256 connections and, of those, 64 event streams. One connection more closes
 // the oldest that no call is on. At most 64 calls wait for the core; Halt is none of them.
@@ -78,6 +78,30 @@ service BodyService {
   // it every 5 s and takes a core that did not answer for 15 s as hung, ends it and starts it again.
   // Right: read.
   rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);
+
+  // Attaches devices that the host holds, as the connection that the spec names for it
+  // (Spec.host_connections). It carries what the main socket of a plugin carries
+  // (adam.plugin.v1alpha1), and the host keeps every rule there for a connection. The receiver's check
+  // is among them and is the host's: it runs behind the last link, right before the device, with
+  // Adam's SDK.
+  //
+  // The devices are there while this call and an AttachHalts with the same `attachment` are both open.
+  // Each begins with an open message. When both came, within 10 s of each other, the core awaits Hello.
+  // When one of the two ends, the connection is lost, and the host attaches again as a new attachment.
+  // An attachment takes the place of the one before it of the same connection, whose calls end.
+  //
+  // The end says why. FAILED_PRECONDITION: the spec has no such connection of the host. ABORTED: the
+  // host broke the Plugin contract, did not answer in time, was replaced by a newer attachment, or the
+  // spec changed. After ABORTED a host looks at the reason before it attaches again, and one that was
+  // replaced does not, or two would replace each other without end.
+  // Right: configure.
+  rpc Attach(stream AttachRequest) returns (stream AttachResponse);
+
+  // The halt socket of an attachment. The host opens it on a gRPC connection of its own: the calls of
+  // one connection share its room, and a halt or a cut-off would wait behind the sound that is on its
+  // way. A RequestHalt here is ignored, since the host has Halt.
+  // Right: configure.
+  rpc AttachHalts(stream AttachHaltsRequest) returns (stream AttachHaltsResponse);
 }
 
 // Asks what the core speaks.
@@ -436,4 +460,45 @@ enum Right {
   RIGHT_CONFIGURE = 3;
   // Resume.
   RIGHT_RESUME = 4;
+}
+
+// The first message of an Attach and of its AttachHalts.
+message Attachment {
+  // Name of the connection (HostConnection.name).
+  string connection = 1;
+  // Names this attachment, the same in both calls and never used before: 16 to 64 random characters
+  // of the host.
+  string attachment = 2;
+}
+
+// What the host sends.
+message AttachRequest {
+  oneof message {
+    // First, and only then.
+    Attachment open = 1;
+    // What a connection sends on its main socket.
+    adam.plugin.v1alpha1.PluginToCore from_connection = 2;
+  }
+}
+
+// What the core sends.
+message AttachResponse {
+  // What a connection gets on its main socket.
+  adam.plugin.v1alpha1.CoreToPlugin to_connection = 1;
+}
+
+// What the host sends.
+message AttachHaltsRequest {
+  oneof message {
+    // First, and only then.
+    Attachment open = 1;
+    // What a connection sends on its halt socket.
+    adam.plugin.v1alpha1.HaltToCore from_connection = 2;
+  }
+}
+
+// What the core sends.
+message AttachHaltsResponse {
+  // What a connection gets on its halt socket.
+  adam.plugin.v1alpha1.HaltToPlugin to_connection = 1;
 }

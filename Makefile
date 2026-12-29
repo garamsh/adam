@@ -40,7 +40,7 @@ unexport CARGO_ENCODED_RUSTFLAGS
 # buf and the Go generators, pinned in tools/go.mod. Moved by Dependabot.
 BUF = go tool -modfile=tools/go.mod buf
 
-COMMON_KINDS := command files text tools
+COMMON_KINDS := command files microphone speaker text tools
 
 # The Python project of the comparison. The versions are in bench/pyproject.toml and bench/uv.lock.
 UV_RUN = uv run --directory bench --locked

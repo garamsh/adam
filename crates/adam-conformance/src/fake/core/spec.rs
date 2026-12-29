@@ -43,8 +43,8 @@ pub fn read(
     }
 }
 
-/// Most plugins of a spec, routes (one for each plugin and one for the host), kinds of its own,
-/// and secrets of one box.
+/// Most plugins and connections of the host of a spec, routes (one for each of them and one for what
+/// the host says), kinds of its own, and secrets of one box.
 const MAX_PLUGINS: usize = 64;
 const MAX_ROUTES: usize = MAX_PLUGINS + 1;
 const MAX_KINDS: usize = 64;
@@ -62,7 +62,11 @@ fn too_many(spec: &Spec) -> Option<String> {
     });
     let secrets = boxes.map(|contents| contents.secrets.len()).max();
     [
-        ("plugins", spec.plugins.len(), MAX_PLUGINS),
+        (
+            "plugins and host_connections",
+            spec.plugins.len() + spec.host_connections.len(),
+            MAX_PLUGINS,
+        ),
         ("routes", spec.routes.len(), MAX_ROUTES),
         ("kinds", spec.kinds.len(), MAX_KINDS),
         ("the secrets of a box", secrets.unwrap_or(0), MAX_SECRETS),
@@ -122,6 +126,13 @@ impl Look<'_> {
             let new = roles.insert(plugin.name.as_str(), is_brain).is_none();
             self.must(new, &format!("{field}.name"), "is there twice");
         }
+        for (at, held) in spec.host_connections.iter().enumerate() {
+            let field = format!("host_connections[{at}]");
+            self.name(&held.name, &field);
+            self.trusted(&held.trusted_streams, &field);
+            let new = roles.insert(held.name.as_str(), false).is_none();
+            self.must(new, &format!("{field}.name"), "is there twice");
+        }
         let mut routed = BTreeSet::new();
         for (at, route) in spec.routes.iter().enumerate() {
             let field = format!("routes[{at}]");
@@ -139,6 +150,10 @@ impl Look<'_> {
             );
             self.must(!route.approval, &format!("{field}.approval"), later);
         }
+        for (at, held) in spec.host_connections.iter().enumerate() {
+            let has = routed.contains(held.name.as_str());
+            self.must(has, &format!("host_connections[{at}]"), "has no route");
+        }
         let mut opens_boxes = false;
         for (at, plugin) in spec.plugins.iter().enumerate() {
             let Some(Role::Connection(connection)) = &plugin.role else {
@@ -155,13 +170,29 @@ impl Look<'_> {
         kinds
     }
 
-    fn plugin(&mut self, plugin: &Plugin, field: &str, spec: &Spec) {
-        let reserved = ["host", "core", "launcher"].contains(&plugin.name.as_str());
+    fn name(&mut self, name: &str, field: &str) {
+        let reserved = ["host", "core", "launcher"].contains(&name);
         self.must(
-            is_name(&plugin.name) && !reserved,
+            is_name(name) && !reserved,
             &format!("{field}.name"),
             "is not a name for a plugin",
         );
+    }
+
+    fn trusted(&mut self, streams: &[String], field: &str) {
+        for (at, stream) in streams.iter().enumerate() {
+            // The kinds are known only when a unit registers, so the name of the stream decides.
+            let is_output = stream.rsplit('/').next() == Some("output");
+            self.must(
+                !is_output,
+                &format!("{field}.trusted_streams[{at}]"),
+                "is the output of a command",
+            );
+        }
+    }
+
+    fn plugin(&mut self, plugin: &Plugin, field: &str, spec: &Spec) {
+        self.name(&plugin.name, field);
         let program = plugin.program.clone().unwrap_or_default();
         self.must(
             Path::new(&program.path).is_absolute(),
@@ -201,15 +232,7 @@ impl Look<'_> {
                     &format!("{field}.connection.contained"),
                     "belongs to a later version",
                 );
-                for (at, stream) in connection.trusted_streams.iter().enumerate() {
-                    // The kinds are known only when a unit registers, so the name of the stream decides.
-                    let is_output = stream.rsplit('/').next() == Some("output");
-                    self.must(
-                        !is_output,
-                        &format!("{field}.connection.trusted_streams[{at}]"),
-                        "is the output of a command",
-                    );
-                }
+                self.trusted(&connection.trusted_streams, &format!("{field}.connection"));
                 if let Some(commands) = &connection.command_box {
                     let field = format!("{field}.connection.command_box");
                     self.contents(commands, &field);

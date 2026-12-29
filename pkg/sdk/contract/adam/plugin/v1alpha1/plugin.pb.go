@@ -47,6 +47,10 @@
 // when its brain, the core or the link is gone before the last piece, the connection ends it
 // `cancelled` with END_REASON_SENDER_GONE.
 //
+// Devices of a host. A connection may also be the host itself. The messages are the same, and
+// BodyService.Attach carries those of the main socket and BodyService.AttachHalts those of the halt
+// socket, each message of a socket as one of the call. "Ended" then means that both calls end.
+//
 // Unknown fields. Refused in ActionContent.arguments and Piece.data, ignored everywhere else. A side sends what a
 // later release added only when the other named its feature (Hello.features, Welcome.features).
 
@@ -130,7 +134,7 @@ const (
 	Reach_REACH_UNSPECIFIED Reach = 0
 	// Only in a box, or a computer with a kernel of its own, on this machine.
 	Reach_REACH_IN_BOX Reach = 1
-	// On another machine or a server.
+	// On another machine or a server, or outside of every machine, as the sound of a speaker.
 	Reach_REACH_ELSEWHERE Reach = 2
 	// On this machine and in no box. Refused beside a brain that holds a key.
 	Reach_REACH_THIS_MACHINE Reach = 3

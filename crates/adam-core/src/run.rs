@@ -5,6 +5,7 @@
 //! goes into a queue, so it never waits for another program.
 
 mod actions;
+mod attach;
 mod brain;
 mod calls;
 mod launcher;
@@ -114,6 +115,8 @@ struct Slot {
     reason: String,
     /// It asked for a halt that it may not ask for, and the log has said so.
     halt_refused: bool,
+    /// Tells the host, which holds it, why the core ended it.
+    host_told: Option<watch::Sender<String>>,
 }
 
 /// What the `Body` contract says of a plugin.
@@ -131,8 +134,13 @@ impl Slot {
     /// `revision` of the spec that brought the plugin keeps its instances apart from those of one
     /// of the same name that an earlier spec left out.
     fn new(run_id: &str, revision: u64, wanted: Wanted) -> Self {
+        let prefix = format!("{run_id}-{revision}-{}", wanted.name);
         Self {
-            watch: supervise::Plugin::new(format!("{run_id}-{revision}-{}", wanted.name)),
+            watch: if wanted.held {
+                supervise::Plugin::held(prefix)
+            } else {
+                supervise::Plugin::new(prefix)
+            },
             session: None,
             brain: Brain::default(),
             report: BrainReport::default(),
@@ -140,6 +148,7 @@ impl Slot {
             report_told_ns: None,
             reason: String::new(),
             halt_refused: false,
+            host_told: None,
             wanted,
         }
     }
@@ -319,6 +328,9 @@ impl Core {
     }
 
     fn end_plugin(&mut self, plugin: &str, instance: &str, grace_ms: u32) {
+        if self.detach(plugin, instance) {
+            return;
+        }
         let request = core_to_launcher::Request::EndPlugin(EndPlugin {
             plugin: plugin.to_owned(),
             instance: instance.to_owned(),
@@ -332,9 +344,13 @@ impl Core {
     fn apply(&mut self, spec: spec::Read) {
         let left_out: Vec<String> = self
             .plugins
-            .keys()
-            .filter(|name| !spec.plugins.iter().any(|wanted| wanted.name == **name))
-            .cloned()
+            .iter()
+            .filter(|(name, slot)| {
+                let stays =
+                    |wanted: &Wanted| wanted.name == **name && wanted.held == slot.wanted.held;
+                !spec.plugins.iter().any(stays)
+            })
+            .map(|(name, _)| name.clone())
             .collect();
         for name in left_out {
             self.give_up_on(&name, "the spec left it out");
@@ -578,7 +594,15 @@ impl Core {
                 match from {
                     Came::Main(message) => self.plugin_said(&plugin, *message),
                     Came::Halt(message) => self.halt_socket_said(&plugin, message.message),
-                    Came::Closed => self.give_up_on(&plugin, "its socket closed"),
+                    Came::Closed => {
+                        let held = self.is_held(&plugin);
+                        let why = if held {
+                            attach::LET_GO
+                        } else {
+                            "its socket closed"
+                        };
+                        self.give_up_on(&plugin, why);
+                    }
                 }
             }
         }
@@ -600,6 +624,7 @@ impl Core {
                     let gone: Vec<(String, String)> = self
                         .plugins
                         .iter()
+                        .filter(|(_, slot)| !slot.wanted.held)
                         .filter_map(|(name, slot)| {
                             let instance = slot.watch.instance()?.to_owned();
                             Some((name.clone(), instance))
@@ -740,6 +765,7 @@ impl Core {
         };
         if let Some(reason) = refused {
             eprintln!("`{name}` is refused: {reason}");
+            reason.clone_into(&mut slot.reason);
             if let Some(session) = slot.session.take() {
                 let refusal = core_to_plugin::Message::HelloRefused(HelloRefused { reason });
                 session.send(Class::Control("hello".to_owned()), to_plugin(refusal));

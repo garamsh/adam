@@ -56,6 +56,7 @@ impl Core {
                 replaces,
                 answer,
             } => drop(answer.send(self.configure(&spec, replaces))),
+            Call::Attach { connection, answer } => drop(answer.send(self.attach(&connection))),
         }
     }
 

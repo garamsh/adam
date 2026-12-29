@@ -7,16 +7,18 @@ use std::sync::Arc;
 
 use adam_contract::body::v1alpha1::body_service_server::BodyService;
 use adam_contract::body::v1alpha1::{
-    CancelRequest, CancelResponse, ConfigureRequest, ConfigureResponse, GetInfoRequest,
-    GetInfoResponse, GetStatusRequest, GetStatusResponse, HaltRequest, HaltResponse,
-    ReadEventsRequest, ReadEventsResponse, ResumeRequest, ResumeResponse, SayRequest, SayResponse,
+    AttachHaltsRequest, AttachHaltsResponse, AttachRequest, AttachResponse, CancelRequest,
+    CancelResponse, ConfigureRequest, ConfigureResponse, GetInfoRequest, GetInfoResponse,
+    GetStatusRequest, GetStatusResponse, HaltRequest, HaltResponse, ReadEventsRequest,
+    ReadEventsResponse, ResumeRequest, ResumeResponse, SayRequest, SayResponse,
 };
 use adam_contract::kind::Package;
 use adam_sdk::session::CONTRACT;
 use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio_stream::Stream;
-use tonic::{Request, Response, Status};
+use tonic::{Request, Response, Status, Streaming};
 
+use super::attach;
 use super::events;
 use super::listen::Busy;
 use super::spec;
@@ -42,7 +44,8 @@ pub(super) struct Service {
     dir: PathBuf,
     host: Host,
     readers: Arc<Semaphore>,
-    calls: Semaphore,
+    calls: Arc<Semaphore>,
+    attachments: Arc<attach::Attachments>,
     events: Arc<events::Shared>,
     /// One spec is checked at a time.
     checks: Semaphore,
@@ -54,7 +57,8 @@ impl Service {
             dir,
             host,
             readers: Arc::new(Semaphore::new(READERS)),
-            calls: Semaphore::new(CALLS),
+            calls: Arc::new(Semaphore::new(CALLS)),
+            attachments: Arc::default(),
             events: Arc::default(),
             checks: Semaphore::new(1),
         }
@@ -67,6 +71,20 @@ impl Service {
     {
         let _place = self.place()?;
         self.host.call(call).await.map_err(status_of)
+    }
+
+    /// Carries one half of an attachment. It has a place among the calls that wait until it is whole.
+    fn carry<H: attach::Half>(
+        &self,
+        request: Request<Streaming<H>>,
+    ) -> Result<attach::Answers<H::Answer>, Status> {
+        let busy = Busy::of(&request);
+        let place = Arc::clone(&self.calls)
+            .try_acquire_owned()
+            .map_err(|_| Status::unavailable("too many calls wait for the core"))?;
+        let attachments = Arc::clone(&self.attachments);
+        let host = self.host.clone();
+        Ok(attachments.carry(host, request.into_inner(), place, busy))
     }
 
     /// A place among the calls that wait.
@@ -247,5 +265,23 @@ impl BodyService for Service {
         Ok(Response::new(GetStatusResponse {
             status: Some(status),
         }))
+    }
+
+    type AttachStream = attach::Answers<AttachResponse>;
+
+    async fn attach(
+        &self,
+        request: Request<Streaming<AttachRequest>>,
+    ) -> Result<Response<Self::AttachStream>, Status> {
+        Ok(Response::new(self.carry(request)?))
+    }
+
+    type AttachHaltsStream = attach::Answers<AttachHaltsResponse>;
+
+    async fn attach_halts(
+        &self,
+        request: Request<Streaming<AttachHaltsRequest>>,
+    ) -> Result<Response<Self::AttachHaltsStream>, Status> {
+        Ok(Response::new(self.carry(request)?))
     }
 }
