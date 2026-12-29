@@ -382,6 +382,36 @@ fn the_core_suite_notices_a_broken_core() {
             "takes-any-number-of-actions",
             "no more actions are open on a device than it allows",
         ),
+        (
+            "takes-any-ahead",
+            "a piece too far ahead is refused, and none else",
+        ),
+        ("takes-any-piece", "a piece out of its place is refused"),
+        ("cuts-late", "a cut goes ahead of all else"),
+        (
+            "passes-after-a-cut",
+            "a piece after the cut is not passed on",
+        ),
+        (
+            "takes-any-position",
+            "more is applied than was sent: ends the plugin",
+        ),
+        (
+            "takes-any-position",
+            "an end beyond what was sent ends the plugin",
+        ),
+        (
+            "forgets-the-position",
+            "an output that nobody can tell of ends where it was last told",
+        ),
+        (
+            "takes-any-holder",
+            "a brain sends pieces only of its own outputs",
+        ),
+        (
+            "takes-any-limit",
+            "a limit that does not fit the kind is refused",
+        ),
     ] {
         CORE.notices(fault, check);
     }

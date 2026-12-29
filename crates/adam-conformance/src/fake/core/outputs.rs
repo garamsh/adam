@@ -55,8 +55,8 @@ impl Core {
             let mut devices = unit.devices.iter();
             devices.any(|d| Some((d.number, d.epoch)) == device)
         });
-        let (Some(plugin), true) = (unit.map(|u| u.plugin.clone()), self.sent_by(brain, &key))
-        else {
+        let own = self.sent_by(brain, &key) || self.faults.has("takes-any-holder");
+        let (Some(plugin), true) = (unit.map(|u| u.plugin.clone()), own) else {
             return;
         };
         let piece = send.piece.unwrap_or_default();

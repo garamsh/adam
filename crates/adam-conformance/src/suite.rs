@@ -21,6 +21,7 @@ pub mod files;
 pub mod launcher;
 pub mod mail;
 pub mod model;
+pub mod outputs;
 pub mod pending;
 pub mod place;
 pub mod probe;

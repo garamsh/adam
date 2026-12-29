@@ -10,7 +10,7 @@ use adam_contract::body::v1alpha1::{
     plugin::Role as SpecRole, read_events_response,
 };
 use adam_contract::core::v1alpha1::{
-    Box as Contents, BrainActivity, Device, End, EndReason, Folder, Outcome as Ended,
+    Box as Contents, BrainActivity, Device, DeviceLimits, End, EndReason, Folder, Outcome as Ended,
     UnconfirmedStop,
 };
 use adam_contract::kind::Package;
@@ -27,8 +27,9 @@ use prost::Message;
 use tonic::Code;
 
 use crate::suite::body::{ARM, COMMAND, DESK, Mind, Place, Side, killed};
+use crate::suite::outputs::MAX_AHEAD;
 use crate::suite::place::now_ns;
-use crate::suite::{Check, Failure, Outcome, Subject, ensure, pending, walls};
+use crate::suite::{Check, Failure, Outcome, Subject, ensure, outputs, pending, walls};
 
 /// The checks.
 pub fn checks() -> Vec<Check> {
@@ -116,6 +117,7 @@ pub fn checks() -> Vec<Check> {
         Check::new("a key is forgotten when the brain holds the end", forgets),
     ];
     checks.extend(pending::checks());
+    checks.extend(outputs::checks());
     checks.extend(walls::checks());
     checks
 }
@@ -240,15 +242,19 @@ async fn spec_stays(subject: Subject) -> Outcome {
     )
 }
 
-fn arm(package: &Package) -> Vec<DeviceOffer> {
+pub(super) fn arm(package: &Package) -> Vec<DeviceOffer> {
     vec![DeviceOffer {
         name: "desk.arm".to_owned(),
         kind: Some(package.version.clone()),
+        limits: Some(DeviceLimits {
+            max_ahead: MAX_AHEAD,
+            ..DeviceLimits::default()
+        }),
         ..DeviceOffer::default()
     }]
 }
 
-async fn with_arm(subject: Subject) -> Result<(Place, Side, Package), Failure> {
+pub(super) async fn with_arm(subject: Subject) -> Result<(Place, Side, Package), Failure> {
     let place = Place::bare(subject).await?;
     let mut spec = place.spec()?;
     spec.kinds = vec![KindPackage {
