@@ -57,6 +57,12 @@ message ActionRule {
   bool needs_no_hold = 8;
   // The content has to name an observation.
   bool needs_observation = 9;
+  // Full name of the message in Piece.data. Set, the action opens an output that flows: its pieces
+  // follow it, and every end the receiver reports has a position. Empty: the action takes none.
+  string piece = 10;
+  // What a position of the output counts, in the plural, such as `samples` or `targets`. Set together
+  // with `piece`; a package with one of the two is refused.
+  string position_unit = 11;
 }
 
 // Whether an action can be taken back. The core writes an intent for an action that is not safe to
@@ -75,12 +81,12 @@ enum Lasting {
 
 // What a kind says of one stream.
 message StreamRule {
+  reserved 3;
+  reserved "continuous";
   // The name in StreamEvent.stream or ActionOutput.stream.
   string name = 1;
   // How it is delivered when its reader is slow.
   DeliveryClass delivery = 2;
-  // One intent covers the stream for as long as the device is held.
-  bool continuous = 3;
 }
 
 // What happens to a stream when its reader is slow.

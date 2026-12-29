@@ -25,7 +25,9 @@ message Identity {
 
 // What a device can be asked at once, and what it does when nobody is at the other end.
 message DeviceLimits {
-  // Longest time without a fresh command while it moves. 0: it does not move.
+  // Longest time without a fresh command while it moves. 0: it does not move. For an output that
+  // flows it counts from the moment nothing is left to apply, and not after the last piece. When it
+  // is over, the output ends failed with END_REASON_WATCHDOG.
   uint64 watchdog_ms = 1;
   // What the device does then, in the kind's words.
   string neutral = 2;
@@ -33,6 +35,10 @@ message DeviceLimits {
   bool must_rearm = 3;
   // Most open actions on it; one that was not started is not open. 0: 64. The core refuses one more as REFUSAL_TOO_MANY_OPEN.
   uint32 max_open_actions = 4;
+  // How far ahead it takes the pieces of one output that flows, in the kind's unit: a piece may end
+  // at most this far beyond the last position the connection reported. At least 1 where the kind has
+  // an action type that takes pieces, and 0 elsewhere.
+  uint64 max_ahead = 5;
 }
 
 // One device as a brain and a host see it.

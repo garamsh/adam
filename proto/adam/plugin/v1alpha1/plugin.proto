@@ -32,7 +32,18 @@ syntax = "proto3";
 // ActionEnd. The brain names the key as settled in the record that holds the end
 // (StateWrite.settled_keys). The core then tells the connection to forget it (ForgetActions).
 //
-// Unknown fields. Refused in ActionContent.arguments, ignored everywhere else. A side sends what a
+// An output that flows is an action whose kind says that it takes pieces (ActionRule.piece). Its
+// SendAction opens it. The brain may send its pieces (SendPiece) right behind, up to
+// DeviceLimits.max_ahead beyond the last OutputReached, which is 0 at the start. The core looks at
+// each piece and passes it on (TakePiece), and the receiver checks it as it checks an action. The
+// connection reports how far it got (Reached) at the latest when half of max_ahead has been applied
+// since the last report. The brain cuts the output off with CancelAction. The core then drops the
+// pieces it still holds, sends CutOff on the halt socket, writes the cancel to its disk and sends
+// CancelSending as for every action. The output is over with its end and is never taken up again:
+// when its brain, the core or the link is gone before the last piece, the connection ends it
+// `cancelled` with END_REASON_SENDER_GONE.
+//
+// Unknown fields. Refused in ActionContent.arguments and Piece.data, ignored everywhere else. A side sends what a
 // later release added only when the other named its feature (Hello.features, Welcome.features).
 package adam.plugin.v1alpha1;
 
@@ -76,6 +87,8 @@ message PluginToCore {
     BrainReport brain_report = 34;
     // Brain: what a model call used.
     ModelUseReport model_use_report = 35;
+    // Brain: a piece of an output that flows.
+    SendPiece send_piece = 36;
   }
 }
 
@@ -105,6 +118,8 @@ message CoreToPlugin {
     FollowOutput follow_output = 16;
     // Connection: what was kept of these may go.
     ForgetActions forget_actions = 17;
+    // Connection: a piece of an output that flows.
+    TakePiece take_piece = 18;
 
     // Brain: the start of its keys and records.
     BrainStart brain_start = 30;
@@ -136,6 +151,10 @@ message CoreToPlugin {
     StateStored state_stored = 43;
     // Brain: a write is not on the disk.
     StateRefused state_refused = 44;
+    // Brain: how far an output that flows got.
+    OutputReached output_reached = 45;
+    // Brain: a piece was not passed on.
+    PieceRefused piece_refused = 46;
   }
 }
 
@@ -146,6 +165,8 @@ message HaltToPlugin {
     Halt halt = 1;
     // The holder of devices is gone.
     Release release = 2;
+    // An output that flows is cut off.
+    CutOff cut_off = 3;
   }
 }
 
@@ -504,8 +525,36 @@ message FollowOutput {
   uint64 from_offset = 4;
 }
 
-// Connection, about one sending: Running at most once, any number of OutputPiece, and one End or
-// NotStarted. What it tells it has on its own disk before, where it has one, so that it says the same
+// Core: the next piece of an output that flows, after its Act and in order. The receiver's check
+// comes before the connection's own code: the piece begins where the one before it ended, its data is
+// the kind's message, in range and with no unknown field. One that fails ends the output `failed` with
+// END_REASON_INVALID and its position. A piece of a sending that has ended, was cut off or was not
+// started is dropped.
+message TakePiece {
+  // The action's key.
+  string repeat_key = 1;
+  // The sending's number.
+  uint32 sending = 2;
+  // The piece, as the brain sent it.
+  adam.core.v1alpha1.Piece piece = 3;
+}
+
+// Core, on the halt socket: stop this output that flows now. The connection drops all that it took
+// and has not applied, also the pieces that still come, and answers with the end on the main socket.
+// There is no HaltDone. The CancelSending that follows on the main socket is what the core holds to
+// until it has the end; this only comes before the pieces that wait there. For a sending it does not
+// know, whose Act may still be on the main socket, the connection does nothing.
+message CutOff {
+  // The unit.
+  string unit = 1;
+  // The action's key.
+  string repeat_key = 2;
+  // The sending's number.
+  uint32 sending = 3;
+}
+
+// Connection, about one sending: Running at most once, any number of OutputPiece and Reached, and one
+// End or NotStarted. What it tells it has on its own disk before, where it has one, so that it says the same
 // after a loss. The core notes on its disk that it heard Running or an OutputPiece, once, before it
 // passes it on.
 message ActionReport {
@@ -527,7 +576,16 @@ message ActionReport {
     // for a start that was tried and refused. The core closes this sending and tells the brain with an
     // ActionState, and the brain may send the action again under the same key.
     NotStarted not_started = 6;
+    // How far an output that flows got.
+    Reached reached = 7;
   }
+}
+
+// How far an output that flows got: this much of it is applied, in the kind's unit. Never lower than
+// the one before, and never beyond what was sent. Only the latest counts.
+message Reached {
+  // Counted from the start of the output.
+  uint64 position = 1;
 }
 
 // Says that a sending runs.
@@ -755,6 +813,38 @@ enum Refusal {
   REFUSAL_DISK_FULL = 9;
   // The key was used for other content.
   REFUSAL_KEY_USED = 10;
+}
+
+// Brain: the next piece of an output that flows. Allowed right behind the SendAction that opened it.
+// It belongs to the present sending of the action. After a NotStarted the brain sends the action
+// again and the pieces from the first one. A piece of an action that is not open is dropped without
+// an answer: its end or its state is on the way.
+message SendPiece {
+  // The action's key.
+  string repeat_key = 1;
+  // The piece.
+  adam.core.v1alpha1.Piece piece = 2;
+}
+
+// Core: a piece was not passed on. It leaves a gap or goes back, ends more than
+// DeviceLimits.max_ahead beyond the last OutputReached, comes after the last one, is empty without
+// being the last, or is too large. The output stays open.
+message PieceRefused {
+  // The action's key.
+  string repeat_key = 1;
+  // Where the next piece has to begin.
+  uint64 position = 2;
+  // One plain sentence.
+  string reason = 3;
+}
+
+// Core: how far an output that flows got, from the connection's Reached. Only the latest waits for a
+// slow brain. The end holds the last position.
+message OutputReached {
+  // The action's key.
+  string repeat_key = 1;
+  // How much of the output is applied.
+  uint64 position = 2;
 }
 
 // Brain: stop this action. One that has not left the core ends `cancelled` there. The end comes as
