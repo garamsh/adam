@@ -53,6 +53,7 @@ pub fn checks() -> Vec<Check> {
             "a sound that nobody can tell of ends when the host is back",
             back,
         ),
+        Check::new("what a host says before it goes arrives", last_words),
         Check::new("one call that ends takes the other with it", half_gone),
         Check::new(
             "a device of the host goes with its place in the spec",
@@ -466,6 +467,21 @@ async fn back(subject: Subject) -> Outcome {
         now.name == SPEAKER,
         format!("the device has the name {}", now.name),
     )
+}
+
+async fn last_words(subject: Subject) -> Outcome {
+    let playing = Playing::new(subject).await?;
+    playing.piece(0, 2400, true).await?;
+    let key = &playing.key;
+    let side = &playing.held.side;
+    for position in 1..=2000 {
+        side.report(key, 1, Report::Reached(Reached { position }));
+    }
+    let end = at(Ended::Done, EndReason::Unspecified, 2400);
+    side.report(key, 1, Report::Ended(end));
+    side.takes_leave();
+    let told = playing.mind.end_of(key).await?;
+    is(&told, Ended::Done, EndReason::Unspecified)
 }
 
 async fn half_gone(subject: Subject) -> Outcome {

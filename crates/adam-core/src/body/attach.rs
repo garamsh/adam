@@ -221,7 +221,7 @@ impl Attachments {
 /// Carries the messages both ways, and returns why it is over.
 async fn between<H: Half>(
     end: End,
-    said: Streaming<H>,
+    mut said: Streaming<H>,
     answers: &mpsc::Sender<Result<H::Answer, Status>>,
 ) -> Status {
     let take = |said: H| match said.said() {
@@ -229,7 +229,7 @@ async fn between<H: Half>(
         Said::Open(_) | Said::Nothing => None,
     };
     let wrap = |message| Ok(H::answer(message));
-    match carry(said, take, answers, wrap, end.socket.into()).await {
+    match carry(&mut said, take, answers, wrap, end.socket.into()).await {
         Ok(Over::Socket) => reason(end.ended).await,
         Ok(Over::Call(Some(status))) => status,
         Ok(Over::Call(None)) => Status::aborted("the host ended the call"),

@@ -5,6 +5,7 @@
 use std::io;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::pin::pin;
+use std::time::Duration;
 
 use adam_contract::body::v1alpha1::body_service_client::BodyServiceClient;
 use adam_contract::body::v1alpha1::{
@@ -22,6 +23,8 @@ use crate::channel;
 
 /// Most bytes of a message of the Body contract.
 const MAX_MESSAGE: usize = 16 << 20;
+/// How long a host that closed its sockets waits until the core has read what it said.
+const LAST_WORDS: Duration = Duration::from_secs(1);
 
 /// Why a call and its socket are over.
 #[derive(Debug)]
@@ -42,7 +45,7 @@ pub enum Over {
 ///
 /// When the socket cannot be used.
 pub async fn carry<I, O, Up, Down>(
-    mut brought: Streaming<I>,
+    brought: &mut Streaming<I>,
     take: impl Fn(I) -> Option<Up>,
     sent: &mpsc::Sender<O>,
     wrap: impl Fn(Down) -> O,
@@ -134,10 +137,19 @@ pub fn attach(
     let (halt_here, halt_there) = StdUnixStream::pair()?;
     let (tell, over) = oneshot::channel();
     tokio::spawn(async move {
+        let mut main = pin!(carry_main(main, open.clone(), main_there));
         // One that is over takes the other with it.
         let ended = tokio::select! {
-            ended = carry_main(main, open.clone(), main_there) => ended,
-            ended = carry_halts(halts, open, halt_there) => ended,
+            ended = &mut main => ended,
+            ended = carry_halts(halts, open, halt_there) => match ended {
+                // A host closes both sockets, and this call must not end before what it said on the
+                // other has arrived.
+                Ok((Over::Socket, _still_open)) => {
+                    let _ = tokio::time::timeout(LAST_WORDS, main).await;
+                    Ok(Over::Socket)
+                }
+                ended => ended.map(|(over, _)| over),
+            },
         };
         let status = match ended {
             Ok(Over::Call(Some(status))) | Err(status) => Some(status),
@@ -157,6 +169,9 @@ pub fn attach(
     })
 }
 
+/// What keeps the host's side of a call open.
+type Open<I, O> = (mpsc::Sender<O>, Streaming<I>);
+
 async fn carry_main(
     client: BodyServiceClient<Channel>,
     open: Attachment,
@@ -170,30 +185,38 @@ async fn carry_main(
     let mut client = client
         .max_decoding_message_size(MAX_MESSAGE)
         .max_encoding_message_size(MAX_MESSAGE);
-    let brought = client
+    let mut brought = client
         .attach(ReceiverStream::new(sending))
         .await?
         .into_inner();
     let take = |answer: AttachResponse| answer.to_connection;
     let wrap = |message| request(attach_request::Message::FromConnection(message));
-    Ok(carry(brought, take, &sent, wrap, socket).await?)
+    let over = carry(&mut brought, take, &sent, wrap, socket).await?;
+    if matches!(over, Over::Socket) {
+        // The core has read all of it when it ends its side too.
+        drop(sent);
+        let ends = async { while let Ok(Some(_)) = brought.message().await {} };
+        let _ = tokio::time::timeout(LAST_WORDS, ends).await;
+    }
+    Ok(over)
 }
 
 async fn carry_halts(
     mut client: BodyServiceClient<Channel>,
     open: Attachment,
     socket: StdUnixStream,
-) -> Result<Over, Status> {
+) -> Result<(Over, Open<AttachHaltsResponse, AttachHaltsRequest>), Status> {
     let request = |message| AttachHaltsRequest {
         message: Some(message),
     };
     let (sent, sending) = mpsc::channel(1);
     let _ = sent.try_send(request(attach_halts_request::Message::Open(open)));
-    let brought = client
+    let mut brought = client
         .attach_halts(ReceiverStream::new(sending))
         .await?
         .into_inner();
     let take = |answer: AttachHaltsResponse| answer.to_connection;
     let wrap = |message| request(attach_halts_request::Message::FromConnection(message));
-    Ok(carry(brought, take, &sent, wrap, socket).await?)
+    let over = carry(&mut brought, take, &sent, wrap, socket).await?;
+    Ok((over, (sent, brought)))
 }

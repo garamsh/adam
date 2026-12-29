@@ -63,7 +63,8 @@ pub struct Side {
     pub mail: Mail<CoreToPlugin>,
     /// What came on the halt socket.
     pub halts: Mail<HaltToPlugin>,
-    out: mpsc::UnboundedSender<PluginToCore>,
+    /// `None` says that nothing more comes.
+    out: mpsc::UnboundedSender<Option<PluginToCore>>,
     halt_out: mpsc::UnboundedSender<HaltToCore>,
     sockets: Arc<[std::os::unix::net::UnixStream; 2]>,
     /// It answers a halt.
@@ -72,6 +73,12 @@ pub struct Side {
     pub pongs: Arc<Mutex<u64>>,
     /// Taken from the epoch of each halt that it answers.
     pub behind: Arc<Mutex<u64>>,
+}
+
+fn shut(sockets: &[std::os::unix::net::UnixStream; 2]) {
+    for socket in sockets {
+        let _ = socket.shutdown(std::net::Shutdown::Write);
+    }
 }
 
 impl Side {
@@ -96,9 +103,13 @@ impl Side {
             channel::channel::<PluginToCore, CoreToPlugin>(UnixStream::from_std(main)?);
         let (mut halt_sender, mut halt_receiver) =
             channel::channel::<HaltToCore, HaltToPlugin>(UnixStream::from_std(halt)?);
-        let (out, mut queue) = mpsc::unbounded_channel::<PluginToCore>();
+        let (out, mut queue) = mpsc::unbounded_channel::<Option<PluginToCore>>();
+        let ends = Arc::clone(&sockets);
         tokio::spawn(async move {
-            while let Some(message) = queue.recv().await {
+            while let Some(next) = queue.recv().await {
+                let Some(message) = next else {
+                    return shut(&ends);
+                };
                 if sender.send(&message).await.is_err() {
                     return;
                 }
@@ -165,9 +176,9 @@ impl Side {
 
     /// Sends on the main socket.
     pub fn tell(&self, message: ToCore) {
-        let _ = self.out.send(PluginToCore {
+        let _ = self.out.send(Some(PluginToCore {
             message: Some(message),
-        });
+        }));
     }
 
     /// Sends on the halt socket.
@@ -190,9 +201,12 @@ impl Side {
     /// still taken: it may write its last words, such as a HelloRefused, after it has asked for the
     /// end.
     pub fn hang_up(&self) {
-        for socket in self.sockets.iter() {
-            let _ = socket.shutdown(std::net::Shutdown::Write);
-        }
+        shut(&self.sockets);
+    }
+
+    /// The same, after what was said before.
+    pub fn takes_leave(&self) {
+        let _ = self.out.send(None);
     }
 
     /// Says hello and gives the id of the run.

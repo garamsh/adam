@@ -80,7 +80,7 @@ impl Halves {
             let status = match opened {
                 Ok((socket, ended)) => {
                     let wrap = |message| Ok((form.wrap)(message));
-                    match carry(said, form.take, &answers, wrap, socket).await {
+                    match carry(&mut said, form.take, &answers, wrap, socket).await {
                         Ok(Over::Socket) => why(ended).await,
                         Ok(Over::Call(_)) | Err(_) => Status::aborted("the host is gone"),
                         Ok(Over::Wrong) => Status::invalid_argument("a second open message"),
