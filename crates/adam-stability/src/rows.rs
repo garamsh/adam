@@ -14,13 +14,13 @@ use futures_util::StreamExt as _;
 use prost::Message as _;
 use tokio::time::{Instant, sleep, timeout};
 
-use crate::check::{Run, judge, judge_ends};
+use crate::check::{Failure, Run, judge, judge_ends};
 use crate::fake::ApiFailure;
 use crate::fault::Fault;
 use crate::needs::Missing;
-use crate::script::{HELD_FROM, INPUTS, LONG_EVERY, Task};
+use crate::script::{HELD_FROM, INPUTS, LONG_EVERY, REFUSED, Task};
 use crate::stop::{Program, SUPERVISOR_POINT};
-use crate::subject::{Events, Process, Subject, Target};
+use crate::subject::{Armed, Events, Process, Setup, Subject, Target};
 use crate::{Error, measure, times};
 
 #[cfg(test)]
@@ -32,8 +32,17 @@ const SETTLE: Duration = Duration::from_secs(600);
 /// How soon a plugin that hangs is ended.
 const PLUGIN_HANGS: Duration = Duration::from_secs(10);
 
+/// How long a program may take to run, from the start of the body or from its last end on.
+const STARTS: Duration = Duration::from_secs(60);
+
+/// How many failures of a run a row names.
+const NAMED: usize = 8;
+
 /// How many bodies at a time are stopped at a write each. Most of such a run is waiting.
-const AT_ONCE: usize = 4;
+const AT_ONCE: usize = 8;
+
+/// How long a call to a body is waited for whose programs may stand at a stop point.
+const PATIENCE: Duration = Duration::from_secs(2);
 
 const TARGETS: [Target; 5] = [
     Target::Brain,
@@ -92,17 +101,25 @@ async fn idle<S: Subject>(body: &mut S) -> Row {
     Ok(())
 }
 
-async fn give(body: &mut impl Subject, task: &Task) -> Row {
-    body.prepare(task)?;
-    body.say(task).await
+async fn give(body: &mut impl Subject, tasks: &[Task]) -> Row {
+    for task in tasks {
+        body.say(task).await?;
+    }
+    Ok(())
 }
 
 async fn give_script(body: &mut impl Subject) -> Result<Vec<Task>, Error> {
     let tasks: Vec<Task> = Task::all().collect();
-    for task in &tasks {
-        give(body, task).await?;
-    }
+    give(body, &tasks).await?;
     Ok(tasks)
+}
+
+/// Has a body whose row failed say what it did last, since it goes with the row.
+pub async fn explained(body: &mut impl Subject, row: Row) -> Row {
+    if row.is_err() {
+        body.tell().await;
+    }
+    row
 }
 
 /// Waits for the body to be done and judges all it did for `tasks`.
@@ -117,7 +134,18 @@ async fn verdict(body: &mut impl Subject, tasks: &[Task]) -> Row {
     };
     let mut failures = judge(&run, tasks);
     failures.extend(judge_ends(&events, &body.exchanges()));
-    ensure!(failures.is_empty(), "the run failed: {failures:?}");
+    all_well("the run failed", &failures)
+}
+
+/// Fails a run for `failures`, of which it names the first.
+fn all_well(what: &str, failures: &[Failure]) -> Row {
+    let count = failures.len();
+    let first: Vec<String> = failures
+        .iter()
+        .take(NAMED)
+        .map(Failure::to_string)
+        .collect();
+    ensure!(count == 0, "{what} in {count} ways: {}", first.join("; "));
     Ok(())
 }
 
@@ -137,10 +165,17 @@ fn seed() -> u64 {
     seed
 }
 
-/// The processes of `target`, which has to have one.
-fn running_processes(body: &mut impl Subject, target: Target) -> Result<Vec<Process>, Error> {
-    let found = body.processes(target)?;
-    ensure!(!found.is_empty(), "{target:?} does not run");
+/// The processes of `target`, once it has one.
+async fn running_processes<S: Subject>(
+    body: &mut S,
+    target: Target,
+) -> Result<Vec<Process>, Error> {
+    let mut found = Vec::new();
+    until(body, &format!("{target:?} runs"), STARTS, async |body| {
+        found = body.processes(target)?;
+        Ok(!found.is_empty())
+    })
+    .await?;
     Ok(found)
 }
 
@@ -188,7 +223,9 @@ pub async fn a_connection_dies_and_hangs<S: Subject>(
     target: Target,
 ) -> Row {
     kill_each(&mut start, &[target]).await?;
-    hang(&mut start()?, &[target], PLUGIN_HANGS).await
+    let mut body = start()?;
+    let row = hang(&mut body, &[target], PLUGIN_HANGS).await;
+    explained(&mut body, row).await
 }
 
 async fn kill_each<S: Subject>(
@@ -200,9 +237,14 @@ async fn kill_each<S: Subject>(
         let mut left = times(3, 300);
         while left > 0 {
             let mut body = start()?;
-            let tasks = give_script(&mut body).await?;
-            let done = killed_run(&mut body, target, left, &mut seed).await?;
-            verdict(&mut body, &tasks)
+            let mut done = 0;
+            let row = async {
+                let tasks = give_script(&mut body).await?;
+                done = killed_run(&mut body, target, left, &mut seed).await?;
+                verdict(&mut body, &tasks).await
+            };
+            let row = row.await;
+            explained(&mut body, row)
                 .await
                 .map_err(|error| format!("after {done} kills of {target:?}: {error}"))?;
             left -= done;
@@ -218,97 +260,320 @@ fn held(number: u32) -> Task {
     }
 }
 
-/// Ends what `stir` left open. A cancel is for the present task, so it is given only while a command
-/// of `stir` runs, and never for one of the script.
-async fn settle_stir(body: &mut impl Subject) -> Row {
-    for number in 0..2 {
-        if body.running(&held(number))? {
-            body.cancel("after-the-stop").await?;
+/// One stop point.
+#[derive(Debug)]
+struct At {
+    program: Program,
+    point: String,
+}
+
+/// What brings a body to a stop point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Occasion {
+    /// The start of the body and its work, with a cancel, a halt and a second start of the program.
+    Work,
+    /// The supervisor of a command is at work.
+    Command,
+    /// The supervisor refuses a command.
+    Refusal,
+    /// The launcher makes the folder of the commands.
+    MadeFolder,
+    /// The disk is full.
+    FullDisk,
+    /// The box of a running command is lost.
+    LostBox,
+    /// The connection asks for a command that has not started.
+    NotStarted,
+    /// The launcher starts long after commands were forgotten.
+    Forgotten,
+}
+
+impl At {
+    fn setup(&self) -> Setup {
+        match self.occasion() {
+            Occasion::MadeFolder => Setup::MadeFolder,
+            Occasion::FullDisk => Setup::SmallDisk,
+            _ => Setup::Plain,
         }
     }
-    if let Some(halt) = body.status().await?.halt.filter(|halt| halt.halted) {
-        body.resume(halt.number).await?;
+
+    /// The point, unless it can be armed only once the body is there, as the small disk is.
+    fn armed_from_the_start(&self) -> Option<Armed<'_>> {
+        (self.setup() != Setup::SmallDisk).then_some(Armed {
+            name: self.name(),
+            point: &self.point,
+        })
     }
+
+    fn target(&self) -> Target {
+        match self.program {
+            Program::Core => Target::Core,
+            Program::Launcher => Target::Launcher,
+            Program::Brain => Target::Brain,
+        }
+    }
+
+    fn is_of_a_supervisor(&self) -> bool {
+        self.point.starts_with(SUPERVISOR_POINT)
+    }
+
+    /// The name of the program that stops there.
+    fn name(&self) -> &'static str {
+        match self.is_of_a_supervisor() {
+            true => "supervisor",
+            false => self.program.names()[0],
+        }
+    }
+
+    fn occasion(&self) -> Occasion {
+        match self.point.split('.').next().unwrap_or_default() {
+            "supervisor-refusal" => Occasion::Refusal,
+            _ if self.is_of_a_supervisor() => Occasion::Command,
+            "folder" | "folder-identity" => Occasion::MadeFolder,
+            "reserve-release" => Occasion::FullDisk,
+            "lost" => Occasion::LostBox,
+            "not-started" | "settle" | "settled-name" => Occasion::NotStarted,
+            "drop" | "drop-name" => Occasion::Forgotten,
+            _ => Occasion::Work,
+        }
+    }
+
+    /// What is given to the body. Only the whole script is so long that it is summed up.
+    fn tasks(&self) -> Vec<Task> {
+        match self.point.starts_with("summary.") {
+            true => Task::all().collect(),
+            false => Task::all().take(LONG_EVERY as usize + 2).collect(),
+        }
+    }
+
+    /// The processes that stand at the point.
+    fn stopped(&self, body: &mut impl Subject) -> Result<Vec<Process>, Error> {
+        let mut found = body.processes(self.target())?;
+        found.retain(|one| body.is_stopped(*one));
+        Ok(found)
+    }
+
+    fn is_passed(&self, body: &mut impl Subject) -> Result<bool, Error> {
+        if self.is_of_a_supervisor() {
+            return Ok(!body.held_supervisors().is_empty());
+        }
+        Ok(!self.stopped(body)?.is_empty())
+    }
+
+    /// Does `what` until it is done, the body stands at the point or `limit` is over. Says whether it
+    /// stands there.
+    async fn or_passed<S: Subject>(
+        &self,
+        body: &mut S,
+        limit: Duration,
+        mut what: impl AsyncFnMut(&mut S) -> Result<bool, Error>,
+    ) -> Result<bool, Error> {
+        let from = Instant::now();
+        while !self.is_passed(body)? {
+            // A program that stands at the point, or was killed, gives no answer.
+            let done = timeout(PATIENCE, what(body)).await;
+            if matches!(done, Ok(Ok(true))) || from.elapsed() > limit {
+                return self.is_passed(body);
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+        Ok(true)
+    }
+
+    /// Kills the program itself, or what is given, and waits until it runs again.
+    async fn kill_and_wait<S: Subject>(&self, body: &mut S, target: Target) -> Result<bool, Error> {
+        let old = running_processes(body, target).await?;
+        body.fault(Fault::Kill, &old)?;
+        self.or_passed(body, STARTS, async |body| {
+            let now = body.processes(target)?;
+            Ok(!now.is_empty() && now.iter().all(|one| !old.contains(one)))
+        })
+        .await
+    }
+
+    /// Gives a held command and waits until it runs.
+    async fn hold<S: Subject>(&self, body: &mut S, number: u32) -> Result<bool, Error> {
+        let task = held(number);
+        let said = self
+            .or_passed(body, STARTS, async |body| {
+                body.try_say(&task).await?;
+                Ok(true)
+            })
+            .await?;
+        Ok(said
+            || self
+                .or_passed(body, STARTS, async |body| body.running(&task))
+                .await?)
+    }
+
+    /// Cancels one command and halts another. Says, like each part of it, whether the body stands at
+    /// the point by then.
+    async fn stir<S: Subject>(&self, body: &mut S) -> Result<bool, Error> {
+        if self.hold(body, 0).await? {
+            return Ok(true);
+        }
+        // Its second start has points that the first has not.
+        if !self.is_of_a_supervisor() && self.kill_and_wait(body, self.target()).await? {
+            return Ok(true);
+        }
+        let cancelled = self.or_passed(body, STARTS, async |body| {
+            body.cancel("stir").await?;
+            Ok(!body.running(&held(0))?)
+        });
+        if cancelled.await? || self.hold(body, 1).await? {
+            return Ok(true);
+        }
+        self.or_passed(body, STARTS, async |body| {
+            let number = body.halt().await?;
+            body.resume(number).await?;
+            Ok(!body.running(&held(1))?)
+        })
+        .await
+    }
+
+    /// Gives the body its tasks and waits until it has no more work.
+    async fn work<S: Subject>(&self, body: &mut S) -> Result<bool, Error> {
+        for task in self.tasks() {
+            let said = self.or_passed(body, STARTS, async |body| {
+                body.try_say(&task).await?;
+                Ok(true)
+            });
+            if said.await? {
+                return Ok(true);
+            }
+        }
+        self.or_passed(body, SETTLE, async |body| Ok(is_idle(body).await))
+            .await
+    }
+
+    /// Brings the body to the point, unless its start did.
+    async fn reach<S: Subject>(&self, body: &mut S) -> Result<bool, Error> {
+        match self.occasion() {
+            Occasion::Work | Occasion::Command | Occasion::MadeFolder => {
+                Ok(self.stir(body).await? || self.work(body).await?)
+            }
+            Occasion::Refusal => {
+                body.say(&REFUSED).await?;
+                self.or_passed(body, STARTS, async |_| Ok(false)).await
+            }
+            Occasion::FullDisk => {
+                let long = Task { number: LONG_EVERY };
+                body.say(&long).await?;
+                until(body, "the long command runs", STARTS, async |body| {
+                    body.running(&long)
+                })
+                .await?;
+                body.fill_disk()?;
+                self.or_passed(body, STARTS, async |body| {
+                    let number = body.halt().await?;
+                    body.resume(number).await?;
+                    Ok(false)
+                })
+                .await
+            }
+            Occasion::LostBox => {
+                if self.hold(body, 0).await? {
+                    return Ok(true);
+                }
+                let all = running_processes(body, Target::LauncherAndBoxes).await?;
+                body.fault(Fault::Kill, &all)?;
+                self.or_passed(body, STARTS, async |_| Ok(false)).await
+            }
+            Occasion::NotStarted => {
+                hold_before_start(body).await?;
+                Ok(self.kill_and_wait(body, Target::Computer).await?
+                    || self.or_passed(body, STARTS, async |_| Ok(false)).await?)
+            }
+            Occasion::Forgotten => {
+                if self.work(body).await? {
+                    return Ok(true);
+                }
+                until(body, "the commands are forgotten", STARTS, async |body| {
+                    Ok(body.age_forgotten().is_ok())
+                })
+                .await?;
+                self.kill_and_wait(body, Target::Launcher).await
+            }
+        }
+    }
+
+    /// Kills what stands at the point and sees to it that nothing stops any more.
+    async fn go_on<S: Subject>(&self, body: &mut S) -> Row {
+        body.disarm(self.name())?;
+        let killed = match self.is_of_a_supervisor() {
+            // The held supervisor is the first process of a box, and all boxes end.
+            true => running_processes(body, Target::LauncherAndBoxes).await?,
+            false => self.stopped(body)?,
+        };
+        body.fault(Fault::Kill, &killed)?;
+        for supervisor in body.held_supervisors() {
+            body.release(&supervisor)?;
+        }
+        if self.occasion() == Occasion::FullDisk {
+            body.free_disk()?;
+        }
+        Ok(())
+    }
+}
+
+/// Ends the held commands that a stop left to the body, and waits until it has no more work. A cancel
+/// is for the present task, so it is given only while such a command runs. It ends the brain's task,
+/// so a new input tells the brain to go on with what else it was asked.
+async fn settle_stir<S: Subject>(body: &mut S) -> Row {
+    let mut asked = 0;
+    until(
+        body,
+        "the body is idle after the stop",
+        SETTLE,
+        async |body| {
+            let status = timeout(PATIENCE, body.status()).await;
+            let Ok(Ok(status)) = status else {
+                return Ok(false);
+            };
+            if let Some(halt) = status.halt.filter(|halt| halt.halted) {
+                body.resume(halt.number).await?;
+            }
+            for number in 0..2 {
+                if body.running(&held(number))? {
+                    asked += 1;
+                    body.cancel(&format!("after-the-stop-{asked}")).await?;
+                    until(body, "the cancelled command ends", STARTS, async |body| {
+                        Ok(!body.running(&held(number))?)
+                    })
+                    .await?;
+                    body.queue(&format!("go-on-{asked}")).await?;
+                }
+            }
+            if asked == 0 {
+                asked += 1;
+                body.queue("go-on").await?;
+            }
+            Ok(is_idle(body).await)
+        },
+    )
+    .await?;
     Ok(())
 }
 
-/// Cancels one command and halts another, so that the points of a cancel and a halt are passed. It
-/// gives up on a call that a stopped program does not answer.
-async fn stir(body: &mut impl Subject) {
-    let patience = Duration::from_secs(5);
-    for number in 0..2 {
-        let _ = timeout(patience, body.say(&held(number))).await;
-        sleep(patience).await;
-        if number == 0 {
-            let _ = timeout(patience, body.cancel("stir-cancel")).await;
-        } else if let Ok(Ok(halt)) = timeout(patience, body.halt()).await {
-            let _ = timeout(patience, body.resume(halt)).await;
+async fn stop_at<S: Subject>(mut body: S, at: &At) -> Row {
+    let row = async {
+        if at.armed_from_the_start().is_none() {
+            body.arm(at.name(), &at.point)?;
         }
-    }
-}
-
-async fn stop_at<S: Subject>(
-    body: &mut S,
-    program: Program,
-    point: &str,
-) -> Result<Vec<Task>, Error> {
-    let target = match program {
-        Program::Core => Target::Core,
-        Program::Launcher => Target::Launcher,
-        Program::Brain => Target::Brain,
+        ensure!(at.reach(&mut body).await?, "it was never passed");
+        at.go_on(&mut body).await?;
+        let tasks = at.tasks();
+        give(&mut body, &tasks).await?;
+        settle_stir(&mut body).await?;
+        verdict(&mut body, &tasks).await
     };
-    if point.starts_with(SUPERVISOR_POINT) {
-        body.arm("supervisor", point)?;
-        stir(body).await;
-        let tasks = give_script(body).await?;
-        until(
-            body,
-            &format!("a supervisor at {point}"),
-            SETTLE,
-            async |body| Ok(!body.held_supervisors().is_empty()),
-        )
-        .await?;
-        body.disarm("supervisor")?;
-        // The launcher and every box end, the held supervisor with them.
-        let all = running_processes(body, Target::LauncherAndBoxes)?;
-        body.fault(Fault::Kill, &all)?;
-        return Ok(tasks);
-    }
-    let name = program.names()[0];
-    body.arm(name, point)?;
-    // Started anew, so that the points of its start are passed with the file there.
-    let found = running_processes(body, target)?;
-    body.fault(Fault::Kill, &found)?;
-    stir(body).await;
-    for task in Task::all() {
-        body.prepare(&task)?;
-        if timeout(Duration::from_secs(5), body.say(&task))
-            .await
-            .is_err()
-        {
-            break;
-        }
-    }
-    let mut stopped = Vec::new();
-    until(body, &format!("a stop at {point}"), SETTLE, async |body| {
-        stopped = body.processes(target)?;
-        stopped.retain(|one| body.is_stopped(*one));
-        Ok(!stopped.is_empty())
-    })
-    .await?;
-    body.disarm(name)?;
-    body.fault(Fault::Kill, &stopped)?;
-    // A held command that the stop left open is cancelled, and the script is given to its end. A
-    // cancel ends the brain's task, so a new input tells it to go on with what it was asked before.
-    settle_stir(body).await?;
-    body.queue("go-on").await?;
-    idle(body).await?;
-    give_script(body).await
+    let row = row.await;
+    explained(&mut body, row).await
 }
 
 /// `points` gives the list of the stop points of a program.
 pub async fn restart_at_each_write<S: Subject>(
-    mut start: impl FnMut() -> Result<S, Error>,
+    mut start: impl FnMut(Setup, Option<Armed<'_>>) -> Result<S, Error>,
     points: impl Fn(Program) -> Result<Vec<String>, Missing>,
 ) -> Row {
     let mut all = Vec::new();
@@ -337,15 +602,14 @@ pub async fn restart_at_each_write<S: Subject>(
     // The connection has no writes of its own beside the launcher's and its supervisor's.
     let count = all.len();
     let runs = all.into_iter().map(|(program, point)| {
-        let body = start();
+        let at = At { program, point };
+        let body = start(at.setup(), at.armed_from_the_start());
         async move {
-            let run = async {
-                let mut body = body?;
-                let tasks = stop_at(&mut body, program, &point).await?;
-                verdict(&mut body, &tasks).await
+            let row = match body {
+                Ok(body) => stop_at(body, &at).await,
+                Err(error) => Err(error),
             };
-            let result: Row = run.await;
-            result.map_err(|error| format!("a stop at {point}: {error}"))
+            row.map_err(|error| format!("a stop at {}: {error}", at.point))
         }
     });
     let failures: Vec<String> = futures_util::stream::iter(runs)
@@ -365,7 +629,7 @@ pub async fn restart_at_each_write<S: Subject>(
 /// Holds the supervisor of the first command before its start mark, and gives its folder.
 async fn hold_before_start<S: Subject>(body: &mut S) -> Result<std::path::PathBuf, Error> {
     body.arm("supervisor", BEFORE_MARK)?;
-    give(body, &Task { number: 1 }).await?;
+    body.say(&Task { number: 1 }).await?;
     until(
         body,
         "the supervisor is held",
@@ -398,7 +662,7 @@ fn ends(events: &Events) -> Vec<Outcome> {
 pub async fn a_cancel_before_the_start(body: &mut impl Subject) -> Row {
     let supervisor = hold_before_start(body).await?;
 
-    let brain = running_processes(body, Target::Brain)?;
+    let brain = running_processes(body, Target::Brain).await?;
     body.fault(Fault::Kill, &brain)?;
     body.cancel("cancel-1").await?;
     until(
@@ -432,7 +696,7 @@ pub async fn a_slow_start(body: &mut impl Subject) -> Row {
     let supervisor = hold_before_start(body).await?;
 
     // The core asks the connection that was started anew for its open actions.
-    let connection = running_processes(body, Target::Computer)?;
+    let connection = running_processes(body, Target::Computer).await?;
     body.fault(Fault::Kill, &connection)?;
     until(body, "the answer \"not started\"", SETTLE, async |body| {
         Ok(not_started(&body.events().await?))
@@ -451,24 +715,32 @@ pub async fn a_slow_start(body: &mut impl Subject) -> Row {
 
 pub async fn no_action_twice<S: Subject>(mut start: impl FnMut() -> Result<S, Error>) -> Row {
     let mut body = start()?;
-    let tasks = give_script(&mut body).await?;
-    verdict(&mut body, &tasks).await?;
+    let row = async {
+        let tasks = give_script(&mut body).await?;
+        verdict(&mut body, &tasks).await
+    };
+    let row = row.await;
+    explained(&mut body, row).await?;
     let reference = body.requests();
     let mut seed = seed();
 
     for target in TARGETS {
         let mut body = start()?;
-        let tasks = give_script(&mut body).await?;
-        killed_run(&mut body, target, times(1, 20), &mut seed).await?;
-        verdict(&mut body, &tasks)
+        let row = async {
+            let tasks = give_script(&mut body).await?;
+            killed_run(&mut body, target, times(1, 20), &mut seed).await?;
+            verdict(&mut body, &tasks).await?;
+            let uncertain = ends(&body.events().await?).contains(&Outcome::Uncertain);
+            ensure!(
+                uncertain || body.requests() == reference,
+                "nothing was uncertain, and the model was asked otherwise"
+            );
+            Ok(())
+        };
+        let row = row.await;
+        explained(&mut body, row)
             .await
             .map_err(|error| format!("kills of {target:?}: {error}"))?;
-        if !ends(&body.events().await?).contains(&Outcome::Uncertain) {
-            ensure!(
-                body.requests() == reference,
-                "kills of {target:?}: nothing was uncertain, and the model was asked otherwise"
-            );
-        }
     }
     Ok(())
 }
@@ -488,13 +760,13 @@ async fn hang<S: Subject>(body: &mut S, targets: &[Target], limit: Duration) -> 
         for _ in 0..times(1, 20) {
             let task = extra_long(nth);
             nth += 1;
-            give(body, &task).await?;
+            body.say(&task).await?;
             tasks.push(task);
             ensure!(
                 !is_idle(body).await,
                 "there is no work while {target:?} hangs"
             );
-            let hung = running_processes(body, *target)?;
+            let hung = running_processes(body, *target).await?;
             body.fault(Fault::Stop, &hung)?;
 
             let gone = until(
@@ -525,7 +797,7 @@ pub async fn the_core_hangs(body: &mut impl Subject) -> Row {
     hang(body, &[Target::Core], Duration::from_secs(30)).await
 }
 
-/// The actions sent after the event of the halt `number`.
+/// The actions sent after the event of the halt `number`. What the body says is none of them.
 fn sent_after_halt(events: &Events, number: u64) -> Result<Vec<String>, Error> {
     let halt = events
         .all
@@ -534,13 +806,7 @@ fn sent_after_halt(events: &Events, number: u64) -> Result<Vec<String>, Error> {
             matches!(&event.data, Some(Data::Halt(halt)) if halt.halted && halt.number == number)
         })
         .ok_or("no event tells of the halt")?;
-    Ok(events.all[halt..]
-        .iter()
-        .filter_map(|event| match &event.data {
-            Some(Data::ActionSent(sent)) => Some(sent.repeat_key.clone()),
-            _ => None,
-        })
-        .collect())
+    Ok(events.sent_from(halt))
 }
 
 /// What happens to the unit between a halt and its `resume`.
@@ -567,7 +833,7 @@ async fn halt_once<S: Subject>(body: &mut S, task: &Task, round: u32, between: B
     ensure!(body.running(task)?, "the command ended before the halt");
 
     let connection = if between == Between::ConnectionKilled {
-        let found = running_processes(body, Target::Computer)?;
+        let found = running_processes(body, Target::Computer).await?;
         body.fault(Fault::Stop, &found)?;
         found
     } else {
@@ -603,7 +869,7 @@ async fn halt_once<S: Subject>(body: &mut S, task: &Task, round: u32, between: B
         .await?;
         println!("round {round}: signalled within {took:?}");
         if between == Between::CoreKilled {
-            let core = running_processes(body, Target::Core)?;
+            let core = running_processes(body, Target::Core).await?;
             body.fault(Fault::Kill, &core)?;
         }
         sleep(Duration::from_secs(5)).await;
@@ -730,8 +996,7 @@ pub async fn the_network_is_cut(body: &mut impl Subject) -> Row {
         holds_the_output(end, &task).map_err(|error| format!("a cut of {cut} s: {error}"))?;
     }
     let failures = judge_ends(&body.events().await?, &body.exchanges());
-    ensure!(failures.is_empty(), "an end is lost: {failures:?}");
-    Ok(())
+    all_well("an end is lost", &failures)
 }
 
 /// Cuts the link for so long that the running command ends `uncertain`.
@@ -848,7 +1113,7 @@ pub async fn the_models_api_fails(body: &mut impl Subject) -> Row {
         body.fail(Some(failure));
         let before = body.events().await?.sent().len();
         let failed = body.failed_requests();
-        give(body, &task).await?;
+        body.say(&task).await?;
         tasks.push(task.clone());
         sleep(times(Duration::from_secs(5), Duration::from_secs(60))).await;
         ensure!(
@@ -877,9 +1142,8 @@ pub async fn the_disk_is_full(body: &mut impl Subject) -> Row {
         Task { number: LONG_EVERY },
         Task { number: 2 },
     );
-    give(body, &first).await?;
-    give(body, &long).await?;
-    body.prepare(&last)?;
+    body.say(&first).await?;
+    body.say(&long).await?;
     until(
         body,
         "the long command runs",
@@ -918,8 +1182,7 @@ pub async fn the_disk_is_full(body: &mut impl Subject) -> Row {
         ensure!(numbers.lines().any(|one| one == line), "{line} is lost");
     }
     let failures = judge_ends(&body.events().await?, &body.exchanges());
-    ensure!(failures.is_empty(), "an end is lost: {failures:?}");
-    Ok(())
+    all_well("an end is lost", &failures)
 }
 
 pub async fn a_long_run(body: &mut impl Subject) -> Row {
@@ -934,14 +1197,14 @@ pub async fn a_long_run(body: &mut impl Subject) -> Row {
         // A key that was used is the same input, so the script goes on with new numbers.
         number += 1;
         let task = Task { number };
-        give(body, &task).await?;
+        body.say(&task).await?;
         idle(body).await?;
         let line = number.to_string();
         ensure!(
             body.numbers().lines().any(|one| one == line),
             "input {number} made no work"
         );
-        let mut all = running_processes(body, Target::WholeBody)?;
+        let mut all = running_processes(body, Target::WholeBody).await?;
         all.extend(body.processes(Target::LauncherAndBoxes)?);
         seen.extend(all.iter().copied());
         all.sort();

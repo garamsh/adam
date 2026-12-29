@@ -10,12 +10,16 @@ use std::time::Duration;
 use adam_stability::body::Body;
 use adam_stability::needs::Missing;
 use adam_stability::rows::{self, Row};
-use adam_stability::subject::Target;
+use adam_stability::subject::{Armed, Setup, Target};
 use adam_stability::{Error, stage, times};
 
-fn start() -> Result<Body, Error> {
+fn started(setup: Setup) -> Result<Body, Error> {
     let (programs, model) = stage()?;
-    Body::start(&programs, model)
+    Body::start(&programs, model, setup, None)
+}
+
+fn start() -> Result<Body, Error> {
+    started(Setup::Plain)
 }
 
 macro_rules! on_one_body {
@@ -23,7 +27,9 @@ macro_rules! on_one_body {
         #[tokio::test]
         #[ignore = "needs the programs of a body; run.sh runs it"]
         async fn $row() -> Row {
-            rows::$row(&mut start()?).await
+            let mut body = start()?;
+            let row = rows::$row(&mut body).await;
+            rows::explained(&mut body, row).await
         }
     )+};
 }
@@ -44,44 +50,42 @@ fn away() -> Duration {
     times(Duration::from_secs(20), Duration::from_secs(15 * 60))
 }
 
-fn start_linked(away: Duration) -> Result<Body, Error> {
-    let (programs, model) = stage()?;
-    Body::start_on_a_linked_computer(&programs, model, away)
-}
-
 #[tokio::test]
 #[ignore = "needs the programs of a body; run.sh runs it"]
 async fn the_network_is_cut() -> Row {
     // No cut of this row is as long as the time a body has when its spec gives none.
-    rows::the_network_is_cut(&mut start_linked(Duration::from_secs(15 * 60))?).await
+    let mut body = started(Setup::Linked(Duration::from_secs(15 * 60)))?;
+    let row = rows::the_network_is_cut(&mut body).await;
+    rows::explained(&mut body, row).await
 }
 
 #[tokio::test]
 #[ignore = "needs the programs of a body; run.sh runs it"]
 async fn a_long_cut() -> Row {
-    rows::a_long_cut(&mut start_linked(away())?, away()).await
+    let mut body = started(Setup::Linked(away()))?;
+    let row = rows::a_long_cut(&mut body, away()).await;
+    rows::explained(&mut body, row).await
 }
 
 #[tokio::test]
 #[ignore = "needs the programs of a body; run.sh runs it"]
 async fn a_halt_over_a_cut_link() -> Row {
-    rows::a_halt_over_a_cut_link(&mut start_linked(away())?, away()).await
+    let mut body = started(Setup::Linked(away()))?;
+    let row = rows::a_halt_over_a_cut_link(&mut body, away()).await;
+    rows::explained(&mut body, row).await
 }
 
 #[tokio::test]
 #[ignore = "needs the programs of a body; run.sh runs it"]
 async fn the_mica_connection_dies_and_hangs() -> Row {
-    let start = || start_linked(Duration::from_secs(15 * 60));
+    let start = || started(Setup::Linked(Duration::from_secs(15 * 60)));
     rows::a_connection_dies_and_hangs(start, Target::Computer).await
 }
 
 #[tokio::test]
 #[ignore = "needs the programs of a body; run.sh runs it"]
 async fn the_tool_server_connection_dies_and_hangs() -> Row {
-    let start = || {
-        let (programs, model) = stage()?;
-        Body::start_with_a_tool_server(&programs, model)
-    };
+    let start = || started(Setup::ToolServer);
     rows::a_connection_dies_and_hangs(start, Target::ToolServer).await
 }
 
@@ -110,6 +114,10 @@ async fn restart_at_each_write() -> Row {
     if !missing.is_empty() {
         return Err(Missing(missing).into());
     }
+    let start = |setup, armed: Option<Armed<'_>>| {
+        let (programs, model) = stage()?;
+        Body::start(&programs, model, setup, armed)
+    };
     rows::restart_at_each_write(start, |program| program.points(root)).await
 }
 
@@ -120,6 +128,7 @@ async fn the_disk_is_full() -> Row {
     if std::env::var_os("GITHUB_ACTIONS").is_none() {
         return Err(Missing(vec!["a CI runner: this row fills a disk".to_owned()]).into());
     }
-    let (programs, model) = stage()?;
-    rows::the_disk_is_full(&mut Body::start_on_a_small_disk(&programs, model)?).await
+    let mut body = started(Setup::SmallDisk)?;
+    let row = rows::the_disk_is_full(&mut body).await;
+    rows::explained(&mut body, row).await
 }

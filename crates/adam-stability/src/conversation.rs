@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::model::{self, Call, Outcome, Reply};
-use crate::script::{HELD_FROM, RUN_WAIT_SECONDS, Task, WAIT_SECONDS};
+use crate::script::{HELD_FROM, NO_FOLDER, REFUSED, RUN_WAIT_SECONDS, Task, WAIT_SECONDS};
 use crate::tool_server::DONE;
 
 const NEWEST: &str = "\nThe newest part, word for word:\n";
@@ -153,6 +153,15 @@ impl Conversation {
             let input = match (&call, &open.handle) {
                 (Call::Wait, Some(handle)) => {
                     json!({"handle": handle, "wait_seconds": WAIT_SECONDS})
+                }
+                (
+                    Call::Run {
+                        command,
+                        wait_seconds,
+                    },
+                    _,
+                ) if task == REFUSED => {
+                    json!({"command": command, "wait_seconds": wait_seconds, "folder": NO_FOLDER})
                 }
                 (
                     Call::Run {
@@ -366,13 +375,7 @@ impl Conversation {
         let kept: Kept = serde_json::from_str(first).unwrap_or_default();
         self.open = kept.open;
         for number in kept.finished {
-            let task = Task { number };
-            let (old, new) = task.edit();
-            let edit = Call::Edit {
-                path: crate::script::EDITED_FILE.to_owned(),
-                old,
-                new,
-            };
+            let edit = Call::edit(&Task { number });
             self.open(number)
                 .steps
                 .push((edit, Outcome::Done(String::new())));
@@ -562,7 +565,6 @@ pub fn events(model: &Value, id: &str, answer: &Answer, input_tokens: usize) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::script::EDITED_FILE;
 
     /// A conversation as the brain writes it.
     #[derive(Default)]
@@ -764,7 +766,8 @@ mod tests {
             "Summary of the conversation before this point:\n{summary}\n{NEWEST}\
              You called run with {called}\nResult: exit status 0\n\nMessage from person:\ntask 4\n\
              {TASK}task 1\n{LATER}task 2\n{LATER}task 3\n{LATER}task 4\n\
-             \nFiles changed so far: {EDITED_FILE}\n\nGo on with the task."
+             \nFiles changed so far: {}\n\nGo on with the task.",
+            Task { number: 1 }.edited_file()
         );
         let after = Written::default().user(&[&text]);
         let Answer::Call(Call::Edit { new, .. }, _) = after.answer() else {

@@ -54,9 +54,14 @@ impl Link {
         }
     }
 
-    /// The host and port the connection is to reach.
-    pub fn address(&self) -> &str {
-        self.server.address()
+    /// The host and port the connection is to reach. The host is a name.
+    pub fn address(&self) -> String {
+        self.server.named()
+    }
+
+    /// The content of an `/etc/hosts` that holds the name.
+    pub fn hosts(&self) -> String {
+        self.server.hosts()
     }
 
     /// Cuts the link, or joins it again.

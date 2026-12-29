@@ -13,7 +13,7 @@ use tokio::time::Instant;
 
 use super::*;
 use crate::model::{self, Call};
-use crate::script::{EDITED_FILE, HELD_SECONDS, RUN_WAIT_SECONDS};
+use crate::script::{HELD_SECONDS, RUN_WAIT_SECONDS};
 
 /// What is wrong with the body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -116,7 +116,6 @@ impl Fake {
     fn new(wrong: Wrong) -> Fake {
         let mut fake = Fake {
             wrong,
-            edited: Task::edited_file_before(),
             ..Fake::default()
         };
         for place in 0..PROGRAMS.len() {
@@ -267,16 +266,11 @@ impl Fake {
             wait_seconds: RUN_WAIT_SECONDS,
         };
         self.exchanges.push((run, done.clone()));
-        let (old, new) = task.edit();
-        self.edited = self.edited.replace(&old, &new);
-        self.sent(task, "edit", 1, new.clone());
+        let (_, new) = task.edit();
+        self.edited.push_str(&new);
+        self.sent(task, "edit", 1, new);
         self.ended(task, "edit", Outcome::Done);
-        let edit = Call::Edit {
-            path: EDITED_FILE.to_owned(),
-            old,
-            new,
-        };
-        self.exchanges.push((edit, done));
+        self.exchanges.push((Call::edit(task), done));
         let said = contract::Said {
             say: Some(adam_contract::text::v1alpha1::Say {
                 text: model::answer_of(task),
@@ -498,14 +492,6 @@ impl Subject for Fake {
         self.edited.clone()
     }
 
-    fn prepare(&mut self, task: &Task) -> Result<(), Error> {
-        let (old, new) = task.edit();
-        if !self.edited.contains(&old) && !self.edited.contains(&new) {
-            self.edited.push_str(&old);
-        }
-        Ok(())
-    }
-
     fn running(&mut self, task: &Task) -> Result<bool, Error> {
         self.tick();
         let present = self.jobs.front();
@@ -626,6 +612,10 @@ impl Subject for Fake {
         !self.supervisor_released
     }
 
+    fn age_forgotten(&mut self) -> Result<(), Error> {
+        Ok(())
+    }
+
     fn fill_disk(&mut self) -> Result<(), Error> {
         self.tick();
         self.full = true;
@@ -667,6 +657,8 @@ impl Subject for Fake {
         }
         Ok(())
     }
+
+    async fn tell(&mut self) {}
 }
 
 async fn a_cut_that_is_long(body: &mut Fake) -> Row {
@@ -679,6 +671,17 @@ async fn a_tool_server_connection_that_dies(start: impl FnMut() -> Result<Fake, 
 
 async fn a_halt_over_the_link(body: &mut Fake) -> Row {
     a_halt_over_a_cut_link(body, AWAY).await
+}
+
+/// Starts what `restart_at_each_write` asks for.
+fn started(wrong: Wrong) -> impl FnMut(Setup, Option<Armed<'_>>) -> Result<Fake, Error> {
+    move |_, armed| {
+        let mut fake = Fake::new(wrong);
+        if let Some(Armed { name, point }) = armed {
+            fake.arm(name, point)?;
+        }
+        Ok(fake)
+    }
 }
 
 fn points(program: Program) -> Result<Vec<String>, Missing> {
@@ -729,7 +732,7 @@ on_many_bodies!(
     work_lost_at_a_kill_is_found,
     restart_no_loss,
     LosesWorkAtAKill,
-    "Missing"
+    "is missing"
 );
 on_many_bodies!(
     a_run_with_no_kill_fails,
@@ -741,19 +744,19 @@ on_many_bodies!(
     a_command_run_twice_is_found,
     no_action_twice,
     RunsTwiceAfterAKill,
-    "Repeated"
+    "is there"
 );
 on_many_bodies!(
     an_uncertain_end_kept_from_the_brain_is_found,
     no_action_twice,
     HidesAnUncertainEnd,
-    "Uncertain"
+    "was not told to the brain"
 );
 on_many_bodies!(
     a_call_run_twice_after_its_connection_died_is_found,
     a_tool_server_connection_that_dies,
     RunsTwiceAfterAKill,
-    "Repeated"
+    "is there"
 );
 on_many_bodies!(
     a_hung_connection_that_stays_is_found,
@@ -855,18 +858,19 @@ on_one_body!(
 
 #[tokio::test(start_paused = true)]
 async fn a_point_that_stops_nothing_fails_the_row() {
-    let right = restart_at_each_write(|| Ok(Fake::new(Wrong::Nothing)), points).await;
-    let wrong = restart_at_each_write(|| Ok(Fake::new(Wrong::NeverStopsAtAPoint)), points).await;
+    let right = restart_at_each_write(started(Wrong::Nothing), points).await;
+    let wrong = restart_at_each_write(started(Wrong::NeverStopsAtAPoint), points).await;
 
     judged(right, wrong, "a stop at");
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_list_without_its_points_fails_the_row() {
-    let start = || Ok(Fake::new(Wrong::Nothing));
-
-    let empty = restart_at_each_write(start, |_| Ok(Vec::new())).await;
-    let short = restart_at_each_write(start, |_| Ok(vec!["intent.before".to_owned()])).await;
+    let empty = restart_at_each_write(started(Wrong::Nothing), |_| Ok(Vec::new())).await;
+    let short = restart_at_each_write(started(Wrong::Nothing), |_| {
+        Ok(vec!["intent.before".to_owned()])
+    })
+    .await;
 
     assert!(empty.unwrap_err().to_string().contains("lists no point"));
     assert!(short.unwrap_err().to_string().contains("lacks the point"));

@@ -4,7 +4,7 @@
 # needs bubblewrap and Docker, and not root. ADAM_SLUICE names the body's sluice, and ADAM_BOT_CA the
 # folder of an authority that this machine trusts, with ca.pem and ca.key, which signs for the fake
 # model. FULL=1 asks for the full numbers in place of the short form, and ROWS names the rows to run
-# in place of all. The row "disk full" fills a disk and fails outside CI, where GITHUB_ACTIONS is not
+# in place of all, and SKIP one that is left out. The row "disk full" fills a disk and fails outside CI, where GITHUB_ACTIONS is not
 # set. The computer of the rows with a cut network is the fake node API of adam-mica on this machine.
 set -eu
 unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
@@ -34,4 +34,4 @@ export ADAM_TEST_ADAM="$programs/bin/adam" ADAM_TEST_CORE="$libexec/adam-core" \
 if [ -n "${FULL:-}" ]; then export ADAM_STABILITY_FULL=1; fi
 # shellcheck disable=SC2086 # ROWS is a list of names.
 cargo test --locked -p adam-stability --test rows --no-fail-fast \
-  -- --ignored --test-threads="${THREADS:-1}" ${ROWS:-}
+  -- --ignored --test-threads="${THREADS:-1}" ${SKIP:+--skip "$SKIP"} ${ROWS:-}

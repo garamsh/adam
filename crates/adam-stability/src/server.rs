@@ -29,9 +29,14 @@ const CA: &str = "ADAM_BOT_CA";
 const FORWARD: &str = "ADAM_TEST_FORWARD";
 const PORT: u16 = 8443;
 
+/// The name each server has too. sluice puts a secret into calls to a host with a name alone. Nothing
+/// resolves it but the `hosts` of a body.
+const NAME: &str = "server.test";
+
 /// One server. Dropping it ends it.
 #[derive(Debug)]
 pub struct Server {
+    ip: IpAddr,
     address: String,
     /// Dropped with the server, which ends its thread.
     _ended: oneshot::Sender<()>,
@@ -116,6 +121,7 @@ impl Server {
             std::thread::sleep(Duration::from_millis(20));
         }
         Ok(Server {
+            ip: address,
             address: format!("{address}:{PORT}"),
             _ended: ended,
             _way: way,
@@ -125,6 +131,16 @@ impl Server {
     /// The host and port to reach it at.
     pub fn address(&self) -> &str {
         &self.address
+    }
+
+    /// The same with a name in place of the address.
+    pub fn named(&self) -> String {
+        format!("{NAME}:{PORT}")
+    }
+
+    /// The content of an `/etc/hosts` with which that name leads here.
+    pub fn hosts(&self) -> String {
+        format!("127.0.0.1 localhost\n{} {NAME}\n", self.ip)
     }
 }
 
@@ -243,7 +259,8 @@ fn certificate(authority: &Path, address: IpAddr) -> Result<TlsAcceptor, Error> 
     let signed_by = fs::read_to_string(authority.join("ca.pem"))?;
     let issuer = Issuer::from_ca_cert_pem(&signed_by, signer)?;
     let key = KeyPair::generate()?;
-    let signed = CertificateParams::new(vec![address.to_string()])?.signed_by(&key, &issuer)?;
+    let signed = CertificateParams::new(vec![address.to_string(), NAME.to_owned()])?
+        .signed_by(&key, &issuer)?;
     let config = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()?
         .with_no_client_auth()

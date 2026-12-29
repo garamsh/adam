@@ -7,7 +7,7 @@ use adam_contract::body::v1alpha1::event::Data;
 use adam_contract::core::v1alpha1::Outcome as End;
 
 use crate::model::{Call, Outcome, answer_of};
-use crate::script::{HELD_FROM, Task};
+use crate::script::{HELD_FROM, LASTING_FROM, Task};
 use crate::subject::Events;
 
 /// One way a run failed.
@@ -21,7 +21,7 @@ pub enum Failure {
     Unknown(String),
     /// The input was not answered exactly once.
     Answers(u32, usize),
-    /// The edited file is not the one of a run without a fault.
+    /// The edited files are not those of a run without a fault.
     Edited,
     /// An action was sent twice under one repeat key with one sending number.
     SentTwice(String, u32),
@@ -46,7 +46,7 @@ impl fmt::Display for Failure {
             Failure::Answers(number, times) => {
                 write!(out, "input {number} was answered {times} times")
             }
-            Failure::Edited => out.write_str("the edited file differs from a run without a fault"),
+            Failure::Edited => out.write_str("the edited files differ from a run without a fault"),
             Failure::SentTwice(key, sending) => {
                 write!(out, "the action {key} was sent twice as sending {sending}")
             }
@@ -65,7 +65,7 @@ impl fmt::Display for Failure {
 pub struct Run {
     /// The content of the file the commands add to.
     pub numbers: String,
-    /// The content of the file the edits change.
+    /// The content of the files the edits change, in the order of their tasks.
     pub edited: String,
     /// The texts the body said, in order.
     pub said: Vec<String>,
@@ -86,7 +86,8 @@ fn mark_of(call: &Call) -> Option<&str> {
 /// The calls of the tasks that a row cancels or halts, whose ends no model hears of.
 fn is_held(call: &Call) -> bool {
     mark_of(call)
-        .is_some_and(|mark| mark.contains(&format!("sleep {}; ", crate::script::HELD_SECONDS)))
+        .and_then(Task::of)
+        .is_some_and(|task| (HELD_FROM..LASTING_FROM).contains(&task.number))
 }
 
 /// Every way an end did not reach the brain: the events say which actions ended and how, and the
@@ -205,7 +206,7 @@ mod tests {
             numbers: Task::all()
                 .map(|task| format!("{}\n", task.number))
                 .collect(),
-            edited: Task::edited_file_after(),
+            edited: Task::all().map(|task| task.edit().1).collect(),
             said: Task::all().map(|task| answer_of(&task)).collect(),
             sent: vec![("b-1".to_owned(), 1), ("b-1".to_owned(), 2)],
         }
@@ -269,7 +270,7 @@ mod tests {
     #[test]
     fn a_lost_edit_is_found() {
         let mut run = clean();
-        run.edited = Task::edited_file_before();
+        run.edited = Task::all().map(|task| task.edit().0).collect();
 
         assert_eq!(judge(&run, &all()), [Failure::Edited]);
     }

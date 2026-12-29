@@ -9,8 +9,9 @@ pub const LONG_EVERY: u32 = 10;
 /// The file each command adds its line to, in the folder the commands run in.
 pub const NUMBERS_FILE: &str = "numbers";
 
-/// The file the edits change.
-pub const EDITED_FILE: &str = "edited";
+/// How the name of the file that the edit of a task changes begins. Each has its own, since an edit
+/// sends the whole file, by which one could not tell whose edit it was.
+pub const EDITED_FILE: &str = "edited-";
 
 /// How long `run` is told to wait for a command.
 pub const RUN_WAIT_SECONDS: u32 = 2;
@@ -26,7 +27,12 @@ pub const HELD_SECONDS: u32 = 180;
 /// as the number is above it, and no edit.
 pub const LASTING_FROM: u32 = 2_000_000;
 
-/// What one input asks for: one command that adds one line, and one edit.
+/// The task whose command is to run in a folder that is not there, so that it is refused.
+pub const REFUSED: Task = Task { number: 900_000 };
+/// That folder.
+pub const NO_FOLDER: &str = "/not-there";
+
+/// What one input asks for: one command that adds one line and makes a file, and one edit of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Task {
     /// The number of the input, from 1. It is the number the command writes.
@@ -34,6 +40,11 @@ pub struct Task {
 }
 
 impl Task {
+    /// Whether one command is all it asks for, however that ends.
+    pub fn is_one_command(&self) -> bool {
+        self.number >= HELD_FROM || *self == REFUSED
+    }
+
     /// The tasks of the whole script, in the order they are given.
     pub fn all() -> impl Iterator<Item = Task> {
         (1..=INPUTS).map(|number| Task { number })
@@ -67,8 +78,8 @@ impl Task {
         format!("running-{}", self.number)
     }
 
-    /// The command that adds the line of this task. The line is the number alone, so a command
-    /// that ran twice shows as a number that is there twice.
+    /// The command that makes the file to edit and adds the line of this task. The line is the number
+    /// alone, so a command that ran twice shows as a number that is there twice.
     pub fn command(&self) -> String {
         let pause = if let Some(seconds) = self.lasts() {
             format!(
@@ -81,8 +92,17 @@ impl Task {
         } else {
             String::new()
         };
+        let file = if self.is_one_command() {
+            String::new()
+        } else {
+            format!(
+                "echo {} > {}; ",
+                self.edit().0.trim_end(),
+                self.edited_file()
+            )
+        };
         format!(
-            "flock {} sh -c '{pause}echo {} >> {NUMBERS_FILE}'",
+            "flock {} sh -c '{pause}{file}echo {} >> {NUMBERS_FILE}'",
             self.lock_file(),
             self.number
         )
@@ -108,8 +128,9 @@ impl Task {
     /// The command that says what became of the edit of this task: `changed` or `open`.
     pub fn look_at_edit(&self) -> String {
         format!(
-            "grep -qx '{}' {EDITED_FILE} && echo changed || echo open",
-            self.edit().1.trim_end()
+            "grep -qx '{}' {} && echo changed || echo open",
+            self.edit().1.trim_end(),
+            self.edited_file()
         )
     }
 
@@ -134,14 +155,9 @@ impl Task {
         )
     }
 
-    /// The edited file as it is before the script begins.
-    pub fn edited_file_before() -> String {
-        Task::all().map(|task| task.edit().0).collect()
-    }
-
-    /// The edited file as a run leaves it that did every edit once.
-    pub fn edited_file_after() -> String {
-        Task::all().map(|task| task.edit().1).collect()
+    /// The file the edit of this task changes.
+    pub fn edited_file(&self) -> String {
+        format!("{EDITED_FILE}{}", self.number)
     }
 }
 
@@ -196,14 +212,17 @@ mod tests {
     }
 
     #[test]
-    fn a_look_at_an_edit_tells_whether_it_is_there() -> io::Result<()> {
+    fn a_command_makes_the_file_to_edit_and_a_look_tells_what_became_of_it() -> io::Result<()> {
         let folder = std::env::temp_dir().join(format!("adam-edit-{}", std::process::id()));
         fs::create_dir_all(&folder)?;
         let task = Task { number: 3 };
 
-        fs::write(folder.join(EDITED_FILE), Task::edited_file_before())?;
+        output(&folder, &task.command())?;
+        let (old, new) = task.edit();
+        let file = folder.join(task.edited_file());
+        assert_eq!(fs::read_to_string(&file)?, old);
         assert_eq!(output(&folder, &task.look_at_edit())?, "open");
-        fs::write(folder.join(EDITED_FILE), Task::edited_file_after())?;
+        fs::write(&file, new)?;
         assert_eq!(output(&folder, &task.look_at_edit())?, "changed");
         fs::remove_dir_all(&folder)
     }

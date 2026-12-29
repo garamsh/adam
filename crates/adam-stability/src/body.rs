@@ -1,19 +1,21 @@
 //! One body under test: its folders, `adam run`, a caller of the Body contract and its processes.
 
 use std::ffi::OsStr;
+use std::ffi::OsString;
 use std::fs;
-use std::io::Write as _;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, SystemTime};
 
 use adam_contract::body::v1alpha1 as contract;
 use adam_contract::body::v1alpha1::body_service_client::BodyServiceClient;
+use adam_contract::body::v1alpha1::event::Data;
 use adam_contract::body::v1alpha1::read_events_response::Message;
 use adam_contract::text::v1alpha1::Heard;
 use rustix::process::Pid;
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, sleep, timeout};
 use tonic::transport::Channel;
 
 use crate::disk::{self, SmallDisk};
@@ -23,7 +25,7 @@ use crate::link::Link;
 use crate::model::{Call, Outcome};
 use crate::needs::{Programs, name_of};
 use crate::script::{EDITED_FILE, NUMBERS_FILE, Task};
-use crate::subject::{Events, Process, Subject, Target};
+use crate::subject::{Armed, Events, Process, Setup, Subject, Target};
 use crate::tool_server::ToolServer;
 use crate::{Error, measure, stop};
 
@@ -35,27 +37,23 @@ const NAME: &str = "stability";
 const WINDOW: u32 = 7000;
 const ANSWER: u32 = 1000;
 
-/// How many lines of each log a failed test shows.
-const LOG_LINES: usize = 40;
+/// How many lines of each log, events and calls of the model a failed row shows.
+const LOG_LINES: usize = 20;
+const EVENTS: usize = 80;
+const CALLS: usize = 12;
+
+/// How many characters of a line of these it shows.
+const LINE: usize = 300;
 
 /// A path as a scalar of YAML.
 fn quoted(path: &Path) -> String {
     format!("'{}'", path.display().to_string().replace('\'', "''"))
 }
 
-/// What a body has beside its brain and its connection to a computer in a box of this machine.
-enum Setup {
-    Plain,
-    SmallDisk,
-    /// A computer behind a link instead, with the time it may be away.
-    Linked(Duration),
-    ToolServer,
-}
-
 /// Where the commands of a body run.
 enum Computer {
-    /// In a box of this machine.
-    Sandbox,
+    /// In a box of this machine, in a folder of this source, or in the one the launcher makes.
+    Sandbox { source: Option<&'static str> },
     /// Behind a link, with the time it may be away.
     Linked { link: Link, away: Duration },
 }
@@ -64,13 +62,14 @@ enum Computer {
 fn desk(programs: &Programs, computer: &Computer, work: &Path) -> String {
     let (link, away) = match computer {
         Computer::Linked { link, away } => (link, away),
-        Computer::Sandbox => {
+        Computer::Sandbox { source } => {
+            let source = source.map_or_else(String::new, |source| format!("source: {source}, "));
             return format!(
                 "- name: desk\n  \
                    program: {{path: {}}}\n  \
                    connection:\n    \
                      command_box:\n      \
-                       folders: [{{source: work, target: /work, writable: true}}]\n",
+                       folders: [{{{source}target: /work, writable: true}}]\n",
                 quoted(&programs.sandbox)
             );
         }
@@ -145,58 +144,47 @@ pub struct Body {
     /// What `XDG_STATE_HOME` names.
     state: PathBuf,
     /// What the command line is run under.
-    wrap: Vec<String>,
+    wrap: Vec<OsString>,
     command_line: Child,
     small_disk: Option<SmallDisk>,
 }
 
 impl Body {
-    /// Writes the files of a run into a new folder and starts the body in it.
-    pub fn start(programs: &Programs, model: FakeModel) -> Result<Body, Error> {
-        Body::launch(programs, model, Setup::Plain)
-    }
-
-    /// The same with a computer behind a link, whose open actions are uncertain when it has been away
-    /// for `away`.
-    pub fn start_on_a_linked_computer(
+    /// Writes the files of a run into a new folder and starts the body in it. A program that is `armed`
+    /// is so from its first start on.
+    pub fn start(
         programs: &Programs,
         model: FakeModel,
-        away: Duration,
+        setup: Setup,
+        armed: Option<Armed<'_>>,
     ) -> Result<Body, Error> {
-        Body::launch(programs, model, Setup::Linked(away))
-    }
-
-    /// The same with a tool server, to which the fake model leaves the commands of the script.
-    pub fn start_with_a_tool_server(programs: &Programs, model: FakeModel) -> Result<Body, Error> {
-        Body::launch(programs, model, Setup::ToolServer)
-    }
-
-    /// The same with the state of the body on a disk of `disk::SIZE` bytes, which only the body and
-    /// what is below it see. No right of root is needed for it.
-    pub fn start_on_a_small_disk(programs: &Programs, model: FakeModel) -> Result<Body, Error> {
-        Body::launch(programs, model, Setup::SmallDisk)
-    }
-
-    fn launch(programs: &Programs, model: FakeModel, setup: Setup) -> Result<Body, Error> {
+        /// The bodies of one process that began in the same second have different names by it.
+        static BEGUN: AtomicU32 = AtomicU32::new(0);
         // Short, since the path of a Unix socket has at most 103 bytes.
         let home = std::env::temp_dir().join(format!(
-            "adam-{}-{:x}",
+            "adam-{}-{:x}-{}",
             std::process::id(),
-            std::time::SystemTime::UNIX_EPOCH.elapsed()?.as_micros() & 0xff_ffff
+            SystemTime::UNIX_EPOCH.elapsed()?.as_secs() & 0xf_ffff,
+            BEGUN.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir_all(home.join("work"))?;
         let state = home.join("state");
         fs::create_dir_all(&state)?;
-        fs::write(
-            home.join("work").join(EDITED_FILE),
-            Task::edited_file_before(),
-        )?;
+        if let Some(Armed { name, point }) = armed {
+            if setup == Setup::SmallDisk {
+                return Err("the small disk is not there before the body runs".into());
+            }
+            stop::arm(&state.join("adam").join(NAME), name, point, 1)?;
+        }
         let computer = match setup {
             Setup::Linked(away) => Computer::Linked {
                 link: Link::start(&programs.fake_node, &home.join("work"))?,
                 away,
             },
-            _ => Computer::Sandbox,
+            Setup::MadeFolder => Computer::Sandbox { source: None },
+            _ => Computer::Sandbox {
+                source: Some("work"),
+            },
         };
         let tool_server = match setup {
             Setup::ToolServer => Some(ToolServer::start(&home.join("work"))?),
@@ -210,27 +198,26 @@ impl Body {
         )?;
         fs::write(home.join("model"), "fake-key")?;
         fs::write(home.join("node"), "placeholder")?;
-        let small = matches!(setup, Setup::SmallDisk);
-        let wrap = if small {
-            let size = disk::SIZE.to_string();
-            let mounted = state.display().to_string();
-            [
-                "bwrap",
-                "--die-with-parent",
-                "--dev-bind",
-                "/",
-                "/",
-                "--size",
-                &size,
-                "--tmpfs",
-                &mounted,
-                "--",
-            ]
-            .map(str::to_owned)
-            .to_vec()
-        } else {
-            Vec::new()
+        let mounts = match &computer {
+            Computer::Linked { link, .. } => {
+                let hosts = home.join("hosts");
+                fs::write(&hosts, link.hosts())?;
+                vec!["--ro-bind".into(), hosts.into(), "/etc/hosts".into()]
+            }
+            Computer::Sandbox { .. } if setup == Setup::SmallDisk => vec![
+                "--size".into(),
+                disk::SIZE.to_string().into(),
+                "--tmpfs".into(),
+                state.clone().into(),
+            ],
+            Computer::Sandbox { .. } => Vec::new(),
         };
+        let mut wrap: Vec<OsString> = Vec::new();
+        if !mounts.is_empty() {
+            wrap.extend(["bwrap", "--die-with-parent", "--dev-bind", "/", "/"].map(Into::into));
+            wrap.extend(mounts);
+            wrap.push("--".into());
+        }
         let command_line = run(programs, &computer, &home, &state, &wrap)?;
         let mut body = Body {
             programs: programs.clone(),
@@ -243,7 +230,7 @@ impl Body {
             command_line,
             small_disk: None,
         };
-        if small {
+        if setup == Setup::SmallDisk {
             body.small_disk = Some(body.open_small_disk()?);
         }
         Ok(body)
@@ -274,7 +261,7 @@ impl Body {
     /// The body's folder, as this process reaches it.
     fn folder(&self) -> PathBuf {
         let folder = self.state.join("adam").join(NAME);
-        if self.wrap.is_empty() {
+        if self.small_disk.is_none() {
             return folder;
         }
         match self.inner() {
@@ -285,7 +272,10 @@ impl Body {
 
     /// The folder the commands run in.
     fn work(&self) -> PathBuf {
-        self.home.join("work")
+        match self.computer {
+            Computer::Sandbox { source: None } => self.folder().join("launcher/agent/folder"),
+            _ => self.home.join("work"),
+        }
     }
 
     /// A caller of the Body contract, once the core answers.
@@ -298,19 +288,6 @@ impl Body {
                 Err(error) if Instant::now() > end => return Err(error.into()),
                 Err(_) => sleep(Duration::from_millis(50)).await,
             }
-        }
-    }
-
-    /// Prints the end of each log of the body.
-    fn tell_logs(&self) {
-        let logs = fs::read_dir(self.folder().join("logs"));
-        for log in logs.into_iter().flatten().flatten() {
-            let text = fs::read(log.path()).unwrap_or_default();
-            let text = String::from_utf8_lossy(&text);
-            let lines: Vec<&str> = text.lines().collect();
-            let from = lines.len().saturating_sub(LOG_LINES);
-            println!("{}:", log.path().display());
-            lines[from..].iter().for_each(|line| println!("  {line}"));
         }
     }
 
@@ -464,21 +441,25 @@ impl Subject for Body {
     }
 
     fn edited(&mut self) -> String {
-        fs::read_to_string(self.work().join(EDITED_FILE)).unwrap_or_default()
-    }
-
-    fn prepare(&mut self, task: &Task) -> Result<(), Error> {
-        let (old, new) = task.edit();
-        let text = self.edited();
-        if !text.contains(&old) && !text.contains(&new) {
-            let file = self.work().join(EDITED_FILE);
-            let mut file = fs::OpenOptions::new().append(true).open(file)?;
-            file.write_all(old.as_bytes())?;
-        }
-        Ok(())
+        let mut files: Vec<(u32, PathBuf)> = fs::read_dir(self.work())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                let number = name.strip_prefix(EDITED_FILE)?.parse().ok()?;
+                Some((number, entry.path()))
+            })
+            .collect();
+        files.sort();
+        let text = files.iter().map(|(_, file)| fs::read_to_string(file));
+        text.map(Result::unwrap_or_default).collect()
     }
 
     fn running(&mut self, task: &Task) -> Result<bool, Error> {
+        if !self.work().join(task.lock_file()).exists() {
+            return Ok(false);
+        }
         let status = Command::new("flock")
             .args(["-n", &task.lock_file(), "true"])
             .current_dir(self.work())
@@ -493,7 +474,7 @@ impl Subject for Body {
         let core = name_of(&self.programs.core);
         let brain = name_of(&self.programs.brain);
         let connection = name_of(match self.computer {
-            Computer::Sandbox => &self.programs.sandbox,
+            Computer::Sandbox { .. } => &self.programs.sandbox,
             Computer::Linked { .. } => &self.programs.mica,
         });
         let tools = name_of(&self.programs.tools);
@@ -631,6 +612,22 @@ impl Subject for Body {
         })
     }
 
+    fn age_forgotten(&mut self) -> Result<(), Error> {
+        let long_ago = SystemTime::now() - Duration::from_secs(30 * 24 * 3600);
+        let mut found = 0;
+        for key in fs::read_dir(self.folder().join("launcher/boxes"))? {
+            let mark = key?.path().join("forgotten");
+            if mark.exists() {
+                fs::File::open(mark)?.set_modified(long_ago)?;
+                found += 1;
+            }
+        }
+        if found == 0 {
+            return Err("no command was forgotten".into());
+        }
+        Ok(())
+    }
+
     fn fill_disk(&mut self) -> Result<(), Error> {
         Ok(self.small_disk.as_ref().ok_or("no small disk")?.fill()?)
     }
@@ -666,6 +663,62 @@ impl Subject for Body {
         link.cut(cut);
         Ok(())
     }
+
+    async fn tell(&mut self) {
+        let mut all = format!("the body in {}:\n", self.home.display());
+        let mut part = |name: &str, lines: Vec<String>, most: usize| {
+            all.push_str(&format!("  {name}, {} in all:\n", lines.len()));
+            for line in &lines[lines.len().saturating_sub(most)..] {
+                let line: String = line.chars().take(LINE).collect();
+                all.push_str(&format!("    {line}\n"));
+            }
+        };
+        match timeout(Duration::from_secs(5), self.status()).await {
+            Ok(Ok(status)) => part("status", vec![format!("{status:?}")], 1),
+            other => part("no status", vec![format!("{other:?}")], 1),
+        }
+        if let Ok(Ok(events)) = timeout(Duration::from_secs(5), self.events()).await {
+            part("events", events.data().map(told).collect(), EVENTS);
+        }
+        let calls = self.model.exchanges();
+        let calls = calls.iter().map(|call| format!("{call:?}")).collect();
+        part("calls of the model", calls, CALLS);
+        let logs = fs::read_dir(self.folder().join("logs"));
+        for log in logs.into_iter().flatten().flatten() {
+            let text = fs::read(log.path()).unwrap_or_default();
+            let text = String::from_utf8_lossy(&text);
+            let lines = text.lines().map(str::to_owned).collect();
+            part(&log.file_name().to_string_lossy(), lines, LOG_LINES);
+        }
+        println!("{all}");
+    }
+}
+
+/// One event in one line.
+fn told(data: &Data) -> String {
+    match data {
+        Data::ActionSent(one) => {
+            let content = one.content.clone().unwrap_or_default();
+            format!(
+                "sent {} as {}: {} {:?}",
+                one.repeat_key,
+                one.sending,
+                content.r#type,
+                String::from_utf8_lossy(&content.arguments)
+            )
+        }
+        Data::ActionEnded(one) => {
+            let end = one.end.clone().unwrap_or_default();
+            format!(
+                "ended {}: {:?}, {:?}, {}",
+                one.repeat_key,
+                end.outcome(),
+                end.reason(),
+                end.message
+            )
+        }
+        other => format!("{other:?}"),
+    }
 }
 
 fn run(
@@ -673,7 +726,7 @@ fn run(
     computer: &Computer,
     home: &Path,
     state: &Path,
-    wrap: &[String],
+    wrap: &[OsString],
 ) -> Result<Child, Error> {
     let mut command = match wrap.split_first() {
         Some((first, rest)) => {
@@ -685,11 +738,11 @@ fn run(
     };
     command.arg("run").arg(home.join("spec.yaml"));
     let names: &[&str] = match computer {
-        Computer::Sandbox => &["model"],
+        Computer::Sandbox { .. } => &["model"],
         Computer::Linked { .. } => &["model", "node"],
     };
     for name in names {
-        let mut key = std::ffi::OsString::from(format!("{name}="));
+        let mut key = OsString::from(format!("{name}="));
         key.push(home.join(name));
         command.arg("--key").arg(key);
     }
@@ -705,8 +758,6 @@ fn run(
 
 impl Drop for Body {
     fn drop(&mut self) {
-        // Said when the test fails, since the folder goes.
-        self.tell_logs();
         // Everything below the command line first; the folder goes after it.
         if let Ok(all) = self.processes(Target::LauncherAndBoxes) {
             let _ = self.fault(Fault::Kill, &all);

@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::script::{EDITED_FILE, RUN_WAIT_SECONDS, Task};
+use crate::script::{RUN_WAIT_SECONDS, Task};
 
 /// A tool call the model asks for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +32,18 @@ pub enum Call {
         /// The text it puts there.
         new: String,
     },
+}
+
+impl Call {
+    /// The edit that `task` asks for.
+    pub fn edit(task: &Task) -> Call {
+        let (old, new) = task.edit();
+        Call::Edit {
+            path: task.edited_file(),
+            old,
+            new,
+        }
+    }
 }
 
 /// What came of a call, as the request tells it.
@@ -82,12 +94,7 @@ pub fn reply(task: &Task, steps: &[(Call, Outcome)], tool_server: bool) -> Reply
             run(task.command())
         }
     };
-    let (old, new) = task.edit();
-    let edit = Reply::Call(Call::Edit {
-        path: EDITED_FILE.to_owned(),
-        old,
-        new,
-    });
+    let edit = Reply::Call(Call::edit(task));
     // The command comes first, and the edit after its line is known to be there.
     let Some((last, outcome)) = steps.last() else {
         return begin();
@@ -100,8 +107,8 @@ pub fn reply(task: &Task, steps: &[(Call, Outcome)], tool_server: bool) -> Reply
         .unwrap_or(last);
     match (call, outcome) {
         (_, Outcome::StillRunning) => Reply::Call(Call::Wait),
-        // One command is all it asks for. What becomes of one that was uncertain comes as an input.
-        _ if task.lasts().is_some() => Reply::Say(answer_of(task)),
+        // What becomes of one that was uncertain comes as an input.
+        _ if task.is_one_command() => Reply::Say(answer_of(task)),
         (Call::Edit { .. }, Outcome::Done(_)) => Reply::Say(answer_of(task)),
         (Call::Edit { .. }, Outcome::NotRun) => edit,
         // The file may hold the change already.
@@ -213,12 +220,7 @@ mod tests {
 
     #[test]
     fn an_edit_that_failed_is_looked_at_before_it_is_made_again() {
-        let (old, new) = TASK.edit();
-        let edit = Call::Edit {
-            path: EDITED_FILE.to_owned(),
-            old,
-            new,
-        };
+        let edit = Call::edit(&TASK);
         let failed = (
             edit.clone(),
             Outcome::Ended("the file has changed".to_owned()),
@@ -238,15 +240,8 @@ mod tests {
 
     #[test]
     fn a_task_ends_with_its_answer_once_the_edit_is_done() {
-        let (old, new) = TASK.edit();
-        let edit = Call::Edit {
-            path: EDITED_FILE.to_owned(),
-            old,
-            new,
-        };
-
         assert_eq!(
-            after(&[(edit, Outcome::Done(String::new()))]),
+            after(&[(Call::edit(&TASK), Outcome::Done(String::new()))]),
             Reply::Say("done 7".to_owned())
         );
     }
