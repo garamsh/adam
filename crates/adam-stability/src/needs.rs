@@ -40,18 +40,21 @@ pub struct Programs {
     pub brain: PathBuf,
     /// The MICA connection.
     pub mica: PathBuf,
+    /// The tool server connection.
+    pub tools: PathBuf,
     /// The fake of MICA's node API, `crates/adam-mica/examples/fake-node.rs`.
     pub fake_node: PathBuf,
 }
 
 /// The variable of each program, in the order of the fields.
-const PROGRAMS: [(&str, &str); 7] = [
+const PROGRAMS: [(&str, &str); 8] = [
     ("ADAM_TEST_ADAM", "adam"),
     ("ADAM_TEST_CORE", "adam-core"),
     ("ADAM_TEST_LAUNCHER", "adam-launcher"),
     ("ADAM_TEST_SANDBOX", "adam-sandbox"),
     ("ADAM_TEST_BRAIN", "adam-brain-llm"),
     ("ADAM_TEST_MICA", "adam-mica"),
+    ("ADAM_TEST_TOOLS", "adam-tools"),
     ("ADAM_TEST_FAKE_NODE", "fake-node"),
 ];
 
@@ -88,6 +91,7 @@ impl Programs {
             sandbox: take(),
             brain: take(),
             mica: take(),
+            tools: take(),
             fake_node: take(),
         })
     }
@@ -152,6 +156,7 @@ mod tests {
             &given.sandbox,
             &given.brain,
             &given.mica,
+            &given.tools,
             &given.fake_node,
         ]
         .map(|path| name_of(path).to_owned());

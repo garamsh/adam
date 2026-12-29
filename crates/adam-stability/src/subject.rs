@@ -20,7 +20,10 @@ pub enum Target {
     Brain,
     Core,
     Launcher,
-    Sandbox,
+    /// The connection to the computer.
+    Computer,
+    /// The connection to the tool server.
+    ToolServer,
     /// The command line, the core, the launcher and the plugins at once.
     WholeBody,
     /// The launcher and everything below it: its boxes, supervisors and commands.

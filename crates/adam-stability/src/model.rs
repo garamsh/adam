@@ -18,6 +18,11 @@ pub enum Call {
     },
     /// The tool `wait`, on the command of the last `run`.
     Wait,
+    /// The tool of the tool server, which runs the command of a task there.
+    ToolServer {
+        /// The arguments, which name the task.
+        arguments: String,
+    },
     /// The tool `edit`.
     Edit {
         /// The file.
@@ -60,13 +65,22 @@ pub fn answer_of(task: &Task) -> String {
 }
 
 /// The reply for `task`, where `steps` holds the calls the model asked for since the task's input
-/// and what came of each, in order.
-pub fn reply(task: &Task, steps: &[(Call, Outcome)]) -> Reply {
+/// and what came of each, in order. A model that has the tool of the `tool_server` leaves the task's
+/// command to it.
+pub fn reply(task: &Task, steps: &[(Call, Outcome)], tool_server: bool) -> Reply {
     let run = |command: String| {
         Reply::Call(Call::Run {
             command,
             wait_seconds: RUN_WAIT_SECONDS,
         })
+    };
+    let begin = || {
+        if tool_server {
+            let arguments = task.arguments();
+            Reply::Call(Call::ToolServer { arguments })
+        } else {
+            run(task.command())
+        }
     };
     let (old, new) = task.edit();
     let edit = Reply::Call(Call::Edit {
@@ -76,7 +90,7 @@ pub fn reply(task: &Task, steps: &[(Call, Outcome)]) -> Reply {
     });
     // The command comes first, and the edit after its line is known to be there.
     let Some((last, outcome)) = steps.last() else {
-        return run(task.command());
+        return begin();
     };
     // What a wait ends with is the end of the command before it.
     let calls = steps.iter().rev().map(|(call, _)| call);
@@ -102,13 +116,14 @@ pub fn reply(task: &Task, steps: &[(Call, Outcome)]) -> Reply {
                 "there" => edit,
                 // The lock was free and the line was not there: the command does not run any more
                 // and did not add it. Only this asks for a new command after an `uncertain` one.
-                "absent" => run(task.command()),
+                "absent" => begin(),
                 _ => run(task.look()),
             }
         }
         (_, Outcome::Done(_)) => edit,
         // Never sent, so asking again cannot do it twice.
         (Call::Run { command, .. }, Outcome::NotRun) if *last != Call::Wait => run(command.clone()),
+        (Call::ToolServer { .. }, Outcome::NotRun) => begin(),
         // Also a look that was cut short: looking again does nothing twice.
         _ => run(task.look()),
     }
@@ -126,10 +141,10 @@ mod tests {
         let run = ran(task.command());
 
         let while_it_runs = [(run.clone(), Outcome::StillRunning)];
-        assert_eq!(reply(&task, &while_it_runs), Reply::Call(Call::Wait));
+        assert_eq!(reply(&task, &while_it_runs, false), Reply::Call(Call::Wait));
         for end in [Outcome::Done(task.output()), Outcome::Uncertain] {
             let ended = [(run.clone(), Outcome::StillRunning), (Call::Wait, end)];
-            assert_eq!(reply(&task, &ended), Reply::Say(answer_of(&task)));
+            assert_eq!(reply(&task, &ended, false), Reply::Say(answer_of(&task)));
         }
     }
 
@@ -141,7 +156,22 @@ mod tests {
     }
 
     fn after(steps: &[(Call, Outcome)]) -> Reply {
-        reply(&TASK, steps)
+        reply(&TASK, steps, false)
+    }
+
+    #[test]
+    fn a_call_of_the_tool_server_that_is_uncertain_is_looked_for_on_the_computer() {
+        let call = Call::ToolServer {
+            arguments: "{\"task\":7}".to_owned(),
+        };
+        let begun = reply(&TASK, &[], true);
+        assert_eq!(begun, Reply::Call(call.clone()));
+
+        let mut steps = vec![(call.clone(), Outcome::Uncertain)];
+        assert_eq!(reply(&TASK, &steps, true), Reply::Call(ran(TASK.look())));
+
+        steps.push((ran(TASK.look()), Outcome::Done("absent\n".to_owned())));
+        assert_eq!(reply(&TASK, &steps, true), Reply::Call(call));
     }
 
     #[test]

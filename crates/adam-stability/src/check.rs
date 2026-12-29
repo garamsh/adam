@@ -78,6 +78,7 @@ fn mark_of(call: &Call) -> Option<&str> {
     match call {
         Call::Run { command, .. } => Some(command),
         Call::Edit { new, .. } => Some(new),
+        Call::ToolServer { arguments } => Some(arguments),
         Call::Wait => None,
     }
 }

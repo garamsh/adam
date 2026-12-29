@@ -29,6 +29,9 @@ mod broken;
 /// How long a body has to get through what it was given.
 const SETTLE: Duration = Duration::from_secs(600);
 
+/// How soon a plugin that hangs is ended.
+const PLUGIN_HANGS: Duration = Duration::from_secs(10);
+
 /// How many bodies at a time are stopped at a write each. Most of such a run is waiting.
 const AT_ONCE: usize = 4;
 
@@ -36,7 +39,7 @@ const TARGETS: [Target; 5] = [
     Target::Brain,
     Target::Core,
     Target::Launcher,
-    Target::Sandbox,
+    Target::Computer,
     Target::WholeBody,
 ];
 
@@ -174,9 +177,26 @@ async fn killed_run(
     Ok(done)
 }
 
-pub async fn restart_no_loss<S: Subject>(mut start: impl FnMut() -> Result<S, Error>) -> Row {
+pub async fn restart_no_loss<S: Subject>(start: impl FnMut() -> Result<S, Error>) -> Row {
+    kill_each(start, &TARGETS).await
+}
+
+/// The same for the connection of `target` alone, on a body that has it, and then the row of a plugin
+/// that hangs.
+pub async fn a_connection_dies_and_hangs<S: Subject>(
+    mut start: impl FnMut() -> Result<S, Error>,
+    target: Target,
+) -> Row {
+    kill_each(&mut start, &[target]).await?;
+    hang(&mut start()?, &[target], PLUGIN_HANGS).await
+}
+
+async fn kill_each<S: Subject>(
+    mut start: impl FnMut() -> Result<S, Error>,
+    targets: &[Target],
+) -> Row {
     let mut seed = seed();
-    for target in TARGETS {
+    for &target in targets {
         let mut left = times(3, 300);
         while left > 0 {
             let mut body = start()?;
@@ -412,7 +432,7 @@ pub async fn a_slow_start(body: &mut impl Subject) -> Row {
     let supervisor = hold_before_start(body).await?;
 
     // The core asks the connection that was started anew for its open actions.
-    let connection = running_processes(body, Target::Sandbox)?;
+    let connection = running_processes(body, Target::Computer)?;
     body.fault(Fault::Kill, &connection)?;
     until(body, "the answer \"not started\"", SETTLE, async |body| {
         Ok(not_started(&body.events().await?))
@@ -498,12 +518,7 @@ async fn hang<S: Subject>(body: &mut S, targets: &[Target], limit: Duration) -> 
 }
 
 pub async fn a_plugin_hangs(body: &mut impl Subject) -> Row {
-    hang(
-        body,
-        &[Target::Brain, Target::Sandbox],
-        Duration::from_secs(10),
-    )
-    .await
+    hang(body, &[Target::Brain, Target::Computer], PLUGIN_HANGS).await
 }
 
 pub async fn the_core_hangs(body: &mut impl Subject) -> Row {
@@ -552,7 +567,7 @@ async fn halt_once<S: Subject>(body: &mut S, task: &Task, round: u32, between: B
     ensure!(body.running(task)?, "the command ended before the halt");
 
     let connection = if between == Between::ConnectionKilled {
-        let found = running_processes(body, Target::Sandbox)?;
+        let found = running_processes(body, Target::Computer)?;
         body.fault(Fault::Stop, &found)?;
         found
     } else {

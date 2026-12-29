@@ -17,6 +17,7 @@ pub mod script;
 pub mod server;
 pub mod stop;
 pub mod subject;
+pub mod tool_server;
 
 /// What a helper of the tests returns when it cannot go on.
 pub type Error = Box<dyn std::error::Error + Send + Sync>;

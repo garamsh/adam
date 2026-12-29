@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use crate::model::{self, Call, Outcome, Reply};
 use crate::script::{HELD_FROM, RUN_WAIT_SECONDS, Task, WAIT_SECONDS};
+use crate::tool_server::DONE;
 
 const NEWEST: &str = "\nThe newest part, word for word:\n";
 const TASK: &str = "\nThe task, word for word:\n";
@@ -35,6 +36,10 @@ const PLAIN: [&str; 11] = [
     "You have made ",
     "Summary of the conversation before this point:",
 ];
+
+/// The name under which the brain gives the tool of the tool server (`tool_server`): that of the
+/// server before that of the tool.
+const TOOL_SERVER: &str = "lines_1__add_line";
 
 /// One task that was not answered yet.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +78,8 @@ pub struct Conversation {
     pub learned: Vec<String>,
     /// Whether the request asks for a summary.
     pub asks_for_summary: bool,
+    /// Whether the request gives the tool of the tool server.
+    has_tool_server: bool,
 }
 
 /// What the model answers to a request.
@@ -87,7 +94,12 @@ pub enum Answer {
 impl Conversation {
     /// Reads the body of a request to `/v1/messages`.
     pub fn read(request: &Value) -> Conversation {
-        let mut all = Conversation::default();
+        let tools = request["tools"].as_array().into_iter().flatten();
+        let mut names = tools.map(|tool| &tool["name"]);
+        let mut all = Conversation {
+            has_tool_server: names.any(|name| name == TOOL_SERVER),
+            ..Conversation::default()
+        };
         let mut asked = Vec::new();
         for message in request["messages"].as_array().into_iter().flatten() {
             let whole;
@@ -135,7 +147,7 @@ impl Conversation {
         }
         for open in &self.open {
             let task = open.task();
-            let Reply::Call(call) = model::reply(&task, &open.steps) else {
+            let Reply::Call(call) = model::reply(&task, &open.steps, self.has_tool_server) else {
                 continue;
             };
             let input = match (&call, &open.handle) {
@@ -152,6 +164,7 @@ impl Conversation {
                     json!({"command": command, "wait_seconds": wait_seconds})
                 }
                 (Call::Edit { path, old, new }, _) => json!({"path": path, "old": old, "new": new}),
+                (Call::ToolServer { .. }, _) => json!({"task": task.number}),
                 // Nothing names the command, so its lock says whether it runs.
                 (Call::Wait, None) => return Answer::look(&task),
             };
@@ -263,6 +276,13 @@ impl Conversation {
                 let task = Task::of(&new);
                 let (path, old) = (field("path"), field("old"));
                 (Call::Edit { path, old, new }, task)
+            }
+            TOOL_SERVER => {
+                let number = input["task"].as_u64().unwrap_or_default();
+                let number = u32::try_from(number).unwrap_or_default();
+                let task = Task { number };
+                let arguments = task.arguments();
+                (Call::ToolServer { arguments }, Some(task))
             }
             _ => {
                 let of = |open: &&Open| open.handle.as_ref() == Some(&handle);
@@ -429,7 +449,10 @@ impl Open {
     }
 
     fn is_finished(&self) -> bool {
-        matches!(model::reply(&self.task(), &self.steps), Reply::Say(_))
+        matches!(
+            model::reply(&self.task(), &self.steps, false),
+            Reply::Say(_)
+        )
     }
 }
 
@@ -479,6 +502,13 @@ fn outcome_of(call: &Call, text: &str) -> Outcome {
             Outcome::Ended(text.to_owned())
         };
     }
+    if matches!(call, Call::ToolServer { .. }) {
+        return if text.trim() == DONE {
+            Outcome::Done(text.to_owned())
+        } else {
+            Outcome::Ended(text.to_owned())
+        };
+    }
     if text.starts_with("still running") {
         return Outcome::StillRunning;
     }
@@ -496,6 +526,7 @@ pub fn events(model: &Value, id: &str, answer: &Answer, input_tokens: usize) -> 
                 Call::Run { .. } => "run",
                 Call::Wait => "wait",
                 Call::Edit { .. } => "edit",
+                Call::ToolServer { .. } => TOOL_SERVER,
             };
             (
                 json!({"type": "tool_use", "id": id, "name": name, "input": {}}),
@@ -598,7 +629,7 @@ mod tests {
         }
     }
 
-    const DONE: &str = "exit status 0\n";
+    const EXITED: &str = "exit status 0\n";
     const CHANGED: &str = "changed edited at line 1\n-line 01: open\n+line 01: done\n";
 
     #[test]
@@ -607,18 +638,56 @@ mod tests {
         let talk = Written::default().user(&[&input(1), &input(2)]);
         assert_eq!(command(&talk.answer()), one.command());
 
-        let talk = talk.result(DONE, &[]).result(CHANGED, &[]);
+        let talk = talk.result(EXITED, &[]).result(CHANGED, &[]);
         assert_eq!(command(&talk.answer()), two.command());
 
-        let talk = talk.result(DONE, &[]).result(CHANGED, &[]);
+        let talk = talk.result(EXITED, &[]).result(CHANGED, &[]);
         assert_eq!(talk.answer(), Answer::Text("done 1\ndone 2".to_owned()));
+    }
+
+    #[test]
+    fn a_model_with_the_tool_server_leaves_the_command_to_it() {
+        let one = Task { number: 1 };
+        let mut messages = Written::default().user(&[&input(1)]).0;
+        let tools = json!([{"name": "run"}, {"name": TOOL_SERVER}]);
+        let answer = |messages: &[Value]| {
+            Conversation::read(&json!({"tools": tools, "messages": messages})).answer()
+        };
+
+        let Answer::Call(call, input) = answer(&messages) else {
+            panic!("the model asks for no call");
+        };
+        assert_eq!(input.to_string(), one.arguments());
+        let events = events(&json!("m"), "c", &Answer::Call(call, input.clone()), 1);
+        assert_eq!(events[1]["content_block"]["name"], TOOL_SERVER);
+
+        messages.push(json!({"role": "assistant", "content": [
+            {"type": "tool_use", "id": "c", "name": TOOL_SERVER, "input": input},
+        ]}));
+        let after = |text: &str| {
+            let mut messages = messages.clone();
+            messages.push(json!({"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "c", "content": text},
+            ]}));
+            answer(&messages)
+        };
+        let done = after(&format!("{DONE}\n"));
+        assert!(matches!(done, Answer::Call(Call::Edit { .. }, _)));
+        assert_eq!(
+            command(&after("uncertain: look before you repeat it. ")),
+            one.look()
+        );
+        assert_eq!(
+            command(&after("the tool lines_1__add_line is away")),
+            one.look()
+        );
     }
 
     #[test]
     fn an_input_that_an_answer_did_not_name_is_still_open() {
         let talk = Written::default()
             .user(&[&input(1)])
-            .result(DONE, &[])
+            .result(EXITED, &[])
             .result(CHANGED, &[&input(2)])
             .said("done 1")
             .user(&["Message from person:\nwait"]);
@@ -636,7 +705,7 @@ mod tests {
         };
         assert_eq!(waits["handle"], "b7-0-0");
 
-        let talk = talk.result(DONE, &[]);
+        let talk = talk.result(EXITED, &[]);
         assert!(matches!(talk.answer(), Answer::Call(Call::Edit { .. }, _)));
         let told = talk.read().told;
         assert_eq!(told.len(), 2);
@@ -676,7 +745,7 @@ mod tests {
     fn a_summary_keeps_what_is_done_and_what_is_open() {
         let before = Written::default()
             .user(&[&input(1), &input(2), &input(3)])
-            .result(DONE, &[])
+            .result(EXITED, &[])
             .result(CHANGED, &[]);
         let mut asked = before.0.clone();
         asked.push(
@@ -705,9 +774,9 @@ mod tests {
 
         let after = after.result(CHANGED, &[]);
         assert_eq!(command(&after.answer()), Task { number: 3 }.command());
-        let after = after.result(DONE, &[]).result(CHANGED, &[]);
+        let after = after.result(EXITED, &[]).result(CHANGED, &[]);
         assert_eq!(command(&after.answer()), Task { number: 4 }.command());
-        let after = after.result(DONE, &[]).result(CHANGED, &[]);
+        let after = after.result(EXITED, &[]).result(CHANGED, &[]);
         assert_eq!(
             after.answer(),
             Answer::Text("done 1\ndone 2\ndone 3\ndone 4".to_owned())

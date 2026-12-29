@@ -88,6 +88,11 @@ impl Task {
         )
     }
 
+    /// The arguments of the tool server's call that has the server run the command of this task.
+    pub fn arguments(&self) -> String {
+        format!("{{\"task\":{}}}", self.number)
+    }
+
     /// The command that says what became of the command of this task: `running` while its lock is
     /// held, and then `there` or `absent` for its line. The lock is read first, so a command that
     /// ends in between is not taken for one that never added its line.

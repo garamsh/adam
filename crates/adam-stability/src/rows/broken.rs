@@ -43,11 +43,12 @@ enum Wrong {
 }
 
 /// The programs of the body, each one process here.
-const PROGRAMS: [Target; 4] = [
+const PROGRAMS: [Target; 5] = [
     Target::Brain,
     Target::Core,
     Target::Launcher,
-    Target::Sandbox,
+    Target::Computer,
+    Target::ToolServer,
 ];
 
 /// How long the body takes to end a hung process and to have a killed one back.
@@ -380,7 +381,7 @@ impl Fake {
         self.stopped.remove(&place);
         self.start_process(place);
         let target = PROGRAMS[place];
-        if target == Target::Sandbox {
+        if matches!(target, Target::Computer | Target::ToolServer) {
             if self.held {
                 // The launcher closes what had not started, and the brain sends it again.
                 if let Some(job) = self.jobs.front_mut() {
@@ -672,6 +673,10 @@ async fn a_cut_that_is_long(body: &mut Fake) -> Row {
     a_long_cut(body, AWAY).await
 }
 
+async fn a_tool_server_connection_that_dies(start: impl FnMut() -> Result<Fake, Error>) -> Row {
+    a_connection_dies_and_hangs(start, Target::ToolServer).await
+}
+
 async fn a_halt_over_the_link(body: &mut Fake) -> Row {
     a_halt_over_a_cut_link(body, AWAY).await
 }
@@ -743,6 +748,18 @@ on_many_bodies!(
     no_action_twice,
     HidesAnUncertainEnd,
     "Uncertain"
+);
+on_many_bodies!(
+    a_call_run_twice_after_its_connection_died_is_found,
+    a_tool_server_connection_that_dies,
+    RunsTwiceAfterAKill,
+    "Repeated"
+);
+on_many_bodies!(
+    a_hung_connection_that_stays_is_found,
+    a_tool_server_connection_that_dies,
+    KeepsAHungProcess,
+    "is ended"
 );
 on_one_body!(
     a_cancelled_command_that_runs_is_found,

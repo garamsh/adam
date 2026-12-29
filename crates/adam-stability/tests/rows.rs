@@ -10,6 +10,7 @@ use std::time::Duration;
 use adam_stability::body::Body;
 use adam_stability::needs::Missing;
 use adam_stability::rows::{self, Row};
+use adam_stability::subject::Target;
 use adam_stability::{Error, stage, times};
 
 fn start() -> Result<Body, Error> {
@@ -65,6 +66,23 @@ async fn a_long_cut() -> Row {
 #[ignore = "needs the programs of a body; run.sh runs it"]
 async fn a_halt_over_a_cut_link() -> Row {
     rows::a_halt_over_a_cut_link(&mut start_linked(away())?, away()).await
+}
+
+#[tokio::test]
+#[ignore = "needs the programs of a body; run.sh runs it"]
+async fn the_mica_connection_dies_and_hangs() -> Row {
+    let start = || start_linked(Duration::from_secs(15 * 60));
+    rows::a_connection_dies_and_hangs(start, Target::Computer).await
+}
+
+#[tokio::test]
+#[ignore = "needs the programs of a body; run.sh runs it"]
+async fn the_tool_server_connection_dies_and_hangs() -> Row {
+    let start = || {
+        let (programs, model) = stage()?;
+        Body::start_with_a_tool_server(&programs, model)
+    };
+    rows::a_connection_dies_and_hangs(start, Target::ToolServer).await
 }
 
 #[tokio::test]

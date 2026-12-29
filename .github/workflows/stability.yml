@@ -27,6 +27,8 @@ jobs:
           - the_network_is_cut
           - a_long_cut
           - a_halt_over_a_cut_link
+          - the_mica_connection_dies_and_hangs
+          - the_tool_server_connection_dies_and_hangs
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
