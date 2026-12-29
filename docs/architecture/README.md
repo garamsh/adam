@@ -71,6 +71,7 @@ ADRs:
 - [0018](adr/0018-an-action-that-is-not-safe-to-repeat-is-written-down-before-it-is-sent.md): an action that is not safe to repeat is written down before it is sent. It widens the journal of 0005.
 - [0019](adr/0019-on-a-pc-each-body-has-a-sluice-of-its-own.md): on a PC each body has a sluice of its own. It supersedes 0012 for a PC.
 - [0020](adr/0020-the-deb-gives-the-boxes-a-bubblewrap-and-an-apparmor-profile-of-their-own.md): the `.deb` gives the boxes a bubblewrap and an AppArmor profile of their own.
+- [0021](adr/0021-an-output-that-flows-is-one-action-that-takes-pieces.md): an output that flows is one action that takes pieces.
 
 Evidence, the reports the design rests on. They record what was known on their date and are not kept current:
 

@@ -122,6 +122,7 @@ Items 2 and 3 of decision A of garam ADR 0366, the high-level versioned MCP tool
 
 - [ADR 0012](adr/0012-sluice-is-the-door-of-each-box-we-close.md): sluice comes as a part of Adam, not as a layer under everything.
 - [ADR 0017](adr/0017-the-first-version-runs-the-cluster-bots-on-commands-and-files.md): what v0.1.0 builds, the comparison before the move, the default engine of new bots, and what blocks the release.
+- [ADR 0021](adr/0021-an-output-that-flows-is-one-action-that-takes-pieces.md): what speech and an arm need of the contracts before they attach.
 - Contracts come first, so that both sides can be built against fakes.
 - [ADR 0016](adr/0016-the-contracts-settle-only-after-an-llm-a-realtime-voice-api-and-a-simulated-arm-attach.md): three unlike things attach before the contracts settle, and the voice part does not wait for sound drivers. ADR 0017 moves the trial from the end of step 2 to step 6.
 - [ADR 0015](adr/0015-a-brain-that-calls-a-model-api-holds-its-key.md): the brain holds its API's key, so a realtime API needs no key from sluice.
@@ -138,7 +139,7 @@ Items 2 and 3 of decision A of garam ADR 0366, the high-level versioned MCP tool
 | How the cluster's RBAC tells the roles person and agent apart with no policy server | step 8: the role is asked for as a resource of its own at `acquire` |
 | Shared frames with more than one reader | step 8: the number of readers is stated at `acquire`, and a new pool is made when a reader is removed |
 | Whether a bot may stay on Claude Code or Codex after step 11. They run commands themselves, so [the brain holding the key](boxes.md#the-key-of-a-model-api) does not fit them. Until the last of them has moved, the cluster's way of swapping a model's key in stays | the owner, before step 11 |
-| What an [output that flows](core.md#an-output-that-flows) lacks: a start, a pace, an end, and the position at every end the receiver reports | step 6 |
-| How sound crosses the Body contract, and who runs the receiver's check for a host's device | step 6: an epoch is raised by the brain that holds the output, or by a plugin with the right to cancel |
+| Whether the rules of an [output that flows](core.md#an-output-that-flows) hold for speech and for an arm | step 6 |
+| How sound crosses the Body contract, and who runs the receiver's check for a host's device | step 6 |
 | The price of the MICA connection and of a checker on a route | step 3 and step 9 for the connection, step 10 for a checker |
 | How an element tree and a screen are joined under one observation | with the `elements` driver, step 12 |
