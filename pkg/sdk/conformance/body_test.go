@@ -49,15 +49,12 @@ func folders(t *testing.T) (body, work string) {
 func TestStartFake_AHostTalksToABody(t *testing.T) {
 	body, work := folders(t)
 	conformance.StartFake(t, "body", body)
-	conn, err := grpc.NewClient("unix:"+filepath.Join(body, "body.sock"), grpc.WithTransportCredentials(insecure.NewCredentials()))
-	require.NoError(t, err)
-	defer conn.Close()
-	host := bodyv1alpha1.NewBodyServiceClient(conn)
+	host := dial(t, body)
 
 	fakes := conformance.Program(t)
 	settings, err := structpb.NewStruct(map[string]any{"folder": work})
 	require.NoError(t, err)
-	spec, err := proto.Marshal(&bodyv1alpha1.Spec{
+	configure(t, host, &bodyv1alpha1.Spec{
 		Name: "example",
 		Plugins: []*bodyv1alpha1.Plugin{
 			{Name: "mind", Program: program(t, fakes, "fake", "plugin", "brain"), Role: &bodyv1alpha1.Plugin_Brain{Brain: &bodyv1alpha1.Brain{}}},
@@ -65,22 +62,44 @@ func TestStartFake_AHostTalksToABody(t *testing.T) {
 		},
 		Routes: []*bodyv1alpha1.Route{{Connection: "desk", Brain: "mind"}},
 	})
+	say(t, host, "run echo hello")
+	assert.Equal(t, "done\nexit 0: hello", said(t, host, "done"))
+}
+
+// dial gives a client with a connection of its own to the body in this folder.
+func dial(t *testing.T, body string) bodyv1alpha1.BodyServiceClient {
+	t.Helper()
+	conn, err := grpc.NewClient("unix:"+filepath.Join(body, "body.sock"), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, conn.Close()) })
+	return bodyv1alpha1.NewBodyServiceClient(conn)
+}
+
+func configure(t *testing.T, host bodyv1alpha1.BodyServiceClient, wanted *bodyv1alpha1.Spec) {
+	t.Helper()
+	spec, err := proto.Marshal(wanted)
 	require.NoError(t, err)
 	_, err = host.Configure(t.Context(), &bodyv1alpha1.ConfigureRequest{Spec: spec})
 	require.NoError(t, err)
-	_, err = host.Say(t.Context(), &bodyv1alpha1.SayRequest{
-		Key: "first", Source: "person", Heard: &textv1alpha1.Heard{Text: "run echo hello"},
-	})
-	require.NoError(t, err)
+}
 
+// say says a text to the body, with the text as its key.
+func say(t *testing.T, host bodyv1alpha1.BodyServiceClient, text string) {
+	t.Helper()
+	_, err := host.Say(t.Context(), &bodyv1alpha1.SayRequest{Key: text, Source: "person", Heard: &textv1alpha1.Heard{Text: text}})
+	require.NoError(t, err)
+}
+
+// said waits until the body says a text that begins so.
+func said(t *testing.T, host bodyv1alpha1.BodyServiceClient, begin string) string {
+	t.Helper()
 	events, err := host.ReadEvents(t.Context(), &bodyv1alpha1.ReadEventsRequest{})
 	require.NoError(t, err)
 	for {
 		next, err := events.Recv()
 		require.NoError(t, err)
-		if text := next.GetEvent().GetSaid().GetSay().GetText(); strings.HasPrefix(text, "done") {
-			assert.Equal(t, "done\nexit 0: hello", text)
-			return
+		if text := next.GetEvent().GetSaid().GetSay().GetText(); strings.HasPrefix(text, begin) {
+			return text
 		}
 	}
 }
