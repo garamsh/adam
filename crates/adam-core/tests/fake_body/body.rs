@@ -111,6 +111,15 @@ impl Body {
         self.core = Some(command(self.folder.path()).spawn().unwrap());
     }
 
+    /// Starts the core with a log that takes nothing, as on a full disk.
+    pub fn start_with_a_full_log(&mut self) {
+        let full = std::fs::File::options()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        self.core = Some(command(self.folder.path()).stderr(full).spawn().unwrap());
+    }
+
     pub fn signal(&self, signal: nix::sys::signal::Signal) {
         let id = i32::try_from(self.core.as_ref().unwrap().id()).unwrap();
         nix::sys::signal::kill(nix::unistd::Pid::from_raw(id), signal).unwrap();

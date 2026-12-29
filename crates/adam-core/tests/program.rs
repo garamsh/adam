@@ -153,6 +153,25 @@ async fn a_plugin_that_answers_no_ping_is_ended_within_ten_seconds_and_started_a
 }
 
 #[tokio::test]
+async fn a_line_that_the_log_does_not_take_ends_nothing() {
+    let mut body = Body::new(&spec());
+    body.start_with_a_full_log();
+    let mut launcher = body.launcher().await;
+    let [brain, voice] = launcher.start_both().await;
+    let (mut brain, mut voice) = (Plug::new(brain), Plug::new(voice));
+    brain.hello().await;
+    voice.hello().await;
+
+    // The brain has no right to halt, which the core says in its log.
+    let request = halt_to_core::Message::RequestHalt(RequestHalt {
+        reason: "stop".to_owned(),
+    });
+    brain.say_on_halt(request.clone()).await;
+    voice.say_on_halt(request).await;
+    assert_eq!(brain.halted().await, voice.halted().await);
+}
+
+#[tokio::test]
 async fn a_plugin_that_breaks_the_contract_is_refused_or_ended() {
     let mut body = Body::new(&spec());
     body.start();

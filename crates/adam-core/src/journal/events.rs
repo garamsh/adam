@@ -90,7 +90,7 @@ impl Log {
             lost: !folder.join(WHOLE).exists(),
         };
         if let Err(error) = log.opened() {
-            eprintln!("no events are kept for now: {error}");
+            crate::log::line(format_args!("no events are kept for now: {error}"));
         }
         log
     }
@@ -116,7 +116,9 @@ impl Log {
             File::create(path).map(drop)
         };
         if let Err(error) = noted.and_then(|()| File::open(&self.folder)?.sync_all()) {
-            eprintln!("whether events are missing is not on the disk: {error}");
+            crate::log::line(format_args!(
+                "whether events are missing is not on the disk: {error}"
+            ));
         }
     }
 }

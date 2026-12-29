@@ -146,7 +146,9 @@ fn connect(settings: Arc<Settings>, internal: mpsc::UnboundedSender<Internal>) {
         let connected = loop {
             match Computer::connect(&settings).await {
                 Err(ConnectError::Api(error)) if transient(&error) => {
-                    eprintln!("adam-mica: the computer does not answer yet: {error}");
+                    crate::log::line(format_args!(
+                        "adam-mica: the computer does not answer yet: {error}"
+                    ));
                     pause(&mut wait).await;
                 }
                 connected => break connected,
@@ -273,7 +275,7 @@ impl Shared {
         if !self.dead()
             && let Err(error) = self.out.send(message).await
         {
-            eprintln!("adam-mica: the core was not told: {error}");
+            crate::log::line(format_args!("adam-mica: the core was not told: {error}"));
         }
     }
 
@@ -334,7 +336,9 @@ impl Shared {
         if !transient(error) || self.dead() || self.away.swap(true, Ordering::SeqCst) {
             return;
         }
-        eprintln!("adam-mica: the computer does not answer: {error}");
+        crate::log::line(format_args!(
+            "adam-mica: the computer does not answer: {error}"
+        ));
         let shared = Arc::clone(self);
         tokio::spawn(async move {
             shared.reach(false).await;
@@ -345,7 +349,9 @@ impl Shared {
     /// Looks who is there, after a call found another memory.
     pub(super) fn changed(self: &Arc<Self>) {
         if !self.dead() && !self.changed.swap(true, Ordering::SeqCst) {
-            eprintln!("adam-mica: the computer's memory is another one");
+            crate::log::line(format_args!(
+                "adam-mica: the computer's memory is another one"
+            ));
             tokio::spawn(Arc::clone(self).check());
         }
     }
@@ -567,7 +573,9 @@ impl Shared {
         // One that is slow goes on by itself: it names only what ran at the halt.
         match tokio::time::timeout(HALT_WITHIN, stop).await {
             Ok(Ok(Err(error))) => {
-                eprintln!("adam-mica: the computer could not be halted: {error}");
+                crate::log::line(format_args!(
+                    "adam-mica: the computer could not be halted: {error}"
+                ));
                 match error {
                     command::Error::Api(error) if transient(&error) => self.lost(&error),
                     command::Error::Changed => self.changed(),
@@ -579,10 +587,10 @@ impl Shared {
             // plugin, and what it knows of its commands goes with it. These are what
             // `UnconfirmedStop` will carry (#77).
             Ok(Ok(Ok(unconfirmed))) if !unconfirmed.is_empty() => {
-                eprintln!(
+                crate::log::line(format_args!(
                     "adam-mica: not confirmed stopped: {}",
                     unconfirmed.join(", ")
-                );
+                ));
             }
             _ => {}
         }
@@ -597,7 +605,9 @@ impl Shared {
             let shared = Arc::clone(&self);
             asked.spawn(async move {
                 if let Err(error) = shared.ask(&key).await {
-                    eprintln!("adam-mica: a command could not be settled: {error}");
+                    crate::log::line(format_args!(
+                        "adam-mica: a command could not be settled: {error}"
+                    ));
                 }
             });
         }
@@ -610,14 +620,18 @@ impl Shared {
             Ok(left) => left,
             Err(error) => {
                 // Not answered, so the core asks again.
-                eprintln!("adam-mica: ends could not be forgotten: {error}");
+                crate::log::line(format_args!(
+                    "adam-mica: ends could not be forgotten: {error}"
+                ));
                 return;
             }
         };
         lock(&self.left).retain(|key| !repeat_keys.contains(&key.0) || left.contains(&key.0));
         for key in &repeat_keys {
             if let Err(error) = self.computer.forget_write(key).await {
-                eprintln!("adam-mica: what a write left could not be removed: {error}");
+                crate::log::line(format_args!(
+                    "adam-mica: what a write left could not be removed: {error}"
+                ));
                 return;
             }
         }
@@ -738,7 +752,9 @@ impl Served {
                     let sending = sending(&key);
                     let cancel = shared.answered(|| shared.computer.cancel(sending, why));
                     if let Err(error) = cancel.await {
-                        eprintln!("adam-mica: a command could not be cancelled: {error}");
+                        crate::log::line(format_args!(
+                            "adam-mica: a command could not be cancelled: {error}"
+                        ));
                     }
                 });
             }
@@ -763,10 +779,10 @@ impl Served {
                 }
             }
             M::UnitRefused(refused) => {
-                eprintln!(
+                crate::log::line(format_args!(
                     "adam-mica: the core refused the computer: {}",
                     refused.reason
-                );
+                ));
             }
             _ => {}
         }
