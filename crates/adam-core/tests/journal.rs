@@ -586,6 +586,9 @@ fn what_nobody_can_tell_is_uncertain() {
     assert_eq!(journal.open_of(UNIT).unwrap(), Vec::new());
 }
 
+/// A way in which an open action becomes uncertain.
+type Way = fn(&mut Journal, &RepeatKey);
+
 #[test]
 fn what_is_uncertain_ends_where_it_was_last_told() {
     let unknown = |journal: &mut Journal, key: &RepeatKey| {
@@ -607,7 +610,7 @@ fn what_is_uncertain_ends_where_it_was_last_told() {
             .registered(UNIT, &identity("other", b"mark"), 3)
             .unwrap();
     };
-    let ways: [&dyn Fn(&mut Journal, &RepeatKey); 4] = [&unknown, &lost, &away, &another];
+    let ways: [Way; 4] = [unknown, lost, away, another];
     for ends in ways {
         for told in [&[][..], &[4, 7]] {
             let folder = tempfile::tempdir().unwrap();
