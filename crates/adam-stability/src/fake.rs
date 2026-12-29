@@ -232,7 +232,11 @@ impl State {
                     .rev()
                     .find(|one| one.call == told.call),
             };
-            if let Some(one) = found {
+            // A request for a summary holds only the older part of the conversation, where a command
+            // whose end was told since still runs.
+            if let Some(one) = found
+                && (told.outcome != Outcome::StillRunning || one.outcome.is_none())
+            {
                 one.outcome = Some(told.outcome.clone());
             }
         }
@@ -260,4 +264,43 @@ fn respond(status: u16, kind: &str, body: String) -> Response<Full<Bytes>> {
 fn error(status: u16, kind: &str) -> Response<Full<Bytes>> {
     let body = json!({"type": "error", "error": {"type": kind, "message": "made up"}});
     respond(status, "application/json", body.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_end_stays_told_when_a_summary_is_asked_of_what_came_before_it() {
+        let call = Call::Run {
+            command: crate::script::Task { number: 4 }.command(),
+            wait_seconds: 2,
+        };
+        let mut state = State::default();
+        state.asked.push(Asked {
+            id: "call-1".to_owned(),
+            call: call.clone(),
+            outcome: None,
+        });
+        let mut hears = |outcome: Outcome, asks_for_summary| {
+            let told = crate::conversation::Told {
+                id: Some("call-1".to_owned()),
+                call: call.clone(),
+                outcome,
+            };
+            let mut talk = Conversation::default();
+            talk.told.push(told);
+            talk.asks_for_summary = asks_for_summary;
+            state.take(&talk);
+            state.asked[0].outcome.clone()
+        };
+        let end = Outcome::Ended("it was not started after all".to_owned());
+
+        assert_eq!(
+            hears(Outcome::StillRunning, false),
+            Some(Outcome::StillRunning)
+        );
+        assert_eq!(hears(end.clone(), false), Some(end.clone()));
+        assert_eq!(hears(Outcome::StillRunning, true), Some(end));
+    }
 }
