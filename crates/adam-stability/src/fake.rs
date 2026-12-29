@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
@@ -24,6 +25,10 @@ use crate::server::Server;
 /// The task whose first request gets an answer that breaks off after the API has counted what it
 /// used, once in a run, so that a brain writes down what a lost answer cost.
 const CUT_ONCE: u32 = 3;
+
+/// How long it thinks before it tries a tool again whose server is away. A real one takes its time
+/// too, and one that answers at once would fill its window until a server that ends often is back.
+const TOOL_IS_AWAY: Duration = Duration::from_secs(5);
 
 /// A way the model's API fails.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,7 +172,11 @@ async fn answer(
         }
         Some(ApiFailure::CutStream) | None => {}
     }
-    let events = lock(state).answer(&request, failure.is_some());
+    let talk = Conversation::read(&request);
+    if talk.tool_is_away() {
+        tokio::time::sleep(TOOL_IS_AWAY).await;
+    }
+    let events = lock(state).answer(&request, &talk, failure.is_some());
     let stream: String = events
         .iter()
         .map(|event| {
@@ -180,9 +189,8 @@ async fn answer(
 
 impl State {
     /// The events of the answer to a request, which is cut in its middle when it is to `fail`.
-    fn answer(&mut self, request: &Value, fail: bool) -> Vec<Value> {
-        let talk = Conversation::read(request);
-        self.take(&talk);
+    fn answer(&mut self, request: &Value, talk: &Conversation, fail: bool) -> Vec<Value> {
+        self.take(talk);
         self.answers += 1;
         let id = format!("call-{}", self.answers);
         let answer = talk.answer();
