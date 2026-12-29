@@ -12,6 +12,7 @@ use adam_stability::needs::Missing;
 use adam_stability::rows::{self, Row};
 use adam_stability::subject::{Armed, Setup, Target};
 use adam_stability::{Error, stage, times};
+use tokio::time::timeout;
 
 fn started(setup: Setup) -> Result<Body, Error> {
     let (programs, model) = stage()?;
@@ -28,7 +29,7 @@ macro_rules! on_one_body {
         #[ignore = "needs the programs of a body; run.sh runs it"]
         async fn $row() -> Row {
             let mut body = start()?;
-            let row = rows::$row(&mut body).await;
+            let row = in_time(rows::$row(&mut body)).await;
             rows::explained(&mut body, row).await
         }
     )+};
@@ -44,6 +45,16 @@ on_one_body!(
     a_long_run
 );
 
+/// Fails a row that takes far longer than it can, so that the run goes on and says what it saw.
+async fn in_time(row: impl Future<Output = Row>) -> Row {
+    // The long run of the full form takes three days.
+    let limit = times(Duration::from_secs(600), Duration::from_secs(80 * 3600));
+    match timeout(limit, row).await {
+        Ok(row) => row,
+        Err(_) => Err(format!("the row did not end within {limit:?}").into()),
+    }
+}
+
 /// After how long away the body calls the open command of a computer uncertain. The full form keeps
 /// the time a body has when its spec gives none.
 fn away() -> Duration {
@@ -55,7 +66,7 @@ fn away() -> Duration {
 async fn the_network_is_cut() -> Row {
     // No cut of this row is as long as the time a body has when its spec gives none.
     let mut body = started(Setup::Linked(Duration::from_secs(15 * 60)))?;
-    let row = rows::the_network_is_cut(&mut body).await;
+    let row = in_time(rows::the_network_is_cut(&mut body)).await;
     rows::explained(&mut body, row).await
 }
 
@@ -63,7 +74,7 @@ async fn the_network_is_cut() -> Row {
 #[ignore = "needs the programs of a body; run.sh runs it"]
 async fn a_long_cut() -> Row {
     let mut body = started(Setup::Linked(away()))?;
-    let row = rows::a_long_cut(&mut body, away()).await;
+    let row = in_time(rows::a_long_cut(&mut body, away())).await;
     rows::explained(&mut body, row).await
 }
 
@@ -71,7 +82,7 @@ async fn a_long_cut() -> Row {
 #[ignore = "needs the programs of a body; run.sh runs it"]
 async fn a_halt_over_a_cut_link() -> Row {
     let mut body = started(Setup::Linked(away()))?;
-    let row = rows::a_halt_over_a_cut_link(&mut body, away()).await;
+    let row = in_time(rows::a_halt_over_a_cut_link(&mut body, away())).await;
     rows::explained(&mut body, row).await
 }
 
@@ -79,26 +90,26 @@ async fn a_halt_over_a_cut_link() -> Row {
 #[ignore = "needs the programs of a body; run.sh runs it"]
 async fn the_mica_connection_dies_and_hangs() -> Row {
     let start = || started(Setup::Linked(Duration::from_secs(15 * 60)));
-    rows::a_connection_dies_and_hangs(start, Target::Computer).await
+    in_time(rows::a_connection_dies_and_hangs(start, Target::Computer)).await
 }
 
 #[tokio::test]
 #[ignore = "needs the programs of a body; run.sh runs it"]
 async fn the_tool_server_connection_dies_and_hangs() -> Row {
     let start = || started(Setup::ToolServer);
-    rows::a_connection_dies_and_hangs(start, Target::ToolServer).await
+    in_time(rows::a_connection_dies_and_hangs(start, Target::ToolServer)).await
 }
 
 #[tokio::test]
 #[ignore = "needs the programs of a body; run.sh runs it"]
 async fn restart_no_loss() -> Row {
-    rows::restart_no_loss(start).await
+    in_time(rows::restart_no_loss(start)).await
 }
 
 #[tokio::test]
 #[ignore = "needs the programs of a body; run.sh runs it"]
 async fn no_action_twice() -> Row {
-    rows::no_action_twice(start).await
+    in_time(rows::no_action_twice(start)).await
 }
 
 #[tokio::test]
@@ -118,7 +129,10 @@ async fn restart_at_each_write() -> Row {
         let (programs, model) = stage()?;
         Body::start(&programs, model, setup, armed)
     };
-    rows::restart_at_each_write(start, |program| program.points(root)).await
+    in_time(rows::restart_at_each_write(start, |program| {
+        program.points(root)
+    }))
+    .await
 }
 
 /// Fills a disk, so it runs in CI alone and not on anybody's computer.
@@ -129,6 +143,6 @@ async fn the_disk_is_full() -> Row {
         return Err(Missing(vec!["a CI runner: this row fills a disk".to_owned()]).into());
     }
     let mut body = started(Setup::SmallDisk)?;
-    let row = rows::the_disk_is_full(&mut body).await;
+    let row = in_time(rows::the_disk_is_full(&mut body)).await;
     rows::explained(&mut body, row).await
 }

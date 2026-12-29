@@ -37,6 +37,9 @@ const NAME: &str = "stability";
 const WINDOW: u32 = 7000;
 const ANSWER: u32 = 1000;
 
+/// How long the core may take to answer, and the command line to end after `adam stop` said so.
+const ANSWERED: Duration = Duration::from_secs(30);
+
 /// How many lines of each log, events and calls of the model a failed row shows.
 const LOG_LINES: usize = 20;
 const EVENTS: usize = 200;
@@ -294,6 +297,19 @@ impl Body {
         }
     }
 
+    fn command_line_ends(&mut self) -> Result<(), Error> {
+        let end = std::time::Instant::now() + ANSWERED;
+        while self.command_line.try_wait()?.is_none() {
+            if std::time::Instant::now() > end {
+                let pid = self.command_line.id().cast_signed();
+                let what = measure::describe(pid);
+                return Err(format!("the command line does not end: {what}").into());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
+    }
+
     fn run_again(&mut self) -> Result<(), Error> {
         self.command_line = run(
             &self.programs,
@@ -356,10 +372,15 @@ impl Body {
     async fn send(&self, request: contract::SayRequest) -> Result<(), Error> {
         let end = Instant::now() + Duration::from_secs(60);
         loop {
-            match self.client().await?.say(request.clone()).await {
-                Ok(_) => return Ok(()),
-                Err(status) if Instant::now() > end => return Err(status.into()),
-                Err(_) => sleep(Duration::from_millis(100)).await,
+            let mut client = self.client().await?;
+            // A core that dies breaks the connection, so no answer at all is a core that hangs.
+            match timeout(ANSWERED, client.say(request.clone())).await {
+                Ok(Ok(_)) => return Ok(()),
+                Ok(Err(status)) if Instant::now() > end => return Err(status.into()),
+                Ok(Err(_)) => sleep(Duration::from_millis(100)).await,
+                Err(_) => {
+                    return Err(format!("an input had no answer within {ANSWERED:?}").into());
+                }
             }
         }
     }
@@ -543,7 +564,7 @@ impl Subject for Body {
     }
 
     async fn revive(&mut self) -> Result<(), Error> {
-        self.command_line.wait()?;
+        self.command_line_ends()?;
         // `run` is refused while the old core or launcher still answers.
         let end = Instant::now() + Duration::from_secs(60);
         while !self.processes(Target::Launcher)?.is_empty()
@@ -570,8 +591,7 @@ impl Subject for Body {
         if !status.success() {
             return Err(format!("adam stop: {status}").into());
         }
-        self.command_line.wait()?;
-        Ok(())
+        self.command_line_ends()
     }
 
     fn usage(&mut self, processes: &[Process]) -> Result<(u64, u64, u64), Error> {
