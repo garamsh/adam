@@ -736,15 +736,22 @@ macro_rules! on_many_bodies {
     };
 }
 
+async fn restart_no_loss_of_each<S: Subject>(mut start: impl FnMut() -> Result<S, Error>) -> Row {
+    for target in TARGETS {
+        restart_no_loss(&mut start, target).await?;
+    }
+    Ok(())
+}
+
 on_many_bodies!(
     work_lost_at_a_kill_is_found,
-    restart_no_loss,
+    restart_no_loss_of_each,
     LosesWorkAtAKill,
     "is missing"
 );
 on_many_bodies!(
     a_run_with_no_kill_fails,
-    restart_no_loss,
+    restart_no_loss_of_each,
     HasNoProcessToKill,
     "no kill"
 );
