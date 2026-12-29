@@ -5,16 +5,18 @@ use std::sync::PoisonError;
 use adam_contract::body::v1alpha1::{
     Brain, HostConnection, KindPackage, Plugin, Route, Seat, Spec, plugin::Role as SpecRole,
 };
-use adam_contract::core::v1alpha1::{Device, EndReason, StreamEvent};
+use adam_contract::core::v1alpha1::{Device, EndReason, Outcome as Ended, StreamEvent};
 use adam_contract::plugin::v1alpha1::{
-    HaltDone, HaltToCore, Refusal, Release, StreamPiece, core_to_plugin::Message as FromCore,
-    halt_to_core, halt_to_plugin, plugin_to_core::Message as ToCore,
+    CancelAction, HaltDone, HaltToCore, OutputPiece, Refusal, Release, Running, StreamPiece,
+    action_report::Report, core_to_plugin::Message as FromCore, halt_to_core, halt_to_plugin,
+    plugin_to_core::Message as ToCore,
 };
 use adam_contract::text::v1alpha1::Say;
 use prost::Message;
 
 use crate::suite::attach::{self, Held};
 use crate::suite::body::{ARM as PACKAGE, BRAIN, DESK, Mind, Place, Side};
+use crate::suite::core::{done, is};
 use crate::suite::outputs::{Flow, cancelled, step};
 use crate::suite::{Check, Failure, Outcome, Subject, ensure};
 
@@ -43,6 +45,10 @@ pub fn checks() -> Vec<Check> {
             attached_stays,
         ),
         Check::new("what the host hears goes with its seat", host_goes),
+        Check::new(
+            "a command that runs when its seat goes is still of the brain that sent it",
+            runs_on,
+        ),
         Check::new("a seat that stays is not touched", stays),
     ]
 }
@@ -276,6 +282,48 @@ async fn host_goes(subject: Subject) -> Outcome {
         .await?;
     // The devices of the other seat are not touched.
     not_released(&flow.desk)
+}
+
+async fn runs_on(subject: Subject) -> Outcome {
+    let place = Place::new(subject).await?;
+    let (mind, desk, key) = place.sent().await?;
+    desk.report(&key, 1, Report::Running(Running::default()));
+    let mut spec = seated(&place, [OTHER, BRAIN])?;
+    // As before: a connection starts again when the kinds of the spec change.
+    spec.kinds.clear();
+    change(&place, &spec).await?;
+    let other = place.mind_of(OTHER).await?;
+    let device = place.usable(&other).await?;
+    let piece = OutputPiece {
+        stream: "output".to_owned(),
+        offset: 0,
+        data: "x".into(),
+        next_offset: 1,
+    };
+    desk.report(&key, 1, Report::Output(piece));
+    let output = |message: &FromCore| {
+        matches!(message, FromCore::ActionOutput(output) if output.repeat_key == key).then_some(())
+    };
+    mind.side.hears("the output", output).await?;
+    other
+        .sends(other.action(&device, &other.key("a"), "true"))
+        .await?;
+    let cancel = CancelAction {
+        repeat_key: key.clone(),
+    };
+    mind.side.tell(ToCore::CancelAction(cancel));
+    ensure(!desk.stop_of(&key).await?, "a cancel is told as a halt")?;
+    desk.report(&key, 1, Report::Ended(done()));
+    is(
+        &mind.end_of(&key).await?,
+        Ended::Done,
+        EndReason::Unspecified,
+    )?;
+    let strange = |message: &FromCore| {
+        matches!(message, FromCore::ActionOutput(_) | FromCore::ActionEnd(_)).then_some(())
+    };
+    let heard = other.side.mail.take(|came| strange(came.message.as_ref()?));
+    ensure(heard.is_none(), "the other brain heard of it")
 }
 
 async fn stays(subject: Subject) -> Outcome {

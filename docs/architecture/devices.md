@@ -60,6 +60,14 @@ They follow MICA's [sound devices](https://github.com/garamsh/mica/blob/33cbaca5
 | hearing begins when a client acquires the device | it begins when the device is registered | for the same reason |
 | | an output without a new piece is silent and waits | a brain makes speech in bursts, and silence moves nothing |
 
+#### Sight
+
+None of this is built. It says how it would attach, so that the contracts leave room for it. No message is defined before a real device needs one.
+
+- **A camera** is a device that a host [attaches](body-contract.md#attaching-a-device) beside the microphone, of a common kind of its own, `camera`. It has one stream of pictures and no action. The stream is of the class state, so a slow brain gets the newest picture. Over a network each picture is a compressed image inside the event, below the limit of 9 MiB. On one machine it is a slot of shared memory, as for a `monitor`. It is not a `monitor`, since nothing is clicked in it and no pointer is seen on it.
+- **A picture that a person sends** needs nothing new. It is data beside the text of an input, with its media type, and comes with the words that belong to it.
+- **A sense that a brain cannot take can be turned into text by an optional part.** It is a plugin that the spec puts on a route, as it puts a checker there, but for what flows in: it reads the stream of the device, and the brain gets a device of the kind `text` in its place. What it writes is trusted no more than what it read. A brain that can use the device itself gets it directly, and the part is left out of the spec. This needs a role of its own in the Plugin contract. A later release can add one, because [each side says first what it understands](compatibility.md#how-the-contracts-change).
+
 #### Safe to repeat
 
 An action type is safe to repeat when a second run leaves the same state as one run and does nothing else outside. Without the mark it is not, and the core [writes its intent down](core.md#what-stays-in-the-core-on-every-route) before it is sent.

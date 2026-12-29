@@ -8,7 +8,7 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 
 - The contract is gRPC with an event stream. A push with a cursor replaces the long polls that garam uses today.
 - A host can:
-  - give the body its spec: plugins and kind packages by digest, connections, which units are [contained](core.md#lasting-actions) and their identities, which streams are trusted, routes and their checkers, limits, the models a brain may call and the name of its [key](boxes.md#the-key-of-a-model-api), never the key, and whether an [organisation's limit](boxes.md#an-organisations-limit-on-internet-access) on internet access is on;
+  - give the body its spec: plugins and kind packages by digest, connections, which units are [contained](core.md#lasting-actions) and their identities, which streams are trusted, routes and their checkers, [seats](plugins.md#seats), limits, the models a brain may call and the name of its [key](boxes.md#the-key-of-a-model-api), never the key, and whether an [organisation's limit](boxes.md#an-organisations-limit-on-internet-access) on internet access is on;
   - `say`: text or data with its source (person, garam, web). It is accepted once it is [on the disk](core.md#inputs-and-the-brains-state), and a repeat under the same key is one input;
   - [attach a device](#attaching-a-device) of the host's own, such as a person's microphone, speaker or camera, as devices of the [common kinds](devices.md#kinds);
   - subscribe to events from a cursor;
@@ -21,6 +21,7 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 - A yes for a write token goes to the host, which tells [sluice](boxes.md#a-yes-for-a-write-token); it does not pass this contract.
 - garam sends work as input, and reads speech, results and the [use](boxes.md#the-key-of-a-model-api) a brain reports as events.
 - Every call can be sent again without harm, so a caller that got no answer sends it again. That is why `resume` names the [halt](core.md#stop) it ends, and why a changed spec can name the revision it replaces.
+- A changed spec starts again only what it changed. Where only the brain of a connection is another one, the connection is [handed over](plugins.md#seats) and goes on.
 - The spec crosses the contract as bytes, so that the core sees a field it does not know and refuses it.
 - Whoever started the body asks for its status every 5 s. The core answers from its own loop, so one that gives no answer for 15 s hangs and is started again. The status also says whether the [launcher](plugins.md#launcher) answers.
 - MCP, A2A and ACP are adapters at this edge, never the inside.

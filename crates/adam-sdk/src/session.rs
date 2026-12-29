@@ -177,7 +177,7 @@ pub enum Event {
         /// The new epoch.
         epoch: u64,
     },
-    /// The holder of these devices is gone. Answered by [`Session::halt_done`] too. An
+    /// The holder of these devices is gone or another. Answered by [`Session::halt_done`] too. An
     /// [`Event::Cut`] for each of its outputs that has to stop came before.
     Release {
         /// Their numbers.

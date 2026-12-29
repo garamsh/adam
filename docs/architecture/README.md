@@ -73,6 +73,7 @@ ADRs:
 - [0020](adr/0020-the-deb-gives-the-boxes-a-bubblewrap-and-an-apparmor-profile-of-their-own.md): the `.deb` gives the boxes a bubblewrap and an AppArmor profile of their own.
 - [0021](adr/0021-an-output-that-flows-is-one-action-that-takes-pieces.md): an output that flows is one action that takes pieces.
 - [0022](adr/0022-a-host-attaches-its-devices-as-a-connection-over-two-calls.md): a host attaches its devices as a connection, over two calls.
+- [0023](adr/0023-a-route-leads-to-a-seat-and-the-spec-hands-it-to-another-brain.md): a route leads to a seat, and the spec hands it to another brain.
 
 Evidence, the reports the design rests on. They record what was known on their date and are not kept current:
 

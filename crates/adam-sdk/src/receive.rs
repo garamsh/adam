@@ -132,7 +132,7 @@ impl Receiver {
         self.outputs.retain(|_, output| output.epoch >= epoch);
     }
 
-    /// The holder of these devices is gone. Returns its outputs whose last piece had not come, which
+    /// The holder of these devices is gone or another. Returns its outputs whose last piece had not come, which
     /// have to stop.
     pub fn release(&mut self, numbers: &[u64], epoch: u64) -> Vec<Cut> {
         for number in numbers {

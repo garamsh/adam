@@ -79,8 +79,8 @@ func (r *Receiver) Halt(epoch uint64) {
 	maps.DeleteFunc(r.outputs, func(_ outputKey, o *output) bool { return o.epoch < epoch })
 }
 
-// Release says that the holder of these devices is gone. It returns its outputs whose last piece had
-// not come, which have to stop.
+// Release says that the holder of these devices is gone or another. It returns its outputs whose
+// last piece had not come, which have to stop.
 func (r *Receiver) Release(numbers []uint64, epoch uint64) []*Cut {
 	for _, number := range numbers {
 		if d, ok := r.devices[number]; ok {

@@ -50,8 +50,8 @@ var (
 type Event struct {
 	// Halt says that the body is halted. The plugin stops what its kind says and calls HaltDone.
 	Halt *pluginv1alpha1.Halt
-	// Release says that the holder of these devices is gone. Answered by HaltDone too. A Cut for each
-	// of its outputs that has to stop came before.
+	// Release says that the holder of these devices is gone or another. Answered by HaltDone too. A
+	// Cut for each of its outputs that has to stop came before.
 	Release *pluginv1alpha1.Release
 	// Action is an action that passed the receiver's check.
 	Action *receive.Action

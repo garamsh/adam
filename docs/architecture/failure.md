@@ -17,6 +17,7 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 | A plugin breaks the contract | it is ended, and its state says how |
 | A cursor older than the events kept | answered `expired`, with the present state |
 | A checker dies | its routes refuse until it is back; other routes go on |
+| A [seat](plugins.md#seats) goes to another brain | its devices go neutral as after the death of a brain, and the other brain can use them when the connection has said so. A connection that does not answer in 3 s hangs |
 | Brain dies | devices go neutral; it restarts from its last state with the inputs since then |
 | Core dies, or a connection loses it | the connection makes its devices neutral and stops renewing outside; leases run out in the devices; on start, intents without an end stay open, and the core [asks each connection](core.md#open-actions-after-a-loss) for them when it registers. A unit that acts outside a box is registered again only when the launcher [allows it again](plugins.md#the-launcher-on-linux). What it left running goes on, and a brain with a key can start by itself [beside that](boxes.md#the-key-of-a-model-api) |
 | Network to the computer lost | the same as a lease lost; no queued click is delivered late. A command that runs stays open until the computer answers again, or the time for that is over; then it is `uncertain`, and the core [asks once more](core.md#open-actions-after-a-loss) when the computer is back |
