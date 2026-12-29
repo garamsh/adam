@@ -556,6 +556,7 @@ impl Brain<'_> {
             .send(plugin_to_core::Message::BrainReport(BrainReport {
                 activity: activity.into(),
                 message: String::new(),
+                no_work: false,
             }))
             .await
     }

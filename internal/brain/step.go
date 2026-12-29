@@ -35,7 +35,7 @@ func (s *service) load(ctx context.Context) error {
 		return err
 	}
 	if !s.busy() {
-		return s.report(corev1.BrainActivity_BRAIN_ACTIVITY_IDLE, "")
+		return s.rest()
 	}
 	if s.state.Starts >= deathLimit {
 		if err := s.report(corev1.BrainActivity_BRAIN_ACTIVITY_STUCK, "the brain died five times at the same record"); err != nil {
@@ -50,6 +50,14 @@ func (s *service) load(ctx context.Context) error {
 func (s *service) busy() bool {
 	st := &s.state
 	return st.openCall() >= 0 || len(st.Texts) > 0 || st.ReportDue != "" || (st.Unseen && !st.Stopped)
+}
+
+// rest reports a brain that has nothing to do: idle, or still stuck when it gave its last task up.
+func (s *service) rest() error {
+	if s.state.Stuck != "" {
+		return s.report(corev1.BrainActivity_BRAIN_ACTIVITY_STUCK, s.state.Stuck)
+	}
+	return s.report(corev1.BrainActivity_BRAIN_ACTIVITY_IDLE, "")
 }
 
 // step does the next thing that is due, or waits for something to arrive.
@@ -76,10 +84,8 @@ func (s *service) step(ctx context.Context) error {
 			}
 			return nil
 		}
-		if s.activity != corev1.BrainActivity_BRAIN_ACTIVITY_STUCK {
-			if err := s.report(corev1.BrainActivity_BRAIN_ACTIVITY_IDLE, ""); err != nil {
-				return err
-			}
+		if err := s.rest(); err != nil {
+			return err
 		}
 	}
 	return s.idle(ctx)
@@ -157,8 +163,8 @@ func (s *service) takeIn(ctx context.Context) error {
 		r.Begin = s.begin()
 	}
 	// The core forgets an input with the record that holds it, so an idle brain says first that it
-	// has work: between the two, the body would be idle.
-	if len(held) > 0 && s.activity == corev1.BrainActivity_BRAIN_ACTIVITY_IDLE {
+	// has work: between the two, the body would be idle. So does a stuck one with no work.
+	if len(held) > 0 && (s.activity == corev1.BrainActivity_BRAIN_ACTIVITY_IDLE || s.activity == corev1.BrainActivity_BRAIN_ACTIVITY_STUCK) {
 		if err := s.report(corev1.BrainActivity_BRAIN_ACTIVITY_WORKING, ""); err != nil {
 			return err
 		}

@@ -21,7 +21,8 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// What a brain is doing. The body is idle when every brain is idle and no action is open.
+// What a brain is doing. The body is idle when every brain is idle, or stuck with no work left, and no
+// action is open.
 type BrainActivity int32
 
 const (

@@ -21,6 +21,8 @@ type state struct {
 	Unseen bool `json:"unseen,omitempty"`
 	// Stopped says that a stop came and nothing to work on since.
 	Stopped bool `json:"stopped,omitempty"`
+	// Stuck is why the brain gave up its last task and needs a person. The next task ends it.
+	Stuck string `json:"stuck,omitempty"`
 	// Task is the present task. Nil when there is none.
 	Task *taskState `json:"task,omitempty"`
 	// Texts are due and have no end.
@@ -181,6 +183,8 @@ type stopEntry struct {
 	Reason string `json:"reason"`
 	// Report says that a report is owed. A stop for a cancel or a halt without a task owes none.
 	Report bool `json:"report,omitempty"`
+	// Stuck says why the brain has given up and needs a person, when it has.
+	Stuck string `json:"stuck,omitempty"`
 }
 
 type answerEntry struct {
@@ -258,7 +262,7 @@ func (s *state) apply(number uint64, r *record) {
 			s.flatten()
 		}
 		s.Prefix = &r.Begin.Prefix
-		s.Task = &taskState{StartNs: r.Begin.AtNs}
+		s.Task, s.Stuck = &taskState{StartNs: r.Begin.AtNs}, ""
 	}
 	for _, note := range r.Notes {
 		s.applyNote(note)
@@ -348,6 +352,9 @@ func (s *state) applyNote(note noteEntry) {
 
 func (s *state) applyStop(stop *stopEntry) {
 	s.Stopped, s.Unseen = true, false
+	if stop.Stuck != "" {
+		s.Stuck = stop.Stuck
+	}
 	if s.Answer != nil {
 		s.Answer.Walled = true
 	}

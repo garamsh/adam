@@ -20,6 +20,7 @@ import (
 	"github.com/garamsh/adam/internal/brain"
 	"github.com/garamsh/adam/internal/brain/anthropic"
 	corev1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
+	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
 )
 
 // apiKey is not a key of anything.
@@ -255,6 +256,8 @@ func TestServiceRunWaitsForTheModelAfterTenTries(t *testing.T) {
 	assert.Equal(t, []string{"ok"}, w.texts())
 }
 
+func lastReport(w *world) *pluginv1.BrainReport { return w.reports[len(w.reports)-1] }
+
 func activities(w *world) []corev1.BrainActivity {
 	var all []corev1.BrainActivity
 	for _, report := range w.reports {
@@ -289,6 +292,29 @@ func TestServiceRunStopsTheTaskWithoutAskingAgain(t *testing.T) {
 			assert.Equal(t, test.stuck, slices.Contains(activities(w), corev1.BrainActivity_BRAIN_ACTIVITY_STUCK))
 		})
 	}
+}
+
+func TestServiceRunStaysStuckWithoutWorkAfterARefusedKey(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	a := newAPI(t, w, status(401, "authentication_error"), says("ok"))
+	w.say("hello")
+	w.run(a.provider(), settings(), w.saidTimes(1))
+
+	// Stuck with work while the report of the stop is due, and without once it is said.
+	assert.Equal(t, "BRAIN_ACTIVITY_STUCK", lastReport(w).GetActivity().String())
+	assert.True(t, lastReport(w).GetNoWork())
+
+	// A brain that is started again still says so.
+	before := len(w.reports)
+	w.run(a.provider(), settings(), func() bool { return len(w.reports) > before })
+	assert.Equal(t, "BRAIN_ACTIVITY_STUCK", lastReport(w).GetActivity().String())
+	assert.True(t, lastReport(w).GetNoWork())
+
+	// The next task ends it.
+	w.say("again")
+	w.run(a.provider(), settings(), w.saidTimes(2))
+	assert.Equal(t, "BRAIN_ACTIVITY_IDLE", lastReport(w).GetActivity().String())
 }
 
 func TestServiceRunSummarizesOnceForARequestThatIsTooLong(t *testing.T) {

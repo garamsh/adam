@@ -458,6 +458,16 @@ impl Mind {
         self.side.tell(ToCore::BrainReport(BrainReport {
             activity: activity.into(),
             message: String::new(),
+            no_work: false,
+        }));
+    }
+
+    /// Says that the brain needs a person, and whether it holds no work.
+    pub fn reports_stuck(&self, no_work: bool) {
+        self.side.tell(ToCore::BrainReport(BrainReport {
+            activity: BrainActivity::Stuck.into(),
+            message: String::new(),
+            no_work,
         }));
     }
 }
