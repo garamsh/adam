@@ -92,7 +92,13 @@ func newBody(t *testing.T) *body {
 	t.Helper()
 	top, err := os.MkdirTemp(folderOfTests, "")
 	require.NoError(t, err)
-	b := &body{t: t, folder: filepath.Join(top, "bodies", "one"), work: t.TempDir(), log: filepath.Join(top, "log")}
+	return bodyAt(t, top, "one")
+}
+
+// bodyAt is a body of this name on the machine whose bodies are below top.
+func bodyAt(t *testing.T, top, name string) *body {
+	t.Helper()
+	b := &body{t: t, folder: filepath.Join(top, "bodies", name), work: t.TempDir(), log: filepath.Join(top, name+".log")}
 	require.NoError(t, os.MkdirAll(b.folder, 0o700))
 	t.Cleanup(func() {
 		_ = os.RemoveAll(filepath.Join(b.folder, "stop"))
@@ -186,6 +192,8 @@ type side struct {
 	conn *net.UnixConn
 	in   *descriptor.Reader
 	id   uint64
+	// lock came with the last answer about a unit.
+	lock *os.File
 }
 
 func (b *body) dial(path string) side {
@@ -211,6 +219,10 @@ func (s *side) receive(m proto.Message) error {
 	s.b.t.Helper()
 	require.NoError(s.b.t, s.conn.SetReadDeadline(time.Now().Add(patience)))
 	files, err := s.in.Next(m)
+	if said, ok := m.(*launcherv1alpha1.LauncherToCore); ok && said.GetUnitChecked() != nil && len(files) == 1 {
+		s.lock = files[0]
+		return err
+	}
 	require.Empty(s.b.t, files)
 	return err
 }
@@ -235,6 +247,37 @@ func (c *core) ask(m *launcherv1alpha1.CoreToLauncher, files ...*os.File) *launc
 		}
 		c.ended = append(c.ended, answer.GetPluginEnded())
 	}
+}
+
+// outside asks for a unit that acts on this machine outside a box. The lock is nil when it may not.
+func (c *core) outside() *os.File {
+	c.b.t.Helper()
+	c.lock = nil
+	allowed := c.ask(&launcherv1alpha1.CoreToLauncher{Request: &launcherv1alpha1.CoreToLauncher_CheckUnit{CheckUnit: &launcherv1alpha1.CheckUnit{
+		Unit: "arm", Reach: pluginv1alpha1.Reach_REACH_THIS_MACHINE,
+	}}}).GetUnitChecked().GetAllowed()
+	require.Equal(c.b.t, allowed, c.lock != nil)
+	return c.lock
+}
+
+// giveUp gives the lock of a unit up as the core does: at once, also when a process that another test is
+// starting has the file.
+func giveUp(t *testing.T, lock *os.File) {
+	t.Helper()
+	require.NoError(t, unix.Flock(int(lock.Fd()), unix.LOCK_UN))
+	require.NoError(t, lock.Close())
+}
+
+// brain asks for a brain with a key. It returns the answer, and our end of the brain's main socket.
+func (c *core) brain(instance string) (*launcherv1alpha1.LauncherToCore, *os.File) {
+	c.b.t.Helper()
+	m, files, ours := c.request("brain", instance, "/usr/bin/bash", "-c", "cat <&6 >&3; env >&3; exec 3>&-; sleep 600")
+	m.GetStartPlugin().Key = "model"
+	answer := c.ask(m, files...)
+	for _, f := range files {
+		require.NoError(c.b.t, f.Close())
+	}
+	return answer, ours
 }
 
 func digestOf(t testing.TB, path string) []byte {
@@ -530,35 +573,98 @@ func TestLauncher_ANewConnectionTakesThePlaceOfTheOneBefore(t *testing.T) {
 	b.keys = map[string]string{"model": "the-key\n"}
 	b.start()
 	first := b.core()
-	reach := &launcherv1alpha1.CoreToLauncher{Request: &launcherv1alpha1.CoreToLauncher_CheckUnit{CheckUnit: &launcherv1alpha1.CheckUnit{
-		Unit: "arm", Reach: pluginv1alpha1.Reach_REACH_THIS_MACHINE,
-	}}}
-	require.True(t, first.ask(reach).GetUnitChecked().GetAllowed())
-	brain := func(c *core, instance string) (*launcherv1alpha1.LauncherToCore, *os.File) {
-		m, files, ours := c.request("brain", instance, "/usr/bin/bash", "-c", "cat <&6 >&3; env >&3; exec 3>&-; sleep 600")
-		m.GetStartPlugin().Key = "model"
-		answer := c.ask(m, files...)
-		for _, f := range files {
-			require.NoError(t, f.Close())
-		}
-		return answer, ours
-	}
-	refused, _ := brain(first, "first")
+	lock := first.outside()
+	require.NotNil(t, lock)
+	refused, _ := first.brain("first")
 	require.Contains(t, refused.GetPluginNotStarted().GetReason(), "outside a box")
 
 	second := b.core()
 	require.Empty(t, second.plugins())
 	require.ErrorIs(t, first.receive(&launcherv1alpha1.LauncherToCore{}), io.EOF)
-	// The units were those of the first, and the second has not told of any.
-	started, ours := brain(second, "second")
+	// The first has the unit for as long as it lives.
+	refused, _ = second.brain("second")
+	require.Contains(t, refused.GetPluginNotStarted().GetReason(), "outside a box")
+	giveUp(t, lock)
+	started, ours := second.brain("third")
 	require.NotNil(t, started.GetPluginStarted(), "%v", started)
-	assert.False(t, second.ask(reach).GetUnitChecked().GetAllowed())
+	assert.Nil(t, second.outside())
 	// The key is what the file held, without the newline at its end.
 	said := make([]byte, 4096)
 	n, err := io.ReadAtLeast(ours, said, len("the-key"))
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(string(said[:n]), "the-key"), "%q", said[:n])
 	assert.NotContains(t, string(said[:n]), "the-key\n")
+}
+
+func TestLauncher_AUnitOutsideKeepsBrainsWithAKeyOutForAsLongAsItsCoreLives(t *testing.T) {
+	t.Parallel()
+	for name, end := range map[string]func(*testing.T, *body){
+		"the launcher is closed": func(t *testing.T, b *body) {
+			require.NoError(t, b.launcher.Process.Signal(syscall.SIGTERM))
+			require.NoError(t, b.launcher.Wait(), "%s", b.said())
+		},
+		"the launcher is killed": func(_ *testing.T, b *body) { b.kill() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			one := newBody(t)
+			two := bodyAt(t, filepath.Dir(filepath.Dir(one.folder)), "two")
+			for _, b := range []*body{one, two} {
+				b.keys = map[string]string{"model": "the-key"}
+				b.start()
+			}
+			beside := two.core()
+			refused := func(c *core, instance string) {
+				t.Helper()
+				answer, _ := c.brain(instance)
+				require.Contains(t, answer.GetPluginNotStarted().GetReason(), "outside a box")
+			}
+			lock := one.core().outside()
+			require.NotNil(t, lock)
+			refused(beside, "one")
+
+			end(t, one)
+			refused(beside, "two")
+
+			one.start()
+			core := one.core()
+			refused(core, "one")
+			refused(beside, "three")
+			// The lock of a later answer takes the place of the one before.
+			later := core.outside()
+			require.NotNil(t, later)
+			giveUp(t, lock)
+			refused(beside, "four")
+
+			giveUp(t, later)
+			started, _ := beside.brain("five")
+			require.NotNil(t, started.GetPluginStarted(), "%v", started)
+			require.Nil(t, core.outside())
+		})
+	}
+}
+
+func TestLauncher_NeitherItNorAPluginKeepsTheLockOfAUnit(t *testing.T) {
+	t.Parallel()
+	b := newBody(t)
+	b.start()
+	core := b.core()
+	lock := core.outside()
+	require.NotNil(t, lock)
+	core.startHands("first")
+	free := func() bool {
+		f, err := os.Open(filepath.Join(filepath.Dir(b.folder), ".machine", "outside"))
+		require.NoError(t, err)
+		defer f.Close()
+		return unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB) == nil
+	}
+	require.False(t, free(), "the control")
+
+	// Only closed, so that any other that has the file would keep the lock. A process that another test
+	// is starting has it for a moment.
+	require.NoError(t, lock.Close())
+	assert.Eventually(t, free, patience, 5*time.Millisecond)
+	require.Len(t, core.plugins(), 1, "the plugin runs")
 }
 
 func TestLauncher_KeepsItselfToItself(t *testing.T) {

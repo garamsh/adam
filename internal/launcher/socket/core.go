@@ -16,9 +16,6 @@ import (
 const maxStarts = 256
 
 func (s *Server) serveCore(ctx context.Context, p *peer) {
-	// The core tells of its units again on each connection.
-	s.service.ForgetUnits()
-	defer s.service.ForgetUnits()
 	pid, err := peerProcess(p)
 	if err != nil {
 		s.log.Error("the process of the core is not known", "error", err)
@@ -79,12 +76,17 @@ func (s *Server) serveCore(ctx context.Context, p *peer) {
 				}})
 			case *launcherv1alpha1.CoreToLauncher_CheckUnit:
 				checked := &launcherv1alpha1.UnitChecked{Allowed: true}
-				if err := s.service.CheckUnit(request.CheckUnit.GetUnit(), request.CheckUnit.GetReach()); err != nil {
+				lock, err := s.service.CheckUnit(request.CheckUnit.GetReach())
+				if err != nil {
 					checked = &launcherv1alpha1.UnitChecked{Reason: err.Error()}
 				}
-				p.reply(&launcherv1alpha1.LauncherToCore{Id: m.GetId(), Message: &launcherv1alpha1.LauncherToCore_UnitChecked{UnitChecked: checked}})
-			case *launcherv1alpha1.CoreToLauncher_UnitGone:
-				s.service.ForgetUnit(request.UnitGone.GetUnit())
+				var locks []*os.File
+				if lock != nil {
+					locks = append(locks, lock)
+				}
+				p.reply(&launcherv1alpha1.LauncherToCore{Id: m.GetId(), Message: &launcherv1alpha1.LauncherToCore_UnitChecked{UnitChecked: checked}}, locks...)
+				// From here on the lock is the core's alone, also while the answer is on its way.
+				closeAll(locks)
 			default:
 				return errors.New("the core asked for something this launcher does not know")
 			}

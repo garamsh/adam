@@ -2,9 +2,9 @@
 
 #![allow(dead_code, reason = "each test target uses a part of it")]
 
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream as StdUnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
@@ -23,6 +23,7 @@ use adam_sdk::channel::{self, Receiver, Sender};
 use adam_sdk::descriptors::{self, Reader};
 use adam_sdk::session::CONTRACT;
 use prost::Message;
+use rustix::fs::{FlockOperation, flock};
 use tempfile::TempDir;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::time::timeout;
@@ -139,6 +140,7 @@ impl Body {
             reader: Reader::default(),
             running: Vec::new(),
             last: 0,
+            outside: self.folder.path().join("outside"),
         }
     }
 }
@@ -150,9 +152,42 @@ pub struct Launcher {
     pub running: Vec<RunningPlugin>,
     /// The id of the request that came last.
     pub last: u64,
+    /// The lock of the units that act on the machine outside a box.
+    outside: PathBuf,
 }
 
 impl Launcher {
+    fn open_outside(&self) -> OwnedFd {
+        let mut options = std::fs::File::options();
+        options.create(true).truncate(false).write(true);
+        options.open(&self.outside).unwrap().into()
+    }
+
+    /// The lock that comes with the answer that such a unit may be here.
+    pub fn lock(&self) -> OwnedFd {
+        let lock = self.open_outside();
+        flock(&lock, FlockOperation::NonBlockingLockShared).unwrap();
+        lock
+    }
+
+    /// Whether nobody has the lock, so that a brain with a key would start.
+    pub fn is_free(&self) -> bool {
+        flock(
+            self.open_outside(),
+            FlockOperation::NonBlockingLockExclusive,
+        )
+        .is_ok()
+    }
+
+    /// Waits until nobody has the lock.
+    pub async fn freed(&self) {
+        let started = Instant::now();
+        while !self.is_free() {
+            assert!(started.elapsed() < WITHIN, "the lock is not given up");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
     pub async fn send(&mut self, message: launcher_to_core::Message) {
         self.answer(0, message).await;
     }
@@ -164,11 +199,22 @@ impl Launcher {
 
     /// The answer to the request of this id.
     pub async fn answer(&mut self, id: u64, message: launcher_to_core::Message) {
+        self.answer_with(id, message, &[]).await;
+    }
+
+    /// The same, with open files.
+    pub async fn answer_with(
+        &mut self,
+        id: u64,
+        message: launcher_to_core::Message,
+        files: &[OwnedFd],
+    ) {
+        let files: Vec<_> = files.iter().map(AsFd::as_fd).collect();
         let message = LauncherToCore {
             id,
             message: Some(message),
         };
-        descriptors::send(&self.socket, &message, &[])
+        descriptors::send(&self.socket, &message, &files)
             .await
             .unwrap();
     }

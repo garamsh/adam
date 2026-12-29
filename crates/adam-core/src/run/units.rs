@@ -2,13 +2,15 @@
 //! machine, and dies with its connection, when it is withdrawn, or when it stays away too long.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::os::fd::OwnedFd;
 
 use adam_contract::body::v1alpha1::{UnitState, event::Data};
-use adam_contract::launcher::v1alpha1::{CheckUnit, UnitChecked, UnitGone, core_to_launcher};
+use adam_contract::launcher::v1alpha1::{CheckUnit, UnitChecked, core_to_launcher};
 use adam_contract::plugin::v1alpha1::{
     AskOpen, HaltToPlugin, OpenSending, Reach, RegisterUnit, Release, Role, UnitReach, UnitRefusal,
     UnitRefused, UnitRegistered, UnitTakenOut, core_to_plugin, halt_to_plugin,
 };
+use rustix::fs::{FlockOperation, flock};
 
 use super::{Core, to_plugin};
 use crate::devices::Connection;
@@ -24,10 +26,53 @@ struct Pending {
     asked: Option<u64>,
 }
 
+/// The lock that keeps every brain with a key off this machine.
+struct Outside(OwnedFd);
+
+impl Drop for Outside {
+    /// Closing alone would leave it held for as long as a process that the launcher is just starting
+    /// has a copy of the file.
+    fn drop(&mut self) {
+        let _ = flock(&self.0, FlockOperation::Unlock);
+    }
+}
+
+/// The launcher's word that a unit may be here.
+struct Allowed {
+    reach: Reach,
+    /// There is one exactly when the unit acts on this machine outside a box.
+    _outside: Option<Outside>,
+}
+
+impl Allowed {
+    /// Reads the answer about a unit of this reach, or says why it may not be here.
+    fn read(reach: Reach, checked: UnitChecked, files: Vec<OwnedFd>) -> Result<Self, String> {
+        if !checked.allowed {
+            return Err(checked.reason);
+        }
+        let outside = if reach == Reach::ThisMachine {
+            let [lock] = <[OwnedFd; 1]>::try_from(files).map_err(|files| {
+                format!(
+                    "it acts on this machine outside a box, and the launcher gave {} locks for it \
+                     where one is due",
+                    files.len()
+                )
+            })?;
+            Some(Outside(lock))
+        } else {
+            None
+        };
+        Ok(Self {
+            reach,
+            _outside: outside,
+        })
+    }
+}
+
 /// A registered unit.
 struct Held {
     connection: String,
-    reach: Reach,
+    allowed: Allowed,
 }
 
 pub(super) struct Units {
@@ -104,8 +149,8 @@ fn check(unit: &str, reach: Reach) -> core_to_launcher::Request {
 impl Core {
     pub(super) fn register_unit(&mut self, connection: &str, register: RegisterUnit) {
         if register.reach() == Reach::Unspecified {
-            // Refused by the list of devices itself, with its words.
-            self.hold_unit(connection, register, true);
+            let reason = "it does not say where its actions have their effect";
+            self.refuse(connection, &register.unit, reason.to_owned());
             return;
         }
         let reach = self.units.reach(connection, register.reach());
@@ -123,7 +168,7 @@ impl Core {
         self.units.again.clear();
         self.units.to_ask = self.units.held.keys().cloned().collect();
         while let Some(name) = self.units.to_ask.pop_first() {
-            let Some(reach) = self.units.held.get(&name).map(|held| held.reach) else {
+            let Some(reach) = self.units.held.get(&name).map(|held| held.allowed.reach) else {
                 continue;
             };
             if let Some(id) = self.ask(check(&name, reach), Vec::new()) {
@@ -141,20 +186,14 @@ impl Core {
         }
     }
 
-    pub(super) fn unit_checked(&mut self, id: u64, checked: UnitChecked) {
+    /// `files` came with the answer. One that nothing here takes is closed.
+    pub(super) fn unit_checked(&mut self, id: u64, checked: UnitChecked, files: Vec<OwnedFd>) {
         if let Some(name) = self.units.again.remove(&id) {
-            if !checked.allowed
-                && let Some(held) = self.units.held.remove(&name)
-            {
-                self.registry.withdraw(&held.connection, &name);
-                self.give_up_open(&name);
-                self.unit_changed(&name, &checked.reason);
-                let taken = UnitTakenOut { unit: name };
-                self.tell_connection(
-                    &held.connection,
-                    core_to_plugin::Message::UnitTakenOut(taken),
-                );
-                self.send_devices();
+            if let Some(held) = self.units.held.get_mut(&name) {
+                match Allowed::read(held.allowed.reach, checked, files) {
+                    Ok(allowed) => held.allowed = allowed,
+                    Err(reason) => self.take_out(&name, &reason),
+                }
             }
             return;
         }
@@ -167,14 +206,30 @@ impl Core {
             return;
         };
         let pending = self.units.pending.remove(index);
-        if checked.allowed {
-            let unit = pending.register.unit.clone();
-            if !self.hold_unit(&pending.connection, pending.register, pending.reachable) {
-                self.release(&unit);
-            }
-        } else {
-            self.refuse(&pending.connection, &pending.register.unit, checked.reason);
+        let reach = self
+            .units
+            .reach(&pending.connection, pending.register.reach());
+        match Allowed::read(reach, checked, files) {
+            Ok(allowed) => self.hold_unit(pending, allowed),
+            Err(reason) => self.refuse(&pending.connection, &pending.register.unit, reason),
         }
+    }
+
+    /// The launcher does not allow the unit any more.
+    fn take_out(&mut self, unit: &str, reason: &str) {
+        let Some(held) = self.units.held.get(unit) else {
+            return;
+        };
+        let connection = held.connection.clone();
+        self.registry.withdraw(&connection, unit);
+        self.units.held.remove(unit);
+        self.give_up_open(unit);
+        self.unit_changed(unit, reason);
+        let taken = UnitTakenOut {
+            unit: unit.to_owned(),
+        };
+        self.tell_connection(&connection, core_to_plugin::Message::UnitTakenOut(taken));
+        self.send_devices();
     }
 
     fn tell_connection(&self, connection: &str, message: core_to_plugin::Message) {
@@ -196,11 +251,16 @@ impl Core {
         self.tell_connection(connection, core_to_plugin::Message::UnitRefused(refused));
     }
 
-    /// Says whether it holds the unit now.
-    fn hold_unit(&mut self, connection: &str, register: RegisterUnit, reachable: bool) -> bool {
+    fn hold_unit(&mut self, pending: Pending, allowed: Allowed) {
+        let Pending {
+            connection,
+            register,
+            reachable,
+            asked: _,
+        } = pending;
+        let connection = connection.as_str();
         let unit = register.unit.clone();
         let identity = register.identity.clone().unwrap_or_default();
-        let reach = self.units.reach(connection, register.reach());
         let registered = match self.registry.register(connection, register) {
             Ok(registered) => registered,
             Err(refused) => {
@@ -210,7 +270,7 @@ impl Core {
                     reason: refused.reason,
                 };
                 self.tell_connection(connection, core_to_plugin::Message::UnitRefused(refused));
-                return false;
+                return;
             }
         };
         let now = self.now();
@@ -225,12 +285,12 @@ impl Core {
                 // Also one of the same name that this would have replaced.
                 self.units.held.remove(&unit);
                 self.give_up_on(connection, "its registration could not be written");
-                return false;
+                return;
             }
         };
         let held = Held {
             connection: connection.to_owned(),
-            reach,
+            allowed,
         };
         self.units.held.insert(unit.clone(), held);
         let answer = UnitRegistered {
@@ -260,7 +320,6 @@ impl Core {
         self.unit_changed(&unit, "");
         self.deliver(kept.effects);
         self.send_devices();
-        true
     }
 
     pub(super) fn unit_reach(&mut self, connection: &str, reach: &UnitReach) {
@@ -283,7 +342,6 @@ impl Core {
     }
 
     pub(super) fn withdraw_unit(&mut self, connection: &str, unit: &str) {
-        let waiting = self.units.pending.len();
         self.units
             .pending
             .retain(|pending| pending.connection != connection || pending.register.unit != unit);
@@ -291,27 +349,19 @@ impl Core {
             self.note_gone(unit, connection);
             self.gone(unit, "its connection withdrew it");
             self.send_devices();
-        } else if self.units.pending.len() < waiting {
-            self.release(unit);
         }
     }
 
     /// The session of a connection is over, and its units with it.
     pub(super) fn connection_lost(&mut self, connection: &str) {
         self.release_of(connection);
-        let waiting: Vec<String> = self
-            .units
+        self.units
             .pending
-            .extract_if(.., |pending| pending.connection == connection)
-            .map(|pending| pending.register.unit)
-            .collect();
+            .retain(|pending| pending.connection != connection);
         let lost = self.registry.lost(connection);
         for unit in &lost {
             self.note_gone(unit, connection);
             self.gone(unit, "its connection is over");
-        }
-        for unit in waiting.iter().filter(|unit| !lost.contains(unit)) {
-            self.release(unit);
         }
         if !lost.is_empty() {
             self.send_devices();
@@ -351,23 +401,6 @@ impl Core {
         self.send_devices();
     }
 
-    /// Has the launcher let go of a unit that it was asked about and that the core does not come
-    /// to hold.
-    fn release(&mut self, unit: &str) {
-        let waited_for = self
-            .units
-            .pending
-            .iter()
-            .any(|pending| pending.register.unit == unit);
-        if waited_for || self.units.held.contains_key(unit) {
-            return;
-        }
-        let gone = UnitGone {
-            unit: unit.to_owned(),
-        };
-        self.ask(core_to_launcher::Request::UnitGone(gone), Vec::new());
-    }
-
     /// From now on the unit's actions wait for it only as long as after a loss.
     fn note_gone(&mut self, unit: &str, connection: &str) {
         let limit = self.registry.away_limit_ns(connection);
@@ -387,14 +420,11 @@ impl Core {
         self.happened(unit, Data::Unit(state));
     }
 
+    /// The numbers of a unit are dead, so its lock may go.
     fn gone(&mut self, unit: &str, why: &str) {
         self.unit_changed(unit, why);
         self.units.held.remove(unit);
         self.units.again.retain(|_, name| name != unit);
-        let gone = UnitGone {
-            unit: unit.to_owned(),
-        };
-        self.ask(core_to_launcher::Request::UnitGone(gone), Vec::new());
     }
 
     pub(super) fn take_out_overdue(&mut self) {

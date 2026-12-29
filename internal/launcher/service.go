@@ -39,11 +39,10 @@ type Service interface {
 	// another body may, and the core is not to be served then.
 	CoreRuns(pid int) error
 
-	// CheckUnit returns why a unit may not be on this machine, nil when it may.
-	CheckUnit(unit string, reach pluginv1alpha1.Reach) error
-	// ForgetUnit says that a unit is not here any more, and ForgetUnits that none is.
-	ForgetUnit(unit string)
-	ForgetUnits()
+	// CheckUnit returns why a unit may not be on this machine. For one that may, and that acts here
+	// outside a box, it returns the lock that keeps every brain with a key out for as long as the file
+	// is open anywhere. It is for the core, and the caller closes its own. For any other it is nil.
+	CheckUnit(reach pluginv1alpha1.Reach) (*os.File, error)
 
 	// Unit returns what the connection registers.
 	Unit() (*launcherv1alpha1.Unit, error)
@@ -100,9 +99,6 @@ type service struct {
 	pluginsMu sync.Mutex
 	plugins   map[string]*plugin
 
-	unitsMu sync.Mutex
-	units   map[string]*os.File
-
 	// boxesMu is held for each change of a box's folder.
 	boxesMu sync.Mutex
 }
@@ -136,7 +132,7 @@ func NewService(ctx context.Context, config Config) (Service, error) {
 	l := &service{
 		programs: programs, unknown: unknown, body: body,
 		config: config, at: folders{config.Folder}, wall: w, machine: machine{folder: w.bodies + "/.machine"},
-		stop: make(chan struct{}), doors: map[string]Door{}, plugins: map[string]*plugin{}, units: map[string]*os.File{},
+		stop: make(chan struct{}), doors: map[string]Door{}, plugins: map[string]*plugin{},
 	}
 	for _, folder := range []string{
 		l.at.launcher(), l.at.agent(), l.at.home(), l.at.outputs(), l.at.boxes(), l.at.plugins(), l.at.programs(), l.at.door(), l.at.logs(),
@@ -242,7 +238,6 @@ func (l *service) tellBox(state *launcherv1alpha1.BoxState) {
 func (l *service) Close() error {
 	close(l.stop)
 	l.stopped.Wait()
-	l.ForgetUnits()
 	l.closeGiven()
 	return errors.Join(l.closeDoors(), l.lock.Close())
 }

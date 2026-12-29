@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
+use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -25,7 +26,7 @@ use adam_contract::core::v1alpha1::{
 };
 use adam_contract::kind::Package;
 use adam_contract::launcher::v1alpha1::{
-    CheckUnit, CoreToLauncher, EndPlugin, LauncherToCore, List, StartPlugin, UnitChecked, UnitGone,
+    CheckUnit, CoreToLauncher, EndPlugin, LauncherToCore, List, StartPlugin, UnitChecked,
     core_to_launcher::Request, launcher_to_core,
 };
 use adam_contract::plugin::v1alpha1::{
@@ -56,6 +57,7 @@ use crate::fake::core::links::{Call, Link, Msg, Server, ToLauncher};
 use crate::fake::core::outputs::Output;
 use crate::fake::launcher::listen;
 use crate::fake::{FakeError, Faults};
+use crate::outside::Outside;
 
 pub mod disk;
 pub mod links;
@@ -88,6 +90,7 @@ pub const FAULTS: &[&str] = &[
     "asks-without-mark",
     "believes-not-started",
     "cuts-late",
+    "drops-the-lock",
     "expires-late",
     "forgets-intents",
     "forgets-the-position",
@@ -99,6 +102,7 @@ pub const FAULTS: &[&str] = &[
     "keeps-not-started",
     "knows-no-brain-while-starting",
     "passes-after-a-cut",
+    "needs-no-lock",
     "reuses-numbers",
     "sends-while-asking",
     "takes-any-ahead",
@@ -206,6 +210,8 @@ struct UnitRun {
     plugin: String,
     /// What the connection said.
     reach: Reach,
+    /// There is one when it acts on this machine outside a box.
+    outside: Option<Outside>,
     devices: Vec<Device>,
     reachable: bool,
     /// The keys that the connection has not answered for.
@@ -459,7 +465,7 @@ impl Core {
                 self.launcher = Some(launcher);
                 self.launcher_answered = Instant::now();
                 self.ask_what_runs();
-                // Before any StartPlugin: the launcher has forgotten the units.
+                // Before any StartPlugin.
                 let units: Vec<_> = self
                     .units
                     .iter()
@@ -483,7 +489,7 @@ impl Core {
                 // A start that was not answered is found, or not, in the list of the next connection.
                 Ok(())
             }
-            Msg::Launcher(message) => self.on_launcher(message),
+            Msg::Launcher(message, files) => self.on_launcher(message, files),
             Msg::Call(call) => self.on_call(call),
         }
     }
@@ -557,7 +563,11 @@ impl Core {
         self.request(Request::List(List {}));
     }
 
-    fn on_launcher(&mut self, message: LauncherToCore) -> Result<(), FakeError> {
+    fn on_launcher(
+        &mut self,
+        message: LauncherToCore,
+        files: Vec<OwnedFd>,
+    ) -> Result<(), FakeError> {
         self.launcher_answered = Instant::now();
         match message.message {
             Some(launcher_to_core::Message::Listing(listing)) => {
@@ -613,7 +623,7 @@ impl Core {
                 self.start_missing()
             }
             Some(launcher_to_core::Message::UnitChecked(checked)) => {
-                self.unit_checked(message.id, &checked)
+                self.unit_checked(message.id, checked, files)
             }
             None => Ok(()),
         }
@@ -1325,12 +1335,46 @@ impl Core {
         None
     }
 
-    fn unit_checked(&mut self, id: u64, checked: &UnitChecked) -> Result<(), FakeError> {
+    /// The lock that came for a unit of this reach, or why the unit may not be here.
+    fn allowed(
+        &self,
+        reach: Reach,
+        checked: UnitChecked,
+        files: Vec<OwnedFd>,
+    ) -> Result<Option<Outside>, String> {
+        if !checked.allowed {
+            return Err(checked.reason);
+        }
+        if reach != Reach::ThisMachine {
+            return Ok(None);
+        }
+        let outside = Outside::received(files);
+        if outside.is_none() && !self.faults.has("needs-no-lock") {
+            return Err("the launcher gave no lock for it".to_owned());
+        }
+        Ok(outside.filter(|_| !self.faults.has("drops-the-lock")))
+    }
+
+    fn unit_checked(
+        &mut self,
+        id: u64,
+        checked: UnitChecked,
+        files: Vec<OwnedFd>,
+    ) -> Result<(), FakeError> {
         let (plugin, unit) = match self.checks.remove(&id) {
             Some(Checked::New(plugin, unit)) => (plugin, unit),
-            Some(Checked::Again(unit)) => {
-                if !checked.allowed {
-                    self.take_out(&unit, &checked.reason)?;
+            Some(Checked::Again(name)) => {
+                let Some(run) = self.units.get(&name) else {
+                    return Ok(());
+                };
+                let reach = self.reach_of(&run.plugin, run.reach);
+                match self.allowed(reach, checked, files) {
+                    Ok(outside) => {
+                        if let Some(run) = self.units.get_mut(&name) {
+                            run.outside = outside;
+                        }
+                    }
+                    Err(reason) => self.take_out(&name, &reason)?,
                 }
                 return Ok(());
             }
@@ -1338,13 +1382,16 @@ impl Core {
         };
         if self.start_of(&plugin).is_none() {
             // It ended meanwhile, so nobody would take the unit out again.
-            self.request(Request::UnitGone(UnitGone { unit: unit.unit }));
             return Ok(());
         }
-        if !checked.allowed {
-            self.refuse_unit(&plugin, &unit.unit, UnitRefusal::Reach, &checked.reason);
-            return Ok(());
-        }
+        let reach = self.reach_of(&plugin, unit.reach());
+        let outside = match self.allowed(reach, checked, files) {
+            Ok(outside) => outside,
+            Err(reason) => {
+                self.refuse_unit(&plugin, &unit.unit, UnitRefusal::Reach, &reason);
+                return Ok(());
+            }
+        };
         let epoch = self.epoch;
         let before = match self.units.get(&unit.unit) {
             Some(run) if self.faults.has("reuses-numbers") => run.devices.clone(),
@@ -1391,6 +1438,7 @@ impl Core {
             UnitRun {
                 plugin: plugin.clone(),
                 reach: unit.reach(),
+                outside,
                 devices,
                 reachable: true,
                 asking: sendings.iter().map(|s| s.repeat_key.clone()).collect(),
@@ -1542,9 +1590,6 @@ impl Core {
         for device in &unit.devices {
             self.latest.retain(|(of, _), _| *of != device.name);
         }
-        self.request(Request::UnitGone(UnitGone {
-            unit: name.to_owned(),
-        }));
         for key in self.keys_of(name) {
             let action = self.disk.actions.get(&key);
             if action.is_some_and(|a| a.stage() == Stage::Open && !a.lookup) {

@@ -357,6 +357,14 @@ fn the_core_suite_notices_a_broken_core() {
             "takes-said-reach",
             "a unit reaches as far as the spec says, at least",
         ),
+        (
+            "needs-no-lock",
+            "a unit outside a box is refused when the launcher gives no lock for it",
+        ),
+        (
+            "drops-the-lock",
+            "a unit outside a box has its lock for as long as it is registered",
+        ),
         ("takes-any-holder", "a brain sends only to its own devices"),
         (
             "takes-any-report",
@@ -434,6 +442,10 @@ fn the_launcher_suite_notices_a_broken_launcher() {
             "a plugin inherits its descriptors and nothing else",
         ),
         ("leaves-children", "a plugin is ended with all it started"),
+        (
+            "lends-no-lock",
+            "a unit outside a box keeps a key out also when its launcher was killed",
+        ),
         ("opens-body", "no box holds the body's folder"),
         ("starts-any", "a program with another digest is not started"),
         (
