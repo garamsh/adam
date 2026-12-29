@@ -46,15 +46,11 @@ func (s *service) doRun(ctx context.Context, i int) (callResult, error) {
 		return badCall("run needs a command"), nil
 	}
 	key := s.actionKey(answer.Record, i, 0)
-	device, err := s.device("command", input.Device)
-	if err != nil && !answer.Walled {
-		// The command may have been sent before a restart, to a device that is away now.
-		never, asked := s.neverSent(ctx, key)
-		if asked != nil || never {
-			return failed("%v", err), asked
-		}
+	device, away, err := s.deviceForCall(ctx, "command", input.Device, key, answer.Walled)
+	if away != "" || err != nil {
+		return failed("%s", away), err
 	}
-	a := action{key: key, device: device.GetName(), typ: "start", args: &commandv1.Start{Script: input.Command, Folder: input.Folder}}
+	a := action{key: key, device: device, typ: "start", args: &commandv1.Start{Script: input.Command, Folder: input.Folder}}
 	got, err := s.start(ctx, a, answer.Walled)
 	if err != nil {
 		return callResult{}, err
@@ -68,7 +64,7 @@ func (s *service) doRun(ctx context.Context, i int) (callResult, error) {
 		return s.cancelled(ctx, key)
 	}
 	wait := waitFor(input.WaitSeconds)
-	command := runningCommand{Script: input.Command, Device: device.GetName(), DeadlineNs: answer.AtNs + s.maxCommand().Nanoseconds()}
+	command := runningCommand{Script: input.Command, Device: device, DeadlineNs: answer.AtNs + s.maxCommand().Nanoseconds()}
 	if wait == 0 {
 		return callResult{
 			entry:   resultEntry{Text: "started and left running. handle: " + key},

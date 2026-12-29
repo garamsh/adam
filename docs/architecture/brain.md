@@ -207,9 +207,9 @@ The brain reads the file, makes the new content, and sends a write to `files` th
 
 **Rejected.** A step in which a small model picks the tools: one more call and one more place to be wrong. Only one tool, `run`: it works, but an edit then has no digest. A tool for each search and list: commands do it. Letting the model write a program that calls tools: some agents do it to save tokens; it needs a second sandbox.
 
-**When it fails.** A call by name to a tool that the model has not looked up is taken as `call_tool`; when the arguments do not fit, the model gets the tool's description. When a device goes away, the model is told.
+**When it fails.** A call by name to a tool that the model has not looked up is taken as `call_tool`; when the arguments do not fit, the model gets the tool's description. When a device goes away, the model is told. A call to a command or files device that is away waits for it for up to a minute, because a connection that broke is started again in seconds; after that the model is told that it is away.
 
-**Test.** With a fake model: 5, 20 and 200 tools; the start of the request stays the same bytes, also when a tool is looked up, comes or vanishes. With a real model: the tool-server tasks of the comparison with 200 tools beside the needed one.
+**Test.** With a fake model: 5, 20 and 200 tools; the start of the request stays the same bytes, also when a tool is looked up, comes or vanishes; and a call to a device that comes back, that stays away, and that is waited for when a stop comes. With a real model: the tool-server tasks of the comparison with 200 tools beside the needed one.
 
 ## Tool servers
 
