@@ -14,6 +14,8 @@ pub const EDITED_FILE: &str = "edited";
 
 /// How long `run` is told to wait for a command.
 pub const RUN_WAIT_SECONDS: u32 = 2;
+/// How long `wait` is told to wait for it, which is longer than any command of a row goes on.
+pub const WAIT_SECONDS: u32 = 300;
 /// The tasks from this number on have a command that goes on far longer than anything a row times,
 /// so that it ends by a signal and not by itself.
 pub const HELD_FROM: u32 = 1_000_000;
@@ -72,6 +74,27 @@ impl Task {
         )
     }
 
+    /// The command that says what became of the edit of this task: `changed` or `open`.
+    pub fn look_at_edit(&self) -> String {
+        format!(
+            "grep -qx '{}' {EDITED_FILE} && echo changed || echo open",
+            self.edit().1.trim_end()
+        )
+    }
+
+    /// The task whose command, look or edit holds this text.
+    pub fn of(text: &str) -> Option<Task> {
+        let rest = ["running-", "line "]
+            .iter()
+            .find_map(|mark| text.split_once(mark))?
+            .1;
+        let end = rest
+            .find(|one: char| !one.is_ascii_digit())
+            .unwrap_or(rest.len());
+        let number = rest[..end].parse().ok()?;
+        Some(Task { number })
+    }
+
     /// The text the edit of this task looks for, and the text it puts in its place.
     pub fn edit(&self) -> (String, String) {
         (
@@ -111,6 +134,34 @@ mod tests {
     fn output(folder: &Path, command: &str) -> io::Result<String> {
         let out = shell(folder, command)?.output()?.stdout;
         Ok(String::from_utf8_lossy(&out).trim().to_owned())
+    }
+
+    #[test]
+    fn each_text_of_a_task_names_it() {
+        for number in [1, 7, 50, 110, HELD_FROM] {
+            let task = Task { number };
+            for text in [
+                task.command(),
+                task.look(),
+                task.look_at_edit(),
+                task.edit().1,
+            ] {
+                assert_eq!(Task::of(&text), Some(task.clone()), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_look_at_an_edit_tells_whether_it_is_there() -> io::Result<()> {
+        let folder = std::env::temp_dir().join(format!("adam-edit-{}", std::process::id()));
+        fs::create_dir_all(&folder)?;
+        let task = Task { number: 3 };
+
+        fs::write(folder.join(EDITED_FILE), Task::edited_file_before())?;
+        assert_eq!(output(&folder, &task.look_at_edit())?, "open");
+        fs::write(folder.join(EDITED_FILE), Task::edited_file_after())?;
+        assert_eq!(output(&folder, &task.look_at_edit())?, "changed");
+        fs::remove_dir_all(&folder)
     }
 
     #[test]

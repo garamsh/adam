@@ -1,11 +1,13 @@
 //! What the fake model answers. It is a function of the request alone, so that two runs whose
-//! requests are the same get the same answers. It knows nothing of a provider's wire form: the
-//! server that speaks one turns a request into the steps of the current task and a reply back.
+//! requests are the same get the same answers. It knows nothing of a provider's wire form:
+//! `conversation` turns a request into the steps of each task and a reply back.
+
+use serde::{Deserialize, Serialize};
 
 use crate::script::{EDITED_FILE, RUN_WAIT_SECONDS, Task};
 
 /// A tool call the model asks for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Call {
     /// The tool `run`, with the time it waits.
     Run {
@@ -28,7 +30,7 @@ pub enum Call {
 }
 
 /// What came of a call, as the request tells it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Outcome {
     /// It ended, with this output.
     Done(String),
@@ -39,6 +41,8 @@ pub enum Outcome {
     Uncertain,
     /// It was never sent.
     NotRun,
+    /// It ended in another way, which this text tells.
+    Ended(String),
 }
 
 /// The model's answer to a request.
@@ -71,14 +75,26 @@ pub fn reply(task: &Task, steps: &[(Call, Outcome)]) -> Reply {
         new,
     });
     // The command comes first, and the edit after its line is known to be there.
-    let Some((call, outcome)) = steps.last() else {
+    let Some((last, outcome)) = steps.last() else {
         return run(task.command());
     };
+    // What a wait ends with is the end of the command before it.
+    let calls = steps.iter().rev().map(|(call, _)| call);
+    let call = calls
+        .into_iter()
+        .find(|call| **call != Call::Wait)
+        .unwrap_or(last);
     match (call, outcome) {
-        (Call::Edit { .. }, Outcome::Done(_)) => Reply::Say(answer_of(task)),
-        // An edit that ended otherwise is asked for again: the brain looks into the file itself.
-        (Call::Edit { .. }, _) => edit,
         (_, Outcome::StillRunning) => Reply::Call(Call::Wait),
+        (Call::Edit { .. }, Outcome::Done(_)) => Reply::Say(answer_of(task)),
+        (Call::Edit { .. }, Outcome::NotRun) => edit,
+        // The file may hold the change already.
+        (Call::Edit { .. }, _) => run(task.look_at_edit()),
+        (Call::Run { command, .. }, _) if *command == task.look_at_edit() => match outcome {
+            Outcome::Done(output) if output.trim() == "changed" => Reply::Say(answer_of(task)),
+            Outcome::Done(output) if output.trim() == "open" => edit,
+            _ => run(task.look_at_edit()),
+        },
         (Call::Run { command, .. }, Outcome::Done(output)) if *command == task.look() => {
             match output.trim() {
                 "there" => edit,
@@ -89,11 +105,10 @@ pub fn reply(task: &Task, steps: &[(Call, Outcome)]) -> Reply {
             }
         }
         (_, Outcome::Done(_)) => edit,
-        // Also a look that was cut short: looking again does nothing twice.
-        (_, Outcome::Uncertain) => run(task.look()),
         // Never sent, so asking again cannot do it twice.
-        (Call::Run { command, .. }, Outcome::NotRun) => run(command.clone()),
-        (_, Outcome::NotRun) => run(task.look()),
+        (Call::Run { command, .. }, Outcome::NotRun) if *last != Call::Wait => run(command.clone()),
+        // Also a look that was cut short: looking again does nothing twice.
+        _ => run(task.look()),
     }
 }
 
@@ -140,6 +155,40 @@ mod tests {
         let steps = [(ran(TASK.look()), Outcome::Done("absent\n".to_owned()))];
 
         assert_eq!(after(&steps), Reply::Call(ran(TASK.command())));
+    }
+
+    #[test]
+    fn a_wait_ends_as_the_command_before_it() {
+        let begun = (ran(TASK.look()), Outcome::StillRunning);
+        let absent = (Call::Wait, Outcome::Done("absent\n".to_owned()));
+
+        assert_eq!(after(std::slice::from_ref(&begun)), Reply::Call(Call::Wait));
+        assert_eq!(after(&[begun, absent]), Reply::Call(ran(TASK.command())));
+    }
+
+    #[test]
+    fn an_edit_that_failed_is_looked_at_before_it_is_made_again() {
+        let (old, new) = TASK.edit();
+        let edit = Call::Edit {
+            path: EDITED_FILE.to_owned(),
+            old,
+            new,
+        };
+        let failed = (
+            edit.clone(),
+            Outcome::Ended("the file has changed".to_owned()),
+        );
+        let look = |output: &str| (ran(TASK.look_at_edit()), Outcome::Done(output.to_owned()));
+
+        assert_eq!(
+            after(std::slice::from_ref(&failed)),
+            Reply::Call(ran(TASK.look_at_edit()))
+        );
+        assert_eq!(after(&[failed.clone(), look("open\n")]), Reply::Call(edit));
+        assert_eq!(
+            after(&[failed, look("changed\n")]),
+            Reply::Say("done 7".to_owned())
+        );
     }
 
     #[test]

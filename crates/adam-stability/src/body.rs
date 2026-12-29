@@ -28,6 +28,14 @@ use crate::{Error, measure, stop};
 /// The name of the body every test runs.
 const NAME: &str = "stability";
 
+/// The window of the fake model, so small that a run of the whole script needs a summary, and how
+/// long its answer may be.
+const WINDOW: u32 = 7000;
+const ANSWER: u32 = 1000;
+
+/// How many lines of each log a failed test shows.
+const LOG_LINES: usize = 40;
+
 /// A path as a scalar of YAML.
 fn quoted(path: &Path) -> String {
     format!("'{}'", path.display().to_string().replace('\'', "''"))
@@ -41,18 +49,21 @@ fn spec(programs: &Programs, model: &FakeModel) -> String {
          plugins:\n\
          - name: llm\n  \
            program: {{path: {brain}}}\n  \
-           box: {{hosts: ['{address}']}}\n  \
+           box: {{hosts: ['{address}'], private_hosts: ['{address}']}}\n  \
+           settings: {{base_url: 'https://{address}'}}\n  \
            brain:\n    \
              key: model\n    \
              settings:\n      \
                instructions: Do the task.\n      \
-               models: [{{provider: fake, name: fake, window_tokens: 200000, max_answer_tokens: 8000}}]\n\
+               models: [{{provider: anthropic, name: fake, window_tokens: {WINDOW}, max_answer_tokens: {ANSWER}}}]\n\
          - name: desk\n  \
            program: {{path: {sandbox}}}\n  \
            connection:\n    \
              command_box:\n      \
                folders: [{{source: work, target: /work, writable: true}}]\n\
-         routes: [{{connection: desk, brain: llm}}]\n"
+         routes:\n\
+         - {{connection: host, brain: llm, trusted_sources: [person]}}\n\
+         - {{connection: desk, brain: llm}}\n"
     )
 }
 
@@ -182,6 +193,19 @@ impl Body {
                 Err(error) if Instant::now() > end => return Err(error.into()),
                 Err(_) => sleep(Duration::from_millis(50)).await,
             }
+        }
+    }
+
+    /// Prints the end of each log of the body.
+    fn tell_logs(&self) {
+        let logs = fs::read_dir(self.folder().join("logs"));
+        for log in logs.into_iter().flatten().flatten() {
+            let text = fs::read(log.path()).unwrap_or_default();
+            let text = String::from_utf8_lossy(&text);
+            let lines: Vec<&str> = text.lines().collect();
+            let from = lines.len().saturating_sub(LOG_LINES);
+            println!("{}:", log.path().display());
+            lines[from..].iter().for_each(|line| println!("  {line}"));
         }
     }
 
@@ -499,11 +523,11 @@ impl Subject for Body {
     }
 
     fn requests(&mut self) -> Vec<String> {
-        self.model.requests().to_vec()
+        self.model.requests()
     }
 
     fn exchanges(&mut self) -> Vec<(Call, Option<Outcome>)> {
-        self.model.exchanges().to_vec()
+        self.model.exchanges()
     }
 
     fn failed_requests(&mut self) -> usize {
@@ -542,6 +566,8 @@ fn run(programs: &Programs, home: &Path, state: &Path, wrap: &[String]) -> Resul
 
 impl Drop for Body {
     fn drop(&mut self) {
+        // Said when the test fails, since the folder goes.
+        self.tell_logs();
         // Everything below the command line first; the folder goes after it.
         if let Ok(all) = self.processes(Target::LauncherAndBoxes) {
             let _ = self.fault(Fault::Kill, &all);

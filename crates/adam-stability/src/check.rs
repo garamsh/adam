@@ -27,7 +27,7 @@ pub enum Failure {
     SentTwice(String, u32),
     /// An action was sent and no end of it is in the events.
     NoEnd(String),
-    /// The model asked for a call and no later request said what came of it.
+    /// The model asked for a call and no later request said how it ended.
     NotTold(String),
     /// Actions that ran this ended, and the brain was told of fewer.
     EndNotTold(String),
@@ -116,7 +116,9 @@ pub fn judge_ends(events: &Events, exchanges: &[(Call, Option<Outcome>)]) -> Vec
     failures.extend(
         exchanges
             .iter()
-            .filter(|(call, outcome)| outcome.is_none() && !is_held(call))
+            .filter(|(call, outcome)| {
+                matches!(outcome, None | Some(Outcome::StillRunning)) && !is_held(call)
+            })
             .map(|(call, _)| Failure::NotTold(format!("{call:?}"))),
     );
     // The same command is asked for again after some ends, so they are counted by what they run.
@@ -167,7 +169,9 @@ pub fn judge(run: &Run, tasks: &[Task]) -> Vec<Failure> {
             Some(times) => failures.push(Failure::Repeated(task.number, times)),
         }
         let answer = answer_of(task);
-        let times = run.said.iter().filter(|text| **text == answer).count();
+        // One text may answer several inputs, each in a line of its own.
+        let lines = run.said.iter().flat_map(|text| text.lines());
+        let times = lines.filter(|line| **line == answer).count();
         if times != 1 {
             failures.push(Failure::Answers(task.number, times));
         }

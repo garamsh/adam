@@ -40,13 +40,13 @@ pub struct Programs {
     pub brain: PathBuf,
 }
 
-/// The variable of each program, in the order of the fields, and the issue that brings it.
-const PROGRAMS: [(&str, &str, &str); 5] = [
-    ("ADAM_TEST_ADAM", "adam", "#18"),
-    ("ADAM_TEST_CORE", "adam-core", "#3"),
-    ("ADAM_TEST_LAUNCHER", "adam-launcher", "#4"),
-    ("ADAM_TEST_SANDBOX", "adam-sandbox", "#4"),
-    ("ADAM_TEST_BRAIN", "adam-brain-llm", "#5"),
+/// The variable of each program, in the order of the fields.
+const PROGRAMS: [(&str, &str); 5] = [
+    ("ADAM_TEST_ADAM", "adam"),
+    ("ADAM_TEST_CORE", "adam-core"),
+    ("ADAM_TEST_LAUNCHER", "adam-launcher"),
+    ("ADAM_TEST_SANDBOX", "adam-sandbox"),
+    ("ADAM_TEST_BRAIN", "adam-brain-llm"),
 ];
 
 impl Programs {
@@ -58,14 +58,14 @@ impl Programs {
     /// The programs that `path_of` names by their variables, or every one that is not there.
     pub fn from(path_of: impl Fn(&str) -> Option<PathBuf>) -> Result<Programs, Missing> {
         let mut missing = Vec::new();
-        let mut paths = PROGRAMS.map(|(variable, name, issue)| {
+        let mut paths = PROGRAMS.map(|(variable, name)| {
             let path = path_of(variable).filter(|path| path.is_file());
             // A spec takes a path relative to its own folder, which is not where this one was
             // written from.
             let path = path.and_then(|path| std::path::absolute(path).ok());
             if path.is_none() {
                 missing.push(format!(
-                    "the program {name}: {variable} does not name its executable ({issue})"
+                    "the program {name}: {variable} does not name its executable"
                 ));
             }
             path.unwrap_or_default()
@@ -104,7 +104,7 @@ mod tests {
         assert_eq!(missing.len(), PROGRAMS.len());
         assert_eq!(
             missing[1],
-            "the program adam-core: ADAM_TEST_CORE does not name its executable (#3)"
+            "the program adam-core: ADAM_TEST_CORE does not name its executable"
         );
     }
 
@@ -130,7 +130,7 @@ mod tests {
     fn each_variable_gives_its_own_program() {
         let folder = std::env::temp_dir().join(format!("adam-given-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        for (variable, _, _) in PROGRAMS {
+        for (variable, _) in PROGRAMS {
             std::fs::write(folder.join(variable), "").unwrap();
         }
 
@@ -145,6 +145,6 @@ mod tests {
             &given.brain,
         ]
         .map(|path| name_of(path).to_owned());
-        assert_eq!(names, PROGRAMS.map(|(variable, _, _)| variable.to_owned()));
+        assert_eq!(names, PROGRAMS.map(|(variable, _)| variable.to_owned()));
     }
 }

@@ -4,6 +4,7 @@
 
 pub mod body;
 pub mod check;
+pub mod conversation;
 pub mod disk;
 pub mod fake;
 pub mod fault;

@@ -1,6 +1,7 @@
 name: stability
 
-# Started by hand: the stability tests with their full numbers.
+# Started by hand on the commit that is released: the stability tests with their full numbers. The long
+# run, which takes 72 hours, and the rows with a cut network need a machine of our own.
 on:
   workflow_dispatch:
 
@@ -9,6 +10,20 @@ permissions:
 
 jobs:
   stability:
+    strategy:
+      fail-fast: false
+      matrix:
+        row:
+          - restart_no_loss
+          - restart_at_each_write
+          - a_cancel_before_the_start
+          - a_slow_start
+          - no_action_twice
+          - a_plugin_hangs
+          - the_core_hangs
+          - halt
+          - the_models_api_fails
+          - the_disk_is_full
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
@@ -25,5 +40,10 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Run the stability tests
+      - uses: ./.github/actions/boxes
+      - uses: ./.github/actions/authority
+      - name: Run the row
+        env:
+          FULL: 1
+          ROWS: ${{ matrix.row }}
         run: make test-stability

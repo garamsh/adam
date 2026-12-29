@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use adam_contract::body::v1alpha1::event::Data;
 use adam_contract::core::v1alpha1::Outcome;
+use futures_util::StreamExt as _;
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::check::{Run, judge, judge_ends};
@@ -23,6 +24,9 @@ mod broken;
 
 /// How long a body has to get through what it was given.
 const SETTLE: Duration = Duration::from_secs(600);
+
+/// How many bodies at a time are stopped at a write each. Most of such a run is waiting.
+const AT_ONCE: usize = 4;
 
 const TARGETS: [Target; 5] = [
     Target::Brain,
@@ -270,8 +274,10 @@ async fn stop_at<S: Subject>(
     .await?;
     body.disarm(name)?;
     body.fault(Fault::Kill, &stopped)?;
-    // A held command that the stop left open is cancelled, and the script is given to its end.
+    // A held command that the stop left open is cancelled, and the script is given to its end. A
+    // cancel ends the brain's task, so a new input tells it to go on with what it was asked before.
     settle_stir(body).await?;
+    body.queue("go-on").await?;
     idle(body).await?;
     give_script(body).await
 }
@@ -305,13 +311,30 @@ pub async fn restart_at_each_write<S: Subject>(
         return Err(Missing(missing).into());
     }
     // The connection has no writes of its own beside the launcher's and its supervisor's.
-    for (program, point) in all {
-        let mut body = start()?;
-        let tasks = stop_at(&mut body, program, &point).await?;
-        verdict(&mut body, &tasks)
-            .await
-            .map_err(|error| format!("after a stop at {point}: {error}"))?;
-    }
+    let count = all.len();
+    let runs = all.into_iter().map(|(program, point)| {
+        let body = start();
+        async move {
+            let run = async {
+                let mut body = body?;
+                let tasks = stop_at(&mut body, program, &point).await?;
+                verdict(&mut body, &tasks).await
+            };
+            let result: Row = run.await;
+            result.map_err(|error| format!("a stop at {point}: {error}"))
+        }
+    });
+    let failures: Vec<String> = futures_util::stream::iter(runs)
+        .buffer_unordered(AT_ONCE)
+        .filter_map(async |result| result.err())
+        .collect()
+        .await;
+    ensure!(
+        failures.is_empty(),
+        "{} of {count} points failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
     Ok(())
 }
 

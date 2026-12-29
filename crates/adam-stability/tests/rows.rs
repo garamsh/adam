@@ -1,8 +1,8 @@
 //! The rows of docs/architecture/failure.md, "What has to pass", that run on one PC with the PC
 //! sandbox, on a real body. Each test is one row; what it does is in `adam_stability::rows`.
 //!
-//! They are ignored by `cargo test` while the programs of a body are not in the repository; `run.sh`
-//! runs them. One that lacks something fails and names it.
+//! `cargo test` ignores them, since they need programs that are built with stop points; `run.sh`
+//! builds those and runs them. One that lacks something fails and names it.
 
 use std::path::Path;
 
