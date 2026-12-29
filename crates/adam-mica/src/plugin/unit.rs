@@ -32,6 +32,8 @@ use crate::files;
 pub(super) const AWAY_LOOK: Duration = Duration::from_millis(50);
 const COMMAND: &str = "adam.garam.sh/command/v1alpha1";
 const FILES: &str = "adam.garam.sh/files/v1alpha1";
+/// The kinds of its devices.
+pub const KINDS: [&str; 2] = [COMMAND, FILES];
 pub(super) const FIRST_WAIT: Duration = Duration::from_millis(200);
 const LONGEST_WAIT: Duration = Duration::from_secs(5);
 /// How long a halt or a release is waited for before it is answered. The core allows 3 s.

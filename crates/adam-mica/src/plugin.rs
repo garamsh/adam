@@ -39,7 +39,8 @@ pub enum PluginError {
 /// Runs the plugin until the core is lost. Commands go on in the computer after that.
 pub async fn run(inherited: Inherited) -> Result<(), PluginError> {
     let settings = settings::read(&inherited.info)?;
-    let packages = Package::common()?;
+    let mut packages = Package::common()?;
+    packages.retain(|package| unit::KINDS.contains(&package.version.name.as_str()));
     let hello = Hello {
         contract: CONTRACT.to_owned(),
         program: "adam-mica".to_owned(),
