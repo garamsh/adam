@@ -46,14 +46,18 @@ struct Allowed {
 
 impl Allowed {
     /// Reads the answer about a unit of this reach, or says why it may not be here.
-    fn read(reach: Reach, checked: UnitChecked, mut files: Vec<OwnedFd>) -> Result<Self, String> {
+    fn read(reach: Reach, checked: UnitChecked, files: Vec<OwnedFd>) -> Result<Self, String> {
         if !checked.allowed {
             return Err(checked.reason);
         }
         let outside = if reach == Reach::ThisMachine {
-            let lock = files.pop().ok_or(
-                "it acts on this machine outside a box, and the launcher gave no lock for it",
-            )?;
+            let [lock] = <[OwnedFd; 1]>::try_from(files).map_err(|files| {
+                format!(
+                    "it acts on this machine outside a box, and the launcher gave {} locks for it \
+                     where one is due",
+                    files.len()
+                )
+            })?;
             Some(Outside(lock))
         } else {
             None

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -271,6 +272,53 @@ func TestPlugin_ABrainWithAKeyAndAUnitOutsideAreNeverOnOneMachine(t *testing.T) 
 		require.NoError(t, err, "the brain is gone")
 		giveUp(t, lock)
 	}
+}
+
+// awaitWaiting returns when something waits for the lock of the file.
+func awaitWaiting(t *testing.T, path string) {
+	t.Helper()
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	inode := fmt.Sprintf(":%d ", info.Sys().(*syscall.Stat_t).Ino)
+	require.Eventually(t, func() bool {
+		locks, err := os.ReadFile("/proc/locks")
+		return err == nil && slices.ContainsFunc(strings.Split(string(locks), "\n"), func(line string) bool {
+			return strings.Contains(line, "-> FLOCK") && strings.Contains(line, inode)
+		})
+	}, patience, 5*time.Millisecond, "nothing waits for %s", path)
+}
+
+func TestPlugin_AUnitIsCheckedOnlyOnceABrainThatStartsHasItsLock(t *testing.T) {
+	t.Parallel()
+	bodies := filepath.Join(shortFolder(t), "bodies")
+	one := bodyIn(t, folderOfBody(t, bodies, "one"), func(c *launcher.Config) {
+		c.Secrets = map[string][]byte{"model": []byte("the-key")}
+	})
+	two := bodyIn(t, folderOfBody(t, bodies, "two"))
+	// Holds the start of the brain where it has seen no unit and does not have its lock yet.
+	keys, err := os.OpenFile(filepath.Join(bodies, ".machine", "keys"), os.O_CREATE|os.O_RDWR, 0o600)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = keys.Close() })
+	require.NoError(t, unix.Flock(int(keys.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+
+	started := make(chan error, 1)
+	go func() {
+		_, err := one.try("brain", func(s *launcherv1alpha1.StartPlugin) {
+			s.Key, s.Info = "model", &pluginv1alpha1.StartInfo{Role: &pluginv1alpha1.StartInfo_Brain{Brain: &pluginv1alpha1.BrainSettings{}}}
+		})
+		started <- err
+	}()
+	awaitWaiting(t, keys.Name())
+	checked := make(chan error, 1)
+	go func() {
+		_, err := two.CheckUnit(pluginv1alpha1.Reach_REACH_THIS_MACHINE)
+		checked <- err
+	}()
+	awaitWaiting(t, filepath.Join(bodies, ".machine", "guard"))
+
+	giveUp(t, keys)
+	require.NoError(t, <-started)
+	require.ErrorContains(t, <-checked, "holds a key")
 }
 
 // giveUp gives the lock of a unit up as the core does: at once, also when a process that another test is

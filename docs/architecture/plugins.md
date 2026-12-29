@@ -77,9 +77,9 @@ What the core and the launcher say to each other is a protobuf contract of its o
 - **Bodies on one machine** see each other's keys, units, folders and programs by files and locks in `.machine/` in the folder that holds the bodies. The supervisor of a brain with a key holds a lock for as long as the brain lives, also while no launcher runs, and that of every box one on what its start was given. Bodies in different folders do not see each other.
 - **The core holds the lock of a unit that acts outside a box**, for as long as the unit is registered, whether or not a launcher runs. No brain with a key starts on the machine while one is held.
   - The launcher takes the lock for its answer, hands it to the core and keeps no copy. No other process gets it.
-  - A unit is registered only with its lock: a yes that comes without one is a refusal, and a lock that comes for a unit that is not wanted any more is given up. A later answer about a unit brings a new lock, which takes the place of the one before.
+  - A unit is registered only with its lock: a yes that comes with none, or with more than one, is a refusal, and a lock that comes for a unit that is not wanted any more is given up. A later answer about a unit brings a new lock, which takes the place of the one before.
   - The core gives the lock up once the numbers of the unit are dead. When the core ends, however it does, its locks end with it, and the next core registers no unit before the launcher has answered for it. When a brain with a key has started meanwhile, the unit is refused.
-  - The lock says nothing of what such a unit [has started and left running](boxes.md#the-key-of-a-model-api).
+  - The lock says nothing of what such a unit has started and left running. Once the lock is given up, a brain with a key can start by itself [beside that](boxes.md#the-key-of-a-model-api).
 - Of a value that comes by `--key`, one newline at its end is dropped.
 
 ### The launcher in a cluster

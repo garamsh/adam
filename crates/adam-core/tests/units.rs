@@ -23,6 +23,7 @@ use adam_contract::plugin::v1alpha1::{
 use adam_core::host::{Events, Found};
 use adam_core::journal::events::KeptEvents;
 use body::{Body, Launcher, Plug, hello};
+use rustix::fs::{CWD, RenameFlags, renameat_with};
 use tokio::time::timeout;
 use voice_unit::{
     allow, asked, caught_up, check, command_kind, register, registered, registered_as, routed,
@@ -125,6 +126,28 @@ async fn a_unit_outside_a_box_is_refused_when_no_lock_comes_with_the_answer() {
     };
 }
 
+#[tokio::test]
+async fn a_unit_outside_a_box_is_refused_when_two_locks_come_with_the_answer() {
+    let (_body, mut launcher, _brain, mut voice) = running(&routed(0, Reach::InBox)).await;
+    let allowed = launcher_to_core::Message::UnitChecked(UnitChecked {
+        allowed: true,
+        reason: String::new(),
+    });
+    asked_about(&mut launcher, &mut voice).await;
+    let locks = [launcher.lock(), launcher.lock()];
+    launcher.answer_with(launcher.last, allowed, &locks).await;
+    drop(locks);
+    let core_to_plugin::Message::UnitRefused(refused) = voice.told().await else {
+        panic!("expected a refusal");
+    };
+    assert_eq!(refused.refusal(), UnitRefusal::Reach);
+    launcher.freed().await;
+
+    // The control: with one it is registered.
+    registered_as(Reach::ThisMachine, &mut launcher, &mut voice).await;
+    assert!(!launcher.is_free());
+}
+
 /// Sends a registration and takes the question about it, without the launcher's answer.
 async fn asked_about(launcher: &mut Launcher, voice: &mut Plug) {
     voice.say(register(Reach::ThisMachine)).await;
@@ -165,6 +188,26 @@ async fn a_unit_the_launcher_allowed_and_the_core_refuses_keeps_no_lock() {
     };
     assert_eq!(refused.refusal(), UnitRefusal::Kind);
     launcher.freed().await;
+}
+
+#[tokio::test]
+async fn a_unit_whose_new_registration_is_not_on_the_disk_keeps_no_lock() {
+    let (mut body, mut launcher, _brain, mut voice) = running(&routed(0, Reach::InBox)).await;
+    registered_as(Reach::ThisMachine, &mut launcher, &mut voice).await;
+    assert!(!launcher.is_free());
+    // In the place of the room set aside for stops, without which the journal writes no registration.
+    let folder = body.folder.path().join("no-room");
+    std::fs::create_dir(&folder).unwrap();
+    let room = body.folder.path().join("core/reserve-stops");
+    renameat_with(CWD, &folder, CWD, &room, RenameFlags::EXCHANGE).unwrap();
+
+    asked_about(&mut launcher, &mut voice).await;
+    let id = launcher.last;
+    allow(&mut launcher, id, Reach::ThisMachine).await;
+    assert_eq!(launcher.end().await.plugin, "voice");
+    launcher.freed().await;
+    let ended = body.core.as_mut().unwrap().try_wait().unwrap();
+    assert!(ended.is_none(), "the core runs");
 }
 
 #[tokio::test]
