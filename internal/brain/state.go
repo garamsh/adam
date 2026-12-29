@@ -334,6 +334,10 @@ func (s *state) applyNote(note noteEntry) {
 		s.Stopped = false
 	}
 	if s.Task != nil {
+		if note.Input != 0 {
+			// The model has something new to go by, and an input ends a wait early.
+			s.Task.Last, s.Task.Same, s.Task.Warned = "", 0, false
+		}
 		if note.Said != "" {
 			s.Task.Said = append(s.Task.Said, note.Said)
 		}
