@@ -9,18 +9,20 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-rustix = { version = "1.1", features = ["fs", "process"] }
 adam-contract = { version = "0.0.0", path = "../adam-contract" }
-tokio = { version = "1.53", features = ["macros", "net", "rt-multi-thread", "time"] }
+bytes = "1.12.2"
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", features = ["http1", "server"] }
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem", "x509-parser"] }
+rustix = { version = "1.1", features = ["fs", "process"] }
+prost = "0.14.6"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.53", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 tonic = "0.14.11"
 
 [dev-dependencies]
 tokio = { version = "1.53", features = ["test-util"] }
-
-[features]
-# The rows of S2, which need a MICA computer and are run by hand.
-mica = []
-
-[[test]]
-name = "cut"
-required-features = ["mica"]

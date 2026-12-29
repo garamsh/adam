@@ -38,6 +38,10 @@ pub fn checks() -> Vec<Check> {
             unknown_field,
         ),
         Check::new(
+            "a spec with a checker or an approval is refused by its name",
+            later_parts,
+        ),
+        Check::new(
             "a spec that would open the body's folder is refused",
             body_folder,
         ),
@@ -171,6 +175,28 @@ async fn unknown_field(subject: Subject) -> Outcome {
     // The field 1000 with the number 1.
     spec.extend([0xc0, 0x3e, 0x01]);
     is_invalid(place.configure(spec, 0).await, "1000")?;
+    ensure(
+        place.status().await?.revision == 0,
+        "the spec is in force all the same",
+    )
+}
+
+async fn later_parts(subject: Subject) -> Outcome {
+    let place = Place::bare(subject).await?;
+    let mut checked = place.spec()?;
+    let mut approved = checked.clone();
+    let (Some(first), Some(second)) = (checked.routes.first_mut(), approved.routes.first_mut())
+    else {
+        return Err(Failure("the spec of the check has no route".to_owned()));
+    };
+    first.checkers.push("rules".to_owned());
+    second.approval = true;
+    for (spec, named) in [
+        (checked, "routes[0].checkers"),
+        (approved, "routes[0].approval"),
+    ] {
+        is_invalid(place.configure(spec.encode_to_vec(), 0).await, named)?;
+    }
     ensure(
         place.status().await?.revision == 0,
         "the spec is in force all the same",

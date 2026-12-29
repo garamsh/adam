@@ -301,6 +301,10 @@ fn the_core_suite_notices_a_broken_core() {
             "a spec with a field that the core does not know is refused",
         ),
         (
+            "takes-later-parts",
+            "a spec with a checker or an approval is refused by its name",
+        ),
+        (
             "takes-any-digest",
             "a kind with another digest than its package is refused",
         ),

@@ -91,6 +91,20 @@ fn on_a_small_filesystem() {
     let filler = folder.join("filler");
     fill(&filler);
 
+    // Something new is refused while all the room set aside is still there, and the journal says so.
+    assert!(!journal.disk_full());
+    assert!(is_full(journal.host_said(
+        "llm",
+        "first",
+        &[b'x'; 1 << 20],
+        &HostSaid::default(),
+        1
+    )));
+    assert!(body.join("reserve").exists() && body.join("reserve-stops").exists());
+    assert!(journal.disk_full());
+    journal.take_room_again().unwrap();
+    assert!(journal.disk_full());
+
     // Ends until no more fit.
     let large = End {
         outcome: Outcome::Done.into(),

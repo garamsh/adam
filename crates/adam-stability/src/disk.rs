@@ -6,8 +6,8 @@ use std::path::Path;
 
 use rustix::fs::{Mode, OFlags};
 
-/// The size of the disk the body's folder is on.
-pub const SIZE: u64 = 64 << 20;
+/// The size of the disk the body's folder is on. The launcher keeps the programs of the plugins there.
+pub const SIZE: u64 = 512 << 20;
 
 const TMPFS_MAGIC: u64 = 0x0102_1994;
 
