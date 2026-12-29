@@ -18,7 +18,7 @@ jobs:
       max-parallel: 6
       matrix:
         row:
-          - a_plugin_hangs
+          - the_tool_server_connection_dies_and_hangs
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
