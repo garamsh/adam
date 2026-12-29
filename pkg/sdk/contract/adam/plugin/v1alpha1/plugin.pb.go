@@ -189,7 +189,8 @@ const (
 	UnitRefusal_UNIT_REFUSAL_NAME UnitRefusal = 1
 	// A kind that is not known, or whose digest is not that of the package of its version.
 	UnitRefusal_UNIT_REFUSAL_KIND UnitRefusal = 2
-	// Values that the kind's message cannot hold.
+	// Values that the kind's message cannot hold, or a DeviceLimits.max_ahead that does not fit its
+	// actions.
 	UnitRefusal_UNIT_REFUSAL_VALUES UnitRefusal = 3
 	// It acts on this machine outside a box, and a brain here holds a key.
 	UnitRefusal_UNIT_REFUSAL_REACH UnitRefusal = 4

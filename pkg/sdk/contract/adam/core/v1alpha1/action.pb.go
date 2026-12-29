@@ -293,8 +293,10 @@ type End struct {
 	// When it ended, as far as the reporter knows.
 	EndedNs int64 `protobuf:"varint,5,opt,name=ended_ns,json=endedNs,proto3" json:"ended_ns,omitempty"`
 	// Of an output that flows: how much of it was applied, counted from its start in the kind's unit.
-	// In every such end that a connection reports, 0 when nothing was. In one the core writes, the last
-	// position it was told, and not set when it was told none. Never set for another action.
+	// In every such end that a connection reports, 0 when nothing was. One that refused the opening
+	// without knowing its kind, for a dead number or another run of the core, may leave it out, and the
+	// core sets the last position it was told, or 0. In an end that the core writes, the last position it
+	// was told, and not set when it was told none. Never set for another action.
 	Position      *uint64 `protobuf:"varint,6,opt,name=position,proto3,oneof" json:"position,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

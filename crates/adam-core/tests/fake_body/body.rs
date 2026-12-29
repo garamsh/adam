@@ -15,7 +15,7 @@ use adam_contract::launcher::v1alpha1::{
     core_to_launcher, launcher_to_core,
 };
 use adam_contract::plugin::v1alpha1::{
-    CoreToPlugin, HaltToCore, HaltToPlugin, Hello, PluginToCore, Release, Role, Welcome,
+    CoreToPlugin, CutOff, HaltToCore, HaltToPlugin, Hello, PluginToCore, Release, Role, Welcome,
     core_to_plugin, halt_to_core, halt_to_plugin, plugin_to_core,
 };
 use adam_core::journal::{Journal, Options};
@@ -309,6 +309,14 @@ impl Plug {
             panic!("expected a release");
         };
         release
+    }
+
+    pub async fn cut_off(&mut self) -> CutOff {
+        let received = timeout(WITHIN, self.halt.1.receive()).await.unwrap();
+        let Some(halt_to_plugin::Message::CutOff(cut)) = received.unwrap().unwrap().message else {
+            panic!("expected a cut");
+        };
+        cut
     }
 
     pub async fn say_on_halt(&mut self, message: halt_to_core::Message) {

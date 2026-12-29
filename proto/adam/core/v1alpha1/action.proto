@@ -43,8 +43,10 @@ message End {
   // When it ended, as far as the reporter knows.
   int64 ended_ns = 5;
   // Of an output that flows: how much of it was applied, counted from its start in the kind's unit.
-  // In every such end that a connection reports, 0 when nothing was. In one the core writes, the last
-  // position it was told, and not set when it was told none. Never set for another action.
+  // In every such end that a connection reports, 0 when nothing was. One that refused the opening
+  // without knowing its kind, for a dead number or another run of the core, may leave it out, and the
+  // core sets the last position it was told, or 0. In an end that the core writes, the last position it
+  // was told, and not set when it was told none. Never set for another action.
   optional uint64 position = 6;
 }
 

@@ -10,10 +10,10 @@ mod body;
 mod voice_unit;
 
 use adam_contract::body::v1alpha1::{
-    GetStatusRequest, Route, Spec, body_service_client::BodyServiceClient, event::Data,
+    GetStatusRequest, KindPackage, Route, Spec, body_service_client::BodyServiceClient, event::Data,
 };
 use adam_contract::core::v1alpha1::{
-    ActionContent, BrainActivity, End, EndReason, Outcome, UnconfirmedStop,
+    ActionContent, BrainActivity, DeviceLimits, End, EndReason, Outcome, Piece, UnconfirmedStop,
 };
 use adam_contract::files::v1alpha1::Values as FilesValues;
 use adam_contract::kind::Package;
@@ -21,7 +21,7 @@ use adam_contract::launcher::v1alpha1::core_to_launcher;
 use adam_contract::plugin::v1alpha1::{
     ActionReport, ActionsForgotten, AskAction, AskOpen, BrainReport, CancelAction, DeviceOffer,
     HaltDone, NotStarted, OpenAnswer, OutputPiece, Reach, Refusal, RequestHalt, Role, Running,
-    SendAction, StatePart, StateWrite, UnitReach, Unknown, WithdrawUnit, action_report,
+    SendAction, SendPiece, StatePart, StateWrite, UnitReach, Unknown, WithdrawUnit, action_report,
     action_state, core_to_plugin, halt_to_core, input, late_answer, open_answer, plugin_to_core,
     state_write,
 };
@@ -650,6 +650,88 @@ async fn a_stop_is_sent_once_the_unit_is_reached_again() {
     run.state().await;
     run.voice.say(reach(true)).await;
     assert!(!run.stop(&key).await);
+}
+
+/// The kind whose `follow` takes pieces.
+const ARM: &[u8] = include_bytes!("../../../pkg/sdk/receive/testdata/arm.binpb");
+
+#[tokio::test]
+async fn a_cut_overtakes_the_pieces_that_a_slow_connection_has_not_read() {
+    const PIECES: u64 = 40;
+    let arm = Package::parse(ARM).unwrap().version;
+    let mut spec = routed(0, Reach::InBox);
+    spec.kinds.push(KindPackage {
+        package: Bytes::from_static(ARM),
+    });
+    let mut run = start(&spec).await;
+    let plugin_to_core::Message::RegisterUnit(mut register) = with_files() else {
+        panic!("not a registration");
+    };
+    register.devices = vec![DeviceOffer {
+        name: "voice.arm".to_owned(),
+        kind: Some(arm),
+        limits: Some(DeviceLimits {
+            max_ahead: PIECES,
+            ..DeviceLimits::default()
+        }),
+        ..DeviceOffer::default()
+    }];
+    run.voice
+        .say(plugin_to_core::Message::RegisterUnit(register))
+        .await;
+    check(&mut run.launcher, true).await;
+    let core_to_plugin::Message::UnitRegistered(registered) = run.voice.told().await else {
+        panic!("expected a registration");
+    };
+    (run.number, run.epoch) = (registered.device_numbers[0], registered.epoch);
+    let ask = run.voice.told().await;
+    assert!(matches!(ask, core_to_plugin::Message::AskOpen(_)));
+
+    let follow = SendAction {
+        content: ActionContent {
+            device: "voice.arm".to_owned(),
+            r#type: "follow".to_owned(),
+            ..ActionContent::default()
+        }
+        .encode_to_vec()
+        .into(),
+        ..run.command("one")
+    };
+    let key = follow.repeat_key.clone();
+    run.brain_says(plugin_to_core::Message::SendAction(follow))
+        .await;
+    for position in 0..PIECES {
+        let piece = Piece {
+            position,
+            next_position: position + 1,
+            data: vec![0; 1 << 20].into(),
+            last: false,
+        };
+        run.brain_says(plugin_to_core::Message::SendPiece(SendPiece {
+            repeat_key: key.clone(),
+            piece: Some(piece),
+        }))
+        .await;
+    }
+    let cancel = CancelAction {
+        repeat_key: key.clone(),
+    };
+    run.brain_says(plugin_to_core::Message::CancelAction(cancel))
+        .await;
+    // The connection has read none of the pieces when it hears of the cut.
+    let cut = run.voice.cut_off().await;
+    assert_eq!((cut.repeat_key.as_str(), cut.sending), (key.as_str(), 1));
+
+    let mut read = 0;
+    loop {
+        match run.voice.told().await {
+            core_to_plugin::Message::Act(_) => {}
+            core_to_plugin::Message::TakePiece(_) => read += 1,
+            core_to_plugin::Message::CancelSending(_) => break,
+            other => panic!("not expected: {other:?}"),
+        }
+    }
+    assert!(read < PIECES / 2, "{read} pieces came after the cut");
 }
 
 #[tokio::test]
