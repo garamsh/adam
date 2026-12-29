@@ -846,7 +846,8 @@ async fn answers_halt(subject: Subject) -> Outcome {
     let core = Core::new(subject).await?;
     core.played
         .tell_halt(halt_to_plugin::Message::Halt(Halt { epoch: 2 }));
-    core.played.halt_done(2).await
+    core.played.halt_done(2).await?;
+    Ok(())
 }
 
 fn holds_bytes(all: &[u8], part: &str) -> bool {

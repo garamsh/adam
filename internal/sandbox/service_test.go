@@ -38,7 +38,7 @@ type core struct {
 	mu     sync.Mutex
 	mail   []*pluginv1alpha1.PluginToCore
 	units  []*pluginv1alpha1.RegisterUnit
-	halts  []uint64
+	halts  []*pluginv1alpha1.HaltDone
 }
 
 func (c *core) Next(ctx context.Context) (*plugin.Event, error) {
@@ -64,10 +64,10 @@ func (c *core) Register(unit *pluginv1alpha1.RegisterUnit) error {
 	return nil
 }
 
-func (c *core) HaltDone(epoch uint64) error {
+func (c *core) HaltDone(epoch uint64, unconfirmed ...*corev1alpha1.UnconfirmedStop) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.halts = append(c.halts, epoch)
+	c.halts = append(c.halts, &pluginv1alpha1.HaltDone{Epoch: epoch, Unconfirmed: unconfirmed})
 	return nil
 }
 
@@ -93,6 +93,8 @@ type launcher struct {
 	loses int
 	// holds keeps every box waiting for its start.
 	holds bool
+	// deaf has the commands take no notice of a signal.
+	deaf bool
 }
 
 func (l *launcher) turn(up bool) {
@@ -213,7 +215,7 @@ func (l *launcher) answer(r *launcherv1alpha1.SandboxToLauncher) (answer *launch
 		if s.GetWhy() != "" {
 			state = settle(s.GetName(), launcherv1alpha1.NotStartedCause_NOT_STARTED_CAUSE_CANCELLED, s.GetWhy())
 		}
-		if state.GetRunning() != nil && s.GetWhy() != "" {
+		if state.GetRunning() != nil && s.GetWhy() != "" && !l.deaf {
 			state = l.ended(state, 15, s.GetWhy())
 		}
 		return stateOf(state)
@@ -348,13 +350,22 @@ func (b *bench) last(key string) *corev1alpha1.End {
 	return end
 }
 
-func (b *bench) halted(epoch uint64) {
+// halted waits for the answer to a halt or a release and returns the commands that it names.
+func (b *bench) halted(epoch uint64) []string {
 	b.Helper()
+	var named []string
 	require.Eventually(b, func() bool {
 		b.core.mu.Lock()
 		defer b.core.mu.Unlock()
-		return len(b.core.halts) > 0 && b.core.halts[len(b.core.halts)-1] == epoch
+		if len(b.core.halts) == 0 || b.core.halts[len(b.core.halts)-1].GetEpoch() != epoch {
+			return false
+		}
+		for _, stop := range b.core.halts[len(b.core.halts)-1].GetUnconfirmed() {
+			named = append(named, stop.GetRepeatKey())
+		}
+		return true
 	}, patience, time.Millisecond, "a HaltDone")
+	return named
 }
 
 func (b *bench) running(key string) {
@@ -500,6 +511,26 @@ func TestService_AHaltReachesWhatThisProcessDoesNotKnow(t *testing.T) {
 	assert.Contains(t, requests, "signal a.1 15 halt")
 	assert.NotContains(t, strings.Join(requests, "\n"), "over.1")
 	assert.Equal(t, corev1alpha1.EndReason_END_REASON_HALT, b.last("a").GetReason())
+}
+
+func TestService_AHaltNamesWhatHasNotEnded(t *testing.T) {
+	b := newBench(t, func(l *launcher) { l.deaf = true })
+	b.registered(1)
+	b.start("b")
+	b.start("a")
+	b.running("a")
+	b.running("b")
+	b.core.events <- &plugin.Event{Halt: &pluginv1alpha1.Halt{Epoch: 5}}
+	assert.Equal(t, []string{"a", "b"}, b.halted(5))
+
+	b.launcher.finish("a.1")
+	b.last("a")
+	b.launcher.turn(false)
+	b.core.events <- &plugin.Event{Halt: &pluginv1alpha1.Halt{Epoch: 6}}
+	assert.Equal(t, []string{"b"}, b.halted(6), "also while the launcher is away")
+
+	b.core.events <- &plugin.Event{Release: &pluginv1alpha1.Release{Epoch: 7}}
+	assert.Empty(t, b.halted(7), "a release lets a command run")
 }
 
 func TestService_ACancelOfWhatIsNotKnownDoesNothing(t *testing.T) {

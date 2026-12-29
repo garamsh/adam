@@ -122,8 +122,7 @@ func Serve(ctx context.Context, core Core, unit Unit, service Service, logger *s
 		}
 		switch {
 		case event.Halt != nil:
-			c.halt()
-			err = core.HaltDone(event.Halt.GetEpoch())
+			err = core.HaltDone(event.Halt.GetEpoch(), c.halt()...)
 		case event.Release != nil:
 			// A call that runs goes on. One that was sent before the release is not started, which
 			// the SDK sees to.
@@ -308,15 +307,18 @@ func (c *connection) report(key sending, end *corev1alpha1.End) {
 	c.queue("", func() error { return c.core.Report(report) })
 }
 
-// halt breaks off all calls. Their ends are reported by the calls themselves.
-func (c *connection) halt() {
+// halt breaks off all calls and names them. Their ends are reported by the calls themselves.
+func (c *connection) halt() []*corev1alpha1.UnconfirmedStop {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, kept := range c.sendings {
+	var broken []*corev1alpha1.UnconfirmedStop
+	for key, kept := range c.sendings {
 		if kept.end == nil {
 			kept.cancel(ErrHalted)
+			broken = append(broken, &corev1alpha1.UnconfirmedStop{RepeatKey: key.key, Reason: "the server was told to cancel the call"})
 		}
 	}
+	return broken
 }
 
 // message does what a message other than an action asks.
