@@ -485,6 +485,18 @@ fn the_core_suite_notices_a_broken_core() {
             "takes-any-limit",
             "a limit that does not fit the kind is refused",
         ),
+        (
+            "attaches-anything",
+            "a host attaches only a connection of the spec",
+        ),
+        (
+            "keeps-the-old-attachment",
+            "a newer attachment takes the place of the older",
+        ),
+        (
+            "halts-for-anyone",
+            "a host halts by its own call and not by a device",
+        ),
     ] {
         CORE.notices(fault, check);
     }

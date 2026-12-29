@@ -11,6 +11,7 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
+pub mod attach;
 pub mod bench;
 pub mod body;
 pub mod brain;

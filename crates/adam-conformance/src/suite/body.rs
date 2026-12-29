@@ -79,8 +79,16 @@ impl Side {
     pub fn new(start: &StartPlugin, files: Vec<OwnedFd>) -> Result<Self, Failure> {
         let [main, halt] = <[OwnedFd; 2]>::try_from(files)
             .map_err(|_| Failure("StartPlugin came without two sockets".to_owned()))?;
-        let main = std::os::unix::net::UnixStream::from(main);
-        let halt = std::os::unix::net::UnixStream::from(halt);
+        Self::on(&start.plugin, &start.instance, main.into(), halt.into())
+    }
+
+    /// Plays a connection on these sockets.
+    pub fn on(
+        name: &str,
+        instance: &str,
+        main: std::os::unix::net::UnixStream,
+        halt: std::os::unix::net::UnixStream,
+    ) -> Result<Self, Failure> {
         main.set_nonblocking(true)?;
         halt.set_nonblocking(true)?;
         let sockets = Arc::new([main.try_clone()?, halt.try_clone()?]);
@@ -105,8 +113,8 @@ impl Side {
             }
         });
         let side = Self {
-            name: start.plugin.clone(),
-            instance: start.instance.clone(),
+            name: name.to_owned(),
+            instance: instance.to_owned(),
             mail: Mail::default(),
             halts: Mail::default(),
             out,
@@ -317,6 +325,23 @@ impl Mind {
                     .find(|device| device.name == name && device.reachable)
                     .cloned(),
                 _ => None,
+            })
+            .await
+    }
+
+    /// The device that has the name of this one after it.
+    pub async fn device_after(&self, before: &Device) -> Result<Device, Failure> {
+        self.side
+            .hears(&format!("another {}", before.name), |message| {
+                let FromCore::DeviceList(list) = message else {
+                    return None;
+                };
+                let mut devices = list.devices.iter();
+                devices
+                    .find(|now| {
+                        now.name == before.name && now.number > before.number && now.reachable
+                    })
+                    .cloned()
             })
             .await
     }
@@ -773,6 +798,23 @@ impl Place {
                 self.status().await?
             ))),
         }
+    }
+
+    /// Waits until this device cannot be reached.
+    pub async fn gone(&self, name: &str) -> Outcome {
+        let waited = tokio::time::timeout(crate::suite::mail::SOON, async {
+            loop {
+                let units = self.status().await?.units;
+                let mut devices = units.iter().flat_map(|unit| &unit.devices);
+                if !devices.any(|device| device.name == name && device.reachable) {
+                    return Ok(());
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        });
+        waited
+            .await
+            .map_err(|_| Failure(format!("{name} is still there")))?
     }
 
     /// A start of this plugin.
