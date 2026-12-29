@@ -1821,10 +1821,11 @@ func (x *Halt) GetEpoch() uint64 {
 	return 0
 }
 
-// Core, on the halt socket: the brain that held these devices is gone. They have this epoch now and
-// go neutral as their kind says. An Act for them with an older epoch that has not started is dropped
-// and reported as NotStarted, not as cancelled: the brain still wants it, and sends it again when it
-// is back. What runs goes on where the kind says so. Answered by HaltDone.
+// Core, on the halt socket: the brain that held these devices is gone, or a new spec gave them to
+// another one. They have this epoch now and go neutral as their kind says. An Act for them with an
+// older epoch that has not started is dropped and reported as NotStarted, not as cancelled: the brain
+// still wants it, and sends it again when it is back. What runs goes on where the kind says so.
+// Answered by HaltDone. Another brain can use the devices only after that answer.
 type Release struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Numbers of the devices.
@@ -4023,7 +4024,8 @@ func (x *BodyState) GetHalted() bool {
 }
 
 // Core, at the start and with each change: all devices of the brain's routes whose kind it can use.
-// The one before it no longer holds. A number that is missing is dead.
+// The one before it no longer holds. A number that is missing is dead for this brain. With it come
+// the last events of the state streams of the devices that are new in it.
 type DeviceList struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The devices.

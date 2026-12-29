@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use adam_contract::body::v1alpha1::{Route, Spec, plugin};
+use adam_contract::body::v1alpha1::{Route, Seat, Spec, plugin};
 use adam_contract::core::v1alpha1::{Box as Contents, Program};
 use adam_contract::kind::Package;
 use adam_contract::plugin::v1alpha1::{ConnectionSettings, Reach, Role, StartInfo, start_info};
@@ -47,10 +47,19 @@ pub(super) struct HostRoute {
     pub trusted_sources: Vec<String>,
 }
 
+/// The brain that a route leads to, by its name or by its seat.
+fn brain_of(route: &Route, seats: &[Seat]) -> String {
+    if route.seat.is_empty() {
+        return route.brain.clone();
+    }
+    let seat = seats.iter().find(|seat| seat.name == route.seat);
+    seat.map(|seat| seat.brain.clone()).unwrap_or_default()
+}
+
 /// A connection on its route.
-fn way(route: &Route, away_limit_ms: u64, reach: Reach) -> Connection {
+fn way(route: &Route, seats: &[Seat], away_limit_ms: u64, reach: Reach) -> Connection {
     Connection {
-        brain: route.brain.clone(),
+        brain: brain_of(route, seats),
         away_limit_ms,
         reach: (reach != Reach::Unspecified).then_some(reach),
     }
@@ -69,7 +78,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
     let mut routes = BTreeMap::new();
     let host = spec.routes.iter().find(|route| route.connection == "host");
     let host = host.map(|route| HostRoute {
-        brain: route.brain.clone(),
+        brain: brain_of(route, &spec.seats),
         trusted_sources: route.trusted_sources.clone(),
     });
     let mut trusted = BTreeMap::new();
@@ -90,7 +99,10 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
                     .find(|route| route.connection == plugin.name);
                 if let Some(route) = route {
                     let (away_limit_ms, reach) = (connection.away_limit_ms, connection.reach());
-                    routes.insert(plugin.name.clone(), way(route, away_limit_ms, reach));
+                    routes.insert(
+                        plugin.name.clone(),
+                        way(route, &spec.seats, away_limit_ms, reach),
+                    );
                 }
                 let info = start_info::Role::Connection(ConnectionSettings {
                     more_kinds: more_kinds.clone(),
@@ -134,7 +146,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
             .iter()
             .find(|route| route.connection == held.name);
         if let Some(route) = route {
-            let way = way(route, held.away_limit_ms, held.reach());
+            let way = way(route, &spec.seats, held.away_limit_ms, held.reach());
             routes.insert(held.name.clone(), way);
         }
         let streams = held.trusted_streams.into_iter().collect();
@@ -171,7 +183,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
 
 #[cfg(test)]
 mod tests {
-    use adam_contract::body::v1alpha1::{Brain, Plugin};
+    use adam_contract::body::v1alpha1::{Brain, HostConnection, Plugin};
 
     use super::*;
 
@@ -186,6 +198,31 @@ mod tests {
             ..Spec::default()
         }
         .encode_to_vec()
+    }
+
+    #[test]
+    fn a_route_to_a_seat_leads_to_the_brain_that_has_it() {
+        let to = |connection: &str, seat: &str| Route {
+            connection: connection.to_owned(),
+            seat: seat.to_owned(),
+            ..Route::default()
+        };
+        let seat = |name: &str, brain: &str| Seat {
+            name: name.to_owned(),
+            brain: brain.to_owned(),
+        };
+        let spec = Spec {
+            host_connections: vec![HostConnection {
+                name: "call".to_owned(),
+                ..HostConnection::default()
+            }],
+            seats: vec![seat("fast", "live"), seat("deep", "slow")],
+            routes: vec![to("call", "fast"), to("host", "deep")],
+            ..Spec::decode(brains(&["live", "slow"]).as_slice()).unwrap()
+        };
+        let read = parse(&spec.encode_to_vec()).unwrap();
+        assert_eq!(read.routes["call"].brain, "live");
+        assert_eq!(read.host.unwrap().brain, "slow");
     }
 
     #[test]

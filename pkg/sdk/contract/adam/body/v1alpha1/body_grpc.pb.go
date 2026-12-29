@@ -65,7 +65,8 @@ type BodyServiceClient interface {
 	GetInfo(ctx context.Context, in *GetInfoRequest, opts ...grpc.CallOption) (*GetInfoResponse, error)
 	// Gives the body its spec, the first time or a new one. Answered when the spec is on the disk; the
 	// core then starts, ends and starts again the plugins that changed, and the caller sees it in the
-	// status. A core that starts again uses the spec it has. The same spec again changes nothing. What
+	// status. A connection whose brain alone changed is handed over and not started again (Route). A
+	// core that starts again uses the spec it has. The same spec again changes nothing. What
 	// the core can see to be wrong it refuses, a folder that would open the body's own to a box among it
 	// (adam.core.v1alpha1.Folder).
 	// Right: configure.
@@ -254,7 +255,8 @@ type BodyServiceServer interface {
 	GetInfo(context.Context, *GetInfoRequest) (*GetInfoResponse, error)
 	// Gives the body its spec, the first time or a new one. Answered when the spec is on the disk; the
 	// core then starts, ends and starts again the plugins that changed, and the caller sees it in the
-	// status. A core that starts again uses the spec it has. The same spec again changes nothing. What
+	// status. A connection whose brain alone changed is handed over and not started again (Route). A
+	// core that starts again uses the spec it has. The same spec again changes nothing. What
 	// the core can see to be wrong it refuses, a folder that would open the body's own to a box among it
 	// (adam.core.v1alpha1.Folder).
 	// Right: configure.

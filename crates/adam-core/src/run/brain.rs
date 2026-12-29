@@ -11,6 +11,7 @@ use bytes::{Bytes, BytesMut};
 use std::collections::BTreeSet;
 
 use super::session::Session;
+use super::streams::key_of;
 use super::{Core, to_plugin};
 use crate::journal::actions::Ending;
 use crate::journal::brains;
@@ -164,7 +165,8 @@ impl Core {
         self.tell_brain(name, core_to_plugin::Message::CaughtUp(CaughtUp {}));
     }
 
-    /// Sends each brain its devices, where they changed.
+    /// Sends each brain its devices, where they changed, with the last events of the state streams of
+    /// those that are new to it.
     pub(super) fn send_devices(&mut self) {
         for name in self.started_brains() {
             let Some(slot) = self.plugins.get_mut(&name) else {
@@ -174,9 +176,22 @@ impl Core {
             if devices == slot.brain.devices {
                 continue;
             }
+            let had: BTreeSet<u64> = slot.brain.devices.iter().map(|held| held.number).collect();
             slot.brain.devices = devices.clone();
+            let new = devices.iter().map(|device| device.number);
+            let new = new.filter(|number| !had.contains(number)).collect();
             let list = DeviceList { devices };
             self.tell_brain(&name, core_to_plugin::Message::DeviceList(list));
+            for event in self.latest_of(&new) {
+                if let Some(session) = self.caught_up_session(&name) {
+                    // A newer event of the stream takes the place of this one.
+                    let class = Class::State(key_of(&event));
+                    session.send(
+                        class,
+                        to_plugin(core_to_plugin::Message::StreamEvent(event)),
+                    );
+                }
+            }
         }
     }
 
