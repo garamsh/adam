@@ -14,8 +14,8 @@ use adam_contract::core::v1alpha1::{
 use adam_contract::launcher::v1alpha1::core_to_launcher::Request;
 use adam_contract::plugin::v1alpha1::{
     AskAction, CancelAction, DeviceOffer, Hello, PluginToCore, Reach, Refusal, RegisterUnit, Role,
-    UnitRefusal, action_report::Report, action_state::State, core_to_plugin::Message as FromCore,
-    open_answer::Answer, plugin_to_core::Message as ToCore,
+    UnitRefusal, WithdrawUnit, action_report::Report, action_state::State,
+    core_to_plugin::Message as FromCore, open_answer::Answer, plugin_to_core::Message as ToCore,
 };
 use adam_contract::text::v1alpha1::{Attachment, Heard, Say};
 use adam_sdk::session::CONTRACT;
@@ -26,6 +26,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use tonic::Code;
 
+use crate::outside;
 use crate::suite::body::{BRAIN, COMMAND, DESK, Mind, Place, Side};
 use crate::suite::mail::SOON;
 use crate::suite::{Check, Failure, Outcome as Checked, Subject, ensure};
@@ -47,6 +48,14 @@ pub fn checks() -> Vec<Check> {
         Check::new(
             "a unit that the launcher does not allow any more is taken out",
             taken_out,
+        ),
+        Check::new(
+            "a unit outside a box is refused when the launcher gives no lock for it",
+            needs_lock,
+        ),
+        Check::new(
+            "a unit outside a box has its lock for as long as it is registered",
+            has_lock,
         ),
         Check::new("a plugin runs when it was welcomed, and not before", runs),
         Check::new(
@@ -642,6 +651,44 @@ async fn taken_out(subject: Subject) -> Checked {
         answer == Err(Refusal::Gone),
         format!("the action: {}", answered(answer)),
     )
+}
+
+async fn needs_lock(subject: Subject) -> Checked {
+    let place = Place::new(subject).await?;
+    *place.lends.lock().unwrap_or_else(PoisonError::into_inner) = false;
+    let desk = place.side(DESK).await?;
+    desk.greet(Role::Connection, all_kinds(&place)).await?;
+    // The control: one in a box needs none.
+    for (reach, allowed) in [(Reach::InBox, true), (Reach::ThisMachine, false)] {
+        let unit = unit_of(place.command(), MARK.to_owned(), reach);
+        desk.tell(ToCore::RegisterUnit(unit));
+        let answer = desk.registered().await?;
+        ensure(
+            answer.is_ok() == allowed,
+            format!("{reach:?}: {}", registered(answer)),
+        )?;
+    }
+    Ok(())
+}
+
+async fn has_lock(subject: Subject) -> Checked {
+    let place = Place::new(subject).await?;
+    let (desk, _mind, _device) = wide(&place).await?;
+    let lock = place.outside();
+    ensure(!outside::is_free(&lock)?, "the core did not keep the lock")?;
+    desk.tell(ToCore::WithdrawUnit(WithdrawUnit {
+        unit: DESK.to_owned(),
+        reason: String::new(),
+    }));
+    let given_up = tokio::time::timeout(SOON, async {
+        while !outside::is_free(&lock)? {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        Ok::<_, Failure>(())
+    });
+    given_up
+        .await
+        .map_err(|_| Failure("the core keeps the lock of a unit that is gone".to_owned()))?
 }
 
 async fn runs(subject: Subject) -> Checked {

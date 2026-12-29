@@ -20,6 +20,7 @@ mod units;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::DirBuilder;
 use std::io;
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 use std::pin::pin;
@@ -97,7 +98,7 @@ enum Event {
     },
     LauncherUp(mpsc::UnboundedSender<launcher::Request>),
     LauncherDown,
-    Launcher(LauncherToCore),
+    Launcher(LauncherToCore, Vec<OwnedFd>),
 }
 
 struct Slot {
@@ -311,11 +312,7 @@ impl Core {
     }
 
     /// Sends a request and returns its id, when there is a connection.
-    fn ask(
-        &mut self,
-        request: core_to_launcher::Request,
-        files: Vec<std::os::fd::OwnedFd>,
-    ) -> Option<u64> {
+    fn ask(&mut self, request: core_to_launcher::Request, files: Vec<OwnedFd>) -> Option<u64> {
         let launcher = self.launcher.as_ref()?;
         self.requests += 1;
         let message = CoreToLauncher {
@@ -578,7 +575,7 @@ impl Core {
                 self.launcher = None;
                 self.listed = false;
             }
-            Event::Launcher(message) => self.launcher_said(message),
+            Event::Launcher(message, files) => self.launcher_said(message, files),
             Event::Plugin {
                 plugin,
                 instance,
@@ -608,7 +605,7 @@ impl Core {
         }
     }
 
-    fn launcher_said(&mut self, message: LauncherToCore) {
+    fn launcher_said(&mut self, message: LauncherToCore, files: Vec<OwnedFd>) {
         match message.message {
             Some(launcher_to_core::Message::Listing(listing)) => {
                 self.launcher_watch.answered(self.now());
@@ -656,7 +653,7 @@ impl Core {
                 self.ended(&end.plugin, &end.instance);
             }
             Some(launcher_to_core::Message::UnitChecked(checked)) => {
-                self.unit_checked(message.id, checked);
+                self.unit_checked(message.id, checked, files);
             }
             Some(launcher_to_core::Message::PluginStarted(started)) => {
                 let now = self.now();

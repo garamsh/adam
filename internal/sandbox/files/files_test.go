@@ -159,19 +159,28 @@ func TestFiles_PassNoLinkThatIsMadeWhileTheyWork(t *testing.T) {
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
+		// A write that finds nothing at the name makes a folder there, which would stay in the way.
+		put := func(name string) {
+			for os.Rename(d.work+name, d.work+"/at") != nil {
+				_ = os.RemoveAll(d.work + "/at")
+			}
+		}
 		// A command that puts the link and the folder at the same name in turns.
 		for !stop.Load() {
 			_ = os.Rename(d.work+"/at", d.work+"/real")
-			_ = os.Rename(d.work+"/link", d.work+"/at")
+			put("/link")
 			_ = os.Rename(d.work+"/at", d.work+"/link")
-			_ = os.Rename(d.work+"/real", d.work+"/at")
+			put("/real")
 		}
 	}()
 	inside, refused := 0, 0
-	// Past its 3000 reads it goes on until both cases were met: a busy machine can give the command
-	// the other half of every turn for longer than that.
-	until := time.Now().Add(time.Minute)
-	for n := 0; (n < 3000 || inside == 0 || refused == 0) && time.Now().Before(until); n++ {
+	// Past its 3000 reads it goes on until both cases were met, for a minute at most: a busy machine can
+	// give the command the other half of every turn for longer than that.
+	var until time.Time
+	for n := 0; n < 3000 || ((inside == 0 || refused == 0) && time.Now().Before(until)); n++ {
+		if n == 2999 {
+			until = time.Now().Add(time.Minute)
+		}
 		end, err := d.Read(&filesv1alpha1.Read{Path: "at/f"})
 		if err == nil {
 			require.Equal(t, "inside", string(end.GetContent()))

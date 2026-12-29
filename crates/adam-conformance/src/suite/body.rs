@@ -1,8 +1,8 @@
 //! A core with a launcher, plugins and a host that are played by hand.
 
 use std::collections::BTreeMap;
-use std::os::fd::OwnedFd;
-use std::path::PathBuf;
+use std::os::fd::{AsFd, OwnedFd};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -39,6 +39,7 @@ use tokio::sync::{Notify, mpsc};
 use tonic::transport::{Channel, Endpoint, Uri};
 
 use crate::fake::launcher::listen;
+use crate::outside;
 use crate::suite::mail::Mail;
 use crate::suite::place::{TempFolder, connect, spawn, this_program};
 use crate::suite::{Failure, Outcome, Subject, ensure};
@@ -529,6 +530,8 @@ pub struct Place {
     pub allows: Arc<Mutex<bool>>,
     /// The launcher dies in place of its next answer about a unit.
     pub dies: Arc<Mutex<bool>>,
+    /// The launcher gives the lock with its yes for a unit outside a box.
+    pub lends: Arc<Mutex<bool>>,
     /// Ends the connection of the launcher.
     pub cut: Arc<Notify>,
     /// The core has connected to the launcher (`true`), or that connection is over.
@@ -558,11 +561,11 @@ pub fn killed(plugin: String, instance: String) -> PluginEnded {
 /// Plays the launcher on one connection of the core.
 async fn launch(
     socket: UnixStream,
-    starts: &Mail<Side>,
-    asked: &Mail<Request>,
+    outside: &Path,
+    (starts, asked): (&Mail<Side>, &Mail<Request>),
     running: Table,
     ends: &Mail<PluginEnded>,
-    [allows, dies]: [&Mutex<bool>; 2],
+    [allows, dies, lends]: [&Mutex<bool>; 3],
     cut: &Notify,
 ) -> Outcome {
     let mut reader = Reader::default();
@@ -612,7 +615,7 @@ async fn launch(
                     })
                     .collect(),
             }),
-            Request::CheckUnit(_) => {
+            Request::CheckUnit(check) => {
                 if std::mem::take(&mut *dies.lock().unwrap_or_else(PoisonError::into_inner)) {
                     return Ok(());
                 }
@@ -622,12 +625,18 @@ async fn launch(
                 } else {
                     "a brain here holds a key"
                 };
-                launcher_to_core::Message::UnitChecked(UnitChecked {
+                let answer = launcher_to_core::Message::UnitChecked(UnitChecked {
                     allowed,
                     reason: reason.to_owned(),
-                })
+                });
+                let lends = *lends.lock().unwrap_or_else(PoisonError::into_inner);
+                let lock = (allowed && lends && check.reach() == Reach::ThisMachine)
+                    .then(|| outside::lend(outside))
+                    .transpose()?;
+                let lock = lock.as_ref().map(AsFd::as_fd);
+                descriptors::send(&socket, &sent(id, answer), lock.as_slice()).await?;
+                continue;
             }
-            Request::UnitGone(_) => continue,
         };
         descriptors::send(&socket, &sent(id, answer), &[]).await?;
     }
@@ -648,6 +657,7 @@ impl Place {
             ends: Mail::default(),
             allows: Arc::new(Mutex::new(true)),
             dies: Arc::default(),
+            lends: Arc::new(Mutex::new(true)),
             cut: Arc::default(),
             links: Mail::default(),
             kinds: Package::common()?
@@ -659,18 +669,19 @@ impl Place {
         let running = Arc::clone(&place.running);
         let (ends, links) = (place.ends.clone(), place.links.clone());
         let (allows, cut) = (Arc::clone(&place.allows), Arc::clone(&place.cut));
-        let dies = Arc::clone(&place.dies);
+        let (dies, lends) = (Arc::clone(&place.dies), Arc::clone(&place.lends));
+        let outside = place.outside();
         tokio::spawn(async move {
             while let Ok((socket, _)) = listener.accept().await {
                 links.put(true);
                 // What the core asks wrongly shows as no answer.
                 let _ = launch(
                     socket,
-                    &starts,
-                    &asked,
+                    &outside,
+                    (&starts, &asked),
                     Arc::clone(&running),
                     &ends,
-                    [&allows, &dies],
+                    [&allows, &dies, &lends],
                     &cut,
                 )
                 .await;
@@ -679,6 +690,11 @@ impl Place {
         });
         place.run().await?;
         Ok(place)
+    }
+
+    /// The lock of the units that act on the machine outside a box.
+    pub fn outside(&self) -> PathBuf {
+        self.folder.path().join("outside")
     }
 
     /// Starts the core.

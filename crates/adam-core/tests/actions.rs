@@ -17,7 +17,6 @@ use adam_contract::core::v1alpha1::{
 };
 use adam_contract::files::v1alpha1::Values as FilesValues;
 use adam_contract::kind::Package;
-use adam_contract::launcher::v1alpha1::core_to_launcher;
 use adam_contract::plugin::v1alpha1::{
     ActionReport, ActionsForgotten, AskAction, AskOpen, BrainReport, CancelAction, DeviceOffer,
     HaltDone, NotStarted, OpenAnswer, OutputPiece, Reach, Refusal, RequestHalt, Role, Running,
@@ -35,7 +34,7 @@ use prost::Message;
 use std::time::Duration;
 use tokio::net::UnixStream;
 use tonic::transport::{Endpoint, Uri};
-use voice_unit::{check, command_kind, gone, register, routed};
+use voice_unit::{check, command_kind, register, routed};
 
 /// A running core, its brain caught up and the unit registered.
 struct Run {
@@ -567,7 +566,6 @@ async fn an_action_of_a_unit_that_stays_away_is_uncertain_and_asked_about_when_i
     run.voice
         .say(plugin_to_core::Message::WithdrawUnit(withdrawn))
         .await;
-    gone(&mut run.launcher).await;
     assert!(run.brain.devices().await.is_empty());
     let end = run.end_of(&key).await;
     assert_eq!(end.reason(), EndReason::AwayTooLong);
@@ -794,13 +792,7 @@ async fn a_plugin_that_names_an_action_that_is_not_its_own_is_ended() {
         more_unconfirmed: false,
     });
     run.voice.say_on_halt(answer).await;
-    loop {
-        match run.launcher.next().await.0 {
-            core_to_launcher::Request::EndPlugin(end) if end.plugin == "voice" => break,
-            core_to_launcher::Request::UnitGone(_) => {}
-            other => panic!("unexpected: {other:?}"),
-        }
-    }
+    assert_eq!(run.launcher.end().await.plugin, "voice");
 }
 
 #[tokio::test]

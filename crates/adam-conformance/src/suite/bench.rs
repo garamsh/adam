@@ -7,6 +7,7 @@ use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_contract::core::v1alpha1::{
@@ -34,6 +35,7 @@ use tokio::sync::mpsc;
 use crate::boxes::random_text;
 use crate::fake::launcher::unnamed;
 use crate::gateway;
+use crate::outside::Outside;
 use crate::suite::mail::Mail;
 use crate::suite::place::{TempFolder, connect, digest_of, now_ns, spawn};
 use crate::suite::work::Work;
@@ -76,9 +78,11 @@ fn brain_settings(subject: &Subject) -> BrainSettings {
 /// The core's side of the launcher's socket.
 #[derive(Debug)]
 pub struct LauncherLink {
-    out: Option<mpsc::UnboundedSender<(CoreToLauncher, Vec<OwnedFd>)>>,
+    out: mpsc::UnboundedSender<(CoreToLauncher, Vec<OwnedFd>)>,
     /// What the launcher said.
     pub mail: Mail<LauncherToCore>,
+    /// The locks that came with its answers, each before its answer.
+    pub locks: Mail<Arc<Outside>>,
     next: u64,
 }
 
@@ -88,7 +92,8 @@ impl LauncherLink {
         let socket = connect(&body.join("launcher.sock")).await?;
         let (out, mut queue) = mpsc::unbounded_channel::<(CoreToLauncher, Vec<OwnedFd>)>();
         let mail = Mail::default();
-        let into = mail.clone();
+        let locks = Mail::default();
+        let (into, lent) = (mail.clone(), locks.clone());
         tokio::spawn(async move {
             let mut reader = Reader::default();
             loop {
@@ -101,15 +106,21 @@ impl LauncherLink {
                         }
                     }
                     message = reader.receive::<LauncherToCore>(&socket) => match message {
-                        Ok(Some((message, _))) => into.put(message),
+                        Ok(Some((message, files))) => {
+                            if let Some(lock) = Outside::received(files) {
+                                lent.put(Arc::new(lock));
+                            }
+                            into.put(message);
+                        }
                         _ => return,
                     },
                 }
             }
         });
         Ok(Self {
-            out: Some(out),
+            out,
             mail,
+            locks,
             next: 1,
         })
     }
@@ -123,15 +134,8 @@ impl LauncherLink {
             request: Some(request),
         };
         // When the launcher is gone, no answer comes, and the check says so.
-        if let Some(out) = &self.out {
-            let _ = out.send((message, files));
-        }
+        let _ = self.out.send((message, files));
         id
-    }
-
-    /// Closes the connection.
-    pub fn close(&mut self) {
-        self.out = None;
     }
 
     /// Sends a request and waits for its answer.
