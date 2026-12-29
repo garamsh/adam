@@ -89,7 +89,11 @@ pub struct LauncherLink {
 impl LauncherLink {
     /// Connects as the core.
     pub async fn open(body: &Path) -> Result<Self, Failure> {
-        let socket = connect(&body.join("launcher.sock")).await?;
+        let connected = connect(&body.join("launcher.sock")).await;
+        let socket = connected.map_err(|Failure(problem)| {
+            let log = fs::read_to_string(body.join("launcher.log")).unwrap_or_default();
+            Failure(format!("{problem}; its log is:\n{log}"))
+        })?;
         let (out, mut queue) = mpsc::unbounded_channel::<(CoreToLauncher, Vec<OwnedFd>)>();
         let mail = Mail::default();
         let locks = Mail::default();
