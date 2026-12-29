@@ -213,8 +213,28 @@ async fn killed_run(
     Ok(done)
 }
 
-pub async fn restart_no_loss<S: Subject>(start: impl FnMut() -> Result<S, Error>) -> Row {
-    kill_each(start, &TARGETS).await
+/// Kills `target` while the body works, on as many bodies as the kills need, and looks for lost work.
+pub async fn restart_no_loss<S: Subject>(
+    mut start: impl FnMut() -> Result<S, Error>,
+    target: Target,
+) -> Row {
+    let mut seed = seed();
+    let mut left = times(3, 300);
+    while left > 0 {
+        let mut body = start()?;
+        let mut done = 0;
+        let row = async {
+            let tasks = give_script(&mut body).await?;
+            done = killed_run(&mut body, target, left, &mut seed).await?;
+            verdict(&mut body, &tasks).await
+        };
+        let row = row.await;
+        explained(&mut body, row)
+            .await
+            .map_err(|error| format!("after {done} kills of {target:?}: {error}"))?;
+        left -= done;
+    }
+    Ok(())
 }
 
 /// The same for the connection of `target` alone, on a body that has it, and then the row of a plugin
@@ -223,35 +243,10 @@ pub async fn a_connection_dies_and_hangs<S: Subject>(
     mut start: impl FnMut() -> Result<S, Error>,
     target: Target,
 ) -> Row {
-    kill_each(&mut start, &[target]).await?;
+    restart_no_loss(&mut start, target).await?;
     let mut body = start()?;
     let row = hang(&mut body, &[target], PLUGIN_HANGS).await;
     explained(&mut body, row).await
-}
-
-async fn kill_each<S: Subject>(
-    mut start: impl FnMut() -> Result<S, Error>,
-    targets: &[Target],
-) -> Row {
-    let mut seed = seed();
-    for &target in targets {
-        let mut left = times(3, 300);
-        while left > 0 {
-            let mut body = start()?;
-            let mut done = 0;
-            let row = async {
-                let tasks = give_script(&mut body).await?;
-                done = killed_run(&mut body, target, left, &mut seed).await?;
-                verdict(&mut body, &tasks).await
-            };
-            let row = row.await;
-            explained(&mut body, row)
-                .await
-                .map_err(|error| format!("after {done} kills of {target:?}: {error}"))?;
-            left -= done;
-        }
-    }
-    Ok(())
 }
 
 /// The command that `stir` cancels, and the one it halts.

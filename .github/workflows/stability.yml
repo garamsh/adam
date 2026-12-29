@@ -17,8 +17,12 @@ jobs:
       fail-fast: false
       max-parallel: 6
       matrix:
-        row: [a_plugin_hangs]
-        copy: [1, 2, 3, 4]
+        row:
+          - restart_no_loss_of_the_brain
+          - restart_no_loss_of_the_core
+          - restart_no_loss_of_the_launcher
+          - restart_no_loss_of_the_computer
+          - restart_no_loss_of_the_whole_body
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
