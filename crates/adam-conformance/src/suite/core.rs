@@ -29,7 +29,9 @@ use tonic::Code;
 use crate::suite::body::{ARM, COMMAND, DESK, Mind, Place, Side, killed};
 use crate::suite::outputs::MAX_AHEAD;
 use crate::suite::place::now_ns;
-use crate::suite::{Check, Failure, Outcome, Subject, attach, ensure, outputs, pending, walls};
+use crate::suite::{
+    Check, Failure, Outcome, Subject, attach, ensure, outputs, pending, seats, walls,
+};
 
 /// The checks.
 pub fn checks() -> Vec<Check> {
@@ -120,6 +122,7 @@ pub fn checks() -> Vec<Check> {
     checks.extend(outputs::checks());
     checks.extend(walls::checks());
     checks.extend(attach::checks());
+    checks.extend(seats::checks());
     checks
 }
 

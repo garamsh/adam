@@ -1,0 +1,262 @@
+//! What a core does with the seats of a spec, and when a seat goes to another brain.
+
+use std::sync::PoisonError;
+
+use adam_contract::body::v1alpha1::{
+    Brain, HostConnection, KindPackage, Plugin, Route, Seat, Spec, plugin::Role as SpecRole,
+};
+use adam_contract::core::v1alpha1::{Device, EndReason, StreamEvent};
+use adam_contract::plugin::v1alpha1::{
+    HaltDone, HaltToCore, Refusal, Release, StreamPiece, core_to_plugin::Message as FromCore,
+    halt_to_core, halt_to_plugin, plugin_to_core::Message as ToCore,
+};
+use prost::Message;
+
+use crate::suite::attach::{self, Held};
+use crate::suite::body::{ARM as PACKAGE, BRAIN, DESK, Mind, Place, Side};
+use crate::suite::outputs::{Flow, cancelled, step};
+use crate::suite::{Check, Failure, Outcome, Subject, ensure};
+
+const FAST: &str = "fast";
+const DEEP: &str = "deep";
+/// The second brain.
+const OTHER: &str = "other";
+
+/// The checks.
+pub fn checks() -> Vec<Check> {
+    vec![
+        Check::new(
+            "a seat goes to another brain, and what flowed from it is cut off",
+            goes_over,
+        ),
+        Check::new(
+            "a brain gets a device only when the one before it was let go",
+            let_go_first,
+        ),
+        Check::new(
+            "a brain that gets a seat hears the state of its devices",
+            state_comes,
+        ),
+        Check::new(
+            "a seat takes a connection of the host with it, which stays attached",
+            attached_stays,
+        ),
+        Check::new("a seat that stays is not touched", stays),
+    ]
+}
+
+/// The spec of the suite with a second brain, and these two seats. The desk is of the seat `fast`.
+fn seated(place: &Place, [fast, deep]: [&str; 2]) -> Result<Spec, Failure> {
+    let mut spec = place.spec()?;
+    spec.kinds = vec![KindPackage {
+        package: PACKAGE.to_vec().into(),
+    }];
+    let program = spec.plugins.first().and_then(|p| p.program.clone());
+    spec.plugins.push(Plugin {
+        name: OTHER.to_owned(),
+        program,
+        role: Some(SpecRole::Brain(Brain::default())),
+        ..Plugin::default()
+    });
+    let seat = |name: &str, brain: &str| Seat {
+        name: name.to_owned(),
+        brain: brain.to_owned(),
+    };
+    spec.seats = vec![seat(FAST, fast), seat(DEEP, deep)];
+    spec.routes = vec![to_seat(DESK, FAST)];
+    Ok(spec)
+}
+
+fn to_seat(connection: &str, seat: &str) -> Route {
+    Route {
+        connection: connection.to_owned(),
+        seat: seat.to_owned(),
+        ..Route::default()
+    }
+}
+
+async fn change(place: &Place, spec: &Spec) -> Outcome {
+    let revision = place.status().await?.revision;
+    place.configure(spec.encode_to_vec(), revision).await?;
+    Ok(())
+}
+
+fn release_in(message: &halt_to_plugin::Message) -> Option<Release> {
+    match message {
+        halt_to_plugin::Message::Release(release) => Some(release.clone()),
+        _ => None,
+    }
+}
+
+/// The connection is told to stop these devices.
+async fn released(side: &Side) -> Result<Release, Failure> {
+    side.halts
+        .wait("a Release", |came| release_in(came.message.as_ref()?))
+        .await
+}
+
+fn not_released(side: &Side) -> Outcome {
+    let release = side.halts.take(|came| release_in(came.message.as_ref()?));
+    ensure(release.is_none(), format!("it got {release:?}"))
+}
+
+/// The device, as a list has it that says this of it.
+async fn told(mind: &Mind, before: &Device, reachable: bool) -> Result<Device, Failure> {
+    let what = format!("{} with another epoch, reachable: {reachable}", before.name);
+    mind.side
+        .hears(&what, |message| match message {
+            FromCore::DeviceList(list) => list
+                .devices
+                .iter()
+                .find(|now| {
+                    now.name == before.name
+                        && now.number == before.number
+                        && now.epoch > before.epoch
+                        && now.reachable == reachable
+                })
+                .cloned(),
+            _ => None,
+        })
+        .await
+}
+
+/// A brain with both seats, whose `follow` flows, and a second brain without a seat.
+async fn two_brains(subject: Subject) -> Result<(Flow, Mind), Failure> {
+    let flow = Flow::open(subject).await?;
+    // The desk had its route to the brain itself. It is the same brain, so nothing goes over.
+    change(&flow.place, &seated(&flow.place, [BRAIN, BRAIN])?).await?;
+    let other = flow.place.mind_of(OTHER).await?;
+    not_released(&flow.desk)?;
+    flow.send(0, 5, false);
+    flow.takes(0, 5, false).await?;
+    Ok((flow, other))
+}
+
+async fn goes_over(subject: Subject) -> Outcome {
+    let (flow, other) = two_brains(subject).await?;
+    let spec = seated(&flow.place, [OTHER, BRAIN])?;
+    change(&flow.place, &spec).await?;
+    let release = released(&flow.desk).await?;
+    ensure(
+        release.device_numbers == [flow.device.number] && release.epoch > flow.device.epoch,
+        format!("it is {release:?}"),
+    )?;
+    // The brain before hears where its output ended, though it does not have the device any more.
+    flow.ends(cancelled(EndReason::SenderGone, 4)).await?;
+    let device = told(&other, &flow.device, true).await?;
+    ensure(
+        device.epoch == release.epoch,
+        format!("the brain got {device:?}"),
+    )?;
+    let late = flow
+        .mind
+        .action_of(&device, &flow.mind.key("late"), "follow", &step());
+    let answer = flow.mind.send(late).await?;
+    ensure(
+        answer == Err(Refusal::NotHeld),
+        format!("the brain before is told {answer:?}"),
+    )?;
+    // The same start of the connection takes the actions of the other brain.
+    let key = other.key("a");
+    other
+        .sends(other.action_of(&device, &key, "follow", &step()))
+        .await?;
+    let act = flow.desk.act().await?.envelope.unwrap_or_default();
+    ensure(act.repeat_key == key, "another action came")
+}
+
+async fn let_go_first(subject: Subject) -> Outcome {
+    let (flow, other) = two_brains(subject).await?;
+    *flow
+        .desk
+        .answers
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = false;
+    let spec = seated(&flow.place, [OTHER, BRAIN])?;
+    change(&flow.place, &spec).await?;
+    let release = released(&flow.desk).await?;
+    let device = told(&other, &flow.device, false).await?;
+    let early = other.action_of(&device, &other.key("early"), "follow", &step());
+    let answer = other.send(early).await?;
+    ensure(
+        answer == Err(Refusal::Away),
+        format!("before the connection answered it is told {answer:?}"),
+    )?;
+    flow.desk.tell_halt(HaltToCore {
+        message: Some(halt_to_core::Message::HaltDone(HaltDone {
+            epoch: release.epoch,
+            ..HaltDone::default()
+        })),
+    });
+    let device = told(&other, &flow.device, true).await?;
+    other
+        .sends(other.action_of(&device, &other.key("a"), "follow", &step()))
+        .await?;
+    Ok(())
+}
+
+async fn state_comes(subject: Subject) -> Outcome {
+    let (flow, other) = two_brains(subject).await?;
+    let event = StreamEvent {
+        device_number: flow.device.number,
+        stream: "position".to_owned(),
+        data: vec![8, 42].into(),
+        ..StreamEvent::default()
+    };
+    flow.desk.tell(ToCore::StreamPiece(StreamPiece {
+        event: Some(event.clone()),
+    }));
+    let position = |message: &FromCore| match message {
+        FromCore::StreamEvent(told) if told.stream == event.stream => Some(told.data.clone()),
+        _ => None,
+    };
+    flow.mind.side.hears("the position", position).await?;
+    let spec = seated(&flow.place, [OTHER, BRAIN])?;
+    change(&flow.place, &spec).await?;
+    let data = other.side.hears("the last position", position).await?;
+    ensure(data == event.data, format!("it is {data:?}"))
+}
+
+async fn attached_stays(subject: Subject) -> Outcome {
+    let (flow, other) = two_brains(subject).await?;
+    let with_call = |brains| {
+        let mut spec = seated(&flow.place, brains)?;
+        spec.host_connections = vec![HostConnection {
+            name: attach::CALL.to_owned(),
+            ..HostConnection::default()
+        }];
+        spec.routes.push(to_seat(attach::CALL, FAST));
+        Ok::<_, Failure>(spec)
+    };
+    change(&flow.place, &with_call([BRAIN, BRAIN])?).await?;
+    let (held, _) = Held::registered(&flow.place).await?;
+    let speaker = flow.mind.device(attach::SPEAKER).await?;
+    change(&flow.place, &with_call([OTHER, BRAIN])?).await?;
+    // Both connections of the seat go over at once.
+    let release = released(&held.side).await?;
+    ensure(
+        release.device_numbers.len() == 2 && release.device_numbers.contains(&speaker.number),
+        format!("the host got {release:?}"),
+    )?;
+    released(&flow.desk).await?;
+    let speaker = told(&other, &speaker, true).await?;
+    let key = other.key("a");
+    other.sends(attach::play(&other, &speaker, &key)).await?;
+    let act = held.side.act().await?.envelope.unwrap_or_default();
+    ensure(act.repeat_key == key, "another action came to the host")
+}
+
+async fn stays(subject: Subject) -> Outcome {
+    let (flow, other) = two_brains(subject).await?;
+    // The other brain gets the seat that leads to nothing yet.
+    let spec = seated(&flow.place, [BRAIN, OTHER])?;
+    change(&flow.place, &spec).await?;
+    flow.send(5, 6, false);
+    flow.takes(5, 6, false).await?;
+    not_released(&flow.desk)?;
+    let list = other.side.mail.take(|message| match &message.message {
+        Some(FromCore::DeviceList(list)) if !list.devices.is_empty() => Some(list.clone()),
+        _ => None,
+    });
+    ensure(list.is_none(), format!("the other brain got {list:?}"))
+}

@@ -96,17 +96,21 @@ pub const FAULTS: &[&str] = &[
     "drops-the-lock",
     "expires-late",
     "forgets-intents",
+    "forgets-state-at-a-hand-over",
     "forgets-the-position",
     "halts-for-anyone",
     "forgets-unconfirmed",
     "takes-any-unconfirmed",
     "halts-only-open",
+    "hands-over-without-a-release",
     "ignores-reach",
     "keeps-not-started",
     "keeps-the-old-attachment",
     "knows-no-brain-while-starting",
     "passes-after-a-cut",
     "needs-no-lock",
+    "opens-before-the-release",
+    "restarts-at-a-hand-over",
     "reuses-numbers",
     "sends-while-asking",
     "takes-any-ahead",
@@ -241,6 +245,8 @@ struct Core {
     text: Arc<Package>,
     plugins: BTreeMap<String, PluginRun>,
     units: BTreeMap<String, UnitRun>,
+    /// The connections that another brain got and that have not answered the release of this epoch.
+    handed: BTreeMap<String, u64>,
     /// Since when a unit with actions that may run is out of reach.
     away: BTreeMap<String, Instant>,
     host_text: Device,
@@ -414,6 +420,7 @@ impl Core {
             output_to: HashMap::new(),
             outputs: HashMap::new(),
             latest: BTreeMap::new(),
+            handed: BTreeMap::new(),
         })
     }
 
@@ -830,6 +837,7 @@ impl Core {
         let state = plugin.state.clone();
         self.event(name, Data::Plugin(state))?;
         self.parts.remove(name);
+        self.handed.remove(name);
 
         let units: Vec<_> = self
             .units
@@ -896,30 +904,72 @@ impl Core {
             self.host_text.epoch = epoch;
         }
         for connection in connections {
-            let mut numbers = Vec::new();
-            for unit in self.units.values_mut() {
-                if unit.plugin == connection {
-                    for device in &mut unit.devices {
-                        device.epoch = epoch;
-                        numbers.push(device.number);
-                    }
+            self.release_connection(&connection);
+        }
+    }
+
+    /// Its devices get the epoch that is in force, and it is told to stop them.
+    fn release_connection(&mut self, connection: &str) {
+        let epoch = self.epoch;
+        let mut numbers = Vec::new();
+        for unit in self.units.values_mut() {
+            if unit.plugin == connection {
+                for device in &mut unit.devices {
+                    device.epoch = epoch;
+                    numbers.push(device.number);
                 }
             }
-            if let Some(start) = self.start_mut(&connection) {
-                start.halting = Some((epoch, Instant::now() + HALT_WITHIN));
-                start
-                    .link
-                    .send_halt(halt_to_plugin::Message::Release(Release {
-                        device_numbers: numbers,
-                        epoch,
-                    }));
+        }
+        if let Some(start) = self.start_mut(connection) {
+            start.halting = Some((epoch, Instant::now() + HALT_WITHIN));
+            start
+                .link
+                .send_halt(halt_to_plugin::Message::Release(Release {
+                    device_numbers: numbers,
+                    epoch,
+                }));
+        }
+    }
+
+    /// The connections with devices, each with the brain that has it.
+    fn holders(&self) -> BTreeMap<String, Option<String>> {
+        let connections = self.units.values().map(|unit| unit.plugin.clone());
+        connections
+            .map(|name| (name.clone(), self.brain_of(&name)))
+            .collect()
+    }
+
+    /// Hands over the connections whose brain is another one than in `before`, but for those that end.
+    /// Returns them.
+    fn hand_over(&mut self, before: &BTreeMap<String, Option<String>>) -> BTreeSet<String> {
+        let mut handed = self.holders();
+        handed.retain(|name, brain| {
+            let ends = self.start_of(name).is_none_or(|start| start.ending);
+            !ends && brain.is_some() && before.get(name) != Some(brain)
+        });
+        if handed.is_empty() {
+            return BTreeSet::new();
+        }
+        self.epoch += 1;
+        for connection in handed.keys() {
+            let connection = connection.as_str();
+            if self.faults.has("restarts-at-a-hand-over") {
+                self.end_plugin(connection, 0);
+            } else if !self.faults.has("hands-over-without-a-release") {
+                if !self.faults.has("opens-before-the-release") {
+                    self.handed.insert(connection.to_owned(), self.epoch);
+                }
+                self.release_connection(connection);
             }
         }
+        handed.into_keys().collect()
     }
 
     fn brain_of(&self, connection: &str) -> Option<String> {
         if let Some(route) = self.spec.routes.iter().find(|r| r.connection == connection) {
-            return Some(route.brain.clone());
+            let mut seats = self.spec.seats.iter();
+            let seat = seats.find(|seat| !route.seat.is_empty() && seat.name == route.seat);
+            return Some(seat.map_or(&route.brain, |seat| &seat.brain).clone());
         }
         let mut brains = self
             .spec
@@ -1111,6 +1161,11 @@ impl Core {
                 {
                     start.halting = None;
                 }
+                let handed = self.handed.get(name);
+                if handed.is_some_and(|&epoch| done.epoch >= epoch) {
+                    self.handed.remove(name);
+                    self.tell_devices();
+                }
                 // The list counts for the halt that is in force.
                 if done.epoch == self.epoch && self.halted() {
                     self.unconfirmed(name, &done)?;
@@ -1245,13 +1300,7 @@ impl Core {
         self.tell(name, ToPlugin::BodyState(self.body_state()));
         let devices = self.devices_of(name);
         self.tell(name, ToPlugin::DeviceList(devices.clone()));
-        for device in &devices.devices {
-            for ((of, _), event) in &self.latest {
-                if *of == device.name {
-                    self.tell(name, ToPlugin::StreamEvent(event.clone()));
-                }
-            }
-        }
+        self.tell_latest(name, &devices.devices);
         for input in brain.inputs {
             self.tell(name, ToPlugin::Input(input));
         }
@@ -1289,7 +1338,7 @@ impl Core {
         for unit in self.units.values() {
             if self.brain_of(&unit.plugin).as_deref() == Some(brain) {
                 devices.extend(unit.devices.iter().cloned().map(|device| Device {
-                    reachable: unit.reachable && unit.ready,
+                    reachable: unit.reachable && unit.ready && !self.is_handed(unit),
                     ..device
                 }));
             }
@@ -1298,11 +1347,26 @@ impl Core {
         DeviceList { devices }
     }
 
+    fn is_handed(&self, unit: &UnitRun) -> bool {
+        self.handed.contains_key(&unit.plugin)
+    }
+
     fn tell_devices(&self) {
         for (name, plugin) in &self.plugins {
             let is_brain = matches!(self.spec_of(name), Some(SpecRole::Brain(_)));
             if is_brain && plugin.start.is_some() {
                 self.tell(name, ToPlugin::DeviceList(self.devices_of(name)));
+            }
+        }
+    }
+
+    /// The last state events of devices that are new to this brain.
+    fn tell_latest(&self, brain: &str, devices: &[Device]) {
+        for device in devices {
+            for ((of, _), event) in &self.latest {
+                if *of == device.name {
+                    self.tell(brain, ToPlugin::StreamEvent(event.clone()));
+                }
             }
         }
     }
@@ -1797,7 +1861,7 @@ impl Core {
             return refuse(Refusal::OldEpoch, "the epoch is over");
         }
         let asked = |unit: &UnitRun| !unit.ready && !self.faults.has("sends-while-asking");
-        if unit.is_some_and(|unit| !unit.reachable || asked(unit)) {
+        if unit.is_some_and(|unit| !unit.reachable || asked(unit) || self.is_handed(unit)) {
             return refuse(Refusal::Away, "the unit is away or still asked");
         }
         let Ok(content) = ActionContent::decode(send.content.clone()) else {
@@ -2476,6 +2540,7 @@ impl Core {
         self.disk.revision += 1;
         self.save()?;
         let revision = self.disk.revision;
+        let before = self.holders();
         let old = std::mem::replace(&mut self.spec, spec);
         self.kinds = kinds;
         self.event("core", Data::Spec(SpecChanged { revision }))?;
@@ -2507,8 +2572,17 @@ impl Core {
             }
             self.end_plugin(&name, 1000);
         }
+        let handed = self.hand_over(&before);
         self.start_missing()?;
         self.tell_devices();
+        for unit in self.units.values() {
+            if handed.contains(&unit.plugin)
+                && let Some(brain) = self.brain_of(&unit.plugin)
+                && !self.faults.has("forgets-state-at-a-hand-over")
+            {
+                self.tell_latest(&brain, &unit.devices);
+            }
+        }
         Ok(Ok(ConfigureResponse { revision }))
     }
 

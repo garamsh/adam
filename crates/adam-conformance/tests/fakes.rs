@@ -505,6 +505,26 @@ fn the_core_suite_notices_a_broken_core() {
             "halts-for-anyone",
             "a host halts by its own call and not by a device",
         ),
+        (
+            "hands-over-without-a-release",
+            "a seat goes to another brain, and what flowed from it is cut off",
+        ),
+        (
+            "restarts-at-a-hand-over",
+            "a seat goes to another brain, and what flowed from it is cut off",
+        ),
+        (
+            "restarts-at-a-hand-over",
+            "a seat takes a connection of the host with it, which stays attached",
+        ),
+        (
+            "opens-before-the-release",
+            "a brain gets a device only when the one before it was let go",
+        ),
+        (
+            "forgets-state-at-a-hand-over",
+            "a brain that gets a seat hears the state of its devices",
+        ),
     ] {
         CORE.notices(fault, check);
     }

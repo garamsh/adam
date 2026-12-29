@@ -55,16 +55,16 @@ pub fn checks() -> Vec<Check> {
 }
 
 /// A brain, and the connection that got its `follow`.
-struct Flow {
-    place: Place,
-    desk: Side,
-    mind: Mind,
-    device: Device,
+pub(super) struct Flow {
+    pub(super) place: Place,
+    pub(super) desk: Side,
+    pub(super) mind: Mind,
+    pub(super) device: Device,
     key: String,
 }
 
 impl Flow {
-    async fn open(subject: Subject) -> Result<Self, Failure> {
+    pub(super) async fn open(subject: Subject) -> Result<Self, Failure> {
         let (place, desk, package) = with_arm(subject).await?;
         let mind = Self::registered(&desk, &package, &place).await?;
         let device = mind.device(ARM).await?;
@@ -117,12 +117,12 @@ impl Flow {
     }
 
     /// The brain sends the targets from here to there.
-    fn send(&self, from: u64, to: u64, last: bool) {
+    pub(super) fn send(&self, from: u64, to: u64, last: bool) {
         send_of(&self.mind, &self.key, targets(from, to, last));
     }
 
     /// The connection gets exactly this piece next.
-    async fn takes(&self, from: u64, to: u64, last: bool) -> Outcome {
+    pub(super) async fn takes(&self, from: u64, to: u64, last: bool) -> Outcome {
         let take = self.desk.hears("a piece", piece_in).await?;
         let wanted = TakePiece {
             repeat_key: self.key.clone(),
@@ -209,7 +209,7 @@ impl Flow {
     }
 
     /// The end that the connection reports is the one that the brain gets.
-    async fn ends(&self, end: End) -> Outcome {
+    pub(super) async fn ends(&self, end: End) -> Outcome {
         self.desk.report(&self.key, 1, Report::Ended(end.clone()));
         let told = self.mind.end_of(&self.key).await?;
         is(&told, end.outcome(), end.reason())?;
@@ -222,7 +222,7 @@ impl Flow {
 
 /// The arguments of `follow`, as far as the checks fill them in.
 #[derive(Clone, PartialEq, Message)]
-struct Follow {
+pub(super) struct Follow {
     #[prost(uint32, tag = "1")]
     step: u32,
 }
@@ -234,7 +234,7 @@ struct Targets {
     angles: Vec<i32>,
 }
 
-fn step() -> Follow {
+pub(super) fn step() -> Follow {
     Follow { step: 20 }
 }
 
@@ -266,7 +266,7 @@ fn piece_in(message: &FromCore) -> Option<TakePiece> {
     }
 }
 
-fn cancelled(reason: EndReason, position: u64) -> End {
+pub(super) fn cancelled(reason: EndReason, position: u64) -> End {
     End {
         outcome: Ended::Cancelled.into(),
         reason: reason.into(),

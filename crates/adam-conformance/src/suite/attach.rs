@@ -13,8 +13,9 @@ use adam_contract::core::v1alpha1::{
 use adam_contract::microphone::v1alpha1::{Format as Hears, Sound as Heard, Values as Microphone};
 use adam_contract::plugin::v1alpha1::{
     CancelAction, DeviceOffer, HaltToCore, OpenSending, PluginToCore, Reached, RequestHalt, Role,
-    SendPiece, StreamPiece, TakePiece, action_report::Report, core_to_plugin::Message as FromCore,
-    halt_to_core, halt_to_plugin, plugin_to_core::Message as ToCore,
+    SendAction, SendPiece, StreamPiece, TakePiece, action_report::Report,
+    core_to_plugin::Message as FromCore, halt_to_core, halt_to_plugin,
+    plugin_to_core::Message as ToCore,
 };
 use adam_contract::speaker::v1alpha1::{Format, Play, Sound, Values as Speaker};
 use adam_sdk::attach::{Attached, Ending, attach};
@@ -26,8 +27,8 @@ use crate::suite::body::{BRAIN, Mind, Place, Side};
 use crate::suite::core::is;
 use crate::suite::{Check, Failure, Outcome, Subject, ensure};
 
-const CALL: &str = "call";
-const SPEAKER: &str = "call.speaker";
+pub(super) const CALL: &str = "call";
+pub(super) const SPEAKER: &str = "call.speaker";
 const MICROPHONE: &str = "call.microphone";
 const MARK: &str = "the-mark-of-the-call";
 /// Longer than the 10 s in which the two calls have to come.
@@ -89,8 +90,8 @@ fn spec(place: &Place) -> Result<Spec, Failure> {
 }
 
 /// An attachment, and where it is told why it is over.
-struct Held {
-    side: Side,
+pub(super) struct Held {
+    pub(super) side: Side,
     over: Ending,
 }
 
@@ -104,7 +105,7 @@ impl Held {
     }
 
     /// Attaches the two devices, and gives what the core asks.
-    async fn registered(place: &Place) -> Result<(Self, Vec<OpenSending>), Failure> {
+    pub(super) async fn registered(place: &Place) -> Result<(Self, Vec<OpenSending>), Failure> {
         let held = Self::new(place, CALL).await?;
         let kinds = place.kinds.values().cloned().collect();
         held.side.greet(Role::Connection, kinds).await?;
@@ -178,11 +179,7 @@ impl Playing {
         let mind = place.mind().await?;
         let speaker = mind.device(SPEAKER).await?;
         let key = mind.key("a");
-        let play = Play {
-            format: Some(FORMAT),
-        };
-        mind.sends(mind.action_of(&speaker, &key, "play", &play))
-            .await?;
+        mind.sends(play(&mind, &speaker, &key)).await?;
         let act = held.side.act().await?.envelope.unwrap_or_default();
         ensure(act.repeat_key == key, "another action came")?;
         Ok(Self {
@@ -252,6 +249,14 @@ impl Playing {
             format!("it ended at {:?}", told.position),
         )
     }
+}
+
+/// Opens a sound on the speaker.
+pub(super) fn play(mind: &Mind, speaker: &Device, key: &str) -> SendAction {
+    let play = Play {
+        format: Some(FORMAT),
+    };
+    mind.action_of(speaker, key, "play", &play)
 }
 
 fn at(outcome: Ended, reason: EndReason, position: u64) -> End {

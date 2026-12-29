@@ -28,6 +28,7 @@ pub mod pending;
 pub mod place;
 pub mod probe;
 pub mod rules;
+pub mod seats;
 pub mod speaker;
 pub mod tools;
 pub mod walls;
