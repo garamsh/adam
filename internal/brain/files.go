@@ -131,13 +131,9 @@ func (s *service) doRead(ctx context.Context, i int) (callResult, error) {
 		return badCall("read needs a path"), nil
 	}
 	key := s.actionKey(answer.Record, i, call.Step)
-	device, err := s.filesDevice(input.Device)
-	if err != nil && !answer.Walled {
-		// The read may have been sent before a restart, to a device that is away now.
-		never, asked := s.neverSent(ctx, key)
-		if asked != nil || never {
-			return failed("%v", err), asked
-		}
+	device, away, err := s.deviceForCall(ctx, "files", input.Device, key, answer.Walled)
+	if away != "" || err != nil {
+		return failed("%s", away), err
 	}
 	read, uncertain, err := s.readFile(ctx, s.readCall(key, device, input), answer.Walled)
 	switch {
@@ -312,18 +308,14 @@ func (s *service) doWrite(ctx context.Context, i int) (callResult, error) {
 func (s *service) changeFile(ctx context.Context, i int, path, name string, to change, isEdit bool) (callResult, error) {
 	answer := s.state.Answer
 	call := answer.Calls[i]
-	device, err := s.filesDevice(name)
-	if err != nil && !answer.Walled {
-		// The step under way may have been sent before a restart, to a device that is away now.
-		never, asked := s.neverSent(ctx, s.actionKey(answer.Record, i, call.Step))
-		switch {
-		case asked != nil:
-			return callResult{}, asked
-		case never && call.Write != nil:
-			return failed("%s: %v. It is not known whether an earlier try changed the file: read it before you change it.", path, err), nil
-		case never:
-			return failed("%v", err), nil
-		}
+	device, away, err := s.deviceForCall(ctx, "files", name, s.actionKey(answer.Record, i, call.Step), answer.Walled)
+	switch {
+	case err != nil:
+		return callResult{}, err
+	case away != "" && call.Write != nil:
+		return failed("%s: %s. It is not known whether an earlier try changed the file: read it before you change it.", path, away), nil
+	case away != "":
+		return failed("%s", away), nil
 	}
 	if call.Write == nil || call.Write.To == nil {
 		return s.readForChange(ctx, i, path, device, to, isEdit)
