@@ -132,14 +132,15 @@ impl Side {
         tokio::spawn(async move {
             while let Ok(Some(message)) = halt_receiver.receive().await {
                 let epoch = match &message.message {
-                    Some(halt_to_plugin::Message::Halt(halt)) => halt.epoch,
-                    Some(halt_to_plugin::Message::Release(release)) => release.epoch,
-                    None => 0,
+                    Some(halt_to_plugin::Message::Halt(halt)) => Some(halt.epoch),
+                    Some(halt_to_plugin::Message::Release(release)) => Some(release.epoch),
+                    // It is about one output, and has no answer.
+                    Some(halt_to_plugin::Message::CutOff(_)) | None => None,
                 };
                 into.halts.put(message);
                 let answers = *into.answers.lock().unwrap_or_else(PoisonError::into_inner);
                 let behind = *into.behind.lock().unwrap_or_else(PoisonError::into_inner);
-                if answers {
+                if let Some(epoch) = epoch.filter(|_| answers) {
                     let epoch = epoch.saturating_sub(behind);
                     let done = HaltToCore {
                         message: Some(halt_to_core::Message::HaltDone(HaltDone {

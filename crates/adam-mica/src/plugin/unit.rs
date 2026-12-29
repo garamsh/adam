@@ -105,6 +105,8 @@ pub(super) async fn serve(
                         served.act(action);
                     }
                 }
+                // No kind that a computer has here takes pieces.
+                Event::Piece(_) | Event::Cut(_) => {}
                 Event::Message(message) => {
                     if let Some(served) = &mut served {
                         served.message(message);

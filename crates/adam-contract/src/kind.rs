@@ -52,6 +52,8 @@ pub struct Action {
     pub rule: ActionRule,
     /// The message of its arguments.
     pub arguments: MessageDescriptor,
+    /// The message of a piece, where the action opens an output that flows.
+    pub piece: Option<MessageDescriptor>,
 }
 
 impl Action {
@@ -154,12 +156,17 @@ impl Package {
                 for name in [&rule.end, &rule.failure, &rule.running] {
                     find(by, name)?;
                 }
+                if rule.piece.is_empty() != rule.position_unit.is_empty() {
+                    let problem = "names the message of a piece or the unit of a position alone";
+                    return Err(rule_error(by, problem));
+                }
                 let name = rule.r#type.clone();
-                let arguments = message.clone();
-                if actions
-                    .insert(name.clone(), Action { rule, arguments })
-                    .is_some()
-                {
+                let action = Action {
+                    piece: find(by, &rule.piece)?,
+                    arguments: message.clone(),
+                    rule,
+                };
+                if actions.insert(name.clone(), action).is_some() {
                     return Err(PackageError::Twice(name));
                 }
             }

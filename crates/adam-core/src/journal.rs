@@ -12,7 +12,7 @@ pub mod halt;
 mod reserve;
 pub mod spec;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use prost::Message;
@@ -260,6 +260,9 @@ pub struct Journal {
     points: Points,
     /// The sendings that a connection said run, since it last registered their unit.
     answered: BTreeSet<(String, RepeatKey, u32)>,
+    /// How far the outputs that flow got, as far as it was told. Not on the disk, since none goes on
+    /// after the core.
+    reached: BTreeMap<RepeatKey, u64>,
 }
 
 impl Journal {
@@ -315,6 +318,7 @@ impl Journal {
             for_stops: Reserve::new(folder.join("reserve-stops"), options.stop_reserve_bytes),
             points,
             answered: BTreeSet::new(),
+            reached: BTreeMap::new(),
         };
         // A full disk does not keep the core from starting: it still has to halt and take ends.
         journal.take_room_again()?;

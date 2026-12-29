@@ -1,5 +1,5 @@
-//! Looks at the bytes of an action's arguments before they are decoded, since a few bytes can stand
-//! for a value that takes many times their size in memory.
+//! Looks at the bytes of a kind's message before they are decoded, since a few bytes can stand for a
+//! value that takes many times their size in memory.
 
 use std::collections::HashMap;
 
@@ -7,9 +7,9 @@ use adam_contract::kind::Package;
 use prost::encoding::{WireType, decode_key, decode_varint};
 use prost_reflect::{FieldDescriptor, Kind, MessageDescriptor};
 
-/// Most fields and entries of one action's arguments, at all depths together.
+/// Most fields and entries of one message, at all depths together.
 pub const MAX_PARTS: usize = 65_536;
-/// Most messages inside each other in one action's arguments. Below what the decoders of both SDKs
+/// Most messages inside each other in one message. Below what the decoders of both SDKs
 /// take, so that both refuse the same.
 pub const MAX_DEPTH: usize = 64;
 
@@ -32,7 +32,7 @@ impl Scan<'_> {
         depth: usize,
     ) -> Result<(), String> {
         if depth > MAX_DEPTH {
-            return Err("the arguments are nested too deep".to_owned());
+            return Err("the kind's message is nested too deep".to_owned());
         }
         let mut entries = HashMap::new();
         while !bytes.is_empty() {
@@ -46,7 +46,7 @@ impl Scan<'_> {
             let count = self.value(&field, wire, &mut bytes, depth)?;
             self.parts += count;
             if self.parts > MAX_PARTS {
-                return Err("the arguments hold too many fields and entries".to_owned());
+                return Err("the kind's message holds too many fields and entries".to_owned());
             }
             let seen = entries.entry(number).or_insert(0);
             *seen += count;
@@ -106,7 +106,7 @@ impl Scan<'_> {
 }
 
 fn cut() -> String {
-    "the arguments cannot be read".to_owned()
+    "the kind's message cannot be read".to_owned()
 }
 
 fn wire_type(kind: &Kind) -> WireType {

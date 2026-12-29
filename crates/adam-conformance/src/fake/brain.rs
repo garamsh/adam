@@ -204,7 +204,7 @@ pub async fn run(
                 Event::Halt { epoch } | Event::Release { epoch, .. } => {
                     session.halt_done(epoch).await?;
                 }
-                Event::Act(_) => {}
+                Event::Act(_) | Event::Piece(_) | Event::Cut(_) => {}
                 Event::Message(message) => brain.message(message, &mut part).await?,
             },
             () = tokio::time::sleep(AGAIN), if brain.step == Step::Again => {

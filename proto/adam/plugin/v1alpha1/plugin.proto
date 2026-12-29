@@ -368,7 +368,8 @@ enum UnitRefusal {
   UNIT_REFUSAL_NAME = 1;
   // A kind that is not known, or whose digest is not that of the package of its version.
   UNIT_REFUSAL_KIND = 2;
-  // Values that the kind's message cannot hold.
+  // Values that the kind's message cannot hold, or a DeviceLimits.max_ahead that does not fit its
+  // actions.
   UNIT_REFUSAL_VALUES = 3;
   // It acts on this machine outside a box, and a brain here holds a key.
   UNIT_REFUSAL_REACH = 4;

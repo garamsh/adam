@@ -199,7 +199,9 @@ func (x *Identity) GetMark() []byte {
 // What a device can be asked at once, and what it does when nobody is at the other end.
 type DeviceLimits struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Longest time without a fresh command while it moves. 0: it does not move.
+	// Longest time without a fresh command while it moves. 0: it does not move. For an output that
+	// flows it counts from the moment nothing is left to apply, and not after the last piece. When it
+	// is over, the output ends failed with END_REASON_WATCHDOG.
 	WatchdogMs uint64 `protobuf:"varint,1,opt,name=watchdog_ms,json=watchdogMs,proto3" json:"watchdog_ms,omitempty"`
 	// What the device does then, in the kind's words.
 	Neutral string `protobuf:"bytes,2,opt,name=neutral,proto3" json:"neutral,omitempty"`
@@ -207,8 +209,12 @@ type DeviceLimits struct {
 	MustRearm bool `protobuf:"varint,3,opt,name=must_rearm,json=mustRearm,proto3" json:"must_rearm,omitempty"`
 	// Most open actions on it; one that was not started is not open. 0: 64. The core refuses one more as REFUSAL_TOO_MANY_OPEN.
 	MaxOpenActions uint32 `protobuf:"varint,4,opt,name=max_open_actions,json=maxOpenActions,proto3" json:"max_open_actions,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// How far ahead it takes the pieces of one output that flows, in the kind's unit: a piece may end
+	// at most this far beyond the last position the connection reported. At least 1 where the kind has
+	// an action type that takes pieces, and 0 elsewhere.
+	MaxAhead      uint64 `protobuf:"varint,5,opt,name=max_ahead,json=maxAhead,proto3" json:"max_ahead,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DeviceLimits) Reset() {
@@ -265,6 +271,13 @@ func (x *DeviceLimits) GetMustRearm() bool {
 func (x *DeviceLimits) GetMaxOpenActions() uint32 {
 	if x != nil {
 		return x.MaxOpenActions
+	}
+	return 0
+}
+
+func (x *DeviceLimits) GetMaxAhead() uint64 {
+	if x != nil {
+		return x.MaxAhead
 	}
 	return 0
 }
@@ -535,14 +548,15 @@ const file_adam_core_v1alpha1_device_proto_rawDesc = "" +
 	"\x06digest\x18\x03 \x01(\fR\x06digest\"0\n" +
 	"\bIdentity\x12\x10\n" +
 	"\x03own\x18\x01 \x01(\tR\x03own\x12\x12\n" +
-	"\x04mark\x18\x02 \x01(\fR\x04mark\"\x92\x01\n" +
+	"\x04mark\x18\x02 \x01(\fR\x04mark\"\xaf\x01\n" +
 	"\fDeviceLimits\x12\x1f\n" +
 	"\vwatchdog_ms\x18\x01 \x01(\x04R\n" +
 	"watchdogMs\x12\x18\n" +
 	"\aneutral\x18\x02 \x01(\tR\aneutral\x12\x1d\n" +
 	"\n" +
 	"must_rearm\x18\x03 \x01(\bR\tmustRearm\x12(\n" +
-	"\x10max_open_actions\x18\x04 \x01(\rR\x0emaxOpenActions\"\xbf\x02\n" +
+	"\x10max_open_actions\x18\x04 \x01(\rR\x0emaxOpenActions\x12\x1b\n" +
+	"\tmax_ahead\x18\x05 \x01(\x04R\bmaxAhead\"\xbf\x02\n" +
 	"\x06Device\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\x04R\x06number\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +

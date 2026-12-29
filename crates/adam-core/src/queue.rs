@@ -16,7 +16,7 @@ pub const LOG_DEPTH: usize = 1024;
 pub enum Class {
     /// Goes first. Only the latest for each key waits.
     Control(String),
-    /// In order, never dropped. The device's number, so that a halt can take them back.
+    /// In order, never dropped. The device's number, so that they can be taken back.
     Ordered(u64),
     /// Only the latest value of each key waits.
     State(String),
@@ -54,6 +54,12 @@ impl<M> Latest<M> {
     fn put(&mut self, key: String, message: M) {
         if self.values.insert(key.clone(), message).is_none() {
             self.order.push_back(key);
+        }
+    }
+
+    fn remove(&mut self, key: &str) {
+        if self.values.remove(key).is_some() {
+            self.order.retain(|waiting| waiting != key);
         }
     }
 
@@ -161,23 +167,25 @@ impl<M> Queue<M> {
         Some(Next { message, gap })
     }
 
-    /// Puts an ordered message behind what still waits of a stream, which is over.
+    /// Puts an ordered message behind what still waits of a stream, which is over. A state of the
+    /// same key is over with it, and does not come after.
     pub fn put_after(&mut self, stream: &str, message: M) {
         if let Some(stream) = self.streams.remove(stream) {
             let waiting = stream.waiting.into_iter().map(|message| (0, message));
             self.ordered.extend(waiting);
         }
         self.turn_of_streams.retain(|key| key != stream);
+        self.state.remove(stream);
         self.ordered.push_back((0, message));
     }
 
-    /// Takes back the ordered messages of the devices, in order, as a halt does with actions that
-    /// were not written yet.
-    pub fn take_back(&mut self, which: impl Fn(u64) -> bool) -> Vec<M> {
+    /// Takes back ordered messages that were not written yet, in order. `which` is given the number of
+    /// the device too.
+    pub fn take_back(&mut self, which: impl Fn(u64, &M) -> bool) -> Vec<M> {
         let mut taken = Vec::new();
         let mut kept = VecDeque::with_capacity(self.ordered.len());
         for (device, message) in self.ordered.drain(..) {
-            if which(device) {
+            if which(device, &message) {
                 taken.push(message);
             } else {
                 kept.push_back((device, message));

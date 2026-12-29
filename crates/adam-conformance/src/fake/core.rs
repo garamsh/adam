@@ -53,11 +53,13 @@ use tonic::Status as RpcStatus;
 use crate::boxes::{now_ms, random_text};
 use crate::fake::core::disk::{Action, Asked, Disk, Events, Stage};
 use crate::fake::core::links::{Call, Link, Msg, Server, ToLauncher};
+use crate::fake::core::outputs::Output;
 use crate::fake::launcher::listen;
 use crate::fake::{FakeError, Faults};
 
 pub mod disk;
 pub mod links;
+mod outputs;
 pub mod spec;
 
 const TICK: Duration = Duration::from_millis(20);
@@ -85,8 +87,10 @@ const HOST_TEXT: &str = "host.text";
 pub const FAULTS: &[&str] = &[
     "asks-without-mark",
     "believes-not-started",
+    "cuts-late",
     "expires-late",
     "forgets-intents",
+    "forgets-the-position",
     "halts-for-anyone",
     "forgets-unconfirmed",
     "takes-any-unconfirmed",
@@ -94,11 +98,16 @@ pub const FAULTS: &[&str] = &[
     "ignores-reach",
     "keeps-not-started",
     "knows-no-brain-while-starting",
+    "passes-after-a-cut",
     "reuses-numbers",
     "sends-while-asking",
+    "takes-any-ahead",
     "takes-any-digest",
     "takes-any-holder",
+    "takes-any-limit",
     "takes-any-number-of-actions",
+    "takes-any-piece",
+    "takes-any-position",
     "takes-any-report",
     "takes-any-spec",
     "takes-any-validity",
@@ -241,6 +250,7 @@ struct Core {
     workless: BTreeSet<String>,
     parts: HashMap<String, Vec<u8>>,
     output_to: HashMap<String, u64>,
+    outputs: HashMap<String, Output>,
     latest: BTreeMap<(String, String), adam_contract::core::v1alpha1::StreamEvent>,
 }
 
@@ -282,6 +292,7 @@ fn sender_of(message: &FromPlugin) -> Option<Role> {
         | FromPlugin::ActionReport(_)
         | FromPlugin::ActionsForgotten(_) => Some(Role::Connection),
         FromPlugin::SendAction(_)
+        | FromPlugin::SendPiece(_)
         | FromPlugin::CancelAction(_)
         | FromPlugin::AskAction(_)
         | FromPlugin::StateWrite(_)
@@ -388,6 +399,7 @@ impl Core {
             workless: BTreeSet::new(),
             parts: HashMap::new(),
             output_to: HashMap::new(),
+            outputs: HashMap::new(),
             latest: BTreeMap::new(),
         })
     }
@@ -886,11 +898,11 @@ impl Core {
                 };
                 let asked = self.disk.actions.get(&key).map(|action| action.sending);
                 // Any other is no answer, and the unit is still asked.
-                let (Some(answer), true) = (answer.answer, asked == Some(sending)) else {
+                let (Some(mut answer), true) = (answer.answer, asked == Some(sending)) else {
                     return Ok(());
                 };
-                if let Answer::Ended(end) = &answer
-                    && let Some(rule) = wrong_end(end)
+                if let Answer::Ended(end) = &mut answer
+                    && let Some(rule) = self.wrong_end_of(&key, sending, end)
                 {
                     // It would answer the same after each start, and the action would never end.
                     self.learn(&key, sending, Answer::Unknown(Unknown {}))?;
@@ -910,13 +922,16 @@ impl Core {
                         self.learn(&key, sending, Answer::Running(running))
                     }
                     Some(Report::Output(piece)) => self.on_output(&key, sending, piece),
-                    Some(Report::Ended(end)) => match wrong_end(&end) {
-                        Some(rule) => {
-                            self.breaks(name, rule);
-                            Ok(())
+                    Some(Report::Reached(to)) => self.on_reached(name, &key, sending, to.position),
+                    Some(Report::Ended(mut end)) => {
+                        match self.wrong_end_of(&key, sending, &mut end) {
+                            Some(rule) => {
+                                self.breaks(name, rule);
+                                Ok(())
+                            }
+                            None => self.learn(&key, sending, Answer::Ended(end)),
                         }
-                        None => self.learn(&key, sending, Answer::Ended(end)),
-                    },
+                    }
                     Some(Report::NotStarted(not)) => {
                         if self.faults.has("believes-not-started")
                             && let Some(action) = self.disk.actions.get_mut(&key)
@@ -937,10 +952,15 @@ impl Core {
                 self.save()
             }
             FromPlugin::SendAction(send) => self.on_send(name, send),
+            FromPlugin::SendPiece(send) => {
+                self.on_piece(name, send);
+                Ok(())
+            }
             FromPlugin::CancelAction(cancel) => {
                 if !self.sent_by(name, &cancel.repeat_key) {
                     return Ok(());
                 }
+                self.cut_output(&cancel.repeat_key);
                 self.stop(&cancel.repeat_key, EndReason::Cancel)?;
                 self.save()?;
                 self.send_stop(&cancel.repeat_key);
@@ -973,6 +993,12 @@ impl Core {
                 }),
             ),
         }
+    }
+
+    /// Why a connection may not say this end of this sending, if it may not.
+    fn wrong_end_of(&self, key: &str, sending: u32, end: &mut End) -> Option<&'static str> {
+        let placed = self.place(key, sending, end);
+        wrong_end(end).or((!placed).then_some("an end that is not where its output can be"))
     }
 
     fn sent_by(&self, brain: &str, key: &str) -> bool {
@@ -1284,6 +1310,15 @@ impl Core {
                 && DynamicMessage::decode(form.clone(), device.values.clone()).is_err()
             {
                 let reason = format!("the values of {} cannot be read", device.name);
+                return Some((UnitRefusal::Values, reason));
+            }
+            let takes_pieces = package
+                .actions
+                .values()
+                .any(|action| action.piece.is_some());
+            let max_ahead = device.limits.as_ref().map_or(0, |limits| limits.max_ahead);
+            if takes_pieces != (max_ahead > 0) && !self.faults.has("takes-any-limit") {
+                let reason = format!("the max_ahead of {} does not fit its kind", device.name);
                 return Some((UnitRefusal::Values, reason));
             }
         }
@@ -1690,6 +1725,7 @@ impl Core {
         let rule = self.rule(device, &content.r#type);
         let intent = rule.is_none_or(adam_contract::kind::Action::needs_intent);
         let lookup = rule.is_some_and(|action| action.rule.end_can_be_looked_up);
+        let flows = rule.is_some_and(|action| action.piece.is_some());
         let sending = self.disk.actions.get(&key).map_or(0, |a| a.sending) + 1;
         self.disk.actions.insert(
             key.clone(),
@@ -1707,6 +1743,10 @@ impl Core {
         );
         self.disk.forget.remove(&key);
         self.output_to.remove(&key);
+        if flows {
+            self.outputs
+                .insert(key.clone(), Output::of(device, sending));
+        }
         self.save()?;
         self.tell(
             brain,
@@ -1824,6 +1864,7 @@ impl Core {
                 Answer::NotStarted(not) => {
                     action.set_stage(Stage::NotStarted);
                     let brain = action.brain.clone();
+                    self.outputs.remove(key);
                     self.save()?;
                     self.tell_action(&brain, key, State::NotStarted(not));
                     Ok(())
@@ -1877,6 +1918,7 @@ impl Core {
         if end.ended_ns == 0 {
             end.ended_ns = self.now_ns();
         }
+        self.output_ends(key, &mut end);
         let Some(action) = self.disk.actions.get_mut(key) else {
             return Ok(());
         };

@@ -151,3 +151,39 @@ func TestParse_RefusesALimitThatNoReceiverWouldHold(t *testing.T) {
 		})
 	}
 }
+
+func TestParse_AnActionThatTakesPieces(t *testing.T) {
+	data, err := os.ReadFile("../receive/testdata/arm.binpb")
+	require.NoError(t, err)
+	arm, err := kind.Parse(data)
+	require.NoError(t, err)
+	require.NotNil(t, arm.Actions["follow"].Piece)
+	assert.Equal(t, "Targets", string(arm.Actions["follow"].Piece.Name()))
+	assert.Nil(t, arm.Actions["move"].Piece)
+
+	tests := []struct {
+		name, piece, unit string
+	}{
+		{"a piece without a unit", "acme.arm.v1alpha1.Targets", ""},
+		{"a unit without a piece", "", "targets"},
+		{"a piece that is not there", "acme.arm.v1alpha1.Aims", "targets"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			set := &descriptorpb.FileDescriptorSet{}
+			require.NoError(t, proto.Unmarshal(data, set))
+			for _, file := range set.File {
+				for _, message := range file.MessageType {
+					if message.GetName() == "Follow" {
+						rule := &kindv1alpha1.ActionRule{Type: "follow", Piece: tt.piece, PositionUnit: tt.unit}
+						proto.SetExtension(message.Options, kindv1alpha1.E_Action, rule)
+					}
+				}
+			}
+			changed, err := proto.Marshal(set)
+			require.NoError(t, err)
+			_, err = kind.Parse(changed)
+			assert.ErrorIs(t, err, kind.ErrNotAPackage)
+		})
+	}
+}

@@ -51,9 +51,12 @@ fn a_read_needs_no_intent_and_a_write_does_though_it_is_safe_to_repeat() {
 fn a_kind_from_outside_is_read_without_knowing_it() {
     let package = Package::parse(&compile(&["acme/arm/v1alpha1/arm.proto"]).unwrap()).unwrap();
     assert_eq!(package.version.name, "acme.example/arm/v1alpha1");
-    assert_eq!(package.version.minor, 2);
+    assert_eq!(package.version.minor, 3);
     assert_eq!(package.actions["move"].rule.lasting(), Lasting::Always);
     assert_eq!(package.streams["position"].piece.name(), "Position");
+    let piece = |action: &str| package.actions[action].piece.as_ref().map(|p| p.name());
+    assert_eq!(piece("follow"), Some("Targets"));
+    assert_eq!(piece("move"), None);
 }
 
 #[test]
@@ -75,6 +78,12 @@ fn with_rule(
     declaration: &str,
     rule: &str,
 ) -> Result<Result<Package, PackageError>, Box<dyn Error>> {
+    let field = format!("{declaration} = 1 [(adam.kind.v1alpha1.field) = {{{rule}}}];");
+    with_action(r#"type: "go""#, &field)
+}
+
+/// The package of a kind with one action, which carries `rule` and has `fields`.
+fn with_action(rule: &str, fields: &str) -> Result<Result<Package, PackageError>, Box<dyn Error>> {
     let kind = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../proto/adam/kind/v1alpha1/kind.proto"
@@ -91,8 +100,8 @@ fn with_rule(
         enum Colour {{ COLOUR_UNSPECIFIED = 0; }}
         message Inner {{}}
         message Go {{
-          option (adam.kind.v1alpha1.action) = {{type: "go"}};
-          {declaration} = 1 [(adam.kind.v1alpha1.field) = {{{rule}}}];
+          option (adam.kind.v1alpha1.action) = {{{rule}}};
+          {fields}
         }}"#
     );
     let files = [
@@ -161,6 +170,22 @@ fn a_limit_that_no_receiver_would_hold_is_refused() {
         assert!(
             matches!(&refused, Err(PackageError::Rule { message, .. }) if message == "acme.one.v1alpha1.Go.a"),
             "{field} with {rule}: {refused:?}"
+        );
+    }
+}
+
+#[test]
+fn an_action_that_takes_pieces_says_what_they_hold_and_what_is_counted() {
+    let piece = r#"piece: "acme.one.v1alpha1.Inner""#;
+    let unit = r#"position_unit: "samples""#;
+    let read = |more: &str| with_action(&format!(r#"type: "go" {more}"#), "").unwrap();
+    assert!(read(&format!("{piece} {unit}")).is_ok());
+    let elsewhere = format!(r#"piece: "acme.one.v1alpha1.Outer" {unit}"#);
+    for more in [piece, unit, elsewhere.as_str()] {
+        let refused = read(more);
+        assert!(
+            matches!(&refused, Err(PackageError::Rule { message, .. }) if message == "acme.one.v1alpha1.Go"),
+            "{more}: {refused:?}"
         );
     }
 }

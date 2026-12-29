@@ -15,6 +15,7 @@ use adam_contract::plugin::v1alpha1::{
 };
 use prost::Message;
 
+use super::outputs::Output;
 use super::{Core, to_plugin};
 use crate::devices;
 use crate::journal::actions::{Accepted, GivenUp, Known, Request, Stop};
@@ -33,6 +34,7 @@ const MOST_IN_EVENT: usize = 64 * 1024;
 /// Most actions of one `HaltDone`, and the longest reason of one.
 const MOST_UNCONFIRMED: usize = 64;
 const MOST_REASON: usize = 200;
+const BEYOND: &str = "its end is not where its output can be";
 
 /// A unit whose connection has been asked about its open actions.
 struct Asking {
@@ -51,6 +53,8 @@ pub(super) struct Actions {
     away: BTreeMap<String, i64>,
     /// Where the output of a sending ends, as far as it came.
     output_to: BTreeMap<RepeatKey, u64>,
+    /// The outputs that flow and have not ended.
+    pub(super) outputs: BTreeMap<RepeatKey, Output>,
     /// The actions a connection could not confirm to have stopped, with its reason.
     unconfirmed: BTreeMap<RepeatKey, String>,
     more_unconfirmed: bool,
@@ -96,6 +100,14 @@ fn state_of(known: Known) -> action_state::State {
         Known::NotKnownYet => action_state::State::NotKnownYet(NotKnownYet {}),
         Known::NotStarted => action_state::State::NotStarted(NotStarted {}),
     }
+}
+
+/// A due stop goes with the first word that a sending runs, not with every report of it.
+fn without_a_known_stop(mut effects: Effects) -> Effects {
+    if effects.started.is_empty() && effects.inputs.is_empty() {
+        effects.stops.clear();
+    }
+    effects
 }
 
 /// Why a connection may not say this end, if it may not.
@@ -193,6 +205,8 @@ impl Core {
             }
         };
         let connection = admitted.connection.to_owned();
+        let flows = admitted.action.piece.is_some();
+        let (unit, max_ahead) = (admitted.unit.to_owned(), admitted.max_ahead);
         let request = Request {
             brain,
             key: &key,
@@ -210,6 +224,11 @@ impl Core {
             Ok(None) => return,
             Err(error) => return self.refuse_unwritten(brain, text, &error),
         };
+        if flows {
+            let device = (send.device_number, send.epoch);
+            let output = Output::new(brain, &unit, &connection, device, sending, max_ahead);
+            self.actions.outputs.insert(key.clone(), output);
+        }
         let own = connection == devices::HOST;
         let valid_ns = i64::from(send.valid_for_ms) * 1_000_000;
         let act = Act {
@@ -260,6 +279,7 @@ impl Core {
         let Ok(key) = RepeatKey::parse(&cancel.repeat_key) else {
             return;
         };
+        self.cut_off(brain, &key);
         match self.journal.cancel(brain, &key) {
             Ok(effects) => self.deliver(effects),
             // The brain sends it again, as after its own start.
@@ -415,14 +435,7 @@ impl Core {
             Some(action_report::Report::Output(piece)) => {
                 let running = Running::default();
                 let written = self.journal.running(&unit, &key, sending, &running, now);
-                // A due stop goes with the first word that it runs, not with every piece.
-                let written = written.map(|mut effects| {
-                    if effects.started.is_empty() && effects.inputs.is_empty() {
-                        effects.stops.clear();
-                    }
-                    effects
-                });
-                if !self.reported(connection, written) {
+                if !self.reported(connection, written.map(without_a_known_stop)) {
                     return;
                 }
                 self.actions.output_to.insert(key, piece.next_offset);
@@ -440,9 +453,19 @@ impl Core {
                 }
                 self.happened(&brain, Data::ActionOutput(event));
             }
-            Some(action_report::Report::Ended(end)) => {
+            Some(action_report::Report::Reached(reached)) => {
+                let running = Running::default();
+                let written = self.journal.running(&unit, &key, sending, &running, now);
+                if self.reported(connection, written.map(without_a_known_stop)) {
+                    self.output_reached(connection, &brain, &key, reached.position);
+                }
+            }
+            Some(action_report::Report::Ended(mut end)) => {
                 if let Some(why) = wrong_end(&end) {
                     return self.give_up_on(connection, why);
+                }
+                if !self.place_end(&key, sending, &mut end) {
+                    return self.give_up_on(connection, BEYOND);
                 }
                 let written = self.journal.ended(&unit, &key, sending, &end, now);
                 if self.reported(connection, written) {
@@ -452,6 +475,7 @@ impl Core {
             Some(action_report::Report::NotStarted(_)) => {
                 let written = self.journal.not_started(&unit, &key, sending, now);
                 if self.reported(connection, written) {
+                    self.actions.outputs.remove(&key);
                     self.send_forget(&unit);
                 }
             }
@@ -469,7 +493,10 @@ impl Core {
         let mut wrong = None;
         let written = match answer.answer {
             // An answer comes again after each start, so a right one cannot be waited for.
-            Some(open_answer::Answer::Ended(end)) => match wrong_end(&end) {
+            Some(open_answer::Answer::Ended(mut end)) => match wrong_end(&end).or_else(|| {
+                let placed = self.place_end(&key, sending, &mut end);
+                (!placed).then_some(BEYOND)
+            }) {
                 Some(why) => {
                     wrong = Some(why);
                     self.journal.unknown(&unit, &key, sending, now)
@@ -641,6 +668,7 @@ impl Core {
     /// Tells the readers of the body of an end.
     pub(super) fn action_ended(&mut self, brain: &str, key: &RepeatKey, end: &End) {
         self.actions.output_to.remove(key);
+        self.actions.outputs.remove(key);
         let mut end = end.clone();
         let cut = end.detail.len() > MOST_IN_EVENT;
         if cut {
