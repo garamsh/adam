@@ -2,6 +2,7 @@ package brain
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -49,6 +50,46 @@ func (s *service) textKey(record uint64) string {
 	return s.prefix + strconv.FormatUint(record, 10)
 }
 
+// awayError says that a device is not there. It may come back: a connection that broke is started
+// again.
+type awayError struct{ text string }
+
+func (e awayError) Error() string { return e.text }
+
+// deviceForCall finds the device of a call under a key. It waits for one that is away, as long as
+// start does for one that the core cannot take an action for: a connection that is started again is
+// back in seconds, and a model that is told at once asks the same again until it counts as stuck.
+// Nothing is waited for when the call was sent before a restart, or when a stop or a halt waits: the
+// steps after it find that out, and need no device for it. What it says of a device that is away is
+// for the model, and is empty otherwise.
+func (s *service) deviceForCall(ctx context.Context, kind, name, key string, walled bool) (found, away string, err error) {
+	for tries := 1; ; tries++ {
+		device, err := s.device(kind, name)
+		if err == nil {
+			return device.GetName(), "", nil
+		}
+		if walled {
+			return name, "", nil
+		}
+		if tries == 1 {
+			// The call may have been sent before a restart, to a device that is away now.
+			never, asked := s.neverSent(ctx, key)
+			if asked != nil || !never {
+				return name, "", asked
+			}
+		}
+		if !errors.As(err, &awayError{}) || tries >= refusedTries {
+			return "", err.Error(), nil
+		}
+		if err := s.sleep(ctx, refusedRetry); err != nil {
+			return "", "", err
+		}
+		if s.stopPending() {
+			return name, "", nil
+		}
+	}
+}
+
 // device finds a device of a kind by its name. An empty name finds the only one.
 func (s *service) device(kind, name string) (*corev1.Device, error) {
 	var found []*corev1.Device
@@ -60,8 +101,10 @@ func (s *service) device(kind, name string) (*corev1.Device, error) {
 	switch {
 	case len(found) == 1:
 		return found[0], nil
+	case len(found) == 0 && name == "":
+		return nil, awayError{"the " + kind + " device is away"}
 	case len(found) == 0:
-		return nil, fmt.Errorf("the device %s is away", name)
+		return nil, awayError{"the device " + name + " is away"}
 	}
 	names := make([]string, 0, len(found))
 	for _, device := range found {
