@@ -69,6 +69,8 @@ pub struct Conversation {
     open: Vec<Open>,
     /// What came of each call, in order.
     pub told: Vec<Told>,
+    /// What it says of actions that had ended uncertain.
+    pub learned: Vec<String>,
     /// Whether the request asks for a summary.
     pub asks_for_summary: bool,
 }
@@ -316,6 +318,8 @@ impl Conversation {
             self.open.retain(|open| open.number < HELD_FROM);
         } else if text.starts_with("The command ") {
             self.command_ended(text);
+        } else if text.starts_with("Of the action ") || text.starts_with("The action ") {
+            self.learned.push(text.to_owned());
         }
     }
 

@@ -86,6 +86,8 @@ pub fn reply(task: &Task, steps: &[(Call, Outcome)]) -> Reply {
         .unwrap_or(last);
     match (call, outcome) {
         (_, Outcome::StillRunning) => Reply::Call(Call::Wait),
+        // One command is all it asks for. What becomes of one that was uncertain comes as an input.
+        _ if task.lasts().is_some() => Reply::Say(answer_of(task)),
         (Call::Edit { .. }, Outcome::Done(_)) => Reply::Say(answer_of(task)),
         (Call::Edit { .. }, Outcome::NotRun) => edit,
         // The file may hold the change already.
@@ -117,6 +119,19 @@ mod tests {
     use super::*;
 
     const TASK: Task = Task { number: 7 };
+
+    #[test]
+    fn a_lasting_command_is_waited_for_and_never_asked_for_twice() {
+        let task = Task::lasting(60);
+        let run = ran(task.command());
+
+        let while_it_runs = [(run.clone(), Outcome::StillRunning)];
+        assert_eq!(reply(&task, &while_it_runs), Reply::Call(Call::Wait));
+        for end in [Outcome::Done(task.output()), Outcome::Uncertain] {
+            let ended = [(run.clone(), Outcome::StillRunning), (Call::Wait, end)];
+            assert_eq!(reply(&task, &ended), Reply::Say(answer_of(&task)));
+        }
+    }
 
     fn ran(command: String) -> Call {
         Call::Run {

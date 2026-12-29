@@ -5,8 +5,7 @@
 # folder of an authority that this machine trusts, with ca.pem and ca.key, which signs for the fake
 # model. FULL=1 asks for the full numbers in place of the short form, and ROWS names the rows to run
 # in place of all. The row "disk full" fills a disk and fails outside CI, where GITHUB_ACTIONS is not
-# set. The rows with a cut network are run with MICA=1 and need the computer of ADAM_TEST_MICA_URL,
-# ADAM_TEST_MICA_COMPUTER and ADAM_TEST_MICA_TOKEN_FILE.
+# set. The computer of the rows with a cut network is the fake node API of adam-mica on this machine.
 set -eu
 unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
 cd "$(dirname "$0")/../.."
@@ -21,12 +20,17 @@ go build -tags stoppoints -o "$libexec/" ./cmd/adam-launcher ./cmd/adam-brain-ll
 CGO_ENABLED=0 go build -o "$programs/forward" ./tests/bot/forward
 cargo build --locked -p adam-core --features stop-points
 cp "${CARGO_TARGET_DIR:-target}/debug/adam-core" "$libexec/adam-core"
+cargo build --locked -p adam-mica --bin adam-mica
+cp "${CARGO_TARGET_DIR:-target}/debug/adam-mica" "$libexec/adam-mica"
+cargo build --locked -p adam-mica --example fake-node
+cp "${CARGO_TARGET_DIR:-target}/debug/examples/fake-node" "$programs/fake-node"
 cp "$ADAM_SLUICE" "$libexec/sluice"
 
 export ADAM_TEST_ADAM="$programs/bin/adam" ADAM_TEST_CORE="$libexec/adam-core" \
   ADAM_TEST_LAUNCHER="$libexec/adam-launcher" ADAM_TEST_SANDBOX="$libexec/adam-sandbox" \
-  ADAM_TEST_BRAIN="$libexec/adam-brain-llm" ADAM_TEST_FORWARD="$programs/forward"
+  ADAM_TEST_BRAIN="$libexec/adam-brain-llm" ADAM_TEST_MICA="$libexec/adam-mica" \
+  ADAM_TEST_FAKE_NODE="$programs/fake-node" ADAM_TEST_FORWARD="$programs/forward"
 if [ -n "${FULL:-}" ]; then export ADAM_STABILITY_FULL=1; fi
 # shellcheck disable=SC2086 # ROWS is a list of names.
-cargo test --locked -p adam-stability ${MICA:+--features mica --test cut} --test rows --no-fail-fast \
+cargo test --locked -p adam-stability --test rows --no-fail-fast \
   -- --ignored --test-threads="${THREADS:-1}" ${ROWS:-}

@@ -38,15 +38,21 @@ pub struct Programs {
     pub sandbox: PathBuf,
     /// The brain for LLM APIs.
     pub brain: PathBuf,
+    /// The MICA connection.
+    pub mica: PathBuf,
+    /// The fake of MICA's node API, `crates/adam-mica/examples/fake-node.rs`.
+    pub fake_node: PathBuf,
 }
 
 /// The variable of each program, in the order of the fields.
-const PROGRAMS: [(&str, &str); 5] = [
+const PROGRAMS: [(&str, &str); 7] = [
     ("ADAM_TEST_ADAM", "adam"),
     ("ADAM_TEST_CORE", "adam-core"),
     ("ADAM_TEST_LAUNCHER", "adam-launcher"),
     ("ADAM_TEST_SANDBOX", "adam-sandbox"),
     ("ADAM_TEST_BRAIN", "adam-brain-llm"),
+    ("ADAM_TEST_MICA", "adam-mica"),
+    ("ADAM_TEST_FAKE_NODE", "fake-node"),
 ];
 
 impl Programs {
@@ -81,6 +87,8 @@ impl Programs {
             launcher: take(),
             sandbox: take(),
             brain: take(),
+            mica: take(),
+            fake_node: take(),
         })
     }
 }
@@ -143,6 +151,8 @@ mod tests {
             &given.launcher,
             &given.sandbox,
             &given.brain,
+            &given.mica,
+            &given.fake_node,
         ]
         .map(|path| name_of(path).to_owned());
         assert_eq!(names, PROGRAMS.map(|(variable, _)| variable.to_owned()));

@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use adam_contract::body::v1alpha1 as contract;
 use adam_contract::body::v1alpha1::event::Data;
+use adam_contract::core::v1alpha1::End;
+use adam_contract::plugin::v1alpha1::LateAnswer;
 
 use crate::Error;
 use crate::fake::ApiFailure;
@@ -58,6 +60,22 @@ impl Events {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Each end of an action, with the action's key.
+    pub fn ends(&self) -> impl Iterator<Item = (&str, &End)> {
+        self.data().filter_map(|data| match data {
+            Data::ActionEnded(one) => Some((one.repeat_key.as_str(), one.end.as_ref()?)),
+            _ => None,
+        })
+    }
+
+    /// What was learned of each action that had ended uncertain.
+    pub fn learned(&self) -> impl Iterator<Item = &LateAnswer> {
+        self.data().filter_map(|data| match data {
+            Data::ActionLearned(one) => one.answer.as_ref(),
+            _ => None,
+        })
     }
 
     /// The data of each event.
@@ -120,7 +138,12 @@ pub trait Subject {
     fn requests(&mut self) -> Vec<String>;
     /// Every call the model asked for, with what a later request said came of it.
     fn exchanges(&mut self) -> Vec<(Call, Option<Outcome>)>;
+    /// What the model was told of actions that had ended uncertain.
+    fn learned(&mut self) -> Vec<String>;
     /// How many requests the model answered with a failure.
     fn failed_requests(&mut self) -> usize;
     fn fail(&mut self, failure: Option<ApiFailure>);
+
+    /// Cuts the link to the computer, or joins it again.
+    fn cut(&mut self, cut: bool) -> Result<(), Error>;
 }

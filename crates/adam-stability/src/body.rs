@@ -19,6 +19,7 @@ use tonic::transport::Channel;
 use crate::disk::{self, SmallDisk};
 use crate::fake::{ApiFailure, FakeModel};
 use crate::fault::{self, Fault};
+use crate::link::Link;
 use crate::model::{Call, Outcome};
 use crate::needs::{Programs, name_of};
 use crate::script::{EDITED_FILE, NUMBERS_FILE, Task};
@@ -41,9 +42,48 @@ fn quoted(path: &Path) -> String {
     format!("'{}'", path.display().to_string().replace('\'', "''"))
 }
 
-fn spec(programs: &Programs, model: &FakeModel) -> String {
+/// Where the commands of a body run.
+enum Computer {
+    /// In a box of this machine.
+    Sandbox,
+    /// Behind a link, with the time it may be away.
+    Linked { link: Link, away: Duration },
+}
+
+/// The plugin of the connection to the computer, as an entry of the spec.
+fn desk(programs: &Programs, computer: &Computer, work: &Path) -> String {
+    let (link, away) = match computer {
+        Computer::Linked { link, away } => (link, away),
+        Computer::Sandbox => {
+            return format!(
+                "- name: desk\n  \
+                   program: {{path: {}}}\n  \
+                   connection:\n    \
+                     command_box:\n      \
+                       folders: [{{source: work, target: /work, writable: true}}]\n",
+                quoted(&programs.sandbox)
+            );
+        }
+    };
+    let address = link.address();
+    format!(
+        "- name: desk\n  \
+           program: {{path: {program}}}\n  \
+           box:\n    \
+             hosts: ['{address}']\n    \
+             private_hosts: ['{address}']\n    \
+             secrets: [{{name: node, hosts: ['{address}'], placeholder: ADAM-PLACEHOLDER-NODE}}]\n  \
+           settings: {{url: 'https://{address}', namespace: test, sandbox: computer, secret: node, folder: {folder}}}\n  \
+           connection: {{away_limit_ms: {away}}}\n",
+        program = quoted(&programs.mica),
+        folder = quoted(work),
+        away = away.as_millis(),
+    )
+}
+
+fn spec(programs: &Programs, model: &FakeModel, desk: &str) -> String {
     let address = model.address();
-    let (brain, sandbox) = (quoted(&programs.brain), quoted(&programs.sandbox));
+    let brain = quoted(&programs.brain);
     format!(
         "name: {NAME}\n\
          plugins:\n\
@@ -56,11 +96,7 @@ fn spec(programs: &Programs, model: &FakeModel) -> String {
              settings:\n      \
                instructions: Do the task.\n      \
                models: [{{provider: anthropic, name: fake, window_tokens: {WINDOW}, max_answer_tokens: {ANSWER}}}]\n\
-         - name: desk\n  \
-           program: {{path: {sandbox}}}\n  \
-           connection:\n    \
-             command_box:\n      \
-               folders: [{{source: work, target: /work, writable: true}}]\n\
+         {desk}\
          routes:\n\
          - {{connection: host, brain: llm, trusted_sources: [person]}}\n\
          - {{connection: desk, brain: llm}}\n"
@@ -71,6 +107,7 @@ fn spec(programs: &Programs, model: &FakeModel) -> String {
 pub struct Body {
     programs: Programs,
     model: FakeModel,
+    computer: Computer,
     home: PathBuf,
     /// What `XDG_STATE_HOME` names.
     state: PathBuf,
@@ -83,16 +120,31 @@ pub struct Body {
 impl Body {
     /// Writes the files of a run into a new folder and starts the body in it.
     pub fn start(programs: &Programs, model: FakeModel) -> Result<Body, Error> {
-        Body::launch(programs, model, false)
+        Body::launch(programs, model, false, None)
+    }
+
+    /// The same with a computer behind a link, whose open actions are uncertain when it has been away
+    /// for `away`.
+    pub fn start_on_a_linked_computer(
+        programs: &Programs,
+        model: FakeModel,
+        away: Duration,
+    ) -> Result<Body, Error> {
+        Body::launch(programs, model, false, Some(away))
     }
 
     /// The same with the state of the body on a disk of `disk::SIZE` bytes, which only the body and
     /// what is below it see. No right of root is needed for it.
     pub fn start_on_a_small_disk(programs: &Programs, model: FakeModel) -> Result<Body, Error> {
-        Body::launch(programs, model, true)
+        Body::launch(programs, model, true, None)
     }
 
-    fn launch(programs: &Programs, model: FakeModel, small: bool) -> Result<Body, Error> {
+    fn launch(
+        programs: &Programs,
+        model: FakeModel,
+        small: bool,
+        linked: Option<Duration>,
+    ) -> Result<Body, Error> {
         // Short, since the path of a Unix socket has at most 103 bytes.
         let home = std::env::temp_dir().join(format!(
             "adam-{}-{:x}",
@@ -106,8 +158,17 @@ impl Body {
             home.join("work").join(EDITED_FILE),
             Task::edited_file_before(),
         )?;
-        fs::write(home.join("spec.yaml"), spec(programs, &model))?;
-        fs::write(home.join("key"), "fake-key")?;
+        let computer = match linked {
+            Some(away) => Computer::Linked {
+                link: Link::start(&programs.fake_node, &home.join("work"))?,
+                away,
+            },
+            None => Computer::Sandbox,
+        };
+        let desk = desk(programs, &computer, &home.join("work"));
+        fs::write(home.join("spec.yaml"), spec(programs, &model, &desk))?;
+        fs::write(home.join("model"), "fake-key")?;
+        fs::write(home.join("node"), "placeholder")?;
         let wrap = if small {
             let size = disk::SIZE.to_string();
             let mounted = state.display().to_string();
@@ -128,10 +189,11 @@ impl Body {
         } else {
             Vec::new()
         };
-        let command_line = run(programs, &home, &state, &wrap)?;
+        let command_line = run(programs, &computer, &home, &state, &wrap)?;
         let mut body = Body {
             programs: programs.clone(),
             model,
+            computer,
             home,
             state,
             wrap,
@@ -210,7 +272,13 @@ impl Body {
     }
 
     fn run_again(&mut self) -> Result<(), Error> {
-        self.command_line = run(&self.programs, &self.home, &self.state, &self.wrap)?;
+        self.command_line = run(
+            &self.programs,
+            &self.computer,
+            &self.home,
+            &self.state,
+            &self.wrap,
+        )?;
         Ok(())
     }
 }
@@ -381,7 +449,10 @@ impl Subject for Body {
         let folder: &OsStr = folder.as_os_str();
         let core = name_of(&self.programs.core);
         let brain = name_of(&self.programs.brain);
-        let sandbox = name_of(&self.programs.sandbox);
+        let connection = name_of(match self.computer {
+            Computer::Sandbox => &self.programs.sandbox,
+            Computer::Linked { .. } => &self.programs.mica,
+        });
         let launcher = fault::processes(name_of(&self.programs.launcher), folder)?;
         let below = |program| -> Result<Vec<Pid>, Error> {
             let mut found = Vec::new();
@@ -393,7 +464,7 @@ impl Subject for Body {
         let pids = match target {
             Target::Core => fault::processes(core, folder)?,
             Target::Brain => below(Some(brain))?,
-            Target::Sandbox => below(Some(sandbox))?,
+            Target::Sandbox => below(Some(connection))?,
             Target::Launcher => launcher.clone(),
             Target::LauncherAndBoxes => {
                 let mut all = below(None)?;
@@ -405,7 +476,7 @@ impl Subject for Body {
                 let mut all = command_line.into_iter().collect::<Vec<_>>();
                 all.extend(fault::processes(core, folder)?);
                 all.extend(below(Some(brain))?);
-                all.extend(below(Some(sandbox))?);
+                all.extend(below(Some(connection))?);
                 all.extend(&launcher);
                 all
             }
@@ -530,6 +601,10 @@ impl Subject for Body {
         self.model.exchanges()
     }
 
+    fn learned(&mut self) -> Vec<String> {
+        self.model.learned()
+    }
+
     fn failed_requests(&mut self) -> usize {
         self.model.failed_requests()
     }
@@ -537,9 +612,23 @@ impl Subject for Body {
     fn fail(&mut self, failure: Option<ApiFailure>) {
         self.model.fail(failure);
     }
+
+    fn cut(&mut self, cut: bool) -> Result<(), Error> {
+        let Computer::Linked { link, .. } = &self.computer else {
+            return Err("the computer of this body is behind no link".into());
+        };
+        link.cut(cut);
+        Ok(())
+    }
 }
 
-fn run(programs: &Programs, home: &Path, state: &Path, wrap: &[String]) -> Result<Child, Error> {
+fn run(
+    programs: &Programs,
+    computer: &Computer,
+    home: &Path,
+    state: &Path,
+    wrap: &[String],
+) -> Result<Child, Error> {
     let mut command = match wrap.split_first() {
         Some((first, rest)) => {
             let mut command = Command::new(first);
@@ -548,13 +637,17 @@ fn run(programs: &Programs, home: &Path, state: &Path, wrap: &[String]) -> Resul
         }
         None => Command::new(&programs.adam),
     };
-    let mut key = std::ffi::OsString::from("model=");
-    key.push(home.join("key"));
+    command.arg("run").arg(home.join("spec.yaml"));
+    let names: &[&str] = match computer {
+        Computer::Sandbox => &["model"],
+        Computer::Linked { .. } => &["model", "node"],
+    };
+    for name in names {
+        let mut key = std::ffi::OsString::from(format!("{name}="));
+        key.push(home.join(name));
+        command.arg("--key").arg(key);
+    }
     Ok(command
-        .arg("run")
-        .arg(home.join("spec.yaml"))
-        .arg("--key")
-        .arg(key)
         .arg("--core")
         .arg(&programs.core)
         .arg("--launcher")

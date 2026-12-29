@@ -8,6 +8,7 @@ use std::time::Duration;
 use adam_contract::body::v1alpha1 as contract;
 use adam_contract::body::v1alpha1::event::Data;
 use adam_contract::core::v1alpha1::{ActionContent, End, Outcome};
+use adam_contract::plugin::v1alpha1::{LateAnswer, Running};
 use tokio::time::Instant;
 
 use super::*;
@@ -32,6 +33,11 @@ enum Wrong {
     ForgetsAStopWithItsConnection,
     SendsFromACutAnswer,
     TakesInputWithAFullDisk,
+    CallsAShortCutUncertain,
+    LosesOutputOverACut,
+    RunsAgainAfterACut,
+    KeepsALateEndToItself,
+    ForgetsAHaltOverACut,
     Leaks,
     LeavesAProcess,
 }
@@ -47,12 +53,17 @@ const PROGRAMS: [Target; 4] = [
 /// How long the body takes to end a hung process and to have a killed one back.
 const HUNG_FOR: Duration = Duration::from_secs(5);
 
+/// How long the computer of the body may be away before an open command is uncertain.
+const AWAY: Duration = Duration::from_secs(90);
+
 #[derive(Debug)]
 struct Job {
     task: Task,
     /// When its command ends, once it has begun.
     ends: Option<Instant>,
     sending: u32,
+    /// It ended `uncertain`, and may run on.
+    uncertain: bool,
 }
 
 #[derive(Debug, Default)]
@@ -80,6 +91,11 @@ struct Fake {
     failing: bool,
     failed: usize,
     full: bool,
+    /// Since when the link to the computer is cut.
+    cut: Option<Instant>,
+    /// A halt came over the cut link.
+    halted_over_the_cut: bool,
+    learned: Vec<String>,
     kills: u64,
     ended: bool,
 }
@@ -138,7 +154,109 @@ impl Fake {
         self.events.push(event(Data::ActionEnded(ended)));
     }
 
+    fn end_event(&mut self, task: &Task, end: End) {
+        let ended = contract::ActionEnded {
+            repeat_key: key(task, "run"),
+            end: Some(end),
+            ..contract::ActionEnded::default()
+        };
+        self.events.push(event(Data::ActionEnded(ended)));
+    }
+
+    fn learn(&mut self, task: &Task, answer: late_answer::Answer, text: String) {
+        let learned = contract::ActionLearned {
+            answer: Some(LateAnswer {
+                repeat_key: key(task, "run"),
+                answer: Some(answer),
+            }),
+        };
+        self.events.push(event(Data::ActionLearned(learned)));
+        if self.wrong != Wrong::KeepsALateEndToItself {
+            self.learned.push(text);
+        }
+    }
+
+    /// The end of the command of a task that goes on for some seconds.
+    fn finish_lasting(&mut self, job: &Job) {
+        let task = &job.task;
+        self.numbers.push_str(&format!("{}\n", task.number));
+        let mut output = task.output();
+        if self.wrong == Wrong::LosesOutputOverACut {
+            output.truncate(output.len() / 2);
+        }
+        let detail = StartEnd {
+            how: Some(How::ExitStatus(0)),
+            output_bytes: output.len() as u64,
+            head: output.clone().into(),
+            tail: output.clone().into(),
+            ..StartEnd::default()
+        };
+        let end = End {
+            outcome: Outcome::Done.into(),
+            detail: detail.encode_to_vec().into(),
+            ..End::default()
+        };
+        if job.uncertain {
+            let text = "Of the action it is now known: exit status 0".to_owned();
+            self.learn(task, late_answer::Answer::Ended(end), text);
+            return;
+        }
+        self.end_event(task, end);
+        let run = Call::Run {
+            command: task.command(),
+            wait_seconds: RUN_WAIT_SECONDS,
+        };
+        self.exchanges
+            .push((run, Some(model::Outcome::Done(output))));
+    }
+
+    /// What a cut link does to the command that runs over it.
+    fn over_the_cut(&mut self, since: Instant) {
+        let limit = if self.wrong == Wrong::CallsAShortCutUncertain {
+            Duration::from_secs(10)
+        } else {
+            AWAY
+        };
+        if since.elapsed() < limit {
+            return;
+        }
+        let Some(job) = self.jobs.front_mut().filter(|job| !job.uncertain) else {
+            return;
+        };
+        job.uncertain = true;
+        let task = job.task.clone();
+        let end = End {
+            outcome: Outcome::Uncertain.into(),
+            ..End::default()
+        };
+        self.end_event(&task, end);
+    }
+
+    /// The link is joined: what was held over the cut comes.
+    fn joined(&mut self) {
+        self.cut = None;
+        if std::mem::take(&mut self.halted_over_the_cut)
+            && self.wrong != Wrong::ForgetsAHaltOverACut
+        {
+            self.jobs.pop_front();
+        }
+        let Some(job) = self.jobs.front() else {
+            return;
+        };
+        let (task, uncertain) = (job.task.clone(), job.uncertain);
+        if self.wrong == Wrong::RunsAgainAfterACut {
+            self.sent(&task, "again", 1, task.command());
+        }
+        if uncertain {
+            let running = late_answer::Answer::Running(Running::default());
+            self.learn(&task, running, "The action is running.".to_owned());
+        }
+    }
+
     fn finish(&mut self, job: &Job) {
+        if job.task.lasts().is_some() {
+            return self.finish_lasting(job);
+        }
         let task = &job.task;
         let done = Some(model::Outcome::Done(String::new()));
         self.numbers.push_str(&format!("{}\n", task.number));
@@ -192,6 +310,9 @@ impl Fake {
             }
             self.stop_pending = false;
         }
+        if let Some(since) = self.cut {
+            return self.over_the_cut(since);
+        }
         loop {
             if self.full_stop() {
                 return;
@@ -201,6 +322,9 @@ impl Fake {
             };
             let Some(ends) = job.ends else {
                 let length = match job.task.number {
+                    _ if let Some(seconds) = job.task.lasts() => {
+                        Duration::from_secs(seconds.into())
+                    }
                     number if number >= HELD_FROM => Duration::from_secs(HELD_SECONDS.into()),
                     _ if job.task.outlasts_run() => Duration::from_secs(4),
                     _ => Duration::from_millis(500),
@@ -246,6 +370,7 @@ impl Fake {
                 task: task.clone(),
                 ends: None,
                 sending: 1,
+                uncertain: false,
             });
         }
     }
@@ -326,7 +451,9 @@ impl Subject for Fake {
         };
         self.events.push(event(Data::Halt(state)));
         let connection_stopped = self.stopped.contains_key(&3);
-        if connection_stopped {
+        if self.cut.is_some() {
+            self.halted_over_the_cut = true;
+        } else if connection_stopped {
             self.stop_pending = true;
         } else if self.wrong != Wrong::DoesNotSignalAtAHalt {
             self.cancel_present();
@@ -347,7 +474,7 @@ impl Subject for Fake {
     async fn status(&mut self) -> Result<contract::Status, Error> {
         self.tick();
         Ok(contract::Status {
-            idle: self.jobs.is_empty() && self.away_until.is_none(),
+            idle: self.jobs.iter().all(|job| job.uncertain) && self.away_until.is_none(),
             disk_full: self.full,
             ..contract::Status::default()
         })
@@ -381,7 +508,10 @@ impl Subject for Fake {
     fn running(&mut self, task: &Task) -> Result<bool, Error> {
         self.tick();
         let present = self.jobs.front();
-        Ok(!self.held && present.is_some_and(|job| job.task == *task && job.ends.is_some()))
+        let now = Instant::now();
+        Ok(!self.held
+            && present
+                .is_some_and(|job| job.task == *task && job.ends.is_some_and(|end| now < end)))
     }
 
     fn processes(&mut self, target: Target) -> Result<Vec<Process>, Error> {
@@ -521,6 +651,29 @@ impl Subject for Fake {
     fn fail(&mut self, failure: Option<ApiFailure>) {
         self.failing = failure.is_some();
     }
+
+    fn learned(&mut self) -> Vec<String> {
+        self.tick();
+        self.learned.clone()
+    }
+
+    fn cut(&mut self, cut: bool) -> Result<(), Error> {
+        self.tick();
+        if cut {
+            self.cut = Some(Instant::now());
+        } else {
+            self.joined();
+        }
+        Ok(())
+    }
+}
+
+async fn a_cut_that_is_long(body: &mut Fake) -> Row {
+    a_long_cut(body, AWAY).await
+}
+
+async fn a_halt_over_the_link(body: &mut Fake) -> Row {
+    a_halt_over_a_cut_link(body, AWAY).await
 }
 
 fn points(program: Program) -> Result<Vec<String>, Missing> {
@@ -644,6 +797,36 @@ on_one_body!(
     the_disk_is_full,
     TakesInputWithAFullDisk,
     "new input was taken"
+);
+on_one_body!(
+    a_short_cut_called_uncertain_is_found,
+    the_network_is_cut,
+    CallsAShortCutUncertain,
+    "ended as Uncertain"
+);
+on_one_body!(
+    output_lost_over_a_cut_is_found,
+    the_network_is_cut,
+    LosesOutputOverACut,
+    "output is lost"
+);
+on_one_body!(
+    a_command_sent_again_after_a_cut_is_found,
+    the_network_is_cut,
+    RunsAgainAfterACut,
+    "sent 2 times"
+);
+on_one_body!(
+    a_late_end_kept_from_the_brain_is_found,
+    a_cut_that_is_long,
+    KeepsALateEndToItself,
+    "told that the command runs"
+);
+on_one_body!(
+    a_halt_lost_over_a_cut_is_found,
+    a_halt_over_the_link,
+    ForgetsAHaltOverACut,
+    "after the link is joined"
 );
 on_one_body!(a_leak_is_found, a_long_run, Leaks, "memory");
 on_one_body!(

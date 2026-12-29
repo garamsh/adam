@@ -1,7 +1,7 @@
 name: stability
 
 # Started by hand on the commit that is released: the stability tests with their full numbers. The long
-# run, which takes 72 hours, and the rows with a cut network need a machine of our own.
+# run, which takes 72 hours, needs a machine of our own.
 on:
   workflow_dispatch:
 
@@ -24,6 +24,9 @@ jobs:
           - halt
           - the_models_api_fails
           - the_disk_is_full
+          - the_network_is_cut
+          - a_long_cut
+          - a_halt_over_a_cut_link
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:

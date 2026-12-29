@@ -6,8 +6,12 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use adam_contract::body::v1alpha1::event::Data;
-use adam_contract::core::v1alpha1::Outcome;
+use adam_contract::command::v1alpha1::StartEnd;
+use adam_contract::command::v1alpha1::start_end::How;
+use adam_contract::core::v1alpha1::{End, Outcome};
+use adam_contract::plugin::v1alpha1::late_answer;
 use futures_util::StreamExt as _;
+use prost::Message as _;
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::check::{Run, judge, judge_ends};
@@ -368,13 +372,7 @@ async fn let_go<S: Subject>(body: &mut S, supervisor: &std::path::Path) -> Row {
 }
 
 fn ends(events: &Events) -> Vec<Outcome> {
-    events
-        .data()
-        .filter_map(|data| match data {
-            Data::ActionEnded(ended) => ended.end.as_ref().map(|end| end.outcome()),
-            _ => None,
-        })
-        .collect()
+    events.ends().map(|(_, end)| end.outcome()).collect()
 }
 
 pub async fn a_cancel_before_the_start(body: &mut impl Subject) -> Row {
@@ -628,6 +626,195 @@ pub async fn halt(body: &mut impl Subject) -> Row {
         halt_once(body, &task, round, between)
             .await
             .map_err(|error| format!("round {round}, {between:?}: {error}"))?;
+    }
+    Ok(())
+}
+
+/// How long the connection may take to see that a link is cut, or joined again: it asks a silent
+/// follow three times, 15 s each, before it calls the computer away.
+const NOTICE: Duration = Duration::from_secs(120);
+
+/// Gives an input whose command goes on for `seconds` and waits until it runs.
+async fn start_lasting<S: Subject>(body: &mut S, seconds: u32) -> Result<Task, Error> {
+    let task = Task::lasting(seconds);
+    body.say(&task).await?;
+    until(
+        body,
+        "the command runs",
+        Duration::from_secs(60),
+        async |body| body.running(&task),
+    )
+    .await?;
+    // Some of its output comes before the cut.
+    sleep(Duration::from_secs(3)).await;
+    Ok(task)
+}
+
+/// Ensures that the command of `task` was sent once and ran to its end once.
+fn ran_once(body: &mut impl Subject, events: &Events, task: &Task) -> Row {
+    let command = task.command();
+    let sent = events.data().filter(|data| {
+        let Data::ActionSent(sent) = data else {
+            return false;
+        };
+        let content = sent.content.as_ref();
+        content
+            .is_some_and(|content| String::from_utf8_lossy(&content.arguments).contains(&command))
+    });
+    let sent = sent.count();
+    ensure!(sent == 1, "the command was sent {sent} times");
+    let line = task.number.to_string();
+    let ran = body.numbers().lines().filter(|one| **one == line).count();
+    ensure!(ran == 1, "the command ran to its end {ran} times");
+    Ok(())
+}
+
+/// Ensures that the end of a command holds all it printed.
+fn holds_the_output(end: &End, task: &Task) -> Row {
+    let end = StartEnd::decode(end.detail.clone())?;
+    let whole = task.output();
+    ensure!(
+        end.how == Some(How::ExitStatus(0)),
+        "the command ended otherwise: {:?}",
+        end.how
+    );
+    ensure!(
+        end.output_bytes == whole.len() as u64
+            && whole.as_bytes().starts_with(&end.head)
+            && whole.as_bytes().ends_with(&end.tail)
+            && end.dropped_bytes == 0,
+        "output is lost: {} bytes of {}, the last of them {:?}",
+        end.output_bytes,
+        whole.len(),
+        String::from_utf8_lossy(&end.tail).lines().last()
+    );
+    Ok(())
+}
+
+pub async fn the_network_is_cut(body: &mut impl Subject) -> Row {
+    let cuts: &[u32] = times(&[5, 60], &[5, 60, 600]);
+    for cut in cuts {
+        let task = start_lasting(body, cut + 15).await?;
+        body.cut(true)?;
+        sleep(Duration::from_secs((*cut).into())).await;
+        ensure!(
+            body.running(&task)?,
+            "the command stopped with a cut of {cut} s"
+        );
+        body.cut(false)?;
+        idle(body).await?;
+
+        let events = body.events().await?;
+        let (_, end) = events.ends().last().ok_or("the command has no end")?;
+        ensure!(
+            end.outcome() == Outcome::Done,
+            "after a cut of {cut} s the command ended as {:?}",
+            end.outcome()
+        );
+        ran_once(body, &events, &task).map_err(|error| format!("a cut of {cut} s: {error}"))?;
+        holds_the_output(end, &task).map_err(|error| format!("a cut of {cut} s: {error}"))?;
+    }
+    let failures = judge_ends(&body.events().await?, &body.exchanges());
+    ensure!(failures.is_empty(), "an end is lost: {failures:?}");
+    Ok(())
+}
+
+/// Cuts the link for so long that the running command ends `uncertain`.
+async fn cut_until_uncertain<S: Subject>(body: &mut S, away: Duration) -> Row {
+    let before = body.events().await?.ends().count();
+    body.cut(true)?;
+    until(
+        body,
+        "the command is uncertain",
+        away + NOTICE,
+        async |body| Ok(body.events().await?.ends().count() > before),
+    )
+    .await?;
+    let events = body.events().await?;
+    let outcome = events.ends().last().map(|(_, end)| end.outcome());
+    ensure!(
+        outcome == Some(Outcome::Uncertain),
+        "the command ended as {outcome:?} while nothing was heard of it"
+    );
+    Ok(())
+}
+
+/// `away` is the time after which the body calls the command of a computer that is away uncertain.
+pub async fn a_long_cut(body: &mut impl Subject, away: Duration) -> Row {
+    let task = start_lasting(body, times(240, 30 * 60)).await?;
+    let from = Instant::now();
+    cut_until_uncertain(body, away).await?;
+    sleep(times(Duration::ZERO, Duration::from_secs(20 * 60)).saturating_sub(from.elapsed())).await;
+    ensure!(body.running(&task)?, "the command stopped with the cut");
+    body.cut(false)?;
+
+    until(
+        body,
+        "the brain is told that the command runs",
+        NOTICE,
+        async |body| {
+            let told = body.learned();
+            Ok(told.iter().any(|text| text.ends_with("is running.")))
+        },
+    )
+    .await?;
+    ensure!(
+        body.running(&task)?,
+        "the command ended before the word that it runs"
+    );
+    until(body, "the brain is told of the end", SETTLE, async |body| {
+        let told = body.learned();
+        Ok(told
+            .iter()
+            .any(|text| text.contains("it is now known: exit status 0")))
+    })
+    .await?;
+    idle(body).await?;
+
+    let events = body.events().await?;
+    ran_once(body, &events, &task)?;
+    let end = events.learned().find_map(|late| match &late.answer {
+        Some(late_answer::Answer::Ended(end)) => Some(end),
+        _ => None,
+    });
+    holds_the_output(end.ok_or("no event tells of the end")?, &task)
+}
+
+/// Halts the body while the link is cut and joins the link after the `resume`.
+pub async fn a_halt_over_a_cut_link(body: &mut impl Subject, away: Duration) -> Row {
+    for uncertain in [false, true] {
+        let task = start_lasting(body, 600 + u32::from(uncertain)).await?;
+        if uncertain {
+            cut_until_uncertain(body, away).await?;
+        } else {
+            body.cut(true)?;
+        }
+        let number = body.halt().await?;
+        body.resume(number).await?;
+        ensure!(
+            body.running(&task)?,
+            "the command was stopped over a cut link"
+        );
+        body.cut(false)?;
+        until(
+            body,
+            "the command is stopped after the link is joined",
+            NOTICE,
+            async |body| Ok(!body.running(&task)?),
+        )
+        .await?;
+        idle(body).await?;
+
+        let sent = sent_after_halt(&body.events().await?, number)?;
+        ensure!(
+            sent.is_empty(),
+            "started of the halted task after it: {sent:?}"
+        );
+        let line = task.number.to_string();
+        ensure!(
+            !body.numbers().lines().any(|one| one == line),
+            "the halted command ran to its end"
+        );
     }
     Ok(())
 }

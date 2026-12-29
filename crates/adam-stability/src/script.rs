@@ -22,6 +22,10 @@ pub const HELD_FROM: u32 = 1_000_000;
 /// How long such a command goes on by itself.
 pub const HELD_SECONDS: u32 = 180;
 
+/// The tasks above this number are one command each, which prints a line a second for as many seconds
+/// as the number is above it, and no edit.
+pub const LASTING_FROM: u32 = 2_000_000;
+
 /// What one input asks for: one command that adds one line, and one edit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Task {
@@ -40,6 +44,24 @@ impl Task {
         self.number.is_multiple_of(LONG_EVERY)
     }
 
+    /// The task whose command goes on for this many seconds.
+    pub fn lasting(seconds: u32) -> Task {
+        Task {
+            number: LASTING_FROM + seconds,
+        }
+    }
+
+    /// For how many seconds the command goes on, if this is such a task.
+    pub fn lasts(&self) -> Option<u32> {
+        self.number.checked_sub(LASTING_FROM)
+    }
+
+    /// What the command of such a task prints.
+    pub fn output(&self) -> String {
+        let seconds = 1..=self.lasts().unwrap_or_default();
+        seconds.map(|second| format!("second {second}\n")).collect()
+    }
+
     /// The file the command of this task holds a lock on for as long as it runs.
     pub fn lock_file(&self) -> String {
         format!("running-{}", self.number)
@@ -48,7 +70,11 @@ impl Task {
     /// The command that adds the line of this task. The line is the number alone, so a command
     /// that ran twice shows as a number that is there twice.
     pub fn command(&self) -> String {
-        let pause = if self.number >= HELD_FROM {
+        let pause = if let Some(seconds) = self.lasts() {
+            format!(
+                "i=0; while [ $i -lt {seconds} ]; do i=$((i + 1)); echo second $i; sleep 1; done; "
+            )
+        } else if self.number >= HELD_FROM {
             format!("sleep {HELD_SECONDS}; ")
         } else if self.outlasts_run() {
             format!("sleep {}; ", 2 * RUN_WAIT_SECONDS)
@@ -138,7 +164,7 @@ mod tests {
 
     #[test]
     fn each_text_of_a_task_names_it() {
-        for number in [1, 7, 50, 110, HELD_FROM] {
+        for number in [1, 7, 50, 110, HELD_FROM, LASTING_FROM + 75] {
             let task = Task { number };
             for text in [
                 task.command(),
@@ -149,6 +175,19 @@ mod tests {
                 assert_eq!(Task::of(&text), Some(task.clone()), "{text}");
             }
         }
+    }
+
+    #[test]
+    fn a_lasting_command_prints_a_line_a_second() -> io::Result<()> {
+        let folder = std::env::temp_dir().join(format!("adam-lasting-{}", std::process::id()));
+        fs::create_dir_all(&folder)?;
+        let task = Task::lasting(2);
+
+        let printed = output(&folder, &task.command())?;
+
+        assert_eq!(printed, task.output().trim());
+        assert_eq!(fs::read_to_string(folder.join(NUMBERS_FILE))?, "2000002\n");
+        fs::remove_dir_all(&folder)
     }
 
     #[test]
