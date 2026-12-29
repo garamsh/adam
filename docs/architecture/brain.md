@@ -181,7 +181,7 @@ The brain reads the file, makes the new content, and sends a write to `files` th
 | A command that ends with an error | nothing: that is a result, and the model decides |
 | An action that ends `failed`, `expired` or `gone` | the model gets the end and its reason |
 | An action that ends `uncertain` | [never again by itself](#resuming-work) |
-| The same action with the same result four times in a row | the model is told so. At eight the task stops with a report |
+| The same action with the same result four times in a row | the model is told so. At eight the task stops with a report. A new input begins the count anew, since it ends a wait early and gives the model something new to go by |
 
 **Why.** A model call changes nothing outside, so repeating it is safe. An action changes something, so only the model or a person decides to do it again.
 
