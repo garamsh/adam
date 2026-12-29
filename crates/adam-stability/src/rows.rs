@@ -1086,7 +1086,8 @@ pub async fn a_long_cut(body: &mut impl Subject, away: Duration) -> Row {
 /// Halts the body while the link is cut and joins the link after the `resume`.
 pub async fn a_halt_over_a_cut_link(body: &mut impl Subject, away: Duration) -> Row {
     for uncertain in [false, true] {
-        let task = start_lasting(body, 600 + u32::from(uncertain)).await?;
+        // Longer than the cut, so that only the halt can end it.
+        let task = start_lasting(body, times(600, 30 * 60) + u32::from(uncertain)).await?;
         if uncertain {
             cut_until_uncertain(body, away).await?;
         } else {
