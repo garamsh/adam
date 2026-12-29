@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
+use adam_contract::body::v1alpha1::Status;
 use adam_contract::body::v1alpha1::event::Data;
 use adam_contract::command::v1alpha1::StartEnd;
 use adam_contract::command::v1alpha1::start_end::How;
@@ -783,6 +784,13 @@ async fn hang<S: Subject>(body: &mut S, targets: &[Target], limit: Duration) -> 
                 !is_idle(body).await,
                 "there is no work while {target:?} hangs"
             );
+            // One that has not said hello has longer than one that runs.
+            until(body, "every plugin runs", STARTS, async |body| {
+                let status = timeout(Duration::from_secs(5), body.status()).await;
+                let running = |status: &Status| status.plugins.iter().all(|one| one.running);
+                Ok(matches!(status, Ok(Ok(status)) if running(&status)))
+            })
+            .await?;
             let hung = running_processes(body, *target).await?;
             body.fault(Fault::Stop, &hung)?;
 
@@ -1241,6 +1249,8 @@ pub async fn a_long_run(body: &mut impl Subject) -> Row {
     ensure!(measure::levels_off(&files), "open files: {files:?}");
     ensure!(measure::levels_off(&disk), "disk: {disk:?}");
 
+    // The last restart may have been just now, and a body that does not run yet cannot be stopped.
+    idle(body).await?;
     body.end()?;
     // The launcher gives its boxes 15 s to end in order.
     let limit = Instant::now() + Duration::from_secs(30);
