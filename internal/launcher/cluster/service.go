@@ -155,23 +155,17 @@ func (s *Service) Plugins() []*launcherv1alpha1.RunningPlugin {
 func (s *Service) CoreRuns(int) error { return nil }
 
 // CheckUnit refuses a unit that acts on the node.
-func (s *Service) CheckUnit(_ string, reach pluginv1alpha1.Reach) error {
+func (s *Service) CheckUnit(reach pluginv1alpha1.Reach) (*os.File, error) {
 	switch reach {
 	case pluginv1alpha1.Reach_REACH_IN_BOX, pluginv1alpha1.Reach_REACH_ELSEWHERE:
-		return nil
+		return nil, nil
 	case pluginv1alpha1.Reach_REACH_THIS_MACHINE:
-		return errors.New("a unit that acts outside every box has no place on the node of a cluster")
+		return nil, errors.New("a unit that acts outside every box has no place on the node of a cluster")
 	case pluginv1alpha1.Reach_REACH_UNSPECIFIED:
 	}
 	// Also a reach that a later release added.
-	return errors.New("it is not said where the unit acts")
+	return nil, errors.New("it is not said where the unit acts")
 }
-
-// ForgetUnit has nothing to forget, as no unit is kept.
-func (s *Service) ForgetUnit(string) {}
-
-// ForgetUnits is as ForgetUnit.
-func (s *Service) ForgetUnits() {}
 
 // Unit fails, as all below do: a cluster has no boxes of commands.
 func (s *Service) Unit() (*launcherv1alpha1.Unit, error) { return nil, errComputer }

@@ -66,12 +66,20 @@ func (l *service) StartPlugin(ctx context.Context, start *launcherv1alpha1.Start
 		return fmt.Errorf("%s was started as %s before", start.GetPlugin(), start.GetInstance())
 	}
 	var held []*os.File
+	// handed says that the box may have what is in held.
+	handed := false
 	if start.GetKey() != "" {
 		key, err := l.machine.brainWithKey()
 		if err != nil {
 			return err
 		}
-		defer key.Close()
+		defer func() {
+			if handed {
+				_ = key.Close()
+			} else {
+				_ = release(key)
+			}
+		}()
 		held = append(held, key)
 	}
 	opening, err := l.openDoor(ctx, "plugin-"+start.GetPlugin(), start.GetBox())
@@ -149,6 +157,7 @@ func (l *service) StartPlugin(ctx context.Context, start *launcherv1alpha1.Start
 	l.plugins[start.GetPlugin()] = p
 	l.pluginsMu.Unlock()
 	command := append([]string{start.GetProgram().GetPath()}, start.GetProgram().GetArguments()...)
+	handed = true
 	err = l.config.Maker.Start(p.record, box.Spec{
 		Mounts: m.list, Command: command, Environment: PluginEnvironment(start.GetBox(), caTarget), Directory: "/tmp",
 		StartWithin: startWithin, Inherit: inherit, Held: held,

@@ -37,8 +37,6 @@ message CoreToLauncher {
     List list = 4;
     // May this unit be here?
     CheckUnit check_unit = 5;
-    // A unit is not here any more.
-    UnitGone unit_gone = 6;
   }
 }
 
@@ -150,9 +148,8 @@ message RunningPlugin {
 // Core, before it answers a RegisterUnit: may this unit be on this machine? The launcher refuses one
 // that acts here outside a box while a brain here holds a key, of this body or another. It checks
 // StartPlugin with a key in the same way. After each connection to the launcher the core asks this
-// again for every unit that is registered, since the launcher keeps no list of them on its disk
-// and forgets them when the core's connection closes. It asks before it sends a StartPlugin on that
-// connection. A unit that is refused then is taken out.
+// again for every unit that is registered, before it sends a StartPlugin on that connection. A unit
+// that is refused then is taken out.
 message CheckUnit {
   // The unit.
   string unit = 1;
@@ -160,14 +157,15 @@ message CheckUnit {
   adam.plugin.v1alpha1.Reach reach = 2;
 }
 
-// Core, for a unit that was allowed: its numbers are dead, because it was withdrawn or taken out, or
-// its connection ended. A brain with a key may start again. Not answered.
-message UnitGone {
-  // The unit.
-  string unit = 1;
-}
-
-// Launcher: the answer.
+// Launcher: the answer. When a unit may act on this machine outside a box, one open file comes with
+// the first byte of this frame (SCM_RIGHTS). It is a lock that is held for as long as the file is open,
+// and while it is, no launcher on this machine starts a brain with a key. The launcher keeps no copy, so
+// the lock does not end with it.
+//
+// The core keeps the file for as long as the unit is registered and hands it to no other process. It
+// gives the lock up when the unit's numbers are dead: it was withdrawn or taken out, or its connection
+// ended. The file of a later answer about the unit takes the place of the one before. The core closes a
+// file that it has no unit for, and takes such an answer without a file for a refusal.
 message UnitChecked {
   // It may.
   bool allowed = 1;

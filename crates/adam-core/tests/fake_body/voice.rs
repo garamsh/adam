@@ -131,29 +131,44 @@ impl Plug {
 
 /// Takes the question about the unit and answers it. Returns the reach that was asked about.
 pub async fn check(launcher: &mut Launcher, allowed: bool) -> Reach {
+    let reach = asked(launcher).await;
+    if allowed {
+        allow(launcher, launcher.last, reach).await;
+    } else {
+        let refused = UnitChecked {
+            allowed,
+            reason: "no".to_owned(),
+        };
+        launcher
+            .answer_last(launcher_to_core::Message::UnitChecked(refused))
+            .await;
+    }
+    reach
+}
+
+/// Takes the question about the unit, and leaves it open.
+pub async fn asked(launcher: &mut Launcher) -> Reach {
     let (core_to_launcher::Request::CheckUnit(asked), _) = launcher.next().await else {
         panic!("expected a question about a unit");
     };
-    assert_eq!(asked.unit, "voice");
-    let checked = UnitChecked {
-        allowed,
-        reason: if allowed {
-            String::new()
-        } else {
-            "no".to_owned()
-        },
-    };
-    launcher
-        .answer_last(launcher_to_core::Message::UnitChecked(checked))
-        .await;
+    assert!(asked.unit.starts_with("voice"));
     asked.reach()
 }
 
-pub async fn gone(launcher: &mut Launcher) {
-    let (core_to_launcher::Request::UnitGone(gone), _) = launcher.next().await else {
-        panic!("expected the unit gone");
+/// Answers the question of this id with yes, as the launcher does for a unit of this reach.
+pub async fn allow(launcher: &mut Launcher, id: u64, reach: Reach) {
+    let checked = UnitChecked {
+        allowed: true,
+        reason: String::new(),
     };
-    assert_eq!(gone.unit, "voice");
+    let lock = (reach == Reach::ThisMachine).then(|| launcher.lock());
+    launcher
+        .answer_with(
+            id,
+            launcher_to_core::Message::UnitChecked(checked),
+            lock.as_slice(),
+        )
+        .await;
 }
 
 /// The core running with both plugins welcomed; the brain has caught up.
@@ -170,7 +185,12 @@ pub async fn running(spec: &Spec) -> (Body, Launcher, Plug, Plug) {
 
 /// Registers the unit and returns the number of its device.
 pub async fn registered(launcher: &mut Launcher, voice: &mut Plug) -> u64 {
-    voice.say(register(Reach::InBox)).await;
+    registered_as(Reach::InBox, launcher, voice).await
+}
+
+/// The same, for a unit of this reach.
+pub async fn registered_as(reach: Reach, launcher: &mut Launcher, voice: &mut Plug) -> u64 {
+    voice.say(register(reach)).await;
     check(launcher, true).await;
     let core_to_plugin::Message::UnitRegistered(registered) = voice.told().await else {
         panic!("expected a registration");

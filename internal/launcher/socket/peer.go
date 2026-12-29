@@ -9,7 +9,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/garamsh/adam/pkg/sdk/frame"
+	"github.com/garamsh/adam/pkg/sdk/descriptor"
 )
 
 // writeWithin is how long the other side may take to read a message. One that does not read has the
@@ -42,11 +42,12 @@ func (p *peer) answer(work func() proto.Message) {
 	p.answering, p.events = false, nil
 }
 
-// reply sends the answer to a request at once, also while another request is answered.
-func (p *peer) reply(m proto.Message) {
+// reply sends the answer to a request at once, also while another request is answered. The caller still
+// owns the files.
+func (p *peer) reply(m proto.Message, files ...*os.File) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.send(m)
+	p.send(m, files...)
 }
 
 // tell sends an event, behind the answer that is worked on.
@@ -61,13 +62,13 @@ func (p *peer) tell(m proto.Message) {
 }
 
 // send writes a message. The caller holds mu.
-func (p *peer) send(m proto.Message) {
+func (p *peer) send(m proto.Message, files ...*os.File) {
 	if m == nil {
 		return
 	}
 	err := p.conn.SetWriteDeadline(time.Now().Add(writeWithin))
 	if err == nil {
-		err = frame.Write(p.conn, m)
+		err = descriptor.Write(p.conn, m, files...)
 	}
 	if err != nil {
 		// The reader of the connection sees its end and speaks for it.
