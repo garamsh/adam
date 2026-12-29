@@ -29,7 +29,9 @@ pub const LASTING_FROM: u32 = 2_000_000;
 
 /// The task whose command is to run in a folder that is not there, so that it is refused.
 pub const REFUSED: Task = Task { number: 900_000 };
-/// That folder.
+/// The task whose command the model leaves running, so that its end comes when nothing waits for it.
+pub const LEFT: Task = Task { number: 800_000 };
+/// The folder that is not there.
 pub const NO_FOLDER: &str = "/not-there";
 
 /// What one input asks for: one command that adds one line and makes a file, and one edit of it.
@@ -42,7 +44,7 @@ pub struct Task {
 impl Task {
     /// Whether one command is all it asks for, however that ends.
     pub fn is_one_command(&self) -> bool {
-        self.number >= HELD_FROM || *self == REFUSED
+        self.number >= HELD_FROM || *self == REFUSED || *self == LEFT
     }
 
     /// The tasks of the whole script, in the order they are given.
@@ -118,7 +120,7 @@ impl Task {
     /// ends in between is not taken for one that never added its line.
     pub fn look(&self) -> String {
         format!(
-            "if flock -w 1 {} true; then grep -qx {} {NUMBERS_FILE} && echo there || echo absent; \
+            "if flock -w 1 {} true; then grep -qsx {} {NUMBERS_FILE} && echo there || echo absent; \
              else echo running; fi",
             self.lock_file(),
             self.number
@@ -128,7 +130,7 @@ impl Task {
     /// The command that says what became of the edit of this task: `changed` or `open`.
     pub fn look_at_edit(&self) -> String {
         format!(
-            "grep -qx '{}' {} && echo changed || echo open",
+            "grep -qsx '{}' {} && echo changed || echo open",
             self.edit().1.trim_end(),
             self.edited_file()
         )
@@ -232,8 +234,10 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("adam-look-{}", std::process::id()));
         fs::create_dir_all(&folder)?;
         let long = Task { number: LONG_EVERY };
+        let look = shell(&folder, &long.look())?.output()?;
 
-        assert_eq!(output(&folder, &long.look())?, "absent");
+        // The brain shows the model both streams, so nothing but the answer may be there.
+        assert_eq!((&*look.stdout, &*look.stderr), (&b"absent\n"[..], &b""[..]));
 
         let mut running = shell(&folder, &long.command())?.spawn()?;
         thread::sleep(Duration::from_millis(500));

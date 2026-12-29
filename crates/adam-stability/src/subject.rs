@@ -173,6 +173,8 @@ pub trait Subject {
     /// Whether the process stopped itself.
     fn is_stopped(&mut self, process: Process) -> bool;
     fn is_alive(&mut self, process: Process) -> bool;
+    /// What a process is, for the message of a row that failed.
+    fn describe(&self, process: Process) -> String;
     /// Starts the command line again after the whole body was killed.
     async fn revive(&mut self) -> Result<(), Error>;
     /// Stops the body and starts it again.
@@ -190,6 +192,8 @@ pub trait Subject {
     fn supervisor_lives(&mut self, supervisor: &Path) -> bool;
     /// Has the launcher take the commands that were forgotten for ones forgotten long ago.
     fn age_forgotten(&mut self) -> Result<(), Error>;
+    /// Makes the log of the brain longer than the launcher lets one be.
+    fn lengthen_a_log(&mut self) -> Result<(), Error>;
 
     fn fill_disk(&mut self) -> Result<(), Error>;
     fn free_disk(&mut self) -> Result<(), Error>;

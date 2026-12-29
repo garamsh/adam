@@ -25,8 +25,6 @@ pub enum Failure {
     Edited,
     /// An action was sent twice under one repeat key with one sending number.
     SentTwice(String, u32),
-    /// An action was sent and no end of it is in the events.
-    NoEnd(String),
     /// The model asked for a call and no later request said how it ended.
     NotTold(String),
     /// Actions that ran this ended, and the brain was told of fewer.
@@ -50,7 +48,6 @@ impl fmt::Display for Failure {
             Failure::SentTwice(key, sending) => {
                 write!(out, "the action {key} was sent twice as sending {sending}")
             }
-            Failure::NoEnd(key) => write!(out, "the action {key} has no end"),
             Failure::NotTold(call) => write!(out, "the brain never told what came of {call}"),
             Failure::EndNotTold(what) => write!(out, "an end of {what} did not reach the brain"),
             Failure::UncertainNotTold(what) => {
@@ -91,7 +88,10 @@ fn is_held(call: &Call) -> bool {
 }
 
 /// Every way an end did not reach the brain: the events say which actions ended and how, and the
-/// exchanges of the model say what the brain told it.
+/// exchanges of the model say what the brain told it. That every action has its end is not to be seen
+/// here: one that never started has none, and the event of an end is left out when the disk is full or
+/// the core dies right before it. The core's own list of open actions tells it, and a row waits until
+/// that is empty.
 pub fn judge_ends(events: &Events, exchanges: &[(Call, Option<Outcome>)]) -> Vec<Failure> {
     let mut sent = BTreeMap::new();
     let mut ends = BTreeMap::new();
@@ -110,23 +110,18 @@ pub fn judge_ends(events: &Events, exchanges: &[(Call, Option<Outcome>)]) -> Vec
             _ => {}
         }
     }
-    let mut failures: Vec<Failure> = sent
-        .keys()
-        .filter(|key| !ends.contains_key(*key))
-        .map(|key| Failure::NoEnd(key.clone()))
+    let mut failures: Vec<Failure> = exchanges
+        .iter()
+        .filter(|(call, outcome)| {
+            matches!(outcome, None | Some(Outcome::StillRunning)) && !is_held(call)
+        })
+        .map(|(call, _)| Failure::NotTold(format!("{call:?}")))
         .collect();
-    failures.extend(
-        exchanges
-            .iter()
-            .filter(|(call, outcome)| {
-                matches!(outcome, None | Some(Outcome::StillRunning)) && !is_held(call)
-            })
-            .map(|(call, _)| Failure::NotTold(format!("{call:?}"))),
-    );
-    // The same command is asked for again after some ends, so they are counted by what they run.
+    // The same command is asked for again after some ends, so they are counted by what they run. An
+    // edit is not: the brain looks an uncertain write up in the file and does it again by itself.
     let marks: BTreeSet<&str> = exchanges
         .iter()
-        .filter(|(call, _)| !is_held(call))
+        .filter(|(call, _)| !is_held(call) && !matches!(call, Call::Edit { .. }))
         .filter_map(|(call, _)| mark_of(call))
         .collect();
     for mark in marks {
@@ -183,7 +178,8 @@ pub fn judge(run: &Run, tasks: &[Task]) -> Vec<Failure> {
             .into_keys()
             .map(|line| Failure::Unknown(line.to_owned())),
     );
-    let edited: String = tasks.iter().map(|task| task.edit().1).collect();
+    let edits = tasks.iter().filter(|task| !task.is_one_command());
+    let edited: String = edits.map(|task| task.edit().1).collect();
     if run.edited != edited {
         failures.push(Failure::Edited);
     }

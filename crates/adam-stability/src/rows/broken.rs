@@ -554,6 +554,10 @@ impl Subject for Fake {
         self.processes.contains_key(&process.pid)
     }
 
+    fn describe(&self, process: Process) -> String {
+        process.pid.to_string()
+    }
+
     async fn revive(&mut self) -> Result<(), Error> {
         Ok(())
     }
@@ -613,6 +617,10 @@ impl Subject for Fake {
     }
 
     fn age_forgotten(&mut self) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn lengthen_a_log(&mut self) -> Result<(), Error> {
         Ok(())
     }
 

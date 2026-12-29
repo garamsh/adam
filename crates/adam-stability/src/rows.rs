@@ -18,7 +18,7 @@ use crate::check::{Failure, Run, judge, judge_ends};
 use crate::fake::ApiFailure;
 use crate::fault::Fault;
 use crate::needs::Missing;
-use crate::script::{HELD_FROM, INPUTS, LONG_EVERY, REFUSED, Task};
+use crate::script::{HELD_FROM, INPUTS, LEFT, LONG_EVERY, REFUSED, Task};
 use crate::stop::{Program, SUPERVISOR_POINT};
 use crate::subject::{Armed, Events, Process, Setup, Subject, Target};
 use crate::{Error, measure, times};
@@ -286,6 +286,10 @@ enum Occasion {
     NotStarted,
     /// The launcher starts long after commands were forgotten.
     Forgotten,
+    /// A command ends that nothing waits for.
+    LeftCommand,
+    /// The log of a plugin is too long.
+    LongLog,
 }
 
 impl At {
@@ -334,15 +338,19 @@ impl At {
             "lost" => Occasion::LostBox,
             "not-started" | "settle" | "settled-name" => Occasion::NotStarted,
             "drop" | "drop-name" => Occasion::Forgotten,
+            "ended" => Occasion::LeftCommand,
+            "log" => Occasion::LongLog,
             _ => Occasion::Work,
         }
     }
 
     /// What is given to the body. Only the whole script is so long that it is summed up.
     fn tasks(&self) -> Vec<Task> {
-        match self.point.starts_with("summary.") {
-            true => Task::all().collect(),
-            false => Task::all().take(LONG_EVERY as usize + 2).collect(),
+        let few = Task::all().take(LONG_EVERY as usize + 2);
+        match self.occasion() {
+            _ if self.point.starts_with("summary.") => Task::all().collect(),
+            Occasion::LeftCommand => few.chain([LEFT]).collect(),
+            _ => few.collect(),
         }
     }
 
@@ -492,7 +500,14 @@ impl At {
                     Ok(body.age_forgotten().is_ok())
                 })
                 .await?;
-                self.kill_and_wait(body, Target::Launcher).await
+                Ok(self.kill_and_wait(body, Target::Launcher).await?
+                    || self.or_passed(body, STARTS, async |_| Ok(false)).await?)
+            }
+            Occasion::LeftCommand => self.work(body).await,
+            Occasion::LongLog => {
+                running_processes(body, Target::Brain).await?;
+                body.lengthen_a_log()?;
+                self.or_passed(body, STARTS, async |_| Ok(false)).await
             }
         }
     }
@@ -517,8 +532,8 @@ impl At {
 }
 
 /// Ends the held commands that a stop left to the body, and waits until it has no more work. A cancel
-/// is for the present task, so it is given only while such a command runs. It ends the brain's task,
-/// so a new input tells the brain to go on with what else it was asked.
+/// lets a command go on that no call waits for any more, so a halt ends them. It ends the brain's task
+/// too, so a new input tells the brain to go on with what else it was asked.
 async fn settle_stir<S: Subject>(body: &mut S) -> Row {
     let mut asked = 0;
     until(
@@ -536,11 +551,12 @@ async fn settle_stir<S: Subject>(body: &mut S) -> Row {
             for number in 0..2 {
                 if body.running(&held(number))? {
                     asked += 1;
-                    body.cancel(&format!("after-the-stop-{asked}")).await?;
-                    until(body, "the cancelled command ends", STARTS, async |body| {
+                    let halt = body.halt().await?;
+                    until(body, "the halted command ends", STARTS, async |body| {
                         Ok(!body.running(&held(number))?)
                     })
                     .await?;
+                    body.resume(halt).await?;
                     body.queue(&format!("go-on-{asked}")).await?;
                 }
             }
@@ -665,11 +681,12 @@ pub async fn a_cancel_before_the_start(body: &mut impl Subject) -> Row {
     let brain = running_processes(body, Target::Brain).await?;
     body.fault(Fault::Kill, &brain)?;
     body.cancel("cancel-1").await?;
+    // An action that did not start is closed without an event of an end.
     until(
         body,
-        "the cancelled action has its end",
+        "the cancelled action is closed",
         SETTLE,
-        async |body| Ok(!ends(&body.events().await?).is_empty()),
+        async |body| Ok(is_idle(body).await),
     )
     .await?;
     let_go(body, &supervisor).await?;
@@ -1225,8 +1242,14 @@ pub async fn a_long_run(body: &mut impl Subject) -> Row {
     ensure!(measure::levels_off(&disk), "disk: {disk:?}");
 
     body.end()?;
-    sleep(Duration::from_secs(10)).await;
-    let left: Vec<Process> = seen.into_iter().filter(|one| body.is_alive(*one)).collect();
+    // The launcher gives its boxes 15 s to end in order.
+    let limit = Instant::now() + Duration::from_secs(30);
+    let mut left: Vec<Process> = seen.into_iter().collect();
+    while !left.is_empty() && Instant::now() < limit {
+        sleep(Duration::from_millis(200)).await;
+        left.retain(|one| body.is_alive(*one));
+    }
+    let left: Vec<String> = left.into_iter().map(|one| body.describe(one)).collect();
     ensure!(left.is_empty(), "left over: {left:?}");
     Ok(())
 }

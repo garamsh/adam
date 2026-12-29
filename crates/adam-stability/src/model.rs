@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::script::{RUN_WAIT_SECONDS, Task};
+use crate::script::{LEFT, RUN_WAIT_SECONDS, Task};
 
 /// A tool call the model asks for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,7 +106,7 @@ pub fn reply(task: &Task, steps: &[(Call, Outcome)], tool_server: bool) -> Reply
         .find(|call| **call != Call::Wait)
         .unwrap_or(last);
     match (call, outcome) {
-        (_, Outcome::StillRunning) => Reply::Call(Call::Wait),
+        (_, Outcome::StillRunning) if *task != LEFT => Reply::Call(Call::Wait),
         // What becomes of one that was uncertain comes as an input.
         _ if task.is_one_command() => Reply::Say(answer_of(task)),
         (Call::Edit { .. }, Outcome::Done(_)) => Reply::Say(answer_of(task)),

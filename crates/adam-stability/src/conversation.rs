@@ -2,6 +2,8 @@
 //! tasks, and the content of an answer. The texts it reads are those the brain writes
 //! (`internal/brain`).
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -61,7 +63,7 @@ struct Kept {
 /// What a request says came of a call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Told {
-    /// The call's id. What a wait, a later text or a summary tells of a call comes without it.
+    /// The call's id. What is told after a summary of a call before it comes without it.
     pub id: Option<String>,
     /// The call. A wait tells of the command it waited for.
     pub call: Call,
@@ -76,6 +78,8 @@ pub struct Conversation {
     pub told: Vec<Told>,
     /// What it says of actions that had ended uncertain.
     pub learned: Vec<String>,
+    /// The call that began each command that was left running, by the command's handle.
+    left: BTreeMap<String, Told>,
     /// Whether the request asks for a summary.
     pub asks_for_summary: bool,
     /// Whether the request gives the tool of the tool server.
@@ -300,15 +304,25 @@ impl Conversation {
         };
         let outcome = outcome_of(&call, text);
         if let Some(task) = task {
-            let handle = handle_in(text);
-            self.step(id, task.number, handle, call, outcome);
+            let going_on = handle_in(text);
+            let about = if call == Call::Wait {
+                self.left.get(&handle).cloned()
+            } else {
+                Some(Told {
+                    id,
+                    call: call.clone(),
+                    outcome: outcome.clone(),
+                })
+            };
+            self.step(about, task.number, going_on, call, outcome);
         }
     }
 
-    /// Adds what came of a call to the task it was for.
+    /// Adds what came of a call to the task it was for. `about` is the call that this tells of: that
+    /// of the command which a wait waited for.
     fn step(
         &mut self,
-        id: Option<String>,
+        about: Option<Told>,
         number: u32,
         handle: Option<String>,
         call: Call,
@@ -318,17 +332,25 @@ impl Conversation {
         if outcome != Outcome::StillRunning {
             open.handle = None;
         } else if handle.is_some() {
-            open.handle = handle;
+            open.handle.clone_from(&handle);
         }
-        let (id, about) = if call == Call::Wait {
-            let mut calls = open.steps.iter().rev().map(|(call, _)| call);
-            (None, calls.find(|call| **call != Call::Wait).cloned())
-        } else {
-            (id, Some(call.clone()))
-        };
+        let mut calls = open.steps.iter().rev().map(|(call, _)| call);
+        let about = about.or_else(|| {
+            let call = calls.find(|call| **call != Call::Wait)?.clone();
+            let outcome = outcome.clone();
+            Some(Told {
+                id: None,
+                call,
+                outcome,
+            })
+        });
         open.steps.push((call, outcome.clone()));
-        if let Some(call) = about {
-            self.told.push(Told { id, call, outcome });
+        if let Some(about) = about {
+            let told = Told { outcome, ..about };
+            if let Some(handle) = handle {
+                self.left.insert(handle, told.clone());
+            }
+            self.told.push(told);
         }
     }
 
@@ -363,9 +385,16 @@ impl Conversation {
         } else {
             Outcome::Ended("not started".to_owned())
         };
-        // One that was answered or stopped needs no more work.
+        let handle = first.split(' ').nth(2).unwrap_or_default();
+        let about = self.left.get(handle).cloned();
         if self.open.iter().any(|open| open.number == task.number) {
-            self.step(None, task.number, None, Call::Wait, end);
+            self.step(about, task.number, None, Call::Wait, end);
+        } else if let Some(about) = about {
+            // One that was answered or stopped needs no more work.
+            self.told.push(Told {
+                outcome: end,
+                ..about
+            });
         }
     }
 
@@ -565,6 +594,7 @@ pub fn events(model: &Value, id: &str, answer: &Answer, input_tokens: usize) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::script::LEFT;
 
     /// A conversation as the brain writes it.
     #[derive(Default)]
@@ -711,7 +741,7 @@ mod tests {
         assert!(matches!(talk.answer(), Answer::Call(Call::Edit { .. }, _)));
         let told = talk.read().told;
         assert_eq!(told.len(), 2);
-        assert_eq!((&told[1].id, &told[1].call), (&None, &told[0].call));
+        assert_eq!((&told[1].id, &told[1].call), (&told[0].id, &told[0].call));
         assert_eq!(told[1].outcome, Outcome::Done(String::new()));
     }
 
@@ -728,6 +758,45 @@ mod tests {
 
         assert_eq!(command(&talk.answer()), task.look());
         assert_eq!(talk.read().told[1].outcome, Outcome::Uncertain);
+    }
+
+    #[test]
+    fn what_comes_of_a_command_is_told_of_its_own_call_when_it_is_asked_for_again() {
+        let task = Task { number: 10 };
+        let note = format!(
+            "The command b7-0-0 ({}) that was called still running was not started after all.",
+            task.command()
+        );
+        let talk = Written::default()
+            .user(&[&input(10)])
+            .result("still running. handle: b7-0-0\noutput so far:\n", &[&note])
+            .result("exit status 0\nabsent\n", &[])
+            .result("still running. handle: b9-0-0\noutput so far:\n", &[]);
+
+        let told = talk.read().told;
+        assert_eq!(told[0].call, told[3].call);
+        assert_ne!(told[0].id, told[3].id);
+        assert_eq!(told[1].id, told[0].id);
+        assert_eq!(told[1].outcome, Outcome::Ended("not started".to_owned()));
+    }
+
+    #[test]
+    fn a_command_that_is_left_running_is_answered_at_once_and_its_end_is_taken() {
+        let note = format!(
+            "The command b7-0-0 ({}) has ended.\n{EXITED}",
+            LEFT.command()
+        );
+        let talk = Written::default()
+            .user(&[&input(LEFT.number)])
+            .result("still running. handle: b7-0-0\noutput so far:\n", &[]);
+        let Answer::Text(answer) = talk.answer() else {
+            panic!("it waits");
+        };
+        assert_eq!(answer, model::answer_of(&LEFT));
+
+        let told = talk.said(&answer).user(&[&note]).read().told;
+        assert_eq!(told[1].id, told[0].id);
+        assert_eq!(told[1].outcome, Outcome::Done(String::new()));
     }
 
     #[test]

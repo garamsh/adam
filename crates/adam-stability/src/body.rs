@@ -39,11 +39,14 @@ const ANSWER: u32 = 1000;
 
 /// How many lines of each log, events and calls of the model a failed row shows.
 const LOG_LINES: usize = 20;
-const EVENTS: usize = 80;
+const EVENTS: usize = 200;
 const CALLS: usize = 12;
 
 /// How many characters of a line of these it shows.
 const LINE: usize = 300;
+
+/// More bytes than the launcher lets a plugin's log have (`internal/launcher/logs.go`).
+const LONG_LOG: u64 = (16 << 20) + 1;
 
 /// A path as a scalar of YAML.
 fn quoted(path: &Path) -> String {
@@ -430,7 +433,10 @@ impl Subject for Body {
                         break;
                     }
                 }
-                _ => return Err("events are kept no more".into()),
+                // The core tells of the gap that it leaves when it cannot know that none was lost, as
+                // after a stop at the first event. The stream goes on after it.
+                Some(Message::Expired(_)) => {}
+                None => return Err("an empty event".into()),
             }
         }
         Ok(events)
@@ -532,6 +538,10 @@ impl Subject for Body {
         started(process.pid) == Some(process.started)
     }
 
+    fn describe(&self, process: Process) -> String {
+        format!("{}: {}", process.pid, measure::describe(process.pid))
+    }
+
     async fn revive(&mut self) -> Result<(), Error> {
         self.command_line.wait()?;
         // `run` is refused while the old core or launcher still answers.
@@ -628,6 +638,15 @@ impl Subject for Body {
         Ok(())
     }
 
+    fn lengthen_a_log(&mut self) -> Result<(), Error> {
+        let path = self.folder().join("logs/llm.log");
+        fs::File::options()
+            .write(true)
+            .open(path)?
+            .set_len(LONG_LOG)?;
+        Ok(())
+    }
+
     fn fill_disk(&mut self) -> Result<(), Error> {
         Ok(self.small_disk.as_ref().ok_or("no small disk")?.fill()?)
     }
@@ -717,6 +736,12 @@ fn told(data: &Data) -> String {
                 end.message
             )
         }
+        Data::ActionOutput(one) => format!("output of {}", one.repeat_key),
+        Data::Input(one) => {
+            let input = one.input.clone().unwrap_or_default();
+            format!("input {}", input.number)
+        }
+        Data::Unit(one) => format!("unit {}, there: {}", one.unit, one.registered),
         other => format!("{other:?}"),
     }
 }
