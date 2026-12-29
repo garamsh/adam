@@ -179,7 +179,7 @@ pub trait Subject {
     async fn revive(&mut self) -> Result<(), Error>;
     /// Stops the body and starts it again.
     async fn restart(&mut self) -> Result<(), Error>;
-    /// Ends the body.
+    /// Stops the body in order.
     fn end(&mut self) -> Result<(), Error>;
     /// The memory in KiB and the open files of the processes, and the bytes of the body's folder.
     fn usage(&mut self, processes: &[Process]) -> Result<(u64, u64, u64), Error>;

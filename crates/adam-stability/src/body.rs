@@ -558,6 +558,11 @@ impl Subject for Body {
     }
 
     async fn restart(&mut self) -> Result<(), Error> {
+        self.end()?;
+        self.run_again()
+    }
+
+    fn end(&mut self) -> Result<(), Error> {
         let status = Command::new(&self.programs.adam)
             .args(["stop", NAME])
             .env("XDG_STATE_HOME", &self.state)
@@ -565,12 +570,6 @@ impl Subject for Body {
         if !status.success() {
             return Err(format!("adam stop: {status}").into());
         }
-        self.command_line.wait()?;
-        self.run_again()
-    }
-
-    fn end(&mut self) -> Result<(), Error> {
-        self.command_line.kill()?;
         self.command_line.wait()?;
         Ok(())
     }

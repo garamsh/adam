@@ -195,28 +195,26 @@ impl Conversation {
     }
 
     /// What a request asks, without what differs between two runs that met the same things: the task
-    /// at work with the last thing that came of it. It is nothing when no task is at work.
+    /// at work with the last thing that came of it. It is nothing when no task is at work, and when
+    /// all it says is that a command still runs: a command that ends while the body is away was not
+    /// waited for.
     pub fn gist(&self) -> Option<String> {
         if self.asks_for_summary {
             return None;
         }
         let open = self.open.iter().find(|open| !open.is_finished())?;
-        // How often a command was waited for depends on when inputs come.
-        let last = open
-            .steps
-            .iter()
-            .rev()
-            .find(|(_, outcome)| *outcome != Outcome::StillRunning);
-        let last = last.map(|(_, outcome)| match outcome {
-            Outcome::Done(output) => format!("done {:?}", output.trim()),
-            other => format!("{other:?}"),
-        });
+        let last = match open.steps.last().map(|(_, outcome)| outcome) {
+            None => "nothing yet".to_owned(),
+            Some(Outcome::StillRunning) => return None,
+            Some(Outcome::Done(output)) => format!("done {:?}", output.trim()),
+            Some(other) => format!("{other:?}"),
+        };
         let steps = open
             .steps
             .iter()
             .filter(|(call, _)| *call != Call::Wait)
             .count();
-        Some(format!("task {}, call {steps}: {last:?}", open.number))
+        Some(format!("task {}, call {steps}: {last}", open.number))
     }
 
     /// The number of the task at work.
@@ -743,6 +741,19 @@ mod tests {
         assert_eq!(told.len(), 2);
         assert_eq!((&told[1].id, &told[1].call), (&told[0].id, &told[0].call));
         assert_eq!(told[1].outcome, Outcome::Done(String::new()));
+    }
+
+    #[test]
+    fn a_command_that_was_waited_for_asks_the_same_as_one_that_was_not() {
+        let ended = Written::default().user(&[&input(10)]).result(EXITED, &[]);
+        let running = Written::default()
+            .user(&[&input(10)])
+            .result("still running. handle: b7-0-0\noutput so far:\n", &[]);
+
+        assert_eq!(running.read().gist(), None);
+        let waited = running.result(EXITED, &[]);
+        assert_eq!(waited.read().gist(), ended.read().gist());
+        assert!(ended.read().gist().is_some());
     }
 
     #[test]
