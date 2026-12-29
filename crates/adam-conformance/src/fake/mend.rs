@@ -11,6 +11,7 @@ use adam_contract::plugin::v1alpha1::{
     Act, CoreToPlugin, PluginToCore, core_to_plugin::Message as FromCore,
     plugin_to_core::Message as ToCore,
 };
+use adam_contract::speaker::v1alpha1::Play;
 use adam_contract::tools::v1alpha1::Call;
 use adam_sdk::channel::{ChannelError, channel};
 use bytes::Bytes;
@@ -123,6 +124,7 @@ impl Mender {
             content.arguments = match content.r#type.as_str() {
                 "start" => known::<Start>(&content.arguments),
                 "write" => known::<Write>(&content.arguments),
+                "play" => known::<Play>(&content.arguments),
                 "call" => known::<Call>(&content.arguments),
                 _ => content.arguments,
             };
