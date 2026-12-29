@@ -49,6 +49,9 @@ struct Open {
     number: u32,
     /// The handle of its command, while that runs.
     handle: Option<String>,
+    /// How many calls, waits aside, a summary left out of `steps`.
+    #[serde(default)]
+    left_out: usize,
     steps: Vec<(Call, Outcome)>,
 }
 
@@ -214,7 +217,18 @@ impl Conversation {
             .iter()
             .filter(|(call, _)| *call != Call::Wait)
             .count();
-        Some(format!("task {}, call {steps}: {last}", open.number))
+        let calls = open.left_out + steps;
+        Some(format!("task {}, call {calls}: {last}", open.number))
+    }
+
+    /// Whether the last call was to a tool whose server is away, which the brain says at once.
+    pub fn tool_is_away(&self) -> bool {
+        let open = self.open.iter().find(|open| !open.is_finished());
+        let last = open.and_then(|open| open.steps.last());
+        matches!(
+            last,
+            Some((Call::ToolServer { .. }, Outcome::Ended(text))) if text.ends_with(" is away")
+        )
     }
 
     /// The number of the task at work.
@@ -228,7 +242,7 @@ impl Conversation {
             self.open.iter().partition(|open| open.is_finished());
         let kept = Kept {
             finished: finished.iter().map(|open| open.number).collect(),
-            open: open.into_iter().cloned().collect(),
+            open: open.into_iter().map(Open::in_short).collect(),
         };
         serde_json::to_string(&kept).unwrap_or_default()
     }
@@ -239,6 +253,7 @@ impl Conversation {
             self.open.push(Open {
                 number,
                 handle: None,
+                left_out: 0,
                 steps: Vec::new(),
             });
             self.open.len() - 1
@@ -478,6 +493,19 @@ impl Open {
         }
     }
 
+    /// The same without the calls that no answer depends on: only the last one that is no wait counts,
+    /// with what came of it. A summary that held them all would grow with each of them.
+    fn in_short(&self) -> Open {
+        let is_call = |step: &(Call, Outcome)| step.0 != Call::Wait;
+        let last = self.steps.iter().rposition(is_call).unwrap_or(0);
+        let (before, kept) = self.steps.split_at(last);
+        Open {
+            left_out: self.left_out + before.iter().filter(|step| is_call(step)).count(),
+            steps: kept.to_vec(),
+            ..self.clone()
+        }
+    }
+
     fn is_finished(&self) -> bool {
         matches!(
             model::reply(&self.task(), &self.steps, false),
@@ -707,10 +735,16 @@ mod tests {
             command(&after("uncertain: look before you repeat it. ")),
             one.look()
         );
-        assert_eq!(
-            command(&after("the tool lines_1__add_line is away")),
-            one.look()
-        );
+        let away = "the tool lines_1__add_line is away";
+        assert_eq!(command(&after(away)), one.look());
+        messages.push(json!({"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "c", "content": away},
+        ]}));
+        let talk = |messages: &[Value]| {
+            Conversation::read(&json!({"messages": messages, "tools": [{"name": TOOL_SERVER}]}))
+        };
+        assert!(talk(&messages).tool_is_away());
+        assert!(!talk(&messages[..1]).tool_is_away());
     }
 
     #[test]
@@ -864,6 +898,46 @@ mod tests {
             after.answer(),
             Answer::Text("done 1\ndone 2\ndone 3\ndone 4".to_owned())
         );
+    }
+
+    #[test]
+    fn a_summary_does_not_grow_with_the_tries_of_a_tool_that_is_away() {
+        let one = Task { number: 1 };
+        let summary_after = |tries: usize| {
+            let mut steps = Vec::new();
+            for _ in 0..tries {
+                let arguments = one.arguments();
+                let away = Outcome::Ended("the tool lines_1__add_line is away".to_owned());
+                steps.push((Call::ToolServer { arguments }, away));
+                let look = Call::Run {
+                    command: one.look(),
+                    wait_seconds: RUN_WAIT_SECONDS,
+                };
+                steps.push((look, Outcome::Done("absent\n".to_owned())));
+            }
+            let open = Open {
+                number: 1,
+                handle: None,
+                left_out: 0,
+                steps,
+            };
+            Conversation {
+                open: vec![open],
+                has_tool_server: true,
+                ..Conversation::default()
+            }
+        };
+
+        let (few, many) = (summary_after(2), summary_after(90));
+        assert_eq!(few.summary().len(), many.summary().len() - 2);
+        let kept: Kept = serde_json::from_str(&many.summary()).unwrap();
+        let after = Conversation {
+            open: kept.open,
+            has_tool_server: true,
+            ..Conversation::default()
+        };
+        assert_eq!(after.answer(), many.answer());
+        assert_eq!(after.gist(), many.gist());
     }
 
     #[test]
