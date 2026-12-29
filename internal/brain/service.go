@@ -75,6 +75,8 @@ type service struct {
 	contents map[string][]byte
 	looks    uint64
 	activity corev1.BrainActivity
+	// noWork is what the last report said of the work.
+	noWork bool
 }
 
 type storeAnswer struct {

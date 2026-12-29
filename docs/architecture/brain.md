@@ -39,6 +39,7 @@ One step of the brain:
 - New input during a model call waits for the next step. `cancel` and `halt` end the call at once, the answer is not used, and the record of the [stop](#resuming-work) says so. A command that a call still waits for gets a `cancel`, also after a restart, since the log says that the call waits before it does; one that the model left running on purpose goes on after a `cancel`, and `halt` signals all.
 - Text goes out as `say` only from a whole answer. It is an action with a repeat key like the others. A brain that speaks is another brain.
 - A task ends when the model answers without a tool call, or at a limit of the spec: steps, cost or time. At a limit the brain writes it to the log and reports what is done and what is left.
+- A brain that gives a task up and needs a person, as after a refused key, says that it is stuck. Once the report of the stop is out it holds no work and says that too, so the body can be [idle](core.md#open-actions-after-a-loss). It says both again after a restart, until its next task begins.
 - Time and money count every call of the model whose end the brain saw: a repeated one, one for a summary and one after a restart. What a call used whose answer is not kept is written to the log and reported like an answer's, as far as the provider had counted it. A step is an answer to the task.
 
 ### Commands that take long

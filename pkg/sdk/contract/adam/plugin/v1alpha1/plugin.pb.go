@@ -5154,7 +5154,10 @@ type BrainReport struct {
 	// What it does.
 	Activity v1alpha1.BrainActivity `protobuf:"varint,1,opt,name=activity,proto3,enum=adam.core.v1alpha1.BrainActivity" json:"activity,omitempty"`
 	// One plain sentence. Holds no key.
-	Message       string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	Message string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	// With STUCK: it has given its task up and holds no work, so the body may count it as idle.
+	// Without it a brain that is stuck counts as one with a task.
+	NoWork        bool `protobuf:"varint,3,opt,name=no_work,json=noWork,proto3" json:"no_work,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5201,6 +5204,13 @@ func (x *BrainReport) GetMessage() string {
 		return x.Message
 	}
 	return ""
+}
+
+func (x *BrainReport) GetNoWork() bool {
+	if x != nil {
+		return x.NoWork
+	}
+	return false
 }
 
 // Brain, after the record that holds the answer of a model call is stored. The core keeps it as an
@@ -5576,10 +5586,11 @@ const file_adam_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\x0esnapshot_up_to\x18\x02 \x01(\x04H\x00R\fsnapshotUpTo\x12<\n" +
 	"\arefusal\x18\x03 \x01(\x0e2\".adam.plugin.v1alpha1.StateRefusalR\arefusal\x12\x16\n" +
 	"\x06reason\x18\x04 \x01(\tR\x06reasonB\x06\n" +
-	"\x04what\"f\n" +
+	"\x04what\"\x7f\n" +
 	"\vBrainReport\x12=\n" +
 	"\bactivity\x18\x01 \x01(\x0e2!.adam.core.v1alpha1.BrainActivityR\bactivity\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage\"@\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\x12\x17\n" +
+	"\ano_work\x18\x03 \x01(\bR\x06noWork\"@\n" +
 	"\x0eModelUseReport\x12.\n" +
 	"\x03use\x18\x01 \x01(\v2\x1c.adam.core.v1alpha1.ModelUseR\x03use*A\n" +
 	"\x04Role\x12\x14\n" +

@@ -263,10 +263,11 @@ class Adam(BaseAgent):
         """Waits until the body has nothing left to do. Raises when it cannot."""
         while True:
             lines = await asyncio.to_thread(body.status)
-            if finished(lines):
-                return
+            # First, since a brain that gave its task up leaves the body idle.
             if stuck := [x for x in lines if x.startswith("brain llm: stuck")]:
                 raise NonZeroAgentExitCodeError(stuck[0])
+            if finished(lines):
+                return
             if not body.running():
                 raise NonZeroAgentExitCodeError("adam run ended")
             await asyncio.sleep(LOOK_EVERY)
@@ -363,19 +364,29 @@ class Adam(BaseAgent):
                         killed = await self.work(environment, body, spec, instruction)
                         context.metadata["killed_at"] = killed
                     finally:
-                        self.keep(body)
+                        left = self.keep(body)
+                        if left is not None:
+                            context.metadata["open_actions"] = left
             finally:
                 server.shutdown()
                 server.server_close()
         finally:
             shutil.rmtree(home, ignore_errors=True)
 
-    def keep(self, body: Body) -> None:
-        """What the body said of the run, and then its end."""
+    def keep(self, body: Body) -> int | None:
+        """What the body said of the run, and then its end.
+
+        Returns how many actions were still open: a run that Claude Code would have
+        waited out has one. None when the body did not say.
+        """
+        left = None
         with contextlib.suppress(OSError):
             if body.running():
+                if lines := body.status():
+                    left = sum(x.startswith("open action ") for x in lines)
                 (self.logs_dir / "events.txt").write_text(body.events())
             if body.logs.is_dir():
                 shutil.copytree(body.logs, self.logs_dir / "body", dirs_exist_ok=True)
             shutil.copy(body.home / "run.log", self.logs_dir / "run.log")
         body.kill()
+        return left

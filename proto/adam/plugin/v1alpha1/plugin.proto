@@ -887,6 +887,9 @@ message BrainReport {
   adam.core.v1alpha1.BrainActivity activity = 1;
   // One plain sentence. Holds no key.
   string message = 2;
+  // With STUCK: it has given its task up and holds no work, so the body may count it as idle.
+  // Without it a brain that is stuck counts as one with a task.
+  bool no_work = 3;
 }
 
 // Brain, after the record that holds the answer of a model call is stored. The core keeps it as an

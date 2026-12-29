@@ -341,6 +341,7 @@ async fn a_body_with_an_open_action_is_idle_only_after_the_action_ends() {
     run.brain_says(plugin_to_core::Message::BrainReport(BrainReport {
         activity: BrainActivity::Idle.into(),
         message: String::new(),
+        no_work: false,
     }))
     .await;
     let key = run.sent("one").await;
@@ -350,6 +351,25 @@ async fn a_body_with_an_open_action_is_idle_only_after_the_action_ends() {
     run.report(&key, action_report::Report::Ended(done())).await;
     assert_eq!(run.end_of(&key).await, done());
     assert_eq!(run.idle_and_open().await, (true, Vec::new()));
+}
+
+#[tokio::test]
+async fn a_stuck_brain_keeps_the_body_from_idle_only_while_it_has_work() {
+    let mut run = start(&routed(0, Reach::InBox)).await;
+    for (number, no_work) in [("one", false), ("two", true)] {
+        run.brain_says(plugin_to_core::Message::BrainReport(BrainReport {
+            activity: BrainActivity::Stuck.into(),
+            message: String::new(),
+            no_work,
+        }))
+        .await;
+        // The action's answer comes after the core has taken the report in.
+        let key = run.sent(number).await;
+        run.report(&key, action_report::Report::Ended(done())).await;
+        assert_eq!(run.end_of(&key).await, done());
+
+        assert_eq!(run.idle_and_open().await, (no_work, Vec::new()));
+    }
 }
 
 #[tokio::test]

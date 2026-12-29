@@ -106,7 +106,7 @@ func (s *service) rejected(ctx context.Context, failure *Failure) error {
 		// The request never got to the model's API.
 		reason, stuck = failure.Reason, failure.Reason
 	}
-	if err := s.stop(ctx, reason); err != nil {
+	if err := s.write(ctx, &record{Stop: &stopEntry{Reason: reason, Report: true, Stuck: stuck}}, nil, nil); err != nil {
 		return err
 	}
 	if stuck == "" {
