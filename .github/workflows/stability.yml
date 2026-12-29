@@ -4,6 +4,9 @@ name: stability
 # run, which takes 72 hours, needs a machine of our own.
 on:
   workflow_dispatch:
+  # A workflow can be started by hand only once it is on the default branch.
+  push:
+    branches: [wip/107-stability-in-full]
 
 permissions:
   contents: read
@@ -12,6 +15,7 @@ jobs:
   stability:
     strategy:
       fail-fast: false
+      max-parallel: 6
       matrix:
         row:
           - restart_no_loss
