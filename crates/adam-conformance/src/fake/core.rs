@@ -237,6 +237,8 @@ struct Core {
     next_ping: Instant,
     pings: u64,
     brains: BTreeMap<String, BrainState>,
+    // The brains whose last report said that they hold no work.
+    workless: BTreeSet<String>,
     parts: HashMap<String, Vec<u8>>,
     output_to: HashMap<String, u64>,
     latest: BTreeMap<(String, String), adam_contract::core::v1alpha1::StreamEvent>,
@@ -383,6 +385,7 @@ impl Core {
             next_ping: now,
             pings: 0,
             brains: BTreeMap::new(),
+            workless: BTreeSet::new(),
             parts: HashMap::new(),
             output_to: HashMap::new(),
             latest: BTreeMap::new(),
@@ -954,6 +957,11 @@ impl Core {
                     activity: report.activity,
                     message: report.message,
                 };
+                if report.no_work {
+                    self.workless.insert(name.to_owned());
+                } else {
+                    self.workless.remove(name);
+                }
                 self.brains.insert(name.to_owned(), state.clone());
                 self.event(name, Data::Brain(state))
             }
@@ -2497,9 +2505,14 @@ impl Core {
             .map(|(key, _)| key.clone())
             .collect();
         let quiet = self.brain_names().iter().all(|name| {
-            let idle = self.brains.get(name).is_some_and(|brain| {
-                matches!(brain.activity(), BrainActivity::Idle | BrainActivity::Stuck)
-            });
+            let idle = self
+                .brains
+                .get(name)
+                .is_some_and(|brain| match brain.activity() {
+                    BrainActivity::Idle => true,
+                    BrainActivity::Stuck => self.workless.contains(name),
+                    _ => false,
+                });
             let inputs = self.disk.brains.get(name).map_or(0, |b| b.inputs.len());
             idle && inputs == 0
         });

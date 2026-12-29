@@ -263,10 +263,11 @@ class Adam(BaseAgent):
         """Waits until the body has nothing left to do. Raises when it cannot."""
         while True:
             lines = await asyncio.to_thread(body.status)
-            if finished(lines):
-                return
+            # First, since a brain that gave its task up leaves the body idle.
             if stuck := [x for x in lines if x.startswith("brain llm: stuck")]:
                 raise NonZeroAgentExitCodeError(stuck[0])
+            if finished(lines):
+                return
             if not body.running():
                 raise NonZeroAgentExitCodeError("adam run ended")
             await asyncio.sleep(LOOK_EVERY)

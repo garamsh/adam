@@ -19,7 +19,8 @@ message ModelUse {
   string call = 6;
 }
 
-// What a brain is doing. The body is idle when every brain is idle and no action is open.
+// What a brain is doing. The body is idle when every brain is idle, or stuck with no work left, and no
+// action is open.
 enum BrainActivity {
   // Not reported yet.
   BRAIN_ACTIVITY_UNSPECIFIED = 0;

@@ -7,8 +7,11 @@ import subprocess
 import tempfile
 import time
 import unittest
+from dataclasses import asdict
 from pathlib import Path
 from unittest import mock
+
+from harbor.agents.installed.base import NonZeroAgentExitCodeError
 
 from runner.adam import (
     READY_LOOKS,
@@ -85,6 +88,22 @@ class FinishedTest(unittest.TestCase):
         self.assertTrue(finished(["idle", waits]))
         self.assertFalse(finished([works, left]))
         self.assertFalse(finished([waits]))
+
+
+class DoneTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        settings = Settings("/i", "v", HAIKU_5_5.model, GATE, "/a", "l")
+        self.agent = Adam(logs_dir=Path(tempfile.mkdtemp()), settings=asdict(settings))
+        self.addCleanup(shutil.rmtree, self.agent.logs_dir)
+
+    async def test_a_brain_that_gave_up_fails_a_run_though_the_body_is_idle(
+        self,
+    ) -> None:
+        body = mock.Mock()
+        body.status.return_value = ["idle", "brain llm: stuck refused"]
+
+        with self.assertRaisesRegex(NonZeroAgentExitCodeError, "stuck refused"):
+            await self.agent.done(body)
 
 
 class TaskContainerTest(unittest.TestCase):

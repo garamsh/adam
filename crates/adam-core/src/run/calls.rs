@@ -71,8 +71,12 @@ impl Core {
             }
             let waiting = self.journal.has_inputs(name);
             // One that has not said what it does counts as one with a task.
-            idle &= slot.report.activity() == BrainActivity::Idle
-                && !waiting.map_err(|error| failed(&error))?;
+            let rests = match slot.report.activity() {
+                BrainActivity::Idle => true,
+                BrainActivity::Stuck => slot.report.no_work,
+                _ => false,
+            };
+            idle &= rests && !waiting.map_err(|error| failed(&error))?;
             brains.push(BrainState {
                 brain: name.clone(),
                 activity: slot.report.activity,

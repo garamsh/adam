@@ -99,6 +99,10 @@ pub fn checks() -> Vec<Check> {
         ),
         Check::new("a key that was not started can be given up", gives_up),
         Check::new("a key that is open cannot be given up", open_key),
+        Check::new(
+            "a brain stuck with no work leaves the body idle",
+            stuck_idle,
+        ),
         Check::new("an input comes until the brain has written it down", inputs),
         Check::new("a `say` that comes again is one input", say_again),
         Check::new(
@@ -802,6 +806,17 @@ async fn gives_up(subject: Subject) -> Outcome {
         format!("the write was refused: {written:?}"),
     )?;
     mind.reports(BrainActivity::Idle);
+    place.becomes_idle().await
+}
+
+/// A brain that needs a person holds the body from being idle only while it has work left.
+async fn stuck_idle(subject: Subject) -> Outcome {
+    let place = Place::new(subject).await?;
+    let mind = place.mind().await?;
+    mind.reports_stuck(false);
+    let busy = place.status().await?;
+    ensure(!busy.idle, "a brain stuck with work left counts as idle")?;
+    mind.reports_stuck(true);
     place.becomes_idle().await
 }
 
