@@ -47,7 +47,9 @@ async fn read(socket: &UnixStream, events: &mpsc::Sender<Event>) {
             }
             Ok(None) => return,
             Err(error) => {
-                eprintln!("the connection to the launcher broke: {error}");
+                crate::log::line(format_args!(
+                    "the connection to the launcher broke: {error}"
+                ));
                 return;
             }
         }
@@ -58,7 +60,9 @@ async fn write(socket: &UnixStream, mut waiting: mpsc::UnboundedReceiver<Request
     while let Some((message, files)) = waiting.recv().await {
         let files: Vec<_> = files.iter().map(AsFd::as_fd).collect();
         if let Err(error) = descriptors::send(socket, &message, &files).await {
-            eprintln!("the connection to the launcher broke: {error}");
+            crate::log::line(format_args!(
+                "the connection to the launcher broke: {error}"
+            ));
             return;
         }
     }
