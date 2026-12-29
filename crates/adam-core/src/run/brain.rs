@@ -108,7 +108,7 @@ impl Core {
         let kept = match kept {
             Ok(kept) => kept,
             Err(error) => {
-                eprintln!("`{name}` cannot start: {error}");
+                crate::log::line(format_args!("`{name}` cannot start: {error}"));
                 self.give_up_on(name, "its state cannot be read or begun");
                 return;
             }
@@ -336,7 +336,9 @@ impl Core {
                 refused(what, StateRefusal::DiskFull, "there is no room")
             }
             Err(error) => {
-                eprintln!("the state of `{name}` is not on the disk: {error}");
+                crate::log::line(format_args!(
+                    "the state of `{name}` is not on the disk: {error}"
+                ));
                 self.give_up_on(name, "its state could not be written");
                 return;
             }

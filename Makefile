@@ -149,6 +149,7 @@ endef
 
 lint-rust:
 	$(count_rust)
+	@if grep -rIi mica crates/adam-core crates/adam-sdk; then echo "$@: the core knows no provider of computers" >&2; exit 1; fi
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
 
@@ -231,7 +232,7 @@ bench-tasks:
 build-conformance:
 	cargo build --locked -p adam-conformance
 
-# Without sluice in go.mod no test needs it.
+# Without sluice in go.mod no test needs it. A download that stands still for 30 s is started again.
 fetch-sluice:
 	@set -e; \
 	version=$$(go list -m -f '{{.Version}}' github.com/garamsh/sluice/egressapi 2>/dev/null) || { echo "$@: no sluice in go.mod, nothing fetched"; exit 0; }; \
@@ -244,7 +245,7 @@ fetch-sluice:
 	name="sluice-$$version-$$platform"; \
 	mkdir -p target/sluice; cd target/sluice; \
 	check() { echo "$$digest  $$name.tar.gz" | sha256sum --check --status; }; \
-	check 2>/dev/null || curl --fail --silent --show-error --location --retry 3 --output "$$name.tar.gz" "https://dl.garam.sh/sluice/$$version/$$name.tar.gz"; \
+	check 2>/dev/null || curl --fail --silent --show-error --location --retry 3 --retry-all-errors --connect-timeout 20 --speed-limit 10000 --speed-time 30 --output "$$name.tar.gz" "https://dl.garam.sh/sluice/$$version/$$name.tar.gz"; \
 	check || { echo "$@: $$name.tar.gz does not have the digest in the Makefile" >&2; exit 1; }; \
 	tar --extract --gzip --file "$$name.tar.gz" --strip-components 1 "$$name/sluice"; \
 	echo "$@: $$name"

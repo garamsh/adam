@@ -166,14 +166,16 @@ impl Session {
     /// when this returns.
     pub(super) fn halt(&self, message: &HaltToPlugin) {
         if let Err(error) = frame::encode(message, &mut self.halts.lock()) {
-            eprintln!("a halt cannot be written: {error}");
+            crate::log::line(format_args!("a halt cannot be written: {error}"));
             return;
         }
         match self.halts.flush() {
             Ok(true) => {}
             Ok(false) => self.halts.more.notify_one(),
             // A socket that broke ends its reading too, and that is told.
-            Err(error) => eprintln!("a halt to a plugin was not written: {error}"),
+            Err(error) => {
+                crate::log::line(format_args!("a halt to a plugin was not written: {error}"))
+            }
         }
     }
 
@@ -223,7 +225,7 @@ async fn read<M: Message + Default>(
             }
             Ok(None) => break,
             Err(error) => {
-                eprintln!("a socket of `{}` broke: {error}", told.plugin);
+                crate::log::line(format_args!("a socket of `{}` broke: {error}", told.plugin));
                 break;
             }
         }
@@ -241,7 +243,9 @@ async fn write(mut sender: Sender<CoreToPlugin>, outbox: Arc<Outbox>) {
             // A socket that cannot be written ends its reading too, and that is told.
             Some(next) => {
                 if let Err(error) = sender.send(&next.message).await {
-                    eprintln!("a message to a plugin was not written: {error}");
+                    crate::log::line(format_args!(
+                        "a message to a plugin was not written: {error}"
+                    ));
                     return;
                 }
             }
@@ -257,6 +261,8 @@ async fn read_halts(receiver: Receiver<HaltToCore>, told: Told, _unused: Sender<
 
 async fn write_halts(socket: Arc<HaltSocket>, plugin: String) {
     if let Err(error) = socket.write_the_rest().await {
-        eprintln!("a halt to `{plugin}` was not written: {error}");
+        crate::log::line(format_args!(
+            "a halt to `{plugin}` was not written: {error}"
+        ));
     }
 }

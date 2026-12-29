@@ -283,7 +283,9 @@ impl Core {
             Err(error) => {
                 // Without the write the core does not know what to ask. The connection is started
                 // again and registers anew.
-                eprintln!("the registration of `{unit}` is not on the disk: {error}");
+                crate::log::line(format_args!(
+                    "the registration of `{unit}` is not on the disk: {error}"
+                ));
                 self.registry.withdraw(connection, &unit);
                 self.note_gone(&unit, connection);
                 // Also one of the same name that this would have replaced.

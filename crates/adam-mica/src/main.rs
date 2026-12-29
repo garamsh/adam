@@ -9,7 +9,9 @@ fn main() -> ExitCode {
     let inherited = match Inherited::take() {
         Ok(inherited) => inherited,
         Err(error) => {
-            eprintln!("adam-mica: not started by a launcher: {error}");
+            adam_mica::log::line(format_args!(
+                "adam-mica: not started by a launcher: {error}"
+            ));
             return ExitCode::FAILURE;
         }
     };
@@ -23,7 +25,7 @@ fn main() -> ExitCode {
     match ran {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("adam-mica: {error}");
+            adam_mica::log::line(format_args!("adam-mica: {error}"));
             ExitCode::FAILURE
         }
     }

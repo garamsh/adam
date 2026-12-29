@@ -76,7 +76,9 @@ impl Core {
                 }
             }
             Err(error) => {
-                eprintln!("a text of `{brain}` is not on the disk: {error}");
+                crate::log::line(format_args!(
+                    "a text of `{brain}` is not on the disk: {error}"
+                ));
                 failed("the text cannot be written down")
             }
         }
@@ -86,7 +88,9 @@ impl Core {
         match self.journal.ended(HOST, key, sending, end, self.now()) {
             Ok(effects) => self.deliver(effects),
             // It stays open until the next start, which looks whether the text is kept.
-            Err(error) => eprintln!("the end of a text is not on the disk: {error}"),
+            Err(error) => crate::log::line(format_args!(
+                "the end of a text is not on the disk: {error}"
+            )),
         }
     }
 
@@ -97,7 +101,9 @@ impl Core {
             .due(HOST)
             .and_then(|due| self.journal.forgotten(HOST, &due.forget));
         if let Err(error) = forgotten {
-            eprintln!("the settled keys of `{HOST}` are still on the disk: {error}");
+            crate::log::line(format_args!(
+                "the settled keys of `{HOST}` are still on the disk: {error}"
+            ));
         }
     }
 
