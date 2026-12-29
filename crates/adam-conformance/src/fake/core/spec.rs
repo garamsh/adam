@@ -36,12 +36,18 @@ pub fn read(
     }
     let mut look = Look { body, wrong };
     let kinds = look.spec(&spec);
+    if faults.has("takes-later-parts") {
+        look.wrong.retain(|wrong| !wrong.ends_with(LATER));
+    }
     if look.wrong.is_empty() {
         Ok((spec, kinds))
     } else {
         Err(look.wrong.join("; "))
     }
 }
+
+/// Said of a part of a spec that no version has built yet.
+const LATER: &str = "belongs to a later version";
 
 /// Most plugins of a spec, routes (one for each plugin and one for the host), kinds of its own,
 /// and secrets of one box.
@@ -94,11 +100,7 @@ impl Look<'_> {
 
     fn spec(&mut self, spec: &Spec) -> HashMap<String, Package> {
         self.must(is_name(&spec.name), "name", "is not a name");
-        self.must(
-            spec.memory.is_none(),
-            "memory",
-            "belongs to a later version",
-        );
+        self.must(spec.memory.is_none(), "memory", LATER);
         let mut kinds = HashMap::new();
         for package in Package::common().unwrap_or_default() {
             kinds.insert(package.version.name.clone(), package);
@@ -131,13 +133,12 @@ impl Look<'_> {
             let known = roles.get(route.brain.as_str()) == Some(&true);
             self.must(known, &format!("{field}.brain"), "is no brain");
             self.must(routed.insert(from), &field, "is a second route");
-            let later = "belongs to a later version";
             self.must(
                 route.checkers.is_empty(),
                 &format!("{field}.checkers"),
-                later,
+                LATER,
             );
-            self.must(!route.approval, &format!("{field}.approval"), later);
+            self.must(!route.approval, &format!("{field}.approval"), LATER);
         }
         let mut opens_boxes = false;
         for (at, plugin) in spec.plugins.iter().enumerate() {
@@ -178,8 +179,7 @@ impl Look<'_> {
         match &plugin.role {
             None => self.wrong.push(format!("{field}.role is missing")),
             Some(Role::Checker(_)) => {
-                self.wrong
-                    .push(format!("{field}.checker belongs to a later version"));
+                self.wrong.push(format!("{field}.checker {LATER}"));
             }
             Some(Role::Brain(brain)) => {
                 self.must(
@@ -190,7 +190,7 @@ impl Look<'_> {
                 self.must(
                     !brain.acts_alone,
                     &format!("{field}.brain.acts_alone"),
-                    "belongs to a later version",
+                    LATER,
                 );
                 let settings = brain.settings.clone().unwrap_or_default();
                 self.settings(&settings, &format!("{field}.brain.settings"));
@@ -199,7 +199,7 @@ impl Look<'_> {
                 self.must(
                     connection.contained.is_empty(),
                     &format!("{field}.connection.contained"),
-                    "belongs to a later version",
+                    LATER,
                 );
                 for (at, stream) in connection.trusted_streams.iter().enumerate() {
                     // The kinds are known only when a unit registers, so the name of the stream decides.

@@ -149,6 +149,7 @@ endef
 
 lint-rust:
 	$(count_rust)
+	@if grep -rIi mica crates/adam-core crates/adam-sdk; then echo "$@: the core knows no provider of computers" >&2; exit 1; fi
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
 
