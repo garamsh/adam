@@ -4,8 +4,8 @@
 // 	protoc        (unknown)
 // source: adam/microphone/v1alpha1/microphone.proto
 
-// The kind `microphone`: sound around the device, as it is heard. It has no action: whoever attaches
-// the device decides when it hears, and withdraws it to stop.
+// The kind `microphone`: where a brain hears sound, such as a room, or what the programs of a computer
+// play. It has no action: whoever attaches the device decides when it hears, and withdraws it to stop.
 //
 // Halt and neutral: the sound goes on, since nothing moves by it. A halted brain does not answer it.
 

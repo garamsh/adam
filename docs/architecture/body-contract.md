@@ -2,7 +2,7 @@
 
 Governs the outer contract of Adam, between a host (garam or any other) and one body, and the adapters at that edge.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`. Of what speaks them, the command line, a caller of this contract, the core, which serves it on a PC's socket (not over a network), and the fake core in `crates/adam-conformance` are built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`. Of what speaks them, the command line, a caller of this contract, the core, which serves it on a PC's socket (not over a network), the SDKs' side of a host that [attaches devices](#attaching-a-device), and the fake core in `crates/adam-conformance` are built.
 
 ## Current decisions
 
@@ -10,7 +10,7 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 - A host can:
   - give the body its spec: plugins and kind packages by digest, connections, which units are [contained](core.md#lasting-actions) and their identities, which streams are trusted, routes and their checkers, limits, the models a brain may call and the name of its [key](boxes.md#the-key-of-a-model-api), never the key, and whether an [organisation's limit](boxes.md#an-organisations-limit-on-internet-access) on internet access is on;
   - `say`: text or data with its source (person, garam, web). It is accepted once it is [on the disk](core.md#inputs-and-the-brains-state), and a repeat under the same key is one input;
-  - attach a device of the host's own, such as a person's microphone, speaker or camera, as devices of the [common kinds](devices.md#kinds);
+  - [attach a device](#attaching-a-device) of the host's own, such as a person's microphone, speaker or camera, as devices of the [common kinds](devices.md#kinds);
   - subscribe to events from a cursor;
   - `halt` and `resume`;
   - answer an [`ask`](core.md#asking-a-person);
@@ -25,6 +25,16 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 - Whoever started the body asks for its status every 5 s. The core answers from its own loop, so one that gives no answer for 15 s hangs and is started again. The status also says whether the [launcher](plugins.md#launcher) answers.
 - MCP, A2A and ACP are adapters at this edge, never the inside.
 - The contract has one server, Adam's core. This is an exception to the rule of two production implementations. In its place v0.1.0 has two independent production callers (the command line and garam), a fake server that passes the conformance suite, and a suite that is black-box. MICA's Computer contract has the same exception.
+
+### Attaching a device
+
+**A host's devices are a connection like a plugin's, without a program.** The spec names it under `host_connections`, with the same fields for trust, being away and reach. A route joins it to a brain. The core refuses an attachment that the spec does not name.
+
+- Two calls carry what a plugin's two sockets carry, message for message: `Attach` the actions, pieces, reports and streams, `AttachHalts` the halts, releases and cut-offs. The same random name in both joins them.
+- The host opens `AttachHalts` on a gRPC connection of its own, so that a cut-off does not wait behind queued sound.
+- **The host runs the [receiver's check](devices.md#kinds)**, with Adam's SDK, right before the device. A session of the SDK works on an attachment as it does in a plugin.
+- The devices are there while both calls are open. When one ends, the connection is [lost](failure.md) as when a plugin dies: an output that flows to it is cut off, and the host attaches again as a new attachment, in which it is asked for what was left open.
+- A newer attachment of the same connection takes the place of the older. The call that ends says why, and a host that was replaced does not attach again by itself.
 
 ### The spec as a file
 
@@ -80,8 +90,8 @@ routes:
 
 - [ADR 0008](adr/0008-the-body-contract-is-grpc-with-an-event-stream.md): the choice and the rejected options.
 - A form of its own for the file was rejected: it would need a second description of every field and a translation that can be wrong. TOML was rejected because lists of nested tables, which plugins and routes are, are hard to read in it.
-- A realtime voice model needs the person's microphone and speaker, which belong to no connected thing. That is why a host attaches devices.
+- [ADR 0022](adr/0022-a-host-attaches-its-devices-as-a-connection-over-two-calls.md): how a host attaches a device, and why its check is the host's. A realtime voice model needs the person's microphone and speaker, which belong to no connected thing.
 
 ## Open questions
 
-- An [output that flows](core.md#an-output-that-flows) to a device the host attached. What such an output is, is decided. The contract lets a host attach a speaker and names nothing that goes to it. It lacks the way there for pieces, for a cut-off that does not wait behind queued sound, and the way back for how far the output got: [step 6](order.md#the-steps), tried when the command line attaches the [fake sound devices](order.md#the-trial-before-the-contracts-settle).
+None.

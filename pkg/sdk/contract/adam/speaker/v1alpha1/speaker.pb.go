@@ -4,7 +4,8 @@
 // 	protoc        (unknown)
 // source: adam/speaker/v1alpha1/speaker.proto
 
-// The kind `speaker`: sound that a person hears, such as from a loudspeaker or a phone's earpiece.
+// The kind `speaker`: where a brain makes sound, such as a loudspeaker, a phone's earpiece, or what the
+// programs of a computer take for their microphone.
 //
 // One `play` is heard at a time: one that comes while another plays waits behind it and is heard
 // when that one is over. A brain that speaks opens one for each answer.
