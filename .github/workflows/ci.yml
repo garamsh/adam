@@ -146,19 +146,46 @@ jobs:
         run: make test-go build-go
       - name: Run the tests that only root can
         run: make test-go-root
-      # The fakes of tests/bot answer over TLS, as a model does, so the runner, which is thrown away,
-      # trusts an authority made for this run alone.
-      - name: Trust an authority made for this run
-        run: |
-          ca="$RUNNER_TEMP/bot-ca"
-          mkdir --mode=700 "$ca"
-          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
-            -subj "/CN=adam test authority" -keyout "$ca/ca.key" -out "$ca/ca.pem"
-          sudo cp "$ca/ca.pem" /usr/local/share/ca-certificates/adam-test.crt
-          sudo update-ca-certificates
-          echo "ADAM_BOT_CA=$ca" >>"$GITHUB_ENV"
+      - uses: ./.github/actions/authority
       - name: Test one whole bot with a brain that reaches its model
         run: make test-bot
+
+  # Each stability test in its short form. stability.yml runs the full numbers. The one with a body for
+  # each stop point takes as long as all others, so it has a runner of its own.
+  test-stability:
+    needs: plan
+    if: ${{ needs.plan.outputs.code == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rows: restart_at_each_write
+          - skip: restart_at_each_write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Record the runner this run resolved
+        run: |
+          test -n "$ImageOS" || { echo "ImageOS is empty"; exit 1; }
+          test -n "$ImageVersion" || { echo "ImageVersion is empty"; exit 1; }
+          echo "runner image: $ImageOS $ImageVersion"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' }}
+      - uses: ./.github/actions/boxes
+      - uses: ./.github/actions/authority
+      - name: Run the stability tests in their short form
+        env:
+          THREADS: 3
+          ROWS: ${{ matrix.rows }}
+          SKIP: ${{ matrix.skip }}
+        run: make test-stability
 
   audit:
     runs-on: ubuntu-24.04
@@ -319,7 +346,7 @@ jobs:
   # skipped, and nothing else does: when plan fails, this does too.
   ci-ok:
     if: ${{ always() }}
-    needs: [plan, lint, test-rust, test-go, audit, package, test-arm64, test-cluster, tasks]
+    needs: [plan, lint, test-rust, test-go, test-stability, audit, package, test-arm64, test-cluster, tasks]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

@@ -9,18 +9,32 @@ pub const LONG_EVERY: u32 = 10;
 /// The file each command adds its line to, in the folder the commands run in.
 pub const NUMBERS_FILE: &str = "numbers";
 
-/// The file the edits change.
-pub const EDITED_FILE: &str = "edited";
+/// How the name of the file that the edit of a task changes begins. Each has its own, since an edit
+/// sends the whole file, by which one could not tell whose edit it was.
+pub const EDITED_FILE: &str = "edited-";
 
 /// How long `run` is told to wait for a command.
 pub const RUN_WAIT_SECONDS: u32 = 2;
+/// How long `wait` is told to wait for it, which is longer than any command of a row goes on.
+pub const WAIT_SECONDS: u32 = 300;
 /// The tasks from this number on have a command that goes on far longer than anything a row times,
 /// so that it ends by a signal and not by itself.
 pub const HELD_FROM: u32 = 1_000_000;
 /// How long such a command goes on by itself.
 pub const HELD_SECONDS: u32 = 180;
 
-/// What one input asks for: one command that adds one line, and one edit.
+/// The tasks above this number are one command each, which prints a line a second for as many seconds
+/// as the number is above it, and no edit.
+pub const LASTING_FROM: u32 = 2_000_000;
+
+/// The task whose command is to run in a folder that is not there, so that it is refused.
+pub const REFUSED: Task = Task { number: 900_000 };
+/// The task whose command the model leaves running, so that its end comes when nothing waits for it.
+pub const LEFT: Task = Task { number: 800_000 };
+/// The folder that is not there.
+pub const NO_FOLDER: &str = "/not-there";
+
+/// What one input asks for: one command that adds one line and makes a file, and one edit of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Task {
     /// The number of the input, from 1. It is the number the command writes.
@@ -28,6 +42,11 @@ pub struct Task {
 }
 
 impl Task {
+    /// Whether one command is all it asks for, however that ends.
+    pub fn is_one_command(&self) -> bool {
+        self.number >= HELD_FROM || *self == REFUSED || *self == LEFT
+    }
+
     /// The tasks of the whole script, in the order they are given.
     pub fn all() -> impl Iterator<Item = Task> {
         (1..=INPUTS).map(|number| Task { number })
@@ -38,26 +57,62 @@ impl Task {
         self.number.is_multiple_of(LONG_EVERY)
     }
 
+    /// The task whose command goes on for this many seconds.
+    pub fn lasting(seconds: u32) -> Task {
+        Task {
+            number: LASTING_FROM + seconds,
+        }
+    }
+
+    /// For how many seconds the command goes on, if this is such a task.
+    pub fn lasts(&self) -> Option<u32> {
+        self.number.checked_sub(LASTING_FROM)
+    }
+
+    /// What the command of such a task prints.
+    pub fn output(&self) -> String {
+        let seconds = 1..=self.lasts().unwrap_or_default();
+        seconds.map(|second| format!("second {second}\n")).collect()
+    }
+
     /// The file the command of this task holds a lock on for as long as it runs.
     pub fn lock_file(&self) -> String {
         format!("running-{}", self.number)
     }
 
-    /// The command that adds the line of this task. The line is the number alone, so a command
-    /// that ran twice shows as a number that is there twice.
+    /// The command that makes the file to edit and adds the line of this task. The line is the number
+    /// alone, so a command that ran twice shows as a number that is there twice.
     pub fn command(&self) -> String {
-        let pause = if self.number >= HELD_FROM {
+        let pause = if let Some(seconds) = self.lasts() {
+            format!(
+                "i=0; while [ $i -lt {seconds} ]; do i=$((i + 1)); echo second $i; sleep 1; done; "
+            )
+        } else if self.number >= HELD_FROM {
             format!("sleep {HELD_SECONDS}; ")
         } else if self.outlasts_run() {
             format!("sleep {}; ", 2 * RUN_WAIT_SECONDS)
         } else {
             String::new()
         };
+        let file = if self.is_one_command() {
+            String::new()
+        } else {
+            format!(
+                "echo {} > {}; ",
+                self.edit().0.trim_end(),
+                self.edited_file()
+            )
+        };
         format!(
-            "flock {} sh -c '{pause}echo {} >> {NUMBERS_FILE}'",
+            "flock {} sh -c '{pause}{file}echo {} >> {NUMBERS_FILE}'",
             self.lock_file(),
             self.number
         )
+    }
+
+    /// The arguments of the tool server's call that has the server run the command of this task.
+    pub fn arguments(&self) -> String {
+        format!("{{\"task\":{}}}", self.number)
     }
 
     /// The command that says what became of the command of this task: `running` while its lock is
@@ -65,11 +120,33 @@ impl Task {
     /// ends in between is not taken for one that never added its line.
     pub fn look(&self) -> String {
         format!(
-            "if flock -w 1 {} true; then grep -qx {} {NUMBERS_FILE} && echo there || echo absent; \
+            "if flock -w 1 {} true; then grep -qsx {} {NUMBERS_FILE} && echo there || echo absent; \
              else echo running; fi",
             self.lock_file(),
             self.number
         )
+    }
+
+    /// The command that says what became of the edit of this task: `changed` or `open`.
+    pub fn look_at_edit(&self) -> String {
+        format!(
+            "grep -qsx '{}' {} && echo changed || echo open",
+            self.edit().1.trim_end(),
+            self.edited_file()
+        )
+    }
+
+    /// The task whose command, look or edit holds this text.
+    pub fn of(text: &str) -> Option<Task> {
+        let rest = ["running-", "line "]
+            .iter()
+            .find_map(|mark| text.split_once(mark))?
+            .1;
+        let end = rest
+            .find(|one: char| !one.is_ascii_digit())
+            .unwrap_or(rest.len());
+        let number = rest[..end].parse().ok()?;
+        Some(Task { number })
     }
 
     /// The text the edit of this task looks for, and the text it puts in its place.
@@ -80,14 +157,9 @@ impl Task {
         )
     }
 
-    /// The edited file as it is before the script begins.
-    pub fn edited_file_before() -> String {
-        Task::all().map(|task| task.edit().0).collect()
-    }
-
-    /// The edited file as a run leaves it that did every edit once.
-    pub fn edited_file_after() -> String {
-        Task::all().map(|task| task.edit().1).collect()
+    /// The file the edit of this task changes.
+    pub fn edited_file(&self) -> String {
+        format!("{EDITED_FILE}{}", self.number)
     }
 }
 
@@ -114,12 +186,58 @@ mod tests {
     }
 
     #[test]
+    fn each_text_of_a_task_names_it() {
+        for number in [1, 7, 50, 110, HELD_FROM, LASTING_FROM + 75] {
+            let task = Task { number };
+            for text in [
+                task.command(),
+                task.look(),
+                task.look_at_edit(),
+                task.edit().1,
+            ] {
+                assert_eq!(Task::of(&text), Some(task.clone()), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_lasting_command_prints_a_line_a_second() -> io::Result<()> {
+        let folder = std::env::temp_dir().join(format!("adam-lasting-{}", std::process::id()));
+        fs::create_dir_all(&folder)?;
+        let task = Task::lasting(2);
+
+        let printed = output(&folder, &task.command())?;
+
+        assert_eq!(printed, task.output().trim());
+        assert_eq!(fs::read_to_string(folder.join(NUMBERS_FILE))?, "2000002\n");
+        fs::remove_dir_all(&folder)
+    }
+
+    #[test]
+    fn a_command_makes_the_file_to_edit_and_a_look_tells_what_became_of_it() -> io::Result<()> {
+        let folder = std::env::temp_dir().join(format!("adam-edit-{}", std::process::id()));
+        fs::create_dir_all(&folder)?;
+        let task = Task { number: 3 };
+
+        output(&folder, &task.command())?;
+        let (old, new) = task.edit();
+        let file = folder.join(task.edited_file());
+        assert_eq!(fs::read_to_string(&file)?, old);
+        assert_eq!(output(&folder, &task.look_at_edit())?, "open");
+        fs::write(&file, new)?;
+        assert_eq!(output(&folder, &task.look_at_edit())?, "changed");
+        fs::remove_dir_all(&folder)
+    }
+
+    #[test]
     fn a_look_tells_a_command_that_runs_from_one_that_does_not() -> io::Result<()> {
         let folder = std::env::temp_dir().join(format!("adam-look-{}", std::process::id()));
         fs::create_dir_all(&folder)?;
         let long = Task { number: LONG_EVERY };
+        let look = shell(&folder, &long.look())?.output()?;
 
-        assert_eq!(output(&folder, &long.look())?, "absent");
+        // The brain shows the model both streams, so nothing but the answer may be there.
+        assert_eq!((&*look.stdout, &*look.stderr), (&b"absent\n"[..], &b""[..]));
 
         let mut running = shell(&folder, &long.command())?.spawn()?;
         thread::sleep(Duration::from_millis(500));

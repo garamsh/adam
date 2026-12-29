@@ -204,11 +204,12 @@ test-go-root:
 test-bot: build-conformance fetch-sluice
 	ADAM_SLUICE="$(CURDIR)/target/sluice/sluice" go test -count=1 -v ./tests/bot
 
-# The two below belong to other areas, which bring the script. Without it there is nothing to run.
-test-stability:
-	@if [ -d crates/adam-stability ]; then crates/adam-stability/run.sh; \
-	else echo "$@: no crates/adam-stability, nothing run"; fi
+# Real bodies with a fake model and the faults of failure.md: each row in its short form, or with FULL=1 its
+# full numbers. ADAM_BOT_CA is as for test-bot.
+test-stability: fetch-sluice
+	ADAM_SLUICE="$(CURDIR)/target/sluice/sluice" crates/adam-stability/run.sh
 
+# The script comes with the comparison. Without it there is nothing to run.
 bench-check:
 	@if [ -d bench ]; then bench/check.sh; else echo "$@: no bench, nothing run"; fi
 
