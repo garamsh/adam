@@ -7,7 +7,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use adam_contract::command::v1alpha1::Start;
-use adam_contract::core::v1alpha1::{ActionContent, End, EndReason, Outcome, Piece};
+use adam_contract::core::v1alpha1::{
+    ActionContent, End, EndReason, Outcome, Piece, UnconfirmedStop,
+};
 use adam_contract::kind::Package;
 use adam_contract::plugin::v1alpha1::{
     Act, ActionReport, CancelSending, CoreToPlugin, CutOff, DeviceOffer, Envelope, Halt,
@@ -216,6 +218,29 @@ fn is_gone(report: &Report) -> bool {
 }
 
 #[tokio::test]
+async fn an_answer_to_a_halt_names_as_many_stops_as_the_contract_allows()
+-> Result<(), Box<dyn Error>> {
+    let (mut core, mut session) = open(8000).await?;
+    for (given, named, more) in [(1, 1, false), (64, 64, false), (65, 64, true)] {
+        let unconfirmed = (0..given).map(|number| UnconfirmedStop {
+            repeat_key: format!("k-{number}"),
+            reason: "it has not ended".to_owned(),
+        });
+        session.halt_done_except(2, unconfirmed.collect()).await?;
+        let said = core.halt_from.receive().await?.ok_or("ended")?;
+        let Some(halt_to_core::Message::HaltDone(done)) = said.message else {
+            return Err(format!("not a HaltDone: {said:?}").into());
+        };
+        assert_eq!(
+            (done.unconfirmed.len(), done.more_unconfirmed),
+            (named, more)
+        );
+        assert_eq!(done.unconfirmed[0].repeat_key, "k-0");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_halt_overtakes_what_was_sent_before_it() -> Result<(), Box<dyn Error>> {
     let (mut core, mut session) = open(8000).await?;
     register(&mut core, &mut session).await?;
@@ -231,6 +256,7 @@ async fn a_halt_overtakes_what_was_sent_before_it() -> Result<(), Box<dyn Error>
     assert!(matches!(
         done.message,
         Some(halt_to_core::Message::HaltDone(done)) if done.epoch == 2
+            && done.unconfirmed.is_empty() && !done.more_unconfirmed
     ));
 
     let Event::Act(action) = session.next().await? else {

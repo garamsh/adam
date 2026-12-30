@@ -34,6 +34,8 @@ const (
 	closeWithin = time.Second
 	// nextMessageWithin is how long a message that came already may take to reach Next.
 	nextMessageWithin = 50 * time.Millisecond
+	// mostUnconfirmed is the most actions that one HaltDone names.
+	mostUnconfirmed = 64
 )
 
 var (
@@ -249,9 +251,15 @@ func (s *Session) Register(unit *pluginv1alpha1.RegisterUnit) error {
 	return s.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_RegisterUnit{RegisterUnit: unit}})
 }
 
-// HaltDone says that every device has been told to stop.
-func (s *Session) HaltDone(epoch uint64) error {
-	return s.onHaltSocket(&pluginv1alpha1.HaltToCore{Message: &pluginv1alpha1.HaltToCore_HaltDone{HaltDone: &pluginv1alpha1.HaltDone{Epoch: epoch}}})
+// HaltDone says that every action of the devices has stopped, except for those that are not confirmed
+// to have. Each reason has at most 200 bytes. The core stops a plugin that names an action it was not
+// given.
+func (s *Session) HaltDone(epoch uint64, unconfirmed ...*corev1alpha1.UnconfirmedStop) error {
+	done := &pluginv1alpha1.HaltDone{Epoch: epoch, Unconfirmed: unconfirmed}
+	if len(unconfirmed) > mostUnconfirmed {
+		done.Unconfirmed, done.MoreUnconfirmed = unconfirmed[:mostUnconfirmed], true
+	}
+	return s.onHaltSocket(&pluginv1alpha1.HaltToCore{Message: &pluginv1alpha1.HaltToCore_HaltDone{HaltDone: done}})
 }
 
 // RequestHalt halts the body, where the spec lets this plugin.
