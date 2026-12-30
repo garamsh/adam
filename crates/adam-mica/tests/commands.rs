@@ -795,8 +795,8 @@ async fn a_name_without_a_folder_is_not_confirmed_by_a_connection_that_did_not_s
     let unconfirmed = again.halt(&[asked], &[ONE]).await?;
     let own = unit.computer.halt(&[ONE], &[]).await?;
 
-    assert_eq!(unconfirmed, ["k-2.1", "k-1.1"]);
-    assert_eq!(own, Vec::<String>::new());
+    assert_eq!(unconfirmed.unreached, ["k-2.1", "k-1.1"]);
+    assert_eq!(own.unreached, Vec::<String>::new());
     Ok(())
 }
 
@@ -834,7 +834,7 @@ async fn a_process_that_nothing_tells_to_be_the_commands_is_not_signalled() -> T
 
     let halted = unit.computer.halt(&[], &[ONE]).await?;
 
-    assert_eq!(halted, ["k-1.1"]);
+    assert_eq!(halted.unreached, ["k-1.1"]);
     assert!(kill("0", left.trim())?);
     kill("KILL", left.trim())?;
     Ok(())

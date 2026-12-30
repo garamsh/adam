@@ -86,6 +86,15 @@ pub enum Started {
     NoRoom,
 }
 
+/// What became of the commands of a halt, by name. One in neither list did not run any more.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Halted {
+    /// Those that got the signal.
+    pub told: Vec<String>,
+    /// Those that may still run without having been told.
+    pub unreached: Vec<String>,
+}
+
 /// Why a command is stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
@@ -484,12 +493,12 @@ impl Computer {
 
     /// Stops these sendings, all in one `exec`, those that run before those that ended and may have
     /// left processes. The caller names them: every command of its body, and none of another body's
-    /// on the same computer. Gives the names of those that may still run without having been told.
+    /// on the same computer.
     pub async fn halt(
         &self,
         running: &[Sending<'_>],
         ended: &[Sending<'_>],
-    ) -> Result<Vec<String>, Error> {
+    ) -> Result<Halted, Error> {
         let mut names = Vec::with_capacity(running.len() + ended.len());
         let mut items = Vec::with_capacity(names.capacity() + 1);
         for (place, sending) in running.iter().chain(ended).enumerate() {
@@ -502,7 +511,7 @@ impl Computer {
             names.push(name);
         }
         if names.is_empty() {
-            return Ok(names);
+            return Ok(Halted::default());
         }
         let said = self.stop(Stop::Halt, items).await?;
         let told: HashMap<&str, &str> = said
@@ -511,15 +520,19 @@ impl Computer {
             .map(|(word, name)| (name, word))
             .collect();
         let known = self.known();
-        names.retain(|name| match told.get(name.as_str()) {
-            Some(&"signalled") => false,
-            Some(&("never" | "ended" | "unseen")) => known.get(name) == Some(&Known::Doubted),
-            _ => true,
-        });
-        if names.is_empty() && said.lines().any(|line| line == "changed") {
+        let mut halted = Halted::default();
+        for name in names {
+            match told.get(name.as_str()) {
+                Some(&"signalled") => halted.told.push(name),
+                Some(&("never" | "ended" | "unseen"))
+                    if known.get(&name) != Some(&Known::Doubted) => {}
+                _ => halted.unreached.push(name),
+            }
+        }
+        if halted.unreached.is_empty() && said.lines().any(|line| line == "changed") {
             return Err(Error::Changed);
         }
-        Ok(names)
+        Ok(halted)
     }
 
     /// How `stop` is told of a sending.

@@ -43,6 +43,10 @@ const HALT_WITHIN: Duration = Duration::from_millis(2500);
 
 /// Why a stop is not confirmed.
 const NO_ANSWER: &str = "the computer does not answer";
+const NOT_HALTED: &str = "the computer did not take the word to stop it";
+const NOT_REACHED: &str = "nothing confirms that the signal reached it";
+const NOT_ENDED: &str = "it was told to stop and has not ended";
+const BEGUN: &str = "it had begun and has not ended";
 
 /// The sending of one action.
 pub(super) type Key = (String, u32);
@@ -51,8 +55,8 @@ pub(super) type Key = (String, u32);
 enum Internal {
     /// The computer can be used.
     Connected(Result<Box<Computer>, ConnectError>),
-    /// All that a halt or a release asks for is done, as far as it can be. A halt names the commands
-    /// that have not ended.
+    /// All that a halt or a release asks for is done, as far as it can be. A halt names what may
+    /// still run.
     HaltDone(u64, Vec<UnconfirmedStop>),
     /// The computer answers, the one registered or another.
     Back(Box<Computer>),
@@ -75,8 +79,11 @@ pub(super) struct Shared {
     /// The `start` sendings without an end, and whether each is known to run.
     live: Mutex<BTreeMap<Key, bool>>,
     /// The sendings that ended and may have left processes: a halt names them until the core
-    /// lets go of them, and after that those whose processes were then still there.
-    left: Mutex<BTreeSet<Key>>,
+    /// lets go of them, and after that those whose processes were then still there. With whether their
+    /// end is unknown, so that a halt has to name them while they may run.
+    left: Mutex<BTreeMap<Key, bool>>,
+    /// The sendings of other actions that have begun and have no end. Nothing stops them.
+    acting: Mutex<BTreeSet<Key>>,
     /// The sendings a cancel or a halt told to stop.
     stops: Mutex<HashMap<Key, Stop>>,
 }
@@ -272,6 +279,7 @@ impl Shared {
             dead: AtomicBool::new(false),
             live: Mutex::default(),
             left: Mutex::default(),
+            acting: Mutex::default(),
             stops: Mutex::default(),
         });
         tokio::spawn(follower::run(Arc::clone(&shared), told));
@@ -334,10 +342,11 @@ impl Shared {
         }
     }
 
-    /// This sending has its end.
-    pub(super) fn over(&self, key: &Key) {
+    /// This sending has its end, or `unknown` says that nobody can tell what became of it.
+    pub(super) fn over(&self, key: &Key, unknown: bool) {
+        // In this order, so that a halt finds it in one of the two.
+        lock(&self.left).insert(key.clone(), unknown);
         lock(&self.live).remove(key);
-        lock(&self.left).insert(key.clone());
     }
 
     /// Waits while the computer is away: what was missed is told after the word that it is back.
@@ -440,7 +449,7 @@ impl Shared {
             ))),
             Err(command::Error::Invalid(why)) => Report::Ended(report::invalid(why)),
             Err(command::Error::Changed) => {
-                self.over(&key);
+                self.over(&key, true);
                 return self.changed();
             }
             // Refused as it is: the same again would be refused again.
@@ -458,12 +467,12 @@ impl Shared {
                     Ok(Open::Running | Open::Ended(_)) => return self.watch(follow),
                     Ok(Open::NotStarted) => self.never(&key),
                     Ok(Open::Unknown) => report::uncertain("nobody saw it start"),
-                    Err(command::Error::Changed) => return self.over(&key),
+                    Err(command::Error::Changed) => return self.over(&key, true),
                     Err(error) => report::uncertain(&error.to_string()),
                 }
             }
         };
-        self.over(&key);
+        self.over(&key, report::is_uncertain(&report));
         self.report(&key, report).await;
     }
 
@@ -488,10 +497,10 @@ impl Shared {
                 self.watch(Watch::Reported(key.clone()));
                 Answer::Ended(report::of_command(outcome))
             }
-            Err(command::Error::Changed) => return self.over(&key),
+            Err(command::Error::Changed) => return self.over(&key, true),
             Ok(Open::Unknown) | Err(_) => Answer::Unknown(Unknown {}),
         };
-        self.over(&key);
+        self.over(&key, matches!(answer, Answer::Unknown(_)));
         self.answer(&key, answer).await;
     }
 
@@ -501,6 +510,7 @@ impl Shared {
             "signal" => self.signal(&arguments).await,
             other => self.file(&key.0, other, &arguments).await,
         };
+        lock(&self.acting).remove(&key);
         self.report(&key, Report::Ended(end)).await;
     }
 
@@ -579,27 +589,29 @@ impl Shared {
 
     /// Tells every command of `sendings` to stop, all in one `exec`. A computer that is away is not
     /// waited for: the core cancels what still runs when it is back.
-    async fn halt(self: Arc<Self>, running: Vec<Key>, ended: Vec<Key>, epoch: u64) {
+    async fn halt(self: Arc<Self>, asked: Halting, epoch: u64) {
         let shared = Arc::clone(&self);
-        let asked = running.clone();
+        let told = asked.clone();
         let stop = tokio::spawn(async move {
-            let running: Vec<Sending<'_>> = running.iter().map(sending).collect();
-            let ended: Vec<Sending<'_>> = ended.iter().map(sending).collect();
+            let running: Vec<Sending<'_>> = told.running.iter().map(sending).collect();
+            let ended: Vec<Sending<'_>> = told.ended.iter().map(sending).collect();
             shared.computer.halt(&running, &ended).await
         });
         // One that is slow goes on by itself: it names only what ran at the halt.
         let unconfirmed = match tokio::time::timeout(HALT_WITHIN, stop).await {
-            Ok(Ok(Ok(unreached))) => {
-                // The core is told of no command that has ended, though processes of it may be left.
-                if !unreached.is_empty() {
-                    let names = unreached.join(", ");
+            Ok(Ok(Ok(halted))) => {
+                // The core is told of no command that is known to have ended, though processes of it may
+                // be left.
+                if !halted.unreached.is_empty() {
+                    let names = halted.unreached.join(", ");
                     crate::log::line(format_args!("adam-mica: not confirmed stopped: {names}"));
                 }
-                self.unended(&asked, |key| {
-                    if unreached.contains(&command::name(sending(key))) {
-                        "nothing confirms that the signal reached it"
+                self.may_run(&asked, |key| {
+                    let name = command::name(sending(key));
+                    if halted.unreached.contains(&name) {
+                        Some(NOT_REACHED)
                     } else {
-                        "it was told to stop and has not ended"
+                        halted.told.contains(&name).then_some(NOT_ENDED)
                     }
                 })
             }
@@ -607,27 +619,51 @@ impl Shared {
                 crate::log::line(format_args!(
                     "adam-mica: the computer could not be halted: {error}"
                 ));
-                match error {
-                    command::Error::Api(error) if transient(&error) => self.lost(&error),
-                    command::Error::Changed => self.changed(),
-                    // Nothing was told to stop, so it is not said to be done.
-                    _ => return,
-                }
-                self.unended(&asked, |_| NO_ANSWER)
+                let reason = match error {
+                    command::Error::Api(error) if transient(&error) => {
+                        self.lost(&error);
+                        NO_ANSWER
+                    }
+                    command::Error::Changed => {
+                        self.changed();
+                        NO_ANSWER
+                    }
+                    // The same again would be refused again.
+                    _ => NOT_HALTED,
+                };
+                self.may_run(&asked, |_| Some(reason))
             }
-            Ok(Err(_)) | Err(_) => self.unended(&asked, |_| NO_ANSWER),
+            Ok(Err(_)) | Err(_) => self.may_run(&asked, |_| Some(NO_ANSWER)),
         };
         drop(self.internal.send(Internal::HaltDone(epoch, unconfirmed)));
     }
 
-    /// Those of `keys` that have no end yet, as a halt names them.
-    fn unended(&self, keys: &[Key], reason: impl Fn(&Key) -> &'static str) -> Vec<UnconfirmedStop> {
-        let live = lock(&self.live);
-        keys.iter()
-            .filter(|key| live.contains_key(key))
-            .map(|key| UnconfirmedStop {
+    /// Those of a halt that may still run, as it names them. `reason` is asked about the commands, and
+    /// gives none for one that surely does not run.
+    fn may_run(
+        &self,
+        asked: &Halting,
+        reason: impl Fn(&Key) -> Option<&'static str>,
+    ) -> Vec<UnconfirmedStop> {
+        // In this order, since a command goes from the first to the second.
+        let live = lock(&self.live).clone();
+        let left = lock(&self.left);
+        let acting = lock(&self.acting);
+        let commands = asked.running.iter().chain(&asked.ended).filter_map(|key| {
+            let why = if live.contains_key(key) {
+                reason(key).unwrap_or(NOT_ENDED)
+            } else {
+                let unknown = left.get(key).copied().unwrap_or(false);
+                unknown.then(|| reason(key)).flatten()?
+            };
+            Some((key, why))
+        });
+        let others = asked.acting.iter().filter(|key| acting.contains(key));
+        commands
+            .chain(others.map(|key| (key, BEGUN)))
+            .map(|(key, why)| UnconfirmedStop {
                 repeat_key: key.0.clone(),
-                reason: reason(key).to_owned(),
+                reason: why.to_owned(),
             })
             .collect()
     }
@@ -661,7 +697,7 @@ impl Shared {
                 return;
             }
         };
-        lock(&self.left).retain(|key| !repeat_keys.contains(&key.0) || left.contains(&key.0));
+        lock(&self.left).retain(|key, _| !repeat_keys.contains(&key.0) || left.contains(&key.0));
         for key in &repeat_keys {
             if let Err(error) = self.computer.forget_write(key).await {
                 crate::log::line(format_args!(
@@ -694,6 +730,17 @@ fn encoded<T: Message>(result: Result<T, files::Error>) -> Result<Vec<u8>, files
     result.map(|end| end.encode_to_vec())
 }
 
+/// What a halt found.
+#[derive(Clone)]
+struct Halting {
+    /// The commands without an end.
+    running: Vec<Key>,
+    /// The commands that ended and may have left processes.
+    ended: Vec<Key>,
+    /// The other actions without an end.
+    acting: Vec<Key>,
+}
+
 /// The registered computer.
 struct Served {
     shared: Arc<Shared>,
@@ -702,22 +749,29 @@ struct Served {
 }
 
 impl Served {
-    /// The commands that are not confirmed to have stopped, or nothing where the answer comes later,
-    /// from the task that was started.
+    /// The actions that are not confirmed to have stopped, or nothing where the answer comes later, from
+    /// the task that was started.
     fn halt(&self, epoch: u64) -> Option<Vec<UnconfirmedStop>> {
         let running: Vec<Key> = lock(&self.shared.live).keys().cloned().collect();
         let ended: Vec<Key> = lock(&self.shared.left)
-            .iter()
+            .keys()
             .filter(|key| !running.contains(key))
             .cloned()
             .collect();
+        let acting = lock(&self.shared.acting).iter().cloned().collect();
         for key in running.iter().chain(&ended) {
             self.shared.set_stop(key.clone(), Stop::Halt);
         }
-        if (running.is_empty() && ended.is_empty()) || self.shared.away() {
-            return Some(self.shared.unended(&running, |_| NO_ANSWER));
+        let nothing_to_stop = running.is_empty() && ended.is_empty();
+        let asked = Halting {
+            running,
+            ended,
+            acting,
+        };
+        if nothing_to_stop || self.shared.away() {
+            return Some(self.shared.may_run(&asked, |_| Some(NO_ANSWER)));
         }
-        tokio::spawn(Arc::clone(&self.shared).halt(running, ended, epoch));
+        tokio::spawn(Arc::clone(&self.shared).halt(asked, epoch));
         None
     }
 
@@ -750,6 +804,7 @@ impl Served {
         let key = (action.repeat_key, action.sending);
         let shared = Arc::clone(&self.shared);
         if action.r#type != "start" {
+            lock(&shared.acting).insert(key.clone());
             tokio::spawn(shared.act(key, action.r#type, action.arguments));
             return;
         }
@@ -803,6 +858,14 @@ impl Served {
                 let kept = |key: &Key| !forget.repeat_keys.contains(&key.0);
                 lock(&self.shared.live).retain(|key, _| kept(key));
                 lock(&self.shared.stops).retain(|key, _| kept(key));
+                lock(&self.shared.acting).retain(kept);
+                // What is left of it is still stopped, but nobody waits for its end any more.
+                for (_, unknown) in lock(&self.shared.left)
+                    .iter_mut()
+                    .filter(|(key, _)| !kept(key))
+                {
+                    *unknown = false;
+                }
                 self.shared.watch(Watch::Forget(forget.repeat_keys.clone()));
                 let shared = Arc::clone(&self.shared);
                 tokio::spawn(shared.forget(forget.unit, forget.repeat_keys));
@@ -868,7 +931,7 @@ impl Served {
         // Another memory says nothing of the processes: a command can write the mark, and a halt
         // still has to reach those that run.
         let mut left = std::mem::take(&mut *lock(&old.left));
-        left.extend(lock(&old.live).keys().cloned());
+        left.extend(lock(&old.live).keys().map(|key| (key.clone(), true)));
         *lock(&shared.left) = left;
         let own = self.registration.identity.as_ref();
         let own = own.map(|identity| identity.own.clone()).unwrap_or_default();

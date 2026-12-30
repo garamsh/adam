@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use adam_contract::command::v1alpha1::{Output, Start, StartEnd};
+use adam_contract::command::v1alpha1::{Output, Signal, Start, StartEnd};
 use adam_contract::core::v1alpha1::{ActionContent, End, EndReason, Outcome, Secret};
 use adam_contract::plugin::v1alpha1::action_report::Report;
 use adam_contract::plugin::v1alpha1::{
@@ -104,6 +104,7 @@ const START: &str = "A script's `pkill -f`";
 const ASK: &str = "what became of a sending";
 const STOP: &str = "# stop <cancel|halt>";
 const FOLLOW: &str = "follows several commands";
+const SIGNAL: &str = "# signal <state folder>";
 
 /// What is done instead for which script, and the scripts that came.
 type Ruling = (Vec<(&'static str, Instead)>, Vec<String>);
@@ -412,10 +413,15 @@ impl Core {
             script: script.into(),
             ..Start::default()
         };
+        self.act(key, "start", start.encode_to_vec()).await
+    }
+
+    /// Any action on the commands.
+    async fn act(&mut self, key: &str, r#type: &str, arguments: Vec<u8>) -> Test {
         let content = ActionContent {
             device: "mica.command".into(),
-            r#type: "start".into(),
-            arguments: start.encode_to_vec().into(),
+            r#type: r#type.into(),
+            arguments: arguments.into(),
             observation: 0,
         };
         let envelope = Envelope {
@@ -1224,10 +1230,68 @@ async fn a_halt_reaches_a_command_that_ended_uncertain_and_runs_on() -> Test {
             while !matches!(core.hear().await?, FromPlugin::OpenAnswer(_)) {}
         }
 
-        core.halt().await?;
+        let (_, named) = core.halt().await?;
 
+        assert_eq!(named, ["a-1"], "restarted: {restarted}");
         assert!(gone(&computer, "shell").await?, "restarted: {restarted}");
+        let (_, named) = core.halt().await?;
+        assert_eq!(named, Vec::<String>::new(), "restarted: {restarted}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_halt_names_a_signal_that_has_begun_until_the_core_lets_go_of_it() -> Test {
+    let computer = Computer::new().await?;
+    let mut core = computer.core().await?;
+    core.registered(Vec::new()).await?;
+    computer.node.rules.set(SIGNAL, Instead::Held);
+    for (key, start_key) in [("s-1", "a-1"), ("s-2", "a-2")] {
+        let signal = Signal {
+            start_key: start_key.into(),
+            signal: "TERM".into(),
+        };
+        core.act(key, "signal", signal.encode_to_vec()).await?;
+    }
+    while computer.node.rules.came(SIGNAL) < 2 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+
+    let (_, both) = core.halt().await?;
+    core.say(ToPlugin::ForgetActions(ForgetActions {
+        unit: "mica".into(),
+        repeat_keys: vec!["s-1".into()],
+    }))
+    .await?;
+    while !matches!(core.hear().await?, FromPlugin::ActionsForgotten(_)) {}
+    let (_, one) = core.halt().await?;
+    computer.node.rules.drop_of(SIGNAL);
+    ends(&mut core, &["s-2"]).await?;
+    let (_, none) = core.halt().await?;
+
+    assert_eq!(both, ["s-1", "s-2"]);
+    assert_eq!(one, ["s-2"]);
+    assert_eq!(none, Vec::<String>::new());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_halt_that_the_computer_cannot_take_is_answered_with_the_commands() -> Test {
+    let computer = Computer::new().await?;
+    let mut core = computer.core().await?;
+    core.registered(Vec::new()).await?;
+    core.start("a-1", "sleep 60").await?;
+    core.runs("a-1").await?;
+    computer.node.rules.set(STOP, Instead::Endless);
+
+    let (took, named) = core.halt().await?;
+
+    assert_eq!(named, ["a-1"]);
+    assert!(took < Duration::from_secs(3), "{took:?}");
+    computer.node.rules.drop_of(STOP);
+    core.halt().await?;
+    let (_, end) = core.ended("a-1").await?;
+    assert_eq!(end.reason(), EndReason::Halt);
     Ok(())
 }
 
