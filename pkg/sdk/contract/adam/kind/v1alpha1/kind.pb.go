@@ -230,8 +230,14 @@ type ActionRule struct {
 	NeedsNoHold bool `protobuf:"varint,8,opt,name=needs_no_hold,json=needsNoHold,proto3" json:"needs_no_hold,omitempty"`
 	// The content has to name an observation.
 	NeedsObservation bool `protobuf:"varint,9,opt,name=needs_observation,json=needsObservation,proto3" json:"needs_observation,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Full name of the message in Piece.data. Set, the action opens an output that flows: its pieces
+	// follow it, and every end the receiver reports has a position. Empty: the action takes none.
+	Piece string `protobuf:"bytes,10,opt,name=piece,proto3" json:"piece,omitempty"`
+	// What a position of the output counts, in the plural, such as `samples` or `targets`. Set together
+	// with `piece`; a package with one of the two is refused.
+	PositionUnit  string `protobuf:"bytes,11,opt,name=position_unit,json=positionUnit,proto3" json:"position_unit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ActionRule) Reset() {
@@ -327,15 +333,27 @@ func (x *ActionRule) GetNeedsObservation() bool {
 	return false
 }
 
+func (x *ActionRule) GetPiece() string {
+	if x != nil {
+		return x.Piece
+	}
+	return ""
+}
+
+func (x *ActionRule) GetPositionUnit() string {
+	if x != nil {
+		return x.PositionUnit
+	}
+	return ""
+}
+
 // What a kind says of one stream.
 type StreamRule struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The name in StreamEvent.stream or ActionOutput.stream.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// How it is delivered when its reader is slow.
-	Delivery DeliveryClass `protobuf:"varint,2,opt,name=delivery,proto3,enum=adam.kind.v1alpha1.DeliveryClass" json:"delivery,omitempty"`
-	// One intent covers the stream for as long as the device is held.
-	Continuous    bool `protobuf:"varint,3,opt,name=continuous,proto3" json:"continuous,omitempty"`
+	Delivery      DeliveryClass `protobuf:"varint,2,opt,name=delivery,proto3,enum=adam.kind.v1alpha1.DeliveryClass" json:"delivery,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -382,13 +400,6 @@ func (x *StreamRule) GetDelivery() DeliveryClass {
 		return x.Delivery
 	}
 	return DeliveryClass_DELIVERY_CLASS_UNSPECIFIED
-}
-
-func (x *StreamRule) GetContinuous() bool {
-	if x != nil {
-		return x.Continuous
-	}
-	return false
 }
 
 // A limit on one field of an action. A field without a rule is only checked to be known. A package with
@@ -569,7 +580,7 @@ const file_adam_kind_v1alpha1_kind_proto_rawDesc = "" +
 	"\bKindRule\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05minor\x18\x02 \x01(\rR\x05minor\x12\x16\n" +
-	"\x06values\x18\x03 \x01(\tR\x06values\"\xc4\x02\n" +
+	"\x06values\x18\x03 \x01(\tR\x06values\"\xff\x02\n" +
 	"\n" +
 	"ActionRule\x12\x12\n" +
 	"\x04type\x18\x01 \x01(\tR\x04type\x12\x10\n" +
@@ -580,13 +591,14 @@ const file_adam_kind_v1alpha1_kind_proto_rawDesc = "" +
 	"\x14end_can_be_looked_up\x18\x06 \x01(\bR\x10endCanBeLookedUp\x125\n" +
 	"\alasting\x18\a \x01(\x0e2\x1b.adam.kind.v1alpha1.LastingR\alasting\x12\"\n" +
 	"\rneeds_no_hold\x18\b \x01(\bR\vneedsNoHold\x12+\n" +
-	"\x11needs_observation\x18\t \x01(\bR\x10needsObservation\"\x7f\n" +
+	"\x11needs_observation\x18\t \x01(\bR\x10needsObservation\x12\x14\n" +
+	"\x05piece\x18\n" +
+	" \x01(\tR\x05piece\x12#\n" +
+	"\rposition_unit\x18\v \x01(\tR\fpositionUnit\"q\n" +
 	"\n" +
 	"StreamRule\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12=\n" +
-	"\bdelivery\x18\x02 \x01(\x0e2!.adam.kind.v1alpha1.DeliveryClassR\bdelivery\x12\x1e\n" +
-	"\n" +
-	"continuous\x18\x03 \x01(\bR\n" +
+	"\bdelivery\x18\x02 \x01(\x0e2!.adam.kind.v1alpha1.DeliveryClassR\bdeliveryJ\x04\b\x03\x10\x04R\n" +
 	"continuous\"\xbf\x01\n" +
 	"\tFieldRule\x12\x1a\n" +
 	"\brequired\x18\x01 \x01(\bR\brequired\x12\x1b\n" +

@@ -42,6 +42,26 @@ message End {
   bytes detail = 4;
   // When it ended, as far as the reporter knows.
   int64 ended_ns = 5;
+  // Of an output that flows: how much of it was applied, counted from its start in the kind's unit.
+  // In every such end that a connection reports, 0 when nothing was. One that refused the opening
+  // without knowing its kind, for a dead number or another run of the core, may leave it out, and the
+  // core sets the last position it was told, or 0. In an end that the core writes, the last position it
+  // was told, and not set when it was told none. Never set for another action.
+  optional uint64 position = 6;
+}
+
+// One piece of an output that flows, on its way from the brain to the device. Positions count from
+// the start of the output in the kind's unit (ActionRule.position_unit).
+message Piece {
+  // Where it begins: 0 for the first, and next_position of the one before for every other.
+  uint64 position = 1;
+  // Where it ends. Higher than `position`, but for a last piece that is empty. The core reads no
+  // `data`, so it knows from this how much was sent.
+  uint64 next_position = 2;
+  // The kind's message, serialized: ActionRule.piece. At most 1 MiB. Not set in an empty last piece.
+  bytes data = 3;
+  // No more pieces follow. The output ends done when all of it is applied.
+  bool last = 4;
 }
 
 // An action that a plugin could not confirm to have stopped for a halt (HaltDone, HaltState).
@@ -96,4 +116,10 @@ enum EndReason {
   END_REASON_UNKNOWN = 10;
   // Connection: no answer from the thing in the time the kind or the spec gives.
   END_REASON_TIMEOUT = 11;
+  // Connection: an output that flows was cut off before its last piece, because the brain, the core
+  // or the link that brought its pieces was gone, or another brain got the device. Outcome cancelled.
+  END_REASON_SENDER_GONE = 12;
+  // Connection: an output that flows had nothing left to apply for longer than
+  // DeviceLimits.watchdog_ms, and its last piece had not come. Outcome failed.
+  END_REASON_WATCHDOG = 13;
 }

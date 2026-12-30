@@ -120,6 +120,10 @@ pub struct Sent {
     pub unit: String,
     /// The brain.
     pub brain: String,
+    /// The name of the device.
+    pub device: String,
+    /// The action's type.
+    pub action_type: String,
 }
 
 /// A sending that is to be stopped.
@@ -361,7 +365,7 @@ impl Action {
     fn end_uncertain(
         &mut self,
         tx: &Transaction<'_>,
-        reason: EndReason,
+        (reason, position): (EndReason, Option<u64>),
         now_ns: i64,
         to: &mut Effects,
     ) -> Result<(), JournalError> {
@@ -378,8 +382,9 @@ impl Action {
             outcome: Outcome::Uncertain.into(),
             reason: reason.into(),
             message: message.to_owned(),
-            detail: bytes::Bytes::new(),
             ended_ns: now_ns,
+            position,
+            ..End::default()
         };
         self.end(tx, end, to)
     }
@@ -499,6 +504,7 @@ impl Journal {
         sending: u32,
         now_ns: i64,
     ) -> Result<Effects, JournalError> {
+        let reached = self.reached.get(key).copied();
         self.report(Write::NotStarted, unit, key, sending, |tx, action, to| {
             if action.phase != OPEN {
                 // One that was heard to run lost its memory: the brain hears nothing that would
@@ -509,7 +515,7 @@ impl Journal {
                 action.asked_out(tx)
             } else if action.heard {
                 // What was heard to run and is now not known was lost with the thing's memory.
-                action.end_uncertain(tx, EndReason::MemoryLost, now_ns, to)
+                action.end_uncertain(tx, (EndReason::MemoryLost, reached), now_ns, to)
             } else if action.stop != NO_STOP {
                 let reason = if action.stop == HALT {
                     EndReason::Halt
@@ -520,8 +526,8 @@ impl Journal {
                     outcome: Outcome::Cancelled.into(),
                     reason: reason.into(),
                     message: "stopped before it started".to_owned(),
-                    detail: bytes::Bytes::new(),
                     ended_ns: now_ns,
+                    ..End::default()
                 };
                 action.end(tx, end, to)
             } else {
@@ -543,9 +549,10 @@ impl Journal {
         sending: u32,
         now_ns: i64,
     ) -> Result<Effects, JournalError> {
+        let reached = self.reached.get(key).copied();
         self.report(Write::Lost, unit, key, sending, |tx, action, to| {
             if action.phase == OPEN {
-                action.end_uncertain(tx, EndReason::Unknown, now_ns, to)
+                action.end_uncertain(tx, (EndReason::Unknown, reached), now_ns, to)
             } else {
                 action.asked_out(tx)
             }
@@ -568,7 +575,8 @@ impl Journal {
             .filter(|(of, ..)| why == GivenUp::NoAnswer && of == unit)
             .map(|(_, key, sending)| (key.clone(), *sending))
             .collect();
-        self.write(Write::Lost, Room::Ends, |tx| {
+        let reached = self.reached.clone();
+        let effects = self.write(Write::Lost, Room::Ends, |tx| {
             let mut effects = Effects::default();
             for (key, sending) in sendings {
                 if answered.contains(&(key.clone(), *sending)) {
@@ -586,10 +594,13 @@ impl Journal {
                     GivenUp::AwayTooLong => EndReason::AwayTooLong,
                     GivenUp::NoLookup => EndReason::NoLookup,
                 };
-                action.end_uncertain(tx, reason, now_ns, &mut effects)?;
+                let why = (reason, reached.get(key).copied());
+                action.end_uncertain(tx, why, now_ns, &mut effects)?;
             }
             Ok(effects)
-        })
+        })?;
+        self.drop_reached(&effects);
+        Ok(effects)
     }
 
     /// A unit registered with `identity`. Ends what nobody can tell of it now, and says what to ask,
@@ -601,7 +612,8 @@ impl Journal {
         now_ns: i64,
     ) -> Result<Registration, JournalError> {
         self.answered.retain(|(of, ..)| of != unit);
-        self.write(Write::Registered, Room::Ends, |tx| {
+        let reached = self.reached.clone();
+        let registration = self.write(Write::Registered, Room::Ends, |tx| {
             let mut registration = Registration::default();
             for mut action in Action::of_unit(tx, unit)? {
                 if !action.open_to_answers() {
@@ -617,7 +629,8 @@ impl Journal {
                         } else {
                             EndReason::OtherIdentity
                         };
-                        action.end_uncertain(tx, reason, now_ns, &mut registration.effects)?;
+                        let why = (reason, reached.get(&action.key).copied());
+                        action.end_uncertain(tx, why, now_ns, &mut registration.effects)?;
                     } else {
                         action.asked_out(tx)?;
                     }
@@ -633,7 +646,20 @@ impl Journal {
             }
             registration.forget = forget_of(tx, unit)?;
             Ok(registration)
-        })
+        })?;
+        self.drop_reached(&registration.effects);
+        Ok(registration)
+    }
+
+    /// A connection told how far an open output that flows got.
+    pub fn reached(&mut self, key: &RepeatKey, position: u64) {
+        self.reached.insert(key.clone(), position);
+    }
+
+    fn drop_reached(&mut self, effects: &Effects) {
+        for ending in &effects.ends {
+            self.reached.remove(&ending.key);
+        }
     }
 
     /// A brain cancels an action.
@@ -703,6 +729,8 @@ impl Journal {
             .map(|action| Sent {
                 unit: action.unit,
                 brain: action.brain,
+                device: action.device,
+                action_type: action.action_type,
             }))
     }
 
@@ -822,6 +850,7 @@ impl Journal {
         for ending in &effects.ends {
             self.answered.retain(|(_, key, _)| *key != ending.key);
         }
+        self.drop_reached(&effects);
         Ok(effects)
     }
 }

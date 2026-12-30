@@ -134,6 +134,12 @@ const (
 	EndReason_END_REASON_UNKNOWN EndReason = 10
 	// Connection: no answer from the thing in the time the kind or the spec gives.
 	EndReason_END_REASON_TIMEOUT EndReason = 11
+	// Connection: an output that flows was cut off before its last piece, because the brain, the core
+	// or the link that brought its pieces was gone, or another brain got the device. Outcome cancelled.
+	EndReason_END_REASON_SENDER_GONE EndReason = 12
+	// Connection: an output that flows had nothing left to apply for longer than
+	// DeviceLimits.watchdog_ms, and its last piece had not come. Outcome failed.
+	EndReason_END_REASON_WATCHDOG EndReason = 13
 )
 
 // Enum value maps for EndReason.
@@ -151,6 +157,8 @@ var (
 		9:  "END_REASON_MEMORY_LOST",
 		10: "END_REASON_UNKNOWN",
 		11: "END_REASON_TIMEOUT",
+		12: "END_REASON_SENDER_GONE",
+		13: "END_REASON_WATCHDOG",
 	}
 	EndReason_value = map[string]int32{
 		"END_REASON_UNSPECIFIED":    0,
@@ -165,6 +173,8 @@ var (
 		"END_REASON_MEMORY_LOST":    9,
 		"END_REASON_UNKNOWN":        10,
 		"END_REASON_TIMEOUT":        11,
+		"END_REASON_SENDER_GONE":    12,
+		"END_REASON_WATCHDOG":       13,
 	}
 )
 
@@ -281,7 +291,13 @@ type End struct {
 	// The kind's message for this end, serialized: ActionRule.end or ActionRule.failure. At most 9 MiB.
 	Detail []byte `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
 	// When it ended, as far as the reporter knows.
-	EndedNs       int64 `protobuf:"varint,5,opt,name=ended_ns,json=endedNs,proto3" json:"ended_ns,omitempty"`
+	EndedNs int64 `protobuf:"varint,5,opt,name=ended_ns,json=endedNs,proto3" json:"ended_ns,omitempty"`
+	// Of an output that flows: how much of it was applied, counted from its start in the kind's unit.
+	// In every such end that a connection reports, 0 when nothing was. One that refused the opening
+	// without knowing its kind, for a dead number or another run of the core, may leave it out, and the
+	// core sets the last position it was told, or 0. In an end that the core writes, the last position it
+	// was told, and not set when it was told none. Never set for another action.
+	Position      *uint64 `protobuf:"varint,6,opt,name=position,proto3,oneof" json:"position,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -351,6 +367,88 @@ func (x *End) GetEndedNs() int64 {
 	return 0
 }
 
+func (x *End) GetPosition() uint64 {
+	if x != nil && x.Position != nil {
+		return *x.Position
+	}
+	return 0
+}
+
+// One piece of an output that flows, on its way from the brain to the device. Positions count from
+// the start of the output in the kind's unit (ActionRule.position_unit).
+type Piece struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Where it begins: 0 for the first, and next_position of the one before for every other.
+	Position uint64 `protobuf:"varint,1,opt,name=position,proto3" json:"position,omitempty"`
+	// Where it ends. Higher than `position`, but for a last piece that is empty. The core reads no
+	// `data`, so it knows from this how much was sent.
+	NextPosition uint64 `protobuf:"varint,2,opt,name=next_position,json=nextPosition,proto3" json:"next_position,omitempty"`
+	// The kind's message, serialized: ActionRule.piece. At most 1 MiB. Not set in an empty last piece.
+	Data []byte `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	// No more pieces follow. The output ends done when all of it is applied.
+	Last          bool `protobuf:"varint,4,opt,name=last,proto3" json:"last,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Piece) Reset() {
+	*x = Piece{}
+	mi := &file_adam_core_v1alpha1_action_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Piece) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Piece) ProtoMessage() {}
+
+func (x *Piece) ProtoReflect() protoreflect.Message {
+	mi := &file_adam_core_v1alpha1_action_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Piece.ProtoReflect.Descriptor instead.
+func (*Piece) Descriptor() ([]byte, []int) {
+	return file_adam_core_v1alpha1_action_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *Piece) GetPosition() uint64 {
+	if x != nil {
+		return x.Position
+	}
+	return 0
+}
+
+func (x *Piece) GetNextPosition() uint64 {
+	if x != nil {
+		return x.NextPosition
+	}
+	return 0
+}
+
+func (x *Piece) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *Piece) GetLast() bool {
+	if x != nil {
+		return x.Last
+	}
+	return false
+}
+
 // An action that a plugin could not confirm to have stopped for a halt (HaltDone, HaltState).
 type UnconfirmedStop struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -364,7 +462,7 @@ type UnconfirmedStop struct {
 
 func (x *UnconfirmedStop) Reset() {
 	*x = UnconfirmedStop{}
-	mi := &file_adam_core_v1alpha1_action_proto_msgTypes[2]
+	mi := &file_adam_core_v1alpha1_action_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -376,7 +474,7 @@ func (x *UnconfirmedStop) String() string {
 func (*UnconfirmedStop) ProtoMessage() {}
 
 func (x *UnconfirmedStop) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_core_v1alpha1_action_proto_msgTypes[2]
+	mi := &file_adam_core_v1alpha1_action_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -389,7 +487,7 @@ func (x *UnconfirmedStop) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnconfirmedStop.ProtoReflect.Descriptor instead.
 func (*UnconfirmedStop) Descriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_action_proto_rawDescGZIP(), []int{2}
+	return file_adam_core_v1alpha1_action_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *UnconfirmedStop) GetRepeatKey() string {
@@ -415,13 +513,20 @@ const file_adam_core_v1alpha1_action_proto_rawDesc = "" +
 	"\x06device\x18\x01 \x01(\tR\x06device\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12\x1c\n" +
 	"\targuments\x18\x03 \x01(\fR\targuments\x12 \n" +
-	"\vobservation\x18\x04 \x01(\x04R\vobservation\"\xc0\x01\n" +
+	"\vobservation\x18\x04 \x01(\x04R\vobservation\"\xee\x01\n" +
 	"\x03End\x125\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x1b.adam.core.v1alpha1.OutcomeR\aoutcome\x125\n" +
 	"\x06reason\x18\x02 \x01(\x0e2\x1d.adam.core.v1alpha1.EndReasonR\x06reason\x12\x18\n" +
 	"\amessage\x18\x03 \x01(\tR\amessage\x12\x16\n" +
 	"\x06detail\x18\x04 \x01(\fR\x06detail\x12\x19\n" +
-	"\bended_ns\x18\x05 \x01(\x03R\aendedNs\"H\n" +
+	"\bended_ns\x18\x05 \x01(\x03R\aendedNs\x12\x1f\n" +
+	"\bposition\x18\x06 \x01(\x04H\x00R\bposition\x88\x01\x01B\v\n" +
+	"\t_position\"p\n" +
+	"\x05Piece\x12\x1a\n" +
+	"\bposition\x18\x01 \x01(\x04R\bposition\x12#\n" +
+	"\rnext_position\x18\x02 \x01(\x04R\fnextPosition\x12\x12\n" +
+	"\x04data\x18\x03 \x01(\fR\x04data\x12\x12\n" +
+	"\x04last\x18\x04 \x01(\bR\x04last\"H\n" +
 	"\x0fUnconfirmedStop\x12\x1d\n" +
 	"\n" +
 	"repeat_key\x18\x01 \x01(\tR\trepeatKey\x12\x16\n" +
@@ -433,7 +538,7 @@ const file_adam_core_v1alpha1_action_proto_rawDesc = "" +
 	"\x11OUTCOME_CANCELLED\x10\x03\x12\x13\n" +
 	"\x0fOUTCOME_EXPIRED\x10\x04\x12\x10\n" +
 	"\fOUTCOME_GONE\x10\x05\x12\x15\n" +
-	"\x11OUTCOME_UNCERTAIN\x10\x06*\xbd\x02\n" +
+	"\x11OUTCOME_UNCERTAIN\x10\x06*\xf2\x02\n" +
 	"\tEndReason\x12\x1a\n" +
 	"\x16END_REASON_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fEND_REASON_KIND\x10\x01\x12\x16\n" +
@@ -447,7 +552,9 @@ const file_adam_core_v1alpha1_action_proto_rawDesc = "" +
 	"\x16END_REASON_MEMORY_LOST\x10\t\x12\x16\n" +
 	"\x12END_REASON_UNKNOWN\x10\n" +
 	"\x12\x16\n" +
-	"\x12END_REASON_TIMEOUT\x10\vB\xd9\x01\n" +
+	"\x12END_REASON_TIMEOUT\x10\v\x12\x1a\n" +
+	"\x16END_REASON_SENDER_GONE\x10\f\x12\x17\n" +
+	"\x13END_REASON_WATCHDOG\x10\rB\xd9\x01\n" +
 	"\x16com.adam.core.v1alpha1B\vActionProtoP\x01ZHgithub.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1;corev1alpha1\xa2\x02\x03ACX\xaa\x02\x12Adam.Core.V1alpha1\xca\x02\x12Adam\\Core\\V1alpha1\xe2\x02\x1eAdam\\Core\\V1alpha1\\GPBMetadata\xea\x02\x14Adam::Core::V1alpha1b\x06proto3"
 
 var (
@@ -463,13 +570,14 @@ func file_adam_core_v1alpha1_action_proto_rawDescGZIP() []byte {
 }
 
 var file_adam_core_v1alpha1_action_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_adam_core_v1alpha1_action_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_adam_core_v1alpha1_action_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_adam_core_v1alpha1_action_proto_goTypes = []any{
 	(Outcome)(0),            // 0: adam.core.v1alpha1.Outcome
 	(EndReason)(0),          // 1: adam.core.v1alpha1.EndReason
 	(*ActionContent)(nil),   // 2: adam.core.v1alpha1.ActionContent
 	(*End)(nil),             // 3: adam.core.v1alpha1.End
-	(*UnconfirmedStop)(nil), // 4: adam.core.v1alpha1.UnconfirmedStop
+	(*Piece)(nil),           // 4: adam.core.v1alpha1.Piece
+	(*UnconfirmedStop)(nil), // 5: adam.core.v1alpha1.UnconfirmedStop
 }
 var file_adam_core_v1alpha1_action_proto_depIdxs = []int32{
 	0, // 0: adam.core.v1alpha1.End.outcome:type_name -> adam.core.v1alpha1.Outcome
@@ -486,13 +594,14 @@ func file_adam_core_v1alpha1_action_proto_init() {
 	if File_adam_core_v1alpha1_action_proto != nil {
 		return
 	}
+	file_adam_core_v1alpha1_action_proto_msgTypes[1].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_core_v1alpha1_action_proto_rawDesc), len(file_adam_core_v1alpha1_action_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   3,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

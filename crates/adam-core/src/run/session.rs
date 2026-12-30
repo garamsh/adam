@@ -157,6 +157,11 @@ impl Session {
         self.outbox.more.notify_one();
     }
 
+    /// Drops the ordered messages that wait and that `which` names.
+    pub(super) fn take_back(&self, which: impl Fn(&CoreToPlugin) -> bool) {
+        self.outbox.lock().0.take_back(|_, message| which(message));
+    }
+
     /// Writes on the halt socket, which nothing else waits on. What the socket takes is written
     /// when this returns.
     pub(super) fn halt(&self, message: &HaltToPlugin) {

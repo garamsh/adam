@@ -25,6 +25,8 @@ var ErrNotAPackage = errors.New("not the package of a kind")
 type Action struct {
 	Rule      *kindv1alpha1.ActionRule
 	Arguments protoreflect.MessageDescriptor
+	// Piece is the message of a piece, where the action opens an output that flows, and nil elsewhere.
+	Piece protoreflect.MessageDescriptor
 }
 
 // Stream is a stream and the message of its pieces.
@@ -129,7 +131,14 @@ func (p *Package) readMessages(messages protoreflect.MessageDescriptors, find fu
 					return err
 				}
 			}
-			p.Actions[rule.GetType()] = Action{Rule: rule, Arguments: message}
+			if (rule.GetPiece() == "") != (rule.GetPositionUnit() == "") {
+				return fmt.Errorf("%w: %s names the message of a piece or the unit of a position alone", ErrNotAPackage, message.FullName())
+			}
+			piece, err := find(rule.GetPiece())
+			if err != nil {
+				return err
+			}
+			p.Actions[rule.GetType()] = Action{Rule: rule, Arguments: message, Piece: piece}
 		}
 		if rule, ok := proto.GetExtension(message.Options(), kindv1alpha1.E_Stream).(*kindv1alpha1.StreamRule); ok && rule != nil {
 			if rule.GetName() == "" || rule.GetDelivery() == kindv1alpha1.DeliveryClass_DELIVERY_CLASS_UNSPECIFIED {

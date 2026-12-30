@@ -96,6 +96,8 @@ pub async fn run(mut session: Session, info: &StartInfo, faults: &Faults) -> Res
                     }
                     on_message(&out, message).await?;
                 }
+                // Its kind takes no pieces.
+                _ => {}
             },
             () = async { tokio::time::sleep_until(next.unwrap_or_else(Instant::now)).await },
                 if next.is_some() =>

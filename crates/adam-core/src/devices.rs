@@ -92,6 +92,8 @@ pub struct Admitted<'a> {
     /// The type is lasting on this device beyond what its kind says. Who decides whether an intent
     /// is needed asks this beside the kind.
     pub more_lasting: bool,
+    /// How far ahead the device takes the pieces of an output that flows.
+    pub max_ahead: u64,
 }
 
 /// Why the core's check does not let an action pass.
@@ -349,6 +351,16 @@ impl Registry {
                 format!("`{device}`: the values are not those of its kind"),
             ));
         }
+        let takes_pieces = package
+            .actions
+            .values()
+            .any(|action| action.piece.is_some());
+        if takes_pieces != (limits_of(offer).max_ahead > 0) {
+            return Err(Refused::new(
+                UnitRefusal::Values,
+                format!("`{device}`: `max_ahead` is for the kinds whose actions take pieces"),
+            ));
+        }
         Ok(index)
     }
 
@@ -540,6 +552,20 @@ impl Registry {
         devices.any(|held| held.number == number)
     }
 
+    /// Whether what was decided on this device in this epoch still holds.
+    pub fn holds(&self, number: u64, epoch: u64) -> bool {
+        self.units.values().any(|unit| {
+            unit.epoch == epoch && unit.devices.iter().any(|held| held.number == number)
+        })
+    }
+
+    /// The action of this type of a unit's device, while the device is there.
+    pub fn action_of(&self, unit: &str, device: &str, action_type: &str) -> Option<&Action> {
+        let mut devices = self.units.get(unit)?.devices.iter();
+        let held = devices.find(|held| held.offer.name == device)?;
+        self.kinds[held.kind].actions.get(action_type)
+    }
+
     /// The devices of the brain's routes whose kind it can use.
     pub fn devices_of(&self, brain: &str, kinds: &[KindVersion]) -> Vec<Device> {
         let mut devices: Vec<Device> = self
@@ -645,6 +671,7 @@ impl Registry {
             connection: &unit.connection,
             device: &held.offer.name,
             more_lasting: held.offer.more_lasting.contains(&content.r#type),
+            max_ahead: limits_of(&held.offer).max_ahead,
             action_type: content.r#type,
             action,
         })
@@ -684,6 +711,7 @@ impl Registry {
             connection: HOST,
             device: HOST_TEXT,
             more_lasting: false,
+            max_ahead: 0,
             action_type: content.r#type,
             action,
         })

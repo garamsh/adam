@@ -36,8 +36,23 @@ type outbox struct {
 	offered map[string][]*offer
 	// numbers holds those of the units that are registered.
 	numbers map[string][]uint64
+	said    said
+}
+
+// sending names one sending of an action.
+type sending struct {
+	repeatKey string
+	number    uint32
+}
+
+// said is what the plugin told the core and the receiver has not heard yet.
+type said struct {
 	// dead holds numbers of withdrawn units that the receiver still takes for alive.
 	dead []uint64
+	// reached holds how much of an output was reported to be applied.
+	reached map[sending]uint64
+	// ended holds sendings whose end was reported and that the receiver may still take for open.
+	ended []sending
 }
 
 func newOutbox() *outbox {
@@ -48,6 +63,7 @@ func newOutbox() *outbox {
 		written: make(chan struct{}),
 		offered: map[string][]*offer{},
 		numbers: map[string][]uint64{},
+		said:    said{reached: map[sending]uint64{}},
 	}
 }
 
@@ -61,10 +77,18 @@ func (o *outbox) put(message *pluginv1alpha1.PluginToCore) {
 		o.offered[unit.GetUnit()] = append(o.offered[unit.GetUnit()], &offer{devices: unit.GetDevices()})
 	case *pluginv1alpha1.PluginToCore_WithdrawUnit:
 		unit := m.WithdrawUnit.GetUnit()
-		o.dead = append(o.dead, o.numbers[unit]...)
+		o.said.dead = append(o.said.dead, o.numbers[unit]...)
 		delete(o.numbers, unit)
 		for _, offer := range o.offered[unit] {
 			offer.withdrawn = true
+		}
+	case *pluginv1alpha1.PluginToCore_ActionReport:
+		of := sending{m.ActionReport.GetRepeatKey(), m.ActionReport.GetSending()}
+		switch report := m.ActionReport.GetReport().(type) {
+		case *pluginv1alpha1.ActionReport_Ended, *pluginv1alpha1.ActionReport_NotStarted:
+			o.said.ended = append(o.said.ended, of)
+		case *pluginv1alpha1.ActionReport_Reached:
+			o.said.reached[of] = report.Reached.GetPosition()
 		}
 	}
 	// Under the lock, so that the units are noted in the order sent. There is room.
@@ -96,12 +120,13 @@ func (o *outbox) setNumbers(unit string, numbers []uint64) []uint64 {
 	return old
 }
 
-func (o *outbox) takeDead() []uint64 {
+// takeSaid returns what was said since it was called last.
+func (o *outbox) takeSaid() said {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	dead := o.dead
-	o.dead = nil
-	return dead
+	taken := o.said
+	o.said = said{reached: map[sending]uint64{}}
+	return taken
 }
 
 // write writes the queue until the session closes or the core is lost.

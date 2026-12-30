@@ -94,10 +94,23 @@ fn the_actions_of_some_devices_are_taken_back() {
         queue.put(Class::Ordered(n % 2), n);
     }
 
-    let taken = queue.take_back(|device| device == 1);
+    let taken = queue.take_back(|device, _| device == 1);
 
     assert_eq!(taken, (1..1000).step_by(2).collect::<Vec<_>>());
     assert_eq!(all(&mut queue), (0..1000).step_by(2).collect::<Vec<_>>());
+}
+
+#[test]
+fn what_waits_is_taken_back_by_what_it_says() {
+    let mut queue = Queue::default();
+    for message in ["action", "piece 1", "another", "piece 2"] {
+        queue.put(Class::Ordered(1), message);
+    }
+
+    let taken = queue.take_back(|_, message| message.starts_with("piece"));
+
+    assert_eq!(taken, ["piece 1", "piece 2"]);
+    assert_eq!(all(&mut queue), ["action", "another"]);
 }
 
 #[test]
@@ -106,6 +119,7 @@ fn what_ends_a_stream_goes_after_all_that_waits_of_it() {
     queue.put(Class::Ordered(1), "action");
     queue.put(Class::Stream("key".into()), "piece 1");
     queue.put(Class::Stream("key".into()), "piece 2");
+    queue.put(Class::State("key".into()), "how far it got");
 
     queue.put_after("key", "end");
 

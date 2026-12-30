@@ -1,7 +1,7 @@
 //go:build unix
 
 // Package plugin is a plugin's side of the Plugin contract: what it inherits, hello, heartbeat, halt,
-// and the receiver's check of every action.
+// and the receiver's check of every action and piece.
 package plugin
 
 import (
@@ -50,12 +50,18 @@ var (
 
 // Event is what the core says: one of the fields is set.
 type Event struct {
-	// Halt says that the body is halted. The plugin stops what its kind says and calls HaltDone.
+	// Halt says that the body is halted. The plugin stops what its kind says and calls HaltDone. A Cut
+	// for each output that flows came before.
 	Halt *pluginv1alpha1.Halt
-	// Release says that the holder of these devices is gone. Answered by HaltDone too.
+	// Release says that the holder of these devices is gone. Answered by HaltDone too. A Cut for each
+	// of its outputs that has to stop came before.
 	Release *pluginv1alpha1.Release
 	// Action is an action that passed the receiver's check.
 	Action *receive.Action
+	// Piece is a piece that passed it, after its action and in order.
+	Piece *receive.Piece
+	// Cut is an output that flows, takes no more pieces and stops now.
+	Cut *receive.Cut
 	// Message is every other message.
 	Message *pluginv1alpha1.CoreToPlugin
 }
@@ -80,9 +86,11 @@ type Session struct {
 	halts    *halts
 	// pending is taken from the core and not looked at yet. Room for its answer is kept.
 	pending *pluginv1alpha1.CoreToPlugin
-	outbox  *outbox
-	closed  chan struct{}
-	close   sync.Once
+	// ready is what one message said and Next has not returned yet.
+	ready  []*Event
+	outbox *outbox
+	closed chan struct{}
+	close  sync.Once
 
 	receiver *receive.Receiver
 	kinds    map[string]*kind.Package
@@ -279,6 +287,11 @@ func (s *Session) Next(ctx context.Context) (*Event, error) {
 // step takes one thing the core says, or keeps it for the next step. It returns nothing for what the
 // session answers by itself.
 func (s *Session) step(ctx context.Context) (*Event, error) {
+	if len(s.ready) > 0 {
+		event := s.ready[0]
+		s.ready = s.ready[1:]
+		return event, nil
+	}
 	// Before every message, so that no action is handed out once a halt came.
 	if halt, err := s.halts.take(); halt != nil || err != nil {
 		return s.onHalt(halt), err
@@ -324,15 +337,43 @@ func (s *Session) step(ctx context.Context) (*Event, error) {
 }
 
 func (s *Session) onHalt(message *pluginv1alpha1.HaltToPlugin) *Event {
+	s.noteSaid()
 	if halt := message.GetHalt(); halt != nil {
-		s.receiver.Halt(halt.GetEpoch())
-		return &Event{Halt: halt}
+		s.readyAfter(s.receiver.Halt(halt.GetEpoch()), &Event{Halt: halt})
+		return nil
 	}
 	if release := message.GetRelease(); release != nil {
-		s.receiver.Release(release.GetDeviceNumbers(), release.GetEpoch())
-		return &Event{Release: release}
+		s.readyAfter(s.receiver.Release(release.GetDeviceNumbers(), release.GetEpoch()), &Event{Release: release})
+		return nil
+	}
+	if cutOff := message.GetCutOff(); cutOff != nil {
+		// Of an action that has not come, or has ended, there is nothing to stop now.
+		if cut := s.receiver.CutOff(cutOff.GetRepeatKey(), cutOff.GetSending()); cut != nil {
+			return &Event{Cut: cut}
+		}
 	}
 	return nil
+}
+
+// readyAfter has Next return the cuts, and then the event.
+func (s *Session) readyAfter(cuts []*receive.Cut, event *Event) {
+	for _, cut := range cuts {
+		s.ready = append(s.ready, &Event{Cut: cut})
+	}
+	s.ready = append(s.ready, event)
+}
+
+// noteSaid tells the receiver what the plugin said since: which units it withdrew, how far its outputs
+// got and what has ended.
+func (s *Session) noteSaid() {
+	said := s.outbox.takeSaid()
+	s.receiver.Remove(said.dead...)
+	for sending, position := range said.reached {
+		s.receiver.Reached(sending.repeatKey, sending.number, position)
+	}
+	for _, ended := range said.ended {
+		s.receiver.Ended(ended.repeatKey, ended.number)
+	}
 }
 
 // onMessage looks at a message for whose answer room is kept.
@@ -355,12 +396,24 @@ func (s *Session) look(message *pluginv1alpha1.CoreToPlugin) (*Event, *pluginv1a
 		s.lastPing = time.Now()
 		return nil, &pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_Pong{Pong: &pluginv1alpha1.Pong{Number: m.Ping.GetNumber()}}}, nil
 	case *pluginv1alpha1.CoreToPlugin_Act:
-		s.receiver.Remove(s.outbox.takeDead()...)
+		s.noteSaid()
 		action, report := s.receiver.Check(m.Act, s.NowNs())
 		if report != nil {
 			return nil, &pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_ActionReport{ActionReport: report}}, nil
 		}
 		return &Event{Action: action}, nil, nil
+	case *pluginv1alpha1.CoreToPlugin_TakePiece:
+		s.noteSaid()
+		piece, cut := s.receiver.CheckPiece(m.TakePiece)
+		if piece == nil && cut == nil {
+			return nil, nil, nil
+		}
+		return &Event{Piece: piece, Cut: cut}, nil, nil
+	case *pluginv1alpha1.CoreToPlugin_CancelSending:
+		// The connection stops the output as it stops any action.
+		s.receiver.Cancelled(m.CancelSending.GetRepeatKey(), m.CancelSending.GetSending())
+	case *pluginv1alpha1.CoreToPlugin_ForgetActions:
+		s.receiver.Forget(m.ForgetActions.GetRepeatKeys()...)
 	case *pluginv1alpha1.CoreToPlugin_UnitRegistered:
 		if err := s.onRegistered(m.UnitRegistered); err != nil {
 			return nil, nil, err

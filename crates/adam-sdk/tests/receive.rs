@@ -3,12 +3,12 @@
 use std::error::Error;
 use std::sync::Arc;
 
-use adam_contract::core::v1alpha1::{ActionContent, EndReason, Outcome};
+use adam_contract::core::v1alpha1::{ActionContent, End, EndReason, Outcome, Piece};
 use adam_contract::kind::Package;
-use adam_contract::plugin::v1alpha1::{Act, Envelope, action_report::Report};
-use adam_sdk::receive::Receiver;
+use adam_contract::plugin::v1alpha1::{Act, Envelope, TakePiece, action_report::Report};
+use adam_sdk::receive::{Cut, Receiver};
 use prost::Message;
-use prost_reflect::DynamicMessage;
+use prost_reflect::{DynamicMessage, Value};
 use serde::Deserialize;
 
 const ARM: &[u8] = include_bytes!("../../../pkg/sdk/receive/testdata/arm.binpb");
@@ -148,6 +148,207 @@ fn every_case_is_decided_as_the_file_says() -> Result<(), Box<dyn Error>> {
     for case in cases {
         let (name, want) = (case.name.clone(), case.want.clone());
         assert_eq!(decide(case, &packages)?, want, "{name}");
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct Flow {
+    name: String,
+    steps: Vec<Step>,
+}
+
+#[derive(Deserialize)]
+struct Step {
+    r#do: String,
+    #[serde(default = "follow")]
+    r#type: String,
+    #[serde(default = "step")]
+    step: u32,
+    #[serde(default = "one")]
+    device_number: u64,
+    #[serde(default = "epoch")]
+    epoch: u64,
+    #[serde(default = "sending")]
+    sending: u32,
+    #[serde(default)]
+    position: u64,
+    #[serde(default)]
+    to: u64,
+    #[serde(default)]
+    angles: Vec<i32>,
+    #[serde(default)]
+    extra: String,
+    #[serde(default = "once")]
+    repeat: usize,
+    #[serde(default)]
+    last: bool,
+    want: String,
+}
+
+fn follow() -> String {
+    "follow".to_owned()
+}
+fn step() -> u32 {
+    20
+}
+
+const NOTHING: &str = "nothing";
+
+fn name_of(end: &End) -> String {
+    let name = match (end.outcome(), end.reason()) {
+        (Outcome::Failed, EndReason::Invalid) => "invalid",
+        (Outcome::Cancelled, EndReason::Halt) => "halted",
+        (Outcome::Cancelled, EndReason::Cancel) => "cancelled",
+        (Outcome::Cancelled, EndReason::SenderGone) => "sender gone",
+        _ => "another end",
+    };
+    match end.position {
+        Some(position) => format!("{name} at {position}"),
+        None => name.to_owned(),
+    }
+}
+
+fn name_of_cuts<'a>(cuts: impl IntoIterator<Item = &'a Cut>) -> String {
+    let names: Vec<_> = cuts.into_iter().map(|cut| name_of(&cut.end)).collect();
+    if names.is_empty() {
+        return NOTHING.to_owned();
+    }
+    names.join(", ")
+}
+
+fn act_of(step: &Step, arm: &Package) -> Result<Act, Box<dyn Error>> {
+    let action = arm.actions.get(&step.r#type).ok_or("no such action")?;
+    let mut arguments = DynamicMessage::new(action.arguments.clone());
+    if step.r#type == follow() {
+        arguments.set_field_by_name("step", Value::U32(step.step));
+    }
+    let content = ActionContent {
+        device: "desk.arm".to_owned(),
+        r#type: step.r#type.clone(),
+        arguments: arguments.encode_to_vec().into(),
+        observation: 0,
+    };
+    Ok(Act {
+        content: content.encode_to_vec().into(),
+        envelope: Some(Envelope {
+            run_id: run(),
+            device_number: step.device_number,
+            epoch: step.epoch,
+            expires_ns: expires(),
+            repeat_key: key(),
+            sending: step.sending,
+        }),
+    })
+}
+
+fn piece_of(step: &Step, arm: &Package) -> Result<Piece, Box<dyn Error>> {
+    let action = arm.actions.get("follow").ok_or("no such action")?;
+    let mut data = DynamicMessage::new(action.piece.clone().ok_or("it takes no pieces")?);
+    if !step.angles.is_empty() {
+        let angles = step.angles.iter().map(|&angle| Value::I32(angle)).collect();
+        data.set_field_by_name("angles", Value::List(angles));
+    }
+    let mut data = data.encode_to_vec();
+    data.extend(unhex(&step.extra)?.repeat(step.repeat));
+    Ok(Piece {
+        position: step.position,
+        next_position: step.to,
+        data: data.into(),
+        last: step.last,
+    })
+}
+
+fn does(receiver: &mut Receiver, step: &Step, arm: &Package) -> Result<String, Box<dyn Error>> {
+    let said = match step.r#do.as_str() {
+        "act" => match receiver.check(&act_of(step, arm)?, 1000) {
+            Ok(_) => "taken".to_owned(),
+            Err(report) => match report.report {
+                Some(Report::Ended(end)) => name_of(&end),
+                _ => "another report".to_owned(),
+            },
+        },
+        "piece" | "no piece" => {
+            let there = step.r#do == "piece";
+            let piece = there.then(|| piece_of(step, arm)).transpose()?;
+            let take = TakePiece {
+                repeat_key: key(),
+                sending: step.sending,
+                piece: piece.clone(),
+            };
+            match receiver.check_piece(&take) {
+                Some(Ok(passed)) => {
+                    let sent = piece.ok_or("a piece that was not there passed")?;
+                    assert_eq!(passed.repeat_key, key());
+                    assert_eq!(
+                        (passed.sending, passed.position, passed.next_position),
+                        (step.sending, sent.position, sent.next_position)
+                    );
+                    assert_eq!((passed.data, passed.last), (sent.data, sent.last));
+                    "taken".to_owned()
+                }
+                Some(Err(cut)) => name_of_cuts([&cut]),
+                None => NOTHING.to_owned(),
+            }
+        }
+        "pieces" => {
+            for position in step.position..step.to {
+                let one = TakePiece {
+                    repeat_key: key(),
+                    sending: step.sending,
+                    piece: Some(Piece {
+                        position,
+                        next_position: position + 1,
+                        data: vec![0x0a, 1, 2].into(),
+                        last: false,
+                    }),
+                };
+                assert!(matches!(receiver.check_piece(&one), Some(Ok(_))));
+            }
+            "taken".to_owned()
+        }
+        "cut off" => name_of_cuts(&receiver.cut_off(&key(), step.sending)),
+        "release" => name_of_cuts(&receiver.release(&[step.device_number], step.epoch)),
+        "halt" => name_of_cuts(&receiver.halt(step.epoch)),
+        "cancel" => {
+            receiver.cancelled(&key(), step.sending);
+            NOTHING.to_owned()
+        }
+        "forget" => {
+            receiver.forget(&[key()]);
+            NOTHING.to_owned()
+        }
+        "reached" => {
+            receiver.reached(&key(), step.sending, step.to);
+            NOTHING.to_owned()
+        }
+        "remove" => {
+            receiver.remove(&[step.device_number]);
+            NOTHING.to_owned()
+        }
+        "ended" => {
+            receiver.ended(&key(), step.sending);
+            NOTHING.to_owned()
+        }
+        other => return Err(format!("no such step: {other}").into()),
+    };
+    Ok(said)
+}
+
+#[test]
+fn every_output_goes_as_the_file_says() -> Result<(), Box<dyn Error>> {
+    let arm = Arc::new(Package::parse(ARM)?);
+    let flows: Vec<Flow> = serde_json::from_str(include_str!(
+        "../../../pkg/sdk/receive/testdata/outputs.json"
+    ))?;
+    assert!(!flows.is_empty());
+    for flow in flows {
+        let mut receiver = Receiver::new(run());
+        receiver.add(1, "desk.arm", Arc::clone(&arm), epoch());
+        for (number, step) in flow.steps.iter().enumerate() {
+            let said = does(&mut receiver, step, &arm)?;
+            assert_eq!(said, step.want, "{}, step {number}", flow.name);
+        }
     }
     Ok(())
 }

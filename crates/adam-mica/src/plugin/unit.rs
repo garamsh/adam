@@ -120,6 +120,8 @@ pub(super) async fn serve(
                         served.message(message);
                     }
                 }
+                // No kind that a computer has here takes pieces.
+                _ => {}
             },
             Some(told) = told.recv() => match told {
                 Internal::Connected(computer) => {

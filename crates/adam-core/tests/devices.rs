@@ -10,6 +10,7 @@ use adam_contract::core::v1alpha1::{ActionContent, DeviceLimits, Identity, KindV
 use adam_contract::kind::Package;
 use adam_contract::plugin::v1alpha1::{DeviceOffer, Reach, Refusal, RegisterUnit, UnitRefusal};
 use adam_core::devices::{Connection, Registry};
+use bytes::Bytes;
 use prost::Message;
 
 const BRAIN: &str = "llm";
@@ -253,6 +254,42 @@ fn a_registration_is_refused_for_what_is_wrong_with_it() {
         );
         let refused = registry.register("desk", unit(name, devices)).unwrap_err();
         assert_eq!(refused.refusal, expected, "{}", refused.reason);
+    }
+}
+
+/// The kind whose `follow` takes pieces.
+const ARM: &[u8] = include_bytes!("../../../pkg/sdk/receive/testdata/arm.binpb");
+
+#[test]
+fn how_far_ahead_a_device_takes_pieces_is_said_where_its_kind_has_some_and_only_there() {
+    let arm = Package::parse(ARM).unwrap();
+    let ahead = |kind: &KindVersion, max_ahead| DeviceOffer {
+        kind: Some(kind.clone()),
+        values: Bytes::new(),
+        limits: Some(DeviceLimits {
+            max_ahead,
+            ..DeviceLimits::default()
+        }),
+        ..offer("desk")
+    };
+    for (kind, max_ahead, fits) in [
+        (&arm.version, 10, true),
+        (&arm.version, 0, false),
+        (&command(), 0, true),
+        (&command(), 10, false),
+    ] {
+        let desk = Connection {
+            brain: BRAIN.to_owned(),
+            away_limit_ms: 1000,
+            reach: None,
+        };
+        let mut kinds = Package::common().unwrap();
+        kinds.push(Package::parse(ARM).unwrap());
+        let mut registry = Registry::new(BTreeMap::from([("desk".to_owned(), desk)]), kinds);
+        let answer = registry.register("desk", unit("desk", vec![ahead(kind, max_ahead)]));
+        let refused = answer.err().map(|refused| refused.refusal);
+        let expected = (!fits).then_some(UnitRefusal::Values);
+        assert_eq!(refused, expected, "{} {max_ahead}", kind.name);
     }
 }
 

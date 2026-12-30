@@ -1,16 +1,18 @@
-// Package receive holds the receiver's check: what a connection looks at in every action before its
-// own code runs. The Rust SDK decides the same; testdata/cases.json holds both to it.
+// Package receive holds the receiver's check: what a connection looks at in every action, and in every
+// piece of an output that flows, before its own code runs. The Rust SDK decides the same; testdata
+// holds both to it.
 package receive
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
+	"slices"
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
-	"google.golang.org/protobuf/types/dynamicpb"
 
 	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
 	kindv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1alpha1"
@@ -40,8 +42,8 @@ type device struct {
 	released uint64
 }
 
-// Receiver is what a connection knows of the core's run: its devices and their epochs. It is for one
-// goroutine.
+// Receiver is what a connection knows of the core's run: its devices with their epochs, and the outputs
+// that flow to them. It is for one goroutine.
 type Receiver struct {
 	runID   string
 	halted  uint64
@@ -49,11 +51,18 @@ type Receiver struct {
 	// released holds the epochs of releases that came before the number they name, since the two
 	// sockets have no order between them.
 	released map[uint64]uint64
+	outputs  map[outputKey]*output
+	// cutEarly holds the sendings that were cut off and are not open here. The action of one may still
+	// come, for the same reason.
+	cutEarly map[outputKey]struct{}
 }
 
 // New returns a Receiver for one run of the core.
 func New(runID string) *Receiver {
-	return &Receiver{runID: runID, devices: map[uint64]*device{}, released: map[uint64]uint64{}}
+	return &Receiver{
+		runID: runID, devices: map[uint64]*device{}, released: map[uint64]uint64{},
+		outputs: map[outputKey]*output{}, cutEarly: map[outputKey]struct{}{},
+	}
 }
 
 // Add says that the core gave a device this number.
@@ -67,13 +76,18 @@ func (r *Receiver) Remove(numbers ...uint64) {
 	for _, number := range numbers {
 		delete(r.devices, number)
 	}
+	maps.DeleteFunc(r.outputs, func(_ outputKey, o *output) bool { return slices.Contains(numbers, o.deviceNumber) })
 }
 
-// Halt says that the body was halted.
-func (r *Receiver) Halt(epoch uint64) { r.halted = max(r.halted, epoch) }
+// Halt says that the body was halted. It returns the outputs from before, which have to stop.
+func (r *Receiver) Halt(epoch uint64) []*Cut {
+	r.halted = max(r.halted, epoch)
+	return r.cut(corev1alpha1.EndReason_END_REASON_HALT, "the body was halted", func(o *output) bool { return o.epoch < epoch })
+}
 
-// Release says that the holder of these devices is gone.
-func (r *Receiver) Release(numbers []uint64, epoch uint64) {
+// Release says that the holder of these devices is gone. It returns its outputs whose last piece had
+// not come, which have to stop.
+func (r *Receiver) Release(numbers []uint64, epoch uint64) []*Cut {
 	for _, number := range numbers {
 		if d, ok := r.devices[number]; ok {
 			d.released = max(d.released, epoch)
@@ -81,6 +95,9 @@ func (r *Receiver) Release(numbers []uint64, epoch uint64) {
 			r.released[number] = max(r.released[number], epoch)
 		}
 	}
+	return r.cut(corev1alpha1.EndReason_END_REASON_SENDER_GONE, "who sent it is gone", func(o *output) bool {
+		return !o.whole && o.epoch < epoch && slices.Contains(numbers, o.deviceNumber)
+	})
 }
 
 // Check looks at an action. Where the action does not pass, it returns what the connection reports,
@@ -89,7 +106,11 @@ func (r *Receiver) Check(act *pluginv1alpha1.Act, nowNs int64) (*Action, *plugin
 	envelope := act.GetEnvelope()
 	report := &pluginv1alpha1.ActionReport{RepeatKey: envelope.GetRepeatKey(), Sending: envelope.GetSending()}
 	end := func(outcome corev1alpha1.Outcome, reason corev1alpha1.EndReason, message string) (*Action, *pluginv1alpha1.ActionReport) {
-		report.Report = &pluginv1alpha1.ActionReport_Ended{Ended: &corev1alpha1.End{Outcome: outcome, Reason: reason, Message: message}}
+		ended := &corev1alpha1.End{Outcome: outcome, Reason: reason, Message: message}
+		if r.opensAnOutput(act) {
+			ended.Position = proto.Uint64(0)
+		}
+		report.Report = &pluginv1alpha1.ActionReport_Ended{Ended: ended}
 		return nil, report
 	}
 	invalid := func(message string) (*Action, *pluginv1alpha1.ActionReport) {
@@ -142,15 +163,16 @@ func (r *Receiver) Check(act *pluginv1alpha1.Act, nowNs int64) (*Action, *plugin
 	if action.Rule.GetNeedsObservation() && content.GetObservation() == 0 {
 		return invalid("the action names no observation")
 	}
-	if err := scan(d.kind, action.Arguments, content.GetArguments()); err != nil {
+	if err := checkKindMessage(d.kind, action.Arguments, content.GetArguments()); err != nil {
 		return invalid(err.Error())
 	}
-	arguments := dynamicpb.NewMessage(action.Arguments)
-	if err := proto.Unmarshal(content.GetArguments(), arguments); err != nil {
-		return invalid("the arguments cannot be read")
+	key := outputKey{envelope.GetRepeatKey(), envelope.GetSending()}
+	if _, cut := r.cutEarly[key]; cut && action.Piece != nil {
+		return end(corev1alpha1.Outcome_OUTCOME_CANCELLED, corev1alpha1.EndReason_END_REASON_CANCEL, "it was cut off before it came")
 	}
-	if err := checkMessage(d.kind, arguments); err != nil {
-		return invalid(err.Error())
+	// The same sending once more is the same output.
+	if _, open := r.outputs[key]; !open && action.Piece != nil {
+		r.outputs[key] = &output{deviceNumber: envelope.GetDeviceNumber(), epoch: envelope.GetEpoch(), kind: d.kind, piece: action.Piece}
 	}
 	return &Action{
 		RepeatKey:    envelope.GetRepeatKey(),

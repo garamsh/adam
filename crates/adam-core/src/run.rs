@@ -8,6 +8,7 @@ mod actions;
 mod brain;
 mod calls;
 mod launcher;
+mod outputs;
 mod role;
 mod say;
 mod session;
@@ -691,6 +692,9 @@ impl Core {
             Some(plugin_to_core::Message::SendAction(send)) if slot.wanted.role == Role::Brain => {
                 self.send_action(name, send);
             }
+            Some(plugin_to_core::Message::SendPiece(send)) if slot.wanted.role == Role::Brain => {
+                self.send_piece(name, send);
+            }
             Some(plugin_to_core::Message::CancelAction(cancel))
                 if slot.wanted.role == Role::Brain =>
             {
@@ -837,6 +841,7 @@ impl Core {
         for name in others {
             self.send_halt(&name);
         }
+        self.take_old_pieces_back();
         // It stays halted also when the write fails.
         let by = asking.unwrap_or("host");
         let (number, effects) = match self.write_halt(by, reason) {

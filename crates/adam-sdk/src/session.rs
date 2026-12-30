@@ -1,5 +1,5 @@
 //! A plugin's side of the two sockets: hello, heartbeat, halt, and the receiver's check of every
-//! action. The plugin calls [`Session::next`] in the loop that does its work.
+//! action and piece. The plugin calls [`Session::next`] in the loop that does its work.
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -11,8 +11,8 @@ use adam_contract::core::v1alpha1::{KindVersion, UnconfirmedStop};
 use adam_contract::kind::Package;
 use adam_contract::plugin::v1alpha1::{
     CoreToPlugin, DeviceOffer, HaltDone, HaltToCore, HaltToPlugin, Hello, PluginToCore, Pong,
-    RegisterUnit, RequestHalt, UnitRegistered, Welcome, core_to_plugin, halt_to_core,
-    halt_to_plugin, plugin_to_core,
+    RegisterUnit, RequestHalt, UnitRegistered, Welcome, action_report::Report, core_to_plugin,
+    halt_to_core, halt_to_plugin, plugin_to_core,
 };
 use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot};
@@ -21,7 +21,7 @@ use tokio::time::{Instant, timeout};
 
 use crate::channel::{self, ChannelError, Ready, Receiver as Incoming, Sender};
 use crate::frame;
-use crate::receive::{Action, Receiver};
+use crate::receive::{Action, Cut, Piece, Receiver};
 
 /// The name of the contract this release speaks.
 pub const CONTRACT: &str = "adam.plugin.v1alpha1";
@@ -95,6 +95,10 @@ struct Units {
     numbers: HashMap<String, Vec<u64>>,
     /// Numbers of withdrawn units that the receiver still takes for alive.
     dead: Vec<u64>,
+    /// Sendings whose end was reported and that the receiver may still take for open.
+    ended: Vec<(String, u32)>,
+    /// How much of an output was reported to be applied, and the receiver has not heard yet.
+    reached: HashMap<(String, u32), u64>,
 }
 
 #[derive(Debug)]
@@ -118,6 +122,16 @@ impl Units {
                     .extend(self.numbers.remove(&unit.unit).unwrap_or_default());
                 for offer in self.offered.entry(unit.unit.clone()).or_default() {
                     offer.withdrawn = true;
+                }
+            }
+            plugin_to_core::Message::ActionReport(report) => {
+                let key = (report.repeat_key.clone(), report.sending);
+                match &report.report {
+                    Some(Report::Ended(_) | Report::NotStarted(_)) => self.ended.push(key),
+                    Some(Report::Reached(reached)) => {
+                        self.reached.insert(key, reached.position);
+                    }
+                    _ => {}
                 }
             }
             _ => {}
@@ -163,13 +177,16 @@ impl Outbox {
 
 /// What the core says.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum Event {
-    /// The body is halted. The plugin stops what its kind says and calls [`Session::halt_done`].
+    /// The body is halted. The plugin stops what its kind says and calls [`Session::halt_done`]. An
+    /// [`Event::Cut`] for each output that flows came before.
     Halt {
         /// The new epoch.
         epoch: u64,
     },
-    /// The holder of these devices is gone. Answered by [`Session::halt_done`] too.
+    /// The holder of these devices is gone. Answered by [`Session::halt_done`] too. An
+    /// [`Event::Cut`] for each of its outputs that has to stop came before.
     Release {
         /// Their numbers.
         device_numbers: Vec<u64>,
@@ -178,6 +195,10 @@ pub enum Event {
     },
     /// An action that passed the receiver's check.
     Act(Action),
+    /// A piece that passed it, after its action and in order.
+    Piece(Piece),
+    /// An output that flows takes no more pieces and stops now.
+    Cut(Cut),
     /// Every other message.
     Message(core_to_plugin::Message),
 }
@@ -196,6 +217,8 @@ pub struct Session {
     packages: HashMap<String, Arc<Package>>,
     /// Taken from the core and not looked at yet, with the room for its answer.
     pending: Option<Taken>,
+    /// What one message said and [`Session::next`] has not returned yet.
+    ready: VecDeque<Event>,
     closing: oneshot::Sender<()>,
     writer: JoinHandle<()>,
 }
@@ -236,6 +259,7 @@ impl Session {
                 .map(|package| (package.version.name.clone(), Arc::new(package)))
                 .collect(),
             pending: None,
+            ready: VecDeque::new(),
             closing,
             writer,
         })
@@ -317,6 +341,9 @@ impl Session {
     /// not pass the check by itself. A call that is dropped before it ends loses nothing.
     pub async fn next(&mut self) -> Result<Event, SessionError> {
         loop {
+            if let Some(event) = self.ready.pop_front() {
+                return Ok(event);
+            }
             match self.halts.receive_ready()? {
                 Ready::Message(halt) => {
                     if let Some(event) = self.on_halt(halt) {
@@ -354,17 +381,55 @@ impl Session {
     fn on_halt(&mut self, message: HaltToPlugin) -> Option<Event> {
         match message.message? {
             halt_to_plugin::Message::Halt(halt) => {
-                self.receiver.halt(halt.epoch);
-                Some(Event::Halt { epoch: halt.epoch })
+                self.note_said();
+                let cut = self.receiver.halt(halt.epoch);
+                self.after(cut, Event::Halt { epoch: halt.epoch })
             }
             halt_to_plugin::Message::Release(release) => {
-                self.receiver
+                self.note_said();
+                let cut = self
+                    .receiver
                     .release(&release.device_numbers, release.epoch);
-                Some(Event::Release {
+                let event = Event::Release {
                     device_numbers: release.device_numbers,
                     epoch: release.epoch,
-                })
+                };
+                self.after(cut, event)
             }
+            // Of an action that has not come, or has ended, there is nothing to stop now.
+            halt_to_plugin::Message::CutOff(cut) => {
+                self.note_said();
+                self.receiver
+                    .cut_off(&cut.repeat_key, cut.sending)
+                    .map(Event::Cut)
+            }
+        }
+    }
+
+    /// The first of these events. The others wait for their turn.
+    fn after(&mut self, cut: Vec<Cut>, event: Event) -> Option<Event> {
+        self.ready.extend(cut.into_iter().map(Event::Cut));
+        self.ready.push_back(event);
+        self.ready.pop_front()
+    }
+
+    /// Tells the receiver what the plugin said since: which units it withdrew, how far its outputs got
+    /// and what has ended.
+    fn note_said(&mut self) {
+        let (dead, reached, ended) = {
+            let mut units = self.outbox.units();
+            (
+                std::mem::take(&mut units.dead),
+                std::mem::take(&mut units.reached),
+                std::mem::take(&mut units.ended),
+            )
+        };
+        self.receiver.remove(&dead);
+        for ((repeat_key, sending), position) in reached {
+            self.receiver.reached(&repeat_key, sending, position);
+        }
+        for (repeat_key, sending) in ended {
+            self.receiver.ended(&repeat_key, sending);
         }
     }
 
@@ -392,8 +457,7 @@ impl Session {
                 return Ok(None);
             }
             Message::Act(act) => {
-                let withdrawn = std::mem::take(&mut self.outbox.units().dead);
-                self.receiver.remove(&withdrawn);
+                self.note_said();
                 return Ok(match self.receiver.check(&act, self.clock.now_ns()) {
                     Ok(action) => Some(Event::Act(action)),
                     Err(report) => {
@@ -402,6 +466,18 @@ impl Session {
                     }
                 });
             }
+            Message::TakePiece(take) => {
+                self.note_said();
+                return Ok(self.receiver.check_piece(&take).map(|looked| match looked {
+                    Ok(piece) => Event::Piece(piece),
+                    Err(cut) => Event::Cut(cut),
+                }));
+            }
+            // The connection stops the output as it stops any action.
+            Message::CancelSending(ref cancel) => {
+                self.receiver.cancelled(&cancel.repeat_key, cancel.sending);
+            }
+            Message::ForgetActions(ref forget) => self.receiver.forget(&forget.repeat_keys),
             Message::UnitRegistered(ref registered) => self.on_registered(registered)?,
             Message::UnitTakenOut(ref taken) => {
                 let numbers = self.outbox.units().numbers.remove(&taken.unit);
