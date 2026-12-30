@@ -10,10 +10,11 @@ use std::time::Duration;
 
 use adam_contract::body::v1alpha1::body_service_server::BodyService;
 use adam_contract::body::v1alpha1::{
-    CancelRequest, CancelResponse, ConfigureRequest, ConfigureResponse, Expired, GetInfoRequest,
-    GetInfoResponse, GetStatusRequest, GetStatusResponse, HaltRequest, HaltResponse,
-    ReadEventsRequest, ReadEventsResponse, ResumeRequest, ResumeResponse, SayRequest, SayResponse,
-    read_events_response,
+    AttachHaltsRequest, AttachHaltsResponse, AttachRequest, AttachResponse, CancelRequest,
+    CancelResponse, ConfigureRequest, ConfigureResponse, Expired, GetInfoRequest, GetInfoResponse,
+    GetStatusRequest, GetStatusResponse, HaltRequest, HaltResponse, ReadEventsRequest,
+    ReadEventsResponse, ResumeRequest, ResumeResponse, SayRequest, SayResponse,
+    attach_halts_request, attach_request, read_events_response,
 };
 use adam_contract::launcher::v1alpha1::{CoreToLauncher, LauncherToCore};
 use adam_contract::plugin::v1alpha1::{
@@ -25,8 +26,9 @@ use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot};
 use tokio_stream::Stream;
 use tokio_stream::wrappers::ReceiverStream;
-use tonic::{Request, Response, Status};
+use tonic::{Request, Response, Status, Streaming};
 
+use crate::fake::core::attach::{Attached, Form, Halves};
 use crate::fake::core::disk::Events;
 
 /// What comes to the core's loop.
@@ -36,6 +38,8 @@ pub enum Msg {
     Plugin(String, String, PluginToCore),
     /// From its halt socket.
     Halt(String, String, HaltToCore),
+    /// Its main socket closed.
+    Closed(String, String),
     /// A connection to the launcher is there.
     LauncherUp(mpsc::UnboundedSender<ToLauncher>),
     /// The launcher said something.
@@ -74,6 +78,8 @@ pub enum Call {
     Resume(ResumeRequest, Reply<ResumeResponse>),
     /// GetStatus.
     Status(Reply<GetStatusResponse>),
+    /// Both calls of an attachment for this connection are there.
+    Attach(String, Reply<Attached>),
 }
 
 /// The way to one plugin.
@@ -119,6 +125,7 @@ impl Link {
             while let Ok(Some(message)) = main_in.receive().await {
                 let _ = to_core.send(Msg::Plugin(plugin.clone(), start.clone(), message));
             }
+            let _ = to_core.send(Msg::Closed(plugin, start));
         });
         let (plugin, start, to_core) = (name.to_owned(), instance.to_owned(), core.clone());
         tokio::spawn(async move {
@@ -193,6 +200,8 @@ pub struct Server {
     pub core: mpsc::UnboundedSender<Msg>,
     /// The events.
     pub events: Arc<Events>,
+    /// The calls of attachments that wait for their other one.
+    pub halves: Halves,
 }
 
 impl Server {
@@ -254,6 +263,60 @@ impl BodyService for Server {
         _: Request<GetStatusRequest>,
     ) -> Result<Response<GetStatusResponse>, Status> {
         self.call(Call::Status).await
+    }
+
+    type AttachStream = ReceiverStream<Result<AttachResponse, Status>>;
+
+    async fn attach(
+        &self,
+        request: Request<Streaming<AttachRequest>>,
+    ) -> Result<Response<Self::AttachStream>, Status> {
+        use attach_request::Message;
+        let form = Form {
+            is_halt: false,
+            open: |said: &AttachRequest| match &said.message {
+                Some(Message::Open(open)) => Some(open.clone()),
+                _ => None,
+            },
+            take: |said| match said.message {
+                Some(Message::FromConnection(message)) => Some(message),
+                _ => None,
+            },
+            wrap: |message| AttachResponse {
+                to_connection: Some(message),
+            },
+        };
+        let answers = self
+            .halves
+            .serve(self.core.clone(), request.into_inner(), form);
+        Ok(Response::new(answers))
+    }
+
+    type AttachHaltsStream = ReceiverStream<Result<AttachHaltsResponse, Status>>;
+
+    async fn attach_halts(
+        &self,
+        request: Request<Streaming<AttachHaltsRequest>>,
+    ) -> Result<Response<Self::AttachHaltsStream>, Status> {
+        use attach_halts_request::Message;
+        let form = Form {
+            is_halt: true,
+            open: |said: &AttachHaltsRequest| match &said.message {
+                Some(Message::Open(open)) => Some(open.clone()),
+                _ => None,
+            },
+            take: |said| match said.message {
+                Some(Message::FromConnection(message)) => Some(message),
+                _ => None,
+            },
+            wrap: |message| AttachHaltsResponse {
+                to_connection: Some(message),
+            },
+        };
+        let answers = self
+            .halves
+            .serve(self.core.clone(), request.into_inner(), form);
+        Ok(Response::new(answers))
     }
 
     type ReadEventsStream = EventStream;

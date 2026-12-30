@@ -17,8 +17,9 @@ use adam_contract::body::v1alpha1::body_service_server::BodyServiceServer;
 use adam_contract::body::v1alpha1::{
     ActionEnded, ActionLearned, ActionPiece, ActionSent, BrainState, CancelRequest, CancelResponse,
     ConfigureRequest, ConfigureResponse, Event, GetInfoResponse, GetStatusResponse, HaltResponse,
-    HaltState, InputTaken, ModelUsed, Plugin, PluginState, ResumeResponse, Said, SayRequest,
-    SayResponse, Spec, SpecChanged, Status, UnitState, event::Data, plugin::Role as SpecRole,
+    HaltState, HostConnection, InputTaken, ModelUsed, Plugin, PluginState, ResumeResponse, Said,
+    SayRequest, SayResponse, Spec, SpecChanged, Status, UnitState, event::Data,
+    plugin::Role as SpecRole,
 };
 use adam_contract::core::v1alpha1::{
     ActionContent, BrainActivity, Device, End, EndReason, Outcome, ProcessEnd, Trust,
@@ -46,7 +47,7 @@ use adam_sdk::receive::{Receiver, is_repeat_key};
 use adam_sdk::session::CONTRACT;
 use prost::Message;
 use prost_reflect::DynamicMessage;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 use tokio_stream::wrappers::UnixListenerStream;
 use tonic::Status as RpcStatus;
@@ -59,6 +60,7 @@ use crate::fake::launcher::listen;
 use crate::fake::{FakeError, Faults};
 use crate::outside::Outside;
 
+mod attach;
 pub mod disk;
 pub mod links;
 mod outputs;
@@ -88,6 +90,7 @@ const HOST_TEXT: &str = "host.text";
 /// The rules that it can be told to break.
 pub const FAULTS: &[&str] = &[
     "asks-without-mark",
+    "attaches-anything",
     "believes-not-started",
     "cuts-late",
     "drops-the-lock",
@@ -100,6 +103,8 @@ pub const FAULTS: &[&str] = &[
     "halts-only-open",
     "ignores-reach",
     "keeps-not-started",
+    "keeps-old-kinds",
+    "keeps-the-old-attachment",
     "knows-no-brain-while-starting",
     "passes-after-a-cut",
     "needs-no-lock",
@@ -139,6 +144,7 @@ pub async fn run(
     let server = Server {
         core: sender.clone(),
         events,
+        halves: attach::Halves::default(),
     };
     let listener = listen(&folder.join("body.sock"))?;
     tokio::spawn(
@@ -188,6 +194,8 @@ struct Start {
     broke: String,
     /// Why the core ends it, when it broke none.
     why: String,
+    /// Where the host that holds it hears why. A plugin has none.
+    host: Option<watch::Sender<String>>,
 }
 
 /// What was asked of the launcher about a unit.
@@ -462,6 +470,12 @@ impl Core {
                 self.on_halt_socket(&name, message)
             }
             Msg::Plugin(..) | Msg::Halt(..) => Ok(()),
+            Msg::Closed(name, instance) => {
+                if self.start_of(&name).is_some_and(|s| s.host.is_some()) {
+                    self.plugin_ended(&name, &instance, None, "the host ended its calls")?;
+                }
+                Ok(())
+            }
             Msg::LauncherUp(launcher) => {
                 self.launcher = Some(launcher);
                 self.launcher_answered = Instant::now();
@@ -595,7 +609,7 @@ impl Core {
                     .plugins
                     .iter()
                     .filter_map(|(name, plugin)| {
-                        let start = plugin.start.as_ref()?;
+                        let start = plugin.start.as_ref().filter(|s| s.host.is_none())?;
                         (running.get(name) != Some(&start.instance))
                             .then(|| (name.clone(), start.instance.clone()))
                     })
@@ -647,6 +661,10 @@ impl Core {
             return Ok(());
         }
         let now = Instant::now();
+        for held in &self.spec.host_connections {
+            let connection = self.plugins.entry(held.name.clone()).or_default();
+            connection.state.plugin.clone_from(&held.name);
+        }
         for spec in self.spec.plugins.clone() {
             let plugin = self.plugins.entry(spec.name.clone()).or_default();
             let waits = plugin.not_before.is_some_and(|at| at > now);
@@ -657,20 +675,25 @@ impl Core {
         Ok(())
     }
 
-    fn start_plugin(&mut self, spec: &Plugin) -> Result<(), FakeError> {
+    /// A start with its two sockets, whose other ends it returns.
+    fn open(
+        &mut self,
+        name: &str,
+        host: Option<watch::Sender<String>>,
+    ) -> Result<(String, [StdUnixStream; 2]), FakeError> {
         let (main, their_main) = StdUnixStream::pair()?;
         let (halt, their_halt) = StdUnixStream::pair()?;
         let instance = random_text(16);
-        let link = Link::new(main, halt, &spec.name, &instance, &self.messages)?;
+        let link = Link::new(main, halt, name, &instance, &self.messages)?;
         let now = Instant::now();
-        let plugin = self.plugins.entry(spec.name.clone()).or_default();
+        let plugin = self.plugins.entry(name.to_owned()).or_default();
         plugin.starts += 1;
-        plugin.state.plugin = spec.name.clone();
+        plugin.state.plugin = name.to_owned();
         plugin.state.starts = plugin.starts;
         plugin.start = Some(Start {
             instance: instance.clone(),
             link,
-            started: false,
+            started: host.is_some(),
             hello: None,
             since: now,
             last_pong: now,
@@ -679,7 +702,35 @@ impl Core {
             ending: false,
             broke: String::new(),
             why: String::new(),
+            host,
         });
+        Ok((instance, [their_main, their_halt]))
+    }
+
+    /// The host attaches a connection that it holds.
+    fn attach(&mut self, name: &str) -> Result<Result<attach::Attached, RpcStatus>, FakeError> {
+        if self.stopping.is_some() || self.disk.revision == 0 {
+            return Ok(Err(RpcStatus::unavailable("the core ends or has no spec")));
+        }
+        let known = self.spec.host_connections.iter().any(|c| c.name == name);
+        if !known && !self.faults.has("attaches-anything") {
+            let none = "the spec has no such connection of the host";
+            return Ok(Err(RpcStatus::failed_precondition(none)));
+        }
+        if let Some(start) = self.start_of(name) {
+            if self.faults.has("keeps-the-old-attachment") {
+                return Ok(Err(RpcStatus::aborted("it is attached")));
+            }
+            let instance = start.instance.clone();
+            self.plugin_ended(name, &instance, None, "a newer attachment took its place")?;
+        }
+        let (told, ended) = watch::channel(String::new());
+        let (_, [main, halt]) = self.open(name, Some(told))?;
+        Ok(Ok(attach::Attached { main, halt, ended }))
+    }
+
+    fn start_plugin(&mut self, spec: &Plugin) -> Result<(), FakeError> {
+        let (instance, [their_main, their_halt]) = self.open(&spec.name, None)?;
         let (role, key, command_box) = match &spec.role {
             Some(SpecRole::Brain(brain)) => {
                 let mut settings = brain.settings.clone().unwrap_or_default();
@@ -733,6 +784,11 @@ impl Core {
         start.ending = true;
         start.halting = None;
         let instance = start.instance.clone();
+        // No program runs for a connection of the host, so it is over at once.
+        if start.host.is_some() {
+            let _ = self.messages.send(Msg::Closed(name.to_owned(), instance));
+            return;
+        }
         self.request(Request::EndPlugin(EndPlugin {
             plugin: name.to_owned(),
             instance,
@@ -768,6 +824,11 @@ impl Core {
         let said = [start.broke.as_str(), &start.why, reason];
         let reason = said.into_iter().find(|r| !r.is_empty()).unwrap_or_default();
         reason.clone_into(&mut plugin.state.reason);
+        if let Some(host) = &start.host
+            && self.stopping.is_none()
+        {
+            host.send_replace(reason.to_owned());
+        }
         let state = plugin.state.clone();
         self.event(name, Data::Plugin(state))?;
         self.parts.remove(name);
@@ -785,7 +846,7 @@ impl Core {
         if was_brain && start.hello.is_some() {
             self.release(name);
         }
-        if self.spec.plugins.iter().all(|plugin| plugin.name != name) {
+        if self.spec_of(name).is_none() && self.held(name).is_none() {
             self.plugins.remove(name);
             self.brains.remove(name);
         }
@@ -799,6 +860,28 @@ impl Core {
             .find(|plugin| plugin.name == name)?
             .role
             .as_ref()
+    }
+
+    /// The connection of the host with this name.
+    fn held(&self, name: &str) -> Option<&HostConnection> {
+        let held = &self.spec.host_connections;
+        held.iter().find(|connection| connection.name == name)
+    }
+
+    /// What the spec says of a connection, whoever holds it: its reach, its limit of being away and its
+    /// trusted streams.
+    fn connection(&self, name: &str) -> Option<(Reach, u64, &[String])> {
+        if let Some(held) = self.held(name) {
+            return Some((held.reach(), held.away_limit_ms, &held.trusted_streams));
+        }
+        match self.spec_of(name)? {
+            SpecRole::Connection(plugin) => Some((
+                plugin.reach(),
+                plugin.away_limit_ms,
+                &plugin.trusted_streams,
+            )),
+            _ => None,
+        }
     }
 
     /// The brain is gone: what it sent and has not started does not start.
@@ -1070,7 +1153,7 @@ impl Core {
         {
             return Ok(());
         }
-        let connection = matches!(self.spec_of(name), Some(SpecRole::Connection(_)));
+        let connection = self.connection(name).is_some();
         let its_own = done.unconfirmed.iter().all(|stop| {
             let action = self.disk.actions.get(&stop.repeat_key);
             action.is_some_and(|action| {
@@ -1248,10 +1331,9 @@ impl Core {
     }
 
     fn reach_of(&self, plugin: &str, said: Reach) -> Reach {
-        let spec = match self.spec_of(plugin) {
-            Some(SpecRole::Connection(connection)) => connection.reach(),
-            _ => Reach::Unspecified,
-        };
+        let spec = self
+            .connection(plugin)
+            .map_or(Reach::Unspecified, |(reach, ..)| reach);
         if (spec as i32) > (said as i32) && !self.faults.has("takes-said-reach") {
             spec
         } else {
@@ -1634,12 +1716,9 @@ impl Core {
         let name = device.name.clone();
         let stream = format!("{name}/{}", event.stream);
         let trusted = self.faults.has("trusts-every-stream")
-            || match self.spec_of(plugin) {
-                Some(SpecRole::Connection(connection)) => {
-                    connection.trusted_streams.contains(&stream)
-                }
-                _ => false,
-            };
+            || self
+                .connection(plugin)
+                .is_some_and(|(.., trusted)| trusted.contains(&stream));
         event.arrived_ns = self.now_ns();
         event.trust = if trusted {
             Trust::Trusted
@@ -2378,6 +2457,9 @@ impl Core {
             Call::Resume(request, reply) => {
                 let _ = reply.send(self.resume(request.number)?);
             }
+            Call::Attach(connection, reply) => {
+                let _ = reply.send(self.attach(&connection)?);
+            }
             Call::Status(reply) => {
                 let _ = reply.send(Ok(GetStatusResponse {
                     status: Some(self.status()),
@@ -2415,7 +2497,21 @@ impl Core {
             .keys()
             .filter(|name| {
                 let of = |spec: &Spec| spec.plugins.iter().find(|p| p.name == **name).cloned();
-                of(&old) != of(&self.spec) || old.internet_limited != self.spec.internet_limited
+                let held = |spec: &Spec| {
+                    let mut all = spec.host_connections.iter();
+                    all.find(|held| held.name == **name).cloned()
+                };
+                let limited = old.internet_limited != self.spec.internet_limited;
+                let is_connection = held(&old).is_some()
+                    || of(&old).is_some_and(|p| matches!(p.role, Some(SpecRole::Connection(_))));
+                // A connection starts with the kinds.
+                let other_kinds = old.kinds != self.spec.kinds
+                    && is_connection
+                    && !self.faults.has("keeps-old-kinds");
+                other_kinds
+                    || held(&old) != held(&self.spec)
+                    || of(&old) != of(&self.spec)
+                    || (limited && of(&old).is_some())
             })
             .cloned()
             .collect();
@@ -2423,6 +2519,11 @@ impl Core {
             if let Some(plugin) = self.plugins.get_mut(&name) {
                 plugin.not_before = None;
                 plugin.failures = 0;
+            }
+            if let Some(start) = self.start_mut(&name) {
+                "the spec changed".clone_into(&mut start.why);
+            } else if self.spec_of(&name).is_none() && self.held(&name).is_none() {
+                self.plugins.remove(&name);
             }
             self.end_plugin(&name, 1000);
         }
@@ -2731,10 +2832,7 @@ impl Core {
 
     fn away_limit(&self, unit: &str) -> Duration {
         let plugin = unit.split('.').next().unwrap_or(unit);
-        let limit = match self.spec_of(plugin) {
-            Some(SpecRole::Connection(connection)) => connection.away_limit_ms,
-            _ => 0,
-        };
+        let limit = self.connection(plugin).map_or(0, |(_, limit, _)| limit);
         Duration::from_millis(if limit == 0 { AWAY_LIMIT_MS } else { limit })
     }
 }

@@ -21,7 +21,7 @@
 // is room; Halt and Cancel never answer it, since the core has set room aside for them.
 // PERMISSION_DENIED names the right that is missing. UNAVAILABLE: the core is starting, which for
 // Say and Cancel it still is while it has no spec, or too many calls wait for it or too many read the
-// events.
+// events. ABORTED: the core ended an attached device's calls, and the message says why.
 //
 // Limits. The core holds 256 connections and, of those, 64 event streams. One connection more closes
 // the oldest that no call is on. At most 64 calls wait for the core; Halt is none of them.
@@ -43,14 +43,16 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	BodyService_GetInfo_FullMethodName    = "/adam.body.v1alpha1.BodyService/GetInfo"
-	BodyService_Configure_FullMethodName  = "/adam.body.v1alpha1.BodyService/Configure"
-	BodyService_Say_FullMethodName        = "/adam.body.v1alpha1.BodyService/Say"
-	BodyService_Cancel_FullMethodName     = "/adam.body.v1alpha1.BodyService/Cancel"
-	BodyService_Halt_FullMethodName       = "/adam.body.v1alpha1.BodyService/Halt"
-	BodyService_Resume_FullMethodName     = "/adam.body.v1alpha1.BodyService/Resume"
-	BodyService_ReadEvents_FullMethodName = "/adam.body.v1alpha1.BodyService/ReadEvents"
-	BodyService_GetStatus_FullMethodName  = "/adam.body.v1alpha1.BodyService/GetStatus"
+	BodyService_GetInfo_FullMethodName     = "/adam.body.v1alpha1.BodyService/GetInfo"
+	BodyService_Configure_FullMethodName   = "/adam.body.v1alpha1.BodyService/Configure"
+	BodyService_Say_FullMethodName         = "/adam.body.v1alpha1.BodyService/Say"
+	BodyService_Cancel_FullMethodName      = "/adam.body.v1alpha1.BodyService/Cancel"
+	BodyService_Halt_FullMethodName        = "/adam.body.v1alpha1.BodyService/Halt"
+	BodyService_Resume_FullMethodName      = "/adam.body.v1alpha1.BodyService/Resume"
+	BodyService_ReadEvents_FullMethodName  = "/adam.body.v1alpha1.BodyService/ReadEvents"
+	BodyService_GetStatus_FullMethodName   = "/adam.body.v1alpha1.BodyService/GetStatus"
+	BodyService_Attach_FullMethodName      = "/adam.body.v1alpha1.BodyService/Attach"
+	BodyService_AttachHalts_FullMethodName = "/adam.body.v1alpha1.BodyService/AttachHalts"
 )
 
 // BodyServiceClient is the client API for BodyService service.
@@ -95,6 +97,28 @@ type BodyServiceClient interface {
 	// it every 5 s and takes a core that did not answer for 15 s as hung, ends it and starts it again.
 	// Right: read.
 	GetStatus(ctx context.Context, in *GetStatusRequest, opts ...grpc.CallOption) (*GetStatusResponse, error)
+	// Attaches devices that the host holds, as the connection that the spec names for it
+	// (Spec.host_connections). It carries what the main socket of a plugin carries
+	// (adam.plugin.v1alpha1), and the host keeps every rule there for a connection. The receiver's check
+	// is among them and is the host's: it runs behind the last link, right before the device, with
+	// Adam's SDK.
+	//
+	// The devices are there while this call and an AttachHalts with the same `attachment` are both open.
+	// Each begins with an open message. When both came, within 10 s of each other, the core awaits Hello.
+	// When one of the two ends, the connection is lost, and the host attaches again as a new attachment.
+	// An attachment takes the place of the one before it of the same connection, whose calls end.
+	//
+	// The end says why. FAILED_PRECONDITION: the spec has no such connection of the host. ABORTED: the
+	// host broke the Plugin contract, did not answer in time, was replaced by a newer attachment, or the
+	// spec changed. After ABORTED a host looks at the reason before it attaches again, and one that was
+	// replaced does not, or two would replace each other without end.
+	// Right: configure.
+	Attach(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[AttachRequest, AttachResponse], error)
+	// The halt socket of an attachment. The host opens it on a gRPC connection of its own: the calls of
+	// one connection share its room, and a halt or a cut-off would wait behind the sound that is on its
+	// way. A RequestHalt here is ignored, since the host has Halt.
+	// Right: configure.
+	AttachHalts(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[AttachHaltsRequest, AttachHaltsResponse], error)
 }
 
 type bodyServiceClient struct {
@@ -194,6 +218,32 @@ func (c *bodyServiceClient) GetStatus(ctx context.Context, in *GetStatusRequest,
 	return out, nil
 }
 
+func (c *bodyServiceClient) Attach(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[AttachRequest, AttachResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &BodyService_ServiceDesc.Streams[1], BodyService_Attach_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[AttachRequest, AttachResponse]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type BodyService_AttachClient = grpc.BidiStreamingClient[AttachRequest, AttachResponse]
+
+func (c *bodyServiceClient) AttachHalts(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[AttachHaltsRequest, AttachHaltsResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &BodyService_ServiceDesc.Streams[2], BodyService_AttachHalts_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[AttachHaltsRequest, AttachHaltsResponse]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type BodyService_AttachHaltsClient = grpc.BidiStreamingClient[AttachHaltsRequest, AttachHaltsResponse]
+
 // BodyServiceServer is the server API for BodyService service.
 // All implementations must embed UnimplementedBodyServiceServer
 // for forward compatibility.
@@ -236,6 +286,28 @@ type BodyServiceServer interface {
 	// it every 5 s and takes a core that did not answer for 15 s as hung, ends it and starts it again.
 	// Right: read.
 	GetStatus(context.Context, *GetStatusRequest) (*GetStatusResponse, error)
+	// Attaches devices that the host holds, as the connection that the spec names for it
+	// (Spec.host_connections). It carries what the main socket of a plugin carries
+	// (adam.plugin.v1alpha1), and the host keeps every rule there for a connection. The receiver's check
+	// is among them and is the host's: it runs behind the last link, right before the device, with
+	// Adam's SDK.
+	//
+	// The devices are there while this call and an AttachHalts with the same `attachment` are both open.
+	// Each begins with an open message. When both came, within 10 s of each other, the core awaits Hello.
+	// When one of the two ends, the connection is lost, and the host attaches again as a new attachment.
+	// An attachment takes the place of the one before it of the same connection, whose calls end.
+	//
+	// The end says why. FAILED_PRECONDITION: the spec has no such connection of the host. ABORTED: the
+	// host broke the Plugin contract, did not answer in time, was replaced by a newer attachment, or the
+	// spec changed. After ABORTED a host looks at the reason before it attaches again, and one that was
+	// replaced does not, or two would replace each other without end.
+	// Right: configure.
+	Attach(grpc.BidiStreamingServer[AttachRequest, AttachResponse]) error
+	// The halt socket of an attachment. The host opens it on a gRPC connection of its own: the calls of
+	// one connection share its room, and a halt or a cut-off would wait behind the sound that is on its
+	// way. A RequestHalt here is ignored, since the host has Halt.
+	// Right: configure.
+	AttachHalts(grpc.BidiStreamingServer[AttachHaltsRequest, AttachHaltsResponse]) error
 	mustEmbedUnimplementedBodyServiceServer()
 }
 
@@ -269,6 +341,12 @@ func (UnimplementedBodyServiceServer) ReadEvents(*ReadEventsRequest, grpc.Server
 }
 func (UnimplementedBodyServiceServer) GetStatus(context.Context, *GetStatusRequest) (*GetStatusResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetStatus not implemented")
+}
+func (UnimplementedBodyServiceServer) Attach(grpc.BidiStreamingServer[AttachRequest, AttachResponse]) error {
+	return status.Error(codes.Unimplemented, "method Attach not implemented")
+}
+func (UnimplementedBodyServiceServer) AttachHalts(grpc.BidiStreamingServer[AttachHaltsRequest, AttachHaltsResponse]) error {
+	return status.Error(codes.Unimplemented, "method AttachHalts not implemented")
 }
 func (UnimplementedBodyServiceServer) mustEmbedUnimplementedBodyServiceServer() {}
 func (UnimplementedBodyServiceServer) testEmbeddedByValue()                     {}
@@ -428,6 +506,20 @@ func _BodyService_GetStatus_Handler(srv interface{}, ctx context.Context, dec fu
 	return interceptor(ctx, in, info, handler)
 }
 
+func _BodyService_Attach_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(BodyServiceServer).Attach(&grpc.GenericServerStream[AttachRequest, AttachResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type BodyService_AttachServer = grpc.BidiStreamingServer[AttachRequest, AttachResponse]
+
+func _BodyService_AttachHalts_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(BodyServiceServer).AttachHalts(&grpc.GenericServerStream[AttachHaltsRequest, AttachHaltsResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type BodyService_AttachHaltsServer = grpc.BidiStreamingServer[AttachHaltsRequest, AttachHaltsResponse]
+
 // BodyService_ServiceDesc is the grpc.ServiceDesc for BodyService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -469,6 +561,18 @@ var BodyService_ServiceDesc = grpc.ServiceDesc{
 			StreamName:    "ReadEvents",
 			Handler:       _BodyService_ReadEvents_Handler,
 			ServerStreams: true,
+		},
+		{
+			StreamName:    "Attach",
+			Handler:       _BodyService_Attach_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
+		},
+		{
+			StreamName:    "AttachHalts",
+			Handler:       _BodyService_AttachHalts_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
 		},
 	},
 	Metadata: "adam/body/v1alpha1/body.proto",

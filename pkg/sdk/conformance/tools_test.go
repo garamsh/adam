@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"sync"
 	"testing"
@@ -28,7 +29,9 @@ const toolsKind = "adam.garam.sh/tools/v1alpha1"
 
 // TestMain lets the test binary be the programs under test too, so an example needs no binary of its own.
 func TestMain(m *testing.M) {
-	programs := map[string]func() error{"tools": runTools, "sandbox": runSandbox}
+	programs := map[string]func() error{
+		"tools": runTools, "sandbox": runSandbox, "speaker": runSpeaker, "microphone": runMicrophone,
+	}
 	if len(os.Args) == 3 && os.Args[1] == "plugin" {
 		err := programs[os.Args[2]]()
 		if err != nil && !errors.Is(err, plugin.ErrCoreLost) {
@@ -60,29 +63,40 @@ type tools struct {
 }
 
 func runTools() error {
-	inherited, err := plugin.Inherit()
-	if err != nil {
-		return err
-	}
-	packages, err := kind.Common()
-	if err != nil {
-		return err
-	}
-	hello := &pluginv1alpha1.Hello{Program: "example", Role: pluginv1alpha1.Role_ROLE_CONNECTION}
-	session, err := plugin.Open(inherited.Main, inherited.Halt, hello, map[string]*kind.Package{toolsKind: packages[toolsKind]})
+	session, info, err := openPlugin(toolsKind)
 	if err != nil {
 		return err
 	}
 	defer session.Close()
-	c := &tools{
-		session: session,
-		counter: inherited.Info.GetSettings().GetFields()["counter"].GetStringValue(),
-		calls:   map[string]context.CancelCauseFunc{},
+	return serveTools(session, info.GetPlugin(), info.GetSettings().GetFields()["counter"].GetStringValue())
+}
+
+// openPlugin opens the session of a connection that its body started, with one kind.
+func openPlugin(kindName string) (*plugin.Session, *pluginv1alpha1.StartInfo, error) {
+	inherited, err := plugin.Inherit()
+	if err != nil {
+		return nil, nil, err
 	}
-	err = session.Register(&pluginv1alpha1.RegisterUnit{
-		Unit:    inherited.Info.GetPlugin(),
+	session, err := openSession(inherited.Main, inherited.Halt, kindName)
+	return session, inherited.Info, err
+}
+
+func openSession(main, halt net.Conn, kindName string) (*plugin.Session, error) {
+	packages, err := kind.Common()
+	if err != nil {
+		return nil, err
+	}
+	hello := &pluginv1alpha1.Hello{Program: "example", Role: pluginv1alpha1.Role_ROLE_CONNECTION}
+	return plugin.Open(main, halt, hello, map[string]*kind.Package{kindName: packages[kindName]})
+}
+
+// serveTools offers the tools as the one device of the connection, until the core is lost.
+func serveTools(session *plugin.Session, connection, counter string) error {
+	c := &tools{session: session, counter: counter, calls: map[string]context.CancelCauseFunc{}}
+	err := session.Register(&pluginv1alpha1.RegisterUnit{
+		Unit:    connection,
 		Reach:   pluginv1alpha1.Reach_REACH_ELSEWHERE,
-		Devices: []*pluginv1alpha1.DeviceOffer{{Name: inherited.Info.GetPlugin() + ".tools", Kind: session.Kind(toolsKind)}},
+		Devices: []*pluginv1alpha1.DeviceOffer{{Name: connection + ".tools", Kind: session.Kind(toolsKind)}},
 	})
 	for err == nil {
 		var event *plugin.Event
@@ -113,20 +127,29 @@ func (c *tools) on(event *plugin.Event) error {
 		return c.tellList(m.UnitRegistered.GetDeviceNumbers()[0])
 	case *pluginv1alpha1.CoreToPlugin_CancelSending:
 		c.stop(errCancelled, m.CancelSending.GetRepeatKey())
-	case *pluginv1alpha1.CoreToPlugin_AskOpen:
+	default:
 		// The server does not tell what became of a call whose answer was lost.
+		return answerForgetful(c.session, event.Message)
+	}
+	return nil
+}
+
+// answerForgetful answers for a connection that cannot tell what became of an action.
+func answerForgetful(session *plugin.Session, message *pluginv1alpha1.CoreToPlugin) error {
+	switch m := message.GetMessage().(type) {
+	case *pluginv1alpha1.CoreToPlugin_AskOpen:
 		for _, open := range m.AskOpen.GetSendings() {
 			answer := &pluginv1alpha1.OpenAnswer{
 				RepeatKey: open.GetRepeatKey(), Sending: open.GetSending(),
 				Answer: &pluginv1alpha1.OpenAnswer_Unknown{Unknown: &pluginv1alpha1.Unknown{}},
 			}
-			if err := c.session.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_OpenAnswer{OpenAnswer: answer}}); err != nil {
+			if err := session.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_OpenAnswer{OpenAnswer: answer}}); err != nil {
 				return err
 			}
 		}
 	case *pluginv1alpha1.CoreToPlugin_ForgetActions:
 		forgotten := &pluginv1alpha1.ActionsForgotten{Unit: m.ForgetActions.GetUnit(), RepeatKeys: m.ForgetActions.GetRepeatKeys()}
-		return c.session.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_ActionsForgotten{ActionsForgotten: forgotten}})
+		return session.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_ActionsForgotten{ActionsForgotten: forgotten}})
 	}
 	return nil
 }

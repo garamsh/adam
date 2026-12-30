@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use adam_contract::core::v1alpha1::{
-    ActionContent, Box as Contents, Device, End, Folder, ProcessEnd, Program,
+    ActionContent, Box as Contents, Device, End, Folder, Piece, ProcessEnd, Program,
 };
 use adam_contract::launcher::v1alpha1::{
     CoreToLauncher, EndPlugin, LauncherToCore, StartPlugin, core_to_launcher::Request,
@@ -20,8 +20,8 @@ use adam_contract::launcher::v1alpha1::{
 use adam_contract::plugin::v1alpha1::{
     Act, ActionReport, AskOpen, BrainSettings, CoreToPlugin, Envelope, HaltDone, HaltToCore,
     HaltToPlugin, Hello, Model, OpenSending, Ping, PluginToCore, RegisterUnit, Role, StartInfo,
-    UnitRegistered, Welcome, action_report::Report, core_to_plugin, halt_to_core, halt_to_plugin,
-    plugin_to_core, start_info,
+    TakePiece, UnitRegistered, Welcome, action_report::Report, core_to_plugin, halt_to_core,
+    halt_to_plugin, plugin_to_core, start_info,
 };
 use adam_sdk::channel::{self, Sender};
 use adam_sdk::descriptors::{self, Reader};
@@ -614,6 +614,15 @@ impl Played {
     /// Sends it.
     pub fn act(&self, act: Act) {
         self.tell(core_to_plugin::Message::Act(act));
+    }
+
+    /// Sends a piece of an output that flows.
+    pub fn piece(&self, key: &str, sending: u32, piece: Piece) {
+        self.tell(core_to_plugin::Message::TakePiece(TakePiece {
+            repeat_key: key.to_owned(),
+            sending,
+            piece: Some(piece),
+        }));
     }
 
     /// What was reported of a sending, but for the pieces of output and that it runs.

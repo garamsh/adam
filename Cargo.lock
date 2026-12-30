@@ -103,6 +103,7 @@ dependencies = [
  "adam-contract",
  "bytes",
  "command-fds",
+ "getrandom 0.4.4",
  "prost",
  "prost-reflect",
  "rustix",
@@ -110,6 +111,8 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tokio",
+ "tokio-stream",
+ "tonic",
 ]
 
 [[package]]

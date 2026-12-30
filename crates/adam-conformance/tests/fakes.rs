@@ -30,6 +30,16 @@ const BRAIN: Case = Case {
     settings: &[],
     fake: &["plugin", "brain"],
 };
+const SPEAKER: Case = Case {
+    suite: "speaker",
+    settings: &["--setting", "heard={folder}/heard"],
+    fake: &["plugin", "speaker"],
+};
+const MICROPHONE: Case = Case {
+    suite: "microphone",
+    settings: &["--setting", "sound={folder}/sound"],
+    fake: &["plugin", "microphone"],
+};
 const CORE: Case = Case {
     suite: "core",
     settings: &[],
@@ -210,6 +220,73 @@ fn the_tools_suite_notices_a_broken_connection() {
         ("knows-every-tool", "a tool that is not there is a failure"),
     ] {
         TOOLS.notices(fault, check);
+    }
+}
+
+#[test]
+fn the_fake_speaker_passes_its_suite() {
+    SPEAKER.passes();
+}
+
+#[test]
+fn the_speaker_suite_notices_a_broken_speaker() {
+    for (fault, check) in [
+        (
+            "takes-unknown-fields",
+            "an unknown field in an action is refused",
+        ),
+        ("ignores-halt", "a halt stops every play"),
+        ("ignores-cancel", "a cancel stops the sound where it is"),
+        (
+            "ignores-cancel",
+            "a cut stops the sound before the pieces that wait",
+        ),
+        (
+            "forgets-an-early-cut",
+            "a cut that comes before its play stops it",
+        ),
+        ("says-all-was-heard", "a cancel stops the sound where it is"),
+        ("plays-all-at-once", "one play is heard after another"),
+        (
+            "outlives-its-brain",
+            "a play whose brain is gone ends where it is",
+        ),
+        (
+            "takes-any-sound",
+            "a piece with another number of samples ends the play",
+        ),
+        (
+            "takes-any-format",
+            "a format that it does not play is a failure",
+        ),
+    ] {
+        SPEAKER.notices(fault, check);
+    }
+}
+
+#[test]
+fn the_fake_microphone_passes_its_suite() {
+    MICROPHONE.passes();
+}
+
+#[test]
+fn the_microphone_suite_notices_a_broken_microphone() {
+    for (fault, check) in [
+        (
+            "counts-bytes",
+            "a position says where in the sound a piece is",
+        ),
+        (
+            "sends-long-pieces",
+            "its pieces are of 10 ms to 100 ms, one after another",
+        ),
+        ("stops-at-a-halt", "a halt does not stop the sound"),
+        (
+            "tells-when-it-sends",
+            "the time of a piece is that of its first sample",
+        ),
+    ] {
+        MICROPHONE.notices(fault, check);
     }
 }
 
@@ -439,6 +516,22 @@ fn the_core_suite_notices_a_broken_core() {
         (
             "takes-any-limit",
             "a limit that does not fit the kind is refused",
+        ),
+        (
+            "attaches-anything",
+            "a host attaches only a connection of the spec",
+        ),
+        (
+            "keeps-the-old-attachment",
+            "a newer attachment takes the place of the older",
+        ),
+        (
+            "keeps-old-kinds",
+            "a change of the spec's kinds ends what a host attached",
+        ),
+        (
+            "halts-for-anyone",
+            "a host halts by its own call and not by a device",
         ),
     ] {
         CORE.notices(fault, check);

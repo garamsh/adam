@@ -20,7 +20,7 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 | Humanoid | one unit, several devices, held separately; balance inside its own program | no | no, new kinds; a rate above what two process hops allow stays in the robot |
 | Control model | brain: numbers in, chunks out, no text | no | no |
 | LLM behind an API | brain; text in and out, [its API's key](boxes.md#the-key-of-a-model-api) in its own process | no | no |
-| Realtime voice model | brain, with its API's key as above; the person's microphone and speaker attached by the host through the Body contract; cut-off with how much was played | no | no |
+| Realtime voice model | brain, with its API's key as above; the person's microphone and speaker [attached by the host](body-contract.md#attaching-a-device); cut-off with how much was played | no | no |
 | A brain that grows and learns while it runs | brain: state blob of any size, devices that come and go in the list | no | no |
 | Several brains, fast and slow | one holds a device, others `propose`; `hand over`; a cut-off names [one output](core.md#an-output-that-flows) | no | no |
 | Outside training system | a host on the Body contract, or a brain or connection as plugin | no | no; it runs at the devices' own speed |

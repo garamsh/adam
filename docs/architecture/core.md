@@ -57,7 +57,7 @@ An action has two parts.
 
 ### An output that flows
 
-Speech and the moves of an arm flow out as sound flows in. **Such an output is one action that takes pieces.** The [kind](devices.md#kinds) says which action types do. The action opens the output, and its repeat key names it. It passes the same checks, has the same ends and is cancelled, halted and asked for as any other action. The core and the receivers of the SDKs do so; no kind of Adam has such an action type yet, and no route has checkers.
+Speech and the moves of an arm flow out as sound flows in. **Such an output is one action that takes pieces.** The [kind](devices.md#kinds) says which action types do. The action opens the output, and its repeat key names it. It passes the same checks, has the same ends and is cancelled, halted and asked for as any other action. The core and the receivers of the SDKs do so. Of Adam's kinds, `speaker` has such an action type, `play`. No route has checkers yet.
 
 | | Rule |
 |---|---|

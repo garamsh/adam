@@ -64,7 +64,8 @@ pub struct Side {
     pub mail: Mail<CoreToPlugin>,
     /// What came on the halt socket.
     pub halts: Mail<HaltToPlugin>,
-    out: mpsc::UnboundedSender<PluginToCore>,
+    /// `None` says that nothing more comes.
+    out: mpsc::UnboundedSender<Option<PluginToCore>>,
     halt_out: mpsc::UnboundedSender<HaltToCore>,
     sockets: Arc<[std::os::unix::net::UnixStream; 2]>,
     /// It answers a halt.
@@ -75,13 +76,27 @@ pub struct Side {
     pub behind: Arc<Mutex<u64>>,
 }
 
+fn shut(sockets: &[std::os::unix::net::UnixStream; 2]) {
+    for socket in sockets {
+        let _ = socket.shutdown(std::net::Shutdown::Write);
+    }
+}
+
 impl Side {
     /// Takes what came with a StartPlugin.
     pub fn new(start: &StartPlugin, files: Vec<OwnedFd>) -> Result<Self, Failure> {
         let [main, halt] = <[OwnedFd; 2]>::try_from(files)
             .map_err(|_| Failure("StartPlugin came without two sockets".to_owned()))?;
-        let main = std::os::unix::net::UnixStream::from(main);
-        let halt = std::os::unix::net::UnixStream::from(halt);
+        Self::on(&start.plugin, &start.instance, main.into(), halt.into())
+    }
+
+    /// Plays a connection on these sockets.
+    pub fn on(
+        name: &str,
+        instance: &str,
+        main: std::os::unix::net::UnixStream,
+        halt: std::os::unix::net::UnixStream,
+    ) -> Result<Self, Failure> {
         main.set_nonblocking(true)?;
         halt.set_nonblocking(true)?;
         let sockets = Arc::new([main.try_clone()?, halt.try_clone()?]);
@@ -89,9 +104,13 @@ impl Side {
             channel::channel::<PluginToCore, CoreToPlugin>(UnixStream::from_std(main)?);
         let (mut halt_sender, mut halt_receiver) =
             channel::channel::<HaltToCore, HaltToPlugin>(UnixStream::from_std(halt)?);
-        let (out, mut queue) = mpsc::unbounded_channel::<PluginToCore>();
+        let (out, mut queue) = mpsc::unbounded_channel::<Option<PluginToCore>>();
+        let ends = Arc::clone(&sockets);
         tokio::spawn(async move {
-            while let Some(message) = queue.recv().await {
+            while let Some(next) = queue.recv().await {
+                let Some(message) = next else {
+                    return shut(&ends);
+                };
                 if sender.send(&message).await.is_err() {
                     return;
                 }
@@ -106,8 +125,8 @@ impl Side {
             }
         });
         let side = Self {
-            name: start.plugin.clone(),
-            instance: start.instance.clone(),
+            name: name.to_owned(),
+            instance: instance.to_owned(),
             mail: Mail::default(),
             halts: Mail::default(),
             out,
@@ -158,9 +177,9 @@ impl Side {
 
     /// Sends on the main socket.
     pub fn tell(&self, message: ToCore) {
-        let _ = self.out.send(PluginToCore {
+        let _ = self.out.send(Some(PluginToCore {
             message: Some(message),
-        });
+        }));
     }
 
     /// Sends on the halt socket.
@@ -183,9 +202,12 @@ impl Side {
     /// still taken: it may write its last words, such as a HelloRefused, after it has asked for the
     /// end.
     pub fn hang_up(&self) {
-        for socket in self.sockets.iter() {
-            let _ = socket.shutdown(std::net::Shutdown::Write);
-        }
+        shut(&self.sockets);
+    }
+
+    /// The same, after what was said before.
+    pub fn takes_leave(&self) {
+        let _ = self.out.send(None);
     }
 
     /// Says hello and gives the id of the run.
@@ -318,6 +340,23 @@ impl Mind {
                     .find(|device| device.name == name && device.reachable)
                     .cloned(),
                 _ => None,
+            })
+            .await
+    }
+
+    /// The device that has the name of this one after it.
+    pub async fn device_after(&self, before: &Device) -> Result<Device, Failure> {
+        self.side
+            .hears(&format!("another {}", before.name), |message| {
+                let FromCore::DeviceList(list) = message else {
+                    return None;
+                };
+                let mut devices = list.devices.iter();
+                devices
+                    .find(|now| {
+                        now.name == before.name && now.number > before.number && now.reachable
+                    })
+                    .cloned()
             })
             .await
     }
@@ -801,6 +840,23 @@ impl Place {
                 self.status().await?
             ))),
         }
+    }
+
+    /// Waits until this device cannot be reached.
+    pub async fn gone(&self, name: &str) -> Outcome {
+        let waited = tokio::time::timeout(crate::suite::mail::SOON, async {
+            loop {
+                let units = self.status().await?.units;
+                let mut devices = units.iter().flat_map(|unit| &unit.devices);
+                if !devices.any(|device| device.name == name && device.reachable) {
+                    return Ok(());
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        });
+        waited
+            .await
+            .map_err(|_| Failure(format!("{name} is still there")))?
     }
 
     /// A start of this plugin.

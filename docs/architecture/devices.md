@@ -8,7 +8,7 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 
 ### Connections
 
-- A **connection** is the plugin that joins something outside: a MICA computer, the PC sandbox, a phone, a robot, another VM. Each keeps its own protocol. None has to know Adam, and the core knows none of them.
+- A **connection** is the plugin that joins something outside: a MICA computer, the PC sandbox, a phone, a robot, another VM. A host can be one too, for [devices of its own](body-contract.md#attaching-a-device). Each keeps its own protocol. None has to know Adam, and the core knows none of them.
 - A connection carries that thing's observations, actions, results and stop together, because they belong together and end together.
 
 ### Registration
@@ -42,6 +42,24 @@ The kind says all of this in options on its messages (`proto/adam/kind/`). Its p
 - Anyone else defines a kind under their own domain (`acme.example/arm`) and ships its messages and suite with it. Nothing is asked of Adam. When two unrelated makers use one, it is looked at for the common set.
 - A kind stays an alpha until its suite has passed on two devices that differ in nature. Only then can it be a beta, and `v1` from 1.0.0 ([how the contracts change](compatibility.md#how-the-contracts-change)). [Compatibility](compatibility.md#two-devices-for-each-kind) names them.
 
+#### Sound
+
+The kinds `speaker` and `microphone` are named from the brain's side: it makes sound with a `speaker` and hears with a `microphone`. So the connection of a MICA computer registers what programs there play, MICA's `speaker`, as a `microphone`, and what programs there hear, MICA's `microphone`, as a `speaker`.
+
+- Sound is samples of signed 16 bits, uncompressed. A position counts samples of one channel.
+- A `speaker` says which formats it plays, and takes `play`, an [output that flows](core.md#an-output-that-flows). Plays are heard one after another. The position in an end is what was heard.
+- A `microphone` says in which one format it hears, and has a stream and no action. Whoever attaches it decides when it hears.
+
+They follow MICA's [sound devices](https://github.com/garamsh/mica/blob/33cbaca5/lib/computerapi/proto/mica) and differ in these points:
+
+| MICA | Adam | Because |
+|---|---|---|
+| the position, the last piece and what was heard are fields of the device | they are fields of a piece, a report and an end | the core and the receiver check them for every kind, and read nothing of a kind's messages |
+| the limit ahead is in the device's description | it is one of the [limits a device declares](#limits-a-device-declares) | the core enforces it for every kind |
+| a client that hears chooses one of several formats | a `microphone` has one | the core passes a stream on as it came and does not tell the connection who reads it. The connection chooses |
+| hearing begins when a client acquires the device | it begins when the device is registered | for the same reason |
+| | an output without a new piece is silent and waits | a brain makes speech in bursts, and silence moves nothing |
+
 #### Safe to repeat
 
 An action type is safe to repeat when a second run leaves the same state as one run and does nothing else outside. Without the mark it is not, and the core [writes its intent down](core.md#what-stays-in-the-core-on-every-route) before it is sent.
@@ -74,6 +92,7 @@ A brain that hangs is caught by this, not only one that dies. A machine that mus
 - [ADR 0011](adr/0011-a-device-kind-is-a-package-with-a-suite-proven-on-two-devices.md): what a kind is and what hardens it.
 - [ADR 0003](adr/0003-one-brain-holds-a-device.md): holding and limits.
 - [ADR 0021](adr/0021-an-output-that-flows-is-one-action-that-takes-pieces.md): what a kind and a device say of an output that flows.
+- [ADR 0022](adr/0022-a-host-attaches-its-devices-as-a-connection-over-two-calls.md): a device that a host attaches.
 
 ## Open questions
 

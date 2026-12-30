@@ -564,7 +564,7 @@ async fn a_spec_that_does_not_hold_is_refused_before_the_core() {
     for (spec, said) in [
         (opens_the_body, "holds the body's folder"),
         (private, "private_hosts[0] is not one of the hosts"),
-        (spec(64, 0), "plugins: more than 64"),
+        (spec(64, 0), "plugins and host_connections: more than 64"),
         (spec(1, 65), "the secrets of a box: more than 64"),
     ] {
         let refused = timeout(WITHIN, host.configure(configure(&spec)))

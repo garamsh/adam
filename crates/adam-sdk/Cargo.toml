@@ -11,11 +11,14 @@ workspace = true
 [dependencies]
 adam-contract = { version = "0.0.0", path = "../adam-contract" }
 bytes = "1.12.2"
+getrandom = "0.4.4"
 prost = "0.14.6"
 prost-reflect = "0.16.5"
 rustix = { version = "1.1.7", features = ["net", "fs", "process"] }
 thiserror = "2.0.24"
 tokio = { version = "1.55.0", features = ["net", "io-util", "sync", "time", "rt", "macros"] }
+tokio-stream = "0.1.19"
+tonic = "0.14.11"
 
 [dev-dependencies]
 command-fds = "0.3.4"

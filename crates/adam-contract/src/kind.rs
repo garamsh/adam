@@ -13,9 +13,11 @@ pub use crate::generated::adam::kind::v1alpha1::{
     ActionRule, DeliveryClass, FieldRule, KindRule, Lasting, StreamRule,
 };
 
-const COMMON: [&[u8]; 4] = [
+const COMMON: [&[u8]; 6] = [
     include_bytes!("../../../proto/kindpkg/command.v1alpha1.binpb"),
     include_bytes!("../../../proto/kindpkg/files.v1alpha1.binpb"),
+    include_bytes!("../../../proto/kindpkg/microphone.v1alpha1.binpb"),
+    include_bytes!("../../../proto/kindpkg/speaker.v1alpha1.binpb"),
     include_bytes!("../../../proto/kindpkg/text.v1alpha1.binpb"),
     include_bytes!("../../../proto/kindpkg/tools.v1alpha1.binpb"),
 ];

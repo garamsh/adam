@@ -83,8 +83,8 @@ type Subject struct {
 	Only string
 }
 
-// Run runs a suite, `brain`, `command`, `core`, `files`, `launcher` or `tools`, with one subtest for each
-// check.
+// Run runs a suite, `brain`, `command`, `core`, `files`, `launcher`, `microphone`, `speaker` or `tools`,
+// with one subtest for each check.
 func Run(t *testing.T, suite string, subject Subject) {
 	t.Helper()
 	arguments := []string{"suite", suite, "--only", subject.Only}

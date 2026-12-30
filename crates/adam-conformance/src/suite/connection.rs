@@ -2,7 +2,7 @@
 
 use std::io;
 
-use adam_contract::core::v1alpha1::{ActionContent, Device, EndReason, Outcome as Ended};
+use adam_contract::core::v1alpha1::{ActionContent, Device, EndReason, Outcome as Ended, Piece};
 use adam_contract::plugin::v1alpha1::{
     Act, ActionReport, ForgetActions, Halt, Release, action_report::Report, core_to_plugin,
     halt_to_plugin, plugin_to_core,
@@ -20,7 +20,11 @@ pub trait Trace: Copy + Send + Sync + 'static {
     /// The action type.
     const ACTION: &'static str;
     /// The arguments that leave the trace `name` in the check's folder.
-    fn arguments(self, bench: &Bench, name: &str) -> Vec<u8>;
+    fn arguments(self, bench: &Bench, device: &Device, name: &str) -> Vec<u8>;
+    /// The pieces that do, of an action that takes some.
+    fn pieces(self, _: &Device, _: &str) -> Vec<Piece> {
+        Vec::new()
+    }
     /// Whether it is there.
     fn is_there(self, bench: &Bench, name: &str) -> io::Result<bool> {
         bench.work.exists(name)
@@ -30,7 +34,7 @@ pub trait Trace: Copy + Send + Sync + 'static {
 fn act<T: Trace>(trace: T, bench: &Bench, played: &Played, device: &Device, name: &str) -> Act {
     let mut act = played.action(device, T::ACTION, &(), name, 1);
     change(&mut act, |content| {
-        content.arguments = trace.arguments(bench, name).into();
+        content.arguments = trace.arguments(bench, device, name).into();
     });
     act
 }
@@ -39,6 +43,15 @@ fn change(act: &mut Act, how: impl FnOnce(&mut ActionContent)) {
     let mut content = ActionContent::decode(act.content.clone()).unwrap_or_default();
     how(&mut content);
     act.content = content.encode_to_vec().into();
+}
+
+/// Sends it, and its pieces.
+fn send<T: Trace>(trace: T, played: &Played, device: &Device, act: Act, name: &str) {
+    let envelope = act.envelope.clone().unwrap_or_default();
+    played.act(act);
+    for piece in trace.pieces(device, name) {
+        played.piece(&envelope.repeat_key, envelope.sending, piece);
+    }
 }
 
 /// Sends an action that has to be refused, and an honest one after it.
@@ -56,7 +69,7 @@ async fn refused<T: Trace>(
     let mut bad = act(trace, &bench, &played, &device, "bad");
     spoil(&mut bad, &played);
     let key = bad.envelope.clone().unwrap_or_default().repeat_key;
-    played.act(bad);
+    send(trace, &played, &device, bad, "bad");
     let end = played.end_of(&key, 1).await?;
     let end = end.ok_or_else(|| Failure("it was reported as not started".to_owned()))?;
     ensure(
@@ -72,7 +85,8 @@ async fn refused<T: Trace>(
 
 /// An action after a refused one works, and so the refused one had its time to do harm.
 async fn honest<T: Trace>(trace: T, bench: &Bench, played: &Played, device: &Device) -> Outcome {
-    played.act(act(trace, bench, played, device, "honest"));
+    let honest = act(trace, bench, played, device, "honest");
+    send(trace, played, device, honest, "honest");
     let end = played.end_of("honest", 1).await?.unwrap_or_default();
     ensure(
         end.outcome() == Ended::Done && trace.is_there(bench, "honest")?,
@@ -82,7 +96,7 @@ async fn honest<T: Trace>(trace: T, bench: &Bench, played: &Played, device: &Dev
 
 /// The checks for a connection whose kind can leave a trace.
 pub fn checks<T: Trace>(trace: T) -> Vec<Check> {
-    vec![
+    let mut checks = vec![
         Check::new("a device's name with another number is refused", move |s| {
             refused(
                 trace,
@@ -171,8 +185,22 @@ pub fn checks<T: Trace>(trace: T) -> Vec<Check> {
             "an action from before a release is reported as not started",
             move |s| after_epoch(trace, s, false),
         ),
-        Check::new("keys that it never knew are forgotten too", forget),
-        Check::new("it ends when the core is gone", ends_with_core),
+    ];
+    checks.extend(of_every_kind(|_| Ok(())));
+    checks
+}
+
+/// The checks for every connection, whatever its kind does.
+///
+/// `before` puts into the check's folder what the connection needs there to begin.
+pub fn of_every_kind(before: fn(&Bench) -> Outcome) -> Vec<Check> {
+    vec![
+        Check::new("keys that it never knew are forgotten too", move |s| {
+            forget(s, before)
+        }),
+        Check::new("it ends when the core is gone", move |s| {
+            ends_with_core(s, before)
+        }),
     ]
 }
 
@@ -191,7 +219,7 @@ async fn after_epoch<T: Trace>(trace: T, subject: Subject, halt: bool) -> Outcom
         })
     });
     played.halt_done(7).await?;
-    played.act(old);
+    send(trace, &played, &device, old, "old");
     let end = played.end_of("old", 1).await?;
     match (&end, halt) {
         (None, false) => {}
@@ -207,8 +235,9 @@ async fn after_epoch<T: Trace>(trace: T, subject: Subject, halt: bool) -> Outcom
     )
 }
 
-async fn forget(subject: Subject) -> Outcome {
+async fn forget(subject: Subject, before: fn(&Bench) -> Outcome) -> Outcome {
     let mut bench = Bench::new(subject).await?;
+    before(&bench)?;
     let played = bench.connect(Vec::new()).await?;
     forgotten(&played, "never").await
 }
@@ -232,8 +261,9 @@ pub async fn forgotten(played: &Played, key: &str) -> Outcome {
         .await
 }
 
-async fn ends_with_core(subject: Subject) -> Outcome {
+async fn ends_with_core(subject: Subject, before: fn(&Bench) -> Outcome) -> Outcome {
     let mut bench = Bench::new(subject).await?;
+    before(&bench)?;
     let mut played = bench.connect(Vec::new()).await?;
     played.pong().await?;
     played.hang_up()?;

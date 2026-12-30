@@ -25,7 +25,7 @@ struct Touch;
 impl Trace for Touch {
     const KIND: &'static str = "command";
     const ACTION: &'static str = "start";
-    fn arguments(self, _: &Bench, name: &str) -> Vec<u8> {
+    fn arguments(self, _: &Bench, _: &Device, name: &str) -> Vec<u8> {
         script(&format!("touch {name}")).encode_to_vec()
     }
 }

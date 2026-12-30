@@ -12,9 +12,8 @@ use std::time::Duration;
 
 use adam_contract::core::v1alpha1::{DeviceLimits, End, EndReason, Outcome, StreamEvent};
 use adam_contract::plugin::v1alpha1::{
-    ActionReport, ActionsForgotten, DeviceOffer, OpenAnswer, Reach, RegisterUnit, StartInfo,
-    StreamPiece, Unknown, action_report::Report, core_to_plugin, open_answer::Answer,
-    plugin_to_core,
+    DeviceOffer, Reach, RegisterUnit, StartInfo, StreamPiece, action_report::Report,
+    core_to_plugin, plugin_to_core,
 };
 use adam_contract::tools::v1alpha1::{
     Call, CallEnd, CallFailure, CallFailureReason, Part, Tool, ToolList, Values, part::What,
@@ -24,7 +23,7 @@ use adam_sdk::session::{Event, Outbox, Session, SessionError};
 use prost::Message;
 use tokio::time::Instant;
 
-use crate::fake::{FakeError, Faults, text_setting};
+use crate::fake::{FakeError, Faults, forgetful, text_setting};
 
 /// The rules that it can be told to break.
 pub const FAULTS: &[&str] = &["ignores-cancel", "ignores-halt", "knows-every-tool"];
@@ -119,12 +118,7 @@ enum Called {
 }
 
 async fn report(out: &Outbox, key: &str, sending: u32, end: End) -> Result<(), SessionError> {
-    out.send(plugin_to_core::Message::ActionReport(ActionReport {
-        repeat_key: key.to_owned(),
-        sending,
-        report: Some(Report::Ended(end)),
-    }))
-    .await
+    forgetful::report(out, key, sending, Report::Ended(end)).await
 }
 
 async fn on_message(out: &Outbox, message: core_to_plugin::Message) -> Result<(), SessionError> {
@@ -146,27 +140,7 @@ async fn on_message(out: &Outbox, message: core_to_plugin::Message) -> Result<()
             }))
             .await
         }
-        core_to_plugin::Message::AskOpen(ask) => {
-            for open in ask.sendings {
-                out.send(plugin_to_core::Message::OpenAnswer(OpenAnswer {
-                    repeat_key: open.repeat_key,
-                    sending: open.sending,
-                    answer: Some(Answer::Unknown(Unknown {})),
-                }))
-                .await?;
-            }
-            Ok(())
-        }
-        core_to_plugin::Message::ForgetActions(forget) => {
-            out.send(plugin_to_core::Message::ActionsForgotten(
-                ActionsForgotten {
-                    unit: forget.unit,
-                    repeat_keys: forget.repeat_keys,
-                },
-            ))
-            .await
-        }
-        _ => Ok(()),
+        message => forgetful::answer(out, message).await,
     }
 }
 
