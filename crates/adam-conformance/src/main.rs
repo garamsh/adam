@@ -20,7 +20,7 @@ usage:
   adam-conformance fake launcher --dir <folder> [--parent-fd <descriptor>]
       [--key <name>=<descriptor>]... [--broken <how>]...
   adam-conformance fake plugin <brain|computer|microphone|speaker|tools> [--broken <how>]...
-  adam-conformance fake model --model-key <made-up key> [--parent-fd <descriptor>]
+  adam-conformance fake model --model-key <made-up key> [--authority <file>] [--parent-fd <descriptor>]
   adam-conformance suite <brain|command|core|files|launcher|microphone|speaker|tools>
       [--setting <name>=<value>]... [--command-box yes] [--folder-shell <program>] [--model <provider>/<name>]
       [--model-key <made-up key>] [--only <part of a check's name>]
@@ -37,6 +37,7 @@ struct Options {
     folder_shell: Option<PathBuf>,
     model: Option<(String, String)>,
     model_key: Option<String>,
+    authority: Option<PathBuf>,
     only: String,
 }
 
@@ -57,9 +58,10 @@ fn main() -> ExitCode {
         ["fake", "model", rest @ ..] => match options(rest) {
             Ok(Options {
                 model_key: Some(key),
+                authority,
                 parent,
                 ..
-            }) => run_model(&key, parent),
+            }) => run_model(&key, authority, parent),
             Ok(_) => return usage("--model-key is needed"),
             Err(problem) => return usage(&problem),
         },
@@ -137,6 +139,7 @@ fn options(words: &[&str]) -> Result<Options, String> {
                 }
                 options.model_key = Some((*value).to_owned());
             }
+            "--authority" => options.authority = Some(PathBuf::from(value)),
             "--only" => (*value).clone_into(&mut options.only),
             other => return Err(format!("{other} is not known")),
         }
@@ -196,11 +199,23 @@ fn run_suite(name: &str, words: &[&str]) -> ExitCode {
     }
 }
 
-/// Serves the fake model of the suite `brain` and says on standard output where.
-fn run_model(key: &str, parent: Option<Parent>) -> Result<(), FakeError> {
+/// Serves the fake model of the suite `brain` and says on standard output where. With a file for its
+/// authority it speaks TLS.
+fn run_model(
+    key: &str,
+    authority: Option<PathBuf>,
+    parent: Option<Parent>,
+) -> Result<(), FakeError> {
     tokio::runtime::Runtime::new()?.block_on(async {
         let asked = stop::asked(parent)?;
-        let model = suite::model::FakeModel::start(key).await?;
+        let model = match authority {
+            Some(file) => {
+                let (model, certificate) = suite::model::FakeModel::start_tls(key).await?;
+                std::fs::write(file, certificate)?;
+                model
+            }
+            None => suite::model::FakeModel::start(key).await?,
+        };
         println!("{}", model.address());
         asked.await;
         Ok(())
