@@ -492,6 +492,9 @@ func (l *service) EndPlugin(end *launcherv1alpha1.EndPlugin) *launcherv1alpha1.P
 	if err != nil {
 		state = box.State{}
 	}
+	if grace != 0 && state.End == (box.End{How: box.Signalled, Code: int32(unix.SIGKILL)}) {
+		l.config.Log.Warn("a plugin did not end when it was asked to, and was killed", "plugin", end.GetPlugin(), "grace", grace)
+	}
 	return ended(end.GetPlugin(), end.GetInstance(), state)
 }
 
