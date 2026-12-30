@@ -2,8 +2,11 @@ package tools_test
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -147,4 +150,43 @@ func TestAServerThatGoesAwayIsTriedAgain(t *testing.T) {
 	back := j.next(t)
 	assert.True(t, back.Reachable)
 	assert.Len(t, back.List.GetTools(), 1)
+}
+
+func TestAWatchThatIsToldToEndDoesNotWaitForAServerThatDoesNotAnswer(t *testing.T) {
+	// What the library asks an older server while it opens a session.
+	for _, silent := range []string{"initialize", http.MethodGet, "notifications/initialized", "tools/list"} {
+		t.Run(silent, func(t *testing.T) {
+			f := newFake(t, "2025-11-25")
+			asked := make(chan struct{})
+			var once sync.Once
+			var quiet atomic.Bool
+			f.wrap = func(w http.ResponseWriter, r *http.Request, method string, next http.Handler) {
+				if method != silent && r.Method != silent && !quiet.Load() {
+					next.ServeHTTP(w, r)
+					return
+				}
+				// From here on it answers nothing, not even the goodbye.
+				quiet.Store(true)
+				once.Do(func() { close(asked) })
+				<-r.Context().Done()
+			}
+			server, err := mcp.NewServer(mcp.Config{URL: f.url}, slog.New(slog.DiscardHandler))
+			require.NoError(t, err)
+			ctx, cancel := context.WithCancel(t.Context())
+			ended := make(chan struct{})
+			go func() {
+				defer close(ended)
+				tools.NewService(server, tools.Options{}, slog.New(slog.DiscardHandler)).Watch(ctx, func(tools.Update) {})
+			}()
+			<-asked
+
+			cancel()
+
+			select {
+			case <-ended:
+			case <-time.After(3 * time.Second):
+				assert.Fail(t, "it still waits")
+			}
+		})
+	}
 }

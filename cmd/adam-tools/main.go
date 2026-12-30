@@ -54,9 +54,12 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	// Waiting for the core's welcome does not look at ctx: the closed socket ends it.
+	stop := context.AfterFunc(ctx, func() { _ = inherited.Main.Close() })
 	session, err := plugin.Open(inherited.Main, inherited.Halt, &pluginv1alpha1.Hello{
 		Program: "adam-tools", Version: version, Role: pluginv1alpha1.Role_ROLE_CONNECTION,
 	}, map[string]*kind.Package{tools.Kind: kinds[tools.Kind]})
+	stop()
 	if err != nil {
 		return err
 	}

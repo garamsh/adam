@@ -39,7 +39,7 @@ What the core and the launcher say to each other is a protobuf contract of its o
 | Call or event | From | Meaning |
 |---|---|---|
 | start a plugin | core | which program by digest, its files, its door, its limits. The core's sockets, the settings and a model API's key reach the plugin as inherited descriptors |
-| end a plugin | core | a request to stop, then `SIGKILL` to all its processes after the time the call gives |
+| end a plugin | core | a request to stop, then `SIGKILL` to all its processes after the time the call gives, which the launcher logs with the plugin's name |
 | ended | launcher | which plugin, with its exit status or signal, or that its box was lost |
 | open a box | PC sandbox connection | a box for one command under a name, the repeat key and sending number, with files the spec names. A name is opened once; a second time is refused as "exists", until the box is forgotten |
 | signal, look at, forget a box | PC sandbox connection | by its name: signal its processes, with a word on why that is kept, so that a cancelled command is still known as such after a restart; running, ended with its exit status, not started, or unknown; delete what is kept of it |

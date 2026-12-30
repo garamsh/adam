@@ -70,21 +70,26 @@ func (s *server) Connect(ctx context.Context) (tools.Session, error) {
 	})
 	client.AddSendingMiddleware(listed)
 	httpClient := *s.client
+	over, end := context.WithCancel(context.Background())
 	// A change before the stream was taken is not told on it, so the list is asked for once more.
-	httpClient.Transport = &watched{next: s.client.Transport, opened: session.change, lose: session.lose}
+	httpClient.Transport = &watched{next: s.client.Transport, over: over, opened: session.change, lose: session.lose}
 	seen := &noted{}
-	cs, err := client.Connect(context.WithValue(ctx, notedKey{}, seen), &sdk.StreamableClientTransport{
-		Endpoint:     s.config.URL,
-		HTTPClient:   &httpClient,
-		MaxEventSize: maxResponse,
-	}, nil)
+	cs, err := connect(ctx, func() (*sdk.ClientSession, error) {
+		return client.Connect(context.WithValue(ctx, notedKey{}, seen), &sdk.StreamableClientTransport{
+			Endpoint:     s.config.URL,
+			HTTPClient:   &httpClient,
+			MaxEventSize: maxResponse,
+		}, nil)
+	})
 	if err != nil {
+		end()
 		return nil, fmt.Errorf("connect to the tool server: %s", seen.explain(err))
 	}
 	session.cs = cs
 	initialized := cs.InitializeResult()
 	if !slices.Contains(versions, initialized.ProtocolVersion) {
 		cs.Close()
+		end()
 		return nil, errors.New("the server speaks a specification that is not taken")
 	}
 	if info := initialized.ServerInfo; info != nil {
@@ -92,10 +97,36 @@ func (s *server) Connect(ctx context.Context) (tools.Session, error) {
 	}
 	go func() {
 		err := cs.Wait()
+		end()
 		s.logger.Debug("the session ended", "error", seen.explain(err))
 		session.lose()
 	}()
 	return session, nil
+}
+
+// connect opens a session and gives it up when ctx ends. The library does not: it waits for the server's
+// answer about the stream of an older specification, and after an error for that to its goodbye.
+func connect(ctx context.Context, open func() (*sdk.ClientSession, error)) (*sdk.ClientSession, error) {
+	type opened struct {
+		cs  *sdk.ClientSession
+		err error
+	}
+	done := make(chan opened, 1)
+	go func() {
+		cs, err := open()
+		done <- opened{cs, err}
+	}()
+	select {
+	case o := <-done:
+		return o.cs, o.err
+	case <-ctx.Done():
+		go func() {
+			if o := <-done; o.err == nil {
+				_ = o.cs.Close()
+			}
+		}()
+		return nil, ctx.Err()
+	}
 }
 
 type session struct {

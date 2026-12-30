@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
@@ -386,7 +387,15 @@ func TestPlugin_ABrainWithAKeyThatDoesNotStartKeepsNoUnitOut(t *testing.T) {
 
 func TestPlugin_IsEndedWithAllItsProcesses(t *testing.T) {
 	t.Parallel()
-	b := newBody(t)
+	log, err := os.Create(filepath.Join(t.TempDir(), "log"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = log.Close() })
+	b := newBody(t, func(c *launcher.Config) { c.Log = slog.New(slog.NewTextHandler(log, nil)) })
+	logged := func() string {
+		content, err := os.ReadFile(log.Name())
+		require.NoError(t, err)
+		return string(content)
+	}
 	marker := "adam-test-" + strconv.Itoa(os.Getpid()) + "-ended"
 	// count is how many processes have the marker, and how many of them are stopped.
 	count := func() (all, stopped int) {
@@ -421,10 +430,13 @@ func TestPlugin_IsEndedWithAllItsProcesses(t *testing.T) {
 		_, err := p.main.WriteString(line)
 		require.NoError(t, err)
 		awaitCount(t, 4, 4)
+		b.end(b.plugin("willing"), patience)
+		require.NotContains(t, logged(), "was killed", "the control: one that ends when it is asked to")
 		begun := time.Now()
 		ended := b.end(p, 300*time.Millisecond)
 		assert.Less(t, time.Since(begun), 10*time.Second)
 		assert.Equal(t, int32(9), ended.GetEnd().GetSignal())
+		assert.Contains(t, logged(), `was killed" plugin=stopped grace=300ms`)
 		awaitCount(t, 0, 0)
 		assert.Empty(t, b.Plugins())
 	})

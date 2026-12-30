@@ -165,15 +165,20 @@ func (l *limited) Read(p []byte) (int, error) {
 }
 
 // watched follows the stream on which the server says what changed, under the newest specification:
-// it calls opened when the server has taken it, and lose when it ends.
+// it calls opened when the server has taken it, and lose when it ends. No request waits for its answer
+// when over has ended.
 type watched struct {
 	next         http.RoundTripper
+	over         context.Context
 	opened, lose func()
 }
 
 // RoundTrip implements http.RoundTripper.
 func (w *watched) RoundTrip(request *http.Request) (*http.Response, error) {
-	response, err := w.next.RoundTrip(request)
+	ctx, cancel := context.WithCancel(request.Context())
+	answered := context.AfterFunc(w.over, cancel)
+	response, err := w.next.RoundTrip(request.WithContext(ctx))
+	answered()
 	if err == nil && response.StatusCode == http.StatusOK && request.Header.Get("Mcp-Method") == "subscriptions/listen" {
 		response.Body = &ending{ReadCloser: response.Body, lose: w.lose}
 		w.opened()
