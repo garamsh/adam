@@ -4,6 +4,7 @@ go 1.27.5
 
 require (
 	github.com/anthropics/anthropic-sdk-go/v2 v2.27.0
+	github.com/coder/websocket v1.8.17
 	github.com/garamsh/sluice/egressapi v0.1.0-dev.12
 	github.com/garamsh/sluice/sealed v0.1.0-dev.12
 	github.com/google/jsonschema-go v0.4.3

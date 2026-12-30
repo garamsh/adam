@@ -43,6 +43,7 @@ Responsibility documents:
 - [boxes.md](boxes.md): boxes and their door, keys, what is not in a box.
 - [failure.md](failure.md): sleep, wake and failure, and the stability tests that block a release.
 - [brain.md](brain.md): how the LLM brain works: long conversations, edits, retries, tools, resuming, tool servers.
+- [voice.md](voice.md): how the voice brain works: hearing, speaking, falling silent, what it keeps.
 - [comparison.md](comparison.md): how Adam is compared with Claude Code, and when a bot may move.
 - [speed.md](speed.md): targets, what was measured, how it is measured.
 - [compatibility.md](compatibility.md): what attaches later and how the contracts change.

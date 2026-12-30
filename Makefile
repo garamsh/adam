@@ -231,8 +231,10 @@ bench-tasks:
 	@if [ -f bench/tasks-check.sh ]; then BASE="$(BASE)" SHARD="$(SHARD)" bench/tasks-check.sh; \
 	else echo "$@: no bench/tasks-check.sh, nothing run"; fi
 
+# With the other programs that Go tests start. Tests that build them themselves name the same ones, or cargo
+# would build adam-conformance anew under the tests that run it.
 build-conformance:
-	cargo build --locked -p adam-conformance
+	cargo build --locked -p adam-conformance -p adam-core -p adam-fake-sound
 
 # Without sluice in go.mod no test needs it. A download that stands still for 30 s is started again.
 fetch-sluice:
