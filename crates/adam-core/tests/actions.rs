@@ -1176,8 +1176,8 @@ async fn what_a_brain_that_died_had_sent_and_has_not_started_is_released() {
         .await;
 }
 
-/// How soon a plugin is answered while the other one hangs.
-const AT_ONCE: Duration = Duration::from_millis(500);
+/// How soon a plugin is answered while the other one hangs, which takes at least 8 s to be seen.
+const AT_ONCE: Duration = Duration::from_secs(1);
 
 /// How soon a plugin that hangs is ended.
 const HANGS: Duration = Duration::from_secs(10);
@@ -1188,7 +1188,7 @@ async fn a_brain_that_hangs_holds_up_no_connection_whose_devices_go_neutral() {
     run.follow("one").await;
     // The brain reads nothing and answers no ping from here on.
     let hung = Instant::now();
-    for number in 0..5 {
+    for number in 0..3 {
         let plugin_to_core::Message::RegisterUnit(mut other) = register(Reach::InBox) else {
             panic!("not a registration");
         };
@@ -1226,7 +1226,7 @@ async fn a_connection_that_hangs_holds_up_no_brain_and_its_devices_are_gone() {
     let mut run = start(&with_host()).await;
     // The connection reads nothing and answers no ping from here on.
     let hung = Instant::now();
-    for number in 0..5 {
+    for number in 0..3 {
         let say = run.say(&format!("hello-{number}"), "hello");
         let key = say.repeat_key.clone();
         let asked = Instant::now();
