@@ -13,7 +13,7 @@ pub mod brain;
 pub mod computer;
 pub mod core;
 pub mod files;
-mod forgetful;
+pub(crate) mod forgetful;
 pub mod launcher;
 mod mend;
 pub mod microphone;

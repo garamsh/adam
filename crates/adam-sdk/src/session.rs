@@ -192,6 +192,8 @@ pub enum Event {
         device_numbers: Vec<u64>,
         /// The new epoch.
         epoch: u64,
+        /// Another brain has them now.
+        handed_over: bool,
     },
     /// An action that passed the receiver's check.
     Act(Action),
@@ -387,12 +389,11 @@ impl Session {
             }
             halt_to_plugin::Message::Release(release) => {
                 self.note_said();
-                let cut = self
-                    .receiver
-                    .release(&release.device_numbers, release.epoch);
+                let cut = self.receiver.release(&release);
                 let event = Event::Release {
                     device_numbers: release.device_numbers,
                     epoch: release.epoch,
+                    handed_over: release.handed_over,
                 };
                 self.after(cut, event)
             }

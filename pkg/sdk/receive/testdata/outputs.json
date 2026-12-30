@@ -144,6 +144,23 @@
     {"do": "release", "epoch": 6, "want": "nothing"},
     {"do": "cut off", "want": "cancelled"}
   ]},
+  {"name": "its device goes to another brain after the last piece", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "to": 1, "angles": [1], "last": true, "want": "taken"},
+    {"do": "hand over", "epoch": 6, "want": "sender gone"},
+    {"do": "cut off", "want": "nothing"}
+  ]},
+  {"name": "its device goes to another brain after its sender was gone", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "to": 1, "angles": [1], "last": true, "want": "taken"},
+    {"do": "release", "epoch": 6, "want": "nothing"},
+    {"do": "hand over", "epoch": 7, "want": "sender gone"}
+  ]},
+  {"name": "a hand over from before it", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "hand over", "epoch": 5, "want": "nothing"},
+    {"do": "piece", "to": 1, "angles": [1], "want": "taken"}
+  ]},
   {"name": "a release from before it", "steps": [
     {"do": "act", "want": "taken"},
     {"do": "release", "epoch": 5, "want": "nothing"},

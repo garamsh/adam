@@ -449,6 +449,7 @@ impl Core {
         let release = halt_to_plugin::Message::Release(Release {
             device_numbers: vec![7, 8],
             epoch: self.epoch,
+            handed_over: false,
         });
         self.halt_out
             .send(&HaltToPlugin {

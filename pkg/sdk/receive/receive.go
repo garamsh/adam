@@ -85,9 +85,11 @@ func (r *Receiver) Halt(epoch uint64) []*Cut {
 	return r.cut(corev1alpha1.EndReason_END_REASON_HALT, "the body was halted", func(o *output) bool { return o.epoch < epoch })
 }
 
-// Release says that the holder of these devices is gone or another. It returns its outputs whose
-// last piece had not come, which have to stop.
-func (r *Receiver) Release(numbers []uint64, epoch uint64) []*Cut {
+// Release says that the holder of these devices is gone or another. It returns its outputs that have
+// to stop: all of them when another brain has the devices now, and else those whose last piece had not
+// come.
+func (r *Receiver) Release(release *pluginv1alpha1.Release) []*Cut {
+	numbers, epoch := release.GetDeviceNumbers(), release.GetEpoch()
 	for _, number := range numbers {
 		if d, ok := r.devices[number]; ok {
 			d.released = max(d.released, epoch)
@@ -96,7 +98,7 @@ func (r *Receiver) Release(numbers []uint64, epoch uint64) []*Cut {
 		}
 	}
 	return r.cut(corev1alpha1.EndReason_END_REASON_SENDER_GONE, "who sent it is gone", func(o *output) bool {
-		return !o.whole && o.epoch < epoch && slices.Contains(numbers, o.deviceNumber)
+		return (release.GetHandedOver() || !o.whole) && o.epoch < epoch && slices.Contains(numbers, o.deviceNumber)
 	})
 }
 

@@ -343,7 +343,7 @@ func (s *Session) onHalt(message *pluginv1alpha1.HaltToPlugin) *Event {
 		return nil
 	}
 	if release := message.GetRelease(); release != nil {
-		s.readyAfter(s.receiver.Release(release.GetDeviceNumbers(), release.GetEpoch()), &Event{Release: release})
+		s.readyAfter(s.receiver.Release(release), &Event{Release: release})
 		return nil
 	}
 	if cutOff := message.GetCutOff(); cutOff != nil {

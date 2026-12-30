@@ -56,6 +56,7 @@ impl Core {
         let message = Some(halt_to_plugin::Message::Release(Release {
             device_numbers,
             epoch,
+            handed_over: false,
         }));
         Ok(self.halt_out.send(&HaltToPlugin { message }).await?)
     }

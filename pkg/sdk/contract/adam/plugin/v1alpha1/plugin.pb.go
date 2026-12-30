@@ -45,7 +45,8 @@
 // pieces it still holds, sends CutOff on the halt socket, writes the cancel to its disk and sends
 // CancelSending as for every action. The output is over with its end and is never taken up again:
 // when its brain, the core or the link is gone before the last piece, the connection ends it
-// `cancelled` with END_REASON_SENDER_GONE.
+// `cancelled` with END_REASON_SENDER_GONE. When its device goes to another brain, it does so with one
+// whose last piece has come too (Release.handed_over).
 //
 // Devices of a host. A connection may also be the host itself. The messages are the same, and
 // BodyService.Attach carries those of the main socket and BodyService.AttachHalts those of the halt
@@ -1345,7 +1346,7 @@ type HaltToPlugin_Halt struct {
 }
 
 type HaltToPlugin_Release struct {
-	// The holder of devices is gone.
+	// The holder of devices is gone, or it is another one now.
 	Release *Release `protobuf:"bytes,2,opt,name=release,proto3,oneof"`
 }
 
@@ -1832,7 +1833,10 @@ type Release struct {
 	// Numbers of the devices.
 	DeviceNumbers []uint64 `protobuf:"varint,1,rep,packed,name=device_numbers,json=deviceNumbers,proto3" json:"device_numbers,omitempty"`
 	// Their new epoch.
-	Epoch         uint64 `protobuf:"varint,2,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	Epoch uint64 `protobuf:"varint,2,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	// Another brain has them now. Every output that flows and is older than the epoch is then cut off, also
+	// one whose last piece has come. Without it such an output goes on to its end.
+	HandedOver    bool `protobuf:"varint,3,opt,name=handed_over,json=handedOver,proto3" json:"handed_over,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1879,6 +1883,13 @@ func (x *Release) GetEpoch() uint64 {
 		return x.Epoch
 	}
 	return 0
+}
+
+func (x *Release) GetHandedOver() bool {
+	if x != nil {
+		return x.HandedOver
+	}
+	return false
 }
 
 // Plugin, on the halt socket, for a Halt or a Release, within its 3 s. It lists the actions that it
@@ -4032,8 +4043,9 @@ func (x *BodyState) GetHalted() bool {
 }
 
 // Core, at the start and with each change: all devices of the brain's routes whose kind it can use.
-// The one before it no longer holds. A number that is missing is dead for this brain. With it come
-// the last events of the state streams of the devices that are new in it.
+// The one before it no longer holds. A number that is missing is dead for this brain. After it come
+// the last events of the state streams of the devices that are new in it. No event of a device comes
+// before the list that names it.
 type DeviceList struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The devices.
@@ -5854,10 +5866,12 @@ const file_adam_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\x04Pong\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\x04R\x06number\"\x1c\n" +
 	"\x04Halt\x12\x14\n" +
-	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\"F\n" +
+	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\"g\n" +
 	"\aRelease\x12%\n" +
 	"\x0edevice_numbers\x18\x01 \x03(\x04R\rdeviceNumbers\x12\x14\n" +
-	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\"\x92\x01\n" +
+	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12\x1f\n" +
+	"\vhanded_over\x18\x03 \x01(\bR\n" +
+	"handedOver\"\x92\x01\n" +
 	"\bHaltDone\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12E\n" +
 	"\vunconfirmed\x18\x02 \x03(\v2#.adam.core.v1alpha1.UnconfirmedStopR\vunconfirmed\x12)\n" +

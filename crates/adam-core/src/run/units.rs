@@ -384,7 +384,7 @@ impl Core {
             return;
         }
         if let Some(released) = self.registry.release(plugin) {
-            self.tell_released(released);
+            self.tell_released(released, false);
             self.send_devices();
         }
     }
@@ -399,11 +399,11 @@ impl Core {
             }
         }
         if let Some(released) = self.registry.hand_over(&connections) {
-            self.tell_released(released);
+            self.tell_released(released, true);
         }
     }
 
-    fn tell_released(&mut self, (epoch, released): Released) {
+    fn tell_released(&mut self, (epoch, released): Released, handed_over: bool) {
         let now = self.now();
         for (connection, device_numbers) in released {
             let Some(slot) = self.plugins.get_mut(&connection) else {
@@ -415,6 +415,7 @@ impl Core {
                 let release = Release {
                     device_numbers,
                     epoch,
+                    handed_over,
                 };
                 session.halt(&HaltToPlugin {
                     message: Some(halt_to_plugin::Message::Release(release)),

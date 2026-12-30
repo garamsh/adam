@@ -102,6 +102,7 @@ pub const FAULTS: &[&str] = &[
     "forgets-unconfirmed",
     "takes-any-unconfirmed",
     "halts-only-open",
+    "hands-over-as-a-loss",
     "hands-over-without-a-release",
     "ignores-reach",
     "keeps-not-started",
@@ -128,6 +129,7 @@ pub const FAULTS: &[&str] = &[
     "takes-later-parts",
     "takes-said-reach",
     "takes-wrong-name",
+    "tells-state-before-the-list",
     "trusts-every-stream",
     "trusts-every-text",
     "waits-for-every-answer",
@@ -906,12 +908,12 @@ impl Core {
             self.host_text.epoch = epoch;
         }
         for connection in connections {
-            self.release_connection(&connection);
+            self.release_connection(&connection, false);
         }
     }
 
     /// Its devices get the epoch that is in force, and it is told to stop them.
-    fn release_connection(&mut self, connection: &str) {
+    fn release_connection(&mut self, connection: &str, handed_over: bool) {
         let epoch = self.epoch;
         let mut numbers = Vec::new();
         for unit in self.units.values_mut() {
@@ -929,6 +931,7 @@ impl Core {
                 .send_halt(halt_to_plugin::Message::Release(Release {
                     device_numbers: numbers,
                     epoch,
+                    handed_over,
                 }));
         }
     }
@@ -961,7 +964,8 @@ impl Core {
                 if !self.faults.has("opens-before-the-release") {
                     self.handed.insert(connection.to_owned(), self.epoch);
                 }
-                self.release_connection(connection);
+                let says = !self.faults.has("hands-over-as-a-loss");
+                self.release_connection(connection, says);
             }
         }
         handed.into_keys().collect()
@@ -2598,7 +2602,10 @@ impl Core {
         }
         let handed = self.hand_over(&before);
         self.start_missing()?;
-        self.tell_devices();
+        let early = self.faults.has("tells-state-before-the-list");
+        if !early {
+            self.tell_devices();
+        }
         for unit in self.units.values() {
             if handed.contains(&unit.plugin)
                 && let Some(brain) = self.brain_of(&unit.plugin)
@@ -2606,6 +2613,9 @@ impl Core {
             {
                 self.tell_latest(&brain, &unit.devices);
             }
+        }
+        if early {
+            self.tell_devices();
         }
         Ok(Ok(ConfigureResponse { revision }))
     }

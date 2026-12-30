@@ -18,6 +18,8 @@ pub enum Class {
     Control(String),
     /// In order, never dropped. The device's number, so that they can be taken back.
     Ordered(u64),
+    /// In order with those, and never taken back. No state and no stream is written before it.
+    Fence,
     /// Only the latest value of each key waits.
     State(String),
     /// In order. The oldest of a key are dropped beyond [`STREAM_DEPTH`], and the gap is told.
@@ -69,6 +71,13 @@ impl<M> Latest<M> {
     }
 }
 
+/// An ordered message.
+struct Ordered<M> {
+    device: u64,
+    fence: bool,
+    message: M,
+}
+
 struct Stream<M> {
     waiting: VecDeque<M>,
     gap: u64,
@@ -77,7 +86,9 @@ struct Stream<M> {
 /// The messages that wait for one plugin.
 pub struct Queue<M> {
     control: Latest<M>,
-    ordered: VecDeque<(u64, M)>,
+    ordered: VecDeque<Ordered<M>>,
+    /// How many of the ordered are fences.
+    fences: usize,
     state: Latest<M>,
     streams: BTreeMap<String, Stream<M>>,
     /// The streams that have something, each once, the next in front.
@@ -93,6 +104,7 @@ impl<M> Default for Queue<M> {
         Self {
             control: Latest::default(),
             ordered: VecDeque::new(),
+            fences: 0,
             state: Latest::default(),
             streams: BTreeMap::new(),
             turn_of_streams: VecDeque::new(),
@@ -108,7 +120,15 @@ impl<M> Queue<M> {
     pub fn put(&mut self, class: Class, message: M) {
         match class {
             Class::Control(key) => self.control.put(key, message),
-            Class::Ordered(device) => self.ordered.push_back((device, message)),
+            Class::Ordered(device) => self.put_ordered(device, message),
+            Class::Fence => {
+                self.fences += 1;
+                self.ordered.push_back(Ordered {
+                    device: 0,
+                    fence: true,
+                    message,
+                });
+            }
             Class::State(key) => self.state.put(key, message),
             Class::Stream(key) => {
                 let stream = self.streams.entry(key.clone()).or_insert_with(|| Stream {
@@ -134,17 +154,35 @@ impl<M> Queue<M> {
         }
     }
 
+    fn put_ordered(&mut self, device: u64, message: M) {
+        self.ordered.push_back(Ordered {
+            device,
+            fence: false,
+            message,
+        });
+    }
+
+    fn take_ordered(&mut self) -> Option<M> {
+        let next = self.ordered.pop_front()?;
+        self.fences -= usize::from(next.fence);
+        Some(next.message)
+    }
+
     /// The next message to write. Control goes first and logs last. Between them the classes take
-    /// turns, so that a run of actions does not hold back what a brain sees.
+    /// turns, so that a run of actions does not hold back what a brain sees, but while a fence waits only
+    /// the ordered ones go.
     pub fn take(&mut self) -> Option<Next<M>> {
         let plain = |message| Next { message, gap: 0 };
         if let Some(message) = self.control.take() {
             return Some(plain(message));
         }
+        if self.fences > 0 {
+            return self.take_ordered().map(plain);
+        }
         for step in 0..3 {
             let class = (self.turn + step) % 3;
             let next = match class {
-                0 => self.ordered.pop_front().map(|(_, message)| plain(message)),
+                0 => self.take_ordered().map(plain),
                 1 => self.state.take().map(plain),
                 _ => self.take_of_streams(),
             };
@@ -171,12 +209,13 @@ impl<M> Queue<M> {
     /// same key is over with it, and does not come after.
     pub fn put_after(&mut self, stream: &str, message: M) {
         if let Some(stream) = self.streams.remove(stream) {
-            let waiting = stream.waiting.into_iter().map(|message| (0, message));
-            self.ordered.extend(waiting);
+            for message in stream.waiting {
+                self.put_ordered(0, message);
+            }
         }
         self.turn_of_streams.retain(|key| key != stream);
         self.state.remove(stream);
-        self.ordered.push_back((0, message));
+        self.put_ordered(0, message);
     }
 
     /// Takes back ordered messages that were not written yet, in order. `which` is given the number of
@@ -184,11 +223,11 @@ impl<M> Queue<M> {
     pub fn take_back(&mut self, which: impl Fn(u64, &M) -> bool) -> Vec<M> {
         let mut taken = Vec::new();
         let mut kept = VecDeque::with_capacity(self.ordered.len());
-        for (device, message) in self.ordered.drain(..) {
-            if which(device, &message) {
-                taken.push(message);
+        for waiting in self.ordered.drain(..) {
+            if !waiting.fence && which(waiting.device, &waiting.message) {
+                taken.push(waiting.message);
             } else {
-                kept.push_back((device, message));
+                kept.push_back(waiting);
             }
         }
         self.ordered = kept;

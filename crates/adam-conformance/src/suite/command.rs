@@ -523,6 +523,7 @@ async fn release(subject: Subject) -> Outcome {
     played.tell_halt(halt_to_plugin::Message::Release(Release {
         device_numbers: vec![device.number],
         epoch: 3,
+        handed_over: false,
     }));
     played.halt_done(3).await?;
     go(&bench, "a")?;

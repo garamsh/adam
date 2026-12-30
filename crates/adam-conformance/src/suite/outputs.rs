@@ -483,7 +483,9 @@ async fn sender_gone(subject: Subject) -> Outcome {
         })
         .await?;
     ensure(
-        release.device_numbers == [flow.device.number] && release.epoch > flow.device.epoch,
+        release.device_numbers == [flow.device.number]
+            && release.epoch > flow.device.epoch
+            && !release.handed_over,
         format!("it is {release:?}"),
     )?;
     flow.mind = flow.place.mind().await?;

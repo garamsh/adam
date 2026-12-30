@@ -25,10 +25,10 @@ A body may have a brain for live sound and one for thought and tools, or one mod
 
 1. **The spec names seats and says which brain has each.** A route leads to a seat or to a brain by its name. The core knows no seat by its name. One brain may have several seats, and a seat may be without a route.
 2. **A changed spec is the hand over by the host.** Where the brain of a connection is another one and nothing else of the connection changed, the connection goes on running, and a host's stays attached.
-3. **The devices keep their numbers and get a new epoch.** The connection is told with the same `Release` as when a brain dies, and does the same: an output that has not come to its last piece is cut off with its position and the reason "sender gone", what has not started is "not started", and the kind says what becomes of the rest.
+3. **The devices keep their numbers and get a new epoch.** The connection is told with the same `Release` as when a brain dies, which also says that another brain has the devices now. So every output is cut off with its position and the reason "sender gone", also one whose last piece has come, which goes on to its end when a brain dies: the sound or the plan of the brain before must not go on beside that of the other. As after a death, what has not started is "not started", and the kind says what becomes of the rest.
 4. **The other brain sees the devices at once and can use them once the connection has answered the release.** Until then they are not reachable. A connection that does not answer in 3 s hangs, as after a halt.
 5. **An action stays with the brain that sent it.** Its output, its state and its end go to that brain, which can cancel it, though it does not hold the device any more.
-6. **The other brain gets the last value of each state stream of its new devices**, as a brain that starts does.
+6. **The other brain gets the last value of each state stream of its new devices**, after the list that names them, as a brain that starts does.
 7. The hand over by the holder itself, `propose` and the end of approvals come with [step 10](../order.md#the-steps), where a brain first has someone to ask.
 
 ## Consequences
@@ -36,7 +36,7 @@ A body may have a brain for live sound and one for thought and tools, or one mod
 - The person's call goes on while another model takes the voice. The brain before knows from the position what was heard.
 - The two brains share nothing but the body. What the new one has to know of the conversation is told to it by the host, or by the brain before through what it says and writes.
 - The contract holds nothing of one model. How a model hears that it was interrupted, or makes speech and tool calls at once, is in its plugin.
-- A sound whose last piece had come is played to its end, and the other brain's sound comes after it.
+- A sound is cut off in the middle of a word, though the brain before had sent all of it. Who wants it heard to its end hands over when the brain has heard of that end.
 - A kind that goes neutral slowly delays the other brain by as much.
 
 ## Signs the decision was wrong

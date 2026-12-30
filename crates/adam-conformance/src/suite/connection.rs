@@ -216,6 +216,7 @@ async fn after_epoch<T: Trace>(trace: T, subject: Subject, halt: bool) -> Outcom
         halt_to_plugin::Message::Release(Release {
             device_numbers: played.devices.values().map(|d| d.number).collect(),
             epoch: 7,
+            handed_over: false,
         })
     });
     played.halt_done(7).await?;

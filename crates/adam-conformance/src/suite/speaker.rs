@@ -77,6 +77,10 @@ pub fn checks() -> Vec<Check> {
         Check::new("a cut that comes before its play stops it", early_cut),
         Check::new("a halt stops every play", |s| stopped(s, Stop::Halt)),
         Check::new("a play whose brain is gone ends where it is", sender_gone),
+        Check::new(
+            "every play ends where it is when the speaker goes to another brain",
+            handed_over,
+        ),
         Check::new("it is silent when the core is gone", core_gone),
         Check::new(
             "a piece with another number of samples ends the play",
@@ -429,6 +433,7 @@ async fn sender_gone(subject: Subject) -> Outcome {
         .tell_halt(halt_to_plugin::Message::Release(Release {
             device_numbers: vec![room.device.number],
             epoch: 7,
+            handed_over: false,
         }));
     let gone = room.end("b").await?;
     ends(&gone, Ended::Cancelled, EndReason::SenderGone, 0)?;
@@ -436,6 +441,33 @@ async fn sender_gone(subject: Subject) -> Outcome {
     let whole = room.end("a").await?;
     ends(&whole, Ended::Done, EndReason::Unspecified, long)?;
     room.hears(&[(long, 10)])
+}
+
+async fn handed_over(subject: Subject) -> Outcome {
+    let room = Room::new(subject).await?;
+    let long = room.time(1500);
+    room.open("a");
+    room.open("b");
+    room.send("a", 0, long, 10, true);
+    room.send("b", 0, long, 20, false);
+    room.begins("a").await?;
+    room.played
+        .tell_halt(halt_to_plugin::Message::Release(Release {
+            device_numbers: vec![room.device.number],
+            epoch: 7,
+            handed_over: true,
+        }));
+    // Though it had come whole.
+    let end = room.end("a").await?;
+    let position = end.position.unwrap_or_default();
+    ensure(
+        position > 0 && position < long,
+        format!("of {long} samples {position} were heard"),
+    )?;
+    ends(&end, Ended::Cancelled, EndReason::SenderGone, position)?;
+    let other = room.end("b").await?;
+    ends(&other, Ended::Cancelled, EndReason::SenderGone, 0)?;
+    room.hears(&[(position, 10)])
 }
 
 async fn core_gone(subject: Subject) -> Outcome {
