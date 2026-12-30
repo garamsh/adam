@@ -234,15 +234,17 @@ impl Core {
 
     /// Takes the pieces of an output back that its connection was not sent yet.
     fn take_pieces_back(&mut self, key: &RepeatKey) {
-        let Some(written) = self.written(key) else {
+        let output = self.actions.outputs.get(key);
+        let Some(session) = output.and_then(|output| self.session_of(&output.connection)) else {
             return;
         };
-        if let Some(output) = self.actions.outputs.get_mut(key) {
-            output.next = written;
-            let connection = output.connection.clone();
-            if let Some(session) = self.session_of(&connection) {
-                session.take_back(|message| piece_of(message, key).is_some());
-            }
+        let taken = session.take_back(|message| piece_of(message, key).is_some());
+        // What was taken says where it stands: the writer may have sent one more at any moment before.
+        let first = taken.first().and_then(|message| piece_of(message, key));
+        if let Some(first) = first.map(|piece| piece.position)
+            && let Some(output) = self.actions.outputs.get_mut(key)
+        {
+            output.next = first;
         }
     }
 
