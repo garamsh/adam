@@ -103,6 +103,7 @@ pub const FAULTS: &[&str] = &[
     "halts-only-open",
     "ignores-reach",
     "keeps-not-started",
+    "keeps-old-kinds",
     "keeps-the-old-attachment",
     "knows-no-brain-while-starting",
     "passes-after-a-cut",
@@ -2501,7 +2502,14 @@ impl Core {
                     all.find(|held| held.name == **name).cloned()
                 };
                 let limited = old.internet_limited != self.spec.internet_limited;
-                held(&old) != held(&self.spec)
+                let is_connection = held(&old).is_some()
+                    || of(&old).is_some_and(|p| matches!(p.role, Some(SpecRole::Connection(_))));
+                // A connection starts with the kinds.
+                let other_kinds = old.kinds != self.spec.kinds
+                    && is_connection
+                    && !self.faults.has("keeps-old-kinds");
+                other_kinds
+                    || held(&old) != held(&self.spec)
                     || of(&old) != of(&self.spec)
                     || (limited && of(&old).is_some())
             })

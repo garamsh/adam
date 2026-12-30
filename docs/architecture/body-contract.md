@@ -28,12 +28,13 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 
 ### Attaching a device
 
-**A host's devices are a connection like a plugin's, without a program.** The spec names it under `host_connections`, with the same fields for trust, being away and reach. A route joins it to a brain. The core refuses an attachment that the spec does not name.
+**A host's devices are a connection like a plugin's, without a program.** The spec names it under `host_connections`, with the same fields for trust, being away and reach. It has to say the reach. A route joins it to a brain. The core refuses an attachment that the spec does not name.
 
 - Two calls carry what a plugin's two sockets carry, message for message: `Attach` the actions, pieces, reports and streams, `AttachHalts` the halts, releases and cut-offs. The same random name in both joins them.
 - The host opens `AttachHalts` on a gRPC connection of its own, so that a cut-off does not wait behind queued sound.
 - **The host runs the [receiver's check](devices.md#kinds)**, with Adam's SDK, right before the device. A session of the SDK works on an attachment as it does in a plugin.
 - The devices are there while both calls are open. When one ends, the connection is [lost](failure.md) as when a plugin dies: an output that flows to it is cut off, and the host attaches again as a new attachment, in which it is asked for what was left open.
+- A change of the spec's own kinds ends every attachment, as it ends every connection plugin: what the core knows of their devices is by the kinds of before.
 - A newer attachment of the same connection takes the place of the older. The call that ends says why, and a host that was replaced does not attach again by itself.
 
 ### The spec as a file

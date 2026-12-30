@@ -241,6 +241,10 @@ fn the_speaker_suite_notices_a_broken_speaker() {
             "ignores-cancel",
             "a cut stops the sound before the pieces that wait",
         ),
+        (
+            "forgets-an-early-cut",
+            "a cut that comes before its play stops it",
+        ),
         ("says-all-was-heard", "a cancel stops the sound where it is"),
         ("plays-all-at-once", "one play is heard after another"),
         (
@@ -520,6 +524,10 @@ fn the_core_suite_notices_a_broken_core() {
         (
             "keeps-the-old-attachment",
             "a newer attachment takes the place of the older",
+        ),
+        (
+            "keeps-old-kinds",
+            "a change of the spec's kinds ends what a host attached",
         ),
         (
             "halts-for-anyone",

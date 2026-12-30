@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use adam_contract::body::v1alpha1::Attachment;
-use adam_sdk::attach::{Over, carry};
+use adam_sdk::carry::{Over, carry};
 use prost::Message;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_stream::wrappers::ReceiverStream;

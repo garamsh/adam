@@ -13,7 +13,7 @@ use adam_contract::body::v1alpha1::{
     attach_halts_request, attach_request,
 };
 use adam_contract::plugin::v1alpha1::{CoreToPlugin, HaltToCore, HaltToPlugin, PluginToCore};
-use adam_sdk::attach::{Over, carry};
+use adam_sdk::carry::{Over, carry};
 use prost::Message;
 use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot, watch};
 use tokio_stream::wrappers::ReceiverStream;

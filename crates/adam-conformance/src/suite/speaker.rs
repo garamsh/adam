@@ -74,6 +74,7 @@ pub fn checks() -> Vec<Check> {
         Check::new("a cut stops the sound before the pieces that wait", |s| {
             stopped(s, Stop::CutOff)
         }),
+        Check::new("a cut that comes before its play stops it", early_cut),
         Check::new("a halt stops every play", |s| stopped(s, Stop::Halt)),
         Check::new("a play whose brain is gone ends where it is", sender_gone),
         Check::new("it is silent when the core is gone", core_gone),
@@ -159,6 +160,15 @@ impl Room {
     async fn end(&self, key: &str) -> Result<End, Failure> {
         let end = self.played.end_of(key, 1).await?;
         end.ok_or_else(|| Failure(format!("{key} was reported as not started")))
+    }
+
+    fn cuts(&self, key: &str) {
+        let cut = CutOff {
+            unit: self.played.unit.unit.clone(),
+            repeat_key: key.to_owned(),
+            sending: 1,
+        };
+        self.played.tell_halt(halt_to_plugin::Message::CutOff(cut));
     }
 
     /// Waits until some of it is heard.
@@ -348,14 +358,7 @@ async fn stopped(subject: Subject, how: Stop) -> Outcome {
     });
     match how {
         Stop::Cancel => room.played.tell(cancel),
-        Stop::CutOff => {
-            room.played
-                .tell_halt(halt_to_plugin::Message::CutOff(CutOff {
-                    unit,
-                    repeat_key: "a".to_owned(),
-                    sending: 1,
-                }));
-        }
+        Stop::CutOff => room.cuts("a"),
         Stop::Halt => {
             room.played
                 .tell_halt(halt_to_plugin::Message::Halt(Halt { epoch: 7 }));
@@ -397,9 +400,26 @@ async fn stopped(subject: Subject, how: Stop) -> Outcome {
     room.hears(&[(position, 10), (long, 20)])
 }
 
+/// The halt socket does not wait for the main one, so a cut-off can overtake the play that it stops.
+async fn early_cut(subject: Subject) -> Outcome {
+    let room = Room::new(subject).await?;
+    let short = room.time(50);
+    room.cuts("a");
+    room.open("a");
+    let end = room.end("a").await?;
+    ends(&end, Ended::Cancelled, EndReason::Cancel, 0)?;
+    // The next is heard, and what still comes of that one is not.
+    room.send("a", 0, short, 10, true);
+    room.open("b");
+    room.send("b", 0, short, 20, true);
+    let next = room.end("b").await?;
+    ends(&next, Ended::Done, EndReason::Unspecified, short)?;
+    room.hears(&[(short, 20)])
+}
+
 async fn sender_gone(subject: Subject) -> Outcome {
     let room = Room::new(subject).await?;
-    let long = room.time(400);
+    let long = room.time(1500);
     room.open("a");
     room.open("b");
     room.send("a", 0, long, 10, true);

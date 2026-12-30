@@ -4,17 +4,19 @@
 use std::time::Duration;
 
 use adam_contract::body::v1alpha1::{
-    AttachHaltsRequest, AttachRequest, Attachment, HostConnection, Route, Spec,
+    AttachHaltsRequest, AttachRequest, Attachment, HostConnection, KindPackage, Route, Spec,
     attach_halts_request, attach_request, plugin::Role as SpecRole,
 };
 use adam_contract::core::v1alpha1::{
     Device, DeviceLimits, End, EndReason, Outcome as Ended, Piece, StreamEvent, Trust,
 };
+use adam_contract::kind::Package;
 use adam_contract::microphone::v1alpha1::{Format as Hears, Sound as Heard, Values as Microphone};
 use adam_contract::plugin::v1alpha1::{
-    CancelAction, DeviceOffer, HaltToCore, OpenSending, PluginToCore, Reached, RequestHalt, Role,
-    SendPiece, StreamPiece, TakePiece, action_report::Report, core_to_plugin::Message as FromCore,
-    halt_to_core, halt_to_plugin, plugin_to_core::Message as ToCore,
+    CancelAction, DeviceOffer, HaltToCore, OpenSending, PluginToCore, Reach, Reached, RequestHalt,
+    Role, SendPiece, StreamPiece, TakePiece, action_report::Report,
+    core_to_plugin::Message as FromCore, halt_to_core, halt_to_plugin,
+    plugin_to_core::Message as ToCore,
 };
 use adam_contract::speaker::v1alpha1::{Format, Play, Sound, Values as Speaker};
 use adam_sdk::attach::{Attached, Ending, attach};
@@ -22,8 +24,8 @@ use prost::Message;
 use tokio_stream::StreamExt as _;
 use tonic::{Code, Status};
 
-use crate::suite::body::{BRAIN, Mind, Place, Side};
-use crate::suite::core::is;
+use crate::suite::body::{ARM, BRAIN, Mind, Place, Side};
+use crate::suite::core::{arm, is};
 use crate::suite::{Check, Failure, Outcome, Subject, ensure};
 
 const CALL: &str = "call";
@@ -56,6 +58,10 @@ pub fn checks() -> Vec<Check> {
         Check::new("what a host says before it goes arrives", last_words),
         Check::new("one call that ends takes the other with it", half_gone),
         Check::new(
+            "a change of the spec's kinds ends what a host attached",
+            other_kinds,
+        ),
+        Check::new(
             "a device of the host goes with its place in the spec",
             removed,
         ),
@@ -78,7 +84,7 @@ fn spec(place: &Place) -> Result<Spec, Failure> {
         name: CALL.to_owned(),
         trusted_streams: vec![format!("{MICROPHONE}/sound")],
         away_limit_ms: 60_000,
-        ..HostConnection::default()
+        reach: Reach::Elsewhere.into(),
     }];
     spec.routes = vec![Route {
         connection: CALL.to_owned(),
@@ -503,6 +509,31 @@ async fn half_gone(subject: Subject) -> Outcome {
         status.code() == Code::Aborted,
         format!("the other call is over with {status:?}"),
     )
+}
+
+async fn other_kinds(subject: Subject) -> Outcome {
+    let place = Place::bare(subject).await?;
+    let common = spec(&place)?;
+    let mut more = common.clone();
+    more.kinds = vec![KindPackage {
+        package: ARM.to_vec().into(),
+    }];
+    place.configures(&more).await?;
+    let package = Package::parse(ARM)?;
+    let held = Held::new(&place, CALL).await?;
+    let kinds = vec![package.version.clone()];
+    held.side.greet(Role::Connection, kinds).await?;
+    let mut offer = arm(&package);
+    for device in &mut offer {
+        device.name = format!("{CALL}.arm");
+    }
+    held.side.offer_as(CALL, offer, MARK);
+    let answer = held.side.registered().await?;
+    answer.map_err(|refusal| Failure(format!("the unit was refused: {refusal:?}")))?;
+    // The kind of its device is gone from the spec.
+    place.configures(&common).await?;
+    held.ends_with(Code::Aborted).await?;
+    Held::registered(&place).await.map(drop)
 }
 
 async fn removed(subject: Subject) -> Outcome {

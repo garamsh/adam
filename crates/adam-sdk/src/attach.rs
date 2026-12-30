@@ -12,84 +12,17 @@ use adam_contract::body::v1alpha1::{
     AttachHaltsRequest, AttachHaltsResponse, AttachRequest, AttachResponse, Attachment,
     attach_halts_request, attach_request,
 };
-use prost::Message;
-use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::Channel;
 use tonic::{Status, Streaming};
 
-use crate::channel;
+use crate::carry::{Over, carry};
 
 /// Most bytes of a message of the Body contract.
 const MAX_MESSAGE: usize = 16 << 20;
 /// How long a host that closed its sockets waits until the core has read what it said.
-const LAST_WORDS: Duration = Duration::from_secs(1);
-
-/// Why a call and its socket are over.
-#[derive(Debug)]
-pub enum Over {
-    /// The other side ended the call, with this status if it gave one.
-    Call(Option<Status>),
-    /// This side closed the socket.
-    Socket,
-    /// The other side sent a message that does not belong there.
-    Wrong,
-}
-
-/// Carries messages both ways between one call and one socket until one of the two is over. `take`
-/// finds in what the call brings the message for the socket, and `wrap` makes what the call sends.
-/// What the socket still held when this side closed it goes to the call before this returns.
-///
-/// # Errors
-///
-/// When the socket cannot be used.
-pub async fn carry<I, O, Up, Down>(
-    brought: &mut Streaming<I>,
-    take: impl Fn(I) -> Option<Up>,
-    sent: &mpsc::Sender<O>,
-    wrap: impl Fn(Down) -> O,
-    socket: StdUnixStream,
-) -> io::Result<Over>
-where
-    Up: Message + Default,
-    Down: Message + Default,
-{
-    socket.set_nonblocking(true)?;
-    let (mut sender, mut receiver) = channel::channel::<Up, Down>(UnixStream::from_std(socket)?);
-    let mut down = pin!(async {
-        while let Ok(Some(message)) = receiver.receive().await {
-            if sent.send(wrap(message)).await.is_err() {
-                return;
-            }
-        }
-    });
-    let up = async move {
-        loop {
-            let message = match brought.message().await {
-                Ok(Some(message)) => message,
-                Ok(None) => return Over::Call(None),
-                Err(status) => return Over::Call(Some(status)),
-            };
-            let Some(message) = take(message) else {
-                return Over::Wrong;
-            };
-            if sender.send(&message).await.is_err() {
-                return Over::Socket;
-            }
-        }
-    };
-    let over = tokio::select! {
-        () = &mut down => Over::Socket,
-        over = up => {
-            if matches!(over, Over::Socket) {
-                down.await;
-            }
-            over
-        }
-    };
-    Ok(over)
-}
+const LAST_WORDS: Duration = Duration::from_secs(10);
 
 /// The host's ends of an attachment.
 #[derive(Debug)]
@@ -108,7 +41,7 @@ pub struct Ending(oneshot::Receiver<Status>);
 
 impl Ending {
     /// Waits for the end. The status is that of the contract, and `CANCELLED` when the host closed
-    /// its sockets.
+    /// its sockets. A host that exits before this returns can lose what it said last.
     pub async fn reason(self) -> Status {
         let closed = || Status::cancelled("the host closed its sockets");
         self.0.await.unwrap_or_else(|_| closed())

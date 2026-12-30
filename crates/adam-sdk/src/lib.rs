@@ -3,6 +3,8 @@
 //! devices that a host holds.
 
 pub mod attach;
+#[doc(hidden)]
+pub mod carry;
 pub mod channel;
 pub mod descriptors;
 pub mod frame;

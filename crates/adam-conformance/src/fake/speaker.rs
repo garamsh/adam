@@ -119,13 +119,10 @@ pub async fn run(mut session: Session, info: &StartInfo, faults: Faults) -> Resu
         tokio::select! {
             biased;
             event = session.next() => match event? {
-                Event::Halt { epoch } => {
-                    if !speaker.faults.has("ignores-halt") {
-                        speaker.stop_all(EndReason::Halt).await?;
-                    }
+                // The cuts of the plays that stop came before.
+                Event::Halt { epoch } | Event::Release { epoch, .. } => {
                     session.halt_done(epoch).await?;
                 }
-                Event::Release { epoch, .. } => session.halt_done(epoch).await?,
                 Event::Act(action) => speaker.open(action).await?,
                 Event::Piece(piece) => speaker.take(piece).await?,
                 Event::Cut(cut) => speaker.cut(cut).await?,
@@ -134,6 +131,8 @@ pub async fn run(mut session: Session, info: &StartInfo, faults: Faults) -> Resu
                     speaker.stop(&cancel.repeat_key, cancel.sending, cancelled(reason)).await?;
                 }
                 Event::Message(message) => forgetful::answer(&speaker.out, message).await?,
+                // An event of a later version.
+                _ => {}
             },
             _ = tick.tick() => speaker.play().await?,
         }
@@ -217,18 +216,15 @@ impl Speaker {
     }
 
     async fn cut(&mut self, cut: Cut) -> Result<(), FakeError> {
-        let brain_gone = cut.end.reason() == EndReason::SenderGone;
-        if brain_gone && self.faults.has("outlives-its-brain") {
+        let fault = match cut.end.reason() {
+            EndReason::SenderGone => "outlives-its-brain",
+            EndReason::Halt => "ignores-halt",
+            _ => "",
+        };
+        if self.faults.has(fault) {
             return Ok(());
         }
         self.stop(&cut.repeat_key, cut.sending, cut.end).await
-    }
-
-    async fn stop_all(&mut self, reason: EndReason) -> Result<(), FakeError> {
-        while let Some(play) = self.plays.pop_front() {
-            self.ends(play, cancelled(reason)).await?;
-        }
-        Ok(())
     }
 
     /// Stops it where it is. Of one that has ended there is nothing to stop.
