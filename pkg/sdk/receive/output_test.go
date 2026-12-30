@@ -109,12 +109,26 @@ func (s *flowStep) does(t *testing.T, r *receive.Receiver, arm *kind.Package) st
 			Data: take.GetPiece().GetData(), Last: s.Last,
 		}, piece)
 		return "taken"
+	case "pieces":
+		for position := s.Position; position < s.To; position++ {
+			piece, _ := r.CheckPiece(&pluginv1alpha1.TakePiece{RepeatKey: "k-1", Sending: s.Sending, Piece: &corev1alpha1.Piece{
+				Position: position, NextPosition: position + 1, Data: []byte{0x0a, 1, 2},
+			}})
+			require.NotNil(t, piece)
+		}
+		return "taken"
 	case "cut off":
 		return cuts(r.CutOff("k-1", s.Sending))
 	case "release":
 		return cuts(r.Release([]uint64{s.DeviceNumber}, s.Epoch)...)
 	case "halt":
-		r.Halt(s.Epoch)
+		return cuts(r.Halt(s.Epoch)...)
+	case "cancel":
+		r.Cancelled("k-1", s.Sending)
+	case "forget":
+		r.Forget("k-1")
+	case "reached":
+		r.Reached("k-1", s.Sending, s.To)
 	case "remove":
 		r.Remove(s.DeviceNumber)
 	case "ended":

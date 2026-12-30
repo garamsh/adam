@@ -1091,7 +1091,16 @@ impl Core {
     /// Why a connection may not say this end of this sending, if it may not.
     fn wrong_end_of(&self, key: &str, sending: u32, end: &mut End) -> Option<&'static str> {
         let placed = self.place(key, sending, end);
-        wrong_end(end).or((!placed).then_some("an end that is not where its output can be"))
+        let of_no_output = match end.reason() {
+            EndReason::SenderGone => end.outcome() != Outcome::Cancelled,
+            EndReason::Watchdog => end.outcome() != Outcome::Failed,
+            _ => false,
+        };
+        let odd = of_no_output && !self.faults.has("takes-any-outcome");
+        let odd = odd.then_some("an outcome that does not go with its reason");
+        wrong_end(end)
+            .or(odd)
+            .or((!placed).then_some("an end that is not where its output can be"))
     }
 
     fn sent_by(&self, brain: &str, key: &str) -> bool {
@@ -1988,7 +1997,9 @@ impl Core {
                 Answer::NotStarted(not) => {
                     action.set_stage(Stage::NotStarted);
                     let brain = action.brain.clone();
-                    self.outputs.remove(key);
+                    if let Some(output) = self.outputs.remove(key) {
+                        self.room_for(output.plugin());
+                    }
                     self.save()?;
                     self.tell_action(&brain, key, State::NotStarted(not));
                     Ok(())

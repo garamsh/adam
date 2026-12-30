@@ -52,11 +52,17 @@ type Receiver struct {
 	// sockets have no order between them.
 	released map[uint64]uint64
 	outputs  map[outputKey]*output
+	// cutEarly holds the sendings that were cut off and are not open here. The action of one may still
+	// come, for the same reason.
+	cutEarly map[outputKey]struct{}
 }
 
 // New returns a Receiver for one run of the core.
 func New(runID string) *Receiver {
-	return &Receiver{runID: runID, devices: map[uint64]*device{}, released: map[uint64]uint64{}, outputs: map[outputKey]*output{}}
+	return &Receiver{
+		runID: runID, devices: map[uint64]*device{}, released: map[uint64]uint64{},
+		outputs: map[outputKey]*output{}, cutEarly: map[outputKey]struct{}{},
+	}
 }
 
 // Add says that the core gave a device this number.
@@ -73,10 +79,10 @@ func (r *Receiver) Remove(numbers ...uint64) {
 	maps.DeleteFunc(r.outputs, func(_ outputKey, o *output) bool { return slices.Contains(numbers, o.deviceNumber) })
 }
 
-// Halt says that the body was halted. The outputs from before take no more pieces.
-func (r *Receiver) Halt(epoch uint64) {
+// Halt says that the body was halted. It returns the outputs from before, which have to stop.
+func (r *Receiver) Halt(epoch uint64) []*Cut {
 	r.halted = max(r.halted, epoch)
-	maps.DeleteFunc(r.outputs, func(_ outputKey, o *output) bool { return o.epoch < epoch })
+	return r.cut(corev1alpha1.EndReason_END_REASON_HALT, "the body was halted", func(o *output) bool { return o.epoch < epoch })
 }
 
 // Release says that the holder of these devices is gone. It returns its outputs whose last piece had
@@ -89,14 +95,9 @@ func (r *Receiver) Release(numbers []uint64, epoch uint64) []*Cut {
 			r.released[number] = max(r.released[number], epoch)
 		}
 	}
-	var cuts []*Cut
-	for key, o := range r.outputs {
-		if !o.whole && o.epoch < epoch && slices.Contains(numbers, o.deviceNumber) {
-			delete(r.outputs, key)
-			cuts = append(cuts, key.cut(corev1alpha1.Outcome_OUTCOME_CANCELLED, corev1alpha1.EndReason_END_REASON_SENDER_GONE, "who sent it is gone"))
-		}
-	}
-	return cuts
+	return r.cut(corev1alpha1.EndReason_END_REASON_SENDER_GONE, "who sent it is gone", func(o *output) bool {
+		return !o.whole && o.epoch < epoch && slices.Contains(numbers, o.deviceNumber)
+	})
 }
 
 // Check looks at an action. Where the action does not pass, it returns what the connection reports,
@@ -166,6 +167,9 @@ func (r *Receiver) Check(act *pluginv1alpha1.Act, nowNs int64) (*Action, *plugin
 		return invalid(err.Error())
 	}
 	key := outputKey{envelope.GetRepeatKey(), envelope.GetSending()}
+	if _, cut := r.cutEarly[key]; cut && action.Piece != nil {
+		return end(corev1alpha1.Outcome_OUTCOME_CANCELLED, corev1alpha1.EndReason_END_REASON_CANCEL, "it was cut off before it came")
+	}
 	// The same sending once more is the same output.
 	if _, open := r.outputs[key]; !open && action.Piece != nil {
 		r.outputs[key] = &output{deviceNumber: envelope.GetDeviceNumber(), epoch: envelope.GetEpoch(), kind: d.kind, piece: action.Piece}

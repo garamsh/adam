@@ -471,6 +471,18 @@ fn the_core_suite_notices_a_broken_core() {
             "takes-any-ahead",
             "a piece too far ahead is refused, and none else",
         ),
+        (
+            "takes-any-bytes",
+            "what a connection has to apply is bounded",
+        ),
+        (
+            "tells-of-no-room",
+            "what a connection has to apply is bounded",
+        ),
+        (
+            "takes-any-outcome",
+            "an end whose outcome its reason does not have ends the plugin",
+        ),
         ("takes-any-piece", "a piece out of its place is refused"),
         ("cuts-late", "a cut goes ahead of all else"),
         (

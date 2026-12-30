@@ -29,6 +29,7 @@ pub fn checks() -> Vec<Check> {
     vec![
         Check::new("the pieces of an output come in order, with its end", flows),
         Check::new("a piece too far ahead is refused, and none else", too_far),
+        Check::new("what a connection has to apply is bounded", bounded),
         Check::new("a piece out of its place is refused", out_of_place),
         Check::new("a cut goes ahead of all else", cut),
         Check::new("a piece after the cut is not passed on", after_a_cut),
@@ -38,11 +39,19 @@ pub fn checks() -> Vec<Check> {
             placed,
         ),
         Check::new("more is applied than was sent: ends the plugin", |s| {
-            impossible(s, false)
+            impossible(s, Report::Reached(Reached { position: 6 }))
         }),
         Check::new("an end beyond what was sent ends the plugin", |s| {
-            impossible(s, true)
+            impossible(s, Report::Ended(cancelled(EndReason::Cancel, 6)))
         }),
+        Check::new(
+            "an end whose outcome its reason does not have ends the plugin",
+            |s| {
+                let mut end = cancelled(EndReason::SenderGone, 5);
+                end.set_outcome(Ended::Done);
+                impossible(s, Report::Ended(end))
+            },
+        ),
         Check::new("an output whose brain is gone is released", sender_gone),
         Check::new(
             "an output that nobody can tell of ends where it was last told",
@@ -134,6 +143,10 @@ impl Flow {
 
     /// The brain is told that a piece did not pass, and where the next has to begin.
     async fn refused(&self, next: u64) -> Outcome {
+        self.refused_of(&self.key, next).await
+    }
+
+    async fn refused_of(&self, key: &str, next: u64) -> Outcome {
         let refused = self
             .mind
             .side
@@ -143,9 +156,7 @@ impl Flow {
             })
             .await?;
         ensure(
-            refused.repeat_key == self.key
-                && refused.position == next
-                && !refused.reason.is_empty(),
+            refused.repeat_key == key && refused.position == next && !refused.reason.is_empty(),
             format!("it is {refused:?}"),
         )
     }
@@ -154,13 +165,17 @@ impl Flow {
     async fn applies(&self, position: u64) -> Outcome {
         self.desk
             .report(&self.key, 1, Report::Reached(Reached { position }));
+        self.hears_reached(&self.key, position).await
+    }
+
+    async fn hears_reached(&self, key: &str, position: u64) -> Outcome {
         self.mind
             .side
             .hears(
                 &format!("that {position} is applied"),
                 |message| match message {
                     FromCore::OutputReached(reached)
-                        if reached.repeat_key == self.key && reached.position == position =>
+                        if reached.repeat_key == key && reached.position == position =>
                     {
                         Some(())
                     }
@@ -331,6 +346,41 @@ async fn too_far(subject: Subject) -> Outcome {
     flow.takes(MAX_AHEAD, MAX_AHEAD + 1, false).await
 }
 
+/// Two outputs of one connection share the room.
+async fn bounded(subject: Subject) -> Outcome {
+    let large = |position| Piece {
+        position,
+        next_position: position + 1,
+        data: vec![0; 1024 * 1024].into(),
+        last: false,
+    };
+    let flow = Flow::open(subject).await?;
+    let other = flow.mind.key("b");
+    let action = flow.mind.action_of(&flow.device, &other, "follow", &step());
+    flow.mind.sends(action).await?;
+    for position in 0..7 {
+        send_of(&flow.mind, &flow.key, large(position));
+    }
+    send_of(&flow.mind, &other, large(0));
+    flow.refused_of(&other, 0).await?;
+    send_of(&flow.mind, &flow.key, large(7));
+    flow.refused(7).await?;
+    // What one has applied makes room for the other, which is told.
+    flow.applies(1).await?;
+    flow.hears_reached(&other, 0).await?;
+    send_of(&flow.mind, &other, large(0));
+    send_of(&flow.mind, &flow.key, large(7));
+    flow.refused(7).await?;
+    let mut taken = Vec::new();
+    for _ in 0..8 {
+        taken.push(flow.desk.hears("a piece", piece_in).await?.repeat_key);
+    }
+    ensure(
+        taken.iter().filter(|key| **key == other).count() == 1,
+        format!("the connection got pieces of {taken:?}"),
+    )
+}
+
 async fn out_of_place(subject: Subject) -> Outcome {
     let flow = Flow::open(subject).await?;
     flow.send(0, 2, false);
@@ -403,15 +453,10 @@ async fn placed(subject: Subject) -> Outcome {
     )
 }
 
-async fn impossible(subject: Subject, at_its_end: bool) -> Outcome {
+async fn impossible(subject: Subject, report: Report) -> Outcome {
     let flow = Flow::open(subject).await?;
     flow.send(0, 5, false);
     flow.takes(0, 5, false).await?;
-    let report = if at_its_end {
-        Report::Ended(cancelled(EndReason::Cancel, 6))
-    } else {
-        Report::Reached(Reached { position: 6 })
-    };
     flow.desk.report(&flow.key, 1, report);
     let instance = flow
         .place

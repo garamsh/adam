@@ -125,9 +125,9 @@ pub async fn run(mut session: Session, info: StartInfo, faults: Faults) -> Resul
                     computer.clock = session.clock();
                     computer.act(action).await?;
                 }
-                // Neither of its kinds takes pieces.
-                Ok(Event::Piece(_) | Event::Cut(_)) => {}
                 Ok(Event::Message(message)) => computer.message(message).await?,
+                // Neither of its kinds takes pieces.
+                Ok(_) => {}
                 Err(SessionError::CoreLost) => return Ok(()),
                 Err(error) => return Err(error.into()),
             },

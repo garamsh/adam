@@ -98,6 +98,40 @@
     {"do": "cut off", "sending": 2, "want": "nothing"},
     {"do": "piece", "to": 1, "angles": [1], "want": "taken"}
   ]},
+  {"name": "cut off before it comes", "steps": [
+    {"do": "cut off", "want": "nothing"},
+    {"do": "act", "want": "cancelled at 0"},
+    {"do": "piece", "to": 1, "angles": [1], "want": "nothing"},
+    {"do": "act", "sending": 2, "want": "taken"},
+    {"do": "cancel", "want": "nothing"},
+    {"do": "act", "want": "taken"}
+  ]},
+  {"name": "cut off before it comes, and the core is done with it", "steps": [
+    {"do": "cut off", "want": "nothing"},
+    {"do": "forget", "want": "nothing"},
+    {"do": "act", "want": "taken"}
+  ]},
+  {"name": "cut off before it comes, which is wrong by itself", "steps": [
+    {"do": "cut off", "want": "nothing"},
+    {"do": "act", "step": 0, "want": "invalid at 0"}
+  ]},
+  {"name": "cancelled", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "cancel", "want": "nothing"},
+    {"do": "piece", "to": 1, "angles": [1], "want": "nothing"}
+  ]},
+  {"name": "more bytes than may wait to be applied", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "pieces", "to": 32388, "want": "taken"},
+    {"do": "piece", "position": 32388, "to": 32389, "angles": [1], "want": "invalid"}
+  ]},
+  {"name": "what is applied makes room", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "pieces", "to": 32388, "want": "taken"},
+    {"do": "reached", "to": 1, "want": "nothing"},
+    {"do": "piece", "position": 32388, "to": 32389, "angles": [1], "want": "taken"},
+    {"do": "piece", "position": 32389, "to": 32390, "angles": [1], "want": "invalid"}
+  ]},
   {"name": "its sender is gone", "steps": [
     {"do": "act", "want": "taken"},
     {"do": "piece", "to": 1, "angles": [1], "want": "taken"},
@@ -122,9 +156,14 @@
   ]},
   {"name": "halted", "steps": [
     {"do": "act", "want": "taken"},
-    {"do": "halt", "epoch": 6, "want": "nothing"},
+    {"do": "halt", "epoch": 6, "want": "halted"},
     {"do": "piece", "to": 1, "angles": [1], "want": "nothing"},
     {"do": "cut off", "want": "nothing"}
+  ]},
+  {"name": "halted after its last piece", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "to": 1, "angles": [1], "last": true, "want": "taken"},
+    {"do": "halt", "epoch": 6, "want": "halted"}
   ]},
   {"name": "sent after the halt", "steps": [
     {"do": "halt", "epoch": 6, "want": "nothing"},

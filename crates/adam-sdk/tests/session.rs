@@ -11,9 +11,9 @@ use adam_contract::core::v1alpha1::{ActionContent, End, EndReason, Outcome, Piec
 use adam_contract::kind::Package;
 use adam_contract::plugin::v1alpha1::{
     Act, ActionReport, CancelSending, CoreToPlugin, CutOff, DeviceOffer, Envelope, Halt,
-    HaltToCore, HaltToPlugin, Hello, Ping, PluginToCore, RegisterUnit, Release, Role, TakePiece,
-    UnitRefused, UnitRegistered, UnitTakenOut, Welcome, WithdrawUnit, action_report::Report,
-    core_to_plugin, halt_to_core, halt_to_plugin, plugin_to_core,
+    HaltToCore, HaltToPlugin, Hello, Ping, PluginToCore, Reached, RegisterUnit, Release, Role,
+    TakePiece, UnitRefused, UnitRegistered, UnitTakenOut, Welcome, WithdrawUnit,
+    action_report::Report, core_to_plugin, halt_to_core, halt_to_plugin, plugin_to_core,
 };
 use adam_sdk::channel::{ChannelError, Receiver, Sender, channel};
 use adam_sdk::frame::{FrameError, MAX_FRAME};
@@ -514,6 +514,28 @@ async fn a_registration_that_does_not_fit_the_offer_ends_the_session() -> Result
     Ok(())
 }
 
+/// The action that opens an output on the device 7 in the epoch 1.
+fn follow_of(key: &str) -> core_to_plugin::Message {
+    let content = ActionContent {
+        device: "desk.arm".to_owned(),
+        r#type: "follow".to_owned(),
+        // The step is 20.
+        arguments: vec![0x08, 20].into(),
+        observation: 0,
+    };
+    core_to_plugin::Message::Act(Act {
+        content: content.encode_to_vec().into(),
+        envelope: Some(Envelope {
+            run_id: "run".to_owned(),
+            device_number: 7,
+            epoch: 1,
+            expires_ns: i64::MAX,
+            repeat_key: key.to_owned(),
+            sending: 1,
+        }),
+    })
+}
+
 /// Makes desk.arm the device 7, with the epoch 1, and opens an output on it for each of these keys.
 async fn follow(
     core: &mut Core,
@@ -524,25 +546,7 @@ async fn follow(
     core.registered(vec![7]).await?;
     session.next().await?;
     for key in keys {
-        let content = ActionContent {
-            device: "desk.arm".to_owned(),
-            r#type: "follow".to_owned(),
-            // The step is 20.
-            arguments: vec![0x08, 20].into(),
-            observation: 0,
-        };
-        core.say(core_to_plugin::Message::Act(Act {
-            content: content.encode_to_vec().into(),
-            envelope: Some(Envelope {
-                run_id: "run".to_owned(),
-                device_number: 7,
-                epoch: 1,
-                expires_ns: i64::MAX,
-                repeat_key: (*key).to_owned(),
-                sending: 1,
-            }),
-        }))
-        .await?;
+        core.say(follow_of(key)).await?;
         assert_eq!(action(session).await?, *key);
     }
     Ok(())
@@ -595,6 +599,79 @@ async fn a_cut_overtakes_the_pieces_sent_before_it() -> Result<(), Box<dyn Error
         Event::Message(core_to_plugin::Message::CancelSending(_))
     ));
     assert!(matches!(session.next().await?, Event::Piece(piece) if piece.repeat_key == "l"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_output_that_is_cut_off_before_it_is_read_does_not_start() -> Result<(), Box<dyn Error>>
+{
+    let (mut core, mut session) = open(8000).await?;
+    follow(&mut core, &mut session, &[]).await?;
+    core.say(follow_of("k")).await?;
+    for position in 0..5 {
+        core.say(piece("k", position, false)).await?;
+    }
+    core.cut_off("k").await?;
+    core.say(cancel("k")).await?;
+    core.say(follow_of("l")).await?;
+    core.say(piece("l", 0, false)).await?;
+    // The cancel is passed on as that of any action, and `l` flows.
+    assert!(matches!(
+        session.next().await?,
+        Event::Message(core_to_plugin::Message::CancelSending(_))
+    ));
+    assert_eq!(action(&mut session).await?, "l");
+    assert!(matches!(session.next().await?, Event::Piece(piece) if piece.repeat_key == "l"));
+    let plugin_to_core::Message::ActionReport(report) = core.hear().await? else {
+        return Err("not a report".into());
+    };
+    assert_eq!(report.repeat_key, "k");
+    assert!(matches!(
+        report.report,
+        Some(Report::Ended(end)) if end.reason() == EndReason::Cancel && end.position == Some(0)
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_halt_cuts_every_output_and_then_comes_itself() -> Result<(), Box<dyn Error>> {
+    let (mut core, mut session) = open(8000).await?;
+    follow(&mut core, &mut session, &["k", "l"]).await?;
+    core.say(piece("l", 0, true)).await?;
+    assert!(matches!(session.next().await?, Event::Piece(piece) if piece.last));
+    core.halt(2).await?;
+    let mut cut = Vec::new();
+    for _ in 0..2 {
+        let Event::Cut(one) = session.next().await? else {
+            return Err("not a cut".into());
+        };
+        assert_eq!(one.end.reason(), EndReason::Halt);
+        cut.push(one.repeat_key);
+    }
+    cut.sort();
+    assert_eq!(cut, ["k", "l"]);
+    assert!(matches!(session.next().await?, Event::Halt { epoch: 2 }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_the_plugin_says_is_applied_makes_room_for_more() -> Result<(), Box<dyn Error>> {
+    let (mut core, mut session) = open(8000).await?;
+    follow(&mut core, &mut session, &["k"]).await?;
+    // Some more than fit into the bytes that may wait.
+    for position in 0..33_000 {
+        core.say(piece("k", position, false)).await?;
+        assert!(matches!(session.next().await?, Event::Piece(_)));
+        if position % 1000 == 0 {
+            let reached = plugin_to_core::Message::ActionReport(ActionReport {
+                repeat_key: "k".to_owned(),
+                sending: 1,
+                report: Some(Report::Reached(Reached { position })),
+            });
+            session.outbox().send(reached).await?;
+            core.hear().await?;
+        }
+    }
     Ok(())
 }
 

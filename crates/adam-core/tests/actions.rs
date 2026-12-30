@@ -19,10 +19,10 @@ use adam_contract::files::v1alpha1::Values as FilesValues;
 use adam_contract::kind::Package;
 use adam_contract::plugin::v1alpha1::{
     ActionReport, ActionsForgotten, AskAction, AskOpen, BrainReport, CancelAction, DeviceOffer,
-    HaltDone, NotStarted, OpenAnswer, OutputPiece, Reach, Refusal, RequestHalt, Role, Running,
-    SendAction, SendPiece, StatePart, StateWrite, UnitReach, Unknown, WithdrawUnit, action_report,
-    action_state, core_to_plugin, halt_to_core, input, late_answer, open_answer, plugin_to_core,
-    state_write,
+    HaltDone, NotStarted, OpenAnswer, OutputPiece, Reach, Reached, Refusal, RequestHalt, Role,
+    Running, SendAction, SendPiece, StatePart, StateWrite, UnitReach, Unknown, WithdrawUnit,
+    action_report, action_state, core_to_plugin, halt_to_core, input, late_answer, open_answer,
+    plugin_to_core, state_write,
 };
 use adam_contract::text::v1alpha1::Say;
 use adam_core::host::{Events, Found};
@@ -653,9 +653,12 @@ async fn a_stop_is_sent_once_the_unit_is_reached_again() {
 /// The kind whose `follow` takes pieces.
 const ARM: &[u8] = include_bytes!("../../../pkg/sdk/receive/testdata/arm.binpb");
 
-#[tokio::test]
-async fn a_cut_overtakes_the_pieces_that_a_slow_connection_has_not_read() {
-    const PIECES: u64 = 40;
+/// The arm of the unit takes this many positions ahead. No piece of a test ends further.
+const MAX_AHEAD: u64 = 40;
+const MEBIBYTE: usize = 1 << 20;
+
+/// As `start`, but the unit has one device whose kind takes pieces.
+async fn start_with_an_arm() -> Run {
     let arm = Package::parse(ARM).unwrap().version;
     let mut spec = routed(0, Reach::InBox);
     spec.kinds.push(KindPackage {
@@ -669,7 +672,7 @@ async fn a_cut_overtakes_the_pieces_that_a_slow_connection_has_not_read() {
         name: "voice.arm".to_owned(),
         kind: Some(arm),
         limits: Some(DeviceLimits {
-            max_ahead: PIECES,
+            max_ahead: MAX_AHEAD,
             ..DeviceLimits::default()
         }),
         ..DeviceOffer::default()
@@ -684,32 +687,103 @@ async fn a_cut_overtakes_the_pieces_that_a_slow_connection_has_not_read() {
     (run.number, run.epoch) = (registered.device_numbers[0], registered.epoch);
     let ask = run.voice.told().await;
     assert!(matches!(ask, core_to_plugin::Message::AskOpen(_)));
+    run
+}
 
-    let follow = SendAction {
-        content: ActionContent {
-            device: "voice.arm".to_owned(),
-            r#type: "follow".to_owned(),
-            ..ActionContent::default()
-        }
-        .encode_to_vec()
-        .into(),
-        ..run.command("one")
-    };
-    let key = follow.repeat_key.clone();
-    run.brain_says(plugin_to_core::Message::SendAction(follow))
-        .await;
-    for position in 0..PIECES {
+impl Run {
+    /// Opens an output on the arm, and the connection hears of it.
+    async fn follow(&mut self, name: &str) -> String {
+        let follow = SendAction {
+            content: ActionContent {
+                device: "voice.arm".to_owned(),
+                r#type: "follow".to_owned(),
+                ..ActionContent::default()
+            }
+            .encode_to_vec()
+            .into(),
+            ..self.command(name)
+        };
+        let key = follow.repeat_key.clone();
+        self.brain_says(plugin_to_core::Message::SendAction(follow))
+            .await;
+        // A report before the core has the action would be of nothing that it knows.
+        let act = self.voice.told().await;
+        assert!(matches!(act, core_to_plugin::Message::Act(_)));
+        key
+    }
+
+    async fn piece(&mut self, key: &str, position: u64) {
         let piece = Piece {
             position,
             next_position: position + 1,
-            data: vec![0; 1 << 20].into(),
+            data: vec![0; MEBIBYTE].into(),
             last: false,
         };
-        run.brain_says(plugin_to_core::Message::SendPiece(SendPiece {
-            repeat_key: key.clone(),
+        self.brain_says(plugin_to_core::Message::SendPiece(SendPiece {
+            repeat_key: key.to_owned(),
             piece: Some(piece),
         }))
         .await;
+    }
+
+    async fn reached(&mut self, key: &str, position: u64) {
+        self.report(key, action_report::Report::Reached(Reached { position }))
+            .await;
+    }
+
+    /// The next word to the brain about an output. What is told of devices and of what was accepted
+    /// is left out.
+    async fn told_of_an_output(&mut self) -> core_to_plugin::Message {
+        loop {
+            let told = self.brain.told().await;
+            if matches!(
+                told,
+                core_to_plugin::Message::PieceRefused(_)
+                    | core_to_plugin::Message::OutputReached(_)
+                    | core_to_plugin::Message::ActionEnd(_)
+            ) {
+                return told;
+            }
+        }
+    }
+
+    async fn room(&mut self) -> (String, u64) {
+        let core_to_plugin::Message::OutputReached(reached) = self.told_of_an_output().await else {
+            panic!("expected how far an output got");
+        };
+        (reached.repeat_key, reached.position)
+    }
+
+    async fn no_room(&mut self) -> (String, u64) {
+        let core_to_plugin::Message::PieceRefused(refused) = self.told_of_an_output().await else {
+            panic!("expected a refused piece");
+        };
+        assert!(refused.reason.contains("to apply"), "{}", refused.reason);
+        (refused.repeat_key, refused.position)
+    }
+
+    /// How many pieces the connection reads before the message that `is_last` names.
+    async fn pieces_before(&mut self, is_last: fn(&core_to_plugin::Message) -> bool) -> u64 {
+        let mut read = 0;
+        loop {
+            match self.voice.told().await {
+                message if is_last(&message) => return read,
+                core_to_plugin::Message::TakePiece(_) => read += 1,
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Pieces that all wait for the connection, whose socket takes far less than one.
+const WAITING: u64 = 7;
+
+#[tokio::test]
+async fn a_cut_overtakes_the_pieces_that_a_slow_connection_has_not_read() {
+    let mut run = start_with_an_arm().await;
+    let key = run.follow("one").await;
+    for position in 0..WAITING {
+        run.piece(&key, position).await;
     }
     let cancel = CancelAction {
         repeat_key: key.clone(),
@@ -719,17 +793,147 @@ async fn a_cut_overtakes_the_pieces_that_a_slow_connection_has_not_read() {
     // The connection has read none of the pieces when it hears of the cut.
     let cut = run.voice.cut_off().await;
     assert_eq!((cut.repeat_key.as_str(), cut.sending), (key.as_str(), 1));
+    let read = run
+        .pieces_before(|told| matches!(told, core_to_plugin::Message::CancelSending(_)))
+        .await;
+    // The one that was being written, and the one after it.
+    assert!(read <= 2, "{read} pieces came after the cut");
+}
 
-    let mut read = 0;
-    loop {
-        match run.voice.told().await {
-            core_to_plugin::Message::Act(_) => {}
-            core_to_plugin::Message::TakePiece(_) => read += 1,
-            core_to_plugin::Message::CancelSending(_) => break,
-            other => panic!("not expected: {other:?}"),
-        }
+#[tokio::test]
+async fn a_halt_overtakes_the_pieces_that_a_slow_connection_has_not_read() {
+    let mut run = start_with_an_arm().await;
+    let key = run.follow("one").await;
+    for position in 0..WAITING {
+        run.piece(&key, position).await;
     }
-    assert!(read < PIECES / 2, "{read} pieces came after the cut");
+    // Refused, so the core has had all before it.
+    run.piece(&key, 0).await;
+    let refused = run.told_of_an_output().await;
+    assert!(matches!(refused, core_to_plugin::Message::PieceRefused(_)));
+    let request = halt_to_core::Message::RequestHalt(RequestHalt {
+        reason: "stop".to_owned(),
+    });
+    run.voice.say_on_halt(request).await;
+    run.voice.halted().await;
+    let read = run
+        .pieces_before(|told| matches!(told, core_to_plugin::Message::CancelSending(_)))
+        .await;
+    assert!(read <= 2, "{read} pieces came after the halt");
+}
+
+#[tokio::test]
+async fn the_pieces_of_a_brain_that_died_do_not_hold_up_what_comes_after() {
+    let mut run = start_with_an_arm().await;
+    let key = run.follow("one").await;
+    for position in 0..WAITING {
+        run.piece(&key, position).await;
+    }
+    // The core has a brain ended that says hello twice.
+    run.brain_says(plugin_to_core::Message::Hello(hello(Role::Brain)))
+        .await;
+    assert_eq!(run.launcher.end().await.plugin, "brain");
+    run.voice.released().await;
+    let end = End {
+        outcome: Outcome::Cancelled.into(),
+        reason: EndReason::SenderGone.into(),
+        ..End::default()
+    };
+    run.report(&key, action_report::Report::Ended(end)).await;
+    // The answer to a unit that it registers now is behind all that waited.
+    run.voice.say(register(Reach::InBox)).await;
+    check(&mut run.launcher, true).await;
+    let read = run
+        .pieces_before(|told| matches!(told, core_to_plugin::Message::UnitRegistered(_)))
+        .await;
+    assert!(read <= 2, "{read} pieces came after the release");
+}
+
+#[tokio::test]
+async fn a_connection_never_has_more_than_8_mib_to_apply() {
+    let mut run = start_with_an_arm().await;
+    let (one, two) = (run.follow("one").await, run.follow("two").await);
+    for position in 0..6 {
+        run.piece(&one, position).await;
+    }
+    run.piece(&two, 0).await;
+    // An eighth of 1 MiB would fit, were it not for what a piece counts beside its data.
+    run.piece(&two, 1).await;
+    assert_eq!(run.no_room().await, (two.clone(), 1));
+    run.piece(&one, 6).await;
+    assert_eq!(run.no_room().await, (one.clone(), 6));
+
+    // What one output has applied makes room for both, and each hears of it.
+    run.reached(&one, 2).await;
+    let mut told = [run.room().await, run.room().await];
+    told.sort();
+    assert_eq!(told, [(one.clone(), 2), (two.clone(), 0)]);
+    run.piece(&two, 1).await;
+    run.piece(&one, 6).await;
+    run.piece(&one, 7).await;
+    assert_eq!(run.no_room().await, (one.clone(), 7));
+
+    // The end of an output makes room too.
+    let end = End {
+        position: Some(1),
+        ..done()
+    };
+    run.report(&two, action_report::Report::Ended(end)).await;
+    let told = [run.told_of_an_output().await, run.told_of_an_output().await];
+    let room = told.iter().any(|told| {
+        matches!(
+            told,
+            core_to_plugin::Message::OutputReached(reached)
+                if (reached.repeat_key.as_str(), reached.position) == (one.as_str(), 2)
+        )
+    });
+    assert!(room, "{told:?}");
+    run.piece(&one, 7).await;
+    run.piece(&one, 7).await;
+    let core_to_plugin::Message::PieceRefused(refused) = run.told_of_an_output().await else {
+        panic!("expected that the second has the wrong place");
+    };
+    assert_eq!(refused.position, 8);
+}
+
+#[tokio::test]
+async fn an_end_that_an_output_cannot_have_ends_the_connection() {
+    for (outcome, reason) in [
+        (Outcome::Done, EndReason::SenderGone),
+        (Outcome::Failed, EndReason::SenderGone),
+        (Outcome::Cancelled, EndReason::Watchdog),
+        (Outcome::Uncertain, EndReason::Watchdog),
+    ] {
+        let mut run = start_with_an_arm().await;
+        let key = run.follow("one").await;
+        let end = End {
+            outcome: outcome.into(),
+            reason: reason.into(),
+            ..End::default()
+        };
+        run.report(&key, action_report::Report::Ended(end)).await;
+        assert_eq!(run.launcher.end().await.plugin, "voice");
+    }
+}
+
+#[tokio::test]
+async fn the_end_of_an_output_for_another_action_ends_the_connection() {
+    let with = |outcome: Outcome, reason: EndReason, position| End {
+        outcome: outcome.into(),
+        reason: reason.into(),
+        position,
+        ..End::default()
+    };
+    for end in [
+        with(Outcome::Cancelled, EndReason::SenderGone, None),
+        with(Outcome::Failed, EndReason::Watchdog, None),
+        with(Outcome::Done, EndReason::Unspecified, Some(0)),
+    ] {
+        let mut run = start(&routed(0, Reach::InBox)).await;
+        let key = run.sent("one").await;
+        run.report(&key, action_report::Report::Ended(end)).await;
+        assert_eq!(run.launcher.end().await.plugin, "voice");
+    }
 }
 
 #[tokio::test]

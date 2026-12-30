@@ -2,6 +2,8 @@ package receive
 
 import (
 	"errors"
+	"maps"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -58,18 +60,51 @@ type output struct {
 	// next is where the next piece begins.
 	next uint64
 	// whole says that the last piece has come.
-	whole bool
+	whole     bool
+	unapplied unapplied
 }
 
-// CutOff says that the output is cut off, or its action cancelled: it takes no more pieces. It returns
-// nil for one that is not open here.
+func (r *Receiver) cut(reason corev1alpha1.EndReason, why string, which func(*output) bool) []*Cut {
+	var cuts []*Cut
+	for key, o := range r.outputs {
+		if which(o) {
+			delete(r.outputs, key)
+			cuts = append(cuts, key.cut(corev1alpha1.Outcome_OUTCOME_CANCELLED, reason, why))
+		}
+	}
+	return cuts
+}
+
+// CutOff says that the output is cut off: it takes no more pieces. It returns nil for one that is not
+// open here. When its action comes after this, it does not pass.
 func (r *Receiver) CutOff(repeatKey string, sending uint32) *Cut {
 	key := outputKey{repeatKey, sending}
 	if _, ok := r.outputs[key]; !ok {
+		r.cutEarly[key] = struct{}{}
 		return nil
 	}
 	delete(r.outputs, key)
 	return key.cut(corev1alpha1.Outcome_OUTCOME_CANCELLED, corev1alpha1.EndReason_END_REASON_CANCEL, "")
+}
+
+// Cancelled says that the action is cancelled, on the socket that brought it: its output takes no more
+// pieces, and the action does not come any more.
+func (r *Receiver) Cancelled(repeatKey string, sending uint32) {
+	key := outputKey{repeatKey, sending}
+	delete(r.outputs, key)
+	delete(r.cutEarly, key)
+}
+
+// Forget says that the core is done with these keys, for all their sendings.
+func (r *Receiver) Forget(repeatKeys ...string) {
+	maps.DeleteFunc(r.cutEarly, func(key outputKey, _ struct{}) bool { return slices.Contains(repeatKeys, key.repeatKey) })
+}
+
+// Reached says that the connection reported how much of an output is applied.
+func (r *Receiver) Reached(repeatKey string, sending uint32, position uint64) {
+	if o, ok := r.outputs[outputKey{repeatKey, sending}]; ok {
+		o.unapplied.applied(position)
+	}
 }
 
 // Ended says that the connection reported the end of a sending, or that it was not started.
@@ -86,11 +121,12 @@ func (r *Receiver) CheckPiece(take *pluginv1alpha1.TakePiece) (*Piece, *Cut) {
 		return nil, nil
 	}
 	piece := take.GetPiece()
-	if err := o.look(piece); err != nil {
+	if err := o.look(piece, r.unapplied()); err != nil {
 		delete(r.outputs, key)
 		return nil, key.cut(corev1alpha1.Outcome_OUTCOME_FAILED, corev1alpha1.EndReason_END_REASON_INVALID, err.Error())
 	}
 	o.next, o.whole = piece.GetNextPosition(), piece.GetLast()
+	o.unapplied.came(piece)
 	return &Piece{
 		RepeatKey: key.repeatKey, Sending: key.sending,
 		Position: piece.GetPosition(), NextPosition: piece.GetNextPosition(),
@@ -98,7 +134,8 @@ func (r *Receiver) CheckPiece(take *pluginv1alpha1.TakePiece) (*Piece, *Cut) {
 	}, nil
 }
 
-func (o *output) look(piece *corev1alpha1.Piece) error {
+// look returns what is wrong with a piece. unapplied is what the connection has to apply already.
+func (o *output) look(piece *corev1alpha1.Piece, unapplied int) error {
 	begins, ends := piece.GetPosition(), piece.GetNextPosition()
 	switch {
 	case piece == nil:
@@ -107,6 +144,8 @@ func (o *output) look(piece *corev1alpha1.Piece) error {
 		return errors.New("a piece came after the last")
 	case begins != o.next:
 		return errors.New("the piece does not begin where the one before it ended")
+	case unapplied+sizeOf(piece) > mostUnapplied:
+		return errors.New("more was sent than the connection may have to apply")
 	case ends > begins:
 		return checkKindMessage(o.kind, o.piece, piece.GetData())
 	case !piece.GetLast() || ends < begins || len(piece.GetData()) > 0:
