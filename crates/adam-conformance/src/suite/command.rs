@@ -53,6 +53,7 @@ pub fn checks() -> Vec<Check> {
         Check::new("the next sending of a key starts", next_sending),
         Check::new("a cancel stops a command, and only that one", cancel),
         Check::new("a halt stops every command", halt),
+        Check::new("a halt names a command that has not ended", halt_unended),
         Check::new(
             "a halt during a long cut stops the command when it is found again",
             halt_after_cut,
@@ -472,6 +473,28 @@ async fn halt(subject: Subject) -> Outcome {
         is_end(&end, Ended::Cancelled, EndReason::Halt)?;
     }
     Ok(())
+}
+
+/// One command takes no notice of SIGTERM, so it runs on for longer than the answer may take.
+async fn halt_unended(subject: Subject) -> Outcome {
+    let mut bench = Bench::new(subject).await?;
+    let played = bench.connect(Vec::new()).await?;
+    let device = played.device("command")?;
+    let Start { script: wait, .. } = waiting("a");
+    let deaf = script(&format!("trap '' TERM; {wait}"));
+    played.act(played.action(&device, "start", &deaf, "a", 1));
+    there(&bench, "a.up").await?;
+    played.tell_halt(halt_to_plugin::Message::Halt(Halt { epoch: 3 }));
+    let done = played.halt_done(3).await?;
+    let named: Vec<_> = done.unconfirmed.iter().map(|s| &s.repeat_key).collect();
+    ensure(named == ["a"], "it does not name the command that runs")?;
+    ensure(
+        done.unconfirmed.iter().all(|stop| stop.reason.len() <= 200),
+        "a reason has more than 200 bytes",
+    )?;
+    go(&bench, "a")?;
+    let end = ended(played.end_of("a", 1).await?)?;
+    is_end(&end, Ended::Cancelled, EndReason::Halt)
 }
 
 /// The core had written `uncertain` before the halt, and stops the command when the unit is back.

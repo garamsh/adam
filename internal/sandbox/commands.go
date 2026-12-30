@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -318,8 +320,8 @@ func (s *service) cancel(m *pluginv1alpha1.CancelSending) {
 	}()
 }
 
-// halt stops every command of the unit, also one that this process does not know, and says so when the
-// launcher has taken each signal.
+// halt stops every command of the unit, also one that this process does not know. It answers when the
+// launcher has taken each signal, with the commands that have not ended by then.
 func (s *service) halt(epoch uint64) {
 	s.mu.Lock()
 	names := map[sending]struct{}{}
@@ -347,8 +349,29 @@ func (s *service) halt(epoch uint64) {
 			names = nil
 		}
 		s.askAll(names, func(name sending) *launcherv1alpha1.SandboxToLauncher { return stopping(name, stopHalt) })
-		s.haltDone(epoch)
+		reason := "it was told to stop and has not ended"
+		if err != nil {
+			reason = "the launcher does not answer"
+		}
+		s.haltDone(epoch, s.unended(reason)...)
 	}()
+}
+
+// unended names the commands that the core gave this process and that have not ended.
+func (s *service) unended(reason string) []*corev1alpha1.UnconfirmedStop {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	keys := map[string]struct{}{}
+	for name, c := range s.commands {
+		if rank(c.state) < 3 {
+			keys[name.key] = struct{}{}
+		}
+	}
+	unended := make([]*corev1alpha1.UnconfirmedStop, 0, len(keys))
+	for _, key := range slices.Sorted(maps.Keys(keys)) {
+		unended = append(unended, &corev1alpha1.UnconfirmedStop{RepeatKey: key, Reason: reason})
+	}
+	return unended
 }
 
 // release lets go what has not started. What runs goes on.
@@ -380,8 +403,8 @@ func (s *service) stopWaiting(why string) {
 	}
 }
 
-func (s *service) haltDone(epoch uint64) {
-	if err := s.core.HaltDone(epoch); err != nil {
+func (s *service) haltDone(epoch uint64, unconfirmed ...*corev1alpha1.UnconfirmedStop) {
+	if err := s.core.HaltDone(epoch, unconfirmed...); err != nil {
 		s.fail(err)
 	}
 }

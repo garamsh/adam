@@ -39,7 +39,7 @@ type Core interface {
 	Next(ctx context.Context) (*plugin.Event, error)
 	Send(message *pluginv1alpha1.PluginToCore) error
 	Register(unit *pluginv1alpha1.RegisterUnit) error
-	HaltDone(epoch uint64) error
+	HaltDone(epoch uint64, unconfirmed ...*corev1alpha1.UnconfirmedStop) error
 	Kind(name string) *corev1alpha1.KindVersion
 	NowNs() int64
 }
