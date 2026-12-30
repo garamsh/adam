@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 
@@ -36,6 +37,8 @@ const (
 	nextMessageWithin = 50 * time.Millisecond
 	// mostUnconfirmed is the most actions that one HaltDone names.
 	mostUnconfirmed = 64
+	// mostReason is the most bytes of the reason for one of them.
+	mostReason = 200
 )
 
 var (
@@ -252,14 +255,24 @@ func (s *Session) Register(unit *pluginv1alpha1.RegisterUnit) error {
 }
 
 // HaltDone says that every action of the devices has stopped, except for those that are not confirmed
-// to have. Each reason has at most 200 bytes. The core stops a plugin that names an action it was not
-// given.
+// to have. A reason is cut to 200 bytes. The core stops a plugin that names an action it was not given.
 func (s *Session) HaltDone(epoch uint64, unconfirmed ...*corev1alpha1.UnconfirmedStop) error {
-	done := &pluginv1alpha1.HaltDone{Epoch: epoch, Unconfirmed: unconfirmed}
-	if len(unconfirmed) > mostUnconfirmed {
-		done.Unconfirmed, done.MoreUnconfirmed = unconfirmed[:mostUnconfirmed], true
+	done := &pluginv1alpha1.HaltDone{Epoch: epoch, MoreUnconfirmed: len(unconfirmed) > mostUnconfirmed}
+	for _, stop := range unconfirmed[:min(len(unconfirmed), mostUnconfirmed)] {
+		done.Unconfirmed = append(done.Unconfirmed, &corev1alpha1.UnconfirmedStop{RepeatKey: stop.GetRepeatKey(), Reason: cut(stop.GetReason(), mostReason)})
 	}
 	return s.onHaltSocket(&pluginv1alpha1.HaltToCore{Message: &pluginv1alpha1.HaltToCore_HaltDone{HaltDone: done}})
+}
+
+// cut returns at most the first most bytes of text, and no half of a character.
+func cut(text string, most int) string {
+	if len(text) <= most {
+		return text
+	}
+	for most > 0 && !utf8.RuneStart(text[most]) {
+		most--
+	}
+	return text[:most]
 }
 
 // RequestHalt halts the body, where the spec lets this plugin.

@@ -91,6 +91,8 @@ func next[T any](t *testing.T, core *fakeCore) T {
 type heldService struct {
 	updates chan tools.Update
 	calls   chan string
+	// ended is how many calls were broken off.
+	ended atomic.Int32
 }
 
 func (s *heldService) Watch(ctx context.Context, report func(tools.Update)) {
@@ -107,6 +109,7 @@ func (s *heldService) Watch(ctx context.Context, report func(tools.Update)) {
 func (s *heldService) Call(ctx context.Context, call *toolsv1alpha1.Call) *corev1alpha1.End {
 	s.calls <- call.GetTool()
 	<-ctx.Done()
+	s.ended.Add(1)
 	return &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_UNCERTAIN, Message: context.Cause(ctx).Error()}
 }
 
@@ -263,6 +266,37 @@ func TestASendingIsCarriedOutOnce(t *testing.T) {
 	forgotten := next[*pluginv1alpha1.PluginToCore_ActionsForgotten](t, core).ActionsForgotten
 	assert.Equal(t, []string{"a"}, forgotten.GetRepeatKeys())
 	assert.NotNil(t, ask().GetUnknown(), "after it was forgotten")
+}
+
+func TestAHaltBreaksOffACallThatTheCoreLetGoAndDoesNotNameIt(t *testing.T) {
+	core, service := serve(t)
+	arguments, err := proto.Marshal(&toolsv1alpha1.Call{Tool: "echo", Arguments: "{}"})
+	require.NoError(t, err)
+	core.events <- &plugin.Event{Action: &receive.Action{RepeatKey: "a", Sending: 1, Arguments: arguments}}
+	core.events <- &plugin.Event{Action: &receive.Action{RepeatKey: "b", Sending: 1, Arguments: arguments}}
+	<-service.calls
+	<-service.calls
+	core.say(&pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_ForgetActions{
+		ForgetActions: &pluginv1alpha1.ForgetActions{Unit: "notes", RepeatKeys: []string{"a"}},
+	}})
+	next[*pluginv1alpha1.PluginToCore_ActionsForgotten](t, core)
+
+	core.events <- &plugin.Event{Halt: &pluginv1alpha1.Halt{Epoch: 3}}
+	var named []string
+	for range 2 {
+		switch told := (<-core.told).(type) {
+		case *pluginv1alpha1.HaltDone:
+			for _, stop := range told.GetUnconfirmed() {
+				named = append(named, stop.GetRepeatKey())
+			}
+		case *pluginv1alpha1.ActionReport:
+			assert.Equal(t, "b", told.GetRepeatKey())
+		}
+	}
+	assert.Equal(t, []string{"b"}, named)
+	require.Eventually(t, func() bool { return service.ended.Load() == 2 }, 5*time.Second, time.Millisecond, "both were broken off")
+	core.events <- &plugin.Event{Halt: &pluginv1alpha1.Halt{Epoch: 4}}
+	assert.Empty(t, next[*pluginv1alpha1.HaltDone](t, core).GetUnconfirmed())
 }
 
 func TestAReleaseIsAnsweredAndLetsACallRun(t *testing.T) {

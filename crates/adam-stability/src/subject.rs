@@ -71,6 +71,8 @@ const SAY: &str = "say";
 pub struct Events {
     /// The events, in order.
     pub all: Vec<contract::Event>,
+    /// The number after which the events went on, of each place where the core said that some are missing.
+    pub gaps: Vec<u64>,
 }
 
 impl Events {
@@ -259,7 +261,12 @@ mod tests {
         };
         let all = ["start", "read", "write", "say"].map(sent).to_vec();
 
-        let kept = Events { all }.sent_with_an_intent().unwrap();
+        let kept = Events {
+            all,
+            ..Events::default()
+        }
+        .sent_with_an_intent()
+        .unwrap();
 
         let with_one = ["start", "write", "say"].map(|name| (name.to_owned(), 1));
         assert_eq!(kept, with_one);

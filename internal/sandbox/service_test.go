@@ -95,6 +95,8 @@ type launcher struct {
 	holds bool
 	// deaf has the commands take no notice of a signal.
 	deaf bool
+	// silent is the request that gets no answer: "" for none, "signal", or "all".
+	silent string
 }
 
 func (l *launcher) turn(up bool) {
@@ -148,8 +150,13 @@ func (l *launcher) Wait(ctx context.Context) error {
 	return l.until(ctx, func() bool { return l.up })
 }
 
-func (l *launcher) Ask(_ context.Context, r *launcherv1alpha1.SandboxToLauncher) (*launcherv1alpha1.LauncherToSandbox, error) {
+func (l *launcher) Ask(ctx context.Context, r *launcherv1alpha1.SandboxToLauncher) (*launcherv1alpha1.LauncherToSandbox, error) {
 	l.mu.Lock()
+	if l.silent == "all" || l.silent == "signal" && r.GetSignalBox() != nil {
+		l.mu.Unlock()
+		<-ctx.Done()
+		return nil, sandbox.ErrAway
+	}
 	if !l.up {
 		l.mu.Unlock()
 		return nil, sandbox.ErrAway
@@ -252,6 +259,12 @@ func (l *launcher) finish(name string) {
 	if up {
 		l.watcher.BoxChanged(state)
 	}
+}
+
+func (l *launcher) silence(what string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.silent = what
 }
 
 func (l *launcher) requests() []string {
@@ -366,6 +379,27 @@ func (b *bench) halted(epoch uint64) []string {
 		return true
 	}, patience, time.Millisecond, "a HaltDone")
 	return named
+}
+
+// why is the reason that a halt gave for an action.
+func (b *bench) why(epoch uint64, key string) string {
+	b.core.mu.Lock()
+	defer b.core.mu.Unlock()
+	for _, done := range b.core.halts {
+		for _, stop := range done.GetUnconfirmed() {
+			if done.GetEpoch() == epoch && stop.GetRepeatKey() == key {
+				return stop.GetReason()
+			}
+		}
+	}
+	return ""
+}
+
+// forgot reports whether the core was told that keys are forgotten.
+func (b *bench) forgot() bool {
+	b.core.mu.Lock()
+	defer b.core.mu.Unlock()
+	return slices.ContainsFunc(b.core.mail, func(m *pluginv1alpha1.PluginToCore) bool { return m.GetActionsForgotten() != nil })
 }
 
 func (b *bench) running(key string) {
@@ -522,6 +556,7 @@ func TestService_AHaltNamesWhatHasNotEnded(t *testing.T) {
 	b.running("b")
 	b.core.events <- &plugin.Event{Halt: &pluginv1alpha1.Halt{Epoch: 5}}
 	assert.Equal(t, []string{"a", "b"}, b.halted(5))
+	assert.Equal(t, "it was told to stop and has not ended", b.why(5, "a"))
 
 	b.launcher.finish("a.1")
 	b.last("a")
@@ -531,6 +566,39 @@ func TestService_AHaltNamesWhatHasNotEnded(t *testing.T) {
 
 	b.core.events <- &plugin.Event{Release: &pluginv1alpha1.Release{Epoch: 7}}
 	assert.Empty(t, b.halted(7), "a release lets a command run")
+}
+
+func TestService_AHaltIsAnsweredWhileTheLauncherIsSilent(t *testing.T) {
+	for _, what := range []string{"signal", "all"} {
+		t.Run(what, func(t *testing.T) {
+			b := newBench(t)
+			b.registered(1)
+			b.start("a")
+			b.running("a")
+			b.launcher.silence(what)
+			began := time.Now()
+			b.core.events <- &plugin.Event{Halt: &pluginv1alpha1.Halt{Epoch: 5}}
+			assert.Equal(t, []string{"a"}, b.halted(5))
+			assert.Less(t, time.Since(began), 3*time.Second, "the core ends a plugin that takes longer")
+			assert.Equal(t, "the launcher has not said that it was told to stop", b.why(5, "a"))
+
+			b.launcher.silence("")
+			b.core.events <- &plugin.Event{Halt: &pluginv1alpha1.Halt{Epoch: 6}}
+			assert.Empty(t, b.halted(6), "the signal reaches it now")
+		})
+	}
+}
+
+func TestService_AReleaseIsAnsweredWhileTheLauncherIsSilent(t *testing.T) {
+	b := newBench(t, func(l *launcher) { l.holds = true })
+	b.registered(1)
+	b.start("a")
+	require.Eventually(t, func() bool { return slices.Contains(b.launcher.requests(), "open a.1") }, patience, time.Millisecond)
+	b.launcher.silence("all")
+	began := time.Now()
+	b.core.events <- &plugin.Event{Release: &pluginv1alpha1.Release{Epoch: 5}}
+	b.halted(5)
+	assert.Less(t, time.Since(began), 3*time.Second)
 }
 
 func TestService_ACancelOfWhatIsNotKnownDoesNothing(t *testing.T) {
@@ -630,7 +698,7 @@ func TestService_ALongActionOnFilesHoldsUpNeitherAHaltNorACommand(t *testing.T) 
 	b.cancel("cancelled")
 	began := time.Now()
 	b.core.events <- &plugin.Event{Halt: &pluginv1alpha1.Halt{Epoch: 5}}
-	b.halted(5)
+	assert.Equal(t, []string{"read", "slow"}, b.halted(5), "they have begun and have not ended")
 	assert.Less(t, time.Since(began), time.Second)
 	assert.Empty(t, b.reports("read"), "the control: it still reads")
 	assert.Equal(t, corev1alpha1.EndReason_END_REASON_CANCEL, b.last("cancelled").GetReason())
@@ -639,4 +707,25 @@ func TestService_ALongActionOnFilesHoldsUpNeitherAHaltNorACommand(t *testing.T) 
 	assert.Equal(t, corev1alpha1.EndReason_END_REASON_KIND, b.last("slow").GetReason())
 	assert.NoFileExists(t, b.work+"/cancelled")
 	assert.NoFileExists(t, b.work+"/halted")
+
+	b.core.events <- &plugin.Event{Halt: &pluginv1alpha1.Halt{Epoch: 6}}
+	assert.Empty(t, b.halted(6), "all of it has ended")
+}
+
+func TestService_AHaltNamesNoActionThatTheCoreLetGo(t *testing.T) {
+	b := newBench(t)
+	b.registered(1)
+	big, err := os.Create(b.work + "/big")
+	require.NoError(t, err)
+	require.NoError(t, errors.Join(big.Truncate(6<<30), big.Close()))
+	b.act("files", "read", "read", &filesv1alpha1.Read{Path: "big", MaxBytes: 1})
+	b.start("a")
+	b.running("a")
+	b.core.events <- &plugin.Event{Halt: &pluginv1alpha1.Halt{Epoch: 5}}
+	require.Equal(t, []string{"read"}, b.halted(5))
+	b.tell(&pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_ForgetActions{ForgetActions: &pluginv1alpha1.ForgetActions{Unit: "desk", RepeatKeys: []string{"read"}}}})
+	require.Eventually(t, b.forgot, patience, time.Millisecond)
+	b.core.events <- &plugin.Event{Halt: &pluginv1alpha1.Halt{Epoch: 6}}
+	assert.Empty(t, b.halted(6))
+	assert.Empty(t, b.reports("read"), "the control: it still reads")
 }

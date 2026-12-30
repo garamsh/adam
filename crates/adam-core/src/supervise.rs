@@ -260,6 +260,11 @@ impl Plugin {
         }
     }
 
+    /// Whether a Halt or a Release that was sent to it has no answer yet.
+    pub fn owes_halt_done(&self) -> bool {
+        matches!(&self.state, State::Running { halt: Some(_), .. })
+    }
+
     /// The plugin said that it told its devices to stop for this epoch. An answer to the newest
     /// ends the wait; one to an older that is waited for gives the newer ones their own time.
     pub fn halt_done(&mut self, epoch: u64, now_ns: i64) {

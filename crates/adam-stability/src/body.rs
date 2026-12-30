@@ -456,7 +456,10 @@ impl Subject for Body {
                 }
                 // The core tells of the gap that it leaves when it cannot know that none was lost, as
                 // after a stop at the first event. The stream goes on after it.
-                Some(Message::Expired(_)) => {}
+                Some(Message::Expired(gap)) => {
+                    println!("events are missing, and go on after {}", gap.after);
+                    events.gaps.push(gap.after);
+                }
                 None => return Err("an empty event".into()),
             }
         }

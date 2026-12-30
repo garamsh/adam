@@ -32,6 +32,11 @@ pub(super) fn sendable(report: Report) -> Report {
     }
 }
 
+/// Whether it says that nobody knows what became of the sending.
+pub(super) fn is_uncertain(report: &Report) -> bool {
+    matches!(report, Report::Ended(end) if end.outcome() == Outcome::Uncertain)
+}
+
 /// The end of a sending of which nobody knows what became.
 pub(super) fn uncertain(message: &str) -> Report {
     Report::Ended(end(

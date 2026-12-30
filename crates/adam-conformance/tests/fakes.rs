@@ -406,6 +406,10 @@ fn the_core_suite_notices_a_broken_core() {
             "an action not confirmed to have stopped is named until it ends",
         ),
         (
+            "lists-only-the-named",
+            "a halt names what nobody has said of whether it runs",
+        ),
+        (
             "takes-any-unconfirmed",
             "an answer to a halt that names no action of its own ends the plugin",
         ),

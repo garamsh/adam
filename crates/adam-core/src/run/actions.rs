@@ -31,9 +31,11 @@ const MOST_VALID_MS: u32 = 600_000;
 const ANSWER_WITHIN_NS: i64 = 30_000_000_000;
 /// Longer arguments or details are left out of an event.
 const MOST_IN_EVENT: usize = 64 * 1024;
-/// Most actions of one `HaltDone`, and the longest reason of one.
+/// Most actions that one `HaltDone` or the status names, and the longest reason of one.
 const MOST_UNCONFIRMED: usize = 64;
 const MOST_REASON: usize = 200;
+/// Why the core lists an action by itself.
+const UNANSWERED: &str = "its connection has not said whether it still runs";
 const BEYOND: &str = "its end is not where its output can be";
 
 /// A unit whose connection has been asked about its open actions.
@@ -55,7 +57,7 @@ pub(super) struct Actions {
     output_to: BTreeMap<RepeatKey, u64>,
     /// The outputs that flow and have not ended.
     pub(super) outputs: BTreeMap<RepeatKey, Output>,
-    /// The actions a connection could not confirm to have stopped, with its reason.
+    /// The actions that nobody confirmed to have stopped, with why.
     unconfirmed: BTreeMap<RepeatKey, String>,
     more_unconfirmed: bool,
 }
@@ -80,11 +82,13 @@ impl Actions {
         let listed = self
             .unconfirmed
             .iter()
+            .take(MOST_UNCONFIRMED)
             .map(|(key, reason)| UnconfirmedStop {
                 repeat_key: key.as_str().to_owned(),
                 reason: reason.clone(),
             });
-        (listed.collect(), self.more_unconfirmed)
+        let more = self.more_unconfirmed || self.unconfirmed.len() > MOST_UNCONFIRMED;
+        (listed.collect(), more)
     }
 
     /// A new halt or a resume: what was not listed is not known of any more.
@@ -396,12 +400,22 @@ impl Core {
         }
         let keys = forgotten.repeat_keys.iter();
         let keys: Vec<RepeatKey> = keys.filter_map(|key| RepeatKey::parse(key).ok()).collect();
+        if let Some(slot) = self.plugins.get_mut(connection)
+            && slot.watch.owes_halt_done()
+        {
+            let its_own = |key: &&RepeatKey| {
+                let unit = self.journal.letting_go(key).ok().flatten();
+                unit.is_some_and(|unit| unit == forgotten.unit)
+            };
+            slot.let_go.extend(keys.iter().filter(its_own).cloned());
+        }
         // What is not noted is told again.
         if let Err(error) = self.journal.forgotten(&forgotten.unit, &keys) {
             crate::log::line(format_args!(
                 "what `{connection}` forgot is not on the disk: {error}"
             ));
         }
+        self.prune_unconfirmed();
     }
 
     /// The sending that `connection` may speak of.
@@ -684,9 +698,17 @@ impl Core {
             return self.give_up_on(plugin, "its answer to a halt is not one");
         }
         for stop in done.unconfirmed {
-            // One of a unit that it has not registered again yet is still its own.
+            // One of a unit that it has not registered again yet is still its own, and one that it
+            // is being told to let go of was.
             let known = RepeatKey::parse(&stop.repeat_key).ok().and_then(|key| {
-                let (unit, _) = self.journal.of_key(&key).ok().flatten()?;
+                let slot = self.plugins.get(plugin);
+                if slot.is_some_and(|slot| slot.let_go.contains(&key)) {
+                    return Some(key);
+                }
+                let unit = match self.journal.of_key(&key).ok()? {
+                    Some((unit, _)) => unit,
+                    None => self.journal.letting_go(&key).ok()??,
+                };
                 (!self.units.held_by_another(plugin, &unit)).then_some(key)
             });
             let Some(key) = known else {
@@ -699,7 +721,35 @@ impl Core {
         self.halt_changed();
     }
 
-    /// Takes from the list what has ended since.
+    /// While the body is halted: puts on the list what may still run on units whose connection is not
+    /// there to answer for it, or has not said yet what became of it. Whether there was any.
+    pub(super) fn list_unanswered(&mut self) -> bool {
+        if self.halted.is_none() {
+            return false;
+        }
+        let unanswered = match self.journal.unanswered() {
+            Ok(unanswered) => unanswered,
+            Err(error) => {
+                crate::log::line(format_args!("the open actions cannot be read: {error}"));
+                return false;
+            }
+        };
+        let listed = self.actions.unconfirmed.len();
+        for (unit, key) in unanswered {
+            // The core answers for its own device.
+            let answered = unit == devices::HOST
+                || self.registry.is_registered(&unit) && !self.actions.asking.contains_key(&unit);
+            if !answered {
+                self.actions
+                    .unconfirmed
+                    .entry(key)
+                    .or_insert_with(|| UNANSWERED.to_owned());
+            }
+        }
+        self.actions.unconfirmed.len() > listed
+    }
+
+    /// Takes from the list what has ended since, and what the core let go of.
     fn prune_unconfirmed(&mut self) {
         let listed = self.actions.unconfirmed.len();
         let journal = &mut self.journal;
@@ -737,5 +787,27 @@ impl Core {
             end.detail.clear();
         }
         self.happened(brain, Data::ActionLearned(learned));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_status_names_as_many_as_it_may_and_says_that_there_are_more() {
+        let mut actions = Actions::default();
+        let key = |number: usize| RepeatKey::parse(&format!("key-{number:03}")).unwrap();
+        for number in 0..MOST_UNCONFIRMED {
+            actions.unconfirmed.insert(key(number), String::new());
+        }
+        let (named, more) = actions.unconfirmed();
+        assert_eq!((named.len(), more), (MOST_UNCONFIRMED, false));
+
+        actions
+            .unconfirmed
+            .insert(key(MOST_UNCONFIRMED), String::new());
+        let (named, more) = actions.unconfirmed();
+        assert_eq!((named.len(), more), (MOST_UNCONFIRMED, true));
     }
 }

@@ -1896,11 +1896,14 @@ func (x *Release) GetHandedOver() bool {
 // Plugin, on the halt socket, for a Halt or a Release, within its 3 s. It lists the actions that it
 // could not confirm to have stopped by then: of a unit that is out of reach, or whose stop is not
 // over. An empty list with `more_unconfirmed` false promises that every action it was given for
-// those devices has stopped. The core counts a listed action as stopped only when its end comes,
-// and stops what runs on a unit that was out of reach when the unit is back (CancelSending). A key
-// of an action that the plugin was not given breaks the contract. After a hand over an output that
-// flowed and is not confirmed keeps its device from the next brain until its end comes. Any other
-// action does not.
+// those devices has stopped. So it also lists one that is no lasting work and has begun and not
+// ended, such as a write of a file, and one whose end is `uncertain`, while that may still run. The
+// core counts a listed action as stopped only when its end comes, and stops what runs on a unit that
+// was out of reach when the unit is back (CancelSending). A key of an action that the plugin was not
+// given breaks the contract. One that it is being told to forget (ForgetActions) does
+// not, nor does one that it said to have forgotten after this Halt was sent. After a hand over an
+// output that flowed and is not confirmed keeps its device from the next brain until its end comes.
+// Any other action does not.
 type HaltDone struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Of the Halt or Release.

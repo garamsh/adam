@@ -449,7 +449,7 @@ func (x *Piece) GetLast() bool {
 	return false
 }
 
-// An action that a plugin could not confirm to have stopped for a halt (HaltDone, HaltState).
+// An action that is not confirmed to have stopped for a halt (HaltDone, HaltState).
 type UnconfirmedStop struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The action.

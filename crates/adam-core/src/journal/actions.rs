@@ -335,6 +335,17 @@ impl Action {
         self.phase == OPEN || self.ask_again
     }
 
+    /// Whether it may still run: no end is known, or nobody could tell what became of it.
+    fn may_run(&self) -> bool {
+        use EndReason as R;
+        self.open_to_answers()
+            || self.end.as_ref().is_some_and(|end| {
+                // The first two were asked about since. A thing that lost its memory started anew.
+                end.outcome() == Outcome::Uncertain
+                    && !matches!(end.reason(), R::NoAnswer | R::AwayTooLong | R::MemoryLost)
+            })
+    }
+
     fn due_stop(&self) -> Option<Stop> {
         (self.stop != NO_STOP && self.open_to_answers()).then(|| Stop {
             unit: self.unit.clone(),
@@ -740,10 +751,31 @@ impl Journal {
         Ok(Action::find(&tx, key)?.map(|action| (action.unit, action.sending)))
     }
 
-    /// Whether an answer can still change what is known of an action: it may still run.
+    /// Whether an action may still run, as far as is known. One that was let go of is not known.
     pub fn may_run(&mut self, key: &RepeatKey) -> Result<bool, JournalError> {
         let tx = self.db.transaction()?;
-        Ok(Action::find(&tx, key)?.is_some_and(|action| action.open_to_answers()))
+        Ok(Action::find(&tx, key)?.is_some_and(|action| action.may_run()))
+    }
+
+    /// The unit and the key of every action that an answer can still change.
+    pub fn unanswered(&mut self) -> Result<Vec<(String, RepeatKey)>, JournalError> {
+        let tx = self.db.transaction()?;
+        let actions = Action::select(&tx, "phase = ?1 OR ask_again", [OPEN])?;
+        let named = actions.into_iter().map(|action| (action.unit, action.key));
+        Ok(named.collect())
+    }
+
+    /// The unit whose connection has yet to say that it let go of a key.
+    pub fn letting_go(&mut self, key: &RepeatKey) -> Result<Option<String>, JournalError> {
+        let tx = self.db.transaction()?;
+        let unit = tx
+            .query_row(
+                "SELECT unit FROM forget WHERE key = ?1",
+                [key.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(unit)
     }
 
     /// How many actions are open on the device of this name.

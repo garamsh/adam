@@ -39,6 +39,7 @@ impl Core {
                 let (told, ended) = watch::channel(String::new());
                 slot.session = Some(session);
                 slot.halt_refused = false;
+                slot.let_go.clear();
                 slot.host_told = Some(told);
                 Ok(Attached { main, halt, ended })
             }

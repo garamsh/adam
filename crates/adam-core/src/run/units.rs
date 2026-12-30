@@ -431,6 +431,9 @@ impl Core {
         let limit = self.registry.away_limit_ns(connection);
         let due = self.now().saturating_add(limit);
         self.actions.unit_gone(unit, due);
+        if self.list_unanswered() {
+            self.halt_changed();
+        }
     }
 
     /// Tells the readers of the body what a unit is now, with why when it is not registered.

@@ -325,7 +325,7 @@ impl Follower {
 
     async fn end(&mut self, key: &Key, report: Report) {
         self.watched.remove(key);
-        self.shared.over(key);
+        self.shared.over(key, report::is_uncertain(&report));
         if self.reported.insert(key.clone()) {
             self.shared.report(key, report).await;
         }

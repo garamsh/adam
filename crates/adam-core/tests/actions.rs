@@ -31,7 +31,7 @@ use body::{Body, Launcher, Plug, hello};
 use bytes::Bytes;
 use hyper_util::rt::TokioIo;
 use prost::Message;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::net::UnixStream;
 use tonic::transport::{Endpoint, Uri};
 use voice_unit::{check, command_kind, register, routed};
@@ -1029,6 +1029,35 @@ async fn a_halt_stops_what_runs_and_names_what_no_plugin_confirmed() {
 }
 
 #[tokio::test]
+async fn a_core_that_starts_again_halted_names_what_nobody_has_answered_for() {
+    let mut run = start(&routed(0, Reach::InBox)).await;
+    let key = run.sent("one").await;
+    let request = halt_to_core::Message::RequestHalt(RequestHalt {
+        reason: "stop".to_owned(),
+    });
+    run.voice.say_on_halt(request).await;
+    run.voice.halted().await;
+    // The plugin hears of the halt before the readers of the events do.
+    let halted = |data: &Data| matches!(data, Data::Halt(halt) if halt.halted);
+    while !run.events().iter().any(halted) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let before = run.events().len();
+    run.restart().await;
+    let named = run
+        .events()
+        .into_iter()
+        .skip(before)
+        .find_map(|data| match data {
+            Data::Halt(halt) => Some(halt.unconfirmed),
+            _ => None,
+        })
+        .unwrap();
+    let keys: Vec<_> = named.into_iter().map(|stop| stop.repeat_key).collect();
+    assert_eq!(keys, [key]);
+}
+
+#[tokio::test]
 async fn a_plugin_that_names_an_action_that_is_not_its_own_is_ended() {
     let mut run = start(&routed(0, Reach::InBox)).await;
     let request = halt_to_core::Message::RequestHalt(RequestHalt {
@@ -1145,4 +1174,91 @@ async fn what_a_brain_that_died_had_sent_and_has_not_started_is_released() {
         .await;
     run.report(&key, action_report::Report::NotStarted(NotStarted {}))
         .await;
+}
+
+/// How soon a plugin is answered while the other one hangs, which takes at least 8 s to be seen.
+const AT_ONCE: Duration = Duration::from_secs(1);
+
+/// How soon a plugin that hangs is ended.
+const HANGS: Duration = Duration::from_secs(10);
+
+#[tokio::test]
+async fn a_brain_that_hangs_holds_up_no_connection_whose_devices_go_neutral() {
+    let mut run = start_with_an_arm().await;
+    run.follow("one").await;
+    // The brain reads nothing and answers no ping from here on.
+    let hung = Instant::now();
+    for number in 0..3 {
+        let plugin_to_core::Message::RegisterUnit(mut other) = register(Reach::InBox) else {
+            panic!("not a registration");
+        };
+        other.unit = "voice.other".to_owned();
+        other.devices[0].name = "voice.other.command".to_owned();
+        let asked = Instant::now();
+        run.voice
+            .say(plugin_to_core::Message::RegisterUnit(other))
+            .await;
+        check(&mut run.launcher, true).await;
+        while !matches!(
+            run.voice.told().await,
+            core_to_plugin::Message::UnitRegistered(_)
+        ) {}
+        let took = asked.elapsed();
+        assert!(took < AT_ONCE, "registration {number} took {took:?}");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    let end = loop {
+        tokio::select! {
+            end = run.launcher.end() => break end,
+            // It answers the pings.
+            _ = run.voice.told_at_any_time() => {}
+        }
+    };
+    assert_eq!(end.plugin, "brain");
+    assert!(hung.elapsed() <= HANGS);
+    let release = run.voice.released().await;
+    assert!(release.device_numbers.contains(&run.number));
+    assert!(release.epoch > run.epoch);
+}
+
+#[tokio::test]
+async fn a_connection_that_hangs_holds_up_no_brain_and_its_devices_are_gone() {
+    let mut run = start(&with_host()).await;
+    // The connection reads nothing and answers no ping from here on.
+    let hung = Instant::now();
+    for number in 0..3 {
+        let say = run.say(&format!("hello-{number}"), "hello");
+        let key = say.repeat_key.clone();
+        let asked = Instant::now();
+        run.brain_says(plugin_to_core::Message::SendAction(say))
+            .await;
+        let accepted = run.brain.told().await;
+        assert!(matches!(
+            accepted,
+            core_to_plugin::Message::ActionAccepted(_)
+        ));
+        run.end_of(&key).await;
+        let took = asked.elapsed();
+        assert!(took < AT_ONCE, "text {number} took {took:?}");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    let mut left = None;
+    let end = loop {
+        tokio::select! {
+            end = run.launcher.end() => break end,
+            told = run.brain.told_at_any_time() => left = Some(told),
+        }
+    };
+    assert_eq!(end.plugin, "voice");
+    assert!(hung.elapsed() <= HANGS);
+    let left = match left {
+        Some(left) => left,
+        None => run.brain.told().await,
+    };
+    let core_to_plugin::Message::DeviceList(list) = left else {
+        panic!("expected the devices: {left:?}");
+    };
+    assert!(list.devices.iter().all(|device| device.unit == "host"));
+    let command = run.command("late");
+    assert_eq!(run.refused(command).await, Refusal::Gone);
 }
