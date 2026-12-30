@@ -13,7 +13,7 @@ pub mod brain;
 pub mod computer;
 pub mod core;
 pub mod files;
-mod forgetful;
+pub(crate) mod forgetful;
 pub mod launcher;
 mod mend;
 pub mod microphone;
@@ -109,7 +109,7 @@ impl FakePlugin {
 
     fn kinds(self) -> &'static [&'static str] {
         match self {
-            Self::Brain => &["text", "command", "files", "tools"],
+            Self::Brain => &["text", "command", "files", "tools", "speaker"],
             Self::Computer => &["command", "files"],
             Self::Microphone => &["microphone"],
             Self::Speaker => &["speaker"],

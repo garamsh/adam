@@ -336,8 +336,8 @@ impl Core {
         self.ask(request, Vec::new());
     }
 
-    /// Runs what a new spec says: the plugins that it changed or left out are ended, and those
-    /// it wants are started.
+    /// Runs what a new spec says: the plugins that it changed or left out are ended, those it wants
+    /// are started, and the connections that it leads to another brain are handed over.
     fn apply(&mut self, spec: spec::Read) {
         let left_out: Vec<String> = self
             .plugins
@@ -374,6 +374,7 @@ impl Core {
                 }
             }
         }
+        self.hand_over(&spec.routes);
         self.units.set_routes(spec.routes.clone());
         self.registry.reconfigure(spec.routes, spec.kinds);
         self.registry
@@ -830,6 +831,9 @@ impl Core {
         match message {
             Some(halt_to_core::Message::HaltDone(done)) => {
                 slot.watch.halt_done(done.epoch, now);
+                if self.registry.stopped(name, done.epoch) {
+                    self.send_devices();
+                }
                 if Some(done.epoch) == self.halted {
                     self.unconfirmed_stops(name, done);
                 }

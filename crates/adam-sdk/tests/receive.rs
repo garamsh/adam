@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use adam_contract::core::v1alpha1::{ActionContent, End, EndReason, Outcome, Piece};
 use adam_contract::kind::Package;
-use adam_contract::plugin::v1alpha1::{Act, Envelope, TakePiece, action_report::Report};
+use adam_contract::plugin::v1alpha1::{Act, Envelope, Release, TakePiece, action_report::Report};
 use adam_sdk::receive::{Cut, Receiver};
 use prost::Message;
 use prost_reflect::{DynamicMessage, Value};
@@ -114,10 +114,10 @@ fn decide(case: Case, packages: &[Arc<Package>]) -> Result<String, Box<dyn Error
         }),
     };
     let mut receiver = Receiver::new("run");
-    receiver.release(&[1], case.released_early);
+    receiver.release(&release(1, case.released_early));
     receiver.add(1, "desk.device", Arc::clone(package), 5);
     receiver.halt(case.halted);
-    receiver.release(&[1], case.released);
+    receiver.release(&release(1, case.released));
     let report = match receiver.check(&act, 1000) {
         Ok(_) => return Ok("taken".to_owned()),
         Err(report) => report,
@@ -184,6 +184,14 @@ struct Step {
     #[serde(default)]
     last: bool,
     want: String,
+}
+
+fn release(number: u64, epoch: u64) -> Release {
+    Release {
+        device_numbers: vec![number],
+        epoch,
+        handed_over: false,
+    }
 }
 
 fn follow() -> String {
@@ -308,7 +316,11 @@ fn does(receiver: &mut Receiver, step: &Step, arm: &Package) -> Result<String, B
             "taken".to_owned()
         }
         "cut off" => name_of_cuts(&receiver.cut_off(&key(), step.sending)),
-        "release" => name_of_cuts(&receiver.release(&[step.device_number], step.epoch)),
+        "release" => name_of_cuts(&receiver.release(&release(step.device_number, step.epoch))),
+        "hand over" => name_of_cuts(&receiver.release(&Release {
+            handed_over: true,
+            ..release(step.device_number, step.epoch)
+        })),
         "halt" => name_of_cuts(&receiver.halt(step.epoch)),
         "cancel" => {
             receiver.cancelled(&key(), step.sending);

@@ -654,6 +654,19 @@ async fn launch(
     }
 }
 
+/// A caller of the Body contract, once a core serves it in this folder.
+pub async fn host_of(body: &Path) -> Result<BodyServiceClient<Channel>, Failure> {
+    let path = body.join("body.sock");
+    connect(&path).await?;
+    let channel = Endpoint::try_from("http://body")?
+        .connect_with_connector(tower::service_fn(move |_: Uri| {
+            let path = path.clone();
+            async move { Ok::<_, std::io::Error>(TokioIo::new(UnixStream::connect(path).await?)) }
+        }))
+        .await?;
+    Ok(BodyServiceClient::new(channel))
+}
+
 impl Place {
     /// A core without a spec.
     pub async fn bare(subject: Subject) -> Result<Self, Failure> {
@@ -756,18 +769,7 @@ impl Place {
 
     /// A caller of the Body contract.
     pub async fn host(&self) -> Result<BodyServiceClient<Channel>, Failure> {
-        let path = self.folder.body().join("body.sock");
-        connect(&path).await?;
-        let channel =
-            Endpoint::try_from("http://body")?
-                .connect_with_connector(tower::service_fn(move |_: Uri| {
-                    let path: PathBuf = path.clone();
-                    async move {
-                        Ok::<_, std::io::Error>(TokioIo::new(UnixStream::connect(path).await?))
-                    }
-                }))
-                .await?;
-        Ok(BodyServiceClient::new(channel))
+        host_of(&self.folder.body()).await
     }
 
     /// A brain, a connection and the route between them.

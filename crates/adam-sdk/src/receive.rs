@@ -7,7 +7,7 @@ use std::sync::Arc;
 use adam_contract::core::v1alpha1::{self as core, ActionContent, End, EndReason, Outcome};
 use adam_contract::kind::{FieldRule, Package};
 use adam_contract::plugin::v1alpha1::{
-    Act, ActionReport, NotStarted, TakePiece, action_report::Report,
+    Act, ActionReport, NotStarted, Release, TakePiece, action_report::Report,
 };
 use adam_contract::unknown::unknown_in;
 use bytes::Bytes;
@@ -146,10 +146,11 @@ impl Receiver {
             .collect()
     }
 
-    /// The holder of these devices is gone. Returns its outputs whose last piece had not come, which
-    /// have to stop.
-    pub fn release(&mut self, numbers: &[u64], epoch: u64) -> Vec<Cut> {
-        for number in numbers {
+    /// The holder of these devices is gone or another. Returns its outputs that have to stop: all of them
+    /// when another brain has the devices now, and else those whose last piece had not come.
+    pub fn release(&mut self, release: &Release) -> Vec<Cut> {
+        let epoch = release.epoch;
+        for number in &release.device_numbers {
             let released = match self.devices.get_mut(number) {
                 Some(device) => &mut device.released,
                 None => self.released.entry(*number).or_default(),
@@ -157,7 +158,9 @@ impl Receiver {
             *released = epoch.max(*released);
         }
         self.cut(EndReason::SenderGone, "who sent it is gone", |output| {
-            !output.whole && output.epoch < epoch && numbers.contains(&output.device_number)
+            (release.handed_over || !output.whole)
+                && output.epoch < epoch
+                && release.device_numbers.contains(&output.device_number)
         })
     }
 

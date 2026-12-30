@@ -51,10 +51,11 @@ pub fn read(
 const LATER: &str = "belongs to a later version";
 
 /// Most plugins and connections of the host of a spec, routes (one for each of them and one for what
-/// the host says), kinds of its own, and secrets of one box.
+/// the host says), kinds of its own, seats, and secrets of one box.
 const MAX_PLUGINS: usize = 64;
 const MAX_ROUTES: usize = MAX_PLUGINS + 1;
 const MAX_KINDS: usize = 64;
+const MAX_SEATS: usize = 64;
 const MAX_SECRETS: usize = 64;
 
 /// The field that has more than a spec may have. It is looked at before all else, which takes
@@ -76,6 +77,7 @@ fn too_many(spec: &Spec) -> Option<String> {
         ),
         ("routes", spec.routes.len(), MAX_ROUTES),
         ("kinds", spec.kinds.len(), MAX_KINDS),
+        ("seats", spec.seats.len(), MAX_SEATS),
         ("the secrets of a box", secrets.unwrap_or(0), MAX_SECRETS),
     ]
     .into_iter()
@@ -138,14 +140,34 @@ impl Look<'_> {
             let new = roles.insert(held.name.as_str(), false).is_none();
             self.must(new, &format!("{field}.name"), "is there twice");
         }
+        let mut seats = BTreeSet::new();
+        for (at, seat) in spec.seats.iter().enumerate() {
+            let field = format!("seats[{at}]");
+            self.must(
+                is_name(&seat.name),
+                &format!("{field}.name"),
+                "is not a name",
+            );
+            let new = seats.insert(seat.name.as_str());
+            self.must(new, &format!("{field}.name"), "is there twice");
+            let known = roles.get(seat.brain.as_str()) == Some(&true);
+            self.must(known, &format!("{field}.brain"), "is no brain");
+        }
         let mut routed = BTreeSet::new();
         for (at, route) in spec.routes.iter().enumerate() {
             let field = format!("routes[{at}]");
             let from = route.connection.as_str();
             let known = from == "host" || roles.get(from) == Some(&false);
             self.must(known, &format!("{field}.connection"), "is no connection");
-            let known = roles.get(route.brain.as_str()) == Some(&true);
-            self.must(known, &format!("{field}.brain"), "is no brain");
+            if route.seat.is_empty() {
+                let known = roles.get(route.brain.as_str()) == Some(&true);
+                self.must(known, &format!("{field}.brain"), "is no brain");
+            } else {
+                let known = seats.contains(route.seat.as_str());
+                self.must(known, &format!("{field}.seat"), "is no seat");
+                let alone = route.brain.is_empty();
+                self.must(alone, &format!("{field}.brain"), "is named beside a seat");
+            }
             self.must(routed.insert(from), &field, "is a second route");
             self.must(
                 route.checkers.is_empty(),

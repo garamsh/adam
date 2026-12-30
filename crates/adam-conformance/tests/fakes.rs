@@ -252,6 +252,10 @@ fn the_speaker_suite_notices_a_broken_speaker() {
             "a play whose brain is gone ends where it is",
         ),
         (
+            "outlives-its-brain",
+            "every play ends where it is when the speaker goes to another brain",
+        ),
+        (
             "takes-any-sound",
             "a piece with another number of samples ends the play",
         ),
@@ -532,6 +536,34 @@ fn the_core_suite_notices_a_broken_core() {
         (
             "halts-for-anyone",
             "a host halts by its own call and not by a device",
+        ),
+        (
+            "hands-over-without-a-release",
+            "a seat goes to another brain, and what flowed from it is cut off",
+        ),
+        (
+            "restarts-at-a-hand-over",
+            "a seat goes to another brain, and what flowed from it is cut off",
+        ),
+        (
+            "restarts-at-a-hand-over",
+            "a seat takes a connection of the host with it, which stays attached",
+        ),
+        (
+            "opens-before-the-release",
+            "a brain gets a device only when the one before it was let go",
+        ),
+        (
+            "hands-over-as-a-loss",
+            "a sound that had come whole is cut off when its seat goes",
+        ),
+        (
+            "tells-state-before-the-list",
+            "a brain that gets a seat hears the state of its devices",
+        ),
+        (
+            "forgets-state-at-a-hand-over",
+            "a brain that gets a seat hears the state of its devices",
         ),
     ] {
         CORE.notices(fault, check);

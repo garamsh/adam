@@ -47,7 +47,7 @@ An action has two parts.
 | content | device name, type, arguments, the observation it was decided from | never. It is what a checker sees and what is approved. The core reads only the device name and the action type |
 | envelope | run id, device number, epoch, how long it is valid, a key that makes a repeat harmless | written anew by the core when it releases an approved action |
 
-- An epoch is raised for all devices by a halt, and for the devices of a brain that is gone. What was sent before and has not started does not start.
+- An epoch is raised for all devices by a halt, for the devices of a brain that is gone, and for those that go to another brain. What was sent before and has not started does not start.
 - The answer is accepted, `held` or refused, then progress, then one end: done (with what was really applied), failed, cancelled, expired, `gone` or `uncertain`.
 - The content travels as the exact bytes the brain made, so what a checker sees and what is sent are the same.
 - **A repeat key names one action for good**, also in the folders of a computer. It begins with a prefix the core gives the brain: random, made with the brain's empty state and kept as long as that state. So a body with a new state, or a second body on the same computer, never meets a folder an older one left under the same key. The prefix is on the core's disk before a brain hears it. The one exception is a body's disk that was copied, or set back to an older state: it gives the same keys out again, and a new command can meet an old folder. Whoever does that starts the body with an empty state.
@@ -92,7 +92,7 @@ Speech and the moves of an arm flow out as sound flows in. **Such an output is o
 
 ### Routes and checkers
 
-The body's spec says which connection's devices go to which brain, and which checkers stand between, in order. Most routes have none: a click in a [contained](#lasting-actions) computer goes straight through.
+The body's spec says which connection's devices go to which brain, by its name or by its [seat](plugins.md#seats), and which checkers stand between, in order. Most routes have none: a click in a [contained](#lasting-actions) computer goes straight through.
 
 - **No way around.** A plugin's box holds only [what the launcher put there](boxes.md#what-a-plugins-box-holds). It has no network and no path to another plugin. A brain names only a device; the core sends the action to the checker first. A checker sees the exact bytes of the content and answers with a verdict: allow, deny or ask. It cannot change them, and the core forwards the content it held. Only the host above the body changes routes, never a brain or a plugin.
 - **A checker covers a unit, unless the spec names single devices.** One computer has many hands: a rule on its pointer alone is passed by typing a command. What must hold whatever the hand is belongs at the box's [door](boxes.md), whose gateway gives no write token without a yes. A phone or a robot has no door.

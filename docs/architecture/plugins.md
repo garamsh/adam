@@ -155,7 +155,7 @@ The body has one folder on its machine, and [no box holds it](#the-bodys-folder)
 
 ### Brains
 
-- Exactly one brain holds each device at a time. Others watch, and send `propose` to the holder. The holder, or the host above the body, may `hand over`, only to a brain that is on that route. A `hand over` ends the approvals that name the old holder.
+- Exactly one brain holds each device at a time. Others watch, and send `propose` to the holder. The holder may `hand over`, only to a brain that is on that route, and the host above the body [by the spec](#seats). A hand over ends the approvals that name the old holder.
 - An action that the kind marks as needing no hold, such as `recall` or reading a file, a watching brain may send too.
 - A brain that calls a model API holds [that API's key](boxes.md#the-key-of-a-model-api), and so has no tool of its own that runs commands or reads files.
 - Give a brain's door model hosts only. Any other host in it is a hand that no checker sees.
@@ -163,6 +163,25 @@ The body has one folder on its machine, and [no box holds it](#the-bodys-folder)
 - How the brain for LLM APIs works is in [its own document](brain.md).
 - A brain that says nothing is normal, and the body never waits for it.
 - A brain outside the computer has no hands but the ones it is given through the core.
+
+### Seats
+
+A body has seats, as it has senses. Each is a part that a brain plays, such as `fast` for live sound and `deep` for thought and tools.
+
+- **The spec names the seats and says which brain has each.** One brain may have both, or two brains one each. A [route](core.md#routes-and-checkers) leads to a seat or to a brain by its name. The core knows no seat by its name, and a brain is not told its seat: it sees the devices that it is given.
+- A brain says which kinds and versions it can use. A device of its seat that it cannot use is not given to it, and nobody else gets it.
+- **What is particular to one model stays in that brain's plugin.** The contract is not cut down to what all models share: one that hears and speaks at once has a `microphone` and a `speaker`, and one that works in turns has `host.text`.
+
+**A changed spec that gives a seat to another brain is a hand over.** The connections of the seat go on running, and those that a [host attached](body-contract.md#attaching-a-device) stay attached.
+
+| | Rule |
+|---|---|
+| Stop | The devices keep their numbers and get a new epoch. The connection is told on its halt socket. Every [output that flows](core.md#an-output-that-flows) is cut off, also one whose last piece has come, and the brain before hears its position. What has not started does not start |
+| Go on | The other brain sees the devices at once, and after them the last value of their state streams. They are reachable for it when the connection has said that they stopped |
+| What runs | A command goes on, as after the death of a brain. Its output and its end go to the brain that sent it, and that one may cancel it |
+
+- A connection of which more changed than the brain starts again, as before.
+- The texts of the host, `host.text`, go over with their route. Inputs that the brain before has kept stay with it.
 
 ### Engines that act by themselves
 
@@ -200,6 +219,7 @@ MICA's languages are in [its document](https://github.com/garamsh/mica/blob/dev/
 - [ADR 0001](adr/0001-one-body-is-one-process-with-a-core-in-rust.md): languages.
 - [ADR 0002](adr/0002-a-plugin-is-a-process-speaking-protobuf-over-a-unix-socket.md): process and transport.
 - [ADR 0003](adr/0003-one-brain-holds-a-device.md): holding, `propose`, `hand over`, rights and limits.
+- [ADR 0023](adr/0023-a-route-leads-to-a-seat-and-the-spec-hands-it-to-another-brain.md): seats, and how the spec hands them over.
 - [ADR 0005](adr/0005-a-checker-stands-on-a-route-and-no-check-is-required-of-every-action.md): checkers.
 - The launcher confines each plugin because, trusted only for being started by the body, one plugin could read another's state or use its model route.
 - [ADR 0007](adr/0007-an-engine-that-acts-by-itself-runs-behind-a-brain-plugin-outside-every-route.md): engines that act by themselves.

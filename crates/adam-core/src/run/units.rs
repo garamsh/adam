@@ -13,7 +13,7 @@ use adam_contract::plugin::v1alpha1::{
 use rustix::fs::{FlockOperation, flock};
 
 use super::{Core, to_plugin};
-use crate::devices::Connection;
+use crate::devices::{Connection, Released};
 use crate::queue::Class;
 
 /// A registration that waits for the launcher's word.
@@ -101,13 +101,17 @@ impl Units {
         self.routes = routes;
     }
 
-    /// Whether the routes of a new spec say another thing of this connection.
+    /// Whether the routes of a new spec say another thing of this connection, but for its brain:
+    /// another one gets it by a hand over.
     pub(super) fn route_changes(
         &self,
         connection: &str,
         routes: &BTreeMap<String, Connection>,
     ) -> bool {
-        self.routes.get(connection) != routes.get(connection)
+        match (self.routes.get(connection), routes.get(connection)) {
+            (Some(was), Some(is)) => !was.is_same_for_another_brain(is),
+            (was, is) => was.is_some() != is.is_some(),
+        }
     }
 
     /// Whether the unit is this connection's.
@@ -379,9 +383,27 @@ impl Core {
         if slot.wanted.role != Role::Brain || !slot.brain.take_started() {
             return;
         }
-        let Some((epoch, released)) = self.registry.release(plugin) else {
-            return;
-        };
+        if let Some(released) = self.registry.release(plugin) {
+            self.tell_released(released, false);
+            self.send_devices();
+        }
+    }
+
+    /// Gives the connections that a new spec leads to another brain to that one. They go on running.
+    /// What the brain before had flowing out is cut off by them, and it hears of each end.
+    pub(super) fn hand_over(&mut self, routes: &BTreeMap<String, Connection>) {
+        let mut connections = BTreeSet::new();
+        for (name, was) in &self.units.routes {
+            if routes.get(name).is_some_and(|is| is.brain != was.brain) {
+                connections.insert(name.clone());
+            }
+        }
+        if let Some(released) = self.registry.hand_over(&connections) {
+            self.tell_released(released, true);
+        }
+    }
+
+    fn tell_released(&mut self, (epoch, released): Released, handed_over: bool) {
         let now = self.now();
         for (connection, device_numbers) in released {
             let Some(slot) = self.plugins.get_mut(&connection) else {
@@ -393,6 +415,7 @@ impl Core {
                 let release = Release {
                     device_numbers,
                     epoch,
+                    handed_over,
                 };
                 session.halt(&HaltToPlugin {
                     message: Some(halt_to_plugin::Message::Release(release)),
@@ -401,7 +424,6 @@ impl Core {
             }
         }
         self.take_old_pieces_back();
-        self.send_devices();
     }
 
     /// From now on the unit's actions wait for it only as long as after a loss.

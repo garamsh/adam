@@ -11,6 +11,7 @@ use bytes::{Bytes, BytesMut};
 use std::collections::BTreeSet;
 
 use super::session::Session;
+use super::streams::key_of;
 use super::{Core, to_plugin};
 use crate::journal::actions::Ending;
 use crate::journal::brains;
@@ -65,13 +66,22 @@ fn action_end(ending: Ending) -> core_to_plugin::Message {
 impl Core {
     /// Tells a plugin that is a brain something, after all that it was told before.
     pub(super) fn tell_brain(&self, name: &str, message: core_to_plugin::Message) {
+        // A device has no number 0: nothing takes these back.
+        self.tell_as(Class::Ordered(0), name, message);
+    }
+
+    /// As [`Core::tell_brain`], and before all events and outputs that were not written yet.
+    fn tell_first(&self, name: &str, message: core_to_plugin::Message) {
+        self.tell_as(Class::Fence, name, message);
+    }
+
+    fn tell_as(&self, class: Class, name: &str, message: core_to_plugin::Message) {
         if let Some(session) = self
             .plugins
             .get(name)
             .and_then(|slot| slot.session.as_ref())
         {
-            // A device has no number 0: nothing takes these back.
-            session.send(Class::Ordered(0), to_plugin(message));
+            session.send(class, to_plugin(message));
         }
     }
 
@@ -148,7 +158,7 @@ impl Core {
             name,
             core_to_plugin::Message::BodyState(BodyState { halted }),
         );
-        self.tell_brain(
+        self.tell_first(
             name,
             core_to_plugin::Message::DeviceList(DeviceList { devices }),
         );
@@ -161,10 +171,11 @@ impl Core {
         for ending in kept.ends {
             self.tell_brain(name, action_end(ending));
         }
-        self.tell_brain(name, core_to_plugin::Message::CaughtUp(CaughtUp {}));
+        self.tell_first(name, core_to_plugin::Message::CaughtUp(CaughtUp {}));
     }
 
-    /// Sends each brain its devices, where they changed.
+    /// Sends each brain its devices, where they changed, with the last events of the state streams of
+    /// those that are new to it.
     pub(super) fn send_devices(&mut self) {
         for name in self.started_brains() {
             let Some(slot) = self.plugins.get_mut(&name) else {
@@ -174,9 +185,22 @@ impl Core {
             if devices == slot.brain.devices {
                 continue;
             }
+            let had: BTreeSet<u64> = slot.brain.devices.iter().map(|held| held.number).collect();
             slot.brain.devices = devices.clone();
+            let new = devices.iter().map(|device| device.number);
+            let new = new.filter(|number| !had.contains(number)).collect();
             let list = DeviceList { devices };
-            self.tell_brain(&name, core_to_plugin::Message::DeviceList(list));
+            self.tell_first(&name, core_to_plugin::Message::DeviceList(list));
+            for event in self.latest_of(&new) {
+                if let Some(session) = self.caught_up_session(&name) {
+                    // After the list, and a newer event of the stream takes the place of this one.
+                    let class = Class::State(key_of(&event));
+                    session.send(
+                        class,
+                        to_plugin(core_to_plugin::Message::StreamEvent(event)),
+                    );
+                }
+            }
         }
     }
 

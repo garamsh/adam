@@ -11,7 +11,7 @@ The fakes of the contracts in `proto/`, as one program for every language and as
 | `fake body --dir <folder>` | the core and the launcher in one process. The Body contract is served on `<folder>/body.sock` |
 | `fake core --dir <folder>` | the core alone. It looks for a launcher at `<folder>/launcher.sock` |
 | `fake launcher --dir <folder>` | the launcher alone. `--key <name>=<descriptor>` gives it a key |
-| `fake plugin brain` | does each line of a text as a step: `run`, `read`, `write`, `call`, `say`. With the setting `model_url` it asks a model there for them |
+| `fake plugin brain` | does each line of a text as a step: `run`, `read`, `write`, `call`, `play`, `say`. With the setting `model_url` it asks a model there for them |
 | `fake plugin computer` | `command` and `files` on the folder of the setting `folder` |
 | `fake plugin speaker` | plays `play` in real time, and writes what is heard to the file of the setting `heard` |
 | `fake plugin microphone` | hears the file of the setting `sound` once, from its registration on, and silence after it |

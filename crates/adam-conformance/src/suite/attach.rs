@@ -13,13 +13,14 @@ use adam_contract::core::v1alpha1::{
 use adam_contract::kind::Package;
 use adam_contract::microphone::v1alpha1::{Format as Hears, Sound as Heard, Values as Microphone};
 use adam_contract::plugin::v1alpha1::{
-    CancelAction, DeviceOffer, HaltToCore, OpenSending, PluginToCore, Reach, Reached, RequestHalt,
-    Role, SendPiece, StreamPiece, TakePiece, action_report::Report,
-    core_to_plugin::Message as FromCore, halt_to_core, halt_to_plugin,
+    CancelAction, DeviceOffer, HaltToCore, Hello, OpenSending, PluginToCore, Reach, Reached,
+    RegisterUnit, RequestHalt, Role, SendAction, SendPiece, StreamPiece, TakePiece,
+    action_report::Report, core_to_plugin::Message as FromCore, halt_to_core, halt_to_plugin,
     plugin_to_core::Message as ToCore,
 };
 use adam_contract::speaker::v1alpha1::{Format, Play, Sound, Values as Speaker};
 use adam_sdk::attach::{Attached, Ending, attach};
+use adam_sdk::session::{CONTRACT, Session};
 use prost::Message;
 use tokio_stream::StreamExt as _;
 use tonic::{Code, Status};
@@ -28,8 +29,8 @@ use crate::suite::body::{ARM, BRAIN, Mind, Place, Side};
 use crate::suite::core::{arm, is};
 use crate::suite::{Check, Failure, Outcome, Subject, ensure};
 
-const CALL: &str = "call";
-const SPEAKER: &str = "call.speaker";
+pub(super) const CALL: &str = "call";
+pub(super) const SPEAKER: &str = "call.speaker";
 const MICROPHONE: &str = "call.microphone";
 const MARK: &str = "the-mark-of-the-call";
 /// Longer than the 10 s in which the two calls have to come.
@@ -95,8 +96,8 @@ fn spec(place: &Place) -> Result<Spec, Failure> {
 }
 
 /// An attachment, and where it is told why it is over.
-struct Held {
-    side: Side,
+pub(super) struct Held {
+    pub(super) side: Side,
     over: Ending,
 }
 
@@ -110,7 +111,7 @@ impl Held {
     }
 
     /// Attaches the two devices, and gives what the core asks.
-    async fn registered(place: &Place) -> Result<(Self, Vec<OpenSending>), Failure> {
+    pub(super) async fn registered(place: &Place) -> Result<(Self, Vec<OpenSending>), Failure> {
         let held = Self::new(place, CALL).await?;
         let kinds = place.kinds.values().cloned().collect();
         held.side.greet(Role::Connection, kinds).await?;
@@ -119,6 +120,31 @@ impl Held {
         answer.map_err(|refusal| Failure(format!("the unit was refused: {refusal:?}")))?;
         let asked = held.side.asked().await?;
         Ok((held, asked))
+    }
+
+    /// As [`Held::registered`], with the session of the SDK in place of messages by hand.
+    pub(super) async fn session(place: &Place) -> Result<Session, Failure> {
+        let (main, halts) = (place.host().await?, place.host().await?);
+        let Attached { main, halt, .. } = attach(main, halts, CALL)?;
+        let packages = Package::common()?;
+        let hello = Hello {
+            contract: CONTRACT.to_owned(),
+            program: "adam-conformance".to_owned(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            role: Role::Connection.into(),
+            kinds: packages.iter().map(|p| p.version.clone()).collect(),
+            features: Vec::new(),
+        };
+        let session = Session::open(main, halt, hello, packages).await?;
+        session
+            .register(RegisterUnit {
+                unit: CALL.to_owned(),
+                devices: devices(place),
+                reach: Reach::Elsewhere.into(),
+                ..RegisterUnit::default()
+            })
+            .await?;
+        Ok(session)
     }
 
     async fn over(self) -> Result<Status, Failure> {
@@ -184,11 +210,7 @@ impl Playing {
         let mind = place.mind().await?;
         let speaker = mind.device(SPEAKER).await?;
         let key = mind.key("a");
-        let play = Play {
-            format: Some(FORMAT),
-        };
-        mind.sends(mind.action_of(&speaker, &key, "play", &play))
-            .await?;
+        mind.sends(play(&mind, &speaker, &key)).await?;
         let act = held.side.act().await?.envelope.unwrap_or_default();
         ensure(act.repeat_key == key, "another action came")?;
         Ok(Self {
@@ -201,16 +223,7 @@ impl Playing {
     }
 
     async fn piece(&self, from: u64, to: u64, last: bool) -> Outcome {
-        let samples = vec![7; usize::try_from(to - from)? * 2];
-        let sound = Sound {
-            samples: samples.into(),
-        };
-        let piece = Piece {
-            position: from,
-            next_position: to,
-            data: sound.encode_to_vec().into(),
-            last,
-        };
+        let piece = piece(from, to, last)?;
         self.mind.side.tell(ToCore::SendPiece(SendPiece {
             repeat_key: self.key.clone(),
             piece: Some(piece.clone()),
@@ -260,7 +273,29 @@ impl Playing {
     }
 }
 
-fn at(outcome: Ended, reason: EndReason, position: u64) -> End {
+/// Opens a sound on the speaker.
+pub(super) fn play(mind: &Mind, speaker: &Device, key: &str) -> SendAction {
+    let play = Play {
+        format: Some(FORMAT),
+    };
+    mind.action_of(speaker, key, "play", &play)
+}
+
+/// A piece of that sound.
+pub(super) fn piece(from: u64, to: u64, last: bool) -> Result<Piece, Failure> {
+    let samples = vec![7; usize::try_from(to - from)? * 2];
+    let sound = Sound {
+        samples: samples.into(),
+    };
+    Ok(Piece {
+        position: from,
+        next_position: to,
+        data: sound.encode_to_vec().into(),
+        last,
+    })
+}
+
+pub(super) fn at(outcome: Ended, reason: EndReason, position: u64) -> End {
     End {
         outcome: outcome.into(),
         reason: reason.into(),

@@ -53,8 +53,8 @@ type Event struct {
 	// Halt says that the body is halted. The plugin stops what its kind says and calls HaltDone. A Cut
 	// for each output that flows came before.
 	Halt *pluginv1alpha1.Halt
-	// Release says that the holder of these devices is gone. Answered by HaltDone too. A Cut for each
-	// of its outputs that has to stop came before.
+	// Release says that the holder of these devices is gone or another. Answered by HaltDone too. A
+	// Cut for each of its outputs that has to stop came before.
 	Release *pluginv1alpha1.Release
 	// Action is an action that passed the receiver's check.
 	Action *receive.Action
@@ -343,7 +343,7 @@ func (s *Session) onHalt(message *pluginv1alpha1.HaltToPlugin) *Event {
 		return nil
 	}
 	if release := message.GetRelease(); release != nil {
-		s.readyAfter(s.receiver.Release(release.GetDeviceNumbers(), release.GetEpoch()), &Event{Release: release})
+		s.readyAfter(s.receiver.Release(release), &Event{Release: release})
 		return nil
 	}
 	if cutOff := message.GetCutOff(); cutOff != nil {

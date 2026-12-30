@@ -120,7 +120,9 @@ func (s *flowStep) does(t *testing.T, r *receive.Receiver, arm *kind.Package) st
 	case "cut off":
 		return cuts(r.CutOff("k-1", s.Sending))
 	case "release":
-		return cuts(r.Release([]uint64{s.DeviceNumber}, s.Epoch)...)
+		return cuts(r.Release(&pluginv1alpha1.Release{DeviceNumbers: []uint64{s.DeviceNumber}, Epoch: s.Epoch})...)
+	case "hand over":
+		return cuts(r.Release(&pluginv1alpha1.Release{DeviceNumbers: []uint64{s.DeviceNumber}, Epoch: s.Epoch, HandedOver: true})...)
 	case "halt":
 		return cuts(r.Halt(s.Epoch)...)
 	case "cancel":

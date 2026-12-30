@@ -3,7 +3,7 @@
 //!
 //! Nothing here is on the disk. A number lives as long as the run at most.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use adam_contract::core::v1alpha1::{ActionContent, Device, DeviceLimits, Identity, KindVersion};
 use adam_contract::kind::DeliveryClass;
@@ -42,6 +42,17 @@ pub struct Connection {
     /// Where its actions have their effect, when the spec says it.
     pub reach: Option<Reach>,
 }
+
+impl Connection {
+    /// Whether the other says the same but for the brain, so that the connection need not start
+    /// again.
+    pub fn is_same_for_another_brain(&self, other: &Self) -> bool {
+        self.away_limit_ms == other.away_limit_ms && self.reach == other.reach
+    }
+}
+
+/// Devices that got a new epoch: the epoch, and the numbers that each connection has.
+pub type Released = (u64, BTreeMap<String, Vec<u64>>);
 
 /// A registration that holds.
 #[derive(Debug, PartialEq, Eq)]
@@ -138,12 +149,6 @@ struct Unit {
     away_since_ns: Option<i64>,
 }
 
-impl Unit {
-    fn reachable(&self) -> bool {
-        self.reached && self.answered
-    }
-}
-
 /// The devices of one run.
 pub struct Registry {
     /// The brain that holds `host.text`, the device's number and its epoch.
@@ -151,6 +156,9 @@ pub struct Registry {
     connections: BTreeMap<String, Connection>,
     kinds: Vec<Package>,
     units: BTreeMap<String, Unit>,
+    /// The connections that went to another brain and have not said that they stopped what the brain
+    /// before had, with the epoch of the hand over. Their units are not reachable until then.
+    stopping: BTreeMap<String, u64>,
     next_number: u64,
     next_registration: u64,
     epoch: u64,
@@ -164,21 +172,30 @@ impl Registry {
             connections,
             kinds,
             units: BTreeMap::new(),
+            stopping: BTreeMap::new(),
             next_number: 1,
             next_registration: 1,
             epoch: 1,
         }
     }
 
-    /// Gives `host.text` to the brain that the spec routes `host` to. Another holder gets another
-    /// number, and the one of before is dead.
+    /// Gives `host.text` to the brain that the spec routes `host` to. Another holder gets it with a
+    /// new epoch, as in [`Registry::hand_over`]. Nothing has to stop first: a text is over at once.
     pub fn set_host(&mut self, brain: Option<&str>) {
-        if self.host.as_ref().map(|(holder, ..)| holder.as_str()) == brain {
+        let had = self.host.as_ref();
+        if had.map(|(holder, ..)| holder.as_str()) == brain {
             return;
         }
+        let number = had.map(|&(_, number, _)| number);
         self.host = brain.map(|brain| {
-            let number = self.next_number;
-            self.next_number += 1;
+            if number.is_some() {
+                self.epoch += 1;
+            }
+            let number = number.unwrap_or_else(|| {
+                let number = self.next_number;
+                self.next_number += 1;
+                number
+            });
             (brain.to_owned(), number, self.epoch)
         });
     }
@@ -418,6 +435,7 @@ impl Registry {
 
     /// The connection ended: all its numbers are dead. Returns its units.
     pub fn lost(&mut self, connection: &str) -> Vec<String> {
+        self.stopping.remove(connection);
         self.take(|unit| unit.connection == connection)
     }
 
@@ -481,29 +499,61 @@ impl Registry {
     /// The holder of these devices is gone: they get a new epoch, so that what it sent and has not
     /// started does not start. Returns the epoch and the numbers each connection has, or nothing
     /// when the brain holds no device.
-    pub fn release(&mut self, brain: &str) -> Option<(u64, BTreeMap<String, Vec<u64>>)> {
+    pub fn release(&mut self, brain: &str) -> Option<Released> {
         let own = self
             .host
             .as_ref()
             .is_some_and(|(holder, ..)| holder == brain);
-        let next = self.epoch + 1;
+        let routed = self.connections.iter();
+        let routed = routed.filter(|(_, connection)| connection.brain == brain);
+        let names = routed.map(|(name, _)| name.clone()).collect();
+        let released = self.raise(&names);
+        if released.is_empty() && !own {
+            return None;
+        }
+        self.epoch += 1;
+        if own && let Some((.., epoch)) = &mut self.host {
+            *epoch = self.epoch;
+        }
+        Some((self.epoch, released))
+    }
+
+    /// These connections go to another brain. Their devices get a new epoch and keep their numbers,
+    /// and are not reachable until [`Registry::stopped`]. Returns what [`Registry::release`] does.
+    pub fn hand_over(&mut self, connections: &BTreeSet<String>) -> Option<Released> {
+        let released = self.raise(connections);
+        if released.is_empty() {
+            return None;
+        }
+        self.epoch += 1;
+        for connection in released.keys() {
+            self.stopping.insert(connection.clone(), self.epoch);
+        }
+        Some((self.epoch, released))
+    }
+
+    /// Gives the units of these connections the epoch after the present one. The caller takes it.
+    fn raise(&mut self, connections: &BTreeSet<String>) -> BTreeMap<String, Vec<u64>> {
         let mut released: BTreeMap<String, Vec<u64>> = BTreeMap::new();
         for unit in self.units.values_mut() {
-            let routed = self.connections.get(&unit.connection);
-            if routed.is_some_and(|connection| connection.brain == brain) {
-                unit.epoch = next;
+            if connections.contains(&unit.connection) {
+                unit.epoch = self.epoch + 1;
                 let numbers = released.entry(unit.connection.clone()).or_default();
                 numbers.extend(unit.devices.iter().map(|held| held.number));
             }
         }
-        if released.is_empty() && !own {
-            return None;
+        released
+    }
+
+    /// The connection said that its devices stopped for this epoch. Says whether that opens units
+    /// that were handed over.
+    pub fn stopped(&mut self, connection: &str, epoch: u64) -> bool {
+        let waits = self.stopping.get(connection);
+        let over = waits.is_some_and(|&handed| epoch >= handed);
+        if over {
+            self.stopping.remove(connection);
         }
-        self.epoch = next;
-        if own && let Some((.., epoch)) = &mut self.host {
-            *epoch = next;
-        }
-        Some((next, released))
+        over
     }
 
     /// The epoch the last raise gave every device.
@@ -602,8 +652,12 @@ impl Registry {
             more_lasting: held.offer.more_lasting.clone(),
             seen_on: held.offer.seen_on.clone(),
             epoch: unit.epoch,
-            reachable: unit.reachable(),
+            reachable: self.reachable(unit),
         }
+    }
+
+    fn reachable(&self, unit: &Unit) -> bool {
+        unit.reached && unit.answered && !self.stopping.contains_key(&unit.connection)
     }
 
     fn routed(&self, connection: &str, brain: &str) -> bool {
@@ -656,8 +710,9 @@ impl Registry {
         if epoch != unit.epoch {
             return Err(deny(Refusal::OldEpoch, "the device's epoch is another"));
         }
-        if !unit.reachable() {
-            return Err(deny(Refusal::Away, "the unit is away or still asked"));
+        if !self.reachable(unit) {
+            let reason = "the unit is away, still asked or being handed over";
+            return Err(deny(Refusal::Away, reason));
         }
         if open(&held.offer.name) >= limits_of(&held.offer).max_open_actions {
             return Err(deny(

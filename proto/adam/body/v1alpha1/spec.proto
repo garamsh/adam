@@ -10,8 +10,8 @@ import "google/protobuf/struct.proto";
 // What a body is made of. Fields marked "refused" belong to a later version: a spec that sets one is
 // refused with its name. So is a spec with a field the core does not know, at any depth. It names
 // keys and never holds one. It has at most 64 plugins and connections of the host together, 65 routes
-// (one for each of them and one for what the host says) and 64 kinds of its own, and a box at most 64
-// secrets.
+// (one for each of them and one for what the host says), 64 seats and 64 kinds of its own, and a box
+// at most 64 secrets.
 message Spec {
   // The agent's name, for logs and events. `[a-z0-9-]`.
   string name = 1;
@@ -31,6 +31,18 @@ message Spec {
   // Connections whose devices the host holds, such as the speaker and the microphone of a call. No
   // program runs for one.
   repeated HostConnection host_connections = 8;
+  // The seats that routes lead to.
+  repeated Seat seats = 9;
+}
+
+// A part that a brain plays in the body, such as `fast` for live sound and `deep` for thought and
+// tools. Routes lead to it, so the connections of a seat go to another brain with one change. One
+// brain may have several seats, and a seat may be without a route. The core knows none by its name.
+message Seat {
+  // `[a-z0-9-]`, once in a spec.
+  string name = 1;
+  // Name of the brain that has it.
+  string brain = 2;
 }
 
 // One plugin.
@@ -102,12 +114,19 @@ message HostConnection {
   adam.plugin.v1alpha1.Reach reach = 4;
 }
 
-// The way between a connection and a brain.
+// The way between a connection and a brain, which it names itself or by its seat.
+//
+// A new spec may lead a connection to another brain. This is a hand over: the connection goes on
+// running, and one that the host holds stays attached. Its devices get a new epoch and are released
+// (adam.plugin.v1alpha1.Release), so what the brain before had flowing out is cut off, and that brain
+// is told each end with its position. The other brain gets the devices under the same numbers, and
+// they are not reachable for it until the connection has answered the release.
+// What the host says goes over in the same way, with nothing to stop first.
 message Route {
-  // Name of the connection, a plugin or one of the host. `host` for what the host says, which goes to the only brain without a
-  // route.
+  // Name of the connection, a plugin or one of the host. `host` for what the host says, which goes to
+  // the only brain without a route.
   string connection = 1;
-  // Name of the brain.
+  // Name of the brain. Empty where `seat` is given: a route has exactly one of the two.
   string brain = 2;
   // Refused: the checkers on it, in order.
   repeated string checkers = 3;
@@ -115,6 +134,8 @@ message Route {
   bool approval = 4;
   // For `host`: the sources whose texts may be an instruction, such as `person`.
   repeated string trusted_sources = 5;
+  // Name of the seat whose brain it goes to.
+  string seat = 6;
 }
 
 // The package of a kind.
