@@ -76,23 +76,24 @@ async fn as_host(folder: &Path, connection: &str, log: PathBuf) -> Result<()> {
     let socket = folder.join("body.sock");
     tokio::select! {
         kept = held.keep(log) => Ok(kept?),
-        ended = stay(&socket, connection, &held) => ended,
+        () = stay(&socket, connection, &held) => Ok(()),
     }
 }
 
-async fn stay(socket: &Path, connection: &str, held: &Held) -> Result<()> {
+/// Whatever ends an attachment, the arm needs one who holds it, so this goes on for ever.
+async fn stay(socket: &Path, connection: &str, held: &Held) {
     loop {
-        match body(socket).await {
-            Ok(body) => serve(body, connection, held).await?,
-            Err(error) => eprintln!("no core: {error}"),
+        if let Err(error) = serve(socket, connection, held).await {
+            eprintln!("the arm is on its own: {error}");
         }
         tokio::time::sleep(AGAIN).await;
     }
 }
 
 /// Serves until the core is lost.
-async fn serve(body: BodyServiceClient<Channel>, connection: &str, held: &Held) -> Result<()> {
-    let attached = attach(body.clone(), body, connection)?;
+async fn serve(socket: &Path, connection: &str, held: &Held) -> Result<()> {
+    // A connection for each, so that a halt waits behind nothing.
+    let attached = attach(body(socket).await?, body(socket).await?, connection)?;
     let session = Session::open(attached.main, attached.halt, host::hello()?, [package()?]).await;
     let served = match session {
         Ok(session) => host::serve(session, connection, held).await,
@@ -101,8 +102,7 @@ async fn serve(body: BodyServiceClient<Channel>, connection: &str, held: &Held) 
     match served {
         // The status of the attachment says why.
         Err(ArmError::Session(SessionError::CoreLost)) => {
-            eprintln!("the core is lost: {}", attached.over.reason().await);
-            Ok(())
+            Err(attached.over.reason().await.to_string().into())
         }
         served => Ok(served?),
     }
