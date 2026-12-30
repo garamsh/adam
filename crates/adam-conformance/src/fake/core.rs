@@ -112,6 +112,7 @@ pub const FAULTS: &[&str] = &[
     "passes-after-a-cut",
     "needs-no-lock",
     "opens-before-the-release",
+    "opens-while-it-flows",
     "restarts-at-a-hand-over",
     "reuses-numbers",
     "sends-while-asking",
@@ -130,6 +131,7 @@ pub const FAULTS: &[&str] = &[
     "takes-said-reach",
     "takes-wrong-name",
     "tells-state-before-the-list",
+    "tells-of-room-first",
     "trusts-every-stream",
     "trusts-every-text",
     "waits-for-every-answer",
@@ -251,6 +253,8 @@ struct Core {
     units: BTreeMap<String, UnitRun>,
     /// The connections that another brain got and that have not answered the release of this epoch.
     handed: BTreeMap<String, u64>,
+    /// The outputs of a brain before that may still flow, with the number of their device.
+    unstopped: BTreeMap<String, u64>,
     /// Since when a unit with actions that may run is out of reach.
     away: BTreeMap<String, Instant>,
     host_text: Device,
@@ -425,6 +429,7 @@ impl Core {
             outputs: HashMap::new(),
             latest: BTreeMap::new(),
             handed: BTreeMap::new(),
+            unstopped: BTreeMap::new(),
         })
     }
 
@@ -1179,6 +1184,7 @@ impl Core {
                 let handed = self.handed.get(name);
                 if handed.is_some_and(|&epoch| done.epoch >= epoch) {
                     self.handed.remove(name);
+                    self.keep_unstopped(name, &done);
                     self.tell_devices();
                 }
                 // The list counts for the halt that is in force.
@@ -1353,7 +1359,7 @@ impl Core {
         for unit in self.units.values() {
             if self.brain_of(&unit.plugin).as_deref() == Some(brain) {
                 devices.extend(unit.devices.iter().cloned().map(|device| Device {
-                    reachable: unit.reachable && unit.ready && !self.is_handed(unit),
+                    reachable: unit.reachable && unit.ready && !self.is_handed(unit, device.number),
                     ..device
                 }));
             }
@@ -1362,8 +1368,8 @@ impl Core {
         DeviceList { devices }
     }
 
-    fn is_handed(&self, unit: &UnitRun) -> bool {
-        self.handed.contains_key(&unit.plugin)
+    fn is_handed(&self, unit: &UnitRun, number: u64) -> bool {
+        self.handed.contains_key(&unit.plugin) || self.unstopped.values().any(|of| *of == number)
     }
 
     fn tell_devices(&self) {
@@ -1876,7 +1882,8 @@ impl Core {
             return refuse(Refusal::OldEpoch, "the epoch is over");
         }
         let asked = |unit: &UnitRun| !unit.ready && !self.faults.has("sends-while-asking");
-        if unit.is_some_and(|unit| !unit.reachable || asked(unit) || self.is_handed(unit)) {
+        let handed = |unit: &UnitRun| self.is_handed(unit, device.number);
+        if unit.is_some_and(|unit| !unit.reachable || asked(unit) || handed(unit)) {
             return refuse(Refusal::Away, "the unit is away or still asked");
         }
         let Ok(content) = ActionContent::decode(send.content.clone()) else {

@@ -3,8 +3,8 @@
 
 use adam_contract::core::v1alpha1::{Device, End, Outcome, Piece};
 use adam_contract::plugin::v1alpha1::{
-    CutOff, OutputReached, PieceRefused, SendPiece, TakePiece, core_to_plugin::Message as ToPlugin,
-    halt_to_plugin,
+    CutOff, HaltDone, OutputReached, PieceRefused, SendPiece, TakePiece,
+    core_to_plugin::Message as ToPlugin, halt_to_plugin,
 };
 
 use super::Core;
@@ -31,6 +31,8 @@ pub(super) struct Output {
     waiting: Vec<(u64, usize)>,
     /// The bytes of a piece for which there was no room.
     refused: Option<usize>,
+    /// The word of that, held back by a fault until the word of room is out.
+    late: Option<PieceRefused>,
     whole: bool,
     cut: bool,
 }
@@ -91,12 +93,16 @@ impl Core {
             output.refused = Some(bytes);
         }
         if let Some(reason) = refusal.or(no_room.then_some("too much waits to be applied")) {
-            let refused = ToPlugin::PieceRefused(PieceRefused {
+            let refused = PieceRefused {
                 repeat_key: key,
                 position: output.sent,
                 reason: reason.to_owned(),
-            });
-            return self.tell(brain, refused);
+            };
+            if output.refused.is_some() && self.faults.has("tells-of-room-first") {
+                output.late = Some(refused);
+                return;
+            }
+            return self.tell(brain, ToPlugin::PieceRefused(refused));
         }
         output.sent = piece.next_position;
         output.whole = piece.last;
@@ -152,17 +158,38 @@ impl Core {
                     .take_if(|bytes| waiting + *bytes <= MAX_WAITING)
                     .is_some()
             {
-                fit.push((key.clone(), output.applied()));
+                fit.push((key.clone(), output.applied(), output.late.take()));
             }
         }
-        for (repeat_key, position) in fit {
+        for (repeat_key, position, late) in fit {
             let action = self.disk.actions.get(&repeat_key);
             let brain = action.map(|action| action.brain.clone());
             let reached = OutputReached {
                 repeat_key,
                 position,
             };
-            self.tell(&brain.unwrap_or_default(), ToPlugin::OutputReached(reached));
+            let brain = brain.unwrap_or_default();
+            self.tell(&brain, ToPlugin::OutputReached(reached));
+            if let Some(late) = late {
+                self.tell(&brain, ToPlugin::PieceRefused(late));
+            }
+        }
+    }
+
+    /// A connection that was handed over could not stop these. Their devices wait for their ends.
+    pub(super) fn keep_unstopped(&mut self, plugin: &str, done: &HaltDone) {
+        if self.faults.has("opens-while-it-flows") {
+            return;
+        }
+        let units = self.units.values().filter(|unit| unit.plugin == plugin);
+        let numbers: Vec<_> = units
+            .flat_map(|unit| unit.devices.iter().map(|device| device.number))
+            .collect();
+        for (key, output) in &self.outputs {
+            let named = done.unconfirmed.iter().any(|stop| stop.repeat_key == *key);
+            if (named || done.more_unconfirmed) && numbers.contains(&output.device_number) {
+                self.unstopped.insert(key.clone(), output.device_number);
+            }
         }
     }
 
@@ -240,6 +267,9 @@ impl Core {
             return;
         };
         self.room_for(&output.plugin);
+        if self.unstopped.remove(key).is_some() {
+            self.tell_devices();
+        }
         if end.outcome() == Outcome::Uncertain
             && end.position.is_none()
             && !self.faults.has("forgets-the-position")

@@ -1,11 +1,13 @@
 //! What a core does with the seats of a spec, and when a seat goes to another brain.
 
-use std::sync::PoisonError;
+use std::time::Duration;
 
 use adam_contract::body::v1alpha1::{
     Brain, HostConnection, KindPackage, Plugin, Route, Seat, Spec, plugin::Role as SpecRole,
 };
-use adam_contract::core::v1alpha1::{Device, End, EndReason, Outcome as Ended, StreamEvent};
+use adam_contract::core::v1alpha1::{
+    Device, End, EndReason, Outcome as Ended, StreamEvent, UnconfirmedStop,
+};
 use adam_contract::plugin::v1alpha1::{
     CancelAction, CoreToPlugin, HaltDone, HaltToCore, OutputPiece, Reach, Reached, Refusal,
     Release, Running, SendPiece, StreamPiece, action_report::Report,
@@ -44,6 +46,10 @@ pub fn checks() -> Vec<Check> {
         Check::new(
             "a brain gets a device only when the one before it was let go",
             let_go_first,
+        ),
+        Check::new(
+            "a device whose output was not stopped waits for its end",
+            flows_on,
         ),
         Check::new(
             "a brain that gets a seat hears the state of its devices",
@@ -186,11 +192,7 @@ async fn goes_over(subject: Subject) -> Outcome {
 
 async fn let_go_first(subject: Subject) -> Outcome {
     let (flow, other) = two_brains(subject).await?;
-    *flow
-        .desk
-        .answers
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) = false;
+    flow.desk.holds_its_answers();
     let spec = seated(&flow.place, [OTHER, BRAIN])?;
     change(&flow.place, &spec).await?;
     let release = released(&flow.desk).await?;
@@ -207,6 +209,41 @@ async fn let_go_first(subject: Subject) -> Outcome {
             ..HaltDone::default()
         })),
     });
+    let device = told(&other, &flow.device, true).await?;
+    other
+        .sends(other.action_of(&device, &other.key("a"), "follow", &step()))
+        .await?;
+    Ok(())
+}
+
+/// The connection answers in time, and says that it could not stop the output.
+async fn flows_on(subject: Subject) -> Outcome {
+    let (flow, other) = two_brains(subject).await?;
+    flow.desk.holds_its_answers();
+    let spec = seated(&flow.place, [OTHER, BRAIN])?;
+    change(&flow.place, &spec).await?;
+    let release = released(&flow.desk).await?;
+    let device = told(&other, &flow.device, false).await?;
+    flow.desk.tell_halt(HaltToCore {
+        message: Some(halt_to_core::Message::HaltDone(HaltDone {
+            epoch: release.epoch,
+            unconfirmed: vec![UnconfirmedStop {
+                repeat_key: flow.key.clone(),
+                reason: "it is out of reach".to_owned(),
+            }],
+            more_unconfirmed: false,
+        })),
+    });
+    let opens = told(&other, &flow.device, true);
+    let opened = tokio::time::timeout(Duration::from_millis(300), opens).await;
+    ensure(opened.is_err(), "the other brain can use the device")?;
+    let early = other.action_of(&device, &other.key("early"), "follow", &step());
+    let answer = other.send(early).await?;
+    ensure(
+        answer == Err(Refusal::Away),
+        format!("while the output of the brain before flows it is told {answer:?}"),
+    )?;
+    flow.ends(cancelled(EndReason::SenderGone, 4)).await?;
     let device = told(&other, &flow.device, true).await?;
     other
         .sends(other.action_of(&device, &other.key("a"), "follow", &step()))

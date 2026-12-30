@@ -748,7 +748,7 @@ async fn hangs(subject: Subject) -> Outcome {
 
 /// The answer to the next halt, which the test writes itself, names this key.
 async fn halted_but_for(desk: &Side, place: &Place, key: &str) -> Result<u64, Failure> {
-    *desk.answers.lock().unwrap_or_else(PoisonError::into_inner) = false;
+    desk.holds_its_answers();
     let number = place.halt().await?;
     let epoch = desk
         .halts

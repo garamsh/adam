@@ -42,6 +42,37 @@ fn ordered_messages_are_all_kept_in_their_order() {
 }
 
 #[test]
+fn a_message_among_the_states_of_a_key_keeps_its_place() {
+    let mut queue = Queue::default();
+    queue.put(Class::State("sound".into()), "at 1");
+    queue.put(Class::AmongStates("sound".into()), "refused");
+    queue.put(Class::State("sound".into()), "at 2");
+    queue.put(Class::AmongStates("sound".into()), "refused again");
+    queue.put(Class::State("sound".into()), "at 3");
+    queue.put(Class::State("sound".into()), "at 4");
+    queue.put(Class::State("joint".into()), "bent");
+
+    let told = all(&mut queue);
+    let of_sound: Vec<_> = told.iter().filter(|told| **told != "bent").collect();
+    assert_eq!(
+        of_sound,
+        [&"at 1", &"refused", &"at 2", &"refused again", &"at 4"]
+    );
+    // The states of another key do not wait.
+    assert!(told[..3].contains(&"bent"), "{told:?}");
+}
+
+#[test]
+fn a_state_does_not_wait_for_what_was_taken_back() {
+    let mut queue = Queue::default();
+    queue.put(Class::AmongStates("sound".into()), "refused");
+    queue.put(Class::State("sound".into()), "at 1");
+    assert_eq!(queue.take_back(|_, _| true), ["refused"]);
+
+    assert_eq!(all(&mut queue), ["at 1"]);
+}
+
+#[test]
 fn a_stream_drops_its_oldest_and_tells_the_gap_once() {
     let mut queue = Queue::default();
     for n in 0..STREAM_DEPTH + 3 {

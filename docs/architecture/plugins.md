@@ -177,7 +177,7 @@ A body has seats, as it has senses. Each is a part that a brain plays, such as `
 | | Rule |
 |---|---|
 | Stop | The devices keep their numbers and get a new epoch. The connection is told on its halt socket. Every [output that flows](core.md#an-output-that-flows) is cut off, also one whose last piece has come, and the brain before hears its position. What has not started does not start |
-| Go on | The other brain sees the devices at once, and after them the last value of their state streams. They are reachable for it when the connection has said that they stopped |
+| Go on | The other brain sees the devices at once, and after them the last value of their state streams. They are reachable for it when the connection has said that they stopped. A device whose output it could not confirm to have stopped is reachable when that output has ended |
 | What runs | A command goes on, as after the death of a brain. Its output and its end go to the brain that sent it, and that one may cancel it |
 
 - A connection of which more changed than the brain starts again, as before.

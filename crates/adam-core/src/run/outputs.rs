@@ -4,8 +4,8 @@
 
 use adam_contract::core::v1alpha1::{End, Piece};
 use adam_contract::plugin::v1alpha1::{
-    CutOff, HaltToPlugin, OutputReached, PieceRefused, SendPiece, TakePiece, core_to_plugin,
-    halt_to_plugin,
+    CoreToPlugin, CutOff, HaltDone, HaltToPlugin, OutputReached, PieceRefused, SendPiece,
+    TakePiece, core_to_plugin, halt_to_plugin,
 };
 
 use adam_sdk::unapplied::{MOST_UNAPPLIED, Unapplied, size_of};
@@ -94,9 +94,19 @@ impl Output {
         }
     }
 
-    /// Whether a connection may say that so much is applied.
-    fn may_be_at(&self, position: u64) -> bool {
-        (self.reached..=self.next).contains(&position)
+    /// Whether a connection that was sent it as far as `written` may say that so much is applied.
+    fn may_be_at(&self, position: u64, written: u64) -> bool {
+        (self.reached..=written).contains(&position)
+    }
+}
+
+/// The piece in a message, if it is one of this output.
+fn piece_of<'a>(message: &'a CoreToPlugin, key: &RepeatKey) -> Option<&'a Piece> {
+    match &message.message {
+        Some(core_to_plugin::Message::TakePiece(take)) if take.repeat_key == key.as_str() => {
+            take.piece.as_ref()
+        }
+        _ => None,
     }
 }
 
@@ -134,7 +144,10 @@ impl Core {
                 position: output.next,
                 reason: reason.to_owned(),
             };
-            return self.tell_brain(brain, core_to_plugin::Message::PieceRefused(refused));
+            // Room that there is from now on is told after it, or the brain would wait for that word.
+            let class = Class::AmongStates(refused.repeat_key.clone());
+            let message = core_to_plugin::Message::PieceRefused(refused);
+            return self.tell_as(class, brain, message);
         }
         output.next = piece.next_position;
         output.unapplied.sent(&piece);
@@ -194,30 +207,66 @@ impl Core {
         }
     }
 
-    /// The action of an output, if it is one, has ended or did not start.
+    /// The action of an output, if it is one, has ended or did not start. What waits of it goes too, so
+    /// that all that waits for a connection counts for an output that is open.
     pub(super) fn output_over(&mut self, key: &RepeatKey) {
-        if let Some(output) = self.actions.outputs.remove(key) {
-            self.tell_of_room(&output.connection);
+        self.take_pieces_back(key);
+        let Some(output) = self.actions.outputs.remove(key) else {
+            return;
+        };
+        self.tell_of_room(&output.connection);
+        if self.registry.let_go(output.device_number, key.as_str()) {
+            self.send_devices();
         }
     }
 
     /// Takes the pieces back that wait for a connection and whose device has another epoch by now. The
     /// connection drops them, and they would hold up what comes after.
-    pub(super) fn take_old_pieces_back(&self) {
-        let (outputs, registry) = (&self.actions.outputs, &self.registry);
-        let old = |take: &TakePiece| {
-            let key = RepeatKey::parse(&take.repeat_key).ok();
-            let output = key.and_then(|key| outputs.get(&key));
-            output.is_none_or(|output| !registry.holds(output.device_number, output.epoch))
+    pub(super) fn take_old_pieces_back(&mut self) {
+        let outputs = self.actions.outputs.iter();
+        let old =
+            outputs.filter(|(_, output)| !self.registry.holds(output.device_number, output.epoch));
+        let old: Vec<RepeatKey> = old.map(|(key, _)| key.clone()).collect();
+        for key in old {
+            self.take_pieces_back(&key);
+        }
+    }
+
+    /// Takes the pieces of an output back that its connection was not sent yet.
+    fn take_pieces_back(&mut self, key: &RepeatKey) {
+        let Some(written) = self.written(key) else {
+            return;
         };
-        for session in self
-            .plugins
-            .values()
-            .filter_map(|slot| slot.session.as_ref())
-        {
-            session.take_back(|message| {
-                matches!(&message.message, Some(core_to_plugin::Message::TakePiece(take)) if old(take))
-            });
+        if let Some(output) = self.actions.outputs.get_mut(key) {
+            output.next = written;
+            let connection = output.connection.clone();
+            if let Some(session) = self.session_of(&connection) {
+                session.take_back(|message| piece_of(message, key).is_some());
+            }
+        }
+    }
+
+    /// How far the connection of an output that is open here was sent it. What waits was not.
+    fn written(&self, key: &RepeatKey) -> Option<u64> {
+        let output = self.actions.outputs.get(key)?;
+        let session = self.session_of(&output.connection);
+        let waits = session.and_then(|session| {
+            session.first_waiting(|message| piece_of(message, key).map(|piece| piece.position))
+        });
+        Some(waits.unwrap_or(output.next))
+    }
+
+    /// A connection that went to another brain could not confirm that these outputs of the brain before
+    /// have stopped. Their devices are not reachable until they have ended.
+    pub(super) fn keep_unstopped(&mut self, connection: &str, done: &HaltDone) {
+        for (key, output) in &self.actions.outputs {
+            let mut named = done.unconfirmed.iter().map(|stop| &stop.repeat_key);
+            if output.connection == connection
+                && (done.more_unconfirmed || named.any(|named| named == key.as_str()))
+            {
+                let key = key.as_str().to_owned();
+                self.registry.keep(output.device_number, key);
+            }
         }
     }
 
@@ -231,19 +280,16 @@ impl Core {
             return;
         }
         output.flow = Flow::Cut;
+        self.take_pieces_back(key);
+        let Some(output) = self.actions.outputs.get(key) else {
+            return;
+        };
         let cut = CutOff {
             unit: output.unit.clone(),
             repeat_key: key.as_str().to_owned(),
             sending: output.sending,
         };
-        let connection = output.connection.clone();
-        if let Some(session) = self.session_of(&connection) {
-            session.take_back(|message| {
-                matches!(
-                    &message.message,
-                    Some(core_to_plugin::Message::TakePiece(take)) if take.repeat_key == key.as_str()
-                )
-            });
+        if let Some(session) = self.session_of(&output.connection) {
             session.halt(&HaltToPlugin {
                 message: Some(halt_to_plugin::Message::CutOff(cut)),
             });
@@ -258,10 +304,13 @@ impl Core {
         key: &RepeatKey,
         position: u64,
     ) {
+        let Some(written) = self.written(key) else {
+            return;
+        };
         let Some(output) = self.actions.outputs.get_mut(key) else {
             return;
         };
-        if !output.may_be_at(position) {
+        if !output.may_be_at(position, written) {
             return self.give_up_on(connection, "it applied what it was not sent");
         }
         output.reached = position;
@@ -279,6 +328,8 @@ impl Core {
         let Some(output) = output.filter(|output| output.sending == sending) else {
             return true;
         };
-        output.may_be_at(*end.position.get_or_insert(output.reached))
+        let position = *end.position.get_or_insert(output.reached);
+        let written = self.written(key).unwrap_or(output.next);
+        output.may_be_at(position, written)
     }
 }

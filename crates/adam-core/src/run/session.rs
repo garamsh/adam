@@ -164,6 +164,11 @@ impl Session {
         self.outbox.lock().0.take_back(|_, message| which(message));
     }
 
+    /// What `look` finds in the first ordered message that waits and in which it finds something.
+    pub(super) fn first_waiting<T>(&self, look: impl Fn(&CoreToPlugin) -> Option<T>) -> Option<T> {
+        self.outbox.lock().0.ordered().find_map(look)
+    }
+
     /// Writes on the halt socket, which nothing else waits on. What the socket takes is written
     /// when this returns.
     pub(super) fn halt(&self, message: &HaltToPlugin) {

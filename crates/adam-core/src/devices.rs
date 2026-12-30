@@ -159,6 +159,9 @@ pub struct Registry {
     /// The connections that went to another brain and have not said that they stopped what the brain
     /// before had, with the epoch of the hand over. Their units are not reachable until then.
     stopping: BTreeMap<String, u64>,
+    /// The devices with an output of the brain before that has not ended: the number, and its key. They
+    /// are not reachable until then.
+    unstopped: BTreeSet<(u64, String)>,
     next_number: u64,
     next_registration: u64,
     epoch: u64,
@@ -173,6 +176,7 @@ impl Registry {
             kinds,
             units: BTreeMap::new(),
             stopping: BTreeMap::new(),
+            unstopped: BTreeSet::new(),
             next_number: 1,
             next_registration: 1,
             epoch: 1,
@@ -556,6 +560,16 @@ impl Registry {
         over
     }
 
+    /// This output of the brain before may still flow into a device that was handed over.
+    pub fn keep(&mut self, number: u64, output: String) {
+        self.unstopped.insert((number, output));
+    }
+
+    /// That output has ended. Says whether the device waited for it.
+    pub fn let_go(&mut self, number: u64, output: &str) -> bool {
+        self.unstopped.remove(&(number, output.to_owned()))
+    }
+
     /// The epoch the last raise gave every device.
     pub fn epoch(&self) -> u64 {
         self.epoch
@@ -652,12 +666,15 @@ impl Registry {
             more_lasting: held.offer.more_lasting.clone(),
             seen_on: held.offer.seen_on.clone(),
             epoch: unit.epoch,
-            reachable: self.reachable(unit),
+            reachable: self.reachable(unit, held.number),
         }
     }
 
-    fn reachable(&self, unit: &Unit) -> bool {
-        unit.reached && unit.answered && !self.stopping.contains_key(&unit.connection)
+    fn reachable(&self, unit: &Unit, number: u64) -> bool {
+        unit.reached
+            && unit.answered
+            && !self.stopping.contains_key(&unit.connection)
+            && !self.unstopped.iter().any(|(kept, _)| *kept == number)
     }
 
     fn routed(&self, connection: &str, brain: &str) -> bool {
@@ -710,7 +727,7 @@ impl Registry {
         if epoch != unit.epoch {
             return Err(deny(Refusal::OldEpoch, "the device's epoch is another"));
         }
-        if !self.reachable(unit) {
+        if !self.reachable(unit, number) {
             let reason = "the unit is away, still asked or being handed over";
             return Err(deny(Refusal::Away, reason));
         }
