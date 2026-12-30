@@ -89,6 +89,7 @@ func (s *server) Connect(ctx context.Context) (tools.Session, error) {
 	initialized := cs.InitializeResult()
 	if !slices.Contains(versions, initialized.ProtocolVersion) {
 		cs.Close()
+		end()
 		return nil, errors.New("the server speaks a specification that is not taken")
 	}
 	if info := initialized.ServerInfo; info != nil {
