@@ -2,7 +2,7 @@
 
 Governs how the brain plugin for APIs of models that hear and speak works: what it hears, how it speaks, when it falls silent, what it keeps and what it does when something fails.
 
-This is the accepted design of Adam. It is built in `internal/voice/` and `cmd/adam-brain-voice`, for one API: OpenAI's Realtime API over a WebSocket. It has run against a fake of that API only. The run against the real one belongs to the [trial](order.md#the-trial-before-the-contracts-settle).
+This is the accepted design of Adam. It is built in `internal/voice/` and `cmd/adam-brain-voice`, for one API: OpenAI's Realtime API over a WebSocket. It has run against a fake of that API only, so no release has the program yet. The run against the real one belongs to the [trial](order.md#the-trial-before-the-contracts-settle).
 
 What every brain is held to is under [plugins](plugins.md#brains), and what the contracts give a brain that speaks under [an output that flows](core.md#an-output-that-flows).
 
@@ -20,7 +20,7 @@ What every brain is held to is under [plugins](plugins.md#brains), and what the 
 ### When it falls silent
 
 - **New speech cuts off all that plays.** The brain cancels each `play` as soon as the API says that speech began, and the API stops its answer by itself. What still comes of that answer is dropped.
-- **The model is told how much of the answer was heard**, from the position with which the `play` ended, so that the conversation holds nothing that nobody heard. The next answer is asked for after that.
+- **The model is told how much of the answer was heard**, from the position with which the `play` ended, so that the conversation holds nothing that nobody heard. A part whose first sound comes after the cut-off counts as not heard. The next answer is asked for after that.
 - A text cuts an answer off as speech does.
 - After a `halt`, and while the [disk is full](failure.md), it neither hears nor speaks. What was heard and not yet answered is forgotten.
 - What a brain had playing when it died is ended by the core. When it finds one that went on, it cancels it.

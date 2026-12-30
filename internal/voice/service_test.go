@@ -143,7 +143,7 @@ func TestNewSpeechCutsTheAnswerOff(t *testing.T) {
 		c.reached("v-play1", 2400)
 		assert.Len(t, c.pieces(t, "v-play1"), sent, "nothing goes out behind the cut-off")
 		assert.Len(t, c.actions(), 1)
-		assert.Empty(t, talk.told(), "it is not known yet how much was heard")
+		assert.Equal(t, []voice.Command{voice.CutOff{Item: "j"}}, talk.told(), "it is not known yet how much was heard of the first")
 
 		c.end("v-play1", cancelled, 2424)
 		assert.Equal(t, []voice.Command{voice.CutOff{Item: "i", Part: 1, HeardMs: 101}}, talk.told())
@@ -217,6 +217,24 @@ func TestTextCutsAnAnswerOffAndTheModelHearsHowMuchWasHeardFirst(t *testing.T) {
 
 		c.end("v-play1", cancelled, 2400)
 		assert.Equal(t, []voice.Command{voice.CutOff{Item: "i", HeardMs: 100}, voice.Said{Text: "Message from a person:\nstop"}, voice.Answer{}}, talk.told())
+	})
+}
+
+func TestTheModelHearsThatNobodyHeardAnAnswerWhoseSoundComesAfterItWasCutOff(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		a := &api{}
+		c := begin(t, a)
+		talk := a.now(t)
+		talk.tell(voice.AnswerBegan{Answer: "a"}, voice.AnswerSound{Answer: "a", Item: "i", Samples: sound(2, 2400)})
+		c.say(9, "stop")
+		c.end("v-play1", cancelled, 0)
+		require.Contains(t, talk.told(), voice.CutOff{Item: "i"})
+
+		late := voice.AnswerSound{Answer: "a", Item: "j", Samples: sound(2, 2400)}
+		talk.tell(late, late, voice.AnswerSound{Answer: "a", Item: "i", Samples: sound(2, 2400)})
+		assert.Equal(t, []voice.Command{voice.CutOff{Item: "j"}}, talk.told(), "once for each, and not again for the one that played")
+		assert.Len(t, c.actions(), 1)
 	})
 }
 
@@ -324,7 +342,7 @@ func TestNothingIsAnsweredWhileAPersonTalks(t *testing.T) {
 		c.say(9, "hello")
 		assert.Equal(t, []voice.Command{voice.Said{Text: "Message from a person:\nhello"}}, talk.told())
 		talk.tell(voice.AnswerBegan{Answer: "a"}, voice.AnswerSound{Answer: "a", Item: "i", Samples: sound(2, 10)})
-		assert.Equal(t, []voice.Command{voice.StopAnswer{Answer: "a"}}, talk.told())
+		assert.Equal(t, []voice.Command{voice.StopAnswer{Answer: "a"}, voice.CutOff{Item: "i"}}, talk.told())
 		assert.Empty(t, c.actions())
 
 		talk.tell(voice.AnswerEnded{Answer: "a", Outcome: voice.OutcomeStopped}, voice.SpeechEnded{}, voice.AnswerBegan{Answer: "b"}, voice.AnswerEnded{Answer: "b"})
@@ -421,7 +439,7 @@ func TestAHaltSilencesTheBrainUntilItIsOver(t *testing.T) {
 		talk.tell(voice.AnswerEnded{Answer: "a", Outcome: voice.OutcomeStopped})
 		require.Len(t, talk.told(), 1)
 		talk.tell(voice.AnswerBegan{Answer: "b"}, voice.AnswerSound{Answer: "b", Item: "j", Samples: sound(3, 10)}, voice.AnswerEnded{Answer: "b", Outcome: voice.OutcomeStopped})
-		assert.Equal(t, []voice.Command{voice.StopAnswer{Answer: "b"}}, talk.told())
+		assert.Equal(t, []voice.Command{voice.StopAnswer{Answer: "b"}, voice.CutOff{Item: "j"}}, talk.told())
 		c.say(10, "are you there?")
 		assert.Len(t, c.actions(), 1)
 		assert.Empty(t, talk.told())
@@ -447,7 +465,7 @@ func TestACancelStopsTheAnswerAndWhatWaits(t *testing.T) {
 		c.input(&pluginv1.Input{Number: 9, What: &pluginv1.Input_Cancel{Cancel: &pluginv1.HostCancel{}}})
 		assert.Equal(t, []uint64{8, 9}, c.finished())
 		talk.tell(voice.AnswerBegan{Answer: "a"}, voice.AnswerSound{Answer: "a", Item: "i", Samples: sound(2, 10)}, voice.AnswerEnded{Answer: "a", Outcome: voice.OutcomeStopped})
-		assert.Equal(t, []voice.Command{voice.StopAnswer{Answer: "a"}}, talk.told())
+		assert.Equal(t, []voice.Command{voice.StopAnswer{Answer: "a"}, voice.CutOff{Item: "i"}}, talk.told())
 		assert.Empty(t, c.actions())
 		assert.Equal(t, idle, c.doing(t).GetActivity())
 	})
@@ -564,6 +582,19 @@ func TestARefusedKeyNeedsAPerson(t *testing.T) {
 		synctest.Wait()
 		require.Equal(t, 2, a.tries())
 		assert.Equal(t, idle, c.doing(t).GetActivity())
+	})
+}
+
+func TestATimeThatPassesWhileTheBrainGoesOnIsNotMissed(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		a := &api{failures: []error{&voice.Failure{Reason: "broken"}}}
+		// The API may be called again after half a second, which passes in the report of the failure.
+		c := &core{events: make(chan *plugin.Event), slow: 600 * time.Millisecond}
+		beginOn(t, c, a, []*corev1.Device{microphone(t), speaker(t)})
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		assert.Equal(t, 2, a.tries())
 	})
 }
 

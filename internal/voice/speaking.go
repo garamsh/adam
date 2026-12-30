@@ -20,6 +20,14 @@ type answer struct {
 	// over says that the model is done with it, and cut that no more of it is played.
 	over, cut bool
 	playing   []*utterance
+	// parts are those of which sound has come.
+	parts []part
+}
+
+// part names one part of an answer in the conversation.
+type part struct {
+	item   string
+	number int
 }
 
 // utterance is the sound of one part of an answer: one `play` of the speaker.
@@ -45,7 +53,7 @@ type utterance struct {
 func (u *utterance) end() uint64 { return u.start + uint64(len(u.sound)/bytesPerSample) }
 
 // ask puts what was said in text to the model, and asks for an answer when one is owed.
-func (s *service) ask() error {
+func (s *service) ask(now time.Time) error {
 	if !s.talking() || s.quiet() || s.speaker == nil || s.cutting() {
 		return nil
 	}
@@ -61,10 +69,10 @@ func (s *service) ask() error {
 		}
 	}
 	// The model answers speech by itself, and the text before it in the same answer.
-	if !owed || s.asked || s.speaking || s.active != nil || time.Now().Before(s.askAt) {
+	if !owed || s.asked || s.speaking || s.active != nil || now.Before(s.askAt) {
 		return nil
 	}
-	s.asked, s.spokeAt = true, time.Now()
+	s.asked, s.spokeAt = true, now
 	return s.tell(Answer{})
 }
 
@@ -124,18 +132,25 @@ func (s *service) answerFailed(reason string) {
 
 func (s *service) onSound(e AnswerSound) error {
 	a := s.active
-	if a == nil || a.id != e.Answer || a.cut {
+	if a == nil || a.id != e.Answer {
 		return nil
 	}
+	came := part{e.Item, e.Part}
+	first := !slices.Contains(a.parts, came)
+	if first {
+		a.parts = append(a.parts, came)
+	}
 	u := a.find(e.Item, e.Part)
-	if u == nil {
-		if s.speaker == nil {
-			// Nobody hears it.
+	if a.cut || u == nil && s.speaker == nil {
+		if first {
+			// Nobody hears any of it.
 			if err := s.tell(CutOff{Item: e.Item, Part: e.Part}); err != nil {
 				return err
 			}
-			return s.stop(a)
 		}
+		return s.stop(a)
+	}
+	if u == nil {
 		var err error
 		if u, err = s.play(a, e.Item, e.Part); err != nil {
 			return err
