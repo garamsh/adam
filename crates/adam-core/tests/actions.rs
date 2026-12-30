@@ -980,6 +980,30 @@ async fn a_halt_stops_what_runs_and_names_what_no_plugin_confirmed() {
 }
 
 #[tokio::test]
+async fn a_core_that_starts_again_halted_names_what_nobody_has_answered_for() {
+    let mut run = start(&routed(0, Reach::InBox)).await;
+    let key = run.sent("one").await;
+    let request = halt_to_core::Message::RequestHalt(RequestHalt {
+        reason: "stop".to_owned(),
+    });
+    run.voice.say_on_halt(request).await;
+    run.voice.halted().await;
+    let before = run.events().len();
+    run.restart().await;
+    let named = run
+        .events()
+        .into_iter()
+        .skip(before)
+        .find_map(|data| match data {
+            Data::Halt(halt) => Some(halt.unconfirmed),
+            _ => None,
+        })
+        .unwrap();
+    let keys: Vec<_> = named.into_iter().map(|stop| stop.repeat_key).collect();
+    assert_eq!(keys, [key]);
+}
+
+#[tokio::test]
 async fn a_plugin_that_names_an_action_that_is_not_its_own_is_ended() {
     let mut run = start(&routed(0, Reach::InBox)).await;
     let request = halt_to_core::Message::RequestHalt(RequestHalt {

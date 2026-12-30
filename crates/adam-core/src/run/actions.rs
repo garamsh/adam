@@ -783,3 +783,25 @@ impl Core {
         self.happened(brain, Data::ActionLearned(learned));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_status_names_as_many_as_it_may_and_says_that_there_are_more() {
+        let mut actions = Actions::default();
+        let key = |number: usize| RepeatKey::parse(&format!("key-{number:03}")).unwrap();
+        for number in 0..MOST_UNCONFIRMED {
+            actions.unconfirmed.insert(key(number), String::new());
+        }
+        let (named, more) = actions.unconfirmed();
+        assert_eq!((named.len(), more), (MOST_UNCONFIRMED, false));
+
+        actions
+            .unconfirmed
+            .insert(key(MOST_UNCONFIRMED), String::new());
+        let (named, more) = actions.unconfirmed();
+        assert_eq!((named.len(), more), (MOST_UNCONFIRMED, true));
+    }
+}
