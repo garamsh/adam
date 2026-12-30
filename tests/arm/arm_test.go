@@ -170,8 +170,8 @@ func (b *body) spec() *bodyv1.Spec {
 	b.t.Helper()
 	settings, err := structpb.NewStruct(map[string]any{
 		"steps": []any{
-			map[string]any{"after_ms": 900, "positions": []any{1.2, 0.3, 0.9, 0.08}},
-			map[string]any{"after_ms": 900, "positions": []any{-1.2, 0.9, 0.4, 0.0}},
+			map[string]any{"after_ms": 1500, "positions": []any{1.2, 0.3, 0.9, 0.08}},
+			map[string]any{"after_ms": 1500, "positions": []any{-1.2, 0.9, 0.4, 0.0}},
 		},
 		"rounds": 0,
 	})
@@ -244,7 +244,10 @@ func (b *body) host() bodyv1.BodyServiceClient {
 func (b *body) wait(what string, done func() bool) {
 	b.t.Helper()
 	for end := time.Now().Add(within); !done(); time.Sleep(10 * time.Millisecond) {
-		require.True(b.t, time.Now().Before(end), "not within %s: %s", within, what)
+		if time.Now().After(end) {
+			response, err := b.host().GetStatus(b.t.Context(), &bodyv1.GetStatusRequest{})
+			require.FailNow(b.t, what, "not within %s: %v %v", within, response, err)
+		}
 	}
 }
 
@@ -359,19 +362,24 @@ func (b *body) cut(it, again func()) {
 
 	it()
 
+	// The brain may be back so soon that the arm is safe for a moment only.
+	var safe place
 	b.wait("the arm is safe", func() bool {
-		places := b.places(before)
-		return len(places) > 0 && places[len(places)-1].phase == "safe"
+		for _, p := range b.places(before) {
+			if p.phase == "safe" {
+				safe = p
+				return true
+			}
+		}
+		return false
 	})
-	safe := b.places(before)
-	last := safe[len(safe)-1]
-	assert.LessOrEqual(b.t, last.at.Sub(before), declared)
-	assert.Contains(b.t, last.positions, " -1.2000 2.2000 ", "the shoulder and the elbow are at rest")
+	assert.LessOrEqual(b.t, safe.at.Sub(before), declared)
+	assert.Contains(b.t, safe.positions, " -1.2000 2.2000 ", "the shoulder and the elbow are at rest")
 	again()
-	b.moves(last.at)
+	b.moves(safe.at)
 	// It let itself be moved again before it moved.
-	next := b.places(last.at)[1]
-	assert.Equal(b.t, place{at: next.at, phase: "enabled", positions: last.positions}, next)
+	next := b.places(safe.at)[1]
+	assert.Equal(b.t, place{at: next.at, phase: "enabled", positions: safe.positions}, next)
 	b.isSmooth()
 }
 

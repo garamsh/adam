@@ -15,7 +15,7 @@ pub const MAX_AHEAD: u64 = 100;
 /// What comes on top of the times above until it is safe: how late whoever holds it may look.
 const LOOKED_AT_WITHIN: Duration = Duration::from_millis(150);
 /// How much faster than its joints a target may ask for, so that rounding refuses none.
-const ROUNDING: f64 = 1.000_001;
+pub(crate) const ROUNDING: f64 = 1.000_001;
 
 /// Which move, as the core names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
