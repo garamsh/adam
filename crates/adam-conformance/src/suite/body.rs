@@ -182,6 +182,11 @@ impl Side {
         }));
     }
 
+    /// From now on the check answers a Halt and a Release itself.
+    pub fn holds_its_answers(&self) {
+        *self.answers.lock().unwrap_or_else(PoisonError::into_inner) = false;
+    }
+
     /// Sends on the halt socket.
     pub fn tell_halt(&self, message: HaltToCore) {
         let _ = self.halt_out.send(message);

@@ -762,6 +762,14 @@ impl Run {
         (refused.repeat_key, refused.position)
     }
 
+    /// The connection reads so many pieces.
+    async fn takes_pieces(&mut self, count: u64) {
+        for _ in 0..count {
+            let told = self.voice.told().await;
+            assert!(matches!(told, core_to_plugin::Message::TakePiece(_)));
+        }
+    }
+
     /// How many pieces the connection reads before the message that `is_last` names.
     async fn pieces_before(&mut self, is_last: fn(&core_to_plugin::Message) -> bool) -> u64 {
         let mut read = 0;
@@ -862,6 +870,7 @@ async fn a_connection_never_has_more_than_8_mib_to_apply() {
     assert_eq!(run.no_room().await, (two.clone(), 1));
     run.piece(&one, 6).await;
     assert_eq!(run.no_room().await, (one.clone(), 6));
+    run.takes_pieces(7).await;
 
     // What one output has applied makes room for both, and each hears of it.
     run.reached(&one, 2).await;
@@ -872,6 +881,7 @@ async fn a_connection_never_has_more_than_8_mib_to_apply() {
     run.piece(&one, 6).await;
     run.piece(&one, 7).await;
     assert_eq!(run.no_room().await, (one.clone(), 7));
+    run.takes_pieces(2).await;
 
     // The end of an output makes room too.
     let end = End {
@@ -894,6 +904,45 @@ async fn a_connection_never_has_more_than_8_mib_to_apply() {
         panic!("expected that the second has the wrong place");
     };
     assert_eq!(refused.position, 8);
+}
+
+#[tokio::test]
+async fn what_waits_for_a_connection_is_not_applied_whatever_it_says() {
+    let mut run = start_with_an_arm().await;
+    let key = run.follow("one").await;
+    for position in 0..WAITING {
+        run.piece(&key, position).await;
+    }
+    run.takes_pieces(1).await;
+    run.reached(&key, 1).await;
+    assert_eq!(run.room().await, (key.clone(), 1));
+    // It has read one, and would have the core send more than it may have.
+    run.reached(&key, WAITING).await;
+    assert_eq!(run.launcher.end().await.plugin, "voice");
+}
+
+#[tokio::test]
+async fn what_waits_of_an_output_that_ended_is_not_sent() {
+    let mut run = start_with_an_arm().await;
+    let key = run.follow("one").await;
+    for position in 0..WAITING {
+        run.piece(&key, position).await;
+    }
+    run.takes_pieces(1).await;
+    let end = End {
+        outcome: Outcome::Failed.into(),
+        position: Some(1),
+        ..End::default()
+    };
+    run.report(&key, action_report::Report::Ended(end)).await;
+    let ended = run.told_of_an_output().await;
+    assert!(matches!(ended, core_to_plugin::Message::ActionEnd(_)));
+    run.voice.say(register(Reach::InBox)).await;
+    check(&mut run.launcher, true).await;
+    let read = run
+        .pieces_before(|told| matches!(told, core_to_plugin::Message::UnitRegistered(_)))
+        .await;
+    assert!(read <= 2, "{read} pieces came after the end");
 }
 
 #[tokio::test]

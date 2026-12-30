@@ -1827,7 +1827,8 @@ func (x *Halt) GetEpoch() uint64 {
 // another one. They have this epoch now and go neutral as their kind says. An Act for them with an
 // older epoch that has not started is dropped and reported as NotStarted, not as cancelled: the brain
 // still wants it, and sends it again when it is back. What runs goes on where the kind says so.
-// Answered by HaltDone. Another brain can use the devices only after that answer.
+// Answered by HaltDone. Another brain can use the devices only after that answer, and a device whose
+// flowing output the answer names, or may leave out (`more_unconfirmed`), only after that output's end.
 type Release struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Numbers of the devices.
@@ -1897,7 +1898,9 @@ func (x *Release) GetHandedOver() bool {
 // over. An empty list with `more_unconfirmed` false promises that every action it was given for
 // those devices has stopped. The core counts a listed action as stopped only when its end comes,
 // and stops what runs on a unit that was out of reach when the unit is back (CancelSending). A key
-// of an action that the plugin was not given breaks the contract.
+// of an action that the plugin was not given breaks the contract. After a hand over an output that
+// flowed and is not confirmed keeps its device from the next brain until its end comes. Any other
+// action does not.
 type HaltDone struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Of the Halt or Release.
@@ -3195,7 +3198,10 @@ func (x *FollowOutput) GetFromOffset() uint64 {
 // What a connection was sent and has not applied is bounded in bytes too, over all its outputs: at most
 // 8 MiB, where a piece counts as its `data` and 256 bytes. What counts goes with the Reached that covers
 // it, and with the end of its output. The core refuses a piece beyond that (PieceRefused), and the
-// receiver ends the output of one that comes all the same, as for a wrong piece.
+// receiver ends the output of one that comes all the same, as for a wrong piece. A piece that the core
+// has not written to the connection yet counts until it has, whatever the connection reports: a
+// position beyond what it was written breaks the contract. When an output ends, the core drops the
+// pieces of it that it has not written.
 type TakePiece struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The action's key.
@@ -4832,7 +4838,8 @@ func (x *SendPiece) GetPiece() *v1alpha1.Piece {
 // being the last, is too large, or finds the connection with as much to apply as it may have
 // (TakePiece). The output stays open. One that came too early is sent again after the next
 // OutputReached. The core sends one as soon as the connection has room for the piece, also when the
-// position is the one before, since the room may come from another output.
+// position is the one before, since the room may come from another output. Room that there is after the
+// refusal is always told after it, so a brain that waits from its latest refusal on misses none.
 type PieceRefused struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The action's key.
@@ -4897,8 +4904,8 @@ func (x *PieceRefused) GetReason() string {
 }
 
 // Core: how far an output that flows got, from the connection's Reached, or that a piece that was
-// refused may be sent again (PieceRefused). Never lower than the one before. Only the latest waits for
-// a slow brain. The end holds the last position.
+// refused may be sent again (PieceRefused). Never lower than the one before. Only the latest since a
+// PieceRefused of the output waits for a slow brain. The end holds the last position.
 type OutputReached struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The action's key.
