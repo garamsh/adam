@@ -197,9 +197,7 @@ impl Arm {
             return Ok(());
         };
         if let Err(failure) = self.check(moving, &targets) {
-            let position = moving.reached;
-            self.moving = None;
-            self.fresh_ns = self.now_ns;
+            let position = self.stop(output).unwrap_or_default();
             return Err(Failed { position, failure });
         }
         if let Some(moving) = &mut self.moving {
@@ -247,6 +245,9 @@ impl Arm {
     pub fn stop(&mut self, output: &Output) -> Option<u64> {
         let moving = self.moving.take_if(|moving| moving.is(output))?;
         self.fresh_ns = self.now_ns;
+        // Its end says how far it came, and nothing may be told of it after that.
+        self.told
+            .retain(|told| !matches!(told, Told::Reached(of, _) if of == output));
         Some(moving.reached)
     }
 
@@ -385,5 +386,275 @@ fn failure(reason: MoveFailureReason, joint: Option<&Joint>) -> MoveFailure {
     MoveFailure {
         reason: reason.into(),
         joint: joint.map(|joint| joint.name.clone()).unwrap_or_default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MS: i64 = 1_000_000;
+    const START: [f64; 4] = [0.0, -1.2, 2.2, 0.04];
+    const THERE: [f64; 4] = [0.4, -0.8, 1.8, 0.06];
+
+    fn output(repeat_key: &str) -> Output {
+        Output {
+            repeat_key: repeat_key.to_owned(),
+            sending: 1,
+        }
+    }
+
+    fn target(at_ms: i64, positions: [f64; 4]) -> Target {
+        Target {
+            at_ns: at_ms * MS,
+            positions: positions.to_vec(),
+        }
+    }
+
+    /// An arm with the move `a` open at 0.
+    fn moving() -> Arm {
+        let mut arm = Arm::at_rest(0);
+        assert!(arm.enable());
+        arm.open(output("a")).unwrap();
+        arm
+    }
+
+    fn phase(arm: &Arm) -> Phase {
+        arm.state().phase()
+    }
+
+    fn near(arm: &Arm, positions: [f64; 4]) -> bool {
+        let here = arm.state().positions;
+        here.iter()
+            .zip(positions)
+            .all(|(here, there)| (here - there).abs() < 1e-9)
+    }
+
+    /// Looks at the arm each millisecond and says when it was safe first.
+    fn safe_at(arm: &mut Arm, from_ms: i64) -> i64 {
+        let found = (from_ms..from_ms + 60_000).find(|at| {
+            arm.look(at * MS);
+            phase(arm) == Phase::Safe
+        });
+        found.unwrap()
+    }
+
+    #[test]
+    fn it_is_at_each_target_at_its_time_and_goes_there_at_one_speed() {
+        let mut arm = moving();
+        let targets = vec![target(400, THERE), target(800, START)];
+        arm.take(&output("a"), targets, true).unwrap();
+        arm.look(100 * MS);
+        assert!(near(&arm, [0.1, -1.1, 2.1, 0.045]), "{:?}", arm.state());
+        arm.look(300 * MS);
+        assert!(near(&arm, [0.3, -0.9, 1.9, 0.055]), "{:?}", arm.state());
+        arm.look(400 * MS);
+        assert!(near(&arm, THERE));
+        assert_eq!(arm.told(), [Told::Reached(output("a"), 1)]);
+        arm.look(900 * MS);
+        assert!(near(&arm, START));
+        assert_eq!(arm.told(), [Told::Done(output("a"), 2)]);
+        assert_eq!(phase(&arm), Phase::Enabled);
+    }
+
+    #[test]
+    fn a_target_that_is_refused_ends_the_move_and_nothing_of_its_piece_is_done() {
+        use MoveFailureReason as R;
+        let good = target(400, THERE);
+        let [mut high, mut unknown] = [THERE, THERE];
+        high[0] = 3.1;
+        unknown[3] = f64::NAN;
+        let mut short = target(600, THERE);
+        short.positions.pop();
+        let cases = [
+            (R::Late, "", target(100, THERE)),
+            (R::Late, "", target(400, THERE)),
+            (R::TooFarAhead, "", target(1101, THERE)),
+            (R::OutOfRange, "base", target(600, high)),
+            (R::OutOfRange, "grip", target(600, unknown)),
+            (R::TooFast, "base", target(500, START)),
+            (R::Joints, "", short),
+        ];
+        for (reason, joint, bad) in cases {
+            let mut arm = moving();
+            arm.look(100 * MS);
+            let refused = arm.take(&output("a"), vec![good.clone(), bad.clone()], false);
+            let failure = failure(reason, None);
+            let failed = Failed {
+                position: 0,
+                failure: MoveFailure {
+                    joint: joint.to_owned(),
+                    ..failure
+                },
+            };
+            assert_eq!(refused, Err(failed), "{bad:?}");
+            arm.look(550 * MS);
+            assert!(near(&arm, START), "{bad:?} moved it");
+            // It takes the good one alone.
+            arm.open(output("b")).unwrap();
+            let good = target(950, THERE);
+            assert_eq!(arm.take(&output("b"), vec![good], false), Ok(()));
+        }
+    }
+
+    #[test]
+    fn a_target_in_the_past_is_late_after_a_pause_too() {
+        let mut arm = moving();
+        let first = vec![target(400, THERE)];
+        arm.take(&output("a"), first, false).unwrap();
+        arm.look(600 * MS);
+        let late = arm.take(&output("a"), vec![target(599, THERE)], false);
+        let failed = late.unwrap_err();
+        assert_eq!(failed.position, 1);
+        assert_eq!(failed.failure.reason(), MoveFailureReason::Late);
+    }
+
+    #[test]
+    fn a_stop_leaves_it_where_it_is_and_enabled() {
+        let mut arm = moving();
+        let targets = vec![target(100, START), target(500, THERE)];
+        arm.take(&output("a"), targets, false).unwrap();
+        arm.look(300 * MS);
+        assert_eq!(arm.stop(&output("b")), None, "another move");
+        assert_eq!(arm.stop(&output("a")), Some(1));
+        assert_eq!(arm.stop(&output("a")), None);
+        assert_eq!(arm.told(), [], "after the end");
+        arm.look(700 * MS);
+        assert!(near(&arm, [0.2, -1.0, 2.0, 0.05]), "{:?}", arm.state());
+        assert_eq!(phase(&arm), Phase::Enabled);
+        let targets = vec![target(1000, THERE)];
+        assert_eq!(arm.take(&output("a"), targets, true), Ok(()));
+        arm.look(750 * MS);
+        assert!(near(&arm, [0.2, -1.0, 2.0, 0.05]), "it is over");
+    }
+
+    #[test]
+    fn nothing_for_too_long_brings_it_to_its_safe_state_and_it_has_to_be_enabled_again() {
+        let mut arm = moving();
+        let targets = vec![target(400, THERE)];
+        arm.take(&output("a"), targets, false).unwrap();
+        arm.look(899 * MS);
+        assert_eq!(phase(&arm), Phase::Enabled);
+        assert!(near(&arm, THERE));
+        arm.told();
+        arm.look(900 * MS);
+        assert_eq!(phase(&arm), Phase::Settling);
+        assert_eq!(arm.told(), [Told::Starved(output("a"), 1)]);
+        assert!(!arm.enable(), "on its way");
+        safe_at(&mut arm, 900);
+        // The base and the grip have no rest.
+        assert!(near(&arm, [0.4, -1.2, 2.2, 0.06]), "{:?}", arm.state());
+        let refused = arm.open(output("b")).unwrap_err();
+        assert_eq!(refused.reason(), MoveFailureReason::NotEnabled);
+        assert!(arm.enable());
+        assert_eq!(arm.open(output("b")), Ok(()));
+    }
+
+    #[test]
+    fn an_enabled_arm_that_nobody_moves_goes_safe_too() {
+        let mut arm = Arm::at_rest(0);
+        arm.look(10_000 * MS);
+        assert!(arm.enable());
+        arm.look(10_499 * MS);
+        assert_eq!(phase(&arm), Phase::Enabled);
+        arm.look(10_600 * MS);
+        assert_eq!(phase(&arm), Phase::Safe);
+    }
+
+    #[test]
+    fn a_loss_in_the_middle_of_a_move_stops_it_at_once() {
+        let mut arm = moving();
+        let targets = vec![target(400, THERE), target(900, THERE)];
+        arm.take(&output("a"), targets, false).unwrap();
+        arm.look(200 * MS);
+        arm.lose();
+        assert_eq!(phase(&arm), Phase::Settling);
+        let safe = safe_at(&mut arm, 200);
+        assert!((300..=301).contains(&safe), "0.2 rad at 2 rad/s: {safe}");
+        assert!(near(&arm, [0.2, -1.2, 2.2, 0.05]), "{:?}", arm.state());
+    }
+
+    #[test]
+    fn a_whole_move_is_followed_to_its_end_after_a_loss_and_a_halt_ends_it() {
+        for halted in [false, true] {
+            let mut arm = moving();
+            let targets = vec![target(400, THERE), target(900, THERE)];
+            arm.take(&output("a"), targets, true).unwrap();
+            arm.look(200 * MS);
+            arm.lose();
+            assert!(!arm.enable(), "it is lost");
+            if halted {
+                arm.settle();
+                assert!(safe_at(&mut arm, 200) <= 301);
+                assert_eq!(arm.told(), []);
+            } else {
+                let safe = safe_at(&mut arm, 200);
+                assert!(
+                    (1100..=1101).contains(&safe),
+                    "0.4 rad after 900 ms: {safe}"
+                );
+                assert_eq!(arm.told().last(), Some(&Told::Done(output("a"), 2)));
+            }
+        }
+    }
+
+    #[test]
+    fn nobody_is_told_of_a_move_whose_core_is_gone() {
+        let mut arm = moving();
+        let targets = vec![target(100, START), target(900, THERE)];
+        arm.take(&output("a"), targets, true).unwrap();
+        arm.look(200 * MS);
+        arm.lose_core();
+        assert_eq!(arm.stop(&output("a")), None, "the key is of a run before");
+        arm.look(2000 * MS);
+        assert_eq!(arm.told(), []);
+        assert_eq!(phase(&arm), Phase::Safe);
+    }
+
+    /// The worst that the kind lets come together: the farthest a target may be, then the watchdog, then
+    /// the longest way to rest.
+    #[test]
+    fn it_is_safe_within_the_time_it_says() {
+        let mut arm = Arm::at_rest(0);
+        assert!(arm.enable());
+        arm.open(output("a")).unwrap();
+        let mut at = START;
+        let mut now = 0;
+        while at[1] < 1.5 {
+            at[1] = f64::min(at[1] + 0.2, 1.5);
+            at[2] = f64::max(at[2] - 0.2, 0.0);
+            arm.look(now * MS);
+            now += 100;
+            arm.take(&output("a"), vec![target(now, at)], false)
+                .unwrap();
+        }
+        arm.look(now * MS);
+        let last = target(now + 1000, at);
+        arm.take(&output("a"), vec![last], false).unwrap();
+        // The brain, or the link to it, is gone here and nobody says so.
+        let safe = safe_at(&mut arm, now);
+        let within = i64::from(arm.values().safe_within_ms);
+        assert!(safe - now <= within, "{} of {within} ms", safe - now);
+        assert!(safe - now > within - 300, "it says more than it needs");
+    }
+
+    #[test]
+    fn it_goes_the_same_way_however_often_it_is_looked_at() {
+        let ends = [1, 8, 40].map(|every| {
+            let mut arm = moving();
+            let targets = vec![target(400, THERE), target(600, THERE)];
+            arm.take(&output("a"), targets, false).unwrap();
+            for at in (0..=1160).step_by(every) {
+                arm.look(at * MS);
+            }
+            arm.state()
+        });
+        for end in &ends {
+            assert_eq!(end.phase(), Phase::Settling);
+            let same = end.positions.iter().zip(&ends[0].positions);
+            for (one, other) in same {
+                assert!((one - other).abs() < 1e-9, "{ends:?}");
+            }
+        }
     }
 }
