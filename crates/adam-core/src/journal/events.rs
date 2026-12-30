@@ -108,7 +108,11 @@ impl Log {
         if self.lost {
             return;
         }
-        let noted = File::create(self.folder.join(WHOLE)).and_then(|_| on_disk(&self.folder));
+        // The events first: a loss of power must not leave the note without them.
+        let noted = sync(&self.folder.join("events.db")).and_then(|()| {
+            File::create(self.folder.join(WHOLE))?;
+            Ok(on_disk(&self.folder)?)
+        });
         if let Err(error) = noted {
             crate::log::line(format_args!(
                 "that no event is missing is not noted: {error}"
@@ -450,6 +454,21 @@ mod tests {
         // And only that once.
         let mut journal = Journal::open(folder.path(), Options::default()).unwrap();
         assert_eq!(keep(&mut journal, 3), 4);
+    }
+
+    #[test]
+    fn events_that_may_not_be_on_the_disk_at_the_end_are_told_after_a_restart() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut journal = Journal::open(folder.path(), Options::default()).unwrap();
+        keep(&mut journal, 1);
+        // One that leads to itself opens for nobody, so nothing can wait for the disk.
+        let log = folder.path().join("events.db-wal");
+        fs::remove_file(&log).unwrap();
+        std::os::unix::fs::symlink(&log, &log).unwrap();
+        journal.close();
+
+        let mut journal = Journal::open(folder.path(), Options::default()).unwrap();
+        assert_eq!(keep(&mut journal, 2), 3);
     }
 
     #[test]
