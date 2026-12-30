@@ -46,3 +46,10 @@ func NewClient(endpoints []*pluginv1.Endpoint) (*http.Client, error) {
 	}
 	return &http.Client{Transport: transport}, nil
 }
+
+// WithoutRedirects is the client that follows none: the key goes to the address it is meant for.
+func WithoutRedirects(client *http.Client) *http.Client {
+	kept := *client
+	kept.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &kept
+}

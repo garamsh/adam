@@ -32,20 +32,13 @@ func NewProvider(key string, httpClient *http.Client, baseURL string) brain.Prov
 	options := []option.RequestOption{
 		option.WithoutEnvironmentDefaults(),
 		option.WithAPIKey(key),
-		option.WithHTTPClient(withoutRedirects(httpClient)),
+		option.WithHTTPClient(modelapi.WithoutRedirects(httpClient)),
 		option.WithMaxRetries(0),
 	}
 	if baseURL != "" {
 		options = append(options, option.WithBaseURL(baseURL))
 	}
 	return &provider{client: sdk.NewClient(options...)}
-}
-
-// withoutRedirects is the client that follows none: the key goes to the address it is meant for.
-func withoutRedirects(client *http.Client) *http.Client {
-	kept := *client
-	kept.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &kept
 }
 
 func (p *provider) Answer(ctx context.Context, request brain.Request, alive func()) (brain.Answer, error) {
