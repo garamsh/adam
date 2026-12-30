@@ -607,7 +607,8 @@ func TestBox_ItsEndForWantOfMemoryIsKnownWithoutTheSupervisor(t *testing.T) {
 		script string
 		want   box.End
 	}{
-		"after the kernel ended a program":   {"head -c 300M /dev/zero | tail; echo; sleep 600", box.End{How: box.Signalled, Code: 9}},
+		// The kernel tells of what it ended some milliseconds later, as it does so at most a hundred times a second.
+		"after the kernel ended a program":   {"head -c 300M /dev/zero | tail; sleep 0.5; echo; sleep 600", box.End{How: box.Signalled, Code: 9}},
 		"the control: when it ended nothing": {"echo; sleep 600", box.End{How: box.Lost}},
 	} {
 		t.Run(name, func(t *testing.T) {

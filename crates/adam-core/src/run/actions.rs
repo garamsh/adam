@@ -149,7 +149,9 @@ impl Core {
         let refusal = match error {
             JournalError::DiskFull => Refusal::DiskFull,
             JournalError::Broken(_) => {
-                eprintln!("an action of `{brain}` is not written: {error}");
+                crate::log::line(format_args!(
+                    "an action of `{brain}` is not written: {error}"
+                ));
                 Refusal::Unspecified
             }
         };
@@ -263,7 +265,9 @@ impl Core {
         match self.journal.cancel(brain, &key) {
             Ok(effects) => self.deliver(effects),
             // The brain sends it again, as after its own start.
-            Err(error) => eprintln!("a cancel of `{brain}` is not on the disk: {error}"),
+            Err(error) => crate::log::line(format_args!(
+                "a cancel of `{brain}` is not on the disk: {error}"
+            )),
         }
     }
 
@@ -275,7 +279,9 @@ impl Core {
         let known = match self.journal.state_of(brain, &key) {
             Ok(known) => known,
             Err(error) => {
-                eprintln!("an action of `{brain}` cannot be read: {error}");
+                crate::log::line(format_args!(
+                    "an action of `{brain}` cannot be read: {error}"
+                ));
                 return self.tell_state(brain, text, state_of(Known::NotKnownYet));
             }
         };
@@ -324,7 +330,9 @@ impl Core {
         }
         match self.journal.due(unit) {
             Ok(due) => self.forget_keys(unit, &due.forget),
-            Err(error) => eprintln!("the keys of `{unit}` cannot be read: {error}"),
+            Err(error) => {
+                crate::log::line(format_args!("the keys of `{unit}` cannot be read: {error}"))
+            }
         }
     }
 
@@ -346,7 +354,9 @@ impl Core {
                 self.send_stops(due.stops);
                 self.forget_keys(unit, &due.forget);
             }
-            Err(error) => eprintln!("what `{unit}` is due cannot be read: {error}"),
+            Err(error) => {
+                crate::log::line(format_args!("what `{unit}` is due cannot be read: {error}"))
+            }
         }
     }
 
@@ -358,7 +368,9 @@ impl Core {
         let keys: Vec<RepeatKey> = keys.filter_map(|key| RepeatKey::parse(key).ok()).collect();
         // What is not noted is told again.
         if let Err(error) = self.journal.forgotten(&forgotten.unit, &keys) {
-            eprintln!("what `{connection}` forgot is not on the disk: {error}");
+            crate::log::line(format_args!(
+                "what `{connection}` forgot is not on the disk: {error}"
+            ));
         }
     }
 
@@ -376,7 +388,9 @@ impl Core {
             }
             Ok(_) => None,
             Err(error) => {
-                eprintln!("an action of `{connection}` cannot be read: {error}");
+                crate::log::line(format_args!(
+                    "an action of `{connection}` cannot be read: {error}"
+                ));
                 None
             }
         }
@@ -392,7 +406,9 @@ impl Core {
                 true
             }
             Err(error) => {
-                eprintln!("a report of `{connection}` is not on the disk: {error}");
+                crate::log::line(format_args!(
+                    "a report of `{connection}` is not on the disk: {error}"
+                ));
                 self.give_up_on(connection, "its report could not be written");
                 false
             }
@@ -549,7 +565,9 @@ impl Core {
     fn give_up_sendings(&mut self, unit: &str, sendings: &[(RepeatKey, u32)], why: GivenUp) {
         match self.journal.give_up(unit, sendings, why, self.now()) {
             Ok(effects) => self.deliver(effects),
-            Err(error) => eprintln!("the ends of `{unit}` are not on the disk: {error}"),
+            Err(error) => crate::log::line(format_args!(
+                "the ends of `{unit}` are not on the disk: {error}"
+            )),
         }
         self.prune_unconfirmed();
     }
@@ -588,7 +606,9 @@ impl Core {
     pub(super) fn give_up_open(&mut self, unit: &str) {
         match self.journal.open_of(unit) {
             Ok(open) => self.give_up_sendings(unit, &open, GivenUp::AwayTooLong),
-            Err(error) => eprintln!("the actions of `{unit}` cannot be read: {error}"),
+            Err(error) => crate::log::line(format_args!(
+                "the actions of `{unit}` cannot be read: {error}"
+            )),
         }
     }
 

@@ -7,7 +7,7 @@ use std::os::unix::net::UnixStream as StdUnixStream;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use adam_contract::core::v1alpha1::KindVersion;
+use adam_contract::core::v1alpha1::{KindVersion, UnconfirmedStop};
 use adam_contract::kind::Package;
 use adam_contract::plugin::v1alpha1::{
     CoreToPlugin, DeviceOffer, HaltDone, HaltToCore, HaltToPlugin, Hello, PluginToCore, Pong,
@@ -30,6 +30,8 @@ pub const CONTRACT: &str = "adam.plugin.v1alpha1";
 const WELCOME_WITHIN: Duration = Duration::from_secs(30);
 /// How long [`Session::close`] waits until the core has read what was sent.
 const CLOSE_WITHIN: Duration = Duration::from_secs(1);
+/// Most actions that one `HaltDone` names.
+const MOST_UNCONFIRMED: usize = 64;
 /// Most messages that wait for the core to read them.
 const QUEUE: usize = 256;
 
@@ -274,11 +276,24 @@ impl Session {
             .await
     }
 
-    /// Every device has been told to stop.
+    /// Every action of the devices has stopped.
     pub async fn halt_done(&mut self, epoch: u64) -> Result<(), SessionError> {
+        self.halt_done_except(epoch, Vec::new()).await
+    }
+
+    /// As [`Session::halt_done`], except for the actions that are not confirmed to have stopped. Each
+    /// reason has at most 200 bytes. The core stops a plugin that names an action it was not given.
+    pub async fn halt_done_except(
+        &mut self,
+        epoch: u64,
+        mut unconfirmed: Vec<UnconfirmedStop>,
+    ) -> Result<(), SessionError> {
+        let more_unconfirmed = unconfirmed.len() > MOST_UNCONFIRMED;
+        unconfirmed.truncate(MOST_UNCONFIRMED);
         self.on_halt_socket(halt_to_core::Message::HaltDone(HaltDone {
             epoch,
-            ..HaltDone::default()
+            unconfirmed,
+            more_unconfirmed,
         }))
         .await
     }

@@ -98,7 +98,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
                 )
             }
             _ => {
-                eprintln!("`{}` has no role the core knows", plugin.name);
+                crate::log::line(format_args!("`{}` has no role the core knows", plugin.name));
                 continue;
             }
         };

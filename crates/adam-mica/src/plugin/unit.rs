@@ -8,7 +8,9 @@ use std::time::Duration;
 use adam_contract::command::v1alpha1::{
     self as command_kind, SignalFailure, StartFailureReason, StartRunning,
 };
-use adam_contract::core::v1alpha1::{DeviceLimits, End, EndReason, Identity, KindVersion, Outcome};
+use adam_contract::core::v1alpha1::{
+    DeviceLimits, End, EndReason, Identity, KindVersion, Outcome, UnconfirmedStop,
+};
 use adam_contract::files::v1alpha1 as files_kind;
 use adam_contract::plugin::v1alpha1::{
     ActionReport, ActionsForgotten, AskOpen, DeviceOffer, NotStarted, OpenAnswer, OpenSending,
@@ -37,6 +39,9 @@ const LONGEST_WAIT: Duration = Duration::from_secs(5);
 /// How long a halt or a release is waited for before it is answered. The core allows 3 s.
 const HALT_WITHIN: Duration = Duration::from_millis(2500);
 
+/// Why a stop is not confirmed.
+const NO_ANSWER: &str = "the computer does not answer";
+
 /// The sending of one action.
 pub(super) type Key = (String, u32);
 
@@ -44,8 +49,9 @@ pub(super) type Key = (String, u32);
 enum Internal {
     /// The computer can be used.
     Connected(Result<Box<Computer>, ConnectError>),
-    /// All that a halt or a release asks for is done, as far as it can be.
-    HaltDone(u64),
+    /// All that a halt or a release asks for is done, as far as it can be. A halt names the commands
+    /// that have not ended.
+    HaltDone(u64, Vec<UnconfirmedStop>),
     /// The computer answers, the one registered or another.
     Back(Box<Computer>),
 }
@@ -93,8 +99,12 @@ pub(super) async fn serve(
             biased;
             event = session.next() => match event? {
                 Event::Halt { epoch } => match &served {
-                    Some(served) if served.halt(epoch) => {}
-                    _ => session.halt_done(epoch).await?,
+                    Some(served) => {
+                        if let Some(unconfirmed) = served.halt(epoch) {
+                            session.halt_done_except(epoch, unconfirmed).await?;
+                        }
+                    }
+                    None => session.halt_done(epoch).await?,
                 },
                 Event::Release { epoch, .. } => match &served {
                     Some(served) if served.release(epoch) => {}
@@ -128,7 +138,9 @@ pub(super) async fn serve(
                         taken_out: false,
                     });
                 }
-                Internal::HaltDone(epoch) => session.halt_done(epoch).await?,
+                Internal::HaltDone(epoch, unconfirmed) => {
+                    session.halt_done_except(epoch, unconfirmed).await?;
+                }
                 Internal::Back(computer) => {
                     if let Some(served) = &mut served {
                         served.back(&mut session, *computer).await?;
@@ -146,7 +158,9 @@ fn connect(settings: Arc<Settings>, internal: mpsc::UnboundedSender<Internal>) {
         let connected = loop {
             match Computer::connect(&settings).await {
                 Err(ConnectError::Api(error)) if transient(&error) => {
-                    eprintln!("adam-mica: the computer does not answer yet: {error}");
+                    crate::log::line(format_args!(
+                        "adam-mica: the computer does not answer yet: {error}"
+                    ));
                     pause(&mut wait).await;
                 }
                 connected => break connected,
@@ -273,7 +287,7 @@ impl Shared {
         if !self.dead()
             && let Err(error) = self.out.send(message).await
         {
-            eprintln!("adam-mica: the core was not told: {error}");
+            crate::log::line(format_args!("adam-mica: the core was not told: {error}"));
         }
     }
 
@@ -334,7 +348,9 @@ impl Shared {
         if !transient(error) || self.dead() || self.away.swap(true, Ordering::SeqCst) {
             return;
         }
-        eprintln!("adam-mica: the computer does not answer: {error}");
+        crate::log::line(format_args!(
+            "adam-mica: the computer does not answer: {error}"
+        ));
         let shared = Arc::clone(self);
         tokio::spawn(async move {
             shared.reach(false).await;
@@ -345,7 +361,9 @@ impl Shared {
     /// Looks who is there, after a call found another memory.
     pub(super) fn changed(self: &Arc<Self>) {
         if !self.dead() && !self.changed.swap(true, Ordering::SeqCst) {
-            eprintln!("adam-mica: the computer's memory is another one");
+            crate::log::line(format_args!(
+                "adam-mica: the computer's memory is another one"
+            ));
             tokio::spawn(Arc::clone(self).check());
         }
     }
@@ -559,34 +577,55 @@ impl Shared {
     /// waited for: the core cancels what still runs when it is back.
     async fn halt(self: Arc<Self>, running: Vec<Key>, ended: Vec<Key>, epoch: u64) {
         let shared = Arc::clone(&self);
+        let asked = running.clone();
         let stop = tokio::spawn(async move {
             let running: Vec<Sending<'_>> = running.iter().map(sending).collect();
             let ended: Vec<Sending<'_>> = ended.iter().map(sending).collect();
             shared.computer.halt(&running, &ended).await
         });
         // One that is slow goes on by itself: it names only what ran at the halt.
-        match tokio::time::timeout(HALT_WITHIN, stop).await {
+        let unconfirmed = match tokio::time::timeout(HALT_WITHIN, stop).await {
+            Ok(Ok(Ok(unreached))) => {
+                // The core is told of no command that has ended, though processes of it may be left.
+                if !unreached.is_empty() {
+                    let names = unreached.join(", ");
+                    crate::log::line(format_args!("adam-mica: not confirmed stopped: {names}"));
+                }
+                self.unended(&asked, |key| {
+                    if unreached.contains(&command::name(sending(key))) {
+                        "nothing confirms that the signal reached it"
+                    } else {
+                        "it was told to stop and has not ended"
+                    }
+                })
+            }
             Ok(Ok(Err(error))) => {
-                eprintln!("adam-mica: the computer could not be halted: {error}");
+                crate::log::line(format_args!(
+                    "adam-mica: the computer could not be halted: {error}"
+                ));
                 match error {
                     command::Error::Api(error) if transient(&error) => self.lost(&error),
                     command::Error::Changed => self.changed(),
                     // Nothing was told to stop, so it is not said to be done.
                     _ => return,
                 }
+                self.unended(&asked, |_| NO_ANSWER)
             }
-            // `HaltDone` cannot name them yet, and is sent all the same: without it the core kills the
-            // plugin, and what it knows of its commands goes with it. These are what
-            // `UnconfirmedStop` will carry (#77).
-            Ok(Ok(Ok(unconfirmed))) if !unconfirmed.is_empty() => {
-                eprintln!(
-                    "adam-mica: not confirmed stopped: {}",
-                    unconfirmed.join(", ")
-                );
-            }
-            _ => {}
-        }
-        drop(self.internal.send(Internal::HaltDone(epoch)));
+            Ok(Err(_)) | Err(_) => self.unended(&asked, |_| NO_ANSWER),
+        };
+        drop(self.internal.send(Internal::HaltDone(epoch, unconfirmed)));
+    }
+
+    /// Those of `keys` that have no end yet, as a halt names them.
+    fn unended(&self, keys: &[Key], reason: impl Fn(&Key) -> &'static str) -> Vec<UnconfirmedStop> {
+        let live = lock(&self.live);
+        keys.iter()
+            .filter(|key| live.contains_key(key))
+            .map(|key| UnconfirmedStop {
+                repeat_key: key.0.clone(),
+                reason: reason(key).to_owned(),
+            })
+            .collect()
     }
 
     /// Makes sure that no `start` of `starting` begins from now on, also where the computer is away
@@ -597,7 +636,9 @@ impl Shared {
             let shared = Arc::clone(&self);
             asked.spawn(async move {
                 if let Err(error) = shared.ask(&key).await {
-                    eprintln!("adam-mica: a command could not be settled: {error}");
+                    crate::log::line(format_args!(
+                        "adam-mica: a command could not be settled: {error}"
+                    ));
                 }
             });
         }
@@ -610,14 +651,18 @@ impl Shared {
             Ok(left) => left,
             Err(error) => {
                 // Not answered, so the core asks again.
-                eprintln!("adam-mica: ends could not be forgotten: {error}");
+                crate::log::line(format_args!(
+                    "adam-mica: ends could not be forgotten: {error}"
+                ));
                 return;
             }
         };
         lock(&self.left).retain(|key| !repeat_keys.contains(&key.0) || left.contains(&key.0));
         for key in &repeat_keys {
             if let Err(error) = self.computer.forget_write(key).await {
-                eprintln!("adam-mica: what a write left could not be removed: {error}");
+                crate::log::line(format_args!(
+                    "adam-mica: what a write left could not be removed: {error}"
+                ));
                 return;
             }
         }
@@ -653,8 +698,9 @@ struct Served {
 }
 
 impl Served {
-    /// Whether the answer comes later, from the task that was started.
-    fn halt(&self, epoch: u64) -> bool {
+    /// The commands that are not confirmed to have stopped, or nothing where the answer comes later,
+    /// from the task that was started.
+    fn halt(&self, epoch: u64) -> Option<Vec<UnconfirmedStop>> {
         let running: Vec<Key> = lock(&self.shared.live).keys().cloned().collect();
         let ended: Vec<Key> = lock(&self.shared.left)
             .iter()
@@ -665,13 +711,13 @@ impl Served {
             self.shared.set_stop(key.clone(), Stop::Halt);
         }
         if (running.is_empty() && ended.is_empty()) || self.shared.away() {
-            return false;
+            return Some(self.shared.unended(&running, |_| NO_ANSWER));
         }
         tokio::spawn(Arc::clone(&self.shared).halt(running, ended, epoch));
-        true
+        None
     }
 
-    /// As [`Served::halt`].
+    /// Whether the answer comes later, from the task that was started.
     fn release(&self, epoch: u64) -> bool {
         let live = lock(&self.shared.live);
         let starting: Vec<Key> = live
@@ -691,7 +737,7 @@ impl Served {
         tokio::spawn(async move {
             // It goes on by itself when it takes longer.
             drop(tokio::time::timeout(HALT_WITHIN, settled).await);
-            drop(internal.send(Internal::HaltDone(epoch)));
+            drop(internal.send(Internal::HaltDone(epoch, Vec::new())));
         });
         true
     }
@@ -738,7 +784,9 @@ impl Served {
                     let sending = sending(&key);
                     let cancel = shared.answered(|| shared.computer.cancel(sending, why));
                     if let Err(error) = cancel.await {
-                        eprintln!("adam-mica: a command could not be cancelled: {error}");
+                        crate::log::line(format_args!(
+                            "adam-mica: a command could not be cancelled: {error}"
+                        ));
                     }
                 });
             }
@@ -763,10 +811,10 @@ impl Served {
                 }
             }
             M::UnitRefused(refused) => {
-                eprintln!(
+                crate::log::line(format_args!(
                     "adam-mica: the core refused the computer: {}",
                     refused.reason
-                );
+                ));
             }
             _ => {}
         }

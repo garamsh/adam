@@ -19,8 +19,8 @@ type Core interface {
 	Report(report *pluginv1alpha1.ActionReport) error
 	// Register registers a unit.
 	Register(unit *pluginv1alpha1.RegisterUnit) error
-	// HaltDone says that everything has been told to stop.
-	HaltDone(epoch uint64) error
+	// HaltDone says that every call has ended, except for those that are not confirmed to have.
+	HaltDone(epoch uint64, unconfirmed ...*corev1alpha1.UnconfirmedStop) error
 	// Kind returns the version of a kind, as a registration states it.
 	Kind(name string) *corev1alpha1.KindVersion
 	// NowNs returns the body's clock.
