@@ -84,12 +84,14 @@ func newPod(t *testing.T) *pod {
 func (p *pod) fill() {
 	p.t.Helper()
 	for name, content := range map[string]string{"keys/model": "the-key\n", "ca/ca.pem": "a CA", "read/file": "read", "other/file": "other"} {
-		require.NoError(p.t, os.WriteFile(filepath.Join(p.files, name), []byte(content), 0o600))
+		// The containers of a Pod share a group, and not a user.
+		require.NoError(p.t, os.WriteFile(filepath.Join(p.files, name), []byte(content), 0o640))
 	}
 	for _, name := range []string{"gateway/gateway.sock", "sockets/node"} {
 		listener, err := net.Listen("unix", filepath.Join(p.files, name))
 		require.NoError(p.t, err)
 		p.t.Cleanup(func() { _ = listener.Close() })
+		require.NoError(p.t, os.Chmod(filepath.Join(p.files, name), 0o660))
 	}
 }
 

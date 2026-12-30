@@ -38,8 +38,8 @@ type Maker struct {
 // supervisorPath is where a box has its supervisor. Nothing else is put at, over or below it.
 const supervisorPath = "/run/adam/supervisor"
 
-// maxTasks is the most processes and threads of a box.
-const maxTasks = 4096
+// MaxTasks is the most processes and threads of a box.
+const MaxTasks = 4096
 
 // Tools are the absolute paths of the programs that a Maker starts outside a box. One that is empty is
 // looked for in the folders of the system, and never in PATH: a folder there may be one that a box writes
@@ -164,7 +164,7 @@ func (m *Maker) scopeOptions(spec Spec) []string {
 	}
 	options := []string{
 		"--user", "--scope", "--quiet", "--collect", "--slice=" + slice, "-p", fmt.Sprintf("CPUWeight=%d", weight),
-		"-p", fmt.Sprintf("TasksMax=%d", maxTasks),
+		"-p", fmt.Sprintf("TasksMax=%d", MaxTasks),
 	}
 	if spec.MaxMemory != 0 {
 		options = append(options, "-p", fmt.Sprintf("MemoryMax=%d", spec.MaxMemory), "-p", "MemorySwapMax=0")
