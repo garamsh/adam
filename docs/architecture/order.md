@@ -84,10 +84,10 @@ Three things that differ in nature attach before the Body and Plugin contracts [
 | Attached | Shows | How it is tried |
 |---|---|---|
 | An LLM | question and answer | the LLM brain does a small task with `command` and `files` from the command line |
-| A realtime voice API | a constant flow in both directions, and speech cut off by new input | a voice brain on the real API, with the fake sound devices below |
+| A realtime voice API | a constant flow in both directions, and speech cut off by new input | the [voice brain](voice.md) on the real API, with the fake sound devices below |
 | A simulated robot arm | targets that carry a time, and a safe state when the link is lost | a scripted brain sends chunks of timed targets to the arm's own kind; the brain, the core and the link are cut in turn while it moves |
 
-The fake sound devices need no driver and no hardware:
+The fake sound devices are `crates/adam-fake-sound`. They need no driver and no hardware:
 
 - the `microphone` plays two recordings into the body at their real pace, by the body's clock, with silence between them. The second starts a stated time after the fake speaker plays the first sound of the answer, whenever the API begins it, so that it cuts the answer off;
 - the `speaker` takes sound at the pace it would be played, writes what it played to a file, reports how far it got, and drops the rest at a cut-off;

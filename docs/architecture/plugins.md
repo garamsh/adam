@@ -161,7 +161,7 @@ The body has one folder on its machine, and [no box holds it](#the-bodys-folder)
 - A brain that calls a model API holds [that API's key](boxes.md#the-key-of-a-model-api), and so has no tool of its own that runs commands or reads files.
 - Give a brain's door model hosts only. Any other host in it is a hand that no checker sees.
 - A brain's working state is opaque and of any size. The core [stores it](core.md#inputs-and-the-brains-state) and gives it back.
-- How the brain for LLM APIs works is in [its own document](brain.md).
+- How two brains work is in documents of their own: the one for [LLM APIs](brain.md) and the one for [APIs that hear and speak](voice.md).
 - A brain that says nothing is normal, and the body never waits for it.
 - A brain outside the computer has no hands but the ones it is given through the core.
 
