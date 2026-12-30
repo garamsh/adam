@@ -156,9 +156,11 @@ func TestRunEndsWithoutAnErrorWhenItIsToldToEnd(t *testing.T) {
 		p := start(t, startInfo(), pipe(t, []byte(apiKey)))
 		meet(p)
 
+		told := time.Now()
 		require.NoError(t, p.command.Process.Signal(syscall.SIGTERM))
 
 		assert.NoError(t, p.command.Wait(), "%s: %s", name, p.output)
+		assert.Less(t, time.Since(told), 15*time.Second, "it does not wait for a welcome")
 	}
 }
 

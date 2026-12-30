@@ -15,6 +15,8 @@ import (
 	microphonev1 "github.com/garamsh/adam/pkg/sdk/contract/adam/microphone/v1alpha1"
 	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
 	speakerv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/speaker/v1alpha1"
+	textv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1alpha1"
+	"github.com/garamsh/adam/pkg/sdk/plugin"
 )
 
 const (
@@ -38,6 +40,8 @@ func TestWhatIsHeardGoesToTheModelAndItsAnswerToTheSpeaker(t *testing.T) {
 		assert.Equal(t, idle, c.doing(t).GetActivity())
 
 		c.hear(t, sound(1, 480))
+		c.stream(t, microphoneNumber, "level", sound(1, 480))
+		c.stream(t, speakerNumber, "sound", sound(1, 480))
 		assert.Equal(t, []voice.Command{voice.Heard{Samples: sound(1, 480)}}, talk.told())
 
 		talk.tell(voice.SpeechBegan{}, voice.SpeechEnded{}, voice.AnswerBegan{Answer: "a"})
@@ -107,10 +111,11 @@ func TestARefusedPieceGoesOutAgainWhenThereIsRoom(t *testing.T) {
 		a := &api{}
 		c := begin(t, a)
 		talk := a.now(t)
-		talk.tell(voice.AnswerBegan{Answer: "a"}, voice.AnswerSound{Answer: "a", Item: "i", Samples: sound(2, 9600)}, voice.SoundEnded{Answer: "a", Item: "i"})
+		talk.tell(voice.AnswerBegan{Answer: "a"}, voice.AnswerSound{Answer: "a", Item: "i", Samples: sound(2, 9600)})
 		before := len(c.pieces(t, "v-play1"))
 
 		c.tell(&pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_PieceRefused{PieceRefused: &pluginv1.PieceRefused{RepeatKey: "v-play1", Position: 4800}}})
+		talk.tell(voice.SoundEnded{Answer: "a", Item: "i"})
 		assert.Len(t, c.pieces(t, "v-play1"), before, "there is no room yet")
 
 		c.reached("v-play1", 0)
@@ -265,6 +270,131 @@ func TestTheModelIsAskedThreeTimesForAnAnswer(t *testing.T) {
 
 		talk.tell(voice.AnswerBegan{Answer: "b"}, voice.AnswerEnded{Answer: "b"})
 		assert.Equal(t, idle, c.doing(t).GetActivity(), "it answers again")
+
+		talk.tell(voice.AnswerBegan{Answer: "a"}, failed, voice.AnswerBegan{Answer: "a"}, failed, voice.AnswerBegan{Answer: "b"}, voice.AnswerEnded{Answer: "b"},
+			voice.AnswerBegan{Answer: "a"}, failed)
+		assert.NotEqual(t, stuck, c.doing(t).GetActivity(), "an answer that came makes the next failure the first one again")
+	})
+}
+
+func TestSpeechWhoseAnswerFailedIsAnsweredAgain(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		a := &api{}
+		c := begin(t, a)
+		talk := a.now(t)
+		failed := voice.AnswerEnded{Answer: "a", Outcome: voice.OutcomeFailed}
+		talk.tell(voice.SpeechBegan{}, voice.SpeechEnded{}, voice.AnswerBegan{Answer: "a"}, voice.AnswerSound{Answer: "a", Item: "i", Samples: sound(2, 10)}, failed)
+		assert.Equal(t, []string{"v-play1"}, c.cancelled(), "it is not heard twice")
+		c.end("v-play1", cancelled, 0)
+		require.Equal(t, []voice.Command{voice.CutOff{Item: "i"}}, talk.told())
+
+		time.Sleep(500 * time.Millisecond)
+		synctest.Wait()
+		assert.Equal(t, []voice.Command{voice.Answer{}}, talk.told())
+
+		talk.tell(voice.AnswerBegan{Answer: "a"}, failed)
+		close(talk.broken)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		require.Equal(t, 2, a.tries())
+		assert.Empty(t, a.now(t).told(), "the new conversation did not hear the question")
+		assert.Equal(t, idle, c.doing(t).GetActivity())
+	})
+}
+
+func TestAnAnswerThatTheModelStopsIsNotPlayedOn(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		a := &api{}
+		c := begin(t, a)
+		a.now(t).tell(voice.AnswerBegan{Answer: "a"}, voice.AnswerSound{Answer: "a", Item: "i", Samples: sound(2, 10)}, voice.AnswerEnded{Answer: "a", Outcome: voice.OutcomeStopped})
+		assert.Equal(t, []string{"v-play1"}, c.cancelled())
+	})
+}
+
+func TestNothingIsAnsweredWhileAPersonTalks(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		a := &api{}
+		c := begin(t, a)
+		talk := a.now(t)
+		talk.tell(voice.SpeechBegan{})
+
+		c.say(9, "hello")
+		assert.Equal(t, []voice.Command{voice.Said{Text: "Message from a person:\nhello"}}, talk.told())
+		talk.tell(voice.AnswerBegan{Answer: "a"}, voice.AnswerSound{Answer: "a", Item: "i", Samples: sound(2, 10)})
+		assert.Equal(t, []voice.Command{voice.StopAnswer{Answer: "a"}}, talk.told())
+		assert.Empty(t, c.actions())
+
+		talk.tell(voice.AnswerEnded{Answer: "a", Outcome: voice.OutcomeStopped}, voice.SpeechEnded{}, voice.AnswerBegan{Answer: "b"}, voice.AnswerEnded{Answer: "b"})
+		assert.Equal(t, []uint64{9}, c.finished())
+	})
+}
+
+func TestTextThatStopsAnAnswerIsAnsweredWhenTheModelHasStopped(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		a := &api{}
+		c := begin(t, a)
+		talk := a.now(t)
+		talk.tell(voice.AnswerBegan{Answer: "a"})
+
+		c.say(9, "stop")
+		assert.Equal(t, []voice.Command{voice.StopAnswer{Answer: "a"}, voice.Said{Text: "Message from a person:\nstop"}}, talk.told())
+
+		talk.tell(voice.AnswerEnded{Answer: "a", Outcome: voice.OutcomeStopped})
+		assert.Equal(t, []voice.Command{voice.Answer{}}, talk.told())
+	})
+}
+
+func TestAnAnswerIsToTheTextThatTheModelKnewWhenItBegan(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		a := &api{}
+		c := begin(t, a)
+		talk := a.now(t)
+		c.say(8, "first")
+		talk.tell(voice.AnswerBegan{Answer: "a"}, voice.AnswerSound{Answer: "a", Item: "i", Samples: sound(2, 10)}, voice.AnswerEnded{Answer: "a"}, voice.SpeechBegan{})
+		require.Len(t, talk.told(), 2)
+
+		// The model is not told of it before it knows how much was heard.
+		c.say(9, "second")
+		talk.tell(voice.SpeechEnded{}, voice.AnswerBegan{Answer: "b"})
+		c.end("v-play1", cancelled, 0)
+		assert.Equal(t, []uint64{8}, c.finished())
+		assert.Equal(t, []voice.Command{voice.CutOff{Item: "i"}, voice.Said{Text: "Message from a person:\nsecond"}}, talk.told())
+
+		talk.tell(voice.AnswerEnded{Answer: "b"})
+		assert.Equal(t, []uint64{8}, c.finished())
+		assert.Equal(t, []voice.Command{voice.Answer{}}, talk.told())
+	})
+}
+
+func TestTheModelIsToldOfAttachmentsThatItCannotSee(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		a := &api{}
+		c := begin(t, a)
+		c.input(&pluginv1.Input{Number: 9, What: &pluginv1.Input_Said{Said: &pluginv1.HostSaid{
+			Source: "a person", Heard: &textv1.Heard{Text: "look", Attachments: []*textv1.Attachment{{}, {}}},
+		}}})
+		assert.Equal(t, voice.Said{Text: "Message from a person:\nlook\n(2 attached, which you cannot see.)"}, a.now(t).told()[0])
+	})
+}
+
+func TestTextWithoutASpeakerWaitsForOne(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		a := &api{}
+		c := beginWith(t, a, []*corev1.Device{microphone(t)})
+		c.say(9, "hello")
+		assert.Equal(t, stuck, c.doing(t).GetActivity())
+		assert.Equal(t, "there is no speaker to answer with", c.doing(t).GetMessage())
+		assert.False(t, c.doing(t).GetNoWork())
+
+		c.devices(microphone(t), speaker(t))
+		assert.Equal(t, []voice.Command{voice.Said{Text: "Message from a person:\nhello"}, voice.Answer{}}, a.now(t).told())
 	})
 }
 
@@ -296,6 +426,8 @@ func TestAHaltSilencesTheBrainUntilItIsOver(t *testing.T) {
 		assert.Len(t, c.actions(), 1)
 		assert.Empty(t, talk.told())
 
+		c.release(4)
+		assert.Equal(t, []uint64{3, 4}, c.halts)
 		c.bodyState(false)
 		c.hear(t, sound(1, 10))
 		assert.Equal(t, []voice.Command{voice.Said{Text: "Message from a person:\nare you there?"}, voice.Answer{}, voice.Heard{Samples: sound(1, 10)}}, talk.told())
@@ -348,8 +480,18 @@ func TestALostConversationGoesOnInAnother(t *testing.T) {
 		time.Sleep(time.Second)
 		synctest.Wait()
 		require.Equal(t, 3, a.tries())
-		assert.Equal(t, []voice.Command{voice.Heard{Samples: sound(1, 10)}, voice.Said{Text: "Message from a person:\nhello"}, voice.Answer{}}, a.now(t).told())
+		talk = a.now(t)
+		assert.Equal(t, []voice.Command{voice.Heard{Samples: sound(1, 10)}, voice.Said{Text: "Message from a person:\nhello"}, voice.Answer{}}, talk.told())
 		assert.Equal(t, working, c.doing(t).GetActivity())
+		talk.tell(voice.AnswerBegan{Answer: "a"}, voice.AnswerEnded{Answer: "a"})
+
+		// A conversation that lasted makes the next failure the first one again.
+		time.Sleep(time.Hour)
+		close(talk.broken)
+		time.Sleep(500 * time.Millisecond)
+		synctest.Wait()
+		require.Equal(t, 4, a.tries())
+		assert.Empty(t, a.now(t).told(), "all of it was answered")
 	})
 }
 
@@ -386,6 +528,20 @@ func TestNoMoreThanFiveSecondsAreKeptForTheNextConversation(t *testing.T) {
 		told := a.now(t).told()
 		require.Len(t, told, 1)
 		assert.True(t, bytes.Equal(sound(2, 5*voice.Rate), told[0].(voice.Heard).Samples))
+	})
+}
+
+func TestWhatWasHeardBeforeAHaltIsNotKeptForAfterIt(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		a := &api{failures: []error{&voice.Failure{Reason: "the API cannot be reached"}}}
+		c := begin(t, a)
+		c.hear(t, sound(1, 10))
+		c.halt(3)
+		c.bodyState(false)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		assert.Empty(t, a.now(t).told())
 	})
 }
 
@@ -451,7 +607,10 @@ func TestAUseIsReportedWhenItIsWrittenDown(t *testing.T) {
 		assert.True(t, proto.Equal(use, c.uses()[0].GetUse()), c.uses()[0].GetUse())
 
 		// The report may have been lost with the process.
-		again := begin(t, &api{}, &pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_StateRecord{StateRecord: &pluginv1.StateRecord{Number: 5, Part: writes[1].GetPart()}}})
+		data := writes[1].GetPart().GetData()
+		again := begin(t, &api{},
+			&pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_StateRecord{StateRecord: &pluginv1.StateRecord{Number: 5, Part: &pluginv1.StatePart{Data: data[:3]}}}},
+			&pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_StateRecord{StateRecord: &pluginv1.StateRecord{Number: 5, Part: &pluginv1.StatePart{Data: data[3:], Last: true}}}})
 		require.Len(t, again.uses(), 1)
 		assert.True(t, proto.Equal(use, again.uses()[0].GetUse()))
 	})
@@ -476,6 +635,21 @@ func TestAFullDiskSilencesTheBrain(t *testing.T) {
 		synctest.Wait()
 		c.hear(t, sound(1, 10))
 		assert.Equal(t, []voice.Command{voice.Heard{Samples: sound(1, 10)}}, talk.told())
+	})
+}
+
+func TestARefusedWriteThatIsNotForWantOfRoomEndsTheBrain(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := &core{events: make(chan *plugin.Event)}
+		service, err := voice.NewService(c, &api{}, config())
+		require.NoError(t, err)
+		ended := make(chan error, 1)
+		go func() { ended <- service.Run(t.Context()) }()
+
+		c.tell(&pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_StateRefused{StateRefused: &pluginv1.StateRefused{Refusal: pluginv1.StateRefusal_STATE_REFUSAL_NUMBER, Reason: "why"}}})
+
+		require.ErrorIs(t, <-ended, voice.ErrStateRefused)
 	})
 }
 
@@ -504,6 +678,7 @@ func TestASnapshotStandsForTheRecords(t *testing.T) {
 
 func TestAPlayThatFailsEndsTheAnswer(t *testing.T) {
 	t.Parallel()
+	settled := map[string]bool{"ended": true, "not started": true}
 	for name, fail := range map[string]func(c *core){
 		"ended": func(c *core) { c.end("v-play1", corev1.Outcome_OUTCOME_FAILED, 0) },
 		"refused": func(c *core) {
@@ -526,9 +701,28 @@ func TestAPlayThatFailsEndsTheAnswer(t *testing.T) {
 				talk.tell(voice.AnswerSound{Answer: "a", Item: "i", Samples: sound(2, 10)}, voice.AnswerEnded{Answer: "a", Outcome: voice.OutcomeStopped})
 				assert.Len(t, c.actions(), 1)
 				assert.Equal(t, idle, c.doing(t).GetActivity())
+				assert.Equal(t, settled[name], len(c.stateWrites()) > 0, "the core keeps only a key that it took")
 			})
 		})
 	}
+}
+
+func TestTheModelHearsOfWhatWasPlayedLastWhenTheEndDoesNotSay(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		a := &api{}
+		c := begin(t, a)
+		talk := a.now(t)
+		talk.tell(voice.AnswerBegan{Answer: "a"}, voice.AnswerSound{Answer: "a", Item: "i", Samples: sound(2, 12_000)}, voice.AnswerEnded{Answer: "a"})
+		c.reached("v-play1", 2400)
+
+		c.tell(&pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_ActionState{ActionState: &pluginv1.ActionState{
+			RepeatKey: "v-play1", State: &pluginv1.ActionState_Ended{Ended: &corev1.End{Outcome: corev1.Outcome_OUTCOME_UNCERTAIN}},
+		}}})
+
+		assert.Equal(t, []voice.Command{voice.CutOff{Item: "i", HeardMs: 100}}, talk.told())
+		assert.Equal(t, []string{"v-play1"}, c.stateWrites()[0].GetSettledKeys())
+	})
 }
 
 func TestSoundOfAnotherShapeIsNotUsed(t *testing.T) {

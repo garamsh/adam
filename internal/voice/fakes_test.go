@@ -82,6 +82,11 @@ func (c *core) halt(epoch uint64) {
 	synctest.Wait()
 }
 
+func (c *core) release(epoch uint64) {
+	c.events <- &plugin.Event{Release: &pluginv1.Release{Epoch: epoch}}
+	synctest.Wait()
+}
+
 func (c *core) bodyState(halted bool) {
 	c.tell(&pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_BodyState{BodyState: &pluginv1.BodyState{Halted: halted}}})
 }
@@ -99,9 +104,13 @@ func (c *core) devices(devices ...*corev1.Device) {
 }
 
 func (c *core) hear(t *testing.T, samples []byte) {
+	c.stream(t, microphoneNumber, "sound", samples)
+}
+
+func (c *core) stream(t *testing.T, number uint64, stream string, samples []byte) {
 	data, err := proto.Marshal(&microphonev1.Sound{Samples: samples})
 	require.NoError(t, err)
-	c.tell(&pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_StreamEvent{StreamEvent: &corev1.StreamEvent{DeviceNumber: microphoneNumber, Stream: "sound", Data: data}}})
+	c.tell(&pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_StreamEvent{StreamEvent: &corev1.StreamEvent{DeviceNumber: number, Stream: stream, Data: data}}})
 }
 
 func (c *core) reached(key string, position uint64) {

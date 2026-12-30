@@ -2,10 +2,13 @@ package openai_test
 
 import (
 	"context"
+	"encoding/base64"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -14,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/garamsh/adam/internal/modelapi"
 	"github.com/garamsh/adam/internal/voice"
 	"github.com/garamsh/adam/internal/voice/openai"
 	"github.com/garamsh/adam/internal/voice/openai/openaitest"
@@ -215,7 +219,7 @@ func TestOpen_ARefusedKeyIsForAPersonAndNotInTheReason(t *testing.T) {
 func TestOpen_AStatusSaysWhetherItMayGoAwayByItself(t *testing.T) {
 	t.Parallel()
 	for status, kind := range map[int]voice.FailureKind{
-		http.StatusTooManyRequests: voice.FailureRetry, http.StatusServiceUnavailable: voice.FailureRetry,
+		http.StatusTooManyRequests: voice.FailureRetry, http.StatusInternalServerError: voice.FailureRetry,
 		http.StatusNotFound: voice.FailureNeedsPerson, http.StatusBadRequest: voice.FailureNeedsPerson,
 	} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
@@ -224,7 +228,42 @@ func TestOpen_AStatusSaysWhetherItMayGoAwayByItself(t *testing.T) {
 		assert.Equal(t, kind, failure(t, err).Kind, "status %d", status)
 	}
 	_, err := openai.NewAPI(apiKey, http.DefaultClient, "http://127.0.0.1:1").Open(t.Context(), setup)
+	assert.Equal(t, &voice.Failure{Kind: voice.FailureRetry, Reason: "the API cannot be reached"}, failure(t, err))
+}
+
+type transport func(*http.Request) (*http.Response, error)
+
+func (t transport) RoundTrip(r *http.Request) (*http.Response, error) { return t(r) }
+
+func TestOpen_AnAddressThatTheBoxMayNotReachIsForAPerson(t *testing.T) {
+	t.Parallel()
+	client := &http.Client{Transport: transport(func(*http.Request) (*http.Response, error) { return nil, modelapi.ErrGatewayRefused })}
+
+	_, err := openai.NewAPI(apiKey, client, "http://voice.test").Open(t.Context(), setup)
+
+	refused := failure(t, err)
+	assert.Equal(t, voice.FailureNeedsPerson, refused.Kind)
+	assert.Contains(t, refused.Reason, "private_hosts")
+}
+
+func TestOpen_GivesUpWithItsCaller(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	client := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+		cancel()
+		select {
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		case <-time.After(10 * time.Second):
+			return nil, errors.New("the request goes on without its caller")
+		}
+	})}
+	began := time.Now()
+
+	_, err := openai.NewAPI(apiKey, client, "http://voice.test").Open(ctx, setup)
+
 	assert.Equal(t, voice.FailureRetry, failure(t, err).Kind)
+	assert.Less(t, time.Since(began), 10*time.Second)
 }
 
 func TestOpen_DoesNotTakeTheKeyToAnotherAddress(t *testing.T) {
@@ -264,8 +303,8 @@ func TestOpen_ARefusedSetupIsForAPerson(t *testing.T) {
 	assert.Equal(t, "the API refused the conversation: invalid_request_error", refused.Reason)
 }
 
-// afterSetup is an API that sets a conversation up and then does this alone.
-func afterSetup(then func()) http.Handler {
+// afterSetup is an API that sets a conversation up, says these messages and then does this alone.
+func afterSetup(then func(), messages ...string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		socket, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -274,9 +313,30 @@ func afterSetup(then func()) http.Handler {
 		defer func() { _ = socket.CloseNow() }()
 		_ = socket.Write(r.Context(), websocket.MessageText, []byte(`{"type":"session.created"}`))
 		_, _, _ = socket.Read(r.Context())
-		_ = socket.Write(r.Context(), websocket.MessageText, []byte(`{"type":"session.updated"}`))
+		for _, message := range append([]string{`{"type":"session.updated"}`}, messages...) {
+			_ = socket.Write(r.Context(), websocket.MessageText, []byte(message))
+		}
 		then()
 	})
+}
+
+func TestConversation_TakesALongPieceOfSoundAndAnAnswerThatReachedItsLimit(t *testing.T) {
+	t.Parallel()
+	sound := strings.Repeat("\x01\x02", 10*voice.Rate)
+	server := httptest.NewServer(afterSetup(func() {},
+		`{"type":"response.output_audio.delta","response_id":"r","item_id":"i","content_index":1,"delta":"`+base64.StdEncoding.EncodeToString([]byte(sound))+`"}`,
+		`{"type":"response.done","response":{"id":"r","status":"incomplete","status_details":{"type":"incomplete","reason":"max_output_tokens"}}}`))
+	defer server.Close()
+	conversation, err := openai.NewAPI(apiKey, http.DefaultClient, server.URL).Open(t.Context(), setup)
+	require.NoError(t, err)
+	defer conversation.Close()
+
+	event, err := conversation.Next(t.Context())
+	require.NoError(t, err)
+	assert.True(t, assert.ObjectsAreEqual(voice.AnswerSound{Answer: "r", Item: "i", Part: 1, Samples: []byte(sound)}, event))
+	event, err = conversation.Next(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, voice.AnswerEnded{Answer: "r", Outcome: voice.OutcomeDone}, event, "what there is of it is played")
 }
 
 func TestConversation_IsOverWhenTheConnectionBreaks(t *testing.T) {
@@ -305,21 +365,36 @@ func (p pipes) Accept() (net.Conn, error) {
 func (p pipes) Close() error   { return nil }
 func (p pipes) Addr() net.Addr { return &net.UnixAddr{} }
 
+// cable is a connection that takes all that is written, and carries it until it is cut.
+type cable struct {
+	net.Conn
+	cut atomic.Bool
+}
+
+func (c *cable) Write(data []byte) (int, error) {
+	if c.cut.Load() {
+		return len(data), nil
+	}
+	return c.Conn.Write(data)
+}
+
 func TestConversation_IsOverWhenTheOtherEndIsGoneWithoutAWord(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		network := make(pipes)
 		gone := make(chan struct{})
-		// It reads nothing after the setup, so it answers no ping.
 		server := &http.Server{Handler: afterSetup(func() { <-gone })}
 		served := make(chan error, 1)
 		go func() { served <- server.Serve(network) }()
+		way := &cable{}
 		client := &http.Client{Transport: &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
 			ours, theirs := net.Pipe()
 			network <- theirs
-			return ours, nil
+			way.Conn = ours
+			return way, nil
 		}}}
 		conversation, err := openai.NewAPI(apiKey, client, "http://voice.test").Open(t.Context(), setup)
 		require.NoError(t, err)
+		way.cut.Store(true)
 		began := time.Now()
 
 		_, err = conversation.Next(t.Context())
