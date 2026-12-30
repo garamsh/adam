@@ -3,6 +3,23 @@
 version = 4
 
 [[package]]
+name = "adam-arm"
+version = "0.0.0"
+dependencies = [
+ "adam-contract",
+ "adam-sdk",
+ "hyper-util",
+ "prost",
+ "prost-build",
+ "prost-types",
+ "protox",
+ "thiserror",
+ "tokio",
+ "tonic",
+ "tower",
+]
+
+[[package]]
 name = "adam-conformance"
 version = "0.0.0"
 dependencies = [
