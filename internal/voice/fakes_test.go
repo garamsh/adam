@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -37,6 +38,8 @@ type core struct {
 	writes   []*pluginv1.StateWrite
 	halts    []uint64
 	diskFull bool
+	// slow is how long each report takes to send.
+	slow time.Duration
 }
 
 func (c *core) Next(ctx context.Context) (*plugin.Event, error) {
@@ -49,6 +52,9 @@ func (c *core) Next(ctx context.Context) (*plugin.Event, error) {
 }
 
 func (c *core) Send(message *pluginv1.PluginToCore) error {
+	if message.GetBrainReport() != nil {
+		time.Sleep(c.slow)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	write := message.GetStateWrite()
@@ -327,7 +333,10 @@ func begin(t *testing.T, a *api, before ...*pluginv1.CoreToPlugin) *core {
 }
 
 func beginWith(t *testing.T, a *api, devices []*corev1.Device, before ...*pluginv1.CoreToPlugin) *core {
-	c := &core{events: make(chan *plugin.Event)}
+	return beginOn(t, &core{events: make(chan *plugin.Event)}, a, devices, before...)
+}
+
+func beginOn(t *testing.T, c *core, a *api, devices []*corev1.Device, before ...*pluginv1.CoreToPlugin) *core {
 	service, err := voice.NewService(c, a, config())
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())

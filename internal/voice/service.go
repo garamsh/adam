@@ -93,12 +93,14 @@ func (s *service) Run(ctx context.Context) error {
 	defer cancel()
 	go s.listen(ctx)
 	for {
+		// One reading for both: what is not due yet when the brain goes on is what take waits for.
+		now := time.Now()
 		if s.caughtUp {
-			if err := s.goOn(ctx); err != nil {
+			if err := s.goOn(ctx, now); err != nil {
 				return err
 			}
 		}
-		if err := s.take(ctx); err != nil {
+		if err := s.take(ctx, now); err != nil {
 			return err
 		}
 	}
@@ -128,9 +130,9 @@ func (s *service) listen(ctx context.Context) {
 }
 
 // take waits for one thing and takes it in.
-func (s *service) take(ctx context.Context) error {
+func (s *service) take(ctx context.Context, now time.Time) error {
 	var timer <-chan time.Time
-	if next := s.wakeAt(); !next.IsZero() {
+	if next := s.wakeAt(now); !next.IsZero() {
 		timer = time.After(time.Until(next))
 	}
 	select {
@@ -147,11 +149,11 @@ func (s *service) take(ctx context.Context) error {
 	}
 }
 
-// wakeAt is when there is something to do though nothing came, or zero.
-func (s *service) wakeAt() time.Time {
+// wakeAt is when after now there is something to do though nothing came, or zero.
+func (s *service) wakeAt(now time.Time) time.Time {
 	var next time.Time
 	soonest := func(at time.Time) {
-		if at.After(time.Now()) && (next.IsZero() || at.Before(next)) {
+		if at.After(now) && (next.IsZero() || at.Before(next)) {
 			next = at
 		}
 	}
@@ -165,20 +167,20 @@ func (s *service) wakeAt() time.Time {
 }
 
 // goOn does what the last thing that came calls for.
-func (s *service) goOn(ctx context.Context) error {
-	if (s.asked || s.active != nil) && time.Since(s.spokeAt) >= silence {
+func (s *service) goOn(ctx context.Context, now time.Time) error {
+	if (s.asked || s.active != nil) && now.Sub(s.spokeAt) >= silence {
 		if err := s.callLost(&Failure{Kind: FailureRetry, Reason: "the API gives no answer"}); err != nil {
 			return err
 		}
 	}
 	s.finish()
-	if s.wantsCall() && s.call == nil && !time.Now().Before(s.callAt) {
+	if s.wantsCall() && s.call == nil && !now.Before(s.callAt) {
 		s.open(ctx)
 	}
-	if err := s.ask(); err != nil {
+	if err := s.ask(now); err != nil {
 		return err
 	}
-	if err := s.writeLog(); err != nil {
+	if err := s.writeLog(now); err != nil {
 		return err
 	}
 	return s.report()

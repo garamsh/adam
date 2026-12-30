@@ -70,10 +70,10 @@ func (l *log) load(part *pluginv1.StatePart) error {
 }
 
 // writeLog writes down what there is, one write at a time.
-func (s *service) writeLog() error {
+func (s *service) writeLog(now time.Time) error {
 	l := &s.log
 	if l.writing != nil {
-		if !l.full || time.Now().Before(l.againAt) {
+		if !l.full || now.Before(l.againAt) {
 			return nil
 		}
 		return s.sendWrite()

@@ -266,6 +266,8 @@ RELEASE_TOOL = go tool -modfile=tools/release/go.mod
 PACKAGES = target/package
 STAGE = $(PACKAGES)/stage
 CONFORMANCE = $(PACKAGES)/conformance
+# What is packed. A program that has not run against the API that it is for is left out until it has.
+PACKED = $(filter-out ./cmd/adam-brain-voice,$(wildcard ./cmd/*))
 
 # The packages and archives for this machine's processor. The tools for the notices fail for a library
 # whose licence they do not find or that packaging/about.toml does not name. Needs cargo-about and, for
@@ -274,12 +276,12 @@ package: export SOURCE_DATE_EPOCH = $(shell git log -1 --format=%ct)
 package: fetch-sluice
 	rm -rf $(PACKAGES)
 	mkdir -p $(STAGE)/bin $(STAGE)/libexec/adam $(STAGE)/share/doc/adam $(CONFORMANCE)
-	CGO_ENABLED=0 go build -trimpath -ldflags '-X main.version=$(VERSION)' -o $(STAGE)/libexec/adam/ ./cmd/...
+	CGO_ENABLED=0 go build -trimpath -ldflags '-X main.version=$(VERSION)' -o $(STAGE)/libexec/adam/ $(PACKED)
 	mv $(STAGE)/libexec/adam/adam $(STAGE)/bin/adam
 	cargo build --release --locked -p adam-core -p adam-conformance
 	cp target/release/adam-core target/sluice/sluice $(STAGE)/libexec/adam/
 	cp target/release/adam-conformance $(CONFORMANCE)/
-	$(RELEASE_TOOL) go-licenses save ./cmd/... --ignore github.com/garamsh --save_path $(STAGE)/share/doc/adam/go 2>$(PACKAGES)/go-licenses.log \
+	$(RELEASE_TOOL) go-licenses save $(PACKED) --ignore github.com/garamsh --save_path $(STAGE)/share/doc/adam/go 2>$(PACKAGES)/go-licenses.log \
 		|| { cat $(PACKAGES)/go-licenses.log >&2; exit 1; }
 	cp "$$(ls "$$(go env GOROOT)/LICENSE" /usr/share/licenses/go/LICENSE 2>/dev/null | head -n 1)" $(STAGE)/share/doc/adam/go/LICENSE
 	$(call notices,adam-core,$(STAGE)/share/doc/adam)

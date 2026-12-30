@@ -31,6 +31,7 @@ Each for Linux on amd64 and arm64:
 ### How it is built
 
 - `make package` builds all of it for the processor of the machine, and `make package-check` installs it on clean systems, starts each program there and takes it off again. CI runs both on each processor.
+- `adam-brain-voice` is left out until it has run against the [real API](voice.md).
 - Two runs of one commit on one machine pack the same bytes: every file has the time of the commit.
 - `adam version` says the tag that it was built for. The check of the packages asks each installed one.
 - A tag is `v0.1.0`, or `v0.1.0-dev.1` and `v0.1.0-rc.1` before it. The package managers sort these before the release.
