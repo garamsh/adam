@@ -33,6 +33,7 @@ pub(super) struct Output {
     brain: String,
     unit: String,
     connection: String,
+    device: String,
     device_number: u64,
     epoch: u64,
     sending: u32,
@@ -54,7 +55,7 @@ impl Output {
         brain: &str,
         unit: &str,
         connection: &str,
-        (device_number, epoch): (u64, u64),
+        (device, device_number, epoch): (&str, u64, u64),
         sending: u32,
         max_ahead: u64,
     ) -> Self {
@@ -62,6 +63,7 @@ impl Output {
             brain: brain.to_owned(),
             unit: unit.to_owned(),
             connection: connection.to_owned(),
+            device: device.to_owned(),
             device_number,
             epoch,
             sending,
@@ -215,7 +217,7 @@ impl Core {
             return;
         };
         self.tell_of_room(&output.connection);
-        if self.registry.let_go(output.device_number, key.as_str()) {
+        if self.registry.let_go(&output.device, key.as_str()) {
             self.send_devices();
         }
     }
@@ -261,14 +263,35 @@ impl Core {
     /// A connection that went to another brain could not confirm that these outputs of the brain before
     /// have stopped. Their devices are not reachable until they have ended.
     pub(super) fn keep_unstopped(&mut self, connection: &str, done: &HaltDone) {
+        let now = self.now();
         for (key, output) in &self.actions.outputs {
             let mut named = done.unconfirmed.iter().map(|stop| &stop.repeat_key);
             if output.connection == connection
                 && (done.more_unconfirmed || named.any(|named| named == key.as_str()))
             {
-                let key = key.as_str().to_owned();
-                self.registry.keep(output.device_number, key);
+                self.registry.keep(&output.device, key.as_str(), now);
             }
+        }
+    }
+
+    /// A connection that was asked again says that this output runs. When its device went to another brain
+    /// meanwhile, that one waits for its end.
+    pub(super) fn keep_running(&mut self, key: &RepeatKey) {
+        let now = self.now();
+        if let Some(output) = self.actions.outputs.get(key)
+            && !self.registry.routed(&output.connection, &output.brain)
+        {
+            self.registry.keep(&output.device, key.as_str(), now);
+        }
+    }
+
+    /// Says once in the log why a device stays out of reach.
+    pub(super) fn tell_of_long_kept(&mut self) {
+        for (device, key) in self.registry.long_kept(self.now()) {
+            crate::log::line(format_args!(
+                "`{device}` is not reachable: `{key}`, an output of the brain that had it before, has \
+                 not ended"
+            ));
         }
     }
 

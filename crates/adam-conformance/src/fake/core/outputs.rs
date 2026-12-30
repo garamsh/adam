@@ -19,6 +19,7 @@ const PER_PIECE: usize = 256;
 #[derive(Default)]
 pub(super) struct Output {
     plugin: String,
+    device: String,
     device_number: u64,
     epoch: u64,
     sending: u32,
@@ -40,6 +41,7 @@ pub(super) struct Output {
 impl Output {
     pub(super) fn of(device: &Device, sending: u32) -> Self {
         Self {
+            device: device.name.clone(),
             device_number: device.number,
             epoch: device.epoch,
             sending,
@@ -182,14 +184,26 @@ impl Core {
             return;
         }
         let units = self.units.values().filter(|unit| unit.plugin == plugin);
-        let numbers: Vec<_> = units
-            .flat_map(|unit| unit.devices.iter().map(|device| device.number))
+        let devices: Vec<_> = units
+            .flat_map(|unit| unit.devices.iter().map(|device| &device.name))
             .collect();
         for (key, output) in &self.outputs {
             let named = done.unconfirmed.iter().any(|stop| stop.repeat_key == *key);
-            if (named || done.more_unconfirmed) && numbers.contains(&output.device_number) {
-                self.unstopped.insert(key.clone(), output.device_number);
+            if (named || done.more_unconfirmed) && devices.contains(&&output.device) {
+                self.unstopped.insert(key.clone(), output.device.clone());
             }
+        }
+    }
+
+    /// A connection that was asked again says that this output runs. When its device went to another brain
+    /// meanwhile, that one waits for its end.
+    pub(super) fn keep_running(&mut self, plugin: &str, key: &str) {
+        let brain = self.disk.actions.get(key).map(|action| &action.brain);
+        if let Some(output) = self.outputs.get(key)
+            && brain != self.brain_of(plugin).as_ref()
+            && !self.faults.has("opens-while-it-flows")
+        {
+            self.unstopped.insert(key.to_owned(), output.device.clone());
         }
     }
 

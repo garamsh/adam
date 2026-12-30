@@ -496,6 +496,10 @@ fn the_core_suite_notices_a_broken_core() {
             "room for a refused piece is told after the refusal",
         ),
         (
+            "keeps-what-never-started",
+            "an output that never started takes no room of the next",
+        ),
+        (
             "takes-any-outcome",
             "an end whose outcome its reason does not have ends the plugin",
         ),
@@ -560,6 +564,14 @@ fn the_core_suite_notices_a_broken_core() {
         (
             "opens-while-it-flows",
             "a device whose output was not stopped waits for its end",
+        ),
+        (
+            "opens-while-it-flows",
+            "a device that is registered again waits for the output that was not stopped",
+        ),
+        (
+            "opens-while-it-flows",
+            "a connection that comes back and says that an output runs keeps its device from another brain",
         ),
         (
             "hands-over-as-a-loss",

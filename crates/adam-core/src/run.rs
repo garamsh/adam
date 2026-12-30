@@ -497,6 +497,7 @@ impl Core {
         self.hung_told = hung;
         self.take_out_overdue();
         self.give_up_overdue_actions();
+        self.tell_of_long_kept();
         self.tell_reports();
         if now - self.retried_ns >= RETRY_EVERY_NS {
             self.retried_ns = now;
