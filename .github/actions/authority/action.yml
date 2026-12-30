@@ -1,0 +1,16 @@
+name: authority
+description: Makes a certificate authority for this run alone and has the runner trust it.
+runs:
+  using: composite
+  steps:
+    # The fake models of the tests answer over TLS, as a model does. The runner is thrown away.
+    - name: Trust an authority made for this run
+      shell: bash
+      run: |
+        ca="$RUNNER_TEMP/bot-ca"
+        mkdir --mode=700 "$ca"
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+          -subj "/CN=adam test authority" -keyout "$ca/ca.key" -out "$ca/ca.pem"
+        sudo cp "$ca/ca.pem" /usr/local/share/ca-certificates/adam-test.crt
+        sudo update-ca-certificates
+        echo "ADAM_BOT_CA=$ca" >>"$GITHUB_ENV"

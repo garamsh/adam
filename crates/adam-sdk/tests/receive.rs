@@ -291,10 +291,35 @@ fn does(receiver: &mut Receiver, step: &Step, arm: &Package) -> Result<String, B
                 None => NOTHING.to_owned(),
             }
         }
+        "pieces" => {
+            for position in step.position..step.to {
+                let one = TakePiece {
+                    repeat_key: key(),
+                    sending: step.sending,
+                    piece: Some(Piece {
+                        position,
+                        next_position: position + 1,
+                        data: vec![0x0a, 1, 2].into(),
+                        last: false,
+                    }),
+                };
+                assert!(matches!(receiver.check_piece(&one), Some(Ok(_))));
+            }
+            "taken".to_owned()
+        }
         "cut off" => name_of_cuts(&receiver.cut_off(&key(), step.sending)),
         "release" => name_of_cuts(&receiver.release(&[step.device_number], step.epoch)),
-        "halt" => {
-            receiver.halt(step.epoch);
+        "halt" => name_of_cuts(&receiver.halt(step.epoch)),
+        "cancel" => {
+            receiver.cancelled(&key(), step.sending);
+            NOTHING.to_owned()
+        }
+        "forget" => {
+            receiver.forget(&[key()]);
+            NOTHING.to_owned()
+        }
+        "reached" => {
+            receiver.reached(&key(), step.sending, step.to);
             NOTHING.to_owned()
         }
         "remove" => {

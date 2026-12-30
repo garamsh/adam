@@ -29,7 +29,7 @@ const (
 	// maxMessage is the most bytes of a message of the Body contract.
 	maxMessage = 16 << 20
 	// lastWords is how long a host that closed its sockets waits until the core has read what it said.
-	lastWords = time.Second
+	lastWords = 10 * time.Second
 )
 
 var (
@@ -51,7 +51,8 @@ type Attachment struct {
 }
 
 // Wait waits until the attachment is over and returns why: the status of the Body contract, or
-// ErrClosed. Both sockets are closed on the other side then.
+// ErrClosed. Both sockets are closed on the other side then. A host that exits before Wait returns can
+// lose what it said last.
 func (a *Attachment) Wait() error {
 	<-a.over
 	return a.err

@@ -422,6 +422,7 @@ impl Core {
                 slot.watch.halt_sent(epoch, now);
             }
         }
+        self.take_old_pieces_back();
     }
 
     /// From now on the unit's actions wait for it only as long as after a loss.

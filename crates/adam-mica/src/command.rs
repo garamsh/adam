@@ -616,7 +616,7 @@ impl Computer {
 }
 
 /// The name of a sending's folder.
-fn name(sending: Sending<'_>) -> String {
+pub(crate) fn name(sending: Sending<'_>) -> String {
     format!("{}.{}", sending.key, sending.number)
 }
 

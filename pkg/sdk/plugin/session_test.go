@@ -174,6 +174,27 @@ func answered(t *testing.T, c core, session *plugin.Session) *pluginv1alpha1.Act
 	return report
 }
 
+func TestSession_AnAnswerToAHaltNamesAsManyStopsAsTheContractAllows(t *testing.T) {
+	c, session := open(t, 8000)
+	for _, tt := range []struct {
+		given, named int
+		more         bool
+	}{{1, 1, false}, {64, 64, false}, {65, 64, true}} {
+		var unconfirmed []*corev1alpha1.UnconfirmedStop
+		for i := range tt.given {
+			unconfirmed = append(unconfirmed, &corev1alpha1.UnconfirmedStop{RepeatKey: fmt.Sprintf("k-%d", i), Reason: "it has not ended"})
+		}
+		require.NoError(t, session.HaltDone(2, unconfirmed...))
+		said := &pluginv1alpha1.HaltToCore{}
+		require.NoError(t, frame.Read(c.halt, said))
+		done := said.GetHaltDone()
+		assert.Equal(t, uint64(2), done.GetEpoch())
+		require.Len(t, done.GetUnconfirmed(), tt.named)
+		assert.Equal(t, "k-0", done.GetUnconfirmed()[0].GetRepeatKey())
+		assert.Equal(t, tt.more, done.GetMoreUnconfirmed())
+	}
+}
+
 func TestSession_AHaltOvertakesWhatWasSentBeforeIt(t *testing.T) {
 	c, session := open(t, 8000)
 	register(t, c, session)
@@ -190,6 +211,8 @@ func TestSession_AHaltOvertakesWhatWasSentBeforeIt(t *testing.T) {
 	done := &pluginv1alpha1.HaltToCore{}
 	require.NoError(t, frame.Read(c.halt, done))
 	assert.Equal(t, uint64(2), done.GetHaltDone().GetEpoch())
+	assert.Empty(t, done.GetHaltDone().GetUnconfirmed())
+	assert.False(t, done.GetHaltDone().GetMoreUnconfirmed())
 
 	event = next(t, session)
 	require.NotNil(t, event.Action)
@@ -586,6 +609,20 @@ func (c core) piece(t *testing.T, key string, position uint64, last bool) {
 	}}})
 }
 
+// follow opens an output on the device 7 in the epoch 1.
+func (c core) follow(t *testing.T, key string) {
+	t.Helper()
+	// The step is 20.
+	content, err := proto.Marshal(&corev1alpha1.ActionContent{Device: "desk.arm", Type: "follow", Arguments: []byte{0x08, 20}})
+	require.NoError(t, err)
+	c.say(t, &pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_Act{Act: &pluginv1alpha1.Act{
+		Content: content,
+		Envelope: &pluginv1alpha1.Envelope{
+			RunId: "run", DeviceNumber: 7, Epoch: 1, ExpiresNs: math.MaxInt64, RepeatKey: key, Sending: 1,
+		},
+	}}})
+}
+
 // follow makes desk.arm the device 7, with the epoch 1, and opens an output on it for each of these
 // keys.
 func follow(t *testing.T, c core, session *plugin.Session, keys ...string) {
@@ -594,15 +631,7 @@ func follow(t *testing.T, c core, session *plugin.Session, keys ...string) {
 	c.registered(t, 7)
 	assert.NotNil(t, next(t, session).Message.GetUnitRegistered())
 	for _, key := range keys {
-		// The step is 20.
-		content, err := proto.Marshal(&corev1alpha1.ActionContent{Device: "desk.arm", Type: "follow", Arguments: []byte{0x08, 20}})
-		require.NoError(t, err)
-		c.say(t, &pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_Act{Act: &pluginv1alpha1.Act{
-			Content: content,
-			Envelope: &pluginv1alpha1.Envelope{
-				RunId: "run", DeviceNumber: 7, Epoch: 1, ExpiresNs: math.MaxInt64, RepeatKey: key, Sending: 1,
-			},
-		}}})
+		c.follow(t, key)
 		action := next(t, session).Action
 		require.NotNil(t, action)
 		assert.Equal(t, key, action.RepeatKey)
@@ -631,6 +660,64 @@ func TestSession_ACutOvertakesThePiecesSentBeforeIt(t *testing.T) {
 	piece := next(t, session).Piece
 	require.NotNil(t, piece)
 	assert.Equal(t, "l", piece.RepeatKey)
+}
+
+func TestSession_AnOutputThatIsCutOffBeforeItIsReadDoesNotStart(t *testing.T) {
+	c, session := open(t, 8000)
+	follow(t, c, session)
+	c.follow(t, "k")
+	for position := range uint64(5) {
+		c.piece(t, "k", position, false)
+	}
+	c.cutOff(t, "k")
+	c.cancel(t, "k")
+	c.follow(t, "l")
+	c.piece(t, "l", 0, false)
+	// The cancel is passed on as that of any action, and l flows.
+	assert.NotNil(t, next(t, session).Message.GetCancelSending())
+	action := next(t, session).Action
+	require.NotNil(t, action)
+	assert.Equal(t, "l", action.RepeatKey)
+	require.NotNil(t, next(t, session).Piece)
+	report := c.hear(t).GetActionReport()
+	assert.Equal(t, "k", report.GetRepeatKey())
+	assert.Equal(t, corev1alpha1.EndReason_END_REASON_CANCEL, report.GetEnded().GetReason())
+	require.NotNil(t, report.GetEnded().Position)
+	assert.Zero(t, report.GetEnded().GetPosition())
+}
+
+func TestSession_AHaltCutsEveryOutputAndThenComesItself(t *testing.T) {
+	c, session := open(t, 8000)
+	follow(t, c, session, "k", "l")
+	c.piece(t, "l", 0, true)
+	require.NotNil(t, next(t, session).Piece)
+	c.stop(t, 2)
+	var cuts []string
+	for range 2 {
+		cut := next(t, session).Cut
+		require.NotNil(t, cut)
+		assert.Equal(t, corev1alpha1.EndReason_END_REASON_HALT, cut.End.GetReason())
+		cuts = append(cuts, cut.RepeatKey)
+	}
+	assert.ElementsMatch(t, []string{"k", "l"}, cuts)
+	assert.Equal(t, uint64(2), next(t, session).Halt.GetEpoch())
+}
+
+func TestSession_WhatThePluginSaysIsAppliedMakesRoomForMore(t *testing.T) {
+	c, session := open(t, 8000)
+	follow(t, c, session, "k")
+	// Some more than fit into the bytes that may wait.
+	for position := range uint64(33_000) {
+		c.piece(t, "k", position, false)
+		require.NotNil(t, next(t, session).Piece)
+		if position%1000 == 0 {
+			require.NoError(t, session.Report(&pluginv1alpha1.ActionReport{
+				RepeatKey: "k", Sending: 1,
+				Report: &pluginv1alpha1.ActionReport_Reached{Reached: &pluginv1alpha1.Reached{Position: position}},
+			}))
+			c.hear(t)
+		}
+	}
 }
 
 func TestSession_ACancelAloneEndsThePiecesToo(t *testing.T) {

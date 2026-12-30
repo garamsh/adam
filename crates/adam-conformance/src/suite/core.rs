@@ -823,8 +823,10 @@ async fn unconfirmed_unknown(subject: Subject) -> Outcome {
 async fn gives_up(subject: Subject) -> Outcome {
     let place = Place::new(subject).await?;
     let (mind, desk, key) = place.sent().await?;
-    place.lose(&mind.side);
     desk.report(&key, 1, Report::NotStarted(NotStarted {}));
+    mind.told_state(&key, |state| matches!(state, State::NotStarted(_)))
+        .await?;
+    place.lose(&mind.side);
     let request = CancelRequest {
         key: "c".to_owned(),
         ..CancelRequest::default()
@@ -1033,7 +1035,7 @@ async fn released(subject: Subject) -> Outcome {
     let mind = place.mind().await?;
     let device = mind.device(COMMAND).await?;
     ensure(device.epoch == release.epoch, "the list has another epoch")?;
-    let state = mind.state_of(&key).await?;
+    let state = mind.known_state_of(&key).await?;
     ensure(
         matches!(state, State::NotStarted(_)),
         format!("its state is {state:?}"),

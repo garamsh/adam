@@ -2,7 +2,7 @@
 
 Governs what the system does on sleep, wake and failure.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Of what is described here, only the test code of [what has to pass](#what-has-to-pass) is built, in `crates/adam-stability/`, and no row of it has run.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. All rows of [what has to pass](#what-has-to-pass) but the real bot are in `crates/adam-stability/`. On each pull request that touches code they run in their short form; the full numbers have not run yet.
 
 ## Current decisions
 
@@ -30,7 +30,7 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 | A device that can act outside a box is on the machine of a brain that [holds a key](boxes.md#the-key-of-a-model-api) | the launcher refuses the start of the body, or the device when it is added later |
 | A brain is asked for a model its spec does not list | the brain plugin refuses before any request leaves |
 | A model API refuses the key, or its connection ends | the brain plugin reports it, and the report does not hold the key |
-| Disk full | new inputs, `ask` and every action that needs an [intent](core.md#what-stays-in-the-core-on-every-route) are refused. The LLM brain waits, since it cannot write its next record. The core's own loop goes on: events, `cancel` and `halt`. For the ends of open actions the core has set room aside beforehand, so they are kept; when there is room again, all goes on by itself |
+| Disk full | new inputs, `ask` and every action that needs an [intent](core.md#what-stays-in-the-core-on-every-route) are refused. The LLM brain waits, since it cannot write its next record. The core's own loop goes on: events, `cancel` and `halt`. A `resume` is refused until there is room. For the ends of open actions the core has set room aside beforehand, so they are kept; when there is room again, all goes on by itself |
 
 For a `command` device, neutral after the loss of a brain or of the core means that no new command starts. One that had not started yet is closed as "not started", not as cancelled, so that the brain that comes back sends it again. One that runs goes on, and its output is kept for the brain that comes back. `halt` signals it.
 
@@ -40,7 +40,7 @@ The conformance suite kills the brain, the core and the plugin program in turn.
 
 These tests block the release of v0.1.0 and the move of the cluster bots ([order](order.md#what-blocks-a-release)). All but the last use a fake model, so a failure is Adam's and not the model's.
 
-- **When.** On one PC, with the PC sandbox, at the end of [step 2](order.md#the-steps). The parts that need the MICA connection or the tool server connection, with the rows "the network is cut" and "a long cut", come at the start of step 3, before the first bot is tried. That bot is the last row.
+- **When.** On one PC, with the PC sandbox, at the end of [step 2](order.md#the-steps). The rows with a cut link run the real MICA connection against the fake node API of `crates/adam-mica/`. The parts that need the tool server connection come at the start of step 3, before the first bot is tried. That bot is the last row.
 - **The script** takes 50 inputs, runs commands that each add one line with a number of its own to a file, and edits files. One command in ten outlasts the time `run` waits.
 - **The fake model has one branch.** When a command ends `uncertain`, it counts the command as running, and looks. Each command holds a lock on a file of its own for as long as it runs, and the look tries that lock before it reads the file. A lock that is held says that the command runs. Only a lock that is free, with the line not there, says that it does not run any more, and only then does the model ask for a new command that adds the line. A real model is told to look before it repeats.
 - Each line holds the number alone, so a command that ran twice shows as a number that is there twice. The repeat keys are read from the body's events, `action_sent` with its key and sending number.
@@ -52,7 +52,7 @@ These tests block the release of v0.1.0 and the move of the cluster bots ([order
 | A cancel before the start | the brain is killed after a command was accepted and before it starts, `cancel` is given, and the brain comes back | the command never runs, the brain writes "not run" and settles the key, and the body becomes idle |
 | A slow start | the supervisor is held before the start mark until the connection has been asked, then let go | the answer is "not started", the held supervisor starts nothing, and the command runs once |
 | A long cut | the link to the computer is cut for 20 min during a command of 30 min | the command is `uncertain`, the brain is told when the computer is back that it runs, and later its end; it is not started a second time |
-| No action twice | the same runs look at the numbers in the file and at the repeat keys in the events | no number is there twice, and no action was sent twice under one key with one sending number; each end that could not be known is `uncertain` and was told to the brain. A run in which nothing was `uncertain` sends the model the same requests as a run without a kill |
+| No action twice | the same runs look at the numbers in the file and at the repeat keys in the events | no number is there twice, and no action that has an [intent](core.md#what-stays-in-the-core-on-every-route) was sent twice under one key with one sending number; each end that could not be known is `uncertain` and was told to the brain. A run in which nothing was `uncertain` sends the model the same requests as a run without a kill |
 | A plugin hangs | `SIGSTOP` to each plugin in turn, 20 times each | it is ended within 10 s, its devices are neutral, it is started again and the work goes on; other plugins never wait for it |
 | The core hangs | `SIGSTOP` to the core, 20 times | whoever started the body ends and starts it again within 30 s, and nothing is lost |
 | Halt | `halt` during a command, with 1,000 events queued, 100 times; in half of them the core is killed after the answer | the command's group is signalled within 1 s, and nothing starts until `resume`, nor anything of the halted task after it. The same holds, but for the 1 s, when the connection is killed or its link cut between the halt and the signal, with a `resume` before it is back, and when the link was cut for so long that the command had ended `uncertain` before the halt |

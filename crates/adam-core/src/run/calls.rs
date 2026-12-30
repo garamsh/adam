@@ -303,7 +303,7 @@ mod tests {
     use std::time::Duration;
 
     use adam_contract::body::v1alpha1::{
-        Brain, Connection, KindPackage, Plugin, Route, Spec, event::Data, plugin,
+        Brain, Connection, HostConnection, KindPackage, Plugin, Route, Spec, event::Data, plugin,
     };
     use adam_contract::command::v1alpha1::Values;
     use adam_contract::core::v1alpha1::{DeviceLimits, Identity, Program};
@@ -752,17 +752,33 @@ mod tests {
     #[tokio::test]
     async fn a_new_spec_ends_what_it_leaves_out_and_restarts_connections_on_new_kinds() {
         let folder = tempfile::tempdir().unwrap();
-        let both = Spec::decode(spec(&["brain"], None).as_slice()).unwrap();
+        let mut both = Spec::decode(spec(&["brain"], None).as_slice()).unwrap();
+        both.host_connections = vec![HostConnection {
+            name: "call".to_owned(),
+            ..HostConnection::default()
+        }];
         let mut core = configured(&folder, &both.encode_to_vec());
         let (mut asked, _sockets) = launched(&mut core);
+        let call = core.attach("call").unwrap();
 
         let mut more = both.clone();
         let command = include_bytes!("../../../../proto/kindpkg/command.v1alpha1.binpb");
-        more.kinds = vec![KindPackage {
-            package: command.to_vec().into(),
-        }];
+        let files = include_bytes!("../../../../proto/kindpkg/files.v1alpha1.binpb");
+        more.kinds = [command.to_vec(), files.to_vec()]
+            .map(|package| KindPackage {
+                package: package.into(),
+            })
+            .to_vec();
         core.configure(&more.encode_to_vec(), 0).unwrap();
         assert_eq!(ended(&mut asked), ["voice"]);
+        assert_eq!(*call.ended.borrow(), "the spec changed");
+
+        // The numbers of the devices lead to places in this list.
+        let call = core.attach("call").unwrap();
+        more.kinds.reverse();
+        core.configure(&more.encode_to_vec(), 0).unwrap();
+        assert_eq!(*call.ended.borrow(), "the spec changed");
+        more.host_connections.clear();
 
         more.plugins.retain(|plugin| plugin.name == "voice");
         core.configure(&more.encode_to_vec(), 0).unwrap();

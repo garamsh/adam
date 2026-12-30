@@ -28,6 +28,24 @@ pub fn process(pid: i32) -> io::Result<(u64, u64)> {
     Ok((memory, fs::read_dir(folder.join("fd"))?.count() as u64))
 }
 
+/// The command line of a process, and its name, state and parent for one that has none left.
+pub fn describe(pid: i32) -> String {
+    let folder = Path::new("/proc").join(pid.to_string());
+    let status = fs::read_to_string(folder.join("status")).unwrap_or_default();
+    let line = fs::read(folder.join("cmdline")).unwrap_or_default();
+    let mut parts: Vec<&str> = status
+        .lines()
+        .filter(|line| {
+            ["Name:", "State:", "PPid:"]
+                .iter()
+                .any(|one| line.starts_with(one))
+        })
+        .collect();
+    let line = String::from_utf8_lossy(&line).replace('\0', " ");
+    parts.push(&line);
+    parts.join(" ")
+}
+
 /// The bytes of the files below `folder`. One that goes away while it is looked at counts nothing.
 pub fn disk(folder: &Path) -> u64 {
     let Ok(entries) = fs::read_dir(folder) else {
@@ -46,6 +64,14 @@ pub fn disk(folder: &Path) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_process_is_described() {
+        let own = describe(i32::try_from(std::process::id()).unwrap());
+
+        assert!(own.contains("Name:") && own.contains("PPid:"), "{own}");
+        assert!(own.contains("adam_stability"), "{own}");
+    }
 
     #[test]
     fn use_that_keeps_growing_does_not_level_off() {

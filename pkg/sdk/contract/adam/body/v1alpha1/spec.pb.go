@@ -37,7 +37,8 @@ type Spec struct {
 	Plugins []*Plugin `protobuf:"bytes,2,rep,name=plugins,proto3" json:"plugins,omitempty"`
 	// Which connection's devices go to which brain. Each connection has one route.
 	Routes []*Route `protobuf:"bytes,3,rep,name=routes,proto3" json:"routes,omitempty"`
-	// Packages of kinds that are not among the common ones.
+	// Packages of kinds that are not among the common ones. A change of them, or of their order, ends every
+	// connection, those of the host too, and each comes back with the new ones.
 	Kinds []*KindPackage `protobuf:"bytes,4,rep,name=kinds,proto3" json:"kinds,omitempty"`
 	// How long events are kept.
 	Events *EventLimits `protobuf:"bytes,5,opt,name=events,proto3" json:"events,omitempty"`
@@ -524,7 +525,8 @@ type HostConnection struct {
 	TrustedStreams []string `protobuf:"bytes,2,rep,name=trusted_streams,json=trustedStreams,proto3" json:"trusted_streams,omitempty"`
 	// As Connection.away_limit_ms.
 	AwayLimitMs uint64 `protobuf:"varint,3,opt,name=away_limit_ms,json=awayLimitMs,proto3" json:"away_limit_ms,omitempty"`
-	// As Connection.reach.
+	// Where its actions have their effect. The spec has to say it, and one that does not is refused. The
+	// core takes the wider of this and what the connection says.
 	Reach         v1alpha11.Reach `protobuf:"varint,4,opt,name=reach,proto3,enum=adam.plugin.v1alpha1.Reach" json:"reach,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

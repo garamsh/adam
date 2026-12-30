@@ -19,7 +19,8 @@ message Spec {
   repeated Plugin plugins = 2;
   // Which connection's devices go to which brain. Each connection has one route.
   repeated Route routes = 3;
-  // Packages of kinds that are not among the common ones.
+  // Packages of kinds that are not among the common ones. A change of them, or of their order, ends every
+  // connection, those of the host too, and each comes back with the new ones.
   repeated KindPackage kinds = 4;
   // How long events are kept.
   EventLimits events = 5;
@@ -108,7 +109,8 @@ message HostConnection {
   repeated string trusted_streams = 2;
   // As Connection.away_limit_ms.
   uint64 away_limit_ms = 3;
-  // As Connection.reach.
+  // Where its actions have their effect. The spec has to say it, and one that does not is refused. The
+  // core takes the wider of this and what the connection says.
   adam.plugin.v1alpha1.Reach reach = 4;
 }
 

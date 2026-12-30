@@ -18,10 +18,10 @@ use adam_contract::launcher::v1alpha1::{
     launcher_to_core,
 };
 use adam_contract::plugin::v1alpha1::{
-    Act, ActionReport, AskOpen, BrainSettings, CoreToPlugin, Envelope, HaltToCore, HaltToPlugin,
-    Hello, Model, OpenSending, Ping, PluginToCore, RegisterUnit, Role, StartInfo, TakePiece,
-    UnitRegistered, Welcome, action_report::Report, core_to_plugin, halt_to_core, halt_to_plugin,
-    plugin_to_core, start_info,
+    Act, ActionReport, AskOpen, BrainSettings, CoreToPlugin, Envelope, HaltDone, HaltToCore,
+    HaltToPlugin, Hello, Model, OpenSending, Ping, PluginToCore, RegisterUnit, Role, StartInfo,
+    TakePiece, UnitRegistered, Welcome, action_report::Report, core_to_plugin, halt_to_core,
+    halt_to_plugin, plugin_to_core, start_info,
 };
 use adam_sdk::channel::{self, Sender};
 use adam_sdk::descriptors::{self, Reader};
@@ -557,10 +557,12 @@ impl Played {
     }
 
     /// Waits for the answer to a Halt or a Release.
-    pub async fn halt_done(&self, epoch: u64) -> Result<(), Failure> {
+    pub async fn halt_done(&self, epoch: u64) -> Result<HaltDone, Failure> {
         self.halts
             .wait("a HaltDone", |message| match &message.message {
-                Some(halt_to_core::Message::HaltDone(done)) if done.epoch == epoch => Some(()),
+                Some(halt_to_core::Message::HaltDone(done)) if done.epoch == epoch => {
+                    Some(done.clone())
+                }
                 _ => None,
             })
             .await

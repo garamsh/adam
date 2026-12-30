@@ -59,7 +59,10 @@ func (f *fakeCore) Register(u *pluginv1alpha1.RegisterUnit) error {
 	}
 	return f.say1(u)
 }
-func (f *fakeCore) HaltDone(epoch uint64) error { f.told <- epoch; return nil }
+func (f *fakeCore) HaltDone(epoch uint64, unconfirmed ...*corev1alpha1.UnconfirmedStop) error {
+	f.told <- &pluginv1alpha1.HaltDone{Epoch: epoch, Unconfirmed: unconfirmed}
+	return nil
+}
 func (f *fakeCore) Kind(name string) *corev1alpha1.KindVersion {
 	return &corev1alpha1.KindVersion{Name: name}
 }
@@ -223,7 +226,7 @@ func TestAHaltIsAnsweredWhileTheCoreTakesNothing(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		require.FailNow(t, "the halt was not read")
 	}
-	assert.Equal(t, uint64(3), next[uint64](t, core))
+	assert.Equal(t, uint64(3), next[*pluginv1alpha1.HaltDone](t, core).GetEpoch())
 }
 
 func TestASendingIsCarriedOutOnce(t *testing.T) {
@@ -270,14 +273,16 @@ func TestAReleaseIsAnsweredAndLetsACallRun(t *testing.T) {
 	<-service.calls
 
 	core.events <- &plugin.Event{Release: &pluginv1alpha1.Release{Epoch: 3}}
-	assert.Equal(t, uint64(3), next[uint64](t, core))
+	assert.Equal(t, uint64(3), next[*pluginv1alpha1.HaltDone](t, core).GetEpoch())
 	// A halt ends it, so it ran until then.
 	core.events <- &plugin.Event{Halt: &pluginv1alpha1.Halt{Epoch: 4}}
 	var halted, done bool
 	for range 2 {
 		switch told := (<-core.told).(type) {
-		case uint64:
-			done = told == 4
+		case *pluginv1alpha1.HaltDone:
+			done = told.GetEpoch() == 4
+			require.Len(t, told.GetUnconfirmed(), 1)
+			assert.Equal(t, "a", told.GetUnconfirmed()[0].GetRepeatKey())
 		case *pluginv1alpha1.ActionReport:
 			halted = told.GetEnded().GetMessage() == tools.ErrHalted.Error()
 		}

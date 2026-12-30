@@ -23,7 +23,7 @@ A person's microphone and speaker belong to the host: to a phone, a browser page
 
 ## Decision
 
-1. **A host's devices come as a connection of the host.** The spec names it, with its trusted streams, its limit on being away and its reach, as for a connection plugin. It has no program and no box. Routes, names and the journal treat it as any other connection.
+1. **A host's devices come as a connection of the host.** The spec names it, with its trusted streams, its limit on being away and its reach, as for a connection plugin. The spec has to say the reach, because a spec that may leave it out could not be told later that it must not. It has no program and no box. Routes, names and the journal treat it as any other connection.
 2. **Two calls carry the two sockets of a plugin.** `Attach` carries what the main socket carries, and `AttachHalts` what the halt socket carries, message for message. A random name that both calls give joins them. The host opens the second on a gRPC connection of its own.
 3. **The host runs the receiver's check**, with Adam's SDK, right before the device. The core makes its own checks before it sends, as for a plugin.
 4. **The devices are there while both calls are open.** When one ends, the connection is lost, as when a plugin dies. The host attaches again as a new attachment.
@@ -36,7 +36,7 @@ A person's microphone and speaker belong to the host: to a phone, a browser page
 - What a kind's suite proves of a connection holds for a host that uses the same code. The suite of the core attaches a host's devices, and breaks its calls.
 - A host needs an SDK of Adam, in Rust or Go. A page in a browser speaks no gRPC and needs a host between, as garam is.
 - Sound is not compressed: 48 kB/s at 24 kHz and one channel. It is one message of the contract for each piece.
-- A word of the host just before it closes both calls is still read, since the SDK waits until the core has ended its side.
+- A word of the host just before it closes both calls is still read when the core gets to it within 10 s: the SDK waits that long for the core to end its side. A host that exits earlier loses it.
 
 ## Signs the decision was wrong
 

@@ -86,8 +86,6 @@ pub async fn run(mut session: Session, info: &StartInfo, faults: &Faults) -> Res
                     session.halt_done(epoch).await?;
                 }
                 Event::Release { epoch, .. } => session.halt_done(epoch).await?,
-                // Its kind has no action.
-                Event::Act(_) | Event::Piece(_) | Event::Cut(_) => {}
                 Event::Message(core_to_plugin::Message::UnitRegistered(registered)) => {
                     hearing = registered.device_numbers.first().map(|&device_number| Hearing {
                         device_number,
@@ -98,6 +96,8 @@ pub async fn run(mut session: Session, info: &StartInfo, faults: &Faults) -> Res
                     });
                 }
                 Event::Message(message) => forgetful::answer(&out, message).await?,
+                // Its kind has no action.
+                _ => {}
             },
             _ = tick.tick() => {
                 let now_ns = session.clock().now_ns();

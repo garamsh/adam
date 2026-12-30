@@ -121,8 +121,18 @@ name = "adam-stability"
 version = "0.0.0"
 dependencies = [
  "adam-contract",
+ "bytes",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "prost",
+ "rcgen",
  "rustix",
+ "serde",
+ "serde_json",
  "tokio",
+ "tokio-rustls",
  "tonic",
 ]
 

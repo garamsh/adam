@@ -3,11 +3,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
+use adam_contract::DESCRIPTORS;
 use adam_contract::body::v1alpha1::{Plugin, Spec, plugin::Role};
 use adam_contract::core::v1alpha1::Box as Contents;
 use adam_contract::kind::Package;
+use adam_contract::plugin::v1alpha1::{BrainSettings, Reach};
 use adam_contract::unknown::unknown_parts;
-use adam_contract::{DESCRIPTORS, plugin::v1alpha1::BrainSettings};
 use prost::Message;
 use prost_reflect::DescriptorPool;
 
@@ -134,6 +135,8 @@ impl Look<'_> {
             let field = format!("host_connections[{at}]");
             self.name(&held.name, &field);
             self.trusted(&held.trusted_streams, &field);
+            let says = held.reach() != Reach::Unspecified;
+            self.must(says, &format!("{field}.reach"), "is not said");
             let new = roles.insert(held.name.as_str(), false).is_none();
             self.must(new, &format!("{field}.name"), "is there twice");
         }

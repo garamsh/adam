@@ -4,26 +4,29 @@
 use std::io::{self, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream as StdUnixStream;
+use std::pin::pin;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use adam_contract::plugin::v1alpha1::{CoreToPlugin, HaltToCore, HaltToPlugin, PluginToCore};
-use adam_sdk::channel::{self, Receiver, Sender};
+use adam_sdk::channel::{self, ChannelError, Ready, Receiver, Sender};
 use adam_sdk::frame;
 use bytes::{Buf, BytesMut};
-use prost::Message;
 use tokio::io::Interest;
 use tokio::net::UnixStream;
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 use super::Event;
 use crate::queue::{Class, Queue};
+use crate::supervise::HALT_WITHIN_NS;
 
 /// What came from a plugin.
 pub(super) enum Came {
     Main(Box<PluginToCore>),
     Halt(HaltToCore),
-    /// One of its sockets ended or broke.
+    /// One of its sockets ended or broke. All that came before on the main one was told.
     Closed,
 }
 
@@ -129,11 +132,10 @@ impl Session {
             events: events.clone(),
         };
         let writer = tokio::spawn(write(sender, outbox.clone()));
+        let (halts_over, no_halts) = oneshot::channel();
         let others = [
-            tokio::spawn(read(receiver, told(events), |message| {
-                Came::Main(Box::new(message))
-            })),
-            tokio::spawn(read_halts(halt_receiver, told(events), unused)),
+            tokio::spawn(read_main(receiver, told(events), no_halts)),
+            tokio::spawn(read_halts(halt_receiver, told(events), unused, halts_over)),
             tokio::spawn(write_halts(Arc::clone(&halts), plugin.to_owned())),
         ];
         let session = Self {
@@ -209,28 +211,73 @@ impl Told {
         };
         self.events.send(event).await.is_ok()
     }
+
+    fn broke(&self, error: &ChannelError) {
+        crate::log::line(format_args!("a socket of `{}` broke: {error}", self.plugin));
+    }
 }
 
-async fn read<M: Message + Default>(
-    mut receiver: Receiver<M>,
+/// Reads the main socket until one of the two ends. A plugin that goes can close the halt socket before
+/// what it said last was read here.
+async fn read_main(
+    mut receiver: Receiver<PluginToCore>,
     told: Told,
-    wrap: impl Fn(M) -> Came,
+    no_halts: oneshot::Receiver<()>,
+) {
+    let told_main = |message| told.tell(Came::Main(Box::new(message)));
+    let mut no_halts = pin!(no_halts);
+    let ended = loop {
+        let came = tokio::select! {
+            came = receiver.receive() => came,
+            _ = &mut no_halts => break what_is_there(&mut receiver, told_main).await,
+        };
+        match came {
+            Ok(Some(message)) => {
+                if !told_main(message).await {
+                    return;
+                }
+            }
+            Ok(None) => break Ok(()),
+            Err(error) => break Err(error),
+        }
+    };
+    if let Err(error) = ended {
+        told.broke(&error);
+    }
+    told.tell(Came::Closed).await;
+}
+
+/// Tells what came already. A plugin that goes on without its halt socket gets no longer than one that
+/// does not answer a halt.
+async fn what_is_there<T: Future<Output = bool>>(
+    receiver: &mut Receiver<PluginToCore>,
+    tell: impl Fn(PluginToCore) -> T,
+) -> Result<(), ChannelError> {
+    let until = Instant::now() + Duration::from_nanos(HALT_WITHIN_NS.unsigned_abs());
+    while Instant::now() < until
+        && let Ready::Message(message) = receiver.receive_ready()?
+        && tell(message).await
+    {}
+    Ok(())
+}
+
+async fn read_halts(
+    mut receiver: Receiver<HaltToCore>,
+    told: Told,
+    _unused: Sender<HaltToPlugin>,
+    _over: oneshot::Sender<()>,
 ) {
     loop {
         match receiver.receive().await {
             Ok(Some(message)) => {
-                if !told.tell(wrap(message)).await {
+                if !told.tell(Came::Halt(message)).await {
                     return;
                 }
             }
-            Ok(None) => break,
-            Err(error) => {
-                crate::log::line(format_args!("a socket of `{}` broke: {error}", told.plugin));
-                break;
-            }
+            Ok(None) => return,
+            Err(error) => return told.broke(&error),
         }
     }
-    told.tell(Came::Closed).await;
 }
 
 async fn write(mut sender: Sender<CoreToPlugin>, outbox: Arc<Outbox>) {
@@ -255,14 +302,43 @@ async fn write(mut sender: Sender<CoreToPlugin>, outbox: Arc<Outbox>) {
     }
 }
 
-async fn read_halts(receiver: Receiver<HaltToCore>, told: Told, _unused: Sender<HaltToPlugin>) {
-    read(receiver, told, Came::Halt).await;
-}
-
 async fn write_halts(socket: Arc<HaltSocket>, plugin: String) {
     if let Err(error) = socket.write_the_rest().await {
         crate::log::line(format_args!(
             "a halt to `{plugin}` was not written: {error}"
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use adam_contract::plugin::v1alpha1::{Pong, plugin_to_core};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn what_a_plugin_said_before_it_went_is_told_before_its_end() {
+        let (events, mut told) = mpsc::channel(1);
+        let (_session, [main, halt]) = Session::open("voice", "1", &events).unwrap();
+        let mut said = BytesMut::new();
+        for number in 1..=1000 {
+            let message = PluginToCore {
+                message: Some(plugin_to_core::Message::Pong(Pong { number })),
+            };
+            frame::encode(&message, &mut said).unwrap();
+        }
+        let mut main = StdUnixStream::from(main);
+        main.write_all(&said).unwrap();
+        drop(halt);
+
+        let mut heard = 0;
+        while let Some(Event::Plugin { from, .. }) = told.recv().await {
+            match from {
+                Came::Main(_) => heard += 1,
+                Came::Halt(_) => {}
+                Came::Closed => break,
+            }
+        }
+        assert_eq!(heard, 1000);
     }
 }

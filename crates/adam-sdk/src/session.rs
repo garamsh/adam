@@ -7,7 +7,7 @@ use std::os::unix::net::UnixStream as StdUnixStream;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use adam_contract::core::v1alpha1::KindVersion;
+use adam_contract::core::v1alpha1::{KindVersion, UnconfirmedStop};
 use adam_contract::kind::Package;
 use adam_contract::plugin::v1alpha1::{
     CoreToPlugin, DeviceOffer, HaltDone, HaltToCore, HaltToPlugin, Hello, PluginToCore, Pong,
@@ -30,6 +30,8 @@ pub const CONTRACT: &str = "adam.plugin.v1alpha1";
 const WELCOME_WITHIN: Duration = Duration::from_secs(30);
 /// How long [`Session::close`] waits until the core has read what was sent.
 const CLOSE_WITHIN: Duration = Duration::from_secs(1);
+/// Most actions that one `HaltDone` names.
+const MOST_UNCONFIRMED: usize = 64;
 /// Most messages that wait for the core to read them.
 const QUEUE: usize = 256;
 
@@ -95,6 +97,8 @@ struct Units {
     dead: Vec<u64>,
     /// Sendings whose end was reported and that the receiver may still take for open.
     ended: Vec<(String, u32)>,
+    /// How much of an output was reported to be applied, and the receiver has not heard yet.
+    reached: HashMap<(String, u32), u64>,
 }
 
 #[derive(Debug)]
@@ -120,13 +124,15 @@ impl Units {
                     offer.withdrawn = true;
                 }
             }
-            plugin_to_core::Message::ActionReport(report)
-                if matches!(
-                    report.report,
-                    Some(Report::Ended(_) | Report::NotStarted(_))
-                ) =>
-            {
-                self.ended.push((report.repeat_key.clone(), report.sending));
+            plugin_to_core::Message::ActionReport(report) => {
+                let key = (report.repeat_key.clone(), report.sending);
+                match &report.report {
+                    Some(Report::Ended(_) | Report::NotStarted(_)) => self.ended.push(key),
+                    Some(Report::Reached(reached)) => {
+                        self.reached.insert(key, reached.position);
+                    }
+                    _ => {}
+                }
             }
             _ => {}
         }
@@ -171,8 +177,10 @@ impl Outbox {
 
 /// What the core says.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum Event {
-    /// The body is halted. The plugin stops what its kind says and calls [`Session::halt_done`].
+    /// The body is halted. The plugin stops what its kind says and calls [`Session::halt_done`]. An
+    /// [`Event::Cut`] for each output that flows came before.
     Halt {
         /// The new epoch.
         epoch: u64,
@@ -292,11 +300,24 @@ impl Session {
             .await
     }
 
-    /// Every device has been told to stop.
+    /// Every action of the devices has stopped.
     pub async fn halt_done(&mut self, epoch: u64) -> Result<(), SessionError> {
+        self.halt_done_except(epoch, Vec::new()).await
+    }
+
+    /// As [`Session::halt_done`], except for the actions that are not confirmed to have stopped. Each
+    /// reason has at most 200 bytes. The core stops a plugin that names an action it was not given.
+    pub async fn halt_done_except(
+        &mut self,
+        epoch: u64,
+        mut unconfirmed: Vec<UnconfirmedStop>,
+    ) -> Result<(), SessionError> {
+        let more_unconfirmed = unconfirmed.len() > MOST_UNCONFIRMED;
+        unconfirmed.truncate(MOST_UNCONFIRMED);
         self.on_halt_socket(halt_to_core::Message::HaltDone(HaltDone {
             epoch,
-            ..HaltDone::default()
+            unconfirmed,
+            more_unconfirmed,
         }))
         .await
     }
@@ -360,25 +381,24 @@ impl Session {
     fn on_halt(&mut self, message: HaltToPlugin) -> Option<Event> {
         match message.message? {
             halt_to_plugin::Message::Halt(halt) => {
-                self.note_ends();
-                self.receiver.halt(halt.epoch);
-                Some(Event::Halt { epoch: halt.epoch })
+                self.note_said();
+                let cut = self.receiver.halt(halt.epoch);
+                self.after(cut, Event::Halt { epoch: halt.epoch })
             }
             halt_to_plugin::Message::Release(release) => {
-                self.note_ends();
+                self.note_said();
                 let cut = self
                     .receiver
                     .release(&release.device_numbers, release.epoch);
-                self.ready.extend(cut.into_iter().map(Event::Cut));
-                self.ready.push_back(Event::Release {
+                let event = Event::Release {
                     device_numbers: release.device_numbers,
                     epoch: release.epoch,
-                });
-                self.ready.pop_front()
+                };
+                self.after(cut, event)
             }
-            // Of an action that has not come, or has ended, there is nothing to stop.
+            // Of an action that has not come, or has ended, there is nothing to stop now.
             halt_to_plugin::Message::CutOff(cut) => {
-                self.note_ends();
+                self.note_said();
                 self.receiver
                     .cut_off(&cut.repeat_key, cut.sending)
                     .map(Event::Cut)
@@ -386,16 +406,28 @@ impl Session {
         }
     }
 
-    /// Tells the receiver what the plugin said since: which units it withdrew and what has ended.
-    fn note_ends(&mut self) {
-        let (dead, ended) = {
+    /// The first of these events. The others wait for their turn.
+    fn after(&mut self, cut: Vec<Cut>, event: Event) -> Option<Event> {
+        self.ready.extend(cut.into_iter().map(Event::Cut));
+        self.ready.push_back(event);
+        self.ready.pop_front()
+    }
+
+    /// Tells the receiver what the plugin said since: which units it withdrew, how far its outputs got
+    /// and what has ended.
+    fn note_said(&mut self) {
+        let (dead, reached, ended) = {
             let mut units = self.outbox.units();
             (
                 std::mem::take(&mut units.dead),
+                std::mem::take(&mut units.reached),
                 std::mem::take(&mut units.ended),
             )
         };
         self.receiver.remove(&dead);
+        for ((repeat_key, sending), position) in reached {
+            self.receiver.reached(&repeat_key, sending, position);
+        }
         for (repeat_key, sending) in ended {
             self.receiver.ended(&repeat_key, sending);
         }
@@ -425,7 +457,7 @@ impl Session {
                 return Ok(None);
             }
             Message::Act(act) => {
-                self.note_ends();
+                self.note_said();
                 return Ok(match self.receiver.check(&act, self.clock.now_ns()) {
                     Ok(action) => Some(Event::Act(action)),
                     Err(report) => {
@@ -435,7 +467,7 @@ impl Session {
                 });
             }
             Message::TakePiece(take) => {
-                self.note_ends();
+                self.note_said();
                 return Ok(self.receiver.check_piece(&take).map(|looked| match looked {
                     Ok(piece) => Event::Piece(piece),
                     Err(cut) => Event::Cut(cut),
@@ -443,8 +475,9 @@ impl Session {
             }
             // The connection stops the output as it stops any action.
             Message::CancelSending(ref cancel) => {
-                self.receiver.cut_off(&cancel.repeat_key, cancel.sending);
+                self.receiver.cancelled(&cancel.repeat_key, cancel.sending);
             }
+            Message::ForgetActions(ref forget) => self.receiver.forget(&forget.repeat_keys),
             Message::UnitRegistered(ref registered) => self.on_registered(registered)?,
             Message::UnitTakenOut(ref taken) => {
                 let numbers = self.outbox.units().numbers.remove(&taken.unit);

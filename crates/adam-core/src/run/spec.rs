@@ -75,6 +75,9 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
         more_kinds.push(package.version.clone());
         kinds.push(package);
     }
+    // Part of what a connection starts with, so that a change of the kinds, or of their order alone, ends
+    // every connection: the numbers of its devices lead to the kinds of the spec before.
+    let settings = start_info::Role::Connection(ConnectionSettings { more_kinds });
     let mut routes = BTreeMap::new();
     let host = spec.routes.iter().find(|route| route.connection == "host");
     let host = host.map(|route| HostRoute {
@@ -104,14 +107,11 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
                         way(route, &spec.seats, away_limit_ms, reach),
                     );
                 }
-                let info = start_info::Role::Connection(ConnectionSettings {
-                    more_kinds: more_kinds.clone(),
-                });
                 let streams = connection.trusted_streams.into_iter().collect();
                 trusted.insert(plugin.name.clone(), streams);
                 (
                     Role::Connection,
-                    info,
+                    settings.clone(),
                     String::new(),
                     connection.command_box,
                 )
@@ -159,7 +159,10 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
             contents: None,
             command_box: None,
             key: String::new(),
-            info: StartInfo::default(),
+            info: StartInfo {
+                role: Some(settings.clone()),
+                ..StartInfo::default()
+            },
             held: true,
         });
     }

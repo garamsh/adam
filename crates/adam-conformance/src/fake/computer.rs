@@ -15,7 +15,7 @@ use adam_contract::command::v1alpha1::{
     StartFailure, StartFailureReason, StartRunning, Values as CommandValues, start_end,
 };
 use adam_contract::core::v1alpha1::{
-    DeviceLimits, End, EndReason, Identity, Outcome, process_end::How,
+    DeviceLimits, End, EndReason, Identity, Outcome, UnconfirmedStop, process_end::How,
 };
 use adam_contract::files::v1alpha1::Values as FilesValues;
 use adam_contract::launcher::v1alpha1::{
@@ -47,6 +47,7 @@ const TAIL: u64 = 24 * 1024;
 /// The rules that it can be told to break.
 pub const FAULTS: &[&str] = &[
     "guesses-not-started",
+    "hides-what-runs",
     "ignores-cancel",
     "ignores-halt",
     "runs-twice",
@@ -115,7 +116,11 @@ pub async fn run(mut session: Session, info: StartInfo, faults: Faults) -> Resul
                     if !computer.faults.has("ignores-halt") {
                         computer.halt()?;
                     }
-                    session.halt_done(epoch).await?;
+                    let mut unended = Vec::new();
+                    if !computer.faults.has("hides-what-runs") {
+                        unended = computer.unended()?;
+                    }
+                    session.halt_done_except(epoch, unended).await?;
                 }
                 Ok(Event::Release { epoch, .. }) => {
                     computer.release()?;
@@ -125,9 +130,9 @@ pub async fn run(mut session: Session, info: StartInfo, faults: Faults) -> Resul
                     computer.clock = session.clock();
                     computer.act(action).await?;
                 }
-                // Neither of its kinds takes pieces.
-                Ok(Event::Piece(_) | Event::Cut(_)) => {}
                 Ok(Event::Message(message)) => computer.message(message).await?,
+                // Neither of its kinds takes pieces.
+                Ok(_) => {}
                 Err(SessionError::CoreLost) => return Ok(()),
                 Err(error) => return Err(error.into()),
             },
@@ -357,6 +362,21 @@ impl Computer {
             }
         }
         Ok(())
+    }
+
+    /// The commands that run on after a halt.
+    fn unended(&self) -> Result<Vec<UnconfirmedStop>, FakeError> {
+        let mut unended = Vec::new();
+        for (key, sending) in self.following.keys() {
+            let state = self.boxes.peek(&name(key, *sending))?;
+            if state.is_some_and(|state| matches!(state.state, Some(State::Running(_)))) {
+                unended.push(UnconfirmedStop {
+                    repeat_key: key.clone(),
+                    reason: "it was told to stop and has not ended".to_owned(),
+                });
+            }
+        }
+        Ok(unended)
     }
 
     fn release(&mut self) -> Result<(), FakeError> {

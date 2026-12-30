@@ -117,6 +117,10 @@ fn the_command_suite_notices_a_broken_computer() {
         ("takes-any-epoch", "an action from before a halt is refused"),
         ("ignores-halt", "a halt stops every command"),
         (
+            "hides-what-runs",
+            "a halt names a command that has not ended",
+        ),
+        (
             "ignores-cancel",
             "a cancel stops a command, and only that one",
         ),
@@ -236,6 +240,10 @@ fn the_speaker_suite_notices_a_broken_speaker() {
         (
             "ignores-cancel",
             "a cut stops the sound before the pieces that wait",
+        ),
+        (
+            "forgets-an-early-cut",
+            "a cut that comes before its play stops it",
         ),
         ("says-all-was-heard", "a cancel stops the sound where it is"),
         ("plays-all-at-once", "one play is heard after another"),
@@ -471,6 +479,18 @@ fn the_core_suite_notices_a_broken_core() {
             "takes-any-ahead",
             "a piece too far ahead is refused, and none else",
         ),
+        (
+            "takes-any-bytes",
+            "what a connection has to apply is bounded",
+        ),
+        (
+            "tells-of-no-room",
+            "what a connection has to apply is bounded",
+        ),
+        (
+            "takes-any-outcome",
+            "an end whose outcome its reason does not have ends the plugin",
+        ),
         ("takes-any-piece", "a piece out of its place is refused"),
         ("cuts-late", "a cut goes ahead of all else"),
         (
@@ -504,6 +524,10 @@ fn the_core_suite_notices_a_broken_core() {
         (
             "keeps-the-old-attachment",
             "a newer attachment takes the place of the older",
+        ),
+        (
+            "keeps-old-kinds",
+            "a change of the spec's kinds ends what a host attached",
         ),
         (
             "halts-for-anyone",
