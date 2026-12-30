@@ -132,7 +132,7 @@ func (a App) follow(ctx context.Context, c *client, asJSON bool, place *uint64, 
 			}
 		case *bodyv1alpha1.ReadEventsResponse_Expired:
 			next = message.Expired.GetAfter()
-			fmt.Fprintf(a.Stderr, "adam: the events after %d are kept no more; they go on after %d\n", *place, next)
+			fmt.Fprintf(a.Stderr, "adam: events after %d are missing; they go on after %d\n", *place, next)
 			writeStatus(a.Stderr, "the body now", message.Expired.GetStatus())
 		default:
 			return errors.New("the core sent a message of the events that this command line does not know")

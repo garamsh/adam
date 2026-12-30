@@ -20,8 +20,6 @@ use adam_contract::plugin::v1alpha1::{
     StreamPiece, UnitReach, UnitRefusal, WithdrawUnit, core_to_plugin, halt_to_core, input,
     plugin_to_core, state_refused, state_stored, state_write,
 };
-use adam_core::host::{Events, Found};
-use adam_core::journal::events::KeptEvents;
 use body::{Body, Launcher, Plug, hello};
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use tokio::time::timeout;
@@ -68,10 +66,7 @@ async fn what_plugins_and_units_do_is_kept_as_events() {
     assert_eq!(launcher.end().await.plugin, "voice");
     brain.devices().await;
 
-    let events = KeptEvents::of(&body.folder.path().join("core"));
-    let Found::Kept(events) = events.after(0, 100).unwrap() else {
-        panic!("expired");
-    };
+    let (events, _) = body.events();
     let of_voice: Vec<(&str, bool)> = events
         .iter()
         .filter(|event| event.source == "voice")

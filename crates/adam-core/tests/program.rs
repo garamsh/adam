@@ -267,6 +267,37 @@ async fn sigterm_ends_the_plugins_and_then_the_core() {
 }
 
 #[tokio::test]
+async fn only_a_core_that_was_killed_leaves_a_gap_in_the_events() {
+    let mut body = Body::new(&spec());
+    let mut before = 0;
+    for _ in 0..2 {
+        body.start();
+        let mut launcher = body.launcher().await;
+        let _plugins = launcher.start_both().await;
+        body.signal(nix::sys::signal::Signal::SIGTERM);
+        for _ in 0..2 {
+            let end = launcher.end().await;
+            launcher.ended(&end.plugin, &end.instance).await;
+        }
+        assert!(body.exit().await.success());
+        let (events, gaps) = body.events();
+        assert!(events.len() > before, "it kept no event");
+        assert!(gaps.is_empty(), "{gaps:?}");
+        before = events.len();
+    }
+
+    for _ in 0..2 {
+        body.start();
+        let mut launcher = body.launcher().await;
+        let _plugins = launcher.start_both().await;
+        body.kill();
+    }
+    let (events, gaps) = body.events();
+    assert!(events.len() > before, "it kept no event");
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+}
+
+#[tokio::test]
 async fn the_end_of_the_parents_pipe_ends_the_core_and_the_pipe_goes_no_further() {
     let mut body = Body::new(&spec());
     let (reading, writing) = std::io::pipe().unwrap();

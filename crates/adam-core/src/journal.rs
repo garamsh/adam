@@ -328,6 +328,12 @@ impl Journal {
         Ok(journal)
     }
 
+    /// Ends the journal in order, after the event of everything it holds. After an end without this,
+    /// readers of the events are told that some may be missing.
+    pub fn close(self) {
+        self.log.close();
+    }
+
     /// Fails the write of every halt with this reason, for tests.
     #[cfg(test)]
     pub(crate) fn refuse_halts_that_say(&self, reason: &str) {

@@ -82,7 +82,7 @@ Speech and the moves of an arm flow out as sound flows in. **Such an output is o
 - A brain has a limit of waiting asks, 16 unless the spec says otherwise. More are refused as `busy`.
 - The core never blocks on a write. Actions in flight are limited for each brain and device, and room for their results is kept.
 - A plugin must always go on reading, and one that does not is ended.
-- Events are kept for a stated size and time. A cursor older than that is answered `expired`, with the present state.
+- Events are kept for a stated size and time. A cursor older than that is answered `expired`, with the present state. So is one that comes to an event that was left out, or that may have been: a core that is killed has committed what it did last and may not have kept its event, so the next one skips a number.
 
 ### Who looks at an action
 
