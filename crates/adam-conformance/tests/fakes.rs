@@ -496,6 +496,10 @@ fn the_core_suite_notices_a_broken_core() {
             "what a connection has to apply is bounded",
         ),
         (
+            "tells-of-room-first",
+            "room for a refused piece is told after the refusal",
+        ),
+        (
             "takes-any-outcome",
             "an end whose outcome its reason does not have ends the plugin",
         ),
@@ -556,6 +560,10 @@ fn the_core_suite_notices_a_broken_core() {
         (
             "opens-before-the-release",
             "a brain gets a device only when the one before it was let go",
+        ),
+        (
+            "opens-while-it-flows",
+            "a device whose output was not stopped waits for its end",
         ),
         (
             "hands-over-as-a-loss",

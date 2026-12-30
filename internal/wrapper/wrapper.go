@@ -117,6 +117,11 @@ func Run(ctx context.Context, config Config) error {
 	if err := box.Alone(); err != nil {
 		return err
 	}
+	if own, err := ownUsers(); err != nil {
+		return err
+	} else if !own {
+		config.Log.Warn("nothing but the node limits how many processes the plugin starts: its Pod has no user namespace (hostUsers: false)")
+	}
 	w := &wrapper{config: config}
 	served := make(chan error, 1)
 	go func() { served <- w.serve() }()

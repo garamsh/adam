@@ -13,3 +13,12 @@ func TestEnough_TakesNoLandlockThatLeavesAbstractSocketsAndSignalsOpen(t *testin
 	require.ErrorContains(t, enough(5), "Linux 6.12")
 	assert.NoError(t, enough(6))
 }
+
+func TestAllUsers_IsTheFirstNamespaceAlone(t *testing.T) {
+	t.Parallel()
+	assert.True(t, allUsers("         0          0 4294967295\n"))
+	// A Pod with hostUsers: false, and a container of these tests.
+	assert.False(t, allUsers("         0     131072      65536\n"))
+	assert.False(t, allUsers("      1001       1001          1\n"))
+	assert.False(t, allUsers("         0          0          1\n         1     100000      65536\n"))
+}

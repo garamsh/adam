@@ -87,6 +87,7 @@ What the core and the launcher say to each other is a protobuf contract of its o
 `adam-launcher --wrappers <folder>` makes no box. It listens at `<folder>/<plugin>/launcher.sock` for the wrapper of each plugin container and passes the core's calls on. Each `<folder>/<plugin>` is a volume that only that container has beside the launcher's. `deploy/` holds an example of such a Pod.
 
 - **The wrapper is the first process of its container** and refuses to be another, so a Pod does not share one namespace of processes. The plugin is its child, and what a plugin leaves ends with it. No container runs as root.
+- **The Pod has a user namespace of its own, and each plugin container a user of its own in it**, so that [its processes are counted for it alone](boxes.md#plugin-containers-in-a-cluster). All containers of the Pod have one group, to which the launcher opens the socket and the token of each wrapper. The volume that holds them is still mounted in that one container and the launcher's only.
 - **A plugin gets what one on a PC gets**: the same descriptors, variables and endpoints, and a `/tmp` that is emptied before each start. Whoever makes the Pod mounts a folder of the spec at its `target`, a socket of the spec at `/run/adam/sockets/<name>`, and a volume to write in at `/tmp`. The wrapper refuses a start when one is missing. The spec's limits on memory and the processor are those of the container.
 - **What a container has and its plugin does not get**: the file of the key, the folder of the launcher's socket, and any folder that the spec does not name. The wrapper refuses a start in which a folder of the spec holds one of the first two. [Boxes](boxes.md#plugin-containers-in-a-cluster) says how a plugin is kept in.
 - **A plugin outlives the launcher.** The wrapper connects again and says what runs, or how it ended in the meantime. The other way round, a plugin whose wrapper is away for 10 s, or comes back without it, is lost.
@@ -177,7 +178,7 @@ A body has seats, as it has senses. Each is a part that a brain plays, such as `
 | | Rule |
 |---|---|
 | Stop | The devices keep their numbers and get a new epoch. The connection is told on its halt socket. Every [output that flows](core.md#an-output-that-flows) is cut off, also one whose last piece has come, and the brain before hears its position. What has not started does not start |
-| Go on | The other brain sees the devices at once, and after them the last value of their state streams. They are reachable for it when the connection has said that they stopped |
+| Go on | The other brain sees the devices at once, and after them the last value of their state streams. They are reachable for it when the connection has said that they stopped. A device whose output it could not confirm to have stopped is reachable when that output has ended |
 | What runs | A command goes on, as after the death of a brain. Its output and its end go to the brain that sent it, and that one may cancel it |
 
 - A connection of which more changed than the brain starts again, as before.

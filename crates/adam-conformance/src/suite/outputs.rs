@@ -30,6 +30,10 @@ pub fn checks() -> Vec<Check> {
         Check::new("the pieces of an output come in order, with its end", flows),
         Check::new("a piece too far ahead is refused, and none else", too_far),
         Check::new("what a connection has to apply is bounded", bounded),
+        Check::new(
+            "room for a refused piece is told after the refusal",
+            room_after_the_refusal,
+        ),
         Check::new("a piece out of its place is refused", out_of_place),
         Check::new("a cut goes ahead of all else", cut),
         Check::new("a piece after the cut is not passed on", after_a_cut),
@@ -69,7 +73,7 @@ pub(super) struct Flow {
     pub(super) desk: Side,
     pub(super) mind: Mind,
     pub(super) device: Device,
-    key: String,
+    pub(super) key: String,
 }
 
 impl Flow {
@@ -346,14 +350,28 @@ async fn too_far(subject: Subject) -> Outcome {
     flow.takes(MAX_AHEAD, MAX_AHEAD + 1, false).await
 }
 
-/// Two outputs of one connection share the room.
-async fn bounded(subject: Subject) -> Outcome {
-    let large = |position| Piece {
+/// A piece of 1 MiB, of which seven fit.
+fn large(position: u64) -> Piece {
+    piece_with(position, 1024 * 1024)
+}
+
+/// Any eight of these in a row fill the 8 MiB that a connection may have to apply.
+fn eighth(position: u64) -> Piece {
+    let less = if position % 8 == 7 { 8 * 256 } else { 0 };
+    piece_with(position, 1024 * 1024 - less)
+}
+
+fn piece_with(position: u64, bytes: usize) -> Piece {
+    Piece {
         position,
         next_position: position + 1,
-        data: vec![0; 1024 * 1024].into(),
+        data: vec![0; bytes].into(),
         last: false,
-    };
+    }
+}
+
+/// Two outputs of one connection share the room.
+async fn bounded(subject: Subject) -> Outcome {
     let flow = Flow::open(subject).await?;
     let other = flow.mind.key("b");
     let action = flow.mind.action_of(&flow.device, &other, "follow", &step());
@@ -365,20 +383,89 @@ async fn bounded(subject: Subject) -> Outcome {
     flow.refused_of(&other, 0).await?;
     send_of(&flow.mind, &flow.key, large(7));
     flow.refused(7).await?;
+    let mut taken = Vec::new();
+    for _ in 0..7 {
+        taken.push(flow.desk.hears("a piece", piece_in).await?.repeat_key);
+    }
     // What one has applied makes room for the other, which is told.
     flow.applies(1).await?;
     flow.hears_reached(&other, 0).await?;
     send_of(&flow.mind, &other, large(0));
     send_of(&flow.mind, &flow.key, large(7));
     flow.refused(7).await?;
-    let mut taken = Vec::new();
-    for _ in 0..8 {
-        taken.push(flow.desk.hears("a piece", piece_in).await?.repeat_key);
-    }
+    taken.push(flow.desk.hears("a piece", piece_in).await?.repeat_key);
     ensure(
         taken.iter().filter(|key| **key == other).count() == 1,
         format!("the connection got pieces of {taken:?}"),
     )
+}
+
+/// How often a refusal and the room for its piece come close together. A core that tells them in the wrong
+/// order now and then is found.
+const ROUNDS: u64 = 40;
+/// How often each piece without room is sent, so that the refusals still wait when there is room.
+const TIMES: u64 = 6;
+
+/// A brain that waits for room after its refusal hears of it, however close the two are.
+async fn room_after_the_refusal(subject: Subject) -> Outcome {
+    let flow = Flow::open(subject).await?;
+    let other = flow.mind.key("b");
+    let action = flow.mind.action_of(&flow.device, &other, "follow", &step());
+    flow.mind.sends(action).await?;
+    let taken = || flow.desk.hears("a piece", piece_in);
+    for position in 0..8 {
+        send_of(&flow.mind, &flow.key, eighth(position));
+        taken().await?;
+    }
+    for round in 0..ROUNDS {
+        for _ in 0..TIMES {
+            send_of(&flow.mind, &other, piece_with(round, 1));
+        }
+        let position = round + 1;
+        flow.desk
+            .report(&flow.key, 1, Report::Reached(Reached { position }));
+        // The room can also be there before the last of them.
+        let mut refused = 0;
+        tokio::select! {
+            passed = taken() => {
+                passed?;
+                while refused < TIMES - 1 {
+                    flow.mind.side.hears("a refusal", |told| refusal_of(told, &other)).await?;
+                    refused += 1;
+                }
+            }
+            told = room_after_all(&flow.mind.side, &other, &mut refused) => {
+                told?;
+                send_of(&flow.mind, &other, piece_with(round, 1));
+                taken().await?;
+            }
+        }
+        flow.desk
+            .report(&other, 1, Report::Reached(Reached { position }));
+        flow.hears_reached(&other, position).await?;
+        send_of(&flow.mind, &flow.key, eighth(round + 8));
+        taken().await?;
+    }
+    Ok(())
+}
+
+fn refusal_of(told: &FromCore, key: &str) -> Option<()> {
+    matches!(told, FromCore::PieceRefused(told) if told.repeat_key == key).then_some(())
+}
+
+/// Reads what the brain is told in its order: each refusal, and room after the last.
+async fn room_after_all(brain: &Side, key: &str, refused: &mut u64) -> Outcome {
+    loop {
+        let any = |message: &FromCore| Some(message.clone());
+        let told = brain.hears("room after the refusals", any).await?;
+        if refusal_of(&told, key).is_some() {
+            *refused += 1;
+        }
+        let room = matches!(&told, FromCore::OutputReached(told) if told.repeat_key == key);
+        if room && *refused == TIMES {
+            return Ok(());
+        }
+    }
 }
 
 async fn out_of_place(subject: Subject) -> Outcome {

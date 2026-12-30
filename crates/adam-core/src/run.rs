@@ -840,6 +840,7 @@ impl Core {
             Some(halt_to_core::Message::HaltDone(done)) => {
                 slot.watch.halt_done(done.epoch, now);
                 if self.registry.stopped(name, done.epoch) {
+                    self.keep_unstopped(name, &done);
                     self.send_devices();
                 }
                 if Some(done.epoch) == self.halted {

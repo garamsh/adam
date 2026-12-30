@@ -20,6 +20,9 @@ pub enum Class {
     Ordered(u64),
     /// In order with those, and never taken back. No state and no stream is written before it.
     Fence,
+    /// In order with those, in its place among the states of this key: one that waits goes before it,
+    /// and one that comes later after it.
+    AmongStates(String),
     /// Only the latest value of each key waits.
     State(String),
     /// In order. The oldest of a key are dropped beyond [`STREAM_DEPTH`], and the gap is told.
@@ -59,14 +62,16 @@ impl<M> Latest<M> {
         }
     }
 
-    fn remove(&mut self, key: &str) {
-        if self.values.remove(key).is_some() {
-            self.order.retain(|waiting| waiting != key);
-        }
+    fn remove(&mut self, key: &str) -> Option<M> {
+        let removed = self.values.remove(key)?;
+        self.order.retain(|waiting| waiting != key);
+        Some(removed)
     }
 
-    fn take(&mut self) -> Option<M> {
-        let key = self.order.pop_front()?;
+    /// The next whose key may go.
+    fn take(&mut self, may_go: impl Fn(&str) -> bool) -> Option<M> {
+        let next = self.order.iter().position(|key| may_go(key))?;
+        let key = self.order.remove(next)?;
         self.values.remove(&key)
     }
 }
@@ -75,6 +80,8 @@ impl<M> Latest<M> {
 struct Ordered<M> {
     device: u64,
     fence: bool,
+    /// The states of this key wait for it.
+    among: Option<String>,
     message: M,
 }
 
@@ -89,6 +96,8 @@ pub struct Queue<M> {
     ordered: VecDeque<Ordered<M>>,
     /// How many of the ordered are fences.
     fences: usize,
+    /// How many of the ordered the states of a key wait for.
+    among: BTreeMap<String, usize>,
     state: Latest<M>,
     streams: BTreeMap<String, Stream<M>>,
     /// The streams that have something, each once, the next in front.
@@ -105,6 +114,7 @@ impl<M> Default for Queue<M> {
             control: Latest::default(),
             ordered: VecDeque::new(),
             fences: 0,
+            among: BTreeMap::new(),
             state: Latest::default(),
             streams: BTreeMap::new(),
             turn_of_streams: VecDeque::new(),
@@ -126,6 +136,19 @@ impl<M> Queue<M> {
                 self.ordered.push_back(Ordered {
                     device: 0,
                     fence: true,
+                    among: None,
+                    message,
+                });
+            }
+            Class::AmongStates(key) => {
+                if let Some(state) = self.state.remove(&key) {
+                    self.put_ordered(0, state);
+                }
+                *self.among.entry(key.clone()).or_default() += 1;
+                self.ordered.push_back(Ordered {
+                    device: 0,
+                    fence: false,
+                    among: Some(key),
                     message,
                 });
             }
@@ -158,6 +181,7 @@ impl<M> Queue<M> {
         self.ordered.push_back(Ordered {
             device,
             fence: false,
+            among: None,
             message,
         });
     }
@@ -165,7 +189,24 @@ impl<M> Queue<M> {
     fn take_ordered(&mut self) -> Option<M> {
         let next = self.ordered.pop_front()?;
         self.fences -= usize::from(next.fence);
+        self.went(next.among);
         Some(next.message)
+    }
+
+    /// An ordered message does not wait any more.
+    fn went(&mut self, among: Option<String>) {
+        if let Some(key) = among
+            && let Some(waiting) = self.among.get_mut(&key)
+        {
+            *waiting -= 1;
+            if *waiting == 0 {
+                self.among.remove(&key);
+            }
+        }
+    }
+
+    fn take_state(&mut self) -> Option<M> {
+        self.state.take(|key| !self.among.contains_key(key))
     }
 
     /// The next message to write. Control goes first and logs last. Between them the classes take
@@ -173,7 +214,7 @@ impl<M> Queue<M> {
     /// the ordered ones go.
     pub fn take(&mut self) -> Option<Next<M>> {
         let plain = |message| Next { message, gap: 0 };
-        if let Some(message) = self.control.take() {
+        if let Some(message) = self.control.take(|_| true) {
             return Some(plain(message));
         }
         if self.fences > 0 {
@@ -183,7 +224,7 @@ impl<M> Queue<M> {
             let class = (self.turn + step) % 3;
             let next = match class {
                 0 => self.take_ordered().map(plain),
-                1 => self.state.take().map(plain),
+                1 => self.take_state().map(plain),
                 _ => self.take_of_streams(),
             };
             if next.is_some() {
@@ -221,17 +262,26 @@ impl<M> Queue<M> {
     /// Takes back ordered messages that were not written yet, in order. `which` is given the number of
     /// the device too.
     pub fn take_back(&mut self, which: impl Fn(u64, &M) -> bool) -> Vec<M> {
-        let mut taken = Vec::new();
+        let (mut taken, mut gone) = (Vec::new(), Vec::new());
         let mut kept = VecDeque::with_capacity(self.ordered.len());
         for waiting in self.ordered.drain(..) {
             if !waiting.fence && which(waiting.device, &waiting.message) {
+                gone.extend(waiting.among);
                 taken.push(waiting.message);
             } else {
                 kept.push_back(waiting);
             }
         }
         self.ordered = kept;
+        for key in gone {
+            self.went(Some(key));
+        }
         taken
+    }
+
+    /// The ordered messages that wait.
+    pub fn ordered(&self) -> impl Iterator<Item = &M> {
+        self.ordered.iter().map(|waiting| &waiting.message)
     }
 
     /// Log messages dropped since the queue was made.

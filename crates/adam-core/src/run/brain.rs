@@ -75,7 +75,7 @@ impl Core {
         self.tell_as(Class::Fence, name, message);
     }
 
-    fn tell_as(&self, class: Class, name: &str, message: core_to_plugin::Message) {
+    pub(super) fn tell_as(&self, class: Class, name: &str, message: core_to_plugin::Message) {
         if let Some(session) = self
             .plugins
             .get(name)

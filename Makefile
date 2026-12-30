@@ -188,8 +188,9 @@ test-go: build-conformance fetch-sluice
 	go test -tags stoppoints ./internal/brain/...
 
 # Plugin containers in the cluster and the namespace that KUBECONFIG, ADAM_TEST_CONTEXT and ADAM_TEST_NAMESPACE
-# name. It makes one Pod there and deletes it. It has the server check deploy/ too, whose hostPath a namespace
-# with the Pod Security level baseline or restricted refuses, so it takes one with the level privileged.
+# name. It makes two Pods there and deletes them. One has the folder of a gateway as a hostPath, and the other
+# makes that folder on the node, as root. A namespace with the Pod Security level baseline or restricted
+# refuses both, so it takes one with the level privileged. /run/adam-wrapper-test stays on the node, empty.
 test-cluster:
 	go test -tags cluster -count=1 -v -run '^TestCluster_' ./internal/wrapper
 

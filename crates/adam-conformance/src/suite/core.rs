@@ -2,7 +2,6 @@
 //! every plugin and the caller of the Body contract.
 
 use std::path::PathBuf;
-use std::sync::PoisonError;
 use std::time::Duration;
 
 use adam_contract::body::v1alpha1::{
@@ -744,7 +743,7 @@ async fn resume_names(subject: Subject) -> Outcome {
 async fn hangs(subject: Subject) -> Outcome {
     let place = Place::new(subject).await?;
     let (desk, _) = place.desk().await?;
-    *desk.answers.lock().unwrap_or_else(PoisonError::into_inner) = false;
+    desk.holds_its_answers();
     place.halt().await?;
     let instance = place
         .asked
@@ -767,7 +766,7 @@ async fn halted_but_for(desk: &Side, place: &Place, key: &str) -> Result<u64, Fa
 
 /// Halts the body and leaves the answer to the test. Gives the halt's number and its epoch.
 async fn halted(desk: &Side, place: &Place) -> Result<(u64, u64), Failure> {
-    *desk.answers.lock().unwrap_or_else(PoisonError::into_inner) = false;
+    desk.holds_its_answers();
     let number = place.halt().await?;
     let epoch = desk
         .halts

@@ -67,12 +67,17 @@ func NewService(ctx context.Context, wrappers string, log *slog.Logger) (*Servic
 			return nil, errors.Join(fmt.Errorf("%s is not the folder of a plugin", filepath.Join(wrappers, name)), s.Close())
 		}
 		token := rand.Text()
-		if err := os.WriteFile(filepath.Join(wrappers, name, TokenName), []byte(token), 0o600); err != nil {
+		tokenPath, socketPath := filepath.Join(wrappers, name, TokenName), filepath.Join(wrappers, name, SocketName)
+		if err := errors.Join(os.WriteFile(tokenPath, []byte(token), 0o600), os.Chmod(tokenPath, 0o640)); err != nil {
 			return nil, errors.Join(err, s.Close())
 		}
-		listener, err := socket.ListenAt(filepath.Join(wrappers, name, SocketName))
+		listener, err := socket.ListenAt(socketPath)
 		if err != nil {
 			return nil, errors.Join(err, s.Close())
+		}
+		// The wrapper runs as another user of the Pod's group.
+		if err := os.Chmod(socketPath, 0o660); err != nil {
+			return nil, errors.Join(err, listener.Close(), s.Close())
 		}
 		c := &container{name: name, token: token, log: log.With("plugin", name), listener: listener, tell: s.tellPluginEnded, changed: make(chan struct{})}
 		s.containers[name] = c
