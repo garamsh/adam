@@ -21,7 +21,9 @@
 #
 # On a cluster without user namespaces for Pods, take hostUsers out. The wrapper then sets no limit, since it
 # would count what other Pods run as the same user, and podPidsLimit alone holds a plugin that forks without
-# end. With hostUsers: false, every volume has to be on a file system that lets the node map its users
+# end. Never take it out where the node itself runs in a user namespace (rootless): there the wrapper cannot
+# tell the node's namespace from one of the Pod, and sets the limit on a count that other Pods share.
+# With hostUsers: false, every volume has to be on a file system that lets the node map its users
 # (idmapped mounts), as ext4, xfs, btrfs, overlayfs and tmpfs do. NFS does not.
 #
 # The gateway's folder is a hostPath, which a namespace with the Pod Security level baseline or restricted
