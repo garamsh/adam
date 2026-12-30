@@ -71,6 +71,8 @@ type service struct {
 	// opened in the order they came. changed is the same for actions that change files.
 	opened, changed chan struct{}
 	waiting         map[*change]struct{}
+	// doing is what has begun and not ended, beside the commands.
+	doing map[sending]struct{}
 }
 
 // NewService returns the connection for a unit.
@@ -79,7 +81,7 @@ func NewService(unit string, core Core, boxes Boxes, log *slog.Logger) Service {
 	close(done)
 	return &service{
 		unit: unit, core: core, boxes: boxes, log: log, opened: done, changed: done,
-		commands: map[sending]*command{}, waiting: map[*change]struct{}{},
+		commands: map[sending]*command{}, waiting: map[*change]struct{}{}, doing: map[sending]struct{}{},
 	}
 }
 

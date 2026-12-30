@@ -52,6 +52,8 @@ const (
 type call struct {
 	cancel context.CancelCauseFunc
 	end    *corev1alpha1.End
+	// forgotten says that the core let go of the key while the call ran. It goes when it ends.
+	forgotten bool
 }
 
 type connection struct {
@@ -292,6 +294,10 @@ func (c *connection) act(ctx context.Context, action *receive.Action) {
 		end := c.service.Call(calling, asked)
 		c.mu.Lock()
 		defer c.mu.Unlock()
+		if kept.forgotten {
+			delete(c.sendings, key)
+			return
+		}
 		c.report(key, end)
 		kept.end = end
 	})
@@ -307,7 +313,8 @@ func (c *connection) report(key sending, end *corev1alpha1.End) {
 	c.queue("", func() error { return c.core.Report(report) })
 }
 
-// halt breaks off all calls and names them. Their ends are reported by the calls themselves.
+// halt breaks off all calls and names those that the core knows. Their ends are reported by the calls
+// themselves.
 func (c *connection) halt() []*corev1alpha1.UnconfirmedStop {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -315,6 +322,9 @@ func (c *connection) halt() []*corev1alpha1.UnconfirmedStop {
 	for key, kept := range c.sendings {
 		if kept.end == nil {
 			kept.cancel(ErrHalted)
+			if kept.forgotten {
+				continue
+			}
 			broken = append(broken, &corev1alpha1.UnconfirmedStop{RepeatKey: key.key, Reason: "the server was told to cancel the call"})
 		}
 	}
@@ -383,8 +393,12 @@ func (c *connection) forget(forget *pluginv1alpha1.ForgetActions) {
 		gone[key] = true
 	}
 	for key, kept := range c.sendings {
-		// A call that runs is still open.
-		if gone[key.key] && kept.end != nil {
+		switch {
+		case !gone[key.key]:
+		case kept.end == nil:
+			// A halt still has to break it off.
+			kept.forgotten = true
+		default:
 			delete(c.sendings, key)
 		}
 	}

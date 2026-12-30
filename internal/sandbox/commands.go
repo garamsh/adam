@@ -30,6 +30,9 @@ const (
 	maxEnvironment = 512 << 10
 	// killAfter is how long a command has after SIGTERM.
 	killAfter = 10 * time.Second
+	// haltWithin is how long a halt or a release waits for the launcher before it is answered. The
+	// core allows 3 s.
+	haltWithin = 2500 * time.Millisecond
 
 	// stopCancel and stopHalt are what the launcher keeps as why a command was stopped.
 	stopCancel = "cancel"
@@ -68,6 +71,8 @@ type command struct {
 	state *launcherv1alpha1.BoxState
 	// stop is why it has to stop, empty while it need not.
 	stop string
+	// told says that the launcher took the signal for it.
+	told bool
 	// toldRunning says that the core knows that it runs.
 	toldRunning bool
 	// from is where the output is to be sent from, nil when it goes on where it is.
@@ -314,14 +319,12 @@ func (s *service) cancel(m *pluginv1alpha1.CancelSending) {
 				go s.watch(c)
 			}
 		}
-		if _, err := s.boxes.Ask(s.ctx, stopping(name, why)); err != nil {
-			s.log.Info("a command was not stopped now", "key", name.key, "error", err)
-		}
+		s.signalAll(map[sending]struct{}{name: {}}, why)
 	}()
 }
 
 // halt stops every command of the unit, also one that this process does not know. It answers when the
-// launcher has taken each signal, with the commands that have not ended by then.
+// launcher has taken each signal, or after haltWithin, with what has not ended by then.
 func (s *service) halt(epoch uint64) {
 	s.mu.Lock()
 	names := map[sending]struct{}{}
@@ -335,7 +338,7 @@ func (s *service) halt(epoch uint64) {
 	}
 	s.stopWaiting(stopHalt)
 	s.mu.Unlock()
-	go func() {
+	go s.within(func() {
 		known, err := s.known()
 		for name, state := range known {
 			if rank(state) < 3 {
@@ -346,30 +349,50 @@ func (s *service) halt(epoch uint64) {
 		}
 		if err != nil {
 			// Not for a unit that is out of reach: the core stops what runs there when it is back.
-			names = nil
+			return
 		}
-		s.askAll(names, func(name sending) *launcherv1alpha1.SandboxToLauncher { return stopping(name, stopHalt) })
-		reason := "it was told to stop and has not ended"
-		if err != nil {
-			reason = "the launcher does not answer"
-		}
-		s.haltDone(epoch, s.unended(reason)...)
-	}()
+		s.signalAll(names, stopHalt)
+	}, func() { s.haltDone(epoch, s.unended()...) })
 }
 
-// unended names the commands that the core gave this process and that have not ended.
-func (s *service) unended(reason string) []*corev1alpha1.UnconfirmedStop {
+// within calls answer when work is done, or after haltWithin. Work that is slower goes on.
+func (s *service) within(work, answer func()) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		work()
+	}()
+	late := time.NewTimer(haltWithin)
+	defer late.Stop()
+	select {
+	case <-done:
+	case <-late.C:
+	case <-s.ctx.Done():
+		return
+	}
+	answer()
+}
+
+// unended names what the core gave this process and has not ended, with why.
+func (s *service) unended() []*corev1alpha1.UnconfirmedStop {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	keys := map[string]struct{}{}
+	reasons := map[string]string{}
+	for name := range s.doing {
+		reasons[name.key] = "it had begun and has not ended"
+	}
 	for name, c := range s.commands {
-		if rank(c.state) < 3 {
-			keys[name.key] = struct{}{}
+		switch {
+		case rank(c.state) == 3:
+		case c.told:
+			reasons[name.key] = "it was told to stop and has not ended"
+		default:
+			reasons[name.key] = "the launcher has not said that it was told to stop"
 		}
 	}
-	unended := make([]*corev1alpha1.UnconfirmedStop, 0, len(keys))
-	for _, key := range slices.Sorted(maps.Keys(keys)) {
-		unended = append(unended, &corev1alpha1.UnconfirmedStop{RepeatKey: key, Reason: reason})
+	unended := make([]*corev1alpha1.UnconfirmedStop, 0, len(reasons))
+	for _, key := range slices.Sorted(maps.Keys(reasons)) {
+		unended = append(unended, &corev1alpha1.UnconfirmedStop{RepeatKey: key, Reason: reasons[key]})
 	}
 	return unended
 }
@@ -388,10 +411,7 @@ func (s *service) release(epoch uint64) {
 	}
 	s.stopWaiting(stopRelease)
 	s.mu.Unlock()
-	go func() {
-		s.askAll(names, looking)
-		s.haltDone(epoch)
-	}()
+	go s.within(func() { s.askAll(names, looking) }, func() { s.haltDone(epoch) })
 }
 
 // stopWaiting stops the actions on files that have not begun. The caller holds the lock.
@@ -409,14 +429,26 @@ func (s *service) haltDone(epoch uint64, unconfirmed ...*corev1alpha1.Unconfirme
 	}
 }
 
+// signalAll has the launcher stop each of names.
+func (s *service) signalAll(names map[sending]struct{}, why string) {
+	s.askAll(names, func(name sending) *launcherv1alpha1.SandboxToLauncher { return stopping(name, why) })
+}
+
 // askAll makes a request for each name at the same time and returns when all are answered or the
 // launcher went away.
 func (s *service) askAll(names map[sending]struct{}, request func(sending) *launcherv1alpha1.SandboxToLauncher) {
 	var all sync.WaitGroup
 	for name := range names {
 		all.Go(func() {
-			if _, err := s.boxes.Ask(s.ctx, request(name)); err != nil {
+			asked := request(name)
+			if _, err := s.boxes.Ask(s.ctx, asked); err != nil {
 				s.log.Info("a command was not reached", "key", name.key, "error", err)
+				return
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if c := s.commands[name]; c != nil && asked.GetSignalBox() != nil {
+				c.told = true
 			}
 		})
 	}
@@ -478,6 +510,9 @@ func (s *service) sendAnswer(answer *pluginv1alpha1.OpenAnswer) {
 }
 
 func (s *service) forget(m *pluginv1alpha1.ForgetActions) {
+	s.mu.Lock()
+	maps.DeleteFunc(s.doing, func(name sending, _ struct{}) bool { return slices.Contains(m.GetRepeatKeys(), name.key) })
+	s.mu.Unlock()
 	for _, key := range m.GetRepeatKeys() {
 		answer, err := s.boxes.Ask(s.ctx, &launcherv1alpha1.SandboxToLauncher{Request: &launcherv1alpha1.SandboxToLauncher_ForgetBox{ForgetBox: &launcherv1alpha1.ForgetBox{RepeatKey: key}}})
 		if err != nil || answer.GetBoxForgotten() == nil {
@@ -491,6 +526,17 @@ func (s *service) forget(m *pluginv1alpha1.ForgetActions) {
 	}}})
 }
 
+// begin notes an action other than a command that nothing can stop from here on. The caller holds the
+// lock, and calls what is returned when the action is done.
+func (s *service) begin(name sending) func() {
+	s.doing[name] = struct{}{}
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.doing, name)
+	}
+}
+
 // signal does the action `signal`.
 func (s *service) signal(action *receive.Action) {
 	name := sending{key: action.RepeatKey, number: action.Sending}
@@ -499,7 +545,12 @@ func (s *service) signal(action *receive.Action) {
 		s.end(name, &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_FAILED, Reason: corev1alpha1.EndReason_END_REASON_INVALID, Message: err.Error()})
 		return
 	}
-	s.end(name, s.sendSignal(m))
+	s.mu.Lock()
+	ended := s.begin(name)
+	s.mu.Unlock()
+	end := s.sendSignal(m)
+	ended()
+	s.end(name, end)
 }
 
 func (s *service) sendSignal(m *commandv1alpha1.Signal) *corev1alpha1.End {

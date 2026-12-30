@@ -292,6 +292,8 @@ impl Core {
             stopping: false,
         };
         core.recover_says()?;
+        // Told with the first word of the halt.
+        core.list_unanswered();
         Ok(core)
     }
 
@@ -860,6 +862,7 @@ impl Core {
         if self.journal.halt_state().is_ok_and(|state| state.halted) {
             self.send_halt(by);
         }
+        self.list_unanswered();
         // A brain has the input about the halt before the new epochs and the word of it.
         self.deliver(effects);
         self.send_devices();

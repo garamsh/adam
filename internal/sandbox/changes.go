@@ -43,6 +43,10 @@ func (s *service) file(action *receive.Action) {
 		s.mu.Lock()
 		delete(s.waiting, w)
 		stop := w.stop
+		ended := func() {}
+		if stop == "" {
+			ended = s.begin(name)
+		}
 		s.mu.Unlock()
 		switch stop {
 		case stopRelease:
@@ -51,11 +55,12 @@ func (s *service) file(action *receive.Action) {
 		case stopCancel, stopHalt:
 			s.end(name, &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_CANCELLED, Reason: stopReason(stop), Message: "it was stopped before it began"})
 		default:
-			if s.left(action.ExpiresNs) == 0 {
-				s.end(name, &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_EXPIRED, Message: "its time was over before it began"})
-				return
+			end := &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_EXPIRED, Message: "its time was over before it began"}
+			if s.left(action.ExpiresNs) > 0 {
+				end = endOfFile(work, action)
 			}
-			s.end(name, endOfFile(work, action))
+			ended()
+			s.end(name, end)
 		}
 	}()
 }

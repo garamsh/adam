@@ -370,6 +370,11 @@ impl Registry {
         Some(&unit.connection)
     }
 
+    /// Whether a connection has registered the unit.
+    pub fn is_registered(&self, unit: &str) -> bool {
+        self.units.contains_key(unit)
+    }
+
     /// How long a unit of the connection may be away.
     pub fn away_limit_ns(&self, connection: &str) -> i64 {
         let said = self

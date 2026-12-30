@@ -186,6 +186,20 @@ func TestSession_AnAnswerToAHaltNamesAsManyStopsAsTheContractAllows(t *testing.T
 	}
 }
 
+func TestSession_AReasonIsCutToWhatTheContractAllows(t *testing.T) {
+	c, session := open(t, 8000)
+	for _, tt := range []struct{ given, said string }{
+		{strings.Repeat("a", 200), strings.Repeat("a", 200)},
+		{strings.Repeat("a", 201), strings.Repeat("a", 200)},
+		{strings.Repeat("가", 67), strings.Repeat("가", 66)},
+	} {
+		require.NoError(t, session.HaltDone(2, &corev1alpha1.UnconfirmedStop{RepeatKey: "k", Reason: tt.given}))
+		said := &pluginv1alpha1.HaltToCore{}
+		require.NoError(t, frame.Read(c.halt, said))
+		assert.Equal(t, tt.said, said.GetHaltDone().GetUnconfirmed()[0].GetReason())
+	}
+}
+
 func TestSession_AHaltOvertakesWhatWasSentBeforeIt(t *testing.T) {
 	c, session := open(t, 8000)
 	register(t, c, session)

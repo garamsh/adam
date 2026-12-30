@@ -32,6 +32,8 @@ const WELCOME_WITHIN: Duration = Duration::from_secs(30);
 const CLOSE_WITHIN: Duration = Duration::from_secs(1);
 /// Most actions that one `HaltDone` names.
 const MOST_UNCONFIRMED: usize = 64;
+/// Most bytes of the reason for one of them.
+const MOST_REASON: usize = 200;
 /// Most messages that wait for the core to read them.
 const QUEUE: usize = 256;
 
@@ -281,8 +283,8 @@ impl Session {
         self.halt_done_except(epoch, Vec::new()).await
     }
 
-    /// As [`Session::halt_done`], except for the actions that are not confirmed to have stopped. Each
-    /// reason has at most 200 bytes. The core stops a plugin that names an action it was not given.
+    /// As [`Session::halt_done`], except for the actions that are not confirmed to have stopped. A
+    /// reason is cut to 200 bytes. The core stops a plugin that names an action it was not given.
     pub async fn halt_done_except(
         &mut self,
         epoch: u64,
@@ -290,6 +292,10 @@ impl Session {
     ) -> Result<(), SessionError> {
         let more_unconfirmed = unconfirmed.len() > MOST_UNCONFIRMED;
         unconfirmed.truncate(MOST_UNCONFIRMED);
+        for stop in &mut unconfirmed {
+            let end = stop.reason.floor_char_boundary(MOST_REASON);
+            stop.reason.truncate(end);
+        }
         self.on_halt_socket(halt_to_core::Message::HaltDone(HaltDone {
             epoch,
             unconfirmed,

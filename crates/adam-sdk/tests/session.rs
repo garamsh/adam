@@ -225,6 +225,29 @@ async fn an_answer_to_a_halt_names_as_many_stops_as_the_contract_allows()
 }
 
 #[tokio::test]
+async fn a_reason_is_cut_to_what_the_contract_allows() -> Result<(), Box<dyn Error>> {
+    let (mut core, mut session) = open(8000).await?;
+    for (given, said) in [
+        ("a".repeat(200), "a".repeat(200)),
+        ("a".repeat(201), "a".repeat(200)),
+        ("가".repeat(67), "가".repeat(66)),
+    ] {
+        let unconfirmed = vec![UnconfirmedStop {
+            repeat_key: "k".to_owned(),
+            reason: given,
+        }];
+        session.halt_done_except(2, unconfirmed).await?;
+        let Some(halt_to_core::Message::HaltDone(done)) =
+            core.halt_from.receive().await?.ok_or("ended")?.message
+        else {
+            return Err("not a HaltDone".into());
+        };
+        assert_eq!(done.unconfirmed[0].reason, said);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_halt_overtakes_what_was_sent_before_it() -> Result<(), Box<dyn Error>> {
     let (mut core, mut session) = open(8000).await?;
     register(&mut core, &mut session).await?;
