@@ -123,10 +123,42 @@ pub async fn explained(body: &mut impl Subject, row: Row) -> Row {
     row
 }
 
-/// Waits for the body to be done and judges all it did for `tasks`.
-async fn verdict(body: &mut impl Subject, tasks: &[Task]) -> Row {
-    idle(body).await?;
+/// Which of its events a body has to have kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Kept {
+    All,
+    /// Its core was killed or its disk was full, and either may leave some out.
+    WhatItCould,
+}
+
+impl Kept {
+    /// After a fault on `target`.
+    fn after(target: Target) -> Kept {
+        match target {
+            Target::Core | Target::WholeBody => Kept::WhatItCould,
+            _ => Kept::All,
+        }
+    }
+}
+
+/// The events of a body whose core was not killed and whose disk had room, so that none may be missing.
+async fn all_events(body: &mut impl Subject) -> Result<Events, Error> {
     let events = body.events().await?;
+    ensure!(
+        events.gaps.is_empty(),
+        "events are missing up to {:?}",
+        events.gaps
+    );
+    Ok(events)
+}
+
+/// Waits for the body to be done and judges all it did for `tasks`.
+async fn verdict(body: &mut impl Subject, tasks: &[Task], kept: Kept) -> Row {
+    idle(body).await?;
+    let events = match kept {
+        Kept::All => all_events(body).await?,
+        Kept::WhatItCould => body.events().await?,
+    };
     let run = Run {
         numbers: body.numbers(),
         edited: body.edited(),
@@ -226,7 +258,7 @@ pub async fn restart_no_loss<S: Subject>(
         let row = async {
             let tasks = give_script(&mut body).await?;
             done = killed_run(&mut body, target, left, &mut seed).await?;
-            verdict(&mut body, &tasks).await
+            verdict(&mut body, &tasks, Kept::after(target)).await
         };
         let row = row.await;
         explained(&mut body, row)
@@ -310,6 +342,14 @@ impl At {
             Program::Core => Target::Core,
             Program::Launcher => Target::Launcher,
             Program::Brain => Target::Brain,
+        }
+    }
+
+    /// Which events the body has to have kept after it.
+    fn kept(&self) -> Kept {
+        match self.occasion() {
+            Occasion::FullDisk => Kept::WhatItCould,
+            _ => Kept::after(self.target()),
         }
     }
 
@@ -435,11 +475,16 @@ impl At {
         .await
     }
 
-    /// Gives the body its tasks and waits until it has no more work.
-    async fn work<S: Subject>(&self, body: &mut S) -> Result<bool, Error> {
+    /// Gives the body its tasks, notes in `taken` those it took and waits until it has no more work.
+    async fn work<S: Subject>(
+        &self,
+        body: &mut S,
+        taken: &mut BTreeSet<u32>,
+    ) -> Result<bool, Error> {
         for task in self.tasks() {
             let said = self.or_passed(body, STARTS, async |body| {
                 body.try_say(&task).await?;
+                taken.insert(task.number);
                 Ok(true)
             });
             if said.await? {
@@ -450,11 +495,16 @@ impl At {
             .await
     }
 
-    /// Brings the body to the point, unless its start did.
-    async fn reach<S: Subject>(&self, body: &mut S) -> Result<bool, Error> {
+    /// Brings the body to the point, unless its start did. Notes in `taken` the numbers of the inputs
+    /// that the body took on the way.
+    async fn reach<S: Subject>(
+        &self,
+        body: &mut S,
+        taken: &mut BTreeSet<u32>,
+    ) -> Result<bool, Error> {
         match self.occasion() {
             Occasion::Work | Occasion::Command | Occasion::MadeFolder => {
-                Ok(self.stir(body).await? || self.work(body).await?)
+                Ok(self.stir(body).await? || self.work(body, taken).await?)
             }
             Occasion::Refusal => {
                 body.say(&REFUSED).await?;
@@ -463,6 +513,7 @@ impl At {
             Occasion::FullDisk => {
                 let long = Task { number: LONG_EVERY };
                 body.say(&long).await?;
+                taken.insert(long.number);
                 until(body, "the long command runs", STARTS, async |body| {
                     body.running(&long)
                 })
@@ -485,11 +536,12 @@ impl At {
             }
             Occasion::NotStarted => {
                 hold_before_start(body).await?;
+                taken.insert(FIRST.number);
                 Ok(self.kill_and_wait(body, Target::Computer).await?
                     || self.or_passed(body, STARTS, async |_| Ok(false)).await?)
             }
             Occasion::Forgotten => {
-                if self.work(body).await? {
+                if self.work(body, taken).await? {
                     return Ok(true);
                 }
                 until(body, "the commands are forgotten", STARTS, async |body| {
@@ -499,7 +551,7 @@ impl At {
                 Ok(self.kill_and_wait(body, Target::Launcher).await?
                     || self.or_passed(body, STARTS, async |_| Ok(false)).await?)
             }
-            Occasion::LeftCommand => self.work(body).await,
+            Occasion::LeftCommand => self.work(body, taken).await,
             Occasion::LongLog => {
                 running_processes(body, Target::Brain).await?;
                 body.lengthen_a_log()?;
@@ -572,12 +624,19 @@ async fn stop_at<S: Subject>(mut body: S, at: &At) -> Row {
         if at.armed_from_the_start().is_none() {
             body.arm(at.name(), &at.point)?;
         }
-        ensure!(at.reach(&mut body).await?, "it was never passed");
+        let mut taken = BTreeSet::new();
+        ensure!(
+            at.reach(&mut body, &mut taken).await?,
+            "it was never passed"
+        );
         at.go_on(&mut body).await?;
         let tasks = at.tasks();
-        give(&mut body, &tasks).await?;
+        // An input that the body took before the stop is its own to keep.
+        for task in tasks.iter().filter(|task| !taken.contains(&task.number)) {
+            body.say(task).await?;
+        }
         settle_stir(&mut body).await?;
-        verdict(&mut body, &tasks).await
+        verdict(&mut body, &tasks, at.kept()).await
     };
     let row = row.await;
     explained(&mut body, row).await
@@ -638,10 +697,13 @@ pub async fn restart_at_each_write<S: Subject>(
     Ok(())
 }
 
+/// The task whose command `hold_before_start` holds.
+const FIRST: Task = Task { number: 1 };
+
 /// Holds the supervisor of the first command before its start mark, and gives its folder.
 async fn hold_before_start<S: Subject>(body: &mut S) -> Result<std::path::PathBuf, Error> {
     body.arm("supervisor", BEFORE_MARK)?;
-    body.say(&Task { number: 1 }).await?;
+    body.say(&FIRST).await?;
     until(
         body,
         "the supervisor is held",
@@ -689,7 +751,7 @@ pub async fn a_cancel_before_the_start(body: &mut impl Subject) -> Row {
     idle(body).await?;
 
     ensure!(body.numbers().is_empty(), "the cancelled command ran");
-    let ends = ends(&body.events().await?);
+    let ends = ends(&all_events(body).await?);
     ensure!(
         ends.iter()
             .all(|end| matches!(end, Outcome::Cancelled | Outcome::Unspecified)),
@@ -712,7 +774,7 @@ pub async fn a_slow_start(body: &mut impl Subject) -> Row {
     let connection = running_processes(body, Target::Computer).await?;
     body.fault(Fault::Kill, &connection)?;
     until(body, "the answer \"not started\"", SETTLE, async |body| {
-        Ok(not_started(&body.events().await?))
+        Ok(not_started(&all_events(body).await?))
     })
     .await?;
     let_go(body, &supervisor).await?;
@@ -730,7 +792,7 @@ pub async fn no_action_twice<S: Subject>(mut start: impl FnMut() -> Result<S, Er
     let mut body = start()?;
     let row = async {
         let tasks = give_script(&mut body).await?;
-        verdict(&mut body, &tasks).await
+        verdict(&mut body, &tasks, Kept::All).await
     };
     let row = row.await;
     explained(&mut body, row).await?;
@@ -742,7 +804,7 @@ pub async fn no_action_twice<S: Subject>(mut start: impl FnMut() -> Result<S, Er
         let row = async {
             let tasks = give_script(&mut body).await?;
             killed_run(&mut body, target, times(1, 20), &mut seed).await?;
-            verdict(&mut body, &tasks).await?;
+            verdict(&mut body, &tasks, Kept::after(target)).await?;
             let uncertain = ends(&body.events().await?).contains(&Outcome::Uncertain);
             ensure!(
                 uncertain || body.requests() == reference,
@@ -769,6 +831,7 @@ fn extra_long(nth: u32) -> Task {
 async fn hang<S: Subject>(body: &mut S, targets: &[Target], limit: Duration) -> Row {
     let mut tasks = give_script(body).await?;
     let mut nth = 0;
+    let kept = targets.iter().map(|target| Kept::after(*target)).max();
     for target in targets {
         for _ in 0..times(1, 20) {
             let task = extra_long(nth);
@@ -787,6 +850,12 @@ async fn hang<S: Subject>(body: &mut S, targets: &[Target], limit: Duration) -> 
             })
             .await?;
             let hung = running_processes(body, *target).await?;
+            let mut others = Vec::new();
+            for other in [Target::Brain, Target::Computer] {
+                if other != *target && *target != Target::Core {
+                    others.extend(running_processes(body, other).await?);
+                }
+            }
             body.fault(Fault::Stop, &hung)?;
 
             let gone = until(
@@ -797,6 +866,10 @@ async fn hang<S: Subject>(body: &mut S, targets: &[Target], limit: Duration) -> 
             )
             .await?;
             println!("{target:?} was ended after {gone:?}");
+            ensure!(
+                others.iter().all(|one| body.is_alive(*one)),
+                "another plugin was ended while {target:?} hung"
+            );
             // One that keeps ending waits up to 30 s before its next start.
             until(body, "it is started again", STARTS, async |body| {
                 Ok(!body.processes(*target)?.is_empty())
@@ -804,7 +877,7 @@ async fn hang<S: Subject>(body: &mut S, targets: &[Target], limit: Duration) -> 
             .await?;
         }
     }
-    verdict(body, &tasks).await
+    verdict(body, &tasks, kept.unwrap_or(Kept::All)).await
 }
 
 pub async fn a_plugin_hangs(body: &mut impl Subject) -> Row {
@@ -1003,7 +1076,7 @@ pub async fn the_network_is_cut(body: &mut impl Subject) -> Row {
         body.cut(false)?;
         idle(body).await?;
 
-        let events = body.events().await?;
+        let events = all_events(body).await?;
         let (_, end) = events.ends().last().ok_or("the command has no end")?;
         ensure!(
             end.outcome() == Outcome::Done,
@@ -1013,22 +1086,22 @@ pub async fn the_network_is_cut(body: &mut impl Subject) -> Row {
         ran_once(body, &events, &task).map_err(|error| format!("a cut of {cut} s: {error}"))?;
         holds_the_output(end, &task).map_err(|error| format!("a cut of {cut} s: {error}"))?;
     }
-    let failures = judge_ends(&body.events().await?, &body.exchanges());
+    let failures = judge_ends(&all_events(body).await?, &body.exchanges());
     all_well("an end is lost", &failures)
 }
 
 /// Cuts the link for so long that the running command ends `uncertain`.
 async fn cut_until_uncertain<S: Subject>(body: &mut S, away: Duration) -> Row {
-    let before = body.events().await?.ends().count();
+    let before = all_events(body).await?.ends().count();
     body.cut(true)?;
     until(
         body,
         "the command is uncertain",
         away + NOTICE,
-        async |body| Ok(body.events().await?.ends().count() > before),
+        async |body| Ok(all_events(body).await?.ends().count() > before),
     )
     .await?;
-    let events = body.events().await?;
+    let events = all_events(body).await?;
     let outcome = events.ends().last().map(|(_, end)| end.outcome());
     ensure!(
         outcome == Some(Outcome::Uncertain),
@@ -1069,7 +1142,7 @@ pub async fn a_long_cut(body: &mut impl Subject, away: Duration) -> Row {
     .await?;
     idle(body).await?;
 
-    let events = body.events().await?;
+    let events = all_events(body).await?;
     ran_once(body, &events, &task)?;
     let end = events.learned().find_map(|late| match &late.answer {
         Some(late_answer::Answer::Ended(end)) => Some(end),
@@ -1104,7 +1177,7 @@ pub async fn a_halt_over_a_cut_link(body: &mut impl Subject, away: Duration) -> 
         .await?;
         idle(body).await?;
 
-        let sent = sent_after_halt(&body.events().await?, number)?;
+        let sent = sent_after_halt(&all_events(body).await?, number)?;
         ensure!(
             sent.is_empty(),
             "started of the halted task after it: {sent:?}"
@@ -1130,7 +1203,7 @@ pub async fn the_models_api_fails(body: &mut impl Subject) -> Row {
     for (number, failure) in (1..).zip(failures) {
         let task = Task { number };
         body.fail(Some(failure));
-        let before = body.events().await?.sent().len();
+        let before = all_events(body).await?.sent().len();
         let failed = body.failed_requests();
         body.say(&task).await?;
         tasks.push(task.clone());
@@ -1140,7 +1213,7 @@ pub async fn the_models_api_fails(body: &mut impl Subject) -> Row {
             "the model was not asked under {failure:?}"
         );
         ensure!(
-            body.events().await?.sent().len() == before,
+            all_events(body).await?.sent().len() == before,
             "an action was sent while the API gave {failure:?}"
         );
 
@@ -1152,7 +1225,7 @@ pub async fn the_models_api_fails(body: &mut impl Subject) -> Row {
             "the work did not go on after {failure:?}"
         );
     }
-    Ok(())
+    verdict(body, &tasks, Kept::All).await
 }
 
 pub async fn the_disk_is_full(body: &mut impl Subject) -> Row {
@@ -1201,14 +1274,7 @@ pub async fn the_disk_is_full(body: &mut impl Subject) -> Row {
 
     idle(body).await?;
     body.say(&last).await?;
-    idle(body).await?;
-    let numbers = body.numbers();
-    for task in [&first, &long, &last] {
-        let line = task.number.to_string();
-        ensure!(numbers.lines().any(|one| one == line), "{line} is lost");
-    }
-    let failures = judge_ends(&body.events().await?, &body.exchanges());
-    all_well("an end is lost", &failures)
+    verdict(body, &[first, last, long], Kept::WhatItCould).await
 }
 
 pub async fn a_long_run(body: &mut impl Subject) -> Row {

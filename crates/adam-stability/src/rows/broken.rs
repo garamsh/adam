@@ -21,13 +21,17 @@ enum Wrong {
     #[default]
     Nothing,
     LosesWorkAtAKill,
+    ForgetsAnInputAtAKill,
     RunsTwiceAfterAKill,
+    RunsEachCommandTwice,
+    LeavesEventsOut,
     HidesAnUncertainEnd,
     HasNoProcessToKill,
     NeverStopsAtAPoint,
     RunsACancelledCommand,
     RunsAHeldCommandAgain,
     KeepsAHungProcess,
+    EndsAnotherPluginWithAHungOne,
     DoesNotSignalAtAHalt,
     GoesOnWithAHaltedTask,
     ForgetsAStopWithItsConnection,
@@ -73,7 +77,8 @@ struct Fake {
     jobs: VecDeque<Job>,
     given: BTreeSet<u32>,
     numbers: String,
-    edited: String,
+    /// What the edit of each task left in its file.
+    edited: BTreeMap<u32, String>,
     events: Vec<contract::Event>,
     exchanges: Vec<(Call, Option<model::Outcome>)>,
     requests: Vec<String>,
@@ -87,6 +92,8 @@ struct Fake {
     /// The halt has not reached the command.
     stop_pending: bool,
     armed: BTreeSet<String>,
+    /// The processes that stand at a stop point, which they do until they are killed.
+    standing: BTreeSet<i32>,
     held: bool,
     supervisor_released: bool,
     failing: bool,
@@ -127,6 +134,33 @@ impl Fake {
     fn start_process(&mut self, place: usize) {
         self.next += 1;
         self.processes.insert(self.next, place);
+    }
+
+    fn start_anew(&mut self, place: usize) {
+        self.processes.retain(|_, one| *one != place);
+        self.start_process(place);
+    }
+
+    /// Has the armed programs stand at their points once a command of the script runs.
+    fn pass_points(&mut self) {
+        let at_work = self
+            .jobs
+            .front()
+            .is_some_and(|job| job.task.number < HELD_FROM && job.ends.is_some());
+        if !at_work || self.wrong == Wrong::NeverStopsAtAPoint {
+            return;
+        }
+        for (pid, place) in &self.processes {
+            let name = match PROGRAMS[*place] {
+                Target::Core => "core",
+                Target::Launcher => "launcher",
+                Target::Brain => crate::stop::BRAIN,
+                _ => continue,
+            };
+            if self.armed.contains(name) {
+                self.standing.insert(*pid);
+            }
+        }
     }
 
     fn sent(&mut self, task: &Task, part: &str, sending: u32, arguments: String) {
@@ -259,7 +293,13 @@ impl Fake {
         }
         let task = &job.task;
         let done = Some(model::Outcome::Done(String::new()));
-        self.numbers.push_str(&format!("{}\n", task.number));
+        let times = if self.wrong == Wrong::RunsEachCommandTwice {
+            2
+        } else {
+            1
+        };
+        let line = format!("{}\n", task.number);
+        self.numbers.push_str(&line.repeat(times));
         self.ended(task, "run", Outcome::Done);
         let run = Call::Run {
             command: task.command(),
@@ -267,7 +307,7 @@ impl Fake {
         };
         self.exchanges.push((run, done.clone()));
         let (_, new) = task.edit();
-        self.edited.push_str(&new);
+        self.edited.insert(task.number, new.clone());
         self.sent(task, "edit", 1, new);
         self.ended(task, "edit", Outcome::Done);
         self.exchanges.push((Call::edit(task), done));
@@ -294,8 +334,10 @@ impl Fake {
                 .collect();
             for place in over {
                 self.stopped.remove(&place);
-                self.processes.retain(|_, one| *one != place);
-                self.start_process(place);
+                self.start_anew(place);
+                if self.wrong == Wrong::EndsAnotherPluginWithAHungOne {
+                    (0..PROGRAMS.len()).for_each(|other| self.start_anew(other));
+                }
             }
         }
         if self.away_until.is_some_and(|back| now >= back) {
@@ -309,6 +351,7 @@ impl Fake {
             return self.over_the_cut(since);
         }
         loop {
+            self.pass_points();
             if self.full_stop() {
                 return;
             }
@@ -344,7 +387,10 @@ impl Fake {
 
     /// Whether nothing starts and nothing ends now.
     fn full_stop(&self) -> bool {
-        self.failing || self.held || (self.halted && !self.stop_pending)
+        self.failing
+            || self.held
+            || !self.standing.is_empty()
+            || (self.halted && !self.stop_pending)
     }
 
     fn cancel_present(&mut self) {
@@ -394,6 +440,10 @@ impl Fake {
         match (self.wrong, present) {
             (Wrong::LosesWorkAtAKill, Some(_)) => {
                 self.jobs.pop_front();
+            }
+            (Wrong::ForgetsAnInputAtAKill, Some(task)) => {
+                self.jobs.pop_front();
+                self.given.remove(&task.number);
             }
             (Wrong::RunsTwiceAfterAKill, Some(task)) => {
                 self.numbers.push_str(&format!("{}\n", task.number));
@@ -479,6 +529,10 @@ impl Subject for Fake {
         self.tick();
         Ok(Events {
             all: self.events.clone(),
+            gaps: match self.wrong {
+                Wrong::LeavesEventsOut => vec![1],
+                _ => Vec::new(),
+            },
         })
     }
 
@@ -489,7 +543,7 @@ impl Subject for Fake {
 
     fn edited(&mut self) -> String {
         self.tick();
-        self.edited.clone()
+        self.edited.values().map(String::as_str).collect()
     }
 
     fn running(&mut self, task: &Task) -> Result<bool, Error> {
@@ -531,6 +585,7 @@ impl Subject for Fake {
                 }
                 Fault::Kill => {
                     self.processes.remove(&one.pid);
+                    self.standing.remove(&one.pid);
                     self.killed(place);
                 }
             }
@@ -539,14 +594,8 @@ impl Subject for Fake {
     }
 
     fn is_stopped(&mut self, process: Process) -> bool {
-        let armed = |place| match PROGRAMS[place] {
-            Target::Core => self.armed.contains("core"),
-            Target::Launcher => self.armed.contains("launcher"),
-            Target::Brain => self.armed.contains(crate::stop::BRAIN),
-            _ => false,
-        };
-        self.wrong != Wrong::NeverStopsAtAPoint
-            && self.processes.get(&process.pid).copied().is_some_and(armed)
+        self.tick();
+        self.standing.contains(&process.pid)
     }
 
     fn is_alive(&mut self, process: Process) -> bool {
@@ -798,6 +847,12 @@ on_one_body!(
     "hung Brain"
 );
 on_one_body!(
+    a_plugin_ended_with_a_hung_one_is_found,
+    a_plugin_hangs,
+    EndsAnotherPluginWithAHungOne,
+    "another plugin"
+);
+on_one_body!(
     a_hung_core_that_stays_is_found,
     the_core_hangs,
     KeepsAHungProcess,
@@ -826,6 +881,24 @@ on_one_body!(
     the_models_api_fails,
     SendsFromACutAnswer,
     "was sent while"
+);
+on_one_body!(
+    a_command_run_twice_after_a_failed_call_is_found,
+    the_models_api_fails,
+    RunsEachCommandTwice,
+    "is there 2 times"
+);
+on_one_body!(
+    a_command_run_twice_with_a_full_disk_is_found,
+    the_disk_is_full,
+    RunsEachCommandTwice,
+    "is there 2 times"
+);
+on_one_body!(
+    events_left_out_with_no_kill_of_the_core_are_found,
+    the_models_api_fails,
+    LeavesEventsOut,
+    "events are missing"
 );
 on_one_body!(
     input_taken_with_a_full_disk_is_found,
@@ -877,6 +950,24 @@ async fn a_point_that_stops_nothing_fails_the_row() {
     let wrong = restart_at_each_write(started(Wrong::NeverStopsAtAPoint), points).await;
 
     judged(right, wrong, "a stop at");
+}
+
+/// The row fails, with `why`, a body that is `wrong` when it is killed at a point.
+async fn a_kill_at_a_point_shows(wrong: Wrong, why: &str) {
+    let right = restart_at_each_write(started(Wrong::Nothing), points).await;
+    let wrong = restart_at_each_write(started(wrong), points).await;
+
+    judged(right, wrong, why);
+}
+
+#[tokio::test(start_paused = true)]
+async fn work_lost_at_a_point_is_found() {
+    a_kill_at_a_point_shows(Wrong::LosesWorkAtAKill, "is missing").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_input_forgotten_at_a_point_is_found() {
+    a_kill_at_a_point_shows(Wrong::ForgetsAnInputAtAKill, "is missing").await;
 }
 
 #[tokio::test(start_paused = true)]
