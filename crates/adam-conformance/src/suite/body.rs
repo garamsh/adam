@@ -437,6 +437,18 @@ impl Mind {
         self.told_state(key, |_| true).await
     }
 
+    /// Asks what became of a key and waits until that is known: a report of its connection comes over
+    /// another stream than the question, so it may come after it.
+    pub async fn known_state_of(&self, key: &str) -> Result<State, Failure> {
+        match self.state_of(key).await? {
+            State::NotKnownYet(_) => {
+                self.told_state(key, |state| !matches!(state, State::NotKnownYet(_)))
+                    .await
+            }
+            known => Ok(known),
+        }
+    }
+
     /// A state that the brain is told and `pick` takes.
     pub async fn told_state(
         &self,

@@ -22,7 +22,7 @@ use adam_contract::core::v1alpha1::{ActionContent, End, EndReason, Outcome, Secr
 use adam_contract::plugin::v1alpha1::action_report::Report;
 use adam_contract::plugin::v1alpha1::{
     Act, AskOpen, CancelSending, CoreToPlugin, Envelope, FollowOutput, ForgetActions, Halt,
-    HaltToCore, HaltToPlugin, OpenSending, Ping, PluginToCore, RegisterUnit, Release,
+    HaltDone, HaltToCore, HaltToPlugin, OpenSending, Ping, PluginToCore, RegisterUnit, Release,
     UnitRegistered, UnitTakenOut, Welcome, core_to_plugin, halt_to_core, halt_to_plugin,
     open_answer::Answer, plugin_to_core,
 };
@@ -434,11 +434,11 @@ impl Core {
     }
 
     /// Waits for the `HaltDone` of the latest epoch. A closed socket is no answer.
-    async fn halt_done(&mut self) -> Test {
+    async fn halt_done(&mut self) -> Made<HaltDone> {
         let said =
             tokio::time::timeout(Duration::from_secs(10), self.halt_from.receive()).await??;
         match said.and_then(|said| said.message) {
-            Some(halt_to_core::Message::HaltDone(done)) if done.epoch == self.epoch => Ok(()),
+            Some(halt_to_core::Message::HaltDone(done)) if done.epoch == self.epoch => Ok(done),
             other => Err(format!("no HaltDone: {other:?}").into()),
         }
     }
@@ -459,8 +459,8 @@ impl Core {
         Ok(())
     }
 
-    /// Halts, and gives how long `HaltDone` took.
-    async fn halt(&mut self) -> Made<Duration> {
+    /// Halts, and gives how long `HaltDone` took and the commands that it names.
+    async fn halt(&mut self) -> Made<(Duration, Vec<String>)> {
         self.epoch += 1;
         let halt = halt_to_plugin::Message::Halt(Halt { epoch: self.epoch });
         let started = Instant::now();
@@ -469,8 +469,9 @@ impl Core {
                 message: Some(halt),
             })
             .await?;
-        self.halt_done().await?;
-        Ok(started.elapsed())
+        let done = self.halt_done().await?;
+        let named = done.unconfirmed.into_iter().map(|stop| stop.repeat_key);
+        Ok((started.elapsed(), named.collect()))
     }
 
     /// Reads up to the report that `key` runs.
@@ -639,12 +640,13 @@ async fn a_cancel_and_a_halt_end_commands() -> Test {
     let (_, cancelled) = core.ended("a-1").await?;
     core.start("a-2", "sleep 60").await?;
     core.runs("a-2").await?;
-    let done = core.halt().await?;
+    let (done, named) = core.halt().await?;
     let (_, halted) = core.ended("a-2").await?;
 
     assert_eq!(cancelled.reason(), EndReason::Cancel);
     assert!(done < Duration::from_secs(3), "{done:?}");
     assert_eq!(halted.reason(), EndReason::Halt);
+    assert!(!named.contains(&"a-1".to_owned()), "{named:?}");
     Ok(())
 }
 
@@ -659,7 +661,7 @@ async fn a_halt_reaches_more_commands_than_the_computer_runs_execs() -> Test {
         core.runs(key).await?;
     }
 
-    let done = core.halt().await?;
+    let (done, named) = core.halt().await?;
     let mut halted = 0;
     while halted < keys.len() {
         if let FromPlugin::ActionReport(report) = core.hear().await?
@@ -671,6 +673,7 @@ async fn a_halt_reaches_more_commands_than_the_computer_runs_execs() -> Test {
     }
 
     assert!(done < Duration::from_secs(3), "{done:?}");
+    assert!(named.iter().all(|key| keys.contains(key)), "{named:?}");
     Ok(())
 }
 
@@ -769,13 +772,14 @@ async fn a_halt_while_away_is_answered_and_a_later_command_runs() -> Test {
     computer.node.switch.set(DOWN);
     core.reach(false).await?;
 
-    let done = core.halt().await?;
+    let (done, named) = core.halt().await?;
     computer.node.switch.set(OK);
     core.reach(true).await?;
     core.start("a-2", "sleep 3; echo ok").await?;
     let (output, end) = core.ended("a-2").await?;
 
     assert!(done < Duration::from_secs(1), "{done:?}");
+    assert_eq!(named, ["a-1"]);
     assert_eq!((output.as_str(), end.outcome()), ("ok\n", Outcome::Done));
     Ok(())
 }

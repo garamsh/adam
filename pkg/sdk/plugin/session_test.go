@@ -174,6 +174,27 @@ func answered(t *testing.T, c core, session *plugin.Session) *pluginv1alpha1.Act
 	return report
 }
 
+func TestSession_AnAnswerToAHaltNamesAsManyStopsAsTheContractAllows(t *testing.T) {
+	c, session := open(t, 8000)
+	for _, tt := range []struct {
+		given, named int
+		more         bool
+	}{{1, 1, false}, {64, 64, false}, {65, 64, true}} {
+		var unconfirmed []*corev1alpha1.UnconfirmedStop
+		for i := range tt.given {
+			unconfirmed = append(unconfirmed, &corev1alpha1.UnconfirmedStop{RepeatKey: fmt.Sprintf("k-%d", i), Reason: "it has not ended"})
+		}
+		require.NoError(t, session.HaltDone(2, unconfirmed...))
+		said := &pluginv1alpha1.HaltToCore{}
+		require.NoError(t, frame.Read(c.halt, said))
+		done := said.GetHaltDone()
+		assert.Equal(t, uint64(2), done.GetEpoch())
+		require.Len(t, done.GetUnconfirmed(), tt.named)
+		assert.Equal(t, "k-0", done.GetUnconfirmed()[0].GetRepeatKey())
+		assert.Equal(t, tt.more, done.GetMoreUnconfirmed())
+	}
+}
+
 func TestSession_AHaltOvertakesWhatWasSentBeforeIt(t *testing.T) {
 	c, session := open(t, 8000)
 	register(t, c, session)
@@ -190,6 +211,8 @@ func TestSession_AHaltOvertakesWhatWasSentBeforeIt(t *testing.T) {
 	done := &pluginv1alpha1.HaltToCore{}
 	require.NoError(t, frame.Read(c.halt, done))
 	assert.Equal(t, uint64(2), done.GetHaltDone().GetEpoch())
+	assert.Empty(t, done.GetHaltDone().GetUnconfirmed())
+	assert.False(t, done.GetHaltDone().GetMoreUnconfirmed())
 
 	event = next(t, session)
 	require.NotNil(t, event.Action)

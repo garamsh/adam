@@ -1,58 +1,141 @@
 //! One body under test: its folders, `adam run`, a caller of the Body contract and its processes.
 
 use std::ffi::OsStr;
+use std::ffi::OsString;
 use std::fs;
-use std::io::Write as _;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, SystemTime};
 
 use adam_contract::body::v1alpha1 as contract;
 use adam_contract::body::v1alpha1::body_service_client::BodyServiceClient;
+use adam_contract::body::v1alpha1::event::Data;
 use adam_contract::body::v1alpha1::read_events_response::Message;
 use adam_contract::text::v1alpha1::Heard;
 use rustix::process::Pid;
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, sleep, timeout};
 use tonic::transport::Channel;
 
 use crate::disk::{self, SmallDisk};
 use crate::fake::{ApiFailure, FakeModel};
 use crate::fault::{self, Fault};
+use crate::link::Link;
 use crate::model::{Call, Outcome};
 use crate::needs::{Programs, name_of};
 use crate::script::{EDITED_FILE, NUMBERS_FILE, Task};
-use crate::subject::{Events, Process, Subject, Target};
+use crate::subject::{Armed, Events, Process, Setup, Subject, Target};
+use crate::tool_server::ToolServer;
 use crate::{Error, measure, stop};
 
 /// The name of the body every test runs.
 const NAME: &str = "stability";
+
+/// The window of the fake model, so small that a run of the whole script needs a summary, and how
+/// long its answer may be.
+const WINDOW: u32 = 7000;
+const ANSWER: u32 = 1000;
+
+/// How long the core may take to answer, and the command line to end after `adam stop` said so.
+const ANSWERED: Duration = Duration::from_secs(30);
+
+/// How many lines of each log, events and calls of the model a failed row shows.
+const LOG_LINES: usize = 20;
+const EVENTS: usize = 200;
+const CALLS: usize = 12;
+
+/// How many characters of a line of these it shows.
+const LINE: usize = 300;
+
+/// More bytes than the launcher lets a plugin's log have (`internal/launcher/logs.go`).
+const LONG_LOG: u64 = (16 << 20) + 1;
 
 /// A path as a scalar of YAML.
 fn quoted(path: &Path) -> String {
     format!("'{}'", path.display().to_string().replace('\'', "''"))
 }
 
-fn spec(programs: &Programs, model: &FakeModel) -> String {
+/// Where the commands of a body run.
+enum Computer {
+    /// In a box of this machine, in a folder of this source, or in the one the launcher makes.
+    Sandbox { source: Option<&'static str> },
+    /// Behind a link, with the time it may be away.
+    Linked { link: Link, away: Duration },
+}
+
+/// The plugin of the connection to the computer, as an entry of the spec.
+fn desk(programs: &Programs, computer: &Computer, work: &Path) -> String {
+    let (link, away) = match computer {
+        Computer::Linked { link, away } => (link, away),
+        Computer::Sandbox { source } => {
+            let source = source.map_or_else(String::new, |source| format!("source: {source}, "));
+            return format!(
+                "- name: desk\n  \
+                   program: {{path: {}}}\n  \
+                   connection:\n    \
+                     command_box:\n      \
+                       folders: [{{{source}target: /work, writable: true}}]\n",
+                quoted(&programs.sandbox)
+            );
+        }
+    };
+    let address = link.address();
+    format!(
+        "- name: desk\n  \
+           program: {{path: {program}}}\n  \
+           box:\n    \
+             hosts: ['{address}']\n    \
+             private_hosts: ['{address}']\n    \
+             secrets: [{{name: node, hosts: ['{address}'], placeholder: ADAM-PLACEHOLDER-NODE}}]\n  \
+           settings: {{url: 'https://{address}', namespace: test, sandbox: computer, secret: node, folder: {folder}}}\n  \
+           connection: {{away_limit_ms: {away}}}\n",
+        program = quoted(&programs.mica),
+        folder = quoted(work),
+        away = away.as_millis(),
+    )
+}
+
+/// The plugin of the connection to the tool server, as an entry of the spec, and its route.
+fn lines(programs: &Programs, server: Option<&ToolServer>) -> (String, &'static str) {
+    let Some(address) = server.map(ToolServer::address) else {
+        return Default::default();
+    };
+    let plugin = format!(
+        "- name: lines\n  \
+           program: {{path: {}}}\n  \
+           box: {{hosts: ['{address}'], private_hosts: ['{address}']}}\n  \
+           settings: {{url: 'https://{address}/mcp'}}\n  \
+           connection: {{}}\n",
+        quoted(&programs.tools)
+    );
+    (plugin, "- {connection: lines, brain: llm}\n")
+}
+
+fn spec(
+    programs: &Programs,
+    model: &FakeModel,
+    desk: &str,
+    (lines, route): &(String, &str),
+) -> String {
     let address = model.address();
-    let (brain, sandbox) = (quoted(&programs.brain), quoted(&programs.sandbox));
+    let brain = quoted(&programs.brain);
     format!(
         "name: {NAME}\n\
          plugins:\n\
          - name: llm\n  \
            program: {{path: {brain}}}\n  \
-           box: {{hosts: ['{address}']}}\n  \
+           box: {{hosts: ['{address}'], private_hosts: ['{address}']}}\n  \
+           settings: {{base_url: 'https://{address}'}}\n  \
            brain:\n    \
              key: model\n    \
              settings:\n      \
                instructions: Do the task.\n      \
-               models: [{{provider: fake, name: fake, window_tokens: 200000, max_answer_tokens: 8000}}]\n\
-         - name: desk\n  \
-           program: {{path: {sandbox}}}\n  \
-           connection:\n    \
-             command_box:\n      \
-               folders: [{{source: work, target: /work, writable: true}}]\n\
-         routes: [{{connection: desk, brain: llm}}]\n"
+               models: [{{provider: anthropic, name: fake, window_tokens: {WINDOW}, max_answer_tokens: {ANSWER}}}]\n\
+         {desk}{lines}\
+         routes:\n\
+         - {{connection: host, brain: llm, trusted_sources: [person]}}\n\
+         - {{connection: desk, brain: llm}}\n{route}"
     )
 }
 
@@ -60,74 +143,100 @@ fn spec(programs: &Programs, model: &FakeModel) -> String {
 pub struct Body {
     programs: Programs,
     model: FakeModel,
+    computer: Computer,
+    /// Kept for as long as the body.
+    _tool_server: Option<ToolServer>,
     home: PathBuf,
     /// What `XDG_STATE_HOME` names.
     state: PathBuf,
     /// What the command line is run under.
-    wrap: Vec<String>,
+    wrap: Vec<OsString>,
     command_line: Child,
     small_disk: Option<SmallDisk>,
 }
 
 impl Body {
-    /// Writes the files of a run into a new folder and starts the body in it.
-    pub fn start(programs: &Programs, model: FakeModel) -> Result<Body, Error> {
-        Body::launch(programs, model, false)
-    }
-
-    /// The same with the state of the body on a disk of `disk::SIZE` bytes, which only the body and
-    /// what is below it see. No right of root is needed for it.
-    pub fn start_on_a_small_disk(programs: &Programs, model: FakeModel) -> Result<Body, Error> {
-        Body::launch(programs, model, true)
-    }
-
-    fn launch(programs: &Programs, model: FakeModel, small: bool) -> Result<Body, Error> {
+    /// Writes the files of a run into a new folder and starts the body in it. A program that is `armed`
+    /// is so from its first start on.
+    pub fn start(
+        programs: &Programs,
+        model: FakeModel,
+        setup: Setup,
+        armed: Option<Armed<'_>>,
+    ) -> Result<Body, Error> {
+        /// The bodies of one process that began in the same second have different names by it.
+        static BEGUN: AtomicU32 = AtomicU32::new(0);
         // Short, since the path of a Unix socket has at most 103 bytes.
         let home = std::env::temp_dir().join(format!(
-            "adam-{}-{:x}",
+            "adam-{}-{:x}-{}",
             std::process::id(),
-            std::time::SystemTime::UNIX_EPOCH.elapsed()?.as_micros() & 0xff_ffff
+            SystemTime::UNIX_EPOCH.elapsed()?.as_secs() & 0xf_ffff,
+            BEGUN.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir_all(home.join("work"))?;
         let state = home.join("state");
         fs::create_dir_all(&state)?;
-        fs::write(
-            home.join("work").join(EDITED_FILE),
-            Task::edited_file_before(),
-        )?;
-        fs::write(home.join("spec.yaml"), spec(programs, &model))?;
-        fs::write(home.join("key"), "fake-key")?;
-        let wrap = if small {
-            let size = disk::SIZE.to_string();
-            let mounted = state.display().to_string();
-            [
-                "bwrap",
-                "--die-with-parent",
-                "--dev-bind",
-                "/",
-                "/",
-                "--size",
-                &size,
-                "--tmpfs",
-                &mounted,
-                "--",
-            ]
-            .map(str::to_owned)
-            .to_vec()
-        } else {
-            Vec::new()
+        if let Some(Armed { name, point }) = armed {
+            if setup == Setup::SmallDisk {
+                return Err("the small disk is not there before the body runs".into());
+            }
+            stop::arm(&state.join("adam").join(NAME), name, point, 1)?;
+        }
+        let computer = match setup {
+            Setup::Linked(away) => Computer::Linked {
+                link: Link::start(&programs.fake_node, &home.join("work"))?,
+                away,
+            },
+            Setup::MadeFolder => Computer::Sandbox { source: None },
+            _ => Computer::Sandbox {
+                source: Some("work"),
+            },
         };
-        let command_line = run(programs, &home, &state, &wrap)?;
+        let tool_server = match setup {
+            Setup::ToolServer => Some(ToolServer::start(&home.join("work"))?),
+            _ => None,
+        };
+        let desk = desk(programs, &computer, &home.join("work"));
+        let lines = lines(programs, tool_server.as_ref());
+        fs::write(
+            home.join("spec.yaml"),
+            spec(programs, &model, &desk, &lines),
+        )?;
+        fs::write(home.join("model"), "fake-key")?;
+        fs::write(home.join("node"), "placeholder")?;
+        let mounts = match &computer {
+            Computer::Linked { link, .. } => {
+                let hosts = home.join("hosts");
+                fs::write(&hosts, link.hosts())?;
+                vec!["--ro-bind".into(), hosts.into(), "/etc/hosts".into()]
+            }
+            Computer::Sandbox { .. } if setup == Setup::SmallDisk => vec![
+                "--size".into(),
+                disk::SIZE.to_string().into(),
+                "--tmpfs".into(),
+                state.clone().into(),
+            ],
+            Computer::Sandbox { .. } => Vec::new(),
+        };
+        let mut wrap: Vec<OsString> = Vec::new();
+        if !mounts.is_empty() {
+            wrap.extend(["bwrap", "--die-with-parent", "--dev-bind", "/", "/"].map(Into::into));
+            wrap.extend(mounts);
+            wrap.push("--".into());
+        }
+        let command_line = run(programs, &computer, &home, &state, &wrap)?;
         let mut body = Body {
             programs: programs.clone(),
             model,
+            computer,
+            _tool_server: tool_server,
             home,
             state,
             wrap,
             command_line,
             small_disk: None,
         };
-        if small {
+        if setup == Setup::SmallDisk {
             body.small_disk = Some(body.open_small_disk()?);
         }
         Ok(body)
@@ -158,7 +267,7 @@ impl Body {
     /// The body's folder, as this process reaches it.
     fn folder(&self) -> PathBuf {
         let folder = self.state.join("adam").join(NAME);
-        if self.wrap.is_empty() {
+        if self.small_disk.is_none() {
             return folder;
         }
         match self.inner() {
@@ -169,7 +278,10 @@ impl Body {
 
     /// The folder the commands run in.
     fn work(&self) -> PathBuf {
-        self.home.join("work")
+        match self.computer {
+            Computer::Sandbox { source: None } => self.folder().join("launcher/agent/folder"),
+            _ => self.home.join("work"),
+        }
     }
 
     /// A caller of the Body contract, once the core answers.
@@ -185,8 +297,27 @@ impl Body {
         }
     }
 
+    fn command_line_ends(&mut self) -> Result<(), Error> {
+        let end = std::time::Instant::now() + ANSWERED;
+        while self.command_line.try_wait()?.is_none() {
+            if std::time::Instant::now() > end {
+                let pid = self.command_line.id().cast_signed();
+                let what = measure::describe(pid);
+                return Err(format!("the command line does not end: {what}").into());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
+    }
+
     fn run_again(&mut self) -> Result<(), Error> {
-        self.command_line = run(&self.programs, &self.home, &self.state, &self.wrap)?;
+        self.command_line = run(
+            &self.programs,
+            &self.computer,
+            &self.home,
+            &self.state,
+            &self.wrap,
+        )?;
         Ok(())
     }
 }
@@ -241,10 +372,15 @@ impl Body {
     async fn send(&self, request: contract::SayRequest) -> Result<(), Error> {
         let end = Instant::now() + Duration::from_secs(60);
         loop {
-            match self.client().await?.say(request.clone()).await {
-                Ok(_) => return Ok(()),
-                Err(status) if Instant::now() > end => return Err(status.into()),
-                Err(_) => sleep(Duration::from_millis(100)).await,
+            let mut client = self.client().await?;
+            // A core that dies breaks the connection, so no answer at all is a core that hangs.
+            match timeout(ANSWERED, client.say(request.clone())).await {
+                Ok(Ok(_)) => return Ok(()),
+                Ok(Err(status)) if Instant::now() > end => return Err(status.into()),
+                Ok(Err(_)) => sleep(Duration::from_millis(100)).await,
+                Err(_) => {
+                    return Err(format!("an input had no answer within {ANSWERED:?}").into());
+                }
             }
         }
     }
@@ -318,7 +454,10 @@ impl Subject for Body {
                         break;
                     }
                 }
-                _ => return Err("events are kept no more".into()),
+                // The core tells of the gap that it leaves when it cannot know that none was lost, as
+                // after a stop at the first event. The stream goes on after it.
+                Some(Message::Expired(_)) => {}
+                None => return Err("an empty event".into()),
             }
         }
         Ok(events)
@@ -329,21 +468,25 @@ impl Subject for Body {
     }
 
     fn edited(&mut self) -> String {
-        fs::read_to_string(self.work().join(EDITED_FILE)).unwrap_or_default()
-    }
-
-    fn prepare(&mut self, task: &Task) -> Result<(), Error> {
-        let (old, new) = task.edit();
-        let text = self.edited();
-        if !text.contains(&old) && !text.contains(&new) {
-            let file = self.work().join(EDITED_FILE);
-            let mut file = fs::OpenOptions::new().append(true).open(file)?;
-            file.write_all(old.as_bytes())?;
-        }
-        Ok(())
+        let mut files: Vec<(u32, PathBuf)> = fs::read_dir(self.work())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                let number = name.strip_prefix(EDITED_FILE)?.parse().ok()?;
+                Some((number, entry.path()))
+            })
+            .collect();
+        files.sort();
+        let text = files.iter().map(|(_, file)| fs::read_to_string(file));
+        text.map(Result::unwrap_or_default).collect()
     }
 
     fn running(&mut self, task: &Task) -> Result<bool, Error> {
+        if !self.work().join(task.lock_file()).exists() {
+            return Ok(false);
+        }
         let status = Command::new("flock")
             .args(["-n", &task.lock_file(), "true"])
             .current_dir(self.work())
@@ -357,7 +500,11 @@ impl Subject for Body {
         let folder: &OsStr = folder.as_os_str();
         let core = name_of(&self.programs.core);
         let brain = name_of(&self.programs.brain);
-        let sandbox = name_of(&self.programs.sandbox);
+        let connection = name_of(match self.computer {
+            Computer::Sandbox { .. } => &self.programs.sandbox,
+            Computer::Linked { .. } => &self.programs.mica,
+        });
+        let tools = name_of(&self.programs.tools);
         let launcher = fault::processes(name_of(&self.programs.launcher), folder)?;
         let below = |program| -> Result<Vec<Pid>, Error> {
             let mut found = Vec::new();
@@ -369,7 +516,8 @@ impl Subject for Body {
         let pids = match target {
             Target::Core => fault::processes(core, folder)?,
             Target::Brain => below(Some(brain))?,
-            Target::Sandbox => below(Some(sandbox))?,
+            Target::Computer => below(Some(connection))?,
+            Target::ToolServer => below(Some(tools))?,
             Target::Launcher => launcher.clone(),
             Target::LauncherAndBoxes => {
                 let mut all = below(None)?;
@@ -381,7 +529,8 @@ impl Subject for Body {
                 let mut all = command_line.into_iter().collect::<Vec<_>>();
                 all.extend(fault::processes(core, folder)?);
                 all.extend(below(Some(brain))?);
-                all.extend(below(Some(sandbox))?);
+                all.extend(below(Some(connection))?);
+                all.extend(below(Some(tools))?);
                 all.extend(&launcher);
                 all
             }
@@ -410,8 +559,12 @@ impl Subject for Body {
         started(process.pid) == Some(process.started)
     }
 
+    fn describe(&self, process: Process) -> String {
+        format!("{}: {}", process.pid, measure::describe(process.pid))
+    }
+
     async fn revive(&mut self) -> Result<(), Error> {
-        self.command_line.wait()?;
+        self.command_line_ends()?;
         // `run` is refused while the old core or launcher still answers.
         let end = Instant::now() + Duration::from_secs(60);
         while !self.processes(Target::Launcher)?.is_empty()
@@ -426,6 +579,11 @@ impl Subject for Body {
     }
 
     async fn restart(&mut self) -> Result<(), Error> {
+        self.end()?;
+        self.run_again()
+    }
+
+    fn end(&mut self) -> Result<(), Error> {
         let status = Command::new(&self.programs.adam)
             .args(["stop", NAME])
             .env("XDG_STATE_HOME", &self.state)
@@ -433,14 +591,7 @@ impl Subject for Body {
         if !status.success() {
             return Err(format!("adam stop: {status}").into());
         }
-        self.command_line.wait()?;
-        self.run_again()
-    }
-
-    fn end(&mut self) -> Result<(), Error> {
-        self.command_line.kill()?;
-        self.command_line.wait()?;
-        Ok(())
+        self.command_line_ends()
     }
 
     fn usage(&mut self, processes: &[Process]) -> Result<(u64, u64, u64), Error> {
@@ -490,6 +641,31 @@ impl Subject for Body {
         })
     }
 
+    fn age_forgotten(&mut self) -> Result<(), Error> {
+        let long_ago = SystemTime::now() - Duration::from_secs(30 * 24 * 3600);
+        let mut found = 0;
+        for key in fs::read_dir(self.folder().join("launcher/boxes"))? {
+            let mark = key?.path().join("forgotten");
+            if mark.exists() {
+                fs::File::open(mark)?.set_modified(long_ago)?;
+                found += 1;
+            }
+        }
+        if found == 0 {
+            return Err("no command was forgotten".into());
+        }
+        Ok(())
+    }
+
+    fn lengthen_a_log(&mut self) -> Result<(), Error> {
+        let path = self.folder().join("logs/llm.log");
+        fs::File::options()
+            .write(true)
+            .open(path)?
+            .set_len(LONG_LOG)?;
+        Ok(())
+    }
+
     fn fill_disk(&mut self) -> Result<(), Error> {
         Ok(self.small_disk.as_ref().ok_or("no small disk")?.fill()?)
     }
@@ -499,11 +675,15 @@ impl Subject for Body {
     }
 
     fn requests(&mut self) -> Vec<String> {
-        self.model.requests().to_vec()
+        self.model.requests()
     }
 
     fn exchanges(&mut self) -> Vec<(Call, Option<Outcome>)> {
-        self.model.exchanges().to_vec()
+        self.model.exchanges()
+    }
+
+    fn learned(&mut self) -> Vec<String> {
+        self.model.learned()
     }
 
     fn failed_requests(&mut self) -> usize {
@@ -513,9 +693,85 @@ impl Subject for Body {
     fn fail(&mut self, failure: Option<ApiFailure>) {
         self.model.fail(failure);
     }
+
+    fn cut(&mut self, cut: bool) -> Result<(), Error> {
+        let Computer::Linked { link, .. } = &self.computer else {
+            return Err("the computer of this body is behind no link".into());
+        };
+        link.cut(cut);
+        Ok(())
+    }
+
+    async fn tell(&mut self) {
+        let mut all = format!("the body in {}:\n", self.home.display());
+        let mut part = |name: &str, lines: Vec<String>, most: usize| {
+            all.push_str(&format!("  {name}, {} in all:\n", lines.len()));
+            for line in &lines[lines.len().saturating_sub(most)..] {
+                let line: String = line.chars().take(LINE).collect();
+                all.push_str(&format!("    {line}\n"));
+            }
+        };
+        match timeout(Duration::from_secs(5), self.status()).await {
+            Ok(Ok(status)) => part("status", vec![format!("{status:?}")], 1),
+            other => part("no status", vec![format!("{other:?}")], 1),
+        }
+        if let Ok(Ok(events)) = timeout(Duration::from_secs(5), self.events()).await {
+            part("events", events.data().map(told).collect(), EVENTS);
+        }
+        let calls = self.model.exchanges();
+        let calls = calls.iter().map(|call| format!("{call:?}")).collect();
+        part("calls of the model", calls, CALLS);
+        let logs = fs::read_dir(self.folder().join("logs"));
+        for log in logs.into_iter().flatten().flatten() {
+            let text = fs::read(log.path()).unwrap_or_default();
+            let text = String::from_utf8_lossy(&text);
+            let lines = text.lines().map(str::to_owned).collect();
+            part(&log.file_name().to_string_lossy(), lines, LOG_LINES);
+        }
+        println!("{all}");
+    }
 }
 
-fn run(programs: &Programs, home: &Path, state: &Path, wrap: &[String]) -> Result<Child, Error> {
+/// One event in one line.
+fn told(data: &Data) -> String {
+    match data {
+        Data::ActionSent(one) => {
+            let content = one.content.clone().unwrap_or_default();
+            format!(
+                "sent {} as {}: {} {:?}",
+                one.repeat_key,
+                one.sending,
+                content.r#type,
+                String::from_utf8_lossy(&content.arguments)
+            )
+        }
+        Data::ActionEnded(one) => {
+            let end = one.end.clone().unwrap_or_default();
+            format!(
+                "ended {}: {:?}, {:?}, {}",
+                one.repeat_key,
+                end.outcome(),
+                end.reason(),
+                end.message
+            )
+        }
+        Data::ActionOutput(one) => format!("output of {}", one.repeat_key),
+        Data::Input(one) => {
+            let input = one.input.clone().unwrap_or_default();
+            format!("input {}", input.number)
+        }
+        Data::Unit(one) => format!("unit {}, there: {}", one.unit, one.registered),
+        other => format!("{other:?}"),
+    }
+}
+
+fn run(
+    programs: &Programs,
+    computer: &Computer,
+    home: &Path,
+    state: &Path,
+    wrap: &[OsString],
+) -> Result<Child, Error> {
     let mut command = match wrap.split_first() {
         Some((first, rest)) => {
             let mut command = Command::new(first);
@@ -524,13 +780,17 @@ fn run(programs: &Programs, home: &Path, state: &Path, wrap: &[String]) -> Resul
         }
         None => Command::new(&programs.adam),
     };
-    let mut key = std::ffi::OsString::from("model=");
-    key.push(home.join("key"));
+    command.arg("run").arg(home.join("spec.yaml"));
+    let names: &[&str] = match computer {
+        Computer::Sandbox { .. } => &["model"],
+        Computer::Linked { .. } => &["model", "node"],
+    };
+    for name in names {
+        let mut key = OsString::from(format!("{name}="));
+        key.push(home.join(name));
+        command.arg("--key").arg(key);
+    }
     Ok(command
-        .arg("run")
-        .arg(home.join("spec.yaml"))
-        .arg("--key")
-        .arg(key)
         .arg("--core")
         .arg(&programs.core)
         .arg("--launcher")

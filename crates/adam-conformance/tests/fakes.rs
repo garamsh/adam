@@ -117,6 +117,10 @@ fn the_command_suite_notices_a_broken_computer() {
         ("takes-any-epoch", "an action from before a halt is refused"),
         ("ignores-halt", "a halt stops every command"),
         (
+            "hides-what-runs",
+            "a halt names a command that has not ended",
+        ),
+        (
             "ignores-cancel",
             "a cancel stops a command, and only that one",
         ),
