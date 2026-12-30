@@ -8,15 +8,21 @@
 #     gateway, socket or folder that its spec does not name
 #   - the key of a plugin is a volume of its container alone
 #   - every container runs as a user without rights, and the node has Linux 6.12 or later with Landlock
-#   - each plugin container runs as a user that no other container of the node has. The kernel counts the
-#     processes of a user, and the wrapper lets a plugin have 4096 of them. All containers have one group,
-#     by which a wrapper opens what the launcher and the node put into its container.
+#   - the Pod has a user namespace of its own (hostUsers: false), and each plugin container a user that no
+#     other container of the Pod has. The kernel counts the processes of a user in each user namespace by
+#     itself, and the wrapper lets a plugin have 4096 of them. All containers have one group, by which a
+#     wrapper opens what the launcher and the node put into its container.
 #   - the Pod reaches no network (network-policy.yaml). That holds only where the cluster's network enforces
 #     network policies. Where it does not, the plugins still make no IP socket, and the core and the launcher
 #     reach the network.
 #
 # What a Pod cannot say and the node has to: a limit on the processes of the whole Pod (podPidsLimit of the
 # kubelet). A plugin that uses up one that is not above those of all its plugins leaves the others none.
+#
+# On a cluster without user namespaces for Pods, take hostUsers out. The wrapper then sets no limit, since it
+# would count what other Pods run as the same user, and podPidsLimit alone holds a plugin that forks without
+# end. With hostUsers: false, every volume has to be on a file system that lets the node map its users
+# (idmapped mounts), as ext4, xfs, btrfs, overlayfs and tmpfs do. NFS does not.
 #
 # The gateway's folder is a hostPath, which a namespace with the Pod Security level baseline or restricted
 # refuses. There the node's side has to bring the socket in another way, such as a CSI volume. Either way the
@@ -32,6 +38,7 @@ spec:
   restartPolicy: Always
   automountServiceAccountToken: false
   enableServiceLinks: false
+  hostUsers: false
   # With one namespace of processes the wrapper would not be the first of its container, and would not start.
   shareProcessNamespace: false
   terminationGracePeriodSeconds: 30

@@ -42,6 +42,7 @@ func TestExamplePod_KeepsWhatHoldsThePluginsApart(t *testing.T) {
 	spec := examplePod(t)["spec"].(object)
 	assert.Equal(t, false, spec["automountServiceAccountToken"])
 	assert.Equal(t, false, spec["shareProcessNamespace"])
+	assert.Equal(t, false, spec["hostUsers"], "the processes of a user are counted for this Pod alone")
 	security := spec["securityContext"].(object)
 	assert.Equal(t, true, security["runAsNonRoot"])
 	assert.Equal(t, 65532, security["runAsUser"])

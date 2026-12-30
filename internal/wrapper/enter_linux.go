@@ -8,6 +8,9 @@ import (
 	"math"
 	"os"
 	"runtime"
+	"slices"
+	"strconv"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -67,9 +70,7 @@ func enter() error {
 	if err := unix.Capset(&unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}, &none[0]); err != nil {
 		return fmt.Errorf("give up all rights: %w", err)
 	}
-	// The kernel counts those of a user, and each plugin container of a node runs as one of its own. Nobody
-	// raises it again without a right that is given up here.
-	if err := unix.Setrlimit(unix.RLIMIT_NPROC, &unix.Rlimit{Cur: box.MaxTasks, Max: box.MaxTasks}); err != nil {
+	if err := limitTasks(); err != nil {
 		return fmt.Errorf("limit the plugin's processes: %w", err)
 	}
 	if err := os.Chdir(temporary); err != nil {
@@ -82,6 +83,34 @@ func enter() error {
 		return err
 	}
 	return fmt.Errorf("start %s: %w", o.Program, syscall.Exec(o.Program, append([]string{o.Program}, o.Arguments...), o.Environment))
+}
+
+// limitTasks gives the plugin box.MaxTasks processes and threads at most where they are counted for its Pod.
+// Elsewhere a limit would count what other Pods run too, and one of them could leave the plugin no process.
+func limitTasks() error {
+	own, err := ownUsers()
+	if err != nil || !own {
+		return err
+	}
+	var is unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_NPROC, &is); err != nil {
+		return err
+	}
+	// Nobody raises it again without a right that the plugin does not have, and neither does this.
+	most := min(box.MaxTasks, is.Max)
+	return unix.Setrlimit(unix.RLIMIT_NPROC, &unix.Rlimit{Cur: most, Max: most})
+}
+
+// ownUsers says whether the container has a user namespace other than the node's first. The kernel counts the
+// processes of a user in each namespace by itself.
+func ownUsers() (bool, error) {
+	users, err := os.ReadFile("/proc/self/uid_map")
+	return !allUsers(string(users)), err
+}
+
+// allUsers says whether a map of users is that of the first namespace, in which every user is itself.
+func allUsers(users string) bool {
+	return slices.Equal(strings.Fields(users), []string{"0", "0", strconv.FormatUint(math.MaxUint32, 10)})
 }
 
 // What a rule of Landlock allows.

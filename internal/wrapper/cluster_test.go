@@ -65,17 +65,12 @@ func TestCluster_PluginsOfOnePodAreKeptApart(t *testing.T) {
 	require.NoError(t, err)
 
 	name := fmt.Sprintf("adam-wrapper-test-%d", time.Now().UnixNano())
-	manifest, err := json.Marshal(testPod(t, name, arch))
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		cmd := exec.Command("kubectl", "--context", os.Getenv("ADAM_TEST_CONTEXT"), "--namespace", os.Getenv("ADAM_TEST_NAMESPACE"),
-			"delete", "pod", name, "--ignore-not-found", "--grace-period=0", "--force")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Errorf("the Pod %s is left: %v: %s", name, err, out)
-		}
-	})
-	out, err := kubectl(t, manifest, "create", "--filename", "-")
+	makePod(t, nodesSide(name, arch))
+	out, err := kubectl(t, nil, "wait", "--for=condition=Ready", "--timeout=180s", "pod/"+name+"-node")
 	require.NoError(t, err, out)
+	node, err := kubectl(t, nil, "get", "pod", name+"-node", "--output", "jsonpath={.spec.nodeName}")
+	require.NoError(t, err, node)
+	makePod(t, testPod(t, name, node))
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		out, err := kubectl(t, nil, "get", "pod", name, "--output", "jsonpath={.status.initContainerStatuses[0].state.running.startedAt}")
 		assert.NoError(c, err)
@@ -104,6 +99,49 @@ func TestCluster_PluginsOfOnePodAreKeptApart(t *testing.T) {
 	}
 }
 
+// makePod makes a Pod that is deleted when the test ends.
+func makePod(t *testing.T, pod object) {
+	t.Helper()
+	name := pod["metadata"].(object)["name"].(string)
+	manifest, err := json.Marshal(pod)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		cmd := exec.Command("kubectl", "--context", os.Getenv("ADAM_TEST_CONTEXT"), "--namespace", os.Getenv("ADAM_TEST_NAMESPACE"),
+			"delete", "pod", name, "--ignore-not-found", "--grace-period=5", "--timeout=60s")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Errorf("the Pod %s is left: %v: %s", name, err, out)
+		}
+	})
+	out, err := kubectl(t, manifest, "create", "--filename", "-")
+	require.NoError(t, err, out)
+}
+
+// gateways is where the node has the folder of each test's gateway.
+const gateways = "/run/adam-wrapper-test"
+
+// nodesSide is a Pod that does what the node's side does for the Pod name: it makes the folder of its
+// gateway, for the group of its containers. It removes the folder when it ends.
+func nodesSide(name, arch string) object {
+	folder := "/gateways/" + name
+	return object{
+		"apiVersion": "v1", "kind": "Pod",
+		"metadata": object{"name": name + "-node", "labels": object{"app.kubernetes.io/name": "adam-wrapper-test"}},
+		"spec": object{
+			"nodeSelector":                 object{"kubernetes.io/arch": arch},
+			"activeDeadlineSeconds":        600,
+			"automountServiceAccountToken": false,
+			"containers": []object{{
+				"name": "node", "image": shellImage,
+				"command": []string{"sh", "-c", "trap 'rm -r " + folder + "; exit' TERM; mkdir " + folder + ".new && chown 0:65532 " + folder +
+					".new && chmod 0770 " + folder + ".new && mv " + folder + ".new " + folder + " || exit; while :; do sleep 1 & wait $!; done"},
+				"readinessProbe": object{"exec": object{"command": []string{"test", "-d", folder}}, "periodSeconds": 1},
+				"volumeMounts":   []object{{"name": "gateways", "mountPath": "/gateways"}},
+			}},
+			"volumes": []object{{"name": "gateways", "hostPath": object{"path": gateways, "type": "DirectoryOrCreate"}}},
+		},
+	}
+}
+
 // neighbour is the abstract socket of the plugin eyes, in the network that the Pod's containers share.
 const neighbour = "@adam-wrapper-neighbour"
 
@@ -112,8 +150,8 @@ var closedBefore = []string{"io_uring", "clone into a namespace", "clone3", "uns
 
 // testPod is the Pod of deploy/pod.yaml with a second plugin container, and with this program in place of
 // those of the image. All else that the example says of a container stays: its user, its rights, its limits
-// and how the folders are mounted.
-func testPod(t *testing.T, name, arch string) object {
+// and how the folders are mounted, and that of the gateway is a folder of the node.
+func testPod(t *testing.T, name, node string) object {
 	t.Helper()
 	// The plugin of the example is hands here, and eyes is a copy without the key and the gateway.
 	example, err := json.Marshal(examplePod(t))
@@ -122,7 +160,7 @@ func testPod(t *testing.T, name, arch string) object {
 	require.NoError(t, json.Unmarshal(bytes.ReplaceAll(example, []byte("brain"), []byte("hands")), &pod))
 	pod["metadata"] = object{"name": name, "labels": object{"app.kubernetes.io/name": "adam-wrapper-test"}}
 	spec := pod["spec"].(object)
-	spec["nodeSelector"] = object{"kubernetes.io/arch": arch}
+	spec["nodeName"] = node
 	// It goes by itself when the test could not delete it.
 	spec["activeDeadlineSeconds"] = 600
 
@@ -142,7 +180,7 @@ func testPod(t *testing.T, name, arch string) object {
 	require.Len(t, own, 2)
 	eyes["volumeMounts"] = own
 	// The kernel counts the processes of a user, so no two plugin containers have the same.
-	eyes["securityContext"].(object)["runAsUser"] = hands["securityContext"].(object)["runAsUser"].(float64) + 1
+	eyes["securityContext"].(object)["runAsUser"] = 65531
 
 	mount := func(container object, volume, path string, readOnly bool) {
 		mounts, _ := container["volumeMounts"].([]any)
@@ -151,10 +189,13 @@ func testPod(t *testing.T, name, arch string) object {
 	var volumes []any
 	empty := func(name string) { volumes = append(volumes, object{"name": name, "emptyDir": object{}}) }
 	for _, volume := range spec["volumes"].([]any) {
-		// What the launcher's container fills here comes from a secret and the node in the example.
 		switch volume := volume.(object); volume["name"] {
-		case "hands-key", "hands-gateway":
-			empty(volume["name"].(string))
+		case "hands-key":
+			// The launcher's container fills it. In the example it comes from a secret.
+			empty("hands-key")
+		case "hands-gateway":
+			volume["hostPath"].(object)["path"] = gateways + "/" + name
+			volumes = append(volumes, volume)
 		default:
 			volumes = append(volumes, volume)
 		}
@@ -213,6 +254,11 @@ func TestInPod(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ownOnly, hands.rest())
 	assert.EqualValues(t, 7, p.nextEnd().GetEnd().GetExitStatus())
+
+	hands, err = p.run(p.order("limit"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"at most 4096, and never more than 4096 <nil>", "raised: false"}, hands.rest(), "the Pod has users of its own")
+	p.nextEnd()
 
 	hands, err = p.run(p.order("room"))
 	require.NoError(t, err)

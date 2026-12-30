@@ -515,6 +515,20 @@ func TestRun_LimitsTheProcessesOfAPlugin(t *testing.T) {
 	assert.Equal(t, []string{"at most 4096, and never more than 4096 <nil>", "raised: false"}, plugin.rest())
 }
 
+func TestRun_CountsTheProcessesOfItsPodAlone(t *testing.T) {
+	t.Parallel()
+	// Both run as one user, each in a user namespace of its own.
+	crowded, p := newPod(t), newPod(t)
+	crowded.start()
+	plugin, err := crowded.run(crowded.order("share", "@"+crowded.wrappers))
+	require.NoError(t, err)
+	require.Equal(t, "ready", plugin.line())
+	p.start()
+	plugin, err = p.run(p.order("room"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"<nil>"}, plugin.rest())
+}
+
 func TestRun_IsNotForRoot(t *testing.T) {
 	t.Parallel()
 	p := newPod(t)
