@@ -400,6 +400,7 @@ impl Core {
                 slot.watch.halt_sent(epoch, now);
             }
         }
+        self.take_old_pieces_back();
         self.send_devices();
     }
 

@@ -559,6 +559,13 @@ impl Registry {
         })
     }
 
+    /// The action of this type of a unit's device, while the device is there.
+    pub fn action_of(&self, unit: &str, device: &str, action_type: &str) -> Option<&Action> {
+        let mut devices = self.units.get(unit)?.devices.iter();
+        let held = devices.find(|held| held.offer.name == device)?;
+        self.kinds[held.kind].actions.get(action_type)
+    }
+
     /// The devices of the brain's routes whose kind it can use.
     pub fn devices_of(&self, brain: &str, kinds: &[KindVersion]) -> Vec<Device> {
         let mut devices: Vec<Device> = self

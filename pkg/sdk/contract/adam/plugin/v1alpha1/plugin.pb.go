@@ -1767,7 +1767,8 @@ func (x *Pong) GetNumber() uint64 {
 // Core, on the halt socket, for a halt of the body. Never behind anything else. Every device of the
 // connection now has this epoch: the plugin drops each Act with an older one, also when it comes
 // later on the main socket, and ends it `cancelled` with END_REASON_HALT. It stops what the kind
-// says a halt stops and reports those ends on the main socket. It answers HaltDone. A plugin of which
+// says a halt stops, and every output that flows, complete or not, and reports those ends on the main
+// socket. It answers HaltDone. A plugin of which
 // there is no HaltDone after 3 s, for a Halt or a Release, hangs: the core has it ended at once and
 // started again.
 // A brain ends its model call at once. The halt also reaches it as an Input, which it writes down.
@@ -3174,6 +3175,11 @@ func (x *FollowOutput) GetFromOffset() uint64 {
 // the kind's message, in range and with no unknown field. One that fails ends the output `failed` with
 // END_REASON_INVALID and its position. A piece of a sending that has ended, was cut off or was not
 // started is dropped.
+//
+// What a connection was sent and has not applied is bounded in bytes too, over all its outputs: at most
+// 8 MiB, where a piece counts as its `data` and 256 bytes. What counts goes with the Reached that covers
+// it, and with the end of its output. The core refuses a piece beyond that (PieceRefused), and the
+// receiver ends the output of one that comes all the same, as for a wrong piece.
 type TakePiece struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The action's key.
@@ -3240,8 +3246,10 @@ func (x *TakePiece) GetPiece() *v1alpha1.Piece {
 // Core, on the halt socket: stop this output that flows now. The connection drops all that it took
 // and has not applied, also the pieces that still come, and answers with the end on the main socket.
 // There is no HaltDone. The CancelSending that follows on the main socket is what the core holds to
-// until it has the end; this only comes before the pieces that wait there. For a sending it does not
-// know, whose Act may still be on the main socket, the connection does nothing.
+// until it has the end; this only comes before the pieces that wait there. The Act may still be on the
+// main socket too. So the connection remembers a CutOff for a sending it does not know, and when that
+// Act comes, it does not start it and ends it `cancelled` with END_REASON_CANCEL at position 0. It
+// forgets it at the CancelSending, or at the ForgetActions, for the same key.
 type CutOff struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The unit.
@@ -4803,7 +4811,10 @@ func (x *SendPiece) GetPiece() *v1alpha1.Piece {
 
 // Core: a piece was not passed on. It leaves a gap or goes back, ends more than
 // DeviceLimits.max_ahead beyond the last OutputReached, comes after the last one, is empty without
-// being the last, or is too large. The output stays open.
+// being the last, is too large, or finds the connection with as much to apply as it may have
+// (TakePiece). The output stays open. One that came too early is sent again after the next
+// OutputReached. The core sends one as soon as the connection has room for the piece, also when the
+// position is the one before, since the room may come from another output.
 type PieceRefused struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The action's key.
@@ -4867,8 +4878,9 @@ func (x *PieceRefused) GetReason() string {
 	return ""
 }
 
-// Core: how far an output that flows got, from the connection's Reached. Only the latest waits for a
-// slow brain. The end holds the last position.
+// Core: how far an output that flows got, from the connection's Reached, or that a piece that was
+// refused may be sent again (PieceRefused). Never lower than the one before. Only the latest waits for
+// a slow brain. The end holds the last position.
 type OutputReached struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The action's key.

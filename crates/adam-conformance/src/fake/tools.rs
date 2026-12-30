@@ -83,8 +83,6 @@ pub async fn run(mut session: Session, info: &StartInfo, faults: &Faults) -> Res
                         until: Instant::now() + time,
                     }),
                 },
-                // Its kind takes no pieces.
-                Event::Piece(_) | Event::Cut(_) => {}
                 Event::Message(message) => {
                     if let core_to_plugin::Message::CancelSending(cancel) = &message
                         && let Some(at) = slow.iter().position(|call| {
@@ -98,6 +96,8 @@ pub async fn run(mut session: Session, info: &StartInfo, faults: &Faults) -> Res
                     }
                     on_message(&out, message).await?;
                 }
+                // Its kind takes no pieces.
+                _ => {}
             },
             () = async { tokio::time::sleep_until(next.unwrap_or_else(Instant::now)).await },
                 if next.is_some() =>

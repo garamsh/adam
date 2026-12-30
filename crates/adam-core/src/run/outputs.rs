@@ -8,6 +8,8 @@ use adam_contract::plugin::v1alpha1::{
     halt_to_plugin,
 };
 
+use adam_sdk::unapplied::{MOST_UNAPPLIED, Unapplied, size_of};
+
 use super::{Core, to_plugin};
 use crate::key::RepeatKey;
 use crate::queue::Class;
@@ -39,6 +41,11 @@ pub(super) struct Output {
     next: u64,
     /// How much the connection said is applied.
     reached: u64,
+    /// What was passed on and is not applied.
+    unapplied: Unapplied,
+    /// What a piece counts that was refused because the connection had no room for it. Its brain is
+    /// told when there is room.
+    wants: Option<usize>,
     flow: Flow,
 }
 
@@ -61,6 +68,8 @@ impl Output {
             max_ahead,
             next: 0,
             reached: 0,
+            unapplied: Unapplied::default(),
+            wants: None,
             flow: Flow::Open,
         }
     }
@@ -96,6 +105,10 @@ impl Core {
         let Ok(key) = RepeatKey::parse(&send.repeat_key) else {
             return;
         };
+        let Some(output) = self.actions.outputs.get(&key) else {
+            return;
+        };
+        let waits = self.unapplied(&output.connection);
         let Some(output) = self.actions.outputs.get_mut(&key) else {
             return;
         };
@@ -106,7 +119,16 @@ impl Core {
             return;
         }
         let piece = send.piece.unwrap_or_default();
-        if let Some(reason) = output.refuses(&piece) {
+        let no_room = || {
+            let more = waits + size_of(&piece) > MOST_UNAPPLIED;
+            more.then_some("the connection has as much to apply as it may have")
+        };
+        let reason = output.refuses(&piece).or_else(|| {
+            let reason = no_room()?;
+            output.wants = Some(size_of(&piece));
+            Some(reason)
+        });
+        if let Some(reason) = reason {
             let refused = PieceRefused {
                 repeat_key: send.repeat_key,
                 position: output.next,
@@ -115,6 +137,8 @@ impl Core {
             return self.tell_brain(brain, core_to_plugin::Message::PieceRefused(refused));
         }
         output.next = piece.next_position;
+        output.unapplied.sent(&piece);
+        output.wants = None;
         if piece.last {
             output.flow = Flow::Whole;
         }
@@ -127,6 +151,73 @@ impl Core {
         };
         if let Some(session) = self.session_of(&connection) {
             session.send(class, to_plugin(core_to_plugin::Message::TakePiece(take)));
+        }
+    }
+
+    /// How many bytes a connection has to apply, over all its outputs.
+    fn unapplied(&self, connection: &str) -> usize {
+        let outputs = self.actions.outputs.values();
+        outputs
+            .filter(|output| output.connection == connection)
+            .map(|output| output.unapplied.bytes())
+            .sum()
+    }
+
+    /// Tells the brains whose piece was refused for want of room that it fits now.
+    fn tell_of_room(&mut self, connection: &str) {
+        let waits = self.unapplied(connection);
+        let mut told = Vec::new();
+        for (key, output) in &mut self.actions.outputs {
+            if output.connection == connection
+                && output.flow == Flow::Open
+                && output
+                    .wants
+                    .is_some_and(|size| waits + size <= MOST_UNAPPLIED)
+            {
+                output.wants = None;
+                told.push((output.brain.clone(), key.clone(), output.reached));
+            }
+        }
+        for (brain, key, position) in told {
+            self.tell_reached_of(&brain, &key, position);
+        }
+    }
+
+    fn tell_reached_of(&self, brain: &str, key: &RepeatKey, position: u64) {
+        let reached = OutputReached {
+            repeat_key: key.as_str().to_owned(),
+            position,
+        };
+        if let Some(session) = self.caught_up_session(brain) {
+            let message = to_plugin(core_to_plugin::Message::OutputReached(reached));
+            session.send(Class::State(key.as_str().to_owned()), message);
+        }
+    }
+
+    /// The action of an output, if it is one, has ended or did not start.
+    pub(super) fn output_over(&mut self, key: &RepeatKey) {
+        if let Some(output) = self.actions.outputs.remove(key) {
+            self.tell_of_room(&output.connection);
+        }
+    }
+
+    /// Takes the pieces back that wait for a connection and whose device has another epoch by now. The
+    /// connection drops them, and they would hold up what comes after.
+    pub(super) fn take_old_pieces_back(&self) {
+        let (outputs, registry) = (&self.actions.outputs, &self.registry);
+        let old = |take: &TakePiece| {
+            let key = RepeatKey::parse(&take.repeat_key).ok();
+            let output = key.and_then(|key| outputs.get(&key));
+            output.is_none_or(|output| !registry.holds(output.device_number, output.epoch))
+        };
+        for session in self
+            .plugins
+            .values()
+            .filter_map(|slot| slot.session.as_ref())
+        {
+            session.take_back(|message| {
+                matches!(&message.message, Some(core_to_plugin::Message::TakePiece(take)) if old(take))
+            });
         }
     }
 
@@ -174,15 +265,11 @@ impl Core {
             return self.give_up_on(connection, "it applied what it was not sent");
         }
         output.reached = position;
+        output.unapplied.applied(position);
+        output.wants = None;
         self.journal.reached(key, position);
-        let reached = OutputReached {
-            repeat_key: key.as_str().to_owned(),
-            position,
-        };
-        if let Some(session) = self.caught_up_session(brain) {
-            let message = to_plugin(core_to_plugin::Message::OutputReached(reached));
-            session.send(Class::State(key.as_str().to_owned()), message);
-        }
+        self.tell_reached_of(brain, key, position);
+        self.tell_of_room(connection);
     }
 
     /// Looks at the position in the end of an output that is open here, and sets the last one that

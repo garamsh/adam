@@ -841,6 +841,7 @@ impl Core {
         for name in others {
             self.send_halt(&name);
         }
+        self.take_old_pieces_back();
         // It stays halted also when the write fails.
         let by = asking.unwrap_or("host");
         let (number, effects) = match self.write_halt(by, reason) {

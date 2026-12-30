@@ -11,10 +11,14 @@ use super::Core;
 use crate::fake::FakeError;
 
 const MAX_PIECE: usize = 1024 * 1024;
+/// What a connection may have to apply, and what each piece counts beside its data.
+const MAX_WAITING: usize = 8 * 1024 * 1024;
+const PER_PIECE: usize = 256;
 
 /// An output that flows and has not ended.
 #[derive(Default)]
 pub(super) struct Output {
+    plugin: String,
     device_number: u64,
     epoch: u64,
     sending: u32,
@@ -23,6 +27,10 @@ pub(super) struct Output {
     sent: u64,
     /// What the connection said is applied, once it said anything.
     reached: Option<u64>,
+    /// Where each piece that is not applied ends, with its bytes.
+    waiting: Vec<(u64, usize)>,
+    /// The bytes of a piece for which there was no room.
+    refused: Option<usize>,
     whole: bool,
     cut: bool,
 }
@@ -38,12 +46,20 @@ impl Output {
         }
     }
 
+    pub(super) fn plugin(&self) -> &str {
+        &self.plugin
+    }
+
     fn applied(&self) -> u64 {
         self.reached.unwrap_or(0)
     }
 
     fn can_be_at(&self, position: u64) -> bool {
         self.applied() <= position && position <= self.sent
+    }
+
+    fn waits(&self) -> usize {
+        self.waiting.iter().map(|(_, bytes)| bytes).sum()
     }
 }
 
@@ -60,6 +76,9 @@ impl Core {
             return;
         };
         let piece = send.piece.unwrap_or_default();
+        let bytes = piece.data.len() + PER_PIECE;
+        let full = self.waits_for(&plugin) + bytes > MAX_WAITING;
+        let no_room = full && !self.faults.has("takes-any-bytes");
         let refusal = self.wrong_piece(&key, &piece);
         let Some(output) = self.outputs.get_mut(&key) else {
             return;
@@ -67,7 +86,11 @@ impl Core {
         if output.cut && !self.faults.has("passes-after-a-cut") {
             return;
         }
-        if let Some(reason) = refusal {
+        output.plugin = plugin.clone();
+        if no_room && refusal.is_none() {
+            output.refused = Some(bytes);
+        }
+        if let Some(reason) = refusal.or(no_room.then_some("too much waits to be applied")) {
             let refused = ToPlugin::PieceRefused(PieceRefused {
                 repeat_key: key,
                 position: output.sent,
@@ -77,6 +100,7 @@ impl Core {
         }
         output.sent = piece.next_position;
         output.whole = piece.last;
+        output.waiting.push((piece.next_position, bytes));
         let take = ToPlugin::TakePiece(TakePiece {
             repeat_key: key,
             sending: output.sending,
@@ -103,6 +127,42 @@ impl Core {
             Some("it has more than 1 MiB")
         } else {
             None
+        }
+    }
+
+    fn waits_for(&self, plugin: &str) -> usize {
+        let outputs = self.outputs.values();
+        outputs
+            .filter(|output| output.plugin == plugin)
+            .map(Output::waits)
+            .sum()
+    }
+
+    /// Something was applied or is over: tells the brains of the pieces that fit now.
+    pub(super) fn room_for(&mut self, plugin: &str) {
+        if self.faults.has("tells-of-no-room") {
+            return;
+        }
+        let waiting = self.waits_for(plugin);
+        let mut fit = Vec::new();
+        for (key, output) in &mut self.outputs {
+            if output.plugin == plugin
+                && output
+                    .refused
+                    .take_if(|bytes| waiting + *bytes <= MAX_WAITING)
+                    .is_some()
+            {
+                fit.push((key.clone(), output.applied()));
+            }
+        }
+        for (repeat_key, position) in fit {
+            let action = self.disk.actions.get(&repeat_key);
+            let brain = action.map(|action| action.brain.clone());
+            let reached = OutputReached {
+                repeat_key,
+                position,
+            };
+            self.tell(&brain.unwrap_or_default(), ToPlugin::OutputReached(reached));
         }
     }
 
@@ -146,6 +206,8 @@ impl Core {
             return Ok(());
         }
         output.reached = Some(position);
+        output.waiting.retain(|(end, _)| *end > position);
+        output.refused = None;
         let Some(action) = self.disk.actions.get_mut(key) else {
             return Ok(());
         };
@@ -158,6 +220,7 @@ impl Core {
             position,
         };
         self.tell(&brain, ToPlugin::OutputReached(reached));
+        self.room_for(plugin);
         Ok(())
     }
 
@@ -173,8 +236,11 @@ impl Core {
 
     /// The output is over with its action's end. One of which nobody can tell got as far as was said.
     pub(super) fn output_ends(&mut self, key: &str, end: &mut End) {
-        if let Some(output) = self.outputs.remove(key)
-            && end.outcome() == Outcome::Uncertain
+        let Some(output) = self.outputs.remove(key) else {
+            return;
+        };
+        self.room_for(&output.plugin);
+        if end.outcome() == Outcome::Uncertain
             && end.position.is_none()
             && !self.faults.has("forgets-the-position")
         {

@@ -48,7 +48,8 @@ var (
 
 // Event is what the core says: one of the fields is set.
 type Event struct {
-	// Halt says that the body is halted. The plugin stops what its kind says and calls HaltDone.
+	// Halt says that the body is halted. The plugin stops what its kind says and calls HaltDone. A Cut
+	// for each output that flows came before.
 	Halt *pluginv1alpha1.Halt
 	// Release says that the holder of these devices is gone. Answered by HaltDone too. A Cut for each
 	// of its outputs that has to stop came before.
@@ -328,20 +329,17 @@ func (s *Session) step(ctx context.Context) (*Event, error) {
 }
 
 func (s *Session) onHalt(message *pluginv1alpha1.HaltToPlugin) *Event {
-	s.noteEnds()
+	s.noteSaid()
 	if halt := message.GetHalt(); halt != nil {
-		s.receiver.Halt(halt.GetEpoch())
-		return &Event{Halt: halt}
+		s.readyAfter(s.receiver.Halt(halt.GetEpoch()), &Event{Halt: halt})
+		return nil
 	}
 	if release := message.GetRelease(); release != nil {
-		for _, cut := range s.receiver.Release(release.GetDeviceNumbers(), release.GetEpoch()) {
-			s.ready = append(s.ready, &Event{Cut: cut})
-		}
-		s.ready = append(s.ready, &Event{Release: release})
+		s.readyAfter(s.receiver.Release(release.GetDeviceNumbers(), release.GetEpoch()), &Event{Release: release})
 		return nil
 	}
 	if cutOff := message.GetCutOff(); cutOff != nil {
-		// Of an action that has not come, or has ended, there is nothing to stop.
+		// Of an action that has not come, or has ended, there is nothing to stop now.
 		if cut := s.receiver.CutOff(cutOff.GetRepeatKey(), cutOff.GetSending()); cut != nil {
 			return &Event{Cut: cut}
 		}
@@ -349,12 +347,24 @@ func (s *Session) onHalt(message *pluginv1alpha1.HaltToPlugin) *Event {
 	return nil
 }
 
-// noteEnds tells the receiver what the plugin said since: which units it withdrew and what has ended.
-func (s *Session) noteEnds() {
-	dead, ended := s.outbox.takeEnds()
-	s.receiver.Remove(dead...)
-	for _, report := range ended {
-		s.receiver.Ended(report.GetRepeatKey(), report.GetSending())
+// readyAfter has Next return the cuts, and then the event.
+func (s *Session) readyAfter(cuts []*receive.Cut, event *Event) {
+	for _, cut := range cuts {
+		s.ready = append(s.ready, &Event{Cut: cut})
+	}
+	s.ready = append(s.ready, event)
+}
+
+// noteSaid tells the receiver what the plugin said since: which units it withdrew, how far its outputs
+// got and what has ended.
+func (s *Session) noteSaid() {
+	said := s.outbox.takeSaid()
+	s.receiver.Remove(said.dead...)
+	for sending, position := range said.reached {
+		s.receiver.Reached(sending.repeatKey, sending.number, position)
+	}
+	for _, ended := range said.ended {
+		s.receiver.Ended(ended.repeatKey, ended.number)
 	}
 }
 
@@ -378,14 +388,14 @@ func (s *Session) look(message *pluginv1alpha1.CoreToPlugin) (*Event, *pluginv1a
 		s.lastPing = time.Now()
 		return nil, &pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_Pong{Pong: &pluginv1alpha1.Pong{Number: m.Ping.GetNumber()}}}, nil
 	case *pluginv1alpha1.CoreToPlugin_Act:
-		s.noteEnds()
+		s.noteSaid()
 		action, report := s.receiver.Check(m.Act, s.NowNs())
 		if report != nil {
 			return nil, &pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_ActionReport{ActionReport: report}}, nil
 		}
 		return &Event{Action: action}, nil, nil
 	case *pluginv1alpha1.CoreToPlugin_TakePiece:
-		s.noteEnds()
+		s.noteSaid()
 		piece, cut := s.receiver.CheckPiece(m.TakePiece)
 		if piece == nil && cut == nil {
 			return nil, nil, nil
@@ -393,7 +403,9 @@ func (s *Session) look(message *pluginv1alpha1.CoreToPlugin) (*Event, *pluginv1a
 		return &Event{Piece: piece, Cut: cut}, nil, nil
 	case *pluginv1alpha1.CoreToPlugin_CancelSending:
 		// The connection stops the output as it stops any action.
-		s.receiver.CutOff(m.CancelSending.GetRepeatKey(), m.CancelSending.GetSending())
+		s.receiver.Cancelled(m.CancelSending.GetRepeatKey(), m.CancelSending.GetSending())
+	case *pluginv1alpha1.CoreToPlugin_ForgetActions:
+		s.receiver.Forget(m.ForgetActions.GetRepeatKeys()...)
 	case *pluginv1alpha1.CoreToPlugin_UnitRegistered:
 		if err := s.onRegistered(m.UnitRegistered); err != nil {
 			return nil, nil, err

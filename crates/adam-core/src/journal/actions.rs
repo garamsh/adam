@@ -120,6 +120,10 @@ pub struct Sent {
     pub unit: String,
     /// The brain.
     pub brain: String,
+    /// The name of the device.
+    pub device: String,
+    /// The action's type.
+    pub action_type: String,
 }
 
 /// A sending that is to be stopped.
@@ -725,6 +729,8 @@ impl Journal {
             .map(|action| Sent {
                 unit: action.unit,
                 brain: action.brain,
+                device: action.device,
+                action_type: action.action_type,
             }))
     }
 

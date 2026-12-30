@@ -1,7 +1,7 @@
 //! The receiver's check: what a connection looks at in every action, and in every piece of an output
 //! that flows, before its own code runs.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use adam_contract::core::v1alpha1::{self as core, ActionContent, End, EndReason, Outcome};
@@ -15,6 +15,7 @@ use prost::Message;
 use prost_reflect::{DynamicMessage, MessageDescriptor, ReflectMessage, Value};
 
 use crate::scan::scan;
+use crate::unapplied::{MOST_UNAPPLIED, Unapplied, size_of};
 
 /// An action that passed the check.
 #[derive(Clone, Debug)]
@@ -82,6 +83,7 @@ struct Output {
     next: u64,
     /// The last piece has come.
     whole: bool,
+    unapplied: Unapplied,
 }
 
 /// What a connection knows of the core's run: its devices with their epochs, and the outputs that
@@ -96,6 +98,9 @@ pub struct Receiver {
     released: HashMap<u64, u64>,
     /// By key and sending.
     outputs: HashMap<(String, u32), Output>,
+    /// Sendings that were cut off and are not open here. The action of one may still come, for the
+    /// same reason.
+    cut_early: HashSet<(String, u32)>,
 }
 
 impl Receiver {
@@ -126,10 +131,19 @@ impl Receiver {
             .retain(|_, output| !numbers.contains(&output.device_number));
     }
 
-    /// The body was halted. The outputs from before take no more pieces.
-    pub fn halt(&mut self, epoch: u64) {
+    /// The body was halted. Returns the outputs from before, which have to stop.
+    pub fn halt(&mut self, epoch: u64) -> Vec<Cut> {
         self.halted = self.halted.max(epoch);
-        self.outputs.retain(|_, output| output.epoch >= epoch);
+        self.cut(EndReason::Halt, "the body was halted", |output| {
+            output.epoch < epoch
+        })
+    }
+
+    fn cut(&mut self, reason: EndReason, why: &str, which: impl Fn(&Output) -> bool) -> Vec<Cut> {
+        self.outputs
+            .extract_if(|_, output| which(output))
+            .map(|(key, _)| cut_of(key, end(Outcome::Cancelled, reason, why.to_owned())))
+            .collect()
     }
 
     /// The holder of these devices is gone. Returns its outputs whose last piece had not come, which
@@ -142,26 +156,41 @@ impl Receiver {
             };
             *released = epoch.max(*released);
         }
-        let cut = self.outputs.extract_if(|_, output| {
+        self.cut(EndReason::SenderGone, "who sent it is gone", |output| {
             !output.whole && output.epoch < epoch && numbers.contains(&output.device_number)
-        });
-        cut.map(|(key, _)| {
-            let why = "who sent it is gone";
-            cut_of(
-                key,
-                end(Outcome::Cancelled, EndReason::SenderGone, why.to_owned()),
-            )
         })
-        .collect()
     }
 
-    /// The output is cut off, or its action is cancelled: it takes no more pieces. Returns nothing
-    /// for one that is not open here.
+    /// The output is cut off: it takes no more pieces. Returns nothing for one that is not open here.
+    /// When its action comes after this, it does not pass.
     pub fn cut_off(&mut self, repeat_key: &str, sending: u32) -> Option<Cut> {
         let key = (repeat_key.to_owned(), sending);
-        self.outputs.remove(&key)?;
+        if self.outputs.remove(&key).is_none() {
+            self.cut_early.insert(key);
+            return None;
+        }
         let end = end(Outcome::Cancelled, EndReason::Cancel, String::new());
         Some(cut_of(key, end))
+    }
+
+    /// The action is cancelled, on the socket that brought it: its output takes no more pieces, and
+    /// the action does not come any more.
+    pub fn cancelled(&mut self, repeat_key: &str, sending: u32) {
+        let key = (repeat_key.to_owned(), sending);
+        self.outputs.remove(&key);
+        self.cut_early.remove(&key);
+    }
+
+    /// The core is done with these keys, for all their sendings.
+    pub fn forget(&mut self, repeat_keys: &[String]) {
+        self.cut_early.retain(|(key, _)| !repeat_keys.contains(key));
+    }
+
+    /// The connection reported how much of an output is applied.
+    pub fn reached(&mut self, repeat_key: &str, sending: u32, position: u64) {
+        if let Some(output) = self.outputs.get_mut(&(repeat_key.to_owned(), sending)) {
+            output.unapplied.applied(position);
+        }
     }
 
     /// The connection reported the end of a sending, or that it was not started.
@@ -172,11 +201,19 @@ impl Receiver {
     /// Looks at an action. The error is what the connection reports; nothing starts then.
     pub fn check(&mut self, act: &Act, now_ns: i64) -> Result<Action, Box<ActionReport>> {
         let envelope = act.envelope.clone().unwrap_or_default();
-        match self.look(act, now_ns) {
+        let key = (envelope.repeat_key.clone(), envelope.sending);
+        let looked = match self.look(act, now_ns) {
+            Ok((_, Some(_))) if self.cut_early.contains(&key) => Err(ended(
+                Outcome::Cancelled,
+                EndReason::Cancel,
+                "it was cut off before it came",
+            )),
+            looked => looked,
+        };
+        match looked {
             Ok((action, output)) => {
                 if let Some(output) = output {
                     // The same sending once more is the same output.
-                    let key = (action.repeat_key.clone(), action.sending);
                     self.outputs.entry(key).or_insert(output);
                 }
                 Ok(action)
@@ -211,11 +248,15 @@ impl Receiver {
     /// way. The error is an output that ends with this piece, which is not applied.
     pub fn check_piece(&mut self, take: &TakePiece) -> Option<Result<Piece, Cut>> {
         let key = (take.repeat_key.clone(), take.sending);
+        let unapplied = self.unapplied();
         let output = self.outputs.get_mut(&key)?;
-        match output.look(take.piece.as_ref()) {
+        match output.look(take.piece.as_ref(), unapplied) {
             Ok((position, next_position, data, last)) => {
                 output.next = next_position;
                 output.whole = last;
+                if let Some(piece) = &take.piece {
+                    output.unapplied.sent(piece);
+                }
                 Some(Ok(Piece {
                     repeat_key: key.0,
                     sending: key.1,
@@ -231,6 +272,12 @@ impl Receiver {
                 Some(Err(cut_of(key, end)))
             }
         }
+    }
+
+    /// What this connection has to apply, over all its outputs.
+    fn unapplied(&self) -> usize {
+        let outputs = self.outputs.values();
+        outputs.map(|output| output.unapplied.bytes()).sum()
     }
 
     fn look(&self, act: &Act, now_ns: i64) -> Result<(Action, Option<Output>), Report> {
@@ -292,6 +339,7 @@ impl Receiver {
             piece: piece.clone(),
             next: 0,
             whole: false,
+            unapplied: Unapplied::default(),
         });
         let action = Action {
             repeat_key: envelope.repeat_key.clone(),
@@ -307,14 +355,22 @@ impl Receiver {
 }
 
 impl Output {
-    /// Where a piece begins and ends, its data, and whether it is the last.
-    fn look(&self, piece: Option<&core::Piece>) -> Result<(u64, u64, Bytes, bool), String> {
+    /// Where a piece begins and ends, its data, and whether it is the last. `unapplied` is what the
+    /// connection has to apply already.
+    fn look(
+        &self,
+        piece: Option<&core::Piece>,
+        unapplied: usize,
+    ) -> Result<(u64, u64, Bytes, bool), String> {
         let piece = piece.ok_or("the piece is not there")?;
         if self.whole {
             return Err("a piece came after the last".to_owned());
         }
         if piece.position != self.next {
             return Err("the piece does not begin where the one before it ended".to_owned());
+        }
+        if unapplied + size_of(piece) > MOST_UNAPPLIED {
+            return Err("more was sent than the connection may have to apply".to_owned());
         }
         if piece.next_position > piece.position {
             check_kind_message(&self.package, &self.piece, &piece.data)?;
