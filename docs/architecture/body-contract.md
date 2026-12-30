@@ -84,4 +84,4 @@ routes:
 
 ## Open questions
 
-- An [output that flows](core.md#an-output-that-flows) to a device the host attached. The contract lets a host attach a speaker and names nothing that goes to it. It lacks the way there for pieces, for a cut-off that does not wait behind queued sound, and the way back for how far the output got: [step 6](order.md#the-steps), tried when the command line attaches the [fake sound devices](order.md#the-trial-before-the-contracts-settle).
+- An [output that flows](core.md#an-output-that-flows) to a device the host attached. What such an output is, is decided. The contract lets a host attach a speaker and names nothing that goes to it. It lacks the way there for pieces, for a cut-off that does not wait behind queued sound, and the way back for how far the output got: [step 6](order.md#the-steps), tried when the command line attaches the [fake sound devices](order.md#the-trial-before-the-contracts-settle).

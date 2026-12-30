@@ -30,7 +30,7 @@ A unit can have several devices that brains hold separately, such as the parts o
 
 ### Kinds
 
-A kind is a small package: the messages, units and ranges, the delivery class of each stream, what halt and neutral mean, the ends an action can have, and a test suite with a fake. For each action type it says whether it is lasting (`always`, `never` or `unless contained`), whether it needs an observation, whether it needs no hold (`recall`, reading a file), whether it is [safe to repeat](#safe-to-repeat), and whether its end can be [looked up by the repeat key](core.md#open-actions-after-a-loss). It marks which streams are continuous, and says how it shows that a new action has the same target as an approved one. Its name holds its owner's domain and its major version with the stage: `adam.garam.sh/command/v1alpha1`.
+A kind is a small package: the messages, units and ranges, the delivery class of each stream, what halt and neutral mean, the ends an action can have, and a test suite with a fake. For each action type it says whether it is lasting (`always`, `never` or `unless contained`), whether it needs an observation, whether it needs no hold (`recall`, reading a file), whether it is [safe to repeat](#safe-to-repeat), and whether its end can be [looked up by the repeat key](core.md#open-actions-after-a-loss). For an action type that is an [output that flows](core.md#an-output-that-flows) it says that it takes pieces, what a piece holds and the unit its position is counted in, such as samples or targets. It says how it shows that a new action has the same target as an approved one. Its name holds its owner's domain and its major version with the stage: `adam.garam.sh/command/v1alpha1`.
 
 The kind says all of this in options on its messages (`proto/adam/kind/`). Its package is the set of descriptors of its messages, as protobuf serializes it, and its digest is the SHA-256 of those bytes. The packages of the common kinds are in `proto/kindpkg/`; the package of another comes with the body's spec. So the core reads the rules of a kind it has never seen.
 
@@ -61,7 +61,8 @@ What makes a kind strong, though the core reads none of it:
 
 Its connection, or the thing itself, enforces them:
 
-- the longest time without a fresh command while it moves;
+- the longest time without a fresh command while it moves. For an [output that flows](core.md#an-output-that-flows) it counts from the moment the device has nothing left to apply, and not after the last piece. When it is over, the output ends `failed` with its position. A device without this limit, such as a speaker, is silent and waits;
+- how far ahead it takes the pieces of an output, in the unit of its kind;
 - what each continuous value does then: hold, zero, or a named safe state;
 - whether it must be re-armed afterwards.
 
@@ -72,8 +73,8 @@ A brain that hangs is caught by this, not only one that dies. A machine that mus
 - [ADR 0006](adr/0006-devices-register-by-kind-a-connection-translates-and-numbers-live-for-one-run.md): connections, registration, numbers, and why Adam's kinds and MICA's devices are defined twice.
 - [ADR 0011](adr/0011-a-device-kind-is-a-package-with-a-suite-proven-on-two-devices.md): what a kind is and what hardens it.
 - [ADR 0003](adr/0003-one-brain-holds-a-device.md): holding and limits.
+- [ADR 0021](adr/0021-an-output-that-flows-is-one-action-that-takes-pieces.md): what a kind and a device say of an output that flows.
 
 ## Open questions
 
-- What a kind says of an [output that flows](core.md#an-output-that-flows): the unit of its position, how far ahead it takes pieces, and what a cut-off does to those it has taken: [step 6](order.md#the-steps).
 - A rate above what two process hops allow stays in the thing itself. Where that line lies has not been measured.
