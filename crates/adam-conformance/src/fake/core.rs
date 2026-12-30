@@ -109,6 +109,7 @@ pub const FAULTS: &[&str] = &[
     "lists-only-the-named",
     "keeps-old-kinds",
     "keeps-the-old-attachment",
+    "keeps-what-never-started",
     "knows-no-brain-while-starting",
     "passes-after-a-cut",
     "needs-no-lock",
@@ -256,8 +257,8 @@ struct Core {
     units: BTreeMap<String, UnitRun>,
     /// The connections that another brain got and that have not answered the release of this epoch.
     handed: BTreeMap<String, u64>,
-    /// The outputs of a brain before that may still flow, with the number of their device.
-    unstopped: BTreeMap<String, u64>,
+    /// The outputs of a brain before that may still flow, with the name of their device.
+    unstopped: BTreeMap<String, String>,
     /// Since when a unit with actions that may run is out of reach.
     away: BTreeMap<String, Instant>,
     host_text: Device,
@@ -1066,6 +1067,9 @@ impl Core {
                     self.breaks(name, rule);
                     return Ok(());
                 }
+                if matches!(answer, Answer::Running(_)) {
+                    self.keep_running(name, &key);
+                }
                 self.learn(&key, sending, answer)?;
                 self.answered(&unit, &key)
             }
@@ -1403,7 +1407,7 @@ impl Core {
         for unit in self.units.values() {
             if self.brain_of(&unit.plugin).as_deref() == Some(brain) {
                 devices.extend(unit.devices.iter().cloned().map(|device| Device {
-                    reachable: unit.reachable && unit.ready && !self.is_handed(unit, device.number),
+                    reachable: unit.reachable && unit.ready && !self.is_handed(unit, &device.name),
                     ..device
                 }));
             }
@@ -1412,8 +1416,8 @@ impl Core {
         DeviceList { devices }
     }
 
-    fn is_handed(&self, unit: &UnitRun, number: u64) -> bool {
-        self.handed.contains_key(&unit.plugin) || self.unstopped.values().any(|of| *of == number)
+    fn is_handed(&self, unit: &UnitRun, device: &str) -> bool {
+        self.handed.contains_key(&unit.plugin) || self.unstopped.values().any(|of| of == device)
     }
 
     fn tell_devices(&self) {
@@ -1927,7 +1931,7 @@ impl Core {
             return refuse(Refusal::OldEpoch, "the epoch is over");
         }
         let asked = |unit: &UnitRun| !unit.ready && !self.faults.has("sends-while-asking");
-        let handed = |unit: &UnitRun| self.is_handed(unit, device.number);
+        let handed = |unit: &UnitRun| self.is_handed(unit, &device.name);
         if unit.is_some_and(|unit| !unit.reachable || asked(unit) || handed(unit)) {
             return refuse(Refusal::Away, "the unit is away or still asked");
         }
@@ -2118,7 +2122,9 @@ impl Core {
                 Answer::NotStarted(not) => {
                     action.set_stage(Stage::NotStarted);
                     let brain = action.brain.clone();
-                    if let Some(output) = self.outputs.remove(key) {
+                    if !self.faults.has("keeps-what-never-started")
+                        && let Some(output) = self.outputs.remove(key)
+                    {
                         self.room_for(output.plugin());
                     }
                     self.save()?;

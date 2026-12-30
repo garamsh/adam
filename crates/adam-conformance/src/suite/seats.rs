@@ -11,7 +11,7 @@ use adam_contract::core::v1alpha1::{
 use adam_contract::plugin::v1alpha1::{
     CancelAction, CoreToPlugin, HaltDone, HaltToCore, OutputPiece, Reach, Reached, Refusal,
     Release, Running, SendPiece, StreamPiece, action_report::Report,
-    core_to_plugin::Message as FromCore, halt_to_core, halt_to_plugin,
+    core_to_plugin::Message as FromCore, halt_to_core, halt_to_plugin, open_answer::Answer,
     plugin_to_core::Message as ToCore,
 };
 use adam_contract::text::v1alpha1::Say;
@@ -50,6 +50,14 @@ pub fn checks() -> Vec<Check> {
         Check::new(
             "a device whose output was not stopped waits for its end",
             flows_on,
+        ),
+        Check::new(
+            "a device that is registered again waits for the output that was not stopped",
+            flows_on_in_another_number,
+        ),
+        Check::new(
+            "a connection that comes back and says that an output runs keeps its device from another brain",
+            flows_on_after_a_start,
         ),
         Check::new(
             "a brain that gets a seat hears the state of its devices",
@@ -216,15 +224,9 @@ async fn let_go_first(subject: Subject) -> Outcome {
     Ok(())
 }
 
-/// The connection answers in time, and says that it could not stop the output.
-async fn flows_on(subject: Subject) -> Outcome {
-    let (flow, other) = two_brains(subject).await?;
-    flow.desk.holds_its_answers();
-    let spec = seated(&flow.place, [OTHER, BRAIN])?;
-    change(&flow.place, &spec).await?;
-    let release = released(&flow.desk).await?;
-    let device = told(&other, &flow.device, false).await?;
-    flow.desk.tell_halt(HaltToCore {
+/// The answer of a connection that could not stop the output.
+fn not_stopped(flow: &Flow, release: &Release) -> HaltToCore {
+    HaltToCore {
         message: Some(halt_to_core::Message::HaltDone(HaltDone {
             epoch: release.epoch,
             unconfirmed: vec![UnconfirmedStop {
@@ -233,7 +235,18 @@ async fn flows_on(subject: Subject) -> Outcome {
             }],
             more_unconfirmed: false,
         })),
-    });
+    }
+}
+
+/// The connection answers in time, and says that it could not stop the output.
+async fn flows_on(subject: Subject) -> Outcome {
+    let (flow, other) = two_brains(subject).await?;
+    flow.desk.holds_its_answers();
+    let spec = seated(&flow.place, [OTHER, BRAIN])?;
+    change(&flow.place, &spec).await?;
+    let release = released(&flow.desk).await?;
+    let device = told(&other, &flow.device, false).await?;
+    flow.desk.tell_halt(not_stopped(&flow, &release));
     let opens = told(&other, &flow.device, true);
     let opened = tokio::time::timeout(Duration::from_millis(300), opens).await;
     ensure(opened.is_err(), "the other brain can use the device")?;
@@ -248,6 +261,39 @@ async fn flows_on(subject: Subject) -> Outcome {
     other
         .sends(other.action_of(&device, &other.key("a"), "follow", &step()))
         .await?;
+    Ok(())
+}
+
+async fn flows_on_in_another_number(subject: Subject) -> Outcome {
+    let (flow, other) = two_brains(subject).await?;
+    flow.desk.holds_its_answers();
+    change(&flow.place, &seated(&flow.place, [OTHER, BRAIN])?).await?;
+    let release = released(&flow.desk).await?;
+    flow.desk.tell_halt(not_stopped(&flow, &release));
+    flow.arm_again().await?;
+    waits_for_its_end(&flow, &other).await
+}
+
+async fn flows_on_after_a_start(subject: Subject) -> Outcome {
+    let (mut flow, other) = two_brains(subject).await?;
+    flow.desk.holds_its_answers();
+    change(&flow.place, &seated(&flow.place, [OTHER, BRAIN])?).await?;
+    released(&flow.desk).await?;
+    flow.desk_again().await?;
+    waits_for_its_end(&flow, &other).await
+}
+
+/// The connection says that the output still runs. The other brain cannot use the device before it ends.
+async fn waits_for_its_end(flow: &Flow, other: &Mind) -> Outcome {
+    let runs = Answer::Running(Running::default());
+    flow.desk.answer(&flow.key, 1, runs);
+    let opens = other.device_after(&flow.device);
+    let opened = tokio::time::timeout(Duration::from_millis(300), opens).await;
+    ensure(opened.is_err(), "the other brain can use the device")?;
+    flow.ends(cancelled(EndReason::SenderGone, 4)).await?;
+    let device = other.device_after(&flow.device).await?;
+    let action = other.action_of(&device, &other.key("a"), "follow", &step());
+    other.sends(action).await?;
     Ok(())
 }
 

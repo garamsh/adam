@@ -222,6 +222,7 @@ impl Core {
         let connection = admitted.connection.to_owned();
         let flows = admitted.action.piece.is_some();
         let (unit, max_ahead) = (admitted.unit.to_owned(), admitted.max_ahead);
+        let device = admitted.device.to_owned();
         let request = Request {
             brain,
             key: &key,
@@ -240,7 +241,7 @@ impl Core {
             Err(error) => return self.refuse_unwritten(brain, text, &error),
         };
         if flows {
-            let device = (send.device_number, send.epoch);
+            let device = (device.as_str(), send.device_number, send.epoch);
             let output = Output::new(brain, &unit, &connection, device, sending, max_ahead);
             self.actions.outputs.insert(key.clone(), output);
         }
@@ -539,6 +540,7 @@ impl Core {
         let now = self.now();
         let sending = answer.sending;
         let mut wrong = None;
+        let not_started = matches!(answer.answer, Some(open_answer::Answer::NotStarted(_)));
         let written = match answer.answer {
             // An answer comes again after each start, so a right one cannot be waited for.
             Some(open_answer::Answer::Ended(mut end)) => {
@@ -554,6 +556,7 @@ impl Core {
                 }
             }
             Some(open_answer::Answer::Running(running)) => {
+                self.keep_running(&key);
                 self.journal.running(&unit, &key, sending, &running, now)
             }
             Some(open_answer::Answer::NotStarted(_)) => {
@@ -570,6 +573,9 @@ impl Core {
         }
         if let Some(why) = wrong {
             return self.give_up_on(connection, why);
+        }
+        if not_started {
+            self.output_over(&key);
         }
         self.send_forget(&unit);
         if let Some(asking) = self.actions.asking.get_mut(&unit) {

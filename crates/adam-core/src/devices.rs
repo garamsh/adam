@@ -32,6 +32,9 @@ const MIN_MARK: usize = 16;
 /// How long a unit may be away when the spec says nothing.
 const DEFAULT_AWAY_MS: u64 = 15 * 60 * 1000;
 
+/// How long a device waits for the end of an output of the brain before until the log says so.
+const LONG_KEPT_NS: i64 = 10_000_000_000;
+
 /// What the spec says of a connection, as far as devices need it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Connection {
@@ -159,9 +162,10 @@ pub struct Registry {
     /// The connections that went to another brain and have not said that they stopped what the brain
     /// before had, with the epoch of the hand over. Their units are not reachable until then.
     stopping: BTreeMap<String, u64>,
-    /// The devices with an output of the brain before that has not ended: the number, and its key. They
-    /// are not reachable until then.
-    unstopped: BTreeSet<(u64, String)>,
+    /// The outputs of a brain before that have not ended, by the name of their device and their key, with
+    /// when the log is told of one that lasts. Their devices are not reachable until then. A device that
+    /// is registered again has another number, and the output flows on.
+    unstopped: BTreeMap<(String, String), Option<i64>>,
     next_number: u64,
     next_registration: u64,
     epoch: u64,
@@ -176,7 +180,7 @@ impl Registry {
             kinds,
             units: BTreeMap::new(),
             stopping: BTreeMap::new(),
-            unstopped: BTreeSet::new(),
+            unstopped: BTreeMap::new(),
             next_number: 1,
             next_registration: 1,
             epoch: 1,
@@ -566,13 +570,28 @@ impl Registry {
     }
 
     /// This output of the brain before may still flow into a device that was handed over.
-    pub fn keep(&mut self, number: u64, output: String) {
-        self.unstopped.insert((number, output));
+    pub fn keep(&mut self, device: &str, output: &str, now_ns: i64) {
+        let kept = (device.to_owned(), output.to_owned());
+        let due = now_ns.saturating_add(LONG_KEPT_NS);
+        self.unstopped.entry(kept).or_insert(Some(due));
     }
 
     /// That output has ended. Says whether the device waited for it.
-    pub fn let_go(&mut self, number: u64, output: &str) -> bool {
-        self.unstopped.remove(&(number, output.to_owned()))
+    pub fn let_go(&mut self, device: &str, output: &str) -> bool {
+        let kept = (device.to_owned(), output.to_owned());
+        self.unstopped.remove(&kept).is_some()
+    }
+
+    /// The devices that have waited long for the end of an output, each with that output's key. Each is
+    /// named once.
+    pub fn long_kept(&mut self, now_ns: i64) -> Vec<(String, String)> {
+        let kept = self.unstopped.iter_mut();
+        let long = kept.filter(|(_, due)| due.is_some_and(|due| now_ns >= due));
+        long.map(|(kept, due)| {
+            *due = None;
+            kept.clone()
+        })
+        .collect()
     }
 
     /// The epoch the last raise gave every device.
@@ -671,18 +690,19 @@ impl Registry {
             more_lasting: held.offer.more_lasting.clone(),
             seen_on: held.offer.seen_on.clone(),
             epoch: unit.epoch,
-            reachable: self.reachable(unit, held.number),
+            reachable: self.reachable(unit, &held.offer.name),
         }
     }
 
-    fn reachable(&self, unit: &Unit, number: u64) -> bool {
+    fn reachable(&self, unit: &Unit, device: &str) -> bool {
         unit.reached
             && unit.answered
             && !self.stopping.contains_key(&unit.connection)
-            && !self.unstopped.iter().any(|(kept, _)| *kept == number)
+            && !self.unstopped.keys().any(|(kept, _)| kept == device)
     }
 
-    fn routed(&self, connection: &str, brain: &str) -> bool {
+    /// Whether the devices of this connection are the brain's.
+    pub fn routed(&self, connection: &str, brain: &str) -> bool {
         self.connections
             .get(connection)
             .is_some_and(|connection| connection.brain == brain)
@@ -732,7 +752,7 @@ impl Registry {
         if epoch != unit.epoch {
             return Err(deny(Refusal::OldEpoch, "the device's epoch is another"));
         }
-        if !self.reachable(unit, number) {
+        if !self.reachable(unit, &held.offer.name) {
             let reason = "the unit is away, still asked or being handed over";
             return Err(deny(Refusal::Away, reason));
         }
