@@ -50,7 +50,7 @@ fn sync(path: &Path) -> Result<(), JournalError> {
 pub(super) struct Log {
     folder: PathBuf,
     open: Option<Open>,
-    /// Some were not kept since the last one that was.
+    /// Some were not kept since the last one that was, or may not have been.
     lost: bool,
 }
 
@@ -87,7 +87,7 @@ impl Log {
         let mut log = Self {
             folder: folder.to_owned(),
             open: None,
-            lost: !folder.join(WHOLE).exists(),
+            lost: !take_whole(folder),
         };
         if let Err(error) = log.opened() {
             crate::log::line(format_args!("no events are kept for now: {error}"));
@@ -103,29 +103,43 @@ impl Log {
         Ok(self.open.insert(open))
     }
 
-    /// Notes whether the last event was left out.
-    fn set_lost(&mut self, lost: bool) {
-        if lost == self.lost {
+    /// Notes for the next core that every event was kept, when it was so.
+    pub(super) fn close(self) {
+        if self.lost {
             return;
         }
-        self.lost = lost;
-        let path = self.folder.join(WHOLE);
-        let noted = if lost {
-            fs::remove_file(path)
-        } else {
-            File::create(path).map(drop)
-        };
-        if let Err(error) = noted.and_then(|()| File::open(&self.folder)?.sync_all()) {
+        let noted = File::create(self.folder.join(WHOLE)).and_then(|_| on_disk(&self.folder));
+        if let Err(error) = noted {
             crate::log::line(format_args!(
-                "whether events are missing is not on the disk: {error}"
+                "that no event is missing is not noted: {error}"
             ));
         }
     }
 }
 
-/// There while none was left out since the last one kept. It goes with the first that is, which a
-/// full disk allows, so that a core that starts again still knows.
+/// There from the end of a core that left no event out to the start of the next. A core that is
+/// killed leaves none: what it did last may lack its event.
 const WHOLE: &str = "events-whole";
+
+/// Takes the note away, and returns whether it was there.
+fn take_whole(folder: &Path) -> bool {
+    let taken = fs::remove_file(folder.join(WHOLE));
+    if let Err(error) = &taken
+        && error.kind() == io::ErrorKind::NotFound
+    {
+        return false;
+    }
+    if let Err(error) = taken.and_then(|()| on_disk(folder)) {
+        crate::log::line(format_args!(
+            "a gap in the events may not be told after this core: {error}"
+        ));
+    }
+    true
+}
+
+fn on_disk(folder: &Path) -> io::Result<()> {
+    File::open(folder)?.sync_all()
+}
 
 /// The number of the last event, 0 before the first.
 fn newest(db: &Connection) -> Result<u64, JournalError> {
@@ -169,7 +183,7 @@ impl Journal {
         } else {
             self.keep(source, data)
         };
-        self.log.set_lost(kept.is_err());
+        self.log.lost = kept.is_err();
         kept
     }
 
@@ -346,7 +360,7 @@ mod tests {
         let events = journal.kept_events();
         assert_eq!(ids(events.after(0, 10)), Vec::<u64>::new());
         assert_eq!([keep(&mut journal, 1), keep(&mut journal, 2)], [1, 2]);
-        drop(journal);
+        journal.close();
         let mut journal = Journal::open(folder.path(), Options::default()).unwrap();
         assert_eq!(keep(&mut journal, 3), 3);
         assert_eq!(journal.last_event().unwrap(), 3);
@@ -428,11 +442,11 @@ mod tests {
         assert!(journal.happened("core", Data::Said(said)).is_err());
         // No room was given up: only the events had none.
         assert!(!journal.disk_full());
-        drop(journal);
+        journal.close();
 
         let mut journal = Journal::open(folder.path(), Options::default()).unwrap();
         assert_eq!(keep(&mut journal, 2), 3);
-        drop(journal);
+        journal.close();
         // And only that once.
         let mut journal = Journal::open(folder.path(), Options::default()).unwrap();
         assert_eq!(keep(&mut journal, 3), 4);

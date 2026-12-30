@@ -537,6 +537,8 @@ pub struct Place {
     pub folder: TempFolder,
     subject: Subject,
     process: Option<Child>,
+    /// A core was killed here, so an event may be missing.
+    killed: bool,
     starts: Mail<Side>,
     /// What the core asked of the launcher.
     pub asked: Mail<Request>,
@@ -681,6 +683,7 @@ impl Place {
             folder,
             subject,
             process: None,
+            killed: false,
             starts: Mail::default(),
             asked: Mail::default(),
             running: Table::default(),
@@ -751,6 +754,7 @@ impl Place {
     pub async fn restart(&mut self) -> Outcome {
         if let Some(mut process) = self.process.take() {
             process.kill().await?;
+            self.killed = true;
         }
         self.link(false).await?;
         // All that belongs to the core of before is over.
@@ -1004,6 +1008,7 @@ impl Place {
         while events.len() < count {
             match stream.message().await?.and_then(|next| next.message) {
                 Some(read_events_response::Message::Event(event)) => events.push(event),
+                Some(read_events_response::Message::Expired(_)) if self.killed => {}
                 other => return Err(Failure(format!("in place of an event came {other:?}"))),
             }
         }

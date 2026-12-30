@@ -25,8 +25,6 @@ use adam_contract::plugin::v1alpha1::{
     plugin_to_core, state_write,
 };
 use adam_contract::text::v1alpha1::Say;
-use adam_core::host::{Events, Found};
-use adam_core::journal::events::KeptEvents;
 use body::{Body, Launcher, Plug, hello};
 use bytes::Bytes;
 use hyper_util::rt::TokioIo;
@@ -319,10 +317,7 @@ impl Run {
     }
 
     fn events(&self) -> Vec<Data> {
-        let events = KeptEvents::of(&self.body.folder.path().join("core"));
-        let Found::Kept(events) = events.after(0, 1000).unwrap() else {
-            panic!("expired");
-        };
+        let (events, _) = self.body.events();
         events.into_iter().filter_map(|event| event.data).collect()
     }
 }

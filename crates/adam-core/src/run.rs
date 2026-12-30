@@ -247,6 +247,7 @@ pub async fn run(dir: &Path, stop: impl Future<Output = ()>) -> Result<(), RunEr
         }
     }
     connection.abort();
+    core.journal.close();
     Ok(())
 }
 

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-use adam_contract::body::v1alpha1::{Brain, Connection, Plugin, Spec, plugin};
+use adam_contract::body::v1alpha1::{Brain, Connection, Event, Plugin, Spec, plugin};
 use adam_contract::core::v1alpha1::{Box as Contents, Program, Secret};
 use adam_contract::launcher::v1alpha1::{
     CoreToLauncher, EndPlugin, LauncherToCore, Listing, PluginEnded, RunningPlugin, StartPlugin,
@@ -18,6 +18,8 @@ use adam_contract::plugin::v1alpha1::{
     CoreToPlugin, CutOff, HaltToCore, HaltToPlugin, Hello, PluginToCore, Release, Role, Welcome,
     core_to_plugin, halt_to_core, halt_to_plugin, plugin_to_core,
 };
+use adam_core::host::{Events, Found};
+use adam_core::journal::events::KeptEvents;
 use adam_core::journal::{Journal, Options};
 use adam_sdk::channel::{self, Receiver, Sender};
 use adam_sdk::descriptors::{self, Reader};
@@ -129,6 +131,25 @@ impl Body {
         let mut core = self.core.take().unwrap();
         core.kill().unwrap();
         core.wait().unwrap();
+    }
+
+    /// The kept events, and after which numbers they go on where some are missing.
+    pub fn events(&self) -> (Vec<Event>, Vec<u64>) {
+        let kept = KeptEvents::of(&self.folder.path().join("core"));
+        let (mut events, mut gaps, mut last) = (Vec::new(), Vec::new(), 0);
+        loop {
+            match kept.after(last, 1000).unwrap() {
+                Found::Kept(found) if found.is_empty() => return (events, gaps),
+                Found::Kept(found) => {
+                    events.extend(found);
+                    last = events.last().unwrap().id;
+                }
+                Found::Expired { after } => {
+                    gaps.push(after);
+                    last = after;
+                }
+            }
+        }
     }
 
     pub async fn exit(&mut self) -> ExitStatus {
