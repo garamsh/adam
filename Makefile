@@ -150,6 +150,7 @@ endef
 lint-rust:
 	$(count_rust)
 	@if grep -rIi mica crates/adam-core crates/adam-sdk; then echo "$@: the core knows no provider of computers" >&2; exit 1; fi
+	@if grep -rIiE 'adam.arm|maker\.example' crates/adam-core crates/adam-sdk proto; then echo "$@: the core knows no kind of a maker" >&2; exit 1; fi
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
 
@@ -234,7 +235,7 @@ bench-tasks:
 # With the other programs that Go tests start. Tests that build them themselves name the same ones, or cargo
 # would build adam-conformance anew under the tests that run it.
 build-conformance:
-	cargo build --locked -p adam-conformance -p adam-core -p adam-fake-sound
+	cargo build --locked -p adam-conformance -p adam-core -p adam-fake-sound -p adam-arm
 
 # Without sluice in go.mod no test needs it. A download that stands still for 30 s is started again.
 fetch-sluice:

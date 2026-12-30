@@ -95,6 +95,14 @@ The fake sound devices are `crates/adam-fake-sound`. They need no driver and no 
 
 A run passes when the file holds nothing of the old answer after the cut-off, and the position the brain was told is the length of that answer in the file. CI runs it against a fake API that replays a recorded session, with no key and no network. The run against the real API is made by hand, and its result is in the pull request that closes the trial.
 
+The simulated arm is `crates/adam-arm`. It needs no hardware, and one program holds its three roles:
+
+- `adam-arm attach` attaches the arm as a host attaches a person's own devices. The arm has a kind of its own, defined in the crate and not in `proto/`, and moves by the body's clock. The time within which it is safe after a loss is a value of the device;
+- `adam-arm brain` reads chunks of timed targets from a file and sends them a few at a time, before their time;
+- each position the arm took, with its time, is a line of its output, so that a test reads what it did and not what it was told.
+
+A run passes when, after each cut, the arm is at rest in its safe state within its declared time, with no jump on the way, and moves again only after it was enabled anew. `make lint-rust` fails when the core or its contracts name the arm.
+
 ### What stays in step 12
 
 - sound from a MICA computer, on the drivers of [mica#1375](https://github.com/garamsh/mica/issues/1375);

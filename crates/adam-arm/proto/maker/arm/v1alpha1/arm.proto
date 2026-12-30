@@ -94,7 +94,12 @@ message Target {
   // On the body's clock. Later than now, and than the target before.
   int64 at_ns = 1;
   // One for each joint, within its range.
-  repeated double positions = 2 [(adam.kind.v1alpha1.field) = {has_range: true, min: -1000, max: 1000, max_items: 32}];
+  repeated double positions = 2 [(adam.kind.v1alpha1.field) = {
+    has_range: true
+    min: -1000
+    max: 1000
+    max_items: 32
+  }];
 }
 
 // Why a move failed.

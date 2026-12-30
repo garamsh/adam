@@ -30,9 +30,6 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 
 fn generate(set: prost_types::FileDescriptorSet, out: &Path) -> Result<(), Box<dyn Error>> {
-    prost_build::Config::new()
-        .out_dir(out)
-        .include_file("arm.rs")
-        .compile_fds(set)?;
+    prost_build::Config::new().out_dir(out).compile_fds(set)?;
     Ok(())
 }
