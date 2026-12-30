@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use adam_contract::body::v1alpha1::{Event, HaltState};
-use adam_contract::core::v1alpha1::{End, EndReason, Identity};
+use adam_contract::core::v1alpha1::{End, EndReason, Identity, Outcome};
 use adam_contract::plugin::v1alpha1::Input;
 use prost::Message;
 use tokio::sync::watch;
@@ -144,9 +144,21 @@ pub struct Action {
 }
 
 impl Action {
+    /// Whether an answer can still change what is known of it.
+    pub fn is_unanswered(&self) -> bool {
+        self.stage() == Stage::Open || (self.stage() == Stage::Ended && self.ask_again)
+    }
+
     /// Whether something of it may run now.
     pub fn may_run(&self) -> bool {
-        self.stage() == Stage::Open || (self.stage() == Stage::Ended && self.ask_again)
+        self.is_unanswered()
+            || self.end.as_ref().is_some_and(|end| {
+                let settled = matches!(
+                    end.reason(),
+                    EndReason::NoAnswer | EndReason::AwayTooLong | EndReason::MemoryLost
+                );
+                end.outcome() == Outcome::Uncertain && !settled
+            })
     }
 
     /// Whether it is to be stopped.

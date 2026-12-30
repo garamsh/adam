@@ -101,6 +101,18 @@ pub fn checks() -> Vec<Check> {
             unconfirmed_named,
         ),
         Check::new(
+            "a halt names what nobody has said of whether it runs",
+            unanswered_named,
+        ),
+        Check::new(
+            "a connection that ends while halted leaves what ran there named",
+            unanswered_since,
+        ),
+        Check::new(
+            "an action that ended uncertain is named until its key is let go of",
+            uncertain_named,
+        ),
+        Check::new(
             "an answer to a halt that names no action of its own ends the plugin",
             unconfirmed_unknown,
         ),
@@ -748,6 +760,13 @@ async fn hangs(subject: Subject) -> Outcome {
 
 /// The answer to the next halt, which the test writes itself, names this key.
 async fn halted_but_for(desk: &Side, place: &Place, key: &str) -> Result<u64, Failure> {
+    let (number, epoch) = halted(desk, place).await?;
+    all_but(desk, epoch, key);
+    Ok(number)
+}
+
+/// Halts the body and leaves the answer to the test. Gives the halt's number and its epoch.
+async fn halted(desk: &Side, place: &Place) -> Result<(u64, u64), Failure> {
     *desk.answers.lock().unwrap_or_else(PoisonError::into_inner) = false;
     let number = place.halt().await?;
     let epoch = desk
@@ -757,6 +776,11 @@ async fn halted_but_for(desk: &Side, place: &Place, key: &str) -> Result<u64, Fa
             _ => None,
         })
         .await?;
+    Ok((number, epoch))
+}
+
+/// The answer to a halt that names this key.
+fn all_but(desk: &Side, epoch: u64, key: &str) {
     let stop = UnconfirmedStop {
         repeat_key: key.to_owned(),
         reason: "out of reach".to_owned(),
@@ -768,7 +792,6 @@ async fn halted_but_for(desk: &Side, place: &Place, key: &str) -> Result<u64, Fa
             more_unconfirmed: false,
         })),
     });
-    Ok(number)
 }
 
 /// Waits until the status names these actions beside the halt.
@@ -803,6 +826,75 @@ async fn unconfirmed_named(subject: Subject) -> Outcome {
         }),
     );
     names(&place, &[]).await
+}
+
+async fn unanswered_named(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let (_mind, desk, key) = place.sent().await?;
+    place.lose(&desk);
+    place.halt().await?;
+    names(&place, &[&key]).await?;
+    place.restart().await?;
+    names(&place, &[&key]).await?;
+    let (desk, _) = place.desk().await?;
+    desk.answer(&key, 1, Answer::Ended(done()));
+    names(&place, &[]).await
+}
+
+async fn unanswered_since(subject: Subject) -> Outcome {
+    let place = Place::new(subject).await?;
+    let (_mind, desk, key) = place.sent().await?;
+    place.halt().await?;
+    names(&place, &[]).await?;
+    place.lose(&desk);
+    names(&place, &[&key]).await
+}
+
+async fn uncertain_named(subject: Subject) -> Outcome {
+    let place = Place::new(subject).await?;
+    let (mut mind, desk, key) = place.sent().await?;
+    halted_but_for(&desk, &place, &key).await?;
+    names(&place, &[&key]).await?;
+    desk.report(
+        &key,
+        1,
+        Report::Ended(End {
+            outcome: Ended::Uncertain.into(),
+            reason: EndReason::Unknown.into(),
+            ..End::default()
+        }),
+    );
+    mind.end_of(&key).await?;
+    names(&place, &[&key]).await?;
+    let written = mind.write("uncertain", &[], &[&key]).await?;
+    ensure(
+        written.is_ok(),
+        format!("the write was refused: {written:?}"),
+    )?;
+    desk.hears("a ForgetActions", |message| match message {
+        FromCore::ForgetActions(forget) if forget.repeat_keys.contains(&key) => Some(()),
+        _ => None,
+    })
+    .await?;
+    // The connection may not have read that when it answers the next halt. Its answer to the one after
+    // that is on another socket than the word that it let go, and read later.
+    halted_but_for(&desk, &place, &key).await?;
+    let (_, epoch) = halted(&desk, &place).await?;
+    desk.tell(ToCore::ActionsForgotten(ActionsForgotten {
+        unit: DESK.to_owned(),
+        repeat_keys: vec![key.clone()],
+    }));
+    names(&place, &[]).await?;
+    all_but(&desk, epoch, &key);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    names(&place, &[]).await?;
+    let units = place.status().await?.units;
+    ensure(
+        units
+            .iter()
+            .any(|unit| unit.unit == DESK && unit.registered),
+        "the connection was ended for a key that it was told to forget",
+    )
 }
 
 async fn unconfirmed_unknown(subject: Subject) -> Outcome {

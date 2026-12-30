@@ -106,6 +106,7 @@ pub const FAULTS: &[&str] = &[
     "hands-over-without-a-release",
     "ignores-reach",
     "keeps-not-started",
+    "lists-only-the-named",
     "keeps-old-kinds",
     "keeps-the-old-attachment",
     "knows-no-brain-while-starting",
@@ -195,6 +196,8 @@ struct Start {
     pings: BTreeSet<u64>,
     /// The epoch of which a HaltDone has to come, and until when.
     halting: Option<(u64, Instant)>,
+    /// The keys it let go of since. That HaltDone may be older and name them.
+    let_go: BTreeSet<String>,
     ending: bool,
     /// The rule it broke. Nothing more is taken from it.
     broke: String,
@@ -708,6 +711,7 @@ impl Core {
             last_pong: now,
             pings: BTreeSet::new(),
             halting: None,
+            let_go: BTreeSet::new(),
             ending: false,
             broke: String::new(),
             why: String::new(),
@@ -1095,6 +1099,11 @@ impl Core {
                 for key in &forgotten.repeat_keys {
                     if self.disk.forget.get(key) == Some(&forgotten.unit) {
                         self.disk.forget.remove(key);
+                        if let Some(start) = self.start_mut(name)
+                            && start.halting.is_some()
+                        {
+                            start.let_go.insert(key.clone());
+                        }
                     }
                 }
                 self.save()
@@ -1185,6 +1194,11 @@ impl Core {
                 if done.epoch == self.epoch && self.halted() {
                     self.unconfirmed(name, &done)?;
                 }
+                if let Some(start) = self.start_mut(name)
+                    && start.halting.is_none()
+                {
+                    start.let_go.clear();
+                }
                 Ok(())
             }
             Some(halt_to_core::Message::RequestHalt(request)) => {
@@ -1213,10 +1227,20 @@ impl Core {
             return Ok(());
         }
         let connection = self.connection(name).is_some();
+        let start = self
+            .plugins
+            .get(name)
+            .and_then(|plugin| plugin.start.as_ref());
         let its_own = done.unconfirmed.iter().all(|stop| {
+            if start.is_some_and(|start| start.let_go.contains(&stop.repeat_key)) {
+                return true;
+            }
             let action = self.disk.actions.get(&stop.repeat_key);
-            action.is_some_and(|action| {
-                let held = self.units.get(&action.unit);
+            let unit = action.map(|action| &action.unit);
+            // One that it is being told to forget was its own.
+            let unit = unit.or_else(|| self.disk.forget.get(&stop.repeat_key));
+            unit.is_some_and(|unit| {
+                let held = self.units.get(unit);
                 held.is_none_or(|unit| unit.plugin == name)
             })
         });
@@ -1235,6 +1259,26 @@ impl Core {
             halt.more_unconfirmed |= done.more_unconfirmed;
         }
         self.save()
+    }
+
+    /// While it is halted, lists what may run on units that nobody answers for.
+    fn list_unanswered(&mut self) {
+        if !self.halted() || self.faults.has("lists-only-the-named") {
+            return;
+        }
+        let Some(halt) = &mut self.disk.halt else {
+            return;
+        };
+        for (key, action) in &self.disk.actions {
+            let gone = action.unit != HOST && !self.units.contains_key(&action.unit);
+            let listed = halt.unconfirmed.iter().any(|one| one.repeat_key == *key);
+            if gone && action.is_unanswered() && !listed {
+                halt.unconfirmed.push(UnconfirmedStop {
+                    repeat_key: key.clone(),
+                    reason: "nobody has said whether it runs".to_owned(),
+                });
+            }
+        }
     }
 
     fn on_hello(&mut self, name: &str, hello: Hello) -> Result<(), FakeError> {
@@ -1656,7 +1700,7 @@ impl Core {
         self.disk
             .actions
             .iter()
-            .filter(|(_, action)| action.unit == unit && action.may_run() && action.lookup)
+            .filter(|(_, action)| action.unit == unit && action.is_unanswered() && action.lookup)
             .map(|(key, action)| OpenSending {
                 repeat_key: key.clone(),
                 sending: action.sending,
@@ -1765,6 +1809,7 @@ impl Core {
                 reason: reason.to_owned(),
             }),
         )?;
+        self.list_unanswered();
         self.tell_devices();
         Ok(())
     }
@@ -2075,7 +2120,7 @@ impl Core {
                 }
             };
         }
-        if !action.may_run() {
+        if !action.is_unanswered() {
             return Ok(());
         }
         let brain = action.brain.clone();
@@ -2164,7 +2209,7 @@ impl Core {
             .disk
             .actions
             .get(key)
-            .is_some_and(|action| action.settled && !action.may_run());
+            .is_some_and(|action| action.settled && !action.is_unanswered());
         if done && let Some(action) = self.disk.actions.remove(key) {
             self.output_to.remove(key);
             if action.unit != HOST {
@@ -2177,7 +2222,7 @@ impl Core {
         let Some(action) = self.disk.actions.get_mut(key) else {
             return Ok(());
         };
-        if action.sending != sending || !action.may_run() {
+        if action.sending != sending || !action.is_unanswered() {
             return Ok(());
         }
         let brain = action.brain.clone();
@@ -2255,7 +2300,7 @@ impl Core {
     /// Notes that an action is to be stopped, if something of it may run.
     fn stop(&mut self, key: &str, why: EndReason) -> Result<(), FakeError> {
         if let Some(action) = self.disk.actions.get_mut(key)
-            && action.may_run()
+            && action.is_unanswered()
             && !action.is_stopped()
         {
             action.set_stop(why);
@@ -2271,7 +2316,7 @@ impl Core {
         let Some(unit) = self.units.get(&action.unit) else {
             return;
         };
-        if !action.is_stopped() || !action.may_run() || !unit.reachable {
+        if !action.is_stopped() || !action.is_unanswered() || !unit.reachable {
             return;
         }
         self.tell(
@@ -2316,6 +2361,7 @@ impl Core {
             ..HaltState::default()
         };
         self.disk.halt = Some(state.clone());
+        self.list_unanswered();
         let keys: Vec<_> = self.disk.actions.keys().cloned().collect();
         for key in &keys {
             let open = self

@@ -1899,8 +1899,10 @@ type HaltState struct {
 	// The number of the newest halt, in force or not. One more with each, also after a restart of the
 	// core. 0: there was none.
 	Number uint64 `protobuf:"varint,4,opt,name=number,proto3" json:"number,omitempty"`
-	// Actions that a plugin could not confirm to have stopped for a halt. The body is halted all the
-	// same. Each leaves the list when its end comes, also after a resume. At most 64.
+	// Actions that a plugin could not confirm to have stopped for a halt, and those that may still run
+	// and of which no plugin has given word, since their unit is not registered or was not asked yet. The
+	// body is halted all the same. Each leaves the list when its end comes, also after a resume. One that
+	// ended `uncertain` and may still run leaves it when the core lets go of its key. At most 64.
 	Unconfirmed []*v1alpha1.UnconfirmedStop `protobuf:"bytes,5,rep,name=unconfirmed,proto3" json:"unconfirmed,omitempty"`
 	// There are more than are listed.
 	MoreUnconfirmed bool `protobuf:"varint,6,opt,name=more_unconfirmed,json=moreUnconfirmed,proto3" json:"more_unconfirmed,omitempty"`

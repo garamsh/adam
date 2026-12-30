@@ -64,7 +64,7 @@ message Piece {
   bool last = 4;
 }
 
-// An action that a plugin could not confirm to have stopped for a halt (HaltDone, HaltState).
+// An action that is not confirmed to have stopped for a halt (HaltDone, HaltState).
 message UnconfirmedStop {
   // The action.
   string repeat_key = 1;

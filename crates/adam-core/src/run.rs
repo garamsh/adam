@@ -44,6 +44,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 use crate::devices::{self, Registry};
 use crate::host;
 use crate::journal::{Effects, Journal, JournalError, Options};
+use crate::key::RepeatKey;
 use crate::queue::Class;
 use crate::supervise::{self, Do, LOST_AFTER_NS, PING_EVERY_NS};
 use actions::Actions;
@@ -116,6 +117,9 @@ struct Slot {
     reason: String,
     /// It asked for a halt that it may not ask for, and the log has said so.
     halt_refused: bool,
+    /// The keys it let go of since it was sent a halt that it has not answered. The answer comes on
+    /// another socket, so it may be older and name them.
+    let_go: BTreeSet<RepeatKey>,
     /// Tells the host, which holds it, why the core ended it.
     host_told: Option<watch::Sender<String>>,
 }
@@ -149,6 +153,7 @@ impl Slot {
             report_told_ns: None,
             reason: String::new(),
             halt_refused: false,
+            let_go: BTreeSet::new(),
             host_told: None,
             wanted,
         }
@@ -552,6 +557,7 @@ impl Core {
         };
         slot.session = Some(session);
         slot.halt_refused = false;
+        slot.let_go.clear();
         slot.brain = Brain::default();
         slot.report = BrainReport::default();
         slot.report_untold = false;
@@ -838,6 +844,11 @@ impl Core {
                 }
                 if Some(done.epoch) == self.halted {
                     self.unconfirmed_stops(name, done);
+                }
+                if let Some(slot) = self.plugins.get_mut(name)
+                    && !slot.watch.owes_halt_done()
+                {
+                    slot.let_go.clear();
                 }
             }
             Some(halt_to_core::Message::RequestHalt(request)) => {

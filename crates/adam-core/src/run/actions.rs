@@ -399,6 +399,15 @@ impl Core {
         }
         let keys = forgotten.repeat_keys.iter();
         let keys: Vec<RepeatKey> = keys.filter_map(|key| RepeatKey::parse(key).ok()).collect();
+        if let Some(slot) = self.plugins.get_mut(connection)
+            && slot.watch.owes_halt_done()
+        {
+            let its_own = |key: &&RepeatKey| {
+                let unit = self.journal.letting_go(key).ok().flatten();
+                unit.is_some_and(|unit| unit == forgotten.unit)
+            };
+            slot.let_go.extend(keys.iter().filter(its_own).cloned());
+        }
         // What is not noted is told again.
         if let Err(error) = self.journal.forgotten(&forgotten.unit, &keys) {
             crate::log::line(format_args!(
@@ -686,6 +695,10 @@ impl Core {
             // One of a unit that it has not registered again yet is still its own, and one that it
             // is being told to let go of was.
             let known = RepeatKey::parse(&stop.repeat_key).ok().and_then(|key| {
+                let slot = self.plugins.get(plugin);
+                if slot.is_some_and(|slot| slot.let_go.contains(&key)) {
+                    return Some(key);
+                }
                 let unit = match self.journal.of_key(&key).ok()? {
                     Some((unit, _)) => unit,
                     None => self.journal.letting_go(&key).ok()??,
