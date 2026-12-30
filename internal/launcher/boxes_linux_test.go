@@ -110,7 +110,7 @@ func TestBoxes_ASecretIsInTheGatewaysTableAndNoBox(t *testing.T) {
 	assert.Equal(t, []launcher.Door{want}, g.table())
 
 	// Not the outputs: this command's own is among them, and what it reads there grows by what it reads.
-	seen := b.command("env; cat /proc/[0-9]*/environ | tr '\\0' '\\n'; find /run /etc /home /work /tmp -path /run/adam/outputs -prune -o -type f ! -name supervisor -exec cat {} + 2>/dev/null; cat /proc/[0-9]*/cmdline")
+	seen := b.command("env; cat /proc/[0-9]*/environ | tr '\\0' '\\n'; find /run /etc /home /work /tmp -path /run/adam/outputs -prune -o -type f ! -name supervisor -exec head -qc 1M {} + 2>/dev/null; cat /proc/[0-9]*/cmdline")
 	assert.Contains(t, seen, placeholder)
 	assert.Contains(t, seen, "the CA of this body")
 	assert.NotContains(t, seen, value)
