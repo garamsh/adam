@@ -296,6 +296,7 @@ async fn what_comes_in_an_old_epoch_is_refused_and_does_not_move_it() -> Tried {
         } else {
             core.release(false).await?;
         }
+        assert_ne!(core.phase(), Phase::Enabled, "it was told so already");
         core.until("safe", |core| core.phase() == Phase::Safe).await;
         let ended = core.end("before").await?;
         assert_eq!(ended.outcome(), Outcome::Cancelled, "{ended:?}");
@@ -397,7 +398,7 @@ async fn it_goes_to_its_safe_state_when_the_core_is_gone_or_says_nothing_more() 
         let mut core = attached().await?;
         core.enabled().await?;
         core.act("one", "move", 1).await?;
-        core.targets("one", 0, false, &[(100, START), (300, NEAR)])
+        core.targets("one", 0, false, &[(100, START), (900, NEAR)])
             .await?;
         core.until("under way", |core| !core.is_at(START)).await;
         let within = core.held.now().values().safe_within_ms;
@@ -409,6 +410,9 @@ async fn it_goes_to_its_safe_state_when_the_core_is_gone_or_says_nothing_more() 
             assert!(cut.elapsed() < Duration::from_millis(u64::from(within)));
             sleep(Duration::from_millis(2)).await;
         }
+        // Only silence leaves it time for the targets that it has.
+        let base = held.now().state().positions[0];
+        assert_eq!((base - NEAR[0]).abs() < 1e-6, silent, "at {base}");
         if let Some(core) = kept {
             assert!(!core.serving.is_finished(), "it lost the core");
         }
