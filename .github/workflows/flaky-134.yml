@@ -1,0 +1,42 @@
+name: flaky-134
+on:
+  push:
+    branches: ["fix/134-flaky-go-tests"]
+permissions:
+  contents: read
+jobs:
+  stop:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - uses: ./.github/actions/boxes
+      - uses: ./.github/actions/authority
+      - run: make build-conformance fetch-sluice
+      - name: Run it many times under load
+        run: |
+          export ADAM_SLUICE="$PWD/target/sluice/sluice"
+          cd tests/bot
+          go test -c -o /tmp/bot.test .
+          pids=()
+          for n in $(seq 6); do
+            /tmp/bot.test -test.v -test.count=20 -test.timeout 30m -test.run 'ACommandThatRunsGoesOnOverAStop' >/tmp/out.$n 2>&1 &
+            pids+=($!)
+          done
+          for p in "${pids[@]}"; do wait "$p" || true; done
+          echo "passed $(cat /tmp/out.* | grep -c -- '^--- PASS') failed $(cat /tmp/out.* | grep -c -- '^--- FAIL')"
+          cat /tmp/out.* | grep -E 'stop took' | sed 's/.*: //' | sort | uniq -c | sort -k5 | tail -30
+          cat /tmp/out.* | grep -v 'TLS handshake' | grep -A2500 'AFTER 3 s' | cut -c1-400 | head -6000
+          ! grep -q -- '^--- FAIL' /tmp/out.*

@@ -267,7 +267,12 @@ func (b *bot) start() {
 // stop ends the body with `adam stop` and waits for its `adam run` to end.
 func (b *bot) stop() {
 	b.t.Helper()
+	began, over := time.Now(), make(chan struct{})
+	watched := make(chan struct{})
+	go func() { defer close(watched); b.diagnose(began, over) }()
+	defer func() { close(over); <-watched; b.t.Logf("stop took %s", time.Since(began)) }()
 	b.adam("stop", name)
+	b.t.Logf("adam stop took %s", time.Since(began))
 	select {
 	case <-b.ended:
 	case <-time.After(within):
