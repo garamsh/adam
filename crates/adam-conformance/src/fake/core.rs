@@ -1271,13 +1271,14 @@ impl Core {
         self.save()
     }
 
-    /// While it is halted, lists what may run on units that nobody answers for.
-    fn list_unanswered(&mut self) {
+    /// While it is halted, lists what may run on units that nobody answers for. The list is kept over
+    /// a restart.
+    fn list_unanswered(&mut self) -> Result<(), FakeError> {
         if !self.halted() || self.faults.has("lists-only-the-named") {
-            return;
+            return Ok(());
         }
         let Some(halt) = &mut self.disk.halt else {
-            return;
+            return Ok(());
         };
         for (key, action) in &self.disk.actions {
             let gone = action.unit != HOST && !self.units.contains_key(&action.unit);
@@ -1289,6 +1290,7 @@ impl Core {
                 });
             }
         }
+        self.save()
     }
 
     fn on_hello(&mut self, name: &str, hello: Hello) -> Result<(), FakeError> {
@@ -1819,7 +1821,7 @@ impl Core {
                 reason: reason.to_owned(),
             }),
         )?;
-        self.list_unanswered();
+        self.list_unanswered()?;
         self.tell_devices();
         Ok(())
     }
@@ -2374,7 +2376,7 @@ impl Core {
             ..HaltState::default()
         };
         self.disk.halt = Some(state.clone());
-        self.list_unanswered();
+        self.list_unanswered()?;
         let keys: Vec<_> = self.disk.actions.keys().cloned().collect();
         for key in &keys {
             let open = self
