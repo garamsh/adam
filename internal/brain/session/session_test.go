@@ -367,7 +367,14 @@ func TestRunTalksToTheModelThroughTheGatewayAndAnswersTheHost(t *testing.T) {
 	words, sent := p.serve(t)
 
 	assert.Equal(t, pluginv1.Role_ROLE_BRAIN, hello.GetRole())
-	assert.Len(t, hello.GetKinds(), 4)
+	kinds := map[string]bool{}
+	for _, version := range hello.GetKinds() {
+		kinds[version.GetName()] = true
+	}
+	assert.Equal(t, map[string]bool{
+		"adam.garam.sh/text/v1alpha1": true, "adam.garam.sh/command/v1alpha1": true,
+		"adam.garam.sh/files/v1alpha1": true, "adam.garam.sh/tools/v1alpha1": true,
+	}, kinds, "it is given no device of a kind that it cannot use")
 	assert.Equal(t, "hello to you", words)
 	assert.Equal(t, []string{"Bearer " + apiKey}, g.keys)
 	assert.Equal(t, []string{"CONNECT " + modelHost, "POST " + modelURL + "/v1/messages"}, g.asked)

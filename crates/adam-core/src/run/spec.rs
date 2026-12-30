@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use adam_contract::body::v1alpha1::{Spec, plugin};
+use adam_contract::body::v1alpha1::{Route, Seat, Spec, plugin};
 use adam_contract::core::v1alpha1::{Box as Contents, Program};
 use adam_contract::kind::Package;
 use adam_contract::plugin::v1alpha1::{ConnectionSettings, Reach, Role, StartInfo, start_info};
@@ -22,10 +22,13 @@ pub(super) struct Wanted {
     pub command_box: Option<Contents>,
     pub key: String,
     pub info: StartInfo,
+    /// The host holds it, and the launcher knows nothing of it.
+    pub held: bool,
 }
 
 /// What the spec says, as far as the core uses it.
 pub(super) struct Read {
+    /// Those that the launcher starts and those that the host holds.
     pub plugins: Vec<Wanted>,
     /// The connections that have a route, by name.
     pub routes: BTreeMap<String, Connection>,
@@ -44,6 +47,24 @@ pub(super) struct HostRoute {
     pub trusted_sources: Vec<String>,
 }
 
+/// The brain that a route leads to, by its name or by its seat.
+fn brain_of(route: &Route, seats: &[Seat]) -> String {
+    if route.seat.is_empty() {
+        return route.brain.clone();
+    }
+    let seat = seats.iter().find(|seat| seat.name == route.seat);
+    seat.map(|seat| seat.brain.clone()).unwrap_or_default()
+}
+
+/// A connection on its route.
+fn way(route: &Route, seats: &[Seat], away_limit_ms: u64, reach: Reach) -> Connection {
+    Connection {
+        brain: brain_of(route, seats),
+        away_limit_ms,
+        reach: (reach != Reach::Unspecified).then_some(reach),
+    }
+}
+
 /// Reads a serialized spec. No bytes are a spec with nothing in it.
 pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
     let spec = Spec::decode(bytes)?;
@@ -54,10 +75,13 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
         more_kinds.push(package.version.clone());
         kinds.push(package);
     }
+    // Part of what a connection starts with, so that a change of the kinds, or of their order alone, ends
+    // every connection: the numbers of its devices lead to the kinds of the spec before.
+    let settings = start_info::Role::Connection(ConnectionSettings { more_kinds });
     let mut routes = BTreeMap::new();
     let host = spec.routes.iter().find(|route| route.connection == "host");
     let host = host.map(|route| HostRoute {
-        brain: route.brain.clone(),
+        brain: brain_of(route, &spec.seats),
         trusted_sources: route.trusted_sources.clone(),
     });
     let mut trusted = BTreeMap::new();
@@ -77,22 +101,17 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
                     .iter()
                     .find(|route| route.connection == plugin.name);
                 if let Some(route) = route {
-                    let said = connection.reach();
-                    let held = Connection {
-                        brain: route.brain.clone(),
-                        away_limit_ms: connection.away_limit_ms,
-                        reach: (said != Reach::Unspecified).then_some(said),
-                    };
-                    routes.insert(plugin.name.clone(), held);
+                    let (away_limit_ms, reach) = (connection.away_limit_ms, connection.reach());
+                    routes.insert(
+                        plugin.name.clone(),
+                        way(route, &spec.seats, away_limit_ms, reach),
+                    );
                 }
-                let info = start_info::Role::Connection(ConnectionSettings {
-                    more_kinds: more_kinds.clone(),
-                });
                 let streams = connection.trusted_streams.into_iter().collect();
                 trusted.insert(plugin.name.clone(), streams);
                 (
                     Role::Connection,
-                    info,
+                    settings.clone(),
                     String::new(),
                     connection.command_box,
                 )
@@ -118,6 +137,33 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
             contents: plugin.r#box,
             command_box,
             key,
+            held: false,
+        });
+    }
+    for held in spec.host_connections {
+        let route = spec
+            .routes
+            .iter()
+            .find(|route| route.connection == held.name);
+        if let Some(route) = route {
+            let way = way(route, &spec.seats, held.away_limit_ms, held.reach());
+            routes.insert(held.name.clone(), way);
+        }
+        let streams = held.trusted_streams.into_iter().collect();
+        trusted.insert(held.name.clone(), streams);
+        wanted.push(Wanted {
+            name: held.name,
+            role: Role::Connection,
+            may_halt: false,
+            program: None,
+            contents: None,
+            command_box: None,
+            key: String::new(),
+            info: StartInfo {
+                role: Some(settings.clone()),
+                ..StartInfo::default()
+            },
+            held: true,
         });
     }
     // Without a route, what the host says goes to the only brain.
@@ -140,7 +186,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
 
 #[cfg(test)]
 mod tests {
-    use adam_contract::body::v1alpha1::{Brain, Plugin};
+    use adam_contract::body::v1alpha1::{Brain, HostConnection, Plugin};
 
     use super::*;
 
@@ -155,6 +201,31 @@ mod tests {
             ..Spec::default()
         }
         .encode_to_vec()
+    }
+
+    #[test]
+    fn a_route_to_a_seat_leads_to_the_brain_that_has_it() {
+        let to = |connection: &str, seat: &str| Route {
+            connection: connection.to_owned(),
+            seat: seat.to_owned(),
+            ..Route::default()
+        };
+        let seat = |name: &str, brain: &str| Seat {
+            name: name.to_owned(),
+            brain: brain.to_owned(),
+        };
+        let spec = Spec {
+            host_connections: vec![HostConnection {
+                name: "call".to_owned(),
+                ..HostConnection::default()
+            }],
+            seats: vec![seat("fast", "live"), seat("deep", "slow")],
+            routes: vec![to("call", "fast"), to("host", "deep")],
+            ..Spec::decode(brains(&["live", "slow"]).as_slice()).unwrap()
+        };
+        let read = parse(&spec.encode_to_vec()).unwrap();
+        assert_eq!(read.routes["call"].brain, "live");
+        assert_eq!(read.host.unwrap().brain, "slow");
     }
 
     #[test]

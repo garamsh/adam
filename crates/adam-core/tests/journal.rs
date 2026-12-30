@@ -586,6 +586,50 @@ fn what_nobody_can_tell_is_uncertain() {
     assert_eq!(journal.open_of(UNIT).unwrap(), Vec::new());
 }
 
+/// A way in which an open action becomes uncertain.
+type Way = fn(&mut Journal, &RepeatKey);
+
+#[test]
+fn what_is_uncertain_ends_where_it_was_last_told() {
+    let unknown = |journal: &mut Journal, key: &RepeatKey| {
+        journal.unknown(UNIT, key, 1, 3).unwrap();
+    };
+    let lost = |journal: &mut Journal, key: &RepeatKey| {
+        let running = Running::default();
+        journal.running(UNIT, key, 1, &running, 2).unwrap();
+        journal.not_started(UNIT, key, 1, 3).unwrap();
+    };
+    let away = |journal: &mut Journal, key: &RepeatKey| {
+        let sendings = [(key.clone(), 1)];
+        journal
+            .give_up(UNIT, &sendings, GivenUp::AwayTooLong, 3)
+            .unwrap();
+    };
+    let another = |journal: &mut Journal, _: &RepeatKey| {
+        journal
+            .registered(UNIT, &identity("other", b"mark"), 3)
+            .unwrap();
+    };
+    let ways: [Way; 4] = [unknown, lost, away, another];
+    for ends in ways {
+        for told in [&[][..], &[4, 7]] {
+            let folder = tempfile::tempdir().unwrap();
+            let mut journal = open(folder.path());
+            let key = key(&mut journal);
+            sent(&mut journal);
+            for position in told {
+                journal.reached(&key, *position);
+            }
+            ends(&mut journal, &key);
+            let Known::Ended(end) = journal.state_of(BRAIN, &key).unwrap() else {
+                panic!("no end");
+            };
+            assert_eq!(end.outcome(), Outcome::Uncertain);
+            assert_eq!(end.position, told.last().copied(), "{end:?}");
+        }
+    }
+}
+
 #[test]
 fn an_end_that_cannot_be_looked_up_says_so_and_is_not_asked_again() {
     for registers in [false, true] {

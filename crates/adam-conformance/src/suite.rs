@@ -11,6 +11,7 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
+pub mod attach;
 pub mod bench;
 pub mod body;
 pub mod brain;
@@ -20,13 +21,18 @@ pub mod core;
 pub mod files;
 pub mod launcher;
 pub mod mail;
+pub mod microphone;
 pub mod model;
+pub mod outputs;
 pub mod pending;
 pub mod place;
 pub mod probe;
 pub mod rules;
+pub mod seats;
+pub mod speaker;
 pub mod tools;
 pub mod walls;
+pub mod whole;
 pub mod work;
 
 const LONGEST: Duration = Duration::from_secs(60);
@@ -133,6 +139,8 @@ pub fn named(name: &str) -> Option<Vec<Check>> {
         "core" => Some(core::checks().into_iter().chain(rules::checks()).collect()),
         "files" => Some(files::checks()),
         "launcher" => Some(launcher::checks()),
+        "microphone" => Some(microphone::checks()),
+        "speaker" => Some(speaker::checks()),
         "tools" => Some(tools::checks()),
         _ => None,
     }

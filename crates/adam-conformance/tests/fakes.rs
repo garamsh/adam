@@ -30,6 +30,16 @@ const BRAIN: Case = Case {
     settings: &[],
     fake: &["plugin", "brain"],
 };
+const SPEAKER: Case = Case {
+    suite: "speaker",
+    settings: &["--setting", "heard={folder}/heard"],
+    fake: &["plugin", "speaker"],
+};
+const MICROPHONE: Case = Case {
+    suite: "microphone",
+    settings: &["--setting", "sound={folder}/sound"],
+    fake: &["plugin", "microphone"],
+};
 const CORE: Case = Case {
     suite: "core",
     settings: &[],
@@ -210,6 +220,77 @@ fn the_tools_suite_notices_a_broken_connection() {
         ("knows-every-tool", "a tool that is not there is a failure"),
     ] {
         TOOLS.notices(fault, check);
+    }
+}
+
+#[test]
+fn the_fake_speaker_passes_its_suite() {
+    SPEAKER.passes();
+}
+
+#[test]
+fn the_speaker_suite_notices_a_broken_speaker() {
+    for (fault, check) in [
+        (
+            "takes-unknown-fields",
+            "an unknown field in an action is refused",
+        ),
+        ("ignores-halt", "a halt stops every play"),
+        ("ignores-cancel", "a cancel stops the sound where it is"),
+        (
+            "ignores-cancel",
+            "a cut stops the sound before the pieces that wait",
+        ),
+        (
+            "forgets-an-early-cut",
+            "a cut that comes before its play stops it",
+        ),
+        ("says-all-was-heard", "a cancel stops the sound where it is"),
+        ("plays-all-at-once", "one play is heard after another"),
+        (
+            "outlives-its-brain",
+            "a play whose brain is gone ends where it is",
+        ),
+        (
+            "outlives-its-brain",
+            "every play ends where it is when the speaker goes to another brain",
+        ),
+        (
+            "takes-any-sound",
+            "a piece with another number of samples ends the play",
+        ),
+        (
+            "takes-any-format",
+            "a format that it does not play is a failure",
+        ),
+    ] {
+        SPEAKER.notices(fault, check);
+    }
+}
+
+#[test]
+fn the_fake_microphone_passes_its_suite() {
+    MICROPHONE.passes();
+}
+
+#[test]
+fn the_microphone_suite_notices_a_broken_microphone() {
+    for (fault, check) in [
+        (
+            "counts-bytes",
+            "a position says where in the sound a piece is",
+        ),
+        (
+            "sends-long-pieces",
+            "its pieces are of 10 ms to 100 ms, one after another",
+        ),
+        ("stops-at-a-halt", "a halt does not stop the sound"),
+        (
+            "tells-when-it-sends",
+            "the time of a piece is that of its first sample",
+        ),
+    ] {
+        MICROPHONE.notices(fault, check);
     }
 }
 
@@ -397,6 +478,92 @@ fn the_core_suite_notices_a_broken_core() {
         (
             "takes-any-number-of-actions",
             "no more actions are open on a device than it allows",
+        ),
+        (
+            "takes-any-ahead",
+            "a piece too far ahead is refused, and none else",
+        ),
+        (
+            "takes-any-bytes",
+            "what a connection has to apply is bounded",
+        ),
+        (
+            "tells-of-no-room",
+            "what a connection has to apply is bounded",
+        ),
+        (
+            "takes-any-outcome",
+            "an end whose outcome its reason does not have ends the plugin",
+        ),
+        ("takes-any-piece", "a piece out of its place is refused"),
+        ("cuts-late", "a cut goes ahead of all else"),
+        (
+            "passes-after-a-cut",
+            "a piece after the cut is not passed on",
+        ),
+        (
+            "takes-any-position",
+            "more is applied than was sent: ends the plugin",
+        ),
+        (
+            "takes-any-position",
+            "an end beyond what was sent ends the plugin",
+        ),
+        (
+            "forgets-the-position",
+            "an output that nobody can tell of ends where it was last told",
+        ),
+        (
+            "takes-any-holder",
+            "a brain sends pieces only of its own outputs",
+        ),
+        (
+            "takes-any-limit",
+            "a limit that does not fit the kind is refused",
+        ),
+        (
+            "attaches-anything",
+            "a host attaches only a connection of the spec",
+        ),
+        (
+            "keeps-the-old-attachment",
+            "a newer attachment takes the place of the older",
+        ),
+        (
+            "keeps-old-kinds",
+            "a change of the spec's kinds ends what a host attached",
+        ),
+        (
+            "halts-for-anyone",
+            "a host halts by its own call and not by a device",
+        ),
+        (
+            "hands-over-without-a-release",
+            "a seat goes to another brain, and what flowed from it is cut off",
+        ),
+        (
+            "restarts-at-a-hand-over",
+            "a seat goes to another brain, and what flowed from it is cut off",
+        ),
+        (
+            "restarts-at-a-hand-over",
+            "a seat takes a connection of the host with it, which stays attached",
+        ),
+        (
+            "opens-before-the-release",
+            "a brain gets a device only when the one before it was let go",
+        ),
+        (
+            "hands-over-as-a-loss",
+            "a sound that had come whole is cut off when its seat goes",
+        ),
+        (
+            "tells-state-before-the-list",
+            "a brain that gets a seat hears the state of its devices",
+        ),
+        (
+            "forgets-state-at-a-hand-over",
+            "a brain that gets a seat hears the state of its devices",
         ),
     ] {
         CORE.notices(fault, check);

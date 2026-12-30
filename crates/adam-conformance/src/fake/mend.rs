@@ -8,9 +8,10 @@ use adam_contract::command::v1alpha1::Start;
 use adam_contract::core::v1alpha1::ActionContent;
 use adam_contract::files::v1alpha1::Write;
 use adam_contract::plugin::v1alpha1::{
-    Act, CoreToPlugin, PluginToCore, core_to_plugin::Message as FromCore,
+    Act, CancelSending, CoreToPlugin, PluginToCore, core_to_plugin::Message as FromCore,
     plugin_to_core::Message as ToCore,
 };
+use adam_contract::speaker::v1alpha1::Play;
 use adam_contract::tools::v1alpha1::Call;
 use adam_sdk::channel::{ChannelError, channel};
 use bytes::Bytes;
@@ -21,6 +22,7 @@ use crate::fake::{FakeError, Faults};
 
 /// The rules that it can be told to break.
 pub const FAULTS: &[&str] = &[
+    "forgets-an-early-cut",
     "takes-any-epoch",
     "takes-any-name",
     "takes-any-run",
@@ -72,6 +74,9 @@ impl Mender {
             tokio::select! {
                 message = from_core.receive() => {
                     let Some(mut message) = message? else { return Ok(()) };
+                    if let Some(cancel) = self.forgets(&message) {
+                        to_plugin.send(&cancel).await?;
+                    }
                     self.down(&mut message);
                     to_plugin.send(&message).await?;
                 }
@@ -99,6 +104,24 @@ impl Mender {
         }
     }
 
+    /// A cancel before its action, after which nothing is left of a cut-off that came before both.
+    fn forgets(&self, message: &CoreToPlugin) -> Option<CoreToPlugin> {
+        let Some(FromCore::Act(act)) = &message.message else {
+            return None;
+        };
+        if !self.faults.has("forgets-an-early-cut") {
+            return None;
+        }
+        let envelope = act.envelope.clone().unwrap_or_default();
+        Some(CoreToPlugin {
+            message: Some(FromCore::CancelSending(CancelSending {
+                repeat_key: envelope.repeat_key,
+                sending: envelope.sending,
+                ..CancelSending::default()
+            })),
+        })
+    }
+
     fn mend(&self, act: &mut Act) {
         let envelope = act.envelope.get_or_insert_default();
         if self.faults.has("takes-any-run") {
@@ -123,6 +146,7 @@ impl Mender {
             content.arguments = match content.r#type.as_str() {
                 "start" => known::<Start>(&content.arguments),
                 "write" => known::<Write>(&content.arguments),
+                "play" => known::<Play>(&content.arguments),
                 "call" => known::<Call>(&content.arguments),
                 _ => content.arguments,
             };

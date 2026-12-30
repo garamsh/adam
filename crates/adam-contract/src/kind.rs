@@ -13,9 +13,11 @@ pub use crate::generated::adam::kind::v1alpha1::{
     ActionRule, DeliveryClass, FieldRule, KindRule, Lasting, StreamRule,
 };
 
-const COMMON: [&[u8]; 4] = [
+const COMMON: [&[u8]; 6] = [
     include_bytes!("../../../proto/kindpkg/command.v1alpha1.binpb"),
     include_bytes!("../../../proto/kindpkg/files.v1alpha1.binpb"),
+    include_bytes!("../../../proto/kindpkg/microphone.v1alpha1.binpb"),
+    include_bytes!("../../../proto/kindpkg/speaker.v1alpha1.binpb"),
     include_bytes!("../../../proto/kindpkg/text.v1alpha1.binpb"),
     include_bytes!("../../../proto/kindpkg/tools.v1alpha1.binpb"),
 ];
@@ -52,6 +54,8 @@ pub struct Action {
     pub rule: ActionRule,
     /// The message of its arguments.
     pub arguments: MessageDescriptor,
+    /// The message of a piece, where the action opens an output that flows.
+    pub piece: Option<MessageDescriptor>,
 }
 
 impl Action {
@@ -154,12 +158,17 @@ impl Package {
                 for name in [&rule.end, &rule.failure, &rule.running] {
                     find(by, name)?;
                 }
+                if rule.piece.is_empty() != rule.position_unit.is_empty() {
+                    let problem = "names the message of a piece or the unit of a position alone";
+                    return Err(rule_error(by, problem));
+                }
                 let name = rule.r#type.clone();
-                let arguments = message.clone();
-                if actions
-                    .insert(name.clone(), Action { rule, arguments })
-                    .is_some()
-                {
+                let action = Action {
+                    piece: find(by, &rule.piece)?,
+                    arguments: message.clone(),
+                    rule,
+                };
+                if actions.insert(name.clone(), action).is_some() {
                     return Err(PackageError::Twice(name));
                 }
             }

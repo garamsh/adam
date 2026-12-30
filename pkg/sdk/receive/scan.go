@@ -12,18 +12,18 @@ import (
 )
 
 const (
-	// maxParts is the most fields and entries of one action's arguments, at all depths together.
+	// maxParts is the most fields and entries of one message, at all depths together.
 	maxParts = 65_536
-	// maxDepth is the most messages inside each other in one action's arguments. It is below what the
+	// maxDepth is the most messages inside each other in one message. It is below what the
 	// decoders of both SDKs take, so that both refuse the same.
 	maxDepth = 64
 )
 
-var errCut = errors.New("the arguments cannot be read")
+var errCut = errors.New("the kind's message cannot be read")
 
-// scan looks at the bytes of an action's arguments before they are decoded, since a few bytes can
-// stand for a value that takes many times their size in memory. It refuses bytes that hold too much, a
-// field that the kind does not know, or one in another form than the kind's.
+// scan looks at the bytes of a kind's message before they are decoded, since a few bytes can stand for
+// a value that takes many times their size in memory. It refuses bytes that hold too much, a field
+// that the kind does not know, or one in another form than the kind's.
 func scan(k *kind.Package, descriptor protoreflect.MessageDescriptor, b []byte) error {
 	s := scanner{kind: k}
 	return s.message(descriptor, b, 0)
@@ -36,7 +36,7 @@ type scanner struct {
 
 func (s *scanner) message(descriptor protoreflect.MessageDescriptor, b []byte, depth int) error {
 	if depth > maxDepth {
-		return errors.New("the arguments are nested too deep")
+		return errors.New("the kind's message is nested too deep")
 	}
 	entries := map[protowire.Number]int{}
 	for len(b) > 0 {
@@ -55,7 +55,7 @@ func (s *scanner) message(descriptor protoreflect.MessageDescriptor, b []byte, d
 		}
 		b = b[n:]
 		if s.parts += count; s.parts > maxParts {
-			return errors.New("the arguments hold too many fields and entries")
+			return errors.New("the kind's message holds too many fields and entries")
 		}
 		entries[number] += count
 		if most := s.kind.Fields[field.FullName()].GetMaxItems(); most != 0 && uint64(entries[number]) > uint64(most) {

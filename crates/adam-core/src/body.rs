@@ -1,6 +1,7 @@
 //! The server of the Body contract on `<body folder>/body.sock`. It runs beside the core's task and
 //! reaches it only by channels, so no caller of the contract holds the core up.
 
+mod attach;
 mod events;
 mod listen;
 mod service;

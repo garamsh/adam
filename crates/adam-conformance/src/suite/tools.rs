@@ -23,7 +23,7 @@ struct Count;
 impl Trace for Count {
     const KIND: &'static str = "tools";
     const ACTION: &'static str = "call";
-    fn arguments(self, _: &Bench, _: &str) -> Vec<u8> {
+    fn arguments(self, _: &Bench, _: &Device, _: &str) -> Vec<u8> {
         call("count", "{}").encode_to_vec()
     }
     // The one counter: only the honest call may have counted.

@@ -14,7 +14,9 @@ mod generated {
     include!(concat!(env!("OUT_DIR"), "/contract.rs"));
 }
 
-pub use generated::adam::{body, command, core, files, launcher, plugin, text, tools};
+pub use generated::adam::{
+    body, command, core, files, launcher, microphone, plugin, speaker, text, tools,
+};
 
 /// The serialized descriptors of every contract and common kind, with their options.
 pub const DESCRIPTORS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/contract.binpb"));

@@ -1,17 +1,21 @@
-//! The receiver's check: what a connection looks at in every action before its own code runs.
+//! The receiver's check: what a connection looks at in every action, and in every piece of an output
+//! that flows, before its own code runs.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use adam_contract::core::v1alpha1::{ActionContent, End, EndReason, Outcome};
+use adam_contract::core::v1alpha1::{self as core, ActionContent, End, EndReason, Outcome};
 use adam_contract::kind::{FieldRule, Package};
-use adam_contract::plugin::v1alpha1::{Act, ActionReport, NotStarted, action_report::Report};
+use adam_contract::plugin::v1alpha1::{
+    Act, ActionReport, NotStarted, Release, TakePiece, action_report::Report,
+};
 use adam_contract::unknown::unknown_in;
 use bytes::Bytes;
 use prost::Message;
-use prost_reflect::{DynamicMessage, ReflectMessage, Value};
+use prost_reflect::{DynamicMessage, MessageDescriptor, ReflectMessage, Value};
 
 use crate::scan::scan;
+use crate::unapplied::{MOST_UNAPPLIED, Unapplied, size_of};
 
 /// An action that passed the check.
 #[derive(Clone, Debug)]
@@ -32,6 +36,35 @@ pub struct Action {
     pub expires_ns: i64,
 }
 
+/// A piece of an output that flows that passed the check.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Piece {
+    /// The key of the action that opened the output.
+    pub repeat_key: String,
+    /// The number of its sending.
+    pub sending: u32,
+    /// Where it begins, counted from the start of the output in the kind's unit.
+    pub position: u64,
+    /// Where it ends.
+    pub next_position: u64,
+    /// The kind's message, serialized. Empty in a last piece that holds nothing.
+    pub data: Bytes,
+    /// No more pieces follow.
+    pub last: bool,
+}
+
+/// An output that takes no more pieces and has to stop. The connection drops what it has taken and
+/// not applied, fills in how much it applied, and reports the end.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cut {
+    /// The key of the action that opened the output.
+    pub repeat_key: String,
+    /// The number of its sending.
+    pub sending: u32,
+    /// How it ends, without the position.
+    pub end: End,
+}
+
 #[derive(Debug)]
 struct Device {
     name: String,
@@ -39,7 +72,22 @@ struct Device {
     released: u64,
 }
 
-/// What a connection knows of the core's run: its devices and their epochs.
+/// An output that flows and has not ended.
+#[derive(Debug)]
+struct Output {
+    device_number: u64,
+    epoch: u64,
+    package: Arc<Package>,
+    piece: MessageDescriptor,
+    /// Where the next piece begins.
+    next: u64,
+    /// The last piece has come.
+    whole: bool,
+    unapplied: Unapplied,
+}
+
+/// What a connection knows of the core's run: its devices with their epochs, and the outputs that
+/// flow to them.
 #[derive(Debug, Default)]
 pub struct Receiver {
     run_id: String,
@@ -48,6 +96,11 @@ pub struct Receiver {
     /// Epochs of releases that came before the number they name, since the two sockets have no order
     /// between them.
     released: HashMap<u64, u64>,
+    /// By key and sending.
+    outputs: HashMap<(String, u32), Output>,
+    /// Sendings that were cut off and are not open here. The action of one may still come, for the
+    /// same reason.
+    cut_early: HashSet<(String, u32)>,
 }
 
 impl Receiver {
@@ -74,37 +127,163 @@ impl Receiver {
         for number in numbers {
             self.devices.remove(number);
         }
+        self.outputs
+            .retain(|_, output| !numbers.contains(&output.device_number));
     }
 
-    /// The body was halted.
-    pub fn halt(&mut self, epoch: u64) {
+    /// The body was halted. Returns the outputs from before, which have to stop.
+    pub fn halt(&mut self, epoch: u64) -> Vec<Cut> {
         self.halted = self.halted.max(epoch);
+        self.cut(EndReason::Halt, "the body was halted", |output| {
+            output.epoch < epoch
+        })
     }
 
-    /// The holder of these devices is gone.
-    pub fn release(&mut self, numbers: &[u64], epoch: u64) {
-        for number in numbers {
+    fn cut(&mut self, reason: EndReason, why: &str, which: impl Fn(&Output) -> bool) -> Vec<Cut> {
+        self.outputs
+            .extract_if(|_, output| which(output))
+            .map(|(key, _)| cut_of(key, end(Outcome::Cancelled, reason, why.to_owned())))
+            .collect()
+    }
+
+    /// The holder of these devices is gone or another. Returns its outputs that have to stop: all of them
+    /// when another brain has the devices now, and else those whose last piece had not come.
+    pub fn release(&mut self, release: &Release) -> Vec<Cut> {
+        let epoch = release.epoch;
+        for number in &release.device_numbers {
             let released = match self.devices.get_mut(number) {
                 Some(device) => &mut device.released,
                 None => self.released.entry(*number).or_default(),
             };
             *released = epoch.max(*released);
         }
-    }
-
-    /// Looks at an action. The error is what the connection reports; nothing starts then.
-    pub fn check(&self, act: &Act, now_ns: i64) -> Result<Action, Box<ActionReport>> {
-        let envelope = act.envelope.clone().unwrap_or_default();
-        self.look(act, now_ns).map_err(|report| {
-            Box::new(ActionReport {
-                repeat_key: envelope.repeat_key,
-                sending: envelope.sending,
-                report: Some(report),
-            })
+        self.cut(EndReason::SenderGone, "who sent it is gone", |output| {
+            (release.handed_over || !output.whole)
+                && output.epoch < epoch
+                && release.device_numbers.contains(&output.device_number)
         })
     }
 
-    fn look(&self, act: &Act, now_ns: i64) -> Result<Action, Report> {
+    /// The output is cut off: it takes no more pieces. Returns nothing for one that is not open here.
+    /// When its action comes after this, it does not pass.
+    pub fn cut_off(&mut self, repeat_key: &str, sending: u32) -> Option<Cut> {
+        let key = (repeat_key.to_owned(), sending);
+        if self.outputs.remove(&key).is_none() {
+            self.cut_early.insert(key);
+            return None;
+        }
+        let end = end(Outcome::Cancelled, EndReason::Cancel, String::new());
+        Some(cut_of(key, end))
+    }
+
+    /// The action is cancelled, on the socket that brought it: its output takes no more pieces, and
+    /// the action does not come any more.
+    pub fn cancelled(&mut self, repeat_key: &str, sending: u32) {
+        let key = (repeat_key.to_owned(), sending);
+        self.outputs.remove(&key);
+        self.cut_early.remove(&key);
+    }
+
+    /// The core is done with these keys, for all their sendings.
+    pub fn forget(&mut self, repeat_keys: &[String]) {
+        self.cut_early.retain(|(key, _)| !repeat_keys.contains(key));
+    }
+
+    /// The connection reported how much of an output is applied.
+    pub fn reached(&mut self, repeat_key: &str, sending: u32, position: u64) {
+        if let Some(output) = self.outputs.get_mut(&(repeat_key.to_owned(), sending)) {
+            output.unapplied.applied(position);
+        }
+    }
+
+    /// The connection reported the end of a sending, or that it was not started.
+    pub fn ended(&mut self, repeat_key: &str, sending: u32) {
+        self.outputs.remove(&(repeat_key.to_owned(), sending));
+    }
+
+    /// Looks at an action. The error is what the connection reports; nothing starts then.
+    pub fn check(&mut self, act: &Act, now_ns: i64) -> Result<Action, Box<ActionReport>> {
+        let envelope = act.envelope.clone().unwrap_or_default();
+        let key = (envelope.repeat_key.clone(), envelope.sending);
+        let looked = match self.look(act, now_ns) {
+            Ok((_, Some(_))) if self.cut_early.contains(&key) => Err(ended(
+                Outcome::Cancelled,
+                EndReason::Cancel,
+                "it was cut off before it came",
+            )),
+            looked => looked,
+        };
+        match looked {
+            Ok((action, output)) => {
+                if let Some(output) = output {
+                    // The same sending once more is the same output.
+                    self.outputs.entry(key).or_insert(output);
+                }
+                Ok(action)
+            }
+            Err(mut report) => {
+                if let Report::Ended(end) = &mut report
+                    && self.opens_an_output(act)
+                {
+                    end.position = Some(0);
+                }
+                Err(Box::new(ActionReport {
+                    repeat_key: envelope.repeat_key,
+                    sending: envelope.sending,
+                    report: Some(report),
+                }))
+            }
+        }
+    }
+
+    /// Whether the action is one that takes pieces, as far as the device is known.
+    fn opens_an_output(&self, act: &Act) -> bool {
+        let number = act.envelope.as_ref().map(|envelope| envelope.device_number);
+        let device = number.and_then(|number| self.devices.get(&number));
+        let content = ActionContent::decode(act.content.clone());
+        device
+            .zip(content.ok())
+            .and_then(|(device, content)| device.package.actions.get(&content.r#type))
+            .is_some_and(|action| action.piece.is_some())
+    }
+
+    /// Looks at a piece. Returns nothing for one of an output that is not open: its end is on the
+    /// way. The error is an output that ends with this piece, which is not applied.
+    pub fn check_piece(&mut self, take: &TakePiece) -> Option<Result<Piece, Cut>> {
+        let key = (take.repeat_key.clone(), take.sending);
+        let unapplied = self.unapplied();
+        let output = self.outputs.get_mut(&key)?;
+        match output.look(take.piece.as_ref(), unapplied) {
+            Ok((position, next_position, data, last)) => {
+                output.next = next_position;
+                output.whole = last;
+                if let Some(piece) = &take.piece {
+                    output.unapplied.sent(piece);
+                }
+                Some(Ok(Piece {
+                    repeat_key: key.0,
+                    sending: key.1,
+                    position,
+                    next_position,
+                    data,
+                    last,
+                }))
+            }
+            Err(problem) => {
+                self.outputs.remove(&key);
+                let end = end(Outcome::Failed, EndReason::Invalid, problem);
+                Some(Err(cut_of(key, end)))
+            }
+        }
+    }
+
+    /// What this connection has to apply, over all its outputs.
+    fn unapplied(&self) -> usize {
+        let outputs = self.outputs.values();
+        outputs.map(|output| output.unapplied.bytes()).sum()
+    }
+
+    fn look(&self, act: &Act, now_ns: i64) -> Result<(Action, Option<Output>), Report> {
         let Some(envelope) = &act.envelope else {
             return Err(invalid("the action has no envelope"));
         };
@@ -154,17 +333,18 @@ impl Receiver {
         if action.rule.needs_observation && content.observation == 0 {
             return Err(invalid("the action names no observation"));
         }
-        scan(&device.package, &action.arguments, &content.arguments)
+        check_kind_message(&device.package, &action.arguments, &content.arguments)
             .map_err(|problem| invalid(&problem))?;
-        let arguments = DynamicMessage::decode(action.arguments.clone(), content.arguments.clone())
-            .map_err(|_| invalid("the arguments cannot be read"))?;
-        if let Some(part) = unknown_in(&arguments).first() {
-            return Err(invalid(&format!(
-                "the arguments hold what the kind does not know: {part}"
-            )));
-        }
-        check_message(&device.package, &arguments).map_err(|problem| invalid(&problem))?;
-        Ok(Action {
+        let output = action.piece.as_ref().map(|piece| Output {
+            device_number: envelope.device_number,
+            epoch: envelope.epoch,
+            package: Arc::clone(&device.package),
+            piece: piece.clone(),
+            next: 0,
+            whole: false,
+            unapplied: Unapplied::default(),
+        });
+        let action = Action {
             repeat_key: envelope.repeat_key.clone(),
             sending: envelope.sending,
             device_number: envelope.device_number,
@@ -172,7 +352,48 @@ impl Receiver {
             r#type: content.r#type,
             arguments: content.arguments,
             expires_ns: envelope.expires_ns,
-        })
+        };
+        Ok((action, output))
+    }
+}
+
+impl Output {
+    /// Where a piece begins and ends, its data, and whether it is the last. `unapplied` is what the
+    /// connection has to apply already.
+    fn look(
+        &self,
+        piece: Option<&core::Piece>,
+        unapplied: usize,
+    ) -> Result<(u64, u64, Bytes, bool), String> {
+        let piece = piece.ok_or("the piece is not there")?;
+        if self.whole {
+            return Err("a piece came after the last".to_owned());
+        }
+        if piece.position != self.next {
+            return Err("the piece does not begin where the one before it ended".to_owned());
+        }
+        if unapplied + size_of(piece) > MOST_UNAPPLIED {
+            return Err("more was sent than the connection may have to apply".to_owned());
+        }
+        if piece.next_position > piece.position {
+            check_kind_message(&self.package, &self.piece, &piece.data)?;
+        } else if !piece.last || piece.next_position < piece.position || !piece.data.is_empty() {
+            return Err("the piece ends where it begins".to_owned());
+        }
+        Ok((
+            piece.position,
+            piece.next_position,
+            piece.data.clone(),
+            piece.last,
+        ))
+    }
+}
+
+fn cut_of((repeat_key, sending): (String, u32), end: End) -> Cut {
+    Cut {
+        repeat_key,
+        sending,
+        end,
     }
 }
 
@@ -184,17 +405,38 @@ pub fn is_repeat_key(key: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-fn ended(outcome: Outcome, reason: EndReason, message: &str) -> Report {
-    Report::Ended(End {
+fn end(outcome: Outcome, reason: EndReason, message: String) -> End {
+    End {
         outcome: outcome.into(),
         reason: reason.into(),
-        message: message.to_owned(),
+        message,
         ..End::default()
-    })
+    }
+}
+
+fn ended(outcome: Outcome, reason: EndReason, message: &str) -> Report {
+    Report::Ended(end(outcome, reason, message.to_owned()))
 }
 
 fn invalid(message: &str) -> Report {
     ended(Outcome::Failed, EndReason::Invalid, message)
+}
+
+/// Looks at a message of the kind as it came: its form, its unknown parts and its limits.
+fn check_kind_message(
+    package: &Package,
+    descriptor: &MessageDescriptor,
+    bytes: &Bytes,
+) -> Result<(), String> {
+    scan(package, descriptor, bytes)?;
+    let message = DynamicMessage::decode(descriptor.clone(), bytes.clone())
+        .map_err(|_| "the kind's message cannot be read")?;
+    if let Some(part) = unknown_in(&message).first() {
+        return Err(format!(
+            "the kind's message holds what the kind does not know: {part}"
+        ));
+    }
+    check_message(package, &message)
 }
 
 fn check_message(package: &Package, message: &DynamicMessage) -> Result<(), String> {

@@ -90,10 +90,10 @@ func TestCheck_DecidesAsTheFileSays(t *testing.T) {
 			content = append(content, extra...)
 
 			r := receive.New("run")
-			r.Release([]uint64{1}, tt.ReleasedEarly)
+			r.Release(&pluginv1alpha1.Release{DeviceNumbers: []uint64{1}, Epoch: tt.ReleasedEarly})
 			r.Add(1, "desk.device", k, 5)
 			r.Halt(tt.Halted)
-			r.Release([]uint64{1}, tt.Released)
+			r.Release(&pluginv1alpha1.Release{DeviceNumbers: []uint64{1}, Epoch: tt.Released})
 			action, report := r.Check(&pluginv1alpha1.Act{Content: content, Envelope: &pluginv1alpha1.Envelope{
 				RunId: tt.RunID, DeviceNumber: tt.DeviceNumber, Epoch: tt.Epoch, ExpiresNs: tt.ExpiresNs,
 				RepeatKey: tt.RepeatKey, Sending: tt.Sending,

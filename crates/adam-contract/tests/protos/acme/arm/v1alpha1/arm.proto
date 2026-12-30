@@ -8,7 +8,7 @@ import "adam/kind/v1alpha1/kind.proto";
 
 option (adam.kind.v1alpha1.kind) = {
   name: "acme.example/arm/v1alpha1"
-  minor: 2
+  minor: 3
 };
 
 // Moves a joint.
@@ -68,6 +68,25 @@ message Grip {
     type: "grip"
     needs_observation: true
   };
+}
+
+// Follows a path whose targets come while it moves.
+message Follow {
+  option (adam.kind.v1alpha1.action) = {
+    type: "follow"
+    lasting: LASTING_ALWAYS
+    end_can_be_looked_up: true
+    piece: "acme.arm.v1alpha1.Targets"
+    position_unit: "targets"
+  };
+  // Milliseconds from one target to the next.
+  uint32 step = 1 [(adam.kind.v1alpha1.field) = {has_range: true, min: 1, max: 1000}];
+}
+
+// The next targets of a path.
+message Targets {
+  // Millidegrees, one for each target.
+  repeated int32 angles = 1 [(adam.kind.v1alpha1.field) = {has_range: true, min: -90000, max: 90000, max_items: 50}];
 }
 
 // Where the joint is.

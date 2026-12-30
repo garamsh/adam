@@ -5,9 +5,11 @@
 //! goes into a queue, so it never waits for another program.
 
 mod actions;
+mod attach;
 mod brain;
 mod calls;
 mod launcher;
+mod outputs;
 mod role;
 mod say;
 mod session;
@@ -114,6 +116,8 @@ struct Slot {
     reason: String,
     /// It asked for a halt that it may not ask for, and the log has said so.
     halt_refused: bool,
+    /// Tells the host, which holds it, why the core ended it.
+    host_told: Option<watch::Sender<String>>,
 }
 
 /// What the `Body` contract says of a plugin.
@@ -131,8 +135,13 @@ impl Slot {
     /// `revision` of the spec that brought the plugin keeps its instances apart from those of one
     /// of the same name that an earlier spec left out.
     fn new(run_id: &str, revision: u64, wanted: Wanted) -> Self {
+        let prefix = format!("{run_id}-{revision}-{}", wanted.name);
         Self {
-            watch: supervise::Plugin::new(format!("{run_id}-{revision}-{}", wanted.name)),
+            watch: if wanted.held {
+                supervise::Plugin::held(prefix)
+            } else {
+                supervise::Plugin::new(prefix)
+            },
             session: None,
             brain: Brain::default(),
             report: BrainReport::default(),
@@ -140,6 +149,7 @@ impl Slot {
             report_told_ns: None,
             reason: String::new(),
             halt_refused: false,
+            host_told: None,
             wanted,
         }
     }
@@ -317,6 +327,9 @@ impl Core {
     }
 
     fn end_plugin(&mut self, plugin: &str, instance: &str, grace_ms: u32) {
+        if self.detach(plugin, instance) {
+            return;
+        }
         let request = core_to_launcher::Request::EndPlugin(EndPlugin {
             plugin: plugin.to_owned(),
             instance: instance.to_owned(),
@@ -325,14 +338,18 @@ impl Core {
         self.ask(request, Vec::new());
     }
 
-    /// Runs what a new spec says: the plugins that it changed or left out are ended, and those
-    /// it wants are started.
+    /// Runs what a new spec says: the plugins that it changed or left out are ended, those it wants
+    /// are started, and the connections that it leads to another brain are handed over.
     fn apply(&mut self, spec: spec::Read) {
         let left_out: Vec<String> = self
             .plugins
-            .keys()
-            .filter(|name| !spec.plugins.iter().any(|wanted| wanted.name == **name))
-            .cloned()
+            .iter()
+            .filter(|(name, slot)| {
+                let stays =
+                    |wanted: &Wanted| wanted.name == **name && wanted.held == slot.wanted.held;
+                !spec.plugins.iter().any(stays)
+            })
+            .map(|(name, _)| name.clone())
             .collect();
         for name in left_out {
             self.give_up_on(&name, "the spec left it out");
@@ -359,6 +376,7 @@ impl Core {
                 }
             }
         }
+        self.hand_over(&spec.routes);
         self.units.set_routes(spec.routes.clone());
         self.registry.reconfigure(spec.routes, spec.kinds);
         self.registry
@@ -578,7 +596,15 @@ impl Core {
                 match from {
                     Came::Main(message) => self.plugin_said(&plugin, *message),
                     Came::Halt(message) => self.halt_socket_said(&plugin, message.message),
-                    Came::Closed => self.give_up_on(&plugin, "its socket closed"),
+                    Came::Closed => {
+                        let held = self.is_held(&plugin);
+                        let why = if held {
+                            attach::LET_GO
+                        } else {
+                            "its socket closed"
+                        };
+                        self.give_up_on(&plugin, why);
+                    }
                 }
             }
         }
@@ -600,6 +626,7 @@ impl Core {
                     let gone: Vec<(String, String)> = self
                         .plugins
                         .iter()
+                        .filter(|(_, slot)| !slot.wanted.held)
                         .filter_map(|(name, slot)| {
                             let instance = slot.watch.instance()?.to_owned();
                             Some((name.clone(), instance))
@@ -693,6 +720,9 @@ impl Core {
             Some(plugin_to_core::Message::SendAction(send)) if slot.wanted.role == Role::Brain => {
                 self.send_action(name, send);
             }
+            Some(plugin_to_core::Message::SendPiece(send)) if slot.wanted.role == Role::Brain => {
+                self.send_piece(name, send);
+            }
             Some(plugin_to_core::Message::CancelAction(cancel))
                 if slot.wanted.role == Role::Brain =>
             {
@@ -740,6 +770,7 @@ impl Core {
         };
         if let Some(reason) = refused {
             crate::log::line(format_args!("`{name}` is refused: {reason}"));
+            reason.clone_into(&mut slot.reason);
             if let Some(session) = slot.session.take() {
                 let refusal = core_to_plugin::Message::HelloRefused(HelloRefused { reason });
                 session.send(Class::Control("hello".to_owned()), to_plugin(refusal));
@@ -802,6 +833,9 @@ impl Core {
         match message {
             Some(halt_to_core::Message::HaltDone(done)) => {
                 slot.watch.halt_done(done.epoch, now);
+                if self.registry.stopped(name, done.epoch) {
+                    self.send_devices();
+                }
                 if Some(done.epoch) == self.halted {
                     self.unconfirmed_stops(name, done);
                 }
@@ -839,6 +873,7 @@ impl Core {
         for name in others {
             self.send_halt(&name);
         }
+        self.take_old_pieces_back();
         // It stays halted also when the write fails.
         let by = asking.unwrap_or("host");
         let (number, effects) = match self.write_halt(by, reason) {

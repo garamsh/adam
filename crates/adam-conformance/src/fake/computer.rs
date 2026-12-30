@@ -131,6 +131,8 @@ pub async fn run(mut session: Session, info: StartInfo, faults: Faults) -> Resul
                     computer.act(action).await?;
                 }
                 Ok(Event::Message(message)) => computer.message(message).await?,
+                // Neither of its kinds takes pieces.
+                Ok(_) => {}
                 Err(SessionError::CoreLost) => return Ok(()),
                 Err(error) => return Err(error.into()),
             },
@@ -239,7 +241,7 @@ fn end(outcome: Outcome, reason: EndReason, message: &str, detail: Vec<u8>) -> E
         reason: reason.into(),
         message: message.to_owned(),
         detail: detail.into(),
-        ended_ns: 0,
+        ..End::default()
     }
 }
 

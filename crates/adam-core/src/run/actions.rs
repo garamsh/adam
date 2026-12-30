@@ -15,9 +15,10 @@ use adam_contract::plugin::v1alpha1::{
 };
 use prost::Message;
 
+use super::outputs::Output;
 use super::{Core, to_plugin};
 use crate::devices;
-use crate::journal::actions::{Accepted, GivenUp, Known, Request, Stop};
+use crate::journal::actions::{Accepted, GivenUp, Known, Request, Sent, Stop};
 use crate::journal::{Effects, JournalError};
 use crate::key::RepeatKey;
 use crate::queue::Class;
@@ -35,6 +36,7 @@ const MOST_UNCONFIRMED: usize = 64;
 const MOST_REASON: usize = 200;
 /// Why the core lists an action by itself.
 const UNANSWERED: &str = "its connection has not said whether it still runs";
+const BEYOND: &str = "its end is not where its output can be";
 
 /// A unit whose connection has been asked about its open actions.
 struct Asking {
@@ -53,6 +55,8 @@ pub(super) struct Actions {
     away: BTreeMap<String, i64>,
     /// Where the output of a sending ends, as far as it came.
     output_to: BTreeMap<RepeatKey, u64>,
+    /// The outputs that flow and have not ended.
+    pub(super) outputs: BTreeMap<RepeatKey, Output>,
     /// The actions that nobody confirmed to have stopped, with why.
     unconfirmed: BTreeMap<RepeatKey, String>,
     more_unconfirmed: bool,
@@ -102,9 +106,20 @@ fn state_of(known: Known) -> action_state::State {
     }
 }
 
-/// Why a connection may not say this end, if it may not.
-fn wrong_end(end: &End) -> Option<&'static str> {
+/// A due stop goes with the first word that a sending runs, not with every report of it.
+fn without_a_known_stop(mut effects: Effects) -> Effects {
+    if effects.started.is_empty() && effects.inputs.is_empty() {
+        effects.stops.clear();
+    }
+    effects
+}
+
+/// Why a connection may not say this end, if it may not. `flows` says whether the action is an output
+/// that flows, where that is known.
+fn wrong_end(end: &End, flows: Option<bool>) -> Option<&'static str> {
     use EndReason as R;
+    let only_an_output =
+        end.position.is_some() || matches!(end.reason(), R::SenderGone | R::Watchdog);
     if end.outcome() == Outcome::Unspecified {
         Some("it gave an end without an outcome")
     } else if matches!(
@@ -114,6 +129,12 @@ fn wrong_end(end: &End) -> Option<&'static str> {
         Some("it gave an end with a reason that only the core gives")
     } else if end.detail.len() > MAX_DETAIL {
         Some("it gave an end with more than 9 MiB of detail")
+    } else if only_an_output && flows == Some(false) {
+        Some("it gave the end of an output to another action")
+    } else if (end.reason() == R::SenderGone && end.outcome() != Outcome::Cancelled)
+        || (end.reason() == R::Watchdog && end.outcome() != Outcome::Failed)
+    {
+        Some("it gave an end with an outcome that its reason does not have")
     } else {
         None
     }
@@ -199,6 +220,8 @@ impl Core {
             }
         };
         let connection = admitted.connection.to_owned();
+        let flows = admitted.action.piece.is_some();
+        let (unit, max_ahead) = (admitted.unit.to_owned(), admitted.max_ahead);
         let request = Request {
             brain,
             key: &key,
@@ -216,6 +239,11 @@ impl Core {
             Ok(None) => return,
             Err(error) => return self.refuse_unwritten(brain, text, &error),
         };
+        if flows {
+            let device = (send.device_number, send.epoch);
+            let output = Output::new(brain, &unit, &connection, device, sending, max_ahead);
+            self.actions.outputs.insert(key.clone(), output);
+        }
         let own = connection == devices::HOST;
         let valid_ns = i64::from(send.valid_for_ms) * 1_000_000;
         let act = Act {
@@ -266,6 +294,7 @@ impl Core {
         let Ok(key) = RepeatKey::parse(&cancel.repeat_key) else {
             return;
         };
+        self.cut_off(brain, &key);
         match self.journal.cancel(brain, &key) {
             Ok(effects) => self.deliver(effects),
             // The brain sends it again, as after its own start.
@@ -379,18 +408,16 @@ impl Core {
         self.prune_unconfirmed();
     }
 
-    /// The unit and brain of a sending that `connection` may speak of.
+    /// The sending that `connection` may speak of.
     fn spoken_of(
         &mut self,
         connection: &str,
         key: &str,
         sending: u32,
-    ) -> Option<(RepeatKey, String, String)> {
+    ) -> Option<(RepeatKey, Sent)> {
         let key = RepeatKey::parse(key).ok()?;
         match self.journal.sent(&key, sending) {
-            Ok(Some(sent)) if self.units.holds(connection, &sent.unit) => {
-                Some((key, sent.unit, sent.brain))
-            }
+            Ok(Some(sent)) if self.units.holds(connection, &sent.unit) => Some((key, sent)),
             Ok(_) => None,
             Err(error) => {
                 crate::log::line(format_args!(
@@ -399,6 +426,14 @@ impl Core {
                 None
             }
         }
+    }
+
+    /// Whether an action is an output that flows, while its device is there.
+    fn flows(&self, sent: &Sent) -> Option<bool> {
+        let action = self
+            .registry
+            .action_of(&sent.unit, &sent.device, &sent.action_type)?;
+        Some(action.piece.is_some())
     }
 
     /// Passes on what a report brought. One that the disk did not take is asked for again: the
@@ -421,11 +456,12 @@ impl Core {
     }
 
     pub(super) fn action_report(&mut self, connection: &str, report: ActionReport) {
-        let Some((key, unit, brain)) =
-            self.spoken_of(connection, &report.repeat_key, report.sending)
+        let Some((key, sent)) = self.spoken_of(connection, &report.repeat_key, report.sending)
         else {
             return;
         };
+        let flows = self.flows(&sent);
+        let Sent { unit, brain, .. } = sent;
         let now = self.now();
         let sending = report.sending;
         match report.report {
@@ -436,14 +472,7 @@ impl Core {
             Some(action_report::Report::Output(piece)) => {
                 let running = Running::default();
                 let written = self.journal.running(&unit, &key, sending, &running, now);
-                // A due stop goes with the first word that it runs, not with every piece.
-                let written = written.map(|mut effects| {
-                    if effects.started.is_empty() && effects.inputs.is_empty() {
-                        effects.stops.clear();
-                    }
-                    effects
-                });
-                if !self.reported(connection, written) {
+                if !self.reported(connection, written.map(without_a_known_stop)) {
                     return;
                 }
                 self.actions.output_to.insert(key, piece.next_offset);
@@ -461,9 +490,19 @@ impl Core {
                 }
                 self.happened(&brain, Data::ActionOutput(event));
             }
-            Some(action_report::Report::Ended(end)) => {
-                if let Some(why) = wrong_end(&end) {
+            Some(action_report::Report::Reached(reached)) => {
+                let running = Running::default();
+                let written = self.journal.running(&unit, &key, sending, &running, now);
+                if self.reported(connection, written.map(without_a_known_stop)) {
+                    self.output_reached(connection, &brain, &key, reached.position);
+                }
+            }
+            Some(action_report::Report::Ended(mut end)) => {
+                if let Some(why) = wrong_end(&end, flows) {
                     return self.give_up_on(connection, why);
+                }
+                if !self.place_end(&key, sending, &mut end) {
+                    return self.give_up_on(connection, BEYOND);
                 }
                 let written = self.journal.ended(&unit, &key, sending, &end, now);
                 if self.reported(connection, written) {
@@ -473,6 +512,7 @@ impl Core {
             Some(action_report::Report::NotStarted(_)) => {
                 let written = self.journal.not_started(&unit, &key, sending, now);
                 if self.reported(connection, written) {
+                    self.output_over(&key);
                     self.send_forget(&unit);
                 }
             }
@@ -481,22 +521,29 @@ impl Core {
     }
 
     pub(super) fn open_answer(&mut self, connection: &str, answer: OpenAnswer) {
-        let Some((key, unit, _)) = self.spoken_of(connection, &answer.repeat_key, answer.sending)
+        let Some((key, sent)) = self.spoken_of(connection, &answer.repeat_key, answer.sending)
         else {
             return;
         };
+        let flows = self.flows(&sent);
+        let unit = sent.unit;
         let now = self.now();
         let sending = answer.sending;
         let mut wrong = None;
         let written = match answer.answer {
             // An answer comes again after each start, so a right one cannot be waited for.
-            Some(open_answer::Answer::Ended(end)) => match wrong_end(&end) {
-                Some(why) => {
-                    wrong = Some(why);
-                    self.journal.unknown(&unit, &key, sending, now)
+            Some(open_answer::Answer::Ended(mut end)) => {
+                match wrong_end(&end, flows).or_else(|| {
+                    let placed = self.place_end(&key, sending, &mut end);
+                    (!placed).then_some(BEYOND)
+                }) {
+                    Some(why) => {
+                        wrong = Some(why);
+                        self.journal.unknown(&unit, &key, sending, now)
+                    }
+                    None => self.journal.ended(&unit, &key, sending, &end, now),
                 }
-                None => self.journal.ended(&unit, &key, sending, &end, now),
-            },
+            }
             Some(open_answer::Answer::Running(running)) => {
                 self.journal.running(&unit, &key, sending, &running, now)
             }
@@ -698,6 +745,7 @@ impl Core {
     /// Tells the readers of the body of an end.
     pub(super) fn action_ended(&mut self, brain: &str, key: &RepeatKey, end: &End) {
         self.actions.output_to.remove(key);
+        self.output_over(key);
         let mut end = end.clone();
         let cut = end.detail.len() > MOST_IN_EVENT;
         if cut {

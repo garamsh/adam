@@ -51,6 +51,11 @@ impl Streams {
     }
 }
 
+/// The key under which the events of one stream of a device wait for a brain.
+pub(super) fn key_of(event: &StreamEvent) -> String {
+    format!("event:{}/{}", event.device_number, event.stream)
+}
+
 impl Core {
     pub(super) fn stream_piece(&mut self, connection: &str, piece: StreamPiece) {
         let Some(mut event) = piece.event else {
@@ -71,7 +76,7 @@ impl Core {
         event.trust = self.streams.trust(connection, &named).into();
         event.arrived_ns = self.now();
         let brain = of.brain.to_owned();
-        let key = format!("event:{}/{}", event.device_number, event.stream);
+        let key = key_of(&event);
         let class = match of.delivery {
             DeliveryClass::State => {
                 let registry = &self.registry;

@@ -3,13 +3,14 @@
 // Says to clippy that the helpers here are test code too.
 #![cfg(test)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use adam_contract::command::v1alpha1::Values;
 use adam_contract::core::v1alpha1::{ActionContent, DeviceLimits, Identity, KindVersion};
 use adam_contract::kind::Package;
 use adam_contract::plugin::v1alpha1::{DeviceOffer, Reach, Refusal, RegisterUnit, UnitRefusal};
 use adam_core::devices::{Connection, Registry};
+use bytes::Bytes;
 use prost::Message;
 
 const BRAIN: &str = "llm";
@@ -256,6 +257,42 @@ fn a_registration_is_refused_for_what_is_wrong_with_it() {
     }
 }
 
+/// The kind whose `follow` takes pieces.
+const ARM: &[u8] = include_bytes!("../../../pkg/sdk/receive/testdata/arm.binpb");
+
+#[test]
+fn how_far_ahead_a_device_takes_pieces_is_said_where_its_kind_has_some_and_only_there() {
+    let arm = Package::parse(ARM).unwrap();
+    let ahead = |kind: &KindVersion, max_ahead| DeviceOffer {
+        kind: Some(kind.clone()),
+        values: Bytes::new(),
+        limits: Some(DeviceLimits {
+            max_ahead,
+            ..DeviceLimits::default()
+        }),
+        ..offer("desk")
+    };
+    for (kind, max_ahead, fits) in [
+        (&arm.version, 10, true),
+        (&arm.version, 0, false),
+        (&command(), 0, true),
+        (&command(), 10, false),
+    ] {
+        let desk = Connection {
+            brain: BRAIN.to_owned(),
+            away_limit_ms: 1000,
+            reach: None,
+        };
+        let mut kinds = Package::common().unwrap();
+        kinds.push(Package::parse(ARM).unwrap());
+        let mut registry = Registry::new(BTreeMap::from([("desk".to_owned(), desk)]), kinds);
+        let answer = registry.register("desk", unit("desk", vec![ahead(kind, max_ahead)]));
+        let refused = answer.err().map(|refused| refused.refusal);
+        let expected = (!fits).then_some(UnitRefusal::Values);
+        assert_eq!(refused, expected, "{} {max_ahead}", kind.name);
+    }
+}
+
 #[test]
 fn the_wider_reach_holds() {
     let spec = Connection {
@@ -440,4 +477,86 @@ fn what_a_connection_declares_lasting_is_told_with_the_action() {
     let plain = ready(&mut registry, "pad", "pad");
     let admitted = registry.admit("other", &content("pad.command", "start"), plain, 1, |_| 0);
     assert!(!admitted.unwrap().more_lasting);
+}
+
+/// The number, the epoch and whether it is reachable, of each device that the brain has.
+fn held(registry: &Registry, brain: &str) -> Vec<(u64, u64, bool)> {
+    let devices = registry.devices_of(brain, &[command()]).into_iter();
+    devices
+        .map(|device| (device.number, device.epoch, device.reachable))
+        .collect()
+}
+
+#[test]
+fn a_connection_that_goes_to_another_brain_keeps_its_numbers_and_waits_until_it_stopped() {
+    let mut registry = registry();
+    let desk = ready(&mut registry, "desk", "desk");
+    let pad = ready(&mut registry, "pad", "pad");
+    let to_other = Connection {
+        brain: "other".to_owned(),
+        away_limit_ms: 1000,
+        reach: None,
+    };
+    let routes = ["desk", "pad"].map(|name| (name.to_owned(), to_other.clone()));
+
+    let names = BTreeSet::from(["desk".to_owned()]);
+    let (epoch, released) = registry.hand_over(&names).unwrap();
+    assert_eq!(epoch, 2);
+    assert_eq!(released, BTreeMap::from([("desk".to_owned(), vec![desk])]));
+    registry.reconfigure(BTreeMap::from(routes), Package::common().unwrap());
+    assert_eq!(held(&registry, BRAIN), []);
+    // What stayed where it was keeps its epoch.
+    let both = [(desk, 2, false), (pad, 1, true)];
+    assert_eq!(held(&registry, "other"), both);
+    let start = content("desk.command", "start");
+    let refused = registry.admit("other", &start, desk, 2, |_| 0).unwrap_err();
+    assert_eq!(refused.refusal, Refusal::Away);
+
+    // The answer to what came before, and one of a connection that was not handed over.
+    assert!(!registry.stopped("desk", 1));
+    assert!(!registry.stopped("pad", 2));
+    assert!(registry.stopped("desk", 2));
+    assert!(!registry.stopped("desk", 2));
+    assert_eq!(held(&registry, "other")[0], (desk, 2, true));
+    assert!(registry.admit("other", &start, desk, 2, |_| 0).is_ok());
+}
+
+#[test]
+fn a_connection_that_is_lost_while_it_is_handed_over_waits_for_nothing_when_it_is_back() {
+    let mut registry = registry();
+    ready(&mut registry, "desk", "desk");
+    let names = BTreeSet::from(["desk".to_owned()]);
+    assert!(registry.hand_over(&names).is_some());
+    registry.lost("desk");
+    ready(&mut registry, "desk", "desk");
+    assert!(held(&registry, BRAIN)[0].2);
+}
+
+#[test]
+fn a_connection_without_devices_is_handed_over_with_nothing_to_stop() {
+    let mut registry = registry();
+    let names = BTreeSet::from(["desk".to_owned()]);
+    assert_eq!(registry.hand_over(&names), None);
+    ready(&mut registry, "desk", "desk");
+    assert!(held(&registry, BRAIN)[0].2);
+}
+
+#[test]
+fn what_the_host_says_goes_to_another_brain_under_the_same_number() {
+    let text = Package::common().unwrap().into_iter();
+    let text = text
+        .map(|package| package.version)
+        .find(|version| version.name.contains("/text/"))
+        .unwrap();
+    let mut registry = registry();
+    registry.set_host(Some(BRAIN));
+    let before = registry.devices_of(BRAIN, std::slice::from_ref(&text));
+    registry.set_host(Some("other"));
+    assert_eq!(
+        registry.devices_of(BRAIN, std::slice::from_ref(&text)),
+        Vec::new()
+    );
+    let after = registry.devices_of("other", &[text]);
+    assert_eq!(after[0].number, before[0].number);
+    assert_eq!(after[0].epoch, before[0].epoch + 1);
 }

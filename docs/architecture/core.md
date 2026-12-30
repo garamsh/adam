@@ -25,11 +25,11 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 
 | Class | Rule when the reader is slow | Example |
 |---|---|---|
-| stop | never queued, own channel | halt, release |
+| stop | never queued, own channel | halt, release, the cut-off of an output |
 | control | first; only the latest for each device or lease is kept, so it is bounded | lease lost, plugin gone |
-| action, result | in order per device, never dropped, sender is told to wait | click, command, its end, `ask`, `say`, `propose`, `hand over` |
-| state | latest value only | pointer position, joint angle, screen frame reference, progress of an action |
-| stream | in order, bounded, a gap is marked | sound, command output |
+| action, result | in order per device, never dropped, sender is told to wait | click, command, its end, a piece of an [output that flows](#an-output-that-flows), `ask`, `say`, `propose`, `hand over` |
+| state | latest value only | pointer position, joint angle, screen frame reference, progress of an action, how far an output got |
+| stream | in order, bounded, a gap is marked | what flows in: sound from a microphone, command output |
 | log | dropped first, counted | trace |
 
 ### Time and recording
@@ -47,7 +47,7 @@ An action has two parts.
 | content | device name, type, arguments, the observation it was decided from | never. It is what a checker sees and what is approved. The core reads only the device name and the action type |
 | envelope | run id, device number, epoch, how long it is valid, a key that makes a repeat harmless | written anew by the core when it releases an approved action |
 
-- An epoch belongs to one output: new input that cuts off speech voids the speech, not the work of a slower brain on another device.
+- An epoch is raised for all devices by a halt, for the devices of a brain that is gone, and for those that go to another brain. What was sent before and has not started does not start.
 - The answer is accepted, `held` or refused, then progress, then one end: done (with what was really applied), failed, cancelled, expired, `gone` or `uncertain`.
 - The content travels as the exact bytes the brain made, so what a checker sees and what is sent are the same.
 - **A repeat key names one action for good**, also in the folders of a computer. It begins with a prefix the core gives the brain: random, made with the brain's empty state and kept as long as that state. So a body with a new state, or a second body on the same computer, never meets a folder an older one left under the same key. The prefix is on the core's disk before a brain hears it. The one exception is a body's disk that was copied, or set back to an older state: it gives the same keys out again, and a new command can meet an old folder. Whoever does that starts the body with an empty state.
@@ -57,17 +57,23 @@ An action has two parts.
 
 ### An output that flows
 
-Speech and the moves of an arm flow out as sound flows in. An output of this kind needs five things. What these documents already give, and what they lack:
+Speech and the moves of an arm flow out as sound flows in. **Such an output is one action that takes pieces.** The [kind](devices.md#kinds) says which action types do. The action opens the output, and its repeat key names it. It passes the same checks, has the same ends and is cancelled, halted and asked for as any other action. The core and the receivers of the SDKs do so. Of Adam's kinds, `speaker` has such an action type, `play`. No route has checkers yet.
 
-| Needed | Given now | Lacking |
-|---|---|---|
-| Open | in part. "Exactly one brain holds each device at a time" ([plugins](plugins.md#brains)), the device's registration states format, rate and units, and "an epoch belongs to one output" ([actions](#actions)) | nothing starts one output and names it, so its pieces, its end and its position have nothing to refer to |
-| Send | in part. Actions go "in order per device, never dropped, sender is told to wait" ([delivery classes](#delivery-classes)) | which class a piece of output has: the table gives sound as an example of `stream` and does not say in which direction. `stream` marks a gap when the reader is slow, which would lose words of an answer made faster than it is played. How far ahead of the output a brain may send is not said |
-| End | no. "One end" ([actions](#actions)) is what the receiver answers, not what the brain says | the brain cannot say that no more comes, so a device cannot tell a finished output from a late brain, and its [limit](devices.md#limits-a-device-declares) on time without a command would fire |
-| Cut off | in part. "New input that cuts off speech voids the speech, not the work of a slower brain on another device" ([actions](#actions)), and `cancel` and `halt` ([stop](#stop)) | who raises the epoch is [open](order.md#open-questions). A kind says what halt and neutral mean, but not what a cut-off does to what the device has already taken. With which end an output answers when a new epoch voids it is not said |
-| Say how far it got | in part. "Progress", whose class is `state`, and `done` "with what was really applied" ([actions](#actions)) | the position is promised for `done` only, and the brain needs it most at a cut-off. The unit of the position is not said |
+| | Rule |
+|---|---|
+| Open | The brain sends the action. When it is lasting or not safe to repeat, it has one intent, written before it opens. Its pieces have none |
+| Send | Each piece says where it begins and where it ends, in units counted from the start of the output, such as samples or targets. It begins where the one before it ended. Pieces are of the class action: in order, never dropped. The brain may send them right behind the action |
+| How far ahead | The device [declares](devices.md#limits-a-device-declares) how many units it takes beyond the last position it reported. The brain waits there. A connection has at most 8 MiB to apply, over all its outputs: the core refuses a piece beyond that, and tells the brain when there is room for it. The device reports its position at the latest when half of that has been applied since the last report |
+| End | The last piece says that it is the last. The output ends `done` when all of it is applied. After the last piece the device's limit on time without a command does not count |
+| Cut off | The brain cancels the action. The core drops the pieces it still holds and tells the connection on the [halt](#stop) channel, and only then writes the cancel to its disk. The device drops all that it has taken and not applied. The output ends `cancelled` |
+| How far it got | Every end that the receiver reports holds the position that was applied, whatever the outcome. For an `uncertain` end the core gives the last position it was told, when it has one |
 
-A proposal that would close these is under [open questions](#open-questions).
+- **A cut-off names one output, so it raises no epoch**: it voids the speech, not the work of a slower brain, nor what the same brain sent to another device. Pieces that were still on their way belong to an action that is not open, and are dropped. When the action itself is still on its way, the connection does not start it. The brain that sent the output cuts it off, or a plugin with the right to cancel.
+- **An output does not outlive what sends it.** When the brain, the core or the link is gone, an output that is not complete is cut off. When the device passes to another brain, every output of the one before is. It ends `cancelled` with its position and a reason of its own, and is never taken up again. The brain sends what is left as a new output.
+- **A piece passes the checks of an action.** The core looks whether the action is open and its device still held in the epoch it was sent in. The route's checkers see the exact bytes of each piece; one that cannot be let through at once is refused, since a piece cannot wait for a person. The receiver checks form, ranges and unknown fields. A piece that a checker or the receiver refuses ends the output, with its position.
+- The core refuses a piece that leaves a gap, goes beyond what the device takes or comes after the last, and tells the brain where the next one has to begin. The output stays open.
+- The core reads where a piece begins and ends and whether it is the last, never what it holds.
+- The host is told that an output opened and how it ended. The pieces are no events of the body.
 
 ### Queues and limits
 
@@ -86,7 +92,7 @@ A proposal that would close these is under [open questions](#open-questions).
 
 ### Routes and checkers
 
-The body's spec says which connection's devices go to which brain, and which checkers stand between, in order. Most routes have none: a click in a [contained](#lasting-actions) computer goes straight through.
+The body's spec says which connection's devices go to which brain, by its name or by its [seat](plugins.md#seats), and which checkers stand between, in order. Most routes have none: a click in a [contained](#lasting-actions) computer goes straight through.
 
 - **No way around.** A plugin's box holds only [what the launcher put there](boxes.md#what-a-plugins-box-holds). It has no network and no path to another plugin. A brain names only a device; the core sends the action to the checker first. A checker sees the exact bytes of the content and answers with a verdict: allow, deny or ask. It cannot change them, and the core forwards the content it held. Only the host above the body changes routes, never a brain or a plugin.
 - **A checker covers a unit, unless the spec names single devices.** One computer has many hands: a rule on its pointer alone is passed by typing a command. What must hold whatever the hand is belongs at the box's [door](boxes.md), whose gateway gives no write token without a yes. A phone or a robot has no door.
@@ -129,7 +135,7 @@ Two checkers ship with Adam: **rules** (allow, deny or ask by device, action typ
 - New trusted input does not clear the mark. Only a brain started without its old state does. The mark goes along into memory entries, the state blob and proposals.
 - A brain with a door to anything but a model that brings in no outside content is always marked.
 - **The journal of actions.** The intent of an action is on the disk before the action leaves the core, unless its kind marks the action type as [safe to repeat](devices.md#kinds). Whether the unit is contained does not matter here: a command that runs twice does harm in a contained computer too.
-- A [lasting](#lasting-actions) action always has its own intent, inside a hold too. Only a continuous stream has one intent for the whole hold.
+- A [lasting](#lasting-actions) action always has its own intent, inside a hold too. An [output that flows](#an-output-that-flows) has one, and its pieces have none.
 - So a crash leaves a record of all that may have happened. This is about recovery, and is needed where nobody checks.
 - Reads and pointer moves are safe to repeat and are not journalled one by one.
 
@@ -169,7 +175,7 @@ Two checkers ship with Adam: **rules** (allow, deny or ask by device, action typ
 ### Stop
 
 - **Cancel** stops one action. It may be refused or come too late.
-- **A stop holds until it is carried out, and it is the core that sees to it.** A cancel of an open action is on the core's disk before it is sent, and a halt is written with every action that may still run. These are the open ones, and those that ended `uncertain` for want of an answer, which the core still has to [ask about](#open-actions-after-a-loss) or of which it has heard since that they run, their keys settled or not. So a halt during a long cut also stops a command that was called `uncertain` before the halt. The core sends the stop again each time the connection says of such an action that it runs, and each time the unit is reached again, until it has the end. So a stop outlives the death of the core, of the connection and of the link, a `resume`, and an end that is `uncertain` for want of an answer. When the answer is "not started", the action ends `cancelled`, if it has no end yet. The brain sends a cancel again after its own start or the core's, when an action of the stopped work still runs: it may have died before it sent the first. Sending it twice does no harm.
+- **A stop holds until it is carried out, and it is the core that sees to it.** A cancel of an open action is on the core's disk before it is sent, but for the [cut-off of an output](#an-output-that-flows), and a halt is written with every action that may still run. These are the open ones, and those that ended `uncertain` for want of an answer, which the core still has to [ask about](#open-actions-after-a-loss) or of which it has heard since that they run, their keys settled or not. So a halt during a long cut also stops a command that was called `uncertain` before the halt. The core sends the stop again each time the connection says of such an action that it runs, and each time the unit is reached again, until it has the end. So a stop outlives the death of the core, of the connection and of the link, a `resume`, and an end that is `uncertain` for want of an answer. When the answer is "not started", the action ends `cancelled`, if it has no end yet. The brain sends a cancel again after its own start or the core's, when an action of the stopped work still runs: it may have died before it sent the first. Sending it twice does no harm.
 - **Halt** stops the body: queues are emptied, every device goes neutral (keys and buttons up, command groups signalled, motors as their driver defines), and it stays halted until `resume`. The core halts at once, then writes the state to the disk, and answers the caller only after that. A core that starts and finds it stays halted, and a caller without an answer halts again.
 - **Halts are numbered**, and the number goes on after a restart. A `resume` names the halt it ends. It ends that one and those before, and is refused when a newer one is in force. So a `resume` that is sent again never ends a halt that came after it.
 - **The brain hears of the stop before it could send past it**: its input about the halt comes before the new epochs of its devices and before the word that the halt is over. A brain that starts gets its devices first, and sends nothing until all inputs kept for it have come.
@@ -186,6 +192,7 @@ A person at the computer [takes precedence](computers.md#a-person-at-the-compute
 - [ADR 0004](adr/0004-events-are-delivered-by-class-and-time-comes-from-the-body.md): delivery classes, the body's clock, sequence numbers, no recorder.
 - An `uncertain` action is not repeated, because a send or a payment could happen twice.
 - [ADR 0018](adr/0018-an-action-that-is-not-safe-to-repeat-is-written-down-before-it-is-sent.md): which actions have an intent, what the envelope of a record says, and why the core asks before it writes `uncertain`.
+- [ADR 0021](adr/0021-an-output-that-flows-is-one-action-that-takes-pieces.md): an output that flows, its limit, its cut-off and its position.
 - [ADR 0005](adr/0005-a-checker-stands-on-a-route-and-no-check-is-required-of-every-action.md): content and envelope, routes, checkers, approval, and what stays in the core.
 - [ADR 0013](adr/0013-no-approval-stands-by-default-also-for-lasting-actions.md): no approval stands by default.
 - [ADR 0003](adr/0003-one-brain-holds-a-device.md): holding, and the heartbeat of a connection.
@@ -193,12 +200,4 @@ A person at the computer [takes precedence](computers.md#a-person-at-the-compute
 
 ## Open questions
 
-- What an [output that flows](#an-output-that-flows) lacks, and whether the proposal below closes it: [step 6](order.md#the-steps), by the [trial](order.md#the-trial-before-the-contracts-settle). The proposal, not decided:
-  - One output is one long action. Its content opens it, and its repeat key names it.
-  - Its pieces are of the class action: in order, never dropped, numbered under that key. The class `stream` is narrowed to what flows in, such as sound from a microphone and command output. The device says how much more it takes, and the brain waits.
-  - The last piece says that it is the last.
-  - Every end that the receiver reports, not only `done`, says what was really applied, in a unit the kind names: samples played, or the last target reached. An `uncertain` end has no such report, so the brain has only the position of the last progress.
-  - Each piece passes the route's checkers and the receiver's check as an action does. Otherwise an output opened with a harmless action would carry anything past a checker.
-  - An output that is lasting or not safe to repeat has one intent in the journal, written before it opens, and none for each piece.
-  - The core still reads no arguments: it knows the action, the numbers of its pieces and its end.
 - What recording costs on an idle machine has not been [measured](evidence/fast-path.md#6-recording-every-event).

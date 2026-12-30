@@ -19,7 +19,7 @@ struct NewFile;
 impl Trace for NewFile {
     const KIND: &'static str = "files";
     const ACTION: &'static str = "write";
-    fn arguments(self, _: &Bench, name: &str) -> Vec<u8> {
+    fn arguments(self, _: &Bench, _: &Device, name: &str) -> Vec<u8> {
         write(name, None, "x").encode_to_vec()
     }
 }

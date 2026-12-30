@@ -90,6 +90,8 @@ pub struct Plugin {
     /// The newest Ping that was answered.
     ponged: u64,
     failures: u32,
+    /// Only [`Plugin::attached`] starts it.
+    held: bool,
     state: State,
 }
 
@@ -102,8 +104,30 @@ impl Plugin {
             pings: 0,
             ponged: 0,
             failures: 0,
+            held: false,
             state: State::Down { from_ns: i64::MIN },
         }
+    }
+
+    /// One that the host holds. It is never due to be started: the host attaches it.
+    pub fn held(prefix: impl Into<String>) -> Self {
+        Self {
+            held: true,
+            ..Self::new(prefix)
+        }
+    }
+
+    /// The host attached it, and its Hello is awaited from now on. Returns the name of this start.
+    /// The one before has to be over.
+    pub fn attached(&mut self, now_ns: i64) -> String {
+        self.starts += 1;
+        let instance = format!("{}-{}", self.prefix, self.starts);
+        self.state = State::Starting {
+            instance: instance.clone(),
+            since_ns: now_ns,
+            started: true,
+        };
+        instance
     }
 
     /// The name of the present start, while there is one.
@@ -129,7 +153,7 @@ impl Plugin {
     /// What is due now.
     pub fn tick(&mut self, now_ns: i64) -> Option<Do> {
         match &mut self.state {
-            State::Down { from_ns } if now_ns >= *from_ns => {
+            State::Down { from_ns } if !self.held && now_ns >= *from_ns => {
                 self.starts += 1;
                 let instance = format!("{}-{}", self.prefix, self.starts);
                 self.state = State::Starting {

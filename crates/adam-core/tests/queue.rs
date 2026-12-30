@@ -54,6 +54,25 @@ fn a_stream_drops_its_oldest_and_tells_the_gap_once() {
 }
 
 #[test]
+fn nothing_of_a_state_or_a_stream_goes_before_a_fence() {
+    let mut queue = Queue::default();
+    queue.put(Class::State("pointer".into()), "at 1");
+    queue.put(Class::Stream("sound".into()), "sound");
+    queue.put(Class::Ordered(1), "action");
+    queue.put(Class::Fence, "devices");
+    queue.put(Class::State("pointer".into()), "at 2");
+    queue.put(Class::Control("lease".into()), "lost");
+    queue.put(Class::Ordered(1), "next action");
+
+    assert_eq!(queue.take_back(|_, _| true), ["action", "next action"]);
+    queue.put(Class::Ordered(1), "last action");
+    let all = all(&mut queue);
+    assert_eq!(all[..2], ["lost", "devices"]);
+    assert_eq!(all.len(), 5, "{all:?}");
+    assert!(all.contains(&"at 2"), "{all:?}");
+}
+
+#[test]
 fn a_run_of_actions_does_not_hold_back_state_and_streams() {
     let mut queue = Queue::default();
     for _ in 0..100 {
@@ -94,10 +113,23 @@ fn the_actions_of_some_devices_are_taken_back() {
         queue.put(Class::Ordered(n % 2), n);
     }
 
-    let taken = queue.take_back(|device| device == 1);
+    let taken = queue.take_back(|device, _| device == 1);
 
     assert_eq!(taken, (1..1000).step_by(2).collect::<Vec<_>>());
     assert_eq!(all(&mut queue), (0..1000).step_by(2).collect::<Vec<_>>());
+}
+
+#[test]
+fn what_waits_is_taken_back_by_what_it_says() {
+    let mut queue = Queue::default();
+    for message in ["action", "piece 1", "another", "piece 2"] {
+        queue.put(Class::Ordered(1), message);
+    }
+
+    let taken = queue.take_back(|_, message| message.starts_with("piece"));
+
+    assert_eq!(taken, ["piece 1", "piece 2"]);
+    assert_eq!(all(&mut queue), ["action", "another"]);
 }
 
 #[test]
@@ -106,6 +138,7 @@ fn what_ends_a_stream_goes_after_all_that_waits_of_it() {
     queue.put(Class::Ordered(1), "action");
     queue.put(Class::Stream("key".into()), "piece 1");
     queue.put(Class::Stream("key".into()), "piece 2");
+    queue.put(Class::State("key".into()), "how far it got");
 
     queue.put_after("key", "end");
 

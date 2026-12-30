@@ -25,7 +25,7 @@ struct Touch;
 impl Trace for Touch {
     const KIND: &'static str = "command";
     const ACTION: &'static str = "start";
-    fn arguments(self, _: &Bench, name: &str) -> Vec<u8> {
+    fn arguments(self, _: &Bench, _: &Device, name: &str) -> Vec<u8> {
         script(&format!("touch {name}")).encode_to_vec()
     }
 }
@@ -523,6 +523,7 @@ async fn release(subject: Subject) -> Outcome {
     played.tell_halt(halt_to_plugin::Message::Release(Release {
         device_numbers: vec![device.number],
         epoch: 3,
+        handed_over: false,
     }));
     played.halt_done(3).await?;
     go(&bench, "a")?;

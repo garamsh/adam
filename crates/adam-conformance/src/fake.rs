@@ -13,9 +13,12 @@ pub mod brain;
 pub mod computer;
 pub mod core;
 pub mod files;
+pub(crate) mod forgetful;
 pub mod launcher;
 mod mend;
+pub mod microphone;
 pub mod model;
+pub mod speaker;
 pub mod tools;
 
 /// The rules that a fake is told to break.
@@ -72,6 +75,10 @@ pub enum FakePlugin {
     Brain,
     /// `command` and `files` on a folder.
     Computer,
+    /// `microphone`, which hears a file.
+    Microphone,
+    /// `speaker`, which is heard in a file.
+    Speaker,
     /// A tool server.
     Tools,
 }
@@ -82,6 +89,8 @@ impl FakePlugin {
         match name {
             "brain" => Some(Self::Brain),
             "computer" => Some(Self::Computer),
+            "microphone" => Some(Self::Microphone),
+            "speaker" => Some(Self::Speaker),
             "tools" => Some(Self::Tools),
             _ => None,
         }
@@ -92,14 +101,18 @@ impl FakePlugin {
         match self {
             Self::Brain => &[brain::FAULTS],
             Self::Computer => &[computer::FAULTS, files::FAULTS, mend::FAULTS],
+            Self::Microphone => &[microphone::FAULTS],
+            Self::Speaker => &[speaker::FAULTS, mend::FAULTS],
             Self::Tools => &[tools::FAULTS, mend::FAULTS],
         }
     }
 
     fn kinds(self) -> &'static [&'static str] {
         match self {
-            Self::Brain => &["text", "command", "files", "tools"],
+            Self::Brain => &["text", "command", "files", "tools", "speaker"],
             Self::Computer => &["command", "files"],
+            Self::Microphone => &["microphone"],
+            Self::Speaker => &["speaker"],
             Self::Tools => &["tools"],
         }
     }
@@ -131,7 +144,7 @@ impl FakePlugin {
             .collect();
         let role = match self {
             Self::Brain => Role::Brain,
-            Self::Computer | Self::Tools => Role::Connection,
+            _ => Role::Connection,
         };
         let hello = Hello {
             contract: CONTRACT.to_owned(),
@@ -145,6 +158,8 @@ impl FakePlugin {
         let result = match self {
             Self::Brain => brain::run(session, &info, key, &faults).await,
             Self::Computer => computer::run(session, info, faults).await,
+            Self::Microphone => microphone::run(session, &info, &faults).await,
+            Self::Speaker => speaker::run(session, &info, faults).await,
             Self::Tools => tools::run(session, &info, &faults).await,
         };
         match result {

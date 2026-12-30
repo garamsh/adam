@@ -62,6 +62,26 @@ func Main(version string, model Model) error {
 	return nil
 }
 
+// usableKinds gives the packages of the kinds that this brain can use. It is not given a device of
+// another.
+func usableKinds() (map[string]*kind.Package, error) {
+	common, err := kind.Common()
+	if err != nil {
+		return nil, fmt.Errorf("read the common kinds: %w", err)
+	}
+	usable := map[string]*kind.Package{}
+	for _, name := range []string{
+		"adam.garam.sh/text/v1alpha1", "adam.garam.sh/command/v1alpha1",
+		"adam.garam.sh/files/v1alpha1", "adam.garam.sh/tools/v1alpha1",
+	} {
+		if common[name] == nil {
+			return nil, fmt.Errorf("this build lacks the kind %s", name)
+		}
+		usable[name] = common[name]
+	}
+	return usable, nil
+}
+
 // Run says hello to the core and runs the brain until the core is lost or ctx ends.
 func Run(ctx context.Context, in *plugin.Inherited, version string, model Model) error {
 	if in.Key == nil {
@@ -75,9 +95,9 @@ func Run(ctx context.Context, in *plugin.Inherited, version string, model Model)
 	if err != nil {
 		return err
 	}
-	kinds, err := kind.Common()
+	kinds, err := usableKinds()
 	if err != nil {
-		return fmt.Errorf("read the common kinds: %w", err)
+		return err
 	}
 	// Waiting for the core's welcome does not look at ctx: the closed socket ends it.
 	stop := context.AfterFunc(ctx, func() { _ = in.Main.Close() })

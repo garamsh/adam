@@ -1,6 +1,7 @@
 //! Where the server of the Body contract meets the core: what the server asks the core's task to do,
 //! and how it reads the events. The server never touches the journal.
 
+use std::os::fd::OwnedFd;
 use std::sync::Arc;
 
 use adam_contract::body::v1alpha1::{CancelRequest, Event, HaltState, SayRequest, Status};
@@ -25,6 +26,15 @@ pub enum Failed {
     /// The core cannot answer now: UNAVAILABLE. The caller sends the same call again.
     #[error("{0}")]
     Unavailable(String),
+}
+
+/// The host's ends of the two sockets of an attachment. The host lets go of it by closing one.
+#[derive(Debug)]
+pub struct Attached {
+    pub main: OwnedFd,
+    pub halt: OwnedFd,
+    /// Why the core ended it, and empty until it did. Without a word the core is stopping.
+    pub ended: watch::Receiver<String>,
 }
 
 /// Where the core's task puts its answer.
@@ -56,6 +66,11 @@ pub enum Call {
         spec: Bytes,
         replaces: u64,
         answer: Answer<u64>,
+    },
+    /// Begins a session with a connection that the host holds, in place of the one before.
+    Attach {
+        connection: String,
+        answer: Answer<Attached>,
     },
 }
 

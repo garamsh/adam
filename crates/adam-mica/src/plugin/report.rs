@@ -18,7 +18,7 @@ pub(super) fn end(outcome: Outcome, reason: EndReason, message: &str, detail: Ve
         reason: reason.into(),
         message: clip(message),
         detail: detail.into(),
-        ended_ns: 0,
+        ..End::default()
     }
 }
 

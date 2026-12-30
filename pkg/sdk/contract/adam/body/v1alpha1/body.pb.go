@@ -21,7 +21,7 @@
 // is room; Halt and Cancel never answer it, since the core has set room aside for them.
 // PERMISSION_DENIED names the right that is missing. UNAVAILABLE: the core is starting, which for
 // Say and Cancel it still is while it has no spec, or too many calls wait for it or too many read the
-// events.
+// events. ABORTED: the core ended an attached device's calls, and the message says why.
 //
 // Limits. The core holds 256 connections and, of those, 64 event streams. One connection more closes
 // the oldest that no call is on. At most 64 calls wait for the core; Halt is none of them.
@@ -2391,6 +2391,324 @@ func (*Grant_CertificateName) isGrant_Caller() {}
 
 func (*Grant_TokenDigest) isGrant_Caller() {}
 
+// The first message of an Attach and of its AttachHalts.
+type Attachment struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name of the connection (HostConnection.name).
+	Connection string `protobuf:"bytes,1,opt,name=connection,proto3" json:"connection,omitempty"`
+	// Names this attachment, the same in both calls and never used before: 16 to 64 random characters
+	// of the host.
+	Attachment    string `protobuf:"bytes,2,opt,name=attachment,proto3" json:"attachment,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Attachment) Reset() {
+	*x = Attachment{}
+	mi := &file_adam_body_v1alpha1_body_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Attachment) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Attachment) ProtoMessage() {}
+
+func (x *Attachment) ProtoReflect() protoreflect.Message {
+	mi := &file_adam_body_v1alpha1_body_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Attachment.ProtoReflect.Descriptor instead.
+func (*Attachment) Descriptor() ([]byte, []int) {
+	return file_adam_body_v1alpha1_body_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *Attachment) GetConnection() string {
+	if x != nil {
+		return x.Connection
+	}
+	return ""
+}
+
+func (x *Attachment) GetAttachment() string {
+	if x != nil {
+		return x.Attachment
+	}
+	return ""
+}
+
+// What the host sends.
+type AttachRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Message:
+	//
+	//	*AttachRequest_Open
+	//	*AttachRequest_FromConnection
+	Message       isAttachRequest_Message `protobuf_oneof:"message"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AttachRequest) Reset() {
+	*x = AttachRequest{}
+	mi := &file_adam_body_v1alpha1_body_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AttachRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AttachRequest) ProtoMessage() {}
+
+func (x *AttachRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_adam_body_v1alpha1_body_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AttachRequest.ProtoReflect.Descriptor instead.
+func (*AttachRequest) Descriptor() ([]byte, []int) {
+	return file_adam_body_v1alpha1_body_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *AttachRequest) GetMessage() isAttachRequest_Message {
+	if x != nil {
+		return x.Message
+	}
+	return nil
+}
+
+func (x *AttachRequest) GetOpen() *Attachment {
+	if x != nil {
+		if x, ok := x.Message.(*AttachRequest_Open); ok {
+			return x.Open
+		}
+	}
+	return nil
+}
+
+func (x *AttachRequest) GetFromConnection() *v1alpha12.PluginToCore {
+	if x != nil {
+		if x, ok := x.Message.(*AttachRequest_FromConnection); ok {
+			return x.FromConnection
+		}
+	}
+	return nil
+}
+
+type isAttachRequest_Message interface {
+	isAttachRequest_Message()
+}
+
+type AttachRequest_Open struct {
+	// First, and only then.
+	Open *Attachment `protobuf:"bytes,1,opt,name=open,proto3,oneof"`
+}
+
+type AttachRequest_FromConnection struct {
+	// What a connection sends on its main socket.
+	FromConnection *v1alpha12.PluginToCore `protobuf:"bytes,2,opt,name=from_connection,json=fromConnection,proto3,oneof"`
+}
+
+func (*AttachRequest_Open) isAttachRequest_Message() {}
+
+func (*AttachRequest_FromConnection) isAttachRequest_Message() {}
+
+// What the core sends.
+type AttachResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What a connection gets on its main socket.
+	ToConnection  *v1alpha12.CoreToPlugin `protobuf:"bytes,1,opt,name=to_connection,json=toConnection,proto3" json:"to_connection,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AttachResponse) Reset() {
+	*x = AttachResponse{}
+	mi := &file_adam_body_v1alpha1_body_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AttachResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AttachResponse) ProtoMessage() {}
+
+func (x *AttachResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_adam_body_v1alpha1_body_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AttachResponse.ProtoReflect.Descriptor instead.
+func (*AttachResponse) Descriptor() ([]byte, []int) {
+	return file_adam_body_v1alpha1_body_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *AttachResponse) GetToConnection() *v1alpha12.CoreToPlugin {
+	if x != nil {
+		return x.ToConnection
+	}
+	return nil
+}
+
+// What the host sends.
+type AttachHaltsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Message:
+	//
+	//	*AttachHaltsRequest_Open
+	//	*AttachHaltsRequest_FromConnection
+	Message       isAttachHaltsRequest_Message `protobuf_oneof:"message"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AttachHaltsRequest) Reset() {
+	*x = AttachHaltsRequest{}
+	mi := &file_adam_body_v1alpha1_body_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AttachHaltsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AttachHaltsRequest) ProtoMessage() {}
+
+func (x *AttachHaltsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_adam_body_v1alpha1_body_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AttachHaltsRequest.ProtoReflect.Descriptor instead.
+func (*AttachHaltsRequest) Descriptor() ([]byte, []int) {
+	return file_adam_body_v1alpha1_body_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *AttachHaltsRequest) GetMessage() isAttachHaltsRequest_Message {
+	if x != nil {
+		return x.Message
+	}
+	return nil
+}
+
+func (x *AttachHaltsRequest) GetOpen() *Attachment {
+	if x != nil {
+		if x, ok := x.Message.(*AttachHaltsRequest_Open); ok {
+			return x.Open
+		}
+	}
+	return nil
+}
+
+func (x *AttachHaltsRequest) GetFromConnection() *v1alpha12.HaltToCore {
+	if x != nil {
+		if x, ok := x.Message.(*AttachHaltsRequest_FromConnection); ok {
+			return x.FromConnection
+		}
+	}
+	return nil
+}
+
+type isAttachHaltsRequest_Message interface {
+	isAttachHaltsRequest_Message()
+}
+
+type AttachHaltsRequest_Open struct {
+	// First, and only then.
+	Open *Attachment `protobuf:"bytes,1,opt,name=open,proto3,oneof"`
+}
+
+type AttachHaltsRequest_FromConnection struct {
+	// What a connection sends on its halt socket.
+	FromConnection *v1alpha12.HaltToCore `protobuf:"bytes,2,opt,name=from_connection,json=fromConnection,proto3,oneof"`
+}
+
+func (*AttachHaltsRequest_Open) isAttachHaltsRequest_Message() {}
+
+func (*AttachHaltsRequest_FromConnection) isAttachHaltsRequest_Message() {}
+
+// What the core sends.
+type AttachHaltsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What a connection gets on its halt socket.
+	ToConnection  *v1alpha12.HaltToPlugin `protobuf:"bytes,1,opt,name=to_connection,json=toConnection,proto3" json:"to_connection,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AttachHaltsResponse) Reset() {
+	*x = AttachHaltsResponse{}
+	mi := &file_adam_body_v1alpha1_body_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AttachHaltsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AttachHaltsResponse) ProtoMessage() {}
+
+func (x *AttachHaltsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_adam_body_v1alpha1_body_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AttachHaltsResponse.ProtoReflect.Descriptor instead.
+func (*AttachHaltsResponse) Descriptor() ([]byte, []int) {
+	return file_adam_body_v1alpha1_body_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *AttachHaltsResponse) GetToConnection() *v1alpha12.HaltToPlugin {
+	if x != nil {
+		return x.ToConnection
+	}
+	return nil
+}
+
 var File_adam_body_v1alpha1_body_proto protoreflect.FileDescriptor
 
 const file_adam_body_v1alpha1_body_proto_rawDesc = "" +
@@ -2542,14 +2860,34 @@ const file_adam_body_v1alpha1_body_proto_rawDesc = "" +
 	"\x10certificate_name\x18\x01 \x01(\tH\x00R\x0fcertificateName\x12#\n" +
 	"\ftoken_digest\x18\x02 \x01(\fH\x00R\vtokenDigest\x121\n" +
 	"\x06rights\x18\x03 \x03(\x0e2\x19.adam.body.v1alpha1.RightR\x06rightsB\b\n" +
-	"\x06caller*d\n" +
+	"\x06caller\"L\n" +
+	"\n" +
+	"Attachment\x12\x1e\n" +
+	"\n" +
+	"connection\x18\x01 \x01(\tR\n" +
+	"connection\x12\x1e\n" +
+	"\n" +
+	"attachment\x18\x02 \x01(\tR\n" +
+	"attachment\"\x9f\x01\n" +
+	"\rAttachRequest\x124\n" +
+	"\x04open\x18\x01 \x01(\v2\x1e.adam.body.v1alpha1.AttachmentH\x00R\x04open\x12M\n" +
+	"\x0ffrom_connection\x18\x02 \x01(\v2\".adam.plugin.v1alpha1.PluginToCoreH\x00R\x0efromConnectionB\t\n" +
+	"\amessage\"Y\n" +
+	"\x0eAttachResponse\x12G\n" +
+	"\rto_connection\x18\x01 \x01(\v2\".adam.plugin.v1alpha1.CoreToPluginR\ftoConnection\"\xa2\x01\n" +
+	"\x12AttachHaltsRequest\x124\n" +
+	"\x04open\x18\x01 \x01(\v2\x1e.adam.body.v1alpha1.AttachmentH\x00R\x04open\x12K\n" +
+	"\x0ffrom_connection\x18\x02 \x01(\v2 .adam.plugin.v1alpha1.HaltToCoreH\x00R\x0efromConnectionB\t\n" +
+	"\amessage\"^\n" +
+	"\x13AttachHaltsResponse\x12G\n" +
+	"\rto_connection\x18\x01 \x01(\v2\".adam.plugin.v1alpha1.HaltToPluginR\ftoConnection*d\n" +
 	"\x05Right\x12\x15\n" +
 	"\x11RIGHT_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
 	"RIGHT_READ\x10\x01\x12\r\n" +
 	"\tRIGHT_SAY\x10\x02\x12\x13\n" +
 	"\x0fRIGHT_CONFIGURE\x10\x03\x12\x10\n" +
-	"\fRIGHT_RESUME\x10\x042\xa9\x05\n" +
+	"\fRIGHT_RESUME\x10\x042\xe2\x06\n" +
 	"\vBodyService\x12R\n" +
 	"\aGetInfo\x12\".adam.body.v1alpha1.GetInfoRequest\x1a#.adam.body.v1alpha1.GetInfoResponse\x12X\n" +
 	"\tConfigure\x12$.adam.body.v1alpha1.ConfigureRequest\x1a%.adam.body.v1alpha1.ConfigureResponse\x12F\n" +
@@ -2559,7 +2897,9 @@ const file_adam_body_v1alpha1_body_proto_rawDesc = "" +
 	"\x06Resume\x12!.adam.body.v1alpha1.ResumeRequest\x1a\".adam.body.v1alpha1.ResumeResponse\x12]\n" +
 	"\n" +
 	"ReadEvents\x12%.adam.body.v1alpha1.ReadEventsRequest\x1a&.adam.body.v1alpha1.ReadEventsResponse0\x01\x12X\n" +
-	"\tGetStatus\x12$.adam.body.v1alpha1.GetStatusRequest\x1a%.adam.body.v1alpha1.GetStatusResponseB\xd7\x01\n" +
+	"\tGetStatus\x12$.adam.body.v1alpha1.GetStatusRequest\x1a%.adam.body.v1alpha1.GetStatusResponse\x12S\n" +
+	"\x06Attach\x12!.adam.body.v1alpha1.AttachRequest\x1a\".adam.body.v1alpha1.AttachResponse(\x010\x01\x12b\n" +
+	"\vAttachHalts\x12&.adam.body.v1alpha1.AttachHaltsRequest\x1a'.adam.body.v1alpha1.AttachHaltsResponse(\x010\x01B\xd7\x01\n" +
 	"\x16com.adam.body.v1alpha1B\tBodyProtoP\x01ZHgithub.com/garamsh/adam/pkg/sdk/contract/adam/body/v1alpha1;bodyv1alpha1\xa2\x02\x03ABX\xaa\x02\x12Adam.Body.V1alpha1\xca\x02\x12Adam\\Body\\V1alpha1\xe2\x02\x1eAdam\\Body\\V1alpha1\\GPBMetadata\xea\x02\x14Adam::Body::V1alpha1b\x06proto3"
 
 var (
@@ -2575,7 +2915,7 @@ func file_adam_body_v1alpha1_body_proto_rawDescGZIP() []byte {
 }
 
 var file_adam_body_v1alpha1_body_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_adam_body_v1alpha1_body_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
+var file_adam_body_v1alpha1_body_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
 var file_adam_body_v1alpha1_body_proto_goTypes = []any{
 	(Right)(0),                       // 0: adam.body.v1alpha1.Right
 	(*GetInfoRequest)(nil),           // 1: adam.body.v1alpha1.GetInfoRequest
@@ -2611,30 +2951,39 @@ var file_adam_body_v1alpha1_body_proto_goTypes = []any{
 	(*Status)(nil),                   // 31: adam.body.v1alpha1.Status
 	(*Grants)(nil),                   // 32: adam.body.v1alpha1.Grants
 	(*Grant)(nil),                    // 33: adam.body.v1alpha1.Grant
-	(*v1alpha1.KindVersion)(nil),     // 34: adam.core.v1alpha1.KindVersion
-	(*v1alpha11.Heard)(nil),          // 35: adam.text.v1alpha1.Heard
-	(*timestamppb.Timestamp)(nil),    // 36: google.protobuf.Timestamp
-	(*v1alpha1.StreamEvent)(nil),     // 37: adam.core.v1alpha1.StreamEvent
-	(*v1alpha12.Input)(nil),          // 38: adam.plugin.v1alpha1.Input
-	(*v1alpha11.Say)(nil),            // 39: adam.text.v1alpha1.Say
-	(*v1alpha1.ActionContent)(nil),   // 40: adam.core.v1alpha1.ActionContent
-	(*v1alpha12.OutputPiece)(nil),    // 41: adam.plugin.v1alpha1.OutputPiece
-	(*v1alpha1.End)(nil),             // 42: adam.core.v1alpha1.End
-	(*v1alpha12.LateAnswer)(nil),     // 43: adam.plugin.v1alpha1.LateAnswer
-	(v1alpha1.BrainActivity)(0),      // 44: adam.core.v1alpha1.BrainActivity
-	(*v1alpha1.ModelUse)(nil),        // 45: adam.core.v1alpha1.ModelUse
-	(*v1alpha1.ProcessEnd)(nil),      // 46: adam.core.v1alpha1.ProcessEnd
-	(*v1alpha1.Device)(nil),          // 47: adam.core.v1alpha1.Device
-	(*v1alpha1.UnconfirmedStop)(nil), // 48: adam.core.v1alpha1.UnconfirmedStop
+	(*Attachment)(nil),               // 34: adam.body.v1alpha1.Attachment
+	(*AttachRequest)(nil),            // 35: adam.body.v1alpha1.AttachRequest
+	(*AttachResponse)(nil),           // 36: adam.body.v1alpha1.AttachResponse
+	(*AttachHaltsRequest)(nil),       // 37: adam.body.v1alpha1.AttachHaltsRequest
+	(*AttachHaltsResponse)(nil),      // 38: adam.body.v1alpha1.AttachHaltsResponse
+	(*v1alpha1.KindVersion)(nil),     // 39: adam.core.v1alpha1.KindVersion
+	(*v1alpha11.Heard)(nil),          // 40: adam.text.v1alpha1.Heard
+	(*timestamppb.Timestamp)(nil),    // 41: google.protobuf.Timestamp
+	(*v1alpha1.StreamEvent)(nil),     // 42: adam.core.v1alpha1.StreamEvent
+	(*v1alpha12.Input)(nil),          // 43: adam.plugin.v1alpha1.Input
+	(*v1alpha11.Say)(nil),            // 44: adam.text.v1alpha1.Say
+	(*v1alpha1.ActionContent)(nil),   // 45: adam.core.v1alpha1.ActionContent
+	(*v1alpha12.OutputPiece)(nil),    // 46: adam.plugin.v1alpha1.OutputPiece
+	(*v1alpha1.End)(nil),             // 47: adam.core.v1alpha1.End
+	(*v1alpha12.LateAnswer)(nil),     // 48: adam.plugin.v1alpha1.LateAnswer
+	(v1alpha1.BrainActivity)(0),      // 49: adam.core.v1alpha1.BrainActivity
+	(*v1alpha1.ModelUse)(nil),        // 50: adam.core.v1alpha1.ModelUse
+	(*v1alpha1.ProcessEnd)(nil),      // 51: adam.core.v1alpha1.ProcessEnd
+	(*v1alpha1.Device)(nil),          // 52: adam.core.v1alpha1.Device
+	(*v1alpha1.UnconfirmedStop)(nil), // 53: adam.core.v1alpha1.UnconfirmedStop
+	(*v1alpha12.PluginToCore)(nil),   // 54: adam.plugin.v1alpha1.PluginToCore
+	(*v1alpha12.CoreToPlugin)(nil),   // 55: adam.plugin.v1alpha1.CoreToPlugin
+	(*v1alpha12.HaltToCore)(nil),     // 56: adam.plugin.v1alpha1.HaltToCore
+	(*v1alpha12.HaltToPlugin)(nil),   // 57: adam.plugin.v1alpha1.HaltToPlugin
 }
 var file_adam_body_v1alpha1_body_proto_depIdxs = []int32{
-	34, // 0: adam.body.v1alpha1.GetInfoResponse.kinds:type_name -> adam.core.v1alpha1.KindVersion
-	35, // 1: adam.body.v1alpha1.SayRequest.heard:type_name -> adam.text.v1alpha1.Heard
+	39, // 0: adam.body.v1alpha1.GetInfoResponse.kinds:type_name -> adam.core.v1alpha1.KindVersion
+	40, // 1: adam.body.v1alpha1.SayRequest.heard:type_name -> adam.text.v1alpha1.Heard
 	27, // 2: adam.body.v1alpha1.ResumeResponse.halt:type_name -> adam.body.v1alpha1.HaltState
 	16, // 3: adam.body.v1alpha1.ReadEventsResponse.event:type_name -> adam.body.v1alpha1.Event
 	15, // 4: adam.body.v1alpha1.ReadEventsResponse.expired:type_name -> adam.body.v1alpha1.Expired
 	31, // 5: adam.body.v1alpha1.Expired.status:type_name -> adam.body.v1alpha1.Status
-	36, // 6: adam.body.v1alpha1.Event.time:type_name -> google.protobuf.Timestamp
+	41, // 6: adam.body.v1alpha1.Event.time:type_name -> google.protobuf.Timestamp
 	17, // 7: adam.body.v1alpha1.Event.input:type_name -> adam.body.v1alpha1.InputTaken
 	18, // 8: adam.body.v1alpha1.Event.said:type_name -> adam.body.v1alpha1.Said
 	19, // 9: adam.body.v1alpha1.Event.action_sent:type_name -> adam.body.v1alpha1.ActionSent
@@ -2647,18 +2996,18 @@ var file_adam_body_v1alpha1_body_proto_depIdxs = []int32{
 	26, // 16: adam.body.v1alpha1.Event.unit:type_name -> adam.body.v1alpha1.UnitState
 	27, // 17: adam.body.v1alpha1.Event.halt:type_name -> adam.body.v1alpha1.HaltState
 	28, // 18: adam.body.v1alpha1.Event.spec:type_name -> adam.body.v1alpha1.SpecChanged
-	37, // 19: adam.body.v1alpha1.Event.stream:type_name -> adam.core.v1alpha1.StreamEvent
-	38, // 20: adam.body.v1alpha1.InputTaken.input:type_name -> adam.plugin.v1alpha1.Input
-	39, // 21: adam.body.v1alpha1.Said.say:type_name -> adam.text.v1alpha1.Say
-	40, // 22: adam.body.v1alpha1.ActionSent.content:type_name -> adam.core.v1alpha1.ActionContent
-	41, // 23: adam.body.v1alpha1.ActionPiece.piece:type_name -> adam.plugin.v1alpha1.OutputPiece
-	42, // 24: adam.body.v1alpha1.ActionEnded.end:type_name -> adam.core.v1alpha1.End
-	43, // 25: adam.body.v1alpha1.ActionLearned.answer:type_name -> adam.plugin.v1alpha1.LateAnswer
-	44, // 26: adam.body.v1alpha1.BrainState.activity:type_name -> adam.core.v1alpha1.BrainActivity
-	45, // 27: adam.body.v1alpha1.ModelUsed.use:type_name -> adam.core.v1alpha1.ModelUse
-	46, // 28: adam.body.v1alpha1.PluginState.end:type_name -> adam.core.v1alpha1.ProcessEnd
-	47, // 29: adam.body.v1alpha1.UnitState.devices:type_name -> adam.core.v1alpha1.Device
-	48, // 30: adam.body.v1alpha1.HaltState.unconfirmed:type_name -> adam.core.v1alpha1.UnconfirmedStop
+	42, // 19: adam.body.v1alpha1.Event.stream:type_name -> adam.core.v1alpha1.StreamEvent
+	43, // 20: adam.body.v1alpha1.InputTaken.input:type_name -> adam.plugin.v1alpha1.Input
+	44, // 21: adam.body.v1alpha1.Said.say:type_name -> adam.text.v1alpha1.Say
+	45, // 22: adam.body.v1alpha1.ActionSent.content:type_name -> adam.core.v1alpha1.ActionContent
+	46, // 23: adam.body.v1alpha1.ActionPiece.piece:type_name -> adam.plugin.v1alpha1.OutputPiece
+	47, // 24: adam.body.v1alpha1.ActionEnded.end:type_name -> adam.core.v1alpha1.End
+	48, // 25: adam.body.v1alpha1.ActionLearned.answer:type_name -> adam.plugin.v1alpha1.LateAnswer
+	49, // 26: adam.body.v1alpha1.BrainState.activity:type_name -> adam.core.v1alpha1.BrainActivity
+	50, // 27: adam.body.v1alpha1.ModelUsed.use:type_name -> adam.core.v1alpha1.ModelUse
+	51, // 28: adam.body.v1alpha1.PluginState.end:type_name -> adam.core.v1alpha1.ProcessEnd
+	52, // 29: adam.body.v1alpha1.UnitState.devices:type_name -> adam.core.v1alpha1.Device
+	53, // 30: adam.body.v1alpha1.HaltState.unconfirmed:type_name -> adam.core.v1alpha1.UnconfirmedStop
 	31, // 31: adam.body.v1alpha1.GetStatusResponse.status:type_name -> adam.body.v1alpha1.Status
 	27, // 32: adam.body.v1alpha1.Status.halt:type_name -> adam.body.v1alpha1.HaltState
 	23, // 33: adam.body.v1alpha1.Status.brains:type_name -> adam.body.v1alpha1.BrainState
@@ -2666,27 +3015,37 @@ var file_adam_body_v1alpha1_body_proto_depIdxs = []int32{
 	26, // 35: adam.body.v1alpha1.Status.units:type_name -> adam.body.v1alpha1.UnitState
 	33, // 36: adam.body.v1alpha1.Grants.grants:type_name -> adam.body.v1alpha1.Grant
 	0,  // 37: adam.body.v1alpha1.Grant.rights:type_name -> adam.body.v1alpha1.Right
-	1,  // 38: adam.body.v1alpha1.BodyService.GetInfo:input_type -> adam.body.v1alpha1.GetInfoRequest
-	3,  // 39: adam.body.v1alpha1.BodyService.Configure:input_type -> adam.body.v1alpha1.ConfigureRequest
-	5,  // 40: adam.body.v1alpha1.BodyService.Say:input_type -> adam.body.v1alpha1.SayRequest
-	7,  // 41: adam.body.v1alpha1.BodyService.Cancel:input_type -> adam.body.v1alpha1.CancelRequest
-	9,  // 42: adam.body.v1alpha1.BodyService.Halt:input_type -> adam.body.v1alpha1.HaltRequest
-	11, // 43: adam.body.v1alpha1.BodyService.Resume:input_type -> adam.body.v1alpha1.ResumeRequest
-	13, // 44: adam.body.v1alpha1.BodyService.ReadEvents:input_type -> adam.body.v1alpha1.ReadEventsRequest
-	29, // 45: adam.body.v1alpha1.BodyService.GetStatus:input_type -> adam.body.v1alpha1.GetStatusRequest
-	2,  // 46: adam.body.v1alpha1.BodyService.GetInfo:output_type -> adam.body.v1alpha1.GetInfoResponse
-	4,  // 47: adam.body.v1alpha1.BodyService.Configure:output_type -> adam.body.v1alpha1.ConfigureResponse
-	6,  // 48: adam.body.v1alpha1.BodyService.Say:output_type -> adam.body.v1alpha1.SayResponse
-	8,  // 49: adam.body.v1alpha1.BodyService.Cancel:output_type -> adam.body.v1alpha1.CancelResponse
-	10, // 50: adam.body.v1alpha1.BodyService.Halt:output_type -> adam.body.v1alpha1.HaltResponse
-	12, // 51: adam.body.v1alpha1.BodyService.Resume:output_type -> adam.body.v1alpha1.ResumeResponse
-	14, // 52: adam.body.v1alpha1.BodyService.ReadEvents:output_type -> adam.body.v1alpha1.ReadEventsResponse
-	30, // 53: adam.body.v1alpha1.BodyService.GetStatus:output_type -> adam.body.v1alpha1.GetStatusResponse
-	46, // [46:54] is the sub-list for method output_type
-	38, // [38:46] is the sub-list for method input_type
-	38, // [38:38] is the sub-list for extension type_name
-	38, // [38:38] is the sub-list for extension extendee
-	0,  // [0:38] is the sub-list for field type_name
+	34, // 38: adam.body.v1alpha1.AttachRequest.open:type_name -> adam.body.v1alpha1.Attachment
+	54, // 39: adam.body.v1alpha1.AttachRequest.from_connection:type_name -> adam.plugin.v1alpha1.PluginToCore
+	55, // 40: adam.body.v1alpha1.AttachResponse.to_connection:type_name -> adam.plugin.v1alpha1.CoreToPlugin
+	34, // 41: adam.body.v1alpha1.AttachHaltsRequest.open:type_name -> adam.body.v1alpha1.Attachment
+	56, // 42: adam.body.v1alpha1.AttachHaltsRequest.from_connection:type_name -> adam.plugin.v1alpha1.HaltToCore
+	57, // 43: adam.body.v1alpha1.AttachHaltsResponse.to_connection:type_name -> adam.plugin.v1alpha1.HaltToPlugin
+	1,  // 44: adam.body.v1alpha1.BodyService.GetInfo:input_type -> adam.body.v1alpha1.GetInfoRequest
+	3,  // 45: adam.body.v1alpha1.BodyService.Configure:input_type -> adam.body.v1alpha1.ConfigureRequest
+	5,  // 46: adam.body.v1alpha1.BodyService.Say:input_type -> adam.body.v1alpha1.SayRequest
+	7,  // 47: adam.body.v1alpha1.BodyService.Cancel:input_type -> adam.body.v1alpha1.CancelRequest
+	9,  // 48: adam.body.v1alpha1.BodyService.Halt:input_type -> adam.body.v1alpha1.HaltRequest
+	11, // 49: adam.body.v1alpha1.BodyService.Resume:input_type -> adam.body.v1alpha1.ResumeRequest
+	13, // 50: adam.body.v1alpha1.BodyService.ReadEvents:input_type -> adam.body.v1alpha1.ReadEventsRequest
+	29, // 51: adam.body.v1alpha1.BodyService.GetStatus:input_type -> adam.body.v1alpha1.GetStatusRequest
+	35, // 52: adam.body.v1alpha1.BodyService.Attach:input_type -> adam.body.v1alpha1.AttachRequest
+	37, // 53: adam.body.v1alpha1.BodyService.AttachHalts:input_type -> adam.body.v1alpha1.AttachHaltsRequest
+	2,  // 54: adam.body.v1alpha1.BodyService.GetInfo:output_type -> adam.body.v1alpha1.GetInfoResponse
+	4,  // 55: adam.body.v1alpha1.BodyService.Configure:output_type -> adam.body.v1alpha1.ConfigureResponse
+	6,  // 56: adam.body.v1alpha1.BodyService.Say:output_type -> adam.body.v1alpha1.SayResponse
+	8,  // 57: adam.body.v1alpha1.BodyService.Cancel:output_type -> adam.body.v1alpha1.CancelResponse
+	10, // 58: adam.body.v1alpha1.BodyService.Halt:output_type -> adam.body.v1alpha1.HaltResponse
+	12, // 59: adam.body.v1alpha1.BodyService.Resume:output_type -> adam.body.v1alpha1.ResumeResponse
+	14, // 60: adam.body.v1alpha1.BodyService.ReadEvents:output_type -> adam.body.v1alpha1.ReadEventsResponse
+	30, // 61: adam.body.v1alpha1.BodyService.GetStatus:output_type -> adam.body.v1alpha1.GetStatusResponse
+	36, // 62: adam.body.v1alpha1.BodyService.Attach:output_type -> adam.body.v1alpha1.AttachResponse
+	38, // 63: adam.body.v1alpha1.BodyService.AttachHalts:output_type -> adam.body.v1alpha1.AttachHaltsResponse
+	54, // [54:64] is the sub-list for method output_type
+	44, // [44:54] is the sub-list for method input_type
+	44, // [44:44] is the sub-list for extension type_name
+	44, // [44:44] is the sub-list for extension extendee
+	0,  // [0:44] is the sub-list for field type_name
 }
 
 func init() { file_adam_body_v1alpha1_body_proto_init() }
@@ -2717,13 +3076,21 @@ func file_adam_body_v1alpha1_body_proto_init() {
 		(*Grant_CertificateName)(nil),
 		(*Grant_TokenDigest)(nil),
 	}
+	file_adam_body_v1alpha1_body_proto_msgTypes[34].OneofWrappers = []any{
+		(*AttachRequest_Open)(nil),
+		(*AttachRequest_FromConnection)(nil),
+	}
+	file_adam_body_v1alpha1_body_proto_msgTypes[36].OneofWrappers = []any{
+		(*AttachHaltsRequest_Open)(nil),
+		(*AttachHaltsRequest_FromConnection)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_body_v1alpha1_body_proto_rawDesc), len(file_adam_body_v1alpha1_body_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   33,
+			NumMessages:   38,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
