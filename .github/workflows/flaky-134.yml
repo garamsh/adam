@@ -9,13 +9,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        code: [before, after]
+        what: [stops1, stops2, stops3, secret, command1, command2]
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -25,18 +27,27 @@ jobs:
       - uses: ./.github/actions/boxes
       - uses: ./.github/actions/authority
       - run: make build-conformance fetch-sluice
-      - name: Run it many times under load
+      - name: The code before the fix
+        if: matrix.code == 'before'
+        run: git checkout 67cb5e6983c228a8d7cbcede36d2699cf704352c -- internal cmd
+      - name: Run it many times
+        env:
+          WHAT: ${{ matrix.what }}
         run: |
           export ADAM_SLUICE="$PWD/target/sluice/sluice"
-          cd tests/bot
-          go test -c -o /tmp/bot.test .
+          parallel=1
+          case "$WHAT" in
+          stops*) cd tests/bot; go test -c -o /tmp/t .; run='ZZManyStops'; count=1 ;;
+          command*) cd tests/bot; go test -c -o /tmp/t .; run='ACommandThatRunsGoesOnOverAStop'; count=50; parallel=3 ;;
+          secret) cd internal/launcher; go test -c -o /tmp/t .; run='TestBoxes_ASecretIsInTheGatewaysTableAndNoBox'; count=60; parallel=4 ;;
+          esac
           pids=()
-          for n in $(seq 1); do
-            /tmp/bot.test -test.v -test.count=100 -test.timeout 30m -test.run 'ACommandThatRunsGoesOnOverAStop' >/tmp/out.$n 2>&1 &
+          for n in $(seq "$parallel"); do
+            /tmp/t -test.v -test.count="$count" -test.timeout 30m -test.run "$run" >/tmp/out.$n 2>&1 &
             pids+=($!)
           done
           for p in "${pids[@]}"; do wait "$p" || true; done
           echo "passed $(cat /tmp/out.* | grep -c -- '^--- PASS') failed $(cat /tmp/out.* | grep -c -- '^--- FAIL')"
-          cat /tmp/out.* | grep -E 'stop took' | sed 's/.*: //' | sort | uniq -c | sort -k5 | tail -5
+          cat /tmp/out.* | grep -E 'LATESTOP|ROUND|--- FAIL' | cut -c1-300 | tail -40
           cat /tmp/out.* | grep -v 'TLS handshake' | grep -A2500 'AFTER 3 s' | cut -c1-400 | head -6000
-          ! grep -q -- '^--- FAIL' /tmp/out.*
+          cat /tmp/out.* | grep -A40 'Error Trace' | cut -c1-300 | head -200

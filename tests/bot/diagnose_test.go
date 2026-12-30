@@ -4,14 +4,38 @@ package bot_test
 
 import (
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
+	"testing"
 	"time"
 )
+
+func TestOneBot_ZZManyStops(t *testing.T) {
+	b := scenario(t, nil)
+	late := 0
+	for round := 0; round < 1000 && late < 4; round++ {
+		if round > 0 {
+			b.start()
+			b.ready()
+		}
+		wait := time.Duration(rand.IntN(200)) * time.Millisecond
+		time.Sleep(wait)
+		began := time.Now()
+		b.stop()
+		if took := time.Since(began); took > time.Second {
+			late++
+			t.Logf("LATESTOP round %d wait %s took %s", round, wait, took)
+		}
+		if round%50 == 0 {
+			t.Logf("ROUND %d", round)
+		}
+	}
+}
 
 func (b *bot) diagnose(began time.Time, over chan struct{}) {
 	select {
