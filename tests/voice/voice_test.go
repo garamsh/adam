@@ -535,8 +535,15 @@ func (b *body) holdsNoKey() {
 
 	running := b.processes(brain)
 	require.Len(b.t, running, 1)
-	children, err := os.ReadFile(fmt.Sprintf("/proc/%d/task/%d/children", running[0], running[0]))
-	if err == nil {
+	// Each thread has the programs that it started.
+	threads, err := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/children", running[0]))
+	require.NoError(b.t, err)
+	require.NotEmpty(b.t, threads)
+	for _, thread := range threads {
+		children, err := os.ReadFile(thread)
+		if !errors.Is(err, fs.ErrNotExist) {
+			require.NoError(b.t, err)
+		}
 		assert.Empty(b.t, string(children), "a brain that talks starts no program")
 	}
 	for _, name := range []string{brain, core, sound} {
