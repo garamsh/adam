@@ -560,3 +560,24 @@ fn what_the_host_says_goes_to_another_brain_under_the_same_number() {
     assert_eq!(after[0].number, before[0].number);
     assert_eq!(after[0].epoch, before[0].epoch + 1);
 }
+
+#[test]
+fn a_device_that_waits_long_for_an_output_is_named_once() {
+    const SECOND: i64 = 1_000_000_000;
+    let mut registry = registry();
+    ready(&mut registry, "desk", "desk");
+    registry.keep("desk.command", "llm/1", SECOND);
+    // Heard of again, it waits no longer.
+    registry.keep("desk.command", "llm/1", 9 * SECOND);
+    // Another number is no other device.
+    ready(&mut registry, "desk", "desk");
+    assert!(!held(&registry, BRAIN)[0].2);
+
+    assert_eq!(registry.long_kept(10 * SECOND), []);
+    let waits = ("desk.command".to_owned(), "llm/1".to_owned());
+    assert_eq!(registry.long_kept(11 * SECOND), [waits]);
+    assert_eq!(registry.long_kept(12 * SECOND), []);
+
+    assert!(registry.let_go("desk.command", "llm/1"));
+    assert!(held(&registry, BRAIN)[0].2);
+}

@@ -7,8 +7,8 @@ use adam_contract::core::v1alpha1::{
 use adam_contract::kind::Package;
 use adam_contract::launcher::v1alpha1::core_to_launcher::Request;
 use adam_contract::plugin::v1alpha1::{
-    CancelAction, DeviceOffer, Reached, Role, SendPiece, TakePiece, UnitRefusal, Unknown,
-    action_report::Report, action_state::State, core_to_plugin::Message as FromCore,
+    CancelAction, DeviceOffer, NotStarted, Reached, Role, SendPiece, TakePiece, UnitRefusal,
+    Unknown, action_report::Report, action_state::State, core_to_plugin::Message as FromCore,
     halt_to_plugin, open_answer::Answer, plugin_to_core::Message as ToCore,
 };
 
@@ -33,6 +33,10 @@ pub fn checks() -> Vec<Check> {
         Check::new(
             "room for a refused piece is told after the refusal",
             room_after_the_refusal,
+        ),
+        Check::new(
+            "an output that never started takes no room of the next",
+            never_started,
         ),
         Check::new("a piece out of its place is refused", out_of_place),
         Check::new("a cut goes ahead of all else", cut),
@@ -109,7 +113,7 @@ impl Flow {
     }
 
     /// The connection dies and is there again. The core asks it about the output.
-    async fn desk_again(&mut self) -> Outcome {
+    pub(super) async fn desk_again(&mut self) -> Outcome {
         self.place.lose(&self.desk);
         self.next_desk().await
     }
@@ -119,7 +123,12 @@ impl Flow {
         self.desk = self.place.side(DESK).await?;
         let kinds = vec![package.version.clone()];
         self.desk.greet(Role::Connection, kinds).await?;
-        self.desk.offer(arm(&package), MARK);
+        self.arm_again().await
+    }
+
+    /// The connection registers the arm once more. The core asks it about the output.
+    pub(super) async fn arm_again(&self) -> Outcome {
+        self.desk.offer(arm(&Package::parse(PACKAGE)?), MARK);
         let answer = self.desk.registered().await?;
         answer.map_err(|refusal| Failure(format!("the arm was refused: {refusal:?}")))?;
         let asked = self.desk.asked().await?;
@@ -466,6 +475,27 @@ async fn room_after_all(brain: &Side, key: &str, refused: &mut u64) -> Outcome {
             return Ok(());
         }
     }
+}
+
+/// The connection starts again and says that it never began the output. Its pieces do not count for the
+/// next one.
+async fn never_started(subject: Subject) -> Outcome {
+    let mut flow = Flow::open(subject).await?;
+    for position in 0..8 {
+        send_of(&flow.mind, &flow.key, eighth(position));
+        flow.desk.hears("a piece", piece_in).await?;
+    }
+    flow.desk_again().await?;
+    let not = Answer::NotStarted(NotStarted {});
+    flow.desk.answer(&flow.key, 1, not);
+    let other = flow.mind.key("b");
+    let device = flow.mind.device_after(&flow.device).await?;
+    let action = flow.mind.action_of(&device, &other, "follow", &step());
+    flow.mind.sends(action).await?;
+    send_of(&flow.mind, &other, eighth(0));
+    let first = flow.desk.hears("a piece", piece_in);
+    let first = first.await?.repeat_key;
+    ensure(first == other, format!("a piece of {first} came"))
 }
 
 async fn out_of_place(subject: Subject) -> Outcome {
