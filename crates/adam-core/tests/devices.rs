@@ -199,6 +199,22 @@ fn a_brain_is_given_the_devices_of_its_routes_whose_kind_it_can_use() {
 }
 
 #[test]
+fn a_brain_made_for_another_minor_of_a_kind_is_given_the_device_with_its_own_version() {
+    let mut registry = registry();
+    ready(&mut registry, "desk", "desk");
+    let of_the_brain = |name: &str| KindVersion {
+        name: name.to_owned(),
+        minor: command().minor + 1,
+        digest: vec![0; 32].into(),
+    };
+    let devices = registry.devices_of(BRAIN, &[of_the_brain(&command().name)]);
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].kind, Some(command()));
+    let another_major = of_the_brain("adam.garam.sh/command/v1alpha2");
+    assert_eq!(registry.devices_of(BRAIN, &[another_major]), Vec::new());
+}
+
+#[test]
 fn a_registration_is_refused_for_what_is_wrong_with_it() {
     let good = || offer("desk");
     let cases = [

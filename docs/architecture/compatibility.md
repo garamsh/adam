@@ -2,7 +2,7 @@
 
 Governs how the contracts hold for bodies and brains that come later, and how they change.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Built are the contracts in `proto/`, the conformance suites with their fakes, and what the table of [what was tried](#what-was-tried-and-what-is-not-carried-yet) names.
 
 ## Current decisions
 
@@ -12,21 +12,43 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 |---|---|---|---|
 | MICA computer | connection; `monitor`, `pointer`, `keyboard`, sound, `elements`, `command`, `files` | no | no |
 | PC sandbox | connection; `command`, `files` | no | no |
-| Phone (Android, iOS) | connection over the phone's own protocol; `monitor`, `touch`, `elements`; rotation raises the generation | no | no; opening an app is a kind of the connection's maker |
+| Phone (Android, iOS) | connection over the phone's own protocol; `monitor`, `touch`, `elements`; a rotation registers the phone again with its new size, so its devices get new numbers | no | no; opening an app is a kind of the connection's maker |
 | A browser of its own | connection; `monitor`, `pointer`, `keyboard`, `elements`, and page actions in a kind of its own | no | no |
 | A person's own PC | connection; the same kinds, person first, not contained, so every command is lasting; no approval unless [turned on](core.md#lasting-actions); a brain that holds a model API's key [cannot run on that PC](boxes.md#the-key-of-a-model-api) | no | no |
 | Another VM or cloud sandbox | connection; `command`, `files` | no | no |
-| Robot arm | connection; the maker's kind: joints with units and ranges, chunks of timed targets, watchdog; movement is lasting; no approval unless [turned on](core.md#lasting-actions) | no | no, a new kind |
-| Humanoid | one unit, several devices, held separately; balance inside its own program | no | no, new kinds; a rate above what two process hops allow stays in the robot |
+| Robot arm | connection, or a program outside every box that [attaches it as a host does](body-contract.md#attaching-a-device); the maker's kind: joints with units and ranges, chunks of timed targets, watchdog; movement is lasting; no approval unless [turned on](core.md#lasting-actions) | no | no, a new kind |
+| Humanoid | one unit with several devices, and one connection with a unit of its own for each part that another brain holds, since a [route](core.md#routes-and-checkers) leads from a connection; balance inside its own program | no | no, new kinds; a rate above what two process hops allow stays in the robot |
 | Control model | brain: numbers in, chunks out, no text | no | no |
 | LLM behind an API | brain; text in and out, [its API's key](boxes.md#the-key-of-a-model-api) in its own process | no | no |
 | Realtime voice model | brain, with its API's key as above; the person's microphone and speaker [attached by the host](body-contract.md#attaching-a-device); cut-off with how much was played | no | no |
-| A brain that grows and learns while it runs | brain: state blob of any size, devices that come and go in the list | no | no |
+| A brain that grows and learns while it runs | brain: a state in records and snapshots of at most 256 MiB each, devices that come and go in the list, of the kinds that it named at its start | no | no |
 | Several brains, fast and slow | [seats](plugins.md#seats) that the spec gives to one brain or to several; one holds a device, others `propose`; a hand over; a cut-off names [one output](core.md#an-output-that-flows) | no | no |
 | A person's camera, pictures | [as devices.md says](devices.md#sight) | no | no, a new kind |
-| Outside training system | a host on the Body contract, or a brain or connection as plugin | no | no; it runs at the devices' own speed |
+| Outside training system | a brain or a connection as plugin. A host on the Body contract gives texts and reads the events, but sees no stream of a device and sends no action | no | no; it runs at the devices' own speed |
 
-These rows are what the design intends. None has been tried. Three of them, an LLM, a realtime voice API and a simulated arm, are tried [before the contracts settle](#when-the-contracts-settle).
+These rows are what the design intends. The next table says which of them were tried.
+
+#### What was tried, and what is not carried yet
+
+Each row was walked through against the fields in `proto/` at `d362f0cef450f2e686491346ed561a32eb33b7e7` and against the core, from the registration to the end of the connection. What is not carried can be added later without breaking a peer, since [a side sends what a later release added only when the other named it](#how-the-contracts-change).
+
+| To attach | Tried by | Not carried yet |
+|---|---|---|
+| MICA computer | `command` and `files`, by `crates/adam-mica/tests` against a fake node API | the kinds of a screen and `elements` |
+| PC sandbox | `tests/bot` | nothing |
+| Phone, a browser of its own | nothing | the kinds of a screen and `elements`; an action names its observation by a number alone, without the stream or the generation; a brain is not told the generation of a device |
+| A person's own PC | `command` and `files` in the PC sandbox | that a person has the device, as a reason that a brain can read; [`contained`](core.md#lasting-actions) |
+| Another VM or cloud sandbox | nothing | a key for a connection that speaks a protocol other than HTTP. An agent on a Unix socket of the machine can hold one |
+| Robot arm | a simulated arm, attached by a host, in `tests/arm` | a device file, such as a serial port, in the box of a plugin; a range of a field whose ends are not whole numbers |
+| Humanoid | nothing | parts of one unit that several brains hold; one device of a unit registered without new numbers for the others |
+| Control model | a scripted brain that sends chunks, in `tests/arm` | a device file, such as that of a graphics card, in the box of a plugin |
+| LLM behind an API | the LLM brain against a fake API, in `tests/bot` | nothing |
+| Realtime voice model | the voice brain with fake sound against a fake API, in `tests/voice`. The run on the real API is [open](order.md#the-trial-before-the-contracts-settle) | which of the tokens used were sound |
+| A brain that grows and learns while it runs | the state and the list of devices, by the brains above | a kind that the brain learns while it runs: it names its kinds once, in its first message |
+| Several brains, fast and slow | two brains with a seat each, and the hand over by the spec, by the conformance suite of seats | `propose`, watching a device that another brain holds, the hand over by the holder, a text of a brain without the route of `host` |
+| A person's camera | nothing | the kind |
+| Pictures that a person sends | the fields are there (`text.Attachment`) | nothing |
+| Outside training system | nothing | the streams of the devices for a host |
 
 What this shape does badly: a brain must know a kind to use it. A brain made for `pointer` cannot drive a maker's arm, and no list of devices changes that. The common kinds exist so that the usual hands do not have this problem.
 
