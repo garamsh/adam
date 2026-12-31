@@ -2,7 +2,7 @@
 
 Governs how Adam is compared with Claude Code on the same work, when a cluster bot may move to Adam, and which engine new bots get.
 
-This is the accepted design of Adam. [Order](order.md#the-steps) says when the comparison is run. The code that judges, in [`bench/judge/`](../../bench/judge/report.py), the tasks and the runner, in [`bench/runner/`](../../bench/runner/__main__.py), are built. The [pilot](#the-order-of-the-runs) has been run; no scored run has.
+This is the accepted design of Adam. [Order](order.md#the-steps) says when the comparison is run. The code that judges, in [`bench/judge/`](../../bench/judge/report.py), the tasks and the runner, in [`bench/runner/`](../../bench/runner/__main__.py), are built. The [pilot](#the-order-of-the-runs) has been run; no scored run has. The main run is put off until the owner sets its budget, and v0.1.0 does not wait for it ([ADR 0024](adr/0024-the-comparison-and-the-move-of-the-bots-are-no-part-of-v0-1-0.md)).
 
 ## Contents
 
@@ -211,7 +211,7 @@ The result is published here with the tables, the versions, the look that decide
 ### After a failure
 
 - The brain is mended on the practice tasks. **The same commit of Adam is never compared again**, and the judge refuses it: only a new one is, and with a new main run of both agents.
-- **Adam v0.1.0 has two attempts, its later builds included.** If both fail, the comparison stops. Whether it goes on is then settled by a new design and a decision of the owner. The judge refuses to begin a third attempt.
+- **The version of Adam that is current when the comparison begins has two attempts, its later builds included.** If both fail, the comparison stops. Whether it goes on is then settled by a new design and a decision of the owner. The judge refuses to begin a third attempt.
 - **The second attempt has a stricter bound**: at each look 0.375% is left to chance and not 0.75%, and for the bound of the cost 0.15% and not 0.3%. The chance that an Adam 10 points worse passes one of the two is about 2.9%, and 4.6% in the worst shape tried. An Adam that is as good fails both in about 2%.
 
 | Attempt | Lower bound at each look | As good, for the same money: passes | 10 points worse: passes | The worst shape of it |
@@ -243,7 +243,7 @@ The design before this one always made 960 runs in one go, after 120 of Claude C
 - **Taking the default back.** New bots get Claude Code again, by one setting, when two bots on Adam had to go back within 14 days, when a [stability test](failure.md#what-has-to-pass) fails on the build that garam pins, or **at once when it is confirmed that work was lost or done twice**. Bots that work well on Adam stay. The default returns when a build with the fault mended has passed the stability tests.
 - **Present bots** move after that. One bot first: the one of [step 3](order.md#the-steps). Then three, then groups of at most a quarter of what is left. Each group works for 7 days before the next one starts.
 - A bot moves by one setting in garam and goes back by the same one. What it has in work is finished where it was started.
-- A bot that needs a screen, a browser or an approval does not move in v0.1.0.
+- A bot that needs a screen, a browser or an approval does not move until Adam has these.
 - A moved bot goes back, and the next group waits, when one of these holds:
   - a piece of work is lost or done twice;
   - a person has to restart it;
@@ -257,6 +257,7 @@ The design before this one always made 960 runs in one go, after 120 of Claude C
 ## Rationale
 
 - [ADR 0017](adr/0017-the-first-version-runs-the-cluster-bots-on-commands-and-files.md): a comparison before the move, and why stability blocks and speed does not.
+- [ADR 0024](adr/0024-the-comparison-and-the-move-of-the-bots-are-no-part-of-v0-1-0.md): the comparison is no longer part of v0.1.0.
 - Claude Code is the measure because the bots run on it now.
 - A new MICA computer for each run was rejected: both agents work in the same kind of container on one PC, which needs no cluster, and [what that leaves out](#what-a-container-does-not-show) is the computer and not the agents.
 - Public results of other people were rejected as a basis: they measure another place, version and limit, and the place alone can shift a score by [6 points](evidence/brain-methods.md#comparing-agents).

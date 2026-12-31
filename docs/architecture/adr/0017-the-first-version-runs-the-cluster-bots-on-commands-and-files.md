@@ -1,6 +1,6 @@
 # ADR 0017: The first version runs the cluster bots on commands and files
 
-> Status: accepted
+> Status: accepted; that the comparison and the move of the present bots are part of v0.1.0 is changed by [ADR 0024](0024-the-comparison-and-the-move-of-the-bots-are-no-part-of-v0-1-0.md)
 > Date: 2026-12-27
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

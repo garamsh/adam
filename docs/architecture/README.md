@@ -75,6 +75,7 @@ ADRs:
 - [0021](adr/0021-an-output-that-flows-is-one-action-that-takes-pieces.md): an output that flows is one action that takes pieces.
 - [0022](adr/0022-a-host-attaches-its-devices-as-a-connection-over-two-calls.md): a host attaches its devices as a connection, over two calls.
 - [0023](adr/0023-a-route-leads-to-a-seat-and-the-spec-hands-it-to-another-brain.md): a route leads to a seat, and the spec hands it to another brain.
+- [0024](adr/0024-the-comparison-and-the-move-of-the-bots-are-no-part-of-v0-1-0.md): the comparison and the move of the present bots are no part of v0.1.0. It changes 0017 in that.
 
 Evidence, the reports the design rests on. They record what was known on their date and are not kept current:
 
