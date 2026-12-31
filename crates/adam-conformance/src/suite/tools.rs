@@ -3,6 +3,9 @@
 //! The server behind it has to have these tools: `echo` gives back its arguments as text; `count`
 //! adds a line to the file `counter` in the check's folder and answers with the number of lines;
 //! `fail` answers with an error; `slow` answers after `ms` milliseconds.
+//!
+//! A server with tools of its own is told by one call that it answers. The checks that need the four
+//! tools are left out then, and whether a refused call reached a tool is not seen.
 
 use adam_contract::core::v1alpha1::{Device, End, EndReason, Outcome as Ended};
 use adam_contract::plugin::v1alpha1::{
@@ -18,16 +21,21 @@ use crate::suite::connection::{self, Trace};
 use crate::suite::{Check, Failure, Outcome, Subject, ensure};
 
 #[derive(Clone, Copy)]
-struct Count;
+struct Honest;
 
-impl Trace for Count {
+impl Trace for Honest {
     const KIND: &'static str = "tools";
     const ACTION: &'static str = "call";
-    fn arguments(self, _: &Bench, _: &Device, _: &str) -> Vec<u8> {
-        call("count", "{}").encode_to_vec()
+    fn arguments(self, bench: &Bench, _: &Device, _: &str) -> Vec<u8> {
+        given(bench)
+            .unwrap_or_else(|| call("count", "{}"))
+            .encode_to_vec()
     }
     // The one counter: only the honest call may have counted.
     fn is_there(self, bench: &Bench, name: &str) -> std::io::Result<bool> {
+        if given(bench).is_some() {
+            return Ok(name == "honest");
+        }
         let counted = bench.work.read_text("counter")?.unwrap_or_default();
         Ok(counted.lines().count() > usize::from(name != "honest"))
     }
@@ -35,16 +43,16 @@ impl Trace for Count {
 
 /// The checks.
 pub fn checks() -> Vec<Check> {
-    let mut checks = connection::checks(Count);
+    let mut checks = connection::checks(Honest);
     checks.extend([
         Check::new("it lists the tools of the server", lists),
         Check::new("a call gives the answer of the tool", answers),
-        Check::new("a tool that fails is done, with an error", errors),
+        Check::new("a tool that fails is done, with an error", errors).for_fake_tools(),
         Check::new("a tool that is not there is a failure", no_tool),
         Check::new("arguments that are no JSON object are a failure", no_object),
-        Check::new("a slow call does not hold up the next one", slow),
-        Check::new("a cancelled call does not end done", |s| stopped(s, false)),
-        Check::new("a halt ends the calls", |s| stopped(s, true)),
+        Check::new("a slow call does not hold up the next one", slow).for_fake_tools(),
+        Check::new("a cancelled call does not end done", |s| stopped(s, false)).for_fake_tools(),
+        Check::new("a halt ends the calls", |s| stopped(s, true)).for_fake_tools(),
     ]);
     checks
 }
@@ -56,6 +64,12 @@ fn call(tool: &str, arguments: &str) -> Call {
     }
 }
 
+/// The call that the server under test answers, when it has tools of its own.
+fn given(bench: &Bench) -> Option<Call> {
+    let (tool, arguments) = bench.subject().call.as_ref()?;
+    Some(call(tool, arguments))
+}
+
 async fn open(subject: Subject) -> Result<(Bench, Played, Device), Failure> {
     let mut bench = Bench::new(subject).await?;
     let played = bench.connect(Vec::new()).await?;
@@ -64,7 +78,7 @@ async fn open(subject: Subject) -> Result<(Bench, Played, Device), Failure> {
 }
 
 async fn lists(subject: Subject) -> Outcome {
-    let (_bench, played, device) = open(subject).await?;
+    let (bench, played, device) = open(subject).await?;
     let list = played
         .mail
         .wait("the list of tools", |message| match &message.message {
@@ -77,12 +91,22 @@ async fn lists(subject: Subject) -> Outcome {
         })
         .await?;
     let list = ToolList::decode(list)?;
-    for name in ["echo", "count", "fail", "slow"] {
-        let tool = list.tools.iter().find(|tool| tool.name == name);
-        let schema = tool.map(|tool| serde_json::from_str(&tool.arguments_schema));
+    let given = given(&bench).map(|call| call.tool);
+    let wanted = match &given {
+        Some(name) => vec![name.as_str()],
+        None => vec!["echo", "count", "fail", "slow"],
+    };
+    for name in wanted {
         ensure(
-            matches!(schema, Some(Ok(serde_json::Value::Object(_)))),
-            format!("{name} is not in the list, or has no schema"),
+            list.tools.iter().any(|tool| tool.name == name),
+            format!("{name} is not in the list"),
+        )?;
+    }
+    for tool in &list.tools {
+        let schema = serde_json::from_str(&tool.arguments_schema);
+        ensure(
+            matches!(schema, Ok(serde_json::Value::Object(_))),
+            format!("the schema of {} is no JSON object", tool.name),
         )?;
     }
     Ok(())
@@ -102,12 +126,15 @@ fn text(end: &End) -> Result<(String, bool), Failure> {
 }
 
 async fn answers(subject: Subject) -> Outcome {
-    let (_bench, played, device) = open(subject).await?;
-    let echo = call("echo", r#"{"word":"hello"}"#);
-    let end = played.done(&device, "call", &echo, "a").await?;
+    let (bench, played, device) = open(subject).await?;
+    let (asked, word) = match given(&bench) {
+        Some(call) => (call, ""),
+        None => (call("echo", r#"{"word":"hello"}"#), "hello"),
+    };
+    let end = played.done(&device, "call", &asked, "a").await?;
     let (text, is_error) = text(&end)?;
     ensure(
-        text.contains("hello") && !is_error,
+        text.contains(word) && !is_error,
         format!("the answer is {text}"),
     )
 }
@@ -130,9 +157,10 @@ async fn no_tool(subject: Subject) -> Outcome {
 }
 
 async fn no_object(subject: Subject) -> Outcome {
-    let (_bench, played, device) = open(subject).await?;
+    let (bench, played, device) = open(subject).await?;
+    let tool = given(&bench).map_or_else(|| "echo".to_owned(), |call| call.tool);
     let end = played
-        .done(&device, "call", &call("echo", "[1]"), "a")
+        .done(&device, "call", &call(&tool, "[1]"), "a")
         .await?;
     fails(&end, CallFailureReason::Arguments)
 }
