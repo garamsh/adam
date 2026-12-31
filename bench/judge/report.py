@@ -10,6 +10,7 @@ from judge.rule import (
     FEWEST_TASKS,
     PLACE_FAILURE_LIMIT,
     RULE,
+    Kind,
     Look,
     Measures,
     Rule,
@@ -18,6 +19,7 @@ from judge.rule import (
     broken_rules,
     cost_bound,
     decide,
+    fails_before_long,
     measure,
     success_score,
     success_score_needed,
@@ -165,6 +167,21 @@ def confirm_pass(
     return None
 
 
+def fails_without_long_work(
+    plan: Plan, records: Mapping[RunId, Record], rule: Rule
+) -> bool:
+    """Asks the rule once all but the long work of the first block is done."""
+    if rule.before_long is None:
+        return False
+    tasks = {
+        name: TaskRuns(kind)
+        for name, kind in plan.tasks.items()
+        if kind is not Kind.LONG
+    }
+    to_do = add_pairs(tasks, records, range(1, rule.before_long.runs + 1))
+    return not to_do and fails_before_long(list(tasks.values()), rule)
+
+
 def judge_looks(
     plan: Plan, state: State, records: Mapping[RunId, Record], rule: Rule
 ) -> tuple[Report, Look]:
@@ -175,6 +192,9 @@ def judge_looks(
         if place_failed_too_often(records, plan, look):
             reason = "the place failed too often: do all runs again"
             return Report(Verdict.RERUN_PLACE, reason), look
+        if look is rule.looks[0] and fails_without_long_work(plan, records, rule):
+            reason = "there is no hope, as the runs before the long work show"
+            return Report(Verdict.FAIL, reason), look
         if to_do := add_pairs(tasks, records, range(done + 1, look.runs + 1)):
             reason = f"each task needs {look.runs} runs of each agent"
             return Report(Verdict.CONTINUE, reason, to_do), look

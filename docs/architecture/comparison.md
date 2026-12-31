@@ -2,7 +2,7 @@
 
 Governs how Adam is compared with Claude Code on the same work, when a cluster bot may move to Adam, and which engine new bots get.
 
-This is the accepted design of Adam. [Order](order.md#the-steps) says when the comparison is run. The code that judges, in [`bench/judge/`](../../bench/judge/report.py), the tasks and the runner, in [`bench/runner/`](../../bench/runner/__main__.py), are built. Pilots have been begun; no scored run has.
+This is the accepted design of Adam. [Order](order.md#the-steps) says when the comparison is run. The code that judges, in [`bench/judge/`](../../bench/judge/report.py), the tasks and the runner, in [`bench/runner/`](../../bench/runner/__main__.py), are built. The [pilot](#the-order-of-the-runs) has been run; no scored run has.
 
 ## Contents
 
@@ -95,7 +95,7 @@ Fifteen more tasks, at least one of each kind, are for practice. The brain's pro
 - **The limit of a run is held by what it has spent:** once the settled cost of its calls has reached the limit, the gate refuses its next one. The call that reaches it is answered and counted whole, so a run of either agent can end a little over its limit: by its last call, or by the calls it had on the way at once. A call on its way does not count against the limit of its run. A call that may have been billed and did not come back whole counts at the most it could have cost. So does one never settled, as when the runner dies, in the run's record and in the budget; such a run is not gone on with.
 - **The budget of all runs is held by the most a call can cost:** 2 US dollars for the pilot, the owner's sum for the main run. A call is sent only if what is settled, what is reserved for calls on their way and its own most are within the budget, so it is never passed. A run that the budget cut is not at its cost limit: unless its work is right, it is a failure of the place. The pilot's budget is one over every folder it is run in, while a run's cost and its limit count the calls of its own folder alone, so that a pilot begun again does not put the earlier one's money on its runs. The ledger keeps of each call when it was made, its tokens, how long it took and how it ended, and no text of it.
 - **Killing and starting again**, for the tasks of that kind: the agent's own processes get `SIGKILL` once, 2 s after a mark appears that the task fixes, such as the first run of its test command. An agent writes its session down a moment after it acts, and a kill inside that moment tests nothing: Claude Code, killed within 0.05 s of its command's start, had no conversation to go on with. An agent that ends within the 2 s is not killed. If the mark has not appeared at a third of the time limit, they get it then. Commands the agent had started are left alone. After 10 s the agent is started again, with no new instruction: Claude Code with `--resume`, the id of its session and `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1`, Adam by starting its body.
-- **Order:** the two agents run a task as a pair, one right after the other or together, on the same machine, in random order. At most four runs at once on a machine. More machines of the same kind may share the work.
+- **Order:** the two agents run a task as a pair, one right after the other or together, on the same machine, in random order. The pairs of a block come in random order too, but in the first block every pair of long work comes after all the others, so that the [check before long work](#the-check-before-long-work) can stop before it. At most four runs at once on a machine. More machines of the same kind may share the work.
 - **Blocks begin at different times of the day:** each at least 6 hours after the one before began, and its clock time at least 3 hours from that of every earlier one. A block of 240 runs takes about 10 hours, so four of them begin at 0, 10, 20 and 6 o'clock and nobody waits. With more machines a block is shorter, and the wait is then the price for not measuring one hour only. There is no least number of days.
 
 ## What a container does not show
@@ -116,7 +116,7 @@ Four stages:
 1. **The commit that fixes everything**: the 60 tasks and the practice tasks, the numbers of the rule and the code that judges. Before it, the code is tried with a fake model only. The owner can change the numbers until this commit and not after it.
 2. **Pilot, on the practice tasks only**: 15 tasks, one run for each agent, 30 runs. The first eight tasks are each of another kind. **It may spend 2 US dollars in all and stops there**; one run may spend 0.20, and one of long work 0.50. It shows that the place, the limits and the counting of tokens work, and what a run costs. From it come the cost limit of a run and the expected bill: the mean cost of a run, times about 520 runs if Adam is as good and times 960 at most. Runs that were cut off would have cost more, so the expected bill names their number and is then too low. If the pilot stops before Claude Code has run eight tasks, the owner decides whether a dearer pilot is made.
 3. The owner sets the budget, from stage 2.
-4. **Main run**, in up to four blocks. It begins with a command of the judge, which writes down the commit of Adam, the version of Claude Code and the exact model. In each block both agents run every task twice, 240 runs. After each block the judge is asked, and only its verdict decides whether the next one begins.
+4. **Main run**, in up to four blocks. It begins with a command of the judge, which writes down the commit of Adam, the version of Claude Code and the exact model. In each block both agents run every task twice, 240 runs. After each block the judge is asked, and only its verdict decides whether the next one begins; in the first block it is asked [before the long work](#the-check-before-long-work) too.
 
 | Look | Runs of each task by each agent | Runs so far | Adam fails early when |
 |---|---|---|---|
@@ -124,6 +124,16 @@ Four stages:
 | 2 | 4 | 480 | its success is less than 0.7 standard errors above -10 points, or its cost is above 1.10 times by more than 1.6 |
 | 3 | 6 | 720 | the same with 1.4 and 1.3 |
 | 4 | 8 | 960 | it does not pass |
+
+### The check before long work
+
+This section covers the one look inside a block. It is made in the first block, when every run of the 55 tasks that are not long work is done, and no run of long work has begun.
+
+- **It says fail or continue, and nothing else**: no pass, no numbers and no rerun of the tasks. A fail is a failed [attempt](#what-counts-as-an-attempt), and no long work is run.
+- **Adam fails** when, over those 55 tasks, its success is estimated more than 10 points behind, or its cost is above 1.10 times by more than 1.0 standard errors. These are the measures of the early stops in the table above, on fewer tasks.
+- **Where Claude Code did fewer than half or more than nine tenths of these runs right**, it says continue, and the first look says what to do.
+- **What it costs and what it saves**, by the [simulation](evidence/comparison-size.md#the-check-before-long-work): a good Adam passes its first attempt in 89.1% and not 89.5%. It stops 46% of the Adams 10 points worse and 59% of those at 1.2 times the cost, and none of them passes more often with it. Where it stops, the 20 runs of long work of the first block are not made, at up to 2 US dollars each.
+- **It was added after the pilot, and because of what the pilot showed**: Adam's one run of long work cost about 80 times its mean run of other work, so long work is most of the money. Adam, the tasks and the limits are as they were in the pilot, so the pilot is not done again.
 
 The most it can take, if every run went to its limits, with L for the cost limit of a run that is not long work:
 
@@ -141,13 +151,13 @@ The judge gives one of five verdicts:
 | Verdict | When |
 |---|---|
 | pass | [every part of the rule](#the-rule) holds at this look |
-| fail | an early stop of the table above, or the last look without a pass |
+| fail | the check before long work, an early stop of the table above, or the last look without a pass |
 | continue | neither; or runs of this block, or checks of tasks, are still to do, which it lists |
 | rerun-place | the place failed too often: all runs are done again |
 | rerun-tasks | at the first look only: Claude Code did fewer than half or more than nine tenths of its runs right. The tasks are too hard or too easy to tell two agents apart, and new ones need a new commit |
 
-- **With continue and the two reruns the judge shows no numbers.** A list of tasks to check does tell that the comparison is about to be passed. It changes nothing: a program makes the checks, and they can only take a pass away.
-- **More runs than the blocks are never added** because the result is close, and a block that has begun is finished. Runs made after the look that decided do not count, and the judge says how many there were.
+- **With continue, the two reruns and a fail of the check before long work the judge shows no numbers.** A list of tasks to check does tell that the comparison is about to be passed. It changes nothing: a program makes the checks, and they can only take a pass away.
+- **More runs than the blocks are never added** because the result is close, and a block that has begun is finished, except that the [check before long work](#the-check-before-long-work) can end the first. Runs made after the look that decided do not count, and the judge says how many there were.
 - If the code or a task turns out to be wrong during stage 2, it is mended by a new commit that says why, and stage 2 is done again. The cost limit comes from the last pilot before the first main run, and stays for the second attempt. After the first run of stage 4 nothing is changed.
 - If the budget ends while the verdict is continue, Adam has not passed. The next block may be run later, because the looks and their bounds stay the same, but only with the same commit of Adam, the same version of Claude Code and the same dated model. The judge refuses records of any other. [What it counts as](#what-counts-as-an-attempt) is fixed too.
 
@@ -171,23 +181,23 @@ Adam may become the default, and the bots may move, when all of these hold. The 
 | Cost for each task done | at most 1.10 | what is really paid |
 | Stability | every [stability test](failure.md#what-has-to-pass) passes | a lost piece of work is worse than a slow one. They need no run of the comparison, so the judge begins none without them |
 
-A pass needs every part at the same look. Early stops look at success and cost only; a weak kind or a kind cut off by the limits goes on, and fails at the last look. The cost rules hold always, whatever the pilot shows.
+A pass needs every part at the same look. Early stops, the check before long work among them, look at success and cost only; a weak kind or a kind cut off by the limits goes on, and fails at the last look. The cost rules hold always, whatever the pilot shows.
 
-How often all of it is passed at the first attempt, and after how many of the 960 runs it is decided, by the [simulation](evidence/comparison-size.md#the-chosen-design), which uses the code that judges:
+How often all of it is passed at the first attempt, and after how many of the 960 runs it is decided, by the [simulation](evidence/comparison-size.md#the-check-before-long-work), which uses the code that judges, the check before long work included:
 
 | Adam in truth | Passes | Main runs on average |
 |---|---|---|
-| as good, same cost | 89% | 523 |
-| 3 points worse | 58% | 649 |
-| 5 points worse | 31% | 652 |
-| 10 points worse | 1.9% | 437 |
-| 10 points worse, half of it tasks lost whole | 2.1% | 441 |
-| the same, and Claude Code does a task nearly always or nearly never | 2.7% | 452 |
-| 10 points worse, all of it tasks lost whole | 1.8% | 443 |
-| 1.1 times the cost | 46% | 759 |
-| 1.2 times the cost | 1.5% | 592 |
-| 40 points worse in one kind of five tasks | 22% | 754 |
-| 60 points worse in one kind of five tasks | 2.0% | 724 |
+| as good, same cost | 89% | 520 |
+| 3 points worse | 58% | 638 |
+| 5 points worse | 31% | 636 |
+| 10 points worse | 1.9% | 414 |
+| 10 points worse, half of it tasks lost whole | 2.1% | 418 |
+| the same, and Claude Code does a task nearly always or nearly never | 2.7% | 431 |
+| 10 points worse, all of it tasks lost whole | 1.8% | 420 |
+| 1.1 times the cost | 45% | 704 |
+| 1.2 times the cost | 1.4% | 449 |
+| 40 points worse in one kind of five tasks | 22% | 753 |
+| 60 points worse in one kind of five tasks | 2.0% | 723 |
 
 The result is published here with the tables, the versions, the look that decided, how often the tasks were changed or the place failed, and the task list, whether it passes or not. A new model or, after a pass, a new major change of the brain needs a new comparison.
 
@@ -202,17 +212,17 @@ The result is published here with the tables, the versions, the look that decide
 
 - The brain is mended on the practice tasks. **The same commit of Adam is never compared again**, and the judge refuses it: only a new one is, and with a new main run of both agents.
 - **Adam v0.1.0 has two attempts, its later builds included.** If both fail, the comparison stops. Whether it goes on is then settled by a new design and a decision of the owner. The judge refuses to begin a third attempt.
-- **The second attempt has a stricter bound**: at each look 0.375% is left to chance and not 0.75%, and for the bound of the cost 0.15% and not 0.3%. The chance that an Adam 10 points worse passes one of the two is about 2.9%, and 4.7% in the worst shape tried. An Adam that is as good fails both in about 2%.
+- **The second attempt has a stricter bound**: at each look 0.375% is left to chance and not 0.75%, and for the bound of the cost 0.15% and not 0.3%. The chance that an Adam 10 points worse passes one of the two is about 2.9%, and 4.6% in the worst shape tried. An Adam that is as good fails both in about 2%.
 
 | Attempt | Lower bound at each look | As good, for the same money: passes | 10 points worse: passes | The worst shape of it |
 |---|---|---|---|---|
 | 1 | 99.25% | 89% | 1.9% | 2.7% |
 | 2 | 99.625% | 85% | 1.0% | 2.0% |
-| one of the two | | 98% | 2.9% | 4.7% |
+| one of the two | | 98% | 2.9% | 4.6% |
 
 - The count ends with a pass. A new model, a new version of Claude Code or changed tasks do not set it back.
 - The pilot is done again before the second attempt, to see that the new commit runs.
-- An Adam at 1.2 times the cost passes in 1.5% and 1.0%. If the cost ratios of the tasks lie far apart, it is 6.9% and 4.3%.
+- An Adam at 1.2 times the cost passes in 1.4% and 1.0%. If the cost ratios of the tasks lie far apart, it is 6.9% and 4.3%.
 
 ## What the smaller comparison gives up
 

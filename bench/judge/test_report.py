@@ -163,6 +163,31 @@ class VerdictOnRecords(unittest.TestCase):
             judge(other, state_with(), records_up_to(2))
 
 
+def without_long_work(records: Records) -> Records:
+    return {
+        run_id: record
+        for run_id, record in records.items()
+        if PLAN.tasks[run_id.task] != "long"
+    }
+
+
+class BeforeLongWork(unittest.TestCase):
+    def test_a_hopeless_adam_fails_with_no_numbers_and_no_long_run(self) -> None:
+        report = verdict_on(without_long_work(records_up_to(2, lost=20)), {})
+        self.assertEqual(report, Report(Verdict.FAIL, report.reason))
+
+    def test_nothing_is_said_while_a_run_of_the_other_work_is_missing(self) -> None:
+        records = without_long_work(records_up_to(2, lost=20))
+        del records[RunId(NAMES[1], 2, 1, Agent.ADAM)]
+        self.assertIs(verdict_on(records).verdict, Verdict.CONTINUE)
+
+    def test_an_equal_adam_goes_on_to_the_long_work_and_no_further(self) -> None:
+        report = verdict_on(without_long_work(records_up_to(2)))
+        self.assertIs(report.verdict, Verdict.CONTINUE)
+        long_work = set(records_up_to(2)) - set(without_long_work(records_up_to(2)))
+        self.assertEqual(set(report.runs_to_do), long_work)
+
+
 class FailuresOfThePlace(unittest.TestCase):
     def test_the_pair_is_done_again_by_both_agents(self) -> None:
         records = records_up_to(2)
@@ -527,7 +552,7 @@ class Simulation(unittest.TestCase):
         seen = set()
         for number in range(12):
             world = WORLDS["same" if number % 2 else "10 worse"]
-            verdict, runs = compare(random.Random(number), design, world, attempt=1)
+            outcome = compare(random.Random(number), design, world, attempt=1)
             rng = random.Random(number)
             drawn = list(draw_tasks(rng, world, design.tasks))
             records: Records = {}
@@ -546,11 +571,17 @@ class Simulation(unittest.TestCase):
                             )
                 done = look.runs
             report = verdict_on(records)
-            assert report.all_tasks is not None
-            self.assertIs(report.verdict, verdict)
-            self.assertEqual(design.rule.looks[report.all_tasks.look - 1].runs, runs)
-            seen.add(verdict)
-        self.assertEqual(seen, {Verdict.PASS, Verdict.FAIL})
+            self.assertIs(report.verdict, outcome.verdict)
+            if outcome.stopped_before_long:
+                self.assertIsNone(report.all_tasks)
+            else:
+                assert report.all_tasks is not None
+                look = design.rule.looks[report.all_tasks.look - 1]
+                self.assertEqual(look.runs, outcome.runs)
+            seen.add((outcome.verdict, outcome.stopped_before_long))
+        self.assertEqual(
+            seen, {(Verdict.PASS, False), (Verdict.FAIL, False), (Verdict.FAIL, True)}
+        )
 
 
 if __name__ == "__main__":

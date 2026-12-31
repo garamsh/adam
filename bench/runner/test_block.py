@@ -242,6 +242,34 @@ class BlockTest(Fixture):
         with self.assertRaisesRegex(RunnerError, "block 2 may begin at"):
             self.block(self.executor(1), NOON + timedelta(hours=1)).run()
 
+    def test_long_work_runs_last_in_the_first_block(self) -> None:
+        order: list[Kind] = []
+
+        def outcome(job: Job) -> Finished:
+            order.append(KINDS[job.run_id.task])
+            return Finished(AgentEnd.DONE, 1, 1 if job.run_id.run == 1 else 0)
+
+        self.block(self.executor(1, outcome)).run()
+
+        long_runs = TASKS_OF_KIND[Kind.LONG] * 2 * len(Agent)
+        self.assertEqual(len(order), 240)
+        self.assertEqual(order[-long_runs:], [Kind.LONG] * long_runs)
+
+    def test_no_long_work_is_run_once_there_is_no_hope(self) -> None:
+        def outcome(job: Job) -> Finished:
+            reward = 1 if job.run_id.run == 1 else 0
+            if job.run_id.agent is Agent.ADAM and job.run_id.task.endswith(
+                ("-00", "-01", "-02")
+            ):
+                reward = 0
+            return Finished(AgentEnd.DONE, 1, reward)
+
+        answer = self.block(self.executor(1, outcome)).run()
+
+        self.assertIs(answer.verdict, Verdict.FAIL)
+        self.assertEqual(len(self.journal.ends(1)), 220)
+        self.assertNotIn(Kind.LONG, {KINDS[run.task] for run in self.journal.ends(1)})
+
     def test_a_failure_of_the_place_is_redone_for_both_agents(self) -> None:
         broken = RunId("mend-00", 1, 1, Agent.ADAM)
 
