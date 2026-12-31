@@ -6,7 +6,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/runtime/protoimpl"
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	kindv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1alpha1"
@@ -186,6 +188,71 @@ func TestParse_AnActionThatTakesPieces(t *testing.T) {
 			require.NoError(t, err)
 			_, err = kind.Parse(changed)
 			assert.ErrorIs(t, err, kind.ErrNotAPackage)
+		})
+	}
+}
+
+func TestParse_RefusesARuleWithAPartThatThisReleaseDoesNotKnow(t *testing.T) {
+	data, err := os.ReadFile("../receive/testdata/arm.binpb")
+	require.NoError(t, err)
+	number := func(number protowire.Number) func(proto.Message) {
+		return func(rule proto.Message) {
+			rule.ProtoReflect().SetUnknown(protowire.AppendVarint(protowire.AppendTag(nil, number, protowire.VarintType), 1))
+		}
+	}
+
+	tests := []struct {
+		name   string
+		option *protoimpl.ExtensionInfo
+		change func(proto.Message)
+		says   string
+	}{
+		{"nothing more", kindv1alpha1.E_Kind, func(proto.Message) {}, ""},
+		{"a field of the kind", kindv1alpha1.E_Kind, number(4), "KindRule with parts that this release does not know: #4"},
+		{"a field of an action", kindv1alpha1.E_Action, number(12), "ActionRule with parts that this release does not know: #12"},
+		{"a field of a stream", kindv1alpha1.E_Stream, number(4), "StreamRule with parts that this release does not know: #4"},
+		{"a field of a limit", kindv1alpha1.E_Field, number(8), "FieldRule with parts that this release does not know: #8"},
+		{"a value of an action", kindv1alpha1.E_Action, func(rule proto.Message) { rule.(*kindv1alpha1.ActionRule).Lasting = 9 }, "ActionRule with parts that this release does not know: lasting=9"},
+		{"a value of a stream", kindv1alpha1.E_Stream, func(rule proto.Message) { rule.(*kindv1alpha1.StreamRule).Delivery = 9 }, "StreamRule with parts that this release does not know: delivery=9"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			set := &descriptorpb.FileDescriptorSet{}
+			require.NoError(t, proto.Unmarshal(data, set))
+			changed := false
+			change := func(options proto.Message) {
+				if !changed && proto.HasExtension(options, tt.option) {
+					rule := proto.GetExtension(options, tt.option).(proto.Message)
+					tt.change(rule)
+					proto.SetExtension(options, tt.option, rule)
+					changed = true
+				}
+			}
+			for _, file := range set.File {
+				if tt.option == kindv1alpha1.E_Kind {
+					change(file.Options)
+					continue
+				}
+				for _, message := range file.MessageType {
+					if tt.option != kindv1alpha1.E_Field {
+						change(message.Options)
+						continue
+					}
+					for _, field := range message.Field {
+						change(field.Options)
+					}
+				}
+			}
+			require.True(t, changed)
+			newer, err := proto.Marshal(set)
+			require.NoError(t, err)
+			_, err = kind.Parse(newer)
+			if tt.says == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, kind.ErrNotAPackage)
+			assert.ErrorContains(t, err, tt.says)
 		})
 	}
 }

@@ -36,6 +36,8 @@ A kind is a small package: the messages, units and ranges, the delivery class of
 
 The kind says all of this in options on its messages (`proto/adam/kind/`). Its package is the set of descriptors of its messages, as protobuf serializes it, and its digest is the SHA-256 of those bytes. The packages of the common kinds are in `proto/kindpkg/`; the package of another comes with the body's spec. So the core reads the rules of a kind it has never seen.
 
+**A package with a rule that its reader does not know is refused**, by the core and by both SDKs. The rules are the four messages `KindRule`, `ActionRule`, `StreamRule` and `FieldRule`. A field in one of them that is not known counts, and so does a value of an enum, at any depth. The refusal names the rule and the number. Were it read without the rule, a kind would rely on something that nobody holds. So a later release puts what is new into one of the four messages, and never into an option of its own, which an older reader does not see.
+
 - A kind has a major and a minor version, and CI holds the minors of a major compatible. A core holds one minor of each major, that of its release or the one in the spec, and refuses a registration of another with the reason. A brain made for another minor is given the device all the same, and reads the version in the list.
 - A brain sends only what the version a device registered knows.
 - An unknown field is ignored in an observation and refused in an action, by checkers and receivers alike.

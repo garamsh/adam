@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use adam_contract::DESCRIPTORS;
 use adam_contract::body::v1alpha1::{
     CancelRequest, KindPackage, ReadEventsRequest, SayRequest, event::Data,
     plugin::Role as SpecRole, read_events_response,
@@ -23,6 +24,7 @@ use adam_contract::plugin::v1alpha1::{
 };
 use adam_contract::text::v1alpha1::{Heard, Say};
 use prost::Message;
+use prost_reflect::{DescriptorPool, DynamicMessage, ExtensionDescriptor, ReflectMessage, Value};
 use tonic::Code;
 
 use crate::suite::body::{ARM, COMMAND, DESK, Mind, Place, Side, killed};
@@ -38,6 +40,10 @@ pub fn checks() -> Vec<Check> {
         Check::new(
             "a spec with a field that the core does not know is refused",
             unknown_field,
+        ),
+        Check::new(
+            "a kind with a part of a rule that the core does not know is refused",
+            unknown_rule,
         ),
         Check::new(
             "a spec with a checker or an approval is refused by its name",
@@ -184,6 +190,77 @@ fn is_invalid(answer: Result<u64, tonic::Status>, names: &str) -> Outcome {
             format!("the reason does not name `{names}`: {}", status.message()),
         ),
         other => Err(Failure(format!("the answer is {other:?}"))),
+    }
+}
+
+/// The package of the arm, whose first rule of the option `carries` has `part` as well.
+fn arm_with(carries: &str, part: &[u8]) -> Result<Vec<u8>, Failure> {
+    let failed = |problem: String| Failure(format!("the package of the arm: {problem}"));
+    let pool = DescriptorPool::decode(DESCRIPTORS).map_err(|error| failed(error.to_string()))?;
+    let (Some(set), Some(option)) = (
+        pool.get_message_by_name("google.protobuf.FileDescriptorSet"),
+        pool.get_extension_by_name(carries),
+    ) else {
+        return Err(failed(format!("`{carries}` is not known")));
+    };
+    let mut set = DynamicMessage::decode(set, ARM).map_err(|error| failed(error.to_string()))?;
+    ensure(
+        add_to_rule(&mut set, &option, part),
+        format!("the package of the arm has no `{carries}` to change"),
+    )?;
+    Ok(set.encode_to_vec())
+}
+
+/// Adds `part` to the first rule of the option in the message or below it, and says whether one is
+/// there.
+fn add_to_rule(message: &mut DynamicMessage, option: &ExtensionDescriptor, part: &[u8]) -> bool {
+    if option.containing_message() == message.descriptor() && message.has_extension(option) {
+        let rule = message.get_extension_mut(option).as_message_mut();
+        return rule.is_some_and(|rule| rule.merge(part).is_ok());
+    }
+    message.fields_mut().any(|(_, value)| match value {
+        Value::Message(inner) => add_to_rule(inner, option, part),
+        Value::List(values) => values
+            .iter_mut()
+            .filter_map(Value::as_message_mut)
+            .any(|inner| add_to_rule(inner, option, part)),
+        _ => false,
+    })
+}
+
+async fn unknown_rule(subject: Subject) -> Outcome {
+    let place = Place::bare(subject).await?;
+    let with = |package: Vec<u8>| -> Result<Vec<u8>, Failure> {
+        let mut spec = place.spec()?;
+        spec.kinds = vec![KindPackage {
+            package: package.into(),
+        }];
+        Ok(spec.encode_to_vec())
+    };
+    // The field 1000 with the number 1.
+    let field: &[u8] = &[0xc0, 0x3e, 0x01];
+    let refused: [(&str, &str, &[u8]); 6] = [
+        ("kind", "KindRule", field),
+        ("action", "ActionRule", field),
+        ("stream", "StreamRule", field),
+        ("field", "FieldRule", field),
+        // The value 1000 of `lasting` and of `delivery`.
+        ("action", "ActionRule", &[0x38, 0xe8, 0x07]),
+        ("stream", "StreamRule", &[0x10, 0xe8, 0x07]),
+    ];
+    for (option, rule, part) in refused {
+        let package = arm_with(&format!("adam.kind.v1alpha1.{option}"), part)?;
+        for names in [rule, "1000"] {
+            is_invalid(place.configure(with(package.clone())?, 0).await, names)?;
+        }
+    }
+    // The same way of changing it, with nothing added.
+    let same = arm_with("adam.kind.v1alpha1.action", &[])?;
+    match place.configure(with(same)?, 0).await {
+        Ok(_) => Ok(()),
+        Err(status) => Err(Failure(format!(
+            "the kind without the part is refused too: {status}"
+        ))),
     }
 }
 

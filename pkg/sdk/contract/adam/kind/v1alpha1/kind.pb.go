@@ -9,6 +9,12 @@
 // import, and its digest is the SHA-256 of those bytes. The common kinds' packages are in
 // proto/kindpkg/. A kind of someone else comes with the body's spec. The core reads the options and
 // never the arguments of an action, so a new kind needs no change to the core.
+//
+// A package is refused when one of these four rules has a field that the reader does not know, or an
+// enum in one has a value that it does not know, at any depth: a rule that nobody holds would be
+// trusted. The refusal names the rule and the number of the field. So a later release says something
+// new of a kind in a field of one of the four, and never in an option of its own, which a reader of
+// this release would not see.
 
 package kindv1alpha1
 
@@ -403,8 +409,7 @@ func (x *StreamRule) GetDelivery() DeliveryClass {
 }
 
 // A limit on one field of an action. A field without a rule is only checked to be known. A package with
-// a limit that its field cannot have, or that the reader does not know, is refused: a limit that nobody
-// holds would be trusted. An action's arguments have at most 65,536 fields and entries in all, and at
+// a limit that its field cannot have is refused: a limit that nobody holds would be trusted. An action's arguments have at most 65,536 fields and entries in all, and at
 // most 64 messages inside each other.
 type FieldRule struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
