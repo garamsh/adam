@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,6 +31,18 @@ var readable = []string{"/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/l
 
 // taken are the places at, over and below which a spec puts no folder.
 var taken = append([]string{"/proc", "/sys", "/dev", temporary}, readable...)
+
+// always are the places at which kubelets and runtimes mount something of their own, whatever the Pod says.
+// They were seen with containerd, CRI-O and Docker, with a user namespace for the Pod and without one. What is
+// mounted in /proc and /sys differs too much between runtimes and nodes to be named.
+var always = []string{
+	"/dev", "/dev/console", "/dev/full", "/dev/mqueue", "/dev/null", "/dev/pts", "/dev/random", "/dev/shm",
+	"/dev/termination-log", "/dev/tty", "/dev/urandom", "/dev/zero",
+	"/etc/group", "/etc/hostname", "/etc/hosts", "/etc/passwd", "/etc/resolv.conf",
+	"/run/.containerenv",
+	// An image may have /var/run as a link to /run.
+	"/run/secrets/kubernetes.io/serviceaccount", "/var/run/secrets/kubernetes.io/serviceaccount",
+}
 
 // start starts the plugin. The caller holds mu.
 func (w *wrapper) start(s *launcherv1alpha1.StartPlugin, sockets []*os.File) error {
@@ -89,6 +102,9 @@ func (w *wrapper) start(s *launcherv1alpha1.StartPlugin, sockets []*os.File) err
 	if err != nil {
 		return err
 	}
+	if err := w.onlyKnown(o); err != nil {
+		return err
+	}
 	if err := empty(temporary); err != nil {
 		return err
 	}
@@ -102,6 +118,37 @@ func (w *wrapper) start(s *launcherv1alpha1.StartPlugin, sockets []*os.File) err
 	}
 	w.running = &run{instance: s.GetInstance(), ended: make(chan struct{})}
 	go w.follow(w.running, pid)
+	return nil
+}
+
+// onlyKnown is an error when the container has a mount that is not the runtime's own and that neither the
+// spec nor the wrapper's options lead to. Through a socket in it the plugin could reach what its spec does not
+// give it.
+func (w *wrapper) onlyKnown(o order) error {
+	// A volume may bring this program into the image of a plugin.
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	files := []string{self, o.Program, w.config.Socket}
+	for _, path := range slices.Concat([]string{w.config.Gateway, w.config.CA}, slices.Collect(maps.Values(w.config.Keys))) {
+		if path != "" {
+			files = append(files, path)
+		}
+	}
+	folders := slices.Concat([]string{"/proc", "/sys", launcher.SocketsTarget}, o.Readable, o.Writable)
+	places, err := mountsBelow("/")
+	if err != nil {
+		return err
+	}
+	unknown := slices.DeleteFunc(places, func(place string) bool {
+		return place == temporary || slices.Contains(always, place) ||
+			slices.ContainsFunc(files, func(file string) bool { return within(file, place) }) ||
+			slices.ContainsFunc(folders, func(folder string) bool { return within(place, folder) })
+	})
+	if len(unknown) > 0 {
+		return fmt.Errorf("the container has mounts that its spec does not name and the wrapper was not told of: %s", strings.Join(unknown, ", "))
+	}
 	return nil
 }
 

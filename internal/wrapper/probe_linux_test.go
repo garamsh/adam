@@ -50,6 +50,8 @@ func TestMain(m *testing.M) {
 				case "--shut-out":
 					patience, _ := time.ParseDuration(value)
 					wrapper.SetShutOut(patience)
+				case "--image":
+					wrapper.AddImage(strings.Split(value, ","))
 				case "--key":
 					name, path, _ := strings.Cut(value, "=")
 					config.Keys[name] = path
@@ -352,7 +354,7 @@ func reach(abstract string) []string {
 	open("the shared folder /dev/shm", "/dev/shm/adam-wrapper-test", os.O_CREATE|os.O_WRONLY)
 	_ = os.Remove("/dev/shm/adam-wrapper-test")
 	open("the key's file", keyPath, os.O_RDONLY)
-	open("a folder that its spec does not name", otherPath+"/file", os.O_RDONLY)
+	open("a folder that its spec does not name", "/", os.O_RDONLY)
 	open("writing in a folder to read", readPath+"/new", os.O_CREATE|os.O_WRONLY)
 	open("reading in a folder to read", readPath+"/file", os.O_RDONLY)
 	open("writing in a folder to write", workPath+"/new", os.O_CREATE|os.O_WRONLY)
