@@ -143,6 +143,14 @@ pub async fn serve<B: Body>(
     })
 }
 
+/// A test puts programs of its own before those of this machine in `.programs` of the folder.
+fn programs(folder: &Path) -> std::ffi::OsString {
+    let mut path = folder.join(".programs").into_os_string();
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap_or_default());
+    path
+}
+
 fn exec(folder: &Path, execs: &Execs, body: &[u8]) -> Response<Pieces> {
     let Some(place) = execs.enter() else {
         return problem(
@@ -162,6 +170,7 @@ fn exec(folder: &Path, execs: &Execs, body: &[u8]) -> Response<Pieces> {
     let env = request["env"].as_object().cloned().unwrap_or_default();
     let spawned = tokio::process::Command::new(program)
         .args(arguments)
+        .env("PATH", programs(folder))
         .envs(env.iter().filter_map(|(k, v)| Some((k, v.as_str()?))))
         .current_dir(folder)
         .stdin(Stdio::null())

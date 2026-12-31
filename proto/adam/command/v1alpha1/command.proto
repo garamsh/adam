@@ -25,7 +25,7 @@ message Values {
   string shell = 2;
   // Where a command starts when it names no folder. Absolute.
   string folder = 3;
-  // The user commands run as.
+  // The user commands run as: its name, or its number in decimal digits when it has no name.
   string user = 4;
   // Most bytes kept of one command's output. What comes after is dropped, and the end says so.
   uint64 max_output_bytes = 5;

@@ -145,7 +145,7 @@ type Values struct {
 	Shell string `protobuf:"bytes,2,opt,name=shell,proto3" json:"shell,omitempty"`
 	// Where a command starts when it names no folder. Absolute.
 	Folder string `protobuf:"bytes,3,opt,name=folder,proto3" json:"folder,omitempty"`
-	// The user commands run as.
+	// The user commands run as: its name, or its number in decimal digits when it has no name.
 	User string `protobuf:"bytes,4,opt,name=user,proto3" json:"user,omitempty"`
 	// Most bytes kept of one command's output. What comes after is dropped, and the end says so.
 	MaxOutputBytes uint64 `protobuf:"varint,5,opt,name=max_output_bytes,json=maxOutputBytes,proto3" json:"max_output_bytes,omitempty"`

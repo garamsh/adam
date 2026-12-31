@@ -115,7 +115,7 @@ impl Computer {
         &self.mark
     }
 
-    /// The user commands run as.
+    /// The user commands run as: its name, or its number when it has none.
     pub fn user(&self) -> &str {
         &self.user
     }
