@@ -1,6 +1,6 @@
 # Write and attach a plugin
 
-How a person writes a plugin of their own, a tool that rolls a die, and attaches it to a body.
+How a person writes a plugin of their own, one that rolls a die and remembers what it rolled, and attaches it to a body.
 
 It begins where [Run an agent on a PC](run.md) ends: `~/try-adam` holds the programs, and `adam` is on the `PATH`. It takes [Go](https://go.dev/doc/install), at the version that `go.mod` names or later.
 
@@ -23,11 +23,37 @@ go mod tidy
 go build -o dice .
 ```
 
-## Attach it
+## What it says of itself
 
-`bot.yaml` names the program in `program.path`. A path without a `/` is a program that came with Adam, so your own begins with `./`. The route gives its devices to the brain.
+There is no manifest file. A plugin says who it is when it runs, and [`main.go`](../example/dice/main.go) does so in this order:
+
+1. `Hello`: its name and version, that it is a connection, and the kinds it speaks.
+2. `RegisterUnit`: its devices. This one has one device of the kind `tools`.
+3. The list of its tools: `roll`, which does something, and `rolls`, which only reads. Each has a description and a JSON schema for its arguments, and the brain gives both to its model as they are.
+
+## Check it
+
+`adam-conformance` starts the program without a body and plays the core's part, the honest one and the one that has to be refused:
 
 ```sh
+../conformance/adam-conformance suite tools --setting 'file={folder}/rolls' --call 'roll {"sides":6}' -- ./dice
+```
+
+Each line says `ok` or `skipped`. `skipped` is what needs a slow or a failing tool. The option `--call` came after `v0.1.0-dev.2`. [Its README](../../crates/adam-conformance/README.md#suites) has the suites for the other kinds and for a brain.
+
+## Attach it
+
+[`bot.yaml`](../example/dice/bot.yaml) has this entry for it:
+
+| Field | Says |
+|---|---|
+| `program.path` | which program. A path without a `/` is one that came with Adam, so your own begins with `./` |
+| `settings` | what the plugin reads from `inherited.Info`. The names are the plugin's own. A secret does not go there: [its value stands in no spec](../architecture/body-contract.md#the-spec-as-a-file) |
+| `box` | what it finds in its box beside the machine's `/usr` and an empty `/tmp`: here one folder. `sockets` are named so too, and `hosts`, which it reaches [through a gateway](../architecture/boxes.md#boxes-and-their-door). Without `hosts` it has no network |
+| `routes` | which brain gets its devices |
+
+```sh
+mkdir -p ~/work/dice
 adam run bot.yaml
 ```
 
@@ -35,14 +61,14 @@ In another terminal:
 
 ```sh
 adam say dice 'call roll {"sides":6}'
+adam say dice 'call rolls {}'
 adam events dice
 ```
 
-The brain says `answer: rolled` and a number. To give the tool to an agent with a model, put the same entry under `plugins`, and the same route, into its spec.
+The brain says `answer: rolled` and a number, and then every number so far, which is also in `~/work/dice/rolls.txt`. To give the tools to an agent with a model, put the same entry under `plugins`, and the same route, into its spec, and make the path of the program one that fits there.
 
 - What the plugin writes to its standard error is in `~/.local/state/adam/dice/logs/dice.log`. Started by hand it ends at once with `descriptor 3 was not inherited`.
 - After a change, build it, end the body and start it again: `adam run` takes the digest of the program anew.
-- Its box holds the machine's `/usr`, an empty `/tmp` and no network. What else it needs, the spec names under `box`: `folders`, `sockets`, and `hosts`, which it reaches [through a gateway](../architecture/boxes.md#boxes-and-their-door).
 
 ## What to keep to in your own
 
@@ -56,7 +82,6 @@ The brain says `answer: rolled` and a number. To give the tool to an agent with 
 | "forget these" | lets go of their ends |
 
 - **Nothing slow in the loop that calls `Next`.** The core takes a plugin that does not answer for 8 s as hung, ends it and starts it again. Slow work goes into a goroutine that a cancel and a halt can stop, as in [`internal/tools`](../../internal/tools).
-- **Say where it acts.** `reach` is "in the box" for a die. A plugin whose actions reach another machine or the world says "elsewhere".
-- **Check it.** For the kinds `command`, `files`, `speaker` and `microphone`, and for a brain, `adam-conformance suite` runs a program against the contract. [Its README](../../crates/adam-conformance/README.md#suites) says how. The suite for `tools` needs a server with the tools of the fake one.
+- **Say where it acts.** `reach` is "in the box" for this one, whose folder the spec put there. A plugin whose actions reach another machine or the world says "elsewhere".
 
 A device that no kind fits gets [a kind of its own](../architecture/devices.md#kinds), which comes with the body's spec.
