@@ -34,7 +34,7 @@ v0.1.0 is the first version. It runs one of our cluster bots on Adam, by command
 | Core | devices and their numbers, holding, [seats](plugins.md#seats) and their hand over by the spec, routes without a checker, queues by delivery class, epochs, halt and cancel, the journal, the asking for open actions with a unit's identity, supervision of plugins | checkers, `ask` and approvals, `held` and `after`, `propose` and the `hand over` by the holder, the taint mark on actions |
 | Kinds | `text`, `command`, `files`, `tools`; `speaker`, `microphone` and the arm's own kind for the [trial](#the-trial-before-the-contracts-settle) only | `monitor`, `pointer`, `keyboard`, `elements`, `memory`, `touch` |
 | Connections | PC sandbox, MICA computer (`command` and `files`), [tool servers](brain.md#tool-servers) | screen and sound of a MICA computer, browser |
-| Brains | the [LLM brain](brain.md); a voice brain and a scripted one for the trial only | Claude Code and Codex, the voice brain on real sound |
+| Brains | the [LLM brain](brain.md); the [voice brain](voice.md), tried with fake sound only; a scripted brain for the trial only | Claude Code and Codex, the voice brain on real sound |
 | Body contract | spec, `say`, events from a cursor, `halt` and `resume`, status; attaching a device, for the trial | answering an `ask`, checkpoint on request |
 | SDK | Rust and Go | Python; frames by file descriptor |
 | Boxes | the launcher and its messages, a box for each plugin on a PC and in a cluster | what an [engine inside](computers.md#two-kinds-of-computer) needs |
@@ -94,7 +94,7 @@ The fake sound devices are `crates/adam-fake-sound`. They need no driver and no 
 - the `speaker` takes sound at the pace it would be played, writes what it played to a file, reports how far it got, and drops the rest at a cut-off;
 - they are attached in two ways: by a connection plugin, and by the command line through the Body contract, as a host attaches a person's own. In both, one program holds the two devices, so the start of the second recording needs nothing from the contracts.
 
-A run passes when the file holds nothing of the old answer after the cut-off, and the position the brain was told is the length of that answer in the file. CI runs it against a fake API that replays a recorded session, with no key and no network. The run against the real API is made by hand, and its result is in the pull request that closes the trial.
+A run passes when the file holds nothing of the old answer after the cut-off, and the position the brain was told is the length of that answer in the file. CI runs it against a fake API that replays a recorded session, with no key and no network. The run against the real API is made by hand, since it needs a key and costs money. [The voice brain](voice.md#how-it-is-tried) says what it showed.
 
 The simulated arm is `crates/adam-arm`. It needs no hardware, and one program holds its three roles:
 
@@ -152,7 +152,6 @@ Items 2 and 3 of decision A of garam ADR 0366, the high-level versioned MCP tool
 | Shared frames with more than one reader | step 8: the number of readers is stated at `acquire`, and a new pool is made when a reader is removed |
 | Whether a bot may stay on Claude Code or Codex after step 11. They run commands themselves, so [the brain holding the key](boxes.md#the-key-of-a-model-api) does not fit them. Until the last of them has moved, the cluster's way of swapping a model's key in stays | the owner, before step 11 |
 | When the main run of the [comparison](comparison.md#the-order-of-the-runs) is made | the owner, by setting its budget |
-| Whether the rules of an [output that flows](core.md#an-output-that-flows) hold for speech and for an arm | step 6 |
 | Whether [two calls](body-contract.md#attaching-a-device) carry sound well over a network that loses packets | step 12, with a person's own microphone and speaker |
 | The price of the MICA connection and of a checker on a route | step 3 and step 9 for the connection, step 10 for a checker |
 | How an element tree and a screen are joined under one observation | with the `elements` driver, step 12 |

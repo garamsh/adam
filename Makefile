@@ -272,8 +272,7 @@ RELEASE_TOOL = go tool -modfile=tools/release/go.mod
 PACKAGES = target/package
 STAGE = $(PACKAGES)/stage
 CONFORMANCE = $(PACKAGES)/conformance
-# What is packed. A program that has not run against the API that it is for is left out until it has.
-PACKED = $(filter-out ./cmd/adam-brain-voice,$(wildcard ./cmd/*))
+PACKED = $(wildcard ./cmd/*)
 
 # The packages and archives for this machine's processor. The tools for the notices fail for a library
 # whose licence they do not find or that packaging/about.toml does not name. Needs cargo-about and, for
