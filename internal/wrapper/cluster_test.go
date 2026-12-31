@@ -208,11 +208,12 @@ func testPod(t *testing.T, name, node string) object {
 	mount(launcher, "hands-key", "/files/keys", false)
 	mount(launcher, "hands-gateway", "/files/gateway", false)
 	for name, path := range map[string]string{
-		"ca": filepath.Dir(caPath), "sockets": "/run/adam/sockets", "work": workPath, "read": readPath, "other": otherPath,
+		"ca": filepath.Dir(caPath), "sockets": "/run/adam/sockets", "work": workPath, "read": readPath,
 	} {
 		mount(launcher, name, "/files/"+name, false)
-		mount(hands, name, path, name != "work" && name != "other")
+		mount(hands, name, path, name != "work")
 	}
+	mount(launcher, "other", "/files/other", false)
 
 	load := object{"name": "load", "securityContext": core["securityContext"], "resources": core["resources"], "command": []string{
 		"sh", "-c", "until test -e " + programPath + "; do sleep 0.2; done",

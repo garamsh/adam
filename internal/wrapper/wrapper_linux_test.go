@@ -567,6 +567,21 @@ func TestRun_RefusesAContainerThatHoldsMoreThanTheSpecGives(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = listener.Close() })
 		}, "does not name the socket part/node"},
+		"a folder that nobody named": {func(_ *testing.T, p *pod, _ *launcherv1alpha1.StartPlugin) {
+			p.options = []string{"--ro-bind", filepath.Join(p.files, "other"), "/srv/other"}
+		}, "not told of: /srv/other"},
+		"a socket that nobody named": {func(_ *testing.T, p *pod, _ *launcherv1alpha1.StartPlugin) {
+			p.options = []string{"--ro-bind", filepath.Join(p.files, "sockets", "node"), "/srv/node"}
+		}, "not told of: /srv/node"},
+		"a folder in the image": {func(_ *testing.T, p *pod, _ *launcherv1alpha1.StartPlugin) {
+			p.options = []string{"--tmpfs", "/etc", "--ro-bind", filepath.Join(p.files, "other"), "/etc/other"}
+		}, "not told of: /etc/other"},
+		"a folder over one of its own": {func(_ *testing.T, p *pod, s *launcherv1alpha1.StartPlugin) {
+			p.options = []string{"--tmpfs", "/srv", "--bind", filepath.Join(p.files, "work"), workPath, "--ro-bind", filepath.Join(p.files, "read"), readPath}
+		}, "not told of: /srv"},
+		"a folder beside the key": {func(_ *testing.T, p *pod, _ *launcherv1alpha1.StartPlugin) {
+			p.options = []string{"--ro-bind", filepath.Join(p.files, "other"), filepath.Dir(filepath.Dir(keyPath)) + "/other"}
+		}, "not told of: /run/adam/other"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -579,13 +594,16 @@ func TestRun_RefusesAContainerThatHoldsMoreThanTheSpecGives(t *testing.T) {
 		})
 	}
 
-	// What is mounted for writing in a folder to read is the spec's when the spec says so, and a file that is
-	// no socket is no way out.
+	// What is mounted for writing in a folder to read is the spec's when the spec says so, a file that is no
+	// socket is no way out, and a cluster mounts the token of an account.
 	p := newPod(t)
 	require.NoError(t, os.WriteFile(filepath.Join(p.files, "sockets", "node.lock"), nil, 0o600))
 	require.NoError(t, os.Symlink("nowhere", filepath.Join(p.files, "sockets", "link")))
 	require.NoError(t, os.Mkdir(filepath.Join(p.files, "read", "part"), 0o700))
-	p.options = []string{"--bind", filepath.Join(p.files, "other"), readPath + "/part"}
+	p.options = []string{
+		"--bind", filepath.Join(p.files, "other"), readPath + "/part",
+		"--ro-bind", filepath.Join(p.files, "other"), "/run/secrets/kubernetes.io/serviceaccount",
+	}
 	p.start()
 	order := p.order("wait")
 	order.Box.Folders = append(order.Box.Folders, &corev1alpha1.Folder{Target: readPath + "/part", Writable: true})
@@ -627,7 +645,6 @@ func TestRun_RefusesAStartThatItCannotKeepIn(t *testing.T) {
 	t.Parallel()
 	p := newPod(t)
 	p.flags = nil
-	require.NoError(t, os.Symlink("work", filepath.Join(p.files, "other", "link")))
 	p.start()
 	folder := func(target string, writable bool) func(*launcherv1alpha1.StartPlugin) {
 		return func(s *launcherv1alpha1.StartPlugin) {

@@ -11,7 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -32,7 +34,6 @@ const (
 	gatewayPath = "/run/adam/gateway/gateway.sock"
 	workPath    = "/srv/work"
 	readPath    = "/srv/read"
-	otherPath   = "/srv/other"
 )
 
 // patience is for what takes a moment. Nothing waits that long when all is well.
@@ -101,23 +102,22 @@ func (p *pod) command(arguments ...string) *exec.Cmd {
 	self, err := os.Executable()
 	require.NoError(p.t, err)
 	options := []string{"--unshare-user", "--unshare-pid", "--as-pid-1", "--die-with-parent", "--cap-drop", "ALL"}
-	for _, path := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"} {
-		if _, err := os.Stat(path); err == nil {
-			options = append(options, "--ro-bind", path, path)
-		}
+	for _, path := range image() {
+		options = append(options, "--ro-bind", path, path)
 	}
 	options = append(options, "--proc", "/proc", "--dev", "/dev", "--bind", "/dev/shm", "/dev/shm", "--tmpfs", "/tmp",
 		"--ro-bind", self, programPath, "--ro-bind", filepath.Join(p.wrappers, "hands"), launcherAt)
-	for name, target := range map[string]string{
-		"keys": filepath.Dir(keyPath), "ca": filepath.Dir(caPath), "gateway": filepath.Dir(gatewayPath), "sockets": "/run/adam/sockets",
-		"work": workPath, "read": readPath, "other": otherPath,
-	} {
-		bind := "--ro-bind"
-		if target == workPath || target == otherPath {
-			bind = "--bind"
+	mounts := map[string]string{"sockets": "/run/adam/sockets", "read": readPath}
+	for name, path := range map[string]string{"keys": keyPath, "ca": caPath, "gateway": gatewayPath} {
+		// What the wrapper is not told of it does not have either.
+		if slices.ContainsFunc(p.flags, func(flag string) bool { return strings.HasSuffix(flag, path) }) {
+			mounts[name] = filepath.Dir(path)
 		}
-		options = append(options, bind, filepath.Join(p.files, name), target)
 	}
+	for name, target := range mounts {
+		options = append(options, "--ro-bind", filepath.Join(p.files, name), target)
+	}
+	options = append(options, "--bind", filepath.Join(p.files, "work"), workPath)
 	options = append(append(append(options, p.options...), "--", programPath), arguments...)
 	cmd := exec.Command("bwrap", options...)
 	cmd.Stdout, cmd.Stderr = os.Stderr, io.MultiWriter(os.Stderr, &p.said)
@@ -125,10 +125,18 @@ func (p *pod) command(arguments ...string) *exec.Cmd {
 	return cmd
 }
 
+// image are the folders of this machine that stand for an image.
+func image() []string {
+	return slices.DeleteFunc([]string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"}, func(path string) bool {
+		_, err := os.Stat(path)
+		return err != nil
+	})
+}
+
 // startContainer starts the wrapper.
 func (p *pod) startContainer() {
 	p.t.Helper()
-	p.container = p.command(append([]string{"wrapper", "--plugin", "hands", "--socket", filepath.Join(launcherAt, cluster.SocketName)}, p.flags...)...)
+	p.container = p.command(append([]string{"wrapper", "--plugin", "hands", "--socket", filepath.Join(launcherAt, cluster.SocketName), "--image", strings.Join(image(), ",")}, p.flags...)...)
 	require.NoError(p.t, p.container.Start())
 	container := p.container
 	p.t.Cleanup(func() {
