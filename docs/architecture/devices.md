@@ -22,7 +22,7 @@ A connection registers a **unit** (one computer, one phone, one arm) with all it
 
 All devices of a connection go to the brain of its [route](core.md#routes-and-checkers). Parts that several brains hold separately, such as those of a humanoid, are registered by a connection each.
 
-A unit that registers again replaces all its devices, and each gets a new number. So a sensor that is unplugged ends what runs on the other devices of its unit.
+A unit that registers again replaces all its devices, and each gets a new number. So taking one sensor out of a unit cuts off the [outputs that flow](core.md#an-output-that-flows) to its other devices.
 
 ### Numbers
 
