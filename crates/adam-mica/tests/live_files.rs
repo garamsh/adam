@@ -40,8 +40,10 @@ async fn the_files_actions_hold_on_a_real_computer() -> Result<(), Box<dyn Error
     let new = write(at("deep/new"), Before::Absent(true), "a\nb\n");
     assert!(!computer.write("k-1", &new).await?.was_there);
     assert!(computer.write("k-1", &new).await?.was_there);
-    let owners = unit.sh("stat -c '%U %a' deep deep/new").await?;
-    assert_eq!(owners, format!("{u} 700\n{u} 644\n", u = computer.user()));
+    let user = unit.sh("id -u").await?;
+    let user = user.trim();
+    let owners = unit.sh("stat -c '%u %a' deep deep/new").await?;
+    assert_eq!(owners, format!("{user} 700\n{user} 644\n"));
     let other = write(at("deep/new"), Before::Absent(true), "x");
     assert_eq!(
         reason(computer.write("k-2", &other).await)?,
@@ -74,8 +76,8 @@ async fn the_files_actions_hold_on_a_real_computer() -> Result<(), Box<dyn Error
         FailureReason::OtherContent
     );
     // The rights and the owner of a file stay.
-    let kept = unit.sh("stat -c '%U %a' deep/new && cat deep/new").await?;
-    assert_eq!(kept, format!("{} 750\na\nB\nno newline", computer.user()));
+    let kept = unit.sh("stat -c '%u %a' deep/new && cat deep/new").await?;
+    assert_eq!(kept, format!("{user} 750\na\nB\nno newline"));
 
     unit.sh("ln -s deep link && mkdir -p tree/b/c && : >tree/b/c/x && : >tree/x")
         .await?;

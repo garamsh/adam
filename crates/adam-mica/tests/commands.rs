@@ -6,6 +6,7 @@ mod fake_node;
 mod scratch;
 
 use std::error::Error;
+use std::os::unix::fs::PermissionsExt as _;
 use std::time::{Duration, Instant};
 
 use adam_contract::command::v1alpha1::start_end::How;
@@ -536,6 +537,37 @@ async fn output_past_the_most_from_a_process_left_behind_is_said_to_be_cut() -> 
     assert_eq!(end.output_bytes, 16 * 1024 * 1024);
     assert!(end.dropped_bytes >= 1);
     Ok(())
+}
+
+#[tokio::test]
+async fn a_user_without_a_name_is_told_by_its_number_and_runs_commands() -> Test {
+    let named = unit().await?;
+    assert_eq!(named.computer.user(), said_by("id", "-un")?);
+
+    // `id` of GNU for such a user: it prints the number, says why and fails.
+    let id = "#!/bin/sh\ncase $1 in\n-un) echo 1000; echo 'id: cannot find name for user ID 1000' >&2; exit 1 ;;\n*) echo 1000 ;;\nesac\n";
+    let folder = Scratch::new()?;
+    let programs = folder.path().join(".programs");
+    std::fs::create_dir(&programs)?;
+    std::fs::write(programs.join("id"), id)?;
+    std::fs::set_permissions(programs.join("id"), std::fs::Permissions::from_mode(0o700))?;
+    let computer = Computer::connect(&Settings {
+        endpoint: fake_node::start(folder.path()).await?,
+        folder: None,
+        state: Some(format!("{}/.adam", folder.path().display())),
+    })
+    .await?;
+    let unit = Unit { computer, folder };
+
+    assert_eq!(unit.computer.user(), "1000");
+    unit.computer.start(ONE, &script("echo runs")).await?;
+    printed(&unit, ONE, "runs\n").await
+}
+
+/// What a program of this machine prints.
+fn said_by(program: &str, argument: &str) -> Result<String, Box<dyn Error>> {
+    let said = std::process::Command::new(program).arg(argument).output()?;
+    Ok(String::from_utf8(said.stdout)?.trim().to_owned())
 }
 
 /// A computer in `folder` whose mark is `mark`.

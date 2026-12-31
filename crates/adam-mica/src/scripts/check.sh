@@ -1,5 +1,6 @@
 # check.sh <state folder or empty> <new mark> <folder or empty>: refuses a computer the connection
 # cannot work on, and prints one line each: uid, gid, user, working folder, shell, mark, state folder.
+# A user without a name is told by its number.
 set -eu
 if [ -n "$3" ]; then
     case $3 in /*) ;; *) echo "the folder $3 is not absolute" >&2 && exit 3 ;; esac
@@ -33,9 +34,12 @@ fi
 case $(ln -T "$1/mark" "$1/mark" 2>&1) in
 *invalid* | *unrecognized* | *unknown*) echo "ln knows no -T" >&2 && exit 3 ;;
 esac
-id -u
+uid=$(id -u)
+# GNU id prints the number and fails for a user without a name.
+user=$(id -un 2>/dev/null) || user=$uid
+printf '%s\n' "$uid"
 id -g
-id -un
+printf '%s\n' "$user"
 printf '%s\n' "$folder"
 command -v sh
 first "$1/mark"
