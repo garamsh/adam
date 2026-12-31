@@ -1,6 +1,5 @@
 //! Each fake passes its suite, and one that breaks a rule fails the check of that rule.
 
-use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Output};
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_adam-conformance");
@@ -155,8 +154,15 @@ fn a_folder_is_reached_through_its_shell_alone() -> std::io::Result<()> {
         "#!/bin/sh\nscript=$(cat)\nprintf '%s\\n' \"$script\" >> {}\nexec sh -c \"$script\"\n",
         notes.display()
     );
-    std::fs::write(&shell, text)?;
-    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755))?;
+    // `install` makes the program: a process that another test starts could hold a file that is written here
+    // open, and Linux starts no program that is open for writing.
+    let source = folder.join("shell.txt");
+    std::fs::write(&source, text)?;
+    let made = std::process::Command::new("install")
+        .args(["-m", "755"])
+        .args([&source, &shell])
+        .status()?;
+    assert!(made.success());
     let given = shell.to_string_lossy();
     for case in [COMMAND, FILES] {
         case.passes_with(&["--folder-shell", &given]);
