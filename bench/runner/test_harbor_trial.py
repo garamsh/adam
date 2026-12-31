@@ -16,7 +16,7 @@ from runner.harbor_trial import (
     kill_of,
     read_result,
 )
-from runner.trial import AgentEnd, ComputerFailed, Job
+from runner.trial import WAITED_FROM, AgentEnd, ComputerFailed, Job
 
 TIMES = {
     "started_at": "2026-01-01T00:00:00Z",
@@ -218,6 +218,25 @@ class HarborTrialTest(unittest.TestCase):
                 )
 
                 self.assertIs(read_result(job).agent, wanted)
+
+    def test_a_run_over_in_a_wait_is_timed_to_its_start_and_ran_out_of_none(
+        self,
+    ) -> None:
+        waited = {"metadata": {WAITED_FROM: "2026-01-01T00:00:20+00:00"}}
+        for name in (None, "AgentTimeoutError"):
+            with self.subTest(name), tempfile.TemporaryDirectory() as into:
+                result: dict[str, object] = {
+                    "agent_execution": TIMES,
+                    "agent_result": waited,
+                    "verifier_result": {"rewards": {"reward": 1}},
+                }
+                if name:
+                    result["exception_info"] = {"exception_type": name}
+
+                found = read_result(written(Path(into), result))
+
+                self.assertEqual((found.agent, found.seconds), (AgentEnd.DONE, 20.0))
+                self.assertNotIn("exception", found.explain)
 
     def test_an_agent_that_never_ran_is_a_computer_that_failed(self) -> None:
         job = written(self.folder, {"exception_info": {"exception_type": "Boom"}})

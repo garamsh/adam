@@ -14,8 +14,9 @@ import shutil
 import ssl
 import tempfile
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -34,7 +35,7 @@ from runner.docker_gate import docker
 from runner.door import Door, DoorServer, docker_computer
 from runner.prices import HAIKU_5_5, MAX_ANSWER_TOKENS, WINDOW_TOKENS
 from runner.relay import TO_PORT, Relay, Target
-from runner.trial import KILL_AFTER_MARK
+from runner.trial import KILL_AFTER_MARK, WAITED_FROM
 
 NAMESPACE, SANDBOX = "bench", "task"
 # The gateway holds no secret for a bare address: the door has a name in Adam's body.
@@ -47,6 +48,8 @@ READY_LOOKS = 10
 # The name Harbor gives the service of the task's own computer.
 TASK_SERVICE = "main"
 LOOK_EVERY = 2.0
+# How long a brain may wait, without a break, for the actions it has open.
+WAIT_AT_MOST = 600.0
 # Far above what a run may spend: the gate holds the limit, the same for both agents.
 MOST_STEPS = 1000
 MOST_MICRO_USD = 1_000_000_000
@@ -165,13 +168,11 @@ def spec_of(
     return {"name": "bot", "plugins": plugins, "routes": routes}
 
 
-def finished(lines: Sequence[str]) -> bool:
-    """Whether the lines of `adam status` say that the agent has nothing left to do."""
-    # A command it left running, as a server, keeps the body from being idle, and ends
-    # no more of the run than it keeps a `claude -p` from ending.
-    waits = any(x.startswith("brain llm: idle") for x in lines)
-    left = any(x.startswith("open action ") for x in lines)
-    return "idle" in lines or (waits and left)
+def waited_for(lines: Sequence[str]) -> frozenset[str]:
+    """The open actions that the brain waits for, by the lines of `adam status`."""
+    if not any(x.startswith("brain llm: idle") for x in lines):
+        return frozenset()
+    return frozenset(x for x in lines if x.startswith("open action "))
 
 
 def task_container(hostname: str) -> tuple[str, str]:
@@ -202,6 +203,7 @@ class Adam(BaseAgent):
     ) -> None:
         super().__init__(*args, **kwargs)
         self.settings = Settings(**settings)
+        self.clock: Callable[[], float] = time.monotonic
 
     @staticmethod
     def name() -> str:
@@ -259,16 +261,37 @@ class Adam(BaseAgent):
                 raise NonZeroAgentExitCodeError(reason)
             await asyncio.sleep(0.2)
 
-    async def done(self, body: Body) -> None:
-        """Waits until the body has nothing left to do. Raises when it cannot."""
+    async def done(self, body: Body, metadata: dict[str, Any]) -> None:
+        """Waits until the body has nothing left to do. Raises when it cannot.
+
+        A brain that waits for open actions is waited for, `WAIT_AT_MOST` without a
+        break. While it waits, the metadata says since when, so that a run that is over
+        in such a wait, by this or by the task's time limit, is timed to its start.
+        """
+        awaited: frozenset[str] = frozenset()
+        since = 0.0
         while True:
             lines = await asyncio.to_thread(body.status)
             # First, since a brain that gave its task up leaves the body idle.
             if stuck := [x for x in lines if x.startswith("brain llm: stuck")]:
+                metadata.pop(WAITED_FROM, None)
                 raise NonZeroAgentExitCodeError(stuck[0])
-            if finished(lines):
+            if "idle" in lines:
+                metadata.pop(WAITED_FROM, None)
                 return
+            # A body that gave no answer says nothing of the wait.
+            if lines:
+                found = waited_for(lines)
+                # An action that ended has woken the brain, seen at work or not.
+                if found != awaited:
+                    awaited, since = found, self.clock()
+                    metadata.pop(WAITED_FROM, None)
+                    if awaited:
+                        metadata[WAITED_FROM] = datetime.now(UTC).isoformat()
+                if awaited and self.clock() - since >= WAIT_AT_MOST:
+                    return
             if not body.running():
+                metadata.pop(WAITED_FROM, None)
                 raise NonZeroAgentExitCodeError("adam run ended")
             await asyncio.sleep(LOOK_EVERY)
 
@@ -278,16 +301,19 @@ class Adam(BaseAgent):
         body: Body,
         spec: Mapping[str, object],
         instruction: str,
-    ) -> str | None:
-        """Gives the instruction and waits it out; what the body was killed at."""
+        metadata: dict[str, Any],
+    ) -> None:
+        """Gives the instruction and waits it out, and says what the body was killed
+        at."""
         body.start(spec)
         await self.ready(body, spec)
         said = await asyncio.to_thread(body.say, instruction)
         if said.returncode != 0:
             raise NonZeroAgentExitCodeError(f"adam say: {said.stderr.strip()}")
+        metadata["killed_at"] = None
         if self.settings.kill_mark is None:
-            await self.done(body)
-            return None
+            await self.done(body, metadata)
+            return
         watching = asyncio.create_task(
             self.script(
                 environment,
@@ -299,21 +325,28 @@ class Adam(BaseAgent):
                 AFTER=str(KILL_AFTER_MARK),
             )
         )
-        finishing = asyncio.create_task(self.done(body))
-        await asyncio.wait({watching, finishing}, return_when=asyncio.FIRST_COMPLETED)
-        if finishing.done():
-            await self.script(environment, f"touch {ENDED}")
-            await watching
-            finishing.result()
-            return None
-        finishing.cancel()
-        killed = watching.result()
+        finishing = asyncio.create_task(self.done(body, metadata))
+        try:
+            await asyncio.wait(
+                {watching, finishing}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if finishing.done():
+                await self.script(environment, f"touch {ENDED}")
+                await watching
+                finishing.result()
+                return
+        finally:
+            # At the task's time limit too: neither may look at the body after it.
+            if not finishing.done():
+                finishing.cancel()
+        metadata["killed_at"] = watching.result()
+        # The wait that the kill cuts is not the one the run is over in.
+        metadata.pop(WAITED_FROM, None)
         await asyncio.to_thread(body.kill)
         await asyncio.sleep(RESTART_AFTER)
         body.start(spec)
         await self.ready(body, spec)
-        await self.done(body)
-        return killed
+        await self.done(body, metadata)
 
     async def run(
         self,
@@ -361,8 +394,9 @@ class Adam(BaseAgent):
                         names={DOOR_HOST: relay.address},
                     )
                     try:
-                        killed = await self.work(environment, body, spec, instruction)
-                        context.metadata["killed_at"] = killed
+                        await self.work(
+                            environment, body, spec, instruction, context.metadata
+                        )
                     finally:
                         left = self.keep(body)
                         if left is not None:

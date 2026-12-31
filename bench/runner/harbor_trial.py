@@ -22,7 +22,7 @@ from judge.records import Agent
 from judge.rule import Kind
 from runner import RunnerError, docker_gate
 from runner.journal import run_name
-from runner.trial import AgentEnd, ComputerFailed, Finished, Job
+from runner.trial import WAITED_FROM, AgentEnd, ComputerFailed, Finished, Job
 
 BENCH = Path(__file__).resolve().parent.parent
 CLAUDE_CODE = "runner.claude_code:ClaudeCode"
@@ -88,7 +88,15 @@ def read_result(job: Path) -> Finished:
     result = json.loads(results[0].read_text(encoding="utf-8"))
     failure = result.get("exception_info") or {}
     kind = failure.get("exception_type")
-    seconds = seconds_between(result.get("agent_execution"))
+    timing = result.get("agent_execution")
+    metadata = (result.get("agent_result") or {}).get("metadata") or {}
+    # A run that is over in a wait: the agent's last answer came before it, and the
+    # task's time limit cut off the wait and not the work.
+    if waited_from := metadata.get(WAITED_FROM):
+        timing = (timing or {}) | {"finished_at": waited_from}
+        if kind == "AgentTimeoutError":
+            kind = None
+    seconds = seconds_between(timing)
     if seconds is None:
         raise ComputerFailed(f"{job.name}: the agent did not run: {kind}")
     rewards = (result.get("verifier_result") or {}).get("rewards") or {}
@@ -100,7 +108,7 @@ def read_result(job: Path) -> Finished:
         agent = AgentEnd.FAILED
     elif reward is None and kind is not None:
         return Finished(agent, seconds, None, {"exception": kind})
-    explain = dict((result.get("agent_result") or {}).get("metadata") or {})
+    explain = dict(metadata)
     if kind is not None:
         explain["exception"] = kind
     return Finished(agent, seconds, None if reward is None else float(reward), explain)

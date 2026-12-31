@@ -18,6 +18,8 @@ from runner.gate import RunGate, Token
 # agent writes its session down a moment after it acts: Claude Code, killed within
 # 0.05 s of its command's start, had written no conversation to go on with.
 KILL_AFTER_MARK = 2.0
+# In the metadata of a run: since when its agent, done, waited for what it left open.
+WAITED_FROM = "waited_from"
 
 
 class AgentEnd(StrEnum):
