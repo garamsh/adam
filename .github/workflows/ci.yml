@@ -111,15 +111,33 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.event_name == 'push' }}
+      # The stability tests make a small disk with bubblewrap.
+      - uses: ./.github/actions/boxes
+      - name: Test the crates
+        run: make test-rust build-rust
+
+  # The code of the comparison, with no model. The tests of its gate use the runner's docker.
+  test-bench:
+    needs: plan
+    if: ${{ needs.plan.outputs.code == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Record the runner this run resolved
+        run: |
+          test -n "$ImageOS" || { echo "ImageOS is empty"; exit 1; }
+          test -n "$ImageVersion" || { echo "ImageVersion is empty"; exit 1; }
+          echo "runner image: $ImageOS $ImageVersion"
       # uv's version is in bench/pyproject.toml, Python's in bench/.python-version.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: bench/pyproject.toml
           cache-dependency-glob: bench/uv.lock
-      # The stability tests make a small disk with bubblewrap.
-      - uses: ./.github/actions/boxes
-      - name: Test the crates and the comparison
-        run: make test-rust bench-check build-rust
+      - name: Test the comparison
+        run: make bench-check
 
   test-go:
     needs: plan
@@ -346,7 +364,7 @@ jobs:
   # skipped, and nothing else does: when plan fails, this does too.
   ci-ok:
     if: ${{ always() }}
-    needs: [plan, lint, test-rust, test-go, test-stability, audit, package, test-arm64, test-cluster, tasks]
+    needs: [plan, lint, test-rust, test-bench, test-go, test-stability, audit, package, test-arm64, test-cluster, tasks]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
