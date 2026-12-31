@@ -1,0 +1,13 @@
+# A body with the plugin of this folder, and the fake brain to call its tool. docs/guide/plugin.md walks
+# through it.
+name: dice
+plugins:
+  - name: brain
+    program: {path: ../conformance/adam-conformance, arguments: [fake, plugin, brain]}
+    brain: {}
+  - name: dice
+    program: {path: ./dice}
+    connection: {}
+routes:
+  - {connection: host, brain: brain, trusted_sources: [person]}
+  - {connection: dice, brain: brain}
