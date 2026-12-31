@@ -39,7 +39,7 @@ There is no manifest file. A plugin says who it is when it runs, and [`main.go`]
 ../conformance/adam-conformance suite tools --setting 'file={folder}/rolls' --call 'roll {"sides":6}' -- ./dice
 ```
 
-Each line says `ok` or `skipped`. `skipped` is what needs a slow or a failing tool. The option `--call` came after `v0.1.0-dev.2`. [Its README](../../crates/adam-conformance/README.md#suites) has the suites for the other kinds and for a brain.
+Each line says `ok` or `skipped`. `skipped` is what needs a slow or a failing tool. [Its README](../../crates/adam-conformance/README.md#suites) has the suites for the other kinds and for a brain.
 
 ## Attach it
 

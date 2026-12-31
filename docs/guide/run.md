@@ -16,7 +16,7 @@ How a person runs one body on their own PC with a published release: a first one
 Change the first line to the release you want, a [tag of the repository](https://github.com/garamsh/adam/tags), and to `arm64` if that is your PC. `version` is the tag without its `v` and with `~` for its `-`.
 
 ```sh
-tag=v0.1.0-dev.2 version=0.1.0~dev.2 arch=amd64
+tag=v0.1.0-dev.3 version=0.1.0~dev.3 arch=amd64
 mkdir -p ~/try-adam/conformance && cd ~/try-adam
 curl --fail --remote-name-all "https://dl.garam.sh/adam/$tag/"{SHA256SUMS,adam-conformance-$tag-linux-$arch.tar.gz}
 sha256sum --check --ignore-missing SHA256SUMS
