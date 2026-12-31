@@ -8,8 +8,11 @@ import (
 	"io/fs"
 	"strings"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
+	"google.golang.org/protobuf/reflect/protopath"
+	"google.golang.org/protobuf/reflect/protorange"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
 
@@ -63,6 +66,7 @@ func Parse(data []byte) (*Package, error) {
 	p := &Package{Actions: map[string]Action{}, Streams: map[string]Stream{}, Fields: map[protoreflect.FullName]*kindv1alpha1.FieldRule{}}
 
 	var rule *kindv1alpha1.KindRule
+	var source string
 	for _, file := range set.GetFile() {
 		if !proto.HasExtension(file.GetOptions(), kindv1alpha1.E_Kind) {
 			continue
@@ -71,9 +75,13 @@ func Parse(data []byte) (*Package, error) {
 			return nil, fmt.Errorf("%w: more than one file carries the option kind", ErrNotAPackage)
 		}
 		rule, _ = proto.GetExtension(file.GetOptions(), kindv1alpha1.E_Kind).(*kindv1alpha1.KindRule)
+		source = file.GetName()
 	}
 	if rule == nil {
 		return nil, fmt.Errorf("%w: no file carries the option kind", ErrNotAPackage)
+	}
+	if err := checkKnown(source, rule); err != nil {
+		return nil, err
 	}
 	if parts := strings.Split(rule.GetName(), "/"); len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
 		return nil, fmt.Errorf("%w: %q is not <domain>/<kind>/<version>", ErrNotAPackage, rule.GetName())
@@ -113,6 +121,9 @@ func (p *Package) readMessages(messages protoreflect.MessageDescriptors, find fu
 		for j := range message.Fields().Len() {
 			field := message.Fields().Get(j)
 			if rule, ok := proto.GetExtension(field.Options(), kindv1alpha1.E_Field).(*kindv1alpha1.FieldRule); ok && rule != nil {
+				if err := checkKnown(string(field.FullName()), rule); err != nil {
+					return err
+				}
 				if err := checkRule(field, rule); err != nil {
 					return fmt.Errorf("%w: %s %v", ErrNotAPackage, field.FullName(), err)
 				}
@@ -120,6 +131,9 @@ func (p *Package) readMessages(messages protoreflect.MessageDescriptors, find fu
 			}
 		}
 		if rule, ok := proto.GetExtension(message.Options(), kindv1alpha1.E_Action).(*kindv1alpha1.ActionRule); ok && rule != nil {
+			if err := checkKnown(string(message.FullName()), rule); err != nil {
+				return err
+			}
 			if rule.GetType() == "" {
 				return fmt.Errorf("%w: %s has an action without a type", ErrNotAPackage, message.FullName())
 			}
@@ -141,6 +155,9 @@ func (p *Package) readMessages(messages protoreflect.MessageDescriptors, find fu
 			p.Actions[rule.GetType()] = Action{Rule: rule, Arguments: message, Piece: piece}
 		}
 		if rule, ok := proto.GetExtension(message.Options(), kindv1alpha1.E_Stream).(*kindv1alpha1.StreamRule); ok && rule != nil {
+			if err := checkKnown(string(message.FullName()), rule); err != nil {
+				return err
+			}
 			if rule.GetName() == "" || rule.GetDelivery() == kindv1alpha1.DeliveryClass_DELIVERY_CLASS_UNSPECIFIED {
 				return fmt.Errorf("%w: %s has a stream without a name or a class", ErrNotAPackage, message.FullName())
 			}
@@ -154,6 +171,50 @@ func (p *Package) readMessages(messages protoreflect.MessageDescriptors, find fu
 		}
 	}
 	return nil
+}
+
+// checkKnown refuses a rule with a part that this release does not know, at any depth: nobody here
+// would hold it. source is the file, message or field that carries the rule. A field is told as
+// path#number, a value of an enum as path=value.
+func checkKnown(source string, rule proto.Message) error {
+	var unknown []string
+	err := protorange.Range(rule.ProtoReflect(), func(at protopath.Values) error {
+		last := at.Index(-1)
+		if last.Step.Kind() == protopath.UnknownAccessStep {
+			path := strings.TrimPrefix(at.Path[1:len(at.Path)-1].String(), ".")
+			for rest := last.Value.Bytes(); len(rest) > 0; {
+				number, _, size := protowire.ConsumeField(rest)
+				if size < 0 {
+					return protowire.ParseError(size)
+				}
+				unknown = append(unknown, fmt.Sprintf("%s#%d", path, number))
+				rest = rest[size:]
+			}
+		}
+		if number, ok := last.Value.Interface().(protoreflect.EnumNumber); ok && enumAt(at.Path).Values().ByNumber(number) == nil {
+			unknown = append(unknown, fmt.Sprintf("%s=%d", strings.TrimPrefix(at.Path[1:].String(), "."), number))
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("%w: %s: %v", ErrNotAPackage, source, err)
+	}
+	if len(unknown) > 0 {
+		return fmt.Errorf("%w: %s has a %s with parts that this release does not know: %s", ErrNotAPackage, source, rule.ProtoReflect().Descriptor().Name(), strings.Join(unknown, ", "))
+	}
+	return nil
+}
+
+// enumAt is the enum of the value that path leads to, which is a field or an entry of one.
+func enumAt(path protopath.Path) protoreflect.EnumDescriptor {
+	step := path.Index(-1)
+	if step.Kind() != protopath.FieldAccessStep {
+		step = path.Index(-2)
+	}
+	if field := step.FieldDescriptor(); field.IsMap() {
+		return field.MapValue().Enum()
+	}
+	return step.FieldDescriptor().Enum()
 }
 
 // exactInAFloat is the largest whole number up to which a float holds each one.
@@ -174,8 +235,6 @@ func checkRule(field protoreflect.FieldDescriptor, rule *kindv1alpha1.FieldRule)
 	}
 	low, high := rule.GetMin(), rule.GetMax()
 	switch {
-	case len(rule.ProtoReflect().GetUnknown()) > 0:
-		return errors.New("has a limit that this release does not know")
 	case rule.GetHasRange() && !number:
 		return errors.New("has a range and is no number")
 	case rule.GetHasRange() && low > high:

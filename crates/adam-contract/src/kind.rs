@@ -1,17 +1,21 @@
 //! Reads what a kind says of itself out of its package. It knows no kind.
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use prost::Message as _;
 use prost_reflect::{
     DescriptorPool, DynamicMessage, ExtensionDescriptor, FieldDescriptor, Kind, MessageDescriptor,
+    ReflectMessage,
 };
 use sha2::{Digest, Sha256};
 
+use crate::DESCRIPTORS;
 use crate::core::v1alpha1::KindVersion;
 pub use crate::generated::adam::kind::v1alpha1::{
     ActionRule, DeliveryClass, FieldRule, KindRule, Lasting, StreamRule,
 };
+use crate::unknown::unknown_parts;
 
 const COMMON: [&[u8]; 6] = [
     include_bytes!("../../../proto/kindpkg/command.v1alpha1.binpb"),
@@ -21,6 +25,10 @@ const COMMON: [&[u8]; 6] = [
     include_bytes!("../../../proto/kindpkg/text.v1alpha1.binpb"),
     include_bytes!("../../../proto/kindpkg/tools.v1alpha1.binpb"),
 ];
+
+/// The definitions of this release. Decoded once, since every package is compared with them.
+static KNOWN: LazyLock<Result<DescriptorPool, String>> =
+    LazyLock::new(|| DescriptorPool::decode(DESCRIPTORS).map_err(|error| error.to_string()));
 
 /// Why bytes are not the package of a kind.
 #[derive(Debug, thiserror::Error)]
@@ -37,10 +45,11 @@ pub enum PackageError {
     /// Two messages carry the same action type or stream name.
     #[error("`{0}` is there twice")]
     Twice(String),
-    /// An action or a stream says too little, or a field has a limit that no receiver would hold.
+    /// An action or a stream says too little, a field has a limit that no receiver would hold, or a
+    /// rule has a part that this release does not know.
     #[error("`{message}` {problem}")]
     Rule {
-        /// The message or the field that carries the option.
+        /// The file, message or field that carries the option.
         message: String,
         /// What is wrong.
         problem: String,
@@ -104,9 +113,14 @@ impl Package {
         let stream_option = extension("adam.kind.v1alpha1.stream")?;
         let field_option = extension("adam.kind.v1alpha1.field")?;
 
+        let known = KNOWN
+            .as_ref()
+            .map_err(|error| PackageError::Descriptors(error.clone()))?;
+
         let mut kinds = Vec::new();
         for file in pool.files() {
-            if let Some(rule) = read::<KindRule>(&file.options(), &kind_option)? {
+            if let Some(rule) = read::<KindRule>(known, file.name(), &file.options(), &kind_option)?
+            {
                 kinds.push(rule);
             }
         }
@@ -137,21 +151,15 @@ impl Package {
             let by = message.full_name();
             let options = message.options();
             for field in message.fields() {
-                if let Some(rule) = read::<FieldRule>(&field.options(), &field_option)? {
-                    let options = field.options();
-                    let carried = options.get_extension(&field_option);
-                    if carried.as_message().map(DynamicMessage::encoded_len)
-                        != Some(rule.encoded_len())
-                    {
-                        let problem = "has a limit that this release does not know";
-                        return Err(rule_error(field.full_name(), problem));
-                    }
+                if let Some(rule) =
+                    read::<FieldRule>(known, field.full_name(), &field.options(), &field_option)?
+                {
                     check_rule(&field, &rule)
                         .map_err(|problem| rule_error(field.full_name(), problem))?;
                     fields.insert(field.full_name().to_owned(), rule);
                 }
             }
-            if let Some(rule) = read::<ActionRule>(&options, &action_option)? {
+            if let Some(rule) = read::<ActionRule>(known, by, &options, &action_option)? {
                 if rule.r#type.is_empty() {
                     return Err(rule_error(by, "has an action without a type"));
                 }
@@ -172,7 +180,7 @@ impl Package {
                     return Err(PackageError::Twice(name));
                 }
             }
-            if let Some(rule) = read::<StreamRule>(&options, &stream_option)? {
+            if let Some(rule) = read::<StreamRule>(known, by, &options, &stream_option)? {
                 if rule.name.is_empty() || rule.delivery() == DeliveryClass::Unspecified {
                     return Err(rule_error(by, "has a stream without a name or a class"));
                 }
@@ -248,7 +256,11 @@ fn rule_error(message: &str, problem: impl Into<String>) -> PackageError {
     }
 }
 
+/// Reads the rule that `by` carries. A part of it that this release does not know, by its own
+/// definition in `known` and not by the package's, is refused: nobody here would hold it.
 fn read<T: prost::Message + Default>(
+    known: &DescriptorPool,
+    by: &str,
     options: &DynamicMessage,
     option: &ExtensionDescriptor,
 ) -> Result<Option<T>, PackageError> {
@@ -259,8 +271,22 @@ fn read<T: prost::Message + Default>(
     let message = value
         .as_message()
         .ok_or_else(|| PackageError::Descriptors(format!("`{}`", option.full_name())))?;
-    message
-        .transcode_to()
+    let bytes = message.encode_to_vec();
+    let name = message.descriptor().full_name().to_owned();
+    let own = known
+        .get_message_by_name(&name)
+        .ok_or_else(|| PackageError::Descriptors(format!("no message `{name}` is known")))?;
+    let unknown = unknown_parts(&own, &bytes)
+        .map_err(|error| PackageError::Descriptors(error.to_string()))?;
+    if !unknown.is_empty() {
+        let problem = format!(
+            "has a `{}` with parts that this release does not know: {}",
+            own.name(),
+            unknown.join(", ")
+        );
+        return Err(rule_error(by, problem));
+    }
+    T::decode(bytes.as_slice())
         .map(Some)
         .map_err(|error| PackageError::Descriptors(error.to_string()))
 }

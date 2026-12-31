@@ -84,6 +84,22 @@ fn with_rule(
 
 /// The package of a kind with one action, which carries `rule` and has `fields`.
 fn with_action(rule: &str, fields: &str) -> Result<Result<Package, PackageError>, Box<dyn Error>> {
+    with_rules(
+        "",
+        rule,
+        r#"name: "seen", delivery: DELIVERY_CLASS_LOG"#,
+        fields,
+    )
+}
+
+/// The package of a kind that says `kind` beside its name, with one action, which carries `rule` and
+/// has `fields`, and one stream, which carries `stream`.
+fn with_rules(
+    kind_rule: &str,
+    rule: &str,
+    stream: &str,
+    fields: &str,
+) -> Result<Result<Package, PackageError>, Box<dyn Error>> {
     let kind = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../proto/adam/kind/v1alpha1/kind.proto"
@@ -91,18 +107,41 @@ fn with_action(rule: &str, fields: &str) -> Result<Result<Package, PackageError>
     let limits = "  uint64 min_bytes = 7;";
     assert!(kind.contains(limits));
     // As a later release may have it.
-    let kind = kind.replace(limits, &format!("{limits}\n  bool later = 8;"));
+    let kind = kind
+        .replace(limits, &format!("{limits}\n  bool later = 8;"))
+        .replace(
+            "string position_unit = 11;",
+            "string position_unit = 11;\n  Later later = 12;",
+        )
+        .replace(
+            "DeliveryClass delivery = 2;",
+            "DeliveryClass delivery = 2;\n  bool later = 4;",
+        )
+        .replace(
+            "string values = 3;",
+            "string values = 3;\n  bool later = 4;",
+        )
+        .replace(
+            "LASTING_NEVER = 3;",
+            "LASTING_NEVER = 3;\n  LASTING_LATER = 4;",
+        )
+        .replace(
+            "DELIVERY_CLASS_LOG = 3;",
+            "DELIVERY_CLASS_LOG = 3;\n  DELIVERY_CLASS_LATER = 4;",
+        );
+    let kind = format!("{kind}\nmessage Later {{ bool inside = 1; }}\n");
     let source = format!(
         r#"syntax = "proto3";
         package acme.one.v1alpha1;
         import "adam/kind/v1alpha1/kind.proto";
-        option (adam.kind.v1alpha1.kind) = {{name: "acme.example/one/v1alpha1"}};
+        option (adam.kind.v1alpha1.kind) = {{name: "acme.example/one/v1alpha1" {kind_rule}}};
         enum Colour {{ COLOUR_UNSPECIFIED = 0; }}
         message Inner {{}}
         message Go {{
           option (adam.kind.v1alpha1.action) = {{{rule}}};
           {fields}
-        }}"#
+        }}
+        message Seen {{ option (adam.kind.v1alpha1.stream) = {{{stream}}}; }}"#
     );
     let files = [
         ("adam/kind/v1alpha1/kind.proto", kind),
@@ -170,6 +209,66 @@ fn a_limit_that_no_receiver_would_hold_is_refused() {
         assert!(
             matches!(&refused, Err(PackageError::Rule { message, .. }) if message == "acme.one.v1alpha1.Go.a"),
             "{field} with {rule}: {refused:?}"
+        );
+    }
+}
+
+#[test]
+fn a_rule_with_a_part_that_this_release_does_not_know_is_refused_by_name_and_number() {
+    let action = r#"type: "go""#;
+    let stream = r#"name: "seen", delivery: DELIVERY_CLASS_LOG"#;
+    assert!(with_rules("minor: 1", action, stream, "").unwrap().is_ok());
+
+    let one = "acme.one.v1alpha1";
+    let refused = [
+        (
+            with_rules("later: true", action, stream, ""),
+            "one.proto".to_owned(),
+            "`KindRule`",
+            "#4",
+        ),
+        (
+            with_action(r#"type: "go", later: {inside: true}"#, ""),
+            format!("{one}.Go"),
+            "`ActionRule`",
+            "#12",
+        ),
+        (
+            with_action(r#"type: "go", lasting: LASTING_LATER"#, ""),
+            format!("{one}.Go"),
+            "`ActionRule`",
+            "lasting=4",
+        ),
+        (
+            with_rules("", action, &format!("{stream}, later: true"), ""),
+            format!("{one}.Seen"),
+            "`StreamRule`",
+            "#4",
+        ),
+        (
+            with_rules(
+                "",
+                action,
+                r#"name: "seen", delivery: DELIVERY_CLASS_LATER"#,
+                "",
+            ),
+            format!("{one}.Seen"),
+            "`StreamRule`",
+            "delivery=4",
+        ),
+        (
+            with_rule("int32 a", "later: true"),
+            format!("{one}.Go.a"),
+            "`FieldRule`",
+            "#8",
+        ),
+    ];
+    for (read, carrier, rule, part) in refused {
+        let refused = read.unwrap();
+        assert!(
+            matches!(&refused, Err(PackageError::Rule { message, problem })
+                if *message == carrier && problem.contains(rule) && problem.ends_with(&format!(": {part}"))),
+            "{rule} {part}: {refused:?}"
         );
     }
 }
