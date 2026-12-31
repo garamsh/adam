@@ -8,11 +8,13 @@ from judge.rule import (
     TASKS_OF_KIND,
     AgentRuns,
     Kind,
+    Look,
     Measures,
     TaskRuns,
     Verdict,
     broken_rules,
     decide,
+    fails_before_long,
     hopeless,
     measure,
     success_score,
@@ -162,12 +164,14 @@ class EachNumberOfTheRule(unittest.TestCase):
 
     def test_each_look_stops_a_hopeless_comparison_at_its_own_line(self) -> None:
         for look, success_line, cost_line in (
+            (RULE.before_long, 0.0, 1.0),
             (RULE.looks[0], 0.0, 2.0),
             (RULE.looks[1], 0.7, 1.6),
             (RULE.looks[2], 1.4, 1.3),
         ):
             for step, stopped in ((0.01, False), (-0.01, True)):
-                with self.subTest(runs=look.runs, stopped=stopped):
+                assert look is not None
+                with self.subTest(look=look, stopped=stopped):
                     success = measures_with(success=-0.1 + 0.02 * (success_line + step))
                     self.assertIs(hopeless(success, RULE, look), stopped)
                     cost = measures_with(log_cost=log(1.1) + 0.02 * (cost_line - step))
@@ -175,6 +179,54 @@ class EachNumberOfTheRule(unittest.TestCase):
 
     def test_the_looks_are_after_two_four_six_and_eight_runs(self) -> None:
         self.assertEqual([look.runs for look in RULE.looks], [2, 4, 6, 8])
+
+    def test_the_check_before_long_work_is_within_the_first_look(self) -> None:
+        self.assertEqual(RULE.before_long, Look(2, 0.0, 1.0))
+
+
+def without_long_work(change: Change) -> list[TaskRuns]:
+    """The first block with no run of long work yet."""
+    return [
+        TaskRuns(task.kind) if task.kind is Kind.LONG else task
+        for task in tasks_after(2, change)
+    ]
+
+
+class BeforeLongWork(unittest.TestCase):
+    def test_an_equal_adam_goes_on(self) -> None:
+        tasks = without_long_work(lambda _index, _task: None)
+        self.assertFalse(fails_before_long(tasks, RULE))
+
+    def test_an_adam_far_behind_stops(self) -> None:
+        def behind(index: int, task: TaskRuns) -> None:
+            if index % 4 and index % 3 == 0:
+                task.adam.right = 0
+
+        self.assertTrue(fails_before_long(without_long_work(behind), RULE))
+
+    def test_a_dear_adam_stops(self) -> None:
+        for factor, stops in ((1.05, False), (1.2, True)):
+
+            def dearer(_index: int, task: TaskRuns, by: float = factor) -> None:
+                task.adam.cost *= by
+
+            with self.subTest(factor=factor):
+                tasks = without_long_work(dearer)
+                self.assertIs(fails_before_long(tasks, RULE), stops)
+
+    def test_tasks_too_hard_to_tell_are_left_to_the_first_look(self) -> None:
+        def nothing_right(_index: int, task: TaskRuns) -> None:
+            task.adam.right = task.claude.right = 0
+            task.adam.cost *= 2
+
+        self.assertFalse(fails_before_long(without_long_work(nothing_right), RULE))
+
+    def test_a_rule_without_the_check_stops_nothing(self) -> None:
+        def dearer(_index: int, task: TaskRuns) -> None:
+            task.adam.cost *= 2
+
+        rule = replace(RULE, before_long=None)
+        self.assertFalse(fails_before_long(without_long_work(dearer), rule))
 
 
 class SkewOfTheSuccess(unittest.TestCase):

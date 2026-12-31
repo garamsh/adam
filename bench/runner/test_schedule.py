@@ -6,7 +6,14 @@ from random import Random
 
 from judge.records import Agent, RunId
 from judge.rule import Kind
-from runner.schedule import apart, block_of, earliest_start, pairs, pilot_order
+from runner.schedule import (
+    apart,
+    before_long,
+    block_of,
+    earliest_start,
+    pairs,
+    pilot_order,
+)
 
 NOON = datetime(2027, 1, 1, 12, tzinfo=UTC)
 
@@ -44,6 +51,15 @@ class ScheduleTest(unittest.TestCase):
         for pair in grouped:
             self.assertEqual({run.agent for run in pair}, set(Agent))
             self.assertEqual(len({(run.task, run.run) for run in pair}), 1)
+
+    def test_long_work_waits_in_the_first_block_only(self) -> None:
+        tasks = {"a": Kind.MEND, "c": Kind.LONG}
+        for run, now in ((1, ["a"]), (2, ["a"]), (3, ["a", "c"])):
+            runs = [RunId(task, run, 1, Agent.ADAM) for task in tasks]
+            with self.subTest(run=run):
+                self.assertEqual([x.task for x in before_long(runs, tasks)], now)
+        left = [RunId("c", 1, 1, Agent.ADAM)]
+        self.assertEqual(before_long(left, tasks), left)
 
     def test_the_pilot_begins_with_one_task_of_each_kind(self) -> None:
         tasks = {"a": Kind.MEND, "b": Kind.MEND, "c": Kind.LONG}

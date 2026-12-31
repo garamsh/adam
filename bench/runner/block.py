@@ -5,13 +5,14 @@ from datetime import datetime
 from random import Random
 from typing import Protocol
 
+from judge.plan import parse_plan
 from judge.records import End
 from judge.rule import Verdict
 from judge.state import Check, Ending
 from runner import RunnerError
 from runner.execute import Executor
 from runner.judging import Answer, Judge
-from runner.schedule import block_of, earliest_start, pairs
+from runner.schedule import before_long, block_of, earliest_start, pairs
 
 
 class Checker(Protocol):
@@ -57,7 +58,9 @@ class BlockRunner:
                     return answer
                 self.begin(block, list(begun.values()))
             began_one = True
-            left = self.executor.do(pairs(answer.runs_to_do, self.random))
+            kinds = parse_plan(self.judge.plan.read_text(encoding="utf-8")).tasks
+            now = before_long(answer.runs_to_do, kinds)
+            left = self.executor.do(pairs(now, self.random))
             stopped = self.executor.put_off or self.executor.halted is not None
             if left or self.executor.ungraded or stopped:
                 return self.judge.verdict()

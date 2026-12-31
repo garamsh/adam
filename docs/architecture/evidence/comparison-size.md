@@ -1,12 +1,13 @@
 # How many runs the comparison needs
 
-Records the simulation of 2026-12-27 that the size of the [comparison](../comparison.md) rests on, and what was read about its model. It is not kept current.
+Records the simulation of 2026-12-27 that the size of the [comparison](../comparison.md) rests on, what was read about its model, and the simulation of the [check before long work](#the-check-before-long-work), added on 2027-01-01. It is not kept current.
 
 ## Contents
 
 - What was simulated
 - The designs side by side
 - The chosen design
+- The check before long work
 - Ten points worse in other shapes
 - The correction for skew
 - What a smaller budget can tell
@@ -111,6 +112,49 @@ The two attempts, the second with half the level of the first:
 
 - An Adam that is as good fails both in about 2% (10.5% of 15.0%), if the two are independent.
 - With a wide spread, one at 1.2 times the cost passes one of the two in up to 11%.
+
+## The check before long work
+
+Added on 2027-01-01 to the [rule](../comparison.md#the-check-before-long-work), after the pilot and because of what it showed ([issue 21](https://github.com/garamsh/adam/issues/21)): its one run of long work cost 0.52 US dollars for Adam and the mean run of other work 0.0062, so long work is most of the money of a block. Adam, the tasks and the limits did not change with it, so the pilot is not done again. The other sections here are of the rule without this check.
+
+The check reads the 55 tasks of other work after their two runs, and only fails: success more than a stated number of standard errors short of -10 points, or cost more than a stated number above 1.10. **The lines are 0 and 1.0**, chosen so that an Adam that is as good passes its first attempt at most 0.5 points less often than without the check.
+
+`simulate.py` judges each comparison both with and without the check, on the same runs. From `bench/`, `python3 -m judge.simulate --designs chosen --attempts 1 2 --comparisons 40000`:
+
+| Adam in truth | Attempt | Passes without the check | Passes | Stopped by the check | Mean main runs |
+|---|---|---|---|---|---|
+| as good, same cost | 1 | 89.49% | 89.12% | 1.6% | 520 |
+| as good, same cost | 2 | 85.02% | 84.68% | 1.8% | 580 |
+| as good, wide spread | 1 | 73.42% | 73.25% | 2.0% | 585 |
+| 3 points worse | 1 | 58.14% | 57.71% | 6.6% | 638 |
+| 5 points worse | 1 | 30.97% | 30.66% | 14.2% | 636 |
+| 10 points worse | 1 | 1.90% | 1.89% | 46.0% | 414 |
+| 10 points worse | 2 | 1.03% | 1.03% | 45.6% | 418 |
+| 10 points worse, half of it tasks lost whole | 1 | 2.08% | 2.07% | 46.2% | 418 |
+| the same, and Claude Code does a task nearly always or nearly never | 1 | 2.66% | 2.65% | 44.9% | 431 |
+| the same, the second attempt | 2 | 1.99% | 1.99% | 44.3% | 435 |
+| 10 points worse, all of it tasks lost whole | 1 | 1.80% | 1.79% | 46.7% | 420 |
+| 1.1 times the cost | 1 | 46.00% | 45.05% | 10.4% | 704 |
+| 1.2 times the cost | 1 | 1.45% | 1.40% | 59.4% | 449 |
+| 1.2 times the cost | 2 | 0.97% | 0.95% | 59.9% | 450 |
+| 1.2 times the cost, wide spread | 1 | 6.93% | 6.92% | 19.8% | 763 |
+| 40 points worse in one kind of five tasks | 1 | 21.93% | 21.92% | 1.6% | 753 |
+| 60 points worse in one kind of five tasks | 1 | 2.04% | 2.04% | 1.7% | 723 |
+
+- No world of the simulation, at either attempt, passes more often with the check: it can only turn a verdict into a fail.
+- **A weak kind is not seen by it**: those two rows put the weakness in long work, which the check does not read.
+
+The lines that were weighed, at the first attempt. A separate script counted them on the runs that the command draws; for the chosen line it gave the command's numbers, and another line is tried by setting `before_long` in `rule.py`:
+
+| Success line | Cost line | A good Adam passes less often by | Stops 10 points worse | Stops 1.2 times the cost |
+|---|---|---|---|---|
+| 0 | 0.75 | 0.47 | 46.1% | 68.5% |
+| **0** | **1.0** | **0.37** | 46.0% | 59.4% |
+| 0 | 2.0 | 0.32 | 45.9% | 23.8% |
+| -0.25 | 0.6 | 0.34 | 39.3% | 73.4% |
+
+- A success line of 0.1 costs a good Adam 0.82 points even with no cost line, so 0 is as high as it goes in round numbers.
+- 0.75 for the cost stops more dear Adams and leaves 0.03 points to the limit, which is about the error of the simulation. 1.0 was taken.
 
 ## Ten points worse in other shapes
 

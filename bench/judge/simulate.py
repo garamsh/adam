@@ -14,7 +14,17 @@ from functools import lru_cache
 from itertools import repeat
 from math import inf
 
-from judge.rule import RULE, TASKS_OF_KIND, Kind, Look, Rule, TaskRuns, Verdict, decide
+from judge.rule import (
+    RULE,
+    TASKS_OF_KIND,
+    Kind,
+    Look,
+    Rule,
+    TaskRuns,
+    Verdict,
+    decide,
+    fails_before_long,
+)
 
 SEED = 20261227
 COST_SPREAD_OF_TASKS, COST_SPREAD_OF_RUNS = 0.8, 0.35
@@ -194,12 +204,24 @@ def draw_tasks(
             )
 
 
-def compare(
-    rng: random.Random, design: Design, world: World, attempt: int
-) -> tuple[Verdict, int]:
-    """Returns the verdict and the runs of each task and agent it took."""
+@dataclass(frozen=True)
+class Outcome:
+    """How one comparison ended, and how without the check before long work.
+
+    Both come from the same runs, so that the two differ by the check alone.
+    """
+
+    verdict: Verdict
+    runs: int
+    stopped_before_long: bool = False
+    verdict_without: Verdict | None = None
+
+
+def compare(rng: random.Random, design: Design, world: World, attempt: int) -> Outcome:
+    """Says the verdict and the runs of each task and agent it took."""
     drawn = list(draw_tasks(rng, world, design.tasks))
     done = 0
+    stopped = False
     for look in design.rule.looks:
         luck = rng.gauss(0, world.block_spread)
         for task, adam, claude in drawn:
@@ -207,35 +229,39 @@ def compare(
                 task.adam.add(*adam.run(rng, luck))
                 task.claude.add(*claude.run(rng, 0.0))
         done = look.runs
-        verdict = decide([task for task, _, _ in drawn], design.rule, look, attempt)
+        tasks = [task for task, _, _ in drawn]
+        if look is design.rule.looks[0]:
+            stopped = fails_before_long(tasks, design.rule)
+        verdict = decide(tasks, design.rule, look, attempt)
         if verdict is not Verdict.CONTINUE:
-            return verdict, done
+            if stopped:
+                first = design.rule.looks[0].runs
+                return Outcome(Verdict.FAIL, first, True, verdict)
+            return Outcome(verdict, done, False, verdict)
     raise AssertionError("the last look decides")
 
 
-def chunk(
-    design: str, world: str, attempt: int, number: int
-) -> Counter[tuple[Verdict, int]]:
+def chunk(design: str, world: str, attempt: int, number: int) -> Counter[Outcome]:
     rng = random.Random(f"{SEED} {design} {world} {attempt} {number}")
     return Counter(
         compare(rng, DESIGNS[design], WORLDS[world], attempt) for _ in range(CHUNK)
     )
 
 
-def row(
-    design: str, world: str, attempt: int, outcomes: Counter[tuple[Verdict, int]]
-) -> str:
+def row(design: str, world: str, attempt: int, outcomes: Counter[Outcome]) -> str:
     comparisons = outcomes.total()
     pair_runs = DESIGNS[design].tasks * 2
-    mean_runs = (
-        sum(pair_runs * runs * n for (_, runs), n in outcomes.items()) / comparisons
-    )
+    long_runs = TASKS_OF_KIND[Kind.LONG] * DESIGNS[design].tasks // 60 * 2
+    mean_runs, stopped, passed_without = 0.0, 0, 0
     of_verdict = Counter[Verdict]()
-    for (verdict, _), n in outcomes.items():
-        of_verdict[verdict] += n
     ended_at = Counter[int]()
-    for (_, runs), n in outcomes.items():
-        ended_at[runs] += n
+    for outcome, n in outcomes.items():
+        spared = long_runs if outcome.stopped_before_long else 0
+        mean_runs += (pair_runs - spared) * outcome.runs * n / comparisons
+        stopped += outcome.stopped_before_long * n
+        passed_without += (outcome.verdict_without is Verdict.PASS) * n
+        of_verdict[outcome.verdict] += n
+        ended_at[outcome.runs] += n
     ended = [
         f"{100 * ended_at[look.runs] / comparisons:.0f}%"
         for look in DESIGNS[design].rule.looks
@@ -247,6 +273,8 @@ def row(
         world,
         str(attempt),
         f"{100 * of_verdict[Verdict.PASS] / comparisons:.2f}%",
+        f"{100 * passed_without / comparisons:.2f}%",
+        f"{100 * stopped / comparisons:.1f}%",
         f"{100 * of_verdict[Verdict.RERUN_TASKS] / comparisons:.1f}%",
         f"{mean_runs:.0f}",
         f"{hours:.0f} h",
@@ -265,10 +293,11 @@ def main() -> None:
     arguments = parser.parse_args()
     chunks = range(arguments.comparisons // CHUNK)
     print(
-        "| Design | Adam in truth | Attempt | Passes | Other tasks asked for"
-        " | Mean runs | Time | Ends after |"
+        "| Design | Adam in truth | Attempt | Passes | Passes without the check before"
+        " long work | Stopped there | Other tasks asked for | Mean runs | Time"
+        " | Ends after |"
     )
-    print("|---|---|---|---|---|---|---|---|")
+    print("|---|---|---|---|---|---|---|---|---|---|")
     with ProcessPoolExecutor(arguments.jobs) as pool:
         for design in arguments.designs:
             for world in arguments.worlds:
@@ -276,7 +305,7 @@ def main() -> None:
                     results = pool.map(
                         chunk, repeat(design), repeat(world), repeat(attempt), chunks
                     )
-                    outcomes = sum(results, Counter[tuple[Verdict, int]]())
+                    outcomes = sum(results, Counter[Outcome]())
                     print(row(design, world, attempt, outcomes), flush=True)
 
 

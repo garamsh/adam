@@ -59,6 +59,8 @@ class Rule:
     looks: tuple[Look, ...]
     success_level: float
     cost_level: float
+    # Within the first block, once its runs of all but long work are done.
+    before_long: Look | None = None
     margin: float = 0.10
     corrects_skew: bool = True
 
@@ -67,6 +69,7 @@ RULE = Rule(
     looks=(Look(2, 0.0, 2.0), Look(4, 0.7, 1.6), Look(6, 1.4, 1.3), Look(8)),
     success_level=0.0075,
     cost_level=0.003,
+    before_long=Look(2, 0.0, 1.0),
 )
 
 MOST_ATTEMPTS = 2
@@ -269,14 +272,33 @@ def hopeless(measures: Measures, rule: Rule, look: Look) -> bool:
     )
 
 
+def claude_can_tell(tasks: Sequence[TaskRuns], runs: int) -> bool:
+    """Whether the tasks are neither too easy nor too hard to tell two agents apart."""
+    rate = sum(task.claude.right for task in tasks) / (len(tasks) * runs)
+    return CLAUDE_RATE_LOW <= rate <= CLAUDE_RATE_HIGH
+
+
+def fails_before_long(tasks: Sequence[TaskRuns], rule: Rule) -> bool:
+    """Whether the runs of all but long work show already that there is no hope.
+
+    It never passes and never asks for other tasks: where those runs are too easy or
+    too hard, the first look says what to do.
+    """
+    look = rule.before_long
+    if look is None:
+        return False
+    short = [task for task in tasks if task.kind is not Kind.LONG]
+    return claude_can_tell(short, look.runs) and hopeless(
+        measure(short, look.runs), rule, look
+    )
+
+
 def decide(
     tasks: Sequence[TaskRuns], rule: Rule, look: Look, attempt: int = 1
 ) -> Verdict:
     """Applies the rule at one look, to tasks that all have the runs it asks for."""
-    if look is rule.looks[0]:
-        rate = sum(task.claude.right for task in tasks) / (len(tasks) * look.runs)
-        if not CLAUDE_RATE_LOW <= rate <= CLAUDE_RATE_HIGH:
-            return Verdict.RERUN_TASKS
+    if look is rule.looks[0] and not claude_can_tell(tasks, look.runs):
+        return Verdict.RERUN_TASKS
     measures = measure(tasks, look.runs)
     if not broken_rules(measures, rule, attempt):
         return Verdict.PASS

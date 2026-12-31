@@ -46,6 +46,16 @@ def pairs(runs: Iterable[RunId], random: Random) -> list[list[RunId]]:
     return grouped
 
 
+def before_long(runs: list[RunId], tasks: Mapping[str, Kind]) -> list[RunId]:
+    """The runs to do now: in the first block, long work waits for all the others.
+
+    The judge is asked in between, and may find that there is no hope.
+    """
+    short = [run for run in runs if tasks[run.task] is not Kind.LONG]
+    first = short and all(block_of(run.run) == 1 for run in runs)
+    return short if first else runs
+
+
 def pilot_order(tasks: Mapping[str, Kind]) -> list[str]:
     """One task of each kind first, then the rest."""
     first: dict[Kind, str] = {}
