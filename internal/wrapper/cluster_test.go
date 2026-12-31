@@ -241,16 +241,45 @@ func TestInPod(t *testing.T) {
 	p.fill()
 	p.startLauncher()
 
-	order := p.order("share", neighbour)
+	// Hands reaches all of its own but the file of its key, so a "no" of eyes is not for want of the thing.
+	places := []string{
+		"its gateway", "the socket of its spec", "a socket in its folder", "a socket in its /tmp",
+		"the file of its key", "the folder it reads", "a file in its folder", "a file in its /tmp",
+		"its processes",
+	}
+	order := p.order("offer")
+	hands, err := p.run(order)
+	require.NoError(t, err)
+	for _, place := range places {
+		want := place + ": yes"
+		if place == "the file of its key" {
+			want = place + ": no"
+		}
+		require.Equal(t, want, hands.line())
+	}
+	require.Equal(t, "ready", hands.line())
+	seeking := p.order("seek")
+	seeking.Plugin, seeking.Box = "eyes", &corev1alpha1.Box{}
+	eyes, err := p.run(seeking)
+	require.NoError(t, err)
+	var none []string
+	for _, place := range places {
+		none = append(none, place+": no")
+	}
+	assert.Equal(t, none, eyes.rest(), "eyes reaches what is of hands")
+	p.nextEnd()
+	p.service.EndPlugin(&launcherv1alpha1.EndPlugin{Plugin: "hands", Instance: order.GetInstance()})
+
+	order = p.order("share", neighbour)
 	order.Plugin, order.Box = "eyes", &corev1alpha1.Box{}
-	eyes, err := p.run(order)
+	eyes, err = p.run(order)
 	require.NoError(t, err)
 	require.Equal(t, "ready", eyes.line())
 	conn, err := net.Dial("unix", neighbour)
 	require.NoError(t, err, "whoever has no wrapper reaches the socket of eyes")
 	require.NoError(t, conn.Close())
 
-	hands, err := p.run(p.order("reach", neighbour))
+	hands, err = p.run(p.order("reach", neighbour))
 	require.NoError(t, err)
 	assert.Equal(t, ownOnly, hands.rest())
 	assert.EqualValues(t, 7, p.nextEnd().GetEnd().GetExitStatus())
