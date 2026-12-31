@@ -1,6 +1,6 @@
 //! A server of a test that a box reaches. A box's gateway leads to no address of the machine itself,
 //! so the server is at that of a container on Docker's bridge, which carries the connections to a
-//! Unix socket here (`tests/bot/forward`). It speaks TLS, with a certificate of the test's authority.
+//! Unix socket here (`tests/reach/forward`). It speaks TLS, with a certificate of the test's authority.
 
 use std::fs;
 use std::io;
@@ -25,7 +25,7 @@ use crate::needs::Missing;
 /// The folder with `ca.pem` and `ca.key`, an authority that this machine's own store of
 /// certificates trusts, as the programs in a box do.
 const CA: &str = "ADAM_BOT_CA";
-/// The program of `tests/bot/forward`, built static.
+/// The program of `tests/reach/forward`, built static.
 const FORWARD: &str = "ADAM_TEST_FORWARD";
 const PORT: u16 = 8443;
 
@@ -65,7 +65,7 @@ impl Server {
             "the folder of an authority that this machine trusts, with ca.pem and ca.key",
             |folder| folder.join("ca.pem").is_file() && folder.join("ca.key").is_file(),
         );
-        let forward = given(FORWARD, "the program of tests/bot/forward", Path::is_file);
+        let forward = given(FORWARD, "the program of tests/reach/forward", Path::is_file);
         if !missing.is_empty() {
             return Err(Missing(missing));
         }
