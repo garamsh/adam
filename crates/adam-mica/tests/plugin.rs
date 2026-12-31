@@ -278,17 +278,19 @@ async fn serve(
 
 /// The core's side of one plugin.
 struct Core {
-    out: Sender<CoreToPlugin>,
+    out: Arc<tokio::sync::Mutex<Sender<CoreToPlugin>>>,
     from: mpsc::UnboundedReceiver<FromPlugin>,
     halt_out: Sender<HaltToPlugin>,
     halt_from: Receiver<HaltToCore>,
     plugin: tokio::task::JoinHandle<()>,
+    pings: tokio::task::JoinHandle<()>,
     epoch: u64,
 }
 
 impl Drop for Core {
     fn drop(&mut self) {
         self.plugin.abort();
+        self.pings.abort();
     }
 }
 
@@ -341,12 +343,14 @@ async fn core(node: &Node, token_file: &Path) -> Made<Core> {
             }
         }
     });
+    let out = Arc::new(tokio::sync::Mutex::new(out));
     let mut core = Core {
-        out,
+        out: Arc::clone(&out),
         from,
         halt_out,
         halt_from,
         plugin,
+        pings: tokio::spawn(pings(out)),
         epoch: 1,
     };
     core.hear().await?;
@@ -361,30 +365,48 @@ async fn core(node: &Node, token_file: &Path) -> Made<Core> {
     Ok(core)
 }
 
+/// Pings as the core does, whatever the test waits for: a plugin that gets none for 8 s takes the core
+/// as lost and ends.
+async fn pings(out: Arc<tokio::sync::Mutex<Sender<CoreToPlugin>>>) {
+    let ping = CoreToPlugin {
+        message: Some(ToPlugin::Ping(Ping {
+            number: 1,
+            now_ns: 1000,
+        })),
+    };
+    loop {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        if out.lock().await.send(&ping).await.is_err() {
+            return;
+        }
+    }
+}
+
 impl Core {
     async fn say(&mut self, message: ToPlugin) -> Test {
         let message = Some(message);
-        Ok(self.out.send(&CoreToPlugin { message }).await?)
+        Ok(self
+            .out
+            .lock()
+            .await
+            .send(&CoreToPlugin { message })
+            .await?)
     }
 
-    /// The next message but a pong, within 20 s. Pings keep the plugin from taking the core as lost.
+    /// The next message but a pong, within 20 s.
     async fn hear(&mut self) -> Made<FromPlugin> {
-        let until = Instant::now() + Duration::from_secs(20);
-        while Instant::now() < until {
-            match tokio::time::timeout(Duration::from_millis(1500), self.from.recv()).await {
-                Ok(Some(FromPlugin::Pong(_))) => {}
-                Ok(Some(message)) => return Ok(message),
-                Ok(None) => return Err("the plugin ended".into()),
-                Err(_) => {
-                    let ping = Ping {
-                        number: 1,
-                        now_ns: 1000,
-                    };
-                    self.say(ToPlugin::Ping(ping)).await?;
+        let next = async {
+            loop {
+                match self.from.recv().await {
+                    Some(FromPlugin::Pong(_)) => {}
+                    Some(message) => return Ok(message),
+                    None => return Err("the plugin ended".into()),
                 }
             }
-        }
-        Err("nothing was heard".into())
+        };
+        tokio::time::timeout(Duration::from_secs(20), next)
+            .await
+            .map_err(|_| "nothing was heard")?
     }
 
     /// Takes the unit, and asks about `open`.

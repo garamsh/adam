@@ -34,7 +34,14 @@ group_runs() {
     read -r now </proc/sys/kernel/random/boot_id
     [ "$booted" = "$now" ] || return 1
     if of=$(sed "s/.*) //" "/proc/$pgid/stat" 2>/dev/null) && [ -n "$of" ]; then
-        [ "$(echo "$of" | cut -d" " -f20)" = "$began" ]
+        [ "$(echo "$of" | cut -d" " -f20)" = "$began" ] || return 1
+        case $of in
+        [ZXx]*)
+            # It ended and nobody has collected it, or threads of it go on. It still holds the
+            # number, so all that is left in the group is of the command.
+            [ "$(echo "$of" | cut -d" " -f18)" -gt 1 ] || [ -n "$(members)" ]
+            ;;
+        esac
         return
     fi
     # The first process is gone. Once the group has none left, its number goes to a new one, whose

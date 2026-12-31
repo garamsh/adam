@@ -507,6 +507,50 @@ async fn a_stop_reaches_a_command_whose_supervisor_is_gone() -> Test {
     Ok(())
 }
 
+/// A process that ended is there until its parent collects it, which takes a while on a busy
+/// computer and has no end where nobody does.
+#[tokio::test]
+async fn a_command_that_ended_and_was_not_collected_does_not_run() -> Test {
+    let unit = unit().await?;
+    // The second leaves a process that does not end by the first signal.
+    for (number, text, left) in [
+        (1, "echo up; exec sleep 60", false),
+        (
+            2,
+            "(trap '' TERM; echo up; while :; do sleep 1; done) & exec sleep 60",
+            true,
+        ),
+    ] {
+        let sending = Sending { number, ..ONE };
+        unit.computer.start(sending, &script(text)).await?;
+        printed(&unit, sending, "up").await?;
+        let folder = format!(".adam/commands/k-1.{number}");
+        let folder = unit.folder.path().join(folder);
+        let [supervisor, ..] = process(&folder, "supervisor")?;
+        let [group, ..] = process(&folder, "pgid")?;
+        assert!(kill("KILL", &supervisor)?);
+        let stat = || std::fs::read_to_string(format!("/proc/{group}/stat"));
+        let after_name = stat()?.rsplit(") ").next().unwrap_or_default().to_owned();
+        let parent = after_name.split(' ').nth(1).ok_or("no parent")?.to_owned();
+        assert!(kill("STOP", &parent)?);
+
+        let first = unit.computer.halt(&[sending], &[]).await?;
+        while !stat()?.contains(") Z ") {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let second = unit.computer.halt(&[sending], &[]).await?;
+
+        let name = format!("k-1.{number}");
+        assert_eq!(first.told, [name.as_str()], "{text}");
+        let named: &[&str] = if left { &[&name] } else { &[] };
+        assert_eq!(second.told, named, "{text}");
+        assert!(second.unreached.is_empty(), "{text}");
+        assert!(stat()?.contains(") Z "), "it was collected meanwhile");
+        kill("KILL", &parent)?;
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn nothing_is_done_where_another_memory_is() -> Test {
     let unit = unit().await?;
