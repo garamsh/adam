@@ -1,6 +1,7 @@
 //! Reads what a kind says of itself out of its package. It knows no kind.
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use prost::Message as _;
 use prost_reflect::{
@@ -24,6 +25,10 @@ const COMMON: [&[u8]; 6] = [
     include_bytes!("../../../proto/kindpkg/text.v1alpha1.binpb"),
     include_bytes!("../../../proto/kindpkg/tools.v1alpha1.binpb"),
 ];
+
+/// The definitions of this release. Decoded once, since every package is compared with them.
+static KNOWN: LazyLock<Result<DescriptorPool, String>> =
+    LazyLock::new(|| DescriptorPool::decode(DESCRIPTORS).map_err(|error| error.to_string()));
 
 /// Why bytes are not the package of a kind.
 #[derive(Debug, thiserror::Error)]
@@ -108,13 +113,13 @@ impl Package {
         let stream_option = extension("adam.kind.v1alpha1.stream")?;
         let field_option = extension("adam.kind.v1alpha1.field")?;
 
-        let known = DescriptorPool::decode(DESCRIPTORS)
-            .map_err(|error| PackageError::Descriptors(error.to_string()))?;
+        let known = KNOWN
+            .as_ref()
+            .map_err(|error| PackageError::Descriptors(error.clone()))?;
 
         let mut kinds = Vec::new();
         for file in pool.files() {
-            if let Some(rule) =
-                read::<KindRule>(&known, file.name(), &file.options(), &kind_option)?
+            if let Some(rule) = read::<KindRule>(known, file.name(), &file.options(), &kind_option)?
             {
                 kinds.push(rule);
             }
@@ -147,14 +152,14 @@ impl Package {
             let options = message.options();
             for field in message.fields() {
                 if let Some(rule) =
-                    read::<FieldRule>(&known, field.full_name(), &field.options(), &field_option)?
+                    read::<FieldRule>(known, field.full_name(), &field.options(), &field_option)?
                 {
                     check_rule(&field, &rule)
                         .map_err(|problem| rule_error(field.full_name(), problem))?;
                     fields.insert(field.full_name().to_owned(), rule);
                 }
             }
-            if let Some(rule) = read::<ActionRule>(&known, by, &options, &action_option)? {
+            if let Some(rule) = read::<ActionRule>(known, by, &options, &action_option)? {
                 if rule.r#type.is_empty() {
                     return Err(rule_error(by, "has an action without a type"));
                 }
@@ -175,7 +180,7 @@ impl Package {
                     return Err(PackageError::Twice(name));
                 }
             }
-            if let Some(rule) = read::<StreamRule>(&known, by, &options, &stream_option)? {
+            if let Some(rule) = read::<StreamRule>(known, by, &options, &stream_option)? {
                 if rule.name.is_empty() || rule.delivery() == DeliveryClass::Unspecified {
                     return Err(rule_error(by, "has a stream without a name or a class"));
                 }

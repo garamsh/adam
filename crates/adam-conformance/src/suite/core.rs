@@ -184,10 +184,14 @@ pub(super) fn say(key: &str, text: &str) -> SayRequest {
 }
 
 fn is_invalid(answer: Result<u64, tonic::Status>, names: &str) -> Outcome {
+    is_invalid_for(answer, &[names])
+}
+
+fn is_invalid_for(answer: Result<u64, tonic::Status>, names: &[&str]) -> Outcome {
     match answer {
         Err(status) if status.code() == Code::InvalidArgument => ensure(
-            status.message().contains(names),
-            format!("the reason does not name `{names}`: {}", status.message()),
+            names.iter().all(|name| status.message().contains(name)),
+            format!("the reason does not name {names:?}: {}", status.message()),
         ),
         other => Err(Failure(format!("the answer is {other:?}"))),
     }
@@ -250,9 +254,7 @@ async fn unknown_rule(subject: Subject) -> Outcome {
     ];
     for (option, rule, part) in refused {
         let package = arm_with(&format!("adam.kind.v1alpha1.{option}"), part)?;
-        for names in [rule, "1000"] {
-            is_invalid(place.configure(with(package.clone())?, 0).await, names)?;
-        }
+        is_invalid_for(place.configure(with(package)?, 0).await, &[rule, "1000"])?;
     }
     // The same way of changing it, with nothing added.
     let same = arm_with("adam.kind.v1alpha1.action", &[])?;
