@@ -11,9 +11,15 @@ The body for an AI. Adam connects what an AI senses, the brain that decides, and
 
 ## State
 
-The design of Adam is accepted, and v0.1.0 builds [a part of it](docs/architecture/order.md#what-v010-builds). The contracts are defined in [`proto/`](proto), and the SDKs for plugins are in [`crates/adam-sdk`](crates/adam-sdk) and [`pkg/sdk`](pkg/sdk). There is no program to run yet. A throwaway benchmark is on the branch `spike/fast-path`.
+The design of Adam is accepted, and v0.1.0 builds [a part of it](docs/architecture/order.md#what-v010-builds). It is not released yet: there are pre-releases, which run one body on a PC with Linux or in a cluster. The contracts are defined in [`proto/`](proto), and the SDKs for plugins are in [`crates/adam-sdk`](crates/adam-sdk) and [`pkg/sdk`](pkg/sdk). A throwaway benchmark is on the branch `spike/fast-path`.
 
 The repository is public and has no licence: all rights are reserved. The owner decided this.
+
+## Use it
+
+- [Run an agent on a PC](docs/guide/run.md): get the programs and run a first body, with no key.
+- [Write and attach a plugin](docs/guide/plugin.md): a tool of your own, from the source to the first call.
+- [`deploy/`](deploy): an example of a body in a cluster.
 
 ## Where to start reading
 

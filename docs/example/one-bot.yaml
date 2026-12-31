@@ -1,5 +1,6 @@
 # One bot on a PC: a model, commands and files in one folder, and one tool server.
-# docs/architecture/body-contract.md, "The spec as a file". Start it with
+# docs/architecture/body-contract.md, "The spec as a file", and docs/guide/run.md. Make the folder
+# ~/work/demo, and start it with
 #   adam run one-bot.yaml --key model=<file with your API key>
 # and talk to it with `adam say demo <text>` and `adam events demo`.
 # Change the model, its prices, the folder and the tool server to yours.
