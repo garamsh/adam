@@ -20,7 +20,9 @@ A connection registers a **unit** (one computer, one phone, one arm) with all it
 - its limits, and any action it declares [lasting](core.md#lasting-actions) beyond what the kind says;
 - what it is seen on: a pointer names its monitor, so a click can name the picture it was decided from.
 
-A unit can have several devices that brains hold separately, such as the parts of a humanoid.
+All devices of a connection go to the brain of its [route](core.md#routes-and-checkers). Parts that several brains hold separately, such as those of a humanoid, are registered by a connection each.
+
+A unit that registers again replaces all its devices, and each gets a new number. So taking one sensor out of a unit cuts off the [outputs that flow](core.md#an-output-that-flows) to its other devices.
 
 ### Numbers
 
@@ -34,7 +36,7 @@ A kind is a small package: the messages, units and ranges, the delivery class of
 
 The kind says all of this in options on its messages (`proto/adam/kind/`). Its package is the set of descriptors of its messages, as protobuf serializes it, and its digest is the SHA-256 of those bytes. The packages of the common kinds are in `proto/kindpkg/`; the package of another comes with the body's spec. So the core reads the rules of a kind it has never seen.
 
-- A kind has a major and a minor version. Several may be installed, and CI holds the minors of a major compatible.
+- A kind has a major and a minor version, and CI holds the minors of a major compatible. A core holds one minor of each major, that of its release or the one in the spec, and refuses a registration of another with the reason. A brain made for another minor is given the device all the same, and reads the version in the list.
 - A brain sends only what the version a device registered knows.
 - An unknown field is ignored in an observation and refused in an action, by checkers and receivers alike.
 
@@ -66,7 +68,7 @@ None of this is built. It says how it would attach, so that the contracts leave 
 
 - **A camera** is a device that a host [attaches](body-contract.md#attaching-a-device) beside the microphone, of a common kind of its own, `camera`. It has one stream of pictures and no action. The stream is of the class state, so a slow brain gets the newest picture. Over a network each picture is a compressed image inside the event, below the limit of 9 MiB. On one machine it is a slot of shared memory, as for a `monitor`. It is not a `monitor`, since nothing is clicked in it and no pointer is seen on it.
 - **A picture that a person sends** needs nothing new. It is data beside the text of an input, with its media type, and comes with the words that belong to it.
-- **A sense that a brain cannot take can be turned into text by an optional part.** It is a plugin that the spec puts on a route, as it puts a checker there, but for what flows in: it reads the stream of the device, and the brain gets a device of the kind `text` in its place. What it writes is trusted no more than what it read. A brain that can use the device itself gets it directly, and the part is left out of the spec. This needs a role of its own in the Plugin contract. A later release can add one, because [each side says first what it understands](compatibility.md#how-the-contracts-change).
+- **A sense that a brain cannot take can be turned into text by an optional part.** It is a plugin that the spec puts on a route, as it puts a checker there, but for what flows in: it reads the stream of the device, and the brain gets a device of the kind `text` in its place. The kind has no stream yet, only the action `say`, and gets one in a later minor. What it writes is trusted no more than what it read. A brain that can use the device itself gets it directly, and the part is left out of the spec. This needs a role of its own in the Plugin contract. A later release can add one, because [each side says first what it understands](compatibility.md#how-the-contracts-change).
 
 #### Safe to repeat
 
@@ -78,7 +80,7 @@ An action type is safe to repeat when a second run leaves the same state as one 
 
 What makes a kind strong, though the core reads none of it:
 
-1. At registration the core compares the message definitions by digest with the package of exactly that version, and checks the values given against the kind's declaration. A mismatch, or an unknown kind with no package in the body's spec, is refused with the reason.
+1. At registration the core compares the message definitions by digest with the package of exactly that version, and refuses values with a field that the kind does not have. It does not hold them to the ranges that the kind gives. A mismatch, or an unknown kind with no package in the body's spec, is refused with the reason.
 2. A brain states the kinds and versions it can use, and is not given a device it cannot.
 3. The receiver checks every action, in the SDK's code made from the kind, before the connection's own code runs: form, ranges, expiry, whether an observation that the action type needs is named, and whether it is still the present one. The SDK is the only supported way to receive, and the suite sends malformed, late and stale actions to prove it.
 4. Anyone can run the suite against their device or brain, with no account and no hardware for the fakes.
@@ -89,7 +91,7 @@ Its connection, or the thing itself, enforces them:
 
 - the longest time without a fresh command while it moves. For an [output that flows](core.md#an-output-that-flows) it counts from the moment the device has nothing left to apply, and not after the last piece. When it is over, the output ends `failed` with its position. A device without this limit, such as a speaker, is silent and waits;
 - how far ahead it takes the pieces of an output, in the unit of its kind;
-- what each continuous value does then: hold, zero, or a named safe state;
+- what it does then, one text for the whole device in the words of its kind: hold, zero, or a named safe state. A kind whose values differ in this says so in the values of the device;
 - whether it must be re-armed afterwards.
 
 A brain that hangs is caught by this, not only one that dies. A machine that must be safe without its program needs that in its hardware.

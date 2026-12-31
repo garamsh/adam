@@ -18,7 +18,7 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 - **brain**: takes observations and gives actions.
 - **checker**: answers allow, deny or ask for an action on a [route](core.md#routes-and-checkers) it was put in.
 
-Any plugin may be given the right to `halt` or `cancel`. That is the reflex path: a voice plugin that hears "stop", a sensor that sees a collision. It passes neither brain nor checkers, because it can only take away.
+Any plugin may be given the right to `halt` or `cancel`. That is the reflex path: a voice plugin that hears "stop", a sensor that sees a collision. It passes neither brain nor checkers, because it can only take away. Built is `halt`, which the spec allows with `may_halt`. The contract has no message yet for a `cancel` of what another plugin sent.
 
 The limits a device declares are under [devices](devices.md#limits-a-device-declares).
 
@@ -160,7 +160,7 @@ The body has one folder on its machine, and [no box holds it](#the-bodys-folder)
 - An action that the kind marks as needing no hold, such as `recall` or reading a file, a watching brain may send too.
 - A brain that calls a model API holds [that API's key](boxes.md#the-key-of-a-model-api), and so has no tool of its own that runs commands or reads files.
 - Give a brain's door model hosts only. Any other host in it is a hand that no checker sees.
-- A brain's working state is opaque and of any size. The core [stores it](core.md#inputs-and-the-brains-state) and gives it back.
+- A brain's working state is opaque. One record or snapshot of it has at most 256 MiB, and the core ends a brain that writes more. The core [stores it](core.md#inputs-and-the-brains-state) and gives it back.
 - How two brains work is in documents of their own: the one for [LLM APIs](brain.md) and the one for [APIs that hear and speak](voice.md).
 - A brain that says nothing is normal, and the body never waits for it.
 - A brain outside the computer has no hands but the ones it is given through the core.
