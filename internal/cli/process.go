@@ -10,7 +10,10 @@ import (
 
 // process is one of the two programs of a body: started, watched and started again.
 type process struct {
-	name    string
+	name string
+	// log is the file that the program writes to, and logged how long it was when the program started.
+	log     string
+	logged  int64
 	command func() (cmd *exec.Cmd, done func(), err error)
 
 	cmd *exec.Cmd
@@ -32,6 +35,11 @@ func (p *process) start(now time.Time) error {
 		return err
 	}
 	defer done()
+	info, err := os.Stat(p.log)
+	if err != nil {
+		return err
+	}
+	p.logged = info.Size()
 	cmd.SysProcAttr = childAttributes()
 	started := make(chan error, 1)
 	exited := make(chan error, 1)

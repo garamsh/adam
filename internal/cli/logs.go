@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 )
 
 // openLog opens a log for appending, so that emptying it does not leave a hole.
@@ -39,4 +40,30 @@ func trimLog(path string, limit int64) error {
 		return fmt.Errorf("move the log %s aside: %w", path, err)
 	}
 	return nil
+}
+
+// lastLine is the last line that a program wrote to its log since the log had the length from, or nothing
+// when it wrote none or the log cannot be read.
+func lastLine(path string, from int64) string {
+	log, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer log.Close()
+	info, err := log.Stat()
+	if err != nil {
+		return ""
+	}
+	// A log that was moved aside begins anew.
+	if info.Size() < from {
+		from = 0
+	}
+	const most = 4096
+	start := max(from, info.Size()-most)
+	text, err := io.ReadAll(io.NewSectionReader(log, start, info.Size()-start))
+	if err != nil {
+		return ""
+	}
+	written := strings.TrimSpace(string(text))
+	return written[strings.LastIndexByte(written, '\n')+1:]
 }

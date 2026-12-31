@@ -387,6 +387,25 @@ func TestProgramsThatDieOrHangAreStartedAgain(t *testing.T) {
 	}
 }
 
+func TestLastLineOfAProgramThatEndsIsShown(t *testing.T) {
+	m := newMachine(t, demo)
+	m.write("state/adam/demo/launcher.fake", "broken")
+
+	body := m.begin()
+
+	await(t, &body.stderr, "the launcher ended (exit status 1: the machine lacks something); it is started again.")
+}
+
+func TestLineOfAnEarlierStartIsNotShownAsTheLast(t *testing.T) {
+	m := newMachine(t, demo)
+	m.write("state/adam/demo/logs/core.log", "why the core ended yesterday\n")
+	body := m.run()
+
+	require.NoError(t, syscall.Kill(m.starts("core")[0].PID, syscall.SIGKILL))
+
+	await(t, &body.stderr, "the core ended (signal: killed); it is started again.")
+}
+
 func TestKeysGoToTheLauncherAsOpenFiles(t *testing.T) {
 	const spec = `name: demo
 plugins:
