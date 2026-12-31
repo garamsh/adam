@@ -13,12 +13,12 @@ It begins where [Run an agent on a PC](run.md) ends: `~/try-adam` holds the prog
 
 ## Build it
 
-Put [`main.go`](../example/dice/main.go) and [`bot.yaml`](../example/dice/bot.yaml) into `~/try-adam/dice`. `<tag>` is that of the release you run, which `adam version` says.
+Put [`main.go`](../example/dice/main.go) and [`bot.yaml`](../example/dice/bot.yaml) into `~/try-adam/dice`. `$tag` is that of the release you run, as in [Get the programs](run.md#get-the-programs), and `adam version` says it too.
 
 ```sh
 cd ~/try-adam/dice
 go mod init example.com/dice
-go get github.com/garamsh/adam@<tag>
+go get github.com/garamsh/adam@$tag
 go mod tidy
 go build -o dice .
 ```
@@ -65,7 +65,13 @@ adam say dice 'call rolls {}'
 adam events dice
 ```
 
-The brain says `answer: rolled` and a number, and then every number so far, which is also in `~/work/dice/rolls.txt`. To give the tools to an agent with a model, put the same entry under `plugins`, and the same route, into its spec, and make the path of the program one that fits there.
+The brain says `answer: rolled` and a number, and then every number so far, which is also in `~/work/dice/rolls.txt`. To give the tools to an agent with a model, put the same entry under `plugins`, and the same route with that agent's brain, into its spec, and make the path of the program one that fits there: in `~/try-adam/one-bot.yaml` it is `./dice/dice`.
+
+End the body in the other terminal:
+
+```sh
+adam stop dice
+```
 
 - What the plugin writes to its standard error is in `~/.local/state/adam/dice/logs/dice.log`. Started by hand it ends at once with `descriptor 3 was not inherited`.
 - After a change, build it, end the body and start it again: `adam run` takes the digest of the program anew.

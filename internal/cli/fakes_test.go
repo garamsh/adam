@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -71,7 +72,7 @@ func runAsAdam() {
 // when the pipe of --parent-fd ends. It returns the body's folder and the descriptors of the keys.
 //
 // The words in <body folder>/<program>.fake change this: with "deaf" SIGTERM does nothing, and with
-// "blind" the pipe is not watched.
+// "blind" the pipe is not watched. With "broken" it writes why to its log and ends.
 func asProgram(program string, args []string) (dir string, keys []string) {
 	parent := 0
 	for i := 0; i+1 < len(args); i += 2 {
@@ -90,6 +91,9 @@ func asProgram(program string, args []string) (dir string, keys []string) {
 		}
 	}
 	words, _ := os.ReadFile(filepath.Join(dir, program+".fake"))
+	if strings.Contains(string(words), "broken") {
+		must(errors.New("the machine is looked at\nthe machine lacks something"))
+	}
 	if strings.Contains(string(words), "deaf") {
 		signal.Ignore(syscall.SIGTERM)
 	} else {

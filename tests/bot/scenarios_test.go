@@ -19,13 +19,14 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	bodyv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1alpha1"
+	"github.com/garamsh/adam/tests/reach"
 )
 
 // scenario is a running bot that takes what is said.
 func scenario(t *testing.T, change func(spec map[string]any)) *bot {
 	t.Helper()
 	scenariosAsked.Add(1)
-	if os.Getenv(caVariable) == "" {
+	if os.Getenv(reach.Authority) == "" {
 		t.Skip(noCA)
 	}
 	scenariosRan.Add(1)

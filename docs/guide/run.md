@@ -1,64 +1,163 @@
 # Run an agent on a PC
 
-How a person runs one body on their own PC with a published release: a first one that needs no model and no key, and then one with a model.
+How a person runs one body on their own PC with a published release: a first one that needs no model and no key, and then one with a model. The commands are run as they stand here, one after another, by [a test](../../tests/guide/guide_test.go).
 
-It takes Linux on amd64 or arm64 with bubblewrap, systemd and glibc 2.39 or later, as Ubuntu 24.04, Debian 13, Fedora 44 and Arch have. macOS cannot run a body yet ([why](../architecture/computers.md#open-questions)).
+## What the PC needs
+
+| | |
+|---|---|
+| Linux on amd64 or arm64 | Ubuntu 24.04, Debian 13, Fedora 44 and Arch are tried. macOS cannot run a body yet ([why](../architecture/computers.md#open-questions)) |
+| glibc 2.39 or later | `ldd --version` says which one is there |
+| bubblewrap and systemd | the packages of Adam bring them. Adam makes its boxes with them |
+| a login of your own | Adam does not run as root. The limits of a box need the systemd that a login starts for its user |
 
 ## Get the programs
 
-`<tag>` is a [tag of the repository](https://github.com/garamsh/adam/tags), such as `v0.1.0-dev.2`. For arm64 write `arm64` in place of `amd64`. Nothing here needs `sudo`.
+Change the first line to the release you want, a [tag of the repository](https://github.com/garamsh/adam/tags), and to `arm64` if that is your PC. `version` is the tag without its `v` and with `~` for its `-`.
 
 ```sh
-mkdir -p ~/try-adam/adam ~/try-adam/conformance && cd ~/try-adam
-curl --fail --remote-name-all https://dl.garam.sh/adam/<tag>/{SHA256SUMS,adam-<tag>-linux-amd64.tar.gz,adam-conformance-<tag>-linux-amd64.tar.gz}
+tag=v0.1.0-dev.2 version=0.1.0~dev.2 arch=amd64
+mkdir -p ~/try-adam/conformance && cd ~/try-adam
+curl --fail --remote-name-all "https://dl.garam.sh/adam/$tag/"{SHA256SUMS,adam-conformance-$tag-linux-$arch.tar.gz}
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf adam-<tag>-linux-amd64.tar.gz --strip-components 1 -C adam
-tar -xzf adam-conformance-<tag>-linux-amd64.tar.gz --strip-components 1 -C conformance
-export PATH="$PWD/adam/bin:$PATH"
-adam version
+tar -xzf adam-conformance-$tag-linux-$arch.tar.gz --strip-components 1 -C conformance
 ```
 
-- The sums show that a download is whole. [Release](../architecture/release.md#how-it-is-published) says how to check who made it.
-- `adam` finds the other programs beside it, so the folder can be anywhere.
-- There are also a `.deb`, an `.rpm` and a package for Arch at the same address. On Ubuntu take the `.deb`: Ubuntu keeps other programs from making a box, and the `.deb` alone brings [what lets Adam make one](../architecture/release.md#what-a-release-holds).
+The second file holds the fakes that the first body uses and the checks for [a plugin of your own](plugin.md). The sums show that a download is whole. [Release](../architecture/release.md#how-it-is-published) says how to check who made it.
+
+Adam itself comes as a package for your system. Take one of these four.
+
+### Ubuntu 24.04 or Debian 13
+
+```sh
+package=adam_${version}_$arch.deb
+curl --fail --remote-name "https://dl.garam.sh/adam/$tag/$package"
+sha256sum --check --ignore-missing SHA256SUMS
+sudo apt-get install "./$package"
+```
+
+### Fedora 44
+
+```sh
+package=adam-$version-1.$(uname -m).rpm
+curl --fail --remote-name "https://dl.garam.sh/adam/$tag/$package"
+sha256sum --check --ignore-missing SHA256SUMS
+sudo dnf install "./$package"
+```
+
+### Arch
+
+```sh
+package=adam-$(echo "$version" | tr -d '~')-1-$(uname -m).pkg.tar.zst
+curl --fail --remote-name "https://dl.garam.sh/adam/$tag/$package"
+sha256sum --check --ignore-missing SHA256SUMS
+sudo pacman -U "./$package"
+```
+
+### Without a package
+
+It needs no `sudo`, and bubblewrap has to be there already. Not for Ubuntu: Ubuntu keeps programs that it does not know from making a box, and only the `.deb` brings [what lets Adam make one](../architecture/release.md#what-a-release-holds).
+
+```sh
+package=adam-$tag-linux-$arch.tar.gz
+curl --fail --remote-name "https://dl.garam.sh/adam/$tag/$package"
+sha256sum --check --ignore-missing SHA256SUMS
+mkdir -p adam && tar -xzf "$package" --strip-components 1 -C adam
+export PATH="$HOME/try-adam/adam/bin:$PATH"
+```
+
+Give the last line in every new terminal too. `adam` finds the other programs beside it, so the folder can be anywhere.
 
 ## The first body
 
 [`first-bot.yaml`](../example/first-bot.yaml) describes a body: which plugins it has and who hears whom. Its brain is a fake that does each line it is told, so it costs nothing. Its commands run in a box, which holds the folder `~/work/demo` and reaches no network.
 
-Put the file into `~/try-adam`, make the folder and start the body:
+Put [`first-bot.yaml`](../example/first-bot.yaml) into `~/try-adam`, make the folder and start the body:
 
 ```sh
+adam version
 mkdir -p ~/work/demo
 adam run first-bot.yaml
 ```
 
-It runs until it is stopped. In another terminal, with the same `PATH`:
+It runs until it is stopped. In another terminal:
 
 ```sh
 adam say first 'run echo hello > /work/hello.txt; ls /work'
 adam events first
 ```
 
-The events end with what the brain said, `exit 0: hello.txt`, and the file is in `~/work/demo`. `adam events` goes on until Ctrl-C, and the next one goes on where it was.
-
-| To | Do |
-|---|---|
-| see what it does | `adam status first` |
-| stop all it does at once | `adam halt first`, and then `adam resume first <number>` with the number that it said |
-| end it | `adam stop first`; `adam run` starts it where it was |
-| see why something did not start | read the files in `~/.local/state/adam/first/logs/` |
-| forget it | end it, and remove `~/.local/state/adam/first/` |
+The events end with what the brain said, `exit 0: hello.txt`, and the file is in `~/work/demo`. `adam events` goes on until Ctrl-C, and the next one goes on where it was. `adam status first` shows what the body has and does.
 
 **Nobody is asked before a command runs.** What the spec gives an agent, it can change. So give it a folder made for it, and not your home folder.
 
+## Stop it and start it again
+
+To stop all that the agent does at once and keep the body there, `adam halt first`. It says the command that lets the agent go on.
+
+To end the body, in the other terminal:
+
+```sh
+adam stop first
+```
+
+`adam run` ends with it. The same `adam run first-bot.yaml` starts the body where it was. What it has to know for that is in `~/.local/state/adam/first/`, and its log files are in `logs/` there.
+
 ## With a model
 
-[`one-bot.yaml`](../example/one-bot.yaml) has the LLM brain in place of the fake one. It asks a model over the network, which **costs money** at the provider.
+[`one-bot.yaml`](../example/one-bot.yaml) has the LLM brain in place of the fake one. It asks a model over the network, which **costs money** at the provider. Put [`one-bot.yaml`](../example/one-bot.yaml) into `~/try-adam`, and make a file for your API key that only you can read:
 
-1. Write your API key into a file that only you can read.
-2. Change the model and its prices to yours, and `max_cost_microusd` to what one task may cost. The brain speaks Anthropic's Messages API. Another address that speaks it is named with the setting [`base_url`](../architecture/brain.md#the-loop-and-the-log), and its host also in `box.hosts`.
+```sh
+install -m 600 /dev/null model.key
+```
+
+1. Write the key into `model.key` with an editor, on one line. As an argument of a command it would stay in the history of your shell.
+2. In `one-bot.yaml` change the model and its prices to yours, and `max_cost_microusd` to what one task may cost, in millionths of a dollar. The brain speaks Anthropic's Messages API. Another address that speaks it is named with the setting [`base_url`](../architecture/brain.md#the-loop-and-the-log), and its host also in `box.hosts`.
 3. Take out the plugin `web` and its route, unless you have a tool server.
-4. Start it with `adam run one-bot.yaml --key model=<the file>`, and talk to `demo` as to `first`.
 
-The key goes to the brain's process alone. [The spec as a file](../architecture/body-contract.md#the-spec-as-a-file) says what else a spec can hold, and [a plugin of your own](plugin.md) how to give the agent something new to do.
+Start it with the key's file. `model` is what the spec calls the key:
+
+```sh
+adam run one-bot.yaml --key model=model.key
+```
+
+In another terminal, talk to it as before:
+
+```sh
+adam say demo 'Write a haiku into /work/haiku.txt.'
+adam events demo
+```
+
+End it in the other terminal too:
+
+```sh
+adam stop demo
+```
+
+The key goes to the brain's process alone, and the spec does not hold it. [The spec as a file](../architecture/body-contract.md#the-spec-as-a-file) says what else a spec can hold, and [a plugin of your own](plugin.md) how to give the agent something new to do.
+
+## When it does not work
+
+A command says on its last line what is wrong. `adam run` shows the last line of a program of its own that ends, and starts it again until it stays.
+
+| It says | It means |
+|---|---|
+| `a box on Linux needs bubblewrap: no program bwrap in …` | Install the package `bubblewrap` |
+| `this machine lets /usr/bin/bwrap make no box: …` | The system keeps bubblewrap from it. On Ubuntu install the `.deb`. Elsewhere name a bubblewrap that may, with `adam run --bwrap <path>` |
+| `/usr/bin/bwrap is too old: …` | The system is older than those [above](#what-the-pc-needs) |
+| `the launcher does not run as root` | Start `adam` as yourself, without `sudo` |
+| ``version `GLIBC_…' not found`` | The system's glibc is older than 2.39 |
+| `the spec names keys or secrets that were not given; add --key model=<file>` | Start it with that option, as [above](#with-a-model) |
+| `first runs already; ...` | It runs in another terminal. `adam stop first` ends it |
+| `the key was refused (status 401)`, in the events | The provider does not take what is in `model.key` |
+| `no control groups: …`, in `logs/launcher.log` | Boxes are made without limits, and one with a memory limit does not start. The user has no systemd of its own here, as after `su` or in a container. Log in as that user, on the screen or by ssh |
+
+## Take it all away
+
+End every body with `adam stop`, take the package away with `sudo apt-get remove adam`, `sudo dnf remove adam` or `sudo pacman -R adam`, and then remove the two folders. `-f` is for the copies of the programs that Adam keeps, which are write-protected:
+
+```sh
+cd && rm -rf ~/try-adam ~/.local/state/adam
+```
+
+What the agents made is yours and stays, here in `~/work`.

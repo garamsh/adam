@@ -46,7 +46,7 @@ This section states which checks a change passes before it lands, and which run 
 - **Some changes pass every check they reach, the slow ones included, before they merge**: a change to a security boundary (authentication, authorization, cryptography, secrets, isolation), one that deletes or moves data, one that is hard to take back once shipped, and one applied directly to a running environment.
 - **Paths or labels select automatically** what a change reaches and whether it is one of those changes. A path nothing classifies gets the whole set.
 - **In this project** `make plan` selects by path, and its rule is in the `Makefile`.
-  - Slow, and so left to the run after the merge: building and installing the packages, the tests on arm64, and those in a cluster. A change to the launcher, the wrapper, the sandbox, the command line, a list of dependencies or the pipeline passes them before it merges.
+  - Slow, and so left to the run after the merge: building and installing the packages, the tests on arm64, and those in a cluster. A change to the launcher, the wrapper, the sandbox, the command line, a list of dependencies or the pipeline passes them before it merges, and one to the guides or their examples passes the packages, with which a test follows the guides.
   - Each push to `dev` starts the whole set. A run there is never ended early, and the merges that land meanwhile share the next.
   - The repository's lead watches the runs on `dev` and the slow checks. The worker of the area that broke repairs it.
 

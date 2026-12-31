@@ -10,7 +10,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"syscall"
 	"time"
@@ -118,10 +117,10 @@ func (a App) supervise(ctx context.Context, body bodyFolder, spec *bodyv1alpha1.
 	defer parent.Close()
 
 	s := &supervision{app: a, body: body, client: client, spec: encoded, said: map[string]bool{}}
-	s.launcher = process{name: "launcher", command: func() (*exec.Cmd, func(), error) {
+	s.launcher = process{name: "launcher", log: body.log("launcher"), command: func() (*exec.Cmd, func(), error) {
 		return launcherCommand(programs, body, parent, keys)
 	}}
-	s.core = process{name: "core", command: func() (*exec.Cmd, func(), error) {
+	s.core = process{name: "core", log: body.log("core"), command: func() (*exec.Cmd, func(), error) {
 		// ExtraFiles begin at descriptor 3.
 		cmd := exec.Command(programs.core, "--dir", body.path, "--parent-fd", "3")
 		cmd.ExtraFiles = []*os.File{parent}
@@ -181,7 +180,7 @@ func listenForStop(body bodyFolder) (<-chan net.Conn, net.Listener, error) {
 }
 
 func logged(cmd *exec.Cmd, body bodyFolder, name string) (*exec.Cmd, func(), error) {
-	log, err := openLog(filepath.Join(body.logs(), name+".log"))
+	log, err := openLog(body.log(name))
 	if err != nil {
 		return nil, nil, fmt.Errorf("open the log of the %s: %w", name, err)
 	}
@@ -243,10 +242,10 @@ func (s *supervision) run(ctx context.Context, asked <-chan net.Conn) (net.Conn,
 		case conn := <-asked:
 			return conn, nil
 		case err := <-s.core.exited:
-			s.ended("core", err)
+			s.ended(&s.core, err)
 			s.core.ended(time.Now(), timing)
 		case err := <-s.launcher.exited:
-			s.ended("launcher", err)
+			s.ended(&s.launcher, err)
 			s.launcher.ended(time.Now(), timing)
 		case <-s.core.restart:
 			if err := s.startCore(); err != nil {
@@ -274,7 +273,7 @@ func (s *supervision) run(ctx context.Context, asked <-chan net.Conn) (net.Conn,
 			look = time.After(next)
 		case <-logs.C:
 			for _, name := range []string{"core", "launcher"} {
-				if err := trimLog(filepath.Join(s.body.logs(), name+".log"), timing.LogLimit); err != nil {
+				if err := trimLog(s.body.log(name), timing.LogLimit); err != nil {
 					s.report("%v", err)
 				}
 			}
@@ -359,10 +358,13 @@ func (s *supervision) judge(found probe) {
 	}
 }
 
-// ended says that a program is gone, and where it may have said why.
-func (s *supervision) ended(name string, err error) {
-	s.report("the %s ended (%s); it is started again. Its output is in %s",
-		name, exitText(err), filepath.Join(s.body.logs(), name+".log"))
+// ended says that a program is gone, the last thing it wrote, which is mostly why, and where the rest is.
+func (s *supervision) ended(p *process, err error) {
+	why := exitText(err)
+	if last := lastLine(p.log, p.logged); last != "" {
+		why += ": " + last
+	}
+	s.report("the %s ended (%s); it is started again. Its output is in %s", p.name, why, p.log)
 }
 
 func (s *supervision) report(format string, args ...any) { s.app.report(format, args...) }

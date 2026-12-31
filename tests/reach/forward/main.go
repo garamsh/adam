@@ -1,4 +1,4 @@
-// Command forward carries TCP connections on to Unix sockets. tests/bot runs it in a container, which
+// Command forward carries TCP connections on to Unix sockets. tests/reach runs it in a container, which
 // gives the fakes of this machine an address that is not the machine's own: a gateway opens none of
 // those.
 package main

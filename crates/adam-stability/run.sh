@@ -18,7 +18,7 @@ go build -tags stoppoints -o "$programs/bin/adam" ./cmd/adam
 go build -tags stoppoints -o "$libexec/" ./cmd/adam-launcher ./cmd/adam-brain-llm ./cmd/adam-sandbox \
   ./cmd/adam-tools
 # Static, for a container that holds nothing else.
-CGO_ENABLED=0 go build -o "$programs/forward" ./tests/bot/forward
+CGO_ENABLED=0 go build -o "$programs/forward" ./tests/reach/forward
 cargo build --locked -p adam-core --features stop-points
 cp "${CARGO_TARGET_DIR:-target}/debug/adam-core" "$libexec/adam-core"
 cargo build --locked -p adam-mica --bin adam-mica

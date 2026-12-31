@@ -27,6 +27,9 @@ func (f bodyFolder) bodySocket() string     { return filepath.Join(f.path, "body
 func (f bodyFolder) launcherSocket() string { return filepath.Join(f.path, "launcher.sock") }
 func (f bodyFolder) logs() string           { return filepath.Join(f.path, "logs") }
 
+// log is that of the core or of the launcher.
+func (f bodyFolder) log(name string) string { return filepath.Join(f.logs(), name+".log") }
+
 // What the command line keeps for itself.
 func (f bodyFolder) stopSocket() string { return filepath.Join(f.path, "cli.sock") }
 func (f bodyFolder) own() string        { return filepath.Join(f.path, "cli") }
