@@ -13,7 +13,7 @@ A **box** is something we close: nothing in it reaches a network except through 
 | Box | What runs in it | How it is closed | Its door |
 |---|---|---|---|
 | MICA computer | the computer's programs, and an engine of the kind [engine inside](computers.md#two-kinds-of-computer) | the VM; the node sends its traffic to the gateway and drops the rest | MICA's sluice |
-| OS sandbox on a PC | one plugin (a brain, a connection), or the commands of the PC sandbox | bubblewrap on Linux, [not built](computers.md#open-questions) on macOS: no network, one gateway socket at most | the sluice of its body |
+| OS sandbox on a PC | one plugin (a brain, a connection), or the commands of the PC sandbox | bubblewrap on Linux, [not built](computers.md#macos) on macOS: no network, one gateway socket at most | the sluice of its body |
 | Plugin container in a cluster | one plugin | a container with no added rights in the body's Pod, started through our [wrapper](#plugin-containers-in-a-cluster); the wrapper lets it make no IP socket, and the Pod's network policy lets the Pod reach nothing | the node's sluice, through a Unix socket mounted only in that container |
 
 - A brain plugin for an LLM API calls its model from its own box, with a [key it holds](#the-key-of-a-model-api), and the door lets it reach that API's hosts only. The core has no door and needs none.
@@ -36,7 +36,7 @@ A **box** is something we close: nothing in it reaches a network except through 
 - All that a plugin needs goes through its mounted sockets. The launcher holds the Pod's identity and gives each plugin container its own socket, on a volume that no other container mounts. What a plugin may reach is decided by its socket, and the network leads to no gateway: the Pod's network policy opens nothing. That policy holds only where the cluster's network enforces it, and for the core and the launcher it is the only wall.
 - A plugin that needs an IP network inside its own box cannot run in a cluster in v0.1.0.
 - The node's side provides the gateway's socket, and the wrapper is told where it is. A box that names hosts does not start without one, and one that names none does not start with one.
-- `make test-cluster` tries in one Pod that a plugin reaches nothing of another. It passed at `4fdd7300da2ba4801c026a82f390c825240673ea` in a cluster that is in use, and CI runs it in a small one of its own. So isolation between plugins is claimed for a cluster too, for a Pod as that of `deploy/pod.yaml`. The test needs a namespace that lets a Pod have a `hostPath`, since the gateway's folder is one there too.
+- `make test-cluster` tries in one Pod that a plugin reaches nothing of another. A second plugin looks for the first one's gateway, sockets, files, key and processes at the places where the first has them. The first reaches them there itself, but for the file of its key. The second container has a user of its own, and nothing of the first is mounted in it. An earlier form of the test passed at `4fdd7300da2ba4801c026a82f390c825240673ea` in a cluster that is in use, and CI runs it in a small one of its own. So isolation between plugins is claimed for a cluster too, for a Pod as that of `deploy/pod.yaml`. The test needs a namespace that lets a Pod have a `hostPath`, since the gateway's folder is one there too.
 
 ### What a plugin's box holds
 
@@ -156,6 +156,5 @@ sluice cannot count use inside a tunnel, so the brain [reports it](#the-key-of-a
 - How the launcher learns of the devices of another body on its machine: [step 2](order.md#the-steps). For those of its own body, a registration says where the unit acts, the spec can say it too, and the core asks the launcher with the wider of the two before it answers the registration.
 - How a brain calls a model API on a machine where a device acts outside a box: before the first such device is attached.
 - Whether a brain with a key is refused for what a device outside a box left running: before the first such device is attached. The proposal is a mark on the disk that such a device was there, with which every brain with a key is refused until a person removes the mark. What runs as the same user can remove the mark too.
-- Whether plugin containers in a cluster are isolated from each other: the tests of [step 3](order.md#the-steps).
 - How a device that speaks UDP or is found on a local network is reached: settled when the first phone or robot needs it, after v0.1.0.
 - The work sluice needs is in [steps 2, 3, 6 and 12](order.md#the-steps).

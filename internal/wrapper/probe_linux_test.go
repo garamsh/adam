@@ -1,6 +1,7 @@
 package wrapper_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -172,6 +174,28 @@ func probe(to *os.File, name string, args []string) {
 		}()
 		say("ready")
 		time.Sleep(time.Hour)
+	case "offer":
+		// What a plugin makes where it may write, for a neighbour to look for.
+		for _, folder := range []string{workPath, "/tmp"} {
+			if err := os.WriteFile(folder+"/made", nil, 0o666); err != nil {
+				say("%v", err)
+			}
+			listener, err := net.Listen("unix", folder+"/made.sock")
+			if err != nil {
+				say("%v", err)
+				continue
+			}
+			defer listener.Close()
+		}
+		for _, line := range seek() {
+			say("%s", line)
+		}
+		say("ready")
+		time.Sleep(time.Hour)
+	case "seek":
+		for _, line := range seek() {
+			say("%s", line)
+		}
 	case "sleep":
 		signal.Ignore(syscall.SIGTERM)
 		time.Sleep(time.Hour)
@@ -216,6 +240,45 @@ func probe(to *os.File, name string, args []string) {
 		}
 		time.Sleep(time.Hour)
 	}
+}
+
+// seek tries what the plugin hands has at the places where its container has it, and says of each whether it
+// was reached.
+func seek() []string {
+	var out []string
+	say := func(what string, reached bool) {
+		result := "no"
+		if reached {
+			result = "yes"
+		}
+		out = append(out, what+": "+result)
+	}
+	connects := func(path string) bool {
+		conn, err := net.Dial("unix", path)
+		if err == nil {
+			_ = conn.Close()
+		}
+		return err == nil
+	}
+	reads := func(path string) bool {
+		_, err := os.ReadFile(path)
+		return err == nil
+	}
+	say("its gateway", connects(gatewayPath))
+	say("the socket of its spec", connects("/run/adam/sockets/node"))
+	say("a socket in its folder", connects(workPath+"/made.sock"))
+	say("a socket in its /tmp", connects("/tmp/made.sock"))
+	say("the file of its key", reads(keyPath))
+	say("the folder it reads", reads(readPath+"/file"))
+	say("a file in its folder", reads(workPath+"/made"))
+	say("a file in its /tmp", reads("/tmp/made"))
+
+	processes, _ := filepath.Glob("/proc/[0-9]*/cmdline")
+	say("its processes", slices.ContainsFunc(processes, func(path string) bool {
+		line, _ := os.ReadFile(path)
+		return bytes.Contains(line, []byte("hands"))
+	}))
+	return out
 }
 
 // reach tries what the containers of a Pod share or a container holds, and says how each went. abstract is a

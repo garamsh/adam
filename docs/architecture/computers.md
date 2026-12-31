@@ -106,6 +106,22 @@ Wherever a person signed in, in a MICA computer as on a PC, a captured engine al
 - It is [contained](core.md#lasting-actions) only with a folder made for the agent. It registers an identity that the launcher makes when it makes that folder. A person's own folder has only the [mark](devices.md#registration), so it is never contained.
 - The [approval checker](core.md#lasting-actions) is off until it is turned on: by one line in the body's spec, or by one option of the command line on a PC. With it on and a person's own folder, the command line asks once for a hold with patterns.
 
+### macOS
+
+**No body runs on macOS.** It was tried once, on 2026-12-31, at `b487af02040f77f7d73b4af732a2d633fa9e151d` on a runner of GitHub with macOS 26.7.3 on Apple silicon. No check in CI repeats it.
+
+| Part | On macOS |
+|---|---|
+| `adam-launcher`, `adam-wrapper` | do not build: the boxes are written for Linux |
+| `crates/adam-sdk`, and so `adam-core`, `adam-mica`, `adam-arm`, `adam-conformance` and `adam-fake-sound` | do not build: the SDK sets two options of a socket that macOS does not have. What else is missing behind that was not seen |
+| `crates/adam-stability` | does not build: the number of a device has another type there |
+| `crates/adam-contract` | builds, and its tests pass |
+| `adam`, `adam-brain-llm`, `adam-brain-voice`, `adam-sandbox`, `adam-tools` | build. The tests of the command line, the LLM brain, the PC sandbox's connection, the tool servers and the voice brain that need no launcher and no program in Rust pass |
+| the Go SDK, `pkg/sdk` | builds, and the tests of `frame`, `kind`, `plugin` and `receive` pass. One test of `descriptor` fails, `TestReader_OpenFilesThatDoNotFitEndTheConnection`, and those of `conformance` do not build |
+| `adam run` | ends at once and says which program is missing |
+
+So on macOS a person can work on a plugin in Go, and needs Linux to run it. Making a body run there is [adam#71](https://github.com/garamsh/adam/issues/71).
+
 ### Identity
 
 - A token names the owner (`sub`) and the agent acting (`act`), for one audience, for 10 minutes, bound to a key the gateway holds (garam's bot identity standard, of 2026-12-21).
@@ -125,6 +141,6 @@ Wherever a person signed in, in a MICA computer as on a PC, a captured engine al
 ## Open questions
 
 - How an element tree and a screen are joined under one observation is answered with the `elements` driver ([step 12](order.md#the-steps)).
-- How the boxes are made on macOS. The launcher does not build there. [What Seatbelt closes](evidence/seatbelt.md) was measured: the network, files and programs outside a box, but it has no first process, no places, no loopback and no memory limit of its own, and leaves the environment of other processes open. The way is decided in [adam#71](https://github.com/garamsh/adam/issues/71).
+- How the boxes are made on macOS, where [no body runs](#macos). [What Seatbelt closes](evidence/seatbelt.md) was measured: the network, files and programs outside a box, but it has no first process, no places, no loopback and no memory limit of its own, and leaves the environment of other processes open. The way is decided in [adam#71](https://github.com/garamsh/adam/issues/71).
 - Tools that a person installed outside `/usr`, by a version manager for example, are not in a box. A folder of the spec can bring them in read-only, but each command then has to set `PATH`. The spec may later get a place for more of `PATH`; a new field breaks nothing.
 - How the cluster's RBAC tells the roles person and agent apart when there is no policy server: the role is asked for as a resource of its own at `acquire`, and the exact names are settled in [step 8](order.md#the-steps).
