@@ -26,6 +26,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
+
+	"github.com/garamsh/adam/tests/reach"
 )
 
 const (
@@ -58,8 +60,8 @@ func runTests(m *testing.M) int {
 		return 1
 	}
 	code := m.Run()
-	if err := removeImage(); err != nil {
-		fmt.Fprintln(os.Stderr, "remove the image of the forwarder:", err)
+	if err := reach.Remove(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		code = 1
 	}
 	// Said under `go test -v`, which `make test-bot` uses: a skip reads like a pass without it.
@@ -93,12 +95,6 @@ func build(folder string) error {
 	}
 	if err := run("go", "build", "-o", libexec+"/", "./cmd/adam-launcher", "./cmd/adam-brain-llm", "./cmd/adam-sandbox", "./cmd/adam-tools"); err != nil {
 		return err
-	}
-	// Static, for a container that holds nothing else.
-	static := exec.CommandContext(ctx, "go", "build", "-o", filepath.Join(folder, "forward"), "./tests/bot/forward")
-	static.Dir, static.Env = "../..", append(os.Environ(), "CGO_ENABLED=0")
-	if output, err := static.CombinedOutput(); err != nil {
-		return fmt.Errorf("build the forwarder: %w\n%s", err, output)
 	}
 	if err := run("cargo", "build", "--locked", "-p", "adam-core", "-p", "adam-conformance"); err != nil {
 		return err
@@ -155,8 +151,8 @@ func newBot(t *testing.T, change func(spec map[string]any)) *bot {
 
 	// Where no box can reach the fakes, names that lead nowhere stand for them: a start needs none.
 	at := addresses{model: "model.invalid:443", tools: "tools.invalid:443"}
-	if os.Getenv(caVariable) != "" {
-		at = reach(t, fakeModel(t), toolServer(t, b.calls))
+	if os.Getenv(reach.Authority) != "" {
+		at = openFakes(t, fakeModel(t), toolServer(t, b.calls))
 	}
 	text, err := os.ReadFile(example)
 	require.NoError(t, err)
