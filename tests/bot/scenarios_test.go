@@ -42,7 +42,7 @@ const countCall = "call fake_1__count {}"
 func (b *bot) registered(unit string) {
 	b.t.Helper()
 	b.wait(unit+" registers", func() bool {
-		return strings.Contains(b.adam("status", name), "unit "+unit+": registered")
+		return strings.Contains(b.adam("status", b.name), "unit "+unit+": registered")
 	})
 }
 
@@ -63,7 +63,7 @@ func (b *bot) said(times int) string {
 	b.t.Helper()
 	ctx, cancel := context.WithTimeout(b.t.Context(), within)
 	defer cancel()
-	command := b.command(ctx, "events", name, "--after", "0", "--json")
+	command := b.command(ctx, "events", b.name, "--after", "0", "--json")
 	output, err := command.StdoutPipe()
 	require.NoError(b.t, err)
 	require.NoError(b.t, command.Start())

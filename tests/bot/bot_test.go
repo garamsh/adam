@@ -135,6 +135,9 @@ type bot struct {
 	t    *testing.T
 	home string
 	spec string
+	// name is the body's in the spec, and keys are the options that give `adam run` its keys.
+	name string
+	keys []string
 	// calls counts the calls of the tool server's one tool.
 	calls *atomic.Int32
 	run   *exec.Cmd
@@ -151,7 +154,10 @@ func newBot(t *testing.T, change func(spec map[string]any)) *bot {
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(home)) })
 	require.NoError(t, os.MkdirAll(filepath.Join(home, work), 0o700))
-	b := &bot{t: t, home: home, spec: filepath.Join(home, "one-bot.yaml"), calls: &atomic.Int32{}}
+	b := &bot{
+		t: t, home: home, spec: filepath.Join(home, "one-bot.yaml"), name: name,
+		keys: []string{"--key", "model=" + filepath.Join(home, "key")}, calls: &atomic.Int32{},
+	}
 
 	// Where no box can reach the fakes, names that lead nowhere stand for them: a start needs none.
 	at := addresses{model: "model.invalid:443", tools: "tools.invalid:443"}
@@ -224,12 +230,12 @@ func (b *bot) command(ctx context.Context, arguments ...string) *exec.Cmd {
 }
 
 // folder is the body's.
-func (b *bot) folder() string { return filepath.Join(b.home, "state", "adam", name) }
+func (b *bot) folder() string { return filepath.Join(b.home, "state", "adam", b.name) }
 
 // start runs `adam run` until the test ends or stop ends it.
 func (b *bot) start() {
 	b.t.Helper()
-	run := b.command(context.Background(), "run", b.spec, "--key", "model="+filepath.Join(b.home, "key"))
+	run := b.command(context.Background(), append([]string{"run", b.spec}, b.keys...)...)
 	said := &bytes.Buffer{}
 	run.Stdout, run.Stderr = said, said
 	require.NoError(b.t, run.Start())
@@ -267,7 +273,7 @@ func (b *bot) start() {
 // stop ends the body with `adam stop` and waits for its `adam run` to end.
 func (b *bot) stop() {
 	b.t.Helper()
-	b.adam("stop", name)
+	b.adam("stop", b.name)
 	select {
 	case <-b.ended:
 	case <-time.After(within):
