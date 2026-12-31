@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/garamsh/adam/internal/launcher/stop"
 	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
@@ -46,6 +47,10 @@ func store(path, stored string, digest []byte) error {
 		return err
 	}
 	defer from.Close()
+	// Linux starts no program that is open for writing, and a process that starts meanwhile has the copy open
+	// until it runs its own program. So none starts until the copy is closed.
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
 	to, err := os.CreateTemp(filepath.Dir(stored), "new-")
 	if err != nil {
 		return err

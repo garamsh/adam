@@ -6,7 +6,6 @@ mod fake_node;
 mod scratch;
 
 use std::error::Error;
-use std::os::unix::fs::PermissionsExt as _;
 use std::time::{Duration, Instant};
 
 use adam_contract::command::v1alpha1::start_end::How;
@@ -593,8 +592,15 @@ async fn a_user_without_a_name_is_told_by_its_number_and_runs_commands() -> Test
     let folder = Scratch::new()?;
     let programs = folder.path().join(".programs");
     std::fs::create_dir(&programs)?;
-    std::fs::write(programs.join("id"), id)?;
-    std::fs::set_permissions(programs.join("id"), std::fs::Permissions::from_mode(0o700))?;
+    // `install` makes the program: a process that another test starts could hold a file that is written here
+    // open, and Linux starts no program that is open for writing.
+    let text = folder.path().join("id.txt");
+    std::fs::write(&text, id)?;
+    let made = std::process::Command::new("install")
+        .args(["-m", "700"])
+        .args([text, programs.join("id")])
+        .status()?;
+    assert!(made.success());
     let computer = Computer::connect(&Settings {
         endpoint: fake_node::start(folder.path()).await?,
         folder: None,
