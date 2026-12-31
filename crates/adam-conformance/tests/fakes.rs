@@ -223,6 +223,52 @@ fn the_tools_suite_notices_a_broken_connection() {
     }
 }
 
+/// The same server, of which the suite is told one call and not its counter.
+const CALLED: Case = Case {
+    settings: &["--call", r#"echo {"a": 1}"#],
+    ..TOOLS
+};
+
+#[test]
+fn a_server_with_tools_of_its_own_passes_the_tools_suite() -> std::io::Result<()> {
+    CALLED.passes();
+    let output = CALLED.run(&[], None)?;
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(said.contains("skipped a halt ends the calls"), "{said}");
+    assert!(
+        said.contains("ok      a call gives the answer of the tool"),
+        "{said}"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_tools_suite_notices_a_broken_server_by_one_call() -> std::io::Result<()> {
+    for (fault, check) in [
+        (
+            "takes-unknown-fields",
+            "an unknown field in an action is refused",
+        ),
+        ("knows-every-tool", "a tool that is not there is a failure"),
+    ] {
+        CALLED.notices(fault, check);
+    }
+    for (call, check) in [
+        ("roll {}", "it lists the tools of the server"),
+        ("fail {}", "a call gives the answer of the tool"),
+    ] {
+        let output = TOOLS.run(&["--call", call, "--only", check], None)?;
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(said.contains(&format!("FAILED  {check}")), "{call}: {said}");
+    }
+    for call in ["echo", "echo [1]"] {
+        assert_eq!(TOOLS.run(&["--call", call], None)?.status.code(), Some(2));
+    }
+    let output = COMMAND.run(&["--call", "echo {}"], None)?;
+    assert_eq!(output.status.code(), Some(2));
+    Ok(())
+}
+
 #[test]
 fn the_fake_speaker_passes_its_suite() {
     SPEAKER.passes();

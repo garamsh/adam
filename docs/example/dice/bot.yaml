@@ -1,4 +1,4 @@
-# A body with the plugin of this folder, and the fake brain to call its tool. docs/guide/plugin.md walks
+# A body with the plugin of this folder, and the fake brain to call its tools. docs/guide/plugin.md walks
 # through it.
 name: dice
 plugins:
@@ -7,6 +7,10 @@ plugins:
     brain: {}
   - name: dice
     program: {path: ./dice}
+    settings: {file: /rolls/rolls.txt}
+    box:
+      folders:
+        - {source: ~/work/dice, target: /rolls, writable: true}
     connection: {}
 routes:
   - {connection: host, brain: brain, trusted_sources: [person]}

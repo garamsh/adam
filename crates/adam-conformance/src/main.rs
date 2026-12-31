@@ -23,7 +23,7 @@ usage:
   adam-conformance fake model --model-key <made-up key> [--authority <file>] [--parent-fd <descriptor>]
   adam-conformance suite <brain|command|core|files|launcher|microphone|speaker|tools>
       [--setting <name>=<value>]... [--command-box yes] [--folder-shell <program>] [--model <provider>/<name>]
-      [--model-key <made-up key>] [--only <part of a check's name>]
+      [--model-key <made-up key>] [--call '<tool> <JSON object>'] [--only <part of a check's name>]
       -- <program> [<argument>]...";
 
 #[derive(Default)]
@@ -37,6 +37,7 @@ struct Options {
     folder_shell: Option<PathBuf>,
     model: Option<(String, String)>,
     model_key: Option<String>,
+    call: Option<(String, String)>,
     authority: Option<PathBuf>,
     only: String,
 }
@@ -139,12 +140,23 @@ fn options(words: &[&str]) -> Result<Options, String> {
                 }
                 options.model_key = Some((*value).to_owned());
             }
+            "--call" => {
+                let (tool, arguments) = value
+                    .split_once(' ')
+                    .filter(|(_, arguments)| is_object(arguments))
+                    .ok_or("a call is `<tool> <JSON object>`")?;
+                options.call = Some((tool.to_owned(), arguments.to_owned()));
+            }
             "--authority" => options.authority = Some(PathBuf::from(value)),
             "--only" => (*value).clone_into(&mut options.only),
             other => return Err(format!("{other} is not known")),
         }
     }
     Ok(options)
+}
+
+fn is_object(text: &str) -> bool {
+    matches!(serde_json::from_str(text), Ok(serde_json::Value::Object(_)))
 }
 
 fn found(program: &str) -> Result<PathBuf, String> {
@@ -173,6 +185,9 @@ fn run_suite(name: &str, words: &[&str]) -> ExitCode {
     if (options.model.is_some() || options.model_key.is_some()) && name != "brain" {
         return usage("only the suite `brain` takes --model and --model-key");
     }
+    if options.call.is_some() && name != "tools" {
+        return usage("only the suite `tools` takes --call");
+    }
     let subject = Subject {
         program: match found(program) {
             Ok(path) => path,
@@ -184,6 +199,7 @@ fn run_suite(name: &str, words: &[&str]) -> ExitCode {
         folder_shell: options.folder_shell,
         model: options.model,
         model_key: options.model_key,
+        call: options.call,
     };
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,

@@ -1,18 +1,19 @@
 //go:build unix
 
-// Command dice is a small plugin to copy from: a connection with one device of the kind `tools`, whose one
-// tool rolls a die. docs/guide/plugin.md says how to build and attach it.
+// Command dice is a small plugin to copy from: a connection with one device of the kind `tools`, whose
+// tool `roll` rolls a die and whose tool `rolls` reads what was rolled. docs/guide/plugin.md says how to build and attach it.
 package main
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"math/rand/v2"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 
 	"google.golang.org/protobuf/proto"
@@ -47,6 +48,11 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// The settings are what the spec says under `settings`.
+	file := inherited.Info.GetSettings().GetFields()["file"].GetStringValue()
+	if file == "" {
+		return errors.New("the setting `file` has to name the file to keep the rolls in")
+	}
 	session, err := plugin.Open(inherited.Main, inherited.Halt, &pluginv1alpha1.Hello{
 		Program: "dice", Version: "1", Role: pluginv1alpha1.Role_ROLE_CONNECTION,
 	}, map[string]*kind.Package{toolsKind: kinds[toolsKind]})
@@ -71,7 +77,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 
-	d := &dice{session: session, unit: name, ends: map[sending]*corev1alpha1.End{}}
+	d := &dice{session: session, unit: name, file: file, ends: map[sending]*corev1alpha1.End{}}
 	for {
 		// Next answers the core's pings too, so nothing slow runs in this loop: slow work needs a
 		// goroutine of its own, and then a halt and a cancel have to stop it.
@@ -94,6 +100,8 @@ type sending struct {
 type dice struct {
 	session *plugin.Session
 	unit    string
+	// file has a line for each roll.
+	file string
 	// ends are the ends that the core did not let go of yet. It may ask for them again.
 	ends map[sending]*corev1alpha1.End
 }
@@ -127,11 +135,19 @@ func (d *dice) on(event *plugin.Event) error {
 
 // sendTools tells the brain which tools there are.
 func (d *dice) sendTools(device uint64) error {
-	data, err := proto.Marshal(&toolsv1alpha1.ToolList{Tools: []*toolsv1alpha1.Tool{{
-		Name:            "roll",
-		Description:     "Rolls one die and says the number.",
-		ArgumentsSchema: `{"type":"object","properties":{"sides":{"type":"integer","minimum":2}},"required":["sides"]}`,
-	}}})
+	data, err := proto.Marshal(&toolsv1alpha1.ToolList{Tools: []*toolsv1alpha1.Tool{
+		{
+			Name:            "roll",
+			Description:     "Rolls one die and says the number.",
+			ArgumentsSchema: `{"type":"object","properties":{"sides":{"type":"integer","minimum":2}},"required":["sides"]}`,
+		},
+		{
+			Name:            "rolls",
+			Description:     "Says every number that was rolled, the last one at the end.",
+			ArgumentsSchema: `{"type":"object"}`,
+			OnlyReads:       true,
+		},
+	}})
 	if err != nil {
 		return err
 	}
@@ -144,7 +160,7 @@ func (d *dice) sendTools(device uint64) error {
 
 // act does one action, which the SDK has checked against the kind.
 func (d *dice) act(action *receive.Action) error {
-	end, err := roll(action.Arguments)
+	end, err := d.call(action.Arguments)
 	if err != nil {
 		return err
 	}
@@ -156,23 +172,52 @@ func (d *dice) act(action *receive.Action) error {
 	})
 }
 
-func roll(arguments []byte) (*corev1alpha1.End, error) {
+func (d *dice) call(arguments []byte) (*corev1alpha1.End, error) {
 	call := &toolsv1alpha1.Call{}
 	if err := proto.Unmarshal(arguments, call); err != nil {
 		return nil, err
 	}
-	if call.GetTool() != "roll" {
-		return failed(toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_NO_TOOL, "there is no such tool")
-	}
 	var asked struct {
 		Sides int `json:"sides"`
 	}
-	if err := json.NewDecoder(strings.NewReader(call.GetArguments())).Decode(&asked); err != nil || asked.Sides < 2 {
-		return failed(toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_ARGUMENTS, "sides has to be a whole number of 2 or more")
+	if err := json.Unmarshal([]byte(call.GetArguments()), &asked); err != nil {
+		return failed(toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_ARGUMENTS, "the arguments do not fit the schema")
 	}
-	detail, err := proto.Marshal(&toolsv1alpha1.CallEnd{Parts: []*toolsv1alpha1.Part{{
-		What: &toolsv1alpha1.Part_Text{Text: fmt.Sprintf("rolled %d", 1+rand.IntN(asked.Sides))},
-	}}})
+	switch call.GetTool() {
+	case "roll":
+		if asked.Sides < 2 {
+			return failed(toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_ARGUMENTS, "sides has to be 2 or more")
+		}
+		return done(d.roll(asked.Sides))
+	case "rolls":
+		rolls, err := os.ReadFile(d.file)
+		if errors.Is(err, fs.ErrNotExist) {
+			return done("nothing was rolled", nil)
+		}
+		return done(string(rolls), err)
+	}
+	return failed(toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_NO_TOOL, "there is no such tool")
+}
+
+func (d *dice) roll(sides int) (string, error) {
+	rolls, err := os.OpenFile(d.file, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "", err
+	}
+	number := 1 + rand.IntN(sides)
+	_, err = fmt.Fprintln(rolls, number)
+	return fmt.Sprintf("rolled %d", number), errors.Join(err, rolls.Close())
+}
+
+// done is the end of a call that ran. An error is told to the model, which can act on it.
+func done(text string, wrong error) (*corev1alpha1.End, error) {
+	if wrong != nil {
+		text = wrong.Error()
+	}
+	detail, err := proto.Marshal(&toolsv1alpha1.CallEnd{
+		Parts:   []*toolsv1alpha1.Part{{What: &toolsv1alpha1.Part_Text{Text: text}}},
+		IsError: wrong != nil,
+	})
 	return &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_DONE, Detail: detail}, err
 }
 

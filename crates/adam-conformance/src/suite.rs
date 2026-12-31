@@ -82,6 +82,9 @@ pub struct Subject {
     pub model: Option<(String, String)>,
     /// The key that a brain is given for it, never a real one. None: a made-up one.
     pub model_key: Option<String>,
+    /// The tool and the arguments of a call that a tool server answers. None: it has the tools of the fake
+    /// one.
+    pub call: Option<(String, String)>,
 }
 
 impl Subject {
@@ -99,6 +102,7 @@ pub struct Check {
     run: Run,
     needs_box: bool,
     needs_model: bool,
+    needs_fake_tools: bool,
 }
 
 impl Check {
@@ -113,6 +117,7 @@ impl Check {
             run: Box::new(move |subject| Box::pin(run(subject))),
             needs_box: false,
             needs_model: false,
+            needs_fake_tools: false,
         }
     }
 
@@ -128,6 +133,19 @@ impl Check {
     pub fn for_a_model(mut self) -> Self {
         self.needs_model = true;
         self
+    }
+
+    /// The rule is looked at with a tool of the fake server.
+    #[must_use]
+    pub fn for_fake_tools(mut self) -> Self {
+        self.needs_fake_tools = true;
+        self
+    }
+
+    fn fits(&self, subject: &Subject) -> bool {
+        (!self.needs_box || subject.command_box)
+            && (!self.needs_model || subject.asks_a_model())
+            && (!self.needs_fake_tools || subject.call.is_none())
     }
 }
 
@@ -155,7 +173,7 @@ pub async fn run(checks: Vec<Check>, subject: &Subject, only: &str) -> Option<us
         if !check.name.contains(only) {
             continue;
         }
-        if check.needs_box && !subject.command_box || check.needs_model && !subject.asks_a_model() {
+        if !check.fits(subject) {
             println!("skipped {}", check.name);
             continue;
         }

@@ -180,6 +180,11 @@ pub struct Bench {
 }
 
 impl Bench {
+    /// The program under test, as the suite was told of it.
+    pub fn subject(&self) -> &Subject {
+        &self.subject
+    }
+
     /// Starts the fake launcher in a new folder.
     pub async fn new(subject: Subject) -> Result<Self, Failure> {
         let folder = TempFolder::new()?;

@@ -79,6 +79,9 @@ type Subject struct {
 	Model string
 	// ModelKey is the key that the suite `brain` gives for it, never a real one. Empty: the suite's own.
 	ModelKey string
+	// Call is a call that a server of the suite `tools` answers, as `<tool> <JSON object>`. Empty: it has
+	// the tools of the fake one.
+	Call string
 	// Only runs the checks with these words in their name.
 	Only string
 }
@@ -102,6 +105,9 @@ func Run(t *testing.T, suite string, subject Subject) {
 	}
 	if subject.ModelKey != "" {
 		arguments = append(arguments, "--model-key", subject.ModelKey)
+	}
+	if subject.Call != "" {
+		arguments = append(arguments, "--call", subject.Call)
 	}
 	program := subject.Program
 	if program == "" {
