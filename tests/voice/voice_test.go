@@ -21,6 +21,7 @@ import (
 	"io/fs"
 	"math/big"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -147,18 +148,52 @@ type body struct {
 	address string
 	// secondAfter is when the person speaks again, after the speaker's first sound.
 	secondAfter time.Duration
+	// model and instructions are what the spec names.
+	model        *pluginv1.Model
+	instructions string
+	// key is what the launcher gives the brain.
+	key string
+}
+
+// setup is what a body is started with.
+type setup struct {
+	way attachment
+	// handler serves the API of the model.
+	handler http.Handler
+	// key is what the launcher gives the brain.
+	key          string
+	model        *pluginv1.Model
+	instructions string
+	// first and second are what the person says, and secondAfter when they say the second, after the
+	// speaker's first sound.
+	first, second []byte
+	secondAfter   time.Duration
 }
 
 // start starts a body whose API takes this key and gives these answers.
 func start(t *testing.T, way attachment, secondAfter time.Duration, key string, answers ...openaitest.Answer) *body {
 	t.Helper()
+	api := openaitest.New(key, answers...)
+	spoken := bytes.Repeat([]byte{0x01, 0x02}, samples(speech))
+	b := startBody(t, setup{
+		way: way, handler: api, key: apiKey, instructions: "Be brief.",
+		model: &pluginv1.Model{Provider: "openai", Name: "talker", WindowTokens: 128_000, MaxAnswerTokens: 4096},
+		first: spoken, second: spoken, secondAfter: secondAfter,
+	})
+	b.api = api
+	return b
+}
+
+func startBody(t *testing.T, with setup) *body {
+	t.Helper()
+	way := with.way
 	// Short, for the paths of the sockets.
 	home, err := os.MkdirTemp("", "voice-")
 	require.NoError(t, err)
-	b := &body{t: t, way: way, home: home, api: openaitest.New(key, answers...), secondAfter: secondAfter}
+	b := &body{t: t, way: way, home: home, secondAfter: with.secondAfter, model: with.model, instructions: with.instructions, key: with.key}
 	t.Cleanup(func() {
 		if t.Failed() {
-			t.Log(b.logs())
+			t.Log(strings.ReplaceAll(b.logs(), b.key, "<the key>"))
 		}
 		assert.NoError(t, os.RemoveAll(home))
 	})
@@ -166,12 +201,13 @@ func start(t *testing.T, way attachment, secondAfter time.Duration, key string, 
 	for _, name := range []string{brain, core, sound} {
 		require.NoError(t, os.Link(filepath.Join(programs, name), b.path(name)))
 	}
-	require.NoError(t, os.WriteFile(b.path("speech"), bytes.Repeat([]byte{0x01, 0x02}, samples(speech)), 0o600))
-	b.serve()
+	require.NoError(t, os.WriteFile(b.path("first"), with.first, 0o600))
+	require.NoError(t, os.WriteFile(b.path("second"), with.second, 0o600))
+	b.serve(with.handler)
 
 	read, write, err := os.Pipe()
 	require.NoError(t, err)
-	_, err = write.WriteString(apiKey + "\n")
+	_, err = write.WriteString(b.key + "\n")
 	require.NoError(t, err)
 	require.NoError(t, write.Close())
 	b.run("launcher", filepath.Join(programs, fakes), []*os.File{read}, "fake", "launcher", "--dir", b.folder(), "--key", "voice=3")
@@ -193,12 +229,12 @@ func (b *body) folder() string { return b.path("bodies/b") }
 
 func (b *body) path(name string) string { return filepath.Join(b.home, name) }
 
-// serve starts the fake API, with a certificate of an authority that the box of the brain trusts.
-func (b *body) serve() {
+// serve starts the API, with a certificate of an authority that the box of the brain trusts.
+func (b *body) serve(handler http.Handler) {
 	b.t.Helper()
 	certificate, authority := certificates(b.t)
 	require.NoError(b.t, os.WriteFile(filepath.Join(b.folder(), "authority.pem"), authority, 0o600))
-	server := httptest.NewUnstartedServer(b.api)
+	server := httptest.NewUnstartedServer(handler)
 	server.TLS = &tls.Config{Certificates: []tls.Certificate{certificate}}
 	server.StartTLS()
 	b.t.Cleanup(server.Close)
@@ -240,8 +276,8 @@ func (b *body) spec() *bodyv1.Spec {
 			Name: "voice", Program: b.program(brain), Settings: settings,
 			Box: &corev1.Box{Hosts: []string{b.address}, PrivateHosts: []string{b.address}},
 			Role: &bodyv1.Plugin_Brain{Brain: &bodyv1.Brain{Key: "voice", Settings: &pluginv1.BrainSettings{
-				Instructions: "Be brief.",
-				Models:       []*pluginv1.Model{{Provider: "openai", Name: "talker", WindowTokens: 128_000, MaxAnswerTokens: 4096}},
+				Instructions: b.instructions,
+				Models:       []*pluginv1.Model{b.model},
 			}}},
 		}},
 		Routes: []*bodyv1.Route{{Connection: "room", Brain: "voice"}},
@@ -251,7 +287,7 @@ func (b *body) spec() *bodyv1.Spec {
 		return spec
 	}
 	settings, err = structpb.NewStruct(map[string]any{
-		"first": b.path("speech"), "second": b.path("speech"), "second_after_ms": b.secondAfter.Milliseconds(), "heard": b.path("heard"),
+		"first": b.path("first"), "second": b.path("second"), "second_after_ms": b.secondAfter.Milliseconds(), "heard": b.path("heard"),
 	})
 	require.NoError(b.t, err)
 	spec.Plugins = append(spec.Plugins, &bodyv1.Plugin{
@@ -279,7 +315,7 @@ func (b *body) startCore() {
 func (b *body) attach() {
 	b.t.Helper()
 	b.run("host", b.path(sound), nil, "attach", "--body", b.folder(), "--connection", "room",
-		"--first", b.path("speech"), "--second", b.path("speech"), "--second-after-ms", strconv.FormatInt(b.secondAfter.Milliseconds(), 10), "--heard", b.path("heard"))
+		"--first", b.path("first"), "--second", b.path("second"), "--second-after-ms", strconv.FormatInt(b.secondAfter.Milliseconds(), 10), "--heard", b.path("heard"))
 }
 
 // run runs a program until the test ends, with its output in a log below the home folder.
@@ -516,7 +552,7 @@ func (b *body) holdsNoKey() {
 		}
 		content, err := os.ReadFile(path)
 		files++
-		assert.False(b.t, bytes.Contains(content, []byte(apiKey)), "the key is in %s", path)
+		assert.False(b.t, bytes.Contains(content, []byte(b.key)), "the key is in %s", path)
 		return err
 	}))
 	assert.FileExists(b.t, filepath.Join(b.folder(), "logs", "voice.log"))
@@ -529,7 +565,7 @@ func (b *body) holdsNoKey() {
 	b.events("the last one", func(event *bodyv1.Event) bool {
 		data, err := proto.Marshal(event)
 		require.NoError(b.t, err)
-		assert.False(b.t, bytes.Contains(data, []byte(apiKey)), "the key is in the event %d", event.GetId())
+		assert.False(b.t, bytes.Contains(data, []byte(b.key)), "the key is in the event %d", event.GetId())
 		return event.GetId() >= last
 	})
 
@@ -554,7 +590,7 @@ func (b *body) holdsNoKey() {
 				if name != brain || file != "environ" {
 					require.NoError(b.t, err)
 				}
-				assert.NotContains(b.t, string(content), apiKey, "%s of %s", file, name)
+				assert.False(b.t, strings.Contains(string(content), b.key), "the key is in %s of %s", file, name)
 			}
 		}
 	}

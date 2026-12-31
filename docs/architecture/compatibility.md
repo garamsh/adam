@@ -43,7 +43,7 @@ Each row was walked through against the fields in `proto/` at `d362f0cef450f2e68
 | Humanoid | nothing | parts of one unit that several brains hold; one device of a unit registered without new numbers for the others |
 | Control model | a scripted brain that sends chunks, in `tests/arm` | a device file, such as that of a graphics card, in the box of a plugin |
 | LLM behind an API | the LLM brain against a fake API, in `tests/bot` | nothing |
-| Realtime voice model | the voice brain with fake sound against a fake API, in `tests/voice`. The run on the real API is [open](order.md#the-trial-before-the-contracts-settle) | which of the tokens used were sound |
+| Realtime voice model | the voice brain with fake sound, in `tests/voice`: against a fake API in CI, and against the [real one](voice.md#how-it-is-tried) by hand | which of the tokens used were sound |
 | A brain that grows and learns while it runs | the state and the list of devices, by the brains above | a kind that the brain learns while it runs: it names its kinds once, in its first message |
 | Several brains, fast and slow | two brains with a seat each, and the hand over by the spec, by the conformance suite of seats | `propose`, watching a device that another brain holds, the hand over by the holder, a text of a brain without the route of `host` |
 | A person's camera | nothing | the kind |

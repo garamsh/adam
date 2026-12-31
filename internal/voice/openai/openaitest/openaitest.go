@@ -1,6 +1,8 @@
 // Package openaitest has a fake of OpenAI's Realtime API over a WebSocket, for tests: it needs no key
 // of anyone and no network. Its messages are those of the recorded session in session.json, which was
-// written from the API's public documents. The page of each message stands beside it there.
+// written from the API's public documents. The page of each message stands beside it there. The
+// answers of the model also hold the fields that the API sent beyond its documents in a run on
+// 2027-01-01.
 package openaitest
 
 import (
@@ -421,7 +423,7 @@ func (c *conversation) begin(ctx context.Context) {
 }
 
 func (a *answer) asItem(status string) map[string]any {
-	return map[string]any{"id": a.item, "type": "message", "status": status, "role": "assistant", "content": []any{}}
+	return map[string]any{"id": a.item, "type": "message", "status": status, "role": "assistant", "content": []any{}, "phase": "final_answer"}
 }
 
 // say sends the next sound of the answer, and its end after the last. It is sent faster than it is
