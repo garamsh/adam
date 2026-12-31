@@ -31,6 +31,7 @@ jobs:
       code: ${{ steps.plan.outputs.code }}
       tasks: ${{ steps.plan.outputs.tasks }}
       slow: ${{ steps.plan.outputs.slow }}
+      guide: ${{ steps.plan.outputs.guide }}
     steps:
       # Moved by Dependabot (.github/dependabot.yml).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -56,7 +57,7 @@ jobs:
           else
             # One run stands for several merges, so it looks back to the last one that passed.
             base=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch dev --event push --status success --limit 1 --json headSha --jq '.[].headSha')
-            printf '%s\n' "base=${base:-$BEFORE}" code=true tasks=true slow=true | tee -a "$GITHUB_OUTPUT"
+            printf '%s\n' "base=${base:-$BEFORE}" code=true tasks=true slow=true guide=true | tee -a "$GITHUB_OUTPUT"
           fi
 
   lint:
@@ -218,10 +219,11 @@ jobs:
       - name: Check the advisories and sources of the crates
         run: make audit
 
-  # The packages and archives of a release, on both processors that it is for. Nothing is published.
+  # The packages and archives of a release, on both processors that it is for, and the guides followed with them.
+  # Nothing is published.
   package:
     needs: plan
-    if: ${{ needs.plan.outputs.slow == 'true' }}
+    if: ${{ needs.plan.outputs.slow == 'true' || needs.plan.outputs.guide == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -256,6 +258,9 @@ jobs:
       - uses: ./.github/actions/boxes
       - name: Make boxes with the package under AppArmor
         run: make package-apparmor
+      - uses: ./.github/actions/authority
+      - name: Follow the guides
+        run: make test-guide
 
   # The tests on the other processor that a release is for. test-rust and test-go run them on amd64.
   test-arm64:

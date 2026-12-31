@@ -1,5 +1,5 @@
 .PHONY: lint lint-docs lint-links lint-workflows lint-commits lint-proto lint-generated lint-rust lint-go lint-python \
-	breaking generate format test test-rust test-go test-go-root test-cluster test-bot test-stability bench-check bench-tasks build build-rust build-go \
+	breaking generate format test test-rust test-go test-go-root test-cluster test-bot test-guide test-stability bench-check bench-tasks build build-rust build-go \
 	build-conformance fetch-sluice audit package package-check package-apparmor image plan ci
 
 # The check tools run from images pinned by digest, with no network and the tree read-only, so a
@@ -160,6 +160,7 @@ lint-go:
 	go vet ./...
 	go vet -tags stoppoints ./...
 	go vet -tags cluster ./internal/wrapper/...
+	go vet -tags guide ./tests/guide
 	go mod tidy -diff
 
 lint-python:
@@ -205,6 +206,11 @@ test-go-root:
 # authority that the machine trusts; without it the scenarios with the brain are skipped.
 test-bot: build-conformance fetch-sluice
 	ADAM_SLUICE="$(CURDIR)/target/sluice/sluice" go test -count=1 -v ./tests/bot
+
+# Follows docs/guide word by word with what package made: installs it, runs its bodies and takes it off again.
+# It needs ADAM_BOT_CA. It changes the machine as package-apparmor does, so it is for a runner that is thrown away.
+test-guide:
+	ADAM_GUIDE_VERSION="$(VERSION)" go test -tags guide -count=1 -v -timeout 20m ./tests/guide
 
 # Real bodies with a fake model and the faults of failure.md: each row in its short form, or with FULL=1 its
 # full numbers. ADAM_BOT_CA is as for test-bot.
@@ -380,9 +386,10 @@ image:
 # but the prose. slow is the package, the tests on arm64 and those in a cluster: a path that PLAIN does not
 # name gets them, and so do the launcher, the wrapper, the sandbox and the command line, which hold a body's
 # boxes and keys. Of pkg/ those are the packages that WALLS names, which the launcher and the wrapper are
-# built from.
+# built from. guide is what the guides are made of: it has the package built and followed.
 PLAIN = \.md$$|^docs/|^bench/|^tests/|^pkg/|^crates/[^/]+/(src|tests)/|^internal/(brain|kindrules|tools)/
 WALLS = ^pkg/sdk/(descriptor|frame|contract/adam/(core|kind|launcher|plugin|text))/
+GUIDE = ^docs/(guide|example)/|^tests/(guide|reach)/
 plan:
 	@set -e; files=$$(git diff --name-only --no-renames "$(BASE)...HEAD"); \
 	if [ -z "$$files" ]; then echo "$@: nothing differs from $(BASE)" >&2; exit 1; fi; \
@@ -391,6 +398,7 @@ plan:
 	other() { if echo "$$files" | grep -qvE "$$1"; then echo true; else echo false; fi; }; \
 	echo "code=$$(other '\.md$$')"; \
 	if echo "$$files" | grep -qE '$(WALLS)'; then echo slow=true; else echo "slow=$$(other '$(PLAIN)')"; fi; \
+	if echo "$$files" | grep -qE '$(GUIDE)'; then echo guide=true; else echo guide=false; fi; \
 	if echo "$$files" | grep -qE '^(bench/|Makefile$$|\.github/)'; then echo tasks=true; else echo tasks=false; fi
 
 ci: lint breaking test bench-check build
