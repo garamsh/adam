@@ -36,7 +36,7 @@ A **box** is something we close: nothing in it reaches a network except through 
 - All that a plugin needs goes through its mounted sockets. The launcher holds the Pod's identity and gives each plugin container its own socket, on a volume that no other container mounts. What a plugin may reach is decided by its socket, and the network leads to no gateway: the Pod's network policy opens nothing. That policy holds only where the cluster's network enforces it, and for the core and the launcher it is the only wall.
 - A plugin that needs an IP network inside its own box cannot run in a cluster in v0.1.0.
 - The node's side provides the gateway's socket, and the wrapper is told where it is. A box that names hosts does not start without one, and one that names none does not start with one.
-- `make test-cluster` tries in one Pod that a plugin reaches nothing of another. It passed at `4fdd7300da2ba4801c026a82f390c825240673ea` in a cluster that is in use, and CI runs it in a small one of its own. So isolation between plugins is claimed for a cluster too, for a Pod as that of `deploy/pod.yaml`. The test needs a namespace that lets a Pod have a `hostPath`, since the gateway's folder is one there too.
+- `make test-cluster` tries in one Pod that a plugin reaches nothing of another. A second plugin looks for the first one's gateway, sockets, files, key and processes at the places where the first has them. The first reaches them there itself, but for the file of its key. The second container has a user of its own, and nothing of the first is mounted in it. An earlier form of the test passed at `4fdd7300da2ba4801c026a82f390c825240673ea` in a cluster that is in use, and CI runs it in a small one of its own. So isolation between plugins is claimed for a cluster too, for a Pod as that of `deploy/pod.yaml`. The test needs a namespace that lets a Pod have a `hostPath`, since the gateway's folder is one there too.
 
 ### What a plugin's box holds
 
@@ -156,6 +156,5 @@ sluice cannot count use inside a tunnel, so the brain [reports it](#the-key-of-a
 - How the launcher learns of the devices of another body on its machine: [step 2](order.md#the-steps). For those of its own body, a registration says where the unit acts, the spec can say it too, and the core asks the launcher with the wider of the two before it answers the registration.
 - How a brain calls a model API on a machine where a device acts outside a box: before the first such device is attached.
 - Whether a brain with a key is refused for what a device outside a box left running: before the first such device is attached. The proposal is a mark on the disk that such a device was there, with which every brain with a key is refused until a person removes the mark. What runs as the same user can remove the mark too.
-- Whether plugin containers in a cluster are isolated from each other: the tests of [step 3](order.md#the-steps).
 - How a device that speaks UDP or is found on a local network is reached: settled when the first phone or robot needs it, after v0.1.0.
 - The work sluice needs is in [steps 2, 3, 6 and 12](order.md#the-steps).
