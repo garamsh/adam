@@ -154,10 +154,10 @@ A command says on its last line what is wrong. `adam run` shows the last line of
 
 ## Take it all away
 
-End every body with `adam stop`, take the package away with `sudo apt-get remove adam`, `sudo dnf remove adam` or `sudo pacman -R adam`, and then remove the two folders:
+End every body with `adam stop`, take the package away with `sudo apt-get remove adam`, `sudo dnf remove adam` or `sudo pacman -R adam`, and then remove the two folders. `-f` is for the copies of the programs that Adam keeps, which are write-protected:
 
 ```sh
-cd && rm -r ~/try-adam ~/.local/state/adam
+cd && rm -rf ~/try-adam ~/.local/state/adam
 ```
 
 What the agents made is yours and stays, here in `~/work`.
