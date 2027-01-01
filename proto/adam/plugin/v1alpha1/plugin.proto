@@ -932,7 +932,8 @@ message OutputReached {
 }
 
 // Brain: stop this action. The end comes as for every action. One that still waits for a checker is
-// dropped, and answered by an ActionState that says that it was not started. For an action with an end, and for one that was not started, nothing happens.
+// dropped, and answered by an ActionState that says that it was not started. For an action with an end,
+// and for one that was not started, nothing happens.
 // Allowed too for a key of which a LateAnswer said that it runs. Allowed while the body is halted.
 // The core carries it on (CancelSending). The brain sends it again after its own start or the core's,
 // when an action of work that was stopped still runs, since it may have died before it sent the
