@@ -199,10 +199,10 @@ The report of a stop says it in words, and beside them as a value (`Say.cause`),
 
 | Cause | The API's answer |
 |---|---|
-| the key was refused | 401, 403, or an error of the type for a refused key or a missing right |
+| the key was refused | 401, an error of the type for a refused key or a missing right, or a 403 of no type that says something else |
 | the balance is empty | 402, or an error of the type for billing |
 | a limit of use was met | 429, or a code that names a spending limit |
-| another | everything else, and a stop that is not the API's: a limit of the spec, a `cancel`, a `halt`, a refusal of the model |
+| another | everything else, such as a 403 with which an API that relays others refuses what was asked, and a stop that is not the API's: a limit of the spec, a `cancel`, a `halt`, a refusal of the model |
 
 A wait for the model that a 429 causes has the cause of a limit of use, and one that a 5xx or a broken connection causes has "another". To a `text` device of minor 0, which does not know the field, the brain sends the words alone.
 

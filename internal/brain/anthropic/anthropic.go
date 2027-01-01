@@ -197,7 +197,7 @@ func (p *provider) failure(ctx context.Context, err error, request brain.Request
 	switch {
 	case retry:
 		failure.Kind, failure.RetryAfter = brain.FailureRetry, retryAfter(header)
-	case status == http.StatusUnauthorized || status == http.StatusForbidden || errorType == "authentication_error":
+	case keyRefused(apiErr):
 		failure.Kind, failure.Reason = brain.FailureKey, fmt.Sprintf("the key was refused (status %d)", status)
 	case status == http.StatusRequestEntityTooLarge:
 		failure.Kind = brain.FailureTooLong
@@ -210,8 +210,7 @@ func (p *provider) failure(ctx context.Context, err error, request brain.Request
 // causeOf is what the status, the type and the code of an error tell apart. Its words are not read.
 func causeOf(err *sdk.Error) brain.Cause {
 	switch {
-	case err.StatusCode == http.StatusUnauthorized, err.StatusCode == http.StatusForbidden,
-		err.Type() == sdk.ErrorTypeAuthenticationError, err.Type() == sdk.ErrorTypePermissionError:
+	case keyRefused(err):
 		return brain.CauseKey
 	case err.StatusCode == http.StatusPaymentRequired, err.Type() == sdk.ErrorTypeBillingError:
 		return brain.CauseBalance
@@ -219,6 +218,18 @@ func causeOf(err *sdk.Error) brain.Cause {
 		return brain.CauseLimit
 	}
 	return brain.CauseOther
+}
+
+// keyRefused goes by the type before the status 403: an API that relays others also gives 403 for what
+// they refuse to answer, with the type of a request that cannot be answered.
+func keyRefused(err *sdk.Error) bool {
+	switch err.Type() {
+	case sdk.ErrorTypeAuthenticationError, sdk.ErrorTypePermissionError:
+		return true
+	case sdk.ErrorTypeInvalidRequestError, sdk.ErrorTypeBillingError, sdk.ErrorTypeRateLimitError:
+		return err.StatusCode == http.StatusUnauthorized
+	}
+	return err.StatusCode == http.StatusUnauthorized || err.StatusCode == http.StatusForbidden
 }
 
 func spendLimitReached(err *sdk.Error) bool {
