@@ -308,16 +308,17 @@ mod tests {
         Brain, Connection, HostConnection, KindPackage, Plugin, Route, Spec, event::Data, plugin,
     };
     use adam_contract::command::v1alpha1::Values;
-    use adam_contract::core::v1alpha1::{DeviceLimits, Identity, Program};
+    use adam_contract::core::v1alpha1::{DeviceLimits, Identity, Program, StreamEvent};
     use adam_contract::kind::Package;
     use adam_contract::launcher::v1alpha1::core_to_launcher::Request;
     use adam_contract::plugin::v1alpha1::input::What;
     use adam_contract::plugin::v1alpha1::{
         BrainReport, CoreToPlugin, DeviceOffer, Hello, PluginToCore, Reach, RegisterUnit,
-        core_to_plugin, plugin_to_core,
+        ReturnSlot, StreamPiece, core_to_plugin, plugin_to_core,
     };
     use adam_contract::text::v1alpha1::Heard;
     use adam_sdk::channel::{self, Receiver};
+    use adam_sdk::pool::Pool;
     use adam_sdk::session::CONTRACT;
     use tempfile::TempDir;
     use tokio::net::UnixStream;
@@ -703,7 +704,7 @@ mod tests {
         let message = PluginToCore {
             message: Some(message),
         };
-        core.plugin_said(plugin, message);
+        core.plugin_said(plugin, message, None);
     }
 
     fn greets(core: &mut Core, plugin: &str, role: Role) {
@@ -815,6 +816,117 @@ mod tests {
 
         core.start("brain", "again".to_owned());
         assert_eq!(core.status().unwrap().brains[0].message, "");
+    }
+
+    /// What the plugin was told and has not read yet.
+    async fn heard(socket: &mut Receiver<CoreToPlugin>) -> Vec<core_to_plugin::Message> {
+        let mut heard = Vec::new();
+        let soon = Duration::from_millis(100);
+        while let Ok(next) = tokio::time::timeout(soon, socket.receive()).await {
+            heard.extend(next.unwrap().unwrap().message);
+        }
+        heard
+    }
+
+    /// The writers of the sockets get no turn before the test waits, so what is told at once waits too.
+    #[tokio::test]
+    async fn a_state_in_a_slot_that_waits_gives_way_and_its_slot_is_free() {
+        use core_to_plugin::Message as Told;
+
+        let folder = tempfile::tempdir().unwrap();
+        let mut core = configured(&folder, &with_voice(1000, false));
+        let (_asked, mut sockets) = launched(&mut core);
+        greets(&mut core, "voice", Role::Connection);
+        let kinds = Package::common().unwrap();
+        let tools = kinds
+            .iter()
+            .find(|kind| kind.version.name.contains("/tools/"))
+            .unwrap();
+        let register = RegisterUnit {
+            unit: "voice".to_owned(),
+            devices: vec![DeviceOffer {
+                name: "voice.tools".to_owned(),
+                kind: Some(tools.version.clone()),
+                ..DeviceOffer::default()
+            }],
+            reach: Reach::InBox.into(),
+            ..RegisterUnit::default()
+        };
+        let number = core.registry.register("voice", register).unwrap().numbers[0];
+        let hello = Hello {
+            contract: CONTRACT.to_owned(),
+            role: Role::Brain.into(),
+            kinds: vec![tools.version.clone()],
+            ..Hello::default()
+        };
+        says(&mut core, "brain", plugin_to_core::Message::Hello(hello));
+
+        let mut pools: Vec<Pool> = (1..=2)
+            .map(|number| Pool::new(number, 1, 16).unwrap())
+            .collect();
+        let opens = |core: &mut Core, pool: &Pool| {
+            let (offer, file) = pool.offer(number, "tools").unwrap();
+            let message = PluginToCore {
+                message: Some(plugin_to_core::Message::OpenPool(offer)),
+            };
+            core.plugin_said("voice", message, Some(file));
+        };
+        let shows = |core: &mut Core, pool: &mut Pool| {
+            let slot = pool.write(|bytes| bytes.len());
+            let piece = StreamPiece {
+                event: Some(StreamEvent {
+                    device_number: number,
+                    stream: "tools".to_owned(),
+                    slot: Some(slot.unwrap()),
+                    ..StreamEvent::default()
+                }),
+            };
+            says(core, "voice", plugin_to_core::Message::StreamPiece(piece));
+        };
+        opens(&mut core, &pools[0]);
+        for _ in 0..3 {
+            shows(&mut core, &mut pools[0]);
+        }
+        let free: Vec<u32> = heard(sockets.get_mut("voice").unwrap())
+            .await
+            .into_iter()
+            .filter_map(|told| match told {
+                Told::SlotFree(free) => Some(free.slot),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(free, [0, 1]);
+        let brain = sockets.get_mut("brain").unwrap();
+        let told = heard(brain).await;
+        let [.., Told::PoolOpened(opened), Told::StreamEvent(event)] = told.as_slice() else {
+            panic!("{told:?}");
+        };
+        let slot = event.slot.unwrap();
+        assert_eq!((slot.pool, slot.slot), (opened.pool, 2));
+        says(
+            &mut core,
+            "brain",
+            plugin_to_core::Message::ReturnSlot(ReturnSlot {
+                pool: slot.pool,
+                slot: slot.slot,
+            }),
+        );
+
+        // One that still waits goes with its pool.
+        pools[0].freed(0);
+        shows(&mut core, &mut pools[0]);
+        opens(&mut core, &pools[1]);
+        let told = heard(sockets.get_mut("brain").unwrap()).await;
+        assert!(
+            matches!(told.as_slice(), [Told::PoolClosed(closed)] if closed.pool == slot.pool),
+            "{told:?}"
+        );
+        shows(&mut core, &mut pools[1]);
+        let told = heard(sockets.get_mut("brain").unwrap()).await;
+        assert!(
+            matches!(told.as_slice(), [Told::PoolOpened(_), Told::StreamEvent(_)]),
+            "{told:?}"
+        );
     }
 
     #[test]

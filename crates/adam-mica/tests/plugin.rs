@@ -421,6 +421,7 @@ impl Core {
             unit: "mica".into(),
             device_numbers: vec![7, 8],
             epoch: self.epoch,
+            slot_readers: 1,
         }))
         .await?;
         self.say(ToPlugin::AskOpen(AskOpen {

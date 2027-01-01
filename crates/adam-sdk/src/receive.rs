@@ -34,6 +34,8 @@ pub struct Action {
     pub arguments: Bytes,
     /// It may start until then, by the body's clock.
     pub expires_ns: i64,
+    /// The sequence number of the event it was decided from. 0: it names none.
+    pub observation: u64,
 }
 
 /// A piece of an output that flows that passed the check.
@@ -70,6 +72,8 @@ struct Device {
     name: String,
     package: Arc<Package>,
     released: u64,
+    /// The device whose events its actions are decided from.
+    seen_on: u64,
 }
 
 /// An output that flows and has not ended.
@@ -101,6 +105,10 @@ pub struct Receiver {
     /// Sendings that were cut off and are not open here. The action of one may still come, for the
     /// same reason.
     cut_early: HashSet<(String, u32)>,
+    /// The sequence numbers of the events of each device that hold, from the first to the last.
+    seen: HashMap<u64, (u64, u64)>,
+    /// The devices that a person has.
+    taken: HashSet<u64>,
 }
 
 impl Receiver {
@@ -118,14 +126,35 @@ impl Receiver {
             name: name.into(),
             package,
             released: epoch.max(self.released.remove(&number).unwrap_or(0)),
+            seen_on: number,
         };
         self.devices.insert(number, device);
+    }
+
+    /// The device is seen on this other one, whose events its actions are decided from.
+    pub fn seen_on(&mut self, number: u64, on: u64) {
+        if let Some(device) = self.devices.get_mut(&number) {
+            device.seen_on = on;
+        }
+    }
+
+    /// Of the events of this device those hold that the connection sent from `since` to `last`.
+    pub fn holds(&mut self, number: u64, since: u64, last: u64) {
+        if self.devices.contains_key(&number) {
+            self.seen.insert(number, (since, last));
+        }
+    }
+
+    /// A person has these devices and no others.
+    pub fn taken(&mut self, numbers: &HashSet<u64>) {
+        self.taken.clone_from(numbers);
     }
 
     /// The numbers are dead.
     pub fn remove(&mut self, numbers: &[u64]) {
         for number in numbers {
             self.devices.remove(number);
+            self.seen.remove(number);
         }
         self.outputs
             .retain(|_, output| !numbers.contains(&output.device_number));
@@ -344,9 +373,14 @@ impl Receiver {
         let Some(action) = device.package.actions.get(&content.r#type) else {
             return Err(invalid("the kind has no such action type"));
         };
-        if action.rule.needs_observation && content.observation == 0 {
-            return Err(invalid("the action names no observation"));
+        if self.taken.contains(&envelope.device_number) {
+            return Err(ended(
+                Outcome::Failed,
+                EndReason::Taken,
+                "a person has the device",
+            ));
         }
+        self.look_at_observation(device, content.observation, action.rule.needs_observation)?;
         check_kind_message(&device.package, &action.arguments, &content.arguments)
             .map_err(|problem| invalid(&problem))?;
         let output = action.piece.as_ref().map(|piece| Output {
@@ -366,8 +400,37 @@ impl Receiver {
             r#type: content.r#type,
             arguments: content.arguments,
             expires_ns: envelope.expires_ns,
+            observation: content.observation,
         };
         Ok((action, output))
+    }
+}
+
+impl Receiver {
+    /// An observation that the action needs, or names without need, has to hold. Of a device that shows
+    /// nothing none is known, and only an action that needs one is refused for it.
+    fn look_at_observation(
+        &self,
+        device: &Device,
+        observation: u64,
+        needed: bool,
+    ) -> Result<(), Report> {
+        match (observation, self.seen.get(&device.seen_on)) {
+            (0, _) if needed => Err(invalid("the action names no observation")),
+            (0, _) => Ok(()),
+            (_, None) if !needed => Ok(()),
+            (_, Some((since, last))) if observation <= *last => {
+                if observation >= *since {
+                    return Ok(());
+                }
+                Err(ended(
+                    Outcome::Failed,
+                    EndReason::Stale,
+                    "what it was decided from no longer holds",
+                ))
+            }
+            _ => Err(invalid("the action names an observation that there is not")),
+        }
     }
 }
 

@@ -4,6 +4,8 @@ package plugin
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -37,7 +39,13 @@ type outbox struct {
 	// numbers holds those of the units that are registered.
 	numbers map[string][]uint64
 	said    said
+	seen    map[uint64]seen
+	// taken holds the devices that a person has.
+	taken map[uint64]struct{}
 }
+
+// seen says which events of a device hold: those of its present generation, from since to last.
+type seen struct{ generation, since, last uint64 }
 
 // sending names one sending of an action.
 type sending struct {
@@ -64,6 +72,8 @@ func newOutbox() *outbox {
 		offered: map[string][]*offer{},
 		numbers: map[string][]uint64{},
 		said:    said{reached: map[sending]uint64{}},
+		seen:    map[uint64]seen{},
+		taken:   map[uint64]struct{}{},
 	}
 }
 
@@ -90,6 +100,14 @@ func (o *outbox) put(message *pluginv1alpha1.PluginToCore) {
 		case *pluginv1alpha1.ActionReport_Reached:
 			o.said.reached[of] = report.Reached.GetPosition()
 		}
+	case *pluginv1alpha1.PluginToCore_StreamPiece:
+		event := m.StreamPiece.GetEvent()
+		of := o.seen[event.GetDeviceNumber()]
+		if event.GetGeneration() > of.generation {
+			of.generation, of.since = event.GetGeneration(), event.GetSequence()
+		}
+		of.last = event.GetSequence()
+		o.seen[event.GetDeviceNumber()] = of
 	}
 	// Under the lock, so that the units are noted in the order sent. There is room.
 	o.queue <- message
@@ -117,7 +135,40 @@ func (o *outbox) setNumbers(unit string, numbers []uint64) []uint64 {
 	} else {
 		o.numbers[unit] = numbers
 	}
+	for _, number := range old {
+		delete(o.seen, number)
+		delete(o.taken, number)
+	}
 	return old
+}
+
+// outdate says that nothing holds of what this device showed so far.
+func (o *outbox) outdate(number uint64) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	of := o.seen[number]
+	of.since = of.last + 1
+	o.seen[number] = of
+}
+
+// take says whether a person has these devices.
+func (o *outbox) take(byAPerson bool, numbers []uint64) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, number := range numbers {
+		if byAPerson {
+			o.taken[number] = struct{}{}
+		} else {
+			delete(o.taken, number)
+		}
+	}
+}
+
+// present returns which events hold, by device, and the devices that a person has.
+func (o *outbox) present() (map[uint64]seen, []uint64) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return maps.Clone(o.seen), slices.Collect(maps.Keys(o.taken))
 }
 
 // takeSaid returns what was said since it was called last.

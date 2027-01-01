@@ -254,6 +254,16 @@ func (s *Session) Register(unit *pluginv1alpha1.RegisterUnit) error {
 	return s.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_RegisterUnit{RegisterUnit: unit}})
 }
 
+// Outdate says that from now on no action holds that was decided from what this device showed so far. The
+// next event of it has a higher generation.
+func (s *Session) Outdate(deviceNumber uint64) { s.outbox.outdate(deviceNumber) }
+
+// Taken says that a person has these devices from now on, or has let go of them. While one has them every
+// action on them is refused.
+func (s *Session) Taken(byAPerson bool, deviceNumbers ...uint64) {
+	s.outbox.take(byAPerson, deviceNumbers)
+}
+
 // HaltDone says that every action of the devices has stopped, except for those that are not confirmed
 // to have. A reason is cut to 200 bytes. The core stops a plugin that names an action it was not given.
 func (s *Session) HaltDone(epoch uint64, unconfirmed ...*corev1alpha1.UnconfirmedStop) error {
@@ -387,6 +397,11 @@ func (s *Session) noteSaid() {
 	for _, ended := range said.ended {
 		s.receiver.Ended(ended.repeatKey, ended.number)
 	}
+	seen, taken := s.outbox.present()
+	for number, of := range seen {
+		s.receiver.Holds(number, of.since, of.last)
+	}
+	s.receiver.Taken(taken...)
 }
 
 // onMessage looks at a message for whose answer room is kept.
@@ -465,6 +480,11 @@ func (s *Session) onRegistered(registered *pluginv1alpha1.UnitRegistered) error 
 			return fmt.Errorf("%w: a kind that the plugin does not know: %s", ErrBroken, device.GetKind().GetName())
 		}
 		s.receiver.Add(numbers[i], device.GetName(), k, registered.GetEpoch())
+		for j, other := range offer.devices {
+			if other.GetName() == device.GetSeenOn() {
+				s.receiver.SeenOn(numbers[i], numbers[j])
+			}
+		}
 	}
 	return nil
 }

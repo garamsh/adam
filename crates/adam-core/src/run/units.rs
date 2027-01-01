@@ -14,6 +14,7 @@ use rustix::fs::{FlockOperation, flock};
 
 use super::{Core, to_plugin};
 use crate::devices::{Connection, Released};
+use crate::pools::SLOT_READERS;
 use crate::queue::Class;
 
 /// A registration that waits for the launcher's word.
@@ -236,7 +237,7 @@ impl Core {
         self.send_devices();
     }
 
-    fn tell_connection(&self, connection: &str, message: core_to_plugin::Message) {
+    pub(super) fn tell_connection(&self, connection: &str, message: core_to_plugin::Message) {
         if let Some(session) = self
             .plugins
             .get(connection)
@@ -303,6 +304,7 @@ impl Core {
             unit: unit.clone(),
             device_numbers: registered.numbers,
             epoch: registered.epoch,
+            slot_readers: SLOT_READERS,
         };
         self.tell_connection(connection, core_to_plugin::Message::UnitRegistered(answer));
         let sendings = kept.ask.iter().map(|asked| OpenSending {
@@ -362,6 +364,7 @@ impl Core {
     /// The session of a connection is over, and its units with it.
     pub(super) fn connection_lost(&mut self, connection: &str) {
         self.release_of(connection);
+        self.slots_of_session_over(connection);
         self.units
             .pending
             .retain(|pending| pending.connection != connection);

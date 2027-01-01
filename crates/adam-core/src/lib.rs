@@ -11,6 +11,7 @@ pub mod host;
 pub mod journal;
 pub mod key;
 pub mod log;
+pub mod pools;
 pub mod queue;
 pub mod run;
 pub mod stop;

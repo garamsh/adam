@@ -25,6 +25,7 @@ import (
 	commandv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/command/v1alpha1"
 	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
 	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	pointerv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/pointer/v1alpha1"
 	"github.com/garamsh/adam/pkg/sdk/frame"
 	"github.com/garamsh/adam/pkg/sdk/kind"
 	"github.com/garamsh/adam/pkg/sdk/plugin"
@@ -783,4 +784,53 @@ func TestSession_APieceThatDoesNotPassEndsItsOutput(t *testing.T) {
 	cut := next(t, session).Cut
 	require.NotNil(t, cut)
 	assert.Equal(t, corev1alpha1.EndReason_END_REASON_INVALID, cut.End.GetReason())
+}
+
+func TestSession_AClickHoldsOnlyForWhatWasShownSinceTheLastChange(t *testing.T) {
+	c, session := open(t, 8000)
+	device := func(name, seenOn string) *pluginv1alpha1.DeviceOffer {
+		return &pluginv1alpha1.DeviceOffer{Name: "desk." + name, Kind: session.Kind("adam.garam.sh/" + name + "/v1alpha1"), SeenOn: seenOn}
+	}
+	devices := []*pluginv1alpha1.DeviceOffer{device("pointer", "desk.monitor"), device("monitor", "")}
+	require.NoError(t, session.Register(&pluginv1alpha1.RegisterUnit{Unit: "desk", Devices: devices}))
+	c.hear(t)
+	c.registered(t, 8, 7)
+	next(t, session)
+	show := func(sequence, generation uint64) {
+		event := &corev1alpha1.StreamEvent{DeviceNumber: 7, Stream: "picture", Sequence: sequence, Generation: generation}
+		require.NoError(t, session.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_StreamPiece{StreamPiece: &pluginv1alpha1.StreamPiece{Event: event}}}))
+		c.hear(t)
+	}
+	click := func(observation uint64) {
+		arguments, err := proto.Marshal(&pointerv1alpha1.Click{At: &pointerv1alpha1.Position{X: 1, Y: 1}})
+		require.NoError(t, err)
+		content, err := proto.Marshal(&corev1alpha1.ActionContent{Device: "desk.pointer", Type: "click", Arguments: arguments, Observation: observation})
+		require.NoError(t, err)
+		c.say(t, &pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_Act{Act: &pluginv1alpha1.Act{Content: content, Envelope: &pluginv1alpha1.Envelope{
+			RunId: "run", DeviceNumber: 8, Epoch: 1, ExpiresNs: math.MaxInt64, RepeatKey: "k", Sending: 1,
+		}}}})
+	}
+	refused := func(observation uint64) corev1alpha1.EndReason {
+		click(observation)
+		return answered(t, c, session).GetEnded().GetReason()
+	}
+
+	show(1, 0)
+	show(2, 0)
+	show(3, 0)
+	click(1)
+	assert.Equal(t, uint64(1), next(t, session).Action.Observation)
+
+	session.Outdate(7)
+	assert.Equal(t, corev1alpha1.EndReason_END_REASON_STALE, refused(3))
+	assert.Equal(t, corev1alpha1.EndReason_END_REASON_INVALID, refused(4), "it was not shown yet")
+
+	session.Taken(true, 7, 8)
+	assert.Equal(t, corev1alpha1.EndReason_END_REASON_TAKEN, refused(3))
+	session.Taken(false, 7, 8)
+	assert.Equal(t, corev1alpha1.EndReason_END_REASON_STALE, refused(3))
+
+	show(4, 1)
+	click(4)
+	assert.NotNil(t, next(t, session).Action)
 }

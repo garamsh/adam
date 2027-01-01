@@ -40,7 +40,7 @@ unexport CARGO_ENCODED_RUSTFLAGS
 # buf and the Go generators, pinned in tools/go.mod. Moved by Dependabot.
 BUF = go tool -modfile=tools/go.mod buf
 
-COMMON_KINDS := command files microphone speaker text tools
+COMMON_KINDS := command files keyboard microphone monitor pointer speaker text tools
 
 # The Python project of the comparison. The versions are in bench/pyproject.toml and bench/uv.lock.
 UV_RUN = uv run --directory bench --locked
@@ -151,6 +151,7 @@ lint-rust:
 	$(count_rust)
 	@if grep -rIi mica crates/adam-core crates/adam-sdk; then echo "$@: the core knows no provider of computers" >&2; exit 1; fi
 	@if grep -rIiE 'adam.arm|maker\.example' crates/adam-core crates/adam-sdk proto; then echo "$@: the core knows no kind of a maker" >&2; exit 1; fi
+	@if grep -rIiwE 'monitor|pointer|keyboard' crates/adam-core/src; then echo "$@: the core looks at no kind of a screen" >&2; exit 1; fi
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
 

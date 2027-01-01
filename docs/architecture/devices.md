@@ -2,7 +2,7 @@
 
 Governs devices, their kinds, the connections that join them and the numbers the core gives them.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`. Built so far is the receiver's check, in `crates/adam-sdk` and `pkg/sdk`, without the look whether a named observation is still the present one; no common kind of v0.1.0 needs an observation.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`. Built so far is the receiver's check, in `crates/adam-sdk` and `pkg/sdk`.
 
 ## Current decisions
 
@@ -64,11 +64,22 @@ They follow MICA's [sound devices](https://github.com/garamsh/mica/blob/33cbaca5
 | hearing begins when a client acquires the device | it begins when the device is registered | for the same reason |
 | | an output without a new piece is silent and waits | a brain makes speech in bursts, and silence moves nothing |
 
+#### A screen
+
+A computer's screen is three devices: a `monitor`, and a `pointer` and a `keyboard` that are seen on it. The brain sees only the monitor, and every position is a pixel of a picture of it.
+
+- A `monitor` has one stream, `picture`, of the class state, and no action. Each picture is whole, in a [slot of shared memory](core.md#large-data). A device on which others are seen has one stream, since an action names its observation by a number alone.
+- An action with a position names the picture it was decided from, and is refused when that is of an earlier generation. Time alone makes no picture old. A click can also name a part that has to be as it was. Keys go to what has the focus, so they need no picture, and one that is named counts all the same.
+- **A person who uses the computer has the devices at once.** What the brain held goes up, what runs ends, and every action is refused until the person lets go. The state of the pointer and of the keyboard says so.
+- Halt and neutral let all buttons and keys go. The pictures go on.
+
+No connection has these kinds yet. The fake screen of `crates/adam-conformance` passes their suites. [ADR 0026](adr/0026-a-picture-stays-in-shared-memory-and-is-lent-to-one-reader-at-a-time-by-the-core.md) says where they differ from MICA's devices.
+
 #### Sight
 
 None of this is built. It says how it would attach, so that the contracts leave room for it. No message is defined before a real device needs one.
 
-- **A camera** is a device that a host [attaches](body-contract.md#attaching-a-device) beside the microphone, of a common kind of its own, `camera`. It has one stream of pictures and no action. The stream is of the class state, so a slow brain gets the newest picture. Over a network each picture is a compressed image inside the event, below the limit of 9 MiB. On one machine it is a slot of shared memory, as for a `monitor`. It is not a `monitor`, since nothing is clicked in it and no pointer is seen on it.
+- **A camera** is a device that a host [attaches](body-contract.md#attaching-a-device) beside the microphone, of a common kind of its own, `camera`. It has one stream of pictures and no action. The stream is of the class state, so a slow brain gets the newest picture. Over a network each picture is a compressed image inside the event, below the limit of 9 MiB. On one machine it is a [slot of shared memory](core.md#large-data), as for a `monitor`. It is not a `monitor`, since nothing is clicked in it and no pointer is seen on it.
 - **A picture that a person sends** needs nothing new. It is data beside the text of an input, with its media type, and comes with the words that belong to it.
 - **A sense that a brain cannot take can be turned into text by an optional part.** It is a plugin that the spec puts on a route, as it puts a checker there, but for what flows in: it reads the stream of the device, and the brain gets a device of the kind `text` in its place. The kind has no stream yet, only the action `say`, and gets one in a later minor. What it writes is trusted no more than what it read. A brain that can use the device itself gets it directly, and the part is left out of the spec. This needs a role of its own in the Plugin contract. A later release can add one, because [each side says first what it understands](compatibility.md#how-the-contracts-change).
 

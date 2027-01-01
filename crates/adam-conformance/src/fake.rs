@@ -18,6 +18,7 @@ pub mod launcher;
 mod mend;
 pub mod microphone;
 pub mod model;
+pub mod screen;
 pub mod speaker;
 pub mod tools;
 
@@ -77,6 +78,8 @@ pub enum FakePlugin {
     Computer,
     /// `microphone`, which hears a file.
     Microphone,
+    /// `monitor`, `pointer` and `keyboard` of a computer that shows one color.
+    Screen,
     /// `speaker`, which is heard in a file.
     Speaker,
     /// A tool server.
@@ -90,6 +93,7 @@ impl FakePlugin {
             "brain" => Some(Self::Brain),
             "computer" => Some(Self::Computer),
             "microphone" => Some(Self::Microphone),
+            "screen" => Some(Self::Screen),
             "speaker" => Some(Self::Speaker),
             "tools" => Some(Self::Tools),
             _ => None,
@@ -102,6 +106,7 @@ impl FakePlugin {
             Self::Brain => &[brain::FAULTS],
             Self::Computer => &[computer::FAULTS, files::FAULTS, mend::FAULTS],
             Self::Microphone => &[microphone::FAULTS],
+            Self::Screen => &[screen::FAULTS],
             Self::Speaker => &[speaker::FAULTS, mend::FAULTS],
             Self::Tools => &[tools::FAULTS, mend::FAULTS],
         }
@@ -109,9 +114,12 @@ impl FakePlugin {
 
     fn kinds(self) -> &'static [&'static str] {
         match self {
-            Self::Brain => &["text", "command", "files", "tools", "speaker"],
+            Self::Brain => &[
+                "text", "command", "files", "tools", "speaker", "monitor", "pointer",
+            ],
             Self::Computer => &["command", "files"],
             Self::Microphone => &["microphone"],
+            Self::Screen => &["monitor", "pointer", "keyboard"],
             Self::Speaker => &["speaker"],
             Self::Tools => &["tools"],
         }
@@ -159,6 +167,7 @@ impl FakePlugin {
             Self::Brain => brain::run(session, &info, key, &faults).await,
             Self::Computer => computer::run(session, info, faults).await,
             Self::Microphone => microphone::run(session, &info, &faults).await,
+            Self::Screen => screen::run(session, &info, faults).await,
             Self::Speaker => speaker::run(session, &info, faults).await,
             Self::Tools => tools::run(session, &info, &faults).await,
         };

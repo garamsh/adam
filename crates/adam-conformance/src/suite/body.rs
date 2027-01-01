@@ -65,8 +65,10 @@ pub struct Side {
     pub mail: Mail<CoreToPlugin>,
     /// What came on the halt socket.
     pub halts: Mail<HaltToPlugin>,
+    /// The memory of the pools that a brain was told of, by their numbers.
+    pub pools: Arc<Mutex<BTreeMap<u64, OwnedFd>>>,
     /// `None` says that nothing more comes.
-    out: mpsc::UnboundedSender<Option<PluginToCore>>,
+    out: mpsc::UnboundedSender<Option<(PluginToCore, Option<OwnedFd>)>>,
     halt_out: mpsc::UnboundedSender<HaltToCore>,
     sockets: Arc<[std::os::unix::net::UnixStream; 2]>,
     /// It answers a halt.
@@ -105,14 +107,18 @@ impl Side {
             channel::channel::<PluginToCore, CoreToPlugin>(UnixStream::from_std(main)?);
         let (mut halt_sender, mut halt_receiver) =
             channel::channel::<HaltToCore, HaltToPlugin>(UnixStream::from_std(halt)?);
-        let (out, mut queue) = mpsc::unbounded_channel::<Option<PluginToCore>>();
+        let (out, mut queue) = mpsc::unbounded_channel::<Option<(PluginToCore, Option<OwnedFd>)>>();
         let ends = Arc::clone(&sockets);
         tokio::spawn(async move {
             while let Some(next) = queue.recv().await {
-                let Some(message) = next else {
+                let Some((message, file)) = next else {
                     return shut(&ends);
                 };
-                if sender.send(&message).await.is_err() {
+                let sent = match file {
+                    Some(file) => sender.send_with(&message, file.as_fd()).await,
+                    None => sender.send(&message).await,
+                };
+                if sent.is_err() {
                     return;
                 }
             }
@@ -130,6 +136,7 @@ impl Side {
             instance: instance.to_owned(),
             mail: Mail::default(),
             halts: Mail::default(),
+            pools: Arc::default(),
             out,
             halt_out,
             sockets,
@@ -140,6 +147,12 @@ impl Side {
         let into = side.clone();
         tokio::spawn(async move {
             while let Ok(Some(message)) = receiver.receive().await {
+                if let Some(FromCore::PoolOpened(opened)) = &message.message
+                    && let Some(file) = receiver.claim()
+                {
+                    let mut pools = into.pools.lock().unwrap_or_else(PoisonError::into_inner);
+                    pools.insert(opened.pool, file);
+                }
                 match message.message {
                     Some(FromCore::Ping(ping)) => into.tell(ToCore::Pong(Pong {
                         number: ping.number
@@ -178,9 +191,15 @@ impl Side {
 
     /// Sends on the main socket.
     pub fn tell(&self, message: ToCore) {
-        let _ = self.out.send(Some(PluginToCore {
+        self.tell_with(message, None);
+    }
+
+    /// The same with an open file.
+    pub fn tell_with(&self, message: ToCore, file: Option<OwnedFd>) {
+        let message = PluginToCore {
             message: Some(message),
-        }));
+        };
+        let _ = self.out.send(Some((message, file)));
     }
 
     /// From now on the check answers a Halt and a Release itself.

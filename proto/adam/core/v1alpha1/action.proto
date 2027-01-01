@@ -26,7 +26,8 @@ message ActionContent {
   string type = 2;
   // The kind's message for this type, serialized. At most 9 MiB.
   bytes arguments = 3;
-  // Sequence number of the event it was decided from, where the kind asks for one.
+  // Sequence number of the event it was decided from, where the kind asks for one. It is an event of
+  // the device that this one is seen on, or of this one where it is seen on none.
   uint64 observation = 4;
 }
 
@@ -125,4 +126,11 @@ enum EndReason {
   // Core: a checker did not let a piece of an output that flows go on, or gave no verdict on one in
   // time. The output was cut off. Outcome failed.
   END_REASON_DENIED = 14;
+  // Receiver's check or connection: what it was decided from no longer holds, by a new size, a wake or a
+  // person, or because the part that had to be as it was has changed. Outcome failed. Nothing started.
+  // The brain looks again.
+  END_REASON_STALE = 15;
+  // Receiver's check or connection: a person has the device. Outcome failed when nothing started, and
+  // cancelled for what the person interrupted.
+  END_REASON_TAKEN = 16;
 }

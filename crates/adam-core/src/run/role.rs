@@ -10,6 +10,8 @@ pub(super) fn may_send(role: Role, message: &Message) -> bool {
         | Message::UnitReach(_)
         | Message::WithdrawUnit(_)
         | Message::StreamPiece(_)
+        | Message::OpenPool(_)
+        | Message::ClosePool(_)
         | Message::OpenAnswer(_)
         | Message::ActionReport(_)
         | Message::ActionsForgotten(_)
@@ -20,7 +22,8 @@ pub(super) fn may_send(role: Role, message: &Message) -> bool {
         | Message::AskAction(_)
         | Message::StateWrite(_)
         | Message::BrainReport(_)
-        | Message::ModelUseReport(_) => role == Role::Brain,
+        | Message::ModelUseReport(_)
+        | Message::ReturnSlot(_) => role == Role::Brain,
         Message::Verdict(_) => role == Role::Checker,
     }
 }

@@ -93,6 +93,7 @@ async fn attached() -> Tried<Core> {
         unit: unit.unit,
         device_numbers: vec![DEVICE],
         epoch: 1,
+        slot_readers: 1,
     }))
     .await?;
     Ok(core)

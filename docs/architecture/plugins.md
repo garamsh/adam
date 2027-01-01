@@ -8,7 +8,7 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 
 ### Manifest
 
-- A plugin is one process. It speaks protobuf over a Unix socket, and large data passes by file descriptor.
+- A plugin is one process. It speaks protobuf over a Unix socket, and [large data](core.md#large-data) passes by file descriptor.
 - Its manifest declares: name, version, contract version, roles, the [kinds](devices.md#kinds) it offers or uses, and settings.
 - Streams may appear and go while running (a monitor turned on, a USB arm unplugged). Nothing assumes text, a fixed step, a fixed number of channels, or one answer per request.
 

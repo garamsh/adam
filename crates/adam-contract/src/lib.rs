@@ -15,7 +15,8 @@ mod generated {
 }
 
 pub use generated::adam::{
-    body, command, core, files, launcher, microphone, plugin, speaker, text, tools,
+    body, command, core, files, keyboard, launcher, microphone, monitor, plugin, pointer, speaker,
+    text, tools,
 };
 
 /// The serialized descriptors of every contract and common kind, with their options.

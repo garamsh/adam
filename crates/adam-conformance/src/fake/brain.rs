@@ -7,6 +7,7 @@
 //! | `write <path> <text>` | writes a new file |
 //! | `call <tool> <JSON>` | calls a tool |
 //! | `play <samples>` | plays silence on a speaker and waits for its end |
+//! | `click <x> <y>` | clicks there on a monitor, and waits until it shows another color at its corner |
 //! | `say <text>` | says something |
 //! | anything else | is noted, and nothing is done |
 //!
@@ -26,6 +27,7 @@ use adam_contract::plugin::v1alpha1::{
     StartInfo, StatePart, StateRefusal, StateWrite, action_state, core_to_plugin, input,
     late_answer, plugin_to_core, state_refused, state_stored, state_write,
 };
+use adam_contract::pointer::v1alpha1::{Click, Position};
 use adam_contract::text::v1alpha1::{Cause, Purpose, Say};
 use adam_contract::tools::v1alpha1::{Call, CallEnd, part::What};
 use adam_sdk::session::{Event, Outbox, Session, SessionError};
@@ -39,6 +41,9 @@ use crate::fake::model::Model;
 use crate::fake::{FakeError, Faults};
 
 mod sound;
+
+/// The left button, as an evdev code.
+const LEFT: u32 = 272;
 
 pub(super) const AGAIN: Duration = Duration::from_millis(50);
 
@@ -173,7 +178,20 @@ struct Brain<'a> {
     step: Step,
     /// The sound of the line at work.
     playing: Option<Playing>,
+    seen: Option<Seen>,
+    /// What was there before the click of the line at work.
+    before: Option<Seen>,
+    /// The click is done.
+    clicked: bool,
     told: Option<bool>,
+}
+
+/// What a monitor shows.
+#[derive(Clone, Copy)]
+struct Seen {
+    picture: u64,
+    /// Blue, green and red of its first pixel.
+    color: [u8; 3],
 }
 
 /// Runs the plugin until the core is lost.
@@ -205,6 +223,9 @@ pub async fn run(
         devices: BTreeMap::new(),
         step: Step::Fresh,
         playing: None,
+        seen: None,
+        before: None,
+        clicked: false,
         told: None,
     };
     let mut part = Vec::new();
@@ -216,6 +237,8 @@ pub async fn run(
                     session.halt_done(epoch).await?;
                 }
                 Event::Message(message) => brain.message(message, &mut part).await?,
+                // It is read where it was drawn, and goes back at once.
+                Event::Lent(event, pixels) => brain.sees(event.sequence, &pixels),
                 // No action and no piece comes to a brain.
                 _ => {}
             },
@@ -446,6 +469,24 @@ impl Brain<'_> {
             .unwrap_or(0)
     }
 
+    fn sees(&mut self, picture: u64, pixels: &[u8]) {
+        let color = pixels.first_chunk().copied().unwrap_or_default();
+        self.seen = Some(Seen { picture, color });
+        self.looks();
+    }
+
+    /// Ends the line once a click is done and has changed what is shown.
+    fn looks(&mut self) {
+        let (Some(before), Some(now), true) = (self.before, self.seen, self.clicked) else {
+            return;
+        };
+        if now.picture > before.picture && now.color != before.color {
+            self.clicked = false;
+            let (before, now) = (before.color, now.color);
+            self.result(format!("it was {before:?} and is {now:?}"));
+        }
+    }
+
     fn is_stopped(&self) -> bool {
         self.memory
             .tasks
@@ -473,6 +514,10 @@ impl Brain<'_> {
         let word = line
             .and_then(|line| line.split(' ').next())
             .unwrap_or("say");
+        if word == "click" && end.outcome() == Outcome::Done && self.before.is_some() {
+            self.clicked = true;
+            return self.looks();
+        }
         let text = describe(word, end);
         self.result(text);
     }
@@ -516,6 +561,8 @@ impl Brain<'_> {
         self.memory.note(note);
         self.step = Step::Fresh;
         self.playing = None;
+        self.before = None;
+        self.clicked = false;
     }
 
     async fn go_on(&mut self) -> Result<(), FakeError> {
@@ -647,6 +694,13 @@ impl Brain<'_> {
             self.step = Step::Again;
             return Ok(());
         };
+        if kind == "pointer" {
+            self.before = self.seen;
+            if self.before.is_none() {
+                self.step = Step::Again;
+                return Ok(());
+            }
+        }
         if let Some(samples) = samples {
             self.playing = Playing::on(device, key.clone(), samples);
             if let Some(playing) = &self.playing {
@@ -657,7 +711,7 @@ impl Brain<'_> {
             device: device.name.clone(),
             r#type: action.to_owned(),
             arguments: arguments.into(),
-            observation: 0,
+            observation: self.before.map_or(0, |seen| seen.picture),
         };
         let send = SendAction {
             content: content.encode_to_vec().into(),
@@ -709,6 +763,14 @@ fn report_of(task: &Task) -> Say {
     }
 }
 
+fn position(words: &str) -> Option<Position> {
+    let (x, y) = words.split_once(' ')?;
+    Some(Position {
+        x: x.parse().ok()?,
+        y: y.parse().ok()?,
+    })
+}
+
 /// Kind, action type and arguments of a line, or what is noted of it.
 fn step(line: &str) -> Result<(&'static str, &'static str, Vec<u8>), String> {
     let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
@@ -744,6 +806,14 @@ fn step(line: &str) -> Result<(&'static str, &'static str, Vec<u8>), String> {
                 arguments: arguments.to_owned(),
             };
             ("tools", "call", call.encode_to_vec())
+        }
+        "click" if position(rest).is_some() => {
+            let click = Click {
+                at: position(rest),
+                button: LEFT,
+                ..Click::default()
+            };
+            ("pointer", "click", click.encode_to_vec())
         }
         // The speaker says in which format.
         "play" if rest.parse::<u64>().is_ok() => ("speaker", "play", Vec::new()),

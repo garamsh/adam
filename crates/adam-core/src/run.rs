@@ -11,6 +11,7 @@ mod calls;
 mod forget;
 mod launcher;
 mod outputs;
+mod pools;
 mod role;
 mod say;
 mod session;
@@ -46,6 +47,7 @@ use crate::devices::{self, Registry};
 use crate::host;
 use crate::journal::{Effects, Journal, JournalError, Options};
 use crate::key::RepeatKey;
+use crate::pools::Pools;
 use crate::queue::Class;
 use crate::supervise::{self, Do, LOST_AFTER_NS, PING_EVERY_NS};
 use actions::Actions;
@@ -192,6 +194,7 @@ struct Core {
     revision: u64,
     host_route: Option<spec::HostRoute>,
     streams: streams::Streams,
+    pools: Pools,
     /// The calls that wait until what they forget is gone.
     forgetting: Vec<forget::Waiting>,
     /// The number of the last event, for those who wait for the next.
@@ -316,6 +319,7 @@ impl Core {
             revision,
             host_route: spec.host,
             streams: streams::Streams::new(spec.trusted),
+            pools: Pools::default(),
             forgetting: Vec::new(),
             told: watch::Sender::new(0),
             stopping: false,
@@ -618,7 +622,7 @@ impl Core {
                     return;
                 }
                 match from {
-                    Came::Main(message) => self.plugin_said(&plugin, *message),
+                    Came::Main(message, file) => self.plugin_said(&plugin, *message, file),
                     Came::Halt(message) => self.halt_socket_said(&plugin, message.message),
                     Came::Closed => {
                         let held = self.is_held(&plugin);
@@ -697,7 +701,7 @@ impl Core {
         }
     }
 
-    fn plugin_said(&mut self, name: &str, message: PluginToCore) {
+    fn plugin_said(&mut self, name: &str, message: PluginToCore, file: Option<OwnedFd>) {
         let now = self.now();
         let Some(slot) = self.plugins.get_mut(name) else {
             return;
@@ -779,6 +783,21 @@ impl Core {
                 if slot.wanted.role == Role::Connection =>
             {
                 self.stream_piece(name, piece);
+            }
+            Some(plugin_to_core::Message::OpenPool(offer))
+                if slot.wanted.role == Role::Connection =>
+            {
+                self.open_pool(name, offer, file);
+            }
+            Some(plugin_to_core::Message::ClosePool(close))
+                if slot.wanted.role == Role::Connection =>
+            {
+                self.close_pool(name, &close);
+            }
+            Some(plugin_to_core::Message::ReturnSlot(returned))
+                if slot.wanted.role == Role::Brain =>
+            {
+                self.return_slot(name, returned);
             }
             // The rest has no way yet.
             _ => {}

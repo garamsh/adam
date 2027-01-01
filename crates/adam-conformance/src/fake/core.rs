@@ -65,6 +65,7 @@ pub mod disk;
 mod forget;
 pub mod links;
 mod outputs;
+mod pools;
 pub mod spec;
 
 const TICK: Duration = Duration::from_millis(20);
@@ -108,13 +109,16 @@ pub const FAULTS: &[&str] = &[
     "hides-what-is-left",
     "takes-any-unconfirmed",
     "halts-only-open",
+    "hides-the-end-of-a-pool",
     "hands-over-as-a-loss",
     "hands-over-without-a-release",
     "ignores-reach",
     "keeps-not-started",
     "keeps-the-events",
     "keeps-the-old-brain",
+    "lends-every-picture",
     "lists-only-the-named",
+    "loses-what-a-dead-brain-held",
     "keeps-old-kinds",
     "keeps-the-old-attachment",
     "keeps-what-never-started",
@@ -131,16 +135,19 @@ pub const FAULTS: &[&str] = &[
     "takes-any-digest",
     "takes-any-holder",
     "takes-any-limit",
+    "takes-any-memory",
     "takes-any-number-of-actions",
     "takes-any-piece",
     "takes-any-position",
     "takes-any-report",
+    "takes-any-return",
     "takes-any-spec",
     "takes-any-validity",
     "takes-early-halt",
     "takes-later-parts",
     "takes-old-calls",
     "takes-said-reach",
+    "takes-what-is-not-free",
     "takes-wrong-name",
     "tells-state-before-the-list",
     "tells-of-room-first",
@@ -296,7 +303,8 @@ struct Core {
     parts: HashMap<String, Vec<u8>>,
     output_to: HashMap<String, u64>,
     outputs: HashMap<String, Output>,
-    latest: BTreeMap<(String, String), adam_contract::core::v1alpha1::StreamEvent>,
+    latest: BTreeMap<pools::Stream, adam_contract::core::v1alpha1::StreamEvent>,
+    pools: pools::Pools,
     forgetting: Vec<forget::Waiting>,
 }
 
@@ -334,6 +342,8 @@ fn sender_of(message: &FromPlugin) -> Option<Role> {
         | FromPlugin::UnitReach(_)
         | FromPlugin::WithdrawUnit(_)
         | FromPlugin::StreamPiece(_)
+        | FromPlugin::OpenPool(_)
+        | FromPlugin::ClosePool(_)
         | FromPlugin::OpenAnswer(_)
         | FromPlugin::ActionReport(_)
         | FromPlugin::ActionsForgotten(_)
@@ -344,7 +354,8 @@ fn sender_of(message: &FromPlugin) -> Option<Role> {
         | FromPlugin::AskAction(_)
         | FromPlugin::StateWrite(_)
         | FromPlugin::BrainReport(_)
-        | FromPlugin::ModelUseReport(_) => Some(Role::Brain),
+        | FromPlugin::ModelUseReport(_)
+        | FromPlugin::ReturnSlot(_) => Some(Role::Brain),
         FromPlugin::Verdict(_) => Some(Role::Checker),
     }
 }
@@ -450,6 +461,7 @@ impl Core {
             output_to: HashMap::new(),
             outputs: HashMap::new(),
             latest: BTreeMap::new(),
+            pools: pools::Pools::default(),
             handed: BTreeMap::new(),
             unstopped: BTreeMap::new(),
             forgetting: Vec::new(),
@@ -511,8 +523,8 @@ impl Core {
 
     fn on(&mut self, message: Msg) -> Result<(), FakeError> {
         match message {
-            Msg::Plugin(name, instance, message) if self.may_speak(&name, &instance) => {
-                self.on_plugin(&name, message)
+            Msg::Plugin(name, instance, message, file) if self.may_speak(&name, &instance) => {
+                self.on_plugin(&name, message, file)
             }
             Msg::Halt(name, instance, message) if self.may_speak(&name, &instance) => {
                 self.on_halt_socket(&name, message)
@@ -882,6 +894,7 @@ impl Core {
         self.event(name, Data::Plugin(state))?;
         self.parts.remove(name);
         self.handed.remove(name);
+        self.slots_come_back(name);
 
         let units: Vec<_> = self
             .units
@@ -1036,7 +1049,12 @@ impl Core {
         }
     }
 
-    fn on_plugin(&mut self, name: &str, message: PluginToCore) -> Result<(), FakeError> {
+    fn on_plugin(
+        &mut self,
+        name: &str,
+        message: PluginToCore,
+        file: Option<OwnedFd>,
+    ) -> Result<(), FakeError> {
         let Some(message) = message.message else {
             return Ok(());
         };
@@ -1079,6 +1097,18 @@ impl Core {
                 Ok(())
             }
             FromPlugin::StreamPiece(piece) => self.on_stream(name, piece.event.unwrap_or_default()),
+            FromPlugin::OpenPool(offer) => {
+                self.on_open_pool(name, offer, file);
+                Ok(())
+            }
+            FromPlugin::ClosePool(close) => {
+                self.on_close_pool(name, close.pool);
+                Ok(())
+            }
+            FromPlugin::ReturnSlot(returned) => {
+                self.on_return(name, returned.pool, returned.slot);
+                Ok(())
+            }
             FromPlugin::OpenAnswer(answer) => {
                 let (key, sending) = (answer.repeat_key, answer.sending);
                 let Some(unit) = self.action_unit(name, &key) else {
@@ -1467,12 +1497,11 @@ impl Core {
     }
 
     /// The last state events of devices that are new to this brain.
-    fn tell_latest(&self, brain: &str, devices: &[Device]) {
-        for device in devices {
-            for ((of, _), event) in &self.latest {
-                if *of == device.name {
-                    self.tell(brain, ToPlugin::StreamEvent(event.clone()));
-                }
+    fn tell_latest(&mut self, brain: &str, devices: &[Device]) {
+        let newest = self.latest.clone();
+        for (of, event) in newest {
+            if devices.iter().any(|device| device.name == of.0) {
+                self.show(brain, &of, event);
             }
         }
     }
@@ -1671,6 +1700,7 @@ impl Core {
                 unit: unit.unit.clone(),
                 device_numbers: devices.iter().map(|device| device.number).collect(),
                 epoch,
+                slot_readers: pools::READERS,
             }),
         );
         self.event(
@@ -1841,6 +1871,7 @@ impl Core {
             .entry(name.to_owned())
             .or_insert_with(Instant::now);
         for device in &unit.devices {
+            self.close_pools_of(&device.name);
             self.latest.retain(|(of, _), _| *of != device.name);
         }
         for key in self.keys_of(name) {
@@ -1888,12 +1919,25 @@ impl Core {
             Trust::Untrusted
         }
         .into();
-        self.latest
-            .insert((name.clone(), event.stream.clone()), event.clone());
-        self.event(&name, Data::Stream(event.clone()))?;
+        let of = (name, event.stream.clone());
+        event.slot = match self.slot_of(plugin, &of, &event) {
+            Ok(slot) => slot,
+            Err(rule) => {
+                self.breaks(plugin, rule);
+                return Ok(());
+            }
+        };
+        let before = self.latest.insert(of.clone(), event.clone());
+        // No host is told where a picture is.
+        let told = adam_contract::core::v1alpha1::StreamEvent {
+            slot: None,
+            ..event.clone()
+        };
+        self.event(&of.0, Data::Stream(told))?;
         if let Some(brain) = self.brain_of(plugin) {
-            self.tell(&brain, ToPlugin::StreamEvent(event));
+            self.show(&brain, &of, event);
         }
+        self.look_free(before.and_then(|event| event.slot));
         Ok(())
     }
 
@@ -2708,13 +2752,14 @@ impl Core {
         if !early {
             self.tell_devices();
         }
-        for unit in self.units.values() {
-            if handed.contains(&unit.plugin)
-                && let Some(brain) = self.brain_of(&unit.plugin)
-                && !self.faults.has("forgets-state-at-a-hand-over")
-            {
-                self.tell_latest(&brain, &unit.devices);
-            }
+        let units = self.units.values();
+        let units = units.filter(|unit| handed.contains(&unit.plugin));
+        let over: Vec<_> = units
+            .filter_map(|unit| Some((self.brain_of(&unit.plugin)?, unit.devices.clone())))
+            .filter(|_| !self.faults.has("forgets-state-at-a-hand-over"))
+            .collect();
+        for (brain, devices) in over {
+            self.tell_latest(&brain, &devices);
         }
         if early {
             self.tell_devices();

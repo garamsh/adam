@@ -8,6 +8,7 @@ use adam_contract::kind::DeliveryClass;
 use adam_contract::plugin::v1alpha1::{StreamPiece, core_to_plugin};
 
 use super::{Core, to_plugin};
+use crate::pools::Free;
 use crate::queue::Class;
 
 /// Most bytes of the data of one event.
@@ -53,7 +54,11 @@ impl Streams {
 
 /// The key under which the events of one stream of a device wait for a brain.
 pub(super) fn key_of(event: &StreamEvent) -> String {
-    format!("event:{}/{}", event.device_number, event.stream)
+    key(event.device_number, &event.stream)
+}
+
+pub(super) fn key(device: u64, stream: &str) -> String {
+    format!("event:{device}/{stream}")
 }
 
 impl Core {
@@ -72,35 +77,81 @@ impl Core {
         else {
             return;
         };
+        let (brain, delivery) = (of.brain.to_owned(), of.delivery);
         let named = format!("{}/{}", of.device, event.stream);
         event.trust = self.streams.trust(connection, &named).into();
         event.arrived_ns = self.now();
-        let brain = of.brain.to_owned();
-        let key = key_of(&event);
-        let class = match of.delivery {
+        event.slot = match self.pools.slot_of(connection, &event) {
+            Ok(slot) => slot,
+            Err(reason) => return self.give_up_on(connection, &reason),
+        };
+        let reads = self.brain_has(&brain, event.device_number);
+        let class = match delivery {
             DeliveryClass::State => {
-                let registry = &self.registry;
-                self.streams
-                    .latest
-                    .retain(|(number, _), _| registry.has_number(*number));
-                let held = (event.device_number, event.stream.clone());
-                let latest = Latest {
-                    connection: connection.to_owned(),
-                    named,
-                    event: event.clone(),
-                };
-                self.streams.latest.insert(held, latest);
-                Class::State(key)
+                let before = self.keep_latest(connection, named, &event);
+                if reads {
+                    self.show(&brain, event, Class::State);
+                }
+                self.tell_free(before);
+                return;
             }
             DeliveryClass::Log => Class::Log,
-            DeliveryClass::Stream | DeliveryClass::Unspecified => Class::Stream(key),
+            DeliveryClass::Stream | DeliveryClass::Unspecified => Class::Stream(key_of(&event)),
         };
-        let number = event.device_number;
-        if let Some(session) = self.caught_up_session(&brain)
-            && self.brain_has(&brain, number)
-        {
+        if reads && let Some(session) = self.caught_up_session(&brain) {
             let message = core_to_plugin::Message::StreamEvent(event);
             session.send(class, to_plugin(message));
+        }
+    }
+
+    /// Keeps the last event of a stream of states. Returns the slot of the one before when that is free.
+    fn keep_latest(
+        &mut self,
+        connection: &str,
+        named: String,
+        event: &StreamEvent,
+    ) -> Option<Free> {
+        let registry = &self.registry;
+        self.streams
+            .latest
+            .retain(|(number, _), _| registry.has_number(*number));
+        if let Some(slot) = event.slot {
+            self.pools.hold(slot);
+        }
+        let held = (event.device_number, event.stream.clone());
+        let latest = Latest {
+            connection: connection.to_owned(),
+            named,
+            event: event.clone(),
+        };
+        let before = self.streams.latest.insert(held, latest)?;
+        self.pools.release(before.event.slot?)
+    }
+
+    /// Forgets the last event of a stream when it is in this pool.
+    pub(super) fn forget_latest_in(&mut self, pool: u64, device: u64, stream: &str) {
+        let held = (device, stream.to_owned());
+        let latest = self.streams.latest.get(&held);
+        if latest
+            .and_then(|latest| latest.event.slot)
+            .is_some_and(|slot| slot.pool == pool)
+        {
+            self.streams.latest.remove(&held);
+        }
+    }
+
+    /// The last event of the stream of states with this key.
+    pub(super) fn latest_by_key(&self, key: &str) -> Option<StreamEvent> {
+        let mut latest = self.streams.latest.values();
+        let latest = latest.find(|latest| key_of(&latest.event) == key)?;
+        Some(self.told_again(latest))
+    }
+
+    /// An event that is sent after the time it came, trusted by the spec as it is now.
+    fn told_again(&self, latest: &Latest) -> StreamEvent {
+        StreamEvent {
+            trust: self.streams.trust(&latest.connection, &latest.named).into(),
+            ..latest.event.clone()
         }
     }
 
@@ -110,11 +161,7 @@ impl Core {
             .latest
             .iter()
             .filter(|((number, _), _)| devices.contains(number))
-            .map(|(_, latest)| StreamEvent {
-                // By the spec as it is now.
-                trust: self.streams.trust(&latest.connection, &latest.named).into(),
-                ..latest.event.clone()
-            })
+            .map(|(_, latest)| self.told_again(latest))
             .collect()
     }
 }

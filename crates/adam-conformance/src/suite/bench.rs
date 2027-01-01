@@ -7,7 +7,7 @@ use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use adam_contract::core::v1alpha1::{
@@ -19,11 +19,11 @@ use adam_contract::launcher::v1alpha1::{
 };
 use adam_contract::plugin::v1alpha1::{
     Act, ActionReport, AskOpen, BrainSettings, CoreToPlugin, Envelope, HaltDone, HaltToCore,
-    HaltToPlugin, Hello, Model, OpenSending, Ping, PluginToCore, RegisterUnit, Role, StartInfo,
-    TakePiece, UnitRegistered, Welcome, action_report::Report, core_to_plugin, halt_to_core,
-    halt_to_plugin, plugin_to_core, start_info,
+    HaltToPlugin, Hello, Model, OpenPool, OpenSending, Ping, PluginToCore, RegisterUnit, Role,
+    StartInfo, TakePiece, UnitRegistered, Welcome, action_report::Report, core_to_plugin,
+    halt_to_core, halt_to_plugin, plugin_to_core, start_info,
 };
-use adam_sdk::channel::{self, Sender};
+use adam_sdk::channel::{self, Receiver, Sender};
 use adam_sdk::descriptors::{self, Reader};
 use command_fds::FdMapping;
 use prost::Message;
@@ -367,6 +367,7 @@ impl Bench {
                 unit: unit.unit.clone(),
                 kind: offer.kind.clone(),
                 values: offer.values.clone(),
+                seen_on: offer.seen_on.clone(),
                 epoch: self.epoch,
                 ..Device::default()
             };
@@ -378,6 +379,7 @@ impl Bench {
             unit: unit.unit.clone(),
             device_numbers: numbers,
             epoch: self.epoch,
+            slot_readers: 1,
         }));
         played.tell(core_to_plugin::Message::AskOpen(AskOpen {
             unit: unit.unit.clone(),
@@ -432,6 +434,8 @@ impl Drop for Bench {
 pub struct Played {
     /// What it said on the main socket.
     pub mail: Mail<PluginToCore>,
+    /// The pools that it opened, by its own numbers, with their memory.
+    pub pools: Pools,
     /// What it said on the halt socket.
     pub halts: Mail<HaltToCore>,
     /// Its hello.
@@ -447,6 +451,22 @@ pub struct Played {
     pings: u64,
     /// The two sockets once more, to close them whoever else holds them.
     sockets: [StdUnixStream; 2],
+}
+
+/// Pools by their numbers, each with its memory.
+type Pools = Arc<Mutex<BTreeMap<u64, (OpenPool, OwnedFd)>>>;
+
+/// Keeps what comes, and takes the memory that comes with a pool.
+async fn read(mut receiver: Receiver<PluginToCore>, mail: Mail<PluginToCore>, pools: Pools) {
+    while let Ok(Some(message)) = receiver.receive().await {
+        if let Some(plugin_to_core::Message::OpenPool(offer)) = &message.message
+            && let Some(file) = receiver.claim()
+        {
+            let mut pools = pools.lock().unwrap_or_else(PoisonError::into_inner);
+            pools.insert(offer.pool, (offer.clone(), file));
+        }
+        mail.put(message);
+    }
 }
 
 fn writer<M: Message + 'static>(mut sender: Sender<M>) -> mpsc::UnboundedSender<M> {
@@ -469,8 +489,11 @@ impl Played {
         let sockets = [main.try_clone()?, halt.try_clone()?];
         let (sender, receiver) = channel::channel(UnixStream::from_std(main)?);
         let (halt_sender, halt_receiver) = channel::channel(UnixStream::from_std(halt)?);
+        let (mail, pools) = (Mail::default(), Arc::default());
+        tokio::spawn(read(receiver, mail.clone(), Arc::clone(&pools)));
         Ok(Self {
-            mail: Mail::of(receiver),
+            mail,
+            pools,
             halts: Mail::of(halt_receiver),
             hello: Hello::default(),
             run_id: random_text(12),

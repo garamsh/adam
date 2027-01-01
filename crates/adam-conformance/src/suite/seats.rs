@@ -23,6 +23,7 @@ use crate::suite::attach::{self, Held};
 use crate::suite::body::{ARM as PACKAGE, BRAIN, DESK, Mind, Place, Side};
 use crate::suite::core::{done, is};
 use crate::suite::outputs::{Flow, cancelled, step};
+use crate::suite::pools::{Screen, Shown};
 use crate::suite::{Check, Failure, Outcome, Subject, ensure};
 
 const FAST: &str = "fast";
@@ -73,6 +74,10 @@ pub fn checks() -> Vec<Check> {
             runs_on,
         ),
         Check::new("a seat that stays is not touched", stays),
+        Check::new(
+            "a brain that gets a seat gets pictures while the one before still reads one",
+            pictures_go_over,
+        ),
     ]
 }
 
@@ -331,6 +336,29 @@ async fn state_comes(subject: Subject) -> Outcome {
     )?;
     let data = other.side.hears("the last position", position).await?;
     ensure(data == event.data, format!("it is {data:?}"))
+}
+
+async fn pictures_go_over(subject: Subject) -> Outcome {
+    let mut screen = Screen::open(subject).await?;
+    change(&screen.place, &seated(&screen.place, [BRAIN, BRAIN])?).await?;
+    let other = screen.place.mind_of(OTHER).await?;
+    screen.draws(1)?;
+    let read = Shown::to(&screen.mind).await?;
+    change(&screen.place, &seated(&screen.place, [OTHER, BRAIN])?).await?;
+    screen.draws(2)?;
+    let mut last = 0;
+    for number in 3..=6 {
+        let shown = Shown::to(&other).await?;
+        ensure(
+            shown.sequence > last,
+            format!("it got the picture {} after {last}", shown.sequence),
+        )?;
+        last = shown.sequence;
+        shown.holds(&other)?;
+        shown.returned(&other);
+        screen.draws_soon(number).await?;
+    }
+    read.holds(&screen.mind)
 }
 
 /// Of the host, whose session looks at what comes as in every connection.

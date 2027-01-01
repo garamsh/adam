@@ -73,6 +73,19 @@ fn a_state_does_not_wait_for_what_was_taken_back() {
 }
 
 #[test]
+fn a_state_that_waits_is_replaced_in_its_place_and_can_be_taken_back() {
+    let mut queue = Queue::default();
+    queue.put(Class::State("picture".into()), "one");
+    queue.put(Class::State("joint".into()), "bent");
+    assert_eq!(queue.replace_state("picture", "two"), Ok("one"));
+    assert_eq!(queue.take_back_state("joint"), Some("bent"));
+    assert_eq!(all(&mut queue), ["two"]);
+
+    assert_eq!(queue.replace_state("picture", "three"), Err("three"));
+    assert_eq!(queue.take_back_state("picture"), None);
+}
+
+#[test]
 fn a_stream_drops_its_oldest_and_tells_the_gap_once() {
     let mut queue = Queue::default();
     for n in 0..STREAM_DEPTH + 3 {

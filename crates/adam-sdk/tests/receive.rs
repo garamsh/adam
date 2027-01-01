@@ -1,5 +1,6 @@
 //! The cases that the Go SDK passes too.
 
+use std::collections::HashSet;
 use std::error::Error;
 use std::sync::Arc;
 
@@ -43,6 +44,12 @@ struct Case {
     expires_ns: i64,
     #[serde(default)]
     observation: u64,
+    /// The first and the last event that hold, of the device `seen_on`.
+    seen: Option<(u64, u64)>,
+    #[serde(default = "one")]
+    seen_on: u64,
+    #[serde(default)]
+    taken: bool,
     #[serde(default = "key")]
     repeat_key: String,
     #[serde(default = "sending")]
@@ -116,6 +123,14 @@ fn decide(case: Case, packages: &[Arc<Package>]) -> Result<String, Box<dyn Error
     let mut receiver = Receiver::new("run");
     receiver.release(&release(1, case.released_early));
     receiver.add(1, "desk.device", Arc::clone(package), 5);
+    receiver.add(3, "desk.screen", Arc::clone(package), 5);
+    receiver.seen_on(1, case.seen_on);
+    if let Some((since, last)) = case.seen {
+        receiver.holds(case.seen_on, since, last);
+    }
+    if case.taken {
+        receiver.taken(&HashSet::from([1]));
+    }
     receiver.halt(case.halted);
     receiver.release(&release(1, case.released));
     let report = match receiver.check(&act, 1000) {
@@ -131,6 +146,8 @@ fn decide(case: Case, packages: &[Arc<Package>]) -> Result<String, Box<dyn Error
             (Outcome::Gone, EndReason::Unspecified) => "gone",
             (Outcome::Failed, EndReason::Invalid) => "invalid",
             (Outcome::Cancelled, EndReason::Halt) => "halted",
+            (Outcome::Failed, EndReason::Stale) => "stale",
+            (Outcome::Failed, EndReason::Taken) => "a person's",
             _ => "another end",
         },
         _ => "another report",
