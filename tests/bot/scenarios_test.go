@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	bodyv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1alpha1"
+	textv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1alpha1"
 	"github.com/garamsh/adam/tests/reach"
 )
 
@@ -59,8 +60,14 @@ func (b *bot) ready() {
 }
 
 // said follows the events from the first one until the brain has said something this many times, and
-// returns the last of them.
+// returns the text of the last of them.
 func (b *bot) said(times int) string {
+	b.t.Helper()
+	return b.say(times).GetText()
+}
+
+// say is like said, and returns all that the last of them holds.
+func (b *bot) say(times int) *textv1alpha1.Say {
 	b.t.Helper()
 	ctx, cancel := context.WithTimeout(b.t.Context(), within)
 	defer cancel()
@@ -79,12 +86,12 @@ func (b *bot) said(times int) string {
 		require.NoError(b.t, protojson.Unmarshal(lines.Bytes(), event))
 		if said := event.GetSaid(); said != nil {
 			if times--; times == 0 {
-				return said.GetSay().GetText()
+				return said.GetSay()
 			}
 		}
 	}
 	require.FailNow(b.t, "the brain said too little", "%v", lines.Err())
-	return ""
+	return nil
 }
 
 func TestOneBot_ATaskRunsACommandChangesAFileAndIsAnswered(t *testing.T) {
@@ -256,6 +263,34 @@ func TestOneBot_ATaskStopsAtItsCostLimit(t *testing.T) {
 
 	// The brain reports what is done and what is left, and asks the model for no more.
 	assert.NotEqual(t, "done", b.said(1))
+}
+
+func TestOneBot_ACallerReadsWhyAnInputGotNoAnswer(t *testing.T) {
+	b := scenario(t, nil)
+	for i, test := range []struct {
+		refused refusal
+		cause   textv1alpha1.Cause
+	}{
+		{refusal{401, `{"type":"authentication_error","message":"made up"}`}, textv1alpha1.Cause_CAUSE_KEY_REFUSED},
+		{refusal{402, `{"type":"billing_error","message":"made up"}`}, textv1alpha1.Cause_CAUSE_BALANCE_EMPTY},
+		{refusal{429, `{"type":"rate_limit_error","message":"made up","details":{"error_code":"enforced_spend_limit_reached"}}`}, textv1alpha1.Cause_CAUSE_USAGE_LIMIT},
+		{refusal{404, `{"type":"not_found_error","message":"made up"}`}, textv1alpha1.Cause_CAUSE_OTHER},
+	} {
+		b.refusals <- test.refused
+
+		b.adam("say", name, "hello")
+
+		say := b.say(i + 1)
+		assert.Equal(t, test.cause, say.GetCause())
+		assert.NotContains(t, say.GetText(), "made up")
+		assert.NotContains(t, say.GetText(), key)
+	}
+
+	// The next input is answered.
+	b.adam("say", name, "hello")
+	say := b.say(5)
+	assert.Equal(t, "done", say.GetText())
+	assert.Equal(t, textv1alpha1.Cause_CAUSE_UNSPECIFIED, say.GetCause())
 }
 
 func TestOneBot_AToolOfAToolServerIsCalled(t *testing.T) {

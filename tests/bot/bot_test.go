@@ -133,7 +133,9 @@ type bot struct {
 	spec string
 	// calls counts the calls of the tool server's one tool.
 	calls *atomic.Int32
-	run   *exec.Cmd
+	// refusals are what the model's API answers next, one request each.
+	refusals chan refusal
+	run      *exec.Cmd
 	// ended is closed when run has ended.
 	ended chan struct{}
 }
@@ -147,12 +149,12 @@ func newBot(t *testing.T, change func(spec map[string]any)) *bot {
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(home)) })
 	require.NoError(t, os.MkdirAll(filepath.Join(home, work), 0o700))
-	b := &bot{t: t, home: home, spec: filepath.Join(home, "one-bot.yaml"), calls: &atomic.Int32{}}
+	b := &bot{t: t, home: home, spec: filepath.Join(home, "one-bot.yaml"), calls: &atomic.Int32{}, refusals: make(chan refusal, 1)}
 
 	// Where no box can reach the fakes, names that lead nowhere stand for them: a start needs none.
 	at := addresses{model: "model.invalid:443", tools: "tools.invalid:443"}
 	if os.Getenv(reach.Authority) != "" {
-		at = openFakes(t, fakeModel(t), toolServer(t, b.calls))
+		at = openFakes(t, refusing(fakeModel(t), b.refusals), toolServer(t, b.calls))
 	}
 	text, err := os.ReadFile(example)
 	require.NoError(t, err)
