@@ -302,7 +302,12 @@ async fn comes_back_with_its_end(subject: Subject) -> Outcome {
     let mut screen = Screen::open(subject).await?;
     let first = screen.draws(1)?;
     Shown::to(&screen.mind).await?;
-    screen.draws(2)?;
+    let second = screen.draws(2)?;
+    // The core has the newer ones once it says that the second is over.
+    screen.draws(3)?;
+    let free = screen.desk.hears("the slot of the second", free_in).await?;
+    ensure(free.slot == second, format!("the core says {free:?}"))?;
+    screen.pool.freed(free.slot);
     screen.place.lose(&screen.mind.side);
     let free = screen.desk.hears("its slot", free_in).await?;
     ensure(free.slot == first, format!("the core says {free:?}"))?;
@@ -310,7 +315,7 @@ async fn comes_back_with_its_end(subject: Subject) -> Outcome {
     let mind = screen.place.mind().await?;
     let shown = Shown::to(&mind).await?;
     ensure(
-        shown.sequence == 2,
+        shown.sequence == 3,
         format!("the next start got the picture {}", shown.sequence),
     )?;
     shown.holds(&mind)
