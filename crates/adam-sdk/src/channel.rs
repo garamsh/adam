@@ -1,16 +1,17 @@
-//! A Unix socket that carries one type of message each way.
+//! A Unix socket that carries one type of message each way, and open files with some of them.
 
+use std::collections::VecDeque;
 use std::io;
 use std::marker::PhantomData;
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 
 use bytes::BytesMut;
 use prost::Message;
-use rustix::io::Errno;
-use rustix::net::{RecvFlags, recv};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncWriteExt, Interest};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 
+use crate::descriptors::{self, MAX_DESCRIPTORS};
 use crate::frame::{self, Decoder, FrameError};
 
 /// Why a channel is of no more use.
@@ -37,6 +38,8 @@ pub struct Sender<M> {
 pub struct Receiver<M> {
     socket: OwnedReadHalf,
     decoder: Decoder,
+    /// The open files that came and that nobody claimed yet.
+    files: VecDeque<OwnedFd>,
     message: PhantomData<fn() -> M>,
 }
 
@@ -52,6 +55,7 @@ pub fn channel<S, R>(socket: UnixStream) -> (Sender<S>, Receiver<R>) {
         Receiver {
             socket: read,
             decoder: Decoder::default(),
+            files: VecDeque::new(),
             message: PhantomData,
         },
     )
@@ -65,6 +69,15 @@ impl<M: Message> Sender<M> {
         frame::encode(message, &mut self.buffer)?;
         self.socket.write_all(&self.buffer).await?;
         Ok(())
+    }
+
+    /// The same with an open file, which goes with the first byte.
+    pub async fn send_with(
+        &mut self,
+        message: &M,
+        file: BorrowedFd<'_>,
+    ) -> Result<(), ChannelError> {
+        descriptors::send(self.socket.as_ref(), message, &[file]).await
     }
 }
 
@@ -87,15 +100,15 @@ impl<M: Message + Default> Receiver<M> {
             if let Some(message) = self.decoder.next_message()? {
                 return Ok(Ready::Message(message));
             }
-            let mut bytes = [0; 4 * 1024];
-            let socket: &UnixStream = self.socket.as_ref();
-            match recv(socket, &mut bytes, RecvFlags::DONTWAIT) {
-                Ok((_, 0)) if self.decoder.buffer.is_empty() => return Ok(Ready::Ended),
-                Ok((_, 0)) => return Err(FrameError::Cut.into()),
-                Ok((_, count)) => self.decoder.buffer.extend_from_slice(&bytes[..count]),
-                Err(Errno::AGAIN) => return Ok(Ready::Nothing),
-                Err(Errno::INTR) => {}
-                Err(error) => return Err(io::Error::from(error).into()),
+            match self.read() {
+                Ok(0) if self.decoder.buffer.is_empty() => return Ok(Ready::Ended),
+                Ok(0) => return Err(FrameError::Cut.into()),
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    return Ok(Ready::Nothing);
+                }
+                Err(error) if is_passing(&error) => {}
+                Err(error) => return Err(error.into()),
             }
         }
     }
@@ -107,13 +120,57 @@ impl<M: Message + Default> Receiver<M> {
             if let Some(message) = self.decoder.next_message()? {
                 return Ok(Some(message));
             }
-            self.decoder.buffer.reserve(8 * 1024);
-            if self.socket.read_buf(&mut self.decoder.buffer).await? == 0 {
-                if self.decoder.buffer.is_empty() {
-                    return Ok(None);
-                }
-                return Err(FrameError::Cut.into());
+            self.socket.readable().await?;
+            // By the runtime, so that it learns when nothing is left.
+            let count = {
+                let (decoder, files) = (&mut self.decoder, &mut self.files);
+                let socket: &UnixStream = self.socket.as_ref();
+                socket.try_io(Interest::READABLE, || read(socket.as_fd(), decoder, files))
+            };
+            match count {
+                Ok(0) if self.decoder.buffer.is_empty() => return Ok(None),
+                Ok(0) => return Err(FrameError::Cut.into()),
+                Ok(_) => {}
+                Err(error) if is_passing(&error) => {}
+                Err(error) => return Err(error.into()),
             }
         }
     }
+
+    /// The open file of the message that was received last, when the contract says that it has one. What
+    /// a message without one brings is never claimed, and too much of it ends the channel.
+    pub fn claim(&mut self) -> Option<OwnedFd> {
+        self.files.pop_front()
+    }
+
+    fn read(&mut self) -> io::Result<usize> {
+        let socket: &UnixStream = self.socket.as_ref();
+        read(socket.as_fd(), &mut self.decoder, &mut self.files)
+    }
+}
+
+fn is_passing(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+    )
+}
+
+/// Reads what is there. The kernel ends a reading behind the bytes that open files came with, so files
+/// are in the order of their messages and never come after them.
+fn read(
+    socket: BorrowedFd<'_>,
+    decoder: &mut Decoder,
+    files: &mut VecDeque<OwnedFd>,
+) -> io::Result<usize> {
+    let mut bytes = [0; 8 * 1024];
+    let (count, came) = descriptors::receive(socket, &mut bytes)?;
+    if files.len() + came.len() > MAX_DESCRIPTORS {
+        return Err(io::Error::other(
+            "open files came that belong to no message",
+        ));
+    }
+    files.extend(came);
+    decoder.buffer.extend_from_slice(&bytes[..count]);
+    Ok(count)
 }

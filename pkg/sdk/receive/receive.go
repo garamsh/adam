@@ -34,13 +34,20 @@ type Action struct {
 	Arguments []byte
 	// ExpiresNs is until when it may start, by the body's clock.
 	ExpiresNs int64
+	// Observation is the sequence number of the event it was decided from, or 0 where it names none.
+	Observation uint64
 }
 
 type device struct {
 	name     string
 	kind     *kind.Package
 	released uint64
+	// seenOn is the device whose events its actions are decided from.
+	seenOn uint64
 }
+
+// present holds the sequence numbers of the events of a device that hold, from the first to the last.
+type present struct{ since, last uint64 }
 
 // Receiver is what a connection knows of the core's run: its devices with their epochs, and the outputs
 // that flow to them. It is for one goroutine.
@@ -55,6 +62,9 @@ type Receiver struct {
 	// cutEarly holds the sendings that were cut off and are not open here. The action of one may still
 	// come, for the same reason.
 	cutEarly map[outputKey]struct{}
+	seen     map[uint64]present
+	// taken holds the devices that a person has.
+	taken map[uint64]struct{}
 }
 
 // New returns a Receiver for one run of the core.
@@ -62,19 +72,43 @@ func New(runID string) *Receiver {
 	return &Receiver{
 		runID: runID, devices: map[uint64]*device{}, released: map[uint64]uint64{},
 		outputs: map[outputKey]*output{}, cutEarly: map[outputKey]struct{}{},
+		seen: map[uint64]present{}, taken: map[uint64]struct{}{},
 	}
 }
 
 // Add says that the core gave a device this number.
 func (r *Receiver) Add(number uint64, name string, k *kind.Package, epoch uint64) {
-	r.devices[number] = &device{name: name, kind: k, released: max(epoch, r.released[number])}
+	r.devices[number] = &device{name: name, kind: k, released: max(epoch, r.released[number]), seenOn: number}
 	delete(r.released, number)
+}
+
+// SeenOn says that the device is seen on this other one, whose events its actions are decided from.
+func (r *Receiver) SeenOn(number, on uint64) {
+	if d, ok := r.devices[number]; ok {
+		d.seenOn = on
+	}
+}
+
+// Holds says that of the events of this device those hold that the connection sent from since to last.
+func (r *Receiver) Holds(number, since, last uint64) {
+	if _, ok := r.devices[number]; ok {
+		r.seen[number] = present{since, last}
+	}
+}
+
+// Taken says that a person has these devices and no others.
+func (r *Receiver) Taken(numbers ...uint64) {
+	clear(r.taken)
+	for _, number := range numbers {
+		r.taken[number] = struct{}{}
+	}
 }
 
 // Remove says that the numbers are dead.
 func (r *Receiver) Remove(numbers ...uint64) {
 	for _, number := range numbers {
 		delete(r.devices, number)
+		delete(r.seen, number)
 	}
 	maps.DeleteFunc(r.outputs, func(_ outputKey, o *output) bool { return slices.Contains(numbers, o.deviceNumber) })
 }
@@ -162,8 +196,21 @@ func (r *Receiver) Check(act *pluginv1alpha1.Act, nowNs int64) (*Action, *plugin
 	if !ok {
 		return invalid("the kind has no such action type")
 	}
-	if action.Rule.GetNeedsObservation() && content.GetObservation() == 0 {
+	if _, taken := r.taken[envelope.GetDeviceNumber()]; taken {
+		return end(corev1alpha1.Outcome_OUTCOME_FAILED, corev1alpha1.EndReason_END_REASON_TAKEN, "a person has the device")
+	}
+	// Of a device that shows nothing no observation is known, and only an action that needs one is refused
+	// for it.
+	observation, needed := content.GetObservation(), action.Rule.GetNeedsObservation()
+	seen, shows := r.seen[d.seenOn]
+	switch {
+	case observation == 0 && needed:
 		return invalid("the action names no observation")
+	case observation == 0, !shows && !needed:
+	case observation > seen.last:
+		return invalid("the action names an observation that there is not")
+	case observation < seen.since:
+		return end(corev1alpha1.Outcome_OUTCOME_FAILED, corev1alpha1.EndReason_END_REASON_STALE, "what it was decided from no longer holds")
 	}
 	if err := checkKindMessage(d.kind, action.Arguments, content.GetArguments()); err != nil {
 		return invalid(err.Error())
@@ -184,6 +231,7 @@ func (r *Receiver) Check(act *pluginv1alpha1.Act, nowNs int64) (*Action, *plugin
 		Type:         content.GetType(),
 		Arguments:    content.GetArguments(),
 		ExpiresNs:    envelope.GetExpiresNs(),
+		Observation:  content.GetObservation(),
 	}, nil
 }
 

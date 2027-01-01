@@ -36,15 +36,19 @@ type testCase struct {
 	ReleasedEarly uint64 `json:"released_early"`
 	ExpiresNs     int64  `json:"expires_ns"`
 	Observation   uint64
-	RepeatKey     string `json:"repeat_key"`
-	Sending       uint32
-	Want          string
+	// Seen holds the first and the last event that hold, of the device SeenOn.
+	Seen      []uint64
+	SeenOn    uint64 `json:"seen_on"`
+	Taken     bool
+	RepeatKey string `json:"repeat_key"`
+	Sending   uint32
+	Want      string
 }
 
 // UnmarshalJSON fills in what a case leaves out, as testdata/README.md says.
 func (c *testCase) UnmarshalJSON(data []byte) error {
 	type plain testCase
-	p := plain{RunID: "run", DeviceNumber: 1, Device: "desk.device", Epoch: 5, ExpiresNs: 2000, RepeatKey: "k-1", Sending: 1, Repeat: 1}
+	p := plain{RunID: "run", DeviceNumber: 1, Device: "desk.device", Epoch: 5, ExpiresNs: 2000, RepeatKey: "k-1", Sending: 1, Repeat: 1, SeenOn: 1}
 	if err := json.Unmarshal(data, &p); err != nil {
 		return err
 	}
@@ -92,6 +96,14 @@ func TestCheck_DecidesAsTheFileSays(t *testing.T) {
 			r := receive.New("run")
 			r.Release(&pluginv1alpha1.Release{DeviceNumbers: []uint64{1}, Epoch: tt.ReleasedEarly})
 			r.Add(1, "desk.device", k, 5)
+			r.Add(3, "desk.screen", k, 5)
+			r.SeenOn(1, tt.SeenOn)
+			if len(tt.Seen) == 2 {
+				r.Holds(tt.SeenOn, tt.Seen[0], tt.Seen[1])
+			}
+			if tt.Taken {
+				r.Taken(1)
+			}
 			r.Halt(tt.Halted)
 			r.Release(&pluginv1alpha1.Release{DeviceNumbers: []uint64{1}, Epoch: tt.Released})
 			action, report := r.Check(&pluginv1alpha1.Act{Content: content, Envelope: &pluginv1alpha1.Envelope{
@@ -117,6 +129,8 @@ func decision(action *receive.Action, report *pluginv1alpha1.ActionReport) strin
 		{corev1alpha1.Outcome_OUTCOME_GONE, 0}:                                           "gone",
 		{corev1alpha1.Outcome_OUTCOME_FAILED, corev1alpha1.EndReason_END_REASON_INVALID}: "invalid",
 		{corev1alpha1.Outcome_OUTCOME_CANCELLED, corev1alpha1.EndReason_END_REASON_HALT}: "halted",
+		{corev1alpha1.Outcome_OUTCOME_FAILED, corev1alpha1.EndReason_END_REASON_STALE}:   "stale",
+		{corev1alpha1.Outcome_OUTCOME_FAILED, corev1alpha1.EndReason_END_REASON_TAKEN}:   "a person's",
 	}
 	switch {
 	case action != nil:

@@ -8,6 +8,7 @@ pub mod carry;
 pub mod channel;
 pub mod descriptors;
 pub mod frame;
+pub mod pool;
 pub mod receive;
 mod scan;
 pub mod session;

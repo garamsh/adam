@@ -109,31 +109,40 @@ impl Reader {
     fn read(&mut self, socket: BorrowedFd<'_>, missing: usize) -> io::Result<usize> {
         let mut bytes = [0; 16 * 1024];
         let most = missing.min(bytes.len());
-        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(MAX_DESCRIPTORS))];
-        let mut ancillary = RecvAncillaryBuffer::new(&mut space);
-        let got = recvmsg(
-            socket,
-            &mut [IoSliceMut::new(&mut bytes[..most])],
-            &mut ancillary,
-            RecvFlags::DONTWAIT | RecvFlags::CMSG_CLOEXEC,
-        )?;
-        let mut files = Vec::new();
-        for message in ancillary.drain() {
-            if let RecvAncillaryMessage::ScmRights(some) = message {
-                files.extend(some);
-            }
-        }
-        // The space holds one more than it is made for, to be aligned.
-        if got.flags.contains(ReturnFlags::CTRUNC) || files.len() > MAX_DESCRIPTORS {
-            return Err(io::Error::other(
-                "open files were lost on the way: too many came, or this process has no room",
-            ));
-        }
+        let (count, files) = receive(socket, &mut bytes[..most])?;
         if !files.is_empty() && !self.decoder.buffer.is_empty() {
             return Err(io::Error::other("open files came inside a frame"));
         }
         self.files.extend(files);
-        self.decoder.buffer.extend_from_slice(&bytes[..got.bytes]);
-        Ok(got.bytes)
+        self.decoder.buffer.extend_from_slice(&bytes[..count]);
+        Ok(count)
     }
+}
+
+/// Reads what is there, and the open files that came with it, without waiting.
+pub(crate) fn receive(
+    socket: BorrowedFd<'_>,
+    bytes: &mut [u8],
+) -> io::Result<(usize, Vec<OwnedFd>)> {
+    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(MAX_DESCRIPTORS))];
+    let mut ancillary = RecvAncillaryBuffer::new(&mut space);
+    let got = recvmsg(
+        socket,
+        &mut [IoSliceMut::new(bytes)],
+        &mut ancillary,
+        RecvFlags::DONTWAIT | RecvFlags::CMSG_CLOEXEC,
+    )?;
+    let mut files = Vec::new();
+    for message in ancillary.drain() {
+        if let RecvAncillaryMessage::ScmRights(some) = message {
+            files.extend(some);
+        }
+    }
+    // The space holds one more than it is made for, to be aligned.
+    if got.flags.contains(ReturnFlags::CTRUNC) || files.len() > MAX_DESCRIPTORS {
+        return Err(io::Error::other(
+            "open files were lost on the way: too many came, or this process has no room",
+        ));
+    }
+    Ok((got.bytes, files))
 }

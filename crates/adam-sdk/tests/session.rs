@@ -1,6 +1,7 @@
 //! A session against a core that the test plays by hand.
 
 use std::error::Error;
+use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -8,17 +9,20 @@ use std::time::Duration;
 
 use adam_contract::command::v1alpha1::Start;
 use adam_contract::core::v1alpha1::{
-    ActionContent, End, EndReason, Outcome, Piece, UnconfirmedStop,
+    ActionContent, End, EndReason, Outcome, Piece, Slot, StreamEvent, UnconfirmedStop,
 };
 use adam_contract::kind::Package;
 use adam_contract::plugin::v1alpha1::{
     Act, ActionReport, CancelSending, CoreToPlugin, CutOff, DeviceOffer, Envelope, Halt,
-    HaltToCore, HaltToPlugin, Hello, Ping, PluginToCore, Reached, RegisterUnit, Release, Role,
-    TakePiece, UnitRefused, UnitRegistered, UnitTakenOut, Welcome, WithdrawUnit,
-    action_report::Report, core_to_plugin, halt_to_core, halt_to_plugin, plugin_to_core,
+    HaltToCore, HaltToPlugin, Hello, Ping, PluginToCore, PoolClosed, PoolOpened, Reached,
+    RegisterUnit, Release, Role, StreamPiece, TakePiece, UnitRefused, UnitRegistered, UnitTakenOut,
+    Welcome, WithdrawUnit, action_report::Report, core_to_plugin, halt_to_core, halt_to_plugin,
+    plugin_to_core,
 };
+use adam_contract::pointer::v1alpha1::{Click, Position};
 use adam_sdk::channel::{ChannelError, Receiver, Sender, channel};
 use adam_sdk::frame::{FrameError, MAX_FRAME};
+use adam_sdk::pool::{Pool, check};
 use adam_sdk::session::{CONTRACT, Event, Session, SessionError};
 use prost::Message;
 use tokio::net::UnixStream;
@@ -75,6 +79,7 @@ impl Core {
             unit: "desk".to_owned(),
             device_numbers,
             epoch: 1,
+            slot_readers: 1,
         }))
         .await
     }
@@ -787,5 +792,179 @@ async fn a_piece_that_does_not_pass_ends_its_output() -> Result<(), Box<dyn Erro
         session.next().await?,
         Event::Cut(cut) if cut.end.reason() == EndReason::Invalid
     ));
+    Ok(())
+}
+
+/// Registers a monitor, the device 7, and a pointer that is seen on it, the device 8.
+async fn register_a_screen(core: &mut Core, session: &mut Session) -> Result<(), Box<dyn Error>> {
+    let device = |name: &str, seen_on: &str| DeviceOffer {
+        name: format!("desk.{name}"),
+        kind: session.kind(&format!("adam.garam.sh/{name}/v1alpha1")),
+        seen_on: seen_on.to_owned(),
+        ..DeviceOffer::default()
+    };
+    let unit = RegisterUnit {
+        unit: "desk".to_owned(),
+        devices: vec![device("pointer", "desk.monitor"), device("monitor", "")],
+        ..RegisterUnit::default()
+    };
+    session.register(unit).await?;
+    core.hear().await?;
+    core.registered(vec![8, 7]).await?;
+    session.next().await?;
+    Ok(())
+}
+
+fn picture(sequence: u64, generation: u64, slot: Option<Slot>) -> StreamEvent {
+    StreamEvent {
+        device_number: 7,
+        stream: "picture".to_owned(),
+        sequence,
+        generation,
+        slot,
+        ..StreamEvent::default()
+    }
+}
+
+fn click(key: &str, observation: u64) -> core_to_plugin::Message {
+    let at = Some(Position { x: 1, y: 1 });
+    let content = ActionContent {
+        device: "desk.pointer".to_owned(),
+        r#type: "click".to_owned(),
+        arguments: Click {
+            at,
+            ..Click::default()
+        }
+        .encode_to_vec()
+        .into(),
+        observation,
+    };
+    core_to_plugin::Message::Act(Act {
+        content: content.encode_to_vec().into(),
+        envelope: Some(Envelope {
+            run_id: "run".to_owned(),
+            device_number: 8,
+            epoch: 1,
+            expires_ns: i64::MAX,
+            repeat_key: key.to_owned(),
+            sending: 1,
+        }),
+    })
+}
+
+#[tokio::test]
+async fn a_click_holds_only_for_what_was_shown_since_the_last_change() -> Result<(), Box<dyn Error>>
+{
+    let (mut core, mut session) = open(8000).await?;
+    register_a_screen(&mut core, &mut session).await?;
+    let out = session.outbox();
+    let show = async |event| {
+        let piece = StreamPiece { event: Some(event) };
+        out.send(plugin_to_core::Message::StreamPiece(piece)).await
+    };
+    for sequence in 1..=3 {
+        show(picture(sequence, 0, None)).await?;
+        core.hear().await?;
+    }
+    for observation in [1, 3] {
+        core.say(click("holds", observation)).await?;
+        assert_eq!(action(&mut session).await?, "holds");
+    }
+    let mut refused = async |session: &mut Session, observation| {
+        core.say(click("late", observation)).await?;
+        let Report::Ended(end) = core.answered(session).await? else {
+            return Err("no end".into());
+        };
+        Ok::<_, Box<dyn Error>>(end.reason())
+    };
+
+    out.outdate(7);
+    assert_eq!(refused(&mut session, 3).await?, EndReason::Stale);
+    // One that it did not show yet.
+    assert_eq!(refused(&mut session, 4).await?, EndReason::Invalid);
+
+    out.taken(&[7, 8], true);
+    assert_eq!(refused(&mut session, 3).await?, EndReason::Taken);
+    out.taken(&[7, 8], false);
+    assert_eq!(refused(&mut session, 3).await?, EndReason::Stale);
+
+    show(picture(4, 1, None)).await?;
+    core.hear().await?;
+    core.say(click("again", 4)).await?;
+    assert_eq!(action(&mut session).await?, "again");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_picture_is_read_where_it_was_written_and_its_slot_goes_back()
+-> Result<(), Box<dyn Error>> {
+    let (mut of_connection, mut connection) = open(8000).await?;
+    register_a_screen(&mut of_connection, &mut connection).await?;
+    let mut pool = Pool::new(5, 1, 10_000)?;
+    let (offer, file) = pool.offer(7, "picture")?;
+    connection.outbox().open_pool(offer, file).await?;
+    let slot = pool.write(|bytes| {
+        bytes.fill(9);
+        bytes.len()
+    });
+    let plugin_to_core::Message::OpenPool(opened) = of_connection.hear().await? else {
+        return Err("no pool".into());
+    };
+    let file = of_connection.from.claim().ok_or("no memory")?;
+    check(file.as_fd(), opened.slots, opened.slot_bytes)?;
+
+    let (mut of_brain, mut brain) = open(8000).await?;
+    let to_brain = CoreToPlugin {
+        message: Some(core_to_plugin::Message::PoolOpened(PoolOpened {
+            pool: 70,
+            slots: opened.slots,
+            slot_bytes: opened.slot_bytes,
+        })),
+    };
+    // Behind others, so that the file comes in the middle of what is read at once.
+    for number in 1..=3 {
+        of_brain.ping(number, 1000).await?;
+    }
+    of_brain.out.send_with(&to_brain, file.as_fd()).await?;
+    let slot = Slot {
+        pool: 70,
+        ..slot.ok_or("no slot")?
+    };
+    let event = core_to_plugin::Message::StreamEvent(picture(1, 0, Some(slot)));
+    of_brain.say(event).await?;
+
+    let Event::Lent(event, lent) = brain.next().await? else {
+        return Err("no picture".into());
+    };
+    assert_eq!(event.sequence, 1);
+    assert!(lent.len() == 10_000 && lent.iter().all(|byte| *byte == 9));
+    of_brain
+        .say(core_to_plugin::Message::PoolClosed(PoolClosed { pool: 70 }))
+        .await?;
+    let next = tokio::time::timeout(Duration::from_millis(50), brain.next());
+    assert!(next.await.is_err());
+    assert_eq!(lent[0], 9, "a pool that is closed is read to the end");
+    drop(lent);
+    for _ in 0..3 {
+        assert!(matches!(
+            of_brain.hear().await?,
+            plugin_to_core::Message::Pong(_)
+        ));
+    }
+    let plugin_to_core::Message::ReturnSlot(returned) = of_brain.hear().await? else {
+        return Err("the slot did not come back".into());
+    };
+    assert_eq!((returned.pool, returned.slot), (70, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_slot_of_a_pool_that_was_not_opened_breaks_the_contract() -> Result<(), Box<dyn Error>> {
+    let (mut core, mut session) = open(8000).await?;
+    let event = picture(1, 0, Some(Slot::default()));
+    core.say(core_to_plugin::Message::StreamEvent(event))
+        .await?;
+    let ended = session.next().await;
+    assert!(matches!(ended, Err(SessionError::Broken(_))), "{ended:?}");
     Ok(())
 }

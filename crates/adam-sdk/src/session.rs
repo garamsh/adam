@@ -1,18 +1,19 @@
 //! A plugin's side of the two sockets: hello, heartbeat, halt, and the receiver's check of every
 //! action and piece. The plugin calls [`Session::next`] in the loop that does its work.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use adam_contract::core::v1alpha1::{KindVersion, UnconfirmedStop};
+use adam_contract::core::v1alpha1::{KindVersion, StreamEvent, UnconfirmedStop};
 use adam_contract::kind::Package;
 use adam_contract::plugin::v1alpha1::{
-    CoreToPlugin, DeviceOffer, HaltDone, HaltToCore, HaltToPlugin, Hello, PluginToCore, Pong,
-    RegisterUnit, RequestHalt, UnitRegistered, Welcome, action_report::Report, core_to_plugin,
-    halt_to_core, halt_to_plugin, plugin_to_core,
+    CoreToPlugin, DeviceOffer, HaltDone, HaltToCore, HaltToPlugin, Hello, OpenPool, PluginToCore,
+    Pong, RegisterUnit, RequestHalt, ReturnSlot, UnitRegistered, Welcome, action_report::Report,
+    core_to_plugin, halt_to_core, halt_to_plugin, plugin_to_core,
 };
 use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot};
@@ -21,6 +22,7 @@ use tokio::time::{Instant, timeout};
 
 use crate::channel::{self, ChannelError, Ready, Receiver as Incoming, Sender};
 use crate::frame;
+use crate::pool::{Lent, Opened, Returns};
 use crate::receive::{Action, Cut, Piece, Receiver};
 
 /// The name of the contract this release speaks.
@@ -101,6 +103,19 @@ struct Units {
     ended: Vec<(String, u32)>,
     /// How much of an output was reported to be applied, and the receiver has not heard yet.
     reached: HashMap<(String, u32), u64>,
+    /// The events of each device that an action may have been decided from.
+    seen: HashMap<u64, Seen>,
+    /// The devices that a person has.
+    taken: HashSet<u64>,
+}
+
+/// Which events of a device hold: those of its present generation.
+#[derive(Clone, Copy, Debug, Default)]
+struct Seen {
+    generation: u64,
+    /// The sequence number of the first that holds.
+    since: u64,
+    last: u64,
 }
 
 #[derive(Debug)]
@@ -125,6 +140,7 @@ impl Units {
                 for offer in self.offered.entry(unit.unit.clone()).or_default() {
                     offer.withdrawn = true;
                 }
+                self.keep_present();
             }
             plugin_to_core::Message::ActionReport(report) => {
                 let key = (report.repeat_key.clone(), report.sending);
@@ -136,8 +152,25 @@ impl Units {
                     _ => {}
                 }
             }
+            plugin_to_core::Message::StreamPiece(piece) => {
+                if let Some(event) = &piece.event {
+                    let seen = self.seen.entry(event.device_number).or_default();
+                    if event.generation > seen.generation {
+                        seen.generation = event.generation;
+                        seen.since = event.sequence;
+                    }
+                    seen.last = event.sequence;
+                }
+            }
             _ => {}
         }
+    }
+
+    /// Nothing is left of the devices that are gone.
+    fn keep_present(&mut self) {
+        let numbers: HashSet<u64> = self.numbers.values().flatten().copied().collect();
+        self.seen.retain(|number, _| numbers.contains(number));
+        self.taken.retain(|number| numbers.contains(number));
     }
 
     fn answered(&mut self, unit: &str) -> Option<Offer> {
@@ -145,10 +178,29 @@ impl Units {
     }
 }
 
+/// A message to the core, with the open file that goes with it.
+#[derive(Debug)]
+struct Outgoing {
+    message: PluginToCore,
+    file: Option<OwnedFd>,
+}
+
+impl From<plugin_to_core::Message> for Outgoing {
+    fn from(message: plugin_to_core::Message) -> Self {
+        let message = PluginToCore {
+            message: Some(message),
+        };
+        Self {
+            message,
+            file: None,
+        }
+    }
+}
+
 /// Sends to the core from anywhere in the plugin.
 #[derive(Clone, Debug)]
 pub struct Outbox {
-    queue: mpsc::Sender<PluginToCore>,
+    queue: mpsc::Sender<Outgoing>,
     units: Arc<Mutex<Units>>,
 }
 
@@ -157,18 +209,49 @@ impl Outbox {
     /// for as long as makes it lost. No halt is seen in the meantime, so a plugin that sends much
     /// does it in another task than [`Session::next`].
     pub async fn send(&self, message: plugin_to_core::Message) -> Result<(), SessionError> {
-        let message = PluginToCore {
-            message: Some(message),
-        };
-        frame::check_length(&message).map_err(ChannelError::from)?;
+        self.put(message.into()).await
+    }
+
+    /// Hands a pool over, before the first event in it ([`Pool::offer`]).
+    ///
+    /// [`Pool::offer`]: crate::pool::Pool::offer
+    pub async fn open_pool(&self, pool: OpenPool, file: OwnedFd) -> Result<(), SessionError> {
+        let mut outgoing = Outgoing::from(plugin_to_core::Message::OpenPool(pool));
+        outgoing.file = Some(file);
+        self.put(outgoing).await
+    }
+
+    /// From now on no action holds that was decided from what this device showed so far. The next event
+    /// of it has a higher generation.
+    pub fn outdate(&self, device_number: u64) {
+        let mut units = self.units();
+        let seen = units.seen.entry(device_number).or_default();
+        seen.since = seen.last + 1;
+    }
+
+    /// A person has these devices from now on, or has let go of them. While one has them every action on
+    /// them is refused.
+    pub fn taken(&self, device_numbers: &[u64], by_a_person: bool) {
+        let taken = &mut self.units().taken;
+        for number in device_numbers {
+            if by_a_person {
+                taken.insert(*number);
+            } else {
+                taken.remove(number);
+            }
+        }
+    }
+
+    async fn put(&self, outgoing: Outgoing) -> Result<(), SessionError> {
+        frame::check_length(&outgoing.message).map_err(ChannelError::from)?;
         let room = self.queue.reserve().await;
         let room = room.map_err(|_| SessionError::CoreLost)?;
         // Held until the message is in the queue, so that the units are noted in the order sent.
         let mut units = self.units();
-        if let Some(message) = &message.message {
+        if let Some(message) = &outgoing.message.message {
             units.sent(message);
         }
-        room.send(message);
+        room.send(outgoing);
         Ok(())
     }
 
@@ -203,6 +286,9 @@ pub enum Event {
     Piece(Piece),
     /// An output that flows takes no more pieces and stops now.
     Cut(Cut),
+    /// An event of a device that came with a slot. The next one of its stream comes once the slot has
+    /// gone back, which it does by itself when it is dropped.
+    Lent(StreamEvent, Lent),
     /// Every other message.
     Message(core_to_plugin::Message),
 }
@@ -221,6 +307,9 @@ pub struct Session {
     packages: HashMap<String, Arc<Package>>,
     /// Taken from the core and not looked at yet, with the room for its answer.
     pending: Option<Taken>,
+    /// The pools that events are in.
+    pools: HashMap<u64, Arc<Opened>>,
+    returns: Returns,
     /// What one message said and [`Session::next`] has not returned yet.
     ready: VecDeque<Event>,
     closing: oneshot::Sender<()>,
@@ -245,7 +334,9 @@ impl Session {
         // Written by a task of its own, so that a core that does not read holds up no reading here.
         let (queue, waiting) = mpsc::channel(QUEUE);
         let (closing, closed) = oneshot::channel();
-        let writer = tokio::spawn(write(sender, waiting, closed, lost_after(&welcome)));
+        let (returns, returned) = mpsc::unbounded_channel();
+        let lost_after = lost_after(&welcome);
+        let writer = tokio::spawn(write(sender, waiting, returned, closed, lost_after));
         Ok(Self {
             clock: Clock::new(welcome.now_ns),
             last_ping: Instant::now(),
@@ -263,6 +354,8 @@ impl Session {
                 .map(|package| (package.version.name.clone(), Arc::new(package)))
                 .collect(),
             pending: None,
+            pools: HashMap::new(),
+            returns,
             ready: VecDeque::new(),
             closing,
             writer,
@@ -362,8 +455,8 @@ impl Session {
                 Ready::Ended => return Err(SessionError::CoreLost),
                 Ready::Nothing => {}
             }
-            if let Some((message, room)) = self.pending.take() {
-                if let Some(event) = self.on_message(message, room)? {
+            if let Some(taken) = self.pending.take() {
+                if let Some(event) = self.on_message(taken)? {
                     return Ok(event);
                 }
                 continue;
@@ -425,6 +518,10 @@ impl Session {
     fn note_said(&mut self) {
         let (dead, reached, ended) = {
             let mut units = self.outbox.units();
+            for (number, seen) in &units.seen {
+                self.receiver.holds(*number, seen.since, seen.last);
+            }
+            self.receiver.taken(&units.taken);
             (
                 std::mem::take(&mut units.dead),
                 std::mem::take(&mut units.reached),
@@ -440,16 +537,15 @@ impl Session {
         }
     }
 
-    fn on_message(
-        &mut self,
-        message: CoreToPlugin,
-        room: mpsc::OwnedPermit<PluginToCore>,
-    ) -> Result<Option<Event>, SessionError> {
+    fn on_message(&mut self, taken: Taken) -> Result<Option<Event>, SessionError> {
         use core_to_plugin::Message;
-        let answer = |message| {
-            room.send(PluginToCore {
-                message: Some(message),
-            });
+        let Taken {
+            message,
+            file,
+            room,
+        } = taken;
+        let answer = |message: plugin_to_core::Message| {
+            room.send(message.into());
         };
         let Some(message) = message.message else {
             return Ok(None);
@@ -493,6 +589,24 @@ impl Session {
             Message::UnitRefused(ref refused) => {
                 self.outbox.units().answered(&refused.unit);
             }
+            Message::PoolOpened(opened) => {
+                let file = file.ok_or(SessionError::Broken("a pool without its memory"))?;
+                let pool = Opened::map(&opened, &file)?;
+                self.pools.insert(opened.pool, Arc::new(pool));
+                return Ok(None);
+            }
+            // Who still reads a slot of it holds the memory.
+            Message::PoolClosed(closed) => {
+                self.pools.remove(&closed.pool);
+                return Ok(None);
+            }
+            Message::StreamEvent(event) if let Some(slot) = event.slot => {
+                let pool = self.pools.get(&slot.pool);
+                let lent = pool
+                    .and_then(|pool| pool.lend(&slot, &self.returns))
+                    .ok_or(SessionError::Broken("a slot that no pool has"))?;
+                return Ok(Some(Event::Lent(event, lent)));
+            }
             _ => {}
         }
         Ok(Some(Event::Message(message)))
@@ -515,30 +629,51 @@ impl Session {
         units
             .numbers
             .insert(unit, registered.device_numbers.clone());
+        units.keep_present();
         drop(units);
-        for (device, number) in offer.devices.iter().zip(&registered.device_numbers) {
+        let numbered = || offer.devices.iter().zip(&registered.device_numbers);
+        for (device, number) in numbered() {
             let kind = device.kind.as_ref().map(|kind| kind.name.as_str());
             let package = kind
                 .and_then(|kind| self.packages.get(kind))
                 .ok_or(SessionError::Broken("a kind that the plugin does not know"))?;
             self.receiver
                 .add(*number, &device.name, Arc::clone(package), registered.epoch);
+            let on = numbered().find(|(other, _)| other.name == device.seen_on);
+            if let Some((_, on)) = on {
+                self.receiver.seen_on(*number, *on);
+            }
         }
         Ok(())
     }
 }
 
-type Taken = (CoreToPlugin, mpsc::OwnedPermit<PluginToCore>);
+#[derive(Debug)]
+struct Taken {
+    message: CoreToPlugin,
+    /// What came with it, where the contract says that something does.
+    file: Option<OwnedFd>,
+    room: mpsc::OwnedPermit<Outgoing>,
+}
 
 /// Room for the answer first, so that a call dropped here has not taken a message.
 async fn take(
-    queue: &mpsc::Sender<PluginToCore>,
+    queue: &mpsc::Sender<Outgoing>,
     incoming: &mut Incoming<CoreToPlugin>,
 ) -> Result<Taken, SessionError> {
     let room = queue.clone().reserve_owned().await;
     let room = room.map_err(|_| SessionError::CoreLost)?;
     let message = incoming.receive().await?.ok_or(SessionError::CoreLost)?;
-    Ok((message, room))
+    let has_file = matches!(
+        message.message,
+        Some(core_to_plugin::Message::PoolOpened(_))
+    );
+    let file = if has_file { incoming.claim() } else { None };
+    Ok(Taken {
+        message,
+        file,
+        room,
+    })
 }
 
 fn lost_after(welcome: &Welcome) -> Duration {
@@ -565,7 +700,8 @@ async fn greet(
 /// Writes the queue until it is closed or the core is lost. Who waits for room then hears of it.
 async fn write(
     mut sender: Sender<PluginToCore>,
-    mut queue: mpsc::Receiver<PluginToCore>,
+    mut queue: mpsc::Receiver<Outgoing>,
+    mut returned: mpsc::UnboundedReceiver<ReturnSlot>,
     mut closing: oneshot::Receiver<()>,
     lost_after: Duration,
 ) {
@@ -577,12 +713,30 @@ async fn write(
                 queue.close();
                 closed = true;
             }
+            // The session holds the other end for as long as it lives.
+            Some(slot) = returned.recv() => {
+                let message = Outgoing::from(plugin_to_core::Message::ReturnSlot(slot));
+                if !send(&mut sender, &message, lost_after).await {
+                    return;
+                }
+            }
             message = queue.recv() => {
                 let Some(message) = message else { return };
-                if !matches!(timeout(lost_after, sender.send(&message)).await, Ok(Ok(()))) {
+                if !send(&mut sender, &message, lost_after).await {
                     return;
                 }
             }
         }
     }
+}
+
+/// Says whether it was sent in time.
+async fn send(sender: &mut Sender<PluginToCore>, outgoing: &Outgoing, within: Duration) -> bool {
+    let sent = timeout(within, async {
+        match &outgoing.file {
+            Some(file) => sender.send_with(&outgoing.message, file.as_fd()).await,
+            None => sender.send(&outgoing.message).await,
+        }
+    });
+    matches!(sent.await, Ok(Ok(())))
 }
