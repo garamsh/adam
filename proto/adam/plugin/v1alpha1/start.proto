@@ -36,6 +36,8 @@ message StartInfo {
     BrainSettings brain = 4;
     // For a connection.
     ConnectionSettings connection = 5;
+    // For a checker.
+    CheckerSettings checker = 7;
   }
   // Box.secrets of its box: names, hosts and placeholders, no value.
   repeated adam.core.v1alpha1.Secret secrets = 6;
@@ -110,4 +112,11 @@ message TaskLimits {
 message ConnectionSettings {
   // Kinds that the spec allows beside the common ones.
   repeated adam.core.v1alpha1.KindVersion more_kinds = 1;
+}
+
+// What the spec says for a checker. What it judges by is in StartInfo.settings.
+message CheckerSettings {
+  // The packages of the kinds that the spec brings beside the common ones, each a serialized
+  // FileDescriptorSet (adam.kind.v1alpha1), so that it can read the arguments of their actions.
+  repeated bytes more_kinds = 1;
 }

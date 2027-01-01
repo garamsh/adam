@@ -96,7 +96,10 @@ The body's spec says which connection's devices go to which brain, by its name o
 
 - **No way around.** A plugin's box holds only [what the launcher put there](boxes.md#what-a-plugins-box-holds). It has no network and no path to another plugin. A brain names only a device; the core sends the action to the checker first. A checker sees the exact bytes of the content and answers with a verdict: allow, deny or ask. It cannot change them, and the core forwards the content it held. Only the host above the body changes routes, never a brain or a plugin.
 - **A checker covers a unit, unless the spec names single devices.** One computer has many hands: a rule on its pointer alone is passed by typing a command. What must hold whatever the hand is belongs at the box's [door](boxes.md), whose gateway gives no write token without a yes. A phone or a robot has no door.
-- **No answer in time, or a dead checker, is a refusal.** Several run at once where the spec allows, and `deny` wins over `ask`, which wins over `allow`.
+- **No answer in time, or a dead checker, is a refusal.** Several run at once where the spec allows, and `deny` wins over `ask`, which wins over `allow`. The time is 2 s, and no longer than the action may start.
+- **An action that waits for a verdict is in the core's memory and nowhere else.** When every checker allows it, the core looks at it once more, writes the intent and sends it. So a core that dies has not sent it, and a halt or a new epoch that came meanwhile counts. Actions of one device keep their order.
+- **The brain is told which of two it is**: denied, with the checker's words, so that it does not send the same again; or that there was no verdict, so that it tries again. While a checker is not there, the devices it stands before are not reachable.
+- **Each check is whole in itself**, that of a piece too: a checker that was started anew judges the next piece of an output without having seen it open.
 - **A checker refuses what it does not know**: an unknown field in an action, or a [version](devices.md#kinds) of the kind that it does not know.
 
 Two checkers ship with Adam: **rules** (allow, deny or ask by device, action type, argument pattern and taint, compiled at start) and **approval** (asks a person).
@@ -213,6 +216,7 @@ A person at the computer [takes precedence](computers.md#a-person-at-the-compute
 - [ADR 0018](adr/0018-an-action-that-is-not-safe-to-repeat-is-written-down-before-it-is-sent.md): which actions have an intent, what the envelope of a record says, and why the core asks before it writes `uncertain`.
 - [ADR 0021](adr/0021-an-output-that-flows-is-one-action-that-takes-pieces.md): an output that flows, its limit, its cut-off and its position.
 - [ADR 0005](adr/0005-a-checker-stands-on-a-route-and-no-check-is-required-of-every-action.md): content and envelope, routes, checkers, approval, and what stays in the core.
+- [ADR 0027](adr/0027-the-core-keeps-an-action-in-memory-until-its-checkers-have-answered-and-each-check-is-whole-in-itself.md): where an action is while a checker looks at it, what the brain hears, and what a check holds.
 - [ADR 0013](adr/0013-no-approval-stands-by-default-also-for-lasting-actions.md): no approval stands by default.
 - [ADR 0003](adr/0003-one-brain-holds-a-device.md): holding, and the heartbeat of a connection.
 - [ADR 0006](adr/0006-devices-register-by-kind-a-connection-translates-and-numbers-live-for-one-run.md): the run id.

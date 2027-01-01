@@ -21,12 +21,13 @@ pub(super) fn may_send(role: Role, message: &Message) -> bool {
         | Message::StateWrite(_)
         | Message::BrainReport(_)
         | Message::ModelUseReport(_) => role == Role::Brain,
+        Message::Verdict(_) => role == Role::Checker,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use adam_contract::plugin::v1alpha1::{BrainReport, Pong, UnitReach};
+    use adam_contract::plugin::v1alpha1::{BrainReport, Pong, UnitReach, Verdict};
 
     use super::*;
 
@@ -42,5 +43,19 @@ mod tests {
         assert!(!may_send(Role::Brain, &connection));
         assert!(may_send(Role::Brain, &every));
         assert!(may_send(Role::Connection, &every));
+        assert!(may_send(Role::Checker, &every));
+    }
+
+    #[test]
+    fn only_a_checker_gives_a_verdict() {
+        let verdict = Message::Verdict(Verdict::default());
+
+        assert!(may_send(Role::Checker, &verdict));
+        assert!(!may_send(Role::Brain, &verdict));
+        assert!(!may_send(Role::Connection, &verdict));
+        assert!(!may_send(
+            Role::Checker,
+            &Message::UnitReach(UnitReach::default())
+        ));
     }
 }
