@@ -3,7 +3,9 @@ package tools
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -52,6 +54,8 @@ const (
 type call struct {
 	cancel context.CancelCauseFunc
 	end    *corev1alpha1.End
+	// over is closed when the call has ended.
+	over chan struct{}
 	// forgotten says that the core let go of the key while the call ran. It goes when it ends.
 	forgotten bool
 }
@@ -287,9 +291,10 @@ func (c *connection) act(ctx context.Context, action *receive.Action) {
 		return
 	}
 	calling, cancel := context.WithCancelCause(ctx)
-	kept := &call{cancel: cancel}
+	kept := &call{cancel: cancel, over: make(chan struct{})}
 	c.sendings[key] = kept
 	c.calls.Go(func() {
+		defer close(kept.over)
 		defer cancel(nil)
 		end := c.service.Call(calling, asked)
 		c.mu.Lock()
@@ -368,6 +373,8 @@ func (c *connection) message(ctx context.Context, message *pluginv1alpha1.CoreTo
 		kept.cancel(cause)
 	case *pluginv1alpha1.CoreToPlugin_ForgetActions:
 		c.forget(m.ForgetActions)
+	case *pluginv1alpha1.CoreToPlugin_EraseActions:
+		c.erase(m.EraseActions)
 	}
 }
 
@@ -405,4 +412,27 @@ func (c *connection) forget(forget *pluginv1alpha1.ForgetActions) {
 	c.tell("", &pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_ActionsForgotten{
 		ActionsForgotten: &pluginv1alpha1.ActionsForgotten{Unit: forget.GetUnit(), RepeatKeys: forget.GetRepeatKeys()},
 	}})
+}
+
+// erase breaks off the calls of a conversation that was forgotten, and once they have ended lets go of
+// all that was kept of it. Until then a halt names them. c.mu is held.
+func (c *connection) erase(erase *pluginv1alpha1.EraseActions) {
+	var running []*call
+	for key, kept := range c.sendings {
+		if kept.end == nil && strings.HasPrefix(key.key, erase.GetKeyPrefix()) {
+			kept.cancel(ErrCancelled)
+			running = append(running, kept)
+		}
+	}
+	c.calls.Go(func() {
+		for _, kept := range running {
+			<-kept.over
+		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		maps.DeleteFunc(c.sendings, func(key sending, _ *call) bool { return strings.HasPrefix(key.key, erase.GetKeyPrefix()) })
+		c.tell("", &pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_ActionsErased{
+			ActionsErased: &pluginv1alpha1.ActionsErased{Unit: erase.GetUnit(), KeyPrefix: erase.GetKeyPrefix()},
+		}})
+	})
 }

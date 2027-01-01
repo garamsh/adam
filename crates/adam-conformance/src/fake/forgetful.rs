@@ -1,8 +1,8 @@
 //! What a connection answers that keeps nothing on a disk.
 
 use adam_contract::plugin::v1alpha1::{
-    ActionReport, ActionsForgotten, OpenAnswer, Unknown, action_report::Report, core_to_plugin,
-    open_answer::Answer, plugin_to_core,
+    ActionReport, ActionsErased, ActionsForgotten, OpenAnswer, Unknown, action_report::Report,
+    core_to_plugin, open_answer::Answer, plugin_to_core,
 };
 use adam_sdk::session::{Outbox, SessionError};
 
@@ -27,6 +27,13 @@ pub async fn answer(out: &Outbox, message: core_to_plugin::Message) -> Result<()
                     repeat_keys: forget.repeat_keys,
                 },
             ))
+            .await
+        }
+        core_to_plugin::Message::EraseActions(erase) => {
+            out.send(plugin_to_core::Message::ActionsErased(ActionsErased {
+                unit: erase.unit,
+                key_prefix: erase.key_prefix,
+            }))
             .await
         }
         _ => Ok(()),

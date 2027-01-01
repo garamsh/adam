@@ -111,6 +111,23 @@
     {"do": "forget", "want": "nothing"},
     {"do": "act", "want": "taken"}
   ]},
+  {"name": "its conversation is forgotten", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "to": 1, "angles": [1], "want": "taken"},
+    {"do": "erase another", "want": "nothing"},
+    {"do": "erase", "want": "sender gone"},
+    {"do": "piece", "position": 1, "to": 2, "angles": [2], "want": "nothing"}
+  ]},
+  {"name": "its conversation is forgotten after the last piece", "steps": [
+    {"do": "act", "want": "taken"},
+    {"do": "piece", "to": 1, "angles": [1], "last": true, "want": "taken"},
+    {"do": "erase", "want": "sender gone"}
+  ]},
+  {"name": "cut off before it comes, and its conversation is forgotten", "steps": [
+    {"do": "cut off", "want": "nothing"},
+    {"do": "erase", "want": "nothing"},
+    {"do": "act", "want": "taken"}
+  ]},
   {"name": "cut off before it comes, which is wrong by itself", "steps": [
     {"do": "cut off", "want": "nothing"},
     {"do": "act", "step": 0, "want": "invalid at 0"}

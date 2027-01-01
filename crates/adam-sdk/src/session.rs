@@ -485,6 +485,11 @@ impl Session {
                 self.receiver.cancelled(&cancel.repeat_key, cancel.sending);
             }
             Message::ForgetActions(ref forget) => self.receiver.forget(&forget.repeat_keys),
+            Message::EraseActions(ref erase) => {
+                self.note_said();
+                let cut = self.receiver.erase(&erase.key_prefix);
+                return Ok(self.after(cut, Event::Message(message)));
+            }
             Message::UnitRegistered(ref registered) => self.on_registered(registered)?,
             Message::UnitTakenOut(ref taken) => {
                 let numbers = self.outbox.units().numbers.remove(&taken.unit);

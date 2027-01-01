@@ -3817,11 +3817,11 @@ func (x *ActionsForgotten) GetRepeatKeys() []string {
 }
 
 // Core, when the conversation that these actions belong to is forgotten (BodyService.Forget). The
-// connection ends at once what still runs under such a key, as a halt would and without giving it time
-// to end, and deletes all that it kept of these actions, their outputs among it, also of those that it
-// was told to forget before. From then on no sending under such a key starts. It reports no end. What
-// commands made in the computer stays. The core keeps this on its disk and sends it again each time the
-// unit is reached, until it is answered.
+// connection ends what still runs under such a key, as a halt does but at once and without giving it
+// time to end, and deletes all that it kept of these actions, their outputs among it, also of those
+// that it was told to forget before. From then on no sending under such a key starts. An end that it
+// still reports counts for nothing. What commands made in the computer stays. The core keeps this on
+// its disk and sends it again each time the unit is reached, until it is answered.
 type EraseActions struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The unit. Sent only while it is reached.
