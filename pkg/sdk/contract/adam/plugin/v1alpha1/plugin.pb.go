@@ -58,7 +58,8 @@
 // BodyService.Attach carries those of the main socket and BodyService.AttachHalts those of the halt
 // socket, each message of a socket as one of the call. "Ended" then means that both calls end.
 //
-// Unknown fields. Refused in ActionContent.arguments and Piece.data, ignored everywhere else. A side sends what a
+// Unknown fields. Refused in ActionContent.arguments and Piece.data, by a checker in ActionContent too,
+// and ignored everywhere else. A side sends what a
 // later release added only when the other named its feature (Hello.features, Welcome.features).
 
 package pluginv1alpha1
@@ -5226,7 +5227,8 @@ func (x *OutputReached) GetPosition() uint64 {
 }
 
 // Brain: stop this action. The end comes as for every action. One that still waits for a checker is
-// dropped, and answered by an ActionState that says that it was not started. For an action with an end, and for one that was not started, nothing happens.
+// dropped, and answered by an ActionState that says that it was not started. For an action with an end,
+// and for one that was not started, nothing happens.
 // Allowed too for a key of which a LateAnswer said that it runs. Allowed while the body is halted.
 // The core carries it on (CancelSending). The brain sends it again after its own start or the core's,
 // when an action of work that was stopped still runs, since it may have died before it sent the

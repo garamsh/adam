@@ -347,7 +347,7 @@ impl Receiver {
         if action.rule.needs_observation && content.observation == 0 {
             return Err(invalid("the action names no observation"));
         }
-        check_kind_message(&device.package, &action.arguments, &content.arguments)
+        read_kind_message(&device.package, &action.arguments, &content.arguments)
             .map_err(|problem| invalid(&problem))?;
         let output = action.piece.as_ref().map(|piece| Output {
             device_number: envelope.device_number,
@@ -390,7 +390,7 @@ impl Output {
             return Err("more was sent than the connection may have to apply".to_owned());
         }
         if piece.next_position > piece.position {
-            check_kind_message(&self.package, &self.piece, &piece.data)?;
+            read_kind_message(&self.package, &self.piece, &piece.data)?;
         } else if !piece.last || piece.next_position < piece.position || !piece.data.is_empty() {
             return Err("the piece ends where it begins".to_owned());
         }
@@ -436,12 +436,12 @@ fn invalid(message: &str) -> Report {
     ended(Outcome::Failed, EndReason::Invalid, message)
 }
 
-/// Looks at a message of the kind as it came: its form, its unknown parts and its limits.
-fn check_kind_message(
+/// Reads a message of the kind as it came, when its form, its parts and its limits are as the kind says.
+pub(crate) fn read_kind_message(
     package: &Package,
     descriptor: &MessageDescriptor,
     bytes: &Bytes,
-) -> Result<(), String> {
+) -> Result<DynamicMessage, String> {
     scan(package, descriptor, bytes)?;
     let message = DynamicMessage::decode(descriptor.clone(), bytes.clone())
         .map_err(|_| "the kind's message cannot be read")?;
@@ -450,7 +450,8 @@ fn check_kind_message(
             "the kind's message holds what the kind does not know: {part}"
         ));
     }
-    check_message(package, &message)
+    check_message(package, &message)?;
+    Ok(message)
 }
 
 fn check_message(package: &Package, message: &DynamicMessage) -> Result<(), String> {

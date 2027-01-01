@@ -29,6 +29,11 @@ const BRAIN: Case = Case {
     settings: &[],
     fake: &["plugin", "brain"],
 };
+const CHECKER: Case = Case {
+    suite: "checker",
+    settings: &[],
+    fake: &["plugin", "checker"],
+};
 const SPEAKER: Case = Case {
     suite: "speaker",
     settings: &["--setting", "heard={folder}/heard"],
@@ -277,6 +282,53 @@ fn the_tools_suite_notices_a_broken_server_by_one_call() -> std::io::Result<()> 
     let output = COMMAND.run(&["--call", "echo {}"], None)?;
     assert_eq!(output.status.code(), Some(2));
     Ok(())
+}
+
+#[test]
+fn the_fake_checker_passes_its_suite() {
+    CHECKER.passes();
+}
+
+#[test]
+fn the_checker_suite_notices_a_broken_checker() {
+    for (fault, check) in [
+        (
+            "allows-unknown",
+            "a kind in a version that it does not know is denied",
+        ),
+        (
+            "allows-unknown",
+            "an action that the kind does not have is denied",
+        ),
+        (
+            "allows-unknown",
+            "an unknown field in the arguments is denied",
+        ),
+        (
+            "allows-unknown",
+            "an unknown field in the content is denied",
+        ),
+        (
+            "allows-unseen-pieces",
+            "an unknown field in a piece is denied",
+        ),
+        (
+            "says-nothing-of-pieces",
+            "a piece is judged without the one before",
+        ),
+        (
+            "answers-twice",
+            "each check gets one verdict, within its time",
+        ),
+        (
+            "answers-late",
+            "each check gets one verdict, within its time",
+        ),
+        ("gives-no-reason", "a denial has a reason of at most 1 KiB"),
+        ("ignores-halt", "a checker answers a halt and goes on"),
+    ] {
+        CHECKER.notices(fault, check);
+    }
 }
 
 #[test]
