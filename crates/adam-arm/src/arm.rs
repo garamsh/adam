@@ -71,6 +71,8 @@ pub struct Arm {
     /// When it ran out of what it was told to do.
     fresh_ns: i64,
     told: Vec<Told>,
+    /// Where it became safe, until this is asked for.
+    rested: Option<State>,
 }
 
 fn joint(name: &str, unit: Unit, range: [f64; 2], max_speed: f64, rest: Option<f64>) -> Joint {
@@ -132,6 +134,7 @@ impl Arm {
             now_ns,
             fresh_ns: now_ns,
             told: Vec::new(),
+            rested: None,
         }
     }
 
@@ -156,6 +159,11 @@ impl Arm {
     /// What is to be told of its moves since this was asked last.
     pub fn told(&mut self) -> Vec<Told> {
         std::mem::take(&mut self.told)
+    }
+
+    /// The safe state that it came to since this was asked last. It may be enabled again by now.
+    pub fn rested(&mut self) -> Option<State> {
+        self.rested.take()
     }
 
     /// Lets it move, and says whether it may.
@@ -372,6 +380,7 @@ impl Arm {
         }
         if there {
             self.phase = Phase::Safe;
+            self.rested = Some(self.state());
         }
     }
 }
