@@ -79,6 +79,7 @@ ADRs:
 - [0025](adr/0025-forgetting-a-conversation-begins-with-one-write-and-ends-when-nothing-of-it-is-on-a-disk.md): forgetting a conversation begins with one write and ends when nothing of it is on a disk.
 - [0026](adr/0026-a-picture-stays-in-shared-memory-and-is-lent-to-one-reader-at-a-time-by-the-core.md): a picture stays in shared memory and is lent by the core, one at a time to each reader.
 - [0027](adr/0027-the-core-keeps-an-action-in-memory-until-its-checkers-have-answered-and-each-check-is-whole-in-itself.md): the core keeps an action in memory until its checkers have answered, and each check is whole in itself.
+- [0028](adr/0028-which-names-are-betas-in-v0-1-0-and-what-in-them-is-not-promised.md): which names are betas in v0.1.0, and what in them is not promised.
 
 Evidence, the reports the design rests on. They record what was known on their date and are not kept current:
 

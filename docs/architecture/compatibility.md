@@ -64,6 +64,8 @@ What this shape does badly: a brain must know a kind to use it. A brain made for
 
 - They are protobuf, with a breaking-change check in CI that blocks a break in beta and `v1` names, and for alpha names runs and reports without blocking.
 - A name carries its stage ([ADR 0014](adr/0014-a-contracts-name-carries-its-stage-and-the-target-called-v1-0-0-is-adam-v0-1-0.md)). A new contract, capability or kind begins as `v1alpha1`, becomes `v1beta1` in the target release (Adam v0.1.0, MICA v0.5.0; a part that Adam v0.1.0 does not build, in the release that builds it) and `v1` in 1.0.0. MICA's session is `session/v1alpha1` while it is built and `session/v1beta1` in MICA v0.5.0. The packages of the Driver, Computer, Body and Plugin contracts and the common kinds are named the same way.
+- **The names of v0.1.0** ([ADR 0028](adr/0028-which-names-are-betas-in-v0-1-0-and-what-in-them-is-not-promised.md)). `v1beta1` are the packages `body`, `plugin`, `core`, `kind` and `launcher`, and the kinds `text`, `command` and `files`. `v1alpha1` are the kinds `tools`, `speaker`, `microphone`, `monitor`, `pointer` and `keyboard`, and the packages `checker` and `pool`, which are the parts of the Plugin contract that are not promised yet.
+- **A field of a beta that holds a message of an alpha package is as little promised as that message.** The breaking-change check lets such a field change its type and nothing else. What is not promised and has no package of its own says so where it is defined.
 - An unknown field is ignored in an observation and refused in an action, by checkers and receivers alike.
 - A kind of device has a major and a minor version; a registration states the exact one, and a route whose checker does not know it refuses.
 - **A rule of a kind that a reader does not know is refused**, unlike a field of an observation: [the whole package is](devices.md#kinds). So a kind that uses a new rule does not attach to a release from before the rule, and says why.
@@ -113,6 +115,7 @@ The rule of two production implementations before a stable v1 ([interfaces.md](.
 - [ADR 0006](adr/0006-devices-register-by-kind-a-connection-translates-and-numbers-live-for-one-run.md) and [ADR 0011](adr/0011-a-device-kind-is-a-package-with-a-suite-proven-on-two-devices.md): connections and kinds.
 - [ADR 0014](adr/0014-a-contracts-name-carries-its-stage-and-the-target-called-v1-0-0-is-adam-v0-1-0.md): the stages in names and what each promises.
 - [ADR 0016](adr/0016-the-contracts-settle-only-after-an-llm-a-realtime-voice-api-and-a-simulated-arm-attach.md): what attaches before the contracts settle.
+- [ADR 0028](adr/0028-which-names-are-betas-in-v0-1-0-and-what-in-them-is-not-promised.md): which names are betas in v0.1.0, and why checkers and pools are alphas beside them.
 - [ADR 0010](adr/0010-adam-trains-nothing-and-v1-covers-a-pc-agent.md): what is left for later without a contract change.
 
 ## Open questions
