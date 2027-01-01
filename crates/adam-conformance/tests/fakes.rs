@@ -39,6 +39,24 @@ const MICROPHONE: Case = Case {
     settings: &["--setting", "sound={folder}/sound"],
     fake: &["plugin", "microphone"],
 };
+const MONITOR: Case = Case {
+    suite: "monitor",
+    settings: &[
+        "--setting",
+        "came={folder}/came",
+        "--setting",
+        "happens={folder}/happens",
+    ],
+    fake: &["plugin", "screen"],
+};
+const POINTER: Case = Case {
+    suite: "pointer",
+    ..MONITOR
+};
+const KEYBOARD: Case = Case {
+    suite: "keyboard",
+    ..MONITOR
+};
 const CORE: Case = Case {
     suite: "core",
     settings: &[],
@@ -343,6 +361,103 @@ fn the_microphone_suite_notices_a_broken_microphone() {
         ),
     ] {
         MICROPHONE.notices(fault, check);
+    }
+}
+
+#[test]
+fn the_fake_screen_passes_the_suites_of_its_kinds() {
+    for case in [MONITOR, POINTER, KEYBOARD] {
+        case.passes();
+    }
+}
+
+#[test]
+fn the_suites_of_a_screen_notice_a_broken_one() {
+    for (case, fault, check) in [
+        (
+            MONITOR,
+            "draws-over-what-is-read",
+            "a picture that is read is not drawn over",
+        ),
+        (
+            MONITOR,
+            "forgets-the-newest-picture",
+            "while no slot is free it leaves pictures out, and then shows the newest",
+        ),
+        (
+            MONITOR,
+            "clicks-by-an-old-picture",
+            "a new size comes with a new generation",
+        ),
+        (
+            MONITOR,
+            "ignores-a-person",
+            "the generation goes up when a person comes and when the person goes",
+        ),
+        (
+            MONITOR,
+            "stops-pictures-at-a-halt",
+            "a halt does not stop the pictures",
+        ),
+        (
+            POINTER,
+            "clicks-beyond-the-picture",
+            "a position outside the picture is refused",
+        ),
+        (
+            POINTER,
+            "clicks-by-an-old-picture",
+            "a click from before a new size is refused",
+        ),
+        (
+            POINTER,
+            "clicks-by-an-old-picture",
+            "a click from before a person is refused",
+        ),
+        (
+            POINTER,
+            "ignores-what-changed",
+            "a click on a part that has changed is refused",
+        ),
+        (
+            POINTER,
+            "takes-any-button",
+            "a button that it does not have is refused",
+        ),
+        (
+            POINTER,
+            "ignores-a-person",
+            "a person who comes has it alone",
+        ),
+        (POINTER, "holds-on-at-a-halt", "a halt lets every button go"),
+        (
+            POINTER,
+            "holds-on-at-a-halt",
+            "every button goes up when the core is gone",
+        ),
+        (
+            KEYBOARD,
+            "clicks-by-an-old-picture",
+            "a text from before a new size is refused when it names its picture",
+        ),
+        (
+            KEYBOARD,
+            "takes-any-text",
+            "a text that is too long is refused",
+        ),
+        (
+            KEYBOARD,
+            "types-on-after-a-cancel",
+            "a cancel stops a text where it is",
+        ),
+        (
+            KEYBOARD,
+            "says-all-was-entered",
+            "a halt stops a text where it is",
+        ),
+        (KEYBOARD, "holds-on-at-a-halt", "a halt lets every key go"),
+    ] {
+        case.notices(fault, check);
     }
 }
 

@@ -42,6 +42,10 @@ pub fn checks() -> Vec<Check> {
             "a brain that speaks loses its seat to another one",
             loses_its_seat,
         ),
+        Check::new(
+            "a brain reads a picture, clicks in it and sees what changed",
+            sees_and_clicks,
+        ),
     ]
 }
 
@@ -116,11 +120,18 @@ impl Whole {
                     Some(("heard", &self.folder.path().join("heard"))),
                 )?,
                 plugin("desk", "computer", connection(), Some(("folder", &work)))?,
+                plugin(
+                    "screen",
+                    "screen",
+                    connection(),
+                    Some(("came", &self.folder.path().join("came"))),
+                )?,
             ],
             seats: vec![seat("fast", fast), seat("deep", deep)],
             routes: vec![
                 route("mouth", "fast"),
                 route("desk", "deep"),
+                route("screen", "deep"),
                 route("host", "deep"),
             ],
             ..Spec::default()
@@ -274,4 +285,29 @@ async fn loses_its_seat(subject: Subject) -> Outcome {
     )?;
     whole.plays(TWO).await?;
     whole.works(ONE).await
+}
+
+/// The fake brain reads in the shared memory of the fake screen, and the core between them passes no pixel
+/// on.
+async fn sees_and_clicks(subject: Subject) -> Outcome {
+    let mut whole = Whole::new(subject, [ONE, ONE]).await?;
+    for _ in 0..3 {
+        whole.says(ONE, "click 30 40").await?;
+        let text = whole
+            .event("what the brain says", |data| match data {
+                Data::Said(said) => said.say.map(|say| say.text),
+                _ => None,
+            })
+            .await?;
+        let colors = text
+            .strip_prefix("done\nit was ")
+            .and_then(|text| text.split_once(" and is "));
+        ensure(
+            colors.is_some_and(|(before, now)| before != now),
+            format!("the brain says: {text}"),
+        )?;
+    }
+    let came = std::fs::read_to_string(whole.folder.path().join("came"))?;
+    let click = "down 272 at 30 40\nup 272 at 30 40\n";
+    ensure(came == click.repeat(3), format!("it came in as:\n{came}"))
 }

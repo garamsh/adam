@@ -19,16 +19,20 @@ pub mod command;
 pub mod connection;
 pub mod core;
 pub mod files;
+pub mod keyboard;
 pub mod launcher;
 pub mod mail;
 pub mod microphone;
 pub mod model;
+pub mod monitor;
 pub mod outputs;
 pub mod pending;
 pub mod place;
+pub mod pointer;
 pub mod pools;
 pub mod probe;
 pub mod rules;
+pub mod screen;
 pub mod seats;
 pub mod speaker;
 pub mod tools;
@@ -157,8 +161,11 @@ pub fn named(name: &str) -> Option<Vec<Check>> {
         "command" => Some(command::checks()),
         "core" => Some(core::checks().into_iter().chain(rules::checks()).collect()),
         "files" => Some(files::checks()),
+        "keyboard" => Some(keyboard::checks()),
         "launcher" => Some(launcher::checks()),
         "microphone" => Some(microphone::checks()),
+        "monitor" => Some(monitor::checks()),
+        "pointer" => Some(pointer::checks()),
         "speaker" => Some(speaker::checks()),
         "tools" => Some(tools::checks()),
         _ => None,

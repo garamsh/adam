@@ -39,7 +39,8 @@ fn act<T: Trace>(trace: T, bench: &Bench, played: &Played, device: &Device, name
     act
 }
 
-fn change(act: &mut Act, how: impl FnOnce(&mut ActionContent)) {
+/// Changes what an action says.
+pub fn change(act: &mut Act, how: impl FnOnce(&mut ActionContent)) {
     let mut content = ActionContent::decode(act.content.clone()).unwrap_or_default();
     how(&mut content);
     act.content = content.encode_to_vec().into();
