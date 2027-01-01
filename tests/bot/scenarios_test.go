@@ -293,6 +293,24 @@ func TestOneBot_ACallerReadsWhyAnInputGotNoAnswer(t *testing.T) {
 	assert.Equal(t, textv1alpha1.Cause_CAUSE_UNSPECIFIED, say.GetCause())
 }
 
+func TestOneBot_AForgottenConversationIsInNoFileAndTheNextKnowsNothingOfIt(t *testing.T) {
+	b := scenario(t, nil)
+	b.adam("say", name, "run echo marigold | tee note")
+	assert.Equal(t, "done", b.said(1))
+	b.adam("say", name, "run trap '' TERM; echo marigold > began; while echo marigold; do sleep 0.05; done")
+	b.wait("the command runs", func() bool { return b.file("began") != "" })
+	require.NotEmpty(t, b.holding("marigold"))
+
+	assert.Equal(t, "demo has forgotten the conversation\n", b.adam("forget", name))
+
+	assert.Empty(t, b.holding("marigold"))
+	b.adam("say", name, "run echo next > next")
+	assert.Equal(t, "done", b.said(1))
+	assert.Equal(t, "next\n", b.file("next"))
+	assert.NotContains(t, *b.asked.last.Load(), "marigold")
+	assert.Equal(t, "marigold\n", b.file("note"), "the computer's files stay")
+}
+
 func TestOneBot_AToolOfAToolServerIsCalled(t *testing.T) {
 	b := scenario(t, nil)
 	b.registered("web")

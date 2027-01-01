@@ -3,7 +3,9 @@
 package bot_test
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -45,6 +47,25 @@ func refusing(model string, refusals <-chan refusal) http.Handler {
 			}
 		}
 		pass.ServeHTTP(w, r)
+	})
+}
+
+// asked keeps the body of the last request for an answer that went through a handler.
+type asked struct{ last atomic.Pointer[string] }
+
+func (a *asked) of(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/messages" {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			text := string(body)
+			a.last.Store(&text)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 
