@@ -58,7 +58,8 @@
 // BodyService.Attach carries those of the main socket and BodyService.AttachHalts those of the halt
 // socket, each message of a socket as one of the call. "Ended" then means that both calls end.
 //
-// Unknown fields. Refused in ActionContent.arguments and Piece.data, ignored everywhere else. A side sends what a
+// Unknown fields. Refused in ActionContent.arguments and Piece.data, by a checker in ActionContent too,
+// and ignored everywhere else. A side sends what a
 // later release added only when the other named its feature (Hello.features, Welcome.features).
 
 package pluginv1alpha1

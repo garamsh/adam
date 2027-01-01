@@ -1,3 +1,6 @@
+// Says to clippy that the helpers here are test code too.
+#![cfg(test)]
+
 //! What the rules say of an action, and which rules they do not take.
 
 use adam_contract::command::v1alpha1::Start;

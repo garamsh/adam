@@ -49,10 +49,8 @@ pub async fn run(mut session: Session, info: &StartInfo, faults: &Faults) -> Res
                 }
                 out.send(plugin_to_core::Message::Verdict(verdict)).await?;
             }
-            Event::Halt { epoch } | Event::Release { epoch, .. } => {
-                if !faults.has("ignores-halt") {
-                    session.halt_done(epoch).await?;
-                }
+            Event::Halt { epoch } | Event::Release { epoch, .. } if !faults.has("ignores-halt") => {
+                session.halt_done(epoch).await?;
             }
             _ => {}
         }

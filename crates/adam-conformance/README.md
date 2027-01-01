@@ -12,6 +12,7 @@ The fakes of the contracts in `proto/`, as one program for every language and as
 | `fake core --dir <folder>` | the core alone. It looks for a launcher at `<folder>/launcher.sock` |
 | `fake launcher --dir <folder>` | the launcher alone. `--key <name>=<descriptor>` gives it a key |
 | `fake plugin brain` | does each line of a text as a step: `run`, `read`, `write`, `call`, `play`, `say`. With the setting `model_url` it asks a model there for them |
+| `fake plugin checker` | denies what the setting `deny` names, `<device> <action>`, asks about what `ask` names, and allows the rest |
 | `fake plugin computer` | `command` and `files` on the folder of the setting `folder` |
 | `fake plugin speaker` | plays `play` in real time, and writes what is heard to the file of the setting `heard` |
 | `fake plugin microphone` | hears the file of the setting `sound` once, from its registration on, and silence after it |
@@ -37,6 +38,7 @@ A `fake plugin` is started by a launcher, not by hand: name this program and tho
 | `suite core -- <program>` | a core. Its rules for single messages are in [cases/core.json](cases/README.md). It gets `--dir <body>` and finds the launcher at `launcher.sock` there. The suite is also a host that attaches devices |
 | `suite launcher -- <program>` | a launcher. It gets `--dir <body>`, and `--key` as above |
 | `suite brain -- <program>` | a brain that does the lines of a text in order; one that asks a model gets a [fake model](#the-fake-model-of-the-suite-brain) that answers so |
+| `suite checker -- <program>` | a checker, with settings by which it allows a `read` of `pc.files` and a `play` of `pc.speaker` |
 | `suite command -- <program>` | a connection with a device of the kind `command` |
 | `suite files -- <program>` | the same for `files` |
 | `suite speaker -- <program>` | the same for `speaker`. What is heard has to stand in `{folder}/heard`, one play after another, without the silence between |
