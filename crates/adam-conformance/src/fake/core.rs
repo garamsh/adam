@@ -93,6 +93,7 @@ pub const FAULTS: &[&str] = &[
     "attaches-anything",
     "believes-not-started",
     "cuts-late",
+    "drops-the-cause",
     "drops-the-lock",
     "expires-late",
     "forgets-intents",
@@ -444,6 +445,15 @@ impl Core {
 
     fn save(&self) -> Result<(), FakeError> {
         Ok(disk::save(&self.folder.join("core/state"), &self.disk)?)
+    }
+
+    /// The cause as the host sees it.
+    fn cause(&self, told: i32) -> i32 {
+        if self.faults.has("drops-the-cause") {
+            0
+        } else {
+            told
+        }
     }
 
     fn event(&self, source: &str, data: Data) -> Result<(), FakeError> {
@@ -1142,6 +1152,7 @@ impl Core {
                     brain: name.to_owned(),
                     activity: report.activity,
                     message: report.message,
+                    cause: self.cause(report.cause),
                 };
                 if report.no_work {
                     self.workless.insert(name.to_owned());
@@ -2057,7 +2068,8 @@ impl Core {
             receiver.add(device.number, HOST_TEXT, text, device.epoch);
             let end = match receiver.check(&act, self.now_ns()) {
                 Ok(action) => {
-                    let say = Say::decode(action.arguments).unwrap_or_default();
+                    let mut say = Say::decode(action.arguments).unwrap_or_default();
+                    say.cause = self.cause(say.cause);
                     self.event(
                         HOST_TEXT,
                         Data::Said(Said {

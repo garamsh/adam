@@ -27,9 +27,11 @@ type state struct {
 	Task *taskState `json:"task,omitempty"`
 	// Texts are due and have no end.
 	Texts []textState `json:"texts,omitempty"`
-	// ReportDue is the reason of a stop that has no report yet, and Reported the task it stopped.
-	ReportDue string     `json:"report_due,omitempty"`
-	Reported  *taskState `json:"reported,omitempty"`
+	// ReportDue is the reason of a stop that has no report yet, ReportCause its cause, and Reported the
+	// task it stopped.
+	ReportDue   string     `json:"report_due,omitempty"`
+	ReportCause Cause      `json:"report_cause,omitempty"`
+	Reported    *taskState `json:"reported,omitempty"`
 	// Running are the commands that the model was told are still running, by their keys.
 	Running map[string]runningCommand `json:"running,omitempty"`
 	// Unanswered are the numbers of the person's inputs that no text has answered.
@@ -120,9 +122,11 @@ type writeIntent struct {
 
 type textState struct {
 	// Record is the number of the record that made the text due. Its key is made from it.
-	Record  uint64   `json:"record"`
-	Text    string   `json:"text"`
-	Report  bool     `json:"report,omitempty"`
+	Record uint64 `json:"record"`
+	Text   string `json:"text"`
+	Report bool   `json:"report,omitempty"`
+	// Cause is why there is no answer, for a report.
+	Cause   Cause    `json:"cause,omitempty"`
 	Answers []uint64 `json:"answers,omitempty"`
 	// Walled says that a stop came after the text became due, so that it is not sent.
 	Walled bool `json:"walled,omitempty"`
@@ -185,6 +189,8 @@ type stopEntry struct {
 	Report bool `json:"report,omitempty"`
 	// Stuck says why the brain has given up and needs a person, when it has.
 	Stuck string `json:"stuck,omitempty"`
+	// Cause is what the model's API told of it, for a stop that one of its failures made.
+	Cause Cause `json:"cause,omitempty"`
 }
 
 type answerEntry struct {
@@ -305,7 +311,7 @@ func (s *state) apply(number uint64, r *record) {
 		s.Texts = append(s.Texts, text)
 		s.Unanswered = nil
 		if text.Report {
-			s.ReportDue, s.Reported = "", nil
+			s.ReportDue, s.ReportCause, s.Reported = "", CauseOther, nil
 		} else {
 			// An answer without a call ends its task.
 			s.Task = nil
@@ -370,7 +376,7 @@ func (s *state) applyStop(stop *stopEntry) {
 	}
 	s.say(Block{Text: "The task was stopped: " + stop.Reason + "."})
 	if stop.Report {
-		s.ReportDue, s.Reported = stop.Reason, s.Task
+		s.ReportDue, s.ReportCause, s.Reported = stop.Reason, stop.Cause, s.Task
 	}
 	s.Task = nil
 }

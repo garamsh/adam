@@ -121,11 +121,15 @@ func (s *service) send(message *pluginv1.PluginToCore) error {
 
 // report tells the host what the brain does, when that changed.
 func (s *service) report(activity corev1.BrainActivity, message string) error {
+	return s.tell(&pluginv1.BrainReport{Activity: activity, Message: message})
+}
+
+func (s *service) tell(report *pluginv1.BrainReport) error {
 	// A brain that gave up says so while its report of the stop is still due, and again after it.
-	noWork := activity == corev1.BrainActivity_BRAIN_ACTIVITY_STUCK && !s.busy()
-	if s.activity == activity && s.noWork == noWork {
+	report.NoWork = report.GetActivity() == corev1.BrainActivity_BRAIN_ACTIVITY_STUCK && !s.busy()
+	if s.activity == report.GetActivity() && s.noWork == report.GetNoWork() {
 		return nil
 	}
-	s.activity, s.noWork = activity, noWork
-	return s.send(&pluginv1.PluginToCore{Message: &pluginv1.PluginToCore_BrainReport{BrainReport: &pluginv1.BrainReport{Activity: activity, Message: message, NoWork: noWork}}})
+	s.activity, s.noWork = report.GetActivity(), report.GetNoWork()
+	return s.send(&pluginv1.PluginToCore{Message: &pluginv1.PluginToCore_BrainReport{BrainReport: report}})
 }

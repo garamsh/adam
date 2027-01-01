@@ -119,6 +119,8 @@ type saying struct {
 	key     string
 	text    string
 	purpose textv1.Purpose
+	cause   textv1.Cause
+	answers []uint64
 }
 
 type fakeAction struct {
@@ -159,7 +161,7 @@ func newWorld(t *testing.T) *world {
 }
 
 func device(t *testing.T, number uint64, name, kind string, values proto.Message) *corev1.Device {
-	d := &corev1.Device{Number: number, Name: name, Kind: &corev1.KindVersion{Name: "adam.garam.sh/" + kind + "/v1alpha1"}}
+	d := &corev1.Device{Number: number, Name: name, Kind: &corev1.KindVersion{Name: "adam.garam.sh/" + kind + "/v1alpha1", Minor: 1}}
 	if values != nil {
 		data, err := proto.Marshal(values)
 		require.NoError(t, err)
@@ -450,7 +452,7 @@ func (w *world) send(send *pluginv1.SendAction) {
 		require.NoError(w.t, proto.Unmarshal(content.GetArguments(), args))
 		name = "say " + args.GetText()
 		run = func(*fakeAction) *corev1.End {
-			w.said = append(w.said, saying{key: key, text: args.GetText(), purpose: args.GetPurpose()})
+			w.said = append(w.said, saying{key: key, text: args.GetText(), purpose: args.GetPurpose(), cause: args.GetCause(), answers: args.GetAnswers()})
 			return &corev1.End{Outcome: corev1.Outcome_OUTCOME_DONE}
 		}
 	case "call":

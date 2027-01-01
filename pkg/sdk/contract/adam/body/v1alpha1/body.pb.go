@@ -1621,7 +1621,9 @@ type BrainState struct {
 	// What it does.
 	Activity v1alpha1.BrainActivity `protobuf:"varint,2,opt,name=activity,proto3,enum=adam.core.v1alpha1.BrainActivity" json:"activity,omitempty"`
 	// One plain sentence.
-	Message       string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
+	Message string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
+	// With WAITING_FOR_MODEL: why the model's API takes no requests.
+	Cause         v1alpha11.Cause `protobuf:"varint,4,opt,name=cause,proto3,enum=adam.text.v1alpha1.Cause" json:"cause,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1675,6 +1677,13 @@ func (x *BrainState) GetMessage() string {
 		return x.Message
 	}
 	return ""
+}
+
+func (x *BrainState) GetCause() v1alpha11.Cause {
+	if x != nil {
+		return x.Cause
+	}
+	return v1alpha11.Cause(0)
 }
 
 // The use of one model call.
@@ -2808,12 +2817,13 @@ const file_adam_body_v1alpha1_body_proto_rawDesc = "" +
 	"\x03end\x18\x02 \x01(\v2\x17.adam.core.v1alpha1.EndR\x03end\x12\x10\n" +
 	"\x03cut\x18\x03 \x01(\bR\x03cut\"I\n" +
 	"\rActionLearned\x128\n" +
-	"\x06answer\x18\x01 \x01(\v2 .adam.plugin.v1alpha1.LateAnswerR\x06answer\"{\n" +
+	"\x06answer\x18\x01 \x01(\v2 .adam.plugin.v1alpha1.LateAnswerR\x06answer\"\xac\x01\n" +
 	"\n" +
 	"BrainState\x12\x14\n" +
 	"\x05brain\x18\x01 \x01(\tR\x05brain\x12=\n" +
 	"\bactivity\x18\x02 \x01(\x0e2!.adam.core.v1alpha1.BrainActivityR\bactivity\x12\x18\n" +
-	"\amessage\x18\x03 \x01(\tR\amessage\"Q\n" +
+	"\amessage\x18\x03 \x01(\tR\amessage\x12/\n" +
+	"\x05cause\x18\x04 \x01(\x0e2\x19.adam.text.v1alpha1.CauseR\x05cause\"Q\n" +
 	"\tModelUsed\x12\x14\n" +
 	"\x05brain\x18\x01 \x01(\tR\x05brain\x12.\n" +
 	"\x03use\x18\x02 \x01(\v2\x1c.adam.core.v1alpha1.ModelUseR\x03use\"\xa1\x01\n" +
@@ -2969,14 +2979,15 @@ var file_adam_body_v1alpha1_body_proto_goTypes = []any{
 	(*v1alpha1.End)(nil),             // 47: adam.core.v1alpha1.End
 	(*v1alpha12.LateAnswer)(nil),     // 48: adam.plugin.v1alpha1.LateAnswer
 	(v1alpha1.BrainActivity)(0),      // 49: adam.core.v1alpha1.BrainActivity
-	(*v1alpha1.ModelUse)(nil),        // 50: adam.core.v1alpha1.ModelUse
-	(*v1alpha1.ProcessEnd)(nil),      // 51: adam.core.v1alpha1.ProcessEnd
-	(*v1alpha1.Device)(nil),          // 52: adam.core.v1alpha1.Device
-	(*v1alpha1.UnconfirmedStop)(nil), // 53: adam.core.v1alpha1.UnconfirmedStop
-	(*v1alpha12.PluginToCore)(nil),   // 54: adam.plugin.v1alpha1.PluginToCore
-	(*v1alpha12.CoreToPlugin)(nil),   // 55: adam.plugin.v1alpha1.CoreToPlugin
-	(*v1alpha12.HaltToCore)(nil),     // 56: adam.plugin.v1alpha1.HaltToCore
-	(*v1alpha12.HaltToPlugin)(nil),   // 57: adam.plugin.v1alpha1.HaltToPlugin
+	(v1alpha11.Cause)(0),             // 50: adam.text.v1alpha1.Cause
+	(*v1alpha1.ModelUse)(nil),        // 51: adam.core.v1alpha1.ModelUse
+	(*v1alpha1.ProcessEnd)(nil),      // 52: adam.core.v1alpha1.ProcessEnd
+	(*v1alpha1.Device)(nil),          // 53: adam.core.v1alpha1.Device
+	(*v1alpha1.UnconfirmedStop)(nil), // 54: adam.core.v1alpha1.UnconfirmedStop
+	(*v1alpha12.PluginToCore)(nil),   // 55: adam.plugin.v1alpha1.PluginToCore
+	(*v1alpha12.CoreToPlugin)(nil),   // 56: adam.plugin.v1alpha1.CoreToPlugin
+	(*v1alpha12.HaltToCore)(nil),     // 57: adam.plugin.v1alpha1.HaltToCore
+	(*v1alpha12.HaltToPlugin)(nil),   // 58: adam.plugin.v1alpha1.HaltToPlugin
 }
 var file_adam_body_v1alpha1_body_proto_depIdxs = []int32{
 	39, // 0: adam.body.v1alpha1.GetInfoResponse.kinds:type_name -> adam.core.v1alpha1.KindVersion
@@ -3006,48 +3017,49 @@ var file_adam_body_v1alpha1_body_proto_depIdxs = []int32{
 	47, // 24: adam.body.v1alpha1.ActionEnded.end:type_name -> adam.core.v1alpha1.End
 	48, // 25: adam.body.v1alpha1.ActionLearned.answer:type_name -> adam.plugin.v1alpha1.LateAnswer
 	49, // 26: adam.body.v1alpha1.BrainState.activity:type_name -> adam.core.v1alpha1.BrainActivity
-	50, // 27: adam.body.v1alpha1.ModelUsed.use:type_name -> adam.core.v1alpha1.ModelUse
-	51, // 28: adam.body.v1alpha1.PluginState.end:type_name -> adam.core.v1alpha1.ProcessEnd
-	52, // 29: adam.body.v1alpha1.UnitState.devices:type_name -> adam.core.v1alpha1.Device
-	53, // 30: adam.body.v1alpha1.HaltState.unconfirmed:type_name -> adam.core.v1alpha1.UnconfirmedStop
-	31, // 31: adam.body.v1alpha1.GetStatusResponse.status:type_name -> adam.body.v1alpha1.Status
-	27, // 32: adam.body.v1alpha1.Status.halt:type_name -> adam.body.v1alpha1.HaltState
-	23, // 33: adam.body.v1alpha1.Status.brains:type_name -> adam.body.v1alpha1.BrainState
-	25, // 34: adam.body.v1alpha1.Status.plugins:type_name -> adam.body.v1alpha1.PluginState
-	26, // 35: adam.body.v1alpha1.Status.units:type_name -> adam.body.v1alpha1.UnitState
-	33, // 36: adam.body.v1alpha1.Grants.grants:type_name -> adam.body.v1alpha1.Grant
-	0,  // 37: adam.body.v1alpha1.Grant.rights:type_name -> adam.body.v1alpha1.Right
-	34, // 38: adam.body.v1alpha1.AttachRequest.open:type_name -> adam.body.v1alpha1.Attachment
-	54, // 39: adam.body.v1alpha1.AttachRequest.from_connection:type_name -> adam.plugin.v1alpha1.PluginToCore
-	55, // 40: adam.body.v1alpha1.AttachResponse.to_connection:type_name -> adam.plugin.v1alpha1.CoreToPlugin
-	34, // 41: adam.body.v1alpha1.AttachHaltsRequest.open:type_name -> adam.body.v1alpha1.Attachment
-	56, // 42: adam.body.v1alpha1.AttachHaltsRequest.from_connection:type_name -> adam.plugin.v1alpha1.HaltToCore
-	57, // 43: adam.body.v1alpha1.AttachHaltsResponse.to_connection:type_name -> adam.plugin.v1alpha1.HaltToPlugin
-	1,  // 44: adam.body.v1alpha1.BodyService.GetInfo:input_type -> adam.body.v1alpha1.GetInfoRequest
-	3,  // 45: adam.body.v1alpha1.BodyService.Configure:input_type -> adam.body.v1alpha1.ConfigureRequest
-	5,  // 46: adam.body.v1alpha1.BodyService.Say:input_type -> adam.body.v1alpha1.SayRequest
-	7,  // 47: adam.body.v1alpha1.BodyService.Cancel:input_type -> adam.body.v1alpha1.CancelRequest
-	9,  // 48: adam.body.v1alpha1.BodyService.Halt:input_type -> adam.body.v1alpha1.HaltRequest
-	11, // 49: adam.body.v1alpha1.BodyService.Resume:input_type -> adam.body.v1alpha1.ResumeRequest
-	13, // 50: adam.body.v1alpha1.BodyService.ReadEvents:input_type -> adam.body.v1alpha1.ReadEventsRequest
-	29, // 51: adam.body.v1alpha1.BodyService.GetStatus:input_type -> adam.body.v1alpha1.GetStatusRequest
-	35, // 52: adam.body.v1alpha1.BodyService.Attach:input_type -> adam.body.v1alpha1.AttachRequest
-	37, // 53: adam.body.v1alpha1.BodyService.AttachHalts:input_type -> adam.body.v1alpha1.AttachHaltsRequest
-	2,  // 54: adam.body.v1alpha1.BodyService.GetInfo:output_type -> adam.body.v1alpha1.GetInfoResponse
-	4,  // 55: adam.body.v1alpha1.BodyService.Configure:output_type -> adam.body.v1alpha1.ConfigureResponse
-	6,  // 56: adam.body.v1alpha1.BodyService.Say:output_type -> adam.body.v1alpha1.SayResponse
-	8,  // 57: adam.body.v1alpha1.BodyService.Cancel:output_type -> adam.body.v1alpha1.CancelResponse
-	10, // 58: adam.body.v1alpha1.BodyService.Halt:output_type -> adam.body.v1alpha1.HaltResponse
-	12, // 59: adam.body.v1alpha1.BodyService.Resume:output_type -> adam.body.v1alpha1.ResumeResponse
-	14, // 60: adam.body.v1alpha1.BodyService.ReadEvents:output_type -> adam.body.v1alpha1.ReadEventsResponse
-	30, // 61: adam.body.v1alpha1.BodyService.GetStatus:output_type -> adam.body.v1alpha1.GetStatusResponse
-	36, // 62: adam.body.v1alpha1.BodyService.Attach:output_type -> adam.body.v1alpha1.AttachResponse
-	38, // 63: adam.body.v1alpha1.BodyService.AttachHalts:output_type -> adam.body.v1alpha1.AttachHaltsResponse
-	54, // [54:64] is the sub-list for method output_type
-	44, // [44:54] is the sub-list for method input_type
-	44, // [44:44] is the sub-list for extension type_name
-	44, // [44:44] is the sub-list for extension extendee
-	0,  // [0:44] is the sub-list for field type_name
+	50, // 27: adam.body.v1alpha1.BrainState.cause:type_name -> adam.text.v1alpha1.Cause
+	51, // 28: adam.body.v1alpha1.ModelUsed.use:type_name -> adam.core.v1alpha1.ModelUse
+	52, // 29: adam.body.v1alpha1.PluginState.end:type_name -> adam.core.v1alpha1.ProcessEnd
+	53, // 30: adam.body.v1alpha1.UnitState.devices:type_name -> adam.core.v1alpha1.Device
+	54, // 31: adam.body.v1alpha1.HaltState.unconfirmed:type_name -> adam.core.v1alpha1.UnconfirmedStop
+	31, // 32: adam.body.v1alpha1.GetStatusResponse.status:type_name -> adam.body.v1alpha1.Status
+	27, // 33: adam.body.v1alpha1.Status.halt:type_name -> adam.body.v1alpha1.HaltState
+	23, // 34: adam.body.v1alpha1.Status.brains:type_name -> adam.body.v1alpha1.BrainState
+	25, // 35: adam.body.v1alpha1.Status.plugins:type_name -> adam.body.v1alpha1.PluginState
+	26, // 36: adam.body.v1alpha1.Status.units:type_name -> adam.body.v1alpha1.UnitState
+	33, // 37: adam.body.v1alpha1.Grants.grants:type_name -> adam.body.v1alpha1.Grant
+	0,  // 38: adam.body.v1alpha1.Grant.rights:type_name -> adam.body.v1alpha1.Right
+	34, // 39: adam.body.v1alpha1.AttachRequest.open:type_name -> adam.body.v1alpha1.Attachment
+	55, // 40: adam.body.v1alpha1.AttachRequest.from_connection:type_name -> adam.plugin.v1alpha1.PluginToCore
+	56, // 41: adam.body.v1alpha1.AttachResponse.to_connection:type_name -> adam.plugin.v1alpha1.CoreToPlugin
+	34, // 42: adam.body.v1alpha1.AttachHaltsRequest.open:type_name -> adam.body.v1alpha1.Attachment
+	57, // 43: adam.body.v1alpha1.AttachHaltsRequest.from_connection:type_name -> adam.plugin.v1alpha1.HaltToCore
+	58, // 44: adam.body.v1alpha1.AttachHaltsResponse.to_connection:type_name -> adam.plugin.v1alpha1.HaltToPlugin
+	1,  // 45: adam.body.v1alpha1.BodyService.GetInfo:input_type -> adam.body.v1alpha1.GetInfoRequest
+	3,  // 46: adam.body.v1alpha1.BodyService.Configure:input_type -> adam.body.v1alpha1.ConfigureRequest
+	5,  // 47: adam.body.v1alpha1.BodyService.Say:input_type -> adam.body.v1alpha1.SayRequest
+	7,  // 48: adam.body.v1alpha1.BodyService.Cancel:input_type -> adam.body.v1alpha1.CancelRequest
+	9,  // 49: adam.body.v1alpha1.BodyService.Halt:input_type -> adam.body.v1alpha1.HaltRequest
+	11, // 50: adam.body.v1alpha1.BodyService.Resume:input_type -> adam.body.v1alpha1.ResumeRequest
+	13, // 51: adam.body.v1alpha1.BodyService.ReadEvents:input_type -> adam.body.v1alpha1.ReadEventsRequest
+	29, // 52: adam.body.v1alpha1.BodyService.GetStatus:input_type -> adam.body.v1alpha1.GetStatusRequest
+	35, // 53: adam.body.v1alpha1.BodyService.Attach:input_type -> adam.body.v1alpha1.AttachRequest
+	37, // 54: adam.body.v1alpha1.BodyService.AttachHalts:input_type -> adam.body.v1alpha1.AttachHaltsRequest
+	2,  // 55: adam.body.v1alpha1.BodyService.GetInfo:output_type -> adam.body.v1alpha1.GetInfoResponse
+	4,  // 56: adam.body.v1alpha1.BodyService.Configure:output_type -> adam.body.v1alpha1.ConfigureResponse
+	6,  // 57: adam.body.v1alpha1.BodyService.Say:output_type -> adam.body.v1alpha1.SayResponse
+	8,  // 58: adam.body.v1alpha1.BodyService.Cancel:output_type -> adam.body.v1alpha1.CancelResponse
+	10, // 59: adam.body.v1alpha1.BodyService.Halt:output_type -> adam.body.v1alpha1.HaltResponse
+	12, // 60: adam.body.v1alpha1.BodyService.Resume:output_type -> adam.body.v1alpha1.ResumeResponse
+	14, // 61: adam.body.v1alpha1.BodyService.ReadEvents:output_type -> adam.body.v1alpha1.ReadEventsResponse
+	30, // 62: adam.body.v1alpha1.BodyService.GetStatus:output_type -> adam.body.v1alpha1.GetStatusResponse
+	36, // 63: adam.body.v1alpha1.BodyService.Attach:output_type -> adam.body.v1alpha1.AttachResponse
+	38, // 64: adam.body.v1alpha1.BodyService.AttachHalts:output_type -> adam.body.v1alpha1.AttachHaltsResponse
+	55, // [55:65] is the sub-list for method output_type
+	45, // [45:55] is the sub-list for method input_type
+	45, // [45:45] is the sub-list for extension type_name
+	45, // [45:45] is the sub-list for extension extendee
+	0,  // [0:45] is the sub-list for field type_name
 }
 
 func init() { file_adam_body_v1alpha1_body_proto_init() }

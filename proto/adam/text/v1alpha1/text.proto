@@ -10,7 +10,7 @@ import "adam/kind/v1alpha1/kind.proto";
 
 option (adam.kind.v1alpha1.kind) = {
   name: "adam.garam.sh/text/v1alpha1"
-  minor: 0
+  minor: 1
 };
 
 // The action `say`: the brain says a whole text. The core answers `done` when the text is on the
@@ -31,6 +31,8 @@ message Say {
   Purpose purpose = 2;
   // Numbers of the inputs it answers, where the brain knows them.
   repeated uint64 answers = 3 [(adam.kind.v1alpha1.field) = {max_items: 1024}];
+  // With PURPOSE_REPORT: why those inputs get no answer. Since minor 1. The text says it in words.
+  Cause cause = 4;
 }
 
 // What a said text is for.
@@ -41,6 +43,20 @@ enum Purpose {
   PURPOSE_ANSWER = 1;
   // Why the work stopped or waits: a limit, a refusal, a model that does not answer.
   PURPOSE_REPORT = 2;
+}
+
+// Why a brain has no answer. A reader that does not know a value goes by the words beside it.
+enum Cause {
+  // Not told.
+  CAUSE_UNSPECIFIED = 0;
+  // The model's API refused the key.
+  CAUSE_KEY_REFUSED = 1;
+  // The model's API wants to be paid first: the balance is empty, or the payment failed.
+  CAUSE_BALANCE_EMPTY = 2;
+  // A limit of use at the model's API was met: of requests, of tokens or of money.
+  CAUSE_USAGE_LIMIT = 3;
+  // Another, or one that the model's API does not tell apart.
+  CAUSE_OTHER = 4;
 }
 
 // What the host said. It reaches the brain as an input, not as a stream, so that none is lost. The

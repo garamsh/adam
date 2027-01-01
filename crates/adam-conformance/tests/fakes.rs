@@ -376,6 +376,10 @@ fn the_brain_suite_notices_a_brain_that_asks_a_model_wrongly() {
             "runs-cut-off-answers",
             "the calls of an answer that was too long are not run",
         ),
+        (
+            "hides-the-cause",
+            "a text that the model's API refuses is reported with the cause",
+        ),
     ] {
         ASKING.notices(fault, check);
     }
@@ -632,6 +636,11 @@ fn the_core_suite_notices_a_broken_core() {
         (
             "hands-over-as-a-loss",
             "a sound that had come whole is cut off when its seat goes",
+        ),
+        ("drops-the-cause", "a text of the brain is an event, once"),
+        (
+            "drops-the-cause",
+            "why a brain waits for its model is in an event and in the status",
         ),
         (
             "tells-state-before-the-list",

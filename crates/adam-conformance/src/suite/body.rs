@@ -28,6 +28,7 @@ use adam_contract::plugin::v1alpha1::{
     action_report::Report, action_state::State, core_to_plugin::Message as FromCore, halt_to_core,
     halt_to_plugin, open_answer::Answer, plugin_to_core::Message as ToCore, state_write,
 };
+use adam_contract::text::v1alpha1::Cause;
 use adam_sdk::channel;
 use adam_sdk::descriptors::{self, Reader};
 use adam_sdk::session::CONTRACT;
@@ -514,8 +515,16 @@ impl Mind {
     pub fn reports(&self, activity: BrainActivity) {
         self.side.tell(ToCore::BrainReport(BrainReport {
             activity: activity.into(),
-            message: String::new(),
-            no_work: false,
+            ..BrainReport::default()
+        }));
+    }
+
+    /// Says that the brain waits for its model, and why.
+    pub fn reports_waiting(&self, cause: Cause) {
+        self.side.tell(ToCore::BrainReport(BrainReport {
+            activity: BrainActivity::WaitingForModel.into(),
+            cause: cause.into(),
+            ..BrainReport::default()
         }));
     }
 
@@ -523,8 +532,8 @@ impl Mind {
     pub fn reports_stuck(&self, no_work: bool) {
         self.side.tell(ToCore::BrainReport(BrainReport {
             activity: BrainActivity::Stuck.into(),
-            message: String::new(),
             no_work,
+            ..BrainReport::default()
         }));
     }
 }

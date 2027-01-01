@@ -28,7 +28,8 @@ enum BrainActivity {
   BRAIN_ACTIVITY_IDLE = 1;
   // It has a task.
   BRAIN_ACTIVITY_WORKING = 2;
-  // The model's API does not answer; it tries again.
+  // The model's API takes no requests for now; it tries again. Said once for a wait, which ends with
+  // the next other activity.
   BRAIN_ACTIVITY_WAITING_FOR_MODEL = 3;
   // A record could not be written; it tries again.
   BRAIN_ACTIVITY_WAITING_FOR_DISK = 4;

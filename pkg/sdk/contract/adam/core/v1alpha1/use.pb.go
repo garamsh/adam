@@ -32,7 +32,8 @@ const (
 	BrainActivity_BRAIN_ACTIVITY_IDLE BrainActivity = 1
 	// It has a task.
 	BrainActivity_BRAIN_ACTIVITY_WORKING BrainActivity = 2
-	// The model's API does not answer; it tries again.
+	// The model's API takes no requests for now; it tries again. Said once for a wait, which ends with
+	// the next other activity.
 	BrainActivity_BRAIN_ACTIVITY_WAITING_FOR_MODEL BrainActivity = 3
 	// A record could not be written; it tries again.
 	BrainActivity_BRAIN_ACTIVITY_WAITING_FOR_DISK BrainActivity = 4

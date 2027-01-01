@@ -5674,7 +5674,9 @@ type BrainReport struct {
 	Message string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
 	// With STUCK: it has given its task up and holds no work, so the body may count it as idle.
 	// Without it a brain that is stuck counts as one with a task.
-	NoWork        bool `protobuf:"varint,3,opt,name=no_work,json=noWork,proto3" json:"no_work,omitempty"`
+	NoWork bool `protobuf:"varint,3,opt,name=no_work,json=noWork,proto3" json:"no_work,omitempty"`
+	// With WAITING_FOR_MODEL: why the model's API takes no requests.
+	Cause         v1alpha11.Cause `protobuf:"varint,4,opt,name=cause,proto3,enum=adam.text.v1alpha1.Cause" json:"cause,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5728,6 +5730,13 @@ func (x *BrainReport) GetNoWork() bool {
 		return x.NoWork
 	}
 	return false
+}
+
+func (x *BrainReport) GetCause() v1alpha11.Cause {
+	if x != nil {
+		return x.Cause
+	}
+	return v1alpha11.Cause(0)
 }
 
 // Brain, after the record that holds the answer of a model call is stored. The core keeps it as an
@@ -6138,11 +6147,12 @@ const file_adam_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\x0esnapshot_up_to\x18\x02 \x01(\x04H\x00R\fsnapshotUpTo\x12<\n" +
 	"\arefusal\x18\x03 \x01(\x0e2\".adam.plugin.v1alpha1.StateRefusalR\arefusal\x12\x16\n" +
 	"\x06reason\x18\x04 \x01(\tR\x06reasonB\x06\n" +
-	"\x04what\"\x7f\n" +
+	"\x04what\"\xb0\x01\n" +
 	"\vBrainReport\x12=\n" +
 	"\bactivity\x18\x01 \x01(\x0e2!.adam.core.v1alpha1.BrainActivityR\bactivity\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\x17\n" +
-	"\ano_work\x18\x03 \x01(\bR\x06noWork\"@\n" +
+	"\ano_work\x18\x03 \x01(\bR\x06noWork\x12/\n" +
+	"\x05cause\x18\x04 \x01(\x0e2\x19.adam.text.v1alpha1.CauseR\x05cause\"@\n" +
 	"\x0eModelUseReport\x12.\n" +
 	"\x03use\x18\x01 \x01(\v2\x1c.adam.core.v1alpha1.ModelUseR\x03use*A\n" +
 	"\x04Role\x12\x14\n" +
@@ -6279,7 +6289,8 @@ var file_adam_plugin_v1alpha1_plugin_proto_goTypes = []any{
 	(v1alpha1.Trust)(0),              // 80: adam.core.v1alpha1.Trust
 	(*v1alpha11.Heard)(nil),          // 81: adam.text.v1alpha1.Heard
 	(v1alpha1.BrainActivity)(0),      // 82: adam.core.v1alpha1.BrainActivity
-	(*v1alpha1.ModelUse)(nil),        // 83: adam.core.v1alpha1.ModelUse
+	(v1alpha11.Cause)(0),             // 83: adam.text.v1alpha1.Cause
+	(*v1alpha1.ModelUse)(nil),        // 84: adam.core.v1alpha1.ModelUse
 }
 var file_adam_plugin_v1alpha1_plugin_proto_depIdxs = []int32{
 	9,  // 0: adam.plugin.v1alpha1.PluginToCore.hello:type_name -> adam.plugin.v1alpha1.Hello
@@ -6377,12 +6388,13 @@ var file_adam_plugin_v1alpha1_plugin_proto_depIdxs = []int32{
 	46, // 92: adam.plugin.v1alpha1.StateWrite.part:type_name -> adam.plugin.v1alpha1.StatePart
 	4,  // 93: adam.plugin.v1alpha1.StateRefused.refusal:type_name -> adam.plugin.v1alpha1.StateRefusal
 	82, // 94: adam.plugin.v1alpha1.BrainReport.activity:type_name -> adam.core.v1alpha1.BrainActivity
-	83, // 95: adam.plugin.v1alpha1.ModelUseReport.use:type_name -> adam.core.v1alpha1.ModelUse
-	96, // [96:96] is the sub-list for method output_type
-	96, // [96:96] is the sub-list for method input_type
-	96, // [96:96] is the sub-list for extension type_name
-	96, // [96:96] is the sub-list for extension extendee
-	0,  // [0:96] is the sub-list for field type_name
+	83, // 95: adam.plugin.v1alpha1.BrainReport.cause:type_name -> adam.text.v1alpha1.Cause
+	84, // 96: adam.plugin.v1alpha1.ModelUseReport.use:type_name -> adam.core.v1alpha1.ModelUse
+	97, // [97:97] is the sub-list for method output_type
+	97, // [97:97] is the sub-list for method input_type
+	97, // [97:97] is the sub-list for extension type_name
+	97, // [97:97] is the sub-list for extension extendee
+	0,  // [0:97] is the sub-list for field type_name
 }
 
 func init() { file_adam_plugin_v1alpha1_plugin_proto_init() }

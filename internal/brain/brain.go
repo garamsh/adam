@@ -53,6 +53,7 @@ const (
 
 	firstRetry      = 500 * time.Millisecond
 	longestRetry    = 60 * time.Second
+	quietWait       = time.Minute
 	patientTries    = 10
 	patientRetry    = 5 * time.Minute
 	streamSilence   = 5 * time.Minute

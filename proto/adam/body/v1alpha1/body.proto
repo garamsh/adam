@@ -330,6 +330,8 @@ message BrainState {
   adam.core.v1alpha1.BrainActivity activity = 2;
   // One plain sentence.
   string message = 3;
+  // With WAITING_FOR_MODEL: why the model's API takes no requests.
+  adam.text.v1alpha1.Cause cause = 4;
 }
 
 // The use of one model call.

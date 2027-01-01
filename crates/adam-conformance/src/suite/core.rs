@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use adam_contract::DESCRIPTORS;
 use adam_contract::body::v1alpha1::{
-    CancelRequest, KindPackage, ReadEventsRequest, SayRequest, event::Data,
+    BrainState, CancelRequest, KindPackage, ReadEventsRequest, SayRequest, event::Data,
     plugin::Role as SpecRole, read_events_response,
 };
 use adam_contract::core::v1alpha1::{
@@ -22,7 +22,7 @@ use adam_contract::plugin::v1alpha1::{
     halt_to_plugin, input, late_answer, open_answer::Answer, plugin_to_core::Message as ToCore,
     state_write,
 };
-use adam_contract::text::v1alpha1::{Heard, Say};
+use adam_contract::text::v1alpha1::{Cause, Heard, Purpose, Say};
 use prost::Message;
 use prost_reflect::{DescriptorPool, DynamicMessage, ExtensionDescriptor, ReflectMessage, Value};
 use tonic::Code;
@@ -144,6 +144,10 @@ pub fn checks() -> Vec<Check> {
         Check::new("the brain gets its state back", state_back),
         Check::new("what a brain that died had sent is released", released),
         Check::new("a text of the brain is an event, once", says),
+        Check::new(
+            "why a brain waits for its model is in an event and in the status",
+            waits_for_model,
+        ),
         Check::new("events are read from a cursor, over a restart too", events),
         Check::new("a key is forgotten when the brain holds the end", forgets),
     ];
@@ -1264,7 +1268,9 @@ async fn says(subject: Subject) -> Outcome {
     let mind = place.mind().await?;
     let device = mind.device("host.text").await?;
     let text = Say {
-        text: "hello".to_owned(),
+        text: "the key was refused".to_owned(),
+        purpose: Purpose::Report.into(),
+        cause: Cause::KeyRefused.into(),
         ..Say::default()
     };
     let key = mind.key("t");
@@ -1282,11 +1288,47 @@ async fn says(subject: Subject) -> Outcome {
     let said: Vec<_> = events
         .iter()
         .filter_map(|event| match &event.data {
-            Some(Data::Said(said)) => said.say.as_ref().map(|say| say.text.as_str()),
+            Some(Data::Said(said)) => said.say.clone(),
             _ => None,
         })
         .collect();
-    ensure(said == ["hello"], format!("the events say {said:?}"))
+    ensure(said == [text], format!("the events say {said:?}"))
+}
+
+async fn waits_for_model(subject: Subject) -> Outcome {
+    let place = Place::new(subject).await?;
+    let mind = place.mind().await?;
+    let waits = |state: &BrainState| {
+        state.activity() == BrainActivity::WaitingForModel && state.cause() == Cause::UsageLimit
+    };
+    mind.reports_waiting(Cause::UsageLimit);
+    let found = tokio::time::timeout(crate::suite::mail::SOON, async {
+        let (mut after, mut told) = (0, None);
+        while told.is_none() {
+            for event in place.events(after, 1).await? {
+                after = event.id;
+                told = match event.data {
+                    Some(Data::Brain(state))
+                        if state.activity() == BrainActivity::WaitingForModel =>
+                    {
+                        Some(state)
+                    }
+                    _ => None,
+                };
+            }
+        }
+        Ok::<_, Failure>(told.unwrap_or_default())
+    });
+    let told = match found.await {
+        Ok(told) => told?,
+        Err(_) => return Err(Failure("no event says that the brain waits".to_owned())),
+    };
+    ensure(waits(&told), format!("the event says {told:?}"))?;
+    let brains = place.status().await?.brains;
+    ensure(
+        brains.iter().any(waits),
+        format!("the status says {brains:?}"),
+    )
 }
 
 async fn events(subject: Subject) -> Outcome {

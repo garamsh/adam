@@ -82,6 +82,7 @@ impl Core {
                 brain: name.clone(),
                 activity: slot.report.activity,
                 message: slot.report.message.clone(),
+                cause: slot.report.cause,
             });
         }
         let units = self.registry.units().map(|(unit, devices)| UnitState {

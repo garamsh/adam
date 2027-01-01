@@ -80,6 +80,67 @@ func (Purpose) EnumDescriptor() ([]byte, []int) {
 	return file_adam_text_v1alpha1_text_proto_rawDescGZIP(), []int{0}
 }
 
+// Why a brain has no answer. A reader that does not know a value goes by the words beside it.
+type Cause int32
+
+const (
+	// Not told.
+	Cause_CAUSE_UNSPECIFIED Cause = 0
+	// The model's API refused the key.
+	Cause_CAUSE_KEY_REFUSED Cause = 1
+	// The model's API wants to be paid first: the balance is empty, or the payment failed.
+	Cause_CAUSE_BALANCE_EMPTY Cause = 2
+	// A limit of use at the model's API was met: of requests, of tokens or of money.
+	Cause_CAUSE_USAGE_LIMIT Cause = 3
+	// Another, or one that the model's API does not tell apart.
+	Cause_CAUSE_OTHER Cause = 4
+)
+
+// Enum value maps for Cause.
+var (
+	Cause_name = map[int32]string{
+		0: "CAUSE_UNSPECIFIED",
+		1: "CAUSE_KEY_REFUSED",
+		2: "CAUSE_BALANCE_EMPTY",
+		3: "CAUSE_USAGE_LIMIT",
+		4: "CAUSE_OTHER",
+	}
+	Cause_value = map[string]int32{
+		"CAUSE_UNSPECIFIED":   0,
+		"CAUSE_KEY_REFUSED":   1,
+		"CAUSE_BALANCE_EMPTY": 2,
+		"CAUSE_USAGE_LIMIT":   3,
+		"CAUSE_OTHER":         4,
+	}
+)
+
+func (x Cause) Enum() *Cause {
+	p := new(Cause)
+	*p = x
+	return p
+}
+
+func (x Cause) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Cause) Descriptor() protoreflect.EnumDescriptor {
+	return file_adam_text_v1alpha1_text_proto_enumTypes[1].Descriptor()
+}
+
+func (Cause) Type() protoreflect.EnumType {
+	return &file_adam_text_v1alpha1_text_proto_enumTypes[1]
+}
+
+func (x Cause) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Cause.Descriptor instead.
+func (Cause) EnumDescriptor() ([]byte, []int) {
+	return file_adam_text_v1alpha1_text_proto_rawDescGZIP(), []int{1}
+}
+
 // The action `say`: the brain says a whole text. The core answers `done` when the text is on the
 // disk. The same key again is the same one text, for as long as the key is not settled. While the
 // body is halted it is refused.
@@ -90,7 +151,9 @@ type Say struct {
 	// What the text is for.
 	Purpose Purpose `protobuf:"varint,2,opt,name=purpose,proto3,enum=adam.text.v1alpha1.Purpose" json:"purpose,omitempty"`
 	// Numbers of the inputs it answers, where the brain knows them.
-	Answers       []uint64 `protobuf:"varint,3,rep,packed,name=answers,proto3" json:"answers,omitempty"`
+	Answers []uint64 `protobuf:"varint,3,rep,packed,name=answers,proto3" json:"answers,omitempty"`
+	// With PURPOSE_REPORT: why those inputs get no answer. Since minor 1. The text says it in words.
+	Cause         Cause `protobuf:"varint,4,opt,name=cause,proto3,enum=adam.text.v1alpha1.Cause" json:"cause,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -144,6 +207,13 @@ func (x *Say) GetAnswers() []uint64 {
 		return x.Answers
 	}
 	return nil
+}
+
+func (x *Say) GetCause() Cause {
+	if x != nil {
+		return x.Cause
+	}
+	return Cause_CAUSE_UNSPECIFIED
 }
 
 // What the host said. It reaches the brain as an input, not as a stream, so that none is lost. The
@@ -270,12 +340,13 @@ var File_adam_text_v1alpha1_text_proto protoreflect.FileDescriptor
 
 const file_adam_text_v1alpha1_text_proto_rawDesc = "" +
 	"\n" +
-	"\x1dadam/text/v1alpha1/text.proto\x12\x12adam.text.v1alpha1\x1a\x1dadam/kind/v1alpha1/kind.proto\"\x8e\x01\n" +
+	"\x1dadam/text/v1alpha1/text.proto\x12\x12adam.text.v1alpha1\x1a\x1dadam/kind/v1alpha1/kind.proto\"\xbf\x01\n" +
 	"\x03Say\x12\x1e\n" +
 	"\x04text\x18\x01 \x01(\tB\n" +
 	"\xca\xf3\x18\x06\b\x01\x10\x80\x80@R\x04text\x125\n" +
 	"\apurpose\x18\x02 \x01(\x0e2\x1b.adam.text.v1alpha1.PurposeR\apurpose\x12!\n" +
-	"\aanswers\x18\x03 \x03(\x04B\a\xca\xf3\x18\x030\x80\bR\aanswers:\r\xca\xf3\x18\t\n" +
+	"\aanswers\x18\x03 \x03(\x04B\a\xca\xf3\x18\x030\x80\bR\aanswers\x12/\n" +
+	"\x05cause\x18\x04 \x01(\x0e2\x19.adam.text.v1alpha1.CauseR\x05cause:\r\xca\xf3\x18\t\n" +
 	"\x03say0\x018\x01\"]\n" +
 	"\x05Heard\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12@\n" +
@@ -289,8 +360,14 @@ const file_adam_text_v1alpha1_text_proto_rawDesc = "" +
 	"\aPurpose\x12\x17\n" +
 	"\x13PURPOSE_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0ePURPOSE_ANSWER\x10\x01\x12\x12\n" +
-	"\x0ePURPOSE_REPORT\x10\x02B\xf8\x01\xca\xf3\x18\x1d\n" +
-	"\x1badam.garam.sh/text/v1alpha1\n" +
+	"\x0ePURPOSE_REPORT\x10\x02*v\n" +
+	"\x05Cause\x12\x15\n" +
+	"\x11CAUSE_UNSPECIFIED\x10\x00\x12\x15\n" +
+	"\x11CAUSE_KEY_REFUSED\x10\x01\x12\x17\n" +
+	"\x13CAUSE_BALANCE_EMPTY\x10\x02\x12\x15\n" +
+	"\x11CAUSE_USAGE_LIMIT\x10\x03\x12\x0f\n" +
+	"\vCAUSE_OTHER\x10\x04B\xfa\x01\xca\xf3\x18\x1f\n" +
+	"\x1badam.garam.sh/text/v1alpha1\x10\x01\n" +
 	"\x16com.adam.text.v1alpha1B\tTextProtoP\x01ZHgithub.com/garamsh/adam/pkg/sdk/contract/adam/text/v1alpha1;textv1alpha1\xa2\x02\x03ATX\xaa\x02\x12Adam.Text.V1alpha1\xca\x02\x12Adam\\Text\\V1alpha1\xe2\x02\x1eAdam\\Text\\V1alpha1\\GPBMetadata\xea\x02\x14Adam::Text::V1alpha1b\x06proto3"
 
 var (
@@ -305,22 +382,24 @@ func file_adam_text_v1alpha1_text_proto_rawDescGZIP() []byte {
 	return file_adam_text_v1alpha1_text_proto_rawDescData
 }
 
-var file_adam_text_v1alpha1_text_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_adam_text_v1alpha1_text_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
 var file_adam_text_v1alpha1_text_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_adam_text_v1alpha1_text_proto_goTypes = []any{
 	(Purpose)(0),       // 0: adam.text.v1alpha1.Purpose
-	(*Say)(nil),        // 1: adam.text.v1alpha1.Say
-	(*Heard)(nil),      // 2: adam.text.v1alpha1.Heard
-	(*Attachment)(nil), // 3: adam.text.v1alpha1.Attachment
+	(Cause)(0),         // 1: adam.text.v1alpha1.Cause
+	(*Say)(nil),        // 2: adam.text.v1alpha1.Say
+	(*Heard)(nil),      // 3: adam.text.v1alpha1.Heard
+	(*Attachment)(nil), // 4: adam.text.v1alpha1.Attachment
 }
 var file_adam_text_v1alpha1_text_proto_depIdxs = []int32{
 	0, // 0: adam.text.v1alpha1.Say.purpose:type_name -> adam.text.v1alpha1.Purpose
-	3, // 1: adam.text.v1alpha1.Heard.attachments:type_name -> adam.text.v1alpha1.Attachment
-	2, // [2:2] is the sub-list for method output_type
-	2, // [2:2] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	1, // 1: adam.text.v1alpha1.Say.cause:type_name -> adam.text.v1alpha1.Cause
+	4, // 2: adam.text.v1alpha1.Heard.attachments:type_name -> adam.text.v1alpha1.Attachment
+	3, // [3:3] is the sub-list for method output_type
+	3, // [3:3] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_adam_text_v1alpha1_text_proto_init() }
@@ -333,7 +412,7 @@ func file_adam_text_v1alpha1_text_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_text_v1alpha1_text_proto_rawDesc), len(file_adam_text_v1alpha1_text_proto_rawDesc)),
-			NumEnums:      1,
+			NumEnums:      2,
 			NumMessages:   3,
 			NumExtensions: 0,
 			NumServices:   0,
