@@ -62,6 +62,11 @@ syntax = "proto3";
 // BodyService.Attach carries those of the main socket and BodyService.AttachHalts those of the halt
 // socket, each message of a socket as one of the call. "Ended" then means that both calls end.
 //
+// What is not promised. This contract is a beta, and two parts of it are not built in v0.1.0 or serve
+// only kinds that are alphas: checkers (adam.checker.v1alpha1, ROLE_CHECKER, REFUSAL_DENIED,
+// END_REASON_DENIED) and pools (adam.pool.v1alpha1, UnitRegistered.slot_readers). They may change in
+// any release.
+//
 // Unknown fields. Refused in ActionContent.arguments and Piece.data, ignored everywhere else. A side sends what a
 // later release added only when the other named its feature (Hello.features, Welcome.features).
 package adam.plugin.v1beta1;
@@ -251,7 +256,7 @@ enum Role {
   ROLE_CONNECTION = 1;
   // Takes observations and gives actions.
   ROLE_BRAIN = 2;
-  // Says of an action whether it may go on to its device.
+  // Says of an action whether it may go on to its device. Not promised yet.
   ROLE_CHECKER = 3;
 }
 
@@ -406,7 +411,7 @@ message UnitRegistered {
   repeated uint64 device_numbers = 2;
   // Their epoch.
   uint64 epoch = 3;
-  // How many readers each hold a slot of one stream at the same time. 1 in this release.
+  // How many readers each hold a slot of one stream at the same time. 1 in this release. Not promised yet.
   uint32 slot_readers = 4;
 }
 
@@ -911,7 +916,8 @@ enum Refusal {
   // The key was used for other content.
   REFUSAL_KEY_USED = 10;
   // A checker does not allow it, or only when a person does and nobody can be asked. `reason` has the
-  // checker's words. The brain does not send the same again: the answer would be the same.
+  // checker's words. The brain does not send the same again: the answer would be the same. Not promised
+  // yet.
   REFUSAL_DENIED = 11;
 }
 

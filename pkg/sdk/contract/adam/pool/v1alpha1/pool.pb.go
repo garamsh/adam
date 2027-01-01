@@ -4,6 +4,11 @@
 // 	protoc        (unknown)
 // source: adam/pool/v1alpha1/pool.proto
 
+// Pools of shared memory, for what is too large to be copied, as the Plugin contract says at its top. No
+// kind that v0.1.0 promises has such a stream, so this is an alpha beside contracts that are betas: the
+// fields that hold a message of it (in adam.plugin.v1beta1.PluginToCore and CoreToPlugin, and
+// adam.core.v1beta1.StreamEvent.slot) are not promised either, nor is UnitRegistered.slot_readers.
+
 package poolv1alpha1
 
 import (

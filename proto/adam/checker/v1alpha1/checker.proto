@@ -1,5 +1,9 @@
 syntax = "proto3";
 
+// What the core and a checker say to each other, and what a spec says of one. v0.1.0 runs no checker, so
+// this is an alpha beside contracts that are betas: the fields that hold a message of it
+// (adam.plugin.v1beta1.CoreToPlugin.check, PluginToCore.verdict and StartInfo.checker, and
+// adam.body.v1beta1.Plugin.checker) are not promised either.
 package adam.checker.v1alpha1;
 
 import "adam/core/v1beta1/action.proto";
@@ -67,3 +71,6 @@ message CheckerSettings {
   // FileDescriptorSet (adam.kind.v1beta1), so that it can read the arguments of their actions.
   repeated bytes more_kinds = 1;
 }
+
+// What a spec says of a checker. Nothing yet: a spec that has one is refused.
+message Checker {}

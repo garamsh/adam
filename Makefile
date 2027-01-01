@@ -97,9 +97,11 @@ lint-proto:
 	$(BUF) lint
 	$(BUF) format --diff --exit-code
 
-# A break in a beta or v1 name fails. One in an alpha name is only shown. buf's own switch for this
-# lets breaks in beta names pass too, so the path decides. A changed rule of a kind counts as a break;
-# buf does not look at options.
+# A break in a beta or v1 name fails. One in an alpha name is only shown, and so is a new type of a field
+# that had one of an alpha package, which is as little promised as what it held, or a new name of an
+# extension that was an alpha's. buf's own switch for this lets breaks in beta names pass too, so the path
+# and the name before decide. A changed rule of a kind
+# counts as a break; buf does not look at options.
 breaking:
 	@set -e; \
 	if ! git cat-file -e "$(BASE):proto" 2>/dev/null; then \
@@ -113,7 +115,7 @@ breaking:
 	$(BUF) build --as-file-descriptor-set -o "$$old/new.binpb"; \
 	go run ./internal/kindrules "$$old/old.binpb" "$$old/new.binpb" >"$$old/rules"; \
 	cat "$$old/rules"; cat "$$old/rules" >>"$$old/found"; \
-	if grep -vE '^[^:]*/v[0-9]+alpha[0-9]+/|^<input>:.* file "[^"]*/v[0-9]+alpha[0-9]+/' "$$old/found"; then \
+	if grep -vE '^[^:]*/v[0-9]+alpha[0-9]+/|^<input>:.* file "[^"]*/v[0-9]+alpha[0-9]+/| changed (type|name) from "[^"]*\.v[0-9]+alpha[0-9]+\.[^"]*" to ' "$$old/found"; then \
 	  echo "$@: the lines above, printed twice, break a name that is not an alpha" >&2; exit 1; fi; \
 	echo "$@: compared with $(BASE), $$(wc -l <"$$old/found") break(s), all in alpha names"
 

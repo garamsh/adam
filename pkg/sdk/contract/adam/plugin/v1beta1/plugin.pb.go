@@ -66,6 +66,11 @@
 // BodyService.Attach carries those of the main socket and BodyService.AttachHalts those of the halt
 // socket, each message of a socket as one of the call. "Ended" then means that both calls end.
 //
+// What is not promised. This contract is a beta, and two parts of it are not built in v0.1.0 or serve
+// only kinds that are alphas: checkers (adam.checker.v1alpha1, ROLE_CHECKER, REFUSAL_DENIED,
+// END_REASON_DENIED) and pools (adam.pool.v1alpha1, UnitRegistered.slot_readers). They may change in
+// any release.
+//
 // Unknown fields. Refused in ActionContent.arguments and Piece.data, ignored everywhere else. A side sends what a
 // later release added only when the other named its feature (Hello.features, Welcome.features).
 
@@ -100,7 +105,7 @@ const (
 	Role_ROLE_CONNECTION Role = 1
 	// Takes observations and gives actions.
 	Role_ROLE_BRAIN Role = 2
-	// Says of an action whether it may go on to its device.
+	// Says of an action whether it may go on to its device. Not promised yet.
 	Role_ROLE_CHECKER Role = 3
 )
 
@@ -297,7 +302,8 @@ const (
 	// The key was used for other content.
 	Refusal_REFUSAL_KEY_USED Refusal = 10
 	// A checker does not allow it, or only when a person does and nobody can be asked. `reason` has the
-	// checker's words. The brain does not send the same again: the answer would be the same.
+	// checker's words. The brain does not send the same again: the answer would be the same. Not promised
+	// yet.
 	Refusal_REFUSAL_DENIED Refusal = 11
 )
 
@@ -2399,7 +2405,7 @@ type UnitRegistered struct {
 	DeviceNumbers []uint64 `protobuf:"varint,2,rep,packed,name=device_numbers,json=deviceNumbers,proto3" json:"device_numbers,omitempty"`
 	// Their epoch.
 	Epoch uint64 `protobuf:"varint,3,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	// How many readers each hold a slot of one stream at the same time. 1 in this release.
+	// How many readers each hold a slot of one stream at the same time. 1 in this release. Not promised yet.
 	SlotReaders   uint32 `protobuf:"varint,4,opt,name=slot_readers,json=slotReaders,proto3" json:"slot_readers,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

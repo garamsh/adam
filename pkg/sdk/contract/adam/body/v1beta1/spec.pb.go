@@ -7,6 +7,7 @@
 package bodyv1beta1
 
 import (
+	v1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/checker/v1alpha1"
 	v1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
 	v1beta11 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
@@ -330,7 +331,7 @@ func (x *Plugin) GetConnection() *Connection {
 	return nil
 }
 
-func (x *Plugin) GetChecker() *structpb.Struct {
+func (x *Plugin) GetChecker() *v1alpha1.Checker {
 	if x != nil {
 		if x, ok := x.Role.(*Plugin_Checker); ok {
 			return x.Checker
@@ -354,8 +355,8 @@ type Plugin_Connection struct {
 }
 
 type Plugin_Checker struct {
-	// Refused: a checker.
-	Checker *structpb.Struct `protobuf:"bytes,9,opt,name=checker,proto3,oneof"`
+	// Refused: a checker. An alpha.
+	Checker *v1alpha1.Checker `protobuf:"bytes,9,opt,name=checker,proto3,oneof"`
 }
 
 func (*Plugin_Brain) isPlugin_Role() {}
@@ -794,7 +795,7 @@ var File_adam_body_v1beta1_spec_proto protoreflect.FileDescriptor
 
 const file_adam_body_v1beta1_spec_proto_rawDesc = "" +
 	"\n" +
-	"\x1cadam/body/v1beta1/spec.proto\x12\x11adam.body.v1beta1\x1a\x1badam/core/v1beta1/box.proto\x1a adam/plugin/v1beta1/plugin.proto\x1a\x1fadam/plugin/v1beta1/start.proto\x1a\x1cgoogle/protobuf/struct.proto\"\xc8\x03\n" +
+	"\x1cadam/body/v1beta1/spec.proto\x12\x11adam.body.v1beta1\x1a#adam/checker/v1alpha1/checker.proto\x1a\x1badam/core/v1beta1/box.proto\x1a adam/plugin/v1beta1/plugin.proto\x1a\x1fadam/plugin/v1beta1/start.proto\x1a\x1cgoogle/protobuf/struct.proto\"\xc8\x03\n" +
 	"\x04Spec\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x123\n" +
 	"\aplugins\x18\x02 \x03(\v2\x19.adam.body.v1beta1.PluginR\aplugins\x120\n" +
@@ -807,7 +808,7 @@ const file_adam_body_v1beta1_spec_proto_rawDesc = "" +
 	"\x05seats\x18\t \x03(\v2\x17.adam.body.v1beta1.SeatR\x05seats\"0\n" +
 	"\x04Seat\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
-	"\x05brain\x18\x02 \x01(\tR\x05brain\"\x92\x03\n" +
+	"\x05brain\x18\x02 \x01(\tR\x05brain\"\x99\x03\n" +
 	"\x06Plugin\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x124\n" +
 	"\aprogram\x18\x02 \x01(\v2\x1a.adam.core.v1beta1.ProgramR\aprogram\x12\x14\n" +
@@ -818,8 +819,8 @@ const file_adam_body_v1beta1_spec_proto_rawDesc = "" +
 	"\x05brain\x18\a \x01(\v2\x18.adam.body.v1beta1.BrainH\x00R\x05brain\x12?\n" +
 	"\n" +
 	"connection\x18\b \x01(\v2\x1d.adam.body.v1beta1.ConnectionH\x00R\n" +
-	"connection\x123\n" +
-	"\achecker\x18\t \x01(\v2\x17.google.protobuf.StructH\x00R\acheckerB\x06\n" +
+	"connection\x12:\n" +
+	"\achecker\x18\t \x01(\v2\x1e.adam.checker.v1alpha1.CheckerH\x00R\acheckerB\x06\n" +
 	"\x04role\"x\n" +
 	"\x05Brain\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12>\n" +
@@ -882,8 +883,9 @@ var file_adam_body_v1beta1_spec_proto_goTypes = []any{
 	(*structpb.Struct)(nil),        // 9: google.protobuf.Struct
 	(*v1beta1.Program)(nil),        // 10: adam.core.v1beta1.Program
 	(*v1beta1.Box)(nil),            // 11: adam.core.v1beta1.Box
-	(*v1beta11.BrainSettings)(nil), // 12: adam.plugin.v1beta1.BrainSettings
-	(v1beta11.Reach)(0),            // 13: adam.plugin.v1beta1.Reach
+	(*v1alpha1.Checker)(nil),       // 12: adam.checker.v1alpha1.Checker
+	(*v1beta11.BrainSettings)(nil), // 13: adam.plugin.v1beta1.BrainSettings
+	(v1beta11.Reach)(0),            // 14: adam.plugin.v1beta1.Reach
 }
 var file_adam_body_v1beta1_spec_proto_depIdxs = []int32{
 	2,  // 0: adam.body.v1beta1.Spec.plugins:type_name -> adam.body.v1beta1.Plugin
@@ -898,11 +900,11 @@ var file_adam_body_v1beta1_spec_proto_depIdxs = []int32{
 	9,  // 9: adam.body.v1beta1.Plugin.settings:type_name -> google.protobuf.Struct
 	3,  // 10: adam.body.v1beta1.Plugin.brain:type_name -> adam.body.v1beta1.Brain
 	4,  // 11: adam.body.v1beta1.Plugin.connection:type_name -> adam.body.v1beta1.Connection
-	9,  // 12: adam.body.v1beta1.Plugin.checker:type_name -> google.protobuf.Struct
-	12, // 13: adam.body.v1beta1.Brain.settings:type_name -> adam.plugin.v1beta1.BrainSettings
-	13, // 14: adam.body.v1beta1.Connection.reach:type_name -> adam.plugin.v1beta1.Reach
+	12, // 12: adam.body.v1beta1.Plugin.checker:type_name -> adam.checker.v1alpha1.Checker
+	13, // 13: adam.body.v1beta1.Brain.settings:type_name -> adam.plugin.v1beta1.BrainSettings
+	14, // 14: adam.body.v1beta1.Connection.reach:type_name -> adam.plugin.v1beta1.Reach
 	11, // 15: adam.body.v1beta1.Connection.command_box:type_name -> adam.core.v1beta1.Box
-	13, // 16: adam.body.v1beta1.HostConnection.reach:type_name -> adam.plugin.v1beta1.Reach
+	14, // 16: adam.body.v1beta1.HostConnection.reach:type_name -> adam.plugin.v1beta1.Reach
 	17, // [17:17] is the sub-list for method output_type
 	17, // [17:17] is the sub-list for method input_type
 	17, // [17:17] is the sub-list for extension type_name

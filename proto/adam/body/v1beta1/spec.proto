@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package adam.body.v1beta1;
 
+import "adam/checker/v1alpha1/checker.proto";
 import "adam/core/v1beta1/box.proto";
 import "adam/plugin/v1beta1/plugin.proto";
 import "adam/plugin/v1beta1/start.proto";
@@ -66,8 +67,8 @@ message Plugin {
     Brain brain = 7;
     // A connection.
     Connection connection = 8;
-    // Refused: a checker.
-    google.protobuf.Struct checker = 9;
+    // Refused: a checker. An alpha.
+    adam.checker.v1alpha1.Checker checker = 9;
   }
 }
 

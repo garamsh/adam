@@ -4,6 +4,11 @@
 // 	protoc        (unknown)
 // source: adam/checker/v1alpha1/checker.proto
 
+// What the core and a checker say to each other, and what a spec says of one. v0.1.0 runs no checker, so
+// this is an alpha beside contracts that are betas: the fields that hold a message of it
+// (adam.plugin.v1beta1.CoreToPlugin.check, PluginToCore.verdict and StartInfo.checker, and
+// adam.body.v1beta1.Plugin.checker) are not promised either.
+
 package checkerv1alpha1
 
 import (
@@ -320,6 +325,43 @@ func (x *CheckerSettings) GetMoreKinds() [][]byte {
 	return nil
 }
 
+// What a spec says of a checker. Nothing yet: a spec that has one is refused.
+type Checker struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Checker) Reset() {
+	*x = Checker{}
+	mi := &file_adam_checker_v1alpha1_checker_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Checker) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Checker) ProtoMessage() {}
+
+func (x *Checker) ProtoReflect() protoreflect.Message {
+	mi := &file_adam_checker_v1alpha1_checker_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Checker.ProtoReflect.Descriptor instead.
+func (*Checker) Descriptor() ([]byte, []int) {
+	return file_adam_checker_v1alpha1_checker_proto_rawDescGZIP(), []int{3}
+}
+
 var File_adam_checker_v1alpha1_checker_proto protoreflect.FileDescriptor
 
 const file_adam_checker_v1alpha1_checker_proto_rawDesc = "" +
@@ -342,7 +384,8 @@ const file_adam_checker_v1alpha1_checker_proto_rawDesc = "" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\"0\n" +
 	"\x0fCheckerSettings\x12\x1d\n" +
 	"\n" +
-	"more_kinds\x18\x01 \x03(\fR\tmoreKinds*b\n" +
+	"more_kinds\x18\x01 \x03(\fR\tmoreKinds\"\t\n" +
+	"\aChecker*b\n" +
 	"\tJudgement\x12\x19\n" +
 	"\x15JUDGEMENT_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fJUDGEMENT_ALLOW\x10\x01\x12\x12\n" +
@@ -363,18 +406,19 @@ func file_adam_checker_v1alpha1_checker_proto_rawDescGZIP() []byte {
 }
 
 var file_adam_checker_v1alpha1_checker_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_adam_checker_v1alpha1_checker_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_adam_checker_v1alpha1_checker_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_adam_checker_v1alpha1_checker_proto_goTypes = []any{
 	(Judgement)(0),              // 0: adam.checker.v1alpha1.Judgement
 	(*Check)(nil),               // 1: adam.checker.v1alpha1.Check
 	(*Verdict)(nil),             // 2: adam.checker.v1alpha1.Verdict
 	(*CheckerSettings)(nil),     // 3: adam.checker.v1alpha1.CheckerSettings
-	(*v1beta1.Piece)(nil),       // 4: adam.core.v1beta1.Piece
-	(*v1beta1.KindVersion)(nil), // 5: adam.core.v1beta1.KindVersion
+	(*Checker)(nil),             // 4: adam.checker.v1alpha1.Checker
+	(*v1beta1.Piece)(nil),       // 5: adam.core.v1beta1.Piece
+	(*v1beta1.KindVersion)(nil), // 6: adam.core.v1beta1.KindVersion
 }
 var file_adam_checker_v1alpha1_checker_proto_depIdxs = []int32{
-	4, // 0: adam.checker.v1alpha1.Check.piece:type_name -> adam.core.v1beta1.Piece
-	5, // 1: adam.checker.v1alpha1.Check.kind:type_name -> adam.core.v1beta1.KindVersion
+	5, // 0: adam.checker.v1alpha1.Check.piece:type_name -> adam.core.v1beta1.Piece
+	6, // 1: adam.checker.v1alpha1.Check.kind:type_name -> adam.core.v1beta1.KindVersion
 	0, // 2: adam.checker.v1alpha1.Verdict.judgement:type_name -> adam.checker.v1alpha1.Judgement
 	3, // [3:3] is the sub-list for method output_type
 	3, // [3:3] is the sub-list for method input_type
@@ -394,7 +438,7 @@ func file_adam_checker_v1alpha1_checker_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_checker_v1alpha1_checker_proto_rawDesc), len(file_adam_checker_v1alpha1_checker_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   3,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

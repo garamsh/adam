@@ -141,7 +141,7 @@ const (
 	// DeviceLimits.watchdog_ms, and its last piece had not come. Outcome failed.
 	EndReason_END_REASON_WATCHDOG EndReason = 13
 	// Core: a checker did not let a piece of an output that flows go on, or gave no verdict on one in
-	// time. The output was cut off. Outcome failed.
+	// time. The output was cut off. Outcome failed. Not promised yet.
 	EndReason_END_REASON_DENIED EndReason = 14
 	// Receiver's check or connection: what it was decided from no longer holds, by a new size, a wake or a
 	// person, or because the part that had to be as it was has changed. Outcome failed. Nothing started.
