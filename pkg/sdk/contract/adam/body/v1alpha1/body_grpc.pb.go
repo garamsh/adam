@@ -47,6 +47,7 @@ const (
 	BodyService_Configure_FullMethodName   = "/adam.body.v1alpha1.BodyService/Configure"
 	BodyService_Say_FullMethodName         = "/adam.body.v1alpha1.BodyService/Say"
 	BodyService_Cancel_FullMethodName      = "/adam.body.v1alpha1.BodyService/Cancel"
+	BodyService_Forget_FullMethodName      = "/adam.body.v1alpha1.BodyService/Forget"
 	BodyService_Halt_FullMethodName        = "/adam.body.v1alpha1.BodyService/Halt"
 	BodyService_Resume_FullMethodName      = "/adam.body.v1alpha1.BodyService/Resume"
 	BodyService_ReadEvents_FullMethodName  = "/adam.body.v1alpha1.BodyService/ReadEvents"
@@ -79,6 +80,22 @@ type BodyServiceClient interface {
 	// Commands that the brain left running on purpose go on. On a full disk a Cancel that finds one
 	// before it still waiting for the brain is that one, and has its number.
 	Cancel(ctx context.Context, in *CancelRequest, opts ...grpc.CallOption) (*CancelResponse, error)
+	// Forgets the conversation of a brain: its state, its inputs and its actions, the events that hold
+	// what was said and done, and what connections keep of its actions, such as the output of commands.
+	// What of it still runs is ended. The brain starts again and knows nothing of before. Files that
+	// commands or the brain made in a computer stay, as do the spec, the events of ModelUsed and the
+	// conversations of other brains. Input numbers go on.
+	//
+	// Answered when nothing of it is on the core's disk any more, and every unit that is reached has
+	// deleted what it kept, or after 10 s. The answer names the units that have not. They are told when
+	// they are reached, and the same call later says which are left then. A core that dies on the way
+	// does the rest when it starts again.
+	//
+	// The same key again is the same call, for good: it deletes nothing that came after it. With another
+	// brain it is INVALID_ARGUMENT. With RESOURCE_EXHAUSTED the conversation may be out of use already
+	// and still on the disk; the same call goes on with it. Taken while the body is halted too, and for a
+	// brain that the spec has left out. Right: forget.
+	Forget(ctx context.Context, in *ForgetRequest, opts ...grpc.CallOption) (*ForgetResponse, error)
 	// Stops the body. The core stops first, then writes it to the disk, then answers. A caller without
 	// an answer halts again. The body stays halted, over a restart too, until Resume. Each call is a
 	// halt with a number of its own, also when the body is halted already. It does not wait for the
@@ -164,6 +181,16 @@ func (c *bodyServiceClient) Cancel(ctx context.Context, in *CancelRequest, opts 
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CancelResponse)
 	err := c.cc.Invoke(ctx, BodyService_Cancel_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *bodyServiceClient) Forget(ctx context.Context, in *ForgetRequest, opts ...grpc.CallOption) (*ForgetResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ForgetResponse)
+	err := c.cc.Invoke(ctx, BodyService_Forget_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -269,6 +296,22 @@ type BodyServiceServer interface {
 	// Commands that the brain left running on purpose go on. On a full disk a Cancel that finds one
 	// before it still waiting for the brain is that one, and has its number.
 	Cancel(context.Context, *CancelRequest) (*CancelResponse, error)
+	// Forgets the conversation of a brain: its state, its inputs and its actions, the events that hold
+	// what was said and done, and what connections keep of its actions, such as the output of commands.
+	// What of it still runs is ended. The brain starts again and knows nothing of before. Files that
+	// commands or the brain made in a computer stay, as do the spec, the events of ModelUsed and the
+	// conversations of other brains. Input numbers go on.
+	//
+	// Answered when nothing of it is on the core's disk any more, and every unit that is reached has
+	// deleted what it kept, or after 10 s. The answer names the units that have not. They are told when
+	// they are reached, and the same call later says which are left then. A core that dies on the way
+	// does the rest when it starts again.
+	//
+	// The same key again is the same call, for good: it deletes nothing that came after it. With another
+	// brain it is INVALID_ARGUMENT. With RESOURCE_EXHAUSTED the conversation may be out of use already
+	// and still on the disk; the same call goes on with it. Taken while the body is halted too, and for a
+	// brain that the spec has left out. Right: forget.
+	Forget(context.Context, *ForgetRequest) (*ForgetResponse, error)
 	// Stops the body. The core stops first, then writes it to the disk, then answers. A caller without
 	// an answer halts again. The body stays halted, over a restart too, until Resume. Each call is a
 	// halt with a number of its own, also when the body is halted already. It does not wait for the
@@ -331,6 +374,9 @@ func (UnimplementedBodyServiceServer) Say(context.Context, *SayRequest) (*SayRes
 }
 func (UnimplementedBodyServiceServer) Cancel(context.Context, *CancelRequest) (*CancelResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Cancel not implemented")
+}
+func (UnimplementedBodyServiceServer) Forget(context.Context, *ForgetRequest) (*ForgetResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Forget not implemented")
 }
 func (UnimplementedBodyServiceServer) Halt(context.Context, *HaltRequest) (*HaltResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Halt not implemented")
@@ -443,6 +489,24 @@ func _BodyService_Cancel_Handler(srv interface{}, ctx context.Context, dec func(
 	return interceptor(ctx, in, info, handler)
 }
 
+func _BodyService_Forget_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ForgetRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(BodyServiceServer).Forget(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: BodyService_Forget_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(BodyServiceServer).Forget(ctx, req.(*ForgetRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _BodyService_Halt_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(HaltRequest)
 	if err := dec(in); err != nil {
@@ -544,6 +608,10 @@ var BodyService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Cancel",
 			Handler:    _BodyService_Cancel_Handler,
+		},
+		{
+			MethodName: "Forget",
+			Handler:    _BodyService_Forget_Handler,
 		},
 		{
 			MethodName: "Halt",

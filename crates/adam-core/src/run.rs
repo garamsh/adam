@@ -8,6 +8,7 @@ mod actions;
 mod attach;
 mod brain;
 mod calls;
+mod forget;
 mod launcher;
 mod outputs;
 mod role;
@@ -120,6 +121,8 @@ struct Slot {
     /// The keys it let go of since it was sent a halt that it has not answered. The answer comes on
     /// another socket, so it may be older and name them.
     let_go: BTreeSet<RepeatKey>,
+    /// What the keys began with of which it deleted all since then.
+    erased: BTreeSet<String>,
     /// Tells the host, which holds it, why the core ended it.
     host_told: Option<watch::Sender<String>>,
 }
@@ -154,6 +157,7 @@ impl Slot {
             reason: String::new(),
             halt_refused: false,
             let_go: BTreeSet::new(),
+            erased: BTreeSet::new(),
             host_told: None,
             wanted,
         }
@@ -188,6 +192,8 @@ struct Core {
     revision: u64,
     host_route: Option<spec::HostRoute>,
     streams: streams::Streams,
+    /// The calls that wait until what they forget is gone.
+    forgetting: Vec<forget::Waiting>,
     /// The number of the last event, for those who wait for the next.
     told: watch::Sender<u64>,
     stopping: bool,
@@ -225,6 +231,12 @@ pub async fn run(dir: &Path, stop: impl Future<Output = ()>) -> Result<(), RunEr
     let (host, inbox) = host::channel(Arc::new(core.journal.kept_events()));
     core.told = inbox.last_event;
     core.announce();
+    // Before anything starts and before anyone can read the events.
+    if let Err(error) = core.wipe() {
+        crate::log::line(format_args!(
+            "a forgotten conversation is still on the disk: {error}"
+        ));
+    }
     let (mut calls, mut halts) = (inbox.calls, inbox.halts);
     let _serving = crate::body::serve(dir, host)?;
     loop {
@@ -304,6 +316,7 @@ impl Core {
             revision,
             host_route: spec.host,
             streams: streams::Streams::new(spec.trusted),
+            forgetting: Vec::new(),
             told: watch::Sender::new(0),
             stopping: false,
         };
@@ -508,6 +521,7 @@ impl Core {
         self.give_up_overdue_actions();
         self.tell_of_long_kept();
         self.tell_reports();
+        self.answer_forgetting();
         if now - self.retried_ns >= RETRY_EVERY_NS {
             self.retried_ns = now;
             self.try_again();
@@ -561,6 +575,7 @@ impl Core {
         slot.session = Some(session);
         slot.halt_refused = false;
         slot.let_go.clear();
+        slot.erased.clear();
         slot.brain = Brain::default();
         slot.report = BrainReport::default();
         slot.report_untold = false;
@@ -755,6 +770,11 @@ impl Core {
             {
                 self.actions_forgotten(name, &forgotten);
             }
+            Some(plugin_to_core::Message::ActionsErased(erased))
+                if slot.wanted.role == Role::Connection =>
+            {
+                self.actions_erased(name, &erased);
+            }
             Some(plugin_to_core::Message::StreamPiece(piece))
                 if slot.wanted.role == Role::Connection =>
             {
@@ -853,6 +873,7 @@ impl Core {
                     && !slot.watch.owes_halt_done()
                 {
                     slot.let_go.clear();
+                    slot.erased.clear();
                 }
             }
             Some(halt_to_core::Message::RequestHalt(request)) => {
@@ -932,6 +953,8 @@ impl Core {
         {
             self.halt_written(&by, effects);
         }
+        // Whoever asked for it heard why it is not done.
+        let _ = self.wipe();
     }
 
     /// Tells the readers of the body what a halt or a resume left.

@@ -34,6 +34,16 @@ snapshot.before
 snapshot.after
 forgotten.before
 forgotten.after
+forget.before
+forget.after
+erase-events.before
+erase-events.after
+rewrite.before
+rewrite.after
+wiped.before
+wiped.after
+actions-erased.before
+actions-erased.after
 spec.before
 spec.after
 event.before

@@ -190,6 +190,8 @@ message SandboxToLauncher {
     ForgetBox forget_box = 6;
     // All that is kept.
     ListBoxes list_boxes = 7;
+    // Delete all of these commands now.
+    EraseBoxes erase_boxes = 8;
   }
 }
 
@@ -212,6 +214,8 @@ message LauncherToSandbox {
     BoxForgotten box_forgotten = 7;
     // All that is kept.
     BoxListing box_listing = 8;
+    // Nothing is left of them.
+    BoxesErased boxes_erased = 9;
   }
 }
 
@@ -394,6 +398,20 @@ message ForgetBox {
 message BoxForgotten {
   // The action's key.
   string repeat_key = 1;
+}
+
+// Sandbox, after EraseActions: end every command whose key begins with this, at once, and delete all
+// that is kept of each, outputs and notes, also of those that were forgotten before. No box opens under
+// such a key from then on: it counts as used. Answered by BoxesErased.
+message EraseBoxes {
+  // The 13 characters that every key of one conversation begins with.
+  string key_prefix = 1;
+}
+
+// Launcher: nothing of them is on its disk any more.
+message BoxesErased {
+  // Of the EraseBoxes.
+  string key_prefix = 1;
 }
 
 // Sandbox, after a restart of either side. Answered by BoxListing.

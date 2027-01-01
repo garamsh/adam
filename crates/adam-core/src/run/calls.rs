@@ -14,7 +14,7 @@ use crate::journal::halt::Resumed;
 use crate::journal::spec::Configured;
 use crate::journal::{Effects, JournalError};
 
-fn failed(error: &JournalError) -> Failed {
+pub(super) fn failed(error: &JournalError) -> Failed {
     if matches!(error, JournalError::DiskFull) {
         return Failed::DiskFull;
     }
@@ -50,6 +50,7 @@ impl Core {
             Call::Status { answer } => drop(answer.send(self.status())),
             Call::Say { request, answer } => drop(answer.send(self.say(&request))),
             Call::Cancel { request, answer } => drop(answer.send(self.cancel(&request))),
+            Call::Forget { request, answer } => self.forget(&request, answer),
             Call::Resume { number, answer } => drop(answer.send(self.resume(number))),
             Call::Configure {
                 spec,
@@ -111,7 +112,7 @@ impl Core {
     }
 
     /// The brain that a call means: the one it names, the one of the host's route, or the only one.
-    fn brain_of(&self, named: &str) -> Result<String, Failed> {
+    pub(super) fn brain_of(&self, named: &str) -> Result<String, Failed> {
         // A body that has no spec yet has no brain either, and will have: the caller sends again.
         if self.revision == 0 {
             return Err(Failed::Unavailable(

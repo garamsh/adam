@@ -79,6 +79,8 @@ message PluginToCore {
     ActionReport action_report = 15;
     // Connection: what it kept is let go.
     ActionsForgotten actions_forgotten = 16;
+    // Connection: nothing is left of what it kept.
+    ActionsErased actions_erased = 17;
 
     // Brain: do this.
     SendAction send_action = 30;
@@ -125,6 +127,8 @@ message CoreToPlugin {
     ForgetActions forget_actions = 17;
     // Connection: a piece of an output that flows.
     TakePiece take_piece = 18;
+    // Connection: delete all that was kept under these keys.
+    EraseActions erase_actions = 19;
 
     // Brain: the start of its keys and records.
     BrainStart brain_start = 30;
@@ -288,7 +292,8 @@ message Release {
 // core counts a listed action as stopped only when its end comes, and stops what runs on a unit that
 // was out of reach when the unit is back (CancelSending). A key of an action that the plugin was not
 // given breaks the contract. One that it is being told to forget (ForgetActions) does
-// not, nor does one that it said to have forgotten after this Halt was sent. After a hand over an
+// not, nor does one that it is being told to erase (EraseActions), nor does one that it said to have
+// forgotten or erased after this Halt was sent. After a hand over an
 // output that flowed and is not confirmed keeps its device from the next brain until its end comes.
 // Any other action does not.
 message HaltDone {
@@ -653,6 +658,28 @@ message ActionsForgotten {
   repeated string repeat_keys = 2;
 }
 
+// Core, when the conversation that these actions belong to is forgotten (BodyService.Forget). The
+// connection ends at once what still runs under such a key, as a halt would and without giving it time
+// to end, and deletes all that it kept of these actions, their outputs among it, also of those that it
+// was told to forget before. From then on no sending under such a key starts. It reports no end. What
+// commands made in the computer stays. The core keeps this on its disk and sends it again each time the
+// unit is reached, until it is answered.
+message EraseActions {
+  // The unit. Sent only while it is reached.
+  string unit = 1;
+  // The keys: each that begins with it. A BrainStart.key_prefix.
+  string key_prefix = 2;
+}
+
+// Connection, when nothing under these keys runs and nothing of them is left on the disk that holds the
+// unit's memory. Also when there never was anything, but not while the unit is away: the core asks again.
+message ActionsErased {
+  // Of the EraseActions.
+  string unit = 1;
+  // Of the EraseActions.
+  string key_prefix = 2;
+}
+
 // Brains.
 
 // Core, right after Welcome.
@@ -714,7 +741,8 @@ message CaughtUp {}
 // there until a record of the brain names it (StateWrite.held_inputs). A brain that dies before gets
 // it again.
 message Input {
-  // One more with each input of this brain, also after a restart. The order they came in.
+  // One more with each input of this brain, also after a restart. The order they came in. They go on
+  // after a conversation that was forgotten, so the first one of a brain without a state can have any.
   uint64 number = 1;
   // When it was accepted.
   int64 at_ns = 2;

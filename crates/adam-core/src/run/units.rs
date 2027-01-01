@@ -323,6 +323,7 @@ impl Core {
             self.registry.reach(connection, &unit, false, now);
         }
         self.forget_keys(&unit, &kept.forget);
+        self.send_erase(&unit);
         self.unit_changed(&unit, "");
         self.deliver(kept.effects);
         self.send_devices();

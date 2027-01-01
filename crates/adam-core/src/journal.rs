@@ -8,6 +8,7 @@
 pub mod actions;
 pub mod brains;
 pub mod events;
+pub mod forget;
 pub mod halt;
 mod reserve;
 pub mod spec;
@@ -26,7 +27,9 @@ use adam_contract::plugin::v1alpha1::{Input, Running};
 use reserve::Reserve;
 
 /// The layout of the tables. A journal of another is not opened.
-const VERSION: i64 = 2;
+const VERSION: i64 = 3;
+/// The one before, which is brought to this one.
+const BEFORE: i64 = 2;
 
 const ACTION: &str = "
     key TEXT PRIMARY KEY,
@@ -47,6 +50,7 @@ const ACTION: &str = "
     settled INTEGER NOT NULL
 ";
 
+/// The layout 2. What 3 has beside it is in `forget.rs`.
 const SCHEMA: &str = "
 CREATE TABLE body (
     halt_number INTEGER NOT NULL,
@@ -295,8 +299,11 @@ impl Journal {
         let tx = db.transaction_with_behavior(TransactionBehavior::Exclusive)?;
         let found: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         match found {
-            0 => {
-                tx.execute_batch(&SCHEMA.replace("ACTION_COLUMNS", ACTION))?;
+            0 | BEFORE => {
+                if found == 0 {
+                    tx.execute_batch(&SCHEMA.replace("ACTION_COLUMNS", ACTION))?;
+                }
+                tx.execute_batch(forget::TABLES)?;
                 tx.pragma_update(None, "user_version", VERSION)?;
                 points.before(Write::Schema);
                 tx.commit()?;
@@ -309,6 +316,9 @@ impl Journal {
                 )));
             }
         }
+        // What is deleted is overwritten where that takes no more writes. The rest goes when a
+        // conversation is forgotten.
+        db.pragma_update(None, "secure_delete", "FAST")?;
         // The actions that need no intent. They are never on the disk.
         db.pragma_update(None, "temp_store", "MEMORY")?;
         db.execute_batch(&format!("CREATE TEMP TABLE passing ({ACTION})"))?;
