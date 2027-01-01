@@ -123,11 +123,14 @@ enum EndReason {
   // Connection: an output that flows had nothing left to apply for longer than
   // DeviceLimits.watchdog_ms, and its last piece had not come. Outcome failed.
   END_REASON_WATCHDOG = 13;
+  // Core: a checker did not let a piece of an output that flows go on, or gave no verdict on one in
+  // time. The output was cut off. Outcome failed.
+  END_REASON_DENIED = 14;
   // Receiver's check or connection: what it was decided from no longer holds, by a new size, a wake or a
   // person, or because the part that had to be as it was has changed. Outcome failed. Nothing started.
   // The brain looks again.
-  END_REASON_STALE = 14;
+  END_REASON_STALE = 15;
   // Receiver's check or connection: a person has the device. Outcome failed when nothing started, and
   // cancelled for what the person interrupted.
-  END_REASON_TAKEN = 15;
+  END_REASON_TAKEN = 16;
 }

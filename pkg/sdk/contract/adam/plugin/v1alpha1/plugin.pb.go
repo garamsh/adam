@@ -56,6 +56,12 @@
 // UnitRegistered.slot_readers and two slots more there is always one to write in. A slot is the
 // connection's again with SlotFree. What a brain holds that has ended comes back by itself.
 //
+// A checker stands between a brain and the devices of a route. The core holds an action of such a route
+// and sends each checker of the device a Check, all at once. It answers the brain when it has the
+// verdicts: ActionAccepted when every one allows it, and then sends the content it held; ActionRefused
+// otherwise. Until then nothing of the action is on the disk, so a core that dies has not sent it, and
+// it is asked for as one that was not started. Each piece of an output that flows is checked too.
+//
 // Devices of a host. A connection may also be the host itself. The messages are the same, and
 // BodyService.Attach carries those of the main socket and BodyService.AttachHalts those of the halt
 // socket, each message of a socket as one of the call. "Ended" then means that both calls end.
@@ -92,6 +98,8 @@ const (
 	Role_ROLE_CONNECTION Role = 1
 	// Takes observations and gives actions.
 	Role_ROLE_BRAIN Role = 2
+	// Says of an action whether it may go on to its device.
+	Role_ROLE_CHECKER Role = 3
 )
 
 // Enum value maps for Role.
@@ -100,11 +108,13 @@ var (
 		0: "ROLE_UNSPECIFIED",
 		1: "ROLE_CONNECTION",
 		2: "ROLE_BRAIN",
+		3: "ROLE_CHECKER",
 	}
 	Role_value = map[string]int32{
 		"ROLE_UNSPECIFIED": 0,
 		"ROLE_CONNECTION":  1,
 		"ROLE_BRAIN":       2,
+		"ROLE_CHECKER":     3,
 	}
 )
 
@@ -274,8 +284,9 @@ const (
 	Refusal_REFUSAL_NO_SUCH_TYPE Refusal = 5
 	// The body is halted.
 	Refusal_REFUSAL_HALTED Refusal = 6
-	// The unit is away, or the core still asks it for its open actions. The brain waits for a change of
-	// the DeviceList, or tries again.
+	// The unit is away, or the core still asks it for its open actions. Or a checker of the device is not
+	// there, ended, or gave no verdict in time. The brain waits for a change of the DeviceList, or tries
+	// again.
 	Refusal_REFUSAL_AWAY Refusal = 7
 	// As many actions are open on the device as its limit allows. The brain waits for an end.
 	Refusal_REFUSAL_TOO_MANY_OPEN Refusal = 8
@@ -283,6 +294,9 @@ const (
 	Refusal_REFUSAL_DISK_FULL Refusal = 9
 	// The key was used for other content.
 	Refusal_REFUSAL_KEY_USED Refusal = 10
+	// A checker does not allow it, or only when a person does and nobody can be asked. `reason` has the
+	// checker's words. The brain does not send the same again: the answer would be the same.
+	Refusal_REFUSAL_DENIED Refusal = 11
 )
 
 // Enum value maps for Refusal.
@@ -299,6 +313,7 @@ var (
 		8:  "REFUSAL_TOO_MANY_OPEN",
 		9:  "REFUSAL_DISK_FULL",
 		10: "REFUSAL_KEY_USED",
+		11: "REFUSAL_DENIED",
 	}
 	Refusal_value = map[string]int32{
 		"REFUSAL_UNSPECIFIED":   0,
@@ -312,6 +327,7 @@ var (
 		"REFUSAL_TOO_MANY_OPEN": 8,
 		"REFUSAL_DISK_FULL":     9,
 		"REFUSAL_KEY_USED":      10,
+		"REFUSAL_DENIED":        11,
 	}
 )
 
@@ -400,6 +416,63 @@ func (StateRefusal) EnumDescriptor() ([]byte, []int) {
 	return file_adam_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{4}
 }
 
+// What a checker says.
+type Judgement int32
+
+const (
+	// Refused: the plugin is ended, and the check has no verdict.
+	Judgement_JUDGEMENT_UNSPECIFIED Judgement = 0
+	// It may go on.
+	Judgement_JUDGEMENT_ALLOW Judgement = 1
+	// It does not go on.
+	Judgement_JUDGEMENT_DENY Judgement = 2
+	// A person has to say. Until the core can ask one it is a refusal that says so.
+	Judgement_JUDGEMENT_ASK Judgement = 3
+)
+
+// Enum value maps for Judgement.
+var (
+	Judgement_name = map[int32]string{
+		0: "JUDGEMENT_UNSPECIFIED",
+		1: "JUDGEMENT_ALLOW",
+		2: "JUDGEMENT_DENY",
+		3: "JUDGEMENT_ASK",
+	}
+	Judgement_value = map[string]int32{
+		"JUDGEMENT_UNSPECIFIED": 0,
+		"JUDGEMENT_ALLOW":       1,
+		"JUDGEMENT_DENY":        2,
+		"JUDGEMENT_ASK":         3,
+	}
+)
+
+func (x Judgement) Enum() *Judgement {
+	p := new(Judgement)
+	*p = x
+	return p
+}
+
+func (x Judgement) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Judgement) Descriptor() protoreflect.EnumDescriptor {
+	return file_adam_plugin_v1alpha1_plugin_proto_enumTypes[5].Descriptor()
+}
+
+func (Judgement) Type() protoreflect.EnumType {
+	return &file_adam_plugin_v1alpha1_plugin_proto_enumTypes[5]
+}
+
+func (x Judgement) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Judgement.Descriptor instead.
+func (Judgement) EnumDescriptor() ([]byte, []int) {
+	return file_adam_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{5}
+}
+
 // Main socket, plugin to core.
 type PluginToCore struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -425,6 +498,7 @@ type PluginToCore struct {
 	//	*PluginToCore_ModelUseReport
 	//	*PluginToCore_SendPiece
 	//	*PluginToCore_ReturnSlot
+	//	*PluginToCore_Verdict
 	Message       isPluginToCore_Message `protobuf_oneof:"message"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -647,6 +721,15 @@ func (x *PluginToCore) GetReturnSlot() *ReturnSlot {
 	return nil
 }
 
+func (x *PluginToCore) GetVerdict() *Verdict {
+	if x != nil {
+		if x, ok := x.Message.(*PluginToCore_Verdict); ok {
+			return x.Verdict
+		}
+	}
+	return nil
+}
+
 type isPluginToCore_Message interface {
 	isPluginToCore_Message()
 }
@@ -751,6 +834,11 @@ type PluginToCore_ReturnSlot struct {
 	ReturnSlot *ReturnSlot `protobuf:"bytes,37,opt,name=return_slot,json=returnSlot,proto3,oneof"`
 }
 
+type PluginToCore_Verdict struct {
+	// Checker: whether this may go on.
+	Verdict *Verdict `protobuf:"bytes,50,opt,name=verdict,proto3,oneof"`
+}
+
 func (*PluginToCore_Hello) isPluginToCore_Message() {}
 
 func (*PluginToCore_Pong) isPluginToCore_Message() {}
@@ -791,6 +879,8 @@ func (*PluginToCore_SendPiece) isPluginToCore_Message() {}
 
 func (*PluginToCore_ReturnSlot) isPluginToCore_Message() {}
 
+func (*PluginToCore_Verdict) isPluginToCore_Message() {}
+
 // Main socket, core to plugin.
 type CoreToPlugin struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -829,6 +919,7 @@ type CoreToPlugin struct {
 	//	*CoreToPlugin_PieceRefused
 	//	*CoreToPlugin_PoolOpened
 	//	*CoreToPlugin_PoolClosed
+	//	*CoreToPlugin_Check
 	Message       isCoreToPlugin_Message `protobuf_oneof:"message"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1168,6 +1259,15 @@ func (x *CoreToPlugin) GetPoolClosed() *PoolClosed {
 	return nil
 }
 
+func (x *CoreToPlugin) GetCheck() *Check {
+	if x != nil {
+		if x, ok := x.Message.(*CoreToPlugin_Check); ok {
+			return x.Check
+		}
+	}
+	return nil
+}
+
 type isCoreToPlugin_Message interface {
 	isCoreToPlugin_Message()
 }
@@ -1337,6 +1437,11 @@ type CoreToPlugin_PoolClosed struct {
 	PoolClosed *PoolClosed `protobuf:"bytes,48,opt,name=pool_closed,json=poolClosed,proto3,oneof"`
 }
 
+type CoreToPlugin_Check struct {
+	// Checker: may this go on?
+	Check *Check `protobuf:"bytes,50,opt,name=check,proto3,oneof"`
+}
+
 func (*CoreToPlugin_Welcome) isCoreToPlugin_Message() {}
 
 func (*CoreToPlugin_HelloRefused) isCoreToPlugin_Message() {}
@@ -1402,6 +1507,8 @@ func (*CoreToPlugin_PieceRefused) isCoreToPlugin_Message() {}
 func (*CoreToPlugin_PoolOpened) isCoreToPlugin_Message() {}
 
 func (*CoreToPlugin_PoolClosed) isCoreToPlugin_Message() {}
+
+func (*CoreToPlugin_Check) isCoreToPlugin_Message() {}
 
 // Halt socket, core to plugin.
 type HaltToPlugin struct {
@@ -1602,7 +1709,8 @@ type Hello struct {
 	// What it is. Has to be the role the spec gives it.
 	Role Role `protobuf:"varint,4,opt,name=role,proto3,enum=adam.plugin.v1alpha1.Role" json:"role,omitempty"`
 	// A connection: the kinds it may register. A brain: the kinds it can use; it is not given a device
-	// of another. The same major name, and for a brain the highest minor it knows.
+	// of another. The same major name, and for a brain the highest minor it knows. A checker: none, since
+	// it says with each Verdict what it does not know.
 	Kinds []*v1alpha1.KindVersion `protobuf:"bytes,5,rep,name=kinds,proto3" json:"kinds,omitempty"`
 	// Names of additions to this contract that it understands. None in the first release.
 	Features      []string `protobuf:"bytes,6,rep,name=features,proto3" json:"features,omitempty"`
@@ -5121,8 +5229,8 @@ func (x *SendAction) GetRepeatKey() string {
 	return ""
 }
 
-// Core: the action has passed the core's check and is on its way. For one that needs an intent, the
-// intent is on the disk. One ActionEnd or an ActionState follows.
+// Core: the action has passed the core's check, every checker of its device allowed it, and it is on its
+// way. For one that needs an intent, the intent is on the disk. One ActionEnd or an ActionState follows.
 type ActionAccepted struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Its key.
@@ -5243,7 +5351,9 @@ func (x *ActionRefused) GetReason() string {
 
 // Brain: the next piece of an output that flows. Allowed right behind the SendAction that opened it.
 // It belongs to the present sending of the action. After a NotStarted the brain sends the action
-// again and the pieces from the first one. A piece of an action that is not open is dropped without
+// again and the pieces from the first one. A piece that a checker does not allow, that one asks a person
+// about, or for which there is no verdict in time ends the output: it is cut off, and its end is
+// `failed` with END_REASON_DENIED and the position that was applied. A piece of an action that is not open is dropped without
 // an answer: its end or its state is on the way.
 type SendPiece struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -5595,8 +5705,8 @@ func (x *ReturnSlot) GetSlot() uint32 {
 	return 0
 }
 
-// Brain: stop this action. One that has not left the core ends `cancelled` there. The end comes as
-// for every action. For an action with an end, and for one that was not started, nothing happens.
+// Brain: stop this action. The end comes as for every action. One that still waits for a checker is
+// dropped, and answered by an ActionState that says that it was not started. For an action with an end, and for one that was not started, nothing happens.
 // Allowed too for a key of which a LateAnswer said that it runs. Allowed while the body is halted.
 // The core carries it on (CancelSending). The brain sends it again after its own start or the core's,
 // when an action of work that was stopped still runs, since it may have died before it sent the
@@ -5816,7 +5926,7 @@ type ActionState_Running struct {
 
 type ActionState_NotKnownYet struct {
 	// The core has sent it, or still asks the connection. Another ActionState or an ActionEnd
-	// follows.
+	// follows. Or a checker still looks at it, and an ActionAccepted or an ActionRefused follows.
 	NotKnownYet *NotKnownYet `protobuf:"bytes,4,opt,name=not_known_yet,json=notKnownYet,proto3,oneof"`
 }
 
@@ -6419,11 +6529,205 @@ func (x *ModelUseReport) GetUse() *v1alpha1.ModelUse {
 	return nil
 }
 
+// Core, one for each action of a route that the checker stands on and for each piece of an output that
+// flows there. It is whole in itself: a checker needs to remember no other, so one that was started anew
+// judges the next piece of an output that it did not see open.
+//
+// The checker answers each with one Verdict, in any order. The core waits for it until `due_ns`.
+type Check struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One more with each check that this start of the checker gets.
+	Number uint64 `protobuf:"varint,1,opt,name=number,proto3" json:"number,omitempty"`
+	// adam.core.v1alpha1.ActionContent, the exact bytes the brain sent and the device gets. Of a piece:
+	// those of the action that opened the output.
+	Content []byte `protobuf:"bytes,2,opt,name=content,proto3" json:"content,omitempty"`
+	// The piece that is judged. Without one it is the action.
+	Piece *v1alpha1.Piece `protobuf:"bytes,3,opt,name=piece,proto3" json:"piece,omitempty"`
+	// The action's key.
+	RepeatKey string `protobuf:"bytes,4,opt,name=repeat_key,json=repeatKey,proto3" json:"repeat_key,omitempty"`
+	// Name of the brain.
+	Brain string `protobuf:"bytes,5,opt,name=brain,proto3" json:"brain,omitempty"`
+	// The unit of the device.
+	Unit string `protobuf:"bytes,6,opt,name=unit,proto3" json:"unit,omitempty"`
+	// The exact version of the device's kind.
+	Kind *v1alpha1.KindVersion `protobuf:"bytes,7,opt,name=kind,proto3" json:"kind,omitempty"`
+	// The brain has read something untrusted, as far as the core delivered it, or its box has a way to
+	// read such. A hint for rules and no wall.
+	Tainted bool `protobuf:"varint,8,opt,name=tainted,proto3" json:"tainted,omitempty"`
+	// A verdict counts until then, by the body's clock. 2 s after the action or the piece came, and
+	// never later than the action may start.
+	DueNs         int64 `protobuf:"varint,9,opt,name=due_ns,json=dueNs,proto3" json:"due_ns,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Check) Reset() {
+	*x = Check{}
+	mi := &file_adam_plugin_v1alpha1_plugin_proto_msgTypes[75]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Check) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Check) ProtoMessage() {}
+
+func (x *Check) ProtoReflect() protoreflect.Message {
+	mi := &file_adam_plugin_v1alpha1_plugin_proto_msgTypes[75]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Check.ProtoReflect.Descriptor instead.
+func (*Check) Descriptor() ([]byte, []int) {
+	return file_adam_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{75}
+}
+
+func (x *Check) GetNumber() uint64 {
+	if x != nil {
+		return x.Number
+	}
+	return 0
+}
+
+func (x *Check) GetContent() []byte {
+	if x != nil {
+		return x.Content
+	}
+	return nil
+}
+
+func (x *Check) GetPiece() *v1alpha1.Piece {
+	if x != nil {
+		return x.Piece
+	}
+	return nil
+}
+
+func (x *Check) GetRepeatKey() string {
+	if x != nil {
+		return x.RepeatKey
+	}
+	return ""
+}
+
+func (x *Check) GetBrain() string {
+	if x != nil {
+		return x.Brain
+	}
+	return ""
+}
+
+func (x *Check) GetUnit() string {
+	if x != nil {
+		return x.Unit
+	}
+	return ""
+}
+
+func (x *Check) GetKind() *v1alpha1.KindVersion {
+	if x != nil {
+		return x.Kind
+	}
+	return nil
+}
+
+func (x *Check) GetTainted() bool {
+	if x != nil {
+		return x.Tainted
+	}
+	return false
+}
+
+func (x *Check) GetDueNs() int64 {
+	if x != nil {
+		return x.DueNs
+	}
+	return 0
+}
+
+// Checker: what it says of one Check. Of several checkers deny wins over ask, and ask over allow. One
+// that comes too late, or for a check that is over, counts for nothing.
+//
+// A checker denies what it cannot judge: a version of a kind that it does not know, an action type that
+// the kind does not have, and a field that it does not know in the content, the arguments or the piece.
+type Verdict struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Of the Check.
+	Number uint64 `protobuf:"varint,1,opt,name=number,proto3" json:"number,omitempty"`
+	// What it says.
+	Judgement Judgement `protobuf:"varint,2,opt,name=judgement,proto3,enum=adam.plugin.v1alpha1.Judgement" json:"judgement,omitempty"`
+	// Why, for the brain: one or two plain sentences, which a model reads. At most 1 KiB, and the core
+	// cuts off what is more.
+	Reason        string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Verdict) Reset() {
+	*x = Verdict{}
+	mi := &file_adam_plugin_v1alpha1_plugin_proto_msgTypes[76]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Verdict) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Verdict) ProtoMessage() {}
+
+func (x *Verdict) ProtoReflect() protoreflect.Message {
+	mi := &file_adam_plugin_v1alpha1_plugin_proto_msgTypes[76]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Verdict.ProtoReflect.Descriptor instead.
+func (*Verdict) Descriptor() ([]byte, []int) {
+	return file_adam_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{76}
+}
+
+func (x *Verdict) GetNumber() uint64 {
+	if x != nil {
+		return x.Number
+	}
+	return 0
+}
+
+func (x *Verdict) GetJudgement() Judgement {
+	if x != nil {
+		return x.Judgement
+	}
+	return Judgement_JUDGEMENT_UNSPECIFIED
+}
+
+func (x *Verdict) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
 var File_adam_plugin_v1alpha1_plugin_proto protoreflect.FileDescriptor
 
 const file_adam_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\n" +
-	"!adam/plugin/v1alpha1/plugin.proto\x12\x14adam.plugin.v1alpha1\x1a\x1fadam/core/v1alpha1/action.proto\x1a\x1fadam/core/v1alpha1/device.proto\x1a\x1cadam/core/v1alpha1/use.proto\x1a\x1dadam/text/v1alpha1/text.proto\"\x8e\v\n" +
+	"!adam/plugin/v1alpha1/plugin.proto\x12\x14adam.plugin.v1alpha1\x1a\x1fadam/core/v1alpha1/action.proto\x1a\x1fadam/core/v1alpha1/device.proto\x1a\x1cadam/core/v1alpha1/use.proto\x1a\x1dadam/text/v1alpha1/text.proto\"\xc9\v\n" +
 	"\fPluginToCore\x123\n" +
 	"\x05hello\x18\x01 \x01(\v2\x1b.adam.plugin.v1alpha1.HelloH\x00R\x05hello\x120\n" +
 	"\x04pong\x18\x02 \x01(\v2\x1a.adam.plugin.v1alpha1.PongH\x00R\x04pong\x12I\n" +
@@ -6453,8 +6757,9 @@ const file_adam_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\n" +
 	"send_piece\x18$ \x01(\v2\x1f.adam.plugin.v1alpha1.SendPieceH\x00R\tsendPiece\x12C\n" +
 	"\vreturn_slot\x18% \x01(\v2 .adam.plugin.v1alpha1.ReturnSlotH\x00R\n" +
-	"returnSlotB\t\n" +
-	"\amessage\"\x9a\x12\n" +
+	"returnSlot\x129\n" +
+	"\averdict\x182 \x01(\v2\x1d.adam.plugin.v1alpha1.VerdictH\x00R\averdictB\t\n" +
+	"\amessage\"\xcf\x12\n" +
 	"\fCoreToPlugin\x129\n" +
 	"\awelcome\x18\x01 \x01(\v2\x1d.adam.plugin.v1alpha1.WelcomeH\x00R\awelcome\x12I\n" +
 	"\rhello_refused\x18\x02 \x01(\v2\".adam.plugin.v1alpha1.HelloRefusedH\x00R\fhelloRefused\x120\n" +
@@ -6496,7 +6801,8 @@ const file_adam_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\vpool_opened\x18/ \x01(\v2 .adam.plugin.v1alpha1.PoolOpenedH\x00R\n" +
 	"poolOpened\x12C\n" +
 	"\vpool_closed\x180 \x01(\v2 .adam.plugin.v1alpha1.PoolClosedH\x00R\n" +
-	"poolClosedB\t\n" +
+	"poolClosed\x123\n" +
+	"\x05check\x182 \x01(\v2\x1b.adam.plugin.v1alpha1.CheckH\x00R\x05checkB\t\n" +
 	"\amessage\"\xbf\x01\n" +
 	"\fHaltToPlugin\x120\n" +
 	"\x04halt\x18\x01 \x01(\v2\x1a.adam.plugin.v1alpha1.HaltH\x00R\x04halt\x129\n" +
@@ -6832,12 +7138,28 @@ const file_adam_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\ano_work\x18\x03 \x01(\bR\x06noWork\x12/\n" +
 	"\x05cause\x18\x04 \x01(\x0e2\x19.adam.text.v1alpha1.CauseR\x05cause\"@\n" +
 	"\x0eModelUseReport\x12.\n" +
-	"\x03use\x18\x01 \x01(\v2\x1c.adam.core.v1alpha1.ModelUseR\x03use*A\n" +
+	"\x03use\x18\x01 \x01(\v2\x1c.adam.core.v1alpha1.ModelUseR\x03use\"\x99\x02\n" +
+	"\x05Check\x12\x16\n" +
+	"\x06number\x18\x01 \x01(\x04R\x06number\x12\x18\n" +
+	"\acontent\x18\x02 \x01(\fR\acontent\x12/\n" +
+	"\x05piece\x18\x03 \x01(\v2\x19.adam.core.v1alpha1.PieceR\x05piece\x12\x1d\n" +
+	"\n" +
+	"repeat_key\x18\x04 \x01(\tR\trepeatKey\x12\x14\n" +
+	"\x05brain\x18\x05 \x01(\tR\x05brain\x12\x12\n" +
+	"\x04unit\x18\x06 \x01(\tR\x04unit\x123\n" +
+	"\x04kind\x18\a \x01(\v2\x1f.adam.core.v1alpha1.KindVersionR\x04kind\x12\x18\n" +
+	"\atainted\x18\b \x01(\bR\atainted\x12\x15\n" +
+	"\x06due_ns\x18\t \x01(\x03R\x05dueNs\"x\n" +
+	"\aVerdict\x12\x16\n" +
+	"\x06number\x18\x01 \x01(\x04R\x06number\x12=\n" +
+	"\tjudgement\x18\x02 \x01(\x0e2\x1f.adam.plugin.v1alpha1.JudgementR\tjudgement\x12\x16\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason*S\n" +
 	"\x04Role\x12\x14\n" +
 	"\x10ROLE_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fROLE_CONNECTION\x10\x01\x12\x0e\n" +
 	"\n" +
-	"ROLE_BRAIN\x10\x02*]\n" +
+	"ROLE_BRAIN\x10\x02\x12\x10\n" +
+	"\fROLE_CHECKER\x10\x03*]\n" +
 	"\x05Reach\x12\x15\n" +
 	"\x11REACH_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fREACH_IN_BOX\x10\x01\x12\x13\n" +
@@ -6848,7 +7170,7 @@ const file_adam_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\x11UNIT_REFUSAL_NAME\x10\x01\x12\x15\n" +
 	"\x11UNIT_REFUSAL_KIND\x10\x02\x12\x17\n" +
 	"\x13UNIT_REFUSAL_VALUES\x10\x03\x12\x16\n" +
-	"\x12UNIT_REFUSAL_REACH\x10\x04*\xfe\x01\n" +
+	"\x12UNIT_REFUSAL_REACH\x10\x04*\x92\x02\n" +
 	"\aRefusal\x12\x17\n" +
 	"\x13REFUSAL_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fREFUSAL_INVALID\x10\x01\x12\x10\n" +
@@ -6861,12 +7183,18 @@ const file_adam_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\x15REFUSAL_TOO_MANY_OPEN\x10\b\x12\x15\n" +
 	"\x11REFUSAL_DISK_FULL\x10\t\x12\x14\n" +
 	"\x10REFUSAL_KEY_USED\x10\n" +
-	"*\x80\x01\n" +
+	"\x12\x12\n" +
+	"\x0eREFUSAL_DENIED\x10\v*\x80\x01\n" +
 	"\fStateRefusal\x12\x1d\n" +
 	"\x19STATE_REFUSAL_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17STATE_REFUSAL_DISK_FULL\x10\x01\x12\x18\n" +
 	"\x14STATE_REFUSAL_NUMBER\x10\x02\x12\x1a\n" +
-	"\x16STATE_REFUSAL_OPEN_KEY\x10\x03B\xe7\x01\n" +
+	"\x16STATE_REFUSAL_OPEN_KEY\x10\x03*b\n" +
+	"\tJudgement\x12\x19\n" +
+	"\x15JUDGEMENT_UNSPECIFIED\x10\x00\x12\x13\n" +
+	"\x0fJUDGEMENT_ALLOW\x10\x01\x12\x12\n" +
+	"\x0eJUDGEMENT_DENY\x10\x02\x12\x11\n" +
+	"\rJUDGEMENT_ASK\x10\x03B\xe7\x01\n" +
 	"\x18com.adam.plugin.v1alpha1B\vPluginProtoP\x01ZLgithub.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1;pluginv1alpha1\xa2\x02\x03APX\xaa\x02\x14Adam.Plugin.V1alpha1\xca\x02\x14Adam\\Plugin\\V1alpha1\xe2\x02 Adam\\Plugin\\V1alpha1\\GPBMetadata\xea\x02\x16Adam::Plugin::V1alpha1b\x06proto3"
 
 var (
@@ -6881,214 +7209,222 @@ func file_adam_plugin_v1alpha1_plugin_proto_rawDescGZIP() []byte {
 	return file_adam_plugin_v1alpha1_plugin_proto_rawDescData
 }
 
-var file_adam_plugin_v1alpha1_plugin_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_adam_plugin_v1alpha1_plugin_proto_msgTypes = make([]protoimpl.MessageInfo, 75)
+var file_adam_plugin_v1alpha1_plugin_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
+var file_adam_plugin_v1alpha1_plugin_proto_msgTypes = make([]protoimpl.MessageInfo, 77)
 var file_adam_plugin_v1alpha1_plugin_proto_goTypes = []any{
 	(Role)(0),                        // 0: adam.plugin.v1alpha1.Role
 	(Reach)(0),                       // 1: adam.plugin.v1alpha1.Reach
 	(UnitRefusal)(0),                 // 2: adam.plugin.v1alpha1.UnitRefusal
 	(Refusal)(0),                     // 3: adam.plugin.v1alpha1.Refusal
 	(StateRefusal)(0),                // 4: adam.plugin.v1alpha1.StateRefusal
-	(*PluginToCore)(nil),             // 5: adam.plugin.v1alpha1.PluginToCore
-	(*CoreToPlugin)(nil),             // 6: adam.plugin.v1alpha1.CoreToPlugin
-	(*HaltToPlugin)(nil),             // 7: adam.plugin.v1alpha1.HaltToPlugin
-	(*HaltToCore)(nil),               // 8: adam.plugin.v1alpha1.HaltToCore
-	(*Hello)(nil),                    // 9: adam.plugin.v1alpha1.Hello
-	(*Welcome)(nil),                  // 10: adam.plugin.v1alpha1.Welcome
-	(*HelloRefused)(nil),             // 11: adam.plugin.v1alpha1.HelloRefused
-	(*Ping)(nil),                     // 12: adam.plugin.v1alpha1.Ping
-	(*Pong)(nil),                     // 13: adam.plugin.v1alpha1.Pong
-	(*Halt)(nil),                     // 14: adam.plugin.v1alpha1.Halt
-	(*Release)(nil),                  // 15: adam.plugin.v1alpha1.Release
-	(*HaltDone)(nil),                 // 16: adam.plugin.v1alpha1.HaltDone
-	(*RequestHalt)(nil),              // 17: adam.plugin.v1alpha1.RequestHalt
-	(*RegisterUnit)(nil),             // 18: adam.plugin.v1alpha1.RegisterUnit
-	(*DeviceOffer)(nil),              // 19: adam.plugin.v1alpha1.DeviceOffer
-	(*UnitRegistered)(nil),           // 20: adam.plugin.v1alpha1.UnitRegistered
-	(*UnitRefused)(nil),              // 21: adam.plugin.v1alpha1.UnitRefused
-	(*UnitReach)(nil),                // 22: adam.plugin.v1alpha1.UnitReach
-	(*UnitTakenOut)(nil),             // 23: adam.plugin.v1alpha1.UnitTakenOut
-	(*WithdrawUnit)(nil),             // 24: adam.plugin.v1alpha1.WithdrawUnit
-	(*StreamPiece)(nil),              // 25: adam.plugin.v1alpha1.StreamPiece
-	(*OpenPool)(nil),                 // 26: adam.plugin.v1alpha1.OpenPool
-	(*ClosePool)(nil),                // 27: adam.plugin.v1alpha1.ClosePool
-	(*SlotFree)(nil),                 // 28: adam.plugin.v1alpha1.SlotFree
-	(*AskOpen)(nil),                  // 29: adam.plugin.v1alpha1.AskOpen
-	(*OpenSending)(nil),              // 30: adam.plugin.v1alpha1.OpenSending
-	(*OpenAnswer)(nil),               // 31: adam.plugin.v1alpha1.OpenAnswer
-	(*NotStarted)(nil),               // 32: adam.plugin.v1alpha1.NotStarted
-	(*Unknown)(nil),                  // 33: adam.plugin.v1alpha1.Unknown
-	(*Act)(nil),                      // 34: adam.plugin.v1alpha1.Act
-	(*Envelope)(nil),                 // 35: adam.plugin.v1alpha1.Envelope
-	(*CancelSending)(nil),            // 36: adam.plugin.v1alpha1.CancelSending
-	(*FollowOutput)(nil),             // 37: adam.plugin.v1alpha1.FollowOutput
-	(*TakePiece)(nil),                // 38: adam.plugin.v1alpha1.TakePiece
-	(*CutOff)(nil),                   // 39: adam.plugin.v1alpha1.CutOff
-	(*ActionReport)(nil),             // 40: adam.plugin.v1alpha1.ActionReport
-	(*Reached)(nil),                  // 41: adam.plugin.v1alpha1.Reached
-	(*Running)(nil),                  // 42: adam.plugin.v1alpha1.Running
-	(*OutputPiece)(nil),              // 43: adam.plugin.v1alpha1.OutputPiece
-	(*ForgetActions)(nil),            // 44: adam.plugin.v1alpha1.ForgetActions
-	(*ActionsForgotten)(nil),         // 45: adam.plugin.v1alpha1.ActionsForgotten
-	(*EraseActions)(nil),             // 46: adam.plugin.v1alpha1.EraseActions
-	(*ActionsErased)(nil),            // 47: adam.plugin.v1alpha1.ActionsErased
-	(*BrainStart)(nil),               // 48: adam.plugin.v1alpha1.BrainStart
-	(*StateSnapshot)(nil),            // 49: adam.plugin.v1alpha1.StateSnapshot
-	(*StateRecord)(nil),              // 50: adam.plugin.v1alpha1.StateRecord
-	(*StatePart)(nil),                // 51: adam.plugin.v1alpha1.StatePart
-	(*BodyState)(nil),                // 52: adam.plugin.v1alpha1.BodyState
-	(*DeviceList)(nil),               // 53: adam.plugin.v1alpha1.DeviceList
-	(*CaughtUp)(nil),                 // 54: adam.plugin.v1alpha1.CaughtUp
-	(*Input)(nil),                    // 55: adam.plugin.v1alpha1.Input
-	(*HostSaid)(nil),                 // 56: adam.plugin.v1alpha1.HostSaid
-	(*HostCancel)(nil),               // 57: adam.plugin.v1alpha1.HostCancel
-	(*BodyHalted)(nil),               // 58: adam.plugin.v1alpha1.BodyHalted
-	(*LateAnswer)(nil),               // 59: adam.plugin.v1alpha1.LateAnswer
-	(*SendAction)(nil),               // 60: adam.plugin.v1alpha1.SendAction
-	(*ActionAccepted)(nil),           // 61: adam.plugin.v1alpha1.ActionAccepted
-	(*ActionRefused)(nil),            // 62: adam.plugin.v1alpha1.ActionRefused
-	(*SendPiece)(nil),                // 63: adam.plugin.v1alpha1.SendPiece
-	(*PieceRefused)(nil),             // 64: adam.plugin.v1alpha1.PieceRefused
-	(*OutputReached)(nil),            // 65: adam.plugin.v1alpha1.OutputReached
-	(*PoolOpened)(nil),               // 66: adam.plugin.v1alpha1.PoolOpened
-	(*PoolClosed)(nil),               // 67: adam.plugin.v1alpha1.PoolClosed
-	(*ReturnSlot)(nil),               // 68: adam.plugin.v1alpha1.ReturnSlot
-	(*CancelAction)(nil),             // 69: adam.plugin.v1alpha1.CancelAction
-	(*AskAction)(nil),                // 70: adam.plugin.v1alpha1.AskAction
-	(*ActionState)(nil),              // 71: adam.plugin.v1alpha1.ActionState
-	(*NotKnownYet)(nil),              // 72: adam.plugin.v1alpha1.NotKnownYet
-	(*ActionOutput)(nil),             // 73: adam.plugin.v1alpha1.ActionOutput
-	(*ActionEnd)(nil),                // 74: adam.plugin.v1alpha1.ActionEnd
-	(*StateWrite)(nil),               // 75: adam.plugin.v1alpha1.StateWrite
-	(*StateStored)(nil),              // 76: adam.plugin.v1alpha1.StateStored
-	(*StateRefused)(nil),             // 77: adam.plugin.v1alpha1.StateRefused
-	(*BrainReport)(nil),              // 78: adam.plugin.v1alpha1.BrainReport
-	(*ModelUseReport)(nil),           // 79: adam.plugin.v1alpha1.ModelUseReport
-	(*v1alpha1.StreamEvent)(nil),     // 80: adam.core.v1alpha1.StreamEvent
-	(*v1alpha1.KindVersion)(nil),     // 81: adam.core.v1alpha1.KindVersion
-	(*v1alpha1.UnconfirmedStop)(nil), // 82: adam.core.v1alpha1.UnconfirmedStop
-	(*v1alpha1.Identity)(nil),        // 83: adam.core.v1alpha1.Identity
-	(*v1alpha1.DeviceLimits)(nil),    // 84: adam.core.v1alpha1.DeviceLimits
-	(*v1alpha1.End)(nil),             // 85: adam.core.v1alpha1.End
-	(*v1alpha1.Piece)(nil),           // 86: adam.core.v1alpha1.Piece
-	(*v1alpha1.Device)(nil),          // 87: adam.core.v1alpha1.Device
-	(v1alpha1.Trust)(0),              // 88: adam.core.v1alpha1.Trust
-	(*v1alpha11.Heard)(nil),          // 89: adam.text.v1alpha1.Heard
-	(v1alpha1.BrainActivity)(0),      // 90: adam.core.v1alpha1.BrainActivity
-	(v1alpha11.Cause)(0),             // 91: adam.text.v1alpha1.Cause
-	(*v1alpha1.ModelUse)(nil),        // 92: adam.core.v1alpha1.ModelUse
+	(Judgement)(0),                   // 5: adam.plugin.v1alpha1.Judgement
+	(*PluginToCore)(nil),             // 6: adam.plugin.v1alpha1.PluginToCore
+	(*CoreToPlugin)(nil),             // 7: adam.plugin.v1alpha1.CoreToPlugin
+	(*HaltToPlugin)(nil),             // 8: adam.plugin.v1alpha1.HaltToPlugin
+	(*HaltToCore)(nil),               // 9: adam.plugin.v1alpha1.HaltToCore
+	(*Hello)(nil),                    // 10: adam.plugin.v1alpha1.Hello
+	(*Welcome)(nil),                  // 11: adam.plugin.v1alpha1.Welcome
+	(*HelloRefused)(nil),             // 12: adam.plugin.v1alpha1.HelloRefused
+	(*Ping)(nil),                     // 13: adam.plugin.v1alpha1.Ping
+	(*Pong)(nil),                     // 14: adam.plugin.v1alpha1.Pong
+	(*Halt)(nil),                     // 15: adam.plugin.v1alpha1.Halt
+	(*Release)(nil),                  // 16: adam.plugin.v1alpha1.Release
+	(*HaltDone)(nil),                 // 17: adam.plugin.v1alpha1.HaltDone
+	(*RequestHalt)(nil),              // 18: adam.plugin.v1alpha1.RequestHalt
+	(*RegisterUnit)(nil),             // 19: adam.plugin.v1alpha1.RegisterUnit
+	(*DeviceOffer)(nil),              // 20: adam.plugin.v1alpha1.DeviceOffer
+	(*UnitRegistered)(nil),           // 21: adam.plugin.v1alpha1.UnitRegistered
+	(*UnitRefused)(nil),              // 22: adam.plugin.v1alpha1.UnitRefused
+	(*UnitReach)(nil),                // 23: adam.plugin.v1alpha1.UnitReach
+	(*UnitTakenOut)(nil),             // 24: adam.plugin.v1alpha1.UnitTakenOut
+	(*WithdrawUnit)(nil),             // 25: adam.plugin.v1alpha1.WithdrawUnit
+	(*StreamPiece)(nil),              // 26: adam.plugin.v1alpha1.StreamPiece
+	(*OpenPool)(nil),                 // 27: adam.plugin.v1alpha1.OpenPool
+	(*ClosePool)(nil),                // 28: adam.plugin.v1alpha1.ClosePool
+	(*SlotFree)(nil),                 // 29: adam.plugin.v1alpha1.SlotFree
+	(*AskOpen)(nil),                  // 30: adam.plugin.v1alpha1.AskOpen
+	(*OpenSending)(nil),              // 31: adam.plugin.v1alpha1.OpenSending
+	(*OpenAnswer)(nil),               // 32: adam.plugin.v1alpha1.OpenAnswer
+	(*NotStarted)(nil),               // 33: adam.plugin.v1alpha1.NotStarted
+	(*Unknown)(nil),                  // 34: adam.plugin.v1alpha1.Unknown
+	(*Act)(nil),                      // 35: adam.plugin.v1alpha1.Act
+	(*Envelope)(nil),                 // 36: adam.plugin.v1alpha1.Envelope
+	(*CancelSending)(nil),            // 37: adam.plugin.v1alpha1.CancelSending
+	(*FollowOutput)(nil),             // 38: adam.plugin.v1alpha1.FollowOutput
+	(*TakePiece)(nil),                // 39: adam.plugin.v1alpha1.TakePiece
+	(*CutOff)(nil),                   // 40: adam.plugin.v1alpha1.CutOff
+	(*ActionReport)(nil),             // 41: adam.plugin.v1alpha1.ActionReport
+	(*Reached)(nil),                  // 42: adam.plugin.v1alpha1.Reached
+	(*Running)(nil),                  // 43: adam.plugin.v1alpha1.Running
+	(*OutputPiece)(nil),              // 44: adam.plugin.v1alpha1.OutputPiece
+	(*ForgetActions)(nil),            // 45: adam.plugin.v1alpha1.ForgetActions
+	(*ActionsForgotten)(nil),         // 46: adam.plugin.v1alpha1.ActionsForgotten
+	(*EraseActions)(nil),             // 47: adam.plugin.v1alpha1.EraseActions
+	(*ActionsErased)(nil),            // 48: adam.plugin.v1alpha1.ActionsErased
+	(*BrainStart)(nil),               // 49: adam.plugin.v1alpha1.BrainStart
+	(*StateSnapshot)(nil),            // 50: adam.plugin.v1alpha1.StateSnapshot
+	(*StateRecord)(nil),              // 51: adam.plugin.v1alpha1.StateRecord
+	(*StatePart)(nil),                // 52: adam.plugin.v1alpha1.StatePart
+	(*BodyState)(nil),                // 53: adam.plugin.v1alpha1.BodyState
+	(*DeviceList)(nil),               // 54: adam.plugin.v1alpha1.DeviceList
+	(*CaughtUp)(nil),                 // 55: adam.plugin.v1alpha1.CaughtUp
+	(*Input)(nil),                    // 56: adam.plugin.v1alpha1.Input
+	(*HostSaid)(nil),                 // 57: adam.plugin.v1alpha1.HostSaid
+	(*HostCancel)(nil),               // 58: adam.plugin.v1alpha1.HostCancel
+	(*BodyHalted)(nil),               // 59: adam.plugin.v1alpha1.BodyHalted
+	(*LateAnswer)(nil),               // 60: adam.plugin.v1alpha1.LateAnswer
+	(*SendAction)(nil),               // 61: adam.plugin.v1alpha1.SendAction
+	(*ActionAccepted)(nil),           // 62: adam.plugin.v1alpha1.ActionAccepted
+	(*ActionRefused)(nil),            // 63: adam.plugin.v1alpha1.ActionRefused
+	(*SendPiece)(nil),                // 64: adam.plugin.v1alpha1.SendPiece
+	(*PieceRefused)(nil),             // 65: adam.plugin.v1alpha1.PieceRefused
+	(*OutputReached)(nil),            // 66: adam.plugin.v1alpha1.OutputReached
+	(*PoolOpened)(nil),               // 67: adam.plugin.v1alpha1.PoolOpened
+	(*PoolClosed)(nil),               // 68: adam.plugin.v1alpha1.PoolClosed
+	(*ReturnSlot)(nil),               // 69: adam.plugin.v1alpha1.ReturnSlot
+	(*CancelAction)(nil),             // 70: adam.plugin.v1alpha1.CancelAction
+	(*AskAction)(nil),                // 71: adam.plugin.v1alpha1.AskAction
+	(*ActionState)(nil),              // 72: adam.plugin.v1alpha1.ActionState
+	(*NotKnownYet)(nil),              // 73: adam.plugin.v1alpha1.NotKnownYet
+	(*ActionOutput)(nil),             // 74: adam.plugin.v1alpha1.ActionOutput
+	(*ActionEnd)(nil),                // 75: adam.plugin.v1alpha1.ActionEnd
+	(*StateWrite)(nil),               // 76: adam.plugin.v1alpha1.StateWrite
+	(*StateStored)(nil),              // 77: adam.plugin.v1alpha1.StateStored
+	(*StateRefused)(nil),             // 78: adam.plugin.v1alpha1.StateRefused
+	(*BrainReport)(nil),              // 79: adam.plugin.v1alpha1.BrainReport
+	(*ModelUseReport)(nil),           // 80: adam.plugin.v1alpha1.ModelUseReport
+	(*Check)(nil),                    // 81: adam.plugin.v1alpha1.Check
+	(*Verdict)(nil),                  // 82: adam.plugin.v1alpha1.Verdict
+	(*v1alpha1.StreamEvent)(nil),     // 83: adam.core.v1alpha1.StreamEvent
+	(*v1alpha1.KindVersion)(nil),     // 84: adam.core.v1alpha1.KindVersion
+	(*v1alpha1.UnconfirmedStop)(nil), // 85: adam.core.v1alpha1.UnconfirmedStop
+	(*v1alpha1.Identity)(nil),        // 86: adam.core.v1alpha1.Identity
+	(*v1alpha1.DeviceLimits)(nil),    // 87: adam.core.v1alpha1.DeviceLimits
+	(*v1alpha1.End)(nil),             // 88: adam.core.v1alpha1.End
+	(*v1alpha1.Piece)(nil),           // 89: adam.core.v1alpha1.Piece
+	(*v1alpha1.Device)(nil),          // 90: adam.core.v1alpha1.Device
+	(v1alpha1.Trust)(0),              // 91: adam.core.v1alpha1.Trust
+	(*v1alpha11.Heard)(nil),          // 92: adam.text.v1alpha1.Heard
+	(v1alpha1.BrainActivity)(0),      // 93: adam.core.v1alpha1.BrainActivity
+	(v1alpha11.Cause)(0),             // 94: adam.text.v1alpha1.Cause
+	(*v1alpha1.ModelUse)(nil),        // 95: adam.core.v1alpha1.ModelUse
 }
 var file_adam_plugin_v1alpha1_plugin_proto_depIdxs = []int32{
-	9,   // 0: adam.plugin.v1alpha1.PluginToCore.hello:type_name -> adam.plugin.v1alpha1.Hello
-	13,  // 1: adam.plugin.v1alpha1.PluginToCore.pong:type_name -> adam.plugin.v1alpha1.Pong
-	18,  // 2: adam.plugin.v1alpha1.PluginToCore.register_unit:type_name -> adam.plugin.v1alpha1.RegisterUnit
-	22,  // 3: adam.plugin.v1alpha1.PluginToCore.unit_reach:type_name -> adam.plugin.v1alpha1.UnitReach
-	24,  // 4: adam.plugin.v1alpha1.PluginToCore.withdraw_unit:type_name -> adam.plugin.v1alpha1.WithdrawUnit
-	25,  // 5: adam.plugin.v1alpha1.PluginToCore.stream_piece:type_name -> adam.plugin.v1alpha1.StreamPiece
-	31,  // 6: adam.plugin.v1alpha1.PluginToCore.open_answer:type_name -> adam.plugin.v1alpha1.OpenAnswer
-	40,  // 7: adam.plugin.v1alpha1.PluginToCore.action_report:type_name -> adam.plugin.v1alpha1.ActionReport
-	45,  // 8: adam.plugin.v1alpha1.PluginToCore.actions_forgotten:type_name -> adam.plugin.v1alpha1.ActionsForgotten
-	47,  // 9: adam.plugin.v1alpha1.PluginToCore.actions_erased:type_name -> adam.plugin.v1alpha1.ActionsErased
-	26,  // 10: adam.plugin.v1alpha1.PluginToCore.open_pool:type_name -> adam.plugin.v1alpha1.OpenPool
-	27,  // 11: adam.plugin.v1alpha1.PluginToCore.close_pool:type_name -> adam.plugin.v1alpha1.ClosePool
-	60,  // 12: adam.plugin.v1alpha1.PluginToCore.send_action:type_name -> adam.plugin.v1alpha1.SendAction
-	69,  // 13: adam.plugin.v1alpha1.PluginToCore.cancel_action:type_name -> adam.plugin.v1alpha1.CancelAction
-	70,  // 14: adam.plugin.v1alpha1.PluginToCore.ask_action:type_name -> adam.plugin.v1alpha1.AskAction
-	75,  // 15: adam.plugin.v1alpha1.PluginToCore.state_write:type_name -> adam.plugin.v1alpha1.StateWrite
-	78,  // 16: adam.plugin.v1alpha1.PluginToCore.brain_report:type_name -> adam.plugin.v1alpha1.BrainReport
-	79,  // 17: adam.plugin.v1alpha1.PluginToCore.model_use_report:type_name -> adam.plugin.v1alpha1.ModelUseReport
-	63,  // 18: adam.plugin.v1alpha1.PluginToCore.send_piece:type_name -> adam.plugin.v1alpha1.SendPiece
-	68,  // 19: adam.plugin.v1alpha1.PluginToCore.return_slot:type_name -> adam.plugin.v1alpha1.ReturnSlot
-	10,  // 20: adam.plugin.v1alpha1.CoreToPlugin.welcome:type_name -> adam.plugin.v1alpha1.Welcome
-	11,  // 21: adam.plugin.v1alpha1.CoreToPlugin.hello_refused:type_name -> adam.plugin.v1alpha1.HelloRefused
-	12,  // 22: adam.plugin.v1alpha1.CoreToPlugin.ping:type_name -> adam.plugin.v1alpha1.Ping
-	20,  // 23: adam.plugin.v1alpha1.CoreToPlugin.unit_registered:type_name -> adam.plugin.v1alpha1.UnitRegistered
-	21,  // 24: adam.plugin.v1alpha1.CoreToPlugin.unit_refused:type_name -> adam.plugin.v1alpha1.UnitRefused
-	23,  // 25: adam.plugin.v1alpha1.CoreToPlugin.unit_taken_out:type_name -> adam.plugin.v1alpha1.UnitTakenOut
-	29,  // 26: adam.plugin.v1alpha1.CoreToPlugin.ask_open:type_name -> adam.plugin.v1alpha1.AskOpen
-	34,  // 27: adam.plugin.v1alpha1.CoreToPlugin.act:type_name -> adam.plugin.v1alpha1.Act
-	36,  // 28: adam.plugin.v1alpha1.CoreToPlugin.cancel_sending:type_name -> adam.plugin.v1alpha1.CancelSending
-	37,  // 29: adam.plugin.v1alpha1.CoreToPlugin.follow_output:type_name -> adam.plugin.v1alpha1.FollowOutput
-	44,  // 30: adam.plugin.v1alpha1.CoreToPlugin.forget_actions:type_name -> adam.plugin.v1alpha1.ForgetActions
-	38,  // 31: adam.plugin.v1alpha1.CoreToPlugin.take_piece:type_name -> adam.plugin.v1alpha1.TakePiece
-	46,  // 32: adam.plugin.v1alpha1.CoreToPlugin.erase_actions:type_name -> adam.plugin.v1alpha1.EraseActions
-	28,  // 33: adam.plugin.v1alpha1.CoreToPlugin.slot_free:type_name -> adam.plugin.v1alpha1.SlotFree
-	48,  // 34: adam.plugin.v1alpha1.CoreToPlugin.brain_start:type_name -> adam.plugin.v1alpha1.BrainStart
-	49,  // 35: adam.plugin.v1alpha1.CoreToPlugin.state_snapshot:type_name -> adam.plugin.v1alpha1.StateSnapshot
-	50,  // 36: adam.plugin.v1alpha1.CoreToPlugin.state_record:type_name -> adam.plugin.v1alpha1.StateRecord
-	52,  // 37: adam.plugin.v1alpha1.CoreToPlugin.body_state:type_name -> adam.plugin.v1alpha1.BodyState
-	53,  // 38: adam.plugin.v1alpha1.CoreToPlugin.device_list:type_name -> adam.plugin.v1alpha1.DeviceList
-	80,  // 39: adam.plugin.v1alpha1.CoreToPlugin.stream_event:type_name -> adam.core.v1alpha1.StreamEvent
-	55,  // 40: adam.plugin.v1alpha1.CoreToPlugin.input:type_name -> adam.plugin.v1alpha1.Input
-	54,  // 41: adam.plugin.v1alpha1.CoreToPlugin.caught_up:type_name -> adam.plugin.v1alpha1.CaughtUp
-	61,  // 42: adam.plugin.v1alpha1.CoreToPlugin.action_accepted:type_name -> adam.plugin.v1alpha1.ActionAccepted
-	62,  // 43: adam.plugin.v1alpha1.CoreToPlugin.action_refused:type_name -> adam.plugin.v1alpha1.ActionRefused
-	71,  // 44: adam.plugin.v1alpha1.CoreToPlugin.action_state:type_name -> adam.plugin.v1alpha1.ActionState
-	73,  // 45: adam.plugin.v1alpha1.CoreToPlugin.action_output:type_name -> adam.plugin.v1alpha1.ActionOutput
-	74,  // 46: adam.plugin.v1alpha1.CoreToPlugin.action_end:type_name -> adam.plugin.v1alpha1.ActionEnd
-	76,  // 47: adam.plugin.v1alpha1.CoreToPlugin.state_stored:type_name -> adam.plugin.v1alpha1.StateStored
-	77,  // 48: adam.plugin.v1alpha1.CoreToPlugin.state_refused:type_name -> adam.plugin.v1alpha1.StateRefused
-	65,  // 49: adam.plugin.v1alpha1.CoreToPlugin.output_reached:type_name -> adam.plugin.v1alpha1.OutputReached
-	64,  // 50: adam.plugin.v1alpha1.CoreToPlugin.piece_refused:type_name -> adam.plugin.v1alpha1.PieceRefused
-	66,  // 51: adam.plugin.v1alpha1.CoreToPlugin.pool_opened:type_name -> adam.plugin.v1alpha1.PoolOpened
-	67,  // 52: adam.plugin.v1alpha1.CoreToPlugin.pool_closed:type_name -> adam.plugin.v1alpha1.PoolClosed
-	14,  // 53: adam.plugin.v1alpha1.HaltToPlugin.halt:type_name -> adam.plugin.v1alpha1.Halt
-	15,  // 54: adam.plugin.v1alpha1.HaltToPlugin.release:type_name -> adam.plugin.v1alpha1.Release
-	39,  // 55: adam.plugin.v1alpha1.HaltToPlugin.cut_off:type_name -> adam.plugin.v1alpha1.CutOff
-	16,  // 56: adam.plugin.v1alpha1.HaltToCore.halt_done:type_name -> adam.plugin.v1alpha1.HaltDone
-	17,  // 57: adam.plugin.v1alpha1.HaltToCore.request_halt:type_name -> adam.plugin.v1alpha1.RequestHalt
-	0,   // 58: adam.plugin.v1alpha1.Hello.role:type_name -> adam.plugin.v1alpha1.Role
-	81,  // 59: adam.plugin.v1alpha1.Hello.kinds:type_name -> adam.core.v1alpha1.KindVersion
-	82,  // 60: adam.plugin.v1alpha1.HaltDone.unconfirmed:type_name -> adam.core.v1alpha1.UnconfirmedStop
-	83,  // 61: adam.plugin.v1alpha1.RegisterUnit.identity:type_name -> adam.core.v1alpha1.Identity
-	19,  // 62: adam.plugin.v1alpha1.RegisterUnit.devices:type_name -> adam.plugin.v1alpha1.DeviceOffer
-	1,   // 63: adam.plugin.v1alpha1.RegisterUnit.reach:type_name -> adam.plugin.v1alpha1.Reach
-	81,  // 64: adam.plugin.v1alpha1.DeviceOffer.kind:type_name -> adam.core.v1alpha1.KindVersion
-	84,  // 65: adam.plugin.v1alpha1.DeviceOffer.limits:type_name -> adam.core.v1alpha1.DeviceLimits
-	2,   // 66: adam.plugin.v1alpha1.UnitRefused.refusal:type_name -> adam.plugin.v1alpha1.UnitRefusal
-	80,  // 67: adam.plugin.v1alpha1.StreamPiece.event:type_name -> adam.core.v1alpha1.StreamEvent
-	30,  // 68: adam.plugin.v1alpha1.AskOpen.sendings:type_name -> adam.plugin.v1alpha1.OpenSending
-	85,  // 69: adam.plugin.v1alpha1.OpenAnswer.ended:type_name -> adam.core.v1alpha1.End
-	42,  // 70: adam.plugin.v1alpha1.OpenAnswer.running:type_name -> adam.plugin.v1alpha1.Running
-	32,  // 71: adam.plugin.v1alpha1.OpenAnswer.not_started:type_name -> adam.plugin.v1alpha1.NotStarted
-	33,  // 72: adam.plugin.v1alpha1.OpenAnswer.unknown:type_name -> adam.plugin.v1alpha1.Unknown
-	35,  // 73: adam.plugin.v1alpha1.Act.envelope:type_name -> adam.plugin.v1alpha1.Envelope
-	86,  // 74: adam.plugin.v1alpha1.TakePiece.piece:type_name -> adam.core.v1alpha1.Piece
-	42,  // 75: adam.plugin.v1alpha1.ActionReport.running:type_name -> adam.plugin.v1alpha1.Running
-	43,  // 76: adam.plugin.v1alpha1.ActionReport.output:type_name -> adam.plugin.v1alpha1.OutputPiece
-	85,  // 77: adam.plugin.v1alpha1.ActionReport.ended:type_name -> adam.core.v1alpha1.End
-	32,  // 78: adam.plugin.v1alpha1.ActionReport.not_started:type_name -> adam.plugin.v1alpha1.NotStarted
-	41,  // 79: adam.plugin.v1alpha1.ActionReport.reached:type_name -> adam.plugin.v1alpha1.Reached
-	51,  // 80: adam.plugin.v1alpha1.StateSnapshot.part:type_name -> adam.plugin.v1alpha1.StatePart
-	51,  // 81: adam.plugin.v1alpha1.StateRecord.part:type_name -> adam.plugin.v1alpha1.StatePart
-	87,  // 82: adam.plugin.v1alpha1.DeviceList.devices:type_name -> adam.core.v1alpha1.Device
-	56,  // 83: adam.plugin.v1alpha1.Input.said:type_name -> adam.plugin.v1alpha1.HostSaid
-	57,  // 84: adam.plugin.v1alpha1.Input.cancel:type_name -> adam.plugin.v1alpha1.HostCancel
-	58,  // 85: adam.plugin.v1alpha1.Input.halted:type_name -> adam.plugin.v1alpha1.BodyHalted
-	59,  // 86: adam.plugin.v1alpha1.Input.late_answer:type_name -> adam.plugin.v1alpha1.LateAnswer
-	88,  // 87: adam.plugin.v1alpha1.HostSaid.trust:type_name -> adam.core.v1alpha1.Trust
-	89,  // 88: adam.plugin.v1alpha1.HostSaid.heard:type_name -> adam.text.v1alpha1.Heard
-	85,  // 89: adam.plugin.v1alpha1.LateAnswer.ended:type_name -> adam.core.v1alpha1.End
-	42,  // 90: adam.plugin.v1alpha1.LateAnswer.running:type_name -> adam.plugin.v1alpha1.Running
-	32,  // 91: adam.plugin.v1alpha1.LateAnswer.not_started:type_name -> adam.plugin.v1alpha1.NotStarted
-	3,   // 92: adam.plugin.v1alpha1.ActionRefused.refusal:type_name -> adam.plugin.v1alpha1.Refusal
-	86,  // 93: adam.plugin.v1alpha1.SendPiece.piece:type_name -> adam.core.v1alpha1.Piece
-	85,  // 94: adam.plugin.v1alpha1.ActionState.ended:type_name -> adam.core.v1alpha1.End
-	42,  // 95: adam.plugin.v1alpha1.ActionState.running:type_name -> adam.plugin.v1alpha1.Running
-	72,  // 96: adam.plugin.v1alpha1.ActionState.not_known_yet:type_name -> adam.plugin.v1alpha1.NotKnownYet
-	32,  // 97: adam.plugin.v1alpha1.ActionState.not_started:type_name -> adam.plugin.v1alpha1.NotStarted
-	43,  // 98: adam.plugin.v1alpha1.ActionOutput.piece:type_name -> adam.plugin.v1alpha1.OutputPiece
-	85,  // 99: adam.plugin.v1alpha1.ActionEnd.end:type_name -> adam.core.v1alpha1.End
-	51,  // 100: adam.plugin.v1alpha1.StateWrite.part:type_name -> adam.plugin.v1alpha1.StatePart
-	4,   // 101: adam.plugin.v1alpha1.StateRefused.refusal:type_name -> adam.plugin.v1alpha1.StateRefusal
-	90,  // 102: adam.plugin.v1alpha1.BrainReport.activity:type_name -> adam.core.v1alpha1.BrainActivity
-	91,  // 103: adam.plugin.v1alpha1.BrainReport.cause:type_name -> adam.text.v1alpha1.Cause
-	92,  // 104: adam.plugin.v1alpha1.ModelUseReport.use:type_name -> adam.core.v1alpha1.ModelUse
-	105, // [105:105] is the sub-list for method output_type
-	105, // [105:105] is the sub-list for method input_type
-	105, // [105:105] is the sub-list for extension type_name
-	105, // [105:105] is the sub-list for extension extendee
-	0,   // [0:105] is the sub-list for field type_name
+	10,  // 0: adam.plugin.v1alpha1.PluginToCore.hello:type_name -> adam.plugin.v1alpha1.Hello
+	14,  // 1: adam.plugin.v1alpha1.PluginToCore.pong:type_name -> adam.plugin.v1alpha1.Pong
+	19,  // 2: adam.plugin.v1alpha1.PluginToCore.register_unit:type_name -> adam.plugin.v1alpha1.RegisterUnit
+	23,  // 3: adam.plugin.v1alpha1.PluginToCore.unit_reach:type_name -> adam.plugin.v1alpha1.UnitReach
+	25,  // 4: adam.plugin.v1alpha1.PluginToCore.withdraw_unit:type_name -> adam.plugin.v1alpha1.WithdrawUnit
+	26,  // 5: adam.plugin.v1alpha1.PluginToCore.stream_piece:type_name -> adam.plugin.v1alpha1.StreamPiece
+	32,  // 6: adam.plugin.v1alpha1.PluginToCore.open_answer:type_name -> adam.plugin.v1alpha1.OpenAnswer
+	41,  // 7: adam.plugin.v1alpha1.PluginToCore.action_report:type_name -> adam.plugin.v1alpha1.ActionReport
+	46,  // 8: adam.plugin.v1alpha1.PluginToCore.actions_forgotten:type_name -> adam.plugin.v1alpha1.ActionsForgotten
+	48,  // 9: adam.plugin.v1alpha1.PluginToCore.actions_erased:type_name -> adam.plugin.v1alpha1.ActionsErased
+	27,  // 10: adam.plugin.v1alpha1.PluginToCore.open_pool:type_name -> adam.plugin.v1alpha1.OpenPool
+	28,  // 11: adam.plugin.v1alpha1.PluginToCore.close_pool:type_name -> adam.plugin.v1alpha1.ClosePool
+	61,  // 12: adam.plugin.v1alpha1.PluginToCore.send_action:type_name -> adam.plugin.v1alpha1.SendAction
+	70,  // 13: adam.plugin.v1alpha1.PluginToCore.cancel_action:type_name -> adam.plugin.v1alpha1.CancelAction
+	71,  // 14: adam.plugin.v1alpha1.PluginToCore.ask_action:type_name -> adam.plugin.v1alpha1.AskAction
+	76,  // 15: adam.plugin.v1alpha1.PluginToCore.state_write:type_name -> adam.plugin.v1alpha1.StateWrite
+	79,  // 16: adam.plugin.v1alpha1.PluginToCore.brain_report:type_name -> adam.plugin.v1alpha1.BrainReport
+	80,  // 17: adam.plugin.v1alpha1.PluginToCore.model_use_report:type_name -> adam.plugin.v1alpha1.ModelUseReport
+	64,  // 18: adam.plugin.v1alpha1.PluginToCore.send_piece:type_name -> adam.plugin.v1alpha1.SendPiece
+	69,  // 19: adam.plugin.v1alpha1.PluginToCore.return_slot:type_name -> adam.plugin.v1alpha1.ReturnSlot
+	82,  // 20: adam.plugin.v1alpha1.PluginToCore.verdict:type_name -> adam.plugin.v1alpha1.Verdict
+	11,  // 21: adam.plugin.v1alpha1.CoreToPlugin.welcome:type_name -> adam.plugin.v1alpha1.Welcome
+	12,  // 22: adam.plugin.v1alpha1.CoreToPlugin.hello_refused:type_name -> adam.plugin.v1alpha1.HelloRefused
+	13,  // 23: adam.plugin.v1alpha1.CoreToPlugin.ping:type_name -> adam.plugin.v1alpha1.Ping
+	21,  // 24: adam.plugin.v1alpha1.CoreToPlugin.unit_registered:type_name -> adam.plugin.v1alpha1.UnitRegistered
+	22,  // 25: adam.plugin.v1alpha1.CoreToPlugin.unit_refused:type_name -> adam.plugin.v1alpha1.UnitRefused
+	24,  // 26: adam.plugin.v1alpha1.CoreToPlugin.unit_taken_out:type_name -> adam.plugin.v1alpha1.UnitTakenOut
+	30,  // 27: adam.plugin.v1alpha1.CoreToPlugin.ask_open:type_name -> adam.plugin.v1alpha1.AskOpen
+	35,  // 28: adam.plugin.v1alpha1.CoreToPlugin.act:type_name -> adam.plugin.v1alpha1.Act
+	37,  // 29: adam.plugin.v1alpha1.CoreToPlugin.cancel_sending:type_name -> adam.plugin.v1alpha1.CancelSending
+	38,  // 30: adam.plugin.v1alpha1.CoreToPlugin.follow_output:type_name -> adam.plugin.v1alpha1.FollowOutput
+	45,  // 31: adam.plugin.v1alpha1.CoreToPlugin.forget_actions:type_name -> adam.plugin.v1alpha1.ForgetActions
+	39,  // 32: adam.plugin.v1alpha1.CoreToPlugin.take_piece:type_name -> adam.plugin.v1alpha1.TakePiece
+	47,  // 33: adam.plugin.v1alpha1.CoreToPlugin.erase_actions:type_name -> adam.plugin.v1alpha1.EraseActions
+	29,  // 34: adam.plugin.v1alpha1.CoreToPlugin.slot_free:type_name -> adam.plugin.v1alpha1.SlotFree
+	49,  // 35: adam.plugin.v1alpha1.CoreToPlugin.brain_start:type_name -> adam.plugin.v1alpha1.BrainStart
+	50,  // 36: adam.plugin.v1alpha1.CoreToPlugin.state_snapshot:type_name -> adam.plugin.v1alpha1.StateSnapshot
+	51,  // 37: adam.plugin.v1alpha1.CoreToPlugin.state_record:type_name -> adam.plugin.v1alpha1.StateRecord
+	53,  // 38: adam.plugin.v1alpha1.CoreToPlugin.body_state:type_name -> adam.plugin.v1alpha1.BodyState
+	54,  // 39: adam.plugin.v1alpha1.CoreToPlugin.device_list:type_name -> adam.plugin.v1alpha1.DeviceList
+	83,  // 40: adam.plugin.v1alpha1.CoreToPlugin.stream_event:type_name -> adam.core.v1alpha1.StreamEvent
+	56,  // 41: adam.plugin.v1alpha1.CoreToPlugin.input:type_name -> adam.plugin.v1alpha1.Input
+	55,  // 42: adam.plugin.v1alpha1.CoreToPlugin.caught_up:type_name -> adam.plugin.v1alpha1.CaughtUp
+	62,  // 43: adam.plugin.v1alpha1.CoreToPlugin.action_accepted:type_name -> adam.plugin.v1alpha1.ActionAccepted
+	63,  // 44: adam.plugin.v1alpha1.CoreToPlugin.action_refused:type_name -> adam.plugin.v1alpha1.ActionRefused
+	72,  // 45: adam.plugin.v1alpha1.CoreToPlugin.action_state:type_name -> adam.plugin.v1alpha1.ActionState
+	74,  // 46: adam.plugin.v1alpha1.CoreToPlugin.action_output:type_name -> adam.plugin.v1alpha1.ActionOutput
+	75,  // 47: adam.plugin.v1alpha1.CoreToPlugin.action_end:type_name -> adam.plugin.v1alpha1.ActionEnd
+	77,  // 48: adam.plugin.v1alpha1.CoreToPlugin.state_stored:type_name -> adam.plugin.v1alpha1.StateStored
+	78,  // 49: adam.plugin.v1alpha1.CoreToPlugin.state_refused:type_name -> adam.plugin.v1alpha1.StateRefused
+	66,  // 50: adam.plugin.v1alpha1.CoreToPlugin.output_reached:type_name -> adam.plugin.v1alpha1.OutputReached
+	65,  // 51: adam.plugin.v1alpha1.CoreToPlugin.piece_refused:type_name -> adam.plugin.v1alpha1.PieceRefused
+	67,  // 52: adam.plugin.v1alpha1.CoreToPlugin.pool_opened:type_name -> adam.plugin.v1alpha1.PoolOpened
+	68,  // 53: adam.plugin.v1alpha1.CoreToPlugin.pool_closed:type_name -> adam.plugin.v1alpha1.PoolClosed
+	81,  // 54: adam.plugin.v1alpha1.CoreToPlugin.check:type_name -> adam.plugin.v1alpha1.Check
+	15,  // 55: adam.plugin.v1alpha1.HaltToPlugin.halt:type_name -> adam.plugin.v1alpha1.Halt
+	16,  // 56: adam.plugin.v1alpha1.HaltToPlugin.release:type_name -> adam.plugin.v1alpha1.Release
+	40,  // 57: adam.plugin.v1alpha1.HaltToPlugin.cut_off:type_name -> adam.plugin.v1alpha1.CutOff
+	17,  // 58: adam.plugin.v1alpha1.HaltToCore.halt_done:type_name -> adam.plugin.v1alpha1.HaltDone
+	18,  // 59: adam.plugin.v1alpha1.HaltToCore.request_halt:type_name -> adam.plugin.v1alpha1.RequestHalt
+	0,   // 60: adam.plugin.v1alpha1.Hello.role:type_name -> adam.plugin.v1alpha1.Role
+	84,  // 61: adam.plugin.v1alpha1.Hello.kinds:type_name -> adam.core.v1alpha1.KindVersion
+	85,  // 62: adam.plugin.v1alpha1.HaltDone.unconfirmed:type_name -> adam.core.v1alpha1.UnconfirmedStop
+	86,  // 63: adam.plugin.v1alpha1.RegisterUnit.identity:type_name -> adam.core.v1alpha1.Identity
+	20,  // 64: adam.plugin.v1alpha1.RegisterUnit.devices:type_name -> adam.plugin.v1alpha1.DeviceOffer
+	1,   // 65: adam.plugin.v1alpha1.RegisterUnit.reach:type_name -> adam.plugin.v1alpha1.Reach
+	84,  // 66: adam.plugin.v1alpha1.DeviceOffer.kind:type_name -> adam.core.v1alpha1.KindVersion
+	87,  // 67: adam.plugin.v1alpha1.DeviceOffer.limits:type_name -> adam.core.v1alpha1.DeviceLimits
+	2,   // 68: adam.plugin.v1alpha1.UnitRefused.refusal:type_name -> adam.plugin.v1alpha1.UnitRefusal
+	83,  // 69: adam.plugin.v1alpha1.StreamPiece.event:type_name -> adam.core.v1alpha1.StreamEvent
+	31,  // 70: adam.plugin.v1alpha1.AskOpen.sendings:type_name -> adam.plugin.v1alpha1.OpenSending
+	88,  // 71: adam.plugin.v1alpha1.OpenAnswer.ended:type_name -> adam.core.v1alpha1.End
+	43,  // 72: adam.plugin.v1alpha1.OpenAnswer.running:type_name -> adam.plugin.v1alpha1.Running
+	33,  // 73: adam.plugin.v1alpha1.OpenAnswer.not_started:type_name -> adam.plugin.v1alpha1.NotStarted
+	34,  // 74: adam.plugin.v1alpha1.OpenAnswer.unknown:type_name -> adam.plugin.v1alpha1.Unknown
+	36,  // 75: adam.plugin.v1alpha1.Act.envelope:type_name -> adam.plugin.v1alpha1.Envelope
+	89,  // 76: adam.plugin.v1alpha1.TakePiece.piece:type_name -> adam.core.v1alpha1.Piece
+	43,  // 77: adam.plugin.v1alpha1.ActionReport.running:type_name -> adam.plugin.v1alpha1.Running
+	44,  // 78: adam.plugin.v1alpha1.ActionReport.output:type_name -> adam.plugin.v1alpha1.OutputPiece
+	88,  // 79: adam.plugin.v1alpha1.ActionReport.ended:type_name -> adam.core.v1alpha1.End
+	33,  // 80: adam.plugin.v1alpha1.ActionReport.not_started:type_name -> adam.plugin.v1alpha1.NotStarted
+	42,  // 81: adam.plugin.v1alpha1.ActionReport.reached:type_name -> adam.plugin.v1alpha1.Reached
+	52,  // 82: adam.plugin.v1alpha1.StateSnapshot.part:type_name -> adam.plugin.v1alpha1.StatePart
+	52,  // 83: adam.plugin.v1alpha1.StateRecord.part:type_name -> adam.plugin.v1alpha1.StatePart
+	90,  // 84: adam.plugin.v1alpha1.DeviceList.devices:type_name -> adam.core.v1alpha1.Device
+	57,  // 85: adam.plugin.v1alpha1.Input.said:type_name -> adam.plugin.v1alpha1.HostSaid
+	58,  // 86: adam.plugin.v1alpha1.Input.cancel:type_name -> adam.plugin.v1alpha1.HostCancel
+	59,  // 87: adam.plugin.v1alpha1.Input.halted:type_name -> adam.plugin.v1alpha1.BodyHalted
+	60,  // 88: adam.plugin.v1alpha1.Input.late_answer:type_name -> adam.plugin.v1alpha1.LateAnswer
+	91,  // 89: adam.plugin.v1alpha1.HostSaid.trust:type_name -> adam.core.v1alpha1.Trust
+	92,  // 90: adam.plugin.v1alpha1.HostSaid.heard:type_name -> adam.text.v1alpha1.Heard
+	88,  // 91: adam.plugin.v1alpha1.LateAnswer.ended:type_name -> adam.core.v1alpha1.End
+	43,  // 92: adam.plugin.v1alpha1.LateAnswer.running:type_name -> adam.plugin.v1alpha1.Running
+	33,  // 93: adam.plugin.v1alpha1.LateAnswer.not_started:type_name -> adam.plugin.v1alpha1.NotStarted
+	3,   // 94: adam.plugin.v1alpha1.ActionRefused.refusal:type_name -> adam.plugin.v1alpha1.Refusal
+	89,  // 95: adam.plugin.v1alpha1.SendPiece.piece:type_name -> adam.core.v1alpha1.Piece
+	88,  // 96: adam.plugin.v1alpha1.ActionState.ended:type_name -> adam.core.v1alpha1.End
+	43,  // 97: adam.plugin.v1alpha1.ActionState.running:type_name -> adam.plugin.v1alpha1.Running
+	73,  // 98: adam.plugin.v1alpha1.ActionState.not_known_yet:type_name -> adam.plugin.v1alpha1.NotKnownYet
+	33,  // 99: adam.plugin.v1alpha1.ActionState.not_started:type_name -> adam.plugin.v1alpha1.NotStarted
+	44,  // 100: adam.plugin.v1alpha1.ActionOutput.piece:type_name -> adam.plugin.v1alpha1.OutputPiece
+	88,  // 101: adam.plugin.v1alpha1.ActionEnd.end:type_name -> adam.core.v1alpha1.End
+	52,  // 102: adam.plugin.v1alpha1.StateWrite.part:type_name -> adam.plugin.v1alpha1.StatePart
+	4,   // 103: adam.plugin.v1alpha1.StateRefused.refusal:type_name -> adam.plugin.v1alpha1.StateRefusal
+	93,  // 104: adam.plugin.v1alpha1.BrainReport.activity:type_name -> adam.core.v1alpha1.BrainActivity
+	94,  // 105: adam.plugin.v1alpha1.BrainReport.cause:type_name -> adam.text.v1alpha1.Cause
+	95,  // 106: adam.plugin.v1alpha1.ModelUseReport.use:type_name -> adam.core.v1alpha1.ModelUse
+	89,  // 107: adam.plugin.v1alpha1.Check.piece:type_name -> adam.core.v1alpha1.Piece
+	84,  // 108: adam.plugin.v1alpha1.Check.kind:type_name -> adam.core.v1alpha1.KindVersion
+	5,   // 109: adam.plugin.v1alpha1.Verdict.judgement:type_name -> adam.plugin.v1alpha1.Judgement
+	110, // [110:110] is the sub-list for method output_type
+	110, // [110:110] is the sub-list for method input_type
+	110, // [110:110] is the sub-list for extension type_name
+	110, // [110:110] is the sub-list for extension extendee
+	0,   // [0:110] is the sub-list for field type_name
 }
 
 func init() { file_adam_plugin_v1alpha1_plugin_proto_init() }
@@ -7117,6 +7453,7 @@ func file_adam_plugin_v1alpha1_plugin_proto_init() {
 		(*PluginToCore_ModelUseReport)(nil),
 		(*PluginToCore_SendPiece)(nil),
 		(*PluginToCore_ReturnSlot)(nil),
+		(*PluginToCore_Verdict)(nil),
 	}
 	file_adam_plugin_v1alpha1_plugin_proto_msgTypes[1].OneofWrappers = []any{
 		(*CoreToPlugin_Welcome)(nil),
@@ -7152,6 +7489,7 @@ func file_adam_plugin_v1alpha1_plugin_proto_init() {
 		(*CoreToPlugin_PieceRefused)(nil),
 		(*CoreToPlugin_PoolOpened)(nil),
 		(*CoreToPlugin_PoolClosed)(nil),
+		(*CoreToPlugin_Check)(nil),
 	}
 	file_adam_plugin_v1alpha1_plugin_proto_msgTypes[2].OneofWrappers = []any{
 		(*HaltToPlugin_Halt)(nil),
@@ -7209,8 +7547,8 @@ func file_adam_plugin_v1alpha1_plugin_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_plugin_v1alpha1_plugin_proto_rawDesc), len(file_adam_plugin_v1alpha1_plugin_proto_rawDesc)),
-			NumEnums:      5,
-			NumMessages:   75,
+			NumEnums:      6,
+			NumMessages:   77,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

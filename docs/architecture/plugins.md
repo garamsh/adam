@@ -16,7 +16,7 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 
 - **connection**: registers [devices](devices.md). A sense gives only, a hand takes only.
 - **brain**: takes observations and gives actions.
-- **checker**: answers allow, deny or ask for an action on a [route](core.md#routes-and-checkers) it was put in.
+- **checker**: answers allow, deny or ask for an action on a [route](core.md#routes-and-checkers) it was put in. The Plugin contract has its messages. No release runs one yet: the core refuses a spec that names one.
 
 Any plugin may be given the right to `halt` or `cancel`. That is the reflex path: a voice plugin that hears "stop", a sensor that sees a collision. It passes neither brain nor checkers, because it can only take away. Built is `halt`, which the spec allows with `may_halt`. The contract has no message yet for a `cancel` of what another plugin sent.
 
