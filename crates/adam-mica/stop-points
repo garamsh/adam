@@ -18,3 +18,5 @@ ask.before
 ask.after
 forget.before
 forget.after
+erase.before
+erase.after

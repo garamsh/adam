@@ -526,6 +526,69 @@ func (s *service) forget(m *pluginv1alpha1.ForgetActions) {
 	}}})
 }
 
+// erase has the launcher end and delete all commands of a conversation that was forgotten, and lets go of
+// what is known of them here. Until then a halt names them.
+func (s *service) erase(m *pluginv1alpha1.EraseActions) {
+	s.mu.Lock()
+	for name, c := range s.commands {
+		if strings.HasPrefix(name.key, m.GetKeyPrefix()) {
+			// Nobody waits for its output or its end.
+			c.drop()
+		}
+	}
+	for w := range s.waiting {
+		if strings.HasPrefix(w.name.key, m.GetKeyPrefix()) {
+			w.stop = stopSilently
+		}
+	}
+	s.mu.Unlock()
+	answer, err := s.boxes.Ask(s.ctx, &launcherv1alpha1.SandboxToLauncher{Request: &launcherv1alpha1.SandboxToLauncher_EraseBoxes{EraseBoxes: &launcherv1alpha1.EraseBoxes{KeyPrefix: m.GetKeyPrefix()}}})
+	if err != nil || answer.GetBoxesErased() == nil {
+		// The core asks again when the unit is back.
+		s.log.Info("a conversation was not erased", "error", err)
+		return
+	}
+	s.mu.Lock()
+	for name, c := range s.commands {
+		if strings.HasPrefix(name.key, m.GetKeyPrefix()) {
+			s.untrack(c)
+		}
+	}
+	s.mu.Unlock()
+	if !s.filesDone(m.GetKeyPrefix()) {
+		return
+	}
+	s.send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_ActionsErased{ActionsErased: &pluginv1alpha1.ActionsErased{
+		Unit: m.GetUnit(), KeyPrefix: m.GetKeyPrefix(),
+	}}})
+}
+
+// filesDone waits until no action on files whose key begins with this goes on. It returns false when the
+// work of this connection ends first.
+func (s *service) filesDone(keyPrefix string) bool {
+	often := time.NewTicker(10 * time.Millisecond)
+	defer often.Stop()
+	for {
+		s.mu.Lock()
+		done := true
+		for name := range s.doing {
+			done = done && !strings.HasPrefix(name.key, keyPrefix)
+		}
+		for w := range s.waiting {
+			done = done && !strings.HasPrefix(w.name.key, keyPrefix)
+		}
+		s.mu.Unlock()
+		if done {
+			return true
+		}
+		select {
+		case <-often.C:
+		case <-s.ctx.Done():
+			return false
+		}
+	}
+}
+
 // begin notes an action other than a command that nothing can stop from here on. The caller holds the
 // lock, and calls what is returned when the action is done.
 func (s *service) begin(name sending) func() {

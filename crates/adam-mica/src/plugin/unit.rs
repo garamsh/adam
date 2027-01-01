@@ -13,9 +13,9 @@ use adam_contract::core::v1alpha1::{
 };
 use adam_contract::files::v1alpha1 as files_kind;
 use adam_contract::plugin::v1alpha1::{
-    ActionReport, ActionsForgotten, AskOpen, DeviceOffer, NotStarted, OpenAnswer, OpenSending,
-    Reach, RegisterUnit, Running, UnitReach, Unknown, action_report::Report, core_to_plugin,
-    open_answer::Answer, plugin_to_core,
+    ActionReport, ActionsErased, ActionsForgotten, AskOpen, DeviceOffer, EraseActions, NotStarted,
+    OpenAnswer, OpenSending, Reach, RegisterUnit, Running, UnitReach, Unknown,
+    action_report::Report, core_to_plugin, open_answer::Answer, plugin_to_core,
 };
 use adam_sdk::receive::Action;
 use adam_sdk::session::{Event, Outbox, Session, SessionError};
@@ -32,6 +32,8 @@ use crate::files;
 
 /// How often one that waits for an away computer looks whether it is back.
 pub(super) const AWAY_LOOK: Duration = Duration::from_millis(50);
+/// How often an erase looks whether the actions that had begun have ended.
+const ACTING_LOOK: Duration = Duration::from_millis(20);
 const COMMAND: &str = "adam.garam.sh/command/v1alpha1";
 const FILES: &str = "adam.garam.sh/files/v1alpha1";
 /// The kinds of its devices.
@@ -86,6 +88,8 @@ pub(super) struct Shared {
     acting: Mutex<BTreeSet<Key>>,
     /// The sendings a cancel or a halt told to stop.
     stops: Mutex<HashMap<Key, Stop>>,
+    /// What the keys of forgotten conversations begin with. Nothing more is said of those.
+    erased: Mutex<Vec<String>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -281,6 +285,7 @@ impl Shared {
             left: Mutex::default(),
             acting: Mutex::default(),
             stops: Mutex::default(),
+            erased: Mutex::default(),
         });
         tokio::spawn(follower::run(Arc::clone(&shared), told));
         shared
@@ -303,7 +308,14 @@ impl Shared {
         }
     }
 
+    fn is_erased(&self, key: &Key) -> bool {
+        lock(&self.erased).iter().any(|p| key.0.starts_with(p))
+    }
+
     pub(super) async fn report(&self, key: &Key, report: Report) {
+        if self.is_erased(key) {
+            return;
+        }
         self.send(plugin_to_core::Message::ActionReport(ActionReport {
             repeat_key: key.0.clone(),
             sending: key.1,
@@ -313,6 +325,9 @@ impl Shared {
     }
 
     async fn answer(&self, key: &Key, answer: Answer) {
+        if self.is_erased(key) {
+            return;
+        }
         self.send(plugin_to_core::Message::OpenAnswer(OpenAnswer {
             repeat_key: key.0.clone(),
             sending: key.1,
@@ -331,6 +346,9 @@ impl Shared {
     }
 
     fn watch(&self, watch: Watch) {
+        if matches!(&watch, Watch::Add { key, .. } if self.is_erased(key)) {
+            return;
+        }
         // Fails only when the follower was told to stop.
         drop(self.follower.send(watch));
     }
@@ -713,6 +731,37 @@ impl Shared {
     }
 }
 
+impl Shared {
+    /// Ends and removes all there is of a forgotten conversation. Until then a halt names what may run.
+    async fn erase(self: Arc<Self>, unit: String, key_prefix: String) {
+        // An action on files that has begun goes on, and may leave a temporary file.
+        while lock(&self.acting)
+            .iter()
+            .any(|key| key.0.starts_with(&key_prefix))
+        {
+            tokio::time::sleep(ACTING_LOOK).await;
+        }
+        let why = match self.answered(|| self.computer.erase(&key_prefix)).await {
+            Ok(true) => {
+                let kept = |key: &Key| !key.0.starts_with(&key_prefix);
+                lock(&self.live).retain(|key, _| kept(key));
+                lock(&self.left).retain(|key, _| kept(key));
+                lock(&self.stops).retain(|key, _| kept(key));
+                let erased = ActionsErased { unit, key_prefix };
+                return self
+                    .send(plugin_to_core::Message::ActionsErased(erased))
+                    .await;
+            }
+            Ok(false) => "a process may still run".to_owned(),
+            Err(error) => error.to_string(),
+        };
+        // Not answered, so the core asks again.
+        crate::log::line(format_args!(
+            "adam-mica: a conversation was not erased: {why}"
+        ));
+    }
+}
+
 pub(super) fn sending(key: &Key) -> Sending<'_> {
     Sending {
         key: &key.0,
@@ -869,6 +918,15 @@ impl Served {
                 self.shared.watch(Watch::Forget(forget.repeat_keys.clone()));
                 let shared = Arc::clone(&self.shared);
                 tokio::spawn(shared.forget(forget.unit, forget.repeat_keys));
+            }
+            M::EraseActions(EraseActions { unit, key_prefix }) => {
+                let mut erased = lock(&self.shared.erased);
+                if !erased.contains(&key_prefix) {
+                    erased.push(key_prefix.clone());
+                }
+                drop(erased);
+                self.shared.watch(Watch::Erase(key_prefix.clone()));
+                tokio::spawn(Arc::clone(&self.shared).erase(unit, key_prefix));
             }
             M::UnitTakenOut(_) => {
                 self.taken_out = true;

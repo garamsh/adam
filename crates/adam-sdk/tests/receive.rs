@@ -330,6 +330,8 @@ fn does(receiver: &mut Receiver, step: &Step, arm: &Package) -> Result<String, B
             receiver.forget(&[key()]);
             NOTHING.to_owned()
         }
+        "erase" => name_of_cuts(&receiver.erase("k-")),
+        "erase another" => name_of_cuts(&receiver.erase("o-")),
         "reached" => {
             receiver.reached(&key(), step.sending, step.to);
             NOTHING.to_owned()

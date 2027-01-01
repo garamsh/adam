@@ -20,6 +20,8 @@ use rustix::process::{Pid, Signal, kill_process_group};
 use crate::children::give_nothing_else;
 
 const SUPERVISOR: &str = "supervisor";
+/// The name of the file that says so begins with this. No key has a capital.
+const ERASED: &str = "ERASED-";
 const POLL: Duration = Duration::from_millis(10);
 
 /// What a command is started with.
@@ -126,6 +128,10 @@ impl Boxes {
         match fs::create_dir(&folder) {
             Err(error) if error.kind() == ErrorKind::AlreadyExists => return Ok(false),
             made => made?,
+        }
+        if self.is_erased(&name.repeat_key)? {
+            self.erase(name)?;
+            return Ok(false);
         }
         fs::write(folder.join("output"), b"")?;
         write_whole(&folder.join("order"), &order.encode_to_vec())?;
@@ -239,7 +245,7 @@ impl Boxes {
         Ok(self.peek(name)?.unwrap_or(state))
     }
 
-    /// Forgets that a name was used, which nothing that keeps the contract may do.
+    /// Forgets that a name was used.
     pub fn erase(&self, name: &BoxName) -> io::Result<()> {
         match fs::remove_dir_all(self.folder(name)) {
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
@@ -259,6 +265,43 @@ impl Boxes {
             }
         }
         Ok(())
+    }
+
+    /// Ends every command whose key begins with this and deletes all that is kept of it. No name of them is
+    /// opened from then on, when `for_good` says so.
+    pub fn erase_all(&self, prefix: &str, for_good: bool) -> io::Result<()> {
+        if for_good {
+            // Before the look at what is there, so that one that is being opened finds it.
+            fs::write(self.root.join(format!("{ERASED}{prefix}")), b"")?;
+        }
+        let its_own = |name: &BoxName| name.repeat_key.starts_with(prefix);
+        for name in self.names()?.iter().filter(|name| its_own(name)) {
+            let until = Instant::now() + Duration::from_secs(5);
+            loop {
+                let state = self.settle(name, NotStartedCause::Cancelled)?;
+                if !matches!(state.state, Some(State::Running(_))) {
+                    break;
+                }
+                if until <= Instant::now() {
+                    return Err(io::Error::other("a command does not end"));
+                }
+                self.signal(name, Signal::KILL.as_raw(), 0, "")?;
+                std::thread::sleep(POLL);
+            }
+            self.erase(name)?;
+        }
+        Ok(())
+    }
+
+    fn is_erased(&self, repeat_key: &str) -> io::Result<bool> {
+        for entry in fs::read_dir(&self.root)? {
+            let file = entry?.file_name();
+            let prefix = file.to_str().and_then(|name| name.strip_prefix(ERASED));
+            if prefix.is_some_and(|prefix| repeat_key.starts_with(prefix)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Every command that is not forgotten.

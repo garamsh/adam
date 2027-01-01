@@ -15,7 +15,7 @@ use adam_contract::plugin::v1alpha1::{
 use prost::Message;
 
 use crate::suite::bench::{Bench, Played};
-use crate::suite::connection::{self, Trace, forgotten, reports};
+use crate::suite::connection::{self, Trace, erased, forgotten, reports};
 use crate::suite::mail::SOON;
 use crate::suite::{Check, Failure, Outcome, Subject, ensure};
 
@@ -61,6 +61,10 @@ pub fn checks() -> Vec<Check> {
         Check::new("a release leaves a running command alone", release),
         Check::new("output is sent again from where it is asked", follow),
         Check::new("a key that is let go is forgotten", let_go),
+        Check::new(
+            "what a forgotten conversation ran ends, and its outputs are gone",
+            erase,
+        ),
     ]);
     checks
 }
@@ -561,4 +565,47 @@ async fn let_go(subject: Subject) -> Outcome {
     let device = played.device("command")?;
     played.done(&device, "start", &script("true"), "a").await?;
     forgotten(&played, "a").await
+}
+
+/// One of its commands has ended, the core let go of another, and a third does not want to end.
+async fn erase(subject: Subject) -> Outcome {
+    let mut bench = Bench::new(subject).await?;
+    let played = bench.connect(Vec::new()).await?;
+    let device = played.device("command")?;
+    let [over, left, deaf] = ["1", "2", "3"].map(|n| format!("oldconversat-{n}"));
+    let other = "newconversat-1";
+    let mut outputs = Vec::new();
+    for key in [&over, &left] {
+        let end = played
+            .done(&device, "start", &script("echo said"), key)
+            .await?;
+        outputs.push(detail(&end).output_path);
+    }
+    forgotten(&played, &left).await?;
+    let endless = "trap '' TERM; touch up; while echo >> ticks; do sleep 0.02; done";
+    played.act(played.action(&device, "start", &script(endless), &deaf, 1));
+    there(&bench, "up").await?;
+    start_waiting(&bench, &played, &device, other).await?;
+
+    erased(&played, "oldconversat-").await?;
+
+    let ticks = |bench: &Bench| -> Result<usize, Failure> {
+        let ticks = bench.work.read_text("ticks")?;
+        Ok(ticks.map_or(0, |ticks| ticks.len()))
+    };
+    let before = ticks(&bench)?;
+    let listing = format!("ls {} 2>/dev/null; true", outputs.join(" "));
+    let end = played
+        .done(&device, "start", &script(&listing), "newconversat-2")
+        .await?;
+    let found = String::from_utf8_lossy(&detail(&end).head).into_owned();
+    ensure(found.is_empty(), format!("there still is {found}"))?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    ensure(ticks(&bench)? == before, "a command of it still runs")?;
+    let ends = reports(&played, &deaf);
+    let ends = ends.iter().any(|one| matches!(one, Report::Ended(_)));
+    ensure(!ends, "an end is told that nobody waits for")?;
+    go(&bench, other)?;
+    let end = ended(played.end_of(other, 1).await?)?;
+    is_end(&end, Ended::Done, EndReason::Unspecified)
 }

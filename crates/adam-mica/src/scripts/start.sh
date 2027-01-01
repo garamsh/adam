@@ -10,6 +10,12 @@ if ! mkdir "$d" 2>/dev/null; then
     if [ -d "$d" ]; then echo exists; else echo noroom; fi
     exit 0
 fi
+# Its conversation may have been forgotten before it came.
+for mark in "${d%/*}"/erased.*; do
+    case ${d##*/} in
+    "${mark##*/erased.}"*) rm -rf -- "$d" && echo exists && exit 0 ;;
+    esac
+done
 # The command's text goes to files: a supervisor that held it in its own arguments would be ended
 # by the `pkill -f` a script aims at its own processes.
 (
@@ -26,7 +32,7 @@ setsid -f sh -c "$supervisor" adam-supervisor "$d" "$folder" "$max" "$shell" \
     </dev/null >/dev/null 2>&1
 # The command waits for `go`, so that its group is read before it can remove anything.
 n=0
-while [ ! -e "$d/pgid" ] && [ ! -e "$d/status" ] && [ "$n" -lt 250 ]; do
+while [ -d "$d" ] && [ ! -e "$d/pgid" ] && [ ! -e "$d/status" ] && [ "$n" -lt 250 ]; do
     sleep 0.02
     n=$((n + 1))
 done

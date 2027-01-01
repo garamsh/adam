@@ -129,6 +129,10 @@ func (s *flowStep) does(t *testing.T, r *receive.Receiver, arm *kind.Package) st
 		r.Cancelled("k-1", s.Sending)
 	case "forget":
 		r.Forget("k-1")
+	case "erase":
+		return cuts(r.Erase("k-")...)
+	case "erase another":
+		return cuts(r.Erase("o-")...)
 	case "reached":
 		r.Reached("k-1", s.Sending, s.To)
 	case "remove":

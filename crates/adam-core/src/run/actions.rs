@@ -20,7 +20,7 @@ use super::{Core, to_plugin};
 use crate::devices;
 use crate::journal::actions::{Accepted, GivenUp, Known, Request, Sent, Stop};
 use crate::journal::{Effects, JournalError};
-use crate::key::RepeatKey;
+use crate::key::{RepeatKey, prefix_of};
 use crate::queue::Class;
 
 /// The most bytes of detail an end carries.
@@ -89,6 +89,12 @@ impl Actions {
             });
         let more = self.more_unconfirmed || self.unconfirmed.len() > MOST_UNCONFIRMED;
         (listed.collect(), more)
+    }
+
+    /// Keeps nothing of the actions whose keys begin with this, but that they may still run.
+    pub(super) fn forget(&mut self, key_prefix: &str) {
+        self.output_to
+            .retain(|key, _| prefix_of(key.as_str()) != key_prefix);
     }
 
     /// A new halt or a resume: what was not listed is not known of any more.
@@ -337,7 +343,7 @@ impl Core {
     }
 
     /// Tells the connection of a unit something, while it reaches the unit.
-    fn tell_reached(&self, unit: &str, message: core_to_plugin::Message) {
+    pub(super) fn tell_reached(&self, unit: &str, message: core_to_plugin::Message) {
         if let Some(connection) = self.registry.reached_by(unit)
             && let Some(session) = self.session_of(connection)
         {
@@ -387,6 +393,7 @@ impl Core {
             Ok(due) => {
                 self.send_stops(due.stops);
                 self.forget_keys(unit, &due.forget);
+                self.send_erase(unit);
             }
             Err(error) => {
                 crate::log::line(format_args!("what `{unit}` is due cannot be read: {error}"))
@@ -404,8 +411,8 @@ impl Core {
             && slot.watch.owes_halt_done()
         {
             let its_own = |key: &&RepeatKey| {
-                let unit = self.journal.letting_go(key).ok().flatten();
-                unit.is_some_and(|unit| unit == forgotten.unit)
+                let units = self.journal.letting_go(key).unwrap_or_default();
+                units.contains(&forgotten.unit)
             };
             slot.let_go.extend(keys.iter().filter(its_own).cloned());
         }
@@ -702,14 +709,17 @@ impl Core {
             // is being told to let go of was.
             let known = RepeatKey::parse(&stop.repeat_key).ok().and_then(|key| {
                 let slot = self.plugins.get(plugin);
-                if slot.is_some_and(|slot| slot.let_go.contains(&key)) {
+                if slot.is_some_and(|slot| {
+                    slot.let_go.contains(&key) || slot.erased.contains(prefix_of(key.as_str()))
+                }) {
                     return Some(key);
                 }
-                let unit = match self.journal.of_key(&key).ok()? {
-                    Some((unit, _)) => unit,
-                    None => self.journal.letting_go(&key).ok()??,
+                let may_be_its = |unit: &String| !self.units.held_by_another(plugin, unit);
+                let its_own = match self.journal.of_key(&key).ok()? {
+                    Some((unit, _)) => may_be_its(&unit),
+                    None => self.journal.letting_go(&key).ok()?.iter().any(may_be_its),
                 };
-                (!self.units.held_by_another(plugin, &unit)).then_some(key)
+                its_own.then_some(key)
             });
             let Some(key) = known else {
                 return self.give_up_on(plugin, "it named an action that is not its own");
@@ -750,7 +760,7 @@ impl Core {
     }
 
     /// Takes from the list what has ended since, and what the core let go of.
-    fn prune_unconfirmed(&mut self) {
+    pub(super) fn prune_unconfirmed(&mut self) {
         let listed = self.actions.unconfirmed.len();
         let journal = &mut self.journal;
         self.actions

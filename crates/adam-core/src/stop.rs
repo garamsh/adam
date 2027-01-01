@@ -65,6 +65,16 @@ writes! {
     Snapshot = "snapshot",
     /// A connection let go of settled keys.
     Forgotten = "forgotten",
+    /// The conversation of a brain is taken out of use.
+    Forget = "forget",
+    /// The events of a forgotten conversation are emptied.
+    EraseEvents = "erase-events",
+    /// The databases are written anew without what was deleted.
+    Rewrite = "rewrite",
+    /// Nothing of a forgotten conversation is left on the disk.
+    Wiped = "wiped",
+    /// A connection deleted what it kept of a forgotten conversation.
+    ActionsErased = "actions-erased",
     /// The host gave a new spec.
     Spec = "spec",
     /// Something happened that readers of the body are told.

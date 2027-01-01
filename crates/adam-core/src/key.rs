@@ -31,6 +31,14 @@ impl RepeatKey {
     }
 }
 
+/// Length of what all keys of one conversation begin with: 12 characters and `-`.
+const PREFIX: usize = 13;
+
+/// What a key has in common with all others of its conversation.
+pub fn prefix_of(key: &str) -> &str {
+    key.get(..PREFIX).unwrap_or(key)
+}
+
 impl fmt::Display for RepeatKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)

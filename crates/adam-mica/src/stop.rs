@@ -48,6 +48,8 @@ writes! {
     Ask = "ask",
     /// The removal of what an action left.
     Forget = "forget",
+    /// The removal of all that a forgotten conversation left.
+    Erase = "erase",
 }
 
 /// Does a write, with a stop point on each side of it.

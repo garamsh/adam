@@ -10,7 +10,8 @@ mod body;
 mod voice_unit;
 
 use adam_contract::body::v1alpha1::{
-    GetStatusRequest, KindPackage, Route, Spec, body_service_client::BodyServiceClient, event::Data,
+    ForgetRequest, GetStatusRequest, KindPackage, Route, SayRequest, Spec, Status,
+    body_service_client::BodyServiceClient, event::Data,
 };
 use adam_contract::core::v1alpha1::{
     ActionContent, BrainActivity, DeviceLimits, End, EndReason, Outcome, Piece, UnconfirmedStop,
@@ -18,20 +19,21 @@ use adam_contract::core::v1alpha1::{
 use adam_contract::files::v1alpha1::Values as FilesValues;
 use adam_contract::kind::Package;
 use adam_contract::plugin::v1alpha1::{
-    ActionReport, ActionsForgotten, AskAction, AskOpen, BrainReport, CancelAction, DeviceOffer,
-    HaltDone, NotStarted, OpenAnswer, OutputPiece, Reach, Reached, Refusal, RequestHalt, Role,
-    Running, SendAction, SendPiece, StatePart, StateWrite, UnitReach, Unknown, WithdrawUnit,
-    action_report, action_state, core_to_plugin, halt_to_core, input, late_answer, open_answer,
-    plugin_to_core, state_write,
+    ActionReport, ActionsErased, ActionsForgotten, AskAction, AskOpen, BrainReport, CancelAction,
+    DeviceOffer, HaltDone, NotStarted, OpenAnswer, OutputPiece, Reach, Reached, Refusal,
+    RequestHalt, Role, Running, SendAction, SendPiece, StatePart, StateWrite, UnitReach, Unknown,
+    WithdrawUnit, action_report, action_state, core_to_plugin, halt_to_core, input, late_answer,
+    open_answer, plugin_to_core, state_write,
 };
-use adam_contract::text::v1alpha1::Say;
+use adam_contract::text::v1alpha1::{Heard, Say};
 use body::{Body, Launcher, Plug, hello};
 use bytes::Bytes;
 use hyper_util::rt::TokioIo;
 use prost::Message;
 use std::time::{Duration, Instant};
 use tokio::net::UnixStream;
-use tonic::transport::{Endpoint, Uri};
+use tokio::task::JoinHandle;
+use tonic::transport::{Channel, Endpoint, Uri};
 use voice_unit::{check, command_kind, register, routed};
 
 /// A running core, its brain caught up and the unit registered.
@@ -292,8 +294,7 @@ impl Run {
         (told, ask)
     }
 
-    /// Whether the host is told that the body is idle, and the open actions it is told of.
-    async fn idle_and_open(&self) -> (bool, Vec<String>) {
+    async fn host(&self) -> BodyServiceClient<Channel> {
         let path = self.body.folder.path().join("body.sock");
         let channel =
             Endpoint::try_from("http://body")
@@ -306,14 +307,73 @@ impl Run {
                 }))
                 .await
                 .unwrap();
-        let status = BodyServiceClient::new(channel)
-            .get_status(GetStatusRequest {})
-            .await
-            .unwrap()
-            .into_inner()
-            .status
-            .unwrap();
+        BodyServiceClient::new(channel)
+    }
+
+    async fn status(&self) -> Status {
+        let status = self.host().await.get_status(GetStatusRequest {}).await;
+        status.unwrap().into_inner().status.unwrap()
+    }
+
+    /// Whether the host is told that the body is idle, and the open actions it is told of.
+    async fn idle_and_open(&self) -> (bool, Vec<String>) {
+        let status = self.status().await;
         (status.idle, status.open_actions)
+    }
+
+    /// The host has the conversation forgotten. The answer is the units that are left.
+    async fn forget(&self, key: &str) -> JoinHandle<Vec<String>> {
+        let mut host = self.host().await;
+        let request = ForgetRequest {
+            key: key.to_owned(),
+            brain: String::new(),
+        };
+        tokio::spawn(async move { host.forget(request).await.unwrap().into_inner().units_left })
+    }
+
+    /// The brain is ended and started again. Returns what the new one is told.
+    async fn new_brain(&mut self) -> Vec<core_to_plugin::Message> {
+        let end = self.launcher.end().await;
+        assert_eq!(end.plugin, "brain");
+        self.launcher.ended("brain", &end.instance).await;
+        self.brain = Plug::new(self.launcher.start().await);
+        let (_, told) = hello_of_brain(&mut self.brain).await;
+        told
+    }
+
+    /// The next word to the connection that is about a conversation that is over.
+    async fn next_erase(&mut self) -> String {
+        loop {
+            if let core_to_plugin::Message::EraseActions(erase) = self.voice.told().await {
+                assert_eq!(erase.unit, "voice");
+                return erase.key_prefix;
+            }
+        }
+    }
+
+    async fn erased(&mut self, key_prefix: &str) {
+        let erased = ActionsErased {
+            unit: "voice".to_owned(),
+            key_prefix: key_prefix.to_owned(),
+        };
+        self.voice
+            .say(plugin_to_core::Message::ActionsErased(erased))
+            .await;
+    }
+
+    /// Writes a record that holds these keys and inputs.
+    async fn settle(&mut self, number: u64, settled_keys: Vec<String>, held_inputs: Vec<u64>) {
+        let write = StateWrite {
+            what: Some(state_write::What::Record(number)),
+            part: Some(StatePart {
+                data: Bytes::from_static(b"record"),
+                last: true,
+            }),
+            held_inputs,
+            settled_keys,
+        };
+        self.brain_says(plugin_to_core::Message::StateWrite(write))
+            .await;
     }
 
     fn events(&self) -> Vec<Data> {
@@ -1255,4 +1315,203 @@ async fn a_connection_that_hangs_holds_up_no_brain_and_its_devices_are_gone() {
     assert!(list.devices.iter().all(|device| device.unit == "host"));
     let command = run.command("late");
     assert_eq!(run.refused(command).await, Refusal::Gone);
+}
+
+/// What a brain starts with: the prefix of its keys, the number of its next record, and the inputs.
+fn beginning(told: &[core_to_plugin::Message]) -> (String, u64, Vec<u64>) {
+    let Some(core_to_plugin::Message::BrainStart(start)) = told.first() else {
+        panic!("expected the start: {told:?}");
+    };
+    let inputs = told.iter().filter_map(|message| match message {
+        core_to_plugin::Message::Input(input) => Some(input.number),
+        _ => None,
+    });
+    (
+        start.key_prefix.clone(),
+        start.next_record,
+        inputs.collect(),
+    )
+}
+
+fn hello_from_the_host(key: &str) -> SayRequest {
+    SayRequest {
+        key: key.to_owned(),
+        source: "person".to_owned(),
+        heard: Some(Heard {
+            text: "hello".to_owned(),
+            ..Heard::default()
+        }),
+        ..SayRequest::default()
+    }
+}
+
+#[tokio::test]
+async fn a_forgotten_conversation_ends_its_command_and_a_new_brain_knows_nothing() {
+    let mut run = start(&routed(0, Reach::InBox)).await;
+    let said = hello_from_the_host("say-1");
+    let first = run.host().await.say(said.clone()).await.unwrap();
+    assert_eq!(first.into_inner().input, 1);
+    let core_to_plugin::Message::Input(_) = run.brain.told().await else {
+        panic!("expected the input");
+    };
+    run.settle(1, Vec::new(), Vec::new()).await;
+    let core_to_plugin::Message::StateStored(_) = run.brain.told().await else {
+        panic!("expected it stored");
+    };
+    let key = run.sent("one").await;
+    run.report(&key, action_report::Report::Running(Running::default()))
+        .await;
+    run.state().await;
+
+    let forgetting = run.forget("forget-1").await;
+    let told = run.new_brain().await;
+    let (prefix, next_record, inputs) = beginning(&told);
+    assert_ne!(prefix, run.prefix);
+    assert_eq!((next_record, inputs), (1, Vec::new()));
+    assert!(told.iter().all(|message| !matches!(
+        message,
+        core_to_plugin::Message::StateRecord(_) | core_to_plugin::Message::StateSnapshot(_)
+    )));
+    // The new conversation goes on beside the deletion, and hears nothing of what ran before.
+    let before = run.next_erase().await;
+    assert_eq!(before, run.prefix);
+    assert_eq!(run.idle_and_open().await.1, Vec::<String>::new());
+    run.report(&key, action_report::Report::Ended(done())).await;
+    assert!(!forgetting.is_finished());
+    run.erased(&before).await;
+    assert_eq!(forgetting.await.unwrap(), Vec::<String>::new());
+
+    // The key of an input stands for it still, and the numbers go on.
+    let again = run.host().await.say(said).await.unwrap();
+    assert_eq!(again.into_inner().input, 1);
+    let next = run.host().await.say(hello_from_the_host("say-2")).await;
+    assert_eq!(next.unwrap().into_inner().input, 2);
+    let core_to_plugin::Message::Input(input) = run.brain.told().await else {
+        panic!("expected the input of the new conversation, and no end before it");
+    };
+    assert_eq!(input.number, 2);
+    // The same call deletes nothing that came after it.
+    assert_eq!(
+        run.forget("forget-1").await.await.unwrap(),
+        Vec::<String>::new()
+    );
+    let status = run.status().await;
+    assert!(status.brains[0].brain == "brain" && status.plugins[0].running);
+    let kinds: Vec<Data> = run
+        .events()
+        .into_iter()
+        .filter(|data| {
+            matches!(
+                data,
+                Data::Input(_) | Data::ActionSent(_) | Data::ActionEnded(_) | Data::Forgotten(_)
+            )
+        })
+        .collect();
+    assert!(
+        matches!(kinds.as_slice(), [Data::Forgotten(of), Data::Input(input)]
+            if of.brain == "brain" && input.input.as_ref().is_some_and(|input| input.number == 2)),
+        "{kinds:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_unit_that_is_away_is_named_and_deletes_its_part_when_it_is_back() {
+    let mut run = start(&routed(0, Reach::InBox)).await;
+    let key = run.sent("one").await;
+    run.report(&key, action_report::Report::Ended(done())).await;
+    run.end_of(&key).await;
+    // The core lets go of the key before the unit goes away: what it kept stays for days.
+    run.settle(1, vec![key.clone()], Vec::new()).await;
+    let core_to_plugin::Message::ForgetActions(forget) = run.voice.told().await else {
+        panic!("expected to forget");
+    };
+    let forgotten = ActionsForgotten {
+        unit: "voice".to_owned(),
+        repeat_keys: forget.repeat_keys,
+    };
+    run.voice
+        .say(plugin_to_core::Message::ActionsForgotten(forgotten))
+        .await;
+    let reach = |reachable| {
+        plugin_to_core::Message::UnitReach(UnitReach {
+            unit: "voice".to_owned(),
+            reachable,
+        })
+    };
+    run.voice.say(reach(false)).await;
+
+    let started = Instant::now();
+    let forgetting = run.forget("forget-1").await;
+    run.new_brain().await;
+    assert_eq!(forgetting.await.unwrap(), ["voice"]);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "nobody reaches it, so there is nothing to wait for"
+    );
+
+    // A core that starts again has not forgotten what is left.
+    let prefix = run.prefix.clone();
+    run.restart().await;
+    assert_eq!(run.next_erase().await, prefix);
+    run.voice.say(reach(false)).await;
+    run.voice.say(reach(true)).await;
+    assert_eq!(run.next_erase().await, prefix);
+    let forgetting = run.forget("forget-1").await;
+    assert_eq!(run.next_erase().await, prefix);
+    run.erased(&prefix).await;
+    assert_eq!(forgetting.await.unwrap(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_halt_names_a_command_of_a_forgotten_conversation_until_it_is_gone() {
+    let mut run = start(&routed(0, Reach::InBox)).await;
+    let key = run.sent("one").await;
+    run.report(&key, action_report::Report::Running(Running::default()))
+        .await;
+    run.state().await;
+    let forgetting = run.forget("forget-1").await;
+    run.new_brain().await;
+    let prefix = run.next_erase().await;
+    run.voice
+        .say_on_halt(halt_to_core::Message::RequestHalt(RequestHalt::default()))
+        .await;
+    let released = run.voice.released().await;
+    let epoch = run.voice.halted().await;
+    for (epoch, unconfirmed) in [
+        (released.epoch, Vec::new()),
+        (
+            epoch,
+            vec![UnconfirmedStop {
+                repeat_key: key.clone(),
+                reason: "it runs".to_owned(),
+            }],
+        ),
+    ] {
+        let done = HaltDone {
+            epoch,
+            unconfirmed,
+            more_unconfirmed: false,
+        };
+        run.voice
+            .say_on_halt(halt_to_core::Message::HaltDone(done))
+            .await;
+    }
+    let named = |status: Status| -> Vec<String> {
+        let unconfirmed = status.halt.unwrap().unconfirmed;
+        unconfirmed
+            .into_iter()
+            .map(|stop| stop.repeat_key)
+            .collect()
+    };
+    let started = Instant::now();
+    while named(run.status().await) != [key.as_str()] {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "it is not named"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    run.erased(&prefix).await;
+    assert_eq!(forgetting.await.unwrap(), Vec::<String>::new());
+    assert_eq!(named(run.status().await), Vec::<String>::new());
 }

@@ -207,6 +207,92 @@ func TestBoxes_AForgottenActionIsNotRunAgain(t *testing.T) {
 	}
 }
 
+func TestBoxes_AForgottenConversationLeavesNothingAndStartsNothing(t *testing.T) {
+	t.Parallel()
+	const old, other = "aaaaaaaaaaaa-", "bbbbbbbbbbbb-"
+	// Made here, since the program of the plugins, which holds the text of this test, is on the disk too.
+	secret := rand.Text()
+	b := newBody(t)
+	b.hands()
+	say := "echo " + secret + "; echo " + secret + " >&2"
+	for _, name := range []*launcherv1alpha1.BoxName{named(old+"ended", 1), named(old+"forgotten", 1), named(other+"ended", 1)} {
+		_, err := b.OpenBox(opening(name, say))
+		require.NoError(t, err)
+		require.NotNil(t, b.await(name).GetEnded())
+	}
+	require.NoError(t, b.ForgetBox(old+"forgotten"))
+	runs := named(old+"runs", 1)
+	// It would go on for long, and does not end when it is asked to.
+	_, err := b.OpenBox(opening(runs, "trap '' TERM; "+say+"; touch /work/made; while :; do echo "+secret+"; sleep 0.01; done"))
+	require.NoError(t, err)
+	b.awaitRunning(runs)
+	require.Eventually(t, func() bool { _, err := os.Stat(filepath.Join(b.work, "made")); return err == nil }, patience, 5*time.Millisecond)
+
+	require.NoError(t, b.EraseBoxes(old))
+	found := everyFile(t, b.folder, secret)
+	require.Len(t, found, 1, "%v", found)
+	assert.Contains(t, found[0], other)
+	assert.FileExists(t, filepath.Join(b.work, "made"), "what it made stays")
+
+	// What was still on its way starts nothing, also after a restart, and is not asked for in vain.
+	for range 2 {
+		for _, n := range []uint32{1, 2} {
+			_, err = b.OpenBox(opening(named(old+"runs", n), ranScript))
+			require.ErrorIs(t, err, launcher.ErrBoxExists)
+			state, err := b.LookAtBox(named(old+"runs", n))
+			require.NoError(t, err)
+			assert.NotNil(t, state.GetNotStarted())
+		}
+		b.shut()
+		b.open()
+	}
+	assert.Zero(t, ran(t, b.work))
+	boxes, err := b.Boxes()
+	require.NoError(t, err)
+	require.Len(t, boxes, 1)
+	require.NoError(t, b.EraseBoxes(old), "the same again")
+	require.Error(t, b.EraseBoxes("../outputs"))
+}
+
+func TestBoxes_OneThatIsStartingWhenItsConversationIsForgottenLeavesNothing(t *testing.T) {
+	t.Parallel()
+	const old = "aaaaaaaaaaaa-"
+	b := newBody(t)
+	b.hands()
+	for round := range 20 {
+		name := named(fmt.Sprintf("%s%d", old, round), 1)
+		_, err := b.OpenBox(opening(name, ranScript))
+		if round > 0 {
+			require.ErrorIs(t, err, launcher.ErrBoxExists)
+			continue
+		}
+		require.NoError(t, err)
+		require.NoError(t, b.EraseBoxes(old))
+	}
+	// The launcher is done with all that it had begun when it is shut.
+	b.shut()
+	for _, folder := range []string{"boxes", "outputs"} {
+		left, err := filepath.Glob(filepath.Join(b.folder, "launcher", folder, old+"*"))
+		require.NoError(t, err)
+		assert.Empty(t, left)
+	}
+}
+
+func TestBoxes_AnEraseThatWasCutShortIsDoneByTheNext(t *testing.T) {
+	t.Parallel()
+	const old = "aaaaaaaaaaaa-"
+	secret := rand.Text()
+	b := newBody(t)
+	b.hands()
+	outputs, boxes := filepath.Join(b.folder, "launcher", "outputs"), filepath.Join(b.folder, "launcher", "boxes")
+	// The folder of the action is gone, and its output is not; another was on its way out.
+	require.NoError(t, os.WriteFile(filepath.Join(outputs, old+"1.1.log"), []byte(secret), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(boxes, ".dropped-"+old+"2", "1"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(boxes, ".dropped-"+old+"2", "1", "notes"), []byte(secret), 0o600))
+	require.NoError(t, b.EraseBoxes(old))
+	assert.Empty(t, everyFile(t, b.folder, secret))
+}
+
 func TestNewService_WaitsForWhatTheLastOneWasStarting(t *testing.T) {
 	t.Parallel()
 	b := newBody(t)

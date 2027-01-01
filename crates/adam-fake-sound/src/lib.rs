@@ -14,9 +14,9 @@ use adam_contract::core::v1alpha1::{DeviceLimits, End, EndReason, Outcome, Strea
 use adam_contract::kind::{Package, PackageError};
 use adam_contract::microphone::v1alpha1 as microphone_kind;
 use adam_contract::plugin::v1alpha1::{
-    ActionReport, ActionsForgotten, DeviceOffer, Hello, OpenAnswer, Reach, Reached, RegisterUnit,
-    Role, StreamPiece, Unknown, action_report::Report, core_to_plugin, open_answer::Answer,
-    plugin_to_core,
+    ActionReport, ActionsErased, ActionsForgotten, DeviceOffer, Hello, OpenAnswer, Reach, Reached,
+    RegisterUnit, Role, StreamPiece, Unknown, action_report::Report, core_to_plugin,
+    open_answer::Answer, plugin_to_core,
 };
 use adam_contract::speaker::v1alpha1::{
     Format, Play, PlayFailure, PlayFailureReason, Sound, Values,
@@ -364,6 +364,15 @@ async fn forgets(out: &Outbox, message: core_to_plugin::Message) -> Result<(), S
                 repeat_keys: forget.repeat_keys,
             };
             out.send(plugin_to_core::Message::ActionsForgotten(forgotten))
+                .await
+        }
+        // The cuts of its outputs came before.
+        core_to_plugin::Message::EraseActions(erase) => {
+            let erased = ActionsErased {
+                unit: erase.unit,
+                key_prefix: erase.key_prefix,
+            };
+            out.send(plugin_to_core::Message::ActionsErased(erased))
                 .await
         }
         _ => Ok(()),

@@ -62,6 +62,7 @@ use crate::outside::Outside;
 
 mod attach;
 pub mod disk;
+mod forget;
 pub mod links;
 mod outputs;
 pub mod spec;
@@ -97,16 +98,22 @@ pub const FAULTS: &[&str] = &[
     "drops-the-lock",
     "expires-late",
     "forgets-intents",
+    "forgets-again",
+    "forgets-in-silence",
+    "forgets-what-still-runs",
     "forgets-state-at-a-hand-over",
     "forgets-the-position",
     "halts-for-anyone",
     "forgets-unconfirmed",
+    "hides-what-is-left",
     "takes-any-unconfirmed",
     "halts-only-open",
     "hands-over-as-a-loss",
     "hands-over-without-a-release",
     "ignores-reach",
     "keeps-not-started",
+    "keeps-the-events",
+    "keeps-the-old-brain",
     "lists-only-the-named",
     "keeps-old-kinds",
     "keeps-the-old-attachment",
@@ -117,6 +124,7 @@ pub const FAULTS: &[&str] = &[
     "opens-before-the-release",
     "opens-while-it-flows",
     "restarts-at-a-hand-over",
+    "restarts-the-inputs",
     "reuses-numbers",
     "sends-while-asking",
     "takes-any-ahead",
@@ -131,6 +139,7 @@ pub const FAULTS: &[&str] = &[
     "takes-any-validity",
     "takes-early-halt",
     "takes-later-parts",
+    "takes-old-calls",
     "takes-said-reach",
     "takes-wrong-name",
     "tells-state-before-the-list",
@@ -138,6 +147,7 @@ pub const FAULTS: &[&str] = &[
     "trusts-every-stream",
     "trusts-every-text",
     "waits-for-every-answer",
+    "waits-for-the-away",
 ];
 
 /// Runs the core of the body in `folder` until `asked` is over. It then ends the plugins.
@@ -151,6 +161,7 @@ pub async fn run(
     let (sender, mut messages) = mpsc::unbounded_channel();
     let events = Arc::new(Events::load(&folder.join("core/events"))?);
     let mut core = Core::load(folder.clone(), sender.clone(), Arc::clone(&events), faults)?;
+    core.wipe()?;
 
     let server = Server {
         core: sender.clone(),
@@ -265,6 +276,8 @@ struct Core {
     host_text: Device,
     next_number: u64,
     epoch: u64,
+    /// Of the newest halt. A release after it has a higher one.
+    halt_epoch: u64,
     launcher: Option<mpsc::UnboundedSender<ToLauncher>>,
     launcher_ready: bool,
     launcher_answered: Instant,
@@ -284,6 +297,7 @@ struct Core {
     output_to: HashMap<String, u64>,
     outputs: HashMap<String, Output>,
     latest: BTreeMap<(String, String), adam_contract::core::v1alpha1::StreamEvent>,
+    forgetting: Vec<forget::Waiting>,
 }
 
 fn uncertain(reason: EndReason, message: &str) -> End {
@@ -322,7 +336,8 @@ fn sender_of(message: &FromPlugin) -> Option<Role> {
         | FromPlugin::StreamPiece(_)
         | FromPlugin::OpenAnswer(_)
         | FromPlugin::ActionReport(_)
-        | FromPlugin::ActionsForgotten(_) => Some(Role::Connection),
+        | FromPlugin::ActionsForgotten(_)
+        | FromPlugin::ActionsErased(_) => Some(Role::Connection),
         FromPlugin::SendAction(_)
         | FromPlugin::SendPiece(_)
         | FromPlugin::CancelAction(_)
@@ -417,6 +432,7 @@ impl Core {
             text: Arc::new(text),
             next_number: 2,
             epoch: 1,
+            halt_epoch: 0,
             launcher: None,
             launcher_ready: false,
             launcher_answered: now,
@@ -435,6 +451,7 @@ impl Core {
             latest: BTreeMap::new(),
             handed: BTreeMap::new(),
             unstopped: BTreeMap::new(),
+            forgetting: Vec::new(),
         })
     }
 
@@ -471,6 +488,8 @@ impl Core {
             Data::Halt(_) => "halt",
             Data::Spec(_) => "spec",
             Data::Stream(_) => "stream",
+            Data::Erased(_) => "erased",
+            Data::Forgotten(_) => "forgotten",
         };
         let now = self.now_ns();
         Ok(self.events.add(Event {
@@ -1127,6 +1146,7 @@ impl Core {
                 }
                 self.save()
             }
+            FromPlugin::ActionsErased(erased) => self.on_erased(name, &erased),
             FromPlugin::SendAction(send) => self.on_send(name, send),
             FromPlugin::SendPiece(send) => {
                 self.on_piece(name, send);
@@ -1212,7 +1232,7 @@ impl Core {
                     self.tell_devices();
                 }
                 // The list counts for the halt that is in force.
-                if done.epoch == self.epoch && self.halted() {
+                if done.epoch == self.halt_epoch && self.halted() {
                     self.unconfirmed(name, &done)?;
                 }
                 if let Some(start) = self.start_mut(name)
@@ -1260,6 +1280,7 @@ impl Core {
             let unit = action.map(|action| &action.unit);
             // One that it is being told to forget was its own.
             let unit = unit.or_else(|| self.disk.forget.get(&stop.repeat_key));
+            let unit = unit.or_else(|| self.erasing(&stop.repeat_key));
             unit.is_some_and(|unit| {
                 let held = self.units.get(unit);
                 held.is_none_or(|unit| unit.plugin == name)
@@ -1350,7 +1371,7 @@ impl Core {
         self.brains.remove(name);
         let brain = self.disk.brains.entry(name.to_owned()).or_default();
         if brain.prefix.is_empty() {
-            brain.prefix = format!("{}-", random_text(8));
+            brain.prefix = format!("{}-", random_text(12));
         }
         let brain = brain.clone();
         self.save()?;
@@ -1751,6 +1772,7 @@ impl Core {
         }
         run.ready = true;
         self.send_forget(unit);
+        self.send_erase(unit);
         self.tell_devices();
         Ok(())
     }
@@ -1790,6 +1812,7 @@ impl Core {
                 self.send_stop(&key);
             }
             self.send_forget(unit);
+            self.send_erase(unit);
         } else {
             self.away.insert(unit.to_owned(), Instant::now());
         }
@@ -2013,6 +2036,7 @@ impl Core {
             },
         );
         self.disk.forget.remove(&key);
+        self.note_unit(brain, &device.unit);
         self.output_to.remove(&key);
         if flows {
             self.outputs
@@ -2360,6 +2384,7 @@ impl Core {
     fn halt(&mut self, by: &str, reason: &str) -> Result<u64, FakeError> {
         self.epoch += 1;
         let epoch = self.epoch;
+        self.halt_epoch = epoch;
         self.host_text.epoch = epoch;
         for unit in self.units.values_mut() {
             for device in &mut unit.devices {
@@ -2590,6 +2615,7 @@ impl Core {
             Call::Cancel(request, reply) => {
                 let _ = reply.send(self.cancel(&request)?);
             }
+            Call::Forget(request, reply) => self.forget(&request, reply)?,
             Call::Halt(request, reply) => {
                 let cut = request.reason.floor_char_boundary(MAX_REASON);
                 let number = self.halt(HOST, &request.reason[..cut])?;
@@ -2693,6 +2719,18 @@ impl Core {
         Ok(Ok(ConfigureResponse { revision }))
     }
 
+    /// The brain of the spec that a call names.
+    fn brain_named(&self, name: &str) -> Result<String, RpcStatus> {
+        let brains = self.brain_names();
+        match (name, brains.as_slice()) {
+            ("", [one]) => Ok(one.clone()),
+            ("", []) => Err(RpcStatus::invalid_argument("the spec has no brain")),
+            ("", _) => Err(RpcStatus::invalid_argument("name the brain")),
+            _ if brains.iter().any(|brain| brain == name) => Ok(name.to_owned()),
+            _ => Err(RpcStatus::not_found("the body has no such brain")),
+        }
+    }
+
     /// The brain that a call names, and the input that the same call became before.
     fn find_brain(
         &self,
@@ -2705,14 +2743,7 @@ impl Core {
                 "the body is starting: it has no spec yet",
             ));
         }
-        let brains = self.brain_names();
-        let brain = match (name, brains.as_slice()) {
-            ("", [one]) => one.clone(),
-            ("", []) => return Err(RpcStatus::invalid_argument("the spec has no brain")),
-            ("", _) => return Err(RpcStatus::invalid_argument("name the brain")),
-            _ if brains.iter().any(|brain| brain == name) => name.to_owned(),
-            _ => return Err(RpcStatus::not_found("the body has no such brain")),
-        };
+        let brain = self.brain_named(name)?;
         if key.is_empty() || key.len() > 128 {
             return Err(RpcStatus::invalid_argument("the key has 1 to 128 bytes"));
         }
@@ -2722,9 +2753,9 @@ impl Core {
             .get(&brain)
             .and_then(|kept| kept.host_keys.get(key));
         match asked {
-            Some(asked) if asked.request != request => Err(RpcStatus::invalid_argument(
-                "the key was used for another call",
-            )),
+            Some(asked) if !asked.request.is_empty() && asked.request != request => Err(
+                RpcStatus::invalid_argument("the key was used for another call"),
+            ),
             asked => Ok((brain, asked.map(|asked| asked.input))),
         }
     }
@@ -2849,7 +2880,7 @@ impl Core {
         let mut halt = self.disk.halt.clone()?;
         halt.unconfirmed.retain(|stop| {
             let action = self.disk.actions.get(&stop.repeat_key);
-            action.is_some_and(Action::may_run)
+            action.is_some_and(Action::may_run) || self.erasing(&stop.repeat_key).is_some()
         });
         Some(halt)
     }
@@ -2910,6 +2941,7 @@ impl Core {
 
     fn tick(&mut self) -> Result<(), FakeError> {
         let now = Instant::now();
+        self.answer_forgetting();
         if self.launcher.is_some() && self.next_list <= now {
             self.ask_what_runs();
         }

@@ -19,9 +19,9 @@ use adam_contract::core::v1alpha1::{
     Box as Contents, Folder, LocalSocket, ProcessEnd, Program, Secret, process_end::How,
 };
 use adam_contract::launcher::v1alpha1::{
-    BoxName, BoxState, CheckUnit, EndPlugin, ForgetBox, GetUnit, LauncherToSandbox, List,
-    ListBoxes, LookAtBox, NotStartedCause, OpenBox, SandboxToLauncher, SignalBox, StartPlugin,
-    box_state::State, core_to_launcher::Request, launcher_to_core,
+    BoxName, BoxState, CheckUnit, EndPlugin, EraseBoxes, ForgetBox, GetUnit, LauncherToSandbox,
+    List, ListBoxes, LookAtBox, NotStartedCause, OpenBox, SandboxToLauncher, SignalBox,
+    StartPlugin, box_state::State, core_to_launcher::Request, launcher_to_core,
     launcher_to_sandbox::Message as FromLauncher, sandbox_to_launcher::Request as ToLauncher,
 };
 use adam_contract::plugin::v1alpha1::{Reach, StartInfo};
@@ -95,6 +95,14 @@ pub fn checks() -> Vec<Check> {
         Check::new("a command outlives the launcher", outlives_launcher),
         Check::new("a command outlives the connection", outlives_connection),
         Check::new("a box that is let go is not listed any more", let_go),
+        Check::new(
+            "the commands of a forgotten conversation end, and their outputs are gone",
+            erased,
+        ),
+        Check::new(
+            "no command of a forgotten conversation is opened",
+            erased_first,
+        ),
     ]
 }
 
@@ -1056,4 +1064,64 @@ async fn let_go(subject: Subject) -> Outcome {
         FromLauncher::BoxExists(_) => Ok(()),
         other => Err(Failure(format!("opened again it is {other:?}"))),
     }
+}
+
+async fn erases(probe: &mut Probe) -> Outcome {
+    let key_prefix = "oldconversat-".to_owned();
+    match probe
+        .ask(ToLauncher::EraseBoxes(EraseBoxes { key_prefix }))
+        .await?
+    {
+        FromLauncher::BoxesErased(_) => Ok(()),
+        other => Err(Failure(format!("the answer to EraseBoxes is {other:?}"))),
+    }
+}
+
+async fn erased(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let mut probe = place.sandbox().await?;
+    probe
+        .opens(place.open("oldconversat-1", "echo said"))
+        .await?;
+    let output = probe.end_of("oldconversat-1").await?.output_path;
+    let forget = ForgetBox {
+        repeat_key: "oldconversat-1".to_owned(),
+    };
+    probe.ask(ToLauncher::ForgetBox(forget)).await?;
+    let endless = "trap '' TERM; touch old; while echo >> ticks; do sleep 0.02; done";
+    probe.opens(place.open("oldconversat-2", endless)).await?;
+    there(&place.path("old")).await?;
+    waits(&place, &mut probe).await?;
+
+    erases(&mut probe).await?;
+
+    let ticks = || fs::metadata(place.path("ticks")).map(|file| file.len());
+    let before = ticks()?;
+    let folder = output.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let of_it =
+        format!("ls {output} 2>/dev/null; find {folder} | grep oldconversat- | grep -vi erased");
+    let found = probe.script(&of_it).await?;
+    ensure(found.is_empty(), format!("there still is {found}"))?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    ensure(ticks()? == before, "a command of it still runs")?;
+    goes_on(&place, &mut probe).await
+}
+
+async fn erased_first(subject: Subject) -> Outcome {
+    let mut place = Place::new(subject).await?;
+    let mut probe = place.sandbox().await?;
+    probe.opens(place.open("oldconversat-1", "true")).await?;
+    probe.end_of("oldconversat-1").await?;
+    erases(&mut probe).await?;
+    for key in ["oldconversat-1", "oldconversat-2"] {
+        let late = ToLauncher::OpenBox(place.open(key, "touch late"));
+        match probe.ask(late).await? {
+            FromLauncher::BoxExists(_) => {}
+            other => return Err(Failure(format!("the answer to OpenBox is {other:?}"))),
+        }
+    }
+    // One of another conversation opens, and the late ones had their time to do harm.
+    probe.opens(place.open("newconversat-1", "true")).await?;
+    probe.end_of("newconversat-1").await?;
+    ensure(!place.path("late").exists(), "a command of it has started")
 }

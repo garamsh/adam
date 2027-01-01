@@ -150,6 +150,9 @@ func answerForgetful(session *plugin.Session, message *pluginv1alpha1.CoreToPlug
 	case *pluginv1alpha1.CoreToPlugin_ForgetActions:
 		forgotten := &pluginv1alpha1.ActionsForgotten{Unit: m.ForgetActions.GetUnit(), RepeatKeys: m.ForgetActions.GetRepeatKeys()}
 		return session.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_ActionsForgotten{ActionsForgotten: forgotten}})
+	case *pluginv1alpha1.CoreToPlugin_EraseActions:
+		erased := &pluginv1alpha1.ActionsErased{Unit: m.EraseActions.GetUnit(), KeyPrefix: m.EraseActions.GetKeyPrefix()}
+		return session.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_ActionsErased{ActionsErased: erased}})
 	}
 	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -98,6 +99,20 @@ func (r *Receiver) Cancelled(repeatKey string, sending uint32) {
 // Forget says that the core is done with these keys, for all their sendings.
 func (r *Receiver) Forget(repeatKeys ...string) {
 	maps.DeleteFunc(r.cutEarly, func(key outputKey, _ struct{}) bool { return slices.Contains(repeatKeys, key.repeatKey) })
+}
+
+// Erase says that the conversation whose keys begin with this is forgotten. It returns its outputs,
+// which have to stop, those whose last piece had come among them.
+func (r *Receiver) Erase(keyPrefix string) []*Cut {
+	maps.DeleteFunc(r.cutEarly, func(key outputKey, _ struct{}) bool { return strings.HasPrefix(key.repeatKey, keyPrefix) })
+	var cuts []*Cut
+	for key := range r.outputs {
+		if strings.HasPrefix(key.repeatKey, keyPrefix) {
+			delete(r.outputs, key)
+			cuts = append(cuts, key.cut(corev1alpha1.Outcome_OUTCOME_CANCELLED, corev1alpha1.EndReason_END_REASON_SENDER_GONE, "its conversation is forgotten"))
+		}
+	}
+	return cuts
 }
 
 // Reached says that the connection reported how much of an output is applied.

@@ -55,6 +55,8 @@ type Service interface {
 	SignalBox(signal *launcherv1alpha1.SignalBox) (*launcherv1alpha1.BoxState, error)
 	// ForgetBox lets what is kept of all sendings of an action go.
 	ForgetBox(repeatKey string) error
+	// EraseBoxes ends every box whose key begins with this and deletes all that is kept of each.
+	EraseBoxes(keyPrefix string) error
 	// Boxes returns every box that is not forgotten.
 	Boxes() ([]*launcherv1alpha1.BoxState, error)
 

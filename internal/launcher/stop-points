@@ -4,6 +4,10 @@ box-process.after
 drop-name.after
 drop.after
 drop.before
+erase-mark.after
+erase-mark.before
+erase.after
+erase.before
 folder-identity.after
 folder-identity.before
 folder.after
