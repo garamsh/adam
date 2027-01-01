@@ -19,6 +19,7 @@ use adam_contract::body::v1alpha1::{
 use adam_contract::launcher::v1alpha1::{CoreToLauncher, LauncherToCore};
 use adam_contract::plugin::v1alpha1::{
     CoreToPlugin, HaltToCore, HaltToPlugin, PluginToCore, core_to_plugin, halt_to_plugin,
+    plugin_to_core,
 };
 use adam_sdk::channel;
 use adam_sdk::descriptors::{self, Reader};
@@ -34,8 +35,8 @@ use crate::fake::core::disk::Events;
 /// What comes to the core's loop.
 #[derive(Debug)]
 pub enum Msg {
-    /// From a plugin's main socket.
-    Plugin(String, String, PluginToCore),
+    /// From a plugin's main socket, with the open file of a message that has one.
+    Plugin(String, String, PluginToCore, Option<OwnedFd>),
     /// From its halt socket.
     Halt(String, String, HaltToCore),
     /// Its main socket closed.
@@ -85,7 +86,7 @@ pub enum Call {
 /// The way to one plugin.
 #[derive(Clone, Debug)]
 pub struct Link {
-    main: mpsc::UnboundedSender<CoreToPlugin>,
+    main: mpsc::UnboundedSender<(CoreToPlugin, Option<Arc<OwnedFd>>)>,
     halt: mpsc::UnboundedSender<HaltToPlugin>,
 }
 
@@ -104,11 +105,16 @@ impl Link {
             channel::channel::<CoreToPlugin, PluginToCore>(UnixStream::from_std(main)?);
         let (mut halt_out, mut halt_in) =
             channel::channel::<HaltToPlugin, HaltToCore>(UnixStream::from_std(halt)?);
-        let (main, mut main_queue) = mpsc::unbounded_channel();
+        let (main, mut main_queue) =
+            mpsc::unbounded_channel::<(CoreToPlugin, Option<Arc<OwnedFd>>)>();
         let (halt, mut halt_queue) = mpsc::unbounded_channel();
         tokio::spawn(async move {
-            while let Some(message) = main_queue.recv().await {
-                if main_out.send(&message).await.is_err() {
+            while let Some((message, file)) = main_queue.recv().await {
+                let sent = match file {
+                    Some(file) => main_out.send_with(&message, file.as_fd()).await,
+                    None => main_out.send(&message).await,
+                };
+                if sent.is_err() {
                     break;
                 }
             }
@@ -123,7 +129,10 @@ impl Link {
         let (plugin, start, to_core) = (name.to_owned(), instance.to_owned(), core.clone());
         tokio::spawn(async move {
             while let Ok(Some(message)) = main_in.receive().await {
-                let _ = to_core.send(Msg::Plugin(plugin.clone(), start.clone(), message));
+                let has_file =
+                    matches!(message.message, Some(plugin_to_core::Message::OpenPool(_)));
+                let file = has_file.then(|| main_in.claim()).flatten();
+                let _ = to_core.send(Msg::Plugin(plugin.clone(), start.clone(), message, file));
             }
             let _ = to_core.send(Msg::Closed(plugin, start));
         });
@@ -138,10 +147,16 @@ impl Link {
 
     /// Sends on the main socket.
     pub fn send(&self, message: core_to_plugin::Message) {
-        // It fails when the plugin is gone, which the launcher tells.
-        let _ = self.main.send(CoreToPlugin {
+        self.send_with(message, None);
+    }
+
+    /// The same with an open file.
+    pub fn send_with(&self, message: core_to_plugin::Message, file: Option<Arc<OwnedFd>>) {
+        let message = CoreToPlugin {
             message: Some(message),
-        });
+        };
+        // It fails when the plugin is gone, which the launcher tells.
+        let _ = self.main.send((message, file));
     }
 
     /// Sends on the halt socket.

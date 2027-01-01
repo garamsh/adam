@@ -378,6 +378,7 @@ impl Bench {
             unit: unit.unit.clone(),
             device_numbers: numbers,
             epoch: self.epoch,
+            slot_readers: 1,
         }));
         played.tell(core_to_plugin::Message::AskOpen(AskOpen {
             unit: unit.unit.clone(),

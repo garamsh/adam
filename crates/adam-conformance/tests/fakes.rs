@@ -650,6 +650,30 @@ fn the_core_suite_notices_a_broken_core() {
             "forgets-state-at-a-hand-over",
             "a brain that gets a seat hears the state of its devices",
         ),
+        (
+            "lends-every-picture",
+            "a brain has one picture at a time, and then the newest",
+        ),
+        (
+            "loses-what-a-dead-brain-held",
+            "a brain that is ended gives its picture back",
+        ),
+        (
+            "hides-the-end-of-a-pool",
+            "a newer pool takes the place of the older, which is read to the end",
+        ),
+        (
+            "takes-any-memory",
+            "pools: a pool whose memory can change its size -> ends the plugin",
+        ),
+        (
+            "takes-what-is-not-free",
+            "pools: an event in a slot that is not free -> ends the plugin",
+        ),
+        (
+            "takes-any-return",
+            "pools: a slot given back that the brain does not hold -> ends the plugin",
+        ),
     ] {
         CORE.notices(fault, check);
     }

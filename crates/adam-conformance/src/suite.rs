@@ -26,6 +26,7 @@ pub mod model;
 pub mod outputs;
 pub mod pending;
 pub mod place;
+pub mod pools;
 pub mod probe;
 pub mod rules;
 pub mod seats;
