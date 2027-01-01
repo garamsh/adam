@@ -702,7 +702,7 @@ mod tests {
         let message = PluginToCore {
             message: Some(message),
         };
-        core.plugin_said(plugin, message);
+        core.plugin_said(plugin, message, None);
     }
 
     fn greets(core: &mut Core, plugin: &str, role: Role) {

@@ -2,13 +2,15 @@
 //! core does waits for a plugin to read.
 
 use std::io::{self, Write};
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::pin::pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use adam_contract::plugin::v1alpha1::{CoreToPlugin, HaltToCore, HaltToPlugin, PluginToCore};
+use adam_contract::plugin::v1alpha1::{
+    CoreToPlugin, HaltToCore, HaltToPlugin, PluginToCore, plugin_to_core,
+};
 use adam_sdk::channel::{self, ChannelError, Ready, Receiver, Sender};
 use adam_sdk::frame;
 use bytes::{Buf, BytesMut};
@@ -24,20 +26,46 @@ use crate::supervise::HALT_WITHIN_NS;
 
 /// What came from a plugin.
 pub(super) enum Came {
-    Main(Box<PluginToCore>),
+    /// With the open file, where the contract says that the message has one and it came.
+    Main(Box<PluginToCore>, Option<OwnedFd>),
     Halt(HaltToCore),
     /// One of its sockets ended or broke. All that came before on the main one was told.
     Closed,
 }
 
+/// A message to a plugin.
+pub(super) struct Outgoing {
+    message: CoreToPlugin,
+    /// Goes with its first byte.
+    file: Option<Arc<OwnedFd>>,
+}
+
+impl Outgoing {
+    pub(super) fn with(message: CoreToPlugin, file: Arc<OwnedFd>) -> Self {
+        Self {
+            message,
+            file: Some(file),
+        }
+    }
+}
+
+impl From<CoreToPlugin> for Outgoing {
+    fn from(message: CoreToPlugin) -> Self {
+        Self {
+            message,
+            file: None,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Outbox {
-    waiting: Mutex<(Queue<CoreToPlugin>, bool)>,
+    waiting: Mutex<(Queue<Outgoing>, bool)>,
     more: Notify,
 }
 
 impl Outbox {
-    fn lock(&self) -> std::sync::MutexGuard<'_, (Queue<CoreToPlugin>, bool)> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, (Queue<Outgoing>, bool)> {
         self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -148,25 +176,48 @@ impl Session {
     }
 
     /// Puts a message into what waits for the main socket.
-    pub(super) fn send(&self, class: Class, message: CoreToPlugin) {
-        self.outbox.lock().0.put(class, message);
+    pub(super) fn send(&self, class: Class, message: impl Into<Outgoing>) {
+        self.outbox.lock().0.put(class, message.into());
         self.outbox.more.notify_one();
     }
 
     /// Puts a message behind all that waits of a stream, which is over.
     pub(super) fn send_after(&self, stream: &str, message: CoreToPlugin) {
-        self.outbox.lock().0.put_after(stream, message);
+        self.outbox.lock().0.put_after(stream, message.into());
         self.outbox.more.notify_one();
+    }
+
+    /// Puts a state in the place of one of the same key. Says whether one still waited.
+    pub(super) fn replace_state(&self, key: &str, message: CoreToPlugin) -> bool {
+        self.outbox
+            .lock()
+            .0
+            .replace_state(key, message.into())
+            .is_ok()
+    }
+
+    /// Takes the state of this key back. Says whether one still waited.
+    pub(super) fn take_back_state(&self, key: &str) -> bool {
+        self.outbox.lock().0.take_back_state(key).is_some()
     }
 
     /// Takes the ordered messages back that wait and that `which` names, in order.
     pub(super) fn take_back(&self, which: impl Fn(&CoreToPlugin) -> bool) -> Vec<CoreToPlugin> {
-        self.outbox.lock().0.take_back(|_, message| which(message))
+        let taken = self
+            .outbox
+            .lock()
+            .0
+            .take_back(|_, waiting| which(&waiting.message));
+        taken.into_iter().map(|waiting| waiting.message).collect()
     }
 
     /// What `look` finds in the first ordered message that waits and in which it finds something.
     pub(super) fn first_waiting<T>(&self, look: impl Fn(&CoreToPlugin) -> Option<T>) -> Option<T> {
-        self.outbox.lock().0.ordered().find_map(look)
+        let outbox = self.outbox.lock();
+        outbox
+            .0
+            .ordered()
+            .find_map(|waiting| look(&waiting.message))
     }
 
     /// Writes on the halt socket, which nothing else waits on. What the socket takes is written
@@ -229,7 +280,7 @@ async fn read_main(
     told: Told,
     no_halts: oneshot::Receiver<()>,
 ) {
-    let told_main = |message| told.tell(Came::Main(Box::new(message)));
+    let told_main = |message, file| told.tell(Came::Main(Box::new(message), file));
     let mut no_halts = pin!(no_halts);
     let ended = loop {
         let came = tokio::select! {
@@ -238,7 +289,8 @@ async fn read_main(
         };
         match came {
             Ok(Some(message)) => {
-                if !told_main(message).await {
+                let file = file_of(&message, &mut receiver);
+                if !told_main(message, file).await {
                     return;
                 }
             }
@@ -256,14 +308,23 @@ async fn read_main(
 /// does not answer a halt.
 async fn what_is_there<T: Future<Output = bool>>(
     receiver: &mut Receiver<PluginToCore>,
-    tell: impl Fn(PluginToCore) -> T,
+    tell: impl Fn(PluginToCore, Option<OwnedFd>) -> T,
 ) -> Result<(), ChannelError> {
     let until = Instant::now() + Duration::from_nanos(HALT_WITHIN_NS.unsigned_abs());
     while Instant::now() < until
         && let Ready::Message(message) = receiver.receive_ready()?
-        && tell(message).await
+        && let file = file_of(&message, receiver)
+        && tell(message, file).await
     {}
     Ok(())
+}
+
+/// The open file that came with a message that has one.
+fn file_of(message: &PluginToCore, receiver: &mut Receiver<PluginToCore>) -> Option<OwnedFd> {
+    match message.message {
+        Some(plugin_to_core::Message::OpenPool(_)) => receiver.claim(),
+        _ => None,
+    }
 }
 
 async fn read_halts(
@@ -294,7 +355,12 @@ async fn write(mut sender: Sender<CoreToPlugin>, outbox: Arc<Outbox>) {
         match next {
             // A socket that cannot be written ends its reading too, and that is told.
             Some(next) => {
-                if let Err(error) = sender.send(&next.message).await {
+                let Outgoing { message, file } = next.message;
+                let sent = match file {
+                    Some(file) => sender.send_with(&message, file.as_fd()).await,
+                    None => sender.send(&message).await,
+                };
+                if let Err(error) = sent {
                     crate::log::line(format_args!(
                         "a message to a plugin was not written: {error}"
                     ));
@@ -317,7 +383,7 @@ async fn write_halts(socket: Arc<HaltSocket>, plugin: String) {
 
 #[cfg(test)]
 mod tests {
-    use adam_contract::plugin::v1alpha1::{Pong, plugin_to_core};
+    use adam_contract::plugin::v1alpha1::Pong;
 
     use super::*;
 
@@ -339,7 +405,7 @@ mod tests {
         let mut heard = 0;
         while let Some(Event::Plugin { from, .. }) = told.recv().await {
             match from {
-                Came::Main(_) => heard += 1,
+                Came::Main(..) => heard += 1,
                 Came::Halt(_) => {}
                 Came::Closed => break,
             }

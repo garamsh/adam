@@ -205,6 +205,19 @@ impl<M> Queue<M> {
         }
     }
 
+    /// Puts a state in the place of one of the same key that waits. Gives the message back when none does.
+    pub fn replace_state(&mut self, key: &str, message: M) -> Result<M, M> {
+        match self.state.values.get_mut(key) {
+            Some(waiting) => Ok(std::mem::replace(waiting, message)),
+            None => Err(message),
+        }
+    }
+
+    /// Takes the state of this key back that was not written yet.
+    pub fn take_back_state(&mut self, key: &str) -> Option<M> {
+        self.state.remove(key)
+    }
+
     fn take_state(&mut self) -> Option<M> {
         self.state.take(|key| !self.among.contains_key(key))
     }
