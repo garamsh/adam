@@ -276,6 +276,8 @@ struct Core {
     host_text: Device,
     next_number: u64,
     epoch: u64,
+    /// Of the newest halt. A release after it has a higher one.
+    halt_epoch: u64,
     launcher: Option<mpsc::UnboundedSender<ToLauncher>>,
     launcher_ready: bool,
     launcher_answered: Instant,
@@ -430,6 +432,7 @@ impl Core {
             text: Arc::new(text),
             next_number: 2,
             epoch: 1,
+            halt_epoch: 0,
             launcher: None,
             launcher_ready: false,
             launcher_answered: now,
@@ -1229,7 +1232,7 @@ impl Core {
                     self.tell_devices();
                 }
                 // The list counts for the halt that is in force.
-                if done.epoch == self.epoch && self.halted() {
+                if done.epoch == self.halt_epoch && self.halted() {
                     self.unconfirmed(name, &done)?;
                 }
                 if let Some(start) = self.start_mut(name)
@@ -2381,6 +2384,7 @@ impl Core {
     fn halt(&mut self, by: &str, reason: &str) -> Result<u64, FakeError> {
         self.epoch += 1;
         let epoch = self.epoch;
+        self.halt_epoch = epoch;
         self.host_text.epoch = epoch;
         for unit in self.units.values_mut() {
             for device in &mut unit.devices {

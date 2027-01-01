@@ -6,8 +6,9 @@ use std::time::{Duration, Instant};
 use adam_contract::body::v1alpha1::{ForgetRequest, event::Data};
 use adam_contract::core::v1alpha1::BrainActivity;
 use adam_contract::plugin::v1alpha1::{
-    ActionsErased, ActionsForgotten, Running, action_report::Report,
-    core_to_plugin::Message as FromCore, halt_to_plugin, plugin_to_core::Message as ToCore,
+    ActionsErased, ActionsForgotten, HaltDone, HaltToCore, Running, action_report::Report,
+    core_to_plugin::Message as FromCore, halt_to_core, halt_to_plugin,
+    plugin_to_core::Message as ToCore,
 };
 use adam_contract::text::v1alpha1::Say;
 use tonic::Code;
@@ -336,7 +337,23 @@ async fn named_by_a_halt(subject: Subject) -> Outcome {
                 _ => None,
             })
             .await?;
+        // The brain is ended too, before the halt or after it. The answer to the halt counts all the same.
+        let released = desk
+            .halts
+            .wait("a Release", |message| match &message.message {
+                Some(halt_to_plugin::Message::Release(release)) => Some(release.epoch),
+                _ => None,
+            })
+            .await?;
         all_but(&desk, epoch, &key);
+        if released > epoch {
+            desk.tell_halt(HaltToCore {
+                message: Some(halt_to_core::Message::HaltDone(HaltDone {
+                    epoch: released,
+                    ..HaltDone::default()
+                })),
+            });
+        }
         names(&place, &[&key]).await?;
         has_erased(&desk, &told);
         names(&place, &[]).await?;
