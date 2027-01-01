@@ -647,6 +647,38 @@ fn the_core_suite_notices_a_broken_core() {
             "why a brain waits for its model is in an event and in the status",
         ),
         (
+            "keeps-the-old-brain",
+            "a brain whose conversation is forgotten starts anew and knows nothing",
+        ),
+        (
+            "restarts-the-inputs",
+            "a brain whose conversation is forgotten starts anew and knows nothing",
+        ),
+        (
+            "takes-old-calls",
+            "a brain whose conversation is forgotten starts anew and knows nothing",
+        ),
+        (
+            "keeps-the-events",
+            "nothing of a forgotten conversation is in the events or on the disk",
+        ),
+        (
+            "forgets-in-silence",
+            "a unit is told to erase until it has, and is named until then",
+        ),
+        (
+            "hides-what-is-left",
+            "a unit is told to erase until it has, and is named until then",
+        ),
+        (
+            "forgets-again",
+            "the same call to forget deletes nothing that came after",
+        ),
+        (
+            "forgets-what-still-runs",
+            "a command of a forgotten conversation is named by a halt until it is erased",
+        ),
+        (
             "tells-state-before-the-list",
             "a brain that gets a seat hears the state of its devices",
         ),

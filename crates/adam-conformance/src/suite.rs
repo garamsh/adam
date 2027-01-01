@@ -19,6 +19,7 @@ pub mod command;
 pub mod connection;
 pub mod core;
 pub mod files;
+pub mod forget;
 pub mod launcher;
 pub mod mail;
 pub mod microphone;

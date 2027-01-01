@@ -113,7 +113,7 @@ pub struct Brain {
 /// A call of the host.
 #[derive(Clone, PartialEq, Message)]
 pub struct Asked {
-    /// The call, serialized.
+    /// The call, serialized. Empty when its conversation is forgotten.
     #[prost(bytes = "vec", tag = "1")]
     pub request: Vec<u8>,
     /// The input it became.

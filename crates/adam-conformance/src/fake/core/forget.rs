@@ -111,8 +111,17 @@ impl Core {
         } else {
             kept.last_input
         };
+        // A call that comes once more is still the same one, and what it said is gone.
+        let mut host_keys = kept.host_keys;
+        if self.faults.has("takes-old-calls") {
+            host_keys.clear();
+        }
+        for asked in host_keys.values_mut() {
+            asked.request.clear();
+        }
         let anew = Brain {
             last_input,
+            host_keys,
             ..Brain::default()
         };
         self.disk.brains.insert(brain.to_owned(), anew);

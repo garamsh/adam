@@ -139,6 +139,7 @@ pub const FAULTS: &[&str] = &[
     "takes-any-validity",
     "takes-early-halt",
     "takes-later-parts",
+    "takes-old-calls",
     "takes-said-reach",
     "takes-wrong-name",
     "tells-state-before-the-list",
@@ -2747,9 +2748,9 @@ impl Core {
             .get(&brain)
             .and_then(|kept| kept.host_keys.get(key));
         match asked {
-            Some(asked) if asked.request != request => Err(RpcStatus::invalid_argument(
-                "the key was used for another call",
-            )),
+            Some(asked) if !asked.request.is_empty() && asked.request != request => Err(
+                RpcStatus::invalid_argument("the key was used for another call"),
+            ),
             asked => Ok((brain, asked.map(|asked| asked.input))),
         }
     }
