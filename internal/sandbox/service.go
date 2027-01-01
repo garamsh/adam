@@ -149,6 +149,8 @@ func (s *service) hear(message *pluginv1alpha1.CoreToPlugin) error {
 		go s.follow(m.FollowOutput)
 	case *pluginv1alpha1.CoreToPlugin_ForgetActions:
 		go s.forget(m.ForgetActions)
+	case *pluginv1alpha1.CoreToPlugin_EraseActions:
+		go s.erase(m.EraseActions)
 	}
 	return nil
 }
