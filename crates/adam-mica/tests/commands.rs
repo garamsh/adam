@@ -1014,3 +1014,201 @@ async fn a_tests_folder_goes_with_what_still_runs_in_it() -> Test {
     assert!(!left);
     Ok(())
 }
+
+/// What lies under the state folder, without the mark of the computer.
+fn kept(unit: &Unit) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut found = Vec::new();
+    for folder in ["commands", "writes"] {
+        if let Ok(entries) = std::fs::read_dir(unit.folder.path().join(".adam").join(folder)) {
+            for entry in entries {
+                found.push(format!("{folder}/{}", entry?.file_name().display()));
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// Waits until no process that was started for the commands of `old-` is left. A supervisor whose folder is
+/// gone takes a second to end.
+async fn none_of_old_runs(unit: &Unit) -> Test {
+    let folder = format!("{}/.adam/commands/old-", unit.folder.path().display());
+    let until = Instant::now() + Duration::from_secs(4);
+    loop {
+        let mut left = Vec::new();
+        for entry in std::fs::read_dir("/proc")? {
+            let process = entry?.path();
+            // One that ended meanwhile, and what is no process.
+            let arguments = std::fs::read(process.join("cmdline")).unwrap_or_default();
+            if String::from_utf8_lossy(&arguments).contains(&folder) {
+                left.push(process);
+            }
+        }
+        if left.is_empty() {
+            return Ok(());
+        }
+        if Instant::now() > until {
+            return Err(format!("still there: {left:?}").into());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+fn sent(key: &str, number: u32) -> Sending<'_> {
+    Sending { key, number }
+}
+
+#[tokio::test]
+async fn a_forgotten_conversation_leaves_nothing_and_starts_nothing() -> Test {
+    let unit = unit().await?;
+    let work = unit.folder.path();
+    unit.computer
+        .start(sent("old-1", 1), &script("echo said >made; cat made"))
+        .await?;
+    ended(&unit, sent("old-1", 1)).await?;
+    let endless = script("trap '' TERM; echo up; while echo >>ticks; do sleep 0.05; done");
+    for key in ["old-2", "old-3", "new-1"] {
+        unit.computer.start(sent(key, 1), &endless).await?;
+        printed(&unit, sent(key, 1), "up").await?;
+    }
+    // One whose folder is gone is known here by its group.
+    std::fs::remove_dir_all(work.join(".adam/commands/old-3.1"))?;
+    std::fs::create_dir_all(work.join(".adam/writes"))?;
+    std::fs::create_dir(work.join("sub"))?;
+    let temporary = work.join("sub/.adam-old-4.tmp");
+    std::fs::write(&temporary, "said")?;
+    let note = work.join(".adam/writes/old-4");
+    std::fs::write(note, temporary.to_string_lossy().as_bytes())?;
+    std::fs::write(work.join(".adam/writes/old-5.ab12cd"), "half a note")?;
+    std::fs::write(work.join(".adam/writes/new-4"), "/none")?;
+
+    assert!(unit.computer.erase("old-").await?);
+
+    none_of_old_runs(&unit).await?;
+    let left = ["commands/erased.old-", "commands/new-1.1", "writes/new-4"];
+    let mut left = left.map(str::to_owned);
+    left.sort();
+    assert_eq!(kept(&unit)?, left);
+    assert!(!temporary.exists());
+    assert!(work.join("made").exists(), "a file of the computer's own");
+    assert_eq!(unit.computer.ask(sent("new-1", 1)).await?, Open::Running);
+    let kill = Signal {
+        start_key: "new-1".into(),
+        signal: "KILL".into(),
+    };
+    assert_eq!(unit.computer.signal(&kill).await?, Ok(()));
+    ended(&unit, sent("new-1", 1)).await?;
+    let ticks = || std::fs::metadata(work.join("ticks")).map(|m| m.len());
+    let before = ticks()?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(ticks()?, before, "a command of it still runs");
+
+    // One that the computer hears of late.
+    let late = unit
+        .computer
+        .start(sent("old-9", 1), &script("echo >late"))
+        .await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(late, Started::Repeated);
+    assert!(!work.join("late").exists());
+    assert_eq!(kept(&unit)?, left);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_command_that_is_starting_when_its_conversation_is_forgotten_ends() -> Test {
+    for after in [0, 5, 10, 20, 30, 50, 80, 120] {
+        let unit = unit().await?;
+        let start = script("echo up; while echo >>ticks; do sleep 0.02; done");
+        let (started, erased) =
+            tokio::join!(unit.computer.start(sent("old-1", 1), &start), async {
+                tokio::time::sleep(Duration::from_millis(after)).await;
+                unit.computer.erase("old-").await
+            });
+        started?;
+        assert!(erased?);
+        assert_eq!(kept(&unit)?, ["commands/erased.old-"], "after {after} ms");
+        none_of_old_runs(&unit).await?;
+        let ticks = || std::fs::metadata(unit.folder.path().join("ticks")).map_or(0, |m| m.len());
+        let before = ticks();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(ticks(), before, "after {after} ms");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_mark_of_a_forgotten_conversation_goes_after_7_days() -> Test {
+    let unit = unit().await?;
+    unit.computer.erase("old-").await?;
+    unit.computer.erase("new-").await?;
+    // The question of one that came late makes a folder.
+    unit.computer.ask(sent("old-1", 1)).await?;
+    let aged = std::process::Command::new("touch")
+        .args(["-h", "-d", "8 days ago"])
+        .arg(unit.folder.path().join(".adam/commands/erased.old-"))
+        .status()?;
+    assert!(aged.success());
+
+    unit.computer.forget_commands(&[]).await?;
+
+    assert_eq!(kept(&unit)?, ["commands/erased.new-"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_erase_of_no_key_prefix_does_nothing() -> Test {
+    let unit = unit().await?;
+    for prefix in ["", "..", "*", "a/b"] {
+        let erased = unit.computer.erase(prefix).await;
+        assert!(
+            matches!(erased, Err(CommandError::Invalid(_))),
+            "{erased:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Nothing tells whose the process is, so it is not ended, and nobody is told that all is gone.
+#[tokio::test]
+async fn a_forgotten_conversation_is_not_erased_while_a_process_of_it_may_run() -> Test {
+    let unit = unit().await?;
+    let text = "echo said; env -i sleep 60 >/dev/null 2>&1 & echo $! >left";
+    unit.computer.start(sent("old-1", 1), &script(text)).await?;
+    ended(&unit, sent("old-1", 1)).await?;
+    let left = std::fs::read_to_string(unit.folder.path().join("left"))?;
+    let folder = unit.folder.path().join(".adam/commands/old-1.1");
+
+    let erased = unit.computer.erase("old-").await?;
+    let (said, lives) = (folder.join("out").exists(), kill("0", left.trim())?);
+    kill("KILL", left.trim())?;
+
+    assert!(!erased && lives);
+    assert!(!said, "what it printed");
+    assert!(unit.computer.erase("old-").await?);
+    assert_eq!(kept(&unit)?, ["commands/erased.old-"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_supervisor_of_a_forgotten_conversation_ends_with_what_reads_the_output() -> Test {
+    let unit = unit().await?;
+    let sending = sent("old-1", 1);
+    unit.computer
+        .start(sending, &script("echo up; sleep 60"))
+        .await?;
+    printed(&unit, sending, "up").await?;
+    let folder = unit.folder.path().join(".adam/commands/old-1.1");
+    let [group, ..] = process(&folder, "pgid")?;
+    let [supervisor, ..] = process(&folder, "supervisor")?;
+    // As before the command has said which its group is.
+    std::fs::remove_file(folder.join("pgid"))?;
+
+    let erased = started_again(&unit).await?.erase("old-").await?;
+    let left = gone(&supervisor).await;
+    kill("KILL", &format!("-{group}"))?;
+
+    left?;
+    assert!(erased);
+    none_of_old_runs(&unit).await
+}

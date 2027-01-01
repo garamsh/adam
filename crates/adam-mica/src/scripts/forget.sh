@@ -43,3 +43,8 @@ ls -td -- "$root"/*/forgotten 2>/dev/null | while IFS= read -r mark; do
         [ "$total" -le 1073741824 ] || rm -f -- "$d/out"
     fi
 done
+# The marks of forgotten conversations stay as long, and go with what came to the folder since.
+for mark in "$root"/erased.*; do
+    [ -L "$mark" ] && [ $((now - $(stat -c %Y -- "$mark"))) -gt 604800 ] || continue
+    rm -rf -- "$root/${mark##*/erased.}"* "$mark"
+done
