@@ -276,6 +276,13 @@ async fn units_left(subject: Subject) -> Outcome {
     ensure(told == mind.prefix, format!("it is to erase {told}"))?;
 
     place.restart().await?;
+    let began = Instant::now();
+    has_left(&place, "forget", &[DESK]).await?;
+    let took = began.elapsed();
+    ensure(
+        took < Duration::from_secs(5),
+        format!("it waited {took:?} for a unit that is away"),
+    )?;
     let (desk, _) = place.desk().await?;
     let told = told_to_erase(&desk).await?;
     ensure(told == mind.prefix, format!("then it is to erase {told}"))?;

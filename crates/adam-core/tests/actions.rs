@@ -1444,7 +1444,10 @@ async fn a_unit_that_is_away_is_named_and_deletes_its_part_when_it_is_back() {
     let forgetting = run.forget("forget-1").await;
     run.new_brain().await;
     assert_eq!(forgetting.await.unwrap(), ["voice"]);
-    assert!(started.elapsed() >= Duration::from_secs(10));
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "nobody reaches it, so there is nothing to wait for"
+    );
 
     // A core that starts again has not forgotten what is left.
     let prefix = run.prefix.clone();

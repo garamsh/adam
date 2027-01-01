@@ -147,6 +147,7 @@ pub const FAULTS: &[&str] = &[
     "trusts-every-stream",
     "trusts-every-text",
     "waits-for-every-answer",
+    "waits-for-the-away",
 ];
 
 /// Runs the core of the body in `folder` until `asked` is over. It then ends the plugins.

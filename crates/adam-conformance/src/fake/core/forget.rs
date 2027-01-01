@@ -266,7 +266,10 @@ impl Core {
     pub(super) fn answer_forgetting(&mut self) {
         for waiting in std::mem::take(&mut self.forgetting) {
             let units_left = self.left(&waiting.prefix);
-            if !units_left.is_empty() && Instant::now() < waiting.until {
+            // One that is not reached cannot answer.
+            let reached = |unit: &String| self.units.get(unit).is_some_and(|run| run.reachable);
+            let waits = units_left.iter().any(reached) || self.faults.has("waits-for-the-away");
+            if waits && !units_left.is_empty() && Instant::now() < waiting.until {
                 self.forgetting.push(waiting);
                 continue;
             }

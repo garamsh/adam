@@ -163,7 +163,13 @@ impl Core {
         let now = self.now();
         for waiting in std::mem::take(&mut self.forgetting) {
             match self.journal.units_left(&waiting.key_prefix) {
-                Ok(left) if !left.is_empty() && now < waiting.until_ns => {
+                // One that is not reached cannot answer.
+                Ok(left)
+                    if now < waiting.until_ns
+                        && left
+                            .iter()
+                            .any(|unit| self.registry.reached_by(unit).is_some()) =>
+                {
                     self.forgetting.push(waiting);
                 }
                 left => drop(waiting.answer.send(left.map_err(|error| failed(&error)))),

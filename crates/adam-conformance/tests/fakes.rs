@@ -667,6 +667,10 @@ fn the_core_suite_notices_a_broken_core() {
             "a unit is told to erase until it has, and is named until then",
         ),
         (
+            "waits-for-the-away",
+            "a unit is told to erase until it has, and is named until then",
+        ),
+        (
             "hides-what-is-left",
             "a unit is told to erase until it has, and is named until then",
         ),
