@@ -342,7 +342,7 @@ impl Run {
     }
 
     /// The next word to the connection that is about a conversation that is over.
-    async fn to_erase(&mut self) -> String {
+    async fn next_erase(&mut self) -> String {
         loop {
             if let core_to_plugin::Message::EraseActions(erase) = self.voice.told().await {
                 assert_eq!(erase.unit, "voice");
@@ -1373,7 +1373,7 @@ async fn a_forgotten_conversation_ends_its_command_and_a_new_brain_knows_nothing
         core_to_plugin::Message::StateRecord(_) | core_to_plugin::Message::StateSnapshot(_)
     )));
     // The new conversation goes on beside the deletion, and hears nothing of what ran before.
-    let before = run.to_erase().await;
+    let before = run.next_erase().await;
     assert_eq!(before, run.prefix);
     assert_eq!(run.idle_and_open().await.1, Vec::<String>::new());
     run.report(&key, action_report::Report::Ended(done())).await;
@@ -1452,12 +1452,12 @@ async fn a_unit_that_is_away_is_named_and_deletes_its_part_when_it_is_back() {
     // A core that starts again has not forgotten what is left.
     let prefix = run.prefix.clone();
     run.restart().await;
-    assert_eq!(run.to_erase().await, prefix);
+    assert_eq!(run.next_erase().await, prefix);
     run.voice.say(reach(false)).await;
     run.voice.say(reach(true)).await;
-    assert_eq!(run.to_erase().await, prefix);
+    assert_eq!(run.next_erase().await, prefix);
     let forgetting = run.forget("forget-1").await;
-    assert_eq!(run.to_erase().await, prefix);
+    assert_eq!(run.next_erase().await, prefix);
     run.erased(&prefix).await;
     assert_eq!(forgetting.await.unwrap(), Vec::<String>::new());
 }
@@ -1471,7 +1471,7 @@ async fn a_halt_names_a_command_of_a_forgotten_conversation_until_it_is_gone() {
     run.state().await;
     let forgetting = run.forget("forget-1").await;
     run.new_brain().await;
-    let prefix = run.to_erase().await;
+    let prefix = run.next_erase().await;
     run.voice
         .say_on_halt(halt_to_core::Message::RequestHalt(RequestHalt::default()))
         .await;
