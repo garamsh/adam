@@ -3,6 +3,7 @@
 //! fails.
 
 use std::collections::BTreeSet;
+use std::io::Write as _;
 use std::time::Duration;
 
 use adam_contract::body::v1alpha1::Status;
@@ -21,7 +22,7 @@ use crate::fault::Fault;
 use crate::needs::Missing;
 use crate::script::{HELD_FROM, INPUTS, LEFT, LONG_EVERY, REFUSED, Task};
 use crate::stop::{Program, SUPERVISOR_POINT};
-use crate::subject::{Armed, Events, Process, Setup, Subject, Target};
+use crate::subject::{Armed, Events, Process, Setup, Subject, Target, Usage};
 use crate::{Error, measure, times};
 
 #[cfg(test)]
@@ -1401,12 +1402,24 @@ pub async fn the_disk_is_full(body: &mut impl Subject) -> Row {
     verdict(body, &[first, last, long], Kept::WhatItCould).await
 }
 
+/// One thing the long run measures, and what it is called.
+type Measured = (&'static str, fn(&Usage) -> u64);
+
+/// For how long the body of the long run keeps what it keeps of finished commands and calls, which has
+/// no end of its own. The row is several times as long, and fails when none of it is deleted.
+pub fn kept_for() -> Duration {
+    times(Duration::from_secs(15), Duration::from_secs(30 * 60))
+}
+
+/// Runs the script for eight times `kept_for` with the full numbers, while the body is stopped and
+/// started again. Memory and open files show in the time between two starts all they would in any
+/// longer one. What adds up is the disk, and it does so for the time things are kept.
 pub async fn a_long_run(body: &mut impl Subject) -> Row {
-    let length = times(Duration::from_secs(120), Duration::from_secs(72 * 3600));
+    let length = times(Duration::from_secs(120), Duration::from_secs(4 * 3600));
     let between_restarts = times(Duration::from_secs(30), Duration::from_secs(3600));
     let from = Instant::now();
     let mut restarted = Instant::now();
-    let (mut memory, mut files, mut disk) = (Vec::new(), Vec::new(), Vec::new());
+    let mut samples: Vec<Usage> = Vec::new();
     let mut seen = BTreeSet::new();
     let mut number = 0;
     while from.elapsed() < length {
@@ -1425,10 +1438,7 @@ pub async fn a_long_run(body: &mut impl Subject) -> Row {
         seen.extend(all.iter().copied());
         all.sort();
         all.dedup();
-        let (kib, open, bytes) = body.usage(&all)?;
-        memory.push(kib);
-        files.push(open);
-        disk.push(bytes);
+        samples.push(body.usage(&all)?);
         // The pace of a person or a bot; without it a fast body gives more inputs than any run has.
         sleep(Duration::from_secs(1)).await;
         if restarted.elapsed() > between_restarts {
@@ -1436,9 +1446,24 @@ pub async fn a_long_run(body: &mut impl Subject) -> Row {
             restarted = Instant::now();
         }
     }
-    ensure!(measure::levels_off(&memory), "memory: {memory:?}");
-    ensure!(measure::levels_off(&files), "open files: {files:?}");
-    ensure!(measure::levels_off(&disk), "disk: {disk:?}");
+    let measured: [Measured; 5] = [
+        ("memory", |one| one.memory),
+        ("open files", |one| one.files),
+        ("disk", |one| one.disk),
+        ("kept of commands", |one| one.commands),
+        ("the journal", |one| one.journal),
+    ];
+    for (what, of) in measured {
+        let values: Vec<u64> = samples.iter().map(of).collect();
+        // Past the capture of the test, since a run of hours that passed has to say what it saw.
+        writeln!(
+            std::io::stderr(),
+            "{what}, second and last quarter: {:?} of {} samples",
+            measure::quarters(&values),
+            values.len()
+        )?;
+        ensure!(measure::levels_off(&values), "{what}: {values:?}");
+    }
 
     // The last restart may have been just now, and a body that does not run yet cannot be stopped.
     idle(body).await?;

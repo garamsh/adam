@@ -184,11 +184,12 @@ func (a App) runBody(ctx context.Context, args []string) error {
 	core := set.String("core", filepath.Join(a.libexec(), "adam-core"), "the core's program")
 	launcher := set.String("launcher", filepath.Join(a.libexec(), "adam-launcher"), "the launcher's program")
 	bubblewrap := set.String("bwrap", "", "the bubblewrap that makes the boxes; empty: the one that came with adam, else the system's")
+	keptFor := set.Int64("keep-for", 0, "for how many `seconds` what is kept of a finished command and of a call stays; 0: 7 days")
 	rest, err := a.parse(set, args)
 	if err != nil {
 		return err
 	}
-	if len(rest) != 1 {
+	if len(rest) != 1 || *keptFor < 0 {
 		return errUsage
 	}
 	spec, err := readSpec(rest[0], machine{home: a.Home, libexec: a.libexec()})
@@ -215,7 +216,7 @@ func (a App) runBody(ctx context.Context, args []string) error {
 	if *bubblewrap, err = a.bubblewrap(*bubblewrap); err != nil {
 		return err
 	}
-	return a.supervise(ctx, body, spec, values, programs{core: *core, launcher: *launcher, bubblewrap: *bubblewrap})
+	return a.supervise(ctx, body, spec, values, programs{core: *core, launcher: *launcher, bubblewrap: *bubblewrap, keptFor: *keptFor})
 }
 
 // bubblewrap returns the absolute path of the bubblewrap that the launcher is told of, and nothing where

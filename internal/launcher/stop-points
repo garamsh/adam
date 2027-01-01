@@ -1,13 +1,15 @@
 box-name.after
 box-name.before
 box-process.after
-drop-name.after
 drop.after
 drop.before
 erase-mark.after
 erase-mark.before
 erase.after
 erase.before
+fold-name.after
+fold.after
+fold.before
 folder-identity.after
 folder-identity.before
 folder.after

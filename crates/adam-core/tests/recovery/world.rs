@@ -157,6 +157,7 @@ impl World {
             reserve_bytes: 4096,
             stop_reserve_bytes: 4096,
             stops: Some(Box::new(self.stops.clone())),
+            ..Options::default()
         };
         self.core = Some(Journal::open(&self.folder, options)?);
         // The host's part: the same spec again after a death changes nothing.

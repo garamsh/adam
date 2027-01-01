@@ -166,7 +166,7 @@ func (r Record) state() (State, error) {
 	if m.Launcher || m.Refused {
 		return State{Phase: NotStarted, Cause: m.Cause, Reason: m.Reason, Why: why}, nil
 	}
-	alive, err := r.supervisor()
+	alive, err := r.Supervisor()
 	if err != nil {
 		return State{}, err
 	}
@@ -412,8 +412,8 @@ func syncFolder(path string) error {
 	return errors.Join(dir.Sync(), dir.Close())
 }
 
-// supervisor returns the process that holds the lock of the box's supervisor, 0 when none does.
-func (r Record) supervisor() (int, error) {
+// Supervisor returns the process that holds the lock of the box's supervisor, 0 when none does.
+func (r Record) Supervisor() (int, error) {
 	f, err := os.OpenFile(filepath.Join(r.path, aliveFile), os.O_RDWR, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil

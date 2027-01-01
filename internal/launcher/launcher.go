@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"regexp"
+	"time"
 
 	"github.com/garamsh/adam/internal/launcher/box"
 	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
@@ -37,6 +38,8 @@ type Config struct {
 	// MaxOutput is how many bytes the outputs of commands that are not forgotten may have before no new
 	// command starts. 0: DefaultMaxOutput.
 	MaxOutput int64
+	// KeptFor is how long the name and the output of a forgotten command stay. 0: DefaultKeptFor.
+	KeptFor time.Duration
 	// Log gets what a person has to know.
 	Log *slog.Logger
 }
@@ -45,6 +48,7 @@ type Config struct {
 const (
 	DefaultMaxBoxes  = 64
 	DefaultMaxOutput = 2 << 30
+	DefaultKeptFor   = 7 * 24 * time.Hour
 )
 
 // Events is told what happens by itself. Its methods do not block for long.
@@ -76,19 +80,20 @@ type folders struct {
 	body string
 }
 
-func (f folders) launcher() string { return filepath.Join(f.body, "launcher") }
-func (f folders) lock() string     { return filepath.Join(f.launcher(), "lock") }
-func (f folders) mark() string     { return filepath.Join(f.launcher(), "mark") }
-func (f folders) agent() string    { return filepath.Join(f.launcher(), "agent") }
-func (f folders) home() string     { return filepath.Join(f.agent(), "home") }
-func (f folders) made() string     { return filepath.Join(f.agent(), "folder") }
-func (f folders) madeID() string   { return filepath.Join(f.agent(), "folder-id") }
-func (f folders) outputs() string  { return filepath.Join(f.launcher(), "outputs") }
-func (f folders) boxes() string    { return filepath.Join(f.launcher(), "boxes") }
-func (f folders) plugins() string  { return filepath.Join(f.launcher(), "plugins") }
-func (f folders) programs() string { return filepath.Join(f.launcher(), "programs") }
-func (f folders) door() string     { return filepath.Join(f.launcher(), "door") }
-func (f folders) logs() string     { return filepath.Join(f.body, "logs") }
+func (f folders) launcher() string  { return filepath.Join(f.body, "launcher") }
+func (f folders) lock() string      { return filepath.Join(f.launcher(), "lock") }
+func (f folders) mark() string      { return filepath.Join(f.launcher(), "mark") }
+func (f folders) agent() string     { return filepath.Join(f.launcher(), "agent") }
+func (f folders) home() string      { return filepath.Join(f.agent(), "home") }
+func (f folders) made() string      { return filepath.Join(f.agent(), "folder") }
+func (f folders) madeID() string    { return filepath.Join(f.agent(), "folder-id") }
+func (f folders) outputs() string   { return filepath.Join(f.launcher(), "outputs") }
+func (f folders) boxes() string     { return filepath.Join(f.launcher(), "boxes") }
+func (f folders) forgotten() string { return filepath.Join(f.launcher(), "forgotten") }
+func (f folders) plugins() string   { return filepath.Join(f.launcher(), "plugins") }
+func (f folders) programs() string  { return filepath.Join(f.launcher(), "programs") }
+func (f folders) door() string      { return filepath.Join(f.launcher(), "door") }
+func (f folders) logs() string      { return filepath.Join(f.body, "logs") }
 
 // BoxesSocketPath is where the launcher of the body in folder listens for the connection that may
 // open boxes.
