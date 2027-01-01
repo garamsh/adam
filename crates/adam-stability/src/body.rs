@@ -349,11 +349,16 @@ fn processes_of(pids: Vec<Pid>) -> Vec<Process> {
         .collect()
 }
 
-/// Every file in `folder` and below it.
-fn files_below(folder: &Path) -> Result<Vec<PathBuf>, Error> {
+/// Every file in the folder of a body and below it, but for the launcher's copies of the programs, which
+/// are large and the same for every body.
+fn files_of(body: &Path) -> Result<Vec<PathBuf>, Error> {
+    let programs = body.join("launcher/programs");
     let mut files = Vec::new();
-    let mut folders = vec![folder.to_owned()];
+    let mut folders = vec![body.to_owned()];
     while let Some(folder) = folders.pop() {
+        if folder == programs {
+            continue;
+        }
         let entries = match fs::read_dir(&folder) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
@@ -521,17 +526,15 @@ impl Subject for Body {
 
     fn told_of(&mut self, tasks: &[Task]) -> Result<Vec<(Task, PathBuf)>, Error> {
         let mut told = Vec::new();
-        for file in files_below(&self.folder())? {
+        for file in files_of(&self.folder())? {
             // The body goes on, so a file may be gone by now.
             let bytes = match fs::read(&file) {
                 Ok(bytes) => bytes,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(format!("{}: {error}", file.display()).into()),
             };
-            let holds = |text: String| bytes.windows(text.len()).any(|one| one == text.as_bytes());
-            let of_file = tasks
-                .iter()
-                .filter(|task| holds(task.lock_file()) || holds(task.edited_file()));
+            let named = Task::named_in(&bytes);
+            let of_file = tasks.iter().filter(|task| named.contains(*task));
             told.extend(of_file.map(|task| (task.clone(), file.clone())));
         }
         Ok(told)

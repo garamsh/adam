@@ -121,7 +121,9 @@ async fn give_script(body: &mut impl Subject) -> Result<Vec<Task>, Error> {
 
 /// Has a body whose row failed say what it did last, since it goes with the row.
 pub async fn explained(body: &mut impl Subject, row: Row) -> Row {
-    if row.is_err() {
+    if let Err(error) = &row {
+        // The row that holds this body may be ended before it says why.
+        println!("a body failed: {error}");
         body.tell().await;
     }
     row

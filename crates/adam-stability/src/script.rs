@@ -13,6 +13,9 @@ pub const NUMBERS_FILE: &str = "numbers";
 /// sends the whole file, by which one could not tell whose edit it was.
 pub const EDITED_FILE: &str = "edited-";
 
+/// How the name of the file begins on which the command of a task holds a lock.
+const LOCK_FILE: &str = "running-";
+
 /// How long `run` is told to wait for a command.
 pub const RUN_WAIT_SECONDS: u32 = 2;
 /// How long `wait` is told to wait for it, which is longer than any command of a row goes on.
@@ -77,7 +80,7 @@ impl Task {
 
     /// The file the command of this task holds a lock on for as long as it runs.
     pub fn lock_file(&self) -> String {
-        format!("running-{}", self.number)
+        format!("{LOCK_FILE}{}", self.number)
     }
 
     /// The command that makes the file to edit and adds the line of this task. The line is the number
@@ -149,6 +152,22 @@ impl Task {
         Some(Task { number })
     }
 
+    /// The tasks whose command or edit these bytes tell of. They are looked through once for all tasks,
+    /// since a test that reads for long holds up every other body of its run.
+    pub fn named_in(bytes: &[u8]) -> Vec<Task> {
+        let mut named = Vec::new();
+        for mark in [LOCK_FILE, EDITED_FILE] {
+            let found = bytes.windows(mark.len()).enumerate();
+            for (at, _) in found.filter(|(_, one)| *one == mark.as_bytes()) {
+                let rest = &bytes[at + mark.len()..];
+                let digits = rest.iter().take_while(|one| one.is_ascii_digit()).count();
+                let number = std::str::from_utf8(&rest[..digits]).unwrap_or_default();
+                named.extend(number.parse().map(|number| Task { number }));
+            }
+        }
+        named
+    }
+
     /// The text the edit of this task looks for, and the text it puts in its place.
     pub fn edit(&self) -> (String, String) {
         (
@@ -198,6 +217,18 @@ mod tests {
                 assert_eq!(Task::of(&text), Some(task.clone()), "{text}");
             }
         }
+    }
+
+    #[test]
+    fn the_tasks_that_bytes_tell_of_are_found() {
+        let (one, other) = (Task { number: 1 }, Task { number: 12 });
+        let mut bytes = vec![0xff, 0];
+        bytes.extend(one.command().bytes());
+        bytes.extend(b"\0edited-none running-\xff edited-");
+        assert_eq!(Task::named_in(&bytes), [one.clone(), one]);
+
+        let bytes = format!("a write to {}", other.edited_file());
+        assert_eq!(Task::named_in(bytes.as_bytes()), [other]);
     }
 
     #[test]
