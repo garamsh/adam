@@ -15,6 +15,7 @@ pub mod attach;
 pub mod bench;
 pub mod body;
 pub mod brain;
+pub mod checker;
 pub mod command;
 pub mod connection;
 pub mod core;
@@ -154,6 +155,7 @@ impl Check {
 pub fn named(name: &str) -> Option<Vec<Check>> {
     match name {
         "brain" => Some(brain::checks()),
+        "checker" => Some(checker::checks()),
         "command" => Some(command::checks()),
         "core" => Some(core::checks().into_iter().chain(rules::checks()).collect()),
         "files" => Some(files::checks()),

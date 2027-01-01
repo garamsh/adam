@@ -10,6 +10,7 @@ use adam_sdk::start::Inherited;
 use prost_types::value::Kind;
 
 pub mod brain;
+pub mod checker;
 pub mod computer;
 pub mod core;
 pub mod files;
@@ -73,6 +74,8 @@ pub enum FakeError {
 pub enum FakePlugin {
     /// Follows a script in the text it hears.
     Brain,
+    /// Judges by a setting.
+    Checker,
     /// `command` and `files` on a folder.
     Computer,
     /// `microphone`, which hears a file.
@@ -88,6 +91,7 @@ impl FakePlugin {
     pub fn named(name: &str) -> Option<Self> {
         match name {
             "brain" => Some(Self::Brain),
+            "checker" => Some(Self::Checker),
             "computer" => Some(Self::Computer),
             "microphone" => Some(Self::Microphone),
             "speaker" => Some(Self::Speaker),
@@ -100,6 +104,7 @@ impl FakePlugin {
     pub fn faults(self) -> &'static [&'static [&'static str]] {
         match self {
             Self::Brain => &[brain::FAULTS],
+            Self::Checker => &[checker::FAULTS],
             Self::Computer => &[computer::FAULTS, files::FAULTS, mend::FAULTS],
             Self::Microphone => &[microphone::FAULTS],
             Self::Speaker => &[speaker::FAULTS, mend::FAULTS],
@@ -110,6 +115,7 @@ impl FakePlugin {
     fn kinds(self) -> &'static [&'static str] {
         match self {
             Self::Brain => &["text", "command", "files", "tools", "speaker"],
+            Self::Checker => &[],
             Self::Computer => &["command", "files"],
             Self::Microphone => &["microphone"],
             Self::Speaker => &["speaker"],
@@ -144,6 +150,7 @@ impl FakePlugin {
             .collect();
         let role = match self {
             Self::Brain => Role::Brain,
+            Self::Checker => Role::Checker,
             _ => Role::Connection,
         };
         let hello = Hello {
@@ -157,6 +164,7 @@ impl FakePlugin {
         let session = Session::open(mend::behind(main, &faults)?, halt, hello, packages).await?;
         let result = match self {
             Self::Brain => brain::run(session, &info, key, &faults).await,
+            Self::Checker => checker::run(session, &info, &faults).await,
             Self::Computer => computer::run(session, info, faults).await,
             Self::Microphone => microphone::run(session, &info, &faults).await,
             Self::Speaker => speaker::run(session, &info, faults).await,

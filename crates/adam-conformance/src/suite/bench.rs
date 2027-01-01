@@ -283,12 +283,13 @@ impl Bench {
                 (name.clone(), prost_types::Value { kind })
             })
             .collect();
-        // A connection gets no key, and so an empty descriptor.
+        // A connection and a checker get no key, and so an empty descriptor.
         let (role, key) = match role {
             Role::Brain => {
                 let settings = brain_settings(&self.subject);
                 (start_info::Role::Brain(settings), KEY_NAME.to_owned())
             }
+            Role::Checker => (start_info::Role::Checker(Default::default()), String::new()),
             _ => (
                 start_info::Role::Connection(Default::default()),
                 String::new(),
