@@ -16,8 +16,10 @@ use prost::Message;
 use rusqlite::{OptionalExtension, Row, Transaction};
 use sha2::{Digest, Sha256};
 
+use super::forget::letting_go_of;
 use super::{Effects, Journal, JournalError, Room, Started, Unstarted, add_input};
-use crate::key::RepeatKey;
+use crate::devices::HOST;
+use crate::key::{RepeatKey, prefix_of};
 use crate::stop::Write;
 
 /// Where actions are: those on the disk first.
@@ -754,28 +756,37 @@ impl Journal {
     /// Whether an action may still run, as far as is known. One that was let go of is not known.
     pub fn may_run(&mut self, key: &RepeatKey) -> Result<bool, JournalError> {
         let tx = self.db.transaction()?;
-        Ok(Action::find(&tx, key)?.is_some_and(|action| action.may_run()))
+        if let Some(action) = Action::find(&tx, key)? {
+            return Ok(action.may_run());
+        }
+        let left = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM still_running WHERE key = ?1)",
+            [key.as_str()],
+            |row| row.get(0),
+        )?;
+        Ok(left)
     }
 
-    /// The unit and the key of every action that an answer can still change.
+    /// The unit and the key of every action that an answer can still change, and of those of forgotten
+    /// conversations that nobody has said to have ended.
     pub fn unanswered(&mut self) -> Result<Vec<(String, RepeatKey)>, JournalError> {
         let tx = self.db.transaction()?;
         let actions = Action::select(&tx, "phase = ?1 OR ask_again", [OPEN])?;
         let named = actions.into_iter().map(|action| (action.unit, action.key));
-        Ok(named.collect())
+        let mut unanswered: Vec<(String, RepeatKey)> = named.collect();
+        let mut select = tx.prepare("SELECT unit, key FROM still_running ORDER BY rowid")?;
+        let left = select.query_map([], |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?;
+        for row in left {
+            let (unit, key) = row?;
+            unanswered.push((unit, read_key(&key)?));
+        }
+        Ok(unanswered)
     }
 
-    /// The unit whose connection has yet to say that it let go of a key.
-    pub fn letting_go(&mut self, key: &RepeatKey) -> Result<Option<String>, JournalError> {
-        let tx = self.db.transaction()?;
-        let unit = tx
-            .query_row(
-                "SELECT unit FROM forget WHERE key = ?1",
-                [key.as_str()],
-                |row| row.get(0),
-            )
-            .optional()?;
-        Ok(unit)
+    /// The units whose connections have yet to say that they let go of a key, or deleted what they
+    /// kept of it.
+    pub fn letting_go(&self, key: &RepeatKey) -> Result<BTreeSet<String>, JournalError> {
+        letting_go_of(&self.db, key)
     }
 
     /// How many actions are open on the device of this name.
@@ -930,6 +941,13 @@ fn intend(tx: &Transaction<'_>, request: &Request<'_>) -> Result<Accepted, Journ
         kept,
     }
     .save(tx)?;
+    // The core keeps nothing on a disk of its own device but what it has here.
+    if request.unit != HOST {
+        tx.execute(
+            "INSERT OR IGNORE INTO kept_by VALUES (?1, ?2, 0)",
+            (request.unit, prefix_of(request.key.as_str())),
+        )?;
+    }
     Ok(Accepted::Send(Intent {
         key: request.key.clone(),
         sending,
@@ -939,8 +957,30 @@ fn intend(tx: &Transaction<'_>, request: &Request<'_>) -> Result<Accepted, Journ
 fn forget_of(tx: &Transaction<'_>, unit: &str) -> Result<Vec<RepeatKey>, JournalError> {
     let mut select = tx.prepare("SELECT key FROM forget WHERE unit = ?1 ORDER BY rowid")?;
     let keys = select.query_map([unit], |row| row.get::<_, String>(0))?;
-    keys.map(|key| RepeatKey::parse(&key?).map_err(|error| JournalError::Broken(error.to_string())))
-        .collect()
+    keys.map(|key| read_key(&key?)).collect()
+}
+
+fn read_key(key: &str) -> Result<RepeatKey, JournalError> {
+    RepeatKey::parse(key).map_err(|error| JournalError::Broken(error.to_string()))
+}
+
+/// Deletes the actions whose keys begin with a prefix. Of one that may still run its key and its unit
+/// are kept, so that a halt goes on naming it.
+pub(super) fn forget_actions(tx: &Transaction<'_>, key_prefix: &str) -> Result<(), JournalError> {
+    for action in Action::select(tx, "substr(key, 1, 13) = ?1", [key_prefix])? {
+        if action.may_run() && action.unit != HOST {
+            tx.execute(
+                "INSERT OR IGNORE INTO still_running VALUES (?1, ?2)",
+                (action.key.as_str(), &action.unit),
+            )?;
+        }
+        action.delete(tx)?;
+    }
+    tx.execute(
+        "DELETE FROM forget WHERE substr(key, 1, 13) = ?1",
+        [key_prefix],
+    )?;
+    Ok(())
 }
 
 /// Whether a key is one of the brain's: it begins with the prefix the brain was given.

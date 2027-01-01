@@ -14,7 +14,8 @@ pub(super) fn may_send(role: Role, message: &Message) -> bool {
         | Message::ClosePool(_)
         | Message::OpenAnswer(_)
         | Message::ActionReport(_)
-        | Message::ActionsForgotten(_) => role == Role::Connection,
+        | Message::ActionsForgotten(_)
+        | Message::ActionsErased(_) => role == Role::Connection,
         Message::SendAction(_)
         | Message::SendPiece(_)
         | Message::CancelAction(_)

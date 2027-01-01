@@ -31,7 +31,8 @@ use crate::suite::body::{ARM, COMMAND, DESK, Mind, Place, Side, killed};
 use crate::suite::outputs::MAX_AHEAD;
 use crate::suite::place::now_ns;
 use crate::suite::{
-    Check, Failure, Outcome, Subject, attach, ensure, outputs, pending, pools, seats, walls, whole,
+    Check, Failure, Outcome, Subject, attach, ensure, forget, outputs, pending, pools, seats,
+    walls, whole,
 };
 
 /// The checks.
@@ -151,6 +152,7 @@ pub fn checks() -> Vec<Check> {
         Check::new("events are read from a cursor, over a restart too", events),
         Check::new("a key is forgotten when the brain holds the end", forgets),
     ];
+    checks.extend(forget::checks());
     checks.extend(pending::checks());
     checks.extend(outputs::checks());
     checks.extend(walls::checks());
@@ -908,7 +910,7 @@ async fn halted(desk: &Side, place: &Place) -> Result<(u64, u64), Failure> {
 }
 
 /// The answer to a halt that names this key.
-fn all_but(desk: &Side, epoch: u64, key: &str) {
+pub(super) fn all_but(desk: &Side, epoch: u64, key: &str) {
     let stop = UnconfirmedStop {
         repeat_key: key.to_owned(),
         reason: "out of reach".to_owned(),
@@ -923,7 +925,7 @@ fn all_but(desk: &Side, epoch: u64, key: &str) {
 }
 
 /// Waits until the status names these actions beside the halt.
-async fn names(place: &Place, wanted: &[&str]) -> Outcome {
+pub(super) async fn names(place: &Place, wanted: &[&str]) -> Outcome {
     let mut named = Vec::new();
     for _ in 0..50 {
         let halt = place.status().await?.halt.unwrap_or_default();
@@ -1096,7 +1098,7 @@ async fn open_key(subject: Subject) -> Outcome {
     )
 }
 
-fn heard(input: &Input) -> Option<&str> {
+pub(super) fn heard(input: &Input) -> Option<&str> {
     match &input.what {
         Some(input::What::Said(said)) => said.heard.as_ref().map(|heard| heard.text.as_str()),
         _ => None,

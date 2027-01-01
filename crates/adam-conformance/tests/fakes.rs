@@ -142,6 +142,10 @@ fn the_command_suite_notices_a_broken_computer() {
             "a cancel stops a command, and only that one",
         ),
         ("runs-twice", "the same sending twice starts one command"),
+        (
+            "erases-nothing",
+            "what a forgotten conversation ran ends, and its outputs are gone",
+        ),
         ("guesses-not-started", "a command outlives the connection"),
         (
             "guesses-not-started",
@@ -758,6 +762,42 @@ fn the_core_suite_notices_a_broken_core() {
             "why a brain waits for its model is in an event and in the status",
         ),
         (
+            "keeps-the-old-brain",
+            "a brain whose conversation is forgotten starts anew and knows nothing",
+        ),
+        (
+            "restarts-the-inputs",
+            "a brain whose conversation is forgotten starts anew and knows nothing",
+        ),
+        (
+            "takes-old-calls",
+            "a brain whose conversation is forgotten starts anew and knows nothing",
+        ),
+        (
+            "keeps-the-events",
+            "nothing of a forgotten conversation is in the events or on the disk",
+        ),
+        (
+            "forgets-in-silence",
+            "a unit is told to erase until it has, and is named until then",
+        ),
+        (
+            "waits-for-the-away",
+            "a unit is told to erase until it has, and is named until then",
+        ),
+        (
+            "hides-what-is-left",
+            "a unit is told to erase until it has, and is named until then",
+        ),
+        (
+            "forgets-again",
+            "the same call to forget deletes nothing that came after",
+        ),
+        (
+            "forgets-what-still-runs",
+            "a command of a forgotten conversation is named by a halt until it is erased",
+        ),
+        (
             "tells-state-before-the-list",
             "a brain that gets a seat hears the state of its devices",
         ),
@@ -823,6 +863,14 @@ fn the_launcher_suite_notices_a_broken_launcher() {
         ),
         ("only-looks", "a name that was asked about never starts"),
         ("opens-twice", "a name is opened once"),
+        (
+            "erases-nothing",
+            "the commands of a forgotten conversation end, and their outputs are gone",
+        ),
+        (
+            "opens-what-was-erased",
+            "no command of a forgotten conversation is opened",
+        ),
     ] {
         LAUNCHER.notices(fault, check);
     }

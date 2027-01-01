@@ -14,6 +14,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"google.golang.org/protobuf/proto"
@@ -129,6 +130,8 @@ func (d *dice) on(event *plugin.Event) error {
 		}
 	case *pluginv1alpha1.CoreToPlugin_ForgetActions:
 		return d.forget(message.ForgetActions)
+	case *pluginv1alpha1.CoreToPlugin_EraseActions:
+		return d.erase(message.EraseActions)
 	}
 	return nil
 }
@@ -253,5 +256,17 @@ func (d *dice) forget(forget *pluginv1alpha1.ForgetActions) error {
 	}
 	return d.session.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_ActionsForgotten{
 		ActionsForgotten: &pluginv1alpha1.ActionsForgotten{Unit: d.unit, RepeatKeys: forget.GetRepeatKeys()},
+	}})
+}
+
+// erase lets go of all that belongs to a conversation that was forgotten.
+func (d *dice) erase(erase *pluginv1alpha1.EraseActions) error {
+	for kept := range d.ends {
+		if strings.HasPrefix(kept.key, erase.GetKeyPrefix()) {
+			delete(d.ends, kept)
+		}
+	}
+	return d.session.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_ActionsErased{
+		ActionsErased: &pluginv1alpha1.ActionsErased{Unit: d.unit, KeyPrefix: erase.GetKeyPrefix()},
 	}})
 }

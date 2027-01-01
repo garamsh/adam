@@ -163,6 +163,23 @@ fn a_plugin_that_keeps_ending_waits_longer_each_time() {
 }
 
 #[test]
+fn a_plugin_that_ends_through_no_fault_of_its_own_is_started_again_at_once() {
+    let mut plugin = Plugin::new("run");
+    let mut now = 0;
+    for _ in 0..4 {
+        let instance = start(&mut plugin, now);
+        assert!(plugin.ended(&instance, now));
+        now += 100 * SECOND;
+    }
+    let instance = start(&mut plugin, now);
+
+    plugin.start_at_once();
+
+    assert!(plugin.ended(&instance, now));
+    start(&mut plugin, now);
+}
+
+#[test]
 fn a_plugin_that_ran_a_minute_is_started_again_at_once() {
     let mut plugin = Plugin::new("run");
     for n in 0..4 {

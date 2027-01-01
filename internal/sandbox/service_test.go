@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -95,8 +96,10 @@ type launcher struct {
 	holds bool
 	// deaf has the commands take no notice of a signal.
 	deaf bool
-	// silent is the request that gets no answer: "" for none, "signal", or "all".
-	silent string
+	// silent is the request that gets no answer: "" for none, "signal", "erase", or "all". silenced is how
+	// many got none.
+	silent   string
+	silenced int
 }
 
 func (l *launcher) turn(up bool) {
@@ -152,7 +155,8 @@ func (l *launcher) Wait(ctx context.Context) error {
 
 func (l *launcher) Ask(ctx context.Context, r *launcherv1alpha1.SandboxToLauncher) (*launcherv1alpha1.LauncherToSandbox, error) {
 	l.mu.Lock()
-	if l.silent == "all" || l.silent == "signal" && r.GetSignalBox() != nil {
+	if l.silent == "all" || l.silent == "signal" && r.GetSignalBox() != nil || l.silent == "erase" && r.GetEraseBoxes() != nil {
+		l.silenced++
 		l.mu.Unlock()
 		<-ctx.Done()
 		return nil, sandbox.ErrAway
@@ -228,6 +232,11 @@ func (l *launcher) answer(r *launcherv1alpha1.SandboxToLauncher) (answer *launch
 		return stateOf(state)
 	case *launcherv1alpha1.SandboxToLauncher_ForgetBox:
 		return &launcherv1alpha1.LauncherToSandbox{Message: &launcherv1alpha1.LauncherToSandbox_BoxForgotten{BoxForgotten: &launcherv1alpha1.BoxForgotten{RepeatKey: m.ForgetBox.GetRepeatKey()}}}, nil, false
+	case *launcherv1alpha1.SandboxToLauncher_EraseBoxes:
+		prefix := m.EraseBoxes.GetKeyPrefix()
+		l.asked = append(l.asked, "erase "+prefix)
+		maps.DeleteFunc(l.states, func(name string, _ *launcherv1alpha1.BoxState) bool { return strings.HasPrefix(name, prefix) })
+		return &launcherv1alpha1.LauncherToSandbox{Message: &launcherv1alpha1.LauncherToSandbox_BoxesErased{BoxesErased: &launcherv1alpha1.BoxesErased{KeyPrefix: prefix}}}, nil, false
 	case *launcherv1alpha1.SandboxToLauncher_ListBoxes:
 		listing := &launcherv1alpha1.BoxListing{}
 		for _, state := range l.states {
@@ -400,6 +409,16 @@ func (b *bench) forgot() bool {
 	b.core.mu.Lock()
 	defer b.core.mu.Unlock()
 	return slices.ContainsFunc(b.core.mail, func(m *pluginv1alpha1.PluginToCore) bool { return m.GetActionsForgotten() != nil })
+}
+
+func (b *bench) erase(prefix string) {
+	b.tell(&pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_EraseActions{EraseActions: &pluginv1alpha1.EraseActions{Unit: "desk", KeyPrefix: prefix}}})
+}
+
+func (b *bench) erased() bool {
+	b.core.mu.Lock()
+	defer b.core.mu.Unlock()
+	return slices.ContainsFunc(b.core.mail, func(m *pluginv1alpha1.PluginToCore) bool { return m.GetActionsErased() != nil })
 }
 
 func (b *bench) running(key string) {
@@ -728,4 +747,64 @@ func TestService_AHaltNamesNoActionThatTheCoreLetGo(t *testing.T) {
 	b.core.events <- &plugin.Event{Halt: &pluginv1alpha1.Halt{Epoch: 6}}
 	assert.Empty(t, b.halted(6))
 	assert.Empty(t, b.reports("read"), "the control: it still reads")
+}
+
+func TestService_ErasesAForgottenConversationAndNoOther(t *testing.T) {
+	b := newBench(t)
+	b.registered(1)
+	for _, key := range []string{"old-1", "new-1"} {
+		b.start(key)
+		b.running(key)
+	}
+	b.erase("old-")
+	require.Eventually(t, b.erased, patience, time.Millisecond)
+	assert.Contains(t, b.launcher.requests(), "erase old-")
+	b.core.events <- &plugin.Event{Halt: &pluginv1alpha1.Halt{Epoch: 5}}
+	assert.Empty(t, b.halted(5))
+	assert.NotContains(t, b.launcher.requests(), "signal old-1.1 15 halt", "it is not known here any more")
+	assert.Equal(t, corev1alpha1.EndReason_END_REASON_HALT, b.last("new-1").GetReason(), "the other conversation went on until then")
+	for _, report := range b.reports("old-1") {
+		assert.Nil(t, report.GetEnded(), "nobody waits for its end")
+	}
+}
+
+func TestService_AHaltNamesAForgottenConversationUntilItIsErased(t *testing.T) {
+	b := newBench(t, func(l *launcher) { l.deaf = true })
+	b.registered(1)
+	b.start("old-1")
+	b.running("old-1")
+	b.launcher.silence("erase")
+	b.erase("old-")
+	require.Eventually(t, func() bool {
+		b.launcher.mu.Lock()
+		defer b.launcher.mu.Unlock()
+		return b.launcher.silenced == 1
+	}, patience, time.Millisecond)
+	b.core.events <- &plugin.Event{Halt: &pluginv1alpha1.Halt{Epoch: 5}}
+	assert.Equal(t, []string{"old-1"}, b.halted(5))
+	assert.False(t, b.erased())
+
+	// The core says it again when the unit is back.
+	b.launcher.silence("")
+	b.erase("old-")
+	require.Eventually(t, b.erased, patience, time.Millisecond)
+	b.core.events <- &plugin.Event{Halt: &pluginv1alpha1.Halt{Epoch: 6}}
+	assert.Empty(t, b.halted(6))
+}
+
+func TestService_AForgottenConversationIsErasedOnceItsFilesAreDone(t *testing.T) {
+	b := newBench(t)
+	b.registered(1)
+	big, err := os.Create(b.work + "/big")
+	require.NoError(t, err)
+	require.NoError(t, errors.Join(big.Truncate(6<<30), big.Close()))
+	b.act("files", "read", "old-read", &filesv1alpha1.Read{Path: "big", MaxBytes: 1})
+	b.act("files", "write", "new-slow", write("big", "x"))
+	b.act("files", "write", "old-waits", write("made", "x"))
+	b.erase("old-")
+	// What waits for its turn does not begin, and what has begun ends first.
+	require.Eventually(t, b.erased, patience, time.Millisecond)
+	// Far less than the read takes.
+	assert.Eventually(t, func() bool { return len(b.reports("old-read")) == 1 }, 200*time.Millisecond, time.Millisecond)
+	assert.NoFileExists(t, b.work+"/made")
 }

@@ -31,6 +31,7 @@ One step of the brain:
 - With each record the brain names the inputs and the ends it holds, so that the core can let go of them.
 - What is written: inputs, texts before they are sent, the model's answers, what the brain is about to do to a file, the results the model gets, and each reason for which a task stopped.
 - The brain writes a snapshot with each [summary](#long-conversations) and at the end of a task. It holds all that the next request is built from, and the core deletes what it stands for. So the log does not grow for ever. Who wants the whole history subscribes to the body's events.
+- **A conversation that is forgotten needs nothing of the brain.** The core [deletes the log](core.md#forgetting-a-conversation) and starts the brain again, which finds none and begins.
 - A record holds the provider's answer as it came. Some providers refuse an answer that was changed when it is sent back.
 - The key of an API and the text of an authentication error are never written. A request with the key follows no redirect.
 - Every request to a model goes through the box's door, its `gateway`. A brain that is started without one does not start and says why, so the box's hosts have to name the model API's.
@@ -198,10 +199,10 @@ The report of a stop says it in words, and beside them as a value (`Say.cause`),
 
 | Cause | The API's answer |
 |---|---|
-| the key was refused | 401, 403, or an error of the type for a refused key or a missing right |
+| the key was refused | 401, an error of the type for a refused key or a missing right, or a 403 of no type that says something else |
 | the balance is empty | 402, or an error of the type for billing |
 | a limit of use was met | 429, or a code that names a spending limit |
-| another | everything else, and a stop that is not the API's: a limit of the spec, a `cancel`, a `halt`, a refusal of the model |
+| another | everything else, such as a 403 with which an API that relays others refuses what was asked, and a stop that is not the API's: a limit of the spec, a `cancel`, a `halt`, a refusal of the model |
 
 A wait for the model that a 429 causes has the cause of a limit of use, and one that a 5xx or a broken connection causes has "another". To a `text` device of minor 0, which does not know the field, the brain sends the words alone.
 

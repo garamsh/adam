@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -182,6 +183,8 @@ type coreState struct {
 	Number   uint64
 	Reason   string
 	Inputs   map[string]uint64
+	// Forgets are the keys of the conversations that were forgotten.
+	Forgets []string
 	// Events are serialized Events.
 	Events [][]byte
 }
@@ -316,6 +319,44 @@ func (c *fakeCore) Say(_ context.Context, request *bodyv1alpha1.SayRequest) (*bo
 		return nil, status.Error(codes.Unavailable, "the answer is lost")
 	}
 	return &bodyv1alpha1.SayResponse{Input: input}, nil
+}
+
+// Forget names the unit in the file core/left as one that is left. With the file core/slow it takes longer
+// than most calls may, and with core/lose-forget its answer is lost once.
+func (c *fakeCore) Forget(ctx context.Context, request *bodyv1alpha1.ForgetRequest) (*bodyv1alpha1.ForgetResponse, error) {
+	if brain := request.GetBrain(); brain != "" && brain != "llm" {
+		return nil, status.Error(codes.NotFound, "the body has no such brain")
+	}
+	c.mu.Lock()
+	if !slices.Contains(c.state.Forgets, request.GetKey()) {
+		c.state.Forgets = append(c.state.Forgets, request.GetKey())
+		for n := range c.state.Events {
+			event := &bodyv1alpha1.Event{}
+			must(proto.Unmarshal(c.state.Events[n], event))
+			event.Type, event.Data = "erased", &bodyv1alpha1.Event_Erased{Erased: &bodyv1alpha1.Erased{}}
+			encoded, err := proto.Marshal(event)
+			must(err)
+			c.state.Events[n] = encoded
+		}
+		c.add("core", "forgotten", &bodyv1alpha1.Event{Data: &bodyv1alpha1.Event_Forgotten{Forgotten: &bodyv1alpha1.Forgotten{Brain: "llm"}}})
+		c.save()
+	}
+	c.mu.Unlock()
+	if os.Remove(filepath.Join(c.dir, "core", "lose-forget")) == nil {
+		return nil, status.Error(codes.Unavailable, "the answer is lost")
+	}
+	if _, err := os.Stat(filepath.Join(c.dir, "core", "slow")); err == nil {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(5500 * time.Millisecond):
+		}
+	}
+	response := &bodyv1alpha1.ForgetResponse{}
+	if unit, err := os.ReadFile(filepath.Join(c.dir, "core", "left")); err == nil {
+		response.UnitsLeft = []string{string(unit)}
+	}
+	return response, nil
 }
 
 func (c *fakeCore) Halt(_ context.Context, request *bodyv1alpha1.HaltRequest) (*bodyv1alpha1.HaltResponse, error) {

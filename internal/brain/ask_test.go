@@ -369,6 +369,9 @@ func TestServiceRunStopsTheTaskWithoutAskingAgain(t *testing.T) {
 	}{
 		"401":                        {status(401, "authentication_error"), "the key was refused (status 401)", true, textv1.Cause_CAUSE_KEY_REFUSED},
 		"403":                        {status(403, "permission_error"), "the key was refused (status 403)", true, textv1.Cause_CAUSE_KEY_REFUSED},
+		"403 without a type":         {status(403, ""), "the key was refused (status 403)", true, textv1.Cause_CAUSE_KEY_REFUSED},
+		"403 for what was asked":     {status(403, "invalid_request_error"), "status 403 invalid_request_error", false, textv1.Cause_CAUSE_OTHER},
+		"403 for a limit":            {status(403, "rate_limit_error"), "status 403 rate_limit_error", false, textv1.Cause_CAUSE_USAGE_LIMIT},
 		"402":                        {status(402, "billing_error"), "status 402 billing_error", false, textv1.Cause_CAUSE_BALANCE_EMPTY},
 		"a spending limit":           {status(429, "spend"), "status 429 rate_limit_error", false, textv1.Cause_CAUSE_USAGE_LIMIT},
 		"another 4xx":                {status(404, "not_found_error"), "status 404 not_found_error", false, textv1.Cause_CAUSE_OTHER},

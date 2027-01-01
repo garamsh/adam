@@ -44,6 +44,9 @@ enum Wrong {
     ForgetsAHaltOverACut,
     Leaks,
     LeavesAProcess,
+    KeepsWhatItForgot,
+    TellsTheNextConversation,
+    TakesTheFilesToo,
 }
 
 /// The programs of the body, each one process here.
@@ -106,6 +109,11 @@ struct Fake {
     learned: Vec<String>,
     kills: u64,
     ended: bool,
+    /// The program that is armed stands still when a conversation is forgotten, and not at work.
+    stands_at_a_forgetting: bool,
+    /// The tasks of the conversation, which are in each request.
+    told: BTreeSet<u32>,
+    forgotten: bool,
 }
 
 fn event(data: Data) -> contract::Event {
@@ -147,7 +155,13 @@ impl Fake {
             .jobs
             .front()
             .is_some_and(|job| job.task.number < HELD_FROM && job.ends.is_some());
-        if !at_work || self.wrong == Wrong::NeverStopsAtAPoint {
+        if at_work && !self.stands_at_a_forgetting {
+            self.stand();
+        }
+    }
+
+    fn stand(&mut self) {
+        if self.wrong == Wrong::NeverStopsAtAPoint {
             return;
         }
         for (pid, place) in &self.processes {
@@ -319,7 +333,12 @@ impl Fake {
             ..contract::Said::default()
         };
         self.events.push(event(Data::Said(said)));
-        self.requests.push(format!("task {}", task.number));
+        self.told.insert(task.number);
+        let commands = self
+            .told
+            .iter()
+            .map(|number| Task { number: *number }.command());
+        self.requests.push(commands.collect::<Vec<_>>().join("\n"));
     }
 
     /// Brings the body up to now.
@@ -516,6 +535,23 @@ impl Subject for Fake {
         Ok(())
     }
 
+    async fn forget(&mut self) -> Result<Vec<String>, Error> {
+        self.tick();
+        self.stand();
+        if !self.standing.is_empty() {
+            return Err("the body stands still".into());
+        }
+        if self.wrong == Wrong::TakesTheFilesToo {
+            self.edited.clear();
+        }
+        if self.wrong != Wrong::TellsTheNextConversation {
+            self.told.clear();
+        }
+        self.forgotten = true;
+        self.events.clear();
+        Ok(Vec::new())
+    }
+
     async fn status(&mut self) -> Result<contract::Status, Error> {
         self.tick();
         Ok(contract::Status {
@@ -544,6 +580,17 @@ impl Subject for Fake {
     fn edited(&mut self) -> String {
         self.tick();
         self.edited.values().map(String::as_str).collect()
+    }
+
+    fn told_of(&mut self, tasks: &[Task]) -> Result<Vec<(Task, PathBuf)>, Error> {
+        self.tick();
+        let kept = !self.forgotten || self.wrong == Wrong::KeepsWhatItForgot;
+        let given = tasks
+            .iter()
+            .filter(|task| kept && self.given.contains(&task.number));
+        Ok(given
+            .map(|task| (task.clone(), PathBuf::from("journal")))
+            .collect())
     }
 
     fn running(&mut self, task: &Task) -> Result<bool, Error> {
@@ -634,7 +681,8 @@ impl Subject for Fake {
         Ok((memory, 10, 100))
     }
 
-    fn arm(&mut self, name: &str, _point: &str) -> Result<(), Error> {
+    fn arm(&mut self, name: &str, point: &str) -> Result<(), Error> {
+        self.stands_at_a_forgetting = point.starts_with("erase");
         self.armed.insert(name.to_owned());
         Ok(())
     }
@@ -743,7 +791,7 @@ fn started(wrong: Wrong) -> impl FnMut(Setup, Option<Armed<'_>>) -> Result<Fake,
 
 fn points(program: Program) -> Result<Vec<String>, Missing> {
     let names: &[&str] = match program {
-        Program::Core => &["intent.before"],
+        Program::Core => &["intent.before", "erase-events.after"],
         Program::Launcher => &LAUNCHER_POINTS,
         Program::Brain => &["record.before"],
     };
@@ -784,6 +832,25 @@ macro_rules! on_many_bodies {
         }
     };
 }
+
+on_many_bodies!(
+    what_a_file_keeps_of_a_forgotten_conversation_is_found,
+    a_forgetting_goes_on,
+    KeepsWhatItForgot,
+    "a file still tells"
+);
+on_many_bodies!(
+    a_next_conversation_that_knows_the_forgotten_one_is_found,
+    a_forgetting_goes_on,
+    TellsTheNextConversation,
+    "the next conversation knows"
+);
+on_many_bodies!(
+    files_of_the_computer_that_went_too_are_found,
+    a_forgetting_goes_on,
+    TakesTheFilesToo,
+    "is not as it was"
+);
 
 async fn restart_no_loss_of_each<S: Subject>(mut start: impl FnMut() -> Result<S, Error>) -> Row {
     for target in TARGETS {
@@ -963,6 +1030,11 @@ async fn a_kill_at_a_point_shows(wrong: Wrong, why: &str) {
 #[tokio::test(start_paused = true)]
 async fn work_lost_at_a_point_is_found() {
     a_kill_at_a_point_shows(Wrong::LosesWorkAtAKill, "is missing").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_is_kept_after_a_stop_in_a_forgetting_is_found() {
+    a_kill_at_a_point_shows(Wrong::KeepsWhatItForgot, "erase-events.after: a file still").await;
 }
 
 #[tokio::test(start_paused = true)]

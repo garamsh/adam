@@ -209,7 +209,7 @@ impl Journal {
         let Some((taken, number)) = before else {
             return Ok(None);
         };
-        Ok(Some(if taken == digest_of(asked) {
+        Ok(Some(if is_same(&taken, &digest_of(asked)) {
             Taken::Before(read_number(number)?)
         } else {
             Taken::OtherContent
@@ -282,7 +282,7 @@ impl Journal {
     }
 }
 
-fn start_of(tx: &Transaction<'_>, brain: &str) -> Result<Option<Start>, JournalError> {
+pub(super) fn start_of(tx: &Transaction<'_>, brain: &str) -> Result<Option<Start>, JournalError> {
     let found = tx
         .query_row(
             "SELECT key_prefix, next_record FROM brain WHERE name = ?1",
@@ -301,7 +301,7 @@ fn start_of(tx: &Transaction<'_>, brain: &str) -> Result<Option<Start>, JournalE
 }
 
 /// 12 random characters and `-`.
-fn new_prefix() -> Result<String, JournalError> {
+pub(super) fn new_prefix() -> Result<String, JournalError> {
     const LETTERS: &[u8; 36] = b"abcdefghijklmnopqrstuvwxyz0123456789";
     let mut random = [0_u8; 12];
     getrandom::fill(&mut random).map_err(|error| JournalError::Broken(error.to_string()))?;
@@ -315,6 +315,12 @@ fn new_prefix() -> Result<String, JournalError> {
 
 fn digest_of(asked: &[u8]) -> Vec<u8> {
     Sha256::digest(asked).to_vec()
+}
+
+/// Whether a call is the one that was taken under its key. What a call of a forgotten conversation said
+/// is not known any more, so its key stands for it alone.
+fn is_same(taken: &[u8], digest: &[u8]) -> bool {
+    taken.is_empty() || taken == digest
 }
 
 fn take(
@@ -341,7 +347,7 @@ fn take(
         )
         .optional()?;
     if let Some((taken, number)) = before {
-        return Ok(if taken == digest {
+        return Ok(if is_same(&taken, digest) {
             Taken::Before(read_number(number)?)
         } else {
             Taken::OtherContent
@@ -354,8 +360,16 @@ fn take(
     };
     let added = add_input(tx, brain, input)?;
     tx.execute(
-        "INSERT INTO host_call VALUES (?1, ?2, ?3, ?4, ?5)",
-        (call, key, digest, stored(added.input.number)?, now_ns),
+        "INSERT INTO host_call (call, key, digest, number, at_ns, brain)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        (
+            call,
+            key,
+            digest,
+            stored(added.input.number)?,
+            now_ns,
+            brain,
+        ),
     )?;
     Ok(Taken::New(added))
 }

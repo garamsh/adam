@@ -69,7 +69,7 @@ func answers(socket string) bool {
 // notRunning says why a body that no `adam run` holds is not served.
 func notRunning(body bodyFolder) error {
 	if answers(body.bodySocket()) {
-		return fmt.Errorf("no `adam run` holds %s, but its core still answers: `adam status`, `say`, `halt` and `resume` reach it", body.name)
+		return fmt.Errorf("no `adam run` holds %s, but its core still answers: `adam status`, `say`, `halt`, `resume` and `forget` reach it", body.name)
 	}
 	return fmt.Errorf("%s does not run; `adam run <spec.yaml>` starts it", body.name)
 }
@@ -99,10 +99,15 @@ func (a App) withCore(name string, use func(*client) error) error {
 // again sends a call until it is answered, since every call of the contract can be repeated without
 // harm and a core that is starting, or being started again, answers soon.
 func again[T any](ctx context.Context, wait time.Duration, call func(context.Context) (T, error)) (T, error) {
+	return againAfter(ctx, wait, min(wait, 5*time.Second), call)
+}
+
+// againAfter is again for a call that the core may take so long to answer.
+func againAfter[T any](ctx context.Context, wait, answer time.Duration, call func(context.Context) (T, error)) (T, error) {
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	for {
-		attempt, done := context.WithTimeout(ctx, min(wait, 5*time.Second))
+		attempt, done := context.WithTimeout(ctx, answer)
 		answer, err := call(attempt)
 		done()
 		if !unanswered(err) {
@@ -143,6 +148,16 @@ func (c *client) say(ctx context.Context, brain, text string) (uint64, error) {
 		return c.body.Say(ctx, request)
 	})
 	return response.GetInput(), err
+}
+
+// forget returns the units that have not deleted their part yet.
+func (c *client) forget(ctx context.Context, brain string) ([]string, error) {
+	request := &bodyv1alpha1.ForgetRequest{Key: rand.Text(), Brain: brain}
+	// The core waits for the units, so one attempt gets all the time there is.
+	response, err := againAfter(ctx, c.wait, c.wait, func(ctx context.Context) (*bodyv1alpha1.ForgetResponse, error) {
+		return c.body.Forget(ctx, request)
+	})
+	return response.GetUnitsLeft(), err
 }
 
 func (c *client) status(ctx context.Context) (*bodyv1alpha1.Status, error) {

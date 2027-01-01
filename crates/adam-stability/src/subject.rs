@@ -182,6 +182,9 @@ pub trait Subject {
     /// Halts the body and gives the number of the halt.
     async fn halt(&mut self) -> Result<u64, Error>;
     async fn resume(&mut self, number: u64) -> Result<(), Error>;
+    /// Has the body forget the conversation of its brain, always under the same key, and gives the
+    /// units that have something of it left.
+    async fn forget(&mut self) -> Result<Vec<String>, Error>;
     async fn status(&mut self) -> Result<contract::Status, Error>;
     async fn events(&mut self) -> Result<Events, Error>;
 
@@ -189,6 +192,8 @@ pub trait Subject {
     fn numbers(&mut self) -> String;
     /// The content of the files the edits change, in the order of their tasks.
     fn edited(&mut self) -> String;
+    /// The files in the folder of the body that tell of one of `tasks`, each with the task.
+    fn told_of(&mut self, tasks: &[Task]) -> Result<Vec<(Task, PathBuf)>, Error>;
     /// Whether the command of `task` holds its lock.
     fn running(&mut self, task: &Task) -> Result<bool, Error>;
 

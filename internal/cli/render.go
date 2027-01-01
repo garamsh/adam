@@ -82,6 +82,10 @@ func eventText(event *bodyv1alpha1.Event) string {
 		return fmt.Sprintf("unit %s %s %s", data.Unit.GetUnit(), state, data.Unit.GetReason())
 	case *bodyv1alpha1.Event_Halt:
 		return haltText(data.Halt)
+	case *bodyv1alpha1.Event_Erased:
+		return "part of a conversation that is forgotten"
+	case *bodyv1alpha1.Event_Forgotten:
+		return "the conversation of " + data.Forgotten.GetBrain() + " is forgotten"
 	case *bodyv1alpha1.Event_Spec:
 		return fmt.Sprintf("revision %d of the spec is in force", data.Spec.GetRevision())
 	}

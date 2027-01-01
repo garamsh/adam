@@ -95,6 +95,8 @@ The events end with what the brain said, `exit 0: hello.txt`, and the file is in
 
 To stop all that the agent does at once and keep the body there, `adam halt first`. It says the command that lets the agent go on.
 
+To have it forget all that was said and done, `adam forget first`. The agent then begins anew, and the files that it made stay. This cannot be taken back. v0.1.0-dev.5 and the releases before it do not have this command.
+
 To end the body, in the other terminal:
 
 ```sh

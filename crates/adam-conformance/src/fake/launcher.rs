@@ -21,7 +21,7 @@ use adam_contract::core::v1alpha1::{
     Box as Contents, Identity, Lost, ProcessEnd, process_end::How,
 };
 use adam_contract::launcher::v1alpha1::{
-    BoxExists, BoxForgotten, BoxListing, BoxName, BoxNotOpened, BoxOpened, BoxState,
+    BoxExists, BoxForgotten, BoxListing, BoxName, BoxNotOpened, BoxOpened, BoxState, BoxesErased,
     CoreToLauncher, LauncherToCore, LauncherToSandbox, Listing, NotStartedCause, OpenBox,
     PluginEnded, PluginNotStarted, PluginStarted, RunningPlugin, SandboxToLauncher, StartPlugin,
     Unit, UnitChecked, UnitFolder, box_state::State, core_to_launcher, launcher_to_core,
@@ -49,6 +49,7 @@ const MAX_SCRIPT_ENVIRONMENT: usize = 512 * 1024;
 /// The rules that it can be told to break.
 pub const FAULTS: &[&str] = &[
     "allows-every-unit",
+    "erases-nothing",
     "leaks-descriptors",
     "leaves-children",
     "lends-no-lock",
@@ -56,6 +57,7 @@ pub const FAULTS: &[&str] = &[
     "only-looks",
     "opens-body",
     "opens-twice",
+    "opens-what-was-erased",
     "passes-environment",
     "starts-any",
 ];
@@ -632,6 +634,15 @@ impl Launcher {
                 self.boxes.forget(&forget.repeat_key)?;
                 M::BoxForgotten(BoxForgotten {
                     repeat_key: forget.repeat_key,
+                })
+            }
+            Request::EraseBoxes(erase) => {
+                if !self.faults.has("erases-nothing") {
+                    let for_good = !self.faults.has("opens-what-was-erased");
+                    self.boxes.erase_all(&erase.key_prefix, for_good)?;
+                }
+                M::BoxesErased(BoxesErased {
+                    key_prefix: erase.key_prefix,
                 })
             }
             Request::ListBoxes(_) => M::BoxListing(BoxListing {

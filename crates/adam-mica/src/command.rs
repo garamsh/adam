@@ -626,6 +626,40 @@ impl Computer {
         });
         Ok(left.into_iter().map(str::to_owned).collect())
     }
+
+    /// Ends and removes all there is of the actions whose key begins with `prefix`, and keeps a `start` of
+    /// one that comes later from running. Returns whether nothing is left.
+    pub async fn erase(&self, prefix: &str) -> Result<bool, Error> {
+        if !is_key(prefix) {
+            return Err(Error::Invalid("a key prefix is not one"));
+        }
+        let groups: Vec<String> = self
+            .known()
+            .iter()
+            .filter_map(|(name, known)| match known {
+                Known::Group(group) if name.starts_with(prefix) => Some(format!("{name} {group}")),
+                _ => None,
+            })
+            .collect();
+        let mut arguments = vec![self.state.as_str(), self.mark(), prefix];
+        arguments.extend(groups.iter().map(String::as_str));
+        let script = concat!(
+            include_str!("scripts/files.sh"),
+            include_str!("scripts/mark.sh"),
+            include_str!("scripts/alive.sh"),
+            include_str!("scripts/erase.sh")
+        );
+        let said = stop::at(Write::Erase, self.script(script, &arguments)).await?;
+        match said.trim() {
+            "changed" => Err(Error::Changed),
+            "left" => Ok(false),
+            "erased" => {
+                self.known().retain(|name, _| !name.starts_with(prefix));
+                Ok(true)
+            }
+            _ => Err(ApiError::Broken(format!("an erase said {:?}", guest::clip(&said))).into()),
+        }
+    }
 }
 
 /// The name of a sending's folder.

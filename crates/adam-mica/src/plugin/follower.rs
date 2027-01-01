@@ -36,6 +36,8 @@ pub(super) enum Watch {
     Reported(Key),
     /// The core let go of these keys.
     Forget(Vec<String>),
+    /// The conversation whose keys begin so was forgotten.
+    Erase(String),
     /// Another computer took this one's place.
     Stop,
 }
@@ -200,15 +202,17 @@ impl Follower {
             Watch::Reported(key) => {
                 self.reported.insert(key);
             }
-            Watch::Forget(repeat_keys) => {
-                let kept = |key: &Key| !repeat_keys.contains(&key.0);
-                self.watched.retain(|key, _| kept(key));
-                self.asking.retain(|key, _| kept(key));
-                self.reported.retain(kept);
-            }
+            Watch::Forget(repeat_keys) => self.keep(|key| !repeat_keys.contains(&key.0)),
+            Watch::Erase(prefix) => self.keep(|key| !key.0.starts_with(&prefix)),
             Watch::Stop => return false,
         }
         true
+    }
+
+    fn keep(&mut self, kept: impl Fn(&Key) -> bool) {
+        self.watched.retain(|key, _| kept(key));
+        self.asking.retain(|key, _| kept(key));
+        self.reported.retain(kept);
     }
 
     async fn again(&mut self, key: Key, from: u64) {

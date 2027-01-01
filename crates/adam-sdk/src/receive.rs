@@ -218,6 +218,20 @@ impl Receiver {
         self.cut_early.retain(|(key, _)| !repeat_keys.contains(key));
     }
 
+    /// The conversation whose keys begin with this is forgotten. Returns its outputs, which have to
+    /// stop, those whose last piece had come among them.
+    pub fn erase(&mut self, key_prefix: &str) -> Vec<Cut> {
+        self.cut_early
+            .retain(|(key, _)| !key.starts_with(key_prefix));
+        self.outputs
+            .extract_if(|(key, _), _| key.starts_with(key_prefix))
+            .map(|(key, _)| {
+                let why = "its conversation is forgotten".to_owned();
+                cut_of(key, end(Outcome::Cancelled, EndReason::SenderGone, why))
+            })
+            .collect()
+    }
+
     /// The connection reported how much of an output is applied.
     pub fn reached(&mut self, repeat_key: &str, sending: u32, position: u64) {
         if let Some(output) = self.outputs.get_mut(&(repeat_key.to_owned(), sending)) {

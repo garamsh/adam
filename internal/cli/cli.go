@@ -23,12 +23,14 @@ const usage = `adam runs one body on this machine and talks to it.
   adam status <body>                              what the body is doing
   adam halt <body> [--reason <text>]              stop all it does
   adam resume <body> <halt number>                end the halt you were shown
+  adam forget <body>                              delete the conversation with its brain, for good
   adam stop <body>                                end its processes; run starts it again
   adam version                                    which release this is
 
 run takes each key and secret the spec names from a file. --core, --launcher and --bwrap
 name other programs than those that came with adam; --bwrap is the bubblewrap that makes
-its boxes.
+its boxes. forget leaves the files that the brain made, and say and forget take
+--brain <name> where a body has several.
 `
 
 // Timing is how long the command line waits, and how often it looks.
@@ -131,6 +133,8 @@ func (a App) run(ctx context.Context, args []string) error {
 		return a.halt(ctx, args)
 	case "resume":
 		return a.resume(ctx, args)
+	case "forget":
+		return a.forget(ctx, args)
 	case "stop":
 		return a.stop(ctx, args)
 	}
@@ -260,6 +264,29 @@ func (a App) say(ctx context.Context, args []string) error {
 			return err
 		}
 		fmt.Fprintf(a.Stdout, "taken as input %d\n", input)
+		return nil
+	})
+}
+
+func (a App) forget(ctx context.Context, args []string) error {
+	set := flag.NewFlagSet("forget", flag.ContinueOnError)
+	brain := set.String("brain", "", "the brain, where the body has several")
+	rest, err := a.parse(set, args)
+	if err != nil {
+		return err
+	}
+	if len(rest) != 1 {
+		return errUsage
+	}
+	return a.withCore(rest[0], func(c *client) error {
+		left, err := c.forget(ctx, *brain)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(a.Stdout, "%s has forgotten the conversation\n", rest[0])
+		for _, unit := range left {
+			fmt.Fprintf(a.Stdout, "%s still keeps what its commands printed, and deletes it once it answers\n", printable(unit))
+		}
 		return nil
 	})
 }

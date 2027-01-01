@@ -21,9 +21,9 @@ use adam_contract::command::v1alpha1::{Output, Signal, Start, StartEnd};
 use adam_contract::core::v1alpha1::{ActionContent, End, EndReason, Outcome, Secret};
 use adam_contract::plugin::v1alpha1::action_report::Report;
 use adam_contract::plugin::v1alpha1::{
-    Act, AskOpen, CancelSending, CoreToPlugin, Envelope, FollowOutput, ForgetActions, Halt,
-    HaltDone, HaltToCore, HaltToPlugin, OpenSending, Ping, PluginToCore, RegisterUnit, Release,
-    UnitRegistered, UnitTakenOut, Welcome, core_to_plugin, halt_to_core, halt_to_plugin,
+    Act, AskOpen, CancelSending, CoreToPlugin, Envelope, EraseActions, FollowOutput, ForgetActions,
+    Halt, HaltDone, HaltToCore, HaltToPlugin, OpenSending, Ping, PluginToCore, RegisterUnit,
+    Release, UnitRegistered, UnitTakenOut, Welcome, core_to_plugin, halt_to_core, halt_to_plugin,
     open_answer::Answer, plugin_to_core,
 };
 use adam_mica::command::MAX_OUTPUT_BYTES;
@@ -105,6 +105,7 @@ const ASK: &str = "what became of a sending";
 const STOP: &str = "# stop <cancel|halt>";
 const FOLLOW: &str = "follows several commands";
 const SIGNAL: &str = "# signal <state folder>";
+const ERASE: &str = "# erase <state folder>";
 
 /// What is done instead for which script, and the scripts that came.
 type Ruling = (Vec<(&'static str, Instead)>, Vec<String>);
@@ -1415,6 +1416,90 @@ async fn what_became_of_a_lost_start_is_told_after_the_word_that_the_computer_is
             _ => {}
         }
     }
+}
+
+fn erase(key_prefix: &str) -> ToPlugin {
+    ToPlugin::EraseActions(EraseActions {
+        unit: "mica".into(),
+        key_prefix: key_prefix.into(),
+    })
+}
+
+/// What the plugin says up to the word that `key_prefix` is erased, but for what is said of `but`.
+async fn until_erased(core: &mut Core, key_prefix: &str, but: &str) -> Made<Vec<FromPlugin>> {
+    let mut before = Vec::new();
+    loop {
+        match core.hear().await? {
+            FromPlugin::ActionsErased(erased) => {
+                assert_eq!((&*erased.unit, &*erased.key_prefix), ("mica", key_prefix));
+                return Ok(before);
+            }
+            FromPlugin::ActionReport(report) if report.repeat_key == but => {}
+            other => before.push(other),
+        }
+    }
+}
+
+#[tokio::test]
+async fn nothing_is_said_of_a_forgotten_conversation_and_a_halt_names_it_until_it_is_erased() -> Test
+{
+    let computer = Computer::new().await?;
+    let mut core = computer.core().await?;
+    core.registered(Vec::new()).await?;
+    for key in ["old-1", "new-1"] {
+        core.start(key, "trap '' TERM; while echo; do sleep 0.05; done")
+            .await?;
+        core.runs(key).await?;
+    }
+    computer.node.rules.set(ERASE, Instead::Held);
+    computer.node.rules.set(STOP, Instead::Held);
+
+    let followed = computer.node.rules.came(FOLLOW);
+    core.say(erase("old-")).await?;
+    // The other is followed anew, by itself.
+    while computer.node.rules.came(ERASE) == 0 || computer.node.rules.came(FOLLOW) == followed {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let (_, named) = core.halt().await?;
+    // What was on its way when the plugin heard of it.
+    while core.from.try_recv().is_ok() {}
+    computer.node.rules.drop_of(ERASE);
+    let before = until_erased(&mut core, "old-", "new-1").await?;
+    let (_, then) = core.halt().await?;
+
+    assert_eq!(named, ["new-1", "old-1"]);
+    assert!(before.is_empty(), "{before:?}");
+    assert_eq!(then, ["new-1"]);
+    assert!(!computer.folder().join(".adam/commands/old-1.1").exists());
+    computer.node.rules.drop_of(STOP);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_conversation_is_erased_once_its_files_are_done_and_the_computer_answers() -> Test {
+    let computer = Computer::new().await?;
+    let mut core = computer.core().await?;
+    core.registered(Vec::new()).await?;
+    computer.node.rules.set(SIGNAL, Instead::Held);
+    let signal = Signal {
+        start_key: "old-1".into(),
+        signal: "TERM".into(),
+    };
+    core.act("old-2", "signal", signal.encode_to_vec()).await?;
+    while computer.node.rules.came(SIGNAL) == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+
+    core.say(erase("old-")).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(computer.node.rules.came(ERASE), 0);
+    computer.node.rules.set(ERASE, Instead::Lost);
+    computer.node.rules.drop_of(SIGNAL);
+    core.reach(false).await?;
+    computer.node.rules.drop_of(ERASE);
+
+    until_erased(&mut core, "old-", "").await?;
+    Ok(())
 }
 
 #[tokio::test]

@@ -23,9 +23,9 @@ use adam_contract::launcher::v1alpha1::{
     SandboxToLauncher, box_state::State, launcher_to_sandbox, sandbox_to_launcher,
 };
 use adam_contract::plugin::v1alpha1::{
-    ActionReport, ActionsForgotten, AskOpen, DeviceOffer, NotStarted, OpenAnswer, OutputPiece,
-    Reach, RegisterUnit, Running, StartInfo, Unknown, action_report::Report, core_to_plugin,
-    open_answer::Answer, plugin_to_core,
+    ActionReport, ActionsErased, ActionsForgotten, AskOpen, DeviceOffer, NotStarted, OpenAnswer,
+    OutputPiece, Reach, RegisterUnit, Running, StartInfo, Unknown, action_report::Report,
+    core_to_plugin, open_answer::Answer, plugin_to_core,
 };
 use adam_sdk::channel::channel;
 use adam_sdk::receive::Action;
@@ -46,6 +46,7 @@ const TAIL: u64 = 24 * 1024;
 
 /// The rules that it can be told to break.
 pub const FAULTS: &[&str] = &[
+    "erases-nothing",
     "guesses-not-started",
     "hides-what-runs",
     "ignores-cancel",
@@ -426,6 +427,20 @@ impl Computer {
                             repeat_keys: forget.repeat_keys,
                         },
                     ))
+                    .await?;
+            }
+            M::EraseActions(erase) => {
+                if !self.faults.has("erases-nothing") {
+                    self.following
+                        .retain(|(key, _), _| !key.starts_with(&erase.key_prefix));
+                    self.boxes.erase_all(&erase.key_prefix, true)?;
+                }
+                let erased = ActionsErased {
+                    unit: erase.unit,
+                    key_prefix: erase.key_prefix,
+                };
+                self.out
+                    .send(plugin_to_core::Message::ActionsErased(erased))
                     .await?;
             }
             _ => {}

@@ -324,3 +324,28 @@ func TestAReleaseIsAnsweredAndLetsACallRun(t *testing.T) {
 	assert.True(t, halted, "the call was ended by the halt")
 	assert.True(t, done, "the halt was answered")
 }
+
+func TestAForgottenConversationIsErasedOnceItsCallsHaveEnded(t *testing.T) {
+	core, service := serve(t)
+	arguments, err := proto.Marshal(&toolsv1alpha1.Call{Tool: "echo", Arguments: "{}"})
+	require.NoError(t, err)
+	for _, key := range []string{"old-1", "new-1"} {
+		core.events <- &plugin.Event{Action: &receive.Action{RepeatKey: key, Sending: 1, Arguments: arguments}}
+		<-service.calls
+	}
+	core.say(&pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_EraseActions{
+		EraseActions: &pluginv1alpha1.EraseActions{Unit: "notes", KeyPrefix: "old-"},
+	}})
+	// Its end comes first: nothing of it runs any more when the answer says so.
+	assert.Equal(t, "old-1", next[*pluginv1alpha1.ActionReport](t, core).GetRepeatKey())
+	erased := next[*pluginv1alpha1.PluginToCore_ActionsErased](t, core).ActionsErased
+	assert.Equal(t, "notes", erased.GetUnit())
+	assert.Equal(t, "old-", erased.GetKeyPrefix())
+	assert.Equal(t, int32(1), service.ended.Load(), "the call of the other conversation goes on")
+
+	core.say(&pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_AskOpen{
+		AskOpen: &pluginv1alpha1.AskOpen{Unit: "notes", Sendings: []*pluginv1alpha1.OpenSending{{RepeatKey: "old-1", Sending: 1}, {RepeatKey: "new-1", Sending: 1}}},
+	}})
+	assert.NotNil(t, next[*pluginv1alpha1.PluginToCore_OpenAnswer](t, core).OpenAnswer.GetUnknown(), "nothing is known of it")
+	assert.NotNil(t, next[*pluginv1alpha1.PluginToCore_OpenAnswer](t, core).OpenAnswer.GetRunning())
+}

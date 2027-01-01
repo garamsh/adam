@@ -9,9 +9,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use adam_contract::core::v1alpha1::{DeviceLimits, End, EndReason, Outcome, StreamEvent};
 use adam_contract::plugin::v1alpha1::{
-    ActionReport, ActionsForgotten, DeviceOffer, Hello, OpenAnswer, Reach, Reached, RegisterUnit,
-    Role, StreamPiece, Unknown, action_report::Report, core_to_plugin, open_answer::Answer,
-    plugin_to_core,
+    ActionReport, ActionsErased, ActionsForgotten, DeviceOffer, Hello, OpenAnswer, Reach, Reached,
+    RegisterUnit, Role, StreamPiece, Unknown, action_report::Report, core_to_plugin,
+    open_answer::Answer, plugin_to_core,
 };
 use adam_sdk::receive::{Action, Cut, Piece};
 use adam_sdk::session::{CONTRACT, Clock, Event, Outbox, Session, SessionError};
@@ -379,6 +379,13 @@ impl Link<'_> {
                         repeat_keys: forget.repeat_keys,
                     },
                 ));
+            }
+            // The cuts of its moves came before.
+            core_to_plugin::Message::EraseActions(erase) => {
+                self.say(plugin_to_core::Message::ActionsErased(ActionsErased {
+                    unit: erase.unit,
+                    key_prefix: erase.key_prefix,
+                }));
             }
             _ => {}
         }

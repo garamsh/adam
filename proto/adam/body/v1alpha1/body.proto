@@ -48,14 +48,32 @@ service BodyService {
   rpc Configure(ConfigureRequest) returns (ConfigureResponse);
 
   // Says something to a brain. Answered when it is on the disk. The same key again is the same
-  // input, for 7 days; with other content it is INVALID_ARGUMENT. Taken while the body is halted
-  // too; the brain acts on it after Resume. Right: say.
+  // input, for 7 days; with other content it is INVALID_ARGUMENT. Once the input was forgotten
+  // (Forget) its key still stands for it, with whatever content, and nothing is said. Taken while the
+  // body is halted too; the brain acts on it after Resume. Right: say.
   rpc Say(SayRequest) returns (SayResponse);
 
   // Asks a brain to stop its present task. Answered when it is on the disk, as an input of the brain.
   // Commands that the brain left running on purpose go on. On a full disk a Cancel that finds one
   // before it still waiting for the brain is that one, and has its number.
   rpc Cancel(CancelRequest) returns (CancelResponse);
+
+  // Forgets the conversation of a brain: its state, its inputs and its actions, the events that hold
+  // what was said and done, and what connections keep of its actions, such as the output of commands.
+  // What of it still runs is ended. The brain starts again and knows nothing of before. Files that
+  // commands or the brain made in a computer stay, as do the spec, the events of ModelUsed and the
+  // conversations of other brains. Input numbers go on.
+  //
+  // Answered when nothing of it is on the core's disk any more, and every unit that is reached has
+  // deleted what it kept, or after 10 s. The answer names the units that have not. They are told when
+  // they are reached, and the same call later says which are left then. A core that dies on the way
+  // does the rest when it starts again.
+  //
+  // The same key again is the same call, for good: it deletes nothing that came after it. With another
+  // brain it is INVALID_ARGUMENT. With RESOURCE_EXHAUSTED the conversation may be out of use already
+  // and still on the disk; the same call goes on with it. Taken while the body is halted too, and for a
+  // brain that the spec has left out. Right: forget.
+  rpc Forget(ForgetRequest) returns (ForgetResponse);
 
   // Stops the body. The core stops first, then writes it to the disk, then answers. A caller without
   // an answer halts again. The body stays halted, over a restart too, until Resume. Each call is a
@@ -172,6 +190,20 @@ message CancelResponse {
   uint64 input = 1;
 }
 
+// Forgets a conversation.
+message ForgetRequest {
+  // The caller's name for it, for good. At most 128 bytes.
+  string key = 1;
+  // Name of the brain. May be empty when the spec has one.
+  string brain = 2;
+}
+
+// The conversation is gone, but for what is named here.
+message ForgetResponse {
+  // The units that keep something of its actions, or may, and have not deleted it yet.
+  repeated string units_left = 1;
+}
+
 // Halts the body.
 message HaltRequest {
   // One plain sentence. May be empty. What is more than 4 KiB is cut off: no halt is refused for it.
@@ -263,7 +295,20 @@ message Event {
     SpecChanged spec = 21;
     // An event of a device's stream of the class `state`.
     adam.core.v1alpha1.StreamEvent stream = 22;
+    // What was here belonged to a conversation that was forgotten (BodyService.Forget).
+    Erased erased = 23;
+    // A conversation was forgotten.
+    Forgotten forgotten = 24;
   }
+}
+
+// The place of an event whose content was deleted. Its number, source and time stay.
+message Erased {}
+
+// The conversation of a brain is gone from the core's disk. Said at least once for each.
+message Forgotten {
+  // The brain.
+  string brain = 1;
 }
 
 // An input of a brain.
@@ -465,6 +510,8 @@ enum Right {
   RIGHT_CONFIGURE = 3;
   // Resume.
   RIGHT_RESUME = 4;
+  // Forget.
+  RIGHT_FORGET = 5;
 }
 
 // The first message of an Attach and of its AttachHalts.

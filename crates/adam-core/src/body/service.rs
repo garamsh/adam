@@ -8,9 +8,10 @@ use std::sync::Arc;
 use adam_contract::body::v1alpha1::body_service_server::BodyService;
 use adam_contract::body::v1alpha1::{
     AttachHaltsRequest, AttachHaltsResponse, AttachRequest, AttachResponse, CancelRequest,
-    CancelResponse, ConfigureRequest, ConfigureResponse, GetInfoRequest, GetInfoResponse,
-    GetStatusRequest, GetStatusResponse, HaltRequest, HaltResponse, ReadEventsRequest,
-    ReadEventsResponse, ResumeRequest, ResumeResponse, SayRequest, SayResponse,
+    CancelResponse, ConfigureRequest, ConfigureResponse, ForgetRequest, ForgetResponse,
+    GetInfoRequest, GetInfoResponse, GetStatusRequest, GetStatusResponse, HaltRequest,
+    HaltResponse, ReadEventsRequest, ReadEventsResponse, ResumeRequest, ResumeResponse, SayRequest,
+    SayResponse,
 };
 use adam_contract::kind::Package;
 use adam_sdk::session::CONTRACT;
@@ -214,6 +215,17 @@ impl BodyService for Service {
         }
         let input = self.ask(|answer| Call::Cancel { request, answer }).await?;
         Ok(Response::new(CancelResponse { input }))
+    }
+
+    async fn forget(
+        &self,
+        request: Request<ForgetRequest>,
+    ) -> Result<Response<ForgetResponse>, Status> {
+        let _busy = Busy::of(&request);
+        let request = request.into_inner();
+        check_key(&request.key)?;
+        let units_left = self.ask(|answer| Call::Forget { request, answer }).await?;
+        Ok(Response::new(ForgetResponse { units_left }))
     }
 
     async fn halt(&self, request: Request<HaltRequest>) -> Result<Response<HaltResponse>, Status> {

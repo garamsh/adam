@@ -171,6 +171,41 @@ func TestControlCharactersDoNotReachTheTerminal(t *testing.T) {
 	assert.NotContains(t, over, "\x1b")
 }
 
+func TestForgetWhoseAnswerIsLostIsOneAndNamesWhatIsLeft(t *testing.T) {
+	m := newMachine(t, demo)
+	m.run()
+	_, err := m.call("say", "demo", "one")
+	require.NoError(t, err)
+	m.write("state/adam/demo/core/lose-forget", "")
+	m.write("state/adam/demo/core/left", "desk\x1b")
+
+	shown, err := m.call("forget", "demo", "--brain", "llm")
+
+	require.NoError(t, err)
+	assert.Equal(t, "demo has forgotten the conversation\n"+
+		"desk\ufffd still keeps what its commands printed, and deletes it once it answers\n", shown)
+	follow := m.follow()
+	await(t, &follow.stdout, "the conversation of llm is forgotten")
+	assert.NotContains(t, follow.stdout.String(), "one")
+	assert.Equal(t, 1, strings.Count(follow.stdout.String(), "the conversation of llm"))
+
+	_, err = m.call("forget", "demo", "--brain", "none")
+	require.ErrorContains(t, err, "the body has no such brain")
+	_, err = m.call("forget")
+	require.ErrorContains(t, err, "wrong arguments")
+}
+
+func TestForgetWaitsForTheUnitsInOneCall(t *testing.T) {
+	m := newMachine(t, demo)
+	m.run()
+	m.write("state/adam/demo/core/slow", "")
+
+	shown, err := m.call("forget", "demo")
+
+	require.NoError(t, err)
+	assert.Equal(t, "demo has forgotten the conversation\n", shown)
+}
+
 func TestEventThatIsSentTwiceIsShownOnce(t *testing.T) {
 	m := newMachine(t, demo)
 	m.run()

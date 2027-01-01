@@ -135,6 +135,7 @@ type bot struct {
 	calls *atomic.Int32
 	// refusals are what the model's API answers next, one request each.
 	refusals chan refusal
+	asked    asked
 	run      *exec.Cmd
 	// ended is closed when run has ended.
 	ended chan struct{}
@@ -154,7 +155,7 @@ func newBot(t *testing.T, change func(spec map[string]any)) *bot {
 	// Where no box can reach the fakes, names that lead nowhere stand for them: a start needs none.
 	at := addresses{model: "model.invalid:443", tools: "tools.invalid:443"}
 	if os.Getenv(reach.Authority) != "" {
-		at = openFakes(t, refusing(fakeModel(t), b.refusals), toolServer(t, b.calls))
+		at = openFakes(t, b.asked.of(refusing(fakeModel(t), b.refusals)), toolServer(t, b.calls))
 	}
 	text, err := os.ReadFile(example)
 	require.NoError(t, err)
@@ -296,6 +297,24 @@ func (b *bot) adam(arguments ...string) string {
 	output, err := b.command(ctx, arguments...).CombinedOutput()
 	require.NoError(b.t, err, "adam %s: %s", strings.Join(arguments, " "), output)
 	return string(output)
+}
+
+// holding returns the files of the body's folder that hold a word.
+func (b *bot) holding(word string) []string {
+	b.t.Helper()
+	var found []string
+	err := filepath.WalkDir(b.folder(), func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() {
+			return err
+		}
+		content, err := os.ReadFile(path)
+		if bytes.Contains(content, []byte(word)) {
+			found = append(found, path)
+		}
+		return err
+	})
+	require.NoError(b.t, err)
+	return found
 }
 
 // file reads a file of the work folder. A missing one is empty.

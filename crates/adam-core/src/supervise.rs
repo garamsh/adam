@@ -189,6 +189,11 @@ impl Plugin {
         }
     }
 
+    /// What ended it so far was no fault of its own, so its next start does not wait.
+    pub fn start_at_once(&mut self) {
+        self.failures = 0;
+    }
+
     /// Ends the present start: the plugin broke the contract, or one of its sockets closed.
     pub fn end(&mut self) -> Option<Do> {
         let (instance, ran_since_ns) = match &self.state {

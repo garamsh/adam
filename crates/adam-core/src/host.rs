@@ -4,7 +4,9 @@
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
 
-use adam_contract::body::v1alpha1::{CancelRequest, Event, HaltState, SayRequest, Status};
+use adam_contract::body::v1alpha1::{
+    CancelRequest, Event, ForgetRequest, HaltState, SayRequest, Status,
+};
 use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -54,6 +56,12 @@ pub enum Call {
     Cancel {
         request: CancelRequest,
         answer: Answer<u64>,
+    },
+    /// Forgets the conversation of a brain. Answered with the units that have yet to delete what they
+    /// kept of it.
+    Forget {
+        request: ForgetRequest,
+        answer: Answer<Vec<String>>,
     },
     /// Ends the halt of this number and those before it. Answered with the halt state after it.
     Resume {

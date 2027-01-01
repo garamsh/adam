@@ -442,6 +442,10 @@ func (s *Session) look(message *pluginv1alpha1.CoreToPlugin) (*Event, *pluginv1a
 		s.receiver.Cancelled(m.CancelSending.GetRepeatKey(), m.CancelSending.GetSending())
 	case *pluginv1alpha1.CoreToPlugin_ForgetActions:
 		s.receiver.Forget(m.ForgetActions.GetRepeatKeys()...)
+	case *pluginv1alpha1.CoreToPlugin_EraseActions:
+		s.noteSaid()
+		s.readyAfter(s.receiver.Erase(m.EraseActions.GetKeyPrefix()), &Event{Message: message})
+		return nil, nil, nil
 	case *pluginv1alpha1.CoreToPlugin_UnitRegistered:
 		if err := s.onRegistered(m.UnitRegistered); err != nil {
 			return nil, nil, err

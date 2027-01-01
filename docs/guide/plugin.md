@@ -86,6 +86,7 @@ adam stop dice
 | a halt or a release | stops what the kind says, within 3 s, and answers `HaltDone` |
 | "what became of this?" | says what it knows, and "unknown" of what it does not |
 | "forget these" | lets go of their ends |
+| "erase these" | ends what runs under keys that begin so, deletes all that it kept of them, and answers `ActionsErased` |
 
 - **Nothing slow in the loop that calls `Next`.** The core takes a plugin that does not answer for 8 s as hung, ends it and starts it again. Slow work goes into a goroutine that a cancel and a halt can stop, as in [`internal/tools`](../../internal/tools).
 - **Say where it acts.** `reach` is "in the box" for this one, whose folder the spec put there. A plugin whose actions reach another machine or the world says "elsewhere".

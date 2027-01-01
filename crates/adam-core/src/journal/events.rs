@@ -34,7 +34,7 @@ fn seconds(time: SystemTime) -> i64 {
 }
 
 /// Returns once every event that was committed in `folder` is on the disk.
-fn sync(path: &Path) -> Result<(), JournalError> {
+pub(super) fn sync(path: &Path) -> Result<(), JournalError> {
     let mut log = path.as_os_str().to_owned();
     log.push("-wal");
     // What is not in the log any more was on the disk before the log let go of it.
@@ -54,10 +54,10 @@ pub(super) struct Log {
     lost: bool,
 }
 
-struct Open {
-    db: Connection,
+pub(super) struct Open {
+    pub(super) db: Connection,
     count: u64,
-    bytes: u64,
+    pub(super) bytes: u64,
 }
 
 impl Open {
@@ -68,6 +68,7 @@ impl Open {
         // Who hands an event out waits for it first: [`sync`].
         db.pragma_update(None, "synchronous", "NORMAL")?;
         db.pragma_update(None, "fullfsync", true)?;
+        db.pragma_update(None, "secure_delete", "FAST")?;
         db.execute_batch(SCHEMA)?;
         let (count, bytes) = db.query_row(
             "SELECT count(*), coalesce(sum(length(content)), 0) FROM event",
@@ -95,7 +96,7 @@ impl Log {
         log
     }
 
-    fn opened(&mut self) -> Result<&mut Open, JournalError> {
+    pub(super) fn opened(&mut self) -> Result<&mut Open, JournalError> {
         let open = match self.open.take() {
             Some(open) => open,
             None => Open::new(&self.folder)?,
@@ -158,7 +159,7 @@ fn newest(db: &Connection) -> Result<u64, JournalError> {
 }
 
 /// The name of the field of `data` that is set.
-fn name_of(data: &Data) -> &'static str {
+pub(super) fn name_of(data: &Data) -> &'static str {
     match data {
         Data::Input(_) => "input",
         Data::Said(_) => "said",
@@ -173,6 +174,8 @@ fn name_of(data: &Data) -> &'static str {
         Data::Halt(_) => "halt",
         Data::Spec(_) => "spec",
         Data::Stream(_) => "stream",
+        Data::Erased(_) => "erased",
+        Data::Forgotten(_) => "forgotten",
     }
 }
 

@@ -13,10 +13,11 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
   - [attach a device](#attaching-a-device) of the host's own, such as a person's microphone, speaker or camera, as devices of the [common kinds](devices.md#kinds);
   - subscribe to events from a cursor;
   - `halt` and `resume`;
+  - have a brain [forget its conversation](core.md#forgetting-a-conversation);
   - answer an [`ask`](core.md#asking-a-person);
   - read status and take a checkpoint.
 - Every caller is authenticated: by the peer identity of a socket that is in no box, or by a token or a client certificate over a network. No box can reach the contract.
-- The rights are separate: read events, `say`, answer an `ask`, configure, `resume`. Whoever has any of them may `halt` or `cancel`. Attaching a device, taking a checkpoint and changing the spec need the right to configure. **The right to configure is the right to use every key the launcher holds**: whoever has it can bind a secret to a host of their own, or start a program of their own as the brain. So it is given only to whom those keys could be given.
+- The rights are separate: read events, `say`, answer an `ask`, configure, `resume`, forget. Whoever has any of them may `halt` or `cancel`. Attaching a device, taking a checkpoint and changing the spec need the right to configure. **The right to configure is the right to use every key the launcher holds**: whoever has it can bind a secret to a host of their own, or start a program of their own as the brain. So it is given only to whom those keys could be given.
 - An answer to an `ask` records who gave it.
 - A yes for a write token goes to the host, which tells [sluice](boxes.md#a-yes-for-a-write-token); it does not pass this contract.
 - garam sends work as input, and reads speech, results and the [use](boxes.md#the-key-of-a-model-api) a brain reports as events.
@@ -26,6 +27,7 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 - The spec crosses the contract as bytes, so that the core sees a field it does not know and refuses it.
 - Whoever started the body asks for its status every 5 s. The core answers from its own loop, so one that gives no answer for 15 s hangs and is started again. The status also says whether the [launcher](plugins.md#launcher) answers.
 - **`Configure` does not wait for the units.** It can return before a connection's unit is registered. A caller whose first input needs the tools calls `Say` only after `GetStatus` lists the unit as `registered`, or a unit event says so.
+- **`Forget` says which units are left.** A host may tell its person that a chat is deleted when the answer names none. Until then it calls again under the same key, which deletes nothing that was said since. The command line does this as `adam forget`.
 - MCP, A2A and ACP are adapters at this edge, never the inside.
 - The contract has one server, Adam's core. This is an exception to the rule of two production implementations. In its place v0.1.0 has two independent production callers (the command line and garam), a fake server that passes the conformance suite, and a suite that is black-box. MICA's Computer contract has the same exception.
 

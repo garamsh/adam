@@ -99,6 +99,7 @@ func BoxesSocketPath(folder string) string {
 var (
 	pluginName   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 	instanceName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	keyPrefix    = regexp.MustCompile(`^[a-z0-9]{12}-$`)
 	repeatKey    = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
 	secretName   = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
 )
