@@ -168,7 +168,8 @@ The brain reads the file, makes the new content, and sends a write to `files` th
 | Failure | What the brain does |
 |---|---|
 | The model's API: no connection, time-out, 408, 409, 429, 5xx | asks again after the time the API names; else 0.5 s, doubled up to 60 s, with a random part. The provider's word on whether to retry wins |
-| The same for 10 tries | reports "waiting for the model" and tries every 5 minutes. The task is not lost |
+| The same for a minute after the first failure | says once for the whole wait that it waits for the model, with [the cause](#why-there-is-no-answer) of the newest failure, and goes on asking. Its next report that it works says that the wait is over |
+| The same for 10 tries | tries every 5 minutes. The task is not lost |
 | A stream that breaks off, or is silent for 5 minutes | throws the part away and asks again |
 | A stream that cannot be read, or a reason for the end of an answer that is not known | asks again, and after the third stops the task |
 | An answer with no text and no call | is not kept, since a provider takes no request with it, and the model is told. Three in a row stop the task |
@@ -190,6 +191,19 @@ The brain reads the file, makes the new content, and sends a write to `files` th
 **When it fails.** A limit of the spec ends every kind of repeating.
 
 **Test.** A fake API gives each row of the table, and the test checks the times between tries by the body's clock, the number of requests, and that the cut answer caused no action.
+
+### Why there is no answer
+
+The report of a stop says it in words, and beside them as a value (`Say.cause`), so that a host need not read the words. The brain takes the value from the status, the type and the code of the API's answer, never from what the API says in words. What an API tells in words only is "another".
+
+| Cause | The API's answer |
+|---|---|
+| the key was refused | 401, 403, or an error of the type for a refused key or a missing right |
+| the balance is empty | 402, or an error of the type for billing |
+| a limit of use was met | 429, or a code that names a spending limit |
+| another | everything else, and a stop that is not the API's: a limit of the spec, a `cancel`, a `halt`, a refusal of the model |
+
+A wait for the model that a 429 causes has the cause of a limit of use, and one that a 5xx or a broken connection causes has "another". To a `text` device of minor 0, which does not know the field, the brain sends the words alone.
 
 ## Choosing tools
 

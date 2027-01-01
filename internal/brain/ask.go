@@ -106,7 +106,7 @@ func (s *service) rejected(ctx context.Context, failure *Failure) error {
 		// The request never got to the model's API.
 		reason, stuck = failure.Reason, failure.Reason
 	}
-	if err := s.write(ctx, &record{Stop: &stopEntry{Reason: reason, Report: true, Stuck: stuck}}, nil, nil); err != nil {
+	if err := s.write(ctx, &record{Stop: &stopEntry{Reason: reason, Report: true, Stuck: stuck, Cause: failure.Cause}}, nil, nil); err != nil {
 		return err
 	}
 	if stuck == "" {
@@ -121,6 +121,7 @@ func (s *service) rejected(ctx context.Context, failure *Failure) error {
 func (s *service) call(ctx context.Context, request Request) (Answer, bool, error) {
 	delay := firstRetry
 	unreadable := 0
+	var failedSince int64
 	for tries := 1; ; tries++ {
 		if s.spentOut() != "" {
 			return Answer{}, false, nil
@@ -147,6 +148,9 @@ func (s *service) call(ctx context.Context, request Request) (Answer, bool, erro
 		default:
 			return Answer{}, false, err
 		}
+		if tries == 1 {
+			failedSince = s.clock.NowNs()
+		}
 		wait := failure.RetryAfter
 		if wait == 0 {
 			// The random part takes up to half away, so that many brains do not ask at once.
@@ -154,19 +158,36 @@ func (s *service) call(ctx context.Context, request Request) (Answer, bool, erro
 		}
 		delay = min(2*delay, longestRetry)
 		if tries >= patientTries {
-			if err := s.report(corev1.BrainActivity_BRAIN_ACTIVITY_WAITING_FOR_MODEL, "waiting for the model: "+failure.Reason); err != nil {
-				return Answer{}, false, err
-			}
 			wait = patientRetry
 		}
 		if left, limited := s.timeLeft(); limited {
 			wait = min(wait, left)
 		}
-		stopped, err := s.pause(ctx, wait)
+		stopped, err := s.waitForModel(ctx, wait, failedSince, failure)
 		if err != nil || stopped {
 			return Answer{}, false, err
 		}
 	}
+}
+
+// waitForModel waits before the next try. Once the model's API has failed for quietWait, it tells the
+// host, which is once for all tries until an answer. It returns true when a cancel or a halt came.
+func (s *service) waitForModel(ctx context.Context, wait time.Duration, failedSince int64, failure *Failure) (bool, error) {
+	quiet := s.until(failedSince + quietWait.Nanoseconds())
+	if quiet >= wait {
+		return s.pause(ctx, wait)
+	}
+	if stopped, err := s.pause(ctx, quiet); err != nil || stopped {
+		return stopped, err
+	}
+	if err := s.tell(&pluginv1.BrainReport{
+		Activity: corev1.BrainActivity_BRAIN_ACTIVITY_WAITING_FOR_MODEL,
+		Message:  "waiting for the model: " + failure.Reason,
+		Cause:    failure.Cause.contract(),
+	}); err != nil {
+		return false, err
+	}
+	return s.pause(ctx, wait-quiet)
 }
 
 func (s *service) costOf(u Usage) uint64 {

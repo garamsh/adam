@@ -334,8 +334,7 @@ async fn a_body_with_an_open_action_is_idle_only_after_the_action_ends() {
     let mut run = start(&routed(0, Reach::InBox)).await;
     run.brain_says(plugin_to_core::Message::BrainReport(BrainReport {
         activity: BrainActivity::Idle.into(),
-        message: String::new(),
-        no_work: false,
+        ..BrainReport::default()
     }))
     .await;
     let key = run.sent("one").await;
@@ -353,8 +352,8 @@ async fn a_stuck_brain_keeps_the_body_from_idle_only_while_it_has_work() {
     for (number, no_work) in [("one", false), ("two", true)] {
         run.brain_says(plugin_to_core::Message::BrainReport(BrainReport {
             activity: BrainActivity::Stuck.into(),
-            message: String::new(),
             no_work,
+            ..BrainReport::default()
         }))
         .await;
         // The action's answer comes after the core has taken the report in.

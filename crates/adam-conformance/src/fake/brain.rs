@@ -26,7 +26,7 @@ use adam_contract::plugin::v1alpha1::{
     StartInfo, StatePart, StateRefusal, StateWrite, action_state, core_to_plugin, input,
     late_answer, plugin_to_core, state_refused, state_stored, state_write,
 };
-use adam_contract::text::v1alpha1::{Purpose, Say};
+use adam_contract::text::v1alpha1::{Cause, Purpose, Say};
 use adam_contract::tools::v1alpha1::{Call, CallEnd, part::What};
 use adam_sdk::session::{Event, Outbox, Session, SessionError};
 use adam_sdk::start::Key;
@@ -47,6 +47,7 @@ pub const FAULTS: &[&str] = &[
     "acts-first",
     "gives-up",
     "goes-elsewhere",
+    "hides-the-cause",
     "ignores-stop",
     "new-keys",
     "prints-key",
@@ -76,6 +77,9 @@ struct Task {
     /// One for each line that is over.
     #[prost(string, repeated, tag = "3")]
     results: Vec<String>,
+    /// Why there is no answer, or 0. It then has no lines.
+    #[prost(enumeration = "Cause", tag = "4")]
+    cause: i32,
 }
 
 /// A record of the log.
@@ -366,20 +370,24 @@ impl Brain<'_> {
         let (note, keys) = match input.what {
             Some(input::What::Said(said)) => {
                 let text = said.heard.map(|heard| heard.text).unwrap_or_default();
-                let lines = match &self.model {
-                    Some(model) => {
-                        let scripts = model.scripts(&text, self.faults).await?;
-                        scripts
-                            .iter()
-                            .map(|script| format!("run {script}"))
-                            .collect()
-                    }
-                    None => text.lines().map(str::to_owned).collect(),
+                let (lines, cause) = match &self.model {
+                    Some(model) => match model.scripts(&text, self.faults).await? {
+                        Ok(scripts) => {
+                            let lines = scripts.iter().map(|script| format!("run {script}"));
+                            (lines.collect(), Cause::Unspecified)
+                        }
+                        Err(cause) => (Vec::new(), cause),
+                    },
+                    None => (
+                        text.lines().map(str::to_owned).collect(),
+                        Cause::Unspecified,
+                    ),
                 };
                 let task = Task {
                     input: number,
                     lines,
                     results: Vec::new(),
+                    cause: cause.into(),
                 };
                 (Noted::Heard(task), Vec::new())
             }
@@ -570,8 +578,7 @@ impl Brain<'_> {
         self.out
             .send(plugin_to_core::Message::BrainReport(BrainReport {
                 activity: activity.into(),
-                message: String::new(),
-                no_work: false,
+                ..BrainReport::default()
             }))
             .await
     }
@@ -682,14 +689,23 @@ impl Brain<'_> {
     }
 }
 
-/// The text at the end of a task: what came of each line.
+/// The text at the end of a task: what came of each line, or why the model's API gave no answer.
 fn report_of(task: &Task) -> Say {
+    if task.cause() != Cause::Unspecified {
+        return Say {
+            text: "the model's API did not take the request".to_owned(),
+            purpose: Purpose::Report.into(),
+            answers: vec![task.input],
+            cause: task.cause,
+        };
+    }
     Say {
         text: format!("done\n{}", task.results.join("\n"))
             .trim_end()
             .to_owned(),
         purpose: Purpose::Answer.into(),
         answers: vec![task.input],
+        ..Say::default()
     }
 }
 

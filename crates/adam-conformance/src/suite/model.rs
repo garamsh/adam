@@ -40,6 +40,14 @@ pub enum Trouble {
     ServerError,
     /// The status 529.
     Overloaded,
+    /// The status 401.
+    KeyRefused,
+    /// The status 402.
+    BalanceEmpty,
+    /// The status 429 with the code of a spending limit, which asking again does not end.
+    SpendLimit,
+    /// The status 404, which says nothing of the account.
+    Rejected,
     /// The answer is longer than the request allows: it stops at `max_tokens`, with a call in it.
     CutOff,
 }
@@ -212,7 +220,12 @@ fn respond(status: u16, kind: &str, headers: &str, body: &str) -> String {
 }
 
 fn error(status: u16, kind: &str, headers: &str) -> String {
-    let body = json!({"type": "error", "error": {"type": kind, "message": "made up"}});
+    let error = json!({"type": kind, "message": "made up"});
+    respond_error(status, headers, &error)
+}
+
+fn respond_error(status: u16, headers: &str, error: &Value) -> String {
+    let body = json!({"type": "error", "error": error});
     respond(status, "application/json", headers, &body.to_string())
 }
 
@@ -283,6 +296,15 @@ fn answer(request: &Value, trouble: Option<Trouble>) -> String {
         }
         Some(Trouble::ServerError) => return error(500, "api_error", ""),
         Some(Trouble::Overloaded) => return error(529, "overloaded_error", ""),
+        Some(Trouble::KeyRefused) => return error(401, "authentication_error", ""),
+        Some(Trouble::BalanceEmpty) => return error(402, "billing_error", ""),
+        Some(Trouble::Rejected) => return error(404, "not_found_error", ""),
+        Some(Trouble::SpendLimit) => {
+            let details = json!({"error_code": "enforced_spend_limit_reached"});
+            let error =
+                json!({"type": "rate_limit_error", "message": "made up", "details": details});
+            return respond_error(429, "", &error);
+        }
         _ => {}
     }
     let turn = request["messages"].as_array().map_or(0, Vec::len);

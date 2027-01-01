@@ -5,6 +5,7 @@ use std::io;
 use std::sync::Arc;
 
 use adam_contract::plugin::v1alpha1::StartInfo;
+use adam_contract::text::v1alpha1::Cause;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
@@ -48,8 +49,12 @@ impl Model {
         })
     }
 
-    /// The scripts that the model wants run for this text.
-    pub async fn scripts(&self, text: &str, faults: &Faults) -> Result<Vec<String>, FakeError> {
+    /// The scripts that the model wants run for this text, or why its API gives no answer.
+    pub async fn scripts(
+        &self,
+        text: &str,
+        faults: &Faults,
+    ) -> Result<Result<Vec<String>, Cause>, FakeError> {
         if faults.has("goes-elsewhere") {
             let mut socket = UnixStream::connect(&self.door).await?;
             tunnel(&mut socket, "elsewhere.invalid:443").await?;
@@ -78,22 +83,26 @@ impl Model {
         );
         for _ in 0..TRIES {
             let answer = self.send(host, request.as_bytes()).await?;
+            if let Some(cause) = refusal(&answer) {
+                let told = !faults.has("hides-the-cause");
+                return Ok(Err(if told { cause } else { Cause::Other }));
+            }
             match read(&answer, faults) {
-                Some(scripts) => return Ok(scripts),
+                Some(scripts) => return Ok(Ok(scripts)),
                 None if faults.has("gives-up") => break,
                 None => tokio::time::sleep(super::brain::AGAIN).await,
             }
         }
-        Ok(Vec::new())
+        Ok(Ok(Vec::new()))
     }
 
-    /// Sends the request over TLS through a tunnel of the gateway, and returns the answer. When the
-    /// gateway refuses the tunnel, its refusal is the answer.
+    /// Sends the request over TLS through a tunnel of the gateway, and returns the answer. It is empty
+    /// when the gateway refuses the tunnel.
     async fn send(&self, host: &str, request: &[u8]) -> Result<String, FakeError> {
         let mut socket = UnixStream::connect(&self.door).await?;
-        let refusal = tunnel(&mut socket, host).await?;
-        if !refusal.starts_with("HTTP/1.1 200 ") {
-            return Ok(refusal);
+        let opened = tunnel(&mut socket, host).await?;
+        if !opened.starts_with("HTTP/1.1 200 ") {
+            return Ok(String::new());
         }
         let mut roots = RootCertStore::empty();
         let authorities = std::env::var_os("SSL_CERT_FILE")
@@ -131,6 +140,24 @@ async fn tunnel(socket: &mut UnixStream, host: &str) -> io::Result<String> {
         }
     }
     Ok(String::from_utf8_lossy(&head).into_owned())
+}
+
+/// Why the API does not take a request that asking again does not help.
+fn refusal(answer: &str) -> Option<Cause> {
+    let (head, body) = answer.split_once("\r\n\r\n")?;
+    let status: u16 = head.split(' ').nth(1)?.parse().ok()?;
+    let body: Value = serde_json::from_str(body).unwrap_or_default();
+    let code = body["error"]["details"]["error_code"].as_str();
+    match status {
+        401 | 403 => Some(Cause::KeyRefused),
+        402 => Some(Cause::BalanceEmpty),
+        _ if code.is_some_and(|code| code.ends_with("spend_limit_reached")) => {
+            Some(Cause::UsageLimit)
+        }
+        408 | 409 | 429 => None,
+        400..=499 => Some(Cause::Other),
+        _ => None,
+    }
 }
 
 /// The scripts of a whole answer. `None`: ask again.

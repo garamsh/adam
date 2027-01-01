@@ -1,7 +1,8 @@
 //! The suite of a brain. The suite plays the core and keeps the brain's state over its restarts.
 //!
 //! The brain under test does each line of a text it hears as a step: `run <script>` is a `start` on the
-//! device of the kind `command`. What the brain says as `text` is taken and not looked at.
+//! device of the kind `command`. What the brain says as `text` is taken, and only what a report says
+//! beside its words is looked at.
 //!
 //! A brain that asks a model gets a [fake one](super::model) that does so, at the URL that stands for
 //! `{model}` in one of its settings. Its box has one way to a network, the endpoint `gateway`, which
@@ -26,7 +27,7 @@ use adam_contract::plugin::v1alpha1::{
     halt_to_plugin, input::What, late_answer, plugin_to_core::Message as ToCore, state_refused,
     state_stored, state_write,
 };
-use adam_contract::text::v1alpha1::Heard;
+use adam_contract::text::v1alpha1::{Cause, Heard, Purpose, Say};
 use prost::Message;
 use tokio::time::Instant;
 
@@ -113,6 +114,11 @@ pub fn checks() -> Vec<Check> {
             |s| asks_again(s, &[Trouble::CutOff]),
         )
         .for_a_model(),
+        Check::new(
+            "a text that the model's API refuses is reported with the cause",
+            says_why,
+        )
+        .for_a_model(),
     ]
 }
 
@@ -126,6 +132,7 @@ struct Core {
     /// The keys of the commands that it sent, and of its texts.
     commands: BTreeSet<String>,
     texts: BTreeSet<String>,
+    said: Vec<Say>,
     epoch: u64,
     halted: bool,
     snapshot: Option<(u64, Vec<u8>)>,
@@ -167,6 +174,7 @@ impl Core {
             text_kind,
             commands: BTreeSet::new(),
             texts: BTreeSet::new(),
+            said: Vec::new(),
             epoch: 1,
             halted: false,
             snapshot: None,
@@ -296,6 +304,8 @@ impl Core {
             match message.message {
                 Some(ToCore::SendAction(send)) if device_of(&send)? == TEXT => {
                     self.ends(&send.repeat_key, done());
+                    let content = ActionContent::decode(send.content)?;
+                    self.said.push(Say::decode(content.arguments)?);
                     self.texts.insert(send.repeat_key);
                 }
                 Some(ToCore::SendAction(send)) => {
@@ -462,6 +472,19 @@ impl Core {
             .await?;
         }
         Ok(())
+    }
+
+    /// Waits for the text that names this input.
+    async fn answer_to(&mut self, input: u64) -> Result<Say, Failure> {
+        loop {
+            if let Some(say) = self.said.iter().find(|say| say.answers.contains(&input)) {
+                return Ok(say.clone());
+            }
+            self.until("a text that answers the input", |message| {
+                matches!(message, ToCore::StateWrite(_) | ToCore::BrainReport(_)).then_some(())
+            })
+            .await?;
+        }
     }
 
     async fn holds(&mut self, input: u64) -> Outcome {
@@ -903,4 +926,27 @@ async fn asks_again(subject: Subject, troubles: &[Trouble]) -> Outcome {
         core.model.requests() > u32::try_from(troubles.len()).unwrap_or(u32::MAX),
         format!("the model was asked {} times", core.model.requests()),
     )
+}
+
+async fn says_why(subject: Subject) -> Outcome {
+    let mut core = Core::new(subject).await?;
+    for (trouble, cause) in [
+        (Trouble::KeyRefused, Cause::KeyRefused),
+        (Trouble::BalanceEmpty, Cause::BalanceEmpty),
+        (Trouble::SpendLimit, Cause::UsageLimit),
+        (Trouble::Rejected, Cause::Other),
+    ] {
+        core.model.trouble(&[trouble]);
+        let input = core.say("run one");
+        let report = core.answer_to(input).await?;
+        ensure(
+            report.purpose() == Purpose::Report && report.cause() == cause,
+            format!(
+                "after {trouble:?} it said a {:?} with {:?}",
+                report.purpose(),
+                report.cause()
+            ),
+        )?;
+    }
+    Ok(())
 }

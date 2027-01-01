@@ -21,6 +21,7 @@ import (
 	"github.com/garamsh/adam/internal/brain/anthropic"
 	corev1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
 	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	textv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1alpha1"
 )
 
 // apiKey is not a key of anything.
@@ -256,6 +257,98 @@ func TestServiceRunWaitsForTheModelAfterTenTries(t *testing.T) {
 	assert.Equal(t, []string{"ok"}, w.texts())
 }
 
+// waiting are the reports that the model's API takes no requests, and the activities after the first.
+func waiting(w *world) (said []*pluginv1.BrainReport, after []corev1.BrainActivity) {
+	for _, report := range w.reports {
+		if report.GetActivity() == corev1.BrainActivity_BRAIN_ACTIVITY_WAITING_FOR_MODEL {
+			said = append(said, report)
+		} else if len(said) > 0 {
+			after = append(after, report.GetActivity())
+		}
+	}
+	return said, after
+}
+
+func TestServiceRunSaysOnceThatTheModelTakesNoRequests(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		responses []response
+		cause     textv1.Cause
+	}{
+		"429 for eight tries":            {repeat(status(429, "rate_limit_error"), 8), textv1.Cause_CAUSE_USAGE_LIMIT},
+		"429 for twelve tries":           {repeat(status(429, "rate_limit_error"), 12), textv1.Cause_CAUSE_USAGE_LIMIT},
+		"529 for twelve tries":           {repeat(status(529, "overloaded_error"), 12), textv1.Cause_CAUSE_OTHER},
+		"one 429 that names a long time": {repeat(status(429, "rate_limit_error", "retry-after", "3600"), 1), textv1.Cause_CAUSE_USAGE_LIMIT},
+		"529, and 429 in the same wait":  {append(repeat(status(529, "overloaded_error"), 10), repeat(status(429, "rate_limit_error"), 2)...), textv1.Cause_CAUSE_OTHER},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			a := newAPI(t, w, append(test.responses, says("ok"))...)
+			w.say("hello")
+			w.run(a.provider(), settings(), w.saidTimes(1))
+
+			said, after := waiting(w)
+			require.Len(t, said, 1)
+			assert.Equal(t, test.cause, said[0].GetCause())
+			assert.NotContains(t, said[0].GetMessage(), apiKey)
+			assert.Equal(t, []corev1.BrainActivity{corev1.BrainActivity_BRAIN_ACTIVITY_WORKING, corev1.BrainActivity_BRAIN_ACTIVITY_IDLE}, after)
+			assert.Equal(t, []string{"ok"}, w.texts())
+		})
+	}
+}
+
+func TestServiceRunSaysAMinuteAfterTheFirstFailureThatTheModelTakesNoRequests(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	a := newAPI(t, w, status(429, "rate_limit_error", "retry-after", "3600"), says("ok"))
+	w.say("hello")
+	told := func() bool { said, _ := waiting(w); return len(said) == 1 }
+	w.run(a.provider(), settings(), told)
+
+	assert.Equal(t, time.Minute, time.Duration(w.now-a.at[0]))
+}
+
+func TestServiceRunSaysNothingOfAShortWait(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	a := newAPI(t, w, append(repeat(status(429, "rate_limit_error"), 6), says("ok"))...)
+	w.say("hello")
+	w.run(a.provider(), settings(), w.saidTimes(1))
+
+	said, _ := waiting(w)
+	assert.Empty(t, said)
+}
+
+// An older device refuses an action with a field that it does not know.
+func TestServiceRunKeepsTheCauseFromADeviceThatDoesNotKnowIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.devices[2].Kind.Minor = 0
+	a := newAPI(t, w, status(401, "authentication_error"))
+	w.say("hello")
+	w.run(a.provider(), settings(), w.saidTimes(1))
+
+	assert.Equal(t, textv1.Purpose_PURPOSE_REPORT, w.said[0].purpose)
+	assert.Equal(t, textv1.Cause_CAUSE_UNSPECIFIED, w.said[0].cause)
+}
+
+func TestServiceRunKeepsTheCauseOverARestart(t *testing.T) {
+	t.Parallel()
+	for killAt := 1; killAt <= 5; killAt++ {
+		for _, after := range []bool{false, true} {
+			w := newWorld(t)
+			w.killAt, w.killAfter = killAt, after
+			a := newAPI(t, w, status(402, "billing_error"))
+			w.say("hello")
+			w.run(a.provider(), settings(), w.saidTimes(1))
+
+			require.GreaterOrEqual(t, w.writes, killAt, "the brain was not killed")
+			assert.Equal(t, textv1.Cause_CAUSE_BALANCE_EMPTY, w.said[0].cause)
+		}
+	}
+}
+
 func lastReport(w *world) *pluginv1.BrainReport { return w.reports[len(w.reports)-1] }
 
 func activities(w *world) []corev1.BrainActivity {
@@ -272,13 +365,15 @@ func TestServiceRunStopsTheTaskWithoutAskingAgain(t *testing.T) {
 		response response
 		told     string
 		stuck    bool
+		cause    textv1.Cause
 	}{
-		"401":                        {status(401, "authentication_error"), "the key was refused (status 401)", true},
-		"403":                        {status(403, "permission_error"), "the key was refused (status 403)", true},
-		"a spending limit":           {status(429, "spend"), "status 429 rate_limit_error", false},
-		"another 4xx":                {status(404, "not_found_error"), "status 404 not_found_error", false},
-		"a 500 not to be repeated":   {status(500, "api_error", "x-should-retry", "false"), "status 500 api_error", false},
-		"a 400 that is not too long": {status(400, "invalid_request_error"), "status 400 invalid_request_error", false},
+		"401":                        {status(401, "authentication_error"), "the key was refused (status 401)", true, textv1.Cause_CAUSE_KEY_REFUSED},
+		"403":                        {status(403, "permission_error"), "the key was refused (status 403)", true, textv1.Cause_CAUSE_KEY_REFUSED},
+		"402":                        {status(402, "billing_error"), "status 402 billing_error", false, textv1.Cause_CAUSE_BALANCE_EMPTY},
+		"a spending limit":           {status(429, "spend"), "status 429 rate_limit_error", false, textv1.Cause_CAUSE_USAGE_LIMIT},
+		"another 4xx":                {status(404, "not_found_error"), "status 404 not_found_error", false, textv1.Cause_CAUSE_OTHER},
+		"a 500 not to be repeated":   {status(500, "api_error", "x-should-retry", "false"), "status 500 api_error", false, textv1.Cause_CAUSE_OTHER},
+		"a 400 that is not too long": {status(400, "invalid_request_error"), "status 400 invalid_request_error", false, textv1.Cause_CAUSE_OTHER},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -289,6 +384,8 @@ func TestServiceRunStopsTheTaskWithoutAskingAgain(t *testing.T) {
 
 			assert.Len(t, a.at, 1)
 			assert.Contains(t, w.said[0].text, test.told)
+			assert.Equal(t, test.cause, w.said[0].cause)
+			assert.Equal(t, []uint64{1}, w.said[0].answers)
 			assert.Equal(t, test.stuck, slices.Contains(activities(w), corev1.BrainActivity_BRAIN_ACTIVITY_STUCK))
 		})
 	}

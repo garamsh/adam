@@ -20,6 +20,7 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 - An answer to an `ask` records who gave it.
 - A yes for a write token goes to the host, which tells [sluice](boxes.md#a-yes-for-a-write-token); it does not pass this contract.
 - garam sends work as input, and reads speech, results and the [use](boxes.md#the-key-of-a-model-api) a brain reports as events.
+- **Why an input got no answer is a value too.** The report that names the input has it, and so has the event that a brain waits for its model's API. The LLM brain [sets it](brain.md#why-there-is-no-answer). A host that does not know a value, or finds none, shows the words.
 - Every call can be sent again without harm, so a caller that got no answer sends it again. That is why `resume` names the [halt](core.md#stop) it ends, and why a changed spec can name the revision it replaces.
 - A changed spec starts again only what it changed. Where only the brain of a connection is another one, the connection is [handed over](plugins.md#seats) and goes on.
 - The spec crosses the contract as bytes, so that the core sees a field it does not know and refuses it.

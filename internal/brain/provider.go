@@ -109,10 +109,26 @@ const (
 	FailureBlocked
 )
 
+// Cause is why the model's API gives no answer, as far as the API tells it in a status, a type or a
+// code. What it says in words is not a cause.
+type Cause int
+
+const (
+	// CauseOther is what the API does not tell apart.
+	CauseOther Cause = iota
+	// CauseKey is a key that the API refused.
+	CauseKey
+	// CauseBalance is an account that has to be paid for first.
+	CauseBalance
+	// CauseLimit is a limit of use that was met.
+	CauseLimit
+)
+
 // Failure is a failed call of a model's API. Its text is written and reported, so it holds no key and
 // nothing that the provider said about one.
 type Failure struct {
-	Kind FailureKind
+	Kind  FailureKind
+	Cause Cause
 	// RetryAfter is the time the API named. Zero: it named none.
 	RetryAfter time.Duration
 	Reason     string

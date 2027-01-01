@@ -173,7 +173,7 @@ func (p *provider) failure(ctx context.Context, err error, request brain.Request
 		return &brain.Failure{Kind: brain.FailureRetry, Reason: "the API cannot be reached"}
 	}
 	status, errorType := apiErr.StatusCode, string(apiErr.Type())
-	failure := &brain.Failure{Kind: brain.FailureRejected, Reason: fmt.Sprintf("status %d %s", status, errorType)}
+	failure := &brain.Failure{Kind: brain.FailureRejected, Cause: causeOf(apiErr), Reason: fmt.Sprintf("status %d %s", status, errorType)}
 	var header http.Header
 	if apiErr.Response != nil {
 		header = apiErr.Response.Header
@@ -184,7 +184,7 @@ func (p *provider) failure(ctx context.Context, err error, request brain.Request
 	if status < http.StatusBadRequest {
 		retry = errorType == "overloaded_error" || errorType == "api_error" || errorType == "rate_limit_error" || errorType == "timeout_error"
 	}
-	if strings.HasSuffix(string(apiErr.ErrorCode()), "spend_limit_reached") {
+	if spendLimitReached(apiErr) {
 		retry = false
 	}
 	// The provider's word on whether to retry wins.
@@ -205,6 +205,24 @@ func (p *provider) failure(ctx context.Context, err error, request brain.Request
 		failure.Kind = brain.FailureTooLong
 	}
 	return failure
+}
+
+// causeOf is what the status, the type and the code of an error tell apart. Its words are not read.
+func causeOf(err *sdk.Error) brain.Cause {
+	switch {
+	case err.StatusCode == http.StatusUnauthorized, err.StatusCode == http.StatusForbidden,
+		err.Type() == sdk.ErrorTypeAuthenticationError, err.Type() == sdk.ErrorTypePermissionError:
+		return brain.CauseKey
+	case err.StatusCode == http.StatusPaymentRequired, err.Type() == sdk.ErrorTypeBillingError:
+		return brain.CauseBalance
+	case err.StatusCode == http.StatusTooManyRequests, err.Type() == sdk.ErrorTypeRateLimitError, spendLimitReached(err):
+		return brain.CauseLimit
+	}
+	return brain.CauseOther
+}
+
+func spendLimitReached(err *sdk.Error) bool {
+	return strings.HasSuffix(string(err.ErrorCode()), "spend_limit_reached")
 }
 
 // tooLong counts the tokens of a request that was refused. The words of an error are not matched.

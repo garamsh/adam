@@ -530,6 +530,7 @@ impl Brain {
             activity: activity.into(),
             message: message.to_owned(),
             no_work: activity == BrainActivity::Stuck,
+            ..BrainReport::default()
         };
         if self.told.as_ref() == Some(&report) {
             return Ok(());
