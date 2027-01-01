@@ -25,12 +25,12 @@ Each for Linux on amd64 and arm64:
 ### Notices
 
 - Adam has no licence, and no package says one.
-- The licences of the libraries that a program links are in the package, those of sluice too. go-licenses collects them for Go and cargo-about for Rust. The build fails for a library whose licence they do not find, and for a crate with a licence that `packaging/about.toml` does not name.
+- The licences of the libraries that a program links are in the package, those of sluice too. go-licenses collects them for Go and cargo-about for Rust, which writes one file for each program in Rust, `crates-<program>.txt`. The build fails for a library whose licence they do not find, and for a crate with a licence that `packaging/about.toml` does not name.
 - The AppArmor profile, `packaging/apparmor/adam-bwrap`, is made from one of AppArmor and is under GPL-2.0, the only file of the repository that is. No program holds any of it. Its notice and the text of the licence lie beside it and are in the `.deb`.
 
 ### How it is built
 
-- `make package` builds all of it for the processor of the machine, and `make package-check` installs it on clean systems, starts each program there and takes it off again. `make test-guide` follows [the guides](../guide/run.md) with the `.deb` and with the archive. CI runs all three on each processor.
+- `make package` builds all of it for the processor of the machine, and `make package-check` installs it on clean systems, starts each program there and takes it off again. It and `make image` fail where a program that a body in a cluster starts is missing, by the list `BODY` in the `Makefile`. `make test-guide` follows [the guides](../guide/run.md) with the `.deb` and with the archive. CI runs all three on each processor.
 - Two runs of one commit on one machine pack the same bytes: every file has the time of the commit.
 - `adam version` says the tag that it was built for. The check of the packages asks each installed one.
 - A tag is `v0.1.0`, or `v0.1.0-dev.1` and `v0.1.0-rc.1` before it. The package managers sort these before the release.

@@ -284,13 +284,16 @@ package: fetch-sluice
 	CGO_ENABLED=0 go build -trimpath -ldflags '-X main.version=$(VERSION)' -o $(STAGE)/libexec/adam/ $(PACKED)
 	mv $(STAGE)/libexec/adam/adam $(STAGE)/bin/adam
 	cargo build --release --locked -p adam-core -p adam-conformance
-	cp target/release/adam-core target/sluice/sluice $(STAGE)/libexec/adam/
+	# Alone, so that no other package turns a feature on in it that its notices do not know of.
+	cargo build --release --locked -p adam-mica
+	cp target/release/adam-core target/release/adam-mica target/sluice/sluice $(STAGE)/libexec/adam/
 	cp target/release/adam-conformance $(CONFORMANCE)/
 	$(RELEASE_TOOL) go-licenses save $(PACKED) --ignore github.com/garamsh --save_path $(STAGE)/share/doc/adam/go 2>$(PACKAGES)/go-licenses.log \
 		|| { cat $(PACKAGES)/go-licenses.log >&2; exit 1; }
 	cp "$$(ls "$$(go env GOROOT)/LICENSE" /usr/share/licenses/go/LICENSE 2>/dev/null | head -n 1)" $(STAGE)/share/doc/adam/go/LICENSE
-	$(call notices,adam-core,$(STAGE)/share/doc/adam)
-	$(call notices,adam-conformance,$(CONFORMANCE))
+	$(call notices,adam-core,$(STAGE)/share/doc/adam,crates-adam-core.txt)
+	$(call notices,adam-mica,$(STAGE)/share/doc/adam,crates-adam-mica.txt)
+	$(call notices,adam-conformance,$(CONFORMANCE),crates.txt)
 	mkdir $(STAGE)/share/doc/adam/sluice
 	tar --extract --gzip --file "target/sluice/sluice-$$(go list -m -f '{{.Version}}' github.com/garamsh/sluice/egressapi)-linux-$$(go env GOARCH).tar.gz" --strip-components 1 \
 		--directory $(STAGE)/share/doc/adam/sluice --wildcards --exclude '*/sluice' '*/*'
@@ -304,9 +307,9 @@ package: fetch-sluice
 	$(call archive,adam-conformance,$(CONFORMANCE))
 	cd $(PACKAGES)/out && sha256sum -- * && test "$$(ls | wc -l)" -eq 5
 
-# $(call notices,<crate>,<folder>)
+# $(call notices,<crate>,<folder>,<name of the crates' file>)
 define notices
-	cargo about generate --locked --fail --config packaging/about.toml --manifest-path crates/$(1)/Cargo.toml --output-file $(2)/crates.txt packaging/crates.hbs
+	cargo about generate --locked --fail --config packaging/about.toml --manifest-path crates/$(1)/Cargo.toml --output-file $(2)/$(3) packaging/crates.hbs
 	cp "$$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" $(2)/rust.html
 endef
 
@@ -329,14 +332,19 @@ package-check:
 		$(call install,$(ARCHLINUX),$(DOCS); pacman -Syu --noconfirm >/dev/null && pacman -U --noconfirm /out/*.pkg.tar.zst >/dev/null,pacman -R --noconfirm adam >/dev/null); \
 	else echo "$@: Arch has no image for this processor, its package was not installed"; fi
 
+# What a body in a cluster starts (deploy/pod.yaml, and the programs that a spec names): the packages and
+# the image have to hold each.
+BODY = adam-core adam-launcher adam-wrapper adam-brain-llm adam-mica adam-tools
+
 # Each program answers when it is started wrongly. One that lacks a library, or needs a later C library, does not.
 STARTS = adam help >/dev/null; test "$$(adam version)" = "adam $(VERSION)"; \
+	for name in $(BODY); do test -x /usr/libexec/adam/$$name || { echo "$$name is not there" >&2; exit 1; }; done; \
 	for program in /usr/libexec/adam/*; do \
 		code=0; said=$$(timeout 10 $$program --no-such-flag 2>&1 </dev/null) || code=$$?; \
 		case "$$code $$said" in 0* | 12[4-7]* | *GLIBC_*) echo "$$program: $$code $$said" >&2; exit 1 ;; esac; \
 		echo "$$program starts"; done; \
 	command -v bwrap systemd-run busctl >/dev/null; \
-	test -s /usr/share/doc/adam/crates.txt; test -s /usr/share/doc/adam/sluice/NOTICE; \
+	test -s /usr/share/doc/adam/crates-adam-core.txt; test -s /usr/share/doc/adam/crates-adam-mica.txt; test -s /usr/share/doc/adam/sluice/NOTICE; \
 	if [ -e /usr/share/adam/apparmor ]; then test -s /usr/share/doc/adam/apparmor/NOTICE; test -s /usr/share/doc/adam/apparmor/GPL-2.0.txt; fi
 
 # $(call install,<image>,<command that installs>,<command that removes>)
@@ -361,7 +369,8 @@ package-apparmor:
 
 # The image for a cluster, for both processors, in one file. It holds what the archives of both in
 # $(PACKAGES)/out hold, without the command line and sluice, which a body in a cluster has no use for. Each
-# program is started once in it for this machine's processor.
+# program is started once in it for this machine's processor, as the image's user on a root that it cannot
+# write.
 IMAGE = target/image
 image: export SOURCE_DATE_EPOCH = $(shell git log -1 --format=%ct)
 image: BUILD = docker buildx build --builder adam-image --file packaging/image/Dockerfile --provenance=false --sbom=false
@@ -371,13 +380,14 @@ image:
 		mkdir -p $(IMAGE)/context/$$arch; \
 		tar --extract --gzip --file $(PACKAGES)/out/adam-$(VERSION)-linux-$$arch.tar.gz --strip-components 1 \
 			--exclude '*/bin' --exclude '*/sluice' --directory $(IMAGE)/context/$$arch; done
-	for arch in amd64 arm64; do test -x $(IMAGE)/context/$$arch/libexec/adam/adam-wrapper || exit 1; done
+	for arch in amd64 arm64; do for name in $(BODY); do test -x $(IMAGE)/context/$$arch/libexec/adam/$$name \
+		|| { echo "$$arch: $$name is not there" >&2; exit 1; }; done; done
 	docker buildx create --name adam-image --driver docker-container --driver-opt image=$(firstword $(BUILDKIT))
 	trap 'docker buildx rm adam-image' EXIT; set -e; \
 	$(BUILD) --platform linux/amd64,linux/arm64 --output type=oci,dest=$(IMAGE)/image.tar,rewrite-timestamp=true $(IMAGE)/context; \
 	$(BUILD) --tag adam-image --load $(IMAGE)/context; \
 	for program in $(IMAGE)/context/amd64/libexec/adam/*; do \
-		code=0; said=$$(timeout 20 docker run --rm --entrypoint "/usr/libexec/adam/$${program##*/}" adam-image --no-such-flag 2>&1) || code=$$?; \
+		code=0; said=$$(timeout 20 docker run --rm --read-only --entrypoint "/usr/libexec/adam/$${program##*/}" adam-image --no-such-flag 2>&1) || code=$$?; \
 		case "$$code $$said" in 0* | 12[4-7]* | *GLIBC_*) echo "$$program: $$code $$said" >&2; exit 1 ;; esac; \
 		echo "$${program##*/} starts in the image"; done
 
