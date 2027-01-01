@@ -3,6 +3,7 @@
 use std::ffi::OsStr;
 use std::ffi::OsString;
 use std::fs;
+use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -348,6 +349,29 @@ fn processes_of(pids: Vec<Pid>) -> Vec<Process> {
         .collect()
 }
 
+/// Every file in `folder` and below it.
+fn files_below(folder: &Path) -> Result<Vec<PathBuf>, Error> {
+    let mut files = Vec::new();
+    let mut folders = vec![folder.to_owned()];
+    while let Some(folder) = folders.pop() {
+        let entries = match fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(format!("{}: {error}", folder.display()).into()),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                folders.push(entry.path());
+            } else if kind.is_file() {
+                files.push(entry.path());
+            }
+        }
+    }
+    Ok(files)
+}
+
 /// The request with the input of `task`.
 fn input(task: &Task) -> contract::SayRequest {
     heard(
@@ -426,6 +450,15 @@ impl Subject for Body {
         Ok(())
     }
 
+    async fn forget(&mut self) -> Result<Vec<String>, Error> {
+        let request = contract::ForgetRequest {
+            key: "forget".to_owned(),
+            ..contract::ForgetRequest::default()
+        };
+        let response = self.client().await?.forget(request).await?;
+        Ok(response.into_inner().units_left)
+    }
+
     async fn status(&mut self) -> Result<contract::Status, Error> {
         let request = contract::GetStatusRequest {};
         let response = self.client().await?.get_status(request).await?;
@@ -484,6 +517,24 @@ impl Subject for Body {
         files.sort();
         let text = files.iter().map(|(_, file)| fs::read_to_string(file));
         text.map(Result::unwrap_or_default).collect()
+    }
+
+    fn told_of(&mut self, tasks: &[Task]) -> Result<Vec<(Task, PathBuf)>, Error> {
+        let mut told = Vec::new();
+        for file in files_below(&self.folder())? {
+            // The body goes on, so a file may be gone by now.
+            let bytes = match fs::read(&file) {
+                Ok(bytes) => bytes,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(format!("{}: {error}", file.display()).into()),
+            };
+            let holds = |text: String| bytes.windows(text.len()).any(|one| one == text.as_bytes());
+            let of_file = tasks
+                .iter()
+                .filter(|task| holds(task.lock_file()) || holds(task.edited_file()));
+            told.extend(of_file.map(|task| (task.clone(), file.clone())));
+        }
+        Ok(told)
     }
 
     fn running(&mut self, task: &Task) -> Result<bool, Error> {

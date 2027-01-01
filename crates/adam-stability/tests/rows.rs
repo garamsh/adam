@@ -128,6 +128,12 @@ async fn no_action_twice() -> Row {
 
 #[tokio::test]
 #[ignore = "needs the programs of a body; run.sh runs it"]
+async fn a_forgetting_goes_on() -> Row {
+    in_time(rows::a_forgetting_goes_on(start)).await
+}
+
+#[tokio::test]
+#[ignore = "needs the programs of a body; run.sh runs it"]
 async fn restart_at_each_write() -> Row {
     let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
     let mut missing = stage().err().map_or_else(Vec::new, |one| one.0);

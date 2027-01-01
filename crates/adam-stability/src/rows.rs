@@ -45,6 +45,10 @@ const AT_ONCE: usize = 8;
 /// How long a call to a body is waited for whose programs may stand at a stop point.
 const PATIENCE: Duration = Duration::from_secs(2);
 
+/// How long a body may take to answer that it forgot a conversation. It waits for the units that it
+/// reaches for some of this.
+const FORGETS: Duration = Duration::from_secs(15);
+
 const TARGETS: [Target; 5] = [
     Target::Brain,
     Target::Core,
@@ -318,6 +322,8 @@ enum Occasion {
     LeftCommand,
     /// The log of a plugin is too long.
     LongLog,
+    /// The conversation is forgotten after the work.
+    Forget,
 }
 
 impl At {
@@ -367,6 +373,11 @@ impl At {
 
     fn occasion(&self) -> Occasion {
         match self.point.split('.').next().unwrap_or_default() {
+            "erase" | "erase-mark" | "erase-events" | "rewrite" | "wiped" | "actions-erased" => {
+                Occasion::Forget
+            }
+            // The launcher forgets a command by a point of the same name.
+            "forget" if self.program == Program::Core => Occasion::Forget,
             "supervisor-refusal" => Occasion::Refusal,
             _ if self.is_of_a_supervisor() => Occasion::Command,
             "folder" | "folder-identity" => Occasion::MadeFolder,
@@ -557,6 +568,16 @@ impl At {
                 body.lengthen_a_log()?;
                 self.or_passed(body, STARTS, async |_| Ok(false)).await
             }
+            Occasion::Forget => {
+                if self.work(body, taken).await? {
+                    return Ok(true);
+                }
+                holds_all(body, &self.tasks())?;
+                self.or_passed(body, STARTS, async |body| {
+                    Ok(body.forget().await?.is_empty())
+                })
+                .await
+            }
         }
     }
 
@@ -619,6 +640,104 @@ async fn settle_stir<S: Subject>(body: &mut S) -> Row {
     Ok(())
 }
 
+/// Sees to it that there is something to forget: a file of the body tells of each of `tasks`.
+fn holds_all(body: &mut impl Subject, tasks: &[Task]) -> Row {
+    let told: BTreeSet<u32> = body
+        .told_of(tasks)?
+        .iter()
+        .map(|(task, _)| task.number)
+        .collect();
+    let untold = tasks.iter().find(|task| !told.contains(&task.number));
+    ensure!(
+        untold.is_none(),
+        "no file told of {untold:?} before it was forgotten"
+    );
+    Ok(())
+}
+
+/// Asks for the conversation of `tasks` to be forgotten until nothing of it is left, as a host does
+/// that got no answer, and judges the body by its files and by the conversation after it.
+async fn nothing_is_left<S: Subject>(body: &mut S, mut tasks: Vec<Task>) -> Row {
+    until(
+        body,
+        "the conversation is forgotten",
+        SETTLE,
+        async |body| {
+            let left = timeout(FORGETS, body.forget()).await;
+            Ok(matches!(left, Ok(Ok(left)) if left.is_empty()))
+        },
+    )
+    .await?;
+    let told = body.told_of(&tasks)?;
+    ensure!(
+        told.is_empty(),
+        "a file still tells of a forgotten input: {told:?}"
+    );
+
+    let before = body.requests().len();
+    let next = Task {
+        number: tasks.len() as u32 + 1,
+    };
+    body.say(&next).await?;
+    idle(body).await?;
+    let requests = body.requests();
+    let later = requests.get(before..).unwrap_or_default();
+    ensure!(
+        !later.is_empty(),
+        "the model was asked nothing after the forgetting"
+    );
+    let known = tasks
+        .iter()
+        .find(|task| later.iter().any(|one| one.contains(&task.command())));
+    ensure!(
+        known.is_none(),
+        "the next conversation knows of {known:?}, which was forgotten"
+    );
+
+    let events = body.events().await?;
+    let run = Run {
+        numbers: body.numbers(),
+        edited: body.edited(),
+        said: events.said(),
+        sent: events.sent_with_an_intent()?,
+    };
+    tasks.push(next.clone());
+    let mut failures = judge(&run, &tasks);
+    // The answers to the forgotten inputs are gone with them.
+    failures.retain(|one| !matches!(one, Failure::Answers(number, 0) if *number != next.number));
+    all_well(
+        "what the forgotten conversation did is not as it was",
+        &failures,
+    )
+}
+
+/// Kills `target` while its body forgets a conversation, a random moment after it was asked to.
+pub async fn a_forgetting_goes_on<S: Subject>(mut start: impl FnMut() -> Result<S, Error>) -> Row {
+    let mut seed = seed();
+    for target in TARGETS {
+        for _ in 0..times(1, 50) {
+            let mut body = start()?;
+            let moment = Duration::from_millis(random(&mut seed, 400));
+            let row = async {
+                let tasks: Vec<Task> = Task::all().take(3).collect();
+                give(&mut body, &tasks).await?;
+                idle(&mut body).await?;
+                holds_all(&mut body, &tasks)?;
+                let found = running_processes(&mut body, target).await?;
+                // The answer may come before the moment, and then the kill follows a forgetting.
+                let _ = timeout(moment, body.forget()).await;
+                kill(&mut body, target, &found).await?;
+                nothing_is_left(&mut body, tasks).await
+            };
+            let row = row.await;
+            explained(&mut body, row).await.map_err(|error| {
+                format!("{target:?} was killed {moment:?} after the call: {error}")
+            })?;
+        }
+    }
+    Ok(())
+}
+
 async fn stop_at<S: Subject>(mut body: S, at: &At) -> Row {
     let row = async {
         if at.armed_from_the_start().is_none() {
@@ -631,6 +750,9 @@ async fn stop_at<S: Subject>(mut body: S, at: &At) -> Row {
         );
         at.go_on(&mut body).await?;
         let tasks = at.tasks();
+        if at.occasion() == Occasion::Forget {
+            return nothing_is_left(&mut body, tasks).await;
+        }
         // An input that the body took before the stop is its own to keep.
         for task in tasks.iter().filter(|task| !taken.contains(&task.number)) {
             body.say(task).await?;
