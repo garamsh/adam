@@ -275,6 +275,7 @@ func TestServiceRunSaysOnceThatTheModelTakesNoRequests(t *testing.T) {
 		responses []response
 		cause     textv1.Cause
 	}{
+		"429 for eight tries":            {repeat(status(429, "rate_limit_error"), 8), textv1.Cause_CAUSE_USAGE_LIMIT},
 		"429 for twelve tries":           {repeat(status(429, "rate_limit_error"), 12), textv1.Cause_CAUSE_USAGE_LIMIT},
 		"529 for twelve tries":           {repeat(status(529, "overloaded_error"), 12), textv1.Cause_CAUSE_OTHER},
 		"one 429 that names a long time": {repeat(status(429, "rate_limit_error", "retry-after", "3600"), 1), textv1.Cause_CAUSE_USAGE_LIMIT},
