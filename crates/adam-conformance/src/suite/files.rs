@@ -1,8 +1,8 @@
 //! The suite of the kind `files`: the program under test is a connection that registers a device of
 //! it on the check's folder.
 
-use adam_contract::core::v1alpha1::{Device, End, EndReason, Outcome as Ended};
-use adam_contract::files::v1alpha1::{
+use adam_contract::core::v1beta1::{Device, End, EndReason, Outcome as Ended};
+use adam_contract::files::v1beta1::{
     EntryType, Failure as FilesFailure, FailureReason, List, ListEnd, Read, ReadEnd, Remove,
     RemoveEnd, Search, SearchEnd, Write, WriteEnd, write::From,
 };

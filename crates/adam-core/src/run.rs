@@ -29,13 +29,13 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use adam_contract::body::v1alpha1::{BrainState, PluginState, SpecChanged, event::Data};
+use adam_contract::body::v1beta1::{BrainState, PluginState, SpecChanged, event::Data};
 use adam_contract::kind::PackageError;
-use adam_contract::launcher::v1alpha1::{
+use adam_contract::launcher::v1beta1::{
     CoreToLauncher, EndPlugin, LauncherToCore, List, StartPlugin, core_to_launcher,
     launcher_to_core,
 };
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::plugin::v1beta1::{
     BrainReport, CoreToPlugin, Halt, HaltToPlugin, Hello, HelloRefused, Ping, PluginToCore, Role,
     Welcome, core_to_plugin, halt_to_core, halt_to_plugin, plugin_to_core,
 };

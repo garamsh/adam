@@ -12,7 +12,7 @@
 use std::io;
 use std::path::PathBuf;
 
-use adam_contract::plugin::v1alpha1::StartInfo;
+use adam_contract::plugin::v1beta1::StartInfo;
 
 use crate::api::Endpoint;
 use crate::computer::Settings;
@@ -136,7 +136,7 @@ pub(super) fn read(info: &StartInfo) -> Result<Settings, SettingsError> {
 
 #[cfg(test)]
 mod tests {
-    use adam_contract::core::v1alpha1::Secret;
+    use adam_contract::core::v1beta1::Secret;
     use prost_types::{Struct, Value, value::Kind};
 
     use super::*;
@@ -148,7 +148,7 @@ mod tests {
         });
         StartInfo {
             plugin: "mica".to_owned(),
-            endpoints: vec![adam_contract::plugin::v1alpha1::Endpoint {
+            endpoints: vec![adam_contract::plugin::v1beta1::Endpoint {
                 name: "gateway".to_owned(),
                 path: "/run/gateway.sock".to_owned(),
             }],

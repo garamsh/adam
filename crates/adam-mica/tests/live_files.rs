@@ -6,8 +6,8 @@ mod real_computer;
 
 use std::error::Error;
 
-use adam_contract::files::v1alpha1::write::From as Before;
-use adam_contract::files::v1alpha1::{FailureReason, List, Read, Remove, Search, Write};
+use adam_contract::files::v1beta1::write::From as Before;
+use adam_contract::files::v1beta1::{FailureReason, List, Read, Remove, Search, Write};
 use adam_mica::files::Error as FileError;
 use sha2::{Digest as _, Sha256};
 

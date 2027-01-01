@@ -17,10 +17,10 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	commandv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/command/v1alpha1"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	commandv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/command/v1beta1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/receive"
 )
 
@@ -48,11 +48,11 @@ type sending struct {
 	number uint32
 }
 
-func (n sending) box() *launcherv1alpha1.BoxName {
-	return &launcherv1alpha1.BoxName{RepeatKey: n.key, Sending: n.number}
+func (n sending) box() *launcherv1beta1.BoxName {
+	return &launcherv1beta1.BoxName{RepeatKey: n.key, Sending: n.number}
 }
 
-func nameOf(box *launcherv1alpha1.BoxName) sending {
+func nameOf(box *launcherv1beta1.BoxName) sending {
 	return sending{key: box.GetRepeatKey(), number: box.GetSending()}
 }
 
@@ -61,14 +61,14 @@ func nameOf(box *launcherv1alpha1.BoxName) sending {
 type command struct {
 	name sending
 	// open is what the launcher is asked for, nil when this process did not get the action.
-	open      *launcherv1alpha1.OpenBox
+	open      *launcherv1beta1.OpenBox
 	expiresNs int64
 	ctx       context.Context
 	drop      context.CancelFunc
 
 	// news gets something when one of the fields below changed.
 	news  chan struct{}
-	state *launcherv1alpha1.BoxState
+	state *launcherv1beta1.BoxState
 	// stop is why it has to stop, empty while it need not.
 	stop string
 	// told says that the launcher took the signal for it.
@@ -102,20 +102,20 @@ func (s *service) untrack(c *command) {
 }
 
 // rank orders the states a box goes through.
-func rank(state *launcherv1alpha1.BoxState) int {
+func rank(state *launcherv1beta1.BoxState) int {
 	switch state.GetState().(type) {
-	case *launcherv1alpha1.BoxState_Waiting:
+	case *launcherv1beta1.BoxState_Waiting:
 		return 1
-	case *launcherv1alpha1.BoxState_Running:
+	case *launcherv1beta1.BoxState_Running:
 		return 2
-	case *launcherv1alpha1.BoxState_Ended, *launcherv1alpha1.BoxState_NotStarted:
+	case *launcherv1beta1.BoxState_Ended, *launcherv1beta1.BoxState_NotStarted:
 		return 3
 	}
 	return 0
 }
 
 // BoxChanged is called by the launcher's side with every state of a box that comes.
-func (s *service) BoxChanged(state *launcherv1alpha1.BoxState) {
+func (s *service) BoxChanged(state *launcherv1beta1.BoxState) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if c := s.commands[nameOf(state.GetName())]; c != nil && rank(state) > rank(c.state) {
@@ -128,7 +128,7 @@ func (s *service) start(action *receive.Action) {
 	name := sending{key: action.RepeatKey, number: action.Sending}
 	open, err := s.opening(name, action.Arguments)
 	if err != nil {
-		s.end(name, &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_FAILED, Reason: corev1alpha1.EndReason_END_REASON_INVALID, Message: err.Error()})
+		s.end(name, &corev1beta1.End{Outcome: corev1beta1.Outcome_OUTCOME_FAILED, Reason: corev1beta1.EndReason_END_REASON_INVALID, Message: err.Error()})
 		return
 	}
 	s.mu.Lock()
@@ -152,8 +152,8 @@ func (s *service) start(action *receive.Action) {
 }
 
 // opening is what the launcher is asked for.
-func (s *service) opening(name sending, arguments []byte) (*launcherv1alpha1.OpenBox, error) {
-	start := &commandv1alpha1.Start{}
+func (s *service) opening(name sending, arguments []byte) (*launcherv1beta1.OpenBox, error) {
+	start := &commandv1beta1.Start{}
 	if err := proto.Unmarshal(arguments, start); err != nil {
 		return nil, err
 	}
@@ -179,7 +179,7 @@ func (s *service) opening(name sending, arguments []byte) (*launcherv1alpha1.Ope
 		folder = path.Join(s.told.GetFolder(), folder)
 		s.mu.Unlock()
 	}
-	return &launcherv1alpha1.OpenBox{
+	return &launcherv1beta1.OpenBox{
 		Name: name.box(), Command: []string{shell, "-c", start.GetScript()}, Folder: folder, Environment: start.GetEnvironment(),
 		MaxOutputBytes: maxOutput,
 	}, nil
@@ -217,7 +217,7 @@ func (s *service) give(c *command, before <-chan struct{}) bool {
 			continue
 		}
 		if refused := answer.GetBoxNotOpened(); refused != nil {
-			s.done(c, failedStart(commandv1alpha1.StartFailureReason_START_FAILURE_REASON_UNSPECIFIED, refused.GetReason()))
+			s.done(c, failedStart(commandv1beta1.StartFailureReason_START_FAILURE_REASON_UNSPECIFIED, refused.GetReason()))
 			return false
 		}
 		return true
@@ -241,7 +241,7 @@ func (s *service) settled(c *command) bool {
 
 // request is what the launcher has to do for a command that it has not said anything of. Each takes
 // the name of the box, so that one of them alone decides.
-func (s *service) request(c *command) *launcherv1alpha1.SandboxToLauncher {
+func (s *service) request(c *command) *launcherv1beta1.SandboxToLauncher {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch {
@@ -252,26 +252,26 @@ func (s *service) request(c *command) *launcherv1alpha1.SandboxToLauncher {
 	}
 	open := proto.CloneOf(c.open)
 	open.StartWithin = durationpb.New(s.left(c.expiresNs))
-	return &launcherv1alpha1.SandboxToLauncher{Request: &launcherv1alpha1.SandboxToLauncher_OpenBox{OpenBox: open}}
+	return &launcherv1beta1.SandboxToLauncher{Request: &launcherv1beta1.SandboxToLauncher_OpenBox{OpenBox: open}}
 }
 
-func looking(name sending) *launcherv1alpha1.SandboxToLauncher {
-	return &launcherv1alpha1.SandboxToLauncher{Request: &launcherv1alpha1.SandboxToLauncher_LookAtBox{LookAtBox: &launcherv1alpha1.LookAtBox{Name: name.box()}}}
+func looking(name sending) *launcherv1beta1.SandboxToLauncher {
+	return &launcherv1beta1.SandboxToLauncher{Request: &launcherv1beta1.SandboxToLauncher_LookAtBox{LookAtBox: &launcherv1beta1.LookAtBox{Name: name.box()}}}
 }
 
-func stopping(name sending, why string) *launcherv1alpha1.SandboxToLauncher {
-	return &launcherv1alpha1.SandboxToLauncher{Request: &launcherv1alpha1.SandboxToLauncher_SignalBox{SignalBox: &launcherv1alpha1.SignalBox{
+func stopping(name sending, why string) *launcherv1beta1.SandboxToLauncher {
+	return &launcherv1beta1.SandboxToLauncher{Request: &launcherv1beta1.SandboxToLauncher_SignalBox{SignalBox: &launcherv1beta1.SignalBox{
 		Name: name.box(), Signal: int32(unix.SIGTERM), KillAfterMs: uint32(killAfter.Milliseconds()), Why: why,
 	}}}
 }
 
 // known returns every box the launcher keeps.
-func (s *service) known() (map[sending]*launcherv1alpha1.BoxState, error) {
-	answer, err := s.boxes.Ask(s.ctx, &launcherv1alpha1.SandboxToLauncher{Request: &launcherv1alpha1.SandboxToLauncher_ListBoxes{ListBoxes: &launcherv1alpha1.ListBoxes{}}})
+func (s *service) known() (map[sending]*launcherv1beta1.BoxState, error) {
+	answer, err := s.boxes.Ask(s.ctx, &launcherv1beta1.SandboxToLauncher{Request: &launcherv1beta1.SandboxToLauncher_ListBoxes{ListBoxes: &launcherv1beta1.ListBoxes{}}})
 	if err != nil {
 		return nil, err
 	}
-	known := map[sending]*launcherv1alpha1.BoxState{}
+	known := map[sending]*launcherv1beta1.BoxState{}
 	for _, state := range answer.GetBoxListing().GetBoxes() {
 		known[nameOf(state.GetName())] = state
 	}
@@ -280,7 +280,7 @@ func (s *service) known() (map[sending]*launcherv1alpha1.BoxState, error) {
 
 // adopt follows a box that this process did not open, or whose end the core got before. It returns nil
 // when somebody follows it already.
-func (s *service) adopt(state *launcherv1alpha1.BoxState, from uint64) *command {
+func (s *service) adopt(state *launcherv1beta1.BoxState, from uint64) *command {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.commands[nameOf(state.GetName())] != nil {
@@ -292,7 +292,7 @@ func (s *service) adopt(state *launcherv1alpha1.BoxState, from uint64) *command 
 }
 
 // cancel stops one sending: a command by its box, an action on files only when it has not begun.
-func (s *service) cancel(m *pluginv1alpha1.CancelSending) {
+func (s *service) cancel(m *pluginv1beta1.CancelSending) {
 	name, why := sending{key: m.GetRepeatKey(), number: m.GetSending()}, stopCancel
 	if m.GetHalt() {
 		why = stopHalt
@@ -374,7 +374,7 @@ func (s *service) within(work, answer func()) {
 }
 
 // unended names what the core gave this process and has not ended, with why.
-func (s *service) unended() []*corev1alpha1.UnconfirmedStop {
+func (s *service) unended() []*corev1beta1.UnconfirmedStop {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	reasons := map[string]string{}
@@ -390,9 +390,9 @@ func (s *service) unended() []*corev1alpha1.UnconfirmedStop {
 			reasons[name.key] = "the launcher has not said that it was told to stop"
 		}
 	}
-	unended := make([]*corev1alpha1.UnconfirmedStop, 0, len(reasons))
+	unended := make([]*corev1beta1.UnconfirmedStop, 0, len(reasons))
 	for _, key := range slices.Sorted(maps.Keys(reasons)) {
-		unended = append(unended, &corev1alpha1.UnconfirmedStop{RepeatKey: key, Reason: reasons[key]})
+		unended = append(unended, &corev1beta1.UnconfirmedStop{RepeatKey: key, Reason: reasons[key]})
 	}
 	return unended
 }
@@ -423,7 +423,7 @@ func (s *service) stopWaiting(why string) {
 	}
 }
 
-func (s *service) haltDone(epoch uint64, unconfirmed ...*corev1alpha1.UnconfirmedStop) {
+func (s *service) haltDone(epoch uint64, unconfirmed ...*corev1beta1.UnconfirmedStop) {
 	if err := s.core.HaltDone(epoch, unconfirmed...); err != nil {
 		s.fail(err)
 	}
@@ -431,12 +431,12 @@ func (s *service) haltDone(epoch uint64, unconfirmed ...*corev1alpha1.Unconfirme
 
 // signalAll has the launcher stop each of names.
 func (s *service) signalAll(names map[sending]struct{}, why string) {
-	s.askAll(names, func(name sending) *launcherv1alpha1.SandboxToLauncher { return stopping(name, why) })
+	s.askAll(names, func(name sending) *launcherv1beta1.SandboxToLauncher { return stopping(name, why) })
 }
 
 // askAll makes a request for each name at the same time and returns when all are answered or the
 // launcher went away.
-func (s *service) askAll(names map[sending]struct{}, request func(sending) *launcherv1alpha1.SandboxToLauncher) {
+func (s *service) askAll(names map[sending]struct{}, request func(sending) *launcherv1beta1.SandboxToLauncher) {
 	var all sync.WaitGroup
 	for name := range names {
 		all.Go(func() {
@@ -456,10 +456,10 @@ func (s *service) askAll(names map[sending]struct{}, request func(sending) *laun
 }
 
 // answer tells the core what became of a sending that was open when the unit was registered.
-func (s *service) answer(open *pluginv1alpha1.OpenSending) {
-	answer := &pluginv1alpha1.OpenAnswer{RepeatKey: open.GetRepeatKey(), Sending: open.GetSending()}
+func (s *service) answer(open *pluginv1beta1.OpenSending) {
+	answer := &pluginv1beta1.OpenAnswer{RepeatKey: open.GetRepeatKey(), Sending: open.GetSending()}
 	if open.GetType() != "start" || open.GetDevice() != s.unit+".command" {
-		answer.Answer = &pluginv1alpha1.OpenAnswer_Unknown{Unknown: &pluginv1alpha1.Unknown{}}
+		answer.Answer = &pluginv1beta1.OpenAnswer_Unknown{Unknown: &pluginv1beta1.Unknown{}}
 		s.sendAnswer(answer)
 		return
 	}
@@ -482,18 +482,18 @@ func (s *service) answer(open *pluginv1alpha1.OpenSending) {
 	}
 	s.mu.Unlock()
 	if rank(state) == 2 {
-		answer.Answer = &pluginv1alpha1.OpenAnswer_Running{Running: running(state)}
+		answer.Answer = &pluginv1beta1.OpenAnswer_Running{Running: running(state)}
 		s.sendAnswer(answer)
 		s.watch(c)
 		return
 	}
 	switch end := s.endOf(state); {
 	case end == nil:
-		answer.Answer = &pluginv1alpha1.OpenAnswer_NotStarted{NotStarted: &pluginv1alpha1.NotStarted{}}
-	case end.GetOutcome() == corev1alpha1.Outcome_OUTCOME_UNCERTAIN:
-		answer.Answer = &pluginv1alpha1.OpenAnswer_Unknown{Unknown: &pluginv1alpha1.Unknown{}}
+		answer.Answer = &pluginv1beta1.OpenAnswer_NotStarted{NotStarted: &pluginv1beta1.NotStarted{}}
+	case end.GetOutcome() == corev1beta1.Outcome_OUTCOME_UNCERTAIN:
+		answer.Answer = &pluginv1beta1.OpenAnswer_Unknown{Unknown: &pluginv1beta1.Unknown{}}
 	default:
-		answer.Answer = &pluginv1alpha1.OpenAnswer_Ended{Ended: end}
+		answer.Answer = &pluginv1beta1.OpenAnswer_Ended{Ended: end}
 	}
 	s.sendAnswer(answer)
 }
@@ -505,30 +505,30 @@ func (s *service) nothing() <-chan struct{} {
 	return done
 }
 
-func (s *service) sendAnswer(answer *pluginv1alpha1.OpenAnswer) {
-	s.send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_OpenAnswer{OpenAnswer: answer}})
+func (s *service) sendAnswer(answer *pluginv1beta1.OpenAnswer) {
+	s.send(&pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_OpenAnswer{OpenAnswer: answer}})
 }
 
-func (s *service) forget(m *pluginv1alpha1.ForgetActions) {
+func (s *service) forget(m *pluginv1beta1.ForgetActions) {
 	s.mu.Lock()
 	maps.DeleteFunc(s.doing, func(name sending, _ struct{}) bool { return slices.Contains(m.GetRepeatKeys(), name.key) })
 	s.mu.Unlock()
 	for _, key := range m.GetRepeatKeys() {
-		answer, err := s.boxes.Ask(s.ctx, &launcherv1alpha1.SandboxToLauncher{Request: &launcherv1alpha1.SandboxToLauncher_ForgetBox{ForgetBox: &launcherv1alpha1.ForgetBox{RepeatKey: key}}})
+		answer, err := s.boxes.Ask(s.ctx, &launcherv1beta1.SandboxToLauncher{Request: &launcherv1beta1.SandboxToLauncher_ForgetBox{ForgetBox: &launcherv1beta1.ForgetBox{RepeatKey: key}}})
 		if err != nil || answer.GetBoxForgotten() == nil {
 			// The core asks again when the unit is back.
 			s.log.Info("an action was not forgotten", "key", key, "error", err)
 			return
 		}
 	}
-	s.send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_ActionsForgotten{ActionsForgotten: &pluginv1alpha1.ActionsForgotten{
+	s.send(&pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_ActionsForgotten{ActionsForgotten: &pluginv1beta1.ActionsForgotten{
 		Unit: m.GetUnit(), RepeatKeys: m.GetRepeatKeys(),
 	}}})
 }
 
 // erase has the launcher end and delete all commands of a conversation that was forgotten, and lets go of
 // what is known of them here. Until then a halt names them.
-func (s *service) erase(m *pluginv1alpha1.EraseActions) {
+func (s *service) erase(m *pluginv1beta1.EraseActions) {
 	s.mu.Lock()
 	for name, c := range s.commands {
 		if strings.HasPrefix(name.key, m.GetKeyPrefix()) {
@@ -542,7 +542,7 @@ func (s *service) erase(m *pluginv1alpha1.EraseActions) {
 		}
 	}
 	s.mu.Unlock()
-	answer, err := s.boxes.Ask(s.ctx, &launcherv1alpha1.SandboxToLauncher{Request: &launcherv1alpha1.SandboxToLauncher_EraseBoxes{EraseBoxes: &launcherv1alpha1.EraseBoxes{KeyPrefix: m.GetKeyPrefix()}}})
+	answer, err := s.boxes.Ask(s.ctx, &launcherv1beta1.SandboxToLauncher{Request: &launcherv1beta1.SandboxToLauncher_EraseBoxes{EraseBoxes: &launcherv1beta1.EraseBoxes{KeyPrefix: m.GetKeyPrefix()}}})
 	if err != nil || answer.GetBoxesErased() == nil {
 		// The core asks again when the unit is back.
 		s.log.Info("a conversation was not erased", "error", err)
@@ -558,7 +558,7 @@ func (s *service) erase(m *pluginv1alpha1.EraseActions) {
 	if !s.filesDone(m.GetKeyPrefix()) {
 		return
 	}
-	s.send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_ActionsErased{ActionsErased: &pluginv1alpha1.ActionsErased{
+	s.send(&pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_ActionsErased{ActionsErased: &pluginv1beta1.ActionsErased{
 		Unit: m.GetUnit(), KeyPrefix: m.GetKeyPrefix(),
 	}}})
 }
@@ -603,9 +603,9 @@ func (s *service) begin(name sending) func() {
 // signal does the action `signal`.
 func (s *service) signal(action *receive.Action) {
 	name := sending{key: action.RepeatKey, number: action.Sending}
-	m := &commandv1alpha1.Signal{}
+	m := &commandv1beta1.Signal{}
 	if err := proto.Unmarshal(action.Arguments, m); err != nil {
-		s.end(name, &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_FAILED, Reason: corev1alpha1.EndReason_END_REASON_INVALID, Message: err.Error()})
+		s.end(name, &corev1beta1.End{Outcome: corev1beta1.Outcome_OUTCOME_FAILED, Reason: corev1beta1.EndReason_END_REASON_INVALID, Message: err.Error()})
 		return
 	}
 	s.mu.Lock()
@@ -616,14 +616,14 @@ func (s *service) signal(action *receive.Action) {
 	s.end(name, end)
 }
 
-func (s *service) sendSignal(m *commandv1alpha1.Signal) *corev1alpha1.End {
+func (s *service) sendSignal(m *commandv1beta1.Signal) *corev1beta1.End {
 	number := unix.SignalNum("SIG" + m.GetSignal())
 	if number == 0 {
-		return failedSignal(commandv1alpha1.SignalFailureReason_SIGNAL_FAILURE_REASON_UNKNOWN_SIGNAL, fmt.Sprintf("there is no signal %q", m.GetSignal()))
+		return failedSignal(commandv1beta1.SignalFailureReason_SIGNAL_FAILURE_REASON_UNKNOWN_SIGNAL, fmt.Sprintf("there is no signal %q", m.GetSignal()))
 	}
 	known, err := s.known()
 	if err != nil {
-		return failedSignal(commandv1alpha1.SignalFailureReason_SIGNAL_FAILURE_REASON_UNSPECIFIED, err.Error())
+		return failedSignal(commandv1beta1.SignalFailureReason_SIGNAL_FAILURE_REASON_UNSPECIFIED, err.Error())
 	}
 	var to sending
 	for name, state := range known {
@@ -631,17 +631,17 @@ func (s *service) sendSignal(m *commandv1alpha1.Signal) *corev1alpha1.End {
 			to = name
 		}
 	}
-	notRunning := failedSignal(commandv1alpha1.SignalFailureReason_SIGNAL_FAILURE_REASON_NOT_RUNNING, fmt.Sprintf("no command runs under %s", m.GetStartKey()))
+	notRunning := failedSignal(commandv1beta1.SignalFailureReason_SIGNAL_FAILURE_REASON_NOT_RUNNING, fmt.Sprintf("no command runs under %s", m.GetStartKey()))
 	if to.number == 0 {
 		return notRunning
 	}
-	answer, err := s.boxes.Ask(s.ctx, &launcherv1alpha1.SandboxToLauncher{Request: &launcherv1alpha1.SandboxToLauncher_SignalBox{SignalBox: &launcherv1alpha1.SignalBox{Name: to.box(), Signal: int32(number)}}})
+	answer, err := s.boxes.Ask(s.ctx, &launcherv1beta1.SandboxToLauncher{Request: &launcherv1beta1.SandboxToLauncher_SignalBox{SignalBox: &launcherv1beta1.SignalBox{Name: to.box(), Signal: int32(number)}}})
 	state := answer.GetBoxState()
 	switch {
 	case err != nil || state == nil:
-		return &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_UNCERTAIN, Reason: corev1alpha1.EndReason_END_REASON_UNKNOWN, Message: "the launcher did not say whether the signal was sent"}
+		return &corev1beta1.End{Outcome: corev1beta1.Outcome_OUTCOME_UNCERTAIN, Reason: corev1beta1.EndReason_END_REASON_UNKNOWN, Message: "the launcher did not say whether the signal was sent"}
 	case rank(state) == 2, state.GetEnded().GetSignal() == int32(number):
-		return &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_DONE}
+		return &corev1beta1.End{Outcome: corev1beta1.Outcome_OUTCOME_DONE}
 	}
 	return notRunning
 }

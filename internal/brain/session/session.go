@@ -17,7 +17,7 @@ import (
 
 	"github.com/garamsh/adam/internal/brain"
 	"github.com/garamsh/adam/internal/modelapi"
-	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/kind"
 	"github.com/garamsh/adam/pkg/sdk/plugin"
 )
@@ -59,8 +59,8 @@ func usableKinds() (map[string]*kind.Package, error) {
 	}
 	usable := map[string]*kind.Package{}
 	for _, name := range []string{
-		"adam.garam.sh/text/v1alpha1", "adam.garam.sh/command/v1alpha1",
-		"adam.garam.sh/files/v1alpha1", "adam.garam.sh/tools/v1alpha1",
+		"adam.garam.sh/text/v1beta1", "adam.garam.sh/command/v1beta1",
+		"adam.garam.sh/files/v1beta1", "adam.garam.sh/tools/v1alpha1",
 	} {
 		if common[name] == nil {
 			return nil, fmt.Errorf("this build lacks the kind %s", name)

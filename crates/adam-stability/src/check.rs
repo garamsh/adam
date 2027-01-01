@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use adam_contract::body::v1alpha1::event::Data;
-use adam_contract::core::v1alpha1::Outcome as End;
+use adam_contract::body::v1beta1::event::Data;
+use adam_contract::core::v1beta1::Outcome as End;
 
 use crate::model::{Call, Outcome, answer_of};
 use crate::script::{HELD_FROM, LASTING_FROM, Task};

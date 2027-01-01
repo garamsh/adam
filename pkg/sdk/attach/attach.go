@@ -20,8 +20,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 
-	bodyv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1alpha1"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	bodyv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/frame"
 )
 
@@ -61,7 +61,7 @@ func (a *Attachment) Wait() error {
 // Open attaches the devices of a connection that the spec gives to the host. The two clients have a
 // gRPC connection each, so that a halt does not wait behind the sound. A refusal is told like every
 // other end, by Wait. The attachment is over when ctx is.
-func Open(ctx context.Context, main, halts bodyv1alpha1.BodyServiceClient, connection string) (*Attachment, error) {
+func Open(ctx context.Context, main, halts bodyv1beta1.BodyServiceClient, connection string) (*Attachment, error) {
 	mainHere, mainThere, err := pair()
 	if err != nil {
 		return nil, err
@@ -71,7 +71,7 @@ func Open(ctx context.Context, main, halts bodyv1alpha1.BodyServiceClient, conne
 		return nil, errors.Join(err, mainHere.Close(), mainThere.Close())
 	}
 	a := &Attachment{Main: mainHere, Halt: haltHere, over: make(chan struct{})}
-	open := &bodyv1alpha1.Attachment{Connection: connection, Attachment: rand.Text()}
+	open := &bodyv1beta1.Attachment{Connection: connection, Attachment: rand.Text()}
 	go func() {
 		defer close(a.over)
 		defer mainThere.Close()
@@ -81,7 +81,7 @@ func Open(ctx context.Context, main, halts bodyv1alpha1.BodyServiceClient, conne
 	return a, nil
 }
 
-func carryBoth(ctx context.Context, main, halts bodyv1alpha1.BodyServiceClient, open *bodyv1alpha1.Attachment, mainSocket, haltSocket net.Conn) error {
+func carryBoth(ctx context.Context, main, halts bodyv1beta1.BodyServiceClient, open *bodyv1beta1.Attachment, mainSocket, haltSocket net.Conn) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	mainOver, haltOver := make(chan error, 1), make(chan error, 1)
@@ -104,16 +104,16 @@ func carryBoth(ctx context.Context, main, halts bodyv1alpha1.BodyServiceClient, 
 	}
 }
 
-func carryMain(ctx context.Context, client bodyv1alpha1.BodyServiceClient, open *bodyv1alpha1.Attachment, socket net.Conn) error {
+func carryMain(ctx context.Context, client bodyv1beta1.BodyServiceClient, open *bodyv1beta1.Attachment, socket net.Conn) error {
 	call, err := client.Attach(ctx, grpc.MaxCallRecvMsgSize(maxMessage), grpc.MaxCallSendMsgSize(maxMessage))
 	if err != nil {
 		return err
 	}
-	brought, closed := carry(call, socket, &bodyv1alpha1.AttachRequest{Message: &bodyv1alpha1.AttachRequest_Open{Open: open}},
-		func(answer *bodyv1alpha1.AttachResponse) proto.Message { return answer.GetToConnection() },
-		func() (proto.Message, *bodyv1alpha1.AttachRequest) {
-			said := &pluginv1alpha1.PluginToCore{}
-			return said, &bodyv1alpha1.AttachRequest{Message: &bodyv1alpha1.AttachRequest_FromConnection{FromConnection: said}}
+	brought, closed := carry(call, socket, &bodyv1beta1.AttachRequest{Message: &bodyv1beta1.AttachRequest_Open{Open: open}},
+		func(answer *bodyv1beta1.AttachResponse) proto.Message { return answer.GetToConnection() },
+		func() (proto.Message, *bodyv1beta1.AttachRequest) {
+			said := &pluginv1beta1.PluginToCore{}
+			return said, &bodyv1beta1.AttachRequest{Message: &bodyv1beta1.AttachRequest_FromConnection{FromConnection: said}}
 		})
 	select {
 	case err := <-brought:
@@ -132,16 +132,16 @@ func carryMain(ctx context.Context, client bodyv1alpha1.BodyServiceClient, open 
 }
 
 // carryHalts leaves the call open when the host closed its socket. It ends with ctx.
-func carryHalts(ctx context.Context, client bodyv1alpha1.BodyServiceClient, open *bodyv1alpha1.Attachment, socket net.Conn) error {
+func carryHalts(ctx context.Context, client bodyv1beta1.BodyServiceClient, open *bodyv1beta1.Attachment, socket net.Conn) error {
 	call, err := client.AttachHalts(ctx)
 	if err != nil {
 		return err
 	}
-	brought, closed := carry(call, socket, &bodyv1alpha1.AttachHaltsRequest{Message: &bodyv1alpha1.AttachHaltsRequest_Open{Open: open}},
-		func(answer *bodyv1alpha1.AttachHaltsResponse) proto.Message { return answer.GetToConnection() },
-		func() (proto.Message, *bodyv1alpha1.AttachHaltsRequest) {
-			said := &pluginv1alpha1.HaltToCore{}
-			return said, &bodyv1alpha1.AttachHaltsRequest{Message: &bodyv1alpha1.AttachHaltsRequest_FromConnection{FromConnection: said}}
+	brought, closed := carry(call, socket, &bodyv1beta1.AttachHaltsRequest{Message: &bodyv1beta1.AttachHaltsRequest_Open{Open: open}},
+		func(answer *bodyv1beta1.AttachHaltsResponse) proto.Message { return answer.GetToConnection() },
+		func() (proto.Message, *bodyv1beta1.AttachHaltsRequest) {
+			said := &pluginv1beta1.HaltToCore{}
+			return said, &bodyv1beta1.AttachHaltsRequest{Message: &bodyv1beta1.AttachHaltsRequest_FromConnection{FromConnection: said}}
 		})
 	select {
 	case err := <-brought:

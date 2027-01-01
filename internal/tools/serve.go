@@ -11,8 +11,8 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	toolsv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/tools/v1alpha1"
 	"github.com/garamsh/adam/pkg/sdk/receive"
 )
@@ -53,7 +53,7 @@ const (
 // call is what is kept of one sending: the way to stop it while it runs, and its end afterwards.
 type call struct {
 	cancel context.CancelCauseFunc
-	end    *corev1alpha1.End
+	end    *corev1beta1.End
 	// over is closed when the call has ended.
 	over chan struct{}
 	// forgotten says that the core let go of the key while the call ran. It goes when it ends.
@@ -184,7 +184,7 @@ func (c *connection) sendQueued(ctx context.Context, stop <-chan struct{}) {
 	}
 }
 
-func (c *connection) tell(slot string, message *pluginv1alpha1.PluginToCore) {
+func (c *connection) tell(slot string, message *pluginv1beta1.PluginToCore) {
 	c.queue(slot, func() error { return c.core.Send(message) })
 }
 
@@ -220,15 +220,15 @@ func (c *connection) register() {
 	c.queue("", func() error {
 		values, err := proto.Marshal(&toolsv1alpha1.Values{Server: server, CallTimeoutMs: uint64(c.unit.CallTimeout.Milliseconds())})
 		if err == nil {
-			err = c.core.Register(&pluginv1alpha1.RegisterUnit{
+			err = c.core.Register(&pluginv1beta1.RegisterUnit{
 				Unit: c.unit.Name,
-				Devices: []*pluginv1alpha1.DeviceOffer{{
+				Devices: []*pluginv1beta1.DeviceOffer{{
 					Name:   c.unit.Name + ".tools",
 					Kind:   c.core.Kind(Kind),
 					Values: values,
-					Limits: &corev1alpha1.DeviceLimits{},
+					Limits: &corev1beta1.DeviceLimits{},
 				}},
-				Reach: pluginv1alpha1.Reach_REACH_ELSEWHERE,
+				Reach: pluginv1beta1.Reach_REACH_ELSEWHERE,
 			})
 		}
 		c.mu.Lock()
@@ -243,8 +243,8 @@ func (c *connection) register() {
 
 // reach queues whether the unit is reached. c.mu is held.
 func (c *connection) reach(reachable bool) {
-	c.tell(reachSlot, &pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_UnitReach{
-		UnitReach: &pluginv1alpha1.UnitReach{Unit: c.unit.Name, Reachable: reachable},
+	c.tell(reachSlot, &pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_UnitReach{
+		UnitReach: &pluginv1beta1.UnitReach{Unit: c.unit.Name, Reachable: reachable},
 	}})
 }
 
@@ -260,8 +260,8 @@ func (c *connection) publish() {
 			return err
 		}
 		c.sequence++
-		return c.core.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_StreamPiece{
-			StreamPiece: &pluginv1alpha1.StreamPiece{Event: &corev1alpha1.StreamEvent{
+		return c.core.Send(&pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_StreamPiece{
+			StreamPiece: &pluginv1beta1.StreamPiece{Event: &corev1beta1.StreamEvent{
 				DeviceNumber: number,
 				Stream:       stream,
 				Sequence:     c.sequence,
@@ -285,7 +285,7 @@ func (c *connection) act(ctx context.Context, action *receive.Action) {
 		return
 	}
 	if unread != nil {
-		end := &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_FAILED, Reason: corev1alpha1.EndReason_END_REASON_INVALID, Message: "the arguments cannot be read"}
+		end := &corev1beta1.End{Outcome: corev1beta1.Outcome_OUTCOME_FAILED, Reason: corev1beta1.EndReason_END_REASON_INVALID, Message: "the arguments cannot be read"}
 		c.sendings[key] = &call{end: end}
 		c.report(key, end)
 		return
@@ -309,59 +309,59 @@ func (c *connection) act(ctx context.Context, action *receive.Action) {
 }
 
 // report queues how a sending ended, as of now. c.mu is held.
-func (c *connection) report(key sending, end *corev1alpha1.End) {
+func (c *connection) report(key sending, end *corev1beta1.End) {
 	end.EndedNs = c.core.NowNs()
-	report := &pluginv1alpha1.ActionReport{
+	report := &pluginv1beta1.ActionReport{
 		RepeatKey: key.key, Sending: key.number,
-		Report: &pluginv1alpha1.ActionReport_Ended{Ended: end},
+		Report: &pluginv1beta1.ActionReport_Ended{Ended: end},
 	}
 	c.queue("", func() error { return c.core.Report(report) })
 }
 
 // halt breaks off all calls and names those that the core knows. Their ends are reported by the calls
 // themselves.
-func (c *connection) halt() []*corev1alpha1.UnconfirmedStop {
+func (c *connection) halt() []*corev1beta1.UnconfirmedStop {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var broken []*corev1alpha1.UnconfirmedStop
+	var broken []*corev1beta1.UnconfirmedStop
 	for key, kept := range c.sendings {
 		if kept.end == nil {
 			kept.cancel(ErrHalted)
 			if kept.forgotten {
 				continue
 			}
-			broken = append(broken, &corev1alpha1.UnconfirmedStop{RepeatKey: key.key, Reason: "the server was told to cancel the call"})
+			broken = append(broken, &corev1beta1.UnconfirmedStop{RepeatKey: key.key, Reason: "the server was told to cancel the call"})
 		}
 	}
 	return broken
 }
 
 // message does what a message other than an action asks.
-func (c *connection) message(ctx context.Context, message *pluginv1alpha1.CoreToPlugin) {
+func (c *connection) message(ctx context.Context, message *pluginv1beta1.CoreToPlugin) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	switch m := message.GetMessage().(type) {
-	case *pluginv1alpha1.CoreToPlugin_UnitRegistered:
+	case *pluginv1beta1.CoreToPlugin_UnitRegistered:
 		// The SDK has seen that there is one number for the one device.
 		c.number = m.UnitRegistered.GetDeviceNumbers()[0]
 		if !c.reachable {
 			c.reach(false)
 		}
 		c.publish()
-	case *pluginv1alpha1.CoreToPlugin_UnitRefused:
+	case *pluginv1beta1.CoreToPlugin_UnitRefused:
 		c.logger.ErrorContext(ctx, "the core refused the unit",
 			"refusal", m.UnitRefused.GetRefusal(), "reason", m.UnitRefused.GetReason())
-	case *pluginv1alpha1.CoreToPlugin_UnitTakenOut:
+	case *pluginv1beta1.CoreToPlugin_UnitTakenOut:
 		c.takenOut++
 		c.registering, c.offered, c.number = false, false, 0
 		if c.reachable {
 			c.register()
 		}
-	case *pluginv1alpha1.CoreToPlugin_AskOpen:
+	case *pluginv1beta1.CoreToPlugin_AskOpen:
 		for _, open := range m.AskOpen.GetSendings() {
 			c.answer(sending{open.GetRepeatKey(), open.GetSending()})
 		}
-	case *pluginv1alpha1.CoreToPlugin_CancelSending:
+	case *pluginv1beta1.CoreToPlugin_CancelSending:
 		kept := c.sendings[sending{m.CancelSending.GetRepeatKey(), m.CancelSending.GetSending()}]
 		if kept == nil || kept.end != nil {
 			break
@@ -371,9 +371,9 @@ func (c *connection) message(ctx context.Context, message *pluginv1alpha1.CoreTo
 			cause = ErrHalted
 		}
 		kept.cancel(cause)
-	case *pluginv1alpha1.CoreToPlugin_ForgetActions:
+	case *pluginv1beta1.CoreToPlugin_ForgetActions:
 		c.forget(m.ForgetActions)
-	case *pluginv1alpha1.CoreToPlugin_EraseActions:
+	case *pluginv1beta1.CoreToPlugin_EraseActions:
 		c.erase(m.EraseActions)
 	}
 }
@@ -381,20 +381,20 @@ func (c *connection) message(ctx context.Context, message *pluginv1alpha1.CoreTo
 // answer says what is known of an open sending. Nothing is kept across a start of the plugin, so a
 // sending from before it is unknown. c.mu is held.
 func (c *connection) answer(key sending) {
-	answer := &pluginv1alpha1.OpenAnswer{RepeatKey: key.key, Sending: key.number}
+	answer := &pluginv1beta1.OpenAnswer{RepeatKey: key.key, Sending: key.number}
 	switch kept := c.sendings[key]; {
 	case kept == nil:
-		answer.Answer = &pluginv1alpha1.OpenAnswer_Unknown{Unknown: &pluginv1alpha1.Unknown{}}
+		answer.Answer = &pluginv1beta1.OpenAnswer_Unknown{Unknown: &pluginv1beta1.Unknown{}}
 	case kept.end == nil:
-		answer.Answer = &pluginv1alpha1.OpenAnswer_Running{Running: &pluginv1alpha1.Running{}}
+		answer.Answer = &pluginv1beta1.OpenAnswer_Running{Running: &pluginv1beta1.Running{}}
 	default:
-		answer.Answer = &pluginv1alpha1.OpenAnswer_Ended{Ended: kept.end}
+		answer.Answer = &pluginv1beta1.OpenAnswer_Ended{Ended: kept.end}
 	}
-	c.tell("", &pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_OpenAnswer{OpenAnswer: answer}})
+	c.tell("", &pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_OpenAnswer{OpenAnswer: answer}})
 }
 
 // forget lets go of what was kept of these keys. c.mu is held.
-func (c *connection) forget(forget *pluginv1alpha1.ForgetActions) {
+func (c *connection) forget(forget *pluginv1beta1.ForgetActions) {
 	gone := map[string]bool{}
 	for _, key := range forget.GetRepeatKeys() {
 		gone[key] = true
@@ -409,14 +409,14 @@ func (c *connection) forget(forget *pluginv1alpha1.ForgetActions) {
 			delete(c.sendings, key)
 		}
 	}
-	c.tell("", &pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_ActionsForgotten{
-		ActionsForgotten: &pluginv1alpha1.ActionsForgotten{Unit: forget.GetUnit(), RepeatKeys: forget.GetRepeatKeys()},
+	c.tell("", &pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_ActionsForgotten{
+		ActionsForgotten: &pluginv1beta1.ActionsForgotten{Unit: forget.GetUnit(), RepeatKeys: forget.GetRepeatKeys()},
 	}})
 }
 
 // erase breaks off the calls of a conversation that was forgotten, and once they have ended lets go of
 // all that was kept of it. Until then a halt names them. c.mu is held.
-func (c *connection) erase(erase *pluginv1alpha1.EraseActions) {
+func (c *connection) erase(erase *pluginv1beta1.EraseActions) {
 	var running []*call
 	for key, kept := range c.sendings {
 		if kept.end == nil && strings.HasPrefix(key.key, erase.GetKeyPrefix()) {
@@ -431,8 +431,8 @@ func (c *connection) erase(erase *pluginv1alpha1.EraseActions) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		maps.DeleteFunc(c.sendings, func(key sending, _ *call) bool { return strings.HasPrefix(key.key, erase.GetKeyPrefix()) })
-		c.tell("", &pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_ActionsErased{
-			ActionsErased: &pluginv1alpha1.ActionsErased{Unit: erase.GetUnit(), KeyPrefix: erase.GetKeyPrefix()},
+		c.tell("", &pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_ActionsErased{
+			ActionsErased: &pluginv1beta1.ActionsErased{Unit: erase.GetUnit(), KeyPrefix: erase.GetKeyPrefix()},
 		}})
 	})
 }

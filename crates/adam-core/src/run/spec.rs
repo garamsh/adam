@@ -2,10 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use adam_contract::body::v1alpha1::{Route, Seat, Spec, plugin};
-use adam_contract::core::v1alpha1::{Box as Contents, Program};
+use adam_contract::body::v1beta1::{Route, Seat, Spec, plugin};
+use adam_contract::core::v1beta1::{Box as Contents, Program};
 use adam_contract::kind::Package;
-use adam_contract::plugin::v1alpha1::{ConnectionSettings, Reach, Role, StartInfo, start_info};
+use adam_contract::plugin::v1beta1::{ConnectionSettings, Reach, Role, StartInfo, start_info};
 use prost::Message;
 
 use super::RunError;
@@ -186,7 +186,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
 
 #[cfg(test)]
 mod tests {
-    use adam_contract::body::v1alpha1::{Brain, HostConnection, Plugin};
+    use adam_contract::body::v1beta1::{Brain, HostConnection, Plugin};
 
     use super::*;
 

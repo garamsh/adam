@@ -13,24 +13,24 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use adam_contract::body::v1alpha1::body_service_server::BodyServiceServer;
-use adam_contract::body::v1alpha1::{
+use adam_contract::body::v1beta1::body_service_server::BodyServiceServer;
+use adam_contract::body::v1beta1::{
     ActionEnded, ActionLearned, ActionPiece, ActionSent, BrainState, CancelRequest, CancelResponse,
     ConfigureRequest, ConfigureResponse, Event, GetInfoResponse, GetStatusResponse, HaltResponse,
     HaltState, HostConnection, InputTaken, ModelUsed, Plugin, PluginState, ResumeResponse, Said,
     SayRequest, SayResponse, Spec, SpecChanged, Status, UnitState, event::Data,
     plugin::Role as SpecRole,
 };
-use adam_contract::core::v1alpha1::{
+use adam_contract::core::v1beta1::{
     ActionContent, BrainActivity, Device, End, EndReason, Outcome, ProcessEnd, Trust,
     UnconfirmedStop,
 };
 use adam_contract::kind::Package;
-use adam_contract::launcher::v1alpha1::{
+use adam_contract::launcher::v1beta1::{
     CheckUnit, CoreToLauncher, EndPlugin, LauncherToCore, List, StartPlugin, UnitChecked,
     core_to_launcher::Request, launcher_to_core,
 };
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::plugin::v1beta1::{
     Act, ActionAccepted, ActionEnd, ActionOutput, ActionRefused, ActionState, AskAction, AskOpen,
     BodyHalted, BodyState, BrainStart, CancelSending, CaughtUp, ConnectionSettings, DeviceList,
     Envelope, FollowOutput, ForgetActions, Halt, HaltDone, HaltToCore, Hello, HelloRefused,
@@ -42,7 +42,7 @@ use adam_contract::plugin::v1alpha1::{
     halt_to_plugin, input, late_answer, open_answer::Answer, plugin_to_core::Message as FromPlugin,
     start_info, state_refused, state_stored, state_write::What,
 };
-use adam_contract::text::v1alpha1::Say;
+use adam_contract::text::v1beta1::Say;
 use adam_sdk::receive::{Receiver, is_repeat_key};
 use adam_sdk::session::CONTRACT;
 use prost::Message;
@@ -303,7 +303,7 @@ struct Core {
     parts: HashMap<String, Vec<u8>>,
     output_to: HashMap<String, u64>,
     outputs: HashMap<String, Output>,
-    latest: BTreeMap<pools::Stream, adam_contract::core::v1alpha1::StreamEvent>,
+    latest: BTreeMap<pools::Stream, adam_contract::core::v1beta1::StreamEvent>,
     pools: pools::Pools,
     forgetting: Vec<forget::Waiting>,
 }
@@ -411,7 +411,7 @@ impl Core {
         };
         let text = Package::common()?
             .into_iter()
-            .find(|package| package.version.name == "adam.garam.sh/text/v1alpha1")
+            .find(|package| package.version.name == "adam.garam.sh/text/v1beta1")
             .ok_or_else(|| FakeError::Broken("the kind `text` is not there".to_owned()))?;
         let away = disk
             .actions
@@ -1897,7 +1897,7 @@ impl Core {
     fn on_stream(
         &mut self,
         plugin: &str,
-        mut event: adam_contract::core::v1alpha1::StreamEvent,
+        mut event: adam_contract::core::v1beta1::StreamEvent,
     ) -> Result<(), FakeError> {
         let found = self
             .units
@@ -1929,7 +1929,7 @@ impl Core {
         };
         let before = self.latest.insert(of.clone(), event.clone());
         // No host is told where a picture is.
-        let told = adam_contract::core::v1alpha1::StreamEvent {
+        let told = adam_contract::core::v1beta1::StreamEvent {
             slot: None,
             ..event.clone()
         };
@@ -2648,7 +2648,7 @@ impl Core {
                 kinds.sort_by(|a, b| a.name.cmp(&b.name));
                 let _ = reply.send(Ok(GetInfoResponse {
                     version: format!("fake {}", env!("CARGO_PKG_VERSION")),
-                    contracts: vec!["adam.body.v1alpha1".to_owned(), CONTRACT.to_owned()],
+                    contracts: vec!["adam.body.v1beta1".to_owned(), CONTRACT.to_owned()],
                     features: Vec::new(),
                     kinds,
                 }));

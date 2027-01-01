@@ -1,4 +1,4 @@
-//! What a plugin is given when it is started (`adam/plugin/v1alpha1/start.proto`).
+//! What a plugin is given when it is started (`adam/plugin/v1beta1/start.proto`).
 
 use std::fmt;
 use std::fs::File;
@@ -7,7 +7,7 @@ use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use adam_contract::plugin::v1alpha1::StartInfo;
+use adam_contract::plugin::v1beta1::StartInfo;
 use prost::Message;
 use rustix::fs::FileType;
 use rustix::io::FdFlags;

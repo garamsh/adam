@@ -19,8 +19,8 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	toolsv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/tools/v1alpha1"
 	"github.com/garamsh/adam/pkg/sdk/kind"
 	"github.com/garamsh/adam/pkg/sdk/plugin"
@@ -54,8 +54,8 @@ func run(ctx context.Context) error {
 	if file == "" {
 		return errors.New("the setting `file` has to name the file to keep the rolls in")
 	}
-	session, err := plugin.Open(inherited.Main, inherited.Halt, &pluginv1alpha1.Hello{
-		Program: "dice", Version: "1", Role: pluginv1alpha1.Role_ROLE_CONNECTION,
+	session, err := plugin.Open(inherited.Main, inherited.Halt, &pluginv1beta1.Hello{
+		Program: "dice", Version: "1", Role: pluginv1beta1.Role_ROLE_CONNECTION,
 	}, map[string]*kind.Package{toolsKind: kinds[toolsKind]})
 	if err != nil {
 		return err
@@ -68,17 +68,17 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := session.Register(&pluginv1alpha1.RegisterUnit{
+	if err := session.Register(&pluginv1beta1.RegisterUnit{
 		Unit: name,
-		Devices: []*pluginv1alpha1.DeviceOffer{{
-			Name: name + ".tools", Kind: session.Kind(toolsKind), Values: values, Limits: &corev1alpha1.DeviceLimits{},
+		Devices: []*pluginv1beta1.DeviceOffer{{
+			Name: name + ".tools", Kind: session.Kind(toolsKind), Values: values, Limits: &corev1beta1.DeviceLimits{},
 		}},
-		Reach: pluginv1alpha1.Reach_REACH_IN_BOX,
+		Reach: pluginv1beta1.Reach_REACH_IN_BOX,
 	}); err != nil {
 		return err
 	}
 
-	d := &dice{session: session, unit: name, file: file, ends: map[sending]*corev1alpha1.End{}}
+	d := &dice{session: session, unit: name, file: file, ends: map[sending]*corev1beta1.End{}}
 	for {
 		// Next answers the core's pings too, so nothing slow runs in this loop: slow work needs a
 		// goroutine of its own, and then a halt and a cancel have to stop it.
@@ -104,7 +104,7 @@ type dice struct {
 	// file has a line for each roll.
 	file string
 	// ends are the ends that the core did not let go of yet. It may ask for them again.
-	ends map[sending]*corev1alpha1.End
+	ends map[sending]*corev1beta1.End
 }
 
 func (d *dice) on(event *plugin.Event) error {
@@ -118,19 +118,19 @@ func (d *dice) on(event *plugin.Event) error {
 		return d.act(event.Action)
 	}
 	switch message := event.Message.GetMessage().(type) {
-	case *pluginv1alpha1.CoreToPlugin_UnitRegistered:
+	case *pluginv1beta1.CoreToPlugin_UnitRegistered:
 		return d.sendTools(message.UnitRegistered.GetDeviceNumbers()[0])
-	case *pluginv1alpha1.CoreToPlugin_UnitRefused:
+	case *pluginv1beta1.CoreToPlugin_UnitRefused:
 		return fmt.Errorf("the core refused the unit: %s", message.UnitRefused.GetReason())
-	case *pluginv1alpha1.CoreToPlugin_AskOpen:
+	case *pluginv1beta1.CoreToPlugin_AskOpen:
 		for _, open := range message.AskOpen.GetSendings() {
 			if err := d.answer(sending{open.GetRepeatKey(), open.GetSending()}); err != nil {
 				return err
 			}
 		}
-	case *pluginv1alpha1.CoreToPlugin_ForgetActions:
+	case *pluginv1beta1.CoreToPlugin_ForgetActions:
 		return d.forget(message.ForgetActions)
-	case *pluginv1alpha1.CoreToPlugin_EraseActions:
+	case *pluginv1beta1.CoreToPlugin_EraseActions:
 		return d.erase(message.EraseActions)
 	}
 	return nil
@@ -154,8 +154,8 @@ func (d *dice) sendTools(device uint64) error {
 	if err != nil {
 		return err
 	}
-	return d.session.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_StreamPiece{
-		StreamPiece: &pluginv1alpha1.StreamPiece{Event: &corev1alpha1.StreamEvent{
+	return d.session.Send(&pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_StreamPiece{
+		StreamPiece: &pluginv1beta1.StreamPiece{Event: &corev1beta1.StreamEvent{
 			DeviceNumber: device, Stream: "tools", Sequence: 1, HappenedNs: d.session.NowNs(), Data: data,
 		}},
 	}})
@@ -169,13 +169,13 @@ func (d *dice) act(action *receive.Action) error {
 	}
 	end.EndedNs = d.session.NowNs()
 	d.ends[sending{action.RepeatKey, action.Sending}] = end
-	return d.session.Report(&pluginv1alpha1.ActionReport{
+	return d.session.Report(&pluginv1beta1.ActionReport{
 		RepeatKey: action.RepeatKey, Sending: action.Sending,
-		Report: &pluginv1alpha1.ActionReport_Ended{Ended: end},
+		Report: &pluginv1beta1.ActionReport_Ended{Ended: end},
 	})
 }
 
-func (d *dice) call(arguments []byte) (*corev1alpha1.End, error) {
+func (d *dice) call(arguments []byte) (*corev1beta1.End, error) {
 	call := &toolsv1alpha1.Call{}
 	if err := proto.Unmarshal(arguments, call); err != nil {
 		return nil, err
@@ -213,7 +213,7 @@ func (d *dice) roll(sides int) (string, error) {
 }
 
 // done is the end of a call that ran. An error is told to the model, which can act on it.
-func done(text string, wrong error) (*corev1alpha1.End, error) {
+func done(text string, wrong error) (*corev1beta1.End, error) {
 	if wrong != nil {
 		text = wrong.Error()
 	}
@@ -221,32 +221,32 @@ func done(text string, wrong error) (*corev1alpha1.End, error) {
 		Parts:   []*toolsv1alpha1.Part{{What: &toolsv1alpha1.Part_Text{Text: text}}},
 		IsError: wrong != nil,
 	})
-	return &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_DONE, Detail: detail}, err
+	return &corev1beta1.End{Outcome: corev1beta1.Outcome_OUTCOME_DONE, Detail: detail}, err
 }
 
 // failed is the end of a call that did not run.
-func failed(why toolsv1alpha1.CallFailureReason, message string) (*corev1alpha1.End, error) {
+func failed(why toolsv1alpha1.CallFailureReason, message string) (*corev1beta1.End, error) {
 	detail, err := proto.Marshal(&toolsv1alpha1.CallFailure{Reason: why})
-	return &corev1alpha1.End{
-		Outcome: corev1alpha1.Outcome_OUTCOME_FAILED, Reason: corev1alpha1.EndReason_END_REASON_KIND, Message: message, Detail: detail,
+	return &corev1beta1.End{
+		Outcome: corev1beta1.Outcome_OUTCOME_FAILED, Reason: corev1beta1.EndReason_END_REASON_KIND, Message: message, Detail: detail,
 	}, err
 }
 
 // answer says what became of an action, when the core lost sight of it.
 func (d *dice) answer(asked sending) error {
-	answer := &pluginv1alpha1.OpenAnswer{
+	answer := &pluginv1beta1.OpenAnswer{
 		RepeatKey: asked.key, Sending: asked.number,
 		// This process does not know what one before it did.
-		Answer: &pluginv1alpha1.OpenAnswer_Unknown{Unknown: &pluginv1alpha1.Unknown{}},
+		Answer: &pluginv1beta1.OpenAnswer_Unknown{Unknown: &pluginv1beta1.Unknown{}},
 	}
 	if end := d.ends[asked]; end != nil {
-		answer.Answer = &pluginv1alpha1.OpenAnswer_Ended{Ended: end}
+		answer.Answer = &pluginv1beta1.OpenAnswer_Ended{Ended: end}
 	}
-	return d.session.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_OpenAnswer{OpenAnswer: answer}})
+	return d.session.Send(&pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_OpenAnswer{OpenAnswer: answer}})
 }
 
 // forget lets go of the ends that the core has written down.
-func (d *dice) forget(forget *pluginv1alpha1.ForgetActions) error {
+func (d *dice) forget(forget *pluginv1beta1.ForgetActions) error {
 	for _, key := range forget.GetRepeatKeys() {
 		for kept := range d.ends {
 			if kept.key == key {
@@ -254,19 +254,19 @@ func (d *dice) forget(forget *pluginv1alpha1.ForgetActions) error {
 			}
 		}
 	}
-	return d.session.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_ActionsForgotten{
-		ActionsForgotten: &pluginv1alpha1.ActionsForgotten{Unit: d.unit, RepeatKeys: forget.GetRepeatKeys()},
+	return d.session.Send(&pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_ActionsForgotten{
+		ActionsForgotten: &pluginv1beta1.ActionsForgotten{Unit: d.unit, RepeatKeys: forget.GetRepeatKeys()},
 	}})
 }
 
 // erase lets go of all that belongs to a conversation that was forgotten.
-func (d *dice) erase(erase *pluginv1alpha1.EraseActions) error {
+func (d *dice) erase(erase *pluginv1beta1.EraseActions) error {
 	for kept := range d.ends {
 		if strings.HasPrefix(kept.key, erase.GetKeyPrefix()) {
 			delete(d.ends, kept)
 		}
 	}
-	return d.session.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_ActionsErased{
-		ActionsErased: &pluginv1alpha1.ActionsErased{Unit: d.unit, KeyPrefix: erase.GetKeyPrefix()},
+	return d.session.Send(&pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_ActionsErased{
+		ActionsErased: &pluginv1beta1.ActionsErased{Unit: d.unit, KeyPrefix: erase.GetKeyPrefix()},
 	}})
 }

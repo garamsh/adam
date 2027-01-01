@@ -22,9 +22,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
-	commandv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/command/v1alpha1"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	commandv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/command/v1beta1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	pointerv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/pointer/v1alpha1"
 	"github.com/garamsh/adam/pkg/sdk/frame"
 	"github.com/garamsh/adam/pkg/sdk/kind"
@@ -48,22 +48,22 @@ func pair(t *testing.T) (net.Conn, net.Conn) {
 
 type core struct{ main, halt net.Conn }
 
-func (c core) say(t *testing.T, message *pluginv1alpha1.CoreToPlugin) {
+func (c core) say(t *testing.T, message *pluginv1beta1.CoreToPlugin) {
 	t.Helper()
 	require.NoError(t, frame.Write(c.main, message))
 }
 
-func (c core) hear(t *testing.T) *pluginv1alpha1.PluginToCore {
+func (c core) hear(t *testing.T) *pluginv1beta1.PluginToCore {
 	t.Helper()
-	message := &pluginv1alpha1.PluginToCore{}
+	message := &pluginv1beta1.PluginToCore{}
 	require.NoError(t, frame.Read(c.main, message))
 	return message
 }
 
 func (c core) stop(t *testing.T, epoch uint64) {
 	t.Helper()
-	require.NoError(t, frame.Write(c.halt, &pluginv1alpha1.HaltToPlugin{
-		Message: &pluginv1alpha1.HaltToPlugin_Halt{Halt: &pluginv1alpha1.Halt{Epoch: epoch}},
+	require.NoError(t, frame.Write(c.halt, &pluginv1beta1.HaltToPlugin{
+		Message: &pluginv1beta1.HaltToPlugin_Halt{Halt: &pluginv1beta1.Halt{Epoch: epoch}},
 	}))
 }
 
@@ -72,7 +72,7 @@ func open(t *testing.T, lostAfterMs uint32) (core, *plugin.Session) {
 	mainPlugin, mainCore := pair(t)
 	haltPlugin, haltCore := pair(t)
 	c := core{main: mainCore, halt: haltCore}
-	c.say(t, &pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_Welcome{Welcome: &pluginv1alpha1.Welcome{
+	c.say(t, &pluginv1beta1.CoreToPlugin{Message: &pluginv1beta1.CoreToPlugin_Welcome{Welcome: &pluginv1beta1.Welcome{
 		RunId: "run", NowNs: 1000, PingEveryMs: 2000, LostAfterMs: lostAfterMs,
 	}}})
 	kinds, err := kind.Common()
@@ -82,7 +82,7 @@ func open(t *testing.T, lostAfterMs uint32) (core, *plugin.Session) {
 	arm, err := kind.Parse(data)
 	require.NoError(t, err)
 	kinds[arm.Version.GetName()] = arm
-	session, err := plugin.Open(mainPlugin, haltPlugin, &pluginv1alpha1.Hello{Role: pluginv1alpha1.Role_ROLE_CONNECTION}, kinds)
+	session, err := plugin.Open(mainPlugin, haltPlugin, &pluginv1beta1.Hello{Role: pluginv1beta1.Role_ROLE_CONNECTION}, kinds)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = session.Close() })
 	assert.Equal(t, plugin.Contract, c.hear(t).GetHello().GetContract())
@@ -91,21 +91,21 @@ func open(t *testing.T, lostAfterMs uint32) (core, *plugin.Session) {
 
 func (c core) release(t *testing.T, epoch uint64, numbers ...uint64) {
 	t.Helper()
-	require.NoError(t, frame.Write(c.halt, &pluginv1alpha1.HaltToPlugin{
-		Message: &pluginv1alpha1.HaltToPlugin_Release{Release: &pluginv1alpha1.Release{Epoch: epoch, DeviceNumbers: numbers}},
+	require.NoError(t, frame.Write(c.halt, &pluginv1beta1.HaltToPlugin{
+		Message: &pluginv1beta1.HaltToPlugin_Release{Release: &pluginv1beta1.Release{Epoch: epoch, DeviceNumbers: numbers}},
 	}))
 }
 
 func (c core) registered(t *testing.T, numbers ...uint64) {
 	t.Helper()
-	c.say(t, &pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_UnitRegistered{
-		UnitRegistered: &pluginv1alpha1.UnitRegistered{Unit: "desk", DeviceNumbers: numbers, Epoch: 1},
+	c.say(t, &pluginv1beta1.CoreToPlugin{Message: &pluginv1beta1.CoreToPlugin_UnitRegistered{
+		UnitRegistered: &pluginv1beta1.UnitRegistered{Unit: "desk", DeviceNumbers: numbers, Epoch: 1},
 	}})
 }
 
 func (c core) ping(t *testing.T, number uint64, nowNs int64) {
 	t.Helper()
-	c.say(t, &pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_Ping{Ping: &pluginv1alpha1.Ping{Number: number, NowNs: nowNs}}})
+	c.say(t, &pluginv1beta1.CoreToPlugin{Message: &pluginv1beta1.CoreToPlugin_Ping{Ping: &pluginv1beta1.Ping{Number: number, NowNs: nowNs}}})
 }
 
 func next(t *testing.T, session *plugin.Session) *plugin.Event {
@@ -118,13 +118,13 @@ func next(t *testing.T, session *plugin.Session) *plugin.Event {
 // offer says that the unit desk has devices of these names.
 func offer(t *testing.T, c core, session *plugin.Session, names ...string) {
 	t.Helper()
-	unit := &pluginv1alpha1.RegisterUnit{Unit: "desk"}
+	unit := &pluginv1beta1.RegisterUnit{Unit: "desk"}
 	for _, name := range names {
-		of := "adam.garam.sh/command/v1alpha1"
+		of := "adam.garam.sh/command/v1beta1"
 		if strings.HasSuffix(name, ".arm") {
 			of = "acme.example/arm/v1alpha1"
 		}
-		unit.Devices = append(unit.Devices, &pluginv1alpha1.DeviceOffer{Name: name, Kind: session.Kind(of)})
+		unit.Devices = append(unit.Devices, &pluginv1beta1.DeviceOffer{Name: name, Kind: session.Kind(of)})
 	}
 	require.NoError(t, session.Register(unit))
 	assert.NotNil(t, c.hear(t).GetRegisterUnit())
@@ -138,27 +138,27 @@ func register(t *testing.T, c core, session *plugin.Session) {
 	assert.NotNil(t, next(t, session).Message.GetUnitRegistered())
 }
 
-func act(t *testing.T, key string, epoch uint64) *pluginv1alpha1.CoreToPlugin {
+func act(t *testing.T, key string, epoch uint64) *pluginv1beta1.CoreToPlugin {
 	t.Helper()
 	return actOn(t, 7, "desk.command", key, epoch)
 }
 
-func actOn(t *testing.T, number uint64, device, key string, epoch uint64) *pluginv1alpha1.CoreToPlugin {
+func actOn(t *testing.T, number uint64, device, key string, epoch uint64) *pluginv1beta1.CoreToPlugin {
 	t.Helper()
-	arguments, err := proto.Marshal(&commandv1alpha1.Start{Script: "true"})
+	arguments, err := proto.Marshal(&commandv1beta1.Start{Script: "true"})
 	require.NoError(t, err)
-	content, err := proto.Marshal(&corev1alpha1.ActionContent{Device: device, Type: "start", Arguments: arguments})
+	content, err := proto.Marshal(&corev1beta1.ActionContent{Device: device, Type: "start", Arguments: arguments})
 	require.NoError(t, err)
-	return &pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_Act{Act: &pluginv1alpha1.Act{
+	return &pluginv1beta1.CoreToPlugin{Message: &pluginv1beta1.CoreToPlugin_Act{Act: &pluginv1beta1.Act{
 		Content: content,
-		Envelope: &pluginv1alpha1.Envelope{
+		Envelope: &pluginv1beta1.Envelope{
 			RunId: "run", DeviceNumber: number, Epoch: epoch, ExpiresNs: math.MaxInt64, RepeatKey: key, Sending: 1,
 		},
 	}}}
 }
 
 // answered lets the session answer what the core said and returns the report on the action.
-func answered(t *testing.T, c core, session *plugin.Session) *pluginv1alpha1.ActionReport {
+func answered(t *testing.T, c core, session *plugin.Session) *pluginv1beta1.ActionReport {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	var event *plugin.Event
@@ -181,12 +181,12 @@ func TestSession_AnAnswerToAHaltNamesAsManyStopsAsTheContractAllows(t *testing.T
 		given, named int
 		more         bool
 	}{{1, 1, false}, {64, 64, false}, {65, 64, true}} {
-		var unconfirmed []*corev1alpha1.UnconfirmedStop
+		var unconfirmed []*corev1beta1.UnconfirmedStop
 		for i := range tt.given {
-			unconfirmed = append(unconfirmed, &corev1alpha1.UnconfirmedStop{RepeatKey: fmt.Sprintf("k-%d", i), Reason: "it has not ended"})
+			unconfirmed = append(unconfirmed, &corev1beta1.UnconfirmedStop{RepeatKey: fmt.Sprintf("k-%d", i), Reason: "it has not ended"})
 		}
 		require.NoError(t, session.HaltDone(2, unconfirmed...))
-		said := &pluginv1alpha1.HaltToCore{}
+		said := &pluginv1beta1.HaltToCore{}
 		require.NoError(t, frame.Read(c.halt, said))
 		done := said.GetHaltDone()
 		assert.Equal(t, uint64(2), done.GetEpoch())
@@ -203,8 +203,8 @@ func TestSession_AReasonIsCutToWhatTheContractAllows(t *testing.T) {
 		{strings.Repeat("a", 201), strings.Repeat("a", 200)},
 		{strings.Repeat("가", 67), strings.Repeat("가", 66)},
 	} {
-		require.NoError(t, session.HaltDone(2, &corev1alpha1.UnconfirmedStop{RepeatKey: "k", Reason: tt.given}))
-		said := &pluginv1alpha1.HaltToCore{}
+		require.NoError(t, session.HaltDone(2, &corev1beta1.UnconfirmedStop{RepeatKey: "k", Reason: tt.given}))
+		said := &pluginv1beta1.HaltToCore{}
 		require.NoError(t, frame.Read(c.halt, said))
 		assert.Equal(t, tt.said, said.GetHaltDone().GetUnconfirmed()[0].GetReason())
 	}
@@ -223,7 +223,7 @@ func TestSession_AHaltOvertakesWhatWasSentBeforeIt(t *testing.T) {
 	event := next(t, session)
 	assert.Equal(t, uint64(2), event.Halt.GetEpoch())
 	require.NoError(t, session.HaltDone(2))
-	done := &pluginv1alpha1.HaltToCore{}
+	done := &pluginv1beta1.HaltToCore{}
 	require.NoError(t, frame.Read(c.halt, done))
 	assert.Equal(t, uint64(2), done.GetHaltDone().GetEpoch())
 	assert.Empty(t, done.GetHaltDone().GetUnconfirmed())
@@ -235,7 +235,7 @@ func TestSession_AHaltOvertakesWhatWasSentBeforeIt(t *testing.T) {
 	for i := range before {
 		report := c.hear(t).GetActionReport()
 		assert.Equal(t, fmt.Sprintf("k-%d", i), report.GetRepeatKey())
-		assert.Equal(t, corev1alpha1.EndReason_END_REASON_HALT, report.GetEnded().GetReason())
+		assert.Equal(t, corev1beta1.EndReason_END_REASON_HALT, report.GetEnded().GetReason())
 	}
 }
 
@@ -278,8 +278,8 @@ func TestSession_AHaltComesBeforeAnActionThatWakesNext(t *testing.T) {
 }
 
 func TestSession_AHaltSocketThatEndsOrBreaksLosesTheCore(t *testing.T) {
-	halt, err := frame.Append(nil, &pluginv1alpha1.HaltToPlugin{
-		Message: &pluginv1alpha1.HaltToPlugin_Halt{Halt: &pluginv1alpha1.Halt{Epoch: 300}},
+	halt, err := frame.Append(nil, &pluginv1beta1.HaltToPlugin{
+		Message: &pluginv1beta1.HaltToPlugin_Halt{Halt: &pluginv1beta1.Halt{Epoch: 300}},
 	})
 	require.NoError(t, err)
 	for name, test := range map[string]struct {
@@ -317,8 +317,8 @@ func TestSession_AHaltThatComesInPiecesIsWhole(t *testing.T) {
 	for i := range numbers {
 		numbers[i] = math.MaxUint64
 	}
-	release, err := frame.Append(nil, &pluginv1alpha1.HaltToPlugin{
-		Message: &pluginv1alpha1.HaltToPlugin_Release{Release: &pluginv1alpha1.Release{Epoch: 2, DeviceNumbers: numbers}},
+	release, err := frame.Append(nil, &pluginv1beta1.HaltToPlugin{
+		Message: &pluginv1beta1.HaltToPlugin_Release{Release: &pluginv1beta1.Release{Epoch: 2, DeviceNumbers: numbers}},
 	})
 	require.NoError(t, err)
 	go func() {
@@ -356,10 +356,10 @@ func TestSession_ACoreThatIsSilentOrGoneIsLost(t *testing.T) {
 func TestOpen_SaysWhyTheCoreRefused(t *testing.T) {
 	mainPlugin, mainCore := pair(t)
 	haltPlugin, _ := pair(t)
-	core{main: mainCore}.say(t, &pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_HelloRefused{
-		HelloRefused: &pluginv1alpha1.HelloRefused{Reason: "no such contract"},
+	core{main: mainCore}.say(t, &pluginv1beta1.CoreToPlugin{Message: &pluginv1beta1.CoreToPlugin_HelloRefused{
+		HelloRefused: &pluginv1beta1.HelloRefused{Reason: "no such contract"},
 	}})
-	_, err := plugin.Open(mainPlugin, haltPlugin, &pluginv1alpha1.Hello{}, nil)
+	_, err := plugin.Open(mainPlugin, haltPlugin, &pluginv1beta1.Hello{}, nil)
 	require.ErrorIs(t, err, plugin.ErrRefused)
 	assert.ErrorContains(t, err, "no such contract")
 }
@@ -370,7 +370,7 @@ func TestOpen_WaitsNoLongerThanItSays(t *testing.T) {
 		mainPlugin, mainCore := net.Pipe()
 		go func() { _, _ = io.Copy(io.Discard, mainCore) }()
 		began := time.Now()
-		_, err := plugin.Open(mainPlugin, haltPlugin, &pluginv1alpha1.Hello{}, nil)
+		_, err := plugin.Open(mainPlugin, haltPlugin, &pluginv1beta1.Hello{}, nil)
 		require.ErrorIs(t, err, plugin.ErrCoreLost)
 		assert.Equal(t, 30*time.Second, time.Since(began))
 		require.NoError(t, mainCore.Close())
@@ -379,7 +379,7 @@ func TestOpen_WaitsNoLongerThanItSays(t *testing.T) {
 
 func TestSession_ACoreThatDoesNotReadHoldsUpNoHaltAndIsLost(t *testing.T) {
 	c, session := open(t, 500)
-	report := &pluginv1alpha1.ActionReport{RepeatKey: strings.Repeat("a", 64*1024)}
+	report := &pluginv1beta1.ActionReport{RepeatKey: strings.Repeat("a", 64*1024)}
 	var sent atomic.Int64
 	failed := make(chan error, 1)
 	go func() {
@@ -417,22 +417,22 @@ func TestSession_ACoreThatDoesNotReadHoldsUpNoHaltAndIsLost(t *testing.T) {
 
 func TestSession_AMessageThatIsTooLongIsTheSendersError(t *testing.T) {
 	c, session := open(t, 8000)
-	err := session.Report(&pluginv1alpha1.ActionReport{RepeatKey: strings.Repeat("a", frame.MaxSize)})
+	err := session.Report(&pluginv1beta1.ActionReport{RepeatKey: strings.Repeat("a", frame.MaxSize)})
 	require.ErrorIs(t, err, frame.ErrTooLong)
-	require.NoError(t, session.Report(&pluginv1alpha1.ActionReport{RepeatKey: "k"}))
+	require.NoError(t, session.Report(&pluginv1beta1.ActionReport{RepeatKey: "k"}))
 	assert.Equal(t, "k", c.hear(t).GetActionReport().GetRepeatKey())
 }
 
 func TestSession_CloseSendsWhatWaits(t *testing.T) {
 	c, session := open(t, 8000)
 	for range 100 {
-		require.NoError(t, session.Report(&pluginv1alpha1.ActionReport{RepeatKey: "k"}))
+		require.NoError(t, session.Report(&pluginv1beta1.ActionReport{RepeatKey: "k"}))
 	}
 	require.NoError(t, session.Close())
 	for range 100 {
 		assert.Equal(t, "k", c.hear(t).GetActionReport().GetRepeatKey())
 	}
-	require.ErrorIs(t, session.Report(&pluginv1alpha1.ActionReport{}), plugin.ErrCoreLost)
+	require.ErrorIs(t, session.Report(&pluginv1beta1.ActionReport{}), plugin.ErrCoreLost)
 }
 
 func TestSession_AFrameErrorIsNamed(t *testing.T) {
@@ -519,14 +519,14 @@ func TestSession_AReleaseThatOvertakesTheRegistration(t *testing.T) {
 }
 
 func TestSession_NumbersDie(t *testing.T) {
-	const gone = corev1alpha1.Outcome_OUTCOME_GONE
+	const gone = corev1beta1.Outcome_OUTCOME_GONE
 	tests := []struct {
 		name string
 		end  func(*testing.T, core, *plugin.Session)
 	}{
 		{"when the unit is taken out", func(t *testing.T, c core, session *plugin.Session) {
-			c.say(t, &pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_UnitTakenOut{
-				UnitTakenOut: &pluginv1alpha1.UnitTakenOut{Unit: "desk"},
+			c.say(t, &pluginv1beta1.CoreToPlugin{Message: &pluginv1beta1.CoreToPlugin_UnitTakenOut{
+				UnitTakenOut: &pluginv1beta1.UnitTakenOut{Unit: "desk"},
 			}})
 			assert.NotNil(t, next(t, session).Message.GetUnitTakenOut())
 		}},
@@ -538,8 +538,8 @@ func TestSession_NumbersDie(t *testing.T) {
 			assert.Equal(t, "new", next(t, session).Action.RepeatKey)
 		}},
 		{"when the unit is withdrawn", func(t *testing.T, c core, session *plugin.Session) {
-			require.NoError(t, session.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_WithdrawUnit{
-				WithdrawUnit: &pluginv1alpha1.WithdrawUnit{Unit: "desk"},
+			require.NoError(t, session.Send(&pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_WithdrawUnit{
+				WithdrawUnit: &pluginv1beta1.WithdrawUnit{Unit: "desk"},
 			}}))
 			assert.NotNil(t, c.hear(t).GetWithdrawUnit())
 		}},
@@ -564,8 +564,8 @@ func TestSession_AnswersBelongToTheRegistrationsInTheirOrder(t *testing.T) {
 	offer(t, c, session, "desk.command", "desk.other")
 	c.registered(t, 7)
 	assert.NotNil(t, next(t, session).Message.GetUnitRegistered())
-	c.say(t, &pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_UnitRefused{
-		UnitRefused: &pluginv1alpha1.UnitRefused{Unit: "desk"},
+	c.say(t, &pluginv1beta1.CoreToPlugin{Message: &pluginv1beta1.CoreToPlugin_UnitRefused{
+		UnitRefused: &pluginv1beta1.UnitRefused{Unit: "desk"},
 	}})
 	assert.NotNil(t, next(t, session).Message.GetUnitRefused())
 	c.registered(t, 8, 9)
@@ -577,14 +577,14 @@ func TestSession_AnswersBelongToTheRegistrationsInTheirOrder(t *testing.T) {
 func TestSession_ARegistrationWithdrawnBeforeItsAnswerHasNoNumbers(t *testing.T) {
 	c, session := open(t, 8000)
 	offer(t, c, session, "desk.command")
-	require.NoError(t, session.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_WithdrawUnit{
-		WithdrawUnit: &pluginv1alpha1.WithdrawUnit{Unit: "desk"},
+	require.NoError(t, session.Send(&pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_WithdrawUnit{
+		WithdrawUnit: &pluginv1beta1.WithdrawUnit{Unit: "desk"},
 	}}))
 	assert.NotNil(t, c.hear(t).GetWithdrawUnit())
 	c.registered(t, 7)
 	assert.NotNil(t, next(t, session).Message.GetUnitRegistered())
 	c.say(t, act(t, "k", 1))
-	assert.Equal(t, corev1alpha1.Outcome_OUTCOME_GONE, answered(t, c, session).GetEnded().GetOutcome())
+	assert.Equal(t, corev1beta1.Outcome_OUTCOME_GONE, answered(t, c, session).GetEnded().GetOutcome())
 }
 
 func TestSession_ARegistrationThatDoesNotFitTheOffer(t *testing.T) {
@@ -603,24 +603,24 @@ func TestSession_ARegistrationThatDoesNotFitTheOffer(t *testing.T) {
 
 func (c core) cutOff(t *testing.T, key string) {
 	t.Helper()
-	require.NoError(t, frame.Write(c.halt, &pluginv1alpha1.HaltToPlugin{
-		Message: &pluginv1alpha1.HaltToPlugin_CutOff{CutOff: &pluginv1alpha1.CutOff{Unit: "desk", RepeatKey: key, Sending: 1}},
+	require.NoError(t, frame.Write(c.halt, &pluginv1beta1.HaltToPlugin{
+		Message: &pluginv1beta1.HaltToPlugin_CutOff{CutOff: &pluginv1beta1.CutOff{Unit: "desk", RepeatKey: key, Sending: 1}},
 	}))
 }
 
 func (c core) cancel(t *testing.T, key string) {
 	t.Helper()
-	c.say(t, &pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_CancelSending{
-		CancelSending: &pluginv1alpha1.CancelSending{Unit: "desk", RepeatKey: key, Sending: 1},
+	c.say(t, &pluginv1beta1.CoreToPlugin{Message: &pluginv1beta1.CoreToPlugin_CancelSending{
+		CancelSending: &pluginv1beta1.CancelSending{Unit: "desk", RepeatKey: key, Sending: 1},
 	}})
 }
 
 // piece sends a piece of one target, 0.
 func (c core) piece(t *testing.T, key string, position uint64, last bool) {
 	t.Helper()
-	c.say(t, &pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_TakePiece{TakePiece: &pluginv1alpha1.TakePiece{
+	c.say(t, &pluginv1beta1.CoreToPlugin{Message: &pluginv1beta1.CoreToPlugin_TakePiece{TakePiece: &pluginv1beta1.TakePiece{
 		RepeatKey: key, Sending: 1,
-		Piece: &corev1alpha1.Piece{Position: position, NextPosition: position + 1, Data: []byte{0x0a, 1, 0}, Last: last},
+		Piece: &corev1beta1.Piece{Position: position, NextPosition: position + 1, Data: []byte{0x0a, 1, 0}, Last: last},
 	}}})
 }
 
@@ -628,11 +628,11 @@ func (c core) piece(t *testing.T, key string, position uint64, last bool) {
 func (c core) follow(t *testing.T, key string) {
 	t.Helper()
 	// The step is 20.
-	content, err := proto.Marshal(&corev1alpha1.ActionContent{Device: "desk.arm", Type: "follow", Arguments: []byte{0x08, 20}})
+	content, err := proto.Marshal(&corev1beta1.ActionContent{Device: "desk.arm", Type: "follow", Arguments: []byte{0x08, 20}})
 	require.NoError(t, err)
-	c.say(t, &pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_Act{Act: &pluginv1alpha1.Act{
+	c.say(t, &pluginv1beta1.CoreToPlugin{Message: &pluginv1beta1.CoreToPlugin_Act{Act: &pluginv1beta1.Act{
 		Content: content,
-		Envelope: &pluginv1alpha1.Envelope{
+		Envelope: &pluginv1beta1.Envelope{
 			RunId: "run", DeviceNumber: 7, Epoch: 1, ExpiresNs: math.MaxInt64, RepeatKey: key, Sending: 1,
 		},
 	}}})
@@ -669,7 +669,7 @@ func TestSession_ACutOvertakesThePiecesSentBeforeIt(t *testing.T) {
 	require.NotNil(t, cut)
 	assert.Equal(t, "k", cut.RepeatKey)
 	assert.Equal(t, uint32(1), cut.Sending)
-	assert.Equal(t, corev1alpha1.EndReason_END_REASON_CANCEL, cut.End.GetReason())
+	assert.Equal(t, corev1beta1.EndReason_END_REASON_CANCEL, cut.End.GetReason())
 	// The other 19 are gone. The cancel is passed on as that of any action, and l flows on.
 	assert.NotNil(t, next(t, session).Message.GetCancelSending())
 	piece := next(t, session).Piece
@@ -696,7 +696,7 @@ func TestSession_AnOutputThatIsCutOffBeforeItIsReadDoesNotStart(t *testing.T) {
 	require.NotNil(t, next(t, session).Piece)
 	report := c.hear(t).GetActionReport()
 	assert.Equal(t, "k", report.GetRepeatKey())
-	assert.Equal(t, corev1alpha1.EndReason_END_REASON_CANCEL, report.GetEnded().GetReason())
+	assert.Equal(t, corev1beta1.EndReason_END_REASON_CANCEL, report.GetEnded().GetReason())
 	require.NotNil(t, report.GetEnded().Position)
 	assert.Zero(t, report.GetEnded().GetPosition())
 }
@@ -711,7 +711,7 @@ func TestSession_AHaltCutsEveryOutputAndThenComesItself(t *testing.T) {
 	for range 2 {
 		cut := next(t, session).Cut
 		require.NotNil(t, cut)
-		assert.Equal(t, corev1alpha1.EndReason_END_REASON_HALT, cut.End.GetReason())
+		assert.Equal(t, corev1beta1.EndReason_END_REASON_HALT, cut.End.GetReason())
 		cuts = append(cuts, cut.RepeatKey)
 	}
 	assert.ElementsMatch(t, []string{"k", "l"}, cuts)
@@ -726,9 +726,9 @@ func TestSession_WhatThePluginSaysIsAppliedMakesRoomForMore(t *testing.T) {
 		c.piece(t, "k", position, false)
 		require.NotNil(t, next(t, session).Piece)
 		if position%1000 == 0 {
-			require.NoError(t, session.Report(&pluginv1alpha1.ActionReport{
+			require.NoError(t, session.Report(&pluginv1beta1.ActionReport{
 				RepeatKey: "k", Sending: 1,
-				Report: &pluginv1alpha1.ActionReport_Reached{Reached: &pluginv1alpha1.Reached{Position: position}},
+				Report: &pluginv1beta1.ActionReport_Reached{Reached: &pluginv1beta1.Reached{Position: position}},
 			}))
 			c.hear(t)
 		}
@@ -757,7 +757,7 @@ func TestSession_AReleaseCutsTheOutputsThatAreNotWhole(t *testing.T) {
 	for range 2 {
 		cut := next(t, session).Cut
 		require.NotNil(t, cut)
-		assert.Equal(t, corev1alpha1.EndReason_END_REASON_SENDER_GONE, cut.End.GetReason())
+		assert.Equal(t, corev1beta1.EndReason_END_REASON_SENDER_GONE, cut.End.GetReason())
 		cuts = append(cuts, cut.RepeatKey)
 	}
 	assert.ElementsMatch(t, []string{"k", "m"}, cuts)
@@ -767,8 +767,8 @@ func TestSession_AReleaseCutsTheOutputsThatAreNotWhole(t *testing.T) {
 func TestSession_AnOutputWhoseEndWasReportedIsNotCut(t *testing.T) {
 	c, session := open(t, 8000)
 	follow(t, c, session, "k", "l")
-	require.NoError(t, session.Report(&pluginv1alpha1.ActionReport{
-		RepeatKey: "k", Sending: 1, Report: &pluginv1alpha1.ActionReport_Ended{Ended: &corev1alpha1.End{}},
+	require.NoError(t, session.Report(&pluginv1beta1.ActionReport{
+		RepeatKey: "k", Sending: 1, Report: &pluginv1beta1.ActionReport_Ended{Ended: &corev1beta1.End{}},
 	}))
 	c.cutOff(t, "k")
 	c.cutOff(t, "l")
@@ -783,34 +783,34 @@ func TestSession_APieceThatDoesNotPassEndsItsOutput(t *testing.T) {
 	c.piece(t, "k", 1, false)
 	cut := next(t, session).Cut
 	require.NotNil(t, cut)
-	assert.Equal(t, corev1alpha1.EndReason_END_REASON_INVALID, cut.End.GetReason())
+	assert.Equal(t, corev1beta1.EndReason_END_REASON_INVALID, cut.End.GetReason())
 }
 
 func TestSession_AClickHoldsOnlyForWhatWasShownSinceTheLastChange(t *testing.T) {
 	c, session := open(t, 8000)
-	device := func(name, seenOn string) *pluginv1alpha1.DeviceOffer {
-		return &pluginv1alpha1.DeviceOffer{Name: "desk." + name, Kind: session.Kind("adam.garam.sh/" + name + "/v1alpha1"), SeenOn: seenOn}
+	device := func(name, seenOn string) *pluginv1beta1.DeviceOffer {
+		return &pluginv1beta1.DeviceOffer{Name: "desk." + name, Kind: session.Kind("adam.garam.sh/" + name + "/v1alpha1"), SeenOn: seenOn}
 	}
-	devices := []*pluginv1alpha1.DeviceOffer{device("pointer", "desk.monitor"), device("monitor", "")}
-	require.NoError(t, session.Register(&pluginv1alpha1.RegisterUnit{Unit: "desk", Devices: devices}))
+	devices := []*pluginv1beta1.DeviceOffer{device("pointer", "desk.monitor"), device("monitor", "")}
+	require.NoError(t, session.Register(&pluginv1beta1.RegisterUnit{Unit: "desk", Devices: devices}))
 	c.hear(t)
 	c.registered(t, 8, 7)
 	next(t, session)
 	show := func(sequence, generation uint64) {
-		event := &corev1alpha1.StreamEvent{DeviceNumber: 7, Stream: "picture", Sequence: sequence, Generation: generation}
-		require.NoError(t, session.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_StreamPiece{StreamPiece: &pluginv1alpha1.StreamPiece{Event: event}}}))
+		event := &corev1beta1.StreamEvent{DeviceNumber: 7, Stream: "picture", Sequence: sequence, Generation: generation}
+		require.NoError(t, session.Send(&pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_StreamPiece{StreamPiece: &pluginv1beta1.StreamPiece{Event: event}}}))
 		c.hear(t)
 	}
 	click := func(observation uint64) {
 		arguments, err := proto.Marshal(&pointerv1alpha1.Click{At: &pointerv1alpha1.Position{X: 1, Y: 1}})
 		require.NoError(t, err)
-		content, err := proto.Marshal(&corev1alpha1.ActionContent{Device: "desk.pointer", Type: "click", Arguments: arguments, Observation: observation})
+		content, err := proto.Marshal(&corev1beta1.ActionContent{Device: "desk.pointer", Type: "click", Arguments: arguments, Observation: observation})
 		require.NoError(t, err)
-		c.say(t, &pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_Act{Act: &pluginv1alpha1.Act{Content: content, Envelope: &pluginv1alpha1.Envelope{
+		c.say(t, &pluginv1beta1.CoreToPlugin{Message: &pluginv1beta1.CoreToPlugin_Act{Act: &pluginv1beta1.Act{Content: content, Envelope: &pluginv1beta1.Envelope{
 			RunId: "run", DeviceNumber: 8, Epoch: 1, ExpiresNs: math.MaxInt64, RepeatKey: "k", Sending: 1,
 		}}}})
 	}
-	refused := func(observation uint64) corev1alpha1.EndReason {
+	refused := func(observation uint64) corev1beta1.EndReason {
 		click(observation)
 		return answered(t, c, session).GetEnded().GetReason()
 	}
@@ -822,13 +822,13 @@ func TestSession_AClickHoldsOnlyForWhatWasShownSinceTheLastChange(t *testing.T) 
 	assert.Equal(t, uint64(1), next(t, session).Action.Observation)
 
 	session.Outdate(7)
-	assert.Equal(t, corev1alpha1.EndReason_END_REASON_STALE, refused(3))
-	assert.Equal(t, corev1alpha1.EndReason_END_REASON_INVALID, refused(4), "it was not shown yet")
+	assert.Equal(t, corev1beta1.EndReason_END_REASON_STALE, refused(3))
+	assert.Equal(t, corev1beta1.EndReason_END_REASON_INVALID, refused(4), "it was not shown yet")
 
 	session.Taken(true, 7, 8)
-	assert.Equal(t, corev1alpha1.EndReason_END_REASON_TAKEN, refused(3))
+	assert.Equal(t, corev1beta1.EndReason_END_REASON_TAKEN, refused(3))
 	session.Taken(false, 7, 8)
-	assert.Equal(t, corev1alpha1.EndReason_END_REASON_STALE, refused(3))
+	assert.Equal(t, corev1beta1.EndReason_END_REASON_STALE, refused(3))
 
 	show(4, 1)
 	click(4)

@@ -22,7 +22,7 @@ import (
 
 	"github.com/garamsh/adam/internal/voice/openai"
 	"github.com/garamsh/adam/internal/voice/session"
-	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/frame"
 )
 

@@ -1,10 +1,10 @@
 syntax = "proto3";
 
-package adam.body.v1alpha1;
+package adam.body.v1beta1;
 
-import "adam/core/v1alpha1/box.proto";
-import "adam/plugin/v1alpha1/plugin.proto";
-import "adam/plugin/v1alpha1/start.proto";
+import "adam/core/v1beta1/box.proto";
+import "adam/plugin/v1beta1/plugin.proto";
+import "adam/plugin/v1beta1/start.proto";
 import "google/protobuf/struct.proto";
 
 // What a body is made of. Fields marked "refused" belong to a later version: a spec that sets one is
@@ -50,11 +50,11 @@ message Plugin {
   // `[a-z0-9-]`. Not `host`, `core` or `launcher`. A connection's devices have it in front of theirs.
   string name = 1;
   // What runs.
-  adam.core.v1alpha1.Program program = 2;
+  adam.core.v1beta1.Program program = 2;
   // The container image, by digest, for a host that makes a Pod. The core does not read it.
   string image = 3;
   // What its box holds: folders, sockets, the hosts it may reach.
-  adam.core.v1alpha1.Box box = 4;
+  adam.core.v1beta1.Box box = 4;
   // For the plugin alone; the core does not read it. No secret: the plugin finds the placeholder of
   // one in StartInfo.secrets.
   google.protobuf.Struct settings = 5;
@@ -77,7 +77,7 @@ message Brain {
   // this name.
   string key = 1;
   // What the plugin is told.
-  adam.plugin.v1alpha1.BrainSettings settings = 2;
+  adam.plugin.v1beta1.BrainSettings settings = 2;
   // Refused: the brain runs commands by itself, as Claude Code does.
   bool acts_alone = 3;
 }
@@ -91,10 +91,10 @@ message Connection {
   uint64 away_limit_ms = 2;
   // Where its actions have their effect. Unspecified: what the connection says. The core takes the
   // wider of the two.
-  adam.plugin.v1alpha1.Reach reach = 3;
+  adam.plugin.v1beta1.Reach reach = 3;
   // For the PC sandbox: it may open boxes, and this is what they hold. The first folder is where
   // commands start. `files` works on the same folders, and Plugin.box of this plugin names none.
-  adam.core.v1alpha1.Box command_box = 4;
+  adam.core.v1beta1.Box command_box = 4;
   // Refused: units made for this agent, with their identities.
   repeated string contained = 5;
 }
@@ -111,14 +111,14 @@ message HostConnection {
   uint64 away_limit_ms = 3;
   // Where its actions have their effect. The spec has to say it, and one that does not is refused. The
   // core takes the wider of this and what the connection says.
-  adam.plugin.v1alpha1.Reach reach = 4;
+  adam.plugin.v1beta1.Reach reach = 4;
 }
 
 // The way between a connection and a brain, which it names itself or by its seat.
 //
 // A new spec may lead a connection to another brain. This is a hand over: the connection goes on
 // running, and one that the host holds stays attached. Its devices get a new epoch and are released
-// (adam.plugin.v1alpha1.Release), so what the brain before had flowing out is cut off, and that brain
+// (adam.plugin.v1beta1.Release), so what the brain before had flowing out is cut off, and that brain
 // is told each end with its position. The other brain gets the devices under the same numbers, and
 // they are not reachable for it until the connection has answered the release.
 // What the host says goes over in the same way, with nothing to stop first.
@@ -140,7 +140,7 @@ message Route {
 
 // The package of a kind.
 message KindPackage {
-  // The serialized FileDescriptorSet (adam.kind.v1alpha1). Name, version and digest come from it.
+  // The serialized FileDescriptorSet (adam.kind.v1beta1). Name, version and digest come from it.
   bytes package = 1;
 }
 

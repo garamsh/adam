@@ -15,7 +15,7 @@ syntax = "proto3";
 //
 // Sending number: 1 for the first time the core sends an action under its key, and one more each
 // time after. Key and number together name one sending.
-package adam.core.v1alpha1;
+package adam.core.v1beta1;
 
 // The part of an action that never changes. It travels as `bytes content`, the serialized form the
 // brain made. The core decodes it to read `device` and `type`, and passes on the same bytes.

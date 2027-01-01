@@ -2,19 +2,19 @@
 
 use std::time::Duration;
 
-use adam_contract::body::v1alpha1::{
+use adam_contract::body::v1beta1::{
     Brain, HostConnection, KindPackage, Plugin, Route, Seat, Spec, plugin::Role as SpecRole,
 };
-use adam_contract::core::v1alpha1::{
+use adam_contract::core::v1beta1::{
     Device, End, EndReason, Outcome as Ended, StreamEvent, UnconfirmedStop,
 };
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::plugin::v1beta1::{
     CancelAction, CoreToPlugin, HaltDone, HaltToCore, OutputPiece, Reach, Reached, Refusal,
     Release, Running, SendPiece, StreamPiece, action_report::Report,
     core_to_plugin::Message as FromCore, halt_to_core, halt_to_plugin, open_answer::Answer,
     plugin_to_core::Message as ToCore,
 };
-use adam_contract::text::v1alpha1::Say;
+use adam_contract::text::v1beta1::Say;
 use adam_sdk::session::{Event, Session};
 use prost::Message;
 

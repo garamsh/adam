@@ -11,11 +11,11 @@ mod voice_unit;
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use adam_contract::body::v1alpha1::{event::Data, plugin};
-use adam_contract::core::v1alpha1::{KindVersion, StreamEvent, Trust};
+use adam_contract::body::v1beta1::{event::Data, plugin};
+use adam_contract::core::v1beta1::{KindVersion, StreamEvent, Trust};
 use adam_contract::kind::Package;
-use adam_contract::launcher::v1alpha1::{UnitChecked, core_to_launcher, launcher_to_core};
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::launcher::v1beta1::{UnitChecked, core_to_launcher, launcher_to_core};
+use adam_contract::plugin::v1beta1::{
     DeviceOffer, HaltDone, Reach, RequestHalt, Role, StatePart, StateRefusal, StateWrite,
     StreamPiece, UnitReach, UnitRefusal, WithdrawUnit, core_to_plugin, halt_to_core, input,
     plugin_to_core, state_refused, state_stored, state_write,

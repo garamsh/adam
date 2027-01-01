@@ -11,10 +11,10 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use adam_contract::core::v1alpha1::{End, EndReason, Outcome, StreamEvent};
+use adam_contract::core::v1beta1::{End, EndReason, Outcome, StreamEvent};
 use adam_contract::keyboard::v1alpha1 as keyboard;
 use adam_contract::monitor::v1alpha1 as monitor;
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::plugin::v1beta1::{
     DeviceOffer, Reach, RegisterUnit, StartInfo, StreamPiece, action_report::Report,
     core_to_plugin, plugin_to_core,
 };

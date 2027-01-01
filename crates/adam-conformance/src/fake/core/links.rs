@@ -8,16 +8,16 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use adam_contract::body::v1alpha1::body_service_server::BodyService;
-use adam_contract::body::v1alpha1::{
+use adam_contract::body::v1beta1::body_service_server::BodyService;
+use adam_contract::body::v1beta1::{
     AttachHaltsRequest, AttachHaltsResponse, AttachRequest, AttachResponse, CancelRequest,
     CancelResponse, ConfigureRequest, ConfigureResponse, Expired, ForgetRequest, ForgetResponse,
     GetInfoRequest, GetInfoResponse, GetStatusRequest, GetStatusResponse, HaltRequest,
     HaltResponse, ReadEventsRequest, ReadEventsResponse, ResumeRequest, ResumeResponse, SayRequest,
     SayResponse, attach_halts_request, attach_request, read_events_response,
 };
-use adam_contract::launcher::v1alpha1::{CoreToLauncher, LauncherToCore};
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::launcher::v1beta1::{CoreToLauncher, LauncherToCore};
+use adam_contract::plugin::v1beta1::{
     CoreToPlugin, HaltToCore, HaltToPlugin, PluginToCore, core_to_plugin, halt_to_plugin,
     plugin_to_core,
 };

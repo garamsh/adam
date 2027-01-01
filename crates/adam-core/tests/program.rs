@@ -11,8 +11,8 @@ use std::os::fd::AsRawFd;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use adam_contract::launcher::v1alpha1::{PluginNotStarted, core_to_launcher, launcher_to_core};
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::launcher::v1beta1::{PluginNotStarted, core_to_launcher, launcher_to_core};
+use adam_contract::plugin::v1beta1::{
     HaltDone, Pong, RequestHalt, Role, core_to_plugin, halt_to_core, plugin_to_core, start_info,
 };
 use adam_core::journal::{Journal, Options};

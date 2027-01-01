@@ -1,8 +1,8 @@
 //! The actions of the `files` kind.
 
-use adam_contract::files::v1alpha1 as kind;
-use adam_contract::files::v1alpha1::write::From as Before;
-use adam_contract::files::v1alpha1::{EntryType, FailureReason};
+use adam_contract::files::v1beta1 as kind;
+use adam_contract::files::v1beta1::write::From as Before;
+use adam_contract::files::v1beta1::{EntryType, FailureReason};
 use bytes::Bytes;
 use sha2::{Digest as _, Sha256};
 

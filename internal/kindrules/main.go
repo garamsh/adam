@@ -12,7 +12,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 
-	kindv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1alpha1"
+	kindv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1"
 )
 
 func main() {
@@ -71,8 +71,8 @@ func changes(before, after *descriptorpb.FileDescriptorSet) []string {
 
 // kindRule leaves out the minor version, which is there to change.
 func kindRule(file *descriptorpb.FileDescriptorProto) proto.Message {
-	rule, _ := proto.GetExtension(file.GetOptions(), kindv1alpha1.E_Kind).(*kindv1alpha1.KindRule)
-	return &kindv1alpha1.KindRule{Name: rule.GetName(), Values: rule.GetValues()}
+	rule, _ := proto.GetExtension(file.GetOptions(), kindv1beta1.E_Kind).(*kindv1beta1.KindRule)
+	return &kindv1beta1.KindRule{Name: rule.GetName(), Values: rule.GetValues()}
 }
 
 func compareMessages(in string, before, after []*descriptorpb.DescriptorProto, differ func(string, proto.Message, proto.Message)) {
@@ -101,17 +101,17 @@ func compareMessages(in string, before, after []*descriptorpb.DescriptorProto, d
 	}
 }
 
-func actionRule(message *descriptorpb.DescriptorProto) *kindv1alpha1.ActionRule {
-	rule, _ := proto.GetExtension(message.GetOptions(), kindv1alpha1.E_Action).(*kindv1alpha1.ActionRule)
+func actionRule(message *descriptorpb.DescriptorProto) *kindv1beta1.ActionRule {
+	rule, _ := proto.GetExtension(message.GetOptions(), kindv1beta1.E_Action).(*kindv1beta1.ActionRule)
 	return rule
 }
 
-func streamRule(message *descriptorpb.DescriptorProto) *kindv1alpha1.StreamRule {
-	rule, _ := proto.GetExtension(message.GetOptions(), kindv1alpha1.E_Stream).(*kindv1alpha1.StreamRule)
+func streamRule(message *descriptorpb.DescriptorProto) *kindv1beta1.StreamRule {
+	rule, _ := proto.GetExtension(message.GetOptions(), kindv1beta1.E_Stream).(*kindv1beta1.StreamRule)
 	return rule
 }
 
-func fieldRule(field *descriptorpb.FieldDescriptorProto) *kindv1alpha1.FieldRule {
-	rule, _ := proto.GetExtension(field.GetOptions(), kindv1alpha1.E_Field).(*kindv1alpha1.FieldRule)
+func fieldRule(field *descriptorpb.FieldDescriptorProto) *kindv1beta1.FieldRule {
+	rule, _ := proto.GetExtension(field.GetOptions(), kindv1beta1.E_Field).(*kindv1beta1.FieldRule)
 	return rule
 }

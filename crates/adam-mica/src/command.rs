@@ -8,8 +8,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use adam_contract::command::v1alpha1 as kind;
-use adam_contract::command::v1alpha1::{SignalFailureReason, StartFailureReason};
+use adam_contract::command::v1beta1 as kind;
+use adam_contract::command::v1beta1::{SignalFailureReason, StartFailureReason};
 use bytes::Bytes;
 
 use crate::api::{ApiError, Exec, ExecEvent, ExecStream};

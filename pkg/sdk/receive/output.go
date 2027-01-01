@@ -10,8 +10,8 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/dynamicpb"
 
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/kind"
 )
 
@@ -39,7 +39,7 @@ type Cut struct {
 	RepeatKey string
 	Sending   uint32
 	// End is how it ends, without the position.
-	End *corev1alpha1.End
+	End *corev1beta1.End
 }
 
 type outputKey struct {
@@ -47,8 +47,8 @@ type outputKey struct {
 	sending   uint32
 }
 
-func (k outputKey) cut(outcome corev1alpha1.Outcome, reason corev1alpha1.EndReason, message string) *Cut {
-	end := &corev1alpha1.End{Outcome: outcome, Reason: reason, Message: message}
+func (k outputKey) cut(outcome corev1beta1.Outcome, reason corev1beta1.EndReason, message string) *Cut {
+	end := &corev1beta1.End{Outcome: outcome, Reason: reason, Message: message}
 	return &Cut{RepeatKey: k.repeatKey, Sending: k.sending, End: end}
 }
 
@@ -65,12 +65,12 @@ type output struct {
 	unapplied unapplied
 }
 
-func (r *Receiver) cut(reason corev1alpha1.EndReason, why string, which func(*output) bool) []*Cut {
+func (r *Receiver) cut(reason corev1beta1.EndReason, why string, which func(*output) bool) []*Cut {
 	var cuts []*Cut
 	for key, o := range r.outputs {
 		if which(o) {
 			delete(r.outputs, key)
-			cuts = append(cuts, key.cut(corev1alpha1.Outcome_OUTCOME_CANCELLED, reason, why))
+			cuts = append(cuts, key.cut(corev1beta1.Outcome_OUTCOME_CANCELLED, reason, why))
 		}
 	}
 	return cuts
@@ -85,7 +85,7 @@ func (r *Receiver) CutOff(repeatKey string, sending uint32) *Cut {
 		return nil
 	}
 	delete(r.outputs, key)
-	return key.cut(corev1alpha1.Outcome_OUTCOME_CANCELLED, corev1alpha1.EndReason_END_REASON_CANCEL, "")
+	return key.cut(corev1beta1.Outcome_OUTCOME_CANCELLED, corev1beta1.EndReason_END_REASON_CANCEL, "")
 }
 
 // Cancelled says that the action is cancelled, on the socket that brought it: its output takes no more
@@ -109,7 +109,7 @@ func (r *Receiver) Erase(keyPrefix string) []*Cut {
 	for key := range r.outputs {
 		if strings.HasPrefix(key.repeatKey, keyPrefix) {
 			delete(r.outputs, key)
-			cuts = append(cuts, key.cut(corev1alpha1.Outcome_OUTCOME_CANCELLED, corev1alpha1.EndReason_END_REASON_SENDER_GONE, "its conversation is forgotten"))
+			cuts = append(cuts, key.cut(corev1beta1.Outcome_OUTCOME_CANCELLED, corev1beta1.EndReason_END_REASON_SENDER_GONE, "its conversation is forgotten"))
 		}
 	}
 	return cuts
@@ -129,7 +129,7 @@ func (r *Receiver) Ended(repeatKey string, sending uint32) {
 
 // CheckPiece looks at a piece. Both results are nil for one of an output that is not open: its end is
 // on the way. A Cut is of an output that ends with this piece, which is not applied.
-func (r *Receiver) CheckPiece(take *pluginv1alpha1.TakePiece) (*Piece, *Cut) {
+func (r *Receiver) CheckPiece(take *pluginv1beta1.TakePiece) (*Piece, *Cut) {
 	key := outputKey{take.GetRepeatKey(), take.GetSending()}
 	o, ok := r.outputs[key]
 	if !ok {
@@ -138,7 +138,7 @@ func (r *Receiver) CheckPiece(take *pluginv1alpha1.TakePiece) (*Piece, *Cut) {
 	piece := take.GetPiece()
 	if err := o.look(piece, r.unapplied()); err != nil {
 		delete(r.outputs, key)
-		return nil, key.cut(corev1alpha1.Outcome_OUTCOME_FAILED, corev1alpha1.EndReason_END_REASON_INVALID, err.Error())
+		return nil, key.cut(corev1beta1.Outcome_OUTCOME_FAILED, corev1beta1.EndReason_END_REASON_INVALID, err.Error())
 	}
 	o.next, o.whole = piece.GetNextPosition(), piece.GetLast()
 	o.unapplied.came(piece)
@@ -150,7 +150,7 @@ func (r *Receiver) CheckPiece(take *pluginv1alpha1.TakePiece) (*Piece, *Cut) {
 }
 
 // look returns what is wrong with a piece. unapplied is what the connection has to apply already.
-func (o *output) look(piece *corev1alpha1.Piece, unapplied int) error {
+func (o *output) look(piece *corev1beta1.Piece, unapplied int) error {
 	begins, ends := piece.GetPosition(), piece.GetNextPosition()
 	switch {
 	case piece == nil:
@@ -171,9 +171,9 @@ func (o *output) look(piece *corev1alpha1.Piece, unapplied int) error {
 }
 
 // opensAnOutput says whether the action is one that takes pieces, as far as the device is known.
-func (r *Receiver) opensAnOutput(act *pluginv1alpha1.Act) bool {
+func (r *Receiver) opensAnOutput(act *pluginv1beta1.Act) bool {
 	d, ok := r.devices[act.GetEnvelope().GetDeviceNumber()]
-	content := &corev1alpha1.ActionContent{}
+	content := &corev1beta1.ActionContent{}
 	if !ok || proto.Unmarshal(act.GetContent(), content) != nil {
 		return false
 	}

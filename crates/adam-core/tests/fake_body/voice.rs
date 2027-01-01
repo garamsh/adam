@@ -2,12 +2,12 @@
 
 #![allow(dead_code, reason = "each test target uses a part of it")]
 
-use adam_contract::body::v1alpha1::{Route, Spec, plugin};
-use adam_contract::command::v1alpha1::Values;
-use adam_contract::core::v1alpha1::{Device, DeviceLimits, KindVersion};
+use adam_contract::body::v1beta1::{Route, Spec, plugin};
+use adam_contract::command::v1beta1::Values;
+use adam_contract::core::v1beta1::{Device, DeviceLimits, KindVersion};
 use adam_contract::kind::Package;
-use adam_contract::launcher::v1alpha1::{UnitChecked, core_to_launcher, launcher_to_core};
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::launcher::v1beta1::{UnitChecked, core_to_launcher, launcher_to_core};
+use adam_contract::plugin::v1beta1::{
     DeviceOffer, Hello, Reach, RegisterUnit, Role, StatePart, StateWrite, core_to_plugin,
     plugin_to_core, state_write,
 };
@@ -96,7 +96,7 @@ impl Plug {
             };
             match message {
                 core_to_plugin::Message::Ping(ping) => {
-                    let pong = adam_contract::plugin::v1alpha1::Pong {
+                    let pong = adam_contract::plugin::v1beta1::Pong {
                         number: ping.number,
                     };
                     self.say(plugin_to_core::Message::Pong(pong)).await;

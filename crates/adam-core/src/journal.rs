@@ -23,7 +23,7 @@ use crate::key::RepeatKey;
 use crate::stop::Write;
 #[cfg(feature = "stop-points")]
 use crate::stop::{Side, StopFile, Stops};
-use adam_contract::plugin::v1alpha1::{Input, Running};
+use adam_contract::plugin::v1beta1::{Input, Running};
 use reserve::Reserve;
 
 /// The layout of the tables. A journal of another is not opened.
@@ -480,7 +480,7 @@ mod tests {
 
     use super::*;
     use crate::journal::brains::{StateWrite, Stored};
-    use adam_contract::plugin::v1alpha1::HostSaid;
+    use adam_contract::plugin::v1beta1::HostSaid;
 
     #[test]
     fn a_commit_waits_for_the_disk() {

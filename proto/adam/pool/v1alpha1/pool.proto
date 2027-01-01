@@ -1,0 +1,79 @@
+syntax = "proto3";
+
+package adam.pool.v1alpha1;
+
+// Connection, before the first event in the pool. Its descriptor comes with the first byte of the
+// message. It is a memfd of at least `slots` times `slot_bytes`, sealed so that nobody changes its size
+// and nobody but who mapped it before writes into it: F_SEAL_GROW, F_SEAL_SHRINK, F_SEAL_FUTURE_WRITE and
+// F_SEAL_SEAL. Another one, or none, breaks the contract, and so does a pool of a host, which has no
+// way to hand over a descriptor. The pool belongs to one stream of one device and ends with the
+// device's number. A newer pool of the same stream takes the place of the older, as ClosePool does.
+message OpenPool {
+  // The connection's own number for it. Higher than each one before it since its start, from 1 on.
+  uint64 pool = 1;
+  // The device.
+  uint64 device_number = 2;
+  // The kind's name for the stream. Of the class state.
+  string stream = 3;
+  // How many slots it has: at least UnitRegistered.slot_readers and 2, at most 64.
+  uint32 slots = 4;
+  // Bytes of one slot. At most 2 GiB.
+  uint64 slot_bytes = 5;
+}
+
+// Connection, when nothing more comes in this pool. Its slots are not told as free any more, and an event
+// in it that no brain was given is given to none. Who still reads one of them goes on, since the memory
+// lives as long as somebody maps it.
+message ClosePool {
+  // Of the OpenPool.
+  uint64 pool = 1;
+}
+
+// Core, when nobody reads this slot any more, and nobody will. Until then the connection does not
+// write into it. An event in a slot that is not free breaks the contract. While no slot is free, the
+// connection leaves events out, and sends the newest as soon as one is.
+message SlotFree {
+  // Of the OpenPool.
+  uint64 pool = 1;
+  // Which.
+  uint32 slot = 2;
+}
+
+// Core, to a brain, before the first event in this pool. Its descriptor comes with the first byte of the
+// message, sealed as in OpenPool, which the core has looked at. The brain maps it once, to read.
+message PoolOpened {
+  // The core's number for it, which Slot.pool names.
+  uint64 pool = 1;
+  // How many slots it has.
+  uint32 slots = 2;
+  // Bytes of one slot.
+  uint64 slot_bytes = 3;
+}
+
+// Core, to a brain: no later event is in this pool, since there is a newer one or the connection is gone.
+// The brain unmaps it once it has read the slot that it holds, if it holds one.
+message PoolClosed {
+  // Of the PoolOpened.
+  uint64 pool = 1;
+}
+
+// Brain: it reads this slot no more. Once for each event with a slot that it was given, also where the
+// pool is closed. Until then it gets no later event of that stream. A slot that it does not hold breaks
+// the contract.
+message ReturnSlot {
+  // Of the event.
+  uint64 pool = 1;
+  // Of the event.
+  uint32 slot = 2;
+}
+
+// A place in a pool of shared memory, which both sides map: `slot` times the pool's slot size from its
+// beginning.
+message Slot {
+  // Number of the pool, as its reader was told it. Never given out twice in one run of the core.
+  uint64 pool = 1;
+  // Which of its slots, from 0.
+  uint32 slot = 2;
+  // How many of its bytes hold something, from its beginning.
+  uint64 length = 3;
+}

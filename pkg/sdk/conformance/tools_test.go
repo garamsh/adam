@@ -17,8 +17,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/garamsh/adam/pkg/sdk/conformance"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	toolsv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/tools/v1alpha1"
 	"github.com/garamsh/adam/pkg/sdk/kind"
 	"github.com/garamsh/adam/pkg/sdk/plugin"
@@ -72,7 +72,7 @@ func runTools() error {
 }
 
 // openPlugin opens the session of a connection that its body started, with one kind.
-func openPlugin(kindName string) (*plugin.Session, *pluginv1alpha1.StartInfo, error) {
+func openPlugin(kindName string) (*plugin.Session, *pluginv1beta1.StartInfo, error) {
 	inherited, err := plugin.Inherit()
 	if err != nil {
 		return nil, nil, err
@@ -86,17 +86,17 @@ func openSession(main, halt net.Conn, kindName string) (*plugin.Session, error) 
 	if err != nil {
 		return nil, err
 	}
-	hello := &pluginv1alpha1.Hello{Program: "example", Role: pluginv1alpha1.Role_ROLE_CONNECTION}
+	hello := &pluginv1beta1.Hello{Program: "example", Role: pluginv1beta1.Role_ROLE_CONNECTION}
 	return plugin.Open(main, halt, hello, map[string]*kind.Package{kindName: packages[kindName]})
 }
 
 // serveTools offers the tools as the one device of the connection, until the core is lost.
 func serveTools(session *plugin.Session, connection, counter string) error {
 	c := &tools{session: session, counter: counter, calls: map[string]context.CancelCauseFunc{}}
-	err := session.Register(&pluginv1alpha1.RegisterUnit{
+	err := session.Register(&pluginv1beta1.RegisterUnit{
 		Unit:    connection,
-		Reach:   pluginv1alpha1.Reach_REACH_ELSEWHERE,
-		Devices: []*pluginv1alpha1.DeviceOffer{{Name: connection + ".tools", Kind: session.Kind(toolsKind)}},
+		Reach:   pluginv1beta1.Reach_REACH_ELSEWHERE,
+		Devices: []*pluginv1beta1.DeviceOffer{{Name: connection + ".tools", Kind: session.Kind(toolsKind)}},
 	})
 	for err == nil {
 		var event *plugin.Event
@@ -123,9 +123,9 @@ func (c *tools) on(event *plugin.Event) error {
 		return nil
 	}
 	switch m := event.Message.GetMessage().(type) {
-	case *pluginv1alpha1.CoreToPlugin_UnitRegistered:
+	case *pluginv1beta1.CoreToPlugin_UnitRegistered:
 		return c.tellList(m.UnitRegistered.GetDeviceNumbers()[0])
-	case *pluginv1alpha1.CoreToPlugin_CancelSending:
+	case *pluginv1beta1.CoreToPlugin_CancelSending:
 		c.stop(errCancelled, m.CancelSending.GetRepeatKey())
 	default:
 		// The server does not tell what became of a call whose answer was lost.
@@ -135,24 +135,24 @@ func (c *tools) on(event *plugin.Event) error {
 }
 
 // answerForgetful answers for a connection that cannot tell what became of an action.
-func answerForgetful(session *plugin.Session, message *pluginv1alpha1.CoreToPlugin) error {
+func answerForgetful(session *plugin.Session, message *pluginv1beta1.CoreToPlugin) error {
 	switch m := message.GetMessage().(type) {
-	case *pluginv1alpha1.CoreToPlugin_AskOpen:
+	case *pluginv1beta1.CoreToPlugin_AskOpen:
 		for _, open := range m.AskOpen.GetSendings() {
-			answer := &pluginv1alpha1.OpenAnswer{
+			answer := &pluginv1beta1.OpenAnswer{
 				RepeatKey: open.GetRepeatKey(), Sending: open.GetSending(),
-				Answer: &pluginv1alpha1.OpenAnswer_Unknown{Unknown: &pluginv1alpha1.Unknown{}},
+				Answer: &pluginv1beta1.OpenAnswer_Unknown{Unknown: &pluginv1beta1.Unknown{}},
 			}
-			if err := session.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_OpenAnswer{OpenAnswer: answer}}); err != nil {
+			if err := session.Send(&pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_OpenAnswer{OpenAnswer: answer}}); err != nil {
 				return err
 			}
 		}
-	case *pluginv1alpha1.CoreToPlugin_ForgetActions:
-		forgotten := &pluginv1alpha1.ActionsForgotten{Unit: m.ForgetActions.GetUnit(), RepeatKeys: m.ForgetActions.GetRepeatKeys()}
-		return session.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_ActionsForgotten{ActionsForgotten: forgotten}})
-	case *pluginv1alpha1.CoreToPlugin_EraseActions:
-		erased := &pluginv1alpha1.ActionsErased{Unit: m.EraseActions.GetUnit(), KeyPrefix: m.EraseActions.GetKeyPrefix()}
-		return session.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_ActionsErased{ActionsErased: erased}})
+	case *pluginv1beta1.CoreToPlugin_ForgetActions:
+		forgotten := &pluginv1beta1.ActionsForgotten{Unit: m.ForgetActions.GetUnit(), RepeatKeys: m.ForgetActions.GetRepeatKeys()}
+		return session.Send(&pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_ActionsForgotten{ActionsForgotten: forgotten}})
+	case *pluginv1beta1.CoreToPlugin_EraseActions:
+		erased := &pluginv1beta1.ActionsErased{Unit: m.EraseActions.GetUnit(), KeyPrefix: m.EraseActions.GetKeyPrefix()}
+		return session.Send(&pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_ActionsErased{ActionsErased: erased}})
 	}
 	return nil
 }
@@ -166,8 +166,8 @@ func (c *tools) tellList(number uint64) error {
 	if err != nil {
 		return err
 	}
-	piece := &pluginv1alpha1.StreamPiece{Event: &corev1alpha1.StreamEvent{DeviceNumber: number, Stream: "tools", Sequence: 1, Data: data}}
-	return c.session.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_StreamPiece{StreamPiece: piece}})
+	piece := &pluginv1beta1.StreamPiece{Event: &corev1beta1.StreamEvent{DeviceNumber: number, Stream: "tools", Sequence: 1, Data: data}}
+	return c.session.Send(&pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_StreamPiece{StreamPiece: piece}})
 }
 
 // stop ends the call under this key, or all of them.
@@ -187,13 +187,13 @@ func (c *tools) call(ctx context.Context, action *receive.Action) {
 	delete(c.calls, action.RepeatKey)
 	c.mu.Unlock()
 	// When the core is lost, Next says so.
-	_ = c.session.Report(&pluginv1alpha1.ActionReport{
+	_ = c.session.Report(&pluginv1beta1.ActionReport{
 		RepeatKey: action.RepeatKey, Sending: action.Sending,
-		Report: &pluginv1alpha1.ActionReport_Ended{Ended: end},
+		Report: &pluginv1beta1.ActionReport_Ended{Ended: end},
 	})
 }
 
-func (c *tools) do(ctx context.Context, action *receive.Action) *corev1alpha1.End {
+func (c *tools) do(ctx context.Context, action *receive.Action) *corev1beta1.End {
 	call := &toolsv1alpha1.Call{}
 	if err := proto.Unmarshal(action.Arguments, call); err != nil {
 		return failed(toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_ARGUMENTS)
@@ -219,11 +219,11 @@ func (c *tools) do(ctx context.Context, action *receive.Action) *corev1alpha1.En
 		case <-time.After(time.Duration(ms) * time.Millisecond):
 			return answer("slept", false)
 		case <-ctx.Done():
-			reason := corev1alpha1.EndReason_END_REASON_CANCEL
+			reason := corev1beta1.EndReason_END_REASON_CANCEL
 			if errors.Is(context.Cause(ctx), errHalted) {
-				reason = corev1alpha1.EndReason_END_REASON_HALT
+				reason = corev1beta1.EndReason_END_REASON_HALT
 			}
-			return &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_UNCERTAIN, Reason: reason}
+			return &corev1beta1.End{Outcome: corev1beta1.Outcome_OUTCOME_UNCERTAIN, Reason: reason}
 		}
 	}
 	return failed(toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_NO_TOOL)
@@ -244,20 +244,20 @@ func count(path string) (int, error) {
 	return bytes.Count(lines, []byte("\n")), err
 }
 
-func answer(text string, isError bool) *corev1alpha1.End {
+func answer(text string, isError bool) *corev1beta1.End {
 	detail, err := proto.Marshal(&toolsv1alpha1.CallEnd{
 		Parts:   []*toolsv1alpha1.Part{{What: &toolsv1alpha1.Part_Text{Text: text}}},
 		IsError: isError,
 	})
 	if err != nil {
-		return &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_UNCERTAIN, Message: err.Error()}
+		return &corev1beta1.End{Outcome: corev1beta1.Outcome_OUTCOME_UNCERTAIN, Message: err.Error()}
 	}
-	return &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_DONE, Detail: detail}
+	return &corev1beta1.End{Outcome: corev1beta1.Outcome_OUTCOME_DONE, Detail: detail}
 }
 
-func failed(reason toolsv1alpha1.CallFailureReason) *corev1alpha1.End {
+func failed(reason toolsv1alpha1.CallFailureReason) *corev1beta1.End {
 	detail, _ := proto.Marshal(&toolsv1alpha1.CallFailure{Reason: reason})
-	return &corev1alpha1.End{
-		Outcome: corev1alpha1.Outcome_OUTCOME_FAILED, Reason: corev1alpha1.EndReason_END_REASON_KIND, Detail: detail,
+	return &corev1beta1.End{
+		Outcome: corev1beta1.Outcome_OUTCOME_FAILED, Reason: corev1beta1.EndReason_END_REASON_KIND, Detail: detail,
 	}
 }

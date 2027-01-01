@@ -1,9 +1,10 @@
 syntax = "proto3";
 
-package adam.plugin.v1alpha1;
+package adam.plugin.v1beta1;
 
-import "adam/core/v1alpha1/box.proto";
-import "adam/core/v1alpha1/device.proto";
+import "adam/checker/v1alpha1/checker.proto";
+import "adam/core/v1beta1/box.proto";
+import "adam/core/v1beta1/device.proto";
 import "google/protobuf/struct.proto";
 
 // What a plugin is given when it is started. It inherits these descriptors, and nothing else open:
@@ -37,17 +38,17 @@ message StartInfo {
     // For a connection.
     ConnectionSettings connection = 5;
     // For a checker.
-    CheckerSettings checker = 7;
+    adam.checker.v1alpha1.CheckerSettings checker = 7;
   }
   // Box.secrets of its box: names, hosts and placeholders, no value.
-  repeated adam.core.v1alpha1.Secret secrets = 6;
+  repeated adam.core.v1beta1.Secret secrets = 6;
 }
 
 // A Unix socket in the plugin's box. It is a path and not a descriptor, because it is connected to
 // many times and again after the other side was started anew.
 message Endpoint {
   // `gateway`: sluice, the only way to a network, an HTTP proxy with CONNECT. `boxes`: the launcher,
-  // for the PC sandbox only (adam.launcher.v1alpha1). Other names are the spec's.
+  // for the PC sandbox only (adam.launcher.v1beta1). Other names are the spec's.
   string name = 1;
   // Absolute path in the plugin's box.
   string path = 2;
@@ -111,12 +112,5 @@ message TaskLimits {
 // What the spec says for a connection.
 message ConnectionSettings {
   // Kinds that the spec allows beside the common ones.
-  repeated adam.core.v1alpha1.KindVersion more_kinds = 1;
-}
-
-// What the spec says for a checker. What it judges by is in StartInfo.settings.
-message CheckerSettings {
-  // The packages of the kinds that the spec brings beside the common ones, each a serialized
-  // FileDescriptorSet (adam.kind.v1alpha1), so that it can read the arguments of their actions.
-  repeated bytes more_kinds = 1;
+  repeated adam.core.v1beta1.KindVersion more_kinds = 1;
 }

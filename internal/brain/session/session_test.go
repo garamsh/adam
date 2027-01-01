@@ -37,9 +37,9 @@ import (
 
 	"github.com/garamsh/adam/internal/brain/anthropic"
 	"github.com/garamsh/adam/internal/brain/session"
-	corev1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
-	textv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1alpha1"
+	corev1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
+	textv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/frame"
 )
 
@@ -311,7 +311,7 @@ func (p *process) greet(t *testing.T) *pluginv1.Hello {
 	p.send(t, &pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_Welcome{Welcome: &pluginv1.Welcome{RunId: "run", NowNs: time.Now().UnixNano(), PingEveryMs: 2000, LostAfterMs: 60_000}}})
 	p.send(t, &pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_BrainStart{BrainStart: &pluginv1.BrainStart{KeyPrefix: "t-", NextRecord: 1}}})
 	p.send(t, &pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_BodyState{BodyState: &pluginv1.BodyState{}}})
-	chat := &corev1.Device{Number: 1, Name: "chat", Kind: &corev1.KindVersion{Name: "adam.garam.sh/text/v1alpha1"}}
+	chat := &corev1.Device{Number: 1, Name: "chat", Kind: &corev1.KindVersion{Name: "adam.garam.sh/text/v1beta1"}}
 	p.send(t, &pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_DeviceList{DeviceList: &pluginv1.DeviceList{Devices: []*corev1.Device{chat}}}})
 	said := &pluginv1.Input{Number: 1, What: &pluginv1.Input_Said{Said: &pluginv1.HostSaid{Source: "a person", Heard: &textv1.Heard{Text: "hello"}}}}
 	p.send(t, &pluginv1.CoreToPlugin{Message: &pluginv1.CoreToPlugin_Input{Input: said}})
@@ -372,8 +372,8 @@ func TestRunTalksToTheModelThroughTheGatewayAndAnswersTheHost(t *testing.T) {
 		kinds[version.GetName()] = true
 	}
 	assert.Equal(t, map[string]bool{
-		"adam.garam.sh/text/v1alpha1": true, "adam.garam.sh/command/v1alpha1": true,
-		"adam.garam.sh/files/v1alpha1": true, "adam.garam.sh/tools/v1alpha1": true,
+		"adam.garam.sh/text/v1beta1": true, "adam.garam.sh/command/v1beta1": true,
+		"adam.garam.sh/files/v1beta1": true, "adam.garam.sh/tools/v1alpha1": true,
 	}, kinds, "it is given no device of a kind that it cannot use")
 	assert.Equal(t, "hello to you", words)
 	assert.Equal(t, []string{"Bearer " + apiKey}, g.keys)

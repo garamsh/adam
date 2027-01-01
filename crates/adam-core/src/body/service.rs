@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use adam_contract::body::v1alpha1::body_service_server::BodyService;
-use adam_contract::body::v1alpha1::{
+use adam_contract::body::v1beta1::body_service_server::BodyService;
+use adam_contract::body::v1beta1::{
     AttachHaltsRequest, AttachHaltsResponse, AttachRequest, AttachResponse, CancelRequest,
     CancelResponse, ConfigureRequest, ConfigureResponse, ForgetRequest, ForgetResponse,
     GetInfoRequest, GetInfoResponse, GetStatusRequest, GetStatusResponse, HaltRequest,
@@ -158,7 +158,7 @@ impl BodyService for Service {
         kinds.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(Response::new(GetInfoResponse {
             version: env!("CARGO_PKG_VERSION").to_owned(),
-            contracts: vec!["adam.body.v1alpha1".to_owned(), CONTRACT.to_owned()],
+            contracts: vec!["adam.body.v1beta1".to_owned(), CONTRACT.to_owned()],
             features: Vec::new(),
             kinds,
         }))

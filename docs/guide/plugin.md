@@ -9,7 +9,7 @@ It begins where [Run an agent on a PC](run.md) ends: `~/try-adam` holds the prog
 - A program that the launcher starts in a box. It gets two sockets to the core and what the spec says for it, and never listens anywhere.
 - A **connection** joins something to the body as devices. A **brain** decides. This one is a connection.
 - Each device is of a kind, which says what actions it takes. The kinds that come with Adam are in [`proto/adam`](../../proto/adam). For something that is called with arguments and answers, take `tools`: every brain that uses tools can call it, and nothing has to be added to the brain.
-- The SDK does the framing, the greeting, the answers to the core's pings and the check of each action: [`pkg/sdk`](../../pkg/sdk) for Go and [`crates/adam-sdk`](../../crates/adam-sdk) for Rust. A plugin in another language speaks [the contract](../../proto/adam/plugin/v1alpha1/plugin.proto) itself.
+- The SDK does the framing, the greeting, the answers to the core's pings and the check of each action: [`pkg/sdk`](../../pkg/sdk) for Go and [`crates/adam-sdk`](../../crates/adam-sdk) for Rust. A plugin in another language speaks [the contract](../../proto/adam/plugin/v1beta1/plugin.proto) itself.
 
 ## Build it
 

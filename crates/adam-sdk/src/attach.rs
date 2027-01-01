@@ -7,8 +7,8 @@ use std::os::unix::net::UnixStream as StdUnixStream;
 use std::pin::pin;
 use std::time::Duration;
 
-use adam_contract::body::v1alpha1::body_service_client::BodyServiceClient;
-use adam_contract::body::v1alpha1::{
+use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
+use adam_contract::body::v1beta1::{
     AttachHaltsRequest, AttachHaltsResponse, AttachRequest, AttachResponse, Attachment,
     attach_halts_request, attach_request,
 };

@@ -13,12 +13,12 @@ import (
 	"syscall"
 
 	"github.com/garamsh/adam/internal/launcher/stop"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
 )
 
 // program returns the plugin's executable from the launcher's own store, where nobody changes it
 // between the look at its digest and its start.
-func (l *service) program(p *corev1alpha1.Program) (*os.File, error) {
+func (l *service) program(p *corev1beta1.Program) (*os.File, error) {
 	if !filepath.IsAbs(p.GetPath()) || filepath.Clean(p.GetPath()) != p.GetPath() {
 		return nil, fmt.Errorf("%q is not a clean absolute path of a program", p.GetPath())
 	}

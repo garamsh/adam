@@ -4,9 +4,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use adam_contract::core::v1alpha1::{self as core, ActionContent, End, EndReason, Outcome};
+use adam_contract::core::v1beta1::{self as core, ActionContent, End, EndReason, Outcome};
 use adam_contract::kind::{FieldRule, Package};
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::plugin::v1beta1::{
     Act, ActionReport, NotStarted, Release, TakePiece, action_report::Report,
 };
 use adam_contract::unknown::unknown_in;

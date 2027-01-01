@@ -14,25 +14,25 @@ import (
 
 	"github.com/garamsh/adam/pkg/sdk/attach"
 	"github.com/garamsh/adam/pkg/sdk/conformance"
-	bodyv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1alpha1"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	bodyv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/plugin"
 )
 
 // hostConnection starts a body whose brain works with the devices of the host connection "phone".
-func hostConnection(t *testing.T) (body string, host bodyv1alpha1.BodyServiceClient) {
+func hostConnection(t *testing.T) (body string, host bodyv1beta1.BodyServiceClient) {
 	t.Helper()
 	body, _ = folders(t)
 	conformance.StartFake(t, "body", body)
 	host = dial(t, body)
-	configure(t, host, &bodyv1alpha1.Spec{
+	configure(t, host, &bodyv1beta1.Spec{
 		Name: "example",
-		Plugins: []*bodyv1alpha1.Plugin{{
+		Plugins: []*bodyv1beta1.Plugin{{
 			Name: "mind", Program: program(t, conformance.Program(t), "fake", "plugin", "brain"),
-			Role: &bodyv1alpha1.Plugin_Brain{Brain: &bodyv1alpha1.Brain{}},
+			Role: &bodyv1beta1.Plugin_Brain{Brain: &bodyv1beta1.Brain{}},
 		}},
-		HostConnections: []*bodyv1alpha1.HostConnection{{Name: "phone", Reach: pluginv1alpha1.Reach_REACH_ELSEWHERE}},
-		Routes:          []*bodyv1alpha1.Route{{Connection: "phone", Brain: "mind"}},
+		HostConnections: []*bodyv1beta1.HostConnection{{Name: "phone", Reach: pluginv1beta1.Reach_REACH_ELSEWHERE}},
+		Routes:          []*bodyv1beta1.Route{{Connection: "phone", Brain: "mind"}},
 	})
 	return body, host
 }
@@ -79,10 +79,10 @@ func TestOpen_WhatAHostReportsBeforeItClosesArrives(t *testing.T) {
 	attachment := open(t, body, "phone")
 	session, err := openSession(attachment.Main, attachment.Halt, toolsKind)
 	require.NoError(t, err)
-	require.NoError(t, session.Register(&pluginv1alpha1.RegisterUnit{
+	require.NoError(t, session.Register(&pluginv1beta1.RegisterUnit{
 		Unit:    "phone",
-		Reach:   pluginv1alpha1.Reach_REACH_ELSEWHERE,
-		Devices: []*pluginv1alpha1.DeviceOffer{{Name: "phone.tools", Kind: session.Kind(toolsKind)}},
+		Reach:   pluginv1beta1.Reach_REACH_ELSEWHERE,
+		Devices: []*pluginv1beta1.DeviceOffer{{Name: "phone.tools", Kind: session.Kind(toolsKind)}},
 	}))
 	for {
 		event, err := session.Next(t.Context())
@@ -93,9 +93,9 @@ func TestOpen_WhatAHostReportsBeforeItClosesArrives(t *testing.T) {
 			say(t, host, "call echo {}")
 		}
 		if event.Action != nil {
-			require.NoError(t, session.Report(&pluginv1alpha1.ActionReport{
+			require.NoError(t, session.Report(&pluginv1beta1.ActionReport{
 				RepeatKey: event.Action.RepeatKey, Sending: event.Action.Sending,
-				Report: &pluginv1alpha1.ActionReport_Ended{Ended: answer("last words", false)},
+				Report: &pluginv1beta1.ActionReport_Ended{Ended: answer("last words", false)},
 			}))
 			break
 		}

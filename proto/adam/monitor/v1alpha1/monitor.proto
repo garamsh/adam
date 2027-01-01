@@ -3,14 +3,14 @@ syntax = "proto3";
 // The kind `monitor`: what a brain sees of a computer, a phone or a browser. It has no action: a brain
 // works it with the devices that are seen on it, a `pointer` and a `keyboard`.
 //
-// A brain that names this kind reads slots (adam.core.v1alpha1.Slot). It gets the next picture once it
+// A brain that names this kind reads slots (adam.pool.v1alpha1.Slot). It gets the next picture once it
 // has given the last one back, and always the newest: pictures between are left out.
 // Halt and neutral: pictures go on, since nothing moves by them.
 package adam.monitor.v1alpha1;
 
-import "adam/kind/v1alpha1/kind.proto";
+import "adam/kind/v1beta1/kind.proto";
 
-option (adam.kind.v1alpha1.kind) = {
+option (adam.kind.v1beta1.kind) = {
   name: "adam.garam.sh/monitor/v1alpha1"
   minor: 0
   values: "adam.monitor.v1alpha1.Values"
@@ -43,7 +43,7 @@ message Size {
 // StreamEvent.generation is raised by a new size, a wake, and a person who takes the devices or gives
 // them back.
 message Picture {
-  option (adam.kind.v1alpha1.stream) = {
+  option (adam.kind.v1beta1.stream) = {
     name: "picture"
     delivery: DELIVERY_CLASS_STATE
   };

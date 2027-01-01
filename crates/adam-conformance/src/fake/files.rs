@@ -4,8 +4,8 @@ use std::fs;
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 
-use adam_contract::core::v1alpha1::{End, EndReason, Outcome};
-use adam_contract::files::v1alpha1::{
+use adam_contract::core::v1beta1::{End, EndReason, Outcome};
+use adam_contract::files::v1beta1::{
     Entry, EntryType, Failure, FailureReason, List, ListEnd, Read as ReadFile, ReadEnd, Remove,
     RemoveEnd, Search, SearchEnd, Write, WriteEnd, write::From,
 };

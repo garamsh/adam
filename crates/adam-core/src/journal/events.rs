@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use adam_contract::body::v1alpha1::{Event, event::Data};
+use adam_contract::body::v1beta1::{Event, event::Data};
 use prost::Message;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 
@@ -336,7 +336,7 @@ impl Events for KeptEvents {
 
 #[cfg(test)]
 mod tests {
-    use adam_contract::body::v1alpha1::{Said, SpecChanged};
+    use adam_contract::body::v1beta1::{Said, SpecChanged};
 
     use super::*;
     use crate::journal::Options;

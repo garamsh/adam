@@ -18,9 +18,9 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/garamsh/adam/pkg/sdk/conformance"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/descriptor"
 	"github.com/garamsh/adam/pkg/sdk/frame"
 	"github.com/garamsh/adam/pkg/sdk/plugin"
@@ -38,29 +38,29 @@ func TestStartFake_ASandboxOpensACommandAtTheLauncher(t *testing.T) {
 	require.NoError(t, err)
 	settings, err := structpb.NewStruct(map[string]any{"folder": work})
 	require.NoError(t, err)
-	folder := &corev1alpha1.Folder{Source: work, Target: work, Writable: true}
+	folder := &corev1beta1.Folder{Source: work, Target: work, Writable: true}
 	main, theirMain := pair(t)
 	defer main.Close()
 	halt, theirHalt := pair(t)
 	defer halt.Close()
-	require.NoError(t, descriptor.Write(conn.(*net.UnixConn), &launcherv1alpha1.CoreToLauncher{
+	require.NoError(t, descriptor.Write(conn.(*net.UnixConn), &launcherv1beta1.CoreToLauncher{
 		Id: 1,
-		Request: &launcherv1alpha1.CoreToLauncher_StartPlugin{StartPlugin: &launcherv1alpha1.StartPlugin{
+		Request: &launcherv1beta1.CoreToLauncher_StartPlugin{StartPlugin: &launcherv1beta1.StartPlugin{
 			Plugin: "desk", Instance: "one",
 			Program:    program(t, self, "plugin", "sandbox"),
-			Info:       &pluginv1alpha1.StartInfo{Plugin: "desk", Settings: settings},
-			Box:        &corev1alpha1.Box{},
-			CommandBox: &corev1alpha1.Box{Folders: []*corev1alpha1.Folder{folder}},
+			Info:       &pluginv1beta1.StartInfo{Plugin: "desk", Settings: settings},
+			Box:        &corev1beta1.Box{},
+			CommandBox: &corev1beta1.Box{Folders: []*corev1beta1.Folder{folder}},
 		}},
 	}, theirMain, theirHalt))
 	require.NoError(t, theirMain.Close())
 	require.NoError(t, theirHalt.Close())
 
-	answer := &launcherv1alpha1.LauncherToCore{}
+	answer := &launcherv1beta1.LauncherToCore{}
 	require.NoError(t, frame.Read(conn, answer))
 	require.Equal(t, "desk", answer.GetPluginStarted().GetPlugin(), answer.String())
 	require.NoError(t, main.SetReadDeadline(time.Now().Add(10*time.Second)))
-	state := &launcherv1alpha1.BoxState{}
+	state := &launcherv1beta1.BoxState{}
 	require.NoError(t, frame.Read(main, state))
 	assert.Zero(t, state.GetEnded().GetExitStatus())
 	assert.NotNil(t, state.GetEnded().GetHow())
@@ -97,10 +97,10 @@ func runSandbox() error {
 		return fmt.Errorf("reach the launcher: %w", err)
 	}
 	defer conn.Close()
-	err = frame.Write(conn, &launcherv1alpha1.SandboxToLauncher{
+	err = frame.Write(conn, &launcherv1beta1.SandboxToLauncher{
 		Id: 1,
-		Request: &launcherv1alpha1.SandboxToLauncher_OpenBox{OpenBox: &launcherv1alpha1.OpenBox{
-			Name:           &launcherv1alpha1.BoxName{RepeatKey: "k", Sending: 1},
+		Request: &launcherv1beta1.SandboxToLauncher_OpenBox{OpenBox: &launcherv1beta1.OpenBox{
+			Name:           &launcherv1beta1.BoxName{RepeatKey: "k", Sending: 1},
 			Command:        []string{"/bin/sh", "-c", "echo by a command > made"},
 			Folder:         inherited.Info.GetSettings().GetFields()["folder"].GetStringValue(),
 			MaxOutputBytes: 1 << 20,
@@ -108,7 +108,7 @@ func runSandbox() error {
 		}},
 	})
 	for err == nil {
-		told := &launcherv1alpha1.LauncherToSandbox{}
+		told := &launcherv1beta1.LauncherToSandbox{}
 		if err = frame.Read(conn, told); err != nil {
 			break
 		}

@@ -10,14 +10,14 @@ syntax = "proto3";
 // digest says what became of a write.
 //
 // Cancel, halt and neutral: an action that has not begun does not begin; one that has begun ends.
-package adam.files.v1alpha1;
+package adam.files.v1beta1;
 
-import "adam/kind/v1alpha1/kind.proto";
+import "adam/kind/v1beta1/kind.proto";
 
-option (adam.kind.v1alpha1.kind) = {
-  name: "adam.garam.sh/files/v1alpha1"
+option (adam.kind.v1beta1.kind) = {
+  name: "adam.garam.sh/files/v1beta1"
   minor: 0
-  values: "adam.files.v1alpha1.Values"
+  values: "adam.files.v1beta1.Values"
 };
 
 // What a `files` device says of itself at registration.
@@ -30,16 +30,16 @@ message Values {
 
 // The action `read`: a file, or a part of it.
 message Read {
-  option (adam.kind.v1alpha1.action) = {
+  option (adam.kind.v1beta1.action) = {
     type: "read"
-    end: "adam.files.v1alpha1.ReadEnd"
-    failure: "adam.files.v1alpha1.Failure"
+    end: "adam.files.v1beta1.ReadEnd"
+    failure: "adam.files.v1beta1.Failure"
     safe_to_repeat: true
     lasting: LASTING_NEVER
     needs_no_hold: true
   };
   // Which file.
-  string path = 1 [(adam.kind.v1alpha1.field) = {
+  string path = 1 [(adam.kind.v1beta1.field) = {
     required: true
     max_bytes: 4096
   }];
@@ -68,22 +68,22 @@ message ReadEnd {
 // `done`. The rights and the owner of a file stay. A new file and each new folder on its path get
 // the user commands run as.
 message Write {
-  option (adam.kind.v1alpha1.action) = {
+  option (adam.kind.v1beta1.action) = {
     type: "write"
-    end: "adam.files.v1alpha1.WriteEnd"
-    failure: "adam.files.v1alpha1.Failure"
+    end: "adam.files.v1beta1.WriteEnd"
+    failure: "adam.files.v1beta1.Failure"
     safe_to_repeat: true
     lasting: LASTING_UNLESS_CONTAINED
   };
   // Which file.
-  string path = 1 [(adam.kind.v1alpha1.field) = {
+  string path = 1 [(adam.kind.v1beta1.field) = {
     required: true
     max_bytes: 4096
   }];
   // What has to be there now.
   oneof from {
     // A file with this digest.
-    bytes digest = 2 [(adam.kind.v1alpha1.field) = {
+    bytes digest = 2 [(adam.kind.v1beta1.field) = {
       required: true
       min_bytes: 32
       max_bytes: 32
@@ -92,13 +92,13 @@ message Write {
     bool absent = 3;
   }
   // Digest of `content`. The receiver refuses the action when it is not.
-  bytes to = 4 [(adam.kind.v1alpha1.field) = {
+  bytes to = 4 [(adam.kind.v1beta1.field) = {
     required: true
     min_bytes: 32
     max_bytes: 32
   }];
   // The whole new content.
-  bytes content = 5 [(adam.kind.v1alpha1.field) = {max_bytes: 8388608}];
+  bytes content = 5 [(adam.kind.v1beta1.field) = {max_bytes: 8388608}];
 }
 
 // In End.detail of a `write`.
@@ -110,20 +110,20 @@ message WriteEnd {
 // The action `remove`: a file, only while it has the digest that was seen. It is `done` when nothing
 // is there.
 message Remove {
-  option (adam.kind.v1alpha1.action) = {
+  option (adam.kind.v1beta1.action) = {
     type: "remove"
-    end: "adam.files.v1alpha1.RemoveEnd"
-    failure: "adam.files.v1alpha1.Failure"
+    end: "adam.files.v1beta1.RemoveEnd"
+    failure: "adam.files.v1beta1.Failure"
     safe_to_repeat: true
     lasting: LASTING_UNLESS_CONTAINED
   };
   // Which file.
-  string path = 1 [(adam.kind.v1alpha1.field) = {
+  string path = 1 [(adam.kind.v1beta1.field) = {
     required: true
     max_bytes: 4096
   }];
   // Its digest.
-  bytes digest = 2 [(adam.kind.v1alpha1.field) = {
+  bytes digest = 2 [(adam.kind.v1beta1.field) = {
     required: true
     min_bytes: 32
     max_bytes: 32
@@ -138,16 +138,16 @@ message RemoveEnd {
 
 // The action `list`: the direct entries of a folder.
 message List {
-  option (adam.kind.v1alpha1.action) = {
+  option (adam.kind.v1beta1.action) = {
     type: "list"
-    end: "adam.files.v1alpha1.ListEnd"
-    failure: "adam.files.v1alpha1.Failure"
+    end: "adam.files.v1beta1.ListEnd"
+    failure: "adam.files.v1beta1.Failure"
     safe_to_repeat: true
     lasting: LASTING_NEVER
     needs_no_hold: true
   };
   // Which folder.
-  string path = 1 [(adam.kind.v1alpha1.field) = {
+  string path = 1 [(adam.kind.v1beta1.field) = {
     required: true
     max_bytes: 4096
   }];
@@ -185,21 +185,21 @@ enum EntryType {
 
 // The action `search`: files below a folder by their path, not by their content.
 message Search {
-  option (adam.kind.v1alpha1.action) = {
+  option (adam.kind.v1beta1.action) = {
     type: "search"
-    end: "adam.files.v1alpha1.SearchEnd"
-    failure: "adam.files.v1alpha1.Failure"
+    end: "adam.files.v1beta1.SearchEnd"
+    failure: "adam.files.v1beta1.Failure"
     safe_to_repeat: true
     lasting: LASTING_NEVER
     needs_no_hold: true
   };
   // Where to start.
-  string path = 1 [(adam.kind.v1alpha1.field) = {
+  string path = 1 [(adam.kind.v1beta1.field) = {
     required: true
     max_bytes: 4096
   }];
   // A glob against the path below `path`: `*` and `?` stay in one part, `**` passes parts.
-  string pattern = 2 [(adam.kind.v1alpha1.field) = {
+  string pattern = 2 [(adam.kind.v1beta1.field) = {
     required: true
     max_bytes: 4096
   }];

@@ -7,8 +7,8 @@ mod real_computer;
 use std::error::Error;
 use std::time::Duration;
 
-use adam_contract::command::v1alpha1::start_end::How;
-use adam_contract::command::v1alpha1::{Signal, Start, StartFailureReason};
+use adam_contract::command::v1beta1::start_end::How;
+use adam_contract::command::v1beta1::{Signal, Start, StartFailureReason};
 use adam_mica::command::{Cancelled, Event, Follow, Open, Outcome, Sending, Stop};
 
 type Test = Result<(), Box<dyn Error>>;

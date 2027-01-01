@@ -93,7 +93,7 @@ pub fn check_length<M: Message>(message: &M) -> Result<(), FrameError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use adam_contract::plugin::v1alpha1::Ping;
+    use adam_contract::plugin::v1beta1::Ping;
 
     #[test]
     fn a_message_comes_whole_however_its_bytes_are_cut() {

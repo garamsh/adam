@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
 )
 
 func TestWall_KeepsTheFolderOfTheBodiesOut(t *testing.T) {
@@ -159,19 +159,19 @@ func TestTrail(t *testing.T) {
 
 func TestCheckTargets(t *testing.T) {
 	t.Parallel()
-	folder := func(targets ...string) []*corev1alpha1.Folder {
-		var out []*corev1alpha1.Folder
+	folder := func(targets ...string) []*corev1beta1.Folder {
+		var out []*corev1beta1.Folder
 		for _, target := range targets {
-			out = append(out, &corev1alpha1.Folder{Target: target})
+			out = append(out, &corev1beta1.Folder{Target: target})
 		}
 		return out
 	}
 	w := wall{bodies: "/data/bodies", named: "/link/bodies"}
 	const program = "/work-3/bin/plugin"
-	for _, good := range [][]*corev1alpha1.Folder{folder("/work"), folder("/work", "/work-2"), folder("/tmp/x"), folder("/home/other"), folder("/work-3/other")} {
+	for _, good := range [][]*corev1beta1.Folder{folder("/work"), folder("/work", "/work-2"), folder("/tmp/x"), folder("/home/other"), folder("/work-3/other")} {
 		assert.NoError(t, w.checkTargets(good, program), "%v", good)
 	}
-	for _, bad := range [][]*corev1alpha1.Folder{
+	for _, bad := range [][]*corev1beta1.Folder{
 		folder(""), folder("work"), folder("/work/"), folder("/work/../etc"), folder("/"), folder("/etc"), folder("/etc/x"), folder("/usr/lib"), folder("/proc"),
 		folder("/run"), folder("/run/adam"), folder("/run/adam/boxes"), folder("/tmp"), folder("/home"), folder("/home/agent"), folder("/home/agent/x"),
 		folder("/work", "/work"), folder("/work", "/work/in"), folder("/work/in", "/work"),

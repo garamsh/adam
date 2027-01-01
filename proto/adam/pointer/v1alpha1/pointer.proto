@@ -13,9 +13,9 @@ syntax = "proto3";
 // let go. Both raise the generation of the monitor.
 package adam.pointer.v1alpha1;
 
-import "adam/kind/v1alpha1/kind.proto";
+import "adam/kind/v1beta1/kind.proto";
 
-option (adam.kind.v1alpha1.kind) = {
+option (adam.kind.v1beta1.kind) = {
   name: "adam.garam.sh/pointer/v1alpha1"
   minor: 0
   values: "adam.pointer.v1alpha1.Values"
@@ -45,13 +45,13 @@ message Rect {
   // The same, from the top.
   uint32 y = 2;
   // A part that reaches beyond the picture is refused.
-  uint32 width = 3 [(adam.kind.v1alpha1.field) = {
+  uint32 width = 3 [(adam.kind.v1beta1.field) = {
     has_range: true
     min: 1
     max: 16384
   }];
   // The same.
-  uint32 height = 4 [(adam.kind.v1alpha1.field) = {
+  uint32 height = 4 [(adam.kind.v1beta1.field) = {
     has_range: true
     min: 1
     max: 16384
@@ -60,7 +60,7 @@ message Rect {
 
 // The action `move`: puts the pointer there.
 message Move {
-  option (adam.kind.v1alpha1.action) = {
+  option (adam.kind.v1beta1.action) = {
     type: "move"
     end: "adam.pointer.v1alpha1.Applied"
     safe_to_repeat: true
@@ -68,12 +68,12 @@ message Move {
     needs_observation: true
   };
   // Where.
-  Position to = 1 [(adam.kind.v1alpha1.field) = {required: true}];
+  Position to = 1 [(adam.kind.v1beta1.field) = {required: true}];
 }
 
 // The action `press`: holds a button down where the pointer is.
 message Press {
-  option (adam.kind.v1alpha1.action) = {
+  option (adam.kind.v1beta1.action) = {
     type: "press"
     end: "adam.pointer.v1alpha1.Applied"
     lasting: LASTING_UNLESS_CONTAINED
@@ -84,7 +84,7 @@ message Press {
 
 // The action `release`: lets a button go where the pointer is. What was dragged is dropped there.
 message Release {
-  option (adam.kind.v1alpha1.action) = {
+  option (adam.kind.v1beta1.action) = {
     type: "release"
     end: "adam.pointer.v1alpha1.Applied"
     lasting: LASTING_UNLESS_CONTAINED
@@ -95,18 +95,18 @@ message Release {
 
 // The action `click`: moves the pointer, then presses a button and lets it go.
 message Click {
-  option (adam.kind.v1alpha1.action) = {
+  option (adam.kind.v1beta1.action) = {
     type: "click"
     end: "adam.pointer.v1alpha1.Applied"
     lasting: LASTING_UNLESS_CONTAINED
     needs_observation: true
   };
   // Where.
-  Position at = 1 [(adam.kind.v1alpha1.field) = {required: true}];
+  Position at = 1 [(adam.kind.v1beta1.field) = {required: true}];
   // Which, as an evdev code.
   uint32 button = 2;
   // How many times. 0 is once.
-  uint32 count = 3 [(adam.kind.v1alpha1.field) = {
+  uint32 count = 3 [(adam.kind.v1beta1.field) = {
     has_range: true
     min: 0
     max: 3
@@ -118,14 +118,14 @@ message Click {
 
 // The action `scroll`: moves the pointer, then turns its wheels.
 message Scroll {
-  option (adam.kind.v1alpha1.action) = {
+  option (adam.kind.v1beta1.action) = {
     type: "scroll"
     end: "adam.pointer.v1alpha1.Applied"
     lasting: LASTING_UNLESS_CONTAINED
     needs_observation: true
   };
   // Where.
-  Position at = 1 [(adam.kind.v1alpha1.field) = {required: true}];
+  Position at = 1 [(adam.kind.v1beta1.field) = {required: true}];
   // In 120ths of a notch, as in evdev: positive is to the right.
   sint32 horizontal = 2;
   // The same: positive is up.
@@ -142,7 +142,7 @@ message Applied {
 
 // The stream `state`: once it is registered and after each change.
 message State {
-  option (adam.kind.v1alpha1.stream) = {
+  option (adam.kind.v1beta1.stream) = {
     name: "state"
     delivery: DELIVERY_CLASS_STATE
   };

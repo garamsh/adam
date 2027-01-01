@@ -1,7 +1,7 @@
 //! The halted state, which outlives the core. Halts are numbered, and a `resume` names the one it
 //! ends.
 
-use adam_contract::plugin::v1alpha1::{BodyHalted, Input, input::What};
+use adam_contract::plugin::v1beta1::{BodyHalted, Input, input::What};
 use rusqlite::Transaction;
 
 use super::actions::halt_open;

@@ -18,7 +18,7 @@ import (
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	bodyv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1alpha1"
+	bodyv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1beta1"
 )
 
 // programs are the paths of the core, the launcher and, where the launcher is to be told, bubblewrap.
@@ -32,7 +32,7 @@ const noApproval = "No approval stands: what the agent asks for is done, and nob
 type probe struct {
 	// core says which start of the core was asked.
 	core     int
-	status   *bodyv1alpha1.Status
+	status   *bodyv1beta1.Status
 	revision uint64
 	// refused is set when the core will not take the spec.
 	refused error
@@ -60,7 +60,7 @@ type supervision struct {
 
 // supervise starts the launcher and the core, gives the core the spec, and starts each again when it
 // dies or hangs, until ctx ends or `adam stop` asks.
-func (a App) supervise(ctx context.Context, body bodyFolder, spec *bodyv1alpha1.Spec, keys map[string][]byte, programs programs) error {
+func (a App) supervise(ctx context.Context, body bodyFolder, spec *bodyv1beta1.Spec, keys map[string][]byte, programs programs) error {
 	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(spec)
 	if err != nil {
 		return fmt.Errorf("encode the spec: %w", err)
@@ -298,7 +298,7 @@ func (s *supervision) probe(ctx context.Context, core int, configured bool, out 
 	defer func() { out <- found }()
 	ctx, cancel := context.WithTimeout(ctx, s.app.Timing.Probe)
 	defer cancel()
-	response, err := s.client.body.GetStatus(ctx, &bodyv1alpha1.GetStatusRequest{})
+	response, err := s.client.body.GetStatus(ctx, &bodyv1beta1.GetStatusRequest{})
 	if err != nil {
 		return
 	}
@@ -306,7 +306,7 @@ func (s *supervision) probe(ctx context.Context, core int, configured bool, out 
 	if configured {
 		return
 	}
-	answer, err := s.client.body.Configure(ctx, &bodyv1alpha1.ConfigureRequest{Spec: s.spec})
+	answer, err := s.client.body.Configure(ctx, &bodyv1beta1.ConfigureRequest{Spec: s.spec})
 	switch grpcstatus.Code(err) {
 	case codes.OK:
 		found.revision = answer.GetRevision()

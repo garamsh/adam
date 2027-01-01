@@ -13,8 +13,8 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/dynamicpb"
 
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/kind"
 	"github.com/garamsh/adam/pkg/sdk/receive"
 )
@@ -84,7 +84,7 @@ func TestCheck_DecidesAsTheFileSays(t *testing.T) {
 			}
 			extra, err := hex.DecodeString(tt.Extra)
 			require.NoError(t, err)
-			content, err := proto.Marshal(&corev1alpha1.ActionContent{
+			content, err := proto.Marshal(&corev1beta1.ActionContent{
 				Device: tt.Device, Type: tt.Type, Arguments: append(arguments, bytes.Repeat(extra, tt.Repeat)...), Observation: tt.Observation,
 			})
 			require.NoError(t, err)
@@ -94,7 +94,7 @@ func TestCheck_DecidesAsTheFileSays(t *testing.T) {
 			content = append(content, extra...)
 
 			r := receive.New("run")
-			r.Release(&pluginv1alpha1.Release{DeviceNumbers: []uint64{1}, Epoch: tt.ReleasedEarly})
+			r.Release(&pluginv1beta1.Release{DeviceNumbers: []uint64{1}, Epoch: tt.ReleasedEarly})
 			r.Add(1, "desk.device", k, 5)
 			r.Add(3, "desk.screen", k, 5)
 			r.SeenOn(1, tt.SeenOn)
@@ -105,8 +105,8 @@ func TestCheck_DecidesAsTheFileSays(t *testing.T) {
 				r.Taken(1)
 			}
 			r.Halt(tt.Halted)
-			r.Release(&pluginv1alpha1.Release{DeviceNumbers: []uint64{1}, Epoch: tt.Released})
-			action, report := r.Check(&pluginv1alpha1.Act{Content: content, Envelope: &pluginv1alpha1.Envelope{
+			r.Release(&pluginv1beta1.Release{DeviceNumbers: []uint64{1}, Epoch: tt.Released})
+			action, report := r.Check(&pluginv1beta1.Act{Content: content, Envelope: &pluginv1beta1.Envelope{
 				RunId: tt.RunID, DeviceNumber: tt.DeviceNumber, Epoch: tt.Epoch, ExpiresNs: tt.ExpiresNs,
 				RepeatKey: tt.RepeatKey, Sending: tt.Sending,
 			}}, 1000)
@@ -119,18 +119,18 @@ func TestCheck_DecidesAsTheFileSays(t *testing.T) {
 	}
 }
 
-func decision(action *receive.Action, report *pluginv1alpha1.ActionReport) string {
+func decision(action *receive.Action, report *pluginv1beta1.ActionReport) string {
 	type pair struct {
-		outcome corev1alpha1.Outcome
-		reason  corev1alpha1.EndReason
+		outcome corev1beta1.Outcome
+		reason  corev1beta1.EndReason
 	}
 	names := map[pair]string{
-		{corev1alpha1.Outcome_OUTCOME_EXPIRED, 0}:                                        "expired",
-		{corev1alpha1.Outcome_OUTCOME_GONE, 0}:                                           "gone",
-		{corev1alpha1.Outcome_OUTCOME_FAILED, corev1alpha1.EndReason_END_REASON_INVALID}: "invalid",
-		{corev1alpha1.Outcome_OUTCOME_CANCELLED, corev1alpha1.EndReason_END_REASON_HALT}: "halted",
-		{corev1alpha1.Outcome_OUTCOME_FAILED, corev1alpha1.EndReason_END_REASON_STALE}:   "stale",
-		{corev1alpha1.Outcome_OUTCOME_FAILED, corev1alpha1.EndReason_END_REASON_TAKEN}:   "a person's",
+		{corev1beta1.Outcome_OUTCOME_EXPIRED, 0}:                                        "expired",
+		{corev1beta1.Outcome_OUTCOME_GONE, 0}:                                           "gone",
+		{corev1beta1.Outcome_OUTCOME_FAILED, corev1beta1.EndReason_END_REASON_INVALID}: "invalid",
+		{corev1beta1.Outcome_OUTCOME_CANCELLED, corev1beta1.EndReason_END_REASON_HALT}: "halted",
+		{corev1beta1.Outcome_OUTCOME_FAILED, corev1beta1.EndReason_END_REASON_STALE}:   "stale",
+		{corev1beta1.Outcome_OUTCOME_FAILED, corev1beta1.EndReason_END_REASON_TAKEN}:   "a person's",
 	}
 	switch {
 	case action != nil:

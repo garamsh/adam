@@ -10,10 +10,10 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use adam_contract::core::v1alpha1::{DeviceLimits, End, EndReason, Outcome, StreamEvent};
+use adam_contract::core::v1beta1::{DeviceLimits, End, EndReason, Outcome, StreamEvent};
 use adam_contract::kind::{Package, PackageError};
 use adam_contract::microphone::v1alpha1 as microphone_kind;
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::plugin::v1beta1::{
     ActionReport, ActionsErased, ActionsForgotten, DeviceOffer, Hello, OpenAnswer, Reach, Reached,
     RegisterUnit, Role, StreamPiece, Unknown, action_report::Report, core_to_plugin,
     open_answer::Answer, plugin_to_core,

@@ -1,6 +1,6 @@
 package receive
 
-import corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
+import corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
 
 const (
 	// mostUnapplied is the most bytes that one connection may have to apply, over all its outputs. The
@@ -10,7 +10,7 @@ const (
 	besideData = 256
 )
 
-func sizeOf(piece *corev1alpha1.Piece) int { return len(piece.GetData()) + besideData }
+func sizeOf(piece *corev1beta1.Piece) int { return len(piece.GetData()) + besideData }
 
 // unapplied is what came of one output and is not applied.
 type unapplied struct {
@@ -25,7 +25,7 @@ type sized struct {
 }
 
 // came adds a piece, the one after those before it.
-func (u *unapplied) came(piece *corev1alpha1.Piece) {
+func (u *unapplied) came(piece *corev1beta1.Piece) {
 	u.pieces = append(u.pieces, sized{end: piece.GetNextPosition(), bytes: sizeOf(piece)})
 	u.bytes += sizeOf(piece)
 }

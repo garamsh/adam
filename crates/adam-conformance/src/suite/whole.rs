@@ -5,13 +5,13 @@
 use std::path::Path;
 use std::time::Duration;
 
-use adam_contract::body::v1alpha1::body_service_client::BodyServiceClient;
-use adam_contract::body::v1alpha1::{
+use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
+use adam_contract::body::v1beta1::{
     Brain, ConfigureRequest, Connection, Plugin, ReadEventsRequest, Route, Seat, Spec, event::Data,
     plugin::Role, read_events_response,
 };
-use adam_contract::command::v1alpha1::StartEnd;
-use adam_contract::core::v1alpha1::{End, EndReason, Outcome as Ended};
+use adam_contract::command::v1beta1::StartEnd;
+use adam_contract::core::v1beta1::{End, EndReason, Outcome as Ended};
 use prost::Message;
 use prost_types::value::Kind;
 use tokio::process::Child;

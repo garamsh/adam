@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 
-use adam_contract::core::v1alpha1::Piece;
+use adam_contract::core::v1beta1::Piece;
 
 /// The most that one connection may have to apply, over all its outputs.
 pub const MOST_UNAPPLIED: usize = 8 << 20;

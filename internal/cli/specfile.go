@@ -20,8 +20,8 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	bodyv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1alpha1"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
+	bodyv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1beta1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
 )
 
 // machine is what the reader of a spec knows better than the person who wrote it.
@@ -32,7 +32,7 @@ type machine struct {
 // readSpec reads a spec from a YAML file and fills in what the machine knows
 // (docs/architecture/body-contract.md, "The spec as a file"). It refuses only what it cannot turn
 // into the message; the core judges the rest.
-func readSpec(path string, m machine) (*bodyv1alpha1.Spec, error) {
+func readSpec(path string, m machine) (*bodyv1beta1.Spec, error) {
 	text, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -45,7 +45,7 @@ func readSpec(path string, m machine) (*bodyv1alpha1.Spec, error) {
 	if err != nil {
 		return nil, err
 	}
-	spec := &bodyv1alpha1.Spec{}
+	spec := &bodyv1beta1.Spec{}
 	tree, err := toJSONTree(root)
 	if err != nil {
 		return nil, err
@@ -83,9 +83,9 @@ func (m machine) resolve(folder, path string) string {
 	return filepath.Join(folder, path)
 }
 
-func (m machine) fill(spec *bodyv1alpha1.Spec, resolve func(string) string) error {
+func (m machine) fill(spec *bodyv1beta1.Spec, resolve func(string) string) error {
 	for _, plugin := range spec.GetPlugins() {
-		for _, box := range []*corev1alpha1.Box{plugin.GetBox(), plugin.GetConnection().GetCommandBox()} {
+		for _, box := range []*corev1beta1.Box{plugin.GetBox(), plugin.GetConnection().GetCommandBox()} {
 			for _, folder := range box.GetFolders() {
 				folder.Source = resolve(folder.GetSource())
 			}

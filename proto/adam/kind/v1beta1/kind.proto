@@ -11,7 +11,7 @@ syntax = "proto3";
 // trusted. The refusal names the rule and the number of the field. So a later release says something
 // new of a kind in a field of one of the four, and never in an option of its own, which a reader of
 // this release would not see.
-package adam.kind.v1alpha1;
+package adam.kind.v1beta1;
 
 import "google/protobuf/descriptor.proto";
 
@@ -34,7 +34,7 @@ extend google.protobuf.FieldOptions {
 
 // What a kind says of itself.
 message KindRule {
-  // `<owner's domain>/<kind>/<version with its stage>`, such as `adam.garam.sh/command/v1alpha1`.
+  // `<owner's domain>/<kind>/<version with its stage>`, such as `adam.garam.sh/command/v1beta1`.
   string name = 1;
   // Raised with each compatible addition.
   uint32 minor = 2;

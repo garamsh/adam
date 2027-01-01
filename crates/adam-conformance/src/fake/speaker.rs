@@ -8,8 +8,8 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::time::Duration;
 
-use adam_contract::core::v1alpha1::{DeviceLimits, End, EndReason, Outcome};
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::core::v1beta1::{DeviceLimits, End, EndReason, Outcome};
+use adam_contract::plugin::v1beta1::{
     DeviceOffer, Reach, Reached, RegisterUnit, StartInfo, action_report::Report, core_to_plugin,
 };
 use adam_contract::speaker::v1alpha1::{

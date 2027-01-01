@@ -9,11 +9,11 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
 	toolsv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/tools/v1alpha1"
 )
 
-func (s *service) Call(ctx context.Context, call *toolsv1alpha1.Call) *corev1alpha1.End {
+func (s *service) Call(ctx context.Context, call *toolsv1alpha1.Call) *corev1beta1.End {
 	if !isObject(call.GetArguments()) {
 		return failed(toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_ARGUMENTS, "the arguments are not a JSON object", "")
 	}
@@ -36,11 +36,11 @@ func (s *service) Call(ctx context.Context, call *toolsv1alpha1.Call) *corev1alp
 		return s.broken(ctx, err)
 	}
 	trim(answer)
-	return end(corev1alpha1.Outcome_OUTCOME_DONE, corev1alpha1.EndReason_END_REASON_UNSPECIFIED, "", answer)
+	return end(corev1beta1.Outcome_OUTCOME_DONE, corev1beta1.EndReason_END_REASON_UNSPECIFIED, "", answer)
 }
 
 // broken returns the end of a call that has no answer.
-func (s *service) broken(ctx context.Context, err error) *corev1alpha1.End {
+func (s *service) broken(ctx context.Context, err error) *corev1beta1.End {
 	// What the server answered goes to the caller, which may call again with better arguments.
 	answered := ""
 	var said *SaidError
@@ -66,27 +66,27 @@ func (s *service) broken(ctx context.Context, err error) *corev1alpha1.End {
 	cause := context.Cause(ctx)
 	switch {
 	case errors.Is(cause, ErrHalted) || errors.Is(cause, ErrCancelled):
-		reason := corev1alpha1.EndReason_END_REASON_CANCEL
+		reason := corev1beta1.EndReason_END_REASON_CANCEL
 		if errors.Is(cause, ErrHalted) {
-			reason = corev1alpha1.EndReason_END_REASON_HALT
+			reason = corev1beta1.EndReason_END_REASON_HALT
 		}
 		if notSent {
-			return end(corev1alpha1.Outcome_OUTCOME_CANCELLED, reason, "the call was stopped before it was sent", nil)
+			return end(corev1beta1.Outcome_OUTCOME_CANCELLED, reason, "the call was stopped before it was sent", nil)
 		}
-		return end(corev1alpha1.Outcome_OUTCOME_UNCERTAIN, reason, "the call was stopped after it was sent", nil)
+		return end(corev1beta1.Outcome_OUTCOME_UNCERTAIN, reason, "the call was stopped after it was sent", nil)
 	case notSent:
 		s.logger.WarnContext(ctx, "a call was not sent", "error", err)
 		return failed(toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_UNSPECIFIED, "the server is not reached", "")
 	case errors.Is(cause, context.DeadlineExceeded):
-		return end(corev1alpha1.Outcome_OUTCOME_UNCERTAIN, corev1alpha1.EndReason_END_REASON_TIMEOUT, "the server gave no answer in time", nil)
+		return end(corev1beta1.Outcome_OUTCOME_UNCERTAIN, corev1beta1.EndReason_END_REASON_TIMEOUT, "the server gave no answer in time", nil)
 	default:
 		s.logger.WarnContext(ctx, "a call was broken off", "error", err)
-		return end(corev1alpha1.Outcome_OUTCOME_UNCERTAIN, corev1alpha1.EndReason_END_REASON_UNKNOWN, "the call was broken off"+answered, nil)
+		return end(corev1beta1.Outcome_OUTCOME_UNCERTAIN, corev1beta1.EndReason_END_REASON_UNKNOWN, "the call was broken off"+answered, nil)
 	}
 }
 
-func end(outcome corev1alpha1.Outcome, reason corev1alpha1.EndReason, message string, detail proto.Message) *corev1alpha1.End {
-	e := &corev1alpha1.End{Outcome: outcome, Reason: reason, Message: message}
+func end(outcome corev1beta1.Outcome, reason corev1beta1.EndReason, message string, detail proto.Message) *corev1beta1.End {
+	e := &corev1beta1.End{Outcome: outcome, Reason: reason, Message: message}
 	if detail != nil {
 		// The messages of this kind hold only valid UTF-8, which is all Marshal can refuse.
 		e.Detail, _ = proto.Marshal(detail)
@@ -94,8 +94,8 @@ func end(outcome corev1alpha1.Outcome, reason corev1alpha1.EndReason, message st
 	return e
 }
 
-func failed(reason toolsv1alpha1.CallFailureReason, message, asked string) *corev1alpha1.End {
-	return end(corev1alpha1.Outcome_OUTCOME_FAILED, corev1alpha1.EndReason_END_REASON_KIND, message,
+func failed(reason toolsv1alpha1.CallFailureReason, message, asked string) *corev1beta1.End {
+	return end(corev1beta1.Outcome_OUTCOME_FAILED, corev1beta1.EndReason_END_REASON_KIND, message,
 		&toolsv1alpha1.CallFailure{Reason: reason, Asked: asked})
 }
 

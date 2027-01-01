@@ -4,10 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use adam_contract::DESCRIPTORS;
-use adam_contract::body::v1alpha1::{Plugin, Spec, plugin::Role};
-use adam_contract::core::v1alpha1::Box as Contents;
+use adam_contract::body::v1beta1::{Plugin, Spec, plugin::Role};
+use adam_contract::core::v1beta1::Box as Contents;
 use adam_contract::kind::Package;
-use adam_contract::plugin::v1alpha1::{BrainSettings, Reach};
+use adam_contract::plugin::v1beta1::{BrainSettings, Reach};
 use adam_contract::unknown::unknown_parts;
 use prost::Message;
 use prost_reflect::DescriptorPool;
@@ -16,7 +16,7 @@ use prost_reflect::DescriptorPool;
 pub(super) fn check(bytes: &[u8], body: &Path) -> Result<(), String> {
     let pool = DescriptorPool::decode(DESCRIPTORS).map_err(|error| error.to_string())?;
     let form = pool
-        .get_message_by_name("adam.body.v1alpha1.Spec")
+        .get_message_by_name("adam.body.v1beta1.Spec")
         .ok_or("the contract has no Spec")?;
     let mut wrong = unknown_parts(&form, bytes).map_err(|error| error.to_string())?;
     for field in &mut wrong {

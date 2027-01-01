@@ -15,7 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/garamsh/adam/internal/sandbox"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/frame"
 )
 
@@ -70,7 +70,7 @@ func (b *boxes) Run(ctx context.Context, w sandbox.Watcher) error {
 
 // serve uses one connection until it breaks.
 func (b *boxes) serve(ctx context.Context, conn net.Conn, w sandbox.Watcher) error {
-	l := &link{conn: conn, waiting: map[uint64]chan *launcherv1alpha1.LauncherToSandbox{}, gone: make(chan struct{})}
+	l := &link{conn: conn, waiting: map[uint64]chan *launcherv1beta1.LauncherToSandbox{}, gone: make(chan struct{})}
 	stop := context.AfterFunc(ctx, l.end)
 	defer stop()
 	go func() {
@@ -118,7 +118,7 @@ func (b *boxes) Wait(ctx context.Context) error {
 	}
 }
 
-func (b *boxes) Ask(ctx context.Context, request *launcherv1alpha1.SandboxToLauncher) (*launcherv1alpha1.LauncherToSandbox, error) {
+func (b *boxes) Ask(ctx context.Context, request *launcherv1beta1.SandboxToLauncher) (*launcherv1beta1.LauncherToSandbox, error) {
 	b.mu.Lock()
 	l := b.link
 	b.mu.Unlock()
@@ -138,7 +138,7 @@ type link struct {
 
 	mu      sync.Mutex
 	last    uint64
-	waiting map[uint64]chan *launcherv1alpha1.LauncherToSandbox
+	waiting map[uint64]chan *launcherv1beta1.LauncherToSandbox
 }
 
 func (l *link) end() {
@@ -150,7 +150,7 @@ func (l *link) end() {
 
 func (l *link) read(w sandbox.Watcher) error {
 	for {
-		m := &launcherv1alpha1.LauncherToSandbox{}
+		m := &launcherv1beta1.LauncherToSandbox{}
 		if err := frame.Read(l.conn, m); err != nil {
 			return err
 		}
@@ -174,9 +174,9 @@ func (l *link) read(w sandbox.Watcher) error {
 	}
 }
 
-func (l *link) ask(ctx context.Context, request *launcherv1alpha1.SandboxToLauncher) (*launcherv1alpha1.LauncherToSandbox, error) {
+func (l *link) ask(ctx context.Context, request *launcherv1beta1.SandboxToLauncher) (*launcherv1beta1.LauncherToSandbox, error) {
 	request = proto.CloneOf(request)
-	answer := make(chan *launcherv1alpha1.LauncherToSandbox, 1)
+	answer := make(chan *launcherv1beta1.LauncherToSandbox, 1)
 	l.mu.Lock()
 	l.last++
 	request.Id = l.last

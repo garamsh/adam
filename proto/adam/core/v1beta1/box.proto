@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-package adam.core.v1alpha1;
+package adam.core.v1beta1;
 
 // A program.
 message Program {

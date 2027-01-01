@@ -23,14 +23,14 @@ syntax = "proto3";
 // the oldest that no call is on. At most 64 calls wait for the core; Halt is none of them.
 //
 // After a lost answer a caller sends the same call again: every call can be repeated without harm.
-package adam.body.v1alpha1;
+package adam.body.v1beta1;
 
-import "adam/core/v1alpha1/action.proto";
-import "adam/core/v1alpha1/box.proto";
-import "adam/core/v1alpha1/device.proto";
-import "adam/core/v1alpha1/use.proto";
-import "adam/plugin/v1alpha1/plugin.proto";
-import "adam/text/v1alpha1/text.proto";
+import "adam/core/v1beta1/action.proto";
+import "adam/core/v1beta1/box.proto";
+import "adam/core/v1beta1/device.proto";
+import "adam/core/v1beta1/use.proto";
+import "adam/plugin/v1beta1/plugin.proto";
+import "adam/text/v1beta1/text.proto";
 import "google/protobuf/timestamp.proto";
 
 // One body.
@@ -43,7 +43,7 @@ service BodyService {
   // status. A connection whose brain alone changed is handed over and not started again (Route). A
   // core that starts again uses the spec it has. The same spec again changes nothing. What
   // the core can see to be wrong it refuses, a folder that would open the body's own to a box among it
-  // (adam.core.v1alpha1.Folder).
+  // (adam.core.v1beta1.Folder).
   // Right: configure.
   rpc Configure(ConfigureRequest) returns (ConfigureResponse);
 
@@ -100,7 +100,7 @@ service BodyService {
 
   // Attaches devices that the host holds, as the connection that the spec names for it
   // (Spec.host_connections). It carries what the main socket of a plugin carries
-  // (adam.plugin.v1alpha1), and the host keeps every rule there for a connection. The receiver's check
+  // (adam.plugin.v1beta1), and the host keeps every rule there for a connection. The receiver's check
   // is among them and is the host's: it runs behind the last link, right before the device, with
   // Adam's SDK.
   //
@@ -130,12 +130,12 @@ message GetInfoRequest {}
 message GetInfoResponse {
   // Version of the core.
   string version = 1;
-  // The contracts it serves, such as `adam.body.v1alpha1` and `adam.plugin.v1alpha1`.
+  // The contracts it serves, such as `adam.body.v1beta1` and `adam.plugin.v1beta1`.
   repeated string contracts = 2;
   // Names of additions to them. None in the first release.
   repeated string features = 3;
   // The kinds built in.
-  repeated adam.core.v1alpha1.KindVersion kinds = 4;
+  repeated adam.core.v1beta1.KindVersion kinds = 4;
 }
 
 // Gives the spec.
@@ -165,7 +165,7 @@ message SayRequest {
   // them are trusted. At most 256 bytes.
   string source = 3;
   // What is said.
-  adam.text.v1alpha1.Heard heard = 4;
+  adam.text.v1beta1.Heard heard = 4;
 }
 
 // It is on the disk.
@@ -294,7 +294,7 @@ message Event {
     // A new spec is in force.
     SpecChanged spec = 21;
     // An event of a device's stream of the class `state`.
-    adam.core.v1alpha1.StreamEvent stream = 22;
+    adam.core.v1beta1.StreamEvent stream = 22;
     // What was here belonged to a conversation that was forgotten (BodyService.Forget).
     Erased erased = 23;
     // A conversation was forgotten.
@@ -316,7 +316,7 @@ message InputTaken {
   // The brain.
   string brain = 1;
   // As the brain gets it.
-  adam.plugin.v1alpha1.Input input = 2;
+  adam.plugin.v1beta1.Input input = 2;
 }
 
 // Something a brain said.
@@ -326,7 +326,7 @@ message Said {
   // Its repeat key. The text is there once for each key.
   string repeat_key = 2;
   // The text.
-  adam.text.v1alpha1.Say say = 3;
+  adam.text.v1beta1.Say say = 3;
 }
 
 // An action.
@@ -338,7 +338,7 @@ message ActionSent {
   // The number of this sending.
   uint32 sending = 3;
   // What it is.
-  adam.core.v1alpha1.ActionContent content = 4;
+  adam.core.v1beta1.ActionContent content = 4;
   // `content.arguments` was longer than 64 KiB and is left out.
   bool cut = 5;
 }
@@ -348,7 +348,7 @@ message ActionPiece {
   // Its key.
   string repeat_key = 1;
   // The piece.
-  adam.plugin.v1alpha1.OutputPiece piece = 2;
+  adam.plugin.v1beta1.OutputPiece piece = 2;
 }
 
 // The end of an action.
@@ -356,7 +356,7 @@ message ActionEnded {
   // Its key.
   string repeat_key = 1;
   // The end.
-  adam.core.v1alpha1.End end = 2;
+  adam.core.v1beta1.End end = 2;
   // `end.detail` was longer than 64 KiB and is left out.
   bool cut = 3;
 }
@@ -364,7 +364,7 @@ message ActionEnded {
 // News of an `uncertain` action.
 message ActionLearned {
   // What is known now.
-  adam.plugin.v1alpha1.LateAnswer answer = 1;
+  adam.plugin.v1beta1.LateAnswer answer = 1;
 }
 
 // What a brain is doing.
@@ -372,11 +372,11 @@ message BrainState {
   // The brain.
   string brain = 1;
   // What it does.
-  adam.core.v1alpha1.BrainActivity activity = 2;
+  adam.core.v1beta1.BrainActivity activity = 2;
   // One plain sentence.
   string message = 3;
   // With WAITING_FOR_MODEL: why the model's API takes no requests.
-  adam.text.v1alpha1.Cause cause = 4;
+  adam.text.v1beta1.Cause cause = 4;
 }
 
 // The use of one model call.
@@ -384,7 +384,7 @@ message ModelUsed {
   // The brain.
   string brain = 1;
   // The use. A caller counts each `call` once.
-  adam.core.v1alpha1.ModelUse use = 2;
+  adam.core.v1beta1.ModelUse use = 2;
 }
 
 // Whether a plugin runs.
@@ -394,7 +394,7 @@ message PluginState {
   // It has said Hello and was welcomed.
   bool running = 2;
   // How it ended, when it did.
-  adam.core.v1alpha1.ProcessEnd end = 3;
+  adam.core.v1beta1.ProcessEnd end = 3;
   // Starts since the core started.
   uint32 starts = 4;
   // Why it was ended or could not start, in one plain sentence.
@@ -408,7 +408,7 @@ message UnitState {
   // It is registered.
   bool registered = 2;
   // Its devices, when it is.
-  repeated adam.core.v1alpha1.Device devices = 3;
+  repeated adam.core.v1beta1.Device devices = 3;
   // Why it is not, in one plain sentence.
   string reason = 4;
 }
@@ -428,7 +428,7 @@ message HaltState {
   // and of which no plugin has given word, since their unit is not registered or was not asked yet. The
   // body is halted all the same. Each leaves the list when its end comes, also after a resume. One that
   // ended `uncertain` and may still run leaves it when the core lets go of its key. At most 64.
-  repeated adam.core.v1alpha1.UnconfirmedStop unconfirmed = 5;
+  repeated adam.core.v1beta1.UnconfirmedStop unconfirmed = 5;
   // There are more than are listed.
   bool more_unconfirmed = 6;
 }
@@ -529,14 +529,14 @@ message AttachRequest {
     // First, and only then.
     Attachment open = 1;
     // What a connection sends on its main socket.
-    adam.plugin.v1alpha1.PluginToCore from_connection = 2;
+    adam.plugin.v1beta1.PluginToCore from_connection = 2;
   }
 }
 
 // What the core sends.
 message AttachResponse {
   // What a connection gets on its main socket.
-  adam.plugin.v1alpha1.CoreToPlugin to_connection = 1;
+  adam.plugin.v1beta1.CoreToPlugin to_connection = 1;
 }
 
 // What the host sends.
@@ -545,12 +545,12 @@ message AttachHaltsRequest {
     // First, and only then.
     Attachment open = 1;
     // What a connection sends on its halt socket.
-    adam.plugin.v1alpha1.HaltToCore from_connection = 2;
+    adam.plugin.v1beta1.HaltToCore from_connection = 2;
   }
 }
 
 // What the core sends.
 message AttachHaltsResponse {
   // What a connection gets on its halt socket.
-  adam.plugin.v1alpha1.HaltToPlugin to_connection = 1;
+  adam.plugin.v1beta1.HaltToPlugin to_connection = 1;
 }

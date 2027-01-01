@@ -19,10 +19,10 @@ mod voice_unit;
 
 use std::time::{Duration, Instant};
 
-use adam_contract::core::v1alpha1::{ActionContent, DeviceLimits, End, Outcome};
-use adam_contract::files::v1alpha1::Values as FilesValues;
+use adam_contract::core::v1beta1::{ActionContent, DeviceLimits, End, Outcome};
+use adam_contract::files::v1beta1::Values as FilesValues;
 use adam_contract::kind::Package;
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::plugin::v1beta1::{
     ActionReport, CancelAction, DeviceOffer, HaltDone, Reach, RequestHalt, Role, SendAction,
     StreamPiece, action_report, core_to_plugin, halt_to_core, plugin_to_core,
 };
@@ -151,7 +151,7 @@ impl World {
 
     /// The connection sends an event of a stream, and the brain gets it.
     async fn event(&mut self, sequence: u64) {
-        let event = adam_contract::core::v1alpha1::StreamEvent {
+        let event = adam_contract::core::v1beta1::StreamEvent {
             device_number: self.tools,
             stream: "tools".to_owned(),
             sequence,

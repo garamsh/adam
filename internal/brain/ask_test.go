@@ -19,9 +19,9 @@ import (
 
 	"github.com/garamsh/adam/internal/brain"
 	"github.com/garamsh/adam/internal/brain/anthropic"
-	corev1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
-	textv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1alpha1"
+	corev1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
+	textv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1beta1"
 )
 
 // apiKey is not a key of anything.

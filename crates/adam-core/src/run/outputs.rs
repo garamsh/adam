@@ -2,8 +2,8 @@
 //! An output is an action, so its start, its end and its cancel go the way of every action
 //! (`actions.rs`). What is here is in memory only: no output outlives the core.
 
-use adam_contract::core::v1alpha1::{End, Piece};
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::core::v1beta1::{End, Piece};
+use adam_contract::plugin::v1beta1::{
     CoreToPlugin, CutOff, HaltDone, HaltToPlugin, OutputReached, PieceRefused, SendPiece,
     TakePiece, core_to_plugin, halt_to_plugin,
 };

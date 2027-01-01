@@ -44,7 +44,7 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 
 ### The spec as a file
 
-A person writes the spec as a YAML file. It is the message `Spec` of `proto/adam/body/v1alpha1/spec.proto` and nothing else, so the file and garam cannot come to differ, and no field is described twice.
+A person writes the spec as a YAML file. It is the message `Spec` of `proto/adam/body/v1beta1/spec.proto` and nothing else, so the file and garam cannot come to differ, and no field is described twice.
 
 - One YAML 1.2 document, read by the rules of protobuf's JSON form: the names of the fields as in the `.proto`, enums by their names, a field that is left out as its zero value. A name that is not known or is there twice is refused, and so are anchors, aliases and tags.
 - **Whoever reads the file fills in what a machine knows better**, before it gives the spec to the core. On a PC that is the command line:

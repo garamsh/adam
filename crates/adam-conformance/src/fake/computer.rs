@@ -10,19 +10,19 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use adam_contract::command::v1alpha1::{
+use adam_contract::command::v1beta1::{
     Output, Signal as SignalAction, SignalFailure, SignalFailureReason, Start, StartEnd,
     StartFailure, StartFailureReason, StartRunning, Values as CommandValues, start_end,
 };
-use adam_contract::core::v1alpha1::{
+use adam_contract::core::v1beta1::{
     DeviceLimits, End, EndReason, Identity, Outcome, UnconfirmedStop, process_end::How,
 };
-use adam_contract::files::v1alpha1::Values as FilesValues;
-use adam_contract::launcher::v1alpha1::{
+use adam_contract::files::v1beta1::Values as FilesValues;
+use adam_contract::launcher::v1beta1::{
     BoxName, BoxNotStarted, BoxState, GetUnit, LauncherToSandbox, NotStartedCause,
     SandboxToLauncher, box_state::State, launcher_to_sandbox, sandbox_to_launcher,
 };
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::plugin::v1beta1::{
     ActionReport, ActionsErased, ActionsForgotten, AskOpen, DeviceOffer, NotStarted, OpenAnswer,
     OutputPiece, Reach, RegisterUnit, Running, StartInfo, Unknown, action_report::Report,
     core_to_plugin, open_answer::Answer, plugin_to_core,

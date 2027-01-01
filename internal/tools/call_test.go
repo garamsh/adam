@@ -15,7 +15,7 @@ import (
 
 	"github.com/garamsh/adam/internal/tools"
 	"github.com/garamsh/adam/internal/tools/mcp"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
 	toolsv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/tools/v1alpha1"
 )
 
@@ -134,8 +134,8 @@ func TestABrokenStreamEndsUncertainAndIsNotSentAgain(t *testing.T) {
 
 			end := j.Call(context.Background(), call("echo"))
 
-			assert.Equal(t, corev1alpha1.Outcome_OUTCOME_UNCERTAIN, end.GetOutcome(), end.GetMessage())
-			assert.Equal(t, corev1alpha1.EndReason_END_REASON_UNKNOWN, end.GetReason())
+			assert.Equal(t, corev1beta1.Outcome_OUTCOME_UNCERTAIN, end.GetOutcome(), end.GetMessage())
+			assert.Equal(t, corev1beta1.EndReason_END_REASON_UNKNOWN, end.GetReason())
 			assert.Equal(t, 1, f.count())
 		})
 	}
@@ -150,8 +150,8 @@ func TestNoAnswerInTimeEndsUncertain(t *testing.T) {
 
 			end := j.Call(context.Background(), call("hang"))
 
-			assert.Equal(t, corev1alpha1.Outcome_OUTCOME_UNCERTAIN, end.GetOutcome(), end.GetMessage())
-			assert.Equal(t, corev1alpha1.EndReason_END_REASON_TIMEOUT, end.GetReason())
+			assert.Equal(t, corev1beta1.Outcome_OUTCOME_UNCERTAIN, end.GetOutcome(), end.GetMessage())
+			assert.Equal(t, corev1beta1.EndReason_END_REASON_TIMEOUT, end.GetReason())
 			wait(t, stopped)
 			assert.Equal(t, 1, f.count())
 		})
@@ -162,10 +162,10 @@ func TestACallThatIsStopped(t *testing.T) {
 	tests := []struct {
 		name   string
 		cause  error
-		reason corev1alpha1.EndReason
+		reason corev1beta1.EndReason
 	}{
-		{"cancel", tools.ErrCancelled, corev1alpha1.EndReason_END_REASON_CANCEL},
-		{"halt", tools.ErrHalted, corev1alpha1.EndReason_END_REASON_HALT},
+		{"cancel", tools.ErrCancelled, corev1beta1.EndReason_END_REASON_CANCEL},
+		{"halt", tools.ErrHalted, corev1beta1.EndReason_END_REASON_HALT},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name+" after it left", func(t *testing.T) {
@@ -173,14 +173,14 @@ func TestACallThatIsStopped(t *testing.T) {
 			started, stopped := hang(t, f)
 			j := reached(t, f, tools.Options{})
 			ctx, cancel := context.WithCancelCause(context.Background())
-			ended := make(chan *corev1alpha1.End, 1)
+			ended := make(chan *corev1beta1.End, 1)
 			go func() { ended <- j.Call(ctx, call("hang")) }()
 			wait(t, started)
 
 			cancel(tt.cause)
 
 			end := wait(t, ended)
-			assert.Equal(t, corev1alpha1.Outcome_OUTCOME_UNCERTAIN, end.GetOutcome())
+			assert.Equal(t, corev1beta1.Outcome_OUTCOME_UNCERTAIN, end.GetOutcome())
 			assert.Equal(t, tt.reason, end.GetReason())
 			wait(t, stopped)
 			assert.Equal(t, 1, f.count())
@@ -193,7 +193,7 @@ func TestACallThatIsStopped(t *testing.T) {
 
 			end := j.Call(ctx, call("echo"))
 
-			assert.Equal(t, corev1alpha1.Outcome_OUTCOME_CANCELLED, end.GetOutcome())
+			assert.Equal(t, corev1beta1.Outcome_OUTCOME_CANCELLED, end.GetOutcome())
 			assert.Equal(t, tt.reason, end.GetReason())
 			assert.Zero(t, f.count())
 		})
@@ -238,12 +238,12 @@ func TestWhatTheServerRefuses(t *testing.T) {
 			answer(w, rawID(r), "error", map[string]any{"code": code, "message": "no"})
 		}
 	}
-	failed := corev1alpha1.Outcome_OUTCOME_FAILED
-	uncertain := corev1alpha1.Outcome_OUTCOME_UNCERTAIN
+	failed := corev1beta1.Outcome_OUTCOME_FAILED
+	uncertain := corev1beta1.Outcome_OUTCOME_UNCERTAIN
 	tests := []struct {
 		name    string
 		respond func(http.ResponseWriter, *http.Request)
-		outcome corev1alpha1.Outcome
+		outcome corev1beta1.Outcome
 		reason  toolsv1alpha1.CallFailureReason
 	}{
 		{"invalid params", rpc(-32602), failed, toolsv1alpha1.CallFailureReason_CALL_FAILURE_REASON_ARGUMENTS},

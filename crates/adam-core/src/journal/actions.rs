@@ -8,8 +8,8 @@
 
 use std::collections::BTreeSet;
 
-use adam_contract::core::v1alpha1::{End, EndReason, Identity, Outcome};
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::core::v1beta1::{End, EndReason, Identity, Outcome};
+use adam_contract::plugin::v1beta1::{
     Input, LateAnswer, NotStarted, Running, input::What, late_answer::Answer,
 };
 use prost::Message;

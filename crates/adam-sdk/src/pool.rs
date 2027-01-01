@@ -8,8 +8,8 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::ptr::NonNull;
 use std::sync::Arc;
 
-use adam_contract::core::v1alpha1::Slot;
-use adam_contract::plugin::v1alpha1::{OpenPool, PoolOpened, ReturnSlot};
+use adam_contract::pool::v1alpha1::Slot;
+use adam_contract::pool::v1alpha1::{OpenPool, PoolOpened, ReturnSlot};
 use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, fcntl_get_seals, fstat, ftruncate};
 use rustix::mm::{MapFlags, ProtFlags, mmap, munmap};
 use tokio::sync::mpsc;

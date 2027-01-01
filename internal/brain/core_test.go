@@ -20,11 +20,11 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/garamsh/adam/internal/brain"
-	commandv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/command/v1alpha1"
-	corev1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	filesv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/files/v1alpha1"
-	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
-	textv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1alpha1"
+	commandv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/command/v1beta1"
+	corev1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	filesv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/files/v1beta1"
+	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
+	textv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1beta1"
 	toolsv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/tools/v1alpha1"
 )
 

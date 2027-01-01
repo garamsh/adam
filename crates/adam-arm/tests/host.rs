@@ -9,8 +9,8 @@ use std::time::Duration;
 use adam_arm::host::{self, Held};
 use adam_arm::kind::{Enable, Move, MoveFailure, MoveFailureReason, Phase, Target, Targets};
 use adam_arm::package;
-use adam_contract::core::v1alpha1::{ActionContent, End, EndReason, Outcome, Piece};
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::core::v1beta1::{ActionContent, End, EndReason, Outcome, Piece};
+use adam_contract::plugin::v1beta1::{
     Act, CancelSending, CoreToPlugin, Envelope, Halt, HaltToCore, HaltToPlugin, PluginToCore,
     Release, TakePiece, UnitRegistered, Welcome, action_report::Report, core_to_plugin,
     halt_to_core, halt_to_plugin, plugin_to_core,

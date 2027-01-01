@@ -19,7 +19,7 @@ import (
 
 	"github.com/garamsh/adam/internal/tools"
 	"github.com/garamsh/adam/internal/tools/mcp"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
 	toolsv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/tools/v1alpha1"
 )
 
@@ -176,18 +176,18 @@ func call(tool string) *toolsv1alpha1.Call {
 	return &toolsv1alpha1.Call{Tool: tool, Arguments: `{"a":1}`}
 }
 
-func callEnd(t *testing.T, end *corev1alpha1.End) *toolsv1alpha1.CallEnd {
+func callEnd(t *testing.T, end *corev1beta1.End) *toolsv1alpha1.CallEnd {
 	t.Helper()
-	require.Equal(t, corev1alpha1.Outcome_OUTCOME_DONE, end.GetOutcome(), end.GetMessage())
+	require.Equal(t, corev1beta1.Outcome_OUTCOME_DONE, end.GetOutcome(), end.GetMessage())
 	detail := &toolsv1alpha1.CallEnd{}
 	require.NoError(t, proto.Unmarshal(end.GetDetail(), detail))
 	return detail
 }
 
-func failure(t *testing.T, end *corev1alpha1.End) *toolsv1alpha1.CallFailure {
+func failure(t *testing.T, end *corev1beta1.End) *toolsv1alpha1.CallFailure {
 	t.Helper()
-	require.Equal(t, corev1alpha1.Outcome_OUTCOME_FAILED, end.GetOutcome(), end.GetMessage())
-	assert.Equal(t, corev1alpha1.EndReason_END_REASON_KIND, end.GetReason())
+	require.Equal(t, corev1beta1.Outcome_OUTCOME_FAILED, end.GetOutcome(), end.GetMessage())
+	assert.Equal(t, corev1beta1.EndReason_END_REASON_KIND, end.GetReason())
 	detail := &toolsv1alpha1.CallFailure{}
 	require.NoError(t, proto.Unmarshal(end.GetDetail(), detail))
 	return detail

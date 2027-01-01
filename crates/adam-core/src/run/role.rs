@@ -1,6 +1,6 @@
 //! Which messages of the plugin contract each role sends.
 
-use adam_contract::plugin::v1alpha1::{Role, plugin_to_core::Message};
+use adam_contract::plugin::v1beta1::{Role, plugin_to_core::Message};
 
 /// Whether a plugin of this role may send the message.
 pub(super) fn may_send(role: Role, message: &Message) -> bool {
@@ -30,7 +30,8 @@ pub(super) fn may_send(role: Role, message: &Message) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use adam_contract::plugin::v1alpha1::{BrainReport, Pong, UnitReach, Verdict};
+    use adam_contract::plugin::v1beta1::{BrainReport, Pong, UnitReach};
+    use adam_contract::checker::v1alpha1::Verdict;
 
     use super::*;
 

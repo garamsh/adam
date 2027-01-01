@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-package adam.core.v1alpha1;
+package adam.core.v1beta1;
 
 // What one model call used, as the provider counted it.
 message ModelUse {

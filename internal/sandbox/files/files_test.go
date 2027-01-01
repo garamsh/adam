@@ -18,16 +18,16 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/adam/internal/sandbox/files"
-	filesv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/files/v1alpha1"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
+	filesv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/files/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
 )
 
 const (
-	notFound     = filesv1alpha1.FailureReason_FAILURE_REASON_NOT_FOUND
-	wrongType    = filesv1alpha1.FailureReason_FAILURE_REASON_WRONG_TYPE
-	otherContent = filesv1alpha1.FailureReason_FAILURE_REASON_OTHER_CONTENT
-	link         = filesv1alpha1.FailureReason_FAILURE_REASON_LINK
-	noRight      = filesv1alpha1.FailureReason_FAILURE_REASON_NO_RIGHT
+	notFound     = filesv1beta1.FailureReason_FAILURE_REASON_NOT_FOUND
+	wrongType    = filesv1beta1.FailureReason_FAILURE_REASON_WRONG_TYPE
+	otherContent = filesv1beta1.FailureReason_FAILURE_REASON_OTHER_CONTENT
+	link         = filesv1beta1.FailureReason_FAILURE_REASON_LINK
+	noRight      = filesv1beta1.FailureReason_FAILURE_REASON_NO_RIGHT
 )
 
 // desk is a unit with a folder, a folder that is only read inside the first, and one beside it that the
@@ -46,7 +46,7 @@ func newDesk(t *testing.T) desk {
 		require.NoError(t, os.MkdirAll(folder, 0o755))
 		put(t, folder+"/f", "there")
 	}
-	d.Files = files.New(&launcherv1alpha1.Unit{Folder: d.work, Outputs: d.outputs, Folders: []*launcherv1alpha1.UnitFolder{
+	d.Files = files.New(&launcherv1beta1.Unit{Folder: d.work, Outputs: d.outputs, Folders: []*launcherv1beta1.UnitFolder{
 		{Target: d.work, Writable: true}, {Target: d.shared},
 	}})
 	return d
@@ -69,16 +69,16 @@ func digest(content string) []byte {
 	return d[:]
 }
 
-func toNew(path, content string) *filesv1alpha1.Write {
-	return &filesv1alpha1.Write{Path: path, From: &filesv1alpha1.Write_Absent{Absent: true}, To: digest(content), Content: []byte(content)}
+func toNew(path, content string) *filesv1beta1.Write {
+	return &filesv1beta1.Write{Path: path, From: &filesv1beta1.Write_Absent{Absent: true}, To: digest(content), Content: []byte(content)}
 }
 
-func from(old string, w *filesv1alpha1.Write) *filesv1alpha1.Write {
-	w.From = &filesv1alpha1.Write_Digest{Digest: digest(old)}
+func from(old string, w *filesv1beta1.Write) *filesv1beta1.Write {
+	w.From = &filesv1beta1.Write_Digest{Digest: digest(old)}
 	return w
 }
 
-func reason(t testing.TB, err error) *filesv1alpha1.Failure {
+func reason(t testing.TB, err error) *filesv1beta1.Failure {
 	t.Helper()
 	var failure *files.Failure
 	require.ErrorAs(t, err, &failure)
@@ -86,20 +86,20 @@ func reason(t testing.TB, err error) *filesv1alpha1.Failure {
 }
 
 // every tries each action on a path and returns why each failed.
-func (d desk) every(t testing.TB, path string) map[string]*filesv1alpha1.Failure {
+func (d desk) every(t testing.TB, path string) map[string]*filesv1beta1.Failure {
 	t.Helper()
-	out := map[string]*filesv1alpha1.Failure{}
-	_, err := d.Read(&filesv1alpha1.Read{Path: path})
+	out := map[string]*filesv1beta1.Failure{}
+	_, err := d.Read(&filesv1beta1.Read{Path: path})
 	out["read"] = reason(t, err)
 	_, err = d.Write("k", toNew(path, "new"))
 	out["write"] = reason(t, err)
 	_, err = d.Write("k", from("there", toNew(path, "new")))
 	out["change"] = reason(t, err)
-	_, err = d.Remove(&filesv1alpha1.Remove{Path: path, Digest: digest("there")})
+	_, err = d.Remove(&filesv1beta1.Remove{Path: path, Digest: digest("there")})
 	out["remove"] = reason(t, err)
-	_, err = d.List(&filesv1alpha1.List{Path: path})
+	_, err = d.List(&filesv1beta1.List{Path: path})
 	out["list"] = reason(t, err)
-	_, err = d.Search(&filesv1alpha1.Search{Path: path, Pattern: "**"})
+	_, err = d.Search(&filesv1beta1.Search{Path: path, Pattern: "**"})
 	out["search"] = reason(t, err)
 	return out
 }
@@ -136,14 +136,14 @@ func TestFiles_PassNoLink(t *testing.T) {
 	}
 	assert.Equal(t, "there", holds(t, d.outside+"/f"))
 	assert.Equal(t, "there", holds(t, d.work+"/real"))
-	for _, w := range []*filesv1alpha1.Write{toNew("in-file", "there"), from("there", toNew("in-file", "there"))} {
+	for _, w := range []*filesv1beta1.Write{toNew("in-file", "there"), from("there", toNew("in-file", "there"))} {
 		_, err := d.Write("k", w)
 		assert.Equal(t, link, reason(t, err).GetReason(), "also when it leads to the content that is wanted")
 	}
 	entries, err := os.ReadDir(d.outside)
 	require.NoError(t, err)
 	assert.Len(t, entries, 1)
-	found, err := d.Search(&filesv1alpha1.Search{Path: d.work, Pattern: "**"})
+	found, err := d.Search(&filesv1beta1.Search{Path: d.work, Pattern: "**"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"real", "shared/f"}, found.GetPaths(), "a search follows no link")
 }
@@ -181,7 +181,7 @@ func TestFiles_PassNoLinkThatIsMadeWhileTheyWork(t *testing.T) {
 		if n == 2999 {
 			until = time.Now().Add(time.Minute)
 		}
-		end, err := d.Read(&filesv1alpha1.Read{Path: "at/f"})
+		end, err := d.Read(&filesv1beta1.Read{Path: "at/f"})
 		if err == nil {
 			require.Equal(t, "inside", string(end.GetContent()))
 			inside++
@@ -192,7 +192,7 @@ func TestFiles_PassNoLinkThatIsMadeWhileTheyWork(t *testing.T) {
 		if n%100 == 0 {
 			_, _ = d.Write("k", toNew(fmt.Sprintf("at/new-%d", n), "x"))
 		}
-		_, _ = d.Remove(&filesv1alpha1.Remove{Path: "at/f", Digest: digest("outside")})
+		_, _ = d.Remove(&filesv1beta1.Remove{Path: "at/f", Digest: digest("outside")})
 	}
 	stop.Store(true)
 	<-ended
@@ -207,7 +207,7 @@ func TestFiles_PassNoLinkThatIsMadeWhileTheyWork(t *testing.T) {
 func TestFiles_ChangeNothingInAFolderThatIsOnlyRead(t *testing.T) {
 	d := newDesk(t)
 	for _, folder := range []string{d.shared, d.outputs} {
-		end, err := d.Read(&filesv1alpha1.Read{Path: folder + "/f"})
+		end, err := d.Read(&filesv1beta1.Read{Path: folder + "/f"})
 		require.NoError(t, err)
 		assert.Equal(t, "there", string(end.GetContent()))
 		for _, try := range []func() error{
@@ -216,7 +216,7 @@ func TestFiles_ChangeNothingInAFolderThatIsOnlyRead(t *testing.T) {
 			func() error { _, err := d.Write("k", from("there", toNew(folder+"/f", "x"))); return err },
 			func() error { _, err := d.Write("k", from("there", toNew(folder+"/f", "there"))); return err },
 			func() error {
-				_, err := d.Remove(&filesv1alpha1.Remove{Path: folder + "/f", Digest: digest("there")})
+				_, err := d.Remove(&filesv1beta1.Remove{Path: folder + "/f", Digest: digest("there")})
 				return err
 			},
 		} {
@@ -238,21 +238,21 @@ func TestFiles_Read(t *testing.T) {
 	}{
 		{0, 0, big[:files.MaxContent]}, {3, 4, "3456"}, {uint64(len(big)) - 2, 0, big[len(big)-2:]}, {uint64(len(big)) + 5, 0, ""},
 	} {
-		end, err := d.Read(&filesv1alpha1.Read{Path: "big", Offset: tt.offset, MaxBytes: tt.most})
+		end, err := d.Read(&filesv1beta1.Read{Path: "big", Offset: tt.offset, MaxBytes: tt.most})
 		require.NoError(t, err)
 		assert.True(t, tt.want == string(end.GetContent()), "%d bytes from %d", tt.most, tt.offset)
 		assert.Equal(t, digest(big), end.GetDigest())
 		assert.Equal(t, uint64(len(big)), end.GetSize())
 	}
-	_, err := d.Read(&filesv1alpha1.Read{Path: "big", MaxBytes: files.MaxContent + 1})
-	assert.Equal(t, filesv1alpha1.FailureReason_FAILURE_REASON_TOO_LARGE, reason(t, err).GetReason())
-	_, err = d.Read(&filesv1alpha1.Read{Path: "none"})
+	_, err := d.Read(&filesv1beta1.Read{Path: "big", MaxBytes: files.MaxContent + 1})
+	assert.Equal(t, filesv1beta1.FailureReason_FAILURE_REASON_TOO_LARGE, reason(t, err).GetReason())
+	_, err = d.Read(&filesv1beta1.Read{Path: "none"})
 	assert.Equal(t, notFound, reason(t, err).GetReason())
-	_, err = d.Read(&filesv1alpha1.Read{Path: "big/f"})
+	_, err = d.Read(&filesv1beta1.Read{Path: "big/f"})
 	assert.Equal(t, wrongType, reason(t, err).GetReason())
 	require.NoError(t, syscall.Mkfifo(d.work+"/pipe", 0o644))
 	for _, path := range []string{"shared", "pipe", d.work} {
-		_, err = d.Read(&filesv1alpha1.Read{Path: path})
+		_, err = d.Read(&filesv1beta1.Read{Path: path})
 		assert.Equal(t, wrongType, reason(t, err).GetReason(), path)
 	}
 }
@@ -280,7 +280,7 @@ func TestFiles_ReadGivesTheDigestOfWhatItGives(t *testing.T) {
 	}()
 	whole := 0
 	for range 60 {
-		if end, err := d.Read(&filesv1alpha1.Read{Path: "f"}); err == nil {
+		if end, err := d.Read(&filesv1beta1.Read{Path: "f"}); err == nil {
 			whole++
 			require.Equal(t, digest(string(end.GetContent())), end.GetDigest())
 		}
@@ -299,7 +299,7 @@ func TestFiles_WriteFromAHalfWrittenContentIsRefusedOnceTheWriteEnds(t *testing.
 	defer other.Close()
 	_, err = other.WriteAt([]byte("THEIRS"), 0)
 	require.NoError(t, err)
-	half, err := d.Read(&filesv1alpha1.Read{Path: "f"})
+	half, err := d.Read(&filesv1beta1.Read{Path: "f"})
 	require.NoError(t, err)
 	require.Equal(t, "THEIRS, old", string(half.GetContent()))
 	_, err = other.WriteAt([]byte("NEW"), 8)
@@ -370,10 +370,10 @@ func TestFiles_WriteTakesUpWhatACrashLeft(t *testing.T) {
 
 func TestFiles_WriteRefusesWhatIsNotWhole(t *testing.T) {
 	d := newDesk(t)
-	for name, spoil := range map[string]func(*filesv1alpha1.Write){
-		"another digest": func(w *filesv1alpha1.Write) { w.To = digest("other") },
-		"absent false":   func(w *filesv1alpha1.Write) { w.From = &filesv1alpha1.Write_Absent{} },
-		"nothing said":   func(w *filesv1alpha1.Write) { w.From = nil },
+	for name, spoil := range map[string]func(*filesv1beta1.Write){
+		"another digest": func(w *filesv1beta1.Write) { w.To = digest("other") },
+		"absent false":   func(w *filesv1beta1.Write) { w.From = &filesv1beta1.Write_Absent{} },
+		"nothing said":   func(w *filesv1beta1.Write) { w.From = nil },
 	} {
 		w := toNew("f", "x")
 		spoil(w)
@@ -454,14 +454,14 @@ func TestFiles_WriteLosesNoChangeThatComesWhileItWrites(t *testing.T) {
 func TestFiles_Remove(t *testing.T) {
 	d := newDesk(t)
 	put(t, d.work+"/f", "x")
-	_, err := d.Remove(&filesv1alpha1.Remove{Path: "f", Digest: digest("y")})
+	_, err := d.Remove(&filesv1beta1.Remove{Path: "f", Digest: digest("y")})
 	assert.Equal(t, digest("x"), reason(t, err).GetDigest())
 	assert.FileExists(t, d.work+"/f")
-	end, err := d.Remove(&filesv1alpha1.Remove{Path: "f", Digest: digest("x")})
+	end, err := d.Remove(&filesv1beta1.Remove{Path: "f", Digest: digest("x")})
 	require.NoError(t, err)
 	assert.False(t, end.GetWasGone())
 	for _, path := range []string{"f", "none/f"} {
-		end, err = d.Remove(&filesv1alpha1.Remove{Path: path, Digest: digest("x")})
+		end, err = d.Remove(&filesv1beta1.Remove{Path: path, Digest: digest("x")})
 		require.NoError(t, err)
 		assert.True(t, end.GetWasGone())
 	}
@@ -490,7 +490,7 @@ func TestFiles_ListAndSearch(t *testing.T) {
 		put(t, filepath.Join(d.work, path), "four")
 	}
 	require.NoError(t, os.Symlink("a", d.work+"/link"))
-	list, err := d.List(&filesv1alpha1.List{Path: d.work})
+	list, err := d.List(&filesv1beta1.List{Path: d.work})
 	require.NoError(t, err)
 	var got []string
 	for _, e := range list.GetEntries() {
@@ -503,7 +503,7 @@ func TestFiles_ListAndSearch(t *testing.T) {
 		"**/*.txt": {"a.txt", "a/b.txt", "a/c/d.txt"}, "*.txt": {"a.txt"}, "a/*.txt": {"a/b.txt"}, "a/**": {"a/b.txt", "a/c/d.md", "a/c/d.txt"},
 		"**": {"a-b", "a.txt", "a/b.txt", "a/c/d.md", "a/c/d.txt", "shared/f"}, "a?b": {"a-b"}, "a/c/d.??": {"a/c/d.md"}, "[a]*": nil, "a.txt": {"a.txt"},
 	} {
-		found, err := d.Search(&filesv1alpha1.Search{Path: d.work, Pattern: pattern})
+		found, err := d.Search(&filesv1beta1.Search{Path: d.work, Pattern: pattern})
 		require.NoError(t, err)
 		assert.Equal(t, want, found.GetPaths(), pattern)
 		assert.False(t, found.GetCut())
@@ -519,17 +519,17 @@ func TestFiles_ListAndSearchAreCut(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, f.Close())
 	}
-	list, err := d.List(&filesv1alpha1.List{Path: many})
+	list, err := d.List(&filesv1beta1.List{Path: many})
 	require.NoError(t, err)
 	assert.Len(t, list.GetEntries(), 10_000)
 	assert.True(t, list.GetCut())
-	found, err := d.Search(&filesv1alpha1.Search{Path: many, Pattern: "*"})
+	found, err := d.Search(&filesv1beta1.Search{Path: many, Pattern: "*"})
 	require.NoError(t, err)
 	assert.Len(t, found.GetPaths(), 10_000)
 	assert.Equal(t, "09999", found.GetPaths()[9_999])
 	assert.True(t, found.GetCut())
 	require.NoError(t, os.Remove(many+"/10000"))
-	found, err = d.Search(&filesv1alpha1.Search{Path: many, Pattern: "*"})
+	found, err = d.Search(&filesv1beta1.Search{Path: many, Pattern: "*"})
 	require.NoError(t, err)
 	assert.False(t, found.GetCut())
 }

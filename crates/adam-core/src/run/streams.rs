@@ -3,9 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use adam_contract::core::v1alpha1::{StreamEvent, Trust};
+use adam_contract::core::v1beta1::{StreamEvent, Trust};
 use adam_contract::kind::DeliveryClass;
-use adam_contract::plugin::v1alpha1::{StreamPiece, core_to_plugin};
+use adam_contract::plugin::v1beta1::{StreamPiece, core_to_plugin};
 
 use super::{Core, to_plugin};
 use crate::pools::Free;

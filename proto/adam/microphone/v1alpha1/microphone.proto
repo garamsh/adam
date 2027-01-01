@@ -6,9 +6,9 @@ syntax = "proto3";
 // Halt and neutral: the sound goes on, since nothing moves by it. A halted brain does not answer it.
 package adam.microphone.v1alpha1;
 
-import "adam/kind/v1alpha1/kind.proto";
+import "adam/kind/v1beta1/kind.proto";
 
-option (adam.kind.v1alpha1.kind) = {
+option (adam.kind.v1beta1.kind) = {
   name: "adam.garam.sh/microphone/v1alpha1"
   minor: 0
   values: "adam.microphone.v1alpha1.Values"
@@ -32,7 +32,7 @@ message Format {
 // The stream `sound`: what was heard since the piece before, in pieces of 10 ms to 100 ms.
 // StreamEvent.happened_ns is when its first sample was heard.
 message Sound {
-  option (adam.kind.v1alpha1.stream) = {
+  option (adam.kind.v1beta1.stream) = {
     name: "sound"
     delivery: DELIVERY_CLASS_STREAM
   };

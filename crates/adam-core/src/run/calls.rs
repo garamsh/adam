@@ -1,10 +1,10 @@
 //! What the host asks through the server of the `Body` contract.
 
-use adam_contract::body::v1alpha1::{
+use adam_contract::body::v1beta1::{
     BrainState, CancelRequest, HaltState, SayRequest, Status, UnitState,
 };
-use adam_contract::core::v1alpha1::{BrainActivity, Trust};
-use adam_contract::plugin::v1alpha1::{HostCancel, HostSaid, Role};
+use adam_contract::core::v1beta1::{BrainActivity, Trust};
+use adam_contract::plugin::v1beta1::{HostCancel, HostSaid, Role};
 use prost::Message;
 
 use super::{Core, plugin_state, spec};
@@ -304,19 +304,17 @@ mod tests {
     use std::os::unix::net::UnixStream as StdUnixStream;
     use std::time::Duration;
 
-    use adam_contract::body::v1alpha1::{
+    use adam_contract::body::v1beta1::{
         Brain, Connection, HostConnection, KindPackage, Plugin, Route, Spec, event::Data, plugin,
     };
-    use adam_contract::command::v1alpha1::Values;
-    use adam_contract::core::v1alpha1::{DeviceLimits, Identity, Program, StreamEvent};
+    use adam_contract::command::v1beta1::Values;
+    use adam_contract::core::v1beta1::{DeviceLimits, Identity, Program, StreamEvent};
     use adam_contract::kind::Package;
-    use adam_contract::launcher::v1alpha1::core_to_launcher::Request;
-    use adam_contract::plugin::v1alpha1::input::What;
-    use adam_contract::plugin::v1alpha1::{
-        BrainReport, CoreToPlugin, DeviceOffer, Hello, PluginToCore, Reach, RegisterUnit,
-        ReturnSlot, StreamPiece, core_to_plugin, plugin_to_core,
-    };
-    use adam_contract::text::v1alpha1::Heard;
+    use adam_contract::launcher::v1beta1::core_to_launcher::Request;
+    use adam_contract::plugin::v1beta1::input::What;
+    use adam_contract::plugin::v1beta1::{BrainReport, CoreToPlugin, DeviceOffer, Hello, PluginToCore, Reach, RegisterUnit, StreamPiece, core_to_plugin, plugin_to_core};
+    use adam_contract::pool::v1alpha1::ReturnSlot;
+    use adam_contract::text::v1beta1::Heard;
     use adam_sdk::channel::{self, Receiver};
     use adam_sdk::pool::Pool;
     use adam_sdk::session::CONTRACT;
@@ -765,8 +763,8 @@ mod tests {
         let call = core.attach("call").unwrap();
 
         let mut more = both.clone();
-        let command = include_bytes!("../../../../proto/kindpkg/command.v1alpha1.binpb");
-        let files = include_bytes!("../../../../proto/kindpkg/files.v1alpha1.binpb");
+        let command = include_bytes!("../../../../proto/kindpkg/command.v1beta1.binpb");
+        let files = include_bytes!("../../../../proto/kindpkg/files.v1beta1.binpb");
         more.kinds = [command.to_vec(), files.to_vec()]
             .map(|package| KindPackage {
                 package: package.into(),

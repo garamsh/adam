@@ -6,29 +6,29 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use adam_contract::body::v1alpha1::body_service_client::BodyServiceClient;
-use adam_contract::body::v1alpha1::{
+use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
+use adam_contract::body::v1beta1::{
     Brain as SpecBrain, ConfigureRequest, Connection, Event, GetStatusRequest, HaltRequest, Plugin,
     ReadEventsRequest, ResumeRequest, Route, Spec, Status, plugin::Role as SpecRole,
     read_events_response,
 };
-use adam_contract::command::v1alpha1::Start;
-use adam_contract::core::v1alpha1::{
+use adam_contract::command::v1beta1::Start;
+use adam_contract::core::v1beta1::{
     ActionContent, BrainActivity, Device, End, Identity, KindVersion, ProcessEnd, process_end::How,
 };
 use adam_contract::kind::Package;
-use adam_contract::launcher::v1alpha1::{
+use adam_contract::launcher::v1beta1::{
     CoreToLauncher, LauncherToCore, Listing, PluginEnded, PluginStarted, RunningPlugin,
     StartPlugin, UnitChecked, core_to_launcher::Request, launcher_to_core,
 };
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::plugin::v1beta1::{
     Act, ActionReport, AskAction, AskOpen, BrainReport, CoreToPlugin, DeviceOffer, HaltDone,
     HaltToCore, HaltToPlugin, Hello, Input, OpenAnswer, OpenSending, PluginToCore, Pong, Reach,
     Refusal, RegisterUnit, Role, SendAction, StatePart, StateRefusal, StateWrite, UnitRefusal,
     action_report::Report, action_state::State, core_to_plugin::Message as FromCore, halt_to_core,
     halt_to_plugin, open_answer::Answer, plugin_to_core::Message as ToCore, state_write,
 };
-use adam_contract::text::v1alpha1::Cause;
+use adam_contract::text::v1beta1::Cause;
 use adam_sdk::channel;
 use adam_sdk::descriptors::{self, Reader};
 use adam_sdk::session::CONTRACT;
@@ -909,7 +909,7 @@ impl Place {
 
     /// The device `desk.command`.
     pub fn command(&self) -> Vec<DeviceOffer> {
-        let kind = self.kinds.get("adam.garam.sh/command/v1alpha1").cloned();
+        let kind = self.kinds.get("adam.garam.sh/command/v1beta1").cloned();
         vec![DeviceOffer {
             name: COMMAND.to_owned(),
             kind,

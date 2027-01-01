@@ -14,8 +14,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/garamsh/adam/internal/tools"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	toolsv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/tools/v1alpha1"
 	"github.com/garamsh/adam/pkg/sdk/plugin"
 	"github.com/garamsh/adam/pkg/sdk/receive"
@@ -51,24 +51,24 @@ func (f *fakeCore) say1(told any) error {
 	return nil
 }
 
-func (f *fakeCore) Send(m *pluginv1alpha1.PluginToCore) error   { return f.say1(m.GetMessage()) }
-func (f *fakeCore) Report(r *pluginv1alpha1.ActionReport) error { return f.say1(r) }
-func (f *fakeCore) Register(u *pluginv1alpha1.RegisterUnit) error {
+func (f *fakeCore) Send(m *pluginv1beta1.PluginToCore) error   { return f.say1(m.GetMessage()) }
+func (f *fakeCore) Report(r *pluginv1beta1.ActionReport) error { return f.say1(r) }
+func (f *fakeCore) Register(u *pluginv1beta1.RegisterUnit) error {
 	if f.refuse.Add(-1) >= 0 {
 		return errors.New("not sent")
 	}
 	return f.say1(u)
 }
-func (f *fakeCore) HaltDone(epoch uint64, unconfirmed ...*corev1alpha1.UnconfirmedStop) error {
-	f.told <- &pluginv1alpha1.HaltDone{Epoch: epoch, Unconfirmed: unconfirmed}
+func (f *fakeCore) HaltDone(epoch uint64, unconfirmed ...*corev1beta1.UnconfirmedStop) error {
+	f.told <- &pluginv1beta1.HaltDone{Epoch: epoch, Unconfirmed: unconfirmed}
 	return nil
 }
-func (f *fakeCore) Kind(name string) *corev1alpha1.KindVersion {
-	return &corev1alpha1.KindVersion{Name: name}
+func (f *fakeCore) Kind(name string) *corev1beta1.KindVersion {
+	return &corev1beta1.KindVersion{Name: name}
 }
 func (f *fakeCore) NowNs() int64 { return 1 }
 
-func (f *fakeCore) say(message *pluginv1alpha1.CoreToPlugin) {
+func (f *fakeCore) say(message *pluginv1beta1.CoreToPlugin) {
 	f.events <- &plugin.Event{Message: message}
 }
 
@@ -106,11 +106,11 @@ func (s *heldService) Watch(ctx context.Context, report func(tools.Update)) {
 	}
 }
 
-func (s *heldService) Call(ctx context.Context, call *toolsv1alpha1.Call) *corev1alpha1.End {
+func (s *heldService) Call(ctx context.Context, call *toolsv1alpha1.Call) *corev1beta1.End {
 	s.calls <- call.GetTool()
 	<-ctx.Done()
 	s.ended.Add(1)
-	return &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_UNCERTAIN, Message: context.Cause(ctx).Error()}
+	return &corev1beta1.End{Outcome: corev1beta1.Outcome_OUTCOME_UNCERTAIN, Message: context.Cause(ctx).Error()}
 }
 
 func serve(t *testing.T) (*fakeCore, *heldService) {
@@ -136,16 +136,16 @@ func serveTo(t *testing.T, core *fakeCore) *heldService {
 
 var atServer = tools.Update{Reachable: true, Server: "fake 1", List: &toolsv1alpha1.ToolList{Tools: []*toolsv1alpha1.Tool{{Name: "echo"}}}}
 
-func registered(number uint64) *pluginv1alpha1.CoreToPlugin {
-	return &pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_UnitRegistered{
-		UnitRegistered: &pluginv1alpha1.UnitRegistered{Unit: "notes", DeviceNumbers: []uint64{number}},
+func registered(number uint64) *pluginv1beta1.CoreToPlugin {
+	return &pluginv1beta1.CoreToPlugin{Message: &pluginv1beta1.CoreToPlugin_UnitRegistered{
+		UnitRegistered: &pluginv1beta1.UnitRegistered{Unit: "notes", DeviceNumbers: []uint64{number}},
 	}}
 }
 
 // list returns the names in the list that the connection sends next, and the device it is of.
 func list(t *testing.T, core *fakeCore) (uint64, []string) {
 	t.Helper()
-	event := next[*pluginv1alpha1.PluginToCore_StreamPiece](t, core).StreamPiece.GetEvent()
+	event := next[*pluginv1beta1.PluginToCore_StreamPiece](t, core).StreamPiece.GetEvent()
 	sent := &toolsv1alpha1.ToolList{}
 	require.NoError(t, proto.Unmarshal(event.GetData(), sent))
 	var names []string
@@ -161,10 +161,10 @@ func TestTheUnitFollowsTheReachOfItsServer(t *testing.T) {
 	service.updates <- tools.Update{}
 	service.updates <- atServer
 
-	unit := next[*pluginv1alpha1.RegisterUnit](t, core)
+	unit := next[*pluginv1beta1.RegisterUnit](t, core)
 	require.Len(t, unit.GetDevices(), 1)
 	assert.Equal(t, "notes.tools", unit.GetDevices()[0].GetName())
-	assert.Equal(t, pluginv1alpha1.Reach_REACH_ELSEWHERE, unit.GetReach())
+	assert.Equal(t, pluginv1beta1.Reach_REACH_ELSEWHERE, unit.GetReach())
 	values := &toolsv1alpha1.Values{}
 	require.NoError(t, proto.Unmarshal(unit.GetDevices()[0].GetValues(), values))
 	assert.Equal(t, "fake 1", values.GetServer())
@@ -176,15 +176,15 @@ func TestTheUnitFollowsTheReachOfItsServer(t *testing.T) {
 	assert.Equal(t, []string{"echo"}, names)
 
 	service.updates <- tools.Update{}
-	assert.False(t, next[*pluginv1alpha1.PluginToCore_UnitReach](t, core).UnitReach.GetReachable())
+	assert.False(t, next[*pluginv1beta1.PluginToCore_UnitReach](t, core).UnitReach.GetReachable())
 	service.updates <- atServer
-	assert.True(t, next[*pluginv1alpha1.PluginToCore_UnitReach](t, core).UnitReach.GetReachable())
+	assert.True(t, next[*pluginv1beta1.PluginToCore_UnitReach](t, core).UnitReach.GetReachable())
 	list(t, core)
 
-	core.say(&pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_UnitTakenOut{
-		UnitTakenOut: &pluginv1alpha1.UnitTakenOut{Unit: "notes"},
+	core.say(&pluginv1beta1.CoreToPlugin{Message: &pluginv1beta1.CoreToPlugin_UnitTakenOut{
+		UnitTakenOut: &pluginv1beta1.UnitTakenOut{Unit: "notes"},
 	}})
-	next[*pluginv1alpha1.RegisterUnit](t, core)
+	next[*pluginv1beta1.RegisterUnit](t, core)
 	core.say(registered(8))
 	number, _ = list(t, core)
 	assert.Equal(t, uint64(8), number)
@@ -208,7 +208,7 @@ func TestARegistrationThatWasNotSentIsMadeAgain(t *testing.T) {
 		}
 	}, 5*time.Second, 10*time.Millisecond)
 
-	assert.IsType(t, &pluginv1alpha1.RegisterUnit{}, told)
+	assert.IsType(t, &pluginv1beta1.RegisterUnit{}, told)
 }
 
 func TestAHaltIsAnsweredWhileTheCoreTakesNothing(t *testing.T) {
@@ -220,16 +220,16 @@ func TestAHaltIsAnsweredWhileTheCoreTakesNothing(t *testing.T) {
 	service.updates <- tools.Update{}
 	service.updates <- atServer
 	core.say(registered(7))
-	core.say(&pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_AskOpen{
-		AskOpen: &pluginv1alpha1.AskOpen{Unit: "notes", Sendings: []*pluginv1alpha1.OpenSending{{RepeatKey: "a", Sending: 1}}},
+	core.say(&pluginv1beta1.CoreToPlugin{Message: &pluginv1beta1.CoreToPlugin_AskOpen{
+		AskOpen: &pluginv1beta1.AskOpen{Unit: "notes", Sendings: []*pluginv1beta1.OpenSending{{RepeatKey: "a", Sending: 1}}},
 	}})
 
 	select {
-	case core.events <- &plugin.Event{Halt: &pluginv1alpha1.Halt{Epoch: 3}}:
+	case core.events <- &plugin.Event{Halt: &pluginv1beta1.Halt{Epoch: 3}}:
 	case <-time.After(5 * time.Second):
 		require.FailNow(t, "the halt was not read")
 	}
-	assert.Equal(t, uint64(3), next[*pluginv1alpha1.HaltDone](t, core).GetEpoch())
+	assert.Equal(t, uint64(3), next[*pluginv1beta1.HaltDone](t, core).GetEpoch())
 }
 
 func TestASendingIsCarriedOutOnce(t *testing.T) {
@@ -237,21 +237,21 @@ func TestASendingIsCarriedOutOnce(t *testing.T) {
 	arguments, err := proto.Marshal(&toolsv1alpha1.Call{Tool: "echo", Arguments: "{}"})
 	require.NoError(t, err)
 	act := &plugin.Event{Action: &receive.Action{RepeatKey: "a", Sending: 1, Arguments: arguments}}
-	ask := func() *pluginv1alpha1.OpenAnswer {
-		core.say(&pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_AskOpen{
-			AskOpen: &pluginv1alpha1.AskOpen{Unit: "notes", Sendings: []*pluginv1alpha1.OpenSending{{RepeatKey: "a", Sending: 1}}},
+	ask := func() *pluginv1beta1.OpenAnswer {
+		core.say(&pluginv1beta1.CoreToPlugin{Message: &pluginv1beta1.CoreToPlugin_AskOpen{
+			AskOpen: &pluginv1beta1.AskOpen{Unit: "notes", Sendings: []*pluginv1beta1.OpenSending{{RepeatKey: "a", Sending: 1}}},
 		}})
-		return next[*pluginv1alpha1.PluginToCore_OpenAnswer](t, core).OpenAnswer
+		return next[*pluginv1beta1.PluginToCore_OpenAnswer](t, core).OpenAnswer
 	}
 	assert.NotNil(t, ask().GetUnknown(), "before it came")
 
 	core.events <- act
 	core.events <- act
 	assert.NotNil(t, ask().GetRunning(), "while it runs")
-	core.say(&pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_CancelSending{
-		CancelSending: &pluginv1alpha1.CancelSending{Unit: "notes", RepeatKey: "a", Sending: 1, Halt: true},
+	core.say(&pluginv1beta1.CoreToPlugin{Message: &pluginv1beta1.CoreToPlugin_CancelSending{
+		CancelSending: &pluginv1beta1.CancelSending{Unit: "notes", RepeatKey: "a", Sending: 1, Halt: true},
 	}})
-	end := next[*pluginv1alpha1.ActionReport](t, core).GetEnded()
+	end := next[*pluginv1beta1.ActionReport](t, core).GetEnded()
 	assert.Equal(t, tools.ErrHalted.Error(), end.GetMessage())
 	assert.Equal(t, core.NowNs(), end.GetEndedNs())
 
@@ -260,10 +260,10 @@ func TestASendingIsCarriedOutOnce(t *testing.T) {
 	assert.Equal(t, tools.ErrHalted.Error(), ask().GetEnded().GetMessage(), "after its end")
 	assert.Len(t, service.calls, 1)
 
-	core.say(&pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_ForgetActions{
-		ForgetActions: &pluginv1alpha1.ForgetActions{Unit: "notes", RepeatKeys: []string{"a"}},
+	core.say(&pluginv1beta1.CoreToPlugin{Message: &pluginv1beta1.CoreToPlugin_ForgetActions{
+		ForgetActions: &pluginv1beta1.ForgetActions{Unit: "notes", RepeatKeys: []string{"a"}},
 	}})
-	forgotten := next[*pluginv1alpha1.PluginToCore_ActionsForgotten](t, core).ActionsForgotten
+	forgotten := next[*pluginv1beta1.PluginToCore_ActionsForgotten](t, core).ActionsForgotten
 	assert.Equal(t, []string{"a"}, forgotten.GetRepeatKeys())
 	assert.NotNil(t, ask().GetUnknown(), "after it was forgotten")
 }
@@ -276,27 +276,27 @@ func TestAHaltBreaksOffACallThatTheCoreLetGoAndDoesNotNameIt(t *testing.T) {
 	core.events <- &plugin.Event{Action: &receive.Action{RepeatKey: "b", Sending: 1, Arguments: arguments}}
 	<-service.calls
 	<-service.calls
-	core.say(&pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_ForgetActions{
-		ForgetActions: &pluginv1alpha1.ForgetActions{Unit: "notes", RepeatKeys: []string{"a"}},
+	core.say(&pluginv1beta1.CoreToPlugin{Message: &pluginv1beta1.CoreToPlugin_ForgetActions{
+		ForgetActions: &pluginv1beta1.ForgetActions{Unit: "notes", RepeatKeys: []string{"a"}},
 	}})
-	next[*pluginv1alpha1.PluginToCore_ActionsForgotten](t, core)
+	next[*pluginv1beta1.PluginToCore_ActionsForgotten](t, core)
 
-	core.events <- &plugin.Event{Halt: &pluginv1alpha1.Halt{Epoch: 3}}
+	core.events <- &plugin.Event{Halt: &pluginv1beta1.Halt{Epoch: 3}}
 	var named []string
 	for range 2 {
 		switch told := (<-core.told).(type) {
-		case *pluginv1alpha1.HaltDone:
+		case *pluginv1beta1.HaltDone:
 			for _, stop := range told.GetUnconfirmed() {
 				named = append(named, stop.GetRepeatKey())
 			}
-		case *pluginv1alpha1.ActionReport:
+		case *pluginv1beta1.ActionReport:
 			assert.Equal(t, "b", told.GetRepeatKey())
 		}
 	}
 	assert.Equal(t, []string{"b"}, named)
 	require.Eventually(t, func() bool { return service.ended.Load() == 2 }, 5*time.Second, time.Millisecond, "both were broken off")
-	core.events <- &plugin.Event{Halt: &pluginv1alpha1.Halt{Epoch: 4}}
-	assert.Empty(t, next[*pluginv1alpha1.HaltDone](t, core).GetUnconfirmed())
+	core.events <- &plugin.Event{Halt: &pluginv1beta1.Halt{Epoch: 4}}
+	assert.Empty(t, next[*pluginv1beta1.HaltDone](t, core).GetUnconfirmed())
 }
 
 func TestAReleaseIsAnsweredAndLetsACallRun(t *testing.T) {
@@ -306,18 +306,18 @@ func TestAReleaseIsAnsweredAndLetsACallRun(t *testing.T) {
 	core.events <- &plugin.Event{Action: &receive.Action{RepeatKey: "a", Sending: 1, Arguments: arguments}}
 	<-service.calls
 
-	core.events <- &plugin.Event{Release: &pluginv1alpha1.Release{Epoch: 3}}
-	assert.Equal(t, uint64(3), next[*pluginv1alpha1.HaltDone](t, core).GetEpoch())
+	core.events <- &plugin.Event{Release: &pluginv1beta1.Release{Epoch: 3}}
+	assert.Equal(t, uint64(3), next[*pluginv1beta1.HaltDone](t, core).GetEpoch())
 	// A halt ends it, so it ran until then.
-	core.events <- &plugin.Event{Halt: &pluginv1alpha1.Halt{Epoch: 4}}
+	core.events <- &plugin.Event{Halt: &pluginv1beta1.Halt{Epoch: 4}}
 	var halted, done bool
 	for range 2 {
 		switch told := (<-core.told).(type) {
-		case *pluginv1alpha1.HaltDone:
+		case *pluginv1beta1.HaltDone:
 			done = told.GetEpoch() == 4
 			require.Len(t, told.GetUnconfirmed(), 1)
 			assert.Equal(t, "a", told.GetUnconfirmed()[0].GetRepeatKey())
-		case *pluginv1alpha1.ActionReport:
+		case *pluginv1beta1.ActionReport:
 			halted = told.GetEnded().GetMessage() == tools.ErrHalted.Error()
 		}
 	}
@@ -333,19 +333,19 @@ func TestAForgottenConversationIsErasedOnceItsCallsHaveEnded(t *testing.T) {
 		core.events <- &plugin.Event{Action: &receive.Action{RepeatKey: key, Sending: 1, Arguments: arguments}}
 		<-service.calls
 	}
-	core.say(&pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_EraseActions{
-		EraseActions: &pluginv1alpha1.EraseActions{Unit: "notes", KeyPrefix: "old-"},
+	core.say(&pluginv1beta1.CoreToPlugin{Message: &pluginv1beta1.CoreToPlugin_EraseActions{
+		EraseActions: &pluginv1beta1.EraseActions{Unit: "notes", KeyPrefix: "old-"},
 	}})
 	// Its end comes first: nothing of it runs any more when the answer says so.
-	assert.Equal(t, "old-1", next[*pluginv1alpha1.ActionReport](t, core).GetRepeatKey())
-	erased := next[*pluginv1alpha1.PluginToCore_ActionsErased](t, core).ActionsErased
+	assert.Equal(t, "old-1", next[*pluginv1beta1.ActionReport](t, core).GetRepeatKey())
+	erased := next[*pluginv1beta1.PluginToCore_ActionsErased](t, core).ActionsErased
 	assert.Equal(t, "notes", erased.GetUnit())
 	assert.Equal(t, "old-", erased.GetKeyPrefix())
 	assert.Equal(t, int32(1), service.ended.Load(), "the call of the other conversation goes on")
 
-	core.say(&pluginv1alpha1.CoreToPlugin{Message: &pluginv1alpha1.CoreToPlugin_AskOpen{
-		AskOpen: &pluginv1alpha1.AskOpen{Unit: "notes", Sendings: []*pluginv1alpha1.OpenSending{{RepeatKey: "old-1", Sending: 1}, {RepeatKey: "new-1", Sending: 1}}},
+	core.say(&pluginv1beta1.CoreToPlugin{Message: &pluginv1beta1.CoreToPlugin_AskOpen{
+		AskOpen: &pluginv1beta1.AskOpen{Unit: "notes", Sendings: []*pluginv1beta1.OpenSending{{RepeatKey: "old-1", Sending: 1}, {RepeatKey: "new-1", Sending: 1}}},
 	}})
-	assert.NotNil(t, next[*pluginv1alpha1.PluginToCore_OpenAnswer](t, core).OpenAnswer.GetUnknown(), "nothing is known of it")
-	assert.NotNil(t, next[*pluginv1alpha1.PluginToCore_OpenAnswer](t, core).OpenAnswer.GetRunning())
+	assert.NotNil(t, next[*pluginv1beta1.PluginToCore_OpenAnswer](t, core).OpenAnswer.GetUnknown(), "nothing is known of it")
+	assert.NotNil(t, next[*pluginv1beta1.PluginToCore_OpenAnswer](t, core).OpenAnswer.GetRunning())
 }

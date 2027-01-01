@@ -11,7 +11,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/frame"
 )
 
@@ -20,7 +20,7 @@ const queueSize = 256
 
 // offer is a registration that the core has not answered.
 type offer struct {
-	devices   []*pluginv1alpha1.DeviceOffer
+	devices   []*pluginv1beta1.DeviceOffer
 	withdrawn bool
 }
 
@@ -28,7 +28,7 @@ type offer struct {
 type outbox struct {
 	// room holds one token for each message that waits or has its place kept.
 	room  chan struct{}
-	queue chan *pluginv1alpha1.PluginToCore
+	queue chan *pluginv1beta1.PluginToCore
 	// closing is closed when nothing more is sent, written when the writer has ended.
 	closing chan struct{}
 	written chan struct{}
@@ -66,7 +66,7 @@ type said struct {
 func newOutbox() *outbox {
 	return &outbox{
 		room:    make(chan struct{}, queueSize),
-		queue:   make(chan *pluginv1alpha1.PluginToCore, queueSize),
+		queue:   make(chan *pluginv1beta1.PluginToCore, queueSize),
 		closing: make(chan struct{}),
 		written: make(chan struct{}),
 		offered: map[string][]*offer{},
@@ -78,29 +78,29 @@ func newOutbox() *outbox {
 }
 
 // put sends a message for which room is taken.
-func (o *outbox) put(message *pluginv1alpha1.PluginToCore) {
+func (o *outbox) put(message *pluginv1beta1.PluginToCore) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	switch m := message.GetMessage().(type) {
-	case *pluginv1alpha1.PluginToCore_RegisterUnit:
+	case *pluginv1beta1.PluginToCore_RegisterUnit:
 		unit := m.RegisterUnit
 		o.offered[unit.GetUnit()] = append(o.offered[unit.GetUnit()], &offer{devices: unit.GetDevices()})
-	case *pluginv1alpha1.PluginToCore_WithdrawUnit:
+	case *pluginv1beta1.PluginToCore_WithdrawUnit:
 		unit := m.WithdrawUnit.GetUnit()
 		o.said.dead = append(o.said.dead, o.numbers[unit]...)
 		delete(o.numbers, unit)
 		for _, offer := range o.offered[unit] {
 			offer.withdrawn = true
 		}
-	case *pluginv1alpha1.PluginToCore_ActionReport:
+	case *pluginv1beta1.PluginToCore_ActionReport:
 		of := sending{m.ActionReport.GetRepeatKey(), m.ActionReport.GetSending()}
 		switch report := m.ActionReport.GetReport().(type) {
-		case *pluginv1alpha1.ActionReport_Ended, *pluginv1alpha1.ActionReport_NotStarted:
+		case *pluginv1beta1.ActionReport_Ended, *pluginv1beta1.ActionReport_NotStarted:
 			o.said.ended = append(o.said.ended, of)
-		case *pluginv1alpha1.ActionReport_Reached:
+		case *pluginv1beta1.ActionReport_Reached:
 			o.said.reached[of] = report.Reached.GetPosition()
 		}
-	case *pluginv1alpha1.PluginToCore_StreamPiece:
+	case *pluginv1beta1.PluginToCore_StreamPiece:
 		event := m.StreamPiece.GetEvent()
 		of := o.seen[event.GetDeviceNumber()]
 		if event.GetGeneration() > of.generation {

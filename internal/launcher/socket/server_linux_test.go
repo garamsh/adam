@@ -24,9 +24,9 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/descriptor"
 )
 
@@ -105,11 +105,11 @@ func bodyAt(t *testing.T, top, name string) *body {
 		b.kill()
 		b.start()
 		core := b.core()
-		list := core.ask(&launcherv1alpha1.CoreToLauncher{Request: &launcherv1alpha1.CoreToLauncher_List{List: &launcherv1alpha1.List{}}}).GetListing()
+		list := core.ask(&launcherv1beta1.CoreToLauncher{Request: &launcherv1beta1.CoreToLauncher_List{List: &launcherv1beta1.List{}}}).GetListing()
 		boxes := b.boxes()
 		for _, state := range boxes.list() {
 			_ = os.Remove(filepath.Join(b.record(state.GetName()), "stop-at"))
-			boxes.ask(&launcherv1alpha1.SandboxToLauncher{Request: &launcherv1alpha1.SandboxToLauncher_SignalBox{SignalBox: &launcherv1alpha1.SignalBox{Name: state.GetName(), Signal: 9}}})
+			boxes.ask(&launcherv1beta1.SandboxToLauncher{Request: &launcherv1beta1.SandboxToLauncher_SignalBox{SignalBox: &launcherv1beta1.SignalBox{Name: state.GetName(), Signal: 9}}})
 			boxes.await(state.GetName())
 		}
 		for _, p := range list.GetPlugins() {
@@ -182,7 +182,7 @@ func (b *body) awaitStopped() {
 	}, patience, 2*time.Millisecond, "the launcher does not stop: %s", b.said())
 }
 
-func (b *body) record(name *launcherv1alpha1.BoxName) string {
+func (b *body) record(name *launcherv1beta1.BoxName) string {
 	return filepath.Join(b.folder, "launcher", "boxes", name.GetRepeatKey(), strconv.Itoa(int(name.GetSending())))
 }
 
@@ -219,7 +219,7 @@ func (s *side) receive(m proto.Message) error {
 	s.b.t.Helper()
 	require.NoError(s.b.t, s.conn.SetReadDeadline(time.Now().Add(patience)))
 	files, err := s.in.Next(m)
-	if said, ok := m.(*launcherv1alpha1.LauncherToCore); ok && said.GetUnitChecked() != nil && len(files) == 1 {
+	if said, ok := m.(*launcherv1beta1.LauncherToCore); ok && said.GetUnitChecked() != nil && len(files) == 1 {
 		s.lock = files[0]
 		return err
 	}
@@ -229,18 +229,18 @@ func (s *side) receive(m proto.Message) error {
 
 type core struct {
 	side
-	ended []*launcherv1alpha1.PluginEnded
+	ended []*launcherv1beta1.PluginEnded
 }
 
 func (b *body) core() *core { return &core{side: b.dial(filepath.Join(b.folder, "launcher.sock"))} }
 
-func (c *core) ask(m *launcherv1alpha1.CoreToLauncher, files ...*os.File) *launcherv1alpha1.LauncherToCore {
+func (c *core) ask(m *launcherv1beta1.CoreToLauncher, files ...*os.File) *launcherv1beta1.LauncherToCore {
 	c.b.t.Helper()
 	c.id++
 	m.Id = c.id
 	c.send(m, files...)
 	for {
-		answer := &launcherv1alpha1.LauncherToCore{}
+		answer := &launcherv1beta1.LauncherToCore{}
 		require.NoError(c.b.t, c.receive(answer), "%s", c.b.said())
 		if answer.GetId() == m.GetId() {
 			return answer
@@ -253,8 +253,8 @@ func (c *core) ask(m *launcherv1alpha1.CoreToLauncher, files ...*os.File) *launc
 func (c *core) outside() *os.File {
 	c.b.t.Helper()
 	c.lock = nil
-	allowed := c.ask(&launcherv1alpha1.CoreToLauncher{Request: &launcherv1alpha1.CoreToLauncher_CheckUnit{CheckUnit: &launcherv1alpha1.CheckUnit{
-		Unit: "arm", Reach: pluginv1alpha1.Reach_REACH_THIS_MACHINE,
+	allowed := c.ask(&launcherv1beta1.CoreToLauncher{Request: &launcherv1beta1.CoreToLauncher_CheckUnit{CheckUnit: &launcherv1beta1.CheckUnit{
+		Unit: "arm", Reach: pluginv1beta1.Reach_REACH_THIS_MACHINE,
 	}}}).GetUnitChecked().GetAllowed()
 	require.Equal(c.b.t, allowed, c.lock != nil)
 	return c.lock
@@ -269,7 +269,7 @@ func giveUp(t *testing.T, lock *os.File) {
 }
 
 // brain asks for a brain with a key. It returns the answer, and our end of the brain's main socket.
-func (c *core) brain(instance string) (*launcherv1alpha1.LauncherToCore, *os.File) {
+func (c *core) brain(instance string) (*launcherv1beta1.LauncherToCore, *os.File) {
 	c.b.t.Helper()
 	m, files, ours := c.request("brain", instance, "/usr/bin/bash", "-c", "cat <&6 >&3; env >&3; exec 3>&-; sleep 600")
 	m.GetStartPlugin().Key = "model"
@@ -288,7 +288,7 @@ func digestOf(t testing.TB, path string) []byte {
 }
 
 // startPlugin asks for the start of a plugin without waiting. ours is the other end of its main socket.
-func (c *core) request(name, instance string, command ...string) (m *launcherv1alpha1.CoreToLauncher, files []*os.File, ours *os.File) {
+func (c *core) request(name, instance string, command ...string) (m *launcherv1beta1.CoreToLauncher, files []*os.File, ours *os.File) {
 	c.b.t.Helper()
 	for range 2 {
 		fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
@@ -300,15 +300,15 @@ func (c *core) request(name, instance string, command ...string) (m *launcherv1a
 			ours = mine
 		}
 	}
-	return &launcherv1alpha1.CoreToLauncher{Request: &launcherv1alpha1.CoreToLauncher_StartPlugin{StartPlugin: &launcherv1alpha1.StartPlugin{
-		Plugin: name, Instance: instance, Info: &pluginv1alpha1.StartInfo{}, Box: &corev1alpha1.Box{},
-		Program: &corev1alpha1.Program{Path: command[0], Arguments: command[1:], Digest: digestOf(c.b.t, command[0])},
+	return &launcherv1beta1.CoreToLauncher{Request: &launcherv1beta1.CoreToLauncher_StartPlugin{StartPlugin: &launcherv1beta1.StartPlugin{
+		Plugin: name, Instance: instance, Info: &pluginv1beta1.StartInfo{}, Box: &corev1beta1.Box{},
+		Program: &corev1beta1.Program{Path: command[0], Arguments: command[1:], Digest: digestOf(c.b.t, command[0])},
 	}}}, files, ours
 }
 
-func (c *core) hands(instance string) (*launcherv1alpha1.CoreToLauncher, []*os.File) {
+func (c *core) hands(instance string) (*launcherv1beta1.CoreToLauncher, []*os.File) {
 	m, files, _ := c.request("hands", instance, "/usr/bin/bash", "-c", "sleep 600")
-	m.GetStartPlugin().CommandBox = &corev1alpha1.Box{Folders: []*corev1alpha1.Folder{{Source: c.b.work, Target: "/work", Writable: true}}}
+	m.GetStartPlugin().CommandBox = &corev1beta1.Box{Folders: []*corev1beta1.Folder{{Source: c.b.work, Target: "/work", Writable: true}}}
 	return m, files
 }
 
@@ -319,16 +319,16 @@ func (c *core) startHands(instance string) {
 	require.NotNil(c.b.t, answer.GetPluginStarted(), "%v", answer)
 }
 
-func (c *core) end(plugin, instance string) *launcherv1alpha1.PluginEnded {
+func (c *core) end(plugin, instance string) *launcherv1beta1.PluginEnded {
 	c.b.t.Helper()
-	return c.ask(&launcherv1alpha1.CoreToLauncher{Request: &launcherv1alpha1.CoreToLauncher_EndPlugin{EndPlugin: &launcherv1alpha1.EndPlugin{
+	return c.ask(&launcherv1beta1.CoreToLauncher{Request: &launcherv1beta1.CoreToLauncher_EndPlugin{EndPlugin: &launcherv1beta1.EndPlugin{
 		Plugin: plugin, Instance: instance,
 	}}}).GetPluginEnded()
 }
 
-func (c *core) plugins() []*launcherv1alpha1.RunningPlugin {
+func (c *core) plugins() []*launcherv1beta1.RunningPlugin {
 	c.b.t.Helper()
-	return c.ask(&launcherv1alpha1.CoreToLauncher{Request: &launcherv1alpha1.CoreToLauncher_List{List: &launcherv1alpha1.List{}}}).GetListing().GetPlugins()
+	return c.ask(&launcherv1beta1.CoreToLauncher{Request: &launcherv1beta1.CoreToLauncher_List{List: &launcherv1beta1.List{}}}).GetListing().GetPlugins()
 }
 
 type sandbox struct{ side }
@@ -337,13 +337,13 @@ func (b *body) boxes() *sandbox {
 	return &sandbox{side: b.dial(filepath.Join(b.folder, "launcher", "door", "boxes.sock"))}
 }
 
-func (s *sandbox) ask(m *launcherv1alpha1.SandboxToLauncher) *launcherv1alpha1.LauncherToSandbox {
+func (s *sandbox) ask(m *launcherv1beta1.SandboxToLauncher) *launcherv1beta1.LauncherToSandbox {
 	s.b.t.Helper()
 	s.id++
 	m.Id = s.id
 	s.send(m)
 	for {
-		answer := &launcherv1alpha1.LauncherToSandbox{}
+		answer := &launcherv1beta1.LauncherToSandbox{}
 		require.NoError(s.b.t, s.receive(answer), "%s", s.b.said())
 		if answer.GetId() == m.GetId() {
 			return answer
@@ -351,25 +351,25 @@ func (s *sandbox) ask(m *launcherv1alpha1.SandboxToLauncher) *launcherv1alpha1.L
 	}
 }
 
-func opening(name *launcherv1alpha1.BoxName, script string) *launcherv1alpha1.SandboxToLauncher {
-	return &launcherv1alpha1.SandboxToLauncher{Request: &launcherv1alpha1.SandboxToLauncher_OpenBox{OpenBox: &launcherv1alpha1.OpenBox{
+func opening(name *launcherv1beta1.BoxName, script string) *launcherv1beta1.SandboxToLauncher {
+	return &launcherv1beta1.SandboxToLauncher{Request: &launcherv1beta1.SandboxToLauncher_OpenBox{OpenBox: &launcherv1beta1.OpenBox{
 		Name: name, Command: []string{"bash", "-c", script}, MaxOutputBytes: 1 << 20, StartWithin: durationpb.New(time.Minute),
 	}}}
 }
 
-func (s *sandbox) look(name *launcherv1alpha1.BoxName) *launcherv1alpha1.BoxState {
+func (s *sandbox) look(name *launcherv1beta1.BoxName) *launcherv1beta1.BoxState {
 	s.b.t.Helper()
-	return s.ask(&launcherv1alpha1.SandboxToLauncher{Request: &launcherv1alpha1.SandboxToLauncher_LookAtBox{LookAtBox: &launcherv1alpha1.LookAtBox{Name: name}}}).GetBoxState()
+	return s.ask(&launcherv1beta1.SandboxToLauncher{Request: &launcherv1beta1.SandboxToLauncher_LookAtBox{LookAtBox: &launcherv1beta1.LookAtBox{Name: name}}}).GetBoxState()
 }
 
-func (s *sandbox) list() []*launcherv1alpha1.BoxState {
+func (s *sandbox) list() []*launcherv1beta1.BoxState {
 	s.b.t.Helper()
-	return s.ask(&launcherv1alpha1.SandboxToLauncher{Request: &launcherv1alpha1.SandboxToLauncher_ListBoxes{ListBoxes: &launcherv1alpha1.ListBoxes{}}}).GetBoxListing().GetBoxes()
+	return s.ask(&launcherv1beta1.SandboxToLauncher{Request: &launcherv1beta1.SandboxToLauncher_ListBoxes{ListBoxes: &launcherv1beta1.ListBoxes{}}}).GetBoxListing().GetBoxes()
 }
 
-func (s *sandbox) await(name *launcherv1alpha1.BoxName) *launcherv1alpha1.BoxState {
+func (s *sandbox) await(name *launcherv1beta1.BoxName) *launcherv1beta1.BoxState {
 	s.b.t.Helper()
-	var last *launcherv1alpha1.BoxState
+	var last *launcherv1beta1.BoxState
 	require.Eventually(s.b.t, func() bool {
 		for _, state := range s.list() {
 			if proto.Equal(state.GetName(), name) {
@@ -392,7 +392,7 @@ func (b *body) ran() int {
 const ranScript = "echo ran >> /work/ran"
 
 // holdSupervisor opens a box whose supervisor stands still at a point.
-func (b *body) holdSupervisor(boxes *sandbox, name *launcherv1alpha1.BoxName, point string) {
+func (b *body) holdSupervisor(boxes *sandbox, name *launcherv1beta1.BoxName, point string) {
 	b.t.Helper()
 	b.askToStop("supervisor", point)
 	require.NotNil(b.t, boxes.ask(opening(name, ranScript)).GetBoxOpened())
@@ -403,7 +403,7 @@ func (b *body) holdSupervisor(boxes *sandbox, name *launcherv1alpha1.BoxName, po
 	}, patience, 2*time.Millisecond, "the supervisor does not stop: %s", b.said())
 }
 
-func (b *body) releaseSupervisor(name *launcherv1alpha1.BoxName) {
+func (b *body) releaseSupervisor(name *launcherv1beta1.BoxName) {
 	b.t.Helper()
 	require.NoError(b.t, os.Remove(filepath.Join(b.record(name), "stop-at")))
 }
@@ -423,7 +423,7 @@ func TestLauncher_NoCommandRunsTwiceWhereverItIsKilled(t *testing.T) {
 			b := newBody(t)
 			b.start()
 			b.core().startHands("first")
-			boxes, name := b.boxes(), &launcherv1alpha1.BoxName{RepeatKey: "crash", Sending: 1}
+			boxes, name := b.boxes(), &launcherv1beta1.BoxName{RepeatKey: "crash", Sending: 1}
 			held := strings.HasPrefix(point, "supervisor")
 			if held {
 				b.holdSupervisor(boxes, name, point)
@@ -459,7 +459,7 @@ func TestLauncher_NoCommandRunsTwiceWhereverItIsKilled(t *testing.T) {
 			again := boxes.ask(opening(name, ranScript))
 			require.NotNil(t, again.GetBoxExists(), "%v", again)
 			assert.Equal(t, told, b.ran(), "what was told is what happened")
-			next := &launcherv1alpha1.BoxName{RepeatKey: "crash", Sending: 2}
+			next := &launcherv1beta1.BoxName{RepeatKey: "crash", Sending: 2}
 			require.NotNil(t, boxes.ask(opening(next, ranScript)).GetBoxOpened(), "the control: under the next number it runs")
 			require.NotNil(t, boxes.await(next).GetEnded())
 			assert.Equal(t, told+1, b.ran())
@@ -504,12 +504,12 @@ func TestLauncher_AStopBeforeTheStartMarkKeepsTheCommandFromStarting(t *testing.
 			b := newBody(t)
 			b.start()
 			b.core().startHands("first")
-			boxes, name := b.boxes(), &launcherv1alpha1.BoxName{RepeatKey: "stopped", Sending: 1}
+			boxes, name := b.boxes(), &launcherv1beta1.BoxName{RepeatKey: "stopped", Sending: 1}
 			b.holdSupervisor(boxes, name, "supervisor-start-mark.before")
-			state := boxes.ask(&launcherv1alpha1.SandboxToLauncher{Request: &launcherv1alpha1.SandboxToLauncher_SignalBox{SignalBox: &launcherv1alpha1.SignalBox{
+			state := boxes.ask(&launcherv1beta1.SandboxToLauncher{Request: &launcherv1beta1.SandboxToLauncher_SignalBox{SignalBox: &launcherv1beta1.SignalBox{
 				Name: name, Signal: 15, KillAfterMs: 100, Why: why,
 			}}}).GetBoxState()
-			require.Equal(t, launcherv1alpha1.NotStartedCause_NOT_STARTED_CAUSE_CANCELLED, state.GetNotStarted().GetCause())
+			require.Equal(t, launcherv1beta1.NotStartedCause_NOT_STARTED_CAUSE_CANCELLED, state.GetNotStarted().GetCause())
 			b.releaseSupervisor(name)
 			// Its supervisor has gone when nobody holds its record any more.
 			alive, err := os.OpenFile(filepath.Join(b.record(name), "alive"), os.O_RDWR, 0)
@@ -543,7 +543,7 @@ func TestLauncher_APluginFindsItsOwnStopFileAndACommandFindsNone(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "intent.before 1\n", string(said))
 	core.startHands("first")
-	boxes, name := b.boxes(), &launcherv1alpha1.BoxName{RepeatKey: "looks", Sending: 1}
+	boxes, name := b.boxes(), &launcherv1beta1.BoxName{RepeatKey: "looks", Sending: 1}
 	require.NotNil(t, boxes.ask(opening(name, "find /run -name 'stop*' 2>/dev/null; ls /proc/*/fd/4/ 2>/dev/null; true")).GetBoxOpened())
 	require.NotNil(t, boxes.await(name).GetEnded())
 	require.FileExists(t, filepath.Join(b.record(name), "stop-at"), "the control: its supervisor has it")
@@ -561,7 +561,7 @@ func TestLauncher_AnswersBeforeItTellsWhatFollowed(t *testing.T) {
 		m, files, _ := core.request("short", "start-"+strconv.Itoa(n), "/usr/bin/true")
 		require.NotNil(t, core.ask(m, files...).GetPluginStarted())
 		require.Empty(t, core.ended, "the end came before the start")
-		ended := &launcherv1alpha1.LauncherToCore{}
+		ended := &launcherv1beta1.LauncherToCore{}
 		require.NoError(t, core.receive(ended))
 		require.Equal(t, "start-"+strconv.Itoa(n), ended.GetPluginEnded().GetInstance())
 	}
@@ -580,7 +580,7 @@ func TestLauncher_ANewConnectionTakesThePlaceOfTheOneBefore(t *testing.T) {
 
 	second := b.core()
 	require.Empty(t, second.plugins())
-	require.ErrorIs(t, first.receive(&launcherv1alpha1.LauncherToCore{}), io.EOF)
+	require.ErrorIs(t, first.receive(&launcherv1beta1.LauncherToCore{}), io.EOF)
 	// The first has the unit for as long as it lives.
 	refused, _ = second.brain("second")
 	require.Contains(t, refused.GetPluginNotStarted().GetReason(), "outside a box")
@@ -725,7 +725,7 @@ func TestLauncher_ComesUpAgainBesideWhatADeadOneLeft(t *testing.T) {
 	m.GetStartPlugin().GetCommandBox().Hosts = []string{"code.invalid:443"}
 	answer := core.ask(m, files...)
 	require.NotNil(t, answer.GetPluginStarted(), "%v", answer)
-	boxes, name := b.boxes(), &launcherv1alpha1.BoxName{RepeatKey: "long", Sending: 1}
+	boxes, name := b.boxes(), &launcherv1beta1.BoxName{RepeatKey: "long", Sending: 1}
 	require.NotNil(t, boxes.ask(opening(name, "sleep 600")).GetBoxOpened())
 	require.Eventually(t, func() bool {
 		list := boxes.list()
@@ -786,7 +786,7 @@ func TestLauncher_NothingItStartsHoldsWhatItInherited(t *testing.T) {
 	require.NoError(t, from.Close())
 	core := b.core()
 	core.startHands("first")
-	boxes, name := b.boxes(), &launcherv1alpha1.BoxName{RepeatKey: "long", Sending: 1}
+	boxes, name := b.boxes(), &launcherv1beta1.BoxName{RepeatKey: "long", Sending: 1}
 	require.NotNil(t, boxes.ask(opening(name, "sleep 600")).GetBoxOpened())
 	require.Eventually(t, func() bool {
 		list := boxes.list()
@@ -876,7 +876,7 @@ func TestLauncher_GivesTheCoreItsWeight(t *testing.T) {
 
 // holdPlugin asks for the start of a plugin whose supervisor stands still at a point, and returns its
 // record. It is the start with that number of this launcher.
-func (b *body) holdPlugin(core *core, number int, m *launcherv1alpha1.CoreToLauncher, files []*os.File, point string) string {
+func (b *body) holdPlugin(core *core, number int, m *launcherv1beta1.CoreToLauncher, files []*os.File, point string) string {
 	b.t.Helper()
 	b.askToStop("launcher", "plugin-name.after")
 	require.NoError(b.t, os.WriteFile(filepath.Join(b.folder, "stop", "launcher", "stop-at"), fmt.Appendf(nil, "plugin-name.after %d\n", number), 0o600))
@@ -912,14 +912,14 @@ func TestLauncher_AnswersWhileAPluginStarts(t *testing.T) {
 	behind.Id = 1001
 	core.send(behind, files...)
 	for n, plugin := range []string{"slow", "behind"} {
-		core.send(&launcherv1alpha1.CoreToLauncher{Id: 1002 + uint64(n), Request: &launcherv1alpha1.CoreToLauncher_EndPlugin{
-			EndPlugin: &launcherv1alpha1.EndPlugin{Plugin: plugin, Instance: "first"},
+		core.send(&launcherv1beta1.CoreToLauncher{Id: 1002 + uint64(n), Request: &launcherv1beta1.CoreToLauncher_EndPlugin{
+			EndPlugin: &launcherv1beta1.EndPlugin{Plugin: plugin, Instance: "first"},
 		}})
 	}
 	require.NoError(t, os.Remove(filepath.Join(record, "stop-at")))
 	var order []uint64
 	for range 4 {
-		answer := &launcherv1alpha1.LauncherToCore{}
+		answer := &launcherv1beta1.LauncherToCore{}
 		require.NoError(t, core.receive(answer))
 		order = append(order, answer.GetId())
 	}
@@ -999,9 +999,9 @@ func TestLauncher_NoCommandReplacesItsProgram(t *testing.T) {
 		assert.Contains(t, core.ask(m, files...).GetPluginNotStarted().GetReason(), "program of the launcher", target)
 	}
 	m, files := core.hands("reads")
-	m.GetStartPlugin().GetCommandBox().Folders = []*corev1alpha1.Folder{{Source: b.work, Target: b.work}}
+	m.GetStartPlugin().GetCommandBox().Folders = []*corev1beta1.Folder{{Source: b.work, Target: b.work}}
 	require.NotNil(t, core.ask(m, files...).GetPluginStarted())
-	boxes, name := b.boxes(), &launcherv1alpha1.BoxName{RepeatKey: "takes", Sending: 1}
+	boxes, name := b.boxes(), &launcherv1beta1.BoxName{RepeatKey: "takes", Sending: 1}
 	require.NotNil(t, boxes.ask(opening(name, "mv bin/adam-launcher bin/old || cp /bin/true bin/adam-launcher")).GetBoxOpened())
 	assert.NotZero(t, boxes.await(name).GetEnded().GetExitStatus())
 	assert.Equal(t, digestOf(t, path), digestOf(t, b.program))

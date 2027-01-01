@@ -123,7 +123,7 @@ generate:
 	@mkdir -p "$(OUT)/proto/kindpkg"
 	@for kind in $(COMMON_KINDS); do \
 	  $(BUF) build --path "proto/adam/$$kind/v1alpha1" --as-file-descriptor-set --exclude-source-info \
-	    -o "$(OUT)/proto/kindpkg/$$kind.v1alpha1.binpb" || exit 1; \
+	    -o "$(OUT)/proto/kindpkg/$$kind.v1beta1.binpb" || exit 1; \
 	done
 	@echo "$@: Go types and $(words $(COMMON_KINDS)) kind package(s) written below $(OUT)"
 

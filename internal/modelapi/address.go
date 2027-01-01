@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode"
 
-	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 )
 
 const baseURLSetting = "base_url"

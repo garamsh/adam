@@ -10,14 +10,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use adam_contract::body::v1alpha1::body_service_client::BodyServiceClient;
-use adam_contract::body::v1alpha1::{
+use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
+use adam_contract::body::v1beta1::{
     CancelRequest, ConfigureRequest, Event, GetStatusRequest, HaltRequest, Plugin,
     ReadEventsRequest, Route, SayRequest, Spec, Status as BodyStatus, plugin,
     read_events_response::Message,
 };
-use adam_contract::core::v1alpha1::{Box as Contents, Folder, Program, Secret};
-use adam_contract::text::v1alpha1::{Attachment, Heard};
+use adam_contract::core::v1beta1::{Box as Contents, Folder, Program, Secret};
+use adam_contract::text::v1beta1::{Attachment, Heard};
 use adam_core::body::{Serving, serve};
 use adam_core::host::{self, Call, Events, Failed, Found, Inbox};
 use hyper_util::rt::TokioIo;

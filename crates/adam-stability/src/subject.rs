@@ -5,11 +5,11 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use adam_contract::body::v1alpha1 as contract;
-use adam_contract::body::v1alpha1::event::Data;
-use adam_contract::core::v1alpha1::End;
+use adam_contract::body::v1beta1 as contract;
+use adam_contract::body::v1beta1::event::Data;
+use adam_contract::core::v1beta1::End;
 use adam_contract::kind::{Package, PackageError};
-use adam_contract::plugin::v1alpha1::LateAnswer;
+use adam_contract::plugin::v1beta1::LateAnswer;
 
 use crate::Error;
 use crate::fake::ApiFailure;
@@ -246,7 +246,7 @@ pub trait Subject {
 
 #[cfg(test)]
 mod tests {
-    use adam_contract::core::v1alpha1::ActionContent;
+    use adam_contract::core::v1beta1::ActionContent;
 
     use super::*;
 

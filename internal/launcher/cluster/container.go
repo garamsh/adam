@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/descriptor"
 	"github.com/garamsh/adam/pkg/sdk/frame"
 )
@@ -36,7 +36,7 @@ type container struct {
 	token    string
 	log      *slog.Logger
 	listener *net.UnixListener
-	tell     func(*launcherv1alpha1.PluginEnded)
+	tell     func(*launcherv1beta1.PluginEnded)
 
 	mu sync.Mutex
 	// link is nil while the wrapper is away.
@@ -45,7 +45,7 @@ type container struct {
 	changed chan struct{}
 	// running is nil when no plugin runs.
 	running *run
-	last    *launcherv1alpha1.PluginEnded
+	last    *launcherv1beta1.PluginEnded
 	// unwanted is a start of which the core was told that it failed. It is ended if it did not.
 	unwanted string
 	closed   bool
@@ -66,19 +66,19 @@ type run struct {
 	// answer gets why the plugin did not start, nil when it did.
 	answer chan error
 	// asked is the end that the core asked for, nil while it did not.
-	asked *launcherv1alpha1.EndPlugin
+	asked *launcherv1beta1.EndPlugin
 	// ended is closed when result is set.
 	ended  chan struct{}
-	result *launcherv1alpha1.PluginEnded
+	result *launcherv1beta1.PluginEnded
 }
 
 func newRun(instance string) *run {
 	return &run{instance: instance, answer: make(chan error, 1), ended: make(chan struct{})}
 }
 
-func lost(plugin, instance string) *launcherv1alpha1.PluginEnded {
-	return &launcherv1alpha1.PluginEnded{Plugin: plugin, Instance: instance, End: &corev1alpha1.ProcessEnd{
-		How: &corev1alpha1.ProcessEnd_Lost{Lost: &corev1alpha1.Lost{}},
+func lost(plugin, instance string) *launcherv1beta1.PluginEnded {
+	return &launcherv1beta1.PluginEnded{Plugin: plugin, Instance: instance, End: &corev1beta1.ProcessEnd{
+		How: &corev1beta1.ProcessEnd_Lost{Lost: &corev1beta1.Lost{}},
 	}}
 }
 
@@ -136,8 +136,8 @@ func (c *container) accept() {
 }
 
 // next reads what the wrapper says, which has no use for descriptors here.
-func next(r *descriptor.Reader) (*launcherv1alpha1.WrapperToLauncher, error) {
-	m := &launcherv1alpha1.WrapperToLauncher{}
+func next(r *descriptor.Reader) (*launcherv1beta1.WrapperToLauncher, error) {
+	m := &launcherv1beta1.WrapperToLauncher{}
 	files, err := r.Next(m)
 	for _, f := range files {
 		_ = f.Close()
@@ -146,7 +146,7 @@ func next(r *descriptor.Reader) (*launcherv1alpha1.WrapperToLauncher, error) {
 }
 
 // hear returns the hello of the wrapper, and an error for whoever does not say the token.
-func (c *container) hear(conn *net.UnixConn, r *descriptor.Reader) (*launcherv1alpha1.WrapperHello, error) {
+func (c *container) hear(conn *net.UnixConn, r *descriptor.Reader) (*launcherv1beta1.WrapperHello, error) {
 	if err := conn.SetReadDeadline(time.Now().Add(writeWithin)); err != nil {
 		return nil, err
 	}
@@ -163,7 +163,7 @@ func (c *container) hear(conn *net.UnixConn, r *descriptor.Reader) (*launcherv1a
 	return hello, conn.SetReadDeadline(time.Time{})
 }
 
-func (c *container) serve(conn *net.UnixConn, r *descriptor.Reader, hello *launcherv1alpha1.WrapperHello) {
+func (c *container) serve(conn *net.UnixConn, r *descriptor.Reader, hello *launcherv1beta1.WrapperHello) {
 	l := &link{conn: conn, gone: make(chan struct{})}
 	if !c.meet(l, hello.GetRunning().GetInstance()) {
 		return
@@ -175,14 +175,14 @@ func (c *container) serve(conn *net.UnixConn, r *descriptor.Reader, hello *launc
 			return
 		}
 		switch m := m.GetMessage().(type) {
-		case *launcherv1alpha1.WrapperToLauncher_PluginStarted:
+		case *launcherv1beta1.WrapperToLauncher_PluginStarted:
 			c.answered(m.PluginStarted.GetInstance(), nil)
-		case *launcherv1alpha1.WrapperToLauncher_PluginNotStarted:
+		case *launcherv1beta1.WrapperToLauncher_PluginNotStarted:
 			c.answered(m.PluginNotStarted.GetInstance(), errors.New(m.PluginNotStarted.GetReason()))
-		case *launcherv1alpha1.WrapperToLauncher_PluginEnded:
+		case *launcherv1beta1.WrapperToLauncher_PluginEnded:
 			c.mu.Lock()
 			if c.running != nil && c.running.instance == m.PluginEnded.GetInstance() {
-				c.finish(&launcherv1alpha1.PluginEnded{Plugin: c.name, Instance: c.running.instance, End: m.PluginEnded.GetEnd()})
+				c.finish(&launcherv1beta1.PluginEnded{Plugin: c.name, Instance: c.running.instance, End: m.PluginEnded.GetEnd()})
 			}
 			c.mu.Unlock()
 		default:
@@ -202,8 +202,8 @@ func (c *container) meet(l *link, instance string) bool {
 	c.link = l
 	close(c.changed)
 	c.changed = make(chan struct{})
-	if err := c.send(&launcherv1alpha1.LauncherToWrapper{Request: &launcherv1alpha1.LauncherToWrapper_Welcome_{
-		Welcome: &launcherv1alpha1.LauncherToWrapper_Welcome{},
+	if err := c.send(&launcherv1beta1.LauncherToWrapper{Request: &launcherv1beta1.LauncherToWrapper_Welcome_{
+		Welcome: &launcherv1beta1.LauncherToWrapper_Welcome{},
 	}}); err != nil {
 		c.log.Warn("the wrapper does not hear that it is known", "error", err)
 	}
@@ -218,7 +218,7 @@ func (c *container) meet(l *link, instance string) bool {
 			c.sendEnd(c.running.asked)
 		}
 	case instance == c.unwanted:
-		c.sendEnd(&launcherv1alpha1.EndPlugin{Plugin: c.name, Instance: instance})
+		c.sendEnd(&launcherv1beta1.EndPlugin{Plugin: c.name, Instance: instance})
 	default:
 		// The launcher before this one started it.
 		c.running = newRun(instance)
@@ -267,7 +267,7 @@ func (c *container) answered(instance string, err error) {
 }
 
 // finish notes the end of what runs. The caller holds mu.
-func (c *container) finish(ended *launcherv1alpha1.PluginEnded) {
+func (c *container) finish(ended *launcherv1beta1.PluginEnded) {
 	r := c.running
 	c.running, c.last, r.result = nil, ended, ended
 	close(r.ended)
@@ -278,7 +278,7 @@ func (c *container) finish(ended *launcherv1alpha1.PluginEnded) {
 }
 
 // send writes to the wrapper. The caller holds mu.
-func (c *container) send(m *launcherv1alpha1.LauncherToWrapper, files ...*os.File) error {
+func (c *container) send(m *launcherv1beta1.LauncherToWrapper, files ...*os.File) error {
 	c.link.id++
 	m.Id = c.link.id
 	err := c.link.conn.SetWriteDeadline(time.Now().Add(writeWithin))
@@ -292,8 +292,8 @@ func (c *container) send(m *launcherv1alpha1.LauncherToWrapper, files ...*os.Fil
 	return err
 }
 
-func (c *container) sendEnd(end *launcherv1alpha1.EndPlugin) {
-	if err := c.send(&launcherv1alpha1.LauncherToWrapper{Request: &launcherv1alpha1.LauncherToWrapper_EndPlugin{EndPlugin: end}}); err != nil {
+func (c *container) sendEnd(end *launcherv1beta1.EndPlugin) {
+	if err := c.send(&launcherv1beta1.LauncherToWrapper{Request: &launcherv1beta1.LauncherToWrapper_EndPlugin{EndPlugin: end}}); err != nil {
 		c.log.Warn("the wrapper does not hear that its plugin is to end", "error", err)
 	}
 }
@@ -317,7 +317,7 @@ func (c *container) await(ctx context.Context, late <-chan time.Time) (*link, er
 	}
 }
 
-func (c *container) start(ctx context.Context, start *launcherv1alpha1.StartPlugin, sockets []*os.File) error {
+func (c *container) start(ctx context.Context, start *launcherv1beta1.StartPlugin, sockets []*os.File) error {
 	if _, err := c.await(ctx, time.After(metWithin)); err != nil {
 		return err
 	}
@@ -333,7 +333,7 @@ func (c *container) start(ctx context.Context, start *launcherv1alpha1.StartPlug
 	r := newRun(start.GetInstance())
 	c.running = r
 	l := c.link
-	err := c.send(&launcherv1alpha1.LauncherToWrapper{Request: &launcherv1alpha1.LauncherToWrapper_StartPlugin{StartPlugin: start}}, sockets...)
+	err := c.send(&launcherv1beta1.LauncherToWrapper{Request: &launcherv1beta1.LauncherToWrapper_StartPlugin{StartPlugin: start}}, sockets...)
 	c.mu.Unlock()
 	if err != nil {
 		c.log.Warn("a start did not reach the wrapper", "error", err)
@@ -348,7 +348,7 @@ func (c *container) start(ctx context.Context, start *launcherv1alpha1.StartPlug
 	}
 }
 
-func (c *container) end(end *launcherv1alpha1.EndPlugin) *launcherv1alpha1.PluginEnded {
+func (c *container) end(end *launcherv1beta1.EndPlugin) *launcherv1beta1.PluginEnded {
 	c.mu.Lock()
 	r := c.running
 	if r == nil || r.instance != end.GetInstance() {

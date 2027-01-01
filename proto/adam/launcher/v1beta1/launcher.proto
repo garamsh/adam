@@ -16,12 +16,12 @@ syntax = "proto3";
 //                                        WrapperToLauncher, LauncherToWrapper
 //
 // `id` of a request is the asker's, and the answer repeats it. Events have none.
-package adam.launcher.v1alpha1;
+package adam.launcher.v1beta1;
 
-import "adam/core/v1alpha1/box.proto";
-import "adam/core/v1alpha1/device.proto";
-import "adam/plugin/v1alpha1/plugin.proto";
-import "adam/plugin/v1alpha1/start.proto";
+import "adam/core/v1beta1/box.proto";
+import "adam/core/v1beta1/device.proto";
+import "adam/plugin/v1beta1/plugin.proto";
+import "adam/plugin/v1beta1/start.proto";
 import "google/protobuf/duration.proto";
 
 // Core to launcher.
@@ -61,7 +61,7 @@ message LauncherToCore {
 // Core: start a plugin in a box of its own. The core makes two socket pairs and sends the plugin's
 // ends as two descriptors with the first byte of this frame (SCM_RIGHTS), the main socket first, then
 // the halt socket.
-// The launcher makes the other descriptors of adam.plugin.v1alpha1.StartInfo. Answered by
+// The launcher makes the other descriptors of adam.plugin.v1beta1.StartInfo. Answered by
 // PluginStarted or PluginNotStarted. When the launcher dies before the answer, the core asks what runs
 // (List), and starts the plugin under a new instance, with new sockets, when it does not.
 message StartPlugin {
@@ -70,12 +70,12 @@ message StartPlugin {
   // Names this start for good. Chosen by the core.
   string instance = 2;
   // What runs.
-  adam.core.v1alpha1.Program program = 3;
+  adam.core.v1beta1.Program program = 3;
   // Given to the plugin on descriptor 5. The launcher adds the endpoints: those of Box.sockets, and
   // `gateway` and `boxes`, which it makes itself.
-  adam.plugin.v1alpha1.StartInfo info = 4;
+  adam.plugin.v1beta1.StartInfo info = 4;
   // What its box holds.
-  adam.core.v1alpha1.Box box = 5;
+  adam.core.v1beta1.Box box = 5;
   // Name of the model API's key the plugin gets on descriptor 6. Empty: none, and the plugin gets an
   // empty pipe there. The launcher has the key from whoever started it, closes that descriptor when it
   // has read it, and never sends the key to the core.
@@ -83,7 +83,7 @@ message StartPlugin {
   // Set for the one connection that may open boxes: what those boxes hold. OpenBox cannot ask for
   // more. The launcher puts its folders into the box of the connection too, at the same places and
   // with the same rights, since `files` works on them; `box` then names no folder.
-  adam.core.v1alpha1.Box command_box = 7;
+  adam.core.v1beta1.Box command_box = 7;
 }
 
 // Launcher: the plugin runs. That is on the launcher's disk before.
@@ -122,12 +122,12 @@ message PluginEnded {
   // Which start of it.
   string instance = 2;
   // How.
-  adam.core.v1alpha1.ProcessEnd end = 3;
+  adam.core.v1beta1.ProcessEnd end = 3;
 }
 
 // Core, after each connection to the launcher: what runs? A core that was started anew ends what it
 // finds, since the sockets of those plugins are gone. The core also asks every 5 s. A launcher that
-// did not answer for 15 s hangs, and the core says so in its status (adam.body.v1alpha1.Status), for
+// did not answer for 15 s hangs, and the core says so in its status (adam.body.v1beta1.Status), for
 // whoever started both to end it and start it again.
 message List {}
 
@@ -154,7 +154,7 @@ message CheckUnit {
   // The unit.
   string unit = 1;
   // Where it acts: the wider of what the connection said and what the spec says.
-  adam.plugin.v1alpha1.Reach reach = 2;
+  adam.plugin.v1beta1.Reach reach = 2;
 }
 
 // Launcher: the answer. When a unit may act on this machine outside a box, one open file comes with
@@ -226,7 +226,7 @@ message GetUnit {}
 message Unit {
   // Of the folder commands start in. Identity.own only for a folder the launcher made for the agent.
   // The mark is on the disk that holds the boxes' names.
-  adam.core.v1alpha1.Identity identity = 1;
+  adam.core.v1beta1.Identity identity = 1;
   // That folder, as the boxes see it.
   string folder = 2;
   // The folder with the outputs of all commands. It is in every command's box and in the
@@ -241,9 +241,9 @@ message Unit {
 // A folder that a unit's boxes hold, as they see it. A `files` action that ends outside all of them,
 // also by a link inside one, is refused.
 message UnitFolder {
-  // As in `adam.core.v1alpha1.Folder`.
+  // As in `adam.core.v1beta1.Folder`.
   string target = 1;
-  // As in `adam.core.v1alpha1.Folder`. `files` answers a change in a folder without it with NO_RIGHT
+  // As in `adam.core.v1beta1.Folder`. `files` answers a change in a folder without it with NO_RIGHT
   // before it writes.
   bool writable = 2;
 }
@@ -317,7 +317,7 @@ message BoxState {
     // The command runs.
     BoxRunning running = 2;
     // It started and does not run any more. `lost` when nobody saw the end; else the output is whole.
-    adam.core.v1alpha1.ProcessEnd ended = 3;
+    adam.core.v1beta1.ProcessEnd ended = 3;
     // It did not start, and never will.
     BoxNotStarted not_started = 4;
     // Opened, and nobody has made the start mark yet: it may still start. Only in a BoxListing

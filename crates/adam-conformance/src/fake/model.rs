@@ -4,8 +4,8 @@
 use std::io;
 use std::sync::Arc;
 
-use adam_contract::plugin::v1alpha1::StartInfo;
-use adam_contract::text::v1alpha1::Cause;
+use adam_contract::plugin::v1beta1::StartInfo;
+use adam_contract::text::v1beta1::Cause;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
@@ -36,7 +36,7 @@ impl Model {
         let url = text_setting(info, "model_url")?;
         let door = info.endpoints.iter().find(|e| e.name == "gateway")?;
         let name = match &info.role {
-            Some(adam_contract::plugin::v1alpha1::start_info::Role::Brain(brain)) => {
+            Some(adam_contract::plugin::v1beta1::start_info::Role::Brain(brain)) => {
                 brain.models.first().map(|model| model.name.clone())
             }
             _ => None,

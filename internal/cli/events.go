@@ -15,7 +15,7 @@ import (
 
 	"google.golang.org/protobuf/encoding/protojson"
 
-	bodyv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1alpha1"
+	bodyv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1beta1"
 )
 
 // events follows the events of a body. Without --after it goes on after the last event it showed,
@@ -102,7 +102,7 @@ func (a App) events(ctx context.Context, args []string) error {
 // follow shows one stream of events. Each is shown before the place behind it is kept, so a
 // follower that is killed shows at most that one again and loses none.
 func (a App) follow(ctx context.Context, c *client, asJSON bool, place *uint64, kept func()) error {
-	stream, err := c.body.ReadEvents(ctx, &bodyv1alpha1.ReadEventsRequest{After: *place})
+	stream, err := c.body.ReadEvents(ctx, &bodyv1beta1.ReadEventsRequest{After: *place})
 	if err != nil {
 		return err
 	}
@@ -113,7 +113,7 @@ func (a App) follow(ctx context.Context, c *client, asJSON bool, place *uint64, 
 		}
 		next := *place
 		switch message := response.GetMessage().(type) {
-		case *bodyv1alpha1.ReadEventsResponse_Event:
+		case *bodyv1beta1.ReadEventsResponse_Event:
 			next = message.Event.GetId()
 			// The core sends none twice; this holds the promise to the person when one does.
 			if next <= *place {
@@ -130,7 +130,7 @@ func (a App) follow(ctx context.Context, c *client, asJSON bool, place *uint64, 
 			} else if err := writeEvent(a.Stdout, message.Event); err != nil {
 				return err
 			}
-		case *bodyv1alpha1.ReadEventsResponse_Expired:
+		case *bodyv1beta1.ReadEventsResponse_Expired:
 			next = message.Expired.GetAfter()
 			fmt.Fprintf(a.Stderr, "adam: events after %d are missing; they go on after %d\n", *place, next)
 			writeStatus(a.Stderr, "the body now", message.Expired.GetStatus())

@@ -19,8 +19,8 @@ import (
 	"github.com/garamsh/adam/internal/launcher"
 	"github.com/garamsh/adam/internal/launcher/box"
 	"github.com/garamsh/adam/internal/launcher/cluster"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/descriptor"
 	"github.com/garamsh/adam/pkg/sdk/frame"
 )
@@ -92,7 +92,7 @@ type wrapper struct {
 	// running is nil when nothing of a plugin is left.
 	running *run
 	// last is how the plugin ended last.
-	last *launcherv1alpha1.PluginEnded
+	last *launcherv1beta1.PluginEnded
 	// untold is set while the launcher was not told of last.
 	untold   bool
 	stopping bool
@@ -223,22 +223,22 @@ func dial(path string) (*net.UnixConn, error) {
 
 // greet says who this is and returns when the launcher answered.
 func (w *wrapper) greet(conn *net.UnixConn, r *descriptor.Reader, token string) error {
-	hello := &launcherv1alpha1.WrapperHello{Plugin: w.config.Plugin, Token: token}
+	hello := &launcherv1beta1.WrapperHello{Plugin: w.config.Plugin, Token: token}
 	w.mu.Lock()
 	// One whose end was not told counts as running until it is.
 	if w.running != nil {
-		hello.Running = &launcherv1alpha1.RunningPlugin{Plugin: w.config.Plugin, Instance: w.running.instance}
+		hello.Running = &launcherv1beta1.RunningPlugin{Plugin: w.config.Plugin, Instance: w.running.instance}
 	} else if w.untold {
-		hello.Running = &launcherv1alpha1.RunningPlugin{Plugin: w.config.Plugin, Instance: w.last.GetInstance()}
+		hello.Running = &launcherv1beta1.RunningPlugin{Plugin: w.config.Plugin, Instance: w.last.GetInstance()}
 	}
 	w.mu.Unlock()
 	if err := conn.SetDeadline(time.Now().Add(welcomeWithin)); err != nil {
 		return err
 	}
-	if err := frame.Write(conn, &launcherv1alpha1.WrapperToLauncher{Message: &launcherv1alpha1.WrapperToLauncher_Hello{Hello: hello}}); err != nil {
+	if err := frame.Write(conn, &launcherv1beta1.WrapperToLauncher{Message: &launcherv1beta1.WrapperToLauncher_Hello{Hello: hello}}); err != nil {
 		return err
 	}
-	m := &launcherv1alpha1.LauncherToWrapper{}
+	m := &launcherv1beta1.LauncherToWrapper{}
 	files, err := r.Next(m)
 	for _, f := range files {
 		_ = f.Close()
@@ -261,15 +261,15 @@ func (w *wrapper) talk(conn *net.UnixConn, r *descriptor.Reader) {
 	}
 	w.mu.Unlock()
 	for {
-		m := &launcherv1alpha1.LauncherToWrapper{}
+		m := &launcherv1beta1.LauncherToWrapper{}
 		files, err := r.Next(m)
 		if err != nil {
 			break
 		}
 		switch request := m.GetRequest().(type) {
-		case *launcherv1alpha1.LauncherToWrapper_StartPlugin:
+		case *launcherv1beta1.LauncherToWrapper_StartPlugin:
 			w.answerStart(m.GetId(), request.StartPlugin, files)
-		case *launcherv1alpha1.LauncherToWrapper_EndPlugin:
+		case *launcherv1beta1.LauncherToWrapper_EndPlugin:
 			w.answerEnd(m.GetId(), request.EndPlugin)
 		default:
 			w.config.Log.Error("the launcher asked for something this wrapper does not know")
@@ -284,31 +284,31 @@ func (w *wrapper) talk(conn *net.UnixConn, r *descriptor.Reader) {
 	w.conn = nil
 }
 
-func (w *wrapper) answerStart(id uint64, start *launcherv1alpha1.StartPlugin, sockets []*os.File) {
+func (w *wrapper) answerStart(id uint64, start *launcherv1beta1.StartPlugin, sockets []*os.File) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	m := &launcherv1alpha1.WrapperToLauncher{Id: id}
+	m := &launcherv1beta1.WrapperToLauncher{Id: id}
 	if err := w.start(start, sockets); err != nil {
-		m.Message = &launcherv1alpha1.WrapperToLauncher_PluginNotStarted{PluginNotStarted: &launcherv1alpha1.PluginNotStarted{
+		m.Message = &launcherv1beta1.WrapperToLauncher_PluginNotStarted{PluginNotStarted: &launcherv1beta1.PluginNotStarted{
 			Plugin: start.GetPlugin(), Instance: start.GetInstance(), Reason: err.Error(),
 		}}
 	} else {
-		m.Message = &launcherv1alpha1.WrapperToLauncher_PluginStarted{PluginStarted: &launcherv1alpha1.PluginStarted{
+		m.Message = &launcherv1beta1.WrapperToLauncher_PluginStarted{PluginStarted: &launcherv1beta1.PluginStarted{
 			Plugin: start.GetPlugin(), Instance: start.GetInstance(),
 		}}
 	}
 	w.send(m)
 }
 
-func (w *wrapper) answerEnd(id uint64, end *launcherv1alpha1.EndPlugin) {
+func (w *wrapper) answerEnd(id uint64, end *launcherv1beta1.EndPlugin) {
 	w.mu.Lock()
 	r := w.running
 	if r == nil || r.instance != end.GetInstance() {
-		ended := &launcherv1alpha1.PluginEnded{Plugin: end.GetPlugin(), Instance: end.GetInstance(), End: lost()}
+		ended := &launcherv1beta1.PluginEnded{Plugin: end.GetPlugin(), Instance: end.GetInstance(), End: lost()}
 		if w.last.GetInstance() == end.GetInstance() && w.last != nil {
 			ended = w.last
 		}
-		w.send(&launcherv1alpha1.WrapperToLauncher{Id: id, Message: &launcherv1alpha1.WrapperToLauncher_PluginEnded{PluginEnded: ended}})
+		w.send(&launcherv1beta1.WrapperToLauncher{Id: id, Message: &launcherv1beta1.WrapperToLauncher_PluginEnded{PluginEnded: ended}})
 		w.mu.Unlock()
 		return
 	}
@@ -341,9 +341,9 @@ func (w *wrapper) follow(r *run, pid int) {
 	end := lost()
 	status, err := box.Await(pid)
 	if err == nil {
-		end = &corev1alpha1.ProcessEnd{How: &corev1alpha1.ProcessEnd_ExitStatus{ExitStatus: int32(status.ExitStatus())}}
+		end = &corev1beta1.ProcessEnd{How: &corev1beta1.ProcessEnd_ExitStatus{ExitStatus: int32(status.ExitStatus())}}
 		if status.Signaled() {
-			end = &corev1alpha1.ProcessEnd{How: &corev1alpha1.ProcessEnd_Signal{Signal: int32(status.Signal())}}
+			end = &corev1beta1.ProcessEnd{How: &corev1beta1.ProcessEnd_Signal{Signal: int32(status.Signal())}}
 		}
 	}
 	if err := errors.Join(err, box.EndAll()); err != nil {
@@ -352,7 +352,7 @@ func (w *wrapper) follow(r *run, pid int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.running, w.untold = nil, true
-	w.last = &launcherv1alpha1.PluginEnded{Plugin: w.config.Plugin, Instance: r.instance, End: end}
+	w.last = &launcherv1beta1.PluginEnded{Plugin: w.config.Plugin, Instance: r.instance, End: end}
 	if w.conn != nil {
 		w.tellEnd(r.request)
 	}
@@ -361,7 +361,7 @@ func (w *wrapper) follow(r *run, pid int) {
 
 // tellEnd tells the last end. The caller holds mu.
 func (w *wrapper) tellEnd(request uint64) {
-	w.untold = !w.send(&launcherv1alpha1.WrapperToLauncher{Id: request, Message: &launcherv1alpha1.WrapperToLauncher_PluginEnded{PluginEnded: w.last}})
+	w.untold = !w.send(&launcherv1beta1.WrapperToLauncher{Id: request, Message: &launcherv1beta1.WrapperToLauncher_PluginEnded{PluginEnded: w.last}})
 }
 
 // send writes to the launcher and reports whether that went well. The caller holds mu.
@@ -377,6 +377,6 @@ func (w *wrapper) send(m proto.Message) bool {
 	return err == nil
 }
 
-func lost() *corev1alpha1.ProcessEnd {
-	return &corev1alpha1.ProcessEnd{How: &corev1alpha1.ProcessEnd_Lost{Lost: &corev1alpha1.Lost{}}}
+func lost() *corev1beta1.ProcessEnd {
+	return &corev1beta1.ProcessEnd{How: &corev1beta1.ProcessEnd_Lost{Lost: &corev1beta1.Lost{}}}
 }

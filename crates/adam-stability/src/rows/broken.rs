@@ -5,10 +5,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use adam_contract::body::v1alpha1 as contract;
-use adam_contract::body::v1alpha1::event::Data;
-use adam_contract::core::v1alpha1::{ActionContent, End, Outcome};
-use adam_contract::plugin::v1alpha1::{LateAnswer, Running};
+use adam_contract::body::v1beta1 as contract;
+use adam_contract::body::v1beta1::event::Data;
+use adam_contract::core::v1beta1::{ActionContent, End, Outcome};
+use adam_contract::plugin::v1beta1::{LateAnswer, Running};
 use tokio::time::Instant;
 
 use super::*;
@@ -326,7 +326,7 @@ impl Fake {
         self.ended(task, "edit", Outcome::Done);
         self.exchanges.push((Call::edit(task), done));
         let said = contract::Said {
-            say: Some(adam_contract::text::v1alpha1::Say {
+            say: Some(adam_contract::text::v1beta1::Say {
                 text: model::answer_of(task),
                 ..Default::default()
             }),

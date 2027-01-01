@@ -7,7 +7,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::process::{Command, Output, Stdio};
 
-use adam_contract::plugin::v1alpha1::StartInfo;
+use adam_contract::plugin::v1beta1::StartInfo;
 use adam_sdk::start::Inherited;
 use command_fds::{CommandFdExt, FdMapping};
 use prost::Message;

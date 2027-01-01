@@ -4,11 +4,11 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use adam_contract::body::v1alpha1::{Said, event::Data};
-use adam_contract::core::v1alpha1::{End, EndReason, Outcome};
+use adam_contract::body::v1beta1::{Said, event::Data};
+use adam_contract::core::v1beta1::{End, EndReason, Outcome};
 use adam_contract::kind::Package;
-use adam_contract::plugin::v1alpha1::{Act, action_report};
-use adam_contract::text::v1alpha1::Say;
+use adam_contract::plugin::v1beta1::{Act, action_report};
+use adam_contract::text::v1beta1::Say;
 use adam_sdk::receive::Receiver;
 use prost::Message;
 

@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/descriptor"
 )
 
@@ -25,7 +25,7 @@ func TestPeer_AnEventThatComesDuringARequestWaitsForItsAnswer(t *testing.T) {
 	near, err := listener.AcceptUnix()
 	require.NoError(t, err)
 	defer near.Close()
-	numbered := func(n uint64) *launcherv1alpha1.LauncherToCore { return &launcherv1alpha1.LauncherToCore{Id: n} }
+	numbered := func(n uint64) *launcherv1beta1.LauncherToCore { return &launcherv1beta1.LauncherToCore{Id: n} }
 
 	p := &peer{conn: near, log: slog.Default()}
 	p.tell(numbered(1))
@@ -39,7 +39,7 @@ func TestPeer_AnEventThatComesDuringARequestWaitsForItsAnswer(t *testing.T) {
 	p.tell(numbered(6))
 	in := descriptor.NewReader(far.(*net.UnixConn))
 	for n := range uint64(6) {
-		m := &launcherv1alpha1.LauncherToCore{}
+		m := &launcherv1beta1.LauncherToCore{}
 		_, err := in.Next(m)
 		require.NoError(t, err)
 		assert.Equal(t, n+1, m.GetId())

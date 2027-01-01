@@ -10,9 +10,9 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/garamsh/adam/pkg/sdk/conformance"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
 	microphonev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/microphone/v1alpha1"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/plugin"
 )
 
@@ -56,10 +56,10 @@ func runMicrophone() error {
 	if err != nil {
 		return err
 	}
-	err = session.Register(&pluginv1alpha1.RegisterUnit{
+	err = session.Register(&pluginv1beta1.RegisterUnit{
 		Unit:    info.GetPlugin(),
-		Reach:   pluginv1alpha1.Reach_REACH_ELSEWHERE,
-		Devices: []*pluginv1alpha1.DeviceOffer{{Name: info.GetPlugin() + ".microphone", Kind: session.Kind(microphoneKind), Values: values}},
+		Reach:   pluginv1beta1.Reach_REACH_ELSEWHERE,
+		Devices: []*pluginv1beta1.DeviceOffer{{Name: info.GetPlugin() + ".microphone", Kind: session.Kind(microphoneKind), Values: values}},
 	})
 	if err != nil {
 		return err
@@ -100,10 +100,10 @@ func (m *microphone) hear() error {
 		return err
 	}
 	m.pieces++
-	piece := &pluginv1alpha1.StreamPiece{Event: &corev1alpha1.StreamEvent{
+	piece := &pluginv1beta1.StreamPiece{Event: &corev1beta1.StreamEvent{
 		DeviceNumber: m.number, Stream: "sound", Sequence: m.pieces, Data: data,
 		HappenedNs: m.sinceNs + int64(m.samples*1_000_000/hearRate)*1000,
 	}}
 	m.samples += count
-	return m.session.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_StreamPiece{StreamPiece: piece}})
+	return m.session.Send(&pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_StreamPiece{StreamPiece: piece}})
 }

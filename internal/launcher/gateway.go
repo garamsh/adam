@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/garamsh/adam/internal/launcher/box"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
 )
 
 // Gateway is the body's own sluice.
@@ -54,7 +54,7 @@ type Opening struct {
 }
 
 // newDoor proves what a box says of the hosts that it may reach.
-func (l *service) newDoor(name string, b *corev1alpha1.Box) (Door, error) {
+func (l *service) newDoor(name string, b *corev1beta1.Box) (Door, error) {
 	for _, host := range b.GetPrivateHosts() {
 		if !slices.Contains(b.GetHosts(), host) {
 			return Door{}, fmt.Errorf("the private host %s is not among the hosts that the box may reach", host)
@@ -68,7 +68,7 @@ func (l *service) newDoor(name string, b *corev1alpha1.Box) (Door, error) {
 }
 
 // checkSecrets proves what a box says of its secrets, and finds their values.
-func (l *service) checkSecrets(b *corev1alpha1.Box) ([]Secret, error) {
+func (l *service) checkSecrets(b *corev1beta1.Box) ([]Secret, error) {
 	var checked, out []Secret
 	for _, s := range b.GetSecrets() {
 		if !secretName.MatchString(s.GetName()) {
@@ -105,7 +105,7 @@ func (l *service) checkSecrets(b *corev1alpha1.Box) ([]Secret, error) {
 }
 
 // openDoor gives a box its door, or takes it away when b names no host. The Opening is nil then.
-func (l *service) openDoor(ctx context.Context, name string, b *corev1alpha1.Box) (*Opening, error) {
+func (l *service) openDoor(ctx context.Context, name string, b *corev1beta1.Box) (*Opening, error) {
 	door, err := l.newDoor(name, b)
 	if err != nil {
 		return nil, err
@@ -157,7 +157,7 @@ func (l *service) serveDoors(ctx context.Context) error {
 
 // takeUpDoors gives the boxes that a launcher before this one started their doors, all at once, so that a
 // gateway that still runs cuts none of them off. Without a box it lets that gateway end.
-func (l *service) takeUpDoors(ctx context.Context, boxes map[string]*corev1alpha1.Box) error {
+func (l *service) takeUpDoors(ctx context.Context, boxes map[string]*corev1beta1.Box) error {
 	l.doorsMu.Lock()
 	defer l.doorsMu.Unlock()
 	for name, b := range boxes {

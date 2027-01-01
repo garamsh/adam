@@ -12,7 +12,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	filesv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/files/v1alpha1"
+	filesv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/files/v1beta1"
 )
 
 // names returns what a folder holds, sorted.
@@ -43,7 +43,7 @@ func (r *room) take(name string) bool {
 func readable(name string) string { return strings.ToValidUTF8(name, "\uFFFD") }
 
 // List returns the direct entries of a folder.
-func (f *Files) List(action *filesv1alpha1.List) (*filesv1alpha1.ListEnd, error) {
+func (f *Files) List(action *filesv1beta1.List) (*filesv1beta1.ListEnd, error) {
 	p, err := f.find(action.GetPath())
 	if err != nil {
 		return nil, err
@@ -57,7 +57,7 @@ func (f *Files) List(action *filesv1alpha1.List) (*filesv1alpha1.ListEnd, error)
 	if err != nil {
 		return nil, failure(p.String(), err)
 	}
-	end, left := &filesv1alpha1.ListEnd{}, newRoom()
+	end, left := &filesv1beta1.ListEnd{}, newRoom()
 	for _, name := range found {
 		var info unix.Stat_t
 		err := unix.Fstatat(int(dir.Fd()), name, &info, unix.AT_SYMLINK_NOFOLLOW)
@@ -67,18 +67,18 @@ func (f *Files) List(action *filesv1alpha1.List) (*filesv1alpha1.ListEnd, error)
 		if err != nil {
 			return nil, failure(p.String(), err)
 		}
-		entry := &filesv1alpha1.Entry{Path: readable(path.Join(p.String(), name))}
+		entry := &filesv1beta1.Entry{Path: readable(path.Join(p.String(), name))}
 		if !left.take(entry.GetPath()) {
 			end.Cut = true
 			break
 		}
 		switch info.Mode & unix.S_IFMT {
 		case unix.S_IFREG:
-			entry.Type, entry.Size = filesv1alpha1.EntryType_ENTRY_TYPE_FILE, uint64(info.Size)
+			entry.Type, entry.Size = filesv1beta1.EntryType_ENTRY_TYPE_FILE, uint64(info.Size)
 		case unix.S_IFDIR:
-			entry.Type = filesv1alpha1.EntryType_ENTRY_TYPE_FOLDER
+			entry.Type = filesv1beta1.EntryType_ENTRY_TYPE_FOLDER
 		case unix.S_IFLNK:
-			entry.Type = filesv1alpha1.EntryType_ENTRY_TYPE_LINK
+			entry.Type = filesv1beta1.EntryType_ENTRY_TYPE_LINK
 		}
 		end.Entries = append(end.Entries, entry)
 	}
@@ -86,7 +86,7 @@ func (f *Files) List(action *filesv1alpha1.List) (*filesv1alpha1.ListEnd, error)
 }
 
 // Search returns the files below a folder whose path matches a pattern. It follows no link.
-func (f *Files) Search(action *filesv1alpha1.Search) (*filesv1alpha1.SearchEnd, error) {
+func (f *Files) Search(action *filesv1beta1.Search) (*filesv1beta1.SearchEnd, error) {
 	pattern, err := glob(action.GetPattern())
 	if err != nil {
 		return nil, InvalidError(err.Error())
@@ -99,14 +99,14 @@ func (f *Files) Search(action *filesv1alpha1.Search) (*filesv1alpha1.SearchEnd, 
 	if err != nil {
 		return nil, failure(p.String(), err)
 	}
-	s := &search{pattern: pattern, left: newRoom(), end: &filesv1alpha1.SearchEnd{}}
+	s := &search{pattern: pattern, left: newRoom(), end: &filesv1beta1.SearchEnd{}}
 	return s.end, failure(p.String(), s.below(dir, ""))
 }
 
 type search struct {
 	pattern *regexp.Regexp
 	left    *room
-	end     *filesv1alpha1.SearchEnd
+	end     *filesv1beta1.SearchEnd
 }
 
 // below looks through an open folder and closes it. The paths come out sorted.

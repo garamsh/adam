@@ -4,7 +4,7 @@
 use std::io;
 
 use adam_contract::kind::{Package, PackageError};
-use adam_contract::plugin::v1alpha1::{Hello, Role, StartInfo};
+use adam_contract::plugin::v1beta1::{Hello, Role, StartInfo};
 use adam_sdk::session::{CONTRACT, Session, SessionError};
 use adam_sdk::start::Inherited;
 use prost_types::value::Kind;

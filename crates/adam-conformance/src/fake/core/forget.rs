@@ -2,10 +2,10 @@
 
 use std::time::Duration;
 
-use adam_contract::body::v1alpha1::{
+use adam_contract::body::v1beta1::{
     Erased, Event, ForgetRequest, ForgetResponse, Forgotten as Gone, event::Data,
 };
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::plugin::v1beta1::{
     ActionsErased, EraseActions, core_to_plugin::Message as ToPlugin,
 };
 use tokio::time::Instant;

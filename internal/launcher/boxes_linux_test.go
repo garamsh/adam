@@ -15,14 +15,14 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/garamsh/adam/internal/launcher"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
 )
 
 const (
 	ranScript = "echo ran >> /work/ran"
-	asked     = launcherv1alpha1.NotStartedCause_NOT_STARTED_CAUSE_ASKED
-	cancelled = launcherv1alpha1.NotStartedCause_NOT_STARTED_CAUSE_CANCELLED
+	asked     = launcherv1beta1.NotStartedCause_NOT_STARTED_CAUSE_ASKED
+	cancelled = launcherv1beta1.NotStartedCause_NOT_STARTED_CAUSE_CANCELLED
 )
 
 func ran(t *testing.T, work string) int {
@@ -53,7 +53,7 @@ func TestBoxes_AStopBeforeTheBoxTakesItsName(t *testing.T) {
 	t.Parallel()
 	b := newBody(t)
 	b.hands()
-	state, err := b.SignalBox(&launcherv1alpha1.SignalBox{Name: named("early", 1), Signal: 15, Why: "cancel"})
+	state, err := b.SignalBox(&launcherv1beta1.SignalBox{Name: named("early", 1), Signal: 15, Why: "cancel"})
 	require.NoError(t, err)
 	require.Equal(t, cancelled, state.GetNotStarted().GetCause())
 	_, err = b.OpenBox(opening(named("early", 1), ranScript))
@@ -68,7 +68,7 @@ func TestBoxes_AStoppedCommandIsEndedWithItsChildren(t *testing.T) {
 	_, err := b.OpenBox(opening(name, "trap '' TERM; echo x > /work/ready; sleep 600 & kill -STOP $! $$"))
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { _, err := os.Stat(filepath.Join(b.work, "ready")); return err == nil }, patience, 5*time.Millisecond)
-	_, err = b.SignalBox(&launcherv1alpha1.SignalBox{Name: name, Signal: 15, KillAfterMs: 200, Why: "cancel"})
+	_, err = b.SignalBox(&launcherv1beta1.SignalBox{Name: name, Signal: 15, KillAfterMs: 200, Why: "cancel"})
 	require.NoError(t, err)
 	state := b.await(name)
 	assert.Equal(t, int32(9), state.GetEnded().GetSignal())
@@ -81,8 +81,8 @@ func TestBoxes_ReachOnlyWhatTheirRulesName(t *testing.T) {
 	readOnly := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(readOnly, "f"), []byte("content"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(b.folder, "store"), []byte("content"), 0o600))
-	b.hands(func(r *corev1alpha1.Box) {
-		r.Folders = append(r.Folders, &corev1alpha1.Folder{Source: readOnly, Target: "/look"})
+	b.hands(func(r *corev1beta1.Box) {
+		r.Folders = append(r.Folders, &corev1beta1.Folder{Source: readOnly, Target: "/look"})
 	})
 	assert.Equal(t, "/work\n", b.command("pwd"))
 	assert.Equal(t, "content", b.command("cat /look/f"))
@@ -102,9 +102,9 @@ func TestBoxes_ASecretIsInTheGatewaysTableAndNoBox(t *testing.T) {
 	g := newGateway(t)
 	b := newBody(t, func(c *launcher.Config) { c.Gateway, c.Secrets = g, map[string][]byte{"code-host": []byte(value)} })
 	hosts := []string{"code.example.com:443", "other.example.com:443"}
-	hands := b.hands(func(r *corev1alpha1.Box) {
+	hands := b.hands(func(r *corev1beta1.Box) {
 		r.Hosts = hosts
-		r.Secrets = []*corev1alpha1.Secret{{Name: "code-host", Hosts: hosts[:1], Placeholder: placeholder}}
+		r.Secrets = []*corev1beta1.Secret{{Name: "code-host", Hosts: hosts[:1], Placeholder: placeholder}}
 	})
 	want := launcher.Door{Box: "commands", Hosts: hosts, Secrets: []launcher.Secret{{Name: "code-host", Hosts: hosts[:1], Placeholder: placeholder, Value: []byte(value)}}}
 	assert.Equal(t, []launcher.Door{want}, g.table())
@@ -132,9 +132,9 @@ func TestBoxes_TheUnitKeepsItsIdentityWithItsFolder(t *testing.T) {
 	t.Parallel()
 	b := newBody(t)
 	shared := t.TempDir()
-	made := func(r *corev1alpha1.Box) {
+	made := func(r *corev1beta1.Box) {
 		r.Folders[0].Source = ""
-		r.Folders = append(r.Folders, &corev1alpha1.Folder{Source: shared, Target: "/shared"})
+		r.Folders = append(r.Folders, &corev1beta1.Folder{Source: shared, Target: "/shared"})
 	}
 	hands := b.hands(made)
 	first, err := b.Unit()
@@ -179,7 +179,7 @@ func TestBoxes_ACommandWhoseTimeIsOverIsExpired(t *testing.T) {
 		_, err := b.OpenBox(open)
 		require.NoError(t, err)
 		state := b.await(named(key, 1))
-		assert.Equal(t, launcherv1alpha1.NotStartedCause_NOT_STARTED_CAUSE_EXPIRED, state.GetNotStarted().GetCause())
+		assert.Equal(t, launcherv1beta1.NotStartedCause_NOT_STARTED_CAUSE_EXPIRED, state.GetNotStarted().GetCause())
 	}
 	open := opening(named("unsaid", 1), "touch ran")
 	open.StartWithin = nil
@@ -215,7 +215,7 @@ func TestBoxes_AForgottenConversationLeavesNothingAndStartsNothing(t *testing.T)
 	b := newBody(t)
 	b.hands()
 	say := "echo " + secret + "; echo " + secret + " >&2"
-	for _, name := range []*launcherv1alpha1.BoxName{named(old+"ended", 1), named(old+"forgotten", 1), named(other+"ended", 1)} {
+	for _, name := range []*launcherv1beta1.BoxName{named(old+"ended", 1), named(old+"forgotten", 1), named(other+"ended", 1)} {
 		_, err := b.OpenBox(opening(name, say))
 		require.NoError(t, err)
 		require.NotNil(t, b.await(name).GetEnded())
@@ -326,7 +326,7 @@ func TestBoxes_AFolderThatChangedSinceIsLookedAtAgain(t *testing.T) {
 	b := newBody(t)
 	link := filepath.Join(t.TempDir(), "link")
 	require.NoError(t, os.Symlink(b.work, link))
-	b.hands(func(r *corev1alpha1.Box) { r.Folders[0].Source = link })
+	b.hands(func(r *corev1beta1.Box) { r.Folders[0].Source = link })
 	for n, to := range []string{b.work, t.TempDir(), b.folder, filepath.Dir(b.folder), filepath.Dir(itself().GetPath())} {
 		require.NoError(t, os.Remove(link))
 		require.NoError(t, os.Symlink(to, link))
@@ -350,7 +350,7 @@ func TestBoxes_OneThatRunsIsNotForgotten(t *testing.T) {
 	boxes, err := b.Boxes()
 	require.NoError(t, err)
 	require.Len(t, boxes, 1)
-	_, err = b.SignalBox(&launcherv1alpha1.SignalBox{Name: name, Signal: 9})
+	_, err = b.SignalBox(&launcherv1beta1.SignalBox{Name: name, Signal: 9})
 	require.NoError(t, err)
 	b.await(name)
 	require.NoError(t, b.ForgetBox("long"))
@@ -421,7 +421,7 @@ func TestBoxes_NoMoreThanTheLimitRunAtTheSameTime(t *testing.T) {
 		b.shut()
 		b.open()
 	}
-	_, err := b.SignalBox(&launcherv1alpha1.SignalBox{Name: named("one", 1), Signal: 9})
+	_, err := b.SignalBox(&launcherv1beta1.SignalBox{Name: named("one", 1), Signal: 9})
 	require.NoError(t, err)
 	b.await(named("one", 1))
 	_, err = b.OpenBox(opening(named("three", 1), ranScript))
@@ -435,7 +435,7 @@ func TestBoxes_NoneStartsWhenTooMuchOutputIsKept(t *testing.T) {
 	b := newBody(t, func(c *launcher.Config) { c.MaxOutput = 10 })
 	b.hands()
 	long, much := named("long", 1), named("much", 1)
-	for name, script := range map[*launcherv1alpha1.BoxName]string{long: "until [ -e /work/go ]; do sleep 0.01; done; echo on", much: "printf 0123456789"} {
+	for name, script := range map[*launcherv1beta1.BoxName]string{long: "until [ -e /work/go ]; do sleep 0.01; done; echo on", much: "printf 0123456789"} {
 		_, err := b.OpenBox(opening(name, script))
 		require.NoError(t, err)
 	}

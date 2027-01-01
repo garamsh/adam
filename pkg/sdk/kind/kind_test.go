@@ -11,7 +11,7 @@ import (
 	"google.golang.org/protobuf/runtime/protoimpl"
 	"google.golang.org/protobuf/types/descriptorpb"
 
-	kindv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1alpha1"
+	kindv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/kind"
 	"github.com/garamsh/adam/proto/kindpkg"
 )
@@ -25,14 +25,14 @@ func TestCommon(t *testing.T) {
 		actions []string
 		streams []string
 	}{
-		{"adam.garam.sh/command/v1alpha1", []string{"start", "signal"}, []string{"output"}},
-		{"adam.garam.sh/files/v1alpha1", []string{"read", "write", "remove", "list", "search"}, nil},
+		{"adam.garam.sh/command/v1beta1", []string{"start", "signal"}, []string{"output"}},
+		{"adam.garam.sh/files/v1beta1", []string{"read", "write", "remove", "list", "search"}, nil},
 		{"adam.garam.sh/keyboard/v1alpha1", []string{"press", "release", "type"}, []string{"state"}},
 		{"adam.garam.sh/microphone/v1alpha1", nil, []string{"sound"}},
 		{"adam.garam.sh/monitor/v1alpha1", nil, []string{"picture"}},
 		{"adam.garam.sh/pointer/v1alpha1", []string{"move", "press", "release", "click", "scroll"}, []string{"state"}},
 		{"adam.garam.sh/speaker/v1alpha1", []string{"play"}, nil},
-		{"adam.garam.sh/text/v1alpha1", []string{"say"}, nil},
+		{"adam.garam.sh/text/v1beta1", []string{"say"}, nil},
 		{"adam.garam.sh/tools/v1alpha1", []string{"call"}, []string{"tools"}},
 	}
 	require.Len(t, packages, len(tests))
@@ -54,7 +54,7 @@ func TestCommon(t *testing.T) {
 }
 
 func TestParse_RefusesWhatIsNotOneKind(t *testing.T) {
-	data, err := kindpkg.Files.ReadFile("command.v1alpha1.binpb")
+	data, err := kindpkg.Files.ReadFile("command.v1beta1.binpb")
 	require.NoError(t, err)
 	_, err = kind.Parse(data)
 	require.NoError(t, err)
@@ -65,15 +65,15 @@ func TestParse_RefusesWhatIsNotOneKind(t *testing.T) {
 	}{
 		{"no file says that it is a kind", func(set *descriptorpb.FileDescriptorSet) {
 			for _, file := range set.File {
-				if proto.HasExtension(file.Options, kindv1alpha1.E_Kind) {
-					proto.ClearExtension(file.Options, kindv1alpha1.E_Kind)
+				if proto.HasExtension(file.Options, kindv1beta1.E_Kind) {
+					proto.ClearExtension(file.Options, kindv1beta1.E_Kind)
 				}
 			}
 		}},
 		{"a name without a domain", func(set *descriptorpb.FileDescriptorSet) {
 			for _, file := range set.File {
-				if proto.HasExtension(file.Options, kindv1alpha1.E_Kind) {
-					proto.SetExtension(file.Options, kindv1alpha1.E_Kind, &kindv1alpha1.KindRule{Name: "command"})
+				if proto.HasExtension(file.Options, kindv1beta1.E_Kind) {
+					proto.SetExtension(file.Options, kindv1beta1.E_Kind, &kindv1beta1.KindRule{Name: "command"})
 				}
 			}
 		}},
@@ -96,7 +96,7 @@ func TestParse_RefusesALimitThatNoReceiverWouldHold(t *testing.T) {
 	data, err := os.ReadFile("../receive/testdata/arm.binpb")
 	require.NoError(t, err)
 	// parse gives the field of the message Turn the rule and reads the package.
-	parse := func(name string, rule *kindv1alpha1.FieldRule) error {
+	parse := func(name string, rule *kindv1beta1.FieldRule) error {
 		set := &descriptorpb.FileDescriptorSet{}
 		require.NoError(t, proto.Unmarshal(data, set))
 		found := false
@@ -105,7 +105,7 @@ func TestParse_RefusesALimitThatNoReceiverWouldHold(t *testing.T) {
 				for _, field := range message.Field {
 					if message.GetName() == "Turn" && field.GetName() == name {
 						field.Options = &descriptorpb.FieldOptions{}
-						proto.SetExtension(field.Options, kindv1alpha1.E_Field, rule)
+						proto.SetExtension(field.Options, kindv1beta1.E_Field, rule)
 						found = true
 					}
 				}
@@ -117,33 +117,33 @@ func TestParse_RefusesALimitThatNoReceiverWouldHold(t *testing.T) {
 		_, err = kind.Parse(changed)
 		return err
 	}
-	later := &kindv1alpha1.FieldRule{}
+	later := &kindv1beta1.FieldRule{}
 	later.ProtoReflect().SetUnknown([]byte{0x40, 0x01})
 
 	const exact = 1 << 53
 	tests := []struct {
 		name  string
 		field string
-		rule  *kindv1alpha1.FieldRule
+		rule  *kindv1beta1.FieldRule
 		held  bool
 	}{
-		{"a range of a number", "turns", &kindv1alpha1.FieldRule{HasRange: true, Min: -1, Max: 1}, true},
-		{"a range of a double", "speed", &kindv1alpha1.FieldRule{HasRange: true, Min: -exact, Max: exact}, true},
-		{"a length", "notes", &kindv1alpha1.FieldRule{MinBytes: 2, MaxBytes: 2, MaxItems: 1}, true},
-		{"entries of a map", "named", &kindv1alpha1.FieldRule{MaxItems: 1}, true},
-		{"a message that is needed", "lead", &kindv1alpha1.FieldRule{Required: true}, true},
-		{"a range of a text", "notes", &kindv1alpha1.FieldRule{HasRange: true, Max: 1}, false},
-		{"a range of a message", "lead", &kindv1alpha1.FieldRule{HasRange: true, Max: 1}, false},
-		{"a range of a map", "named", &kindv1alpha1.FieldRule{HasRange: true, Max: 1}, false},
-		{"a range that holds nothing", "turns", &kindv1alpha1.FieldRule{HasRange: true, Min: 2, Max: 1}, false},
-		{"a largest number alone", "turns", &kindv1alpha1.FieldRule{Max: 1}, false},
-		{"a smallest number alone", "turns", &kindv1alpha1.FieldRule{Min: 1}, false},
-		{"a range past a double", "speed", &kindv1alpha1.FieldRule{HasRange: true, Max: exact + 1}, false},
-		{"a range past a float", "force", &kindv1alpha1.FieldRule{HasRange: true, Min: -exact - 1}, false},
-		{"a longest number", "turns", &kindv1alpha1.FieldRule{MaxBytes: 1}, false},
-		{"a shortest number", "turns", &kindv1alpha1.FieldRule{MinBytes: 1}, false},
-		{"a length that nothing has", "notes", &kindv1alpha1.FieldRule{MinBytes: 2, MaxBytes: 1}, false},
-		{"entries of a number", "turns", &kindv1alpha1.FieldRule{MaxItems: 1}, false},
+		{"a range of a number", "turns", &kindv1beta1.FieldRule{HasRange: true, Min: -1, Max: 1}, true},
+		{"a range of a double", "speed", &kindv1beta1.FieldRule{HasRange: true, Min: -exact, Max: exact}, true},
+		{"a length", "notes", &kindv1beta1.FieldRule{MinBytes: 2, MaxBytes: 2, MaxItems: 1}, true},
+		{"entries of a map", "named", &kindv1beta1.FieldRule{MaxItems: 1}, true},
+		{"a message that is needed", "lead", &kindv1beta1.FieldRule{Required: true}, true},
+		{"a range of a text", "notes", &kindv1beta1.FieldRule{HasRange: true, Max: 1}, false},
+		{"a range of a message", "lead", &kindv1beta1.FieldRule{HasRange: true, Max: 1}, false},
+		{"a range of a map", "named", &kindv1beta1.FieldRule{HasRange: true, Max: 1}, false},
+		{"a range that holds nothing", "turns", &kindv1beta1.FieldRule{HasRange: true, Min: 2, Max: 1}, false},
+		{"a largest number alone", "turns", &kindv1beta1.FieldRule{Max: 1}, false},
+		{"a smallest number alone", "turns", &kindv1beta1.FieldRule{Min: 1}, false},
+		{"a range past a double", "speed", &kindv1beta1.FieldRule{HasRange: true, Max: exact + 1}, false},
+		{"a range past a float", "force", &kindv1beta1.FieldRule{HasRange: true, Min: -exact - 1}, false},
+		{"a longest number", "turns", &kindv1beta1.FieldRule{MaxBytes: 1}, false},
+		{"a shortest number", "turns", &kindv1beta1.FieldRule{MinBytes: 1}, false},
+		{"a length that nothing has", "notes", &kindv1beta1.FieldRule{MinBytes: 2, MaxBytes: 1}, false},
+		{"entries of a number", "turns", &kindv1beta1.FieldRule{MaxItems: 1}, false},
 		{"a limit of a later release", "turns", later, false},
 	}
 	for _, tt := range tests {
@@ -182,8 +182,8 @@ func TestParse_AnActionThatTakesPieces(t *testing.T) {
 			for _, file := range set.File {
 				for _, message := range file.MessageType {
 					if message.GetName() == "Follow" {
-						rule := &kindv1alpha1.ActionRule{Type: "follow", Piece: tt.piece, PositionUnit: tt.unit}
-						proto.SetExtension(message.Options, kindv1alpha1.E_Action, rule)
+						rule := &kindv1beta1.ActionRule{Type: "follow", Piece: tt.piece, PositionUnit: tt.unit}
+						proto.SetExtension(message.Options, kindv1beta1.E_Action, rule)
 					}
 				}
 			}
@@ -210,13 +210,13 @@ func TestParse_RefusesARuleWithAPartThatThisReleaseDoesNotKnow(t *testing.T) {
 		change func(proto.Message)
 		says   string
 	}{
-		{"nothing more", kindv1alpha1.E_Kind, func(proto.Message) {}, ""},
-		{"a field of the kind", kindv1alpha1.E_Kind, number(4), "KindRule with parts that this release does not know: #4"},
-		{"a field of an action", kindv1alpha1.E_Action, number(12), "ActionRule with parts that this release does not know: #12"},
-		{"a field of a stream", kindv1alpha1.E_Stream, number(4), "StreamRule with parts that this release does not know: #4"},
-		{"a field of a limit", kindv1alpha1.E_Field, number(8), "FieldRule with parts that this release does not know: #8"},
-		{"a value of an action", kindv1alpha1.E_Action, func(rule proto.Message) { rule.(*kindv1alpha1.ActionRule).Lasting = 9 }, "ActionRule with parts that this release does not know: lasting=9"},
-		{"a value of a stream", kindv1alpha1.E_Stream, func(rule proto.Message) { rule.(*kindv1alpha1.StreamRule).Delivery = 9 }, "StreamRule with parts that this release does not know: delivery=9"},
+		{"nothing more", kindv1beta1.E_Kind, func(proto.Message) {}, ""},
+		{"a field of the kind", kindv1beta1.E_Kind, number(4), "KindRule with parts that this release does not know: #4"},
+		{"a field of an action", kindv1beta1.E_Action, number(12), "ActionRule with parts that this release does not know: #12"},
+		{"a field of a stream", kindv1beta1.E_Stream, number(4), "StreamRule with parts that this release does not know: #4"},
+		{"a field of a limit", kindv1beta1.E_Field, number(8), "FieldRule with parts that this release does not know: #8"},
+		{"a value of an action", kindv1beta1.E_Action, func(rule proto.Message) { rule.(*kindv1beta1.ActionRule).Lasting = 9 }, "ActionRule with parts that this release does not know: lasting=9"},
+		{"a value of a stream", kindv1beta1.E_Stream, func(rule proto.Message) { rule.(*kindv1beta1.StreamRule).Delivery = 9 }, "StreamRule with parts that this release does not know: delivery=9"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -232,12 +232,12 @@ func TestParse_RefusesARuleWithAPartThatThisReleaseDoesNotKnow(t *testing.T) {
 				}
 			}
 			for _, file := range set.File {
-				if tt.option == kindv1alpha1.E_Kind {
+				if tt.option == kindv1beta1.E_Kind {
 					change(file.Options)
 					continue
 				}
 				for _, message := range file.MessageType {
-					if tt.option != kindv1alpha1.E_Field {
+					if tt.option != kindv1beta1.E_Field {
 						change(message.Options)
 						continue
 					}

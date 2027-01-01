@@ -2,8 +2,8 @@
 
 use std::io;
 
-use adam_contract::core::v1alpha1::{ActionContent, Device, EndReason, Outcome as Ended, Piece};
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::core::v1beta1::{ActionContent, Device, EndReason, Outcome as Ended, Piece};
+use adam_contract::plugin::v1beta1::{
     Act, ActionReport, EraseActions, ForgetActions, Halt, Release, action_report::Report,
     core_to_plugin, halt_to_plugin, plugin_to_core,
 };

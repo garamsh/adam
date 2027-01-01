@@ -12,8 +12,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/garamsh/adam/pkg/sdk/conformance"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	speakerv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/speaker/v1alpha1"
 	"github.com/garamsh/adam/pkg/sdk/plugin"
 	"github.com/garamsh/adam/pkg/sdk/receive"
@@ -73,12 +73,12 @@ func runSpeaker() error {
 	if err != nil {
 		return err
 	}
-	err = session.Register(&pluginv1alpha1.RegisterUnit{
+	err = session.Register(&pluginv1beta1.RegisterUnit{
 		Unit:  info.GetPlugin(),
-		Reach: pluginv1alpha1.Reach_REACH_ELSEWHERE,
-		Devices: []*pluginv1alpha1.DeviceOffer{{
+		Reach: pluginv1beta1.Reach_REACH_ELSEWHERE,
+		Devices: []*pluginv1beta1.DeviceOffer{{
 			Name: info.GetPlugin() + ".speaker", Kind: session.Kind(speakerKind), Values: values,
-			Limits: &corev1alpha1.DeviceLimits{MaxAhead: maxAhead},
+			Limits: &corev1beta1.DeviceLimits{MaxAhead: maxAhead},
 		}},
 	})
 	if err != nil {
@@ -129,7 +129,7 @@ func (s *speaker) on(event *plugin.Event) error {
 	switch {
 	case event.Halt != nil:
 		for len(s.plays) > 0 {
-			if err := s.end(0, cancelled(corev1alpha1.EndReason_END_REASON_HALT)); err != nil {
+			if err := s.end(0, cancelled(corev1beta1.EndReason_END_REASON_HALT)); err != nil {
 				return err
 			}
 		}
@@ -144,17 +144,17 @@ func (s *speaker) on(event *plugin.Event) error {
 		return s.stop(event.Cut.RepeatKey, event.Cut.Sending, event.Cut.End)
 	}
 	if cancel := event.Message.GetCancelSending(); cancel != nil {
-		reason := corev1alpha1.EndReason_END_REASON_CANCEL
+		reason := corev1beta1.EndReason_END_REASON_CANCEL
 		if cancel.GetHalt() {
-			reason = corev1alpha1.EndReason_END_REASON_HALT
+			reason = corev1beta1.EndReason_END_REASON_HALT
 		}
 		return s.stop(cancel.GetRepeatKey(), cancel.GetSending(), cancelled(reason))
 	}
 	return answerForgetful(s.session, event.Message)
 }
 
-func cancelled(reason corev1alpha1.EndReason) *corev1alpha1.End {
-	return &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_CANCELLED, Reason: reason}
+func cancelled(reason corev1beta1.EndReason) *corev1beta1.End {
+	return &corev1beta1.End{Outcome: corev1beta1.Outcome_OUTCOME_CANCELLED, Reason: reason}
 }
 
 func (s *speaker) open(action *receive.Action) error {
@@ -170,8 +170,8 @@ func (s *speaker) open(action *receive.Action) error {
 	if err != nil {
 		return err
 	}
-	return s.end(len(s.plays)-1, &corev1alpha1.End{
-		Outcome: corev1alpha1.Outcome_OUTCOME_FAILED, Reason: corev1alpha1.EndReason_END_REASON_KIND, Detail: detail,
+	return s.end(len(s.plays)-1, &corev1beta1.End{
+		Outcome: corev1beta1.Outcome_OUTCOME_FAILED, Reason: corev1beta1.EndReason_END_REASON_KIND, Detail: detail,
 	})
 }
 
@@ -185,8 +185,8 @@ func (s *speaker) take(piece *receive.Piece) error {
 		return err
 	}
 	if uint64(len(sound.GetSamples())) != 2*(piece.NextPosition-piece.Position) {
-		return s.end(at, &corev1alpha1.End{
-			Outcome: corev1alpha1.Outcome_OUTCOME_FAILED, Reason: corev1alpha1.EndReason_END_REASON_INVALID,
+		return s.end(at, &corev1beta1.End{
+			Outcome: corev1beta1.Outcome_OUTCOME_FAILED, Reason: corev1beta1.EndReason_END_REASON_INVALID,
 			Message: "the piece has another number of samples than its positions say",
 		})
 	}
@@ -200,19 +200,19 @@ func (s *speaker) find(key string, sending uint32) int {
 }
 
 // stop stops a play where it is. Of one that has ended there is nothing to stop.
-func (s *speaker) stop(key string, sending uint32, end *corev1alpha1.End) error {
+func (s *speaker) stop(key string, sending uint32, end *corev1beta1.End) error {
 	if at := s.find(key, sending); at >= 0 {
 		return s.end(at, end)
 	}
 	return nil
 }
 
-func (s *speaker) end(at int, end *corev1alpha1.End) error {
+func (s *speaker) end(at int, end *corev1beta1.End) error {
 	over := s.plays[at]
 	s.plays = slices.Delete(s.plays, at, at+1)
 	end.Position = proto.Uint64(over.heard)
-	return s.session.Report(&pluginv1alpha1.ActionReport{
-		RepeatKey: over.key, Sending: over.sending, Report: &pluginv1alpha1.ActionReport_Ended{Ended: end},
+	return s.session.Report(&pluginv1beta1.ActionReport{
+		RepeatKey: over.key, Sending: over.sending, Report: &pluginv1beta1.ActionReport_Ended{Ended: end},
 	})
 }
 
@@ -233,14 +233,14 @@ func (s *speaker) play() error {
 	p.heard += uint64(bytes / 2)
 	dry := len(p.waits) == 0
 	if dry && p.whole {
-		return s.end(0, &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_DONE})
+		return s.end(0, &corev1beta1.End{Outcome: corev1beta1.Outcome_OUTCOME_DONE})
 	}
 	if p.heard-p.told < uint64(playFormat.GetRate()/20) && (!dry || p.heard == p.told) {
 		return nil
 	}
 	p.told = p.heard
-	return s.session.Report(&pluginv1alpha1.ActionReport{
+	return s.session.Report(&pluginv1beta1.ActionReport{
 		RepeatKey: p.key, Sending: p.sending,
-		Report: &pluginv1alpha1.ActionReport_Reached{Reached: &pluginv1alpha1.Reached{Position: p.heard}},
+		Report: &pluginv1beta1.ActionReport_Reached{Reached: &pluginv1beta1.Reached{Position: p.heard}},
 	})
 }

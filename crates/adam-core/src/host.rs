@@ -4,7 +4,7 @@
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
 
-use adam_contract::body::v1alpha1::{
+use adam_contract::body::v1beta1::{
     CancelRequest, Event, ForgetRequest, HaltState, SayRequest, Status,
 };
 use bytes::Bytes;

@@ -4,10 +4,10 @@
 use std::collections::BTreeMap;
 use std::os::unix::net::UnixStream as StdUnixStream;
 
-use adam_contract::command::v1alpha1::Start;
-use adam_contract::core::v1alpha1::ActionContent;
-use adam_contract::files::v1alpha1::Write;
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::command::v1beta1::Start;
+use adam_contract::core::v1beta1::ActionContent;
+use adam_contract::files::v1beta1::Write;
+use adam_contract::plugin::v1beta1::{
     Act, CancelSending, CoreToPlugin, PluginToCore, core_to_plugin::Message as FromCore,
     plugin_to_core::Message as ToCore,
 };

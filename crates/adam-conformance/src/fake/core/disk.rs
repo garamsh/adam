@@ -7,9 +7,9 @@ use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use adam_contract::body::v1alpha1::{Event, HaltState};
-use adam_contract::core::v1alpha1::{End, EndReason, Identity, Outcome};
-use adam_contract::plugin::v1alpha1::Input;
+use adam_contract::body::v1beta1::{Event, HaltState};
+use adam_contract::core::v1beta1::{End, EndReason, Identity, Outcome};
+use adam_contract::plugin::v1beta1::Input;
 use prost::Message;
 use tokio::sync::watch;
 

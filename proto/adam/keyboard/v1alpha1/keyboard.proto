@@ -11,9 +11,9 @@ syntax = "proto3";
 // A person: as for the kind `pointer`.
 package adam.keyboard.v1alpha1;
 
-import "adam/kind/v1alpha1/kind.proto";
+import "adam/kind/v1beta1/kind.proto";
 
-option (adam.kind.v1alpha1.kind) = {
+option (adam.kind.v1beta1.kind) = {
   name: "adam.garam.sh/keyboard/v1alpha1"
   minor: 0
   values: "adam.keyboard.v1alpha1.Values"
@@ -28,34 +28,34 @@ message Values {
 // A key and what it writes.
 message Key {
   // The Linux evdev code, such as 30 (KEY_A). It names a place on the keyboard.
-  uint32 code = 1 [(adam.kind.v1alpha1.field) = {
+  uint32 code = 1 [(adam.kind.v1beta1.field) = {
     has_range: true
     min: 1
     max: 767
   }];
   // What the brain means by the key. Empty for a key that writes nothing. Where the layout of the
   // computer writes something else at that place, the device enters this.
-  string text = 2 [(adam.kind.v1alpha1.field) = {max_bytes: 32}];
+  string text = 2 [(adam.kind.v1beta1.field) = {max_bytes: 32}];
 }
 
 // The action `press`: holds a key down, until a `release`.
 message Press {
-  option (adam.kind.v1alpha1.action) = {
+  option (adam.kind.v1beta1.action) = {
     type: "press"
     lasting: LASTING_UNLESS_CONTAINED
   };
   // Which.
-  Key key = 1 [(adam.kind.v1alpha1.field) = {required: true}];
+  Key key = 1 [(adam.kind.v1beta1.field) = {required: true}];
 }
 
 // The action `release`: lets a key go.
 message Release {
-  option (adam.kind.v1alpha1.action) = {
+  option (adam.kind.v1beta1.action) = {
     type: "release"
     lasting: LASTING_UNLESS_CONTAINED
   };
   // The evdev code of the key.
-  uint32 code = 1 [(adam.kind.v1alpha1.field) = {
+  uint32 code = 1 [(adam.kind.v1beta1.field) = {
     has_range: true
     min: 1
     max: 767
@@ -64,13 +64,13 @@ message Release {
 
 // The action `type`: enters text, whatever the layout, and leaves no key down.
 message Type {
-  option (adam.kind.v1alpha1.action) = {
+  option (adam.kind.v1beta1.action) = {
     type: "type"
     end: "adam.keyboard.v1alpha1.Entered"
     lasting: LASTING_UNLESS_CONTAINED
   };
   // The text. Values.max_text_bytes at most.
-  string text = 1 [(adam.kind.v1alpha1.field) = {required: true}];
+  string text = 1 [(adam.kind.v1beta1.field) = {required: true}];
 }
 
 // In End.detail of a `type` when the outcome is done or cancelled.
@@ -81,7 +81,7 @@ message Entered {
 
 // The stream `state`: once it is registered and after each change.
 message State {
-  option (adam.kind.v1alpha1.stream) = {
+  option (adam.kind.v1beta1.stream) = {
     name: "state"
     delivery: DELIVERY_CLASS_STATE
   };

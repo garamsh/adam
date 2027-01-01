@@ -7,8 +7,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use adam_contract::core::v1alpha1::{End, EndReason, Identity, Outcome};
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::core::v1beta1::{End, EndReason, Identity, Outcome};
+use adam_contract::plugin::v1beta1::{
     HostCancel, HostSaid, Running, input::What, late_answer::Answer,
 };
 use adam_core::journal::actions::{Accepted, GivenUp, Known, Request};

@@ -18,15 +18,15 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/frame"
 	"github.com/garamsh/adam/pkg/sdk/kind"
 	"github.com/garamsh/adam/pkg/sdk/receive"
 )
 
 // Contract is the name of the contract this release speaks.
-const Contract = "adam.plugin.v1alpha1"
+const Contract = "adam.plugin.v1beta1"
 
 const (
 	// welcomeWithin is how long the core has for its answer to a hello.
@@ -55,10 +55,10 @@ var (
 type Event struct {
 	// Halt says that the body is halted. The plugin stops what its kind says and calls HaltDone. A Cut
 	// for each output that flows came before.
-	Halt *pluginv1alpha1.Halt
+	Halt *pluginv1beta1.Halt
 	// Release says that the holder of these devices is gone or another. Answered by HaltDone too. A
 	// Cut for each of its outputs that has to stop came before.
-	Release *pluginv1alpha1.Release
+	Release *pluginv1beta1.Release
 	// Action is an action that passed the receiver's check.
 	Action *receive.Action
 	// Piece is a piece that passed it, after its action and in order.
@@ -66,7 +66,7 @@ type Event struct {
 	// Cut is an output that flows, takes no more pieces and stops now.
 	Cut *receive.Cut
 	// Message is every other message.
-	Message *pluginv1alpha1.CoreToPlugin
+	Message *pluginv1beta1.CoreToPlugin
 }
 
 type clock struct {
@@ -77,7 +77,7 @@ type clock struct {
 // Session is a plugin's side of the two sockets. Next is for one goroutine; the methods that send may
 // be called from any.
 type Session struct {
-	welcome  *pluginv1alpha1.Welcome
+	welcome  *pluginv1beta1.Welcome
 	clock    atomic.Pointer[clock]
 	lastPing time.Time
 
@@ -88,7 +88,7 @@ type Session struct {
 	messages *incoming
 	halts    *halts
 	// pending is taken from the core and not looked at yet. Room for its answer is kept.
-	pending *pluginv1alpha1.CoreToPlugin
+	pending *pluginv1beta1.CoreToPlugin
 	// ready is what one message said and Next has not returned yet.
 	ready  []*Event
 	outbox *outbox
@@ -101,7 +101,7 @@ type Session struct {
 
 // incoming is what the main socket brings. err is why it ended, and is set before messages is closed.
 type incoming struct {
-	messages chan *pluginv1alpha1.CoreToPlugin
+	messages chan *pluginv1beta1.CoreToPlugin
 	err      error
 }
 
@@ -114,7 +114,7 @@ func coreLost(why error) error {
 
 // Open says hello and waits for the welcome, at most 30 s. It sets hello's contract and kinds. The
 // halt socket is one of the system, as Inherit gives it.
-func Open(mainSocket, haltSocket net.Conn, hello *pluginv1alpha1.Hello, kinds map[string]*kind.Package) (*Session, error) {
+func Open(mainSocket, haltSocket net.Conn, hello *pluginv1beta1.Hello, kinds map[string]*kind.Package) (*Session, error) {
 	hello.Contract = Contract
 	hello.Kinds = nil
 	for _, k := range kinds {
@@ -126,7 +126,7 @@ func Open(mainSocket, haltSocket net.Conn, hello *pluginv1alpha1.Hello, kinds ma
 	}
 	s := &Session{
 		main: mainSocket, halt: haltSocket, kinds: kinds,
-		messages: &incoming{messages: make(chan *pluginv1alpha1.CoreToPlugin)},
+		messages: &incoming{messages: make(chan *pluginv1beta1.CoreToPlugin)},
 		halts:    halts,
 		outbox:   newOutbox(),
 		closed:   make(chan struct{}),
@@ -134,10 +134,10 @@ func Open(mainSocket, haltSocket net.Conn, hello *pluginv1alpha1.Hello, kinds ma
 	if err := mainSocket.SetReadDeadline(time.Now().Add(welcomeWithin)); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCoreLost, err)
 	}
-	if err := writeWithin(mainSocket, &pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_Hello{Hello: hello}}, welcomeWithin); err != nil {
+	if err := writeWithin(mainSocket, &pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_Hello{Hello: hello}}, welcomeWithin); err != nil {
 		return nil, err
 	}
-	first := &pluginv1alpha1.CoreToPlugin{}
+	first := &pluginv1beta1.CoreToPlugin{}
 	if err := frame.Read(mainSocket, first); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCoreLost, err)
 	}
@@ -162,7 +162,7 @@ func Open(mainSocket, haltSocket net.Conn, hello *pluginv1alpha1.Hello, kinds ma
 func (in *incoming) read(from io.Reader, closed <-chan struct{}) {
 	defer close(in.messages)
 	for {
-		message := &pluginv1alpha1.CoreToPlugin{}
+		message := &pluginv1beta1.CoreToPlugin{}
 		if in.err = frame.Read(from, message); in.err != nil {
 			return
 		}
@@ -195,7 +195,7 @@ func (s *Session) lostAfter() time.Duration {
 }
 
 // Welcome returns what the core said first.
-func (s *Session) Welcome() *pluginv1alpha1.Welcome { return s.welcome }
+func (s *Session) Welcome() *pluginv1beta1.Welcome { return s.welcome }
 
 // NowNs returns the body's clock.
 func (s *Session) NowNs() int64 {
@@ -214,7 +214,7 @@ func (s *Session) hearClock(toldNs int64) {
 }
 
 // Kind returns the version of a kind, as a registration states it, or nil.
-func (s *Session) Kind(name string) *corev1alpha1.KindVersion {
+func (s *Session) Kind(name string) *corev1beta1.KindVersion {
 	if k, ok := s.kinds[name]; ok {
 		return k.Version
 	}
@@ -224,7 +224,7 @@ func (s *Session) Kind(name string) *corev1alpha1.KindVersion {
 // Send sends one message to the core. It waits while many wait before it, and fails when the core has
 // read nothing for as long as makes it lost. No halt is seen in the meantime, so a plugin that sends
 // much does it in another goroutine than Next. Close sends what still waits.
-func (s *Session) Send(message *pluginv1alpha1.PluginToCore) error {
+func (s *Session) Send(message *pluginv1beta1.PluginToCore) error {
 	if proto.Size(message) > frame.MaxSize {
 		return frame.ErrTooLong
 	}
@@ -245,13 +245,13 @@ func (s *Session) Send(message *pluginv1alpha1.PluginToCore) error {
 }
 
 // Report sends a report about one sending of an action.
-func (s *Session) Report(report *pluginv1alpha1.ActionReport) error {
-	return s.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_ActionReport{ActionReport: report}})
+func (s *Session) Report(report *pluginv1beta1.ActionReport) error {
+	return s.Send(&pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_ActionReport{ActionReport: report}})
 }
 
 // Register registers a unit. The answer comes as an Event with a Message.
-func (s *Session) Register(unit *pluginv1alpha1.RegisterUnit) error {
-	return s.Send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_RegisterUnit{RegisterUnit: unit}})
+func (s *Session) Register(unit *pluginv1beta1.RegisterUnit) error {
+	return s.Send(&pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_RegisterUnit{RegisterUnit: unit}})
 }
 
 // Outdate says that from now on no action holds that was decided from what this device showed so far. The
@@ -266,12 +266,12 @@ func (s *Session) Taken(byAPerson bool, deviceNumbers ...uint64) {
 
 // HaltDone says that every action of the devices has stopped, except for those that are not confirmed
 // to have. A reason is cut to 200 bytes. The core stops a plugin that names an action it was not given.
-func (s *Session) HaltDone(epoch uint64, unconfirmed ...*corev1alpha1.UnconfirmedStop) error {
-	done := &pluginv1alpha1.HaltDone{Epoch: epoch, MoreUnconfirmed: len(unconfirmed) > mostUnconfirmed}
+func (s *Session) HaltDone(epoch uint64, unconfirmed ...*corev1beta1.UnconfirmedStop) error {
+	done := &pluginv1beta1.HaltDone{Epoch: epoch, MoreUnconfirmed: len(unconfirmed) > mostUnconfirmed}
 	for _, stop := range unconfirmed[:min(len(unconfirmed), mostUnconfirmed)] {
-		done.Unconfirmed = append(done.Unconfirmed, &corev1alpha1.UnconfirmedStop{RepeatKey: stop.GetRepeatKey(), Reason: cut(stop.GetReason(), mostReason)})
+		done.Unconfirmed = append(done.Unconfirmed, &corev1beta1.UnconfirmedStop{RepeatKey: stop.GetRepeatKey(), Reason: cut(stop.GetReason(), mostReason)})
 	}
-	return s.onHaltSocket(&pluginv1alpha1.HaltToCore{Message: &pluginv1alpha1.HaltToCore_HaltDone{HaltDone: done}})
+	return s.onHaltSocket(&pluginv1beta1.HaltToCore{Message: &pluginv1beta1.HaltToCore_HaltDone{HaltDone: done}})
 }
 
 // cut returns at most the first most bytes of text, and no half of a character.
@@ -287,10 +287,10 @@ func cut(text string, most int) string {
 
 // RequestHalt halts the body, where the spec lets this plugin.
 func (s *Session) RequestHalt(reason string) error {
-	return s.onHaltSocket(&pluginv1alpha1.HaltToCore{Message: &pluginv1alpha1.HaltToCore_RequestHalt{RequestHalt: &pluginv1alpha1.RequestHalt{Reason: reason}}})
+	return s.onHaltSocket(&pluginv1beta1.HaltToCore{Message: &pluginv1beta1.HaltToCore_RequestHalt{RequestHalt: &pluginv1beta1.RequestHalt{Reason: reason}}})
 }
 
-func (s *Session) onHaltSocket(message *pluginv1alpha1.HaltToCore) error {
+func (s *Session) onHaltSocket(message *pluginv1beta1.HaltToCore) error {
 	s.sendHalt.Lock()
 	defer s.sendHalt.Unlock()
 	return writeWithin(s.halt, message, s.lostAfter())
@@ -359,7 +359,7 @@ func (s *Session) step(ctx context.Context) (*Event, error) {
 	}
 }
 
-func (s *Session) onHalt(message *pluginv1alpha1.HaltToPlugin) *Event {
+func (s *Session) onHalt(message *pluginv1beta1.HaltToPlugin) *Event {
 	s.noteSaid()
 	if halt := message.GetHalt(); halt != nil {
 		s.readyAfter(s.receiver.Halt(halt.GetEpoch()), &Event{Halt: halt})
@@ -405,7 +405,7 @@ func (s *Session) noteSaid() {
 }
 
 // onMessage looks at a message for whose answer room is kept.
-func (s *Session) onMessage(message *pluginv1alpha1.CoreToPlugin) (*Event, error) {
+func (s *Session) onMessage(message *pluginv1beta1.CoreToPlugin) (*Event, error) {
 	event, answer, err := s.look(message)
 	if answer == nil {
 		<-s.outbox.room
@@ -415,50 +415,50 @@ func (s *Session) onMessage(message *pluginv1alpha1.CoreToPlugin) (*Event, error
 	return nil, nil
 }
 
-func (s *Session) look(message *pluginv1alpha1.CoreToPlugin) (*Event, *pluginv1alpha1.PluginToCore, error) {
+func (s *Session) look(message *pluginv1beta1.CoreToPlugin) (*Event, *pluginv1beta1.PluginToCore, error) {
 	switch m := message.GetMessage().(type) {
 	case nil:
 		return nil, nil, nil
-	case *pluginv1alpha1.CoreToPlugin_Ping:
+	case *pluginv1beta1.CoreToPlugin_Ping:
 		s.hearClock(m.Ping.GetNowNs())
 		s.lastPing = time.Now()
-		return nil, &pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_Pong{Pong: &pluginv1alpha1.Pong{Number: m.Ping.GetNumber()}}}, nil
-	case *pluginv1alpha1.CoreToPlugin_Act:
+		return nil, &pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_Pong{Pong: &pluginv1beta1.Pong{Number: m.Ping.GetNumber()}}}, nil
+	case *pluginv1beta1.CoreToPlugin_Act:
 		s.noteSaid()
 		action, report := s.receiver.Check(m.Act, s.NowNs())
 		if report != nil {
-			return nil, &pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_ActionReport{ActionReport: report}}, nil
+			return nil, &pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_ActionReport{ActionReport: report}}, nil
 		}
 		return &Event{Action: action}, nil, nil
-	case *pluginv1alpha1.CoreToPlugin_TakePiece:
+	case *pluginv1beta1.CoreToPlugin_TakePiece:
 		s.noteSaid()
 		piece, cut := s.receiver.CheckPiece(m.TakePiece)
 		if piece == nil && cut == nil {
 			return nil, nil, nil
 		}
 		return &Event{Piece: piece, Cut: cut}, nil, nil
-	case *pluginv1alpha1.CoreToPlugin_CancelSending:
+	case *pluginv1beta1.CoreToPlugin_CancelSending:
 		// The connection stops the output as it stops any action.
 		s.receiver.Cancelled(m.CancelSending.GetRepeatKey(), m.CancelSending.GetSending())
-	case *pluginv1alpha1.CoreToPlugin_ForgetActions:
+	case *pluginv1beta1.CoreToPlugin_ForgetActions:
 		s.receiver.Forget(m.ForgetActions.GetRepeatKeys()...)
-	case *pluginv1alpha1.CoreToPlugin_EraseActions:
+	case *pluginv1beta1.CoreToPlugin_EraseActions:
 		s.noteSaid()
 		s.readyAfter(s.receiver.Erase(m.EraseActions.GetKeyPrefix()), &Event{Message: message})
 		return nil, nil, nil
-	case *pluginv1alpha1.CoreToPlugin_UnitRegistered:
+	case *pluginv1beta1.CoreToPlugin_UnitRegistered:
 		if err := s.onRegistered(m.UnitRegistered); err != nil {
 			return nil, nil, err
 		}
-	case *pluginv1alpha1.CoreToPlugin_UnitRefused:
+	case *pluginv1beta1.CoreToPlugin_UnitRefused:
 		s.outbox.answered(m.UnitRefused.GetUnit())
-	case *pluginv1alpha1.CoreToPlugin_UnitTakenOut:
+	case *pluginv1beta1.CoreToPlugin_UnitTakenOut:
 		s.receiver.Remove(s.outbox.setNumbers(m.UnitTakenOut.GetUnit(), nil)...)
 	}
 	return &Event{Message: message}, nil, nil
 }
 
-func (s *Session) onRegistered(registered *pluginv1alpha1.UnitRegistered) error {
+func (s *Session) onRegistered(registered *pluginv1beta1.UnitRegistered) error {
 	unit, numbers := registered.GetUnit(), registered.GetDeviceNumbers()
 	offer := s.outbox.answered(unit)
 	if offer == nil {

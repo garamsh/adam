@@ -7,18 +7,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use adam_contract::command::v1alpha1::Start;
-use adam_contract::core::v1alpha1::{
-    ActionContent, End, EndReason, Outcome, Piece, Slot, StreamEvent, UnconfirmedStop,
-};
+use adam_contract::command::v1beta1::Start;
+use adam_contract::core::v1beta1::{ActionContent, End, EndReason, Outcome, Piece, StreamEvent, UnconfirmedStop};
+use adam_contract::pool::v1alpha1::Slot;
 use adam_contract::kind::Package;
-use adam_contract::plugin::v1alpha1::{
-    Act, ActionReport, CancelSending, CoreToPlugin, CutOff, DeviceOffer, Envelope, Halt,
-    HaltToCore, HaltToPlugin, Hello, Ping, PluginToCore, PoolClosed, PoolOpened, Reached,
-    RegisterUnit, Release, Role, StreamPiece, TakePiece, UnitRefused, UnitRegistered, UnitTakenOut,
-    Welcome, WithdrawUnit, action_report::Report, core_to_plugin, halt_to_core, halt_to_plugin,
-    plugin_to_core,
-};
+use adam_contract::plugin::v1beta1::{Act, ActionReport, CancelSending, CoreToPlugin, CutOff, DeviceOffer, Envelope, Halt, HaltToCore, HaltToPlugin, Hello, Ping, PluginToCore, Reached, RegisterUnit, Release, Role, StreamPiece, TakePiece, UnitRefused, UnitRegistered, UnitTakenOut, Welcome, WithdrawUnit, action_report::Report, core_to_plugin, halt_to_core, halt_to_plugin, plugin_to_core};
+use adam_contract::pool::v1alpha1::{PoolClosed, PoolOpened};
 use adam_contract::pointer::v1alpha1::{Click, Position};
 use adam_sdk::channel::{ChannelError, Receiver, Sender, channel};
 use adam_sdk::frame::{FrameError, MAX_FRAME};
@@ -144,7 +138,7 @@ async fn offer(core: &mut Core, session: &Session, names: &[&str]) -> Result<(),
         kind: session.kind(if name.ends_with(".arm") {
             "acme.example/arm/v1alpha1"
         } else {
-            "adam.garam.sh/command/v1alpha1"
+            "adam.garam.sh/command/v1beta1"
         }),
         ..DeviceOffer::default()
     };

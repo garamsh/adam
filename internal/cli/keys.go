@@ -10,21 +10,21 @@ import (
 	"slices"
 	"strings"
 
-	bodyv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1alpha1"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
+	bodyv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1beta1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
 )
 
 // maxKey is far above any key or secret, and keeps a wrong file out of memory.
 const maxKey = 1 << 20
 
 // keyNames are the names of the keys and secrets a spec names, sorted.
-func keyNames(spec *bodyv1alpha1.Spec) []string {
+func keyNames(spec *bodyv1beta1.Spec) []string {
 	var names []string
 	for _, plugin := range spec.GetPlugins() {
 		if key := plugin.GetBrain().GetKey(); key != "" {
 			names = append(names, key)
 		}
-		for _, box := range []*corev1alpha1.Box{plugin.GetBox(), plugin.GetConnection().GetCommandBox()} {
+		for _, box := range []*corev1beta1.Box{plugin.GetBox(), plugin.GetConnection().GetCommandBox()} {
 			for _, secret := range box.GetSecrets() {
 				names = append(names, secret.GetName())
 			}
@@ -40,7 +40,7 @@ func keyNames(spec *bodyv1alpha1.Spec) []string {
 //
 // No error repeats a text that was given, other than a name the spec has: a person may have given a
 // value where a name or a file belongs.
-func readKeys(spec *bodyv1alpha1.Spec, given []string) (map[string][]byte, error) {
+func readKeys(spec *bodyv1beta1.Spec, given []string) (map[string][]byte, error) {
 	names := keyNames(spec)
 	files := map[string]string{}
 	for _, one := range given {

@@ -9,20 +9,20 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/garamsh/adam/internal/tools"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 )
 
 const placeholder = "placeholder-0123456789"
 
-func startInfo(t *testing.T, settings map[string]any) *pluginv1alpha1.StartInfo {
+func startInfo(t *testing.T, settings map[string]any) *pluginv1beta1.StartInfo {
 	t.Helper()
 	s, err := structpb.NewStruct(settings)
 	require.NoError(t, err)
-	return &pluginv1alpha1.StartInfo{
+	return &pluginv1beta1.StartInfo{
 		Settings:  s,
-		Endpoints: []*pluginv1alpha1.Endpoint{{Name: "gateway", Path: "/run/gateway.sock"}},
-		Secrets:   []*corev1alpha1.Secret{{Name: "server", Hosts: []string{"tools.example.com:443"}, Placeholder: placeholder}},
+		Endpoints: []*pluginv1beta1.Endpoint{{Name: "gateway", Path: "/run/gateway.sock"}},
+		Secrets:   []*corev1beta1.Secret{{Name: "server", Hosts: []string{"tools.example.com:443"}, Placeholder: placeholder}},
 	}
 }
 

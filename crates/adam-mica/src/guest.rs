@@ -4,7 +4,7 @@
 
 use std::collections::VecDeque;
 
-use adam_contract::command::v1alpha1 as kind;
+use adam_contract::command::v1beta1 as kind;
 use bytes::Bytes;
 
 use crate::api::ApiError;
@@ -301,7 +301,7 @@ pub(crate) fn group(said: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use adam_contract::command::v1alpha1::start_end::How;
+    use adam_contract::command::v1beta1::start_end::How;
 
     use super::*;
 

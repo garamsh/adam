@@ -12,8 +12,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use adam_contract::files::v1alpha1::write::From as Before;
-use adam_contract::files::v1alpha1::{EntryType, FailureReason, List, Read, Remove, Search, Write};
+use adam_contract::files::v1beta1::write::From as Before;
+use adam_contract::files::v1beta1::{EntryType, FailureReason, List, Read, Remove, Search, Write};
 use adam_mica::api::{Endpoint, Exec, NodeApi};
 use adam_mica::files::{Error as FileError, MAX_CONTENT_BYTES};
 use adam_mica::{Computer, ConnectError, Settings};

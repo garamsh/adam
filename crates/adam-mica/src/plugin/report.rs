@@ -1,8 +1,8 @@
 //! The ends and answers as the core reads them.
 
-use adam_contract::command::v1alpha1::{StartFailure, StartFailureReason};
-use adam_contract::core::v1alpha1::{End, EndReason, Outcome};
-use adam_contract::plugin::v1alpha1::action_report::Report;
+use adam_contract::command::v1beta1::{StartFailure, StartFailureReason};
+use adam_contract::core::v1beta1::{End, EndReason, Outcome};
+use adam_contract::plugin::v1beta1::action_report::Report;
 use adam_sdk::frame::MAX_FRAME;
 use prost::Message;
 

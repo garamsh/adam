@@ -17,10 +17,10 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use adam_contract::command::v1alpha1::{Output, Signal, Start, StartEnd};
-use adam_contract::core::v1alpha1::{ActionContent, End, EndReason, Outcome, Secret};
-use adam_contract::plugin::v1alpha1::action_report::Report;
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::command::v1beta1::{Output, Signal, Start, StartEnd};
+use adam_contract::core::v1beta1::{ActionContent, End, EndReason, Outcome, Secret};
+use adam_contract::plugin::v1beta1::action_report::Report;
+use adam_contract::plugin::v1beta1::{
     Act, AskOpen, CancelSending, CoreToPlugin, Envelope, EraseActions, FollowOutput, ForgetActions,
     Halt, HaltDone, HaltToCore, HaltToPlugin, OpenSending, Ping, PluginToCore, RegisterUnit,
     Release, UnitRegistered, UnitTakenOut, Welcome, core_to_plugin, halt_to_core, halt_to_plugin,
@@ -315,7 +315,7 @@ async fn core(node: &Node, token_file: &Path) -> Made<Core> {
         let kind = Some(Kind::StringValue(text.to_owned()));
         (name.to_owned(), Value { kind })
     });
-    let info = adam_contract::plugin::v1alpha1::StartInfo {
+    let info = adam_contract::plugin::v1beta1::StartInfo {
         plugin: "mica".into(),
         settings: Some(Struct {
             fields: fields.collect(),

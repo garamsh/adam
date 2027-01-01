@@ -3,9 +3,9 @@
 //! The microphone has to hear the samples in the file `sound` in the check's folder, once, in the format
 //! that it says, from a moment on that is not before the registration.
 
-use adam_contract::core::v1alpha1::{Device, EndReason, Outcome as Ended, StreamEvent};
+use adam_contract::core::v1beta1::{Device, EndReason, Outcome as Ended, StreamEvent};
 use adam_contract::microphone::v1alpha1::{Format, Sound, Values};
-use adam_contract::plugin::v1alpha1::{Halt, halt_to_plugin, plugin_to_core};
+use adam_contract::plugin::v1beta1::{Halt, halt_to_plugin, plugin_to_core};
 use prost::Message;
 
 use crate::suite::bench::{Bench, Played};

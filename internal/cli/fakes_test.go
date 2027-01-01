@@ -30,9 +30,9 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/garamsh/adam/internal/cli"
-	bodyv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1alpha1"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
-	textv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1alpha1"
+	bodyv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
+	textv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1beta1"
 )
 
 func TestMain(m *testing.M) {
@@ -190,7 +190,7 @@ type coreState struct {
 }
 
 type fakeCore struct {
-	bodyv1alpha1.UnimplementedBodyServiceServer
+	bodyv1beta1.UnimplementedBodyServiceServer
 
 	dir    string
 	mu     sync.Mutex
@@ -213,7 +213,7 @@ func runFakeCore(args []string) {
 	listener, err := net.Listen("unix", socket)
 	must(err)
 	server := grpc.NewServer()
-	bodyv1alpha1.RegisterBodyServiceServer(server, core)
+	bodyv1beta1.RegisterBodyServiceServer(server, core)
 	noteStart(folder, nil)
 	must(server.Serve(listener))
 }
@@ -226,7 +226,7 @@ func (c *fakeCore) save() {
 	must(os.Rename(path+".new", path))
 }
 
-func (c *fakeCore) add(source, kind string, event *bodyv1alpha1.Event) {
+func (c *fakeCore) add(source, kind string, event *bodyv1beta1.Event) {
 	event.Id = uint64(len(c.state.Events)) + 1
 	event.Source, event.Type, event.Time = source, kind, timestamppb.Now()
 	encoded, err := proto.Marshal(event)
@@ -234,8 +234,8 @@ func (c *fakeCore) add(source, kind string, event *bodyv1alpha1.Event) {
 	c.state.Events = append(c.state.Events, encoded)
 }
 
-func (c *fakeCore) Configure(_ context.Context, request *bodyv1alpha1.ConfigureRequest) (*bodyv1alpha1.ConfigureResponse, error) {
-	spec := &bodyv1alpha1.Spec{}
+func (c *fakeCore) Configure(_ context.Context, request *bodyv1beta1.ConfigureRequest) (*bodyv1beta1.ConfigureResponse, error) {
+	spec := &bodyv1beta1.Spec{}
 	must(proto.Unmarshal(request.GetSpec(), spec))
 	if spec.GetInternetLimited() {
 		return nil, status.Error(codes.InvalidArgument, "internet_limited: refused by the stand-in\x1b[2J")
@@ -255,7 +255,7 @@ func (c *fakeCore) Configure(_ context.Context, request *bodyv1alpha1.ConfigureR
 		c.state.Revision++
 		c.save()
 	}
-	return &bodyv1alpha1.ConfigureResponse{Revision: c.state.Revision}, nil
+	return &bodyv1beta1.ConfigureResponse{Revision: c.state.Revision}, nil
 }
 
 func launcherAnswers(dir string) bool {
@@ -272,58 +272,58 @@ func launcherAnswers(dir string) bool {
 	return err == nil
 }
 
-func (c *fakeCore) status() *bodyv1alpha1.Status {
-	return &bodyv1alpha1.Status{
+func (c *fakeCore) status() *bodyv1beta1.Status {
+	return &bodyv1beta1.Status{
 		Revision:  c.state.Revision,
 		Halt:      c.halt(),
 		LastEvent: uint64(len(c.state.Events)),
 	}
 }
 
-func (c *fakeCore) halt() *bodyv1alpha1.HaltState {
-	return &bodyv1alpha1.HaltState{Halted: c.state.Halted, By: "host", Number: c.state.Number, Reason: c.state.Reason}
+func (c *fakeCore) halt() *bodyv1beta1.HaltState {
+	return &bodyv1beta1.HaltState{Halted: c.state.Halted, By: "host", Number: c.state.Number, Reason: c.state.Reason}
 }
 
-func (c *fakeCore) GetStatus(context.Context, *bodyv1alpha1.GetStatusRequest) (*bodyv1alpha1.GetStatusResponse, error) {
+func (c *fakeCore) GetStatus(context.Context, *bodyv1beta1.GetStatusRequest) (*bodyv1beta1.GetStatusResponse, error) {
 	answers := launcherAnswers(c.dir)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	result := c.status()
 	result.LauncherAnswers = answers
-	return &bodyv1alpha1.GetStatusResponse{Status: result}, nil
+	return &bodyv1beta1.GetStatusResponse{Status: result}, nil
 }
 
-func (c *fakeCore) Say(_ context.Context, request *bodyv1alpha1.SayRequest) (*bodyv1alpha1.SayResponse, error) {
+func (c *fakeCore) Say(_ context.Context, request *bodyv1beta1.SayRequest) (*bodyv1beta1.SayResponse, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.state.Revision == 0 {
 		return nil, status.Error(codes.Unavailable, "the body is starting: it has no spec yet")
 	}
 	if input, taken := c.state.Inputs[request.GetKey()]; taken {
-		return &bodyv1alpha1.SayResponse{Input: input}, nil
+		return &bodyv1beta1.SayResponse{Input: input}, nil
 	}
 	input := uint64(len(c.state.Inputs)) + 1
 	c.state.Inputs[request.GetKey()] = input
-	c.add("core", "input", &bodyv1alpha1.Event{Data: &bodyv1alpha1.Event_Input{Input: &bodyv1alpha1.InputTaken{
+	c.add("core", "input", &bodyv1beta1.Event{Data: &bodyv1beta1.Event_Input{Input: &bodyv1beta1.InputTaken{
 		Brain: "llm",
-		Input: &pluginv1alpha1.Input{Number: input, What: &pluginv1alpha1.Input_Said{Said: &pluginv1alpha1.HostSaid{
+		Input: &pluginv1beta1.Input{Number: input, What: &pluginv1beta1.Input_Said{Said: &pluginv1beta1.HostSaid{
 			Source: request.GetSource(), Heard: request.GetHeard(),
 		}}},
 	}}})
-	c.add("llm", "said", &bodyv1alpha1.Event{Data: &bodyv1alpha1.Event_Said{Said: &bodyv1alpha1.Said{
-		Brain: "llm", Say: &textv1alpha1.Say{Text: "echo: " + request.GetHeard().GetText()},
+	c.add("llm", "said", &bodyv1beta1.Event{Data: &bodyv1beta1.Event_Said{Said: &bodyv1beta1.Said{
+		Brain: "llm", Say: &textv1beta1.Say{Text: "echo: " + request.GetHeard().GetText()},
 	}}})
 	c.save()
 	// The input is taken and the answer is lost on the way.
 	if os.Remove(filepath.Join(c.dir, "core", "lose-say")) == nil {
 		return nil, status.Error(codes.Unavailable, "the answer is lost")
 	}
-	return &bodyv1alpha1.SayResponse{Input: input}, nil
+	return &bodyv1beta1.SayResponse{Input: input}, nil
 }
 
 // Forget names the unit in the file core/left as one that is left. With the file core/slow it takes longer
 // than most calls may, and with core/lose-forget its answer is lost once.
-func (c *fakeCore) Forget(ctx context.Context, request *bodyv1alpha1.ForgetRequest) (*bodyv1alpha1.ForgetResponse, error) {
+func (c *fakeCore) Forget(ctx context.Context, request *bodyv1beta1.ForgetRequest) (*bodyv1beta1.ForgetResponse, error) {
 	if brain := request.GetBrain(); brain != "" && brain != "llm" {
 		return nil, status.Error(codes.NotFound, "the body has no such brain")
 	}
@@ -331,14 +331,14 @@ func (c *fakeCore) Forget(ctx context.Context, request *bodyv1alpha1.ForgetReque
 	if !slices.Contains(c.state.Forgets, request.GetKey()) {
 		c.state.Forgets = append(c.state.Forgets, request.GetKey())
 		for n := range c.state.Events {
-			event := &bodyv1alpha1.Event{}
+			event := &bodyv1beta1.Event{}
 			must(proto.Unmarshal(c.state.Events[n], event))
-			event.Type, event.Data = "erased", &bodyv1alpha1.Event_Erased{Erased: &bodyv1alpha1.Erased{}}
+			event.Type, event.Data = "erased", &bodyv1beta1.Event_Erased{Erased: &bodyv1beta1.Erased{}}
 			encoded, err := proto.Marshal(event)
 			must(err)
 			c.state.Events[n] = encoded
 		}
-		c.add("core", "forgotten", &bodyv1alpha1.Event{Data: &bodyv1alpha1.Event_Forgotten{Forgotten: &bodyv1alpha1.Forgotten{Brain: "llm"}}})
+		c.add("core", "forgotten", &bodyv1beta1.Event{Data: &bodyv1beta1.Event_Forgotten{Forgotten: &bodyv1beta1.Forgotten{Brain: "llm"}}})
 		c.save()
 	}
 	c.mu.Unlock()
@@ -352,25 +352,25 @@ func (c *fakeCore) Forget(ctx context.Context, request *bodyv1alpha1.ForgetReque
 		case <-time.After(5500 * time.Millisecond):
 		}
 	}
-	response := &bodyv1alpha1.ForgetResponse{}
+	response := &bodyv1beta1.ForgetResponse{}
 	if unit, err := os.ReadFile(filepath.Join(c.dir, "core", "left")); err == nil {
 		response.UnitsLeft = []string{string(unit)}
 	}
 	return response, nil
 }
 
-func (c *fakeCore) Halt(_ context.Context, request *bodyv1alpha1.HaltRequest) (*bodyv1alpha1.HaltResponse, error) {
+func (c *fakeCore) Halt(_ context.Context, request *bodyv1beta1.HaltRequest) (*bodyv1beta1.HaltResponse, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.state.Halted = true
 	c.state.Number++
 	c.state.Reason = request.GetReason()
-	c.add("core", "halt", &bodyv1alpha1.Event{Data: &bodyv1alpha1.Event_Halt{Halt: c.halt()}})
+	c.add("core", "halt", &bodyv1beta1.Event{Data: &bodyv1beta1.Event_Halt{Halt: c.halt()}})
 	c.save()
-	return &bodyv1alpha1.HaltResponse{Number: c.state.Number}, nil
+	return &bodyv1beta1.HaltResponse{Number: c.state.Number}, nil
 }
 
-func (c *fakeCore) Resume(_ context.Context, request *bodyv1alpha1.ResumeRequest) (*bodyv1alpha1.ResumeResponse, error) {
+func (c *fakeCore) Resume(_ context.Context, request *bodyv1beta1.ResumeRequest) (*bodyv1beta1.ResumeResponse, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	switch number := request.GetNumber(); {
@@ -386,12 +386,12 @@ func (c *fakeCore) Resume(_ context.Context, request *bodyv1alpha1.ResumeRequest
 		c.state.Number++
 	}
 	c.save()
-	return &bodyv1alpha1.ResumeResponse{Halt: c.halt()}, nil
+	return &bodyv1beta1.ResumeResponse{Halt: c.halt()}, nil
 }
 
 // ReadEvents answers a cursor below the number in the file core/expired with `expired`. With the
 // file core/twice it sends every event twice.
-func (c *fakeCore) ReadEvents(request *bodyv1alpha1.ReadEventsRequest, stream grpc.ServerStreamingServer[bodyv1alpha1.ReadEventsResponse]) error {
+func (c *fakeCore) ReadEvents(request *bodyv1beta1.ReadEventsRequest, stream grpc.ServerStreamingServer[bodyv1beta1.ReadEventsResponse]) error {
 	after := request.GetAfter()
 	if text, err := os.ReadFile(filepath.Join(c.dir, "core", "expired")); err == nil {
 		kept, err := strconv.ParseUint(string(text), 10, 64)
@@ -401,8 +401,8 @@ func (c *fakeCore) ReadEvents(request *bodyv1alpha1.ReadEventsRequest, stream gr
 			now := c.status()
 			c.mu.Unlock()
 			after = kept
-			if err := stream.Send(&bodyv1alpha1.ReadEventsResponse{Message: &bodyv1alpha1.ReadEventsResponse_Expired{
-				Expired: &bodyv1alpha1.Expired{Status: now, After: kept},
+			if err := stream.Send(&bodyv1beta1.ReadEventsResponse{Message: &bodyv1beta1.ReadEventsResponse_Expired{
+				Expired: &bodyv1beta1.Expired{Status: now, After: kept},
 			}}); err != nil {
 				return err
 			}
@@ -417,11 +417,11 @@ func (c *fakeCore) ReadEvents(request *bodyv1alpha1.ReadEventsRequest, stream gr
 		events := c.state.Events
 		c.mu.Unlock()
 		for ; after < uint64(len(events)); after++ {
-			event := &bodyv1alpha1.Event{}
+			event := &bodyv1beta1.Event{}
 			must(proto.Unmarshal(events[after], event))
 			for range times {
-				if err := stream.Send(&bodyv1alpha1.ReadEventsResponse{
-					Message: &bodyv1alpha1.ReadEventsResponse_Event{Event: event},
+				if err := stream.Send(&bodyv1beta1.ReadEventsResponse{
+					Message: &bodyv1beta1.ReadEventsResponse_Event{Event: event},
 				}); err != nil {
 					return err
 				}
@@ -446,7 +446,7 @@ func configured(t *testing.T, body string) string {
 	if err := json.Unmarshal(saved, &state); err != nil {
 		t.Fatal(err)
 	}
-	spec := &bodyv1alpha1.Spec{}
+	spec := &bodyv1beta1.Spec{}
 	if err := proto.Unmarshal(state.Spec, spec); err != nil {
 		t.Fatal(err)
 	}

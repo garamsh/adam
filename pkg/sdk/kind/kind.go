@@ -16,8 +16,8 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
 
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	kindv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	kindv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1"
 	"github.com/garamsh/adam/proto/kindpkg"
 )
 
@@ -26,7 +26,7 @@ var ErrNotAPackage = errors.New("not the package of a kind")
 
 // Action is an action type and the message of its arguments.
 type Action struct {
-	Rule      *kindv1alpha1.ActionRule
+	Rule      *kindv1beta1.ActionRule
 	Arguments protoreflect.MessageDescriptor
 	// Piece is the message of a piece, where the action opens an output that flows, and nil elsewhere.
 	Piece protoreflect.MessageDescriptor
@@ -34,14 +34,14 @@ type Action struct {
 
 // Stream is a stream and the message of its pieces.
 type Stream struct {
-	Rule  *kindv1alpha1.StreamRule
+	Rule  *kindv1beta1.StreamRule
 	Piece protoreflect.MessageDescriptor
 }
 
 // Package is the package of one version of a kind.
 type Package struct {
 	// Version is what a registration states.
-	Version *corev1alpha1.KindVersion
+	Version *corev1beta1.KindVersion
 	// Values is the message a device's values are in. Nil where the kind has none.
 	Values protoreflect.MessageDescriptor
 	// Actions is by action type.
@@ -49,7 +49,7 @@ type Package struct {
 	// Streams is by name.
 	Streams map[string]Stream
 	// Fields holds the limits on fields, by the field's full name.
-	Fields map[protoreflect.FullName]*kindv1alpha1.FieldRule
+	Fields map[protoreflect.FullName]*kindv1beta1.FieldRule
 }
 
 // Parse reads a package.
@@ -63,18 +63,18 @@ func Parse(data []byte) (*Package, error) {
 		return nil, fmt.Errorf("%w: %v", ErrNotAPackage, err)
 	}
 	digest := sha256.Sum256(data)
-	p := &Package{Actions: map[string]Action{}, Streams: map[string]Stream{}, Fields: map[protoreflect.FullName]*kindv1alpha1.FieldRule{}}
+	p := &Package{Actions: map[string]Action{}, Streams: map[string]Stream{}, Fields: map[protoreflect.FullName]*kindv1beta1.FieldRule{}}
 
-	var rule *kindv1alpha1.KindRule
+	var rule *kindv1beta1.KindRule
 	var source string
 	for _, file := range set.GetFile() {
-		if !proto.HasExtension(file.GetOptions(), kindv1alpha1.E_Kind) {
+		if !proto.HasExtension(file.GetOptions(), kindv1beta1.E_Kind) {
 			continue
 		}
 		if rule != nil {
 			return nil, fmt.Errorf("%w: more than one file carries the option kind", ErrNotAPackage)
 		}
-		rule, _ = proto.GetExtension(file.GetOptions(), kindv1alpha1.E_Kind).(*kindv1alpha1.KindRule)
+		rule, _ = proto.GetExtension(file.GetOptions(), kindv1beta1.E_Kind).(*kindv1beta1.KindRule)
 		source = file.GetName()
 	}
 	if rule == nil {
@@ -86,7 +86,7 @@ func Parse(data []byte) (*Package, error) {
 	if parts := strings.Split(rule.GetName(), "/"); len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
 		return nil, fmt.Errorf("%w: %q is not <domain>/<kind>/<version>", ErrNotAPackage, rule.GetName())
 	}
-	p.Version = &corev1alpha1.KindVersion{Name: rule.GetName(), Minor: rule.GetMinor(), Digest: digest[:]}
+	p.Version = &corev1beta1.KindVersion{Name: rule.GetName(), Minor: rule.GetMinor(), Digest: digest[:]}
 	find := func(name string) (protoreflect.MessageDescriptor, error) {
 		if name == "" {
 			return nil, nil
@@ -120,7 +120,7 @@ func (p *Package) readMessages(messages protoreflect.MessageDescriptors, find fu
 		message := messages.Get(i)
 		for j := range message.Fields().Len() {
 			field := message.Fields().Get(j)
-			if rule, ok := proto.GetExtension(field.Options(), kindv1alpha1.E_Field).(*kindv1alpha1.FieldRule); ok && rule != nil {
+			if rule, ok := proto.GetExtension(field.Options(), kindv1beta1.E_Field).(*kindv1beta1.FieldRule); ok && rule != nil {
 				if err := checkKnown(string(field.FullName()), rule); err != nil {
 					return err
 				}
@@ -130,7 +130,7 @@ func (p *Package) readMessages(messages protoreflect.MessageDescriptors, find fu
 				p.Fields[field.FullName()] = rule
 			}
 		}
-		if rule, ok := proto.GetExtension(message.Options(), kindv1alpha1.E_Action).(*kindv1alpha1.ActionRule); ok && rule != nil {
+		if rule, ok := proto.GetExtension(message.Options(), kindv1beta1.E_Action).(*kindv1beta1.ActionRule); ok && rule != nil {
 			if err := checkKnown(string(message.FullName()), rule); err != nil {
 				return err
 			}
@@ -154,11 +154,11 @@ func (p *Package) readMessages(messages protoreflect.MessageDescriptors, find fu
 			}
 			p.Actions[rule.GetType()] = Action{Rule: rule, Arguments: message, Piece: piece}
 		}
-		if rule, ok := proto.GetExtension(message.Options(), kindv1alpha1.E_Stream).(*kindv1alpha1.StreamRule); ok && rule != nil {
+		if rule, ok := proto.GetExtension(message.Options(), kindv1beta1.E_Stream).(*kindv1beta1.StreamRule); ok && rule != nil {
 			if err := checkKnown(string(message.FullName()), rule); err != nil {
 				return err
 			}
-			if rule.GetName() == "" || rule.GetDelivery() == kindv1alpha1.DeliveryClass_DELIVERY_CLASS_UNSPECIFIED {
+			if rule.GetName() == "" || rule.GetDelivery() == kindv1beta1.DeliveryClass_DELIVERY_CLASS_UNSPECIFIED {
 				return fmt.Errorf("%w: %s has a stream without a name or a class", ErrNotAPackage, message.FullName())
 			}
 			if _, twice := p.Streams[rule.GetName()]; twice {
@@ -222,7 +222,7 @@ const exactInAFloat = 1 << 53
 
 // checkRule refuses a limit that the receiver's check has no meaning for, so that no kind relies on
 // one that nobody holds.
-func checkRule(field protoreflect.FieldDescriptor, rule *kindv1alpha1.FieldRule) error {
+func checkRule(field protoreflect.FieldDescriptor, rule *kindv1beta1.FieldRule) error {
 	number, float, text := false, false, false
 	switch field.Kind() {
 	case protoreflect.StringKind, protoreflect.BytesKind:

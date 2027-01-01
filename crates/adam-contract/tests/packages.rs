@@ -3,9 +3,9 @@
 use std::error::Error;
 
 use adam_contract::DESCRIPTORS;
-use adam_contract::body::v1alpha1::{Connection, Grant, Grants, Plugin, Spec, plugin};
+use adam_contract::body::v1beta1::{Connection, Grant, Grants, Plugin, Spec, plugin};
 use adam_contract::kind::{Lasting, Package, PackageError};
-use adam_contract::plugin::v1alpha1::Reach;
+use adam_contract::plugin::v1beta1::Reach;
 use adam_contract::unknown::unknown_parts;
 use prost::Message;
 use prost_reflect::DescriptorPool;
@@ -29,7 +29,7 @@ fn compile(files: &[&str]) -> Result<Vec<u8>, protox::Error> {
 
 #[test]
 fn a_command_needs_an_intent_and_its_end_can_be_looked_up() {
-    let package = common("adam.garam.sh/command/v1alpha1").unwrap();
+    let package = common("adam.garam.sh/command/v1beta1").unwrap();
     let start = &package.actions["start"];
     assert!(start.needs_intent());
     assert!(start.rule.end_can_be_looked_up);
@@ -39,7 +39,7 @@ fn a_command_needs_an_intent_and_its_end_can_be_looked_up() {
 
 #[test]
 fn a_read_needs_no_intent_and_a_write_does_though_it_is_safe_to_repeat() {
-    let package = common("adam.garam.sh/files/v1alpha1").unwrap();
+    let package = common("adam.garam.sh/files/v1beta1").unwrap();
     assert!(!package.actions["read"].needs_intent());
     let write = &package.actions["write"];
     assert!(write.rule.safe_to_repeat);
@@ -61,12 +61,12 @@ fn a_kind_from_outside_is_read_without_knowing_it() {
 
 #[test]
 fn a_set_without_a_kind_or_with_two_is_refused() {
-    let none = Package::parse(&compile(&["adam/kind/v1alpha1/kind.proto"]).unwrap());
+    let none = Package::parse(&compile(&["adam/kind/v1beta1/kind.proto"]).unwrap());
     assert!(matches!(none, Err(PackageError::KindFiles(0))));
     let two = Package::parse(
         &compile(&[
             "acme/arm/v1alpha1/arm.proto",
-            "adam/text/v1alpha1/text.proto",
+            "adam/text/v1beta1/text.proto",
         ])
         .unwrap(),
     );
@@ -78,7 +78,7 @@ fn with_rule(
     declaration: &str,
     rule: &str,
 ) -> Result<Result<Package, PackageError>, Box<dyn Error>> {
-    let field = format!("{declaration} = 1 [(adam.kind.v1alpha1.field) = {{{rule}}}];");
+    let field = format!("{declaration} = 1 [(adam.kind.v1beta1.field) = {{{rule}}}];");
     with_action(r#"type: "go""#, &field)
 }
 
@@ -102,7 +102,7 @@ fn with_rules(
 ) -> Result<Result<Package, PackageError>, Box<dyn Error>> {
     let kind = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../proto/adam/kind/v1alpha1/kind.proto"
+        "/../../proto/adam/kind/v1beta1/kind.proto"
     ))?;
     let limits = "  uint64 min_bytes = 7;";
     assert!(kind.contains(limits));
@@ -133,18 +133,18 @@ fn with_rules(
     let source = format!(
         r#"syntax = "proto3";
         package acme.one.v1alpha1;
-        import "adam/kind/v1alpha1/kind.proto";
-        option (adam.kind.v1alpha1.kind) = {{name: "acme.example/one/v1alpha1" {kind_rule}}};
+        import "adam/kind/v1beta1/kind.proto";
+        option (adam.kind.v1beta1.kind) = {{name: "acme.example/one/v1alpha1" {kind_rule}}};
         enum Colour {{ COLOUR_UNSPECIFIED = 0; }}
         message Inner {{}}
         message Go {{
-          option (adam.kind.v1alpha1.action) = {{{rule}}};
+          option (adam.kind.v1beta1.action) = {{{rule}}};
           {fields}
         }}
-        message Seen {{ option (adam.kind.v1alpha1.stream) = {{{stream}}}; }}"#
+        message Seen {{ option (adam.kind.v1beta1.stream) = {{{stream}}}; }}"#
     );
     let files = [
-        ("adam/kind/v1alpha1/kind.proto", kind),
+        ("adam/kind/v1beta1/kind.proto", kind),
         ("one.proto", source),
     ];
     let mut resolver = protox::file::ChainFileResolver::new();
@@ -292,7 +292,7 @@ fn an_action_that_takes_pieces_says_what_they_hold_and_what_is_counted() {
 #[test]
 fn an_unknown_field_deep_in_a_spec_is_found() {
     let pool = DescriptorPool::decode(DESCRIPTORS).unwrap();
-    let descriptor = pool.get_message_by_name("adam.body.v1alpha1.Spec").unwrap();
+    let descriptor = pool.get_message_by_name("adam.body.v1beta1.Spec").unwrap();
     let plugin = Plugin {
         name: "brain".to_owned(),
         ..Plugin::default()
@@ -340,7 +340,7 @@ fn an_unknown_value_of_an_enum_is_found() {
         }
         .encode_to_vec()
     };
-    let name = "adam.body.v1alpha1.Spec";
+    let name = "adam.body.v1beta1.Spec";
     assert!(find(name, spec(Reach::ThisMachine.into())).is_empty());
     assert_eq!(find(name, spec(9)), vec!["plugins[0].connection.reach=9"]);
 
@@ -351,7 +351,7 @@ fn an_unknown_value_of_an_enum_is_found() {
         }],
     };
     assert_eq!(
-        find("adam.body.v1alpha1.Grants", grants.encode_to_vec()),
+        find("adam.body.v1beta1.Grants", grants.encode_to_vec()),
         vec!["grants[0].rights[1]=77"]
     );
 }

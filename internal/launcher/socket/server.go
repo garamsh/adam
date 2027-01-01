@@ -1,4 +1,4 @@
-// Package socket serves the launcher's contract, adam.launcher.v1alpha1, over Unix sockets.
+// Package socket serves the launcher's contract, adam.launcher.v1beta1, over Unix sockets.
 package socket
 
 import (
@@ -15,7 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/garamsh/adam/internal/launcher"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/descriptor"
 )
 
@@ -139,22 +139,22 @@ func (s *Server) accept(listener *net.UnixListener, at **peer, serve func(*peer)
 }
 
 // PluginEnded tells the core. Without one it is lost, and the core asks what runs when it comes.
-func (s *Server) PluginEnded(ended *launcherv1alpha1.PluginEnded) {
+func (s *Server) PluginEnded(ended *launcherv1beta1.PluginEnded) {
 	s.mu.Lock()
 	p := s.atCore
 	s.mu.Unlock()
 	if p != nil {
-		p.tell(&launcherv1alpha1.LauncherToCore{Message: &launcherv1alpha1.LauncherToCore_PluginEnded{PluginEnded: ended}})
+		p.tell(&launcherv1beta1.LauncherToCore{Message: &launcherv1beta1.LauncherToCore_PluginEnded{PluginEnded: ended}})
 	}
 }
 
 // BoxChanged tells the connection that may open boxes. Without one it asks for all when it comes.
-func (s *Server) BoxChanged(state *launcherv1alpha1.BoxState) {
+func (s *Server) BoxChanged(state *launcherv1beta1.BoxState) {
 	s.mu.Lock()
 	p := s.atBoxes
 	s.mu.Unlock()
 	if p != nil {
-		p.tell(&launcherv1alpha1.LauncherToSandbox{Message: &launcherv1alpha1.LauncherToSandbox_BoxState{BoxState: state}})
+		p.tell(&launcherv1beta1.LauncherToSandbox{Message: &launcherv1beta1.LauncherToSandbox_BoxState{BoxState: state}})
 	}
 }
 

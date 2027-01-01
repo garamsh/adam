@@ -2,7 +2,7 @@
 
 use std::io;
 
-use adam_contract::core::v1alpha1::{Device, EndReason, Outcome as Ended};
+use adam_contract::core::v1beta1::{Device, EndReason, Outcome as Ended};
 use adam_contract::pointer::v1alpha1::{
     Applied, Click, Move, Press, Rect, Release, Scroll, State, Values,
 };

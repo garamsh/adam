@@ -19,16 +19,16 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
-use adam_contract::command::v1alpha1::{Start, StartEnd, start_end::How};
-use adam_contract::core::v1alpha1::{ActionContent, BrainActivity, Device, End, ModelUse, Outcome};
-use adam_contract::files::v1alpha1::{Read, ReadEnd, Write, write::From};
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::command::v1beta1::{Start, StartEnd, start_end::How};
+use adam_contract::core::v1beta1::{ActionContent, BrainActivity, Device, End, ModelUse, Outcome};
+use adam_contract::files::v1beta1::{Read, ReadEnd, Write, write::From};
+use adam_contract::plugin::v1beta1::{
     AskAction, BrainReport, CancelAction, Input, LateAnswer, ModelUseReport, Refusal, SendAction,
     StartInfo, StatePart, StateRefusal, StateWrite, action_state, core_to_plugin, input,
     late_answer, plugin_to_core, state_refused, state_stored, state_write,
 };
 use adam_contract::pointer::v1alpha1::{Click, Position};
-use adam_contract::text::v1alpha1::{Cause, Purpose, Say};
+use adam_contract::text::v1beta1::{Cause, Purpose, Say};
 use adam_contract::tools::v1alpha1::{Call, CallEnd, part::What};
 use adam_sdk::session::{Event, Outbox, Session, SessionError};
 use adam_sdk::start::Key;

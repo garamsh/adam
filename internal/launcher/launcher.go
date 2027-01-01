@@ -8,8 +8,8 @@ import (
 	"regexp"
 
 	"github.com/garamsh/adam/internal/launcher/box"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
 )
 
 // Errors a caller tells apart.
@@ -50,9 +50,9 @@ const (
 // Events is told what happens by itself. Its methods do not block for long.
 type Events interface {
 	// PluginEnded is called once none of a plugin's processes is left.
-	PluginEnded(*launcherv1alpha1.PluginEnded)
+	PluginEnded(*launcherv1beta1.PluginEnded)
 	// BoxChanged is called when a command starts and when it ends.
-	BoxChanged(*launcherv1alpha1.BoxState)
+	BoxChanged(*launcherv1beta1.BoxState)
 }
 
 // Where a box finds what the launcher puts there.
@@ -110,21 +110,21 @@ func IsPluginName(name string) bool {
 }
 
 // processEnd translates the end of a program.
-func processEnd(state box.State) *corev1alpha1.ProcessEnd {
+func processEnd(state box.State) *corev1beta1.ProcessEnd {
 	if state.Phase == box.Ended {
 		switch state.End.How {
 		case box.Exited:
-			return &corev1alpha1.ProcessEnd{How: &corev1alpha1.ProcessEnd_ExitStatus{ExitStatus: state.End.Code}}
+			return &corev1beta1.ProcessEnd{How: &corev1beta1.ProcessEnd_ExitStatus{ExitStatus: state.End.Code}}
 		case box.Signalled:
-			return &corev1alpha1.ProcessEnd{How: &corev1alpha1.ProcessEnd_Signal{Signal: state.End.Code}}
+			return &corev1beta1.ProcessEnd{How: &corev1beta1.ProcessEnd_Signal{Signal: state.End.Code}}
 		case box.Lost:
 		}
 	}
 	return lost()
 }
 
-func lost() *corev1alpha1.ProcessEnd {
-	return &corev1alpha1.ProcessEnd{How: &corev1alpha1.ProcessEnd_Lost{Lost: &corev1alpha1.Lost{}}}
+func lost() *corev1beta1.ProcessEnd {
+	return &corev1beta1.ProcessEnd{How: &corev1beta1.ProcessEnd_Lost{Lost: &corev1beta1.Lost{}}}
 }
 
 // unsaid is a panic for a value that the switch above it should have known.

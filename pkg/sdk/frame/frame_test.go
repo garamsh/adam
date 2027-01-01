@@ -9,17 +9,17 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/frame"
 )
 
 func TestRead_PutsAMessageTogetherHoweverItsBytesAreCut(t *testing.T) {
 	var b bytes.Buffer
-	require.NoError(t, frame.Write(&b, &pluginv1alpha1.Ping{Number: 7, NowNs: 1 << 60}))
-	require.NoError(t, frame.Write(&b, &pluginv1alpha1.Ping{}))
+	require.NoError(t, frame.Write(&b, &pluginv1beta1.Ping{Number: 7, NowNs: 1 << 60}))
+	require.NoError(t, frame.Write(&b, &pluginv1beta1.Ping{}))
 
 	r := iotest.OneByteReader(&b)
-	got := &pluginv1alpha1.Ping{}
+	got := &pluginv1beta1.Ping{}
 	require.NoError(t, frame.Read(r, got))
 	assert.Equal(t, uint64(7), got.GetNumber())
 	assert.Equal(t, int64(1)<<60, got.GetNowNs())
@@ -30,11 +30,11 @@ func TestRead_PutsAMessageTogetherHoweverItsBytesAreCut(t *testing.T) {
 
 func TestReadAtMost_ReadsNothingOfAMessageOverItsLimit(t *testing.T) {
 	var b bytes.Buffer
-	require.NoError(t, frame.Write(&b, &pluginv1alpha1.Ping{Number: 7}))
+	require.NoError(t, frame.Write(&b, &pluginv1beta1.Ping{Number: 7}))
 	size := uint32(b.Len() - 4)
 	whole := b.Bytes()
 
-	got := &pluginv1alpha1.Ping{}
+	got := &pluginv1beta1.Ping{}
 	require.NoError(t, frame.ReadAtMost(bytes.NewReader(whole), got, size))
 	assert.Equal(t, uint64(7), got.GetNumber())
 	left := bytes.NewReader(whole)
@@ -54,7 +54,7 @@ func TestRead_RefusesWhatIsNotAWholeFrame(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.ErrorIs(t, frame.Read(bytes.NewReader(tt.data), &pluginv1alpha1.Ping{}), tt.want)
+			assert.ErrorIs(t, frame.Read(bytes.NewReader(tt.data), &pluginv1beta1.Ping{}), tt.want)
 		})
 	}
 }

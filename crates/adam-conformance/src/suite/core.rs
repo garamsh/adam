@@ -5,24 +5,24 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use adam_contract::DESCRIPTORS;
-use adam_contract::body::v1alpha1::{
+use adam_contract::body::v1beta1::{
     BrainState, CancelRequest, KindPackage, ReadEventsRequest, SayRequest, event::Data,
     plugin::Role as SpecRole, read_events_response,
 };
-use adam_contract::core::v1alpha1::{
+use adam_contract::core::v1beta1::{
     Box as Contents, BrainActivity, Device, DeviceLimits, End, EndReason, Folder, Outcome as Ended,
     UnconfirmedStop,
 };
 use adam_contract::kind::Package;
-use adam_contract::launcher::v1alpha1::core_to_launcher::Request;
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::launcher::v1beta1::core_to_launcher::Request;
+use adam_contract::plugin::v1beta1::{
     ActionsForgotten, CancelAction, DeviceOffer, HaltDone, HaltToCore, Input, NotStarted,
     OutputPiece, Refusal, Role, Running, StatePart, StateRefusal, StateWrite, UnitRefusal, Unknown,
     action_report::Report, action_state::State, core_to_plugin::Message as FromCore, halt_to_core,
     halt_to_plugin, input, late_answer, open_answer::Answer, plugin_to_core::Message as ToCore,
     state_write,
 };
-use adam_contract::text::v1alpha1::{Cause, Heard, Purpose, Say};
+use adam_contract::text::v1beta1::{Cause, Heard, Purpose, Say};
 use prost::Message;
 use prost_reflect::{DescriptorPool, DynamicMessage, ExtensionDescriptor, ReflectMessage, Value};
 use tonic::Code;
@@ -268,11 +268,11 @@ async fn unknown_rule(subject: Subject) -> Outcome {
         ("stream", "StreamRule", &[0x10, 0xe8, 0x07]),
     ];
     for (option, rule, part) in refused {
-        let package = arm_with(&format!("adam.kind.v1alpha1.{option}"), part)?;
+        let package = arm_with(&format!("adam.kind.v1beta1.{option}"), part)?;
         is_invalid_for(place.configure(with(package)?, 0).await, &[rule, "1000"])?;
     }
     // The same way of changing it, with nothing added.
-    let same = arm_with("adam.kind.v1alpha1.action", &[])?;
+    let same = arm_with("adam.kind.v1beta1.action", &[])?;
     match place.configure(with(same)?, 0).await {
         Ok(_) => Ok(()),
         Err(status) => Err(Failure(format!(

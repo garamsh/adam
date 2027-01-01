@@ -20,9 +20,9 @@ import (
 
 	"github.com/garamsh/adam/internal/launcher/box"
 	"github.com/garamsh/adam/internal/launcher/cluster"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/frame"
 )
 
@@ -79,7 +79,7 @@ func TestRun_APluginStartsAsOnAPC(t *testing.T) {
 	t.Parallel()
 	p := newPod(t)
 	p.start()
-	say := func(change func(*launcherv1alpha1.StartPlugin), probe string) []string {
+	say := func(change func(*launcherv1beta1.StartPlugin), probe string) []string {
 		order := p.order(probe)
 		change(order)
 		plugin, err := p.run(order)
@@ -88,14 +88,14 @@ func TestRun_APluginStartsAsOnAPC(t *testing.T) {
 		p.nextEnd()
 		return lines
 	}
-	nothing := func(*launcherv1alpha1.StartPlugin) {}
+	nothing := func(*launcherv1beta1.StartPlugin) {}
 
 	environment := []string{
 		"HOME=/tmp", "LANG=C.UTF-8", "LOGNAME=agent", "PATH=/usr/local/bin:/usr/bin:/bin", "TMPDIR=/tmp", "USER=agent",
 	}
 	assert.Equal(t, environment, say(nothing, "environment"))
-	withCA := say(func(s *launcherv1alpha1.StartPlugin) {
-		s.Box.Secrets = []*corev1alpha1.Secret{{Name: "token", Hosts: s.GetBox().GetHosts(), Placeholder: "a-placeholder-of-some-length"}}
+	withCA := say(func(s *launcherv1beta1.StartPlugin) {
+		s.Box.Secrets = []*corev1beta1.Secret{{Name: "token", Hosts: s.GetBox().GetHosts(), Placeholder: "a-placeholder-of-some-length"}}
 	}, "environment")
 	assert.Contains(t, withCA, "SSL_CERT_FILE="+caPath)
 	assert.Len(t, withCA, len(environment)+5)
@@ -107,14 +107,14 @@ func TestRun_APluginStartsAsOnAPC(t *testing.T) {
 	}
 
 	assert.Equal(t, []string{" <nil>"}, say(nothing, "key"))
-	assert.Equal(t, []string{"the-key <nil>"}, say(func(s *launcherv1alpha1.StartPlugin) { s.Key = "model" }, "key"))
+	assert.Equal(t, []string{"the-key <nil>"}, say(func(s *launcherv1beta1.StartPlugin) { s.Key = "model" }, "key"))
 
-	info, err := proto.Marshal(&pluginv1alpha1.StartInfo{Plugin: "hands", Endpoints: []*pluginv1alpha1.Endpoint{
+	info, err := proto.Marshal(&pluginv1beta1.StartInfo{Plugin: "hands", Endpoints: []*pluginv1beta1.Endpoint{
 		{Name: "node", Path: "/run/adam/sockets/node"}, {Name: "gateway", Path: gatewayPath},
 	}})
 	require.NoError(t, err)
-	assert.Equal(t, []string{fmt.Sprintf("%q <nil>", info)}, say(func(s *launcherv1alpha1.StartPlugin) {
-		s.Info = &pluginv1alpha1.StartInfo{Plugin: "hands"}
+	assert.Equal(t, []string{fmt.Sprintf("%q <nil>", info)}, say(func(s *launcherv1beta1.StartPlugin) {
+		s.Info = &pluginv1beta1.StartInfo{Plugin: "hands"}
 	}, "info"))
 }
 
@@ -160,13 +160,13 @@ func TestRun_AStoppedPluginIsEndedWithItsChildren(t *testing.T) {
 	require.Equal(t, "ready", plugin.line())
 	require.Len(t, p.service.Plugins(), 1)
 
-	ended := p.service.EndPlugin(&launcherv1alpha1.EndPlugin{Plugin: "hands", Instance: order.GetInstance(), GraceMs: 300})
+	ended := p.service.EndPlugin(&launcherv1beta1.EndPlugin{Plugin: "hands", Instance: order.GetInstance(), GraceMs: 300})
 
 	assert.EqualValues(t, unix.SIGKILL, ended.GetEnd().GetSignal())
 	// The child held the socket too.
 	assert.Empty(t, plugin.rest())
 	assert.Empty(t, p.service.Plugins())
-	again := p.service.EndPlugin(&launcherv1alpha1.EndPlugin{Plugin: "hands", Instance: order.GetInstance()})
+	again := p.service.EndPlugin(&launcherv1beta1.EndPlugin{Plugin: "hands", Instance: order.GetInstance()})
 	assert.True(t, proto.Equal(ended, again), "the end is known afterwards")
 	assert.Empty(t, p.ended, "who asked gets no event too")
 }
@@ -247,7 +247,7 @@ func TestRun_NobodyTakesThePlaceOfTheWrapper(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	p.startLauncher()
 	require.Len(t, p.service.Plugins(), 1)
-	ended := p.service.EndPlugin(&launcherv1alpha1.EndPlugin{Plugin: "hands", Instance: order.GetInstance()})
+	ended := p.service.EndPlugin(&launcherv1beta1.EndPlugin{Plugin: "hands", Instance: order.GetInstance()})
 	assert.EqualValues(t, unix.SIGKILL, ended.GetEnd().GetSignal())
 	assert.Empty(t, plugin.rest(), "it was said to have ended, and did not")
 	plugin, err = p.run(p.order("wait"))
@@ -264,10 +264,10 @@ func TestNewService_AnswersNobodyWithTheTokenOfAnEarlierStart(t *testing.T) {
 		require.NoError(t, err)
 		defer conn.Close()
 		require.NoError(t, conn.SetReadDeadline(time.Now().Add(patience)))
-		require.NoError(t, frame.Write(conn, &launcherv1alpha1.WrapperToLauncher{Message: &launcherv1alpha1.WrapperToLauncher_Hello{
-			Hello: &launcherv1alpha1.WrapperHello{Plugin: "hands", Token: token},
+		require.NoError(t, frame.Write(conn, &launcherv1beta1.WrapperToLauncher{Message: &launcherv1beta1.WrapperToLauncher_Hello{
+			Hello: &launcherv1beta1.WrapperHello{Plugin: "hands", Token: token},
 		}}))
-		answer := &launcherv1alpha1.LauncherToWrapper{}
+		answer := &launcherv1beta1.LauncherToWrapper{}
 		return frame.Read(conn, answer) == nil && answer.GetWelcome() != nil
 	}
 	token := func() string {
@@ -337,13 +337,13 @@ func TestNewService_TakesLittleFromWhoDidNotSayTheToken(t *testing.T) {
 	conn := dial()
 	token, err := os.ReadFile(filepath.Join(folder, cluster.TokenName))
 	require.NoError(t, err)
-	require.NoError(t, frame.Write(conn, &launcherv1alpha1.WrapperToLauncher{Message: &launcherv1alpha1.WrapperToLauncher_Hello{
-		Hello: &launcherv1alpha1.WrapperHello{Plugin: "hands", Token: string(token)},
+	require.NoError(t, frame.Write(conn, &launcherv1beta1.WrapperToLauncher{Message: &launcherv1beta1.WrapperToLauncher_Hello{
+		Hello: &launcherv1beta1.WrapperHello{Plugin: "hands", Token: string(token)},
 	}}))
 	require.NoError(t, conn.SetReadDeadline(time.Now().Add(patience)))
-	require.NoError(t, frame.Read(conn, &launcherv1alpha1.LauncherToWrapper{}))
-	require.NoError(t, frame.Write(conn, &launcherv1alpha1.WrapperToLauncher{Message: &launcherv1alpha1.WrapperToLauncher_PluginNotStarted{
-		PluginNotStarted: &launcherv1alpha1.PluginNotStarted{Plugin: "hands", Instance: "none", Reason: strings.Repeat("x", 64<<10)},
+	require.NoError(t, frame.Read(conn, &launcherv1beta1.LauncherToWrapper{}))
+	require.NoError(t, frame.Write(conn, &launcherv1beta1.WrapperToLauncher{Message: &launcherv1beta1.WrapperToLauncher_PluginNotStarted{
+		PluginNotStarted: &launcherv1beta1.PluginNotStarted{Plugin: "hands", Instance: "none", Reason: strings.Repeat("x", 64<<10)},
 	}}))
 	assert.False(t, closes(conn, time.Second))
 }
@@ -478,7 +478,7 @@ func TestRun_WaitsInLineWhereOthersTakeTheLaunchersRoom(t *testing.T) {
 		require.NoError(t, err)
 		defer conn.Close()
 		require.NoError(t, conn.SetReadDeadline(time.Now().Add(200*time.Millisecond)))
-		m := &launcherv1alpha1.WrapperToLauncher{}
+		m := &launcherv1beta1.WrapperToLauncher{}
 		return frame.Read(conn, m) == nil && m.GetHello().GetPlugin() == "hands"
 	}, 4*time.Second, 10*time.Millisecond, "the wrapper is not in the line")
 }
@@ -542,44 +542,44 @@ func TestRun_IsNotForRoot(t *testing.T) {
 func TestRun_RefusesAContainerThatHoldsMoreThanTheSpecGives(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {
-		change func(*testing.T, *pod, *launcherv1alpha1.StartPlugin)
+		change func(*testing.T, *pod, *launcherv1beta1.StartPlugin)
 		want   string
 	}{
-		"a folder to read, mounted for writing": {func(_ *testing.T, p *pod, _ *launcherv1alpha1.StartPlugin) {
+		"a folder to read, mounted for writing": {func(_ *testing.T, p *pod, _ *launcherv1beta1.StartPlugin) {
 			p.options = []string{"--bind", filepath.Join(p.files, "read"), readPath}
 		}, readPath + " is to be read only"},
-		"a mount for writing in a folder to read": {func(t *testing.T, p *pod, _ *launcherv1alpha1.StartPlugin) {
+		"a mount for writing in a folder to read": {func(t *testing.T, p *pod, _ *launcherv1beta1.StartPlugin) {
 			require.NoError(t, os.Mkdir(filepath.Join(p.files, "read", "a part"), 0o700))
 			p.options = []string{"--bind", filepath.Join(p.files, "other"), readPath + "/a part"}
 		}, readPath + "/a part is to be read only"},
-		"the launcher's folder, mounted for writing": {func(_ *testing.T, p *pod, _ *launcherv1alpha1.StartPlugin) {
+		"the launcher's folder, mounted for writing": {func(_ *testing.T, p *pod, _ *launcherv1beta1.StartPlugin) {
 			p.options = []string{"--bind", filepath.Join(p.wrappers, "hands"), launcherAt}
 		}, launcherAt + " is to be read only"},
-		"a gateway without hosts": {func(_ *testing.T, _ *pod, s *launcherv1alpha1.StartPlugin) {
+		"a gateway without hosts": {func(_ *testing.T, _ *pod, s *launcherv1beta1.StartPlugin) {
 			s.Box.Hosts = nil
 		}, "names no host"},
-		"a socket that is not named": {func(_ *testing.T, _ *pod, s *launcherv1alpha1.StartPlugin) {
+		"a socket that is not named": {func(_ *testing.T, _ *pod, s *launcherv1beta1.StartPlugin) {
 			s.Box.Sockets = nil
 		}, "does not name the socket node"},
-		"a socket below, that is not named": {func(t *testing.T, p *pod, _ *launcherv1alpha1.StartPlugin) {
+		"a socket below, that is not named": {func(t *testing.T, p *pod, _ *launcherv1beta1.StartPlugin) {
 			require.NoError(t, os.Mkdir(filepath.Join(p.files, "sockets", "part"), 0o700))
 			listener, err := net.Listen("unix", filepath.Join(p.files, "sockets", "part", "node"))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = listener.Close() })
 		}, "does not name the socket part/node"},
-		"a folder that nobody named": {func(_ *testing.T, p *pod, _ *launcherv1alpha1.StartPlugin) {
+		"a folder that nobody named": {func(_ *testing.T, p *pod, _ *launcherv1beta1.StartPlugin) {
 			p.options = []string{"--ro-bind", filepath.Join(p.files, "other"), "/srv/other"}
 		}, "not told of: /srv/other"},
-		"a socket that nobody named": {func(_ *testing.T, p *pod, _ *launcherv1alpha1.StartPlugin) {
+		"a socket that nobody named": {func(_ *testing.T, p *pod, _ *launcherv1beta1.StartPlugin) {
 			p.options = []string{"--ro-bind", filepath.Join(p.files, "sockets", "node"), "/srv/node"}
 		}, "not told of: /srv/node"},
-		"a folder in the image": {func(_ *testing.T, p *pod, _ *launcherv1alpha1.StartPlugin) {
+		"a folder in the image": {func(_ *testing.T, p *pod, _ *launcherv1beta1.StartPlugin) {
 			p.options = []string{"--tmpfs", "/etc", "--ro-bind", filepath.Join(p.files, "other"), "/etc/other"}
 		}, "not told of: /etc/other"},
-		"a folder over one of its own": {func(_ *testing.T, p *pod, s *launcherv1alpha1.StartPlugin) {
+		"a folder over one of its own": {func(_ *testing.T, p *pod, s *launcherv1beta1.StartPlugin) {
 			p.options = []string{"--tmpfs", "/srv", "--bind", filepath.Join(p.files, "work"), workPath, "--ro-bind", filepath.Join(p.files, "read"), readPath}
 		}, "not told of: /srv"},
-		"a folder beside the key": {func(_ *testing.T, p *pod, _ *launcherv1alpha1.StartPlugin) {
+		"a folder beside the key": {func(_ *testing.T, p *pod, _ *launcherv1beta1.StartPlugin) {
 			p.options = []string{"--ro-bind", filepath.Join(p.files, "other"), filepath.Dir(filepath.Dir(keyPath)) + "/other"}
 		}, "not told of: /run/adam/other"},
 	} {
@@ -606,7 +606,7 @@ func TestRun_RefusesAContainerThatHoldsMoreThanTheSpecGives(t *testing.T) {
 	}
 	p.start()
 	order := p.order("wait")
-	order.Box.Folders = append(order.Box.Folders, &corev1alpha1.Folder{Target: readPath + "/part", Writable: true})
+	order.Box.Folders = append(order.Box.Folders, &corev1beta1.Folder{Target: readPath + "/part", Writable: true})
 	plugin, err := p.run(order)
 	require.NoError(t, err)
 	assert.Equal(t, "ready", plugin.line())
@@ -646,31 +646,31 @@ func TestRun_RefusesAStartThatItCannotKeepIn(t *testing.T) {
 	p := newPod(t)
 	p.flags = nil
 	p.start()
-	folder := func(target string, writable bool) func(*launcherv1alpha1.StartPlugin) {
-		return func(s *launcherv1alpha1.StartPlugin) {
-			s.Box.Folders = []*corev1alpha1.Folder{{Target: target, Writable: writable}}
+	folder := func(target string, writable bool) func(*launcherv1beta1.StartPlugin) {
+		return func(s *launcherv1beta1.StartPlugin) {
+			s.Box.Folders = []*corev1beta1.Folder{{Target: target, Writable: writable}}
 		}
 	}
 	tests := []struct {
 		name   string
-		change func(*launcherv1alpha1.StartPlugin)
+		change func(*launcherv1beta1.StartPlugin)
 		want   string
 	}{
-		{"another plugin", func(s *launcherv1alpha1.StartPlugin) { s.Plugin = "eyes" }, "no container for a plugin"},
-		{"no gateway", func(s *launcherv1alpha1.StartPlugin) { s.Box.Hosts = []string{"example.com:443"} }, "--gateway"},
-		{"no CA", func(s *launcherv1alpha1.StartPlugin) {
-			s.Box.Secrets = []*corev1alpha1.Secret{{Name: "token", Hosts: []string{"example.com:443"}}}
+		{"another plugin", func(s *launcherv1beta1.StartPlugin) { s.Plugin = "eyes" }, "no container for a plugin"},
+		{"no gateway", func(s *launcherv1beta1.StartPlugin) { s.Box.Hosts = []string{"example.com:443"} }, "--gateway"},
+		{"no CA", func(s *launcherv1beta1.StartPlugin) {
+			s.Box.Secrets = []*corev1beta1.Secret{{Name: "token", Hosts: []string{"example.com:443"}}}
 		}, "--ca"},
-		{"no key", func(s *launcherv1alpha1.StartPlugin) { s.Key = "model" }, "not given the key model"},
-		{"a computer", func(s *launcherv1alpha1.StartPlugin) { s.CommandBox = &corev1alpha1.Box{} }, "no boxes of commands"},
-		{"another digest", func(s *launcherv1alpha1.StartPlugin) { s.Program.Digest = make([]byte, 32) }, "another digest"},
-		{"no program", func(s *launcherv1alpha1.StartPlugin) { s.Program = &corev1alpha1.Program{Path: "/srv/none"} }, "/srv/none"},
+		{"no key", func(s *launcherv1beta1.StartPlugin) { s.Key = "model" }, "not given the key model"},
+		{"a computer", func(s *launcherv1beta1.StartPlugin) { s.CommandBox = &corev1beta1.Box{} }, "no boxes of commands"},
+		{"another digest", func(s *launcherv1beta1.StartPlugin) { s.Program.Digest = make([]byte, 32) }, "another digest"},
+		{"no program", func(s *launcherv1beta1.StartPlugin) { s.Program = &corev1beta1.Program{Path: "/srv/none"} }, "/srv/none"},
 		{"a folder at /tmp", folder("/tmp", true), "something else at /tmp"},
 		{"a folder over all", folder("/", false), "something else at"},
 		{"a folder with the launcher's socket", folder("/run", false), "may not have"},
 		{"a folder with its program", folder("/run/adam", true), "may not have"},
 		{"no folder", folder("/srv/none", false), "/srv/none"},
-		{"no socket", func(s *launcherv1alpha1.StartPlugin) { s.Box.Sockets = []*corev1alpha1.LocalSocket{{Name: "none"}} }, "none"},
+		{"no socket", func(s *launcherv1beta1.StartPlugin) { s.Box.Sockets = []*corev1beta1.LocalSocket{{Name: "none"}} }, "none"},
 	}
 	for _, test := range tests {
 		order := p.order("wait")

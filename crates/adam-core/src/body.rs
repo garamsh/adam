@@ -10,7 +10,7 @@ mod spec;
 use std::io;
 use std::path::Path;
 
-use adam_contract::body::v1alpha1::body_service_server::BodyServiceServer;
+use adam_contract::body::v1beta1::body_service_server::BodyServiceServer;
 use tokio::task::JoinHandle;
 use tonic::transport::Server;
 

@@ -4,9 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::fd::OwnedFd;
 
-use adam_contract::body::v1alpha1::{UnitState, event::Data};
-use adam_contract::launcher::v1alpha1::{CheckUnit, UnitChecked, core_to_launcher};
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::body::v1beta1::{UnitState, event::Data};
+use adam_contract::launcher::v1beta1::{CheckUnit, UnitChecked, core_to_launcher};
+use adam_contract::plugin::v1beta1::{
     AskOpen, HaltToPlugin, OpenSending, Reach, RegisterUnit, Release, Role, UnitReach, UnitRefusal,
     UnitRefused, UnitRegistered, UnitTakenOut, core_to_plugin, halt_to_plugin,
 };
