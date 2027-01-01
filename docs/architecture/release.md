@@ -2,7 +2,7 @@
 
 Governs what a release of Adam holds, how it is packed and where it is put.
 
-The packages and archives are built and installed in CI, and a pre-release tag publishes them with the image. No release with a signature of the project's own can be made yet.
+The packages and archives are built and installed in CI, and a tag publishes them with the image. No release has been made yet, only pre-releases.
 
 ## Current decisions
 
@@ -49,6 +49,7 @@ Each for Linux on amd64 and arm64:
 - cosign signs `SHA256SUMS` and the digest of the image as the workflow, with no key to keep, and GitHub holds the provenance of each file. A person checks a download so, and the image by `cosign verify` with the same two options:
 
   ```sh
+  curl --fail --remote-name-all "https://dl.garam.sh/adam/<tag>/"{SHA256SUMS,SHA256SUMS.sigstore.json}
   cosign verify-blob --bundle SHA256SUMS.sigstore.json \
     --certificate-identity https://github.com/garamsh/adam/.github/workflows/release.yml@refs/tags/<tag> \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
@@ -60,9 +61,13 @@ Each for Linux on amd64 and arm64:
 - The signature proves that `release.yml`, as it was at that tag of this repository, signed these files. It does not prove that the commit passed the checks on `dev`, nor that the tag was never moved.
 - The provenance names the run and the commit that a file came from. The job that attests it got the file from the jobs before it and did not build it. The image has none.
 
-- A tag without `-dev.` or `-rc.` is refused until the packages are signed with the project's OpenPGP key.
+- A release, whose tag has no `-dev.` or `-rc.`, is published as a pre-release is.
+- **No package has an OpenPGP signature.** cosign and the provenance cover each file and the image. A repository for apt or dnf is checked by an OpenPGP signature, so one is needed before the first such repository is opened. v0.1.0 has none.
+
+## Rationale
+
+- [ADR 0028](adr/0028-v0-1-0-waits-for-neither-7-days-of-a-bot-nor-an-openpgp-signature.md): why no package has an OpenPGP signature.
 
 ## Open questions
 
-- The OpenPGP signature of the packages, which v0.1.0 needs ([adam#10](https://github.com/garamsh/adam/issues/10)).
 - Which tool makes the package repositories is chosen together with garam.

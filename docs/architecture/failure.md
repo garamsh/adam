@@ -40,9 +40,10 @@ The conformance suite kills the brain, the core and the plugin program in turn.
 
 ### What has to pass
 
-These tests block the release of v0.1.0 and the move of the cluster bots ([order](order.md#what-blocks-a-release)). All but the last use a fake model, so a failure is Adam's and not the model's.
+These tests block the move of the cluster bots, and all but the last the release of v0.1.0 ([order](order.md#what-blocks-a-release)). All but the last use a fake model, so a failure is Adam's and not the model's.
 
 - **When.** On one PC, with the PC sandbox, at the end of [step 2](order.md#the-steps). The rows with a cut link run the real MICA connection against the fake node API of `crates/adam-mica/`. The parts that need the tool server connection come at the start of step 3, before the first bot is tried. That bot is the last row.
+- **The real bot.** Before v0.1.0 one bot on Kubernetes (k3s) works on Adam by commands and files, and the setting takes it back ([step 3](order.md#the-steps)). Its 7 days go on after the release, and what they find is mended in v0.1.1. No other bot moves before the row passes.
 - **The script** takes 50 inputs, runs commands that each add one line with a number of its own to a file, and edits files. One command in ten outlasts the time `run` waits.
 - **The fake model has one branch.** When a command ends `uncertain`, it counts the command as running, and looks. Each command holds a lock on a file of its own for as long as it runs, and the look tries that lock before it reads the file. A lock that is held says that the command runs. Only a lock that is free, with the line not there, says that it does not run any more, and only then does the model ask for a new command that adds the line. A real model is told to look before it repeats.
 - Each line holds the number alone, so a command that ran twice shows as a number that is there twice. The repeat keys are read from the body's events, `action_sent` with its key and sending number.
@@ -76,6 +77,7 @@ These tests block the release of v0.1.0 and the move of the cluster bots ([order
 
 ## Rationale
 
+- [ADR 0028](adr/0028-v0-1-0-waits-for-neither-7-days-of-a-bot-nor-an-openpgp-signature.md): why the long run takes hours, and why the 7 days of the real bot come after the release.
 - [ADR 0004](adr/0004-events-are-delivered-by-class-and-time-comes-from-the-body.md): a lost connection shows as a gap and never replays a click.
 - An outcome that cannot be known is `uncertain` and is not repeated ([core](core.md#open-actions-after-a-loss)).
 - [ADR 0003](adr/0003-one-brain-holds-a-device.md): the device's own limits cover a hung brain.
