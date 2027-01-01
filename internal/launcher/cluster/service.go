@@ -191,6 +191,9 @@ func (s *Service) SignalBox(*launcherv1alpha1.SignalBox) (*launcherv1alpha1.BoxS
 // ForgetBox fails.
 func (s *Service) ForgetBox(string) error { return errComputer }
 
+// EraseBoxes fails.
+func (s *Service) EraseBoxes(string) error { return errComputer }
+
 // Boxes fails.
 func (s *Service) Boxes() ([]*launcherv1alpha1.BoxState, error) { return nil, errComputer }
 

@@ -60,6 +60,14 @@ func (s *Server) sandboxAnswer(m *launcherv1alpha1.SandboxToLauncher) (*launcher
 		return &launcherv1alpha1.LauncherToSandbox{Message: &launcherv1alpha1.LauncherToSandbox_BoxForgotten{
 			BoxForgotten: &launcherv1alpha1.BoxForgotten{RepeatKey: key},
 		}}, nil
+	case *launcherv1alpha1.SandboxToLauncher_EraseBoxes:
+		prefix := request.EraseBoxes.GetKeyPrefix()
+		if err := s.service.EraseBoxes(prefix); err != nil {
+			return nil, err
+		}
+		return &launcherv1alpha1.LauncherToSandbox{Message: &launcherv1alpha1.LauncherToSandbox_BoxesErased{
+			BoxesErased: &launcherv1alpha1.BoxesErased{KeyPrefix: prefix},
+		}}, nil
 	case *launcherv1alpha1.SandboxToLauncher_ListBoxes:
 		boxes, err := s.service.Boxes()
 		if err != nil {
