@@ -419,3 +419,44 @@ async fn it_goes_to_its_safe_state_when_the_core_is_gone_or_says_nothing_more() 
     }
     Ok(())
 }
+
+/// A brain may be back so soon that the look that finds the arm safe enables it too.
+#[tokio::test]
+async fn the_log_has_a_safe_state_that_ends_before_the_next_look_at_the_arm() -> Tried {
+    let log = std::env::temp_dir().join(format!("adam-arm-{}.log", std::process::id()));
+    let held = Arc::new(Held::default());
+    let keeping = tokio::spawn({
+        let (held, log) = (Arc::clone(&held), log.clone());
+        async move { held.keep(log).await }
+    });
+    let phases = async |lines: usize| -> Tried<Vec<String>> {
+        let start = Instant::now();
+        loop {
+            let written = std::fs::read_to_string(&log).unwrap_or_default();
+            let phases: Vec<_> = written
+                .lines()
+                .filter_map(|line| line.split(' ').nth(1).map(str::to_owned))
+                .collect();
+            if phases.len() >= lines {
+                return Ok(phases);
+            }
+            if start.elapsed() >= LONG {
+                return Err(format!("not {lines} lines: {phases:?}").into());
+            }
+            sleep(Duration::from_millis(2)).await;
+        }
+    };
+    phases(1).await?;
+    assert!(held.now().enable());
+    phases(2).await?;
+    // Nothing is awaited from here to the second enable, so the log's task does not look between.
+    held.now().settle();
+    // Time has to pass for the next look to bring the arm to rest, where it is already.
+    std::thread::sleep(Duration::from_millis(1));
+    assert!(held.now().enable(), "it is safe by now");
+    let written = phases(4).await?;
+    assert_eq!(written[..4], ["safe", "enabled", "safe", "enabled"]);
+    keeping.abort();
+    std::fs::remove_file(&log)?;
+    Ok(())
+}

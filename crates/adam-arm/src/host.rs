@@ -57,7 +57,8 @@ impl Held {
     }
 
     /// Looks at the arm for ever. Each change is a line of the log: the milliseconds since 1970, the
-    /// phase and the position of each joint.
+    /// phase and the position of each joint. A safe state is a line also when the arm was enabled again
+    /// before this looked.
     pub async fn keep(&self, log: PathBuf) -> Result<(), ArmError> {
         let mut to = OpenOptions::new()
             .create(true)
@@ -69,12 +70,17 @@ impl Held {
         let mut before = None;
         loop {
             tick.tick().await;
-            let state = self.now().state();
-            if before.as_ref() == Some(&state) {
-                continue;
+            let (rested, state) = {
+                let mut arm = self.now();
+                (arm.rested(), arm.state())
+            };
+            for state in rested.into_iter().chain([state]) {
+                if before.as_ref() == Some(&state) {
+                    continue;
+                }
+                write(&mut to, &state).map_err(|error| ArmError::File(log.clone(), error))?;
+                before = Some(state);
             }
-            write(&mut to, &state).map_err(|error| ArmError::File(log.clone(), error))?;
-            before = Some(state);
         }
     }
 }
