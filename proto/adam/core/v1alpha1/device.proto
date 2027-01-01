@@ -88,6 +88,21 @@ message StreamEvent {
   Trust trust = 9;
   // The kind's message for the stream, serialized. At most 9 MiB.
   bytes data = 10;
+  // Where the rest of it is, when that is too large to be copied, such as the pixels of a picture. Only
+  // in a stream of the class state, and never to a host. The reader has it until it gives it back
+  // (adam.plugin.v1alpha1.ReturnSlot).
+  Slot slot = 11;
+}
+
+// A place in a pool of shared memory, which both sides map: `slot` times the pool's slot size from its
+// beginning.
+message Slot {
+  // Number of the pool, as its reader was told it. Never given out twice in one run of the core.
+  uint64 pool = 1;
+  // Which of its slots, from 0.
+  uint32 slot = 2;
+  // How many of its bytes hold something, from its beginning.
+  uint64 length = 3;
 }
 
 // Whether what a stream brings may be an instruction. The spec says it, never a connection.

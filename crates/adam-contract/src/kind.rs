@@ -17,10 +17,13 @@ pub use crate::generated::adam::kind::v1alpha1::{
 };
 use crate::unknown::unknown_parts;
 
-const COMMON: [&[u8]; 6] = [
+const COMMON: [&[u8]; 9] = [
     include_bytes!("../../../proto/kindpkg/command.v1alpha1.binpb"),
     include_bytes!("../../../proto/kindpkg/files.v1alpha1.binpb"),
+    include_bytes!("../../../proto/kindpkg/keyboard.v1alpha1.binpb"),
     include_bytes!("../../../proto/kindpkg/microphone.v1alpha1.binpb"),
+    include_bytes!("../../../proto/kindpkg/monitor.v1alpha1.binpb"),
+    include_bytes!("../../../proto/kindpkg/pointer.v1alpha1.binpb"),
     include_bytes!("../../../proto/kindpkg/speaker.v1alpha1.binpb"),
     include_bytes!("../../../proto/kindpkg/text.v1alpha1.binpb"),
     include_bytes!("../../../proto/kindpkg/tools.v1alpha1.binpb"),

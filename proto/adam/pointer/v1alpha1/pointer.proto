@@ -1,0 +1,155 @@
+syntax = "proto3";
+
+// The kind `pointer`: a mouse, or a finger that is used as one. It is seen on a monitor
+// (DeviceOffer.seen_on), and every position is a pixel of a picture of that monitor.
+//
+// An action with a position names the picture it was decided from (ActionContent.observation). It is
+// refused with END_REASON_STALE when the picture is of an earlier generation. `press` and `release` have
+// no position and need no picture; one that names a picture is held to it too.
+// Cancel: an action that runs is stopped, and a button that it holds goes up.
+// Halt, and neutral after the loss of a brain or the core: all buttons go up, within 1 s.
+// A person: when one uses the computer, they have the devices at once. Neutral as above, every action
+// that runs ends `cancelled` with END_REASON_TAKEN, and every later one is refused with it, until they
+// let go. Both raise the generation of the monitor.
+package adam.pointer.v1alpha1;
+
+import "adam/kind/v1alpha1/kind.proto";
+
+option (adam.kind.v1alpha1.kind) = {
+  name: "adam.garam.sh/pointer/v1alpha1"
+  minor: 0
+  values: "adam.pointer.v1alpha1.Values"
+};
+
+// What a `pointer` device says of itself at registration.
+message Values {
+  // The buttons it has, as evdev codes, such as 272 (BTN_LEFT). Another one in an action is refused.
+  repeated uint32 buttons = 1;
+  // It looks at `unchanged`. Without it an action that sets the field is refused.
+  bool checks_unchanged = 2;
+}
+
+// A pixel of the picture that the action names, from the top left corner. One outside the picture is
+// refused. In Applied and State, a pixel of the newest picture.
+message Position {
+  // From the left.
+  uint32 x = 1;
+  // From the top.
+  uint32 y = 2;
+}
+
+// A part of the picture that the action names, in its pixels from the top left corner.
+message Rect {
+  // Where it begins.
+  uint32 x = 1;
+  // The same, from the top.
+  uint32 y = 2;
+  // A part that reaches beyond the picture is refused.
+  uint32 width = 3 [(adam.kind.v1alpha1.field) = {
+    has_range: true
+    min: 1
+    max: 16384
+  }];
+  // The same.
+  uint32 height = 4 [(adam.kind.v1alpha1.field) = {
+    has_range: true
+    min: 1
+    max: 16384
+  }];
+}
+
+// The action `move`: puts the pointer there.
+message Move {
+  option (adam.kind.v1alpha1.action) = {
+    type: "move"
+    end: "adam.pointer.v1alpha1.Applied"
+    safe_to_repeat: true
+    lasting: LASTING_NEVER
+    needs_observation: true
+  };
+  // Where.
+  Position to = 1 [(adam.kind.v1alpha1.field) = {required: true}];
+}
+
+// The action `press`: holds a button down where the pointer is.
+message Press {
+  option (adam.kind.v1alpha1.action) = {
+    type: "press"
+    end: "adam.pointer.v1alpha1.Applied"
+    lasting: LASTING_UNLESS_CONTAINED
+  };
+  // Which, as an evdev code.
+  uint32 button = 1;
+}
+
+// The action `release`: lets a button go where the pointer is. What was dragged is dropped there.
+message Release {
+  option (adam.kind.v1alpha1.action) = {
+    type: "release"
+    end: "adam.pointer.v1alpha1.Applied"
+    lasting: LASTING_UNLESS_CONTAINED
+  };
+  // Which, as an evdev code.
+  uint32 button = 1;
+}
+
+// The action `click`: moves the pointer, then presses a button and lets it go.
+message Click {
+  option (adam.kind.v1alpha1.action) = {
+    type: "click"
+    end: "adam.pointer.v1alpha1.Applied"
+    lasting: LASTING_UNLESS_CONTAINED
+    needs_observation: true
+  };
+  // Where.
+  Position at = 1 [(adam.kind.v1alpha1.field) = {required: true}];
+  // Which, as an evdev code.
+  uint32 button = 2;
+  // How many times. 0 is once.
+  uint32 count = 3 [(adam.kind.v1alpha1.field) = {
+    has_range: true
+    min: 0
+    max: 3
+  }];
+  // A part of the picture that has to be as it was. When it has changed since, or the device cannot
+  // tell any more, the click is refused with END_REASON_STALE.
+  Rect unchanged = 4;
+}
+
+// The action `scroll`: moves the pointer, then turns its wheels.
+message Scroll {
+  option (adam.kind.v1alpha1.action) = {
+    type: "scroll"
+    end: "adam.pointer.v1alpha1.Applied"
+    lasting: LASTING_UNLESS_CONTAINED
+    needs_observation: true
+  };
+  // Where.
+  Position at = 1 [(adam.kind.v1alpha1.field) = {required: true}];
+  // In 120ths of a notch, as in evdev: positive is to the right.
+  sint32 horizontal = 2;
+  // The same: positive is up.
+  sint32 vertical = 3;
+  // As in Click.
+  Rect unchanged = 4;
+}
+
+// In End.detail when the outcome is done or cancelled.
+message Applied {
+  // Where the pointer is now.
+  Position position = 1;
+}
+
+// The stream `state`: once it is registered and after each change.
+message State {
+  option (adam.kind.v1alpha1.stream) = {
+    name: "state"
+    delivery: DELIVERY_CLASS_STATE
+  };
+  // Where the pointer is.
+  Position position = 1;
+  // The buttons that are down, as evdev codes.
+  repeated uint32 held = 2;
+  // A person has it.
+  bool person = 3;
+}

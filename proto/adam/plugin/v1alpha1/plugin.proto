@@ -44,6 +44,14 @@ syntax = "proto3";
 // `cancelled` with END_REASON_SENDER_GONE. When its device goes to another brain, it does so with one
 // whose last piece has come too (Release.handed_over).
 //
+// Large data. What is too large to be copied stays in a pool of shared memory, and an event names its slot
+// (StreamEvent.slot). The connection makes one pool for each such stream and hands it over once
+// (OpenPool). The core hands it on to the brain (PoolOpened) before the first event in it. It lends a
+// slot to a brain with the event and lends it no other of that stream until the brain gives it back
+// (ReturnSlot); the next event is then the newest there is. The core itself holds the newest. So with
+// UnitRegistered.slot_readers and two slots more there is always one to write in. A slot is the
+// connection's again with SlotFree. What a brain holds that has ended comes back by itself.
+//
 // Devices of a host. A connection may also be the host itself. The messages are the same, and
 // BodyService.Attach carries those of the main socket and BodyService.AttachHalts those of the halt
 // socket, each message of a socket as one of the call. "Ended" then means that both calls end.
@@ -79,6 +87,10 @@ message PluginToCore {
     ActionReport action_report = 15;
     // Connection: what it kept is let go.
     ActionsForgotten actions_forgotten = 16;
+    // Connection: a pool for a stream, with its descriptor.
+    OpenPool open_pool = 18;
+    // Connection: nothing more is written into a pool.
+    ClosePool close_pool = 19;
 
     // Brain: do this.
     SendAction send_action = 30;
@@ -94,6 +106,8 @@ message PluginToCore {
     ModelUseReport model_use_report = 35;
     // Brain: a piece of an output that flows.
     SendPiece send_piece = 36;
+    // Brain: a slot was read.
+    ReturnSlot return_slot = 37;
   }
 }
 
@@ -125,6 +139,8 @@ message CoreToPlugin {
     ForgetActions forget_actions = 17;
     // Connection: a piece of an output that flows.
     TakePiece take_piece = 18;
+    // Connection: nobody reads a slot any more.
+    SlotFree slot_free = 20;
 
     // Brain: the start of its keys and records.
     BrainStart brain_start = 30;
@@ -160,6 +176,10 @@ message CoreToPlugin {
     OutputReached output_reached = 45;
     // Brain: a piece was not passed on.
     PieceRefused piece_refused = 46;
+    // Brain: a pool that events are in, with its descriptor.
+    PoolOpened pool_opened = 47;
+    // Brain: no later event is in a pool.
+    PoolClosed pool_closed = 48;
   }
 }
 
@@ -364,6 +384,8 @@ message UnitRegistered {
   repeated uint64 device_numbers = 2;
   // Their epoch.
   uint64 epoch = 3;
+  // How many readers each hold a slot of one stream at the same time. 1 in this release.
+  uint32 slot_readers = 4;
 }
 
 // Core, when it does not. The connection may send another.
@@ -423,6 +445,42 @@ message WithdrawUnit {
 message StreamPiece {
   // The event.
   adam.core.v1alpha1.StreamEvent event = 1;
+}
+
+// Connection, before the first event in the pool. Its descriptor comes with the first byte of the
+// message. It is a memfd of at least `slots` times `slot_bytes`, sealed so that nobody changes its size
+// and nobody but who mapped it before writes into it: F_SEAL_GROW, F_SEAL_SHRINK, F_SEAL_FUTURE_WRITE and
+// F_SEAL_SEAL. Another one, or none, breaks the contract, and so does a pool of a host, which has no
+// way to hand over a descriptor. The pool belongs to one stream of one device and ends with the
+// device's number. A newer pool of the same stream takes the place of the older, as ClosePool does.
+message OpenPool {
+  // The connection's own number for it. Not 0, and not one that it used since it started.
+  uint64 pool = 1;
+  // The device.
+  uint64 device_number = 2;
+  // The kind's name for the stream. Of the class state.
+  string stream = 3;
+  // How many slots it has: at least UnitRegistered.slot_readers and 2, at most 64.
+  uint32 slots = 4;
+  // Bytes of one slot. At most 2 GiB.
+  uint64 slot_bytes = 5;
+}
+
+// Connection, when nothing more comes in this pool. Its slots are not told as free any more. Who still
+// reads one of them goes on, since the memory lives as long as somebody maps it.
+message ClosePool {
+  // Of the OpenPool.
+  uint64 pool = 1;
+}
+
+// Core, when nobody reads this slot any more, and nobody will. Until then the connection does not
+// write into it. An event in a slot that is not free breaks the contract. While no slot is free, the
+// connection leaves events out, and sends the newest as soon as one is.
+message SlotFree {
+  // Of the OpenPool.
+  uint64 pool = 1;
+  // Which.
+  uint32 slot = 2;
 }
 
 // Core, right after UnitRegistered, also when there is nothing to ask. Each entry is answered by one
@@ -879,6 +937,34 @@ message OutputReached {
   string repeat_key = 1;
   // How much of the output is applied.
   uint64 position = 2;
+}
+
+// Core, to a brain, before the first event in this pool. Its descriptor comes with the first byte of the
+// message, sealed as in OpenPool, which the core has looked at. The brain maps it once, to read.
+message PoolOpened {
+  // The core's number for it, which Slot.pool names.
+  uint64 pool = 1;
+  // How many slots it has.
+  uint32 slots = 2;
+  // Bytes of one slot.
+  uint64 slot_bytes = 3;
+}
+
+// Core, to a brain: no later event is in this pool, since there is a newer one or the connection is gone.
+// The brain unmaps it once it has read the slot that it holds, if it holds one.
+message PoolClosed {
+  // Of the PoolOpened.
+  uint64 pool = 1;
+}
+
+// Brain: it reads this slot no more. Once for each event with a slot that it was given, also where the
+// pool is closed. Until then it gets no later event of that stream. A slot that it does not hold breaks
+// the contract.
+message ReturnSlot {
+  // Of the event.
+  uint64 pool = 1;
+  // Of the event.
+  uint32 slot = 2;
 }
 
 // Brain: stop this action. One that has not left the core ends `cancelled` there. The end comes as

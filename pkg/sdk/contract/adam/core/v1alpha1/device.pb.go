@@ -432,7 +432,11 @@ type StreamEvent struct {
 	// From the spec. Set by the core; a connection's word on it is dropped.
 	Trust Trust `protobuf:"varint,9,opt,name=trust,proto3,enum=adam.core.v1alpha1.Trust" json:"trust,omitempty"`
 	// The kind's message for the stream, serialized. At most 9 MiB.
-	Data          []byte `protobuf:"bytes,10,opt,name=data,proto3" json:"data,omitempty"`
+	Data []byte `protobuf:"bytes,10,opt,name=data,proto3" json:"data,omitempty"`
+	// Where the rest of it is, when that is too large to be copied, such as the pixels of a picture. Only
+	// in a stream of the class state, and never to a host. The reader has it until it gives it back
+	// (adam.plugin.v1alpha1.ReturnSlot).
+	Slot          *Slot `protobuf:"bytes,11,opt,name=slot,proto3" json:"slot,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -537,6 +541,78 @@ func (x *StreamEvent) GetData() []byte {
 	return nil
 }
 
+func (x *StreamEvent) GetSlot() *Slot {
+	if x != nil {
+		return x.Slot
+	}
+	return nil
+}
+
+// A place in a pool of shared memory, which both sides map: `slot` times the pool's slot size from its
+// beginning.
+type Slot struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Number of the pool, as its reader was told it. Never given out twice in one run of the core.
+	Pool uint64 `protobuf:"varint,1,opt,name=pool,proto3" json:"pool,omitempty"`
+	// Which of its slots, from 0.
+	Slot uint32 `protobuf:"varint,2,opt,name=slot,proto3" json:"slot,omitempty"`
+	// How many of its bytes hold something, from its beginning.
+	Length        uint64 `protobuf:"varint,3,opt,name=length,proto3" json:"length,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Slot) Reset() {
+	*x = Slot{}
+	mi := &file_adam_core_v1alpha1_device_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Slot) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Slot) ProtoMessage() {}
+
+func (x *Slot) ProtoReflect() protoreflect.Message {
+	mi := &file_adam_core_v1alpha1_device_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Slot.ProtoReflect.Descriptor instead.
+func (*Slot) Descriptor() ([]byte, []int) {
+	return file_adam_core_v1alpha1_device_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *Slot) GetPool() uint64 {
+	if x != nil {
+		return x.Pool
+	}
+	return 0
+}
+
+func (x *Slot) GetSlot() uint32 {
+	if x != nil {
+		return x.Slot
+	}
+	return 0
+}
+
+func (x *Slot) GetLength() uint64 {
+	if x != nil {
+		return x.Length
+	}
+	return 0
+}
+
 var File_adam_core_v1alpha1_device_proto protoreflect.FileDescriptor
 
 const file_adam_core_v1alpha1_device_proto_rawDesc = "" +
@@ -568,7 +644,7 @@ const file_adam_core_v1alpha1_device_proto_rawDesc = "" +
 	"\aseen_on\x18\b \x01(\tR\x06seenOn\x12\x14\n" +
 	"\x05epoch\x18\t \x01(\x04R\x05epoch\x12\x1c\n" +
 	"\treachable\x18\n" +
-	" \x01(\bR\treachable\"\xb9\x02\n" +
+	" \x01(\bR\treachable\"\xe7\x02\n" +
 	"\vStreamEvent\x12#\n" +
 	"\rdevice_number\x18\x01 \x01(\x04R\fdeviceNumber\x12\x16\n" +
 	"\x06stream\x18\x02 \x01(\tR\x06stream\x12\x1a\n" +
@@ -584,7 +660,12 @@ const file_adam_core_v1alpha1_device_proto_rawDesc = "" +
 	"\x06causes\x18\b \x03(\tR\x06causes\x12/\n" +
 	"\x05trust\x18\t \x01(\x0e2\x19.adam.core.v1alpha1.TrustR\x05trust\x12\x12\n" +
 	"\x04data\x18\n" +
-	" \x01(\fR\x04data*F\n" +
+	" \x01(\fR\x04data\x12,\n" +
+	"\x04slot\x18\v \x01(\v2\x18.adam.core.v1alpha1.SlotR\x04slot\"F\n" +
+	"\x04Slot\x12\x12\n" +
+	"\x04pool\x18\x01 \x01(\x04R\x04pool\x12\x12\n" +
+	"\x04slot\x18\x02 \x01(\rR\x04slot\x12\x16\n" +
+	"\x06length\x18\x03 \x01(\x04R\x06length*F\n" +
 	"\x05Trust\x12\x15\n" +
 	"\x11TRUST_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rTRUST_TRUSTED\x10\x01\x12\x13\n" +
@@ -604,7 +685,7 @@ func file_adam_core_v1alpha1_device_proto_rawDescGZIP() []byte {
 }
 
 var file_adam_core_v1alpha1_device_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_adam_core_v1alpha1_device_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_adam_core_v1alpha1_device_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_adam_core_v1alpha1_device_proto_goTypes = []any{
 	(Trust)(0),           // 0: adam.core.v1alpha1.Trust
 	(*KindVersion)(nil),  // 1: adam.core.v1alpha1.KindVersion
@@ -612,16 +693,18 @@ var file_adam_core_v1alpha1_device_proto_goTypes = []any{
 	(*DeviceLimits)(nil), // 3: adam.core.v1alpha1.DeviceLimits
 	(*Device)(nil),       // 4: adam.core.v1alpha1.Device
 	(*StreamEvent)(nil),  // 5: adam.core.v1alpha1.StreamEvent
+	(*Slot)(nil),         // 6: adam.core.v1alpha1.Slot
 }
 var file_adam_core_v1alpha1_device_proto_depIdxs = []int32{
 	1, // 0: adam.core.v1alpha1.Device.kind:type_name -> adam.core.v1alpha1.KindVersion
 	3, // 1: adam.core.v1alpha1.Device.limits:type_name -> adam.core.v1alpha1.DeviceLimits
 	0, // 2: adam.core.v1alpha1.StreamEvent.trust:type_name -> adam.core.v1alpha1.Trust
-	3, // [3:3] is the sub-list for method output_type
-	3, // [3:3] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	6, // 3: adam.core.v1alpha1.StreamEvent.slot:type_name -> adam.core.v1alpha1.Slot
+	4, // [4:4] is the sub-list for method output_type
+	4, // [4:4] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_adam_core_v1alpha1_device_proto_init() }
@@ -635,7 +718,7 @@ func file_adam_core_v1alpha1_device_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_core_v1alpha1_device_proto_rawDesc), len(file_adam_core_v1alpha1_device_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   5,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

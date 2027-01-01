@@ -140,6 +140,13 @@ const (
 	// Connection: an output that flows had nothing left to apply for longer than
 	// DeviceLimits.watchdog_ms, and its last piece had not come. Outcome failed.
 	EndReason_END_REASON_WATCHDOG EndReason = 13
+	// Receiver's check or connection: what it was decided from no longer holds, by a new size, a wake or a
+	// person, or because the part that had to be as it was has changed. Outcome failed. Nothing started.
+	// The brain looks again.
+	EndReason_END_REASON_STALE EndReason = 14
+	// Receiver's check or connection: a person has the device. Outcome failed when nothing started, and
+	// cancelled for what the person interrupted.
+	EndReason_END_REASON_TAKEN EndReason = 15
 )
 
 // Enum value maps for EndReason.
@@ -159,6 +166,8 @@ var (
 		11: "END_REASON_TIMEOUT",
 		12: "END_REASON_SENDER_GONE",
 		13: "END_REASON_WATCHDOG",
+		14: "END_REASON_STALE",
+		15: "END_REASON_TAKEN",
 	}
 	EndReason_value = map[string]int32{
 		"END_REASON_UNSPECIFIED":    0,
@@ -175,6 +184,8 @@ var (
 		"END_REASON_TIMEOUT":        11,
 		"END_REASON_SENDER_GONE":    12,
 		"END_REASON_WATCHDOG":       13,
+		"END_REASON_STALE":          14,
+		"END_REASON_TAKEN":          15,
 	}
 )
 
@@ -215,7 +226,8 @@ type ActionContent struct {
 	Type string `protobuf:"bytes,2,opt,name=type,proto3" json:"type,omitempty"`
 	// The kind's message for this type, serialized. At most 9 MiB.
 	Arguments []byte `protobuf:"bytes,3,opt,name=arguments,proto3" json:"arguments,omitempty"`
-	// Sequence number of the event it was decided from, where the kind asks for one.
+	// Sequence number of the event it was decided from, where the kind asks for one. It is an event of
+	// the device that this one is seen on, or of this one where it is seen on none.
 	Observation   uint64 `protobuf:"varint,4,opt,name=observation,proto3" json:"observation,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -538,7 +550,7 @@ const file_adam_core_v1alpha1_action_proto_rawDesc = "" +
 	"\x11OUTCOME_CANCELLED\x10\x03\x12\x13\n" +
 	"\x0fOUTCOME_EXPIRED\x10\x04\x12\x10\n" +
 	"\fOUTCOME_GONE\x10\x05\x12\x15\n" +
-	"\x11OUTCOME_UNCERTAIN\x10\x06*\xf2\x02\n" +
+	"\x11OUTCOME_UNCERTAIN\x10\x06*\x9e\x03\n" +
 	"\tEndReason\x12\x1a\n" +
 	"\x16END_REASON_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fEND_REASON_KIND\x10\x01\x12\x16\n" +
@@ -554,7 +566,9 @@ const file_adam_core_v1alpha1_action_proto_rawDesc = "" +
 	"\x12\x16\n" +
 	"\x12END_REASON_TIMEOUT\x10\v\x12\x1a\n" +
 	"\x16END_REASON_SENDER_GONE\x10\f\x12\x17\n" +
-	"\x13END_REASON_WATCHDOG\x10\rB\xd9\x01\n" +
+	"\x13END_REASON_WATCHDOG\x10\r\x12\x14\n" +
+	"\x10END_REASON_STALE\x10\x0e\x12\x14\n" +
+	"\x10END_REASON_TAKEN\x10\x0fB\xd9\x01\n" +
 	"\x16com.adam.core.v1alpha1B\vActionProtoP\x01ZHgithub.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1;corev1alpha1\xa2\x02\x03ACX\xaa\x02\x12Adam.Core.V1alpha1\xca\x02\x12Adam\\Core\\V1alpha1\xe2\x02\x1eAdam\\Core\\V1alpha1\\GPBMetadata\xea\x02\x14Adam::Core::V1alpha1b\x06proto3"
 
 var (
