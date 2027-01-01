@@ -379,3 +379,157 @@ pub(super) fn letting_go_of(
     let units = select.query_map((key.as_str(), prefix_of(key.as_str())), |row| row.get(0))?;
     Ok(units.collect::<Result<_, _>>()?)
 }
+
+#[cfg(test)]
+mod tests {
+    use adam_contract::body::v1alpha1::{
+        ActionEnded, ActionLearned, ActionPiece, ActionSent, BrainState, InputTaken, ModelUsed,
+        Said, SpecChanged,
+    };
+    use adam_contract::plugin::v1alpha1::{HostSaid, LateAnswer};
+
+    use super::*;
+    use crate::host::{Events as _, Found};
+    use crate::journal::Options;
+
+    fn types(journal: &Journal) -> Vec<(u64, String)> {
+        let Found::Kept(events) = journal.kept_events().after(0, 100).unwrap() else {
+            panic!("expired");
+        };
+        events.into_iter().map(|e| (e.id, e.r#type)).collect()
+    }
+
+    #[test]
+    fn each_event_of_the_conversation_is_emptied_in_its_place_and_no_other() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut journal = Journal::open(folder.path(), Options::default()).unwrap();
+        let prefix = journal.brain_start("main").unwrap().key_prefix;
+        let other = journal.brain_start("other").unwrap().key_prefix;
+        let all_of = |brain: &str, prefix: &str| {
+            let (brain, repeat_key) = (brain.to_owned(), format!("{prefix}1"));
+            [
+                Data::Input(InputTaken {
+                    brain: brain.clone(),
+                    ..InputTaken::default()
+                }),
+                Data::Said(Said {
+                    brain: brain.clone(),
+                    ..Said::default()
+                }),
+                Data::ActionSent(ActionSent {
+                    brain: brain.clone(),
+                    ..ActionSent::default()
+                }),
+                Data::ActionOutput(ActionPiece {
+                    repeat_key: repeat_key.clone(),
+                    ..ActionPiece::default()
+                }),
+                Data::ActionEnded(ActionEnded {
+                    repeat_key: repeat_key.clone(),
+                    ..ActionEnded::default()
+                }),
+                Data::ActionLearned(ActionLearned {
+                    answer: Some(LateAnswer {
+                        repeat_key,
+                        ..LateAnswer::default()
+                    }),
+                }),
+                Data::Brain(BrainState {
+                    brain: brain.clone(),
+                    ..BrainState::default()
+                }),
+                Data::ModelUsed(ModelUsed { brain, r#use: None }),
+            ]
+        };
+        for data in all_of("main", &prefix) {
+            journal.happened("core", data).unwrap();
+        }
+        for data in all_of("other", &other) {
+            journal.happened("core", data).unwrap();
+        }
+        let before = types(&journal);
+
+        let forgotten = journal.forget("main", "forget", "").unwrap();
+        // What comes before the events are emptied is of the next conversation.
+        let next = journal.brain_start("main").unwrap().key_prefix;
+        assert_ne!(next, prefix);
+        let said = Said {
+            brain: "main".to_owned(),
+            ..Said::default()
+        };
+        journal.happened("core", Data::Said(said)).unwrap();
+        journal.wipe(&[forgotten]).unwrap();
+
+        let mut expected = before;
+        for (_, name) in &mut expected[..7] {
+            "erased".clone_into(name);
+        }
+        expected.push((17, "said".to_owned()));
+        assert_eq!(types(&journal), expected);
+        // The numbers go on, and the size that is counted is that of what is there.
+        let spec = Data::Spec(SpecChanged { revision: 1 });
+        assert_eq!(journal.happened("core", spec).unwrap(), 18);
+        let open = journal.log.opened().unwrap();
+        let bytes: i64 = open
+            .db
+            .query_row("SELECT sum(length(content)) FROM event", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(open.bytes, u64::try_from(bytes).unwrap());
+    }
+
+    #[test]
+    fn the_key_of_a_call_stands_for_the_brain_it_named_for_good() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut journal = Journal::open(folder.path(), Options::default()).unwrap();
+        journal.brain_start("main").unwrap();
+        assert_eq!(journal.forget_asked("key", "").unwrap(), Asked::New);
+        let forgotten = journal.forget("main", "key", "").unwrap();
+        journal.wiped(std::slice::from_ref(&forgotten)).unwrap();
+        // Long after the keys of other calls are dropped.
+        let week = 7 * 24 * 60 * 60 * 1_000_000_000;
+        let said = HostSaid::default();
+        journal
+            .host_said("main", "say", b"", &said, 2 * week)
+            .unwrap();
+        let forgotten = Forgotten {
+            wiped: true,
+            ..forgotten
+        };
+        assert_eq!(
+            journal.forget_asked("key", "").unwrap(),
+            Asked::Before(forgotten)
+        );
+        assert_eq!(
+            journal.forget_asked("key", "main").unwrap(),
+            Asked::OtherBrain
+        );
+    }
+
+    #[test]
+    fn a_reader_that_holds_the_events_does_not_let_a_wipe_pass_for_done() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut journal = Journal::open(folder.path(), Options::default()).unwrap();
+        journal.brain_start("main").unwrap();
+        let said = Data::Said(Said {
+            brain: "main".to_owned(),
+            ..Said::default()
+        });
+        journal.happened("core", said).unwrap();
+        let forgotten = [journal.forget("main", "key", "").unwrap()];
+        let mut reader = Connection::open(folder.path().join("events.db")).unwrap();
+        let reading = reader.transaction().unwrap();
+        let _: i64 = reading
+            .query_row("SELECT count(*) FROM event", [], |row| row.get(0))
+            .unwrap();
+        let open = journal.log.opened().unwrap();
+        open.db
+            .busy_timeout(std::time::Duration::from_millis(1))
+            .unwrap();
+        assert!(journal.wipe(&forgotten).is_err());
+        assert_eq!(journal.unwiped().unwrap(), forgotten);
+        drop(reading);
+        journal.wipe(&forgotten).unwrap();
+    }
+}

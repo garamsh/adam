@@ -480,6 +480,7 @@ mod tests {
 
     use super::*;
     use crate::journal::brains::{StateWrite, Stored};
+    use adam_contract::plugin::v1alpha1::HostSaid;
 
     #[test]
     fn a_commit_waits_for_the_disk() {
@@ -516,6 +517,42 @@ mod tests {
             Journal::open(folder.path(), Options::default()),
             Err(JournalError::Broken(_))
         ));
+    }
+
+    #[test]
+    fn a_journal_of_the_layout_before_keeps_its_conversation_and_can_forget_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut journal = Journal::open(folder.path(), Options::default()).unwrap();
+        let prefix = journal.brain_start("main").unwrap().key_prefix;
+        let said = HostSaid::default();
+        journal.host_said("main", "say", b"said", &said, 1).unwrap();
+        // Back to what the layout 2 was, with a key that a connection has yet to let go of.
+        let undo = format!(
+            "DROP TABLE kept_by; DROP TABLE still_running; DROP TABLE forgotten;
+             ALTER TABLE host_call DROP COLUMN brain;
+             INSERT INTO forget VALUES ('desk', '{prefix}1');
+             PRAGMA user_version = {BEFORE};"
+        );
+        journal.db.execute_batch(&undo).unwrap();
+        drop(journal);
+
+        let mut journal = Journal::open(folder.path(), Options::default()).unwrap();
+        let kept = journal.kept("main").unwrap().unwrap();
+        assert_eq!(
+            (kept.start.key_prefix.as_str(), kept.inputs.len()),
+            (prefix.as_str(), 1)
+        );
+        let forgotten = journal.forget("main", "forget", "main").unwrap();
+        assert_eq!(journal.units_left(&forgotten.key_prefix).unwrap(), ["desk"]);
+        // Its digest is gone too, though nothing said whose call it was.
+        let digest: Vec<u8> = journal
+            .db
+            .query_row("SELECT digest FROM host_call", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(digest, []);
+        drop(journal);
+        // And the next start does not do it again.
+        Journal::open(folder.path(), Options::default()).unwrap();
     }
 
     #[test]

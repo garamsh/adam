@@ -6,11 +6,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use adam_contract::body::v1alpha1::{SpecChanged, event};
+use adam_contract::body::v1alpha1::{Forgotten, InputTaken, SpecChanged, event};
 use adam_contract::core::v1alpha1::{End, EndReason, Identity, Outcome};
 use adam_contract::plugin::v1alpha1::{HostCancel, HostSaid, Running, input::What};
+use adam_contract::text::v1alpha1::Heard;
 use adam_core::journal::actions::{Accepted, GivenUp, Known, Request, Stop};
-use adam_core::journal::brains::{StateWrite, Stored};
+use adam_core::journal::brains::{StateWrite, Stored, Taken};
+use adam_core::journal::forget::Asked;
 use adam_core::journal::halt::Resumed;
 use adam_core::journal::{Effects, Journal, JournalError, Options};
 use adam_core::key::RepeatKey;
@@ -19,10 +21,14 @@ use bytes::Bytes;
 
 const BRAIN: &str = "llm";
 const UNIT: &str = "desk";
+/// The brain whose conversation is forgotten.
+const CHAT: &str = "chat";
+/// What is in all that was said and done there, and nowhere else.
+const SECRET: &str = "the-secret-of-the-chat";
 
 /// What a killed core would leave of its journal. A panic alone closes the journal on the way out,
 /// which tidies the files.
-const FILES: [&str; 2] = ["journal.db", "journal.db-wal"];
+const FILES: [&str; 4] = ["journal.db", "journal.db-wal", "events.db", "events.db-wal"];
 
 /// One file of the journal and what it held.
 type Left = (&'static str, Option<Vec<u8>>);
@@ -159,7 +165,34 @@ impl World {
         assert_eq!(in_force, Some(1), "the spec is not kept once");
         let spec = event::Data::Spec(SpecChanged { revision: 1 });
         self.core().happened("core", spec)?;
+        // As the core does before anything starts.
+        self.wipe()?;
         self.register()
+    }
+
+    fn wipe(&mut self) -> Done {
+        let left = self.core().unwiped()?;
+        if left.is_empty() {
+            return Ok(());
+        }
+        self.core().wipe(&left)?;
+        for forgotten in &left {
+            let brain = forgotten.brain.clone();
+            let forgotten = event::Data::Forgotten(Forgotten { brain });
+            self.core().happened("core", forgotten)?;
+        }
+        self.core().wiped(&left)?;
+        assert!(!self.finds_the_secret(), "it is called wiped and is not");
+        Ok(())
+    }
+
+    /// Whether any file of the core holds something of the chat.
+    fn finds_the_secret(&self) -> bool {
+        std::fs::read_dir(&self.folder).unwrap().any(|file| {
+            let content = std::fs::read(file.unwrap().path()).unwrap();
+            let secret = SECRET.as_bytes();
+            content.windows(secret.len()).any(|part| part == secret)
+        })
     }
 
     fn register(&mut self) -> Done {
@@ -179,7 +212,76 @@ impl World {
                 }
             }
         }
-        self.forget(registration.forget)
+        self.forget(registration.forget)?;
+        self.erase()
+    }
+
+    /// The connection ends and deletes what it kept of the chat.
+    fn erase(&mut self) -> Done {
+        for key_prefix in self.core().to_erase(UNIT)? {
+            self.connection
+                .memory
+                .retain(|(key, _), _| !key.as_str().starts_with(&key_prefix));
+            assert!(self.core().erased(UNIT, &key_prefix)?);
+        }
+        Ok(())
+    }
+
+    /// The host says something, and the core tells of it.
+    fn say_in_the_chat(&mut self, key: &str, text: &str) -> Done {
+        self.core().brain_start(CHAT)?;
+        let said = HostSaid {
+            heard: Some(Heard {
+                text: text.to_owned(),
+                ..Heard::default()
+            }),
+            ..HostSaid::default()
+        };
+        if let Taken::New(taken) = self
+            .core()
+            .host_said(CHAT, key, text.as_bytes(), &said, 10)?
+        {
+            let taken = InputTaken {
+                brain: CHAT.to_owned(),
+                input: Some(taken.input),
+            };
+            self.core().happened("core", event::Data::Input(taken))?;
+        }
+        Ok(())
+    }
+
+    /// A conversation with an input that waits, a record, a snapshot and a command that runs. The host
+    /// then has it forgotten, and says something new.
+    fn forget_the_chat(&mut self) -> Done {
+        if self.core().forget_asked("forget-1", CHAT)? == Asked::New {
+            self.say_in_the_chat("chat-1", SECRET)?;
+            let state = |place: &str| Bytes::from(format!("{place} {SECRET}").repeat(1000));
+            let start = self.core().brain_start(CHAT)?;
+            for number in start.next_record..=2 {
+                let record = StateWrite::Record {
+                    number,
+                    content: state("record"),
+                    held_inputs: Vec::new(),
+                    settled_keys: Vec::new(),
+                };
+                assert_eq!(self.core().write_state(CHAT, &record)?, Stored::Yes);
+            }
+            let snapshot = StateWrite::Snapshot {
+                up_to: 2,
+                content: state("snapshot"),
+            };
+            assert_eq!(self.core().write_state(CHAT, &snapshot)?, Stored::Yes);
+            let key = RepeatKey::parse(&format!("{}runs", start.key_prefix)).expect("a key");
+            self.send_as(CHAT, &key, Kind::Long, true)?;
+            self.send_as(CHAT, &key, Kind::Long, true)?;
+            self.core().forget(CHAT, "forget-1", CHAT)?;
+            // Nobody has said that it ended, so a halt has to go on naming it.
+            assert!(self.core().may_run(&key)?);
+            assert_eq!(self.core().unanswered()?, [(UNIT.to_owned(), key)]);
+        }
+        self.wipe()?;
+        self.erase()?;
+        self.say_in_the_chat("chat-2", "hello again")
     }
 
     fn forget(&mut self, keys: Vec<RepeatKey>) -> Done {
@@ -263,12 +365,16 @@ impl World {
     /// The brain sends a command, unless the core says that it was sent. With `start` false the
     /// unit lets go of the sending before it starts it, as after a release.
     fn send(&mut self, key: &RepeatKey, kind: Kind, start: bool) -> Done {
-        if self.core().state_of(BRAIN, key)? != Known::NotStarted {
+        self.send_as(BRAIN, key, kind, start)
+    }
+
+    fn send_as(&mut self, brain: &str, key: &RepeatKey, kind: Kind, start: bool) -> Done {
+        if self.core().state_of(brain, key)? != Known::NotStarted {
             return Ok(());
         }
         let identity = identity();
         let request = Request {
-            brain: BRAIN,
+            brain,
             key,
             unit: UNIT,
             identity: &identity,
@@ -416,7 +522,7 @@ impl World {
             assert!(self.ended(&released)?);
             self.write_step(6, &[&released])?;
         }
-        Ok(())
+        self.forget_the_chat()
     }
 
     /// Nothing is left over, and every command ran once.
@@ -427,7 +533,11 @@ impl World {
         assert_eq!(self.core().open_of(UNIT)?, Vec::new());
         assert_eq!(self.core().due(UNIT)?, Default::default());
         assert!(!self.core().halt_state()?.halted);
+        self.check_the_chat()?;
         let prefix = kept.start.key_prefix;
+        self.connection
+            .lines
+            .retain(|line| line.starts_with(&prefix));
         let mut lines: Vec<_> = self
             .connection
             .lines
@@ -451,6 +561,26 @@ impl World {
             self.uncertain
         );
         assert!(self.connection.memory.is_empty(), "a key was not forgotten");
+        Ok(())
+    }
+
+    /// The new conversation has what was said in it, and nothing else of the chat is anywhere.
+    fn check_the_chat(&mut self) -> Done {
+        let kept = self.core().kept(CHAT)?.expect("the brain started");
+        assert_eq!(kept.start.next_record, 1);
+        assert_eq!((kept.snapshot, kept.records.len()), (None, 0));
+        let numbers: Vec<u64> = kept.inputs.iter().map(|input| input.number).collect();
+        assert_eq!(numbers, [2], "the inputs are not those of the new one");
+        assert!(!self.finds_the_secret());
+        assert_eq!(self.core().unanswered()?, Vec::new());
+        assert_eq!(self.core().to_erase(UNIT)?, Vec::<String>::new());
+        // The same call again, and one of before, find what they came to.
+        let asked = self.core().forget_asked("forget-1", CHAT)?;
+        assert!(matches!(asked, Asked::Before(forgotten) if forgotten.wiped));
+        let again =
+            self.core()
+                .host_said(CHAT, "chat-1", SECRET.as_bytes(), &HostSaid::default(), 11)?;
+        assert_eq!(again, Taken::Before(1));
         Ok(())
     }
 }
