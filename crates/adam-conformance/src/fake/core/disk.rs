@@ -39,6 +39,43 @@ pub struct Disk {
     /// What was last behind the name of each unit.
     #[prost(btree_map = "string, message", tag = "7")]
     pub identities: BTreeMap<String, Identity>,
+    /// The conversations that were forgotten, by the host's key for it.
+    #[prost(btree_map = "string, message", tag = "8")]
+    pub forgotten: BTreeMap<String, Forgotten>,
+    /// What units have yet to delete.
+    #[prost(message, repeated, tag = "9")]
+    pub erase: Vec<Erase>,
+}
+
+/// A conversation that was forgotten.
+#[derive(Clone, PartialEq, Message)]
+pub struct Forgotten {
+    /// The brain as the call named it.
+    #[prost(string, tag = "1")]
+    pub named: String,
+    /// The brain.
+    #[prost(string, tag = "2")]
+    pub brain: String,
+    /// The start of its keys.
+    #[prost(string, tag = "3")]
+    pub prefix: String,
+    /// Its events are emptied too.
+    #[prost(bool, tag = "4")]
+    pub wiped: bool,
+}
+
+/// What a unit has yet to delete of a conversation.
+#[derive(Clone, PartialEq, Message)]
+pub struct Erase {
+    /// The unit.
+    #[prost(string, tag = "1")]
+    pub unit: String,
+    /// The start of the keys.
+    #[prost(string, tag = "2")]
+    pub prefix: String,
+    /// The keys of what may still run there.
+    #[prost(string, repeated, tag = "3")]
+    pub running: Vec<String>,
 }
 
 /// What is kept for a brain.
@@ -68,6 +105,9 @@ pub struct Brain {
     /// The host's keys, with what was asked under each.
     #[prost(btree_map = "string, message", tag = "8")]
     pub host_keys: BTreeMap<String, Asked>,
+    /// The units that got an action of it.
+    #[prost(string, repeated, tag = "9")]
+    pub units: Vec<String>,
 }
 
 /// A call of the host.
@@ -245,6 +285,19 @@ impl Events {
             .unwrap_or_else(PoisonError::into_inner)
             .push(event);
         self.last.send_replace(id);
+        Ok(())
+    }
+
+    /// Changes what is kept, in its place.
+    pub fn change(&self, change: impl Fn(&mut Event)) -> io::Result<()> {
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut changed = kept.clone();
+        changed.iter_mut().for_each(change);
+        let whole = changed
+            .iter()
+            .flat_map(Message::encode_length_delimited_to_vec);
+        write_whole(&self.path, &whole.collect::<Vec<u8>>())?;
+        *kept = changed;
         Ok(())
     }
 

@@ -11,10 +11,10 @@ use std::time::Duration;
 use adam_contract::body::v1alpha1::body_service_server::BodyService;
 use adam_contract::body::v1alpha1::{
     AttachHaltsRequest, AttachHaltsResponse, AttachRequest, AttachResponse, CancelRequest,
-    CancelResponse, ConfigureRequest, ConfigureResponse, Expired, GetInfoRequest, GetInfoResponse,
-    GetStatusRequest, GetStatusResponse, HaltRequest, HaltResponse, ReadEventsRequest,
-    ReadEventsResponse, ResumeRequest, ResumeResponse, SayRequest, SayResponse,
-    attach_halts_request, attach_request, read_events_response,
+    CancelResponse, ConfigureRequest, ConfigureResponse, Expired, ForgetRequest, ForgetResponse,
+    GetInfoRequest, GetInfoResponse, GetStatusRequest, GetStatusResponse, HaltRequest,
+    HaltResponse, ReadEventsRequest, ReadEventsResponse, ResumeRequest, ResumeResponse, SayRequest,
+    SayResponse, attach_halts_request, attach_request, read_events_response,
 };
 use adam_contract::launcher::v1alpha1::{CoreToLauncher, LauncherToCore};
 use adam_contract::plugin::v1alpha1::{
@@ -59,7 +59,8 @@ pub struct ToLauncher {
     pub files: Vec<OwnedFd>,
 }
 
-type Reply<T> = oneshot::Sender<Result<T, Status>>;
+/// Where the answer to a call goes.
+pub type Reply<T> = oneshot::Sender<Result<T, Status>>;
 
 /// A call of the Body contract.
 #[derive(Debug)]
@@ -72,6 +73,8 @@ pub enum Call {
     Say(SayRequest, Reply<SayResponse>),
     /// Cancel.
     Cancel(CancelRequest, Reply<CancelResponse>),
+    /// Forget.
+    Forget(ForgetRequest, Reply<ForgetResponse>),
     /// Halt.
     Halt(HaltRequest, Reply<HaltResponse>),
     /// Resume.
@@ -242,6 +245,14 @@ impl BodyService for Server {
         request: Request<CancelRequest>,
     ) -> Result<Response<CancelResponse>, Status> {
         self.call(|reply| Call::Cancel(request.into_inner(), reply))
+            .await
+    }
+
+    async fn forget(
+        &self,
+        request: Request<ForgetRequest>,
+    ) -> Result<Response<ForgetResponse>, Status> {
+        self.call(|reply| Call::Forget(request.into_inner(), reply))
             .await
     }
 

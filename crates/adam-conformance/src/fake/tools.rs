@@ -93,6 +93,9 @@ pub async fn run(mut session: Session, info: &StartInfo, faults: &Faults) -> Res
                         let reason = if cancel.halt { EndReason::Halt } else { EndReason::Cancel };
                         report(&out, &call.key, call.sending, unknown(reason)).await?;
                     }
+                    if let core_to_plugin::Message::EraseActions(erase) = &message {
+                        slow.retain(|call| !call.key.starts_with(&erase.key_prefix));
+                    }
                     on_message(&out, message).await?;
                 }
                 // Its kind takes no pieces.

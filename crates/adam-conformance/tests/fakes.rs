@@ -124,6 +124,10 @@ fn the_command_suite_notices_a_broken_computer() {
             "a cancel stops a command, and only that one",
         ),
         ("runs-twice", "the same sending twice starts one command"),
+        (
+            "erases-nothing",
+            "what a forgotten conversation ran ends, and its outputs are gone",
+        ),
         ("guesses-not-started", "a command outlives the connection"),
         (
             "guesses-not-started",
@@ -684,6 +688,14 @@ fn the_launcher_suite_notices_a_broken_launcher() {
         ),
         ("only-looks", "a name that was asked about never starts"),
         ("opens-twice", "a name is opened once"),
+        (
+            "erases-nothing",
+            "the commands of a forgotten conversation end, and their outputs are gone",
+        ),
+        (
+            "opens-what-was-erased",
+            "no command of a forgotten conversation is opened",
+        ),
     ] {
         LAUNCHER.notices(fault, check);
     }

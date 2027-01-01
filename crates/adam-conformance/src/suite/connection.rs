@@ -4,8 +4,8 @@ use std::io;
 
 use adam_contract::core::v1alpha1::{ActionContent, Device, EndReason, Outcome as Ended, Piece};
 use adam_contract::plugin::v1alpha1::{
-    Act, ActionReport, ForgetActions, Halt, Release, action_report::Report, core_to_plugin,
-    halt_to_plugin, plugin_to_core,
+    Act, ActionReport, EraseActions, ForgetActions, Halt, Release, action_report::Report,
+    core_to_plugin, halt_to_plugin, plugin_to_core,
 };
 use prost::Message;
 
@@ -198,6 +198,10 @@ pub fn of_every_kind(before: fn(&Bench) -> Outcome) -> Vec<Check> {
         Check::new("keys that it never knew are forgotten too", move |s| {
             forget(s, before)
         }),
+        Check::new(
+            "a conversation that it never knew is erased too",
+            move |s| erase(s, before),
+        ),
         Check::new("it ends when the core is gone", move |s| {
             ends_with_core(s, before)
         }),
@@ -241,6 +245,30 @@ async fn forget(subject: Subject, before: fn(&Bench) -> Outcome) -> Outcome {
     before(&bench)?;
     let played = bench.connect(Vec::new()).await?;
     forgotten(&played, "never").await
+}
+
+async fn erase(subject: Subject, before: fn(&Bench) -> Outcome) -> Outcome {
+    let mut bench = Bench::new(subject).await?;
+    before(&bench)?;
+    let played = bench.connect(Vec::new()).await?;
+    erased(&played, "nevernevernev-").await
+}
+
+/// Has all actions erased whose key begins with this.
+pub async fn erased(played: &Played, key_prefix: &str) -> Outcome {
+    played.tell(core_to_plugin::Message::EraseActions(EraseActions {
+        unit: played.unit.unit.clone(),
+        key_prefix: key_prefix.to_owned(),
+    }));
+    played
+        .mail
+        .wait("an ActionsErased", |message| match &message.message {
+            Some(plugin_to_core::Message::ActionsErased(erased)) => {
+                (erased.key_prefix == key_prefix).then_some(())
+            }
+            _ => None,
+        })
+        .await
 }
 
 /// Has a key forgotten.
