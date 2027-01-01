@@ -158,7 +158,7 @@ impl Core {
             packages
                 .iter()
                 .map(|package| package.version.clone())
-                .find(|version| version.name == format!("adam.garam.sh/{name}/v1alpha1"))
+                .find(|version| version.name.starts_with(&format!("adam.garam.sh/{name}/")))
                 .ok_or_else(|| Failure(format!("there is no kind {name}")))
         };
         let (kind, text_kind) = (kind("command")?, kind("text")?);

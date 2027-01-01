@@ -17,9 +17,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use adam_contract::core::v1beta1::{
-    Box as Contents, Identity, Lost, ProcessEnd, process_end::How,
-};
+use adam_contract::core::v1beta1::{Box as Contents, Identity, Lost, ProcessEnd, process_end::How};
 use adam_contract::launcher::v1beta1::{
     BoxExists, BoxForgotten, BoxListing, BoxName, BoxNotOpened, BoxOpened, BoxState, BoxesErased,
     CoreToLauncher, LauncherToCore, LauncherToSandbox, Listing, NotStartedCause, OpenBox,

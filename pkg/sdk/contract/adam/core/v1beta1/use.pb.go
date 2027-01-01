@@ -2,9 +2,9 @@
 // versions:
 // 	protoc-gen-go v1.36.12
 // 	protoc        (unknown)
-// source: adam/core/v1alpha1/use.proto
+// source: adam/core/v1beta1/use.proto
 
-package corev1alpha1
+package corev1beta1
 
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
@@ -72,11 +72,11 @@ func (x BrainActivity) String() string {
 }
 
 func (BrainActivity) Descriptor() protoreflect.EnumDescriptor {
-	return file_adam_core_v1alpha1_use_proto_enumTypes[0].Descriptor()
+	return file_adam_core_v1beta1_use_proto_enumTypes[0].Descriptor()
 }
 
 func (BrainActivity) Type() protoreflect.EnumType {
-	return &file_adam_core_v1alpha1_use_proto_enumTypes[0]
+	return &file_adam_core_v1beta1_use_proto_enumTypes[0]
 }
 
 func (x BrainActivity) Number() protoreflect.EnumNumber {
@@ -85,7 +85,7 @@ func (x BrainActivity) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use BrainActivity.Descriptor instead.
 func (BrainActivity) EnumDescriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_use_proto_rawDescGZIP(), []int{0}
+	return file_adam_core_v1beta1_use_proto_rawDescGZIP(), []int{0}
 }
 
 // What one model call used, as the provider counted it.
@@ -110,7 +110,7 @@ type ModelUse struct {
 
 func (x *ModelUse) Reset() {
 	*x = ModelUse{}
-	mi := &file_adam_core_v1alpha1_use_proto_msgTypes[0]
+	mi := &file_adam_core_v1beta1_use_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -122,7 +122,7 @@ func (x *ModelUse) String() string {
 func (*ModelUse) ProtoMessage() {}
 
 func (x *ModelUse) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_core_v1alpha1_use_proto_msgTypes[0]
+	mi := &file_adam_core_v1beta1_use_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -135,7 +135,7 @@ func (x *ModelUse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelUse.ProtoReflect.Descriptor instead.
 func (*ModelUse) Descriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_use_proto_rawDescGZIP(), []int{0}
+	return file_adam_core_v1beta1_use_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *ModelUse) GetModel() string {
@@ -180,11 +180,11 @@ func (x *ModelUse) GetCall() string {
 	return ""
 }
 
-var File_adam_core_v1alpha1_use_proto protoreflect.FileDescriptor
+var File_adam_core_v1beta1_use_proto protoreflect.FileDescriptor
 
-const file_adam_core_v1alpha1_use_proto_rawDesc = "" +
+const file_adam_core_v1beta1_use_proto_rawDesc = "" +
 	"\n" +
-	"\x1cadam/core/v1alpha1/use.proto\x12\x12adam.core.v1alpha1\"\xd6\x01\n" +
+	"\x1badam/core/v1beta1/use.proto\x12\x11adam.core.v1beta1\"\xd6\x01\n" +
 	"\bModelUse\x12\x14\n" +
 	"\x05model\x18\x01 \x01(\tR\x05model\x12!\n" +
 	"\finput_tokens\x18\x02 \x01(\x04R\vinputTokens\x12,\n" +
@@ -198,28 +198,28 @@ const file_adam_core_v1alpha1_use_proto_rawDesc = "" +
 	"\x16BRAIN_ACTIVITY_WORKING\x10\x02\x12$\n" +
 	" BRAIN_ACTIVITY_WAITING_FOR_MODEL\x10\x03\x12#\n" +
 	"\x1fBRAIN_ACTIVITY_WAITING_FOR_DISK\x10\x04\x12\x18\n" +
-	"\x14BRAIN_ACTIVITY_STUCK\x10\x05B\xd6\x01\n" +
-	"\x16com.adam.core.v1alpha1B\bUseProtoP\x01ZHgithub.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1;corev1alpha1\xa2\x02\x03ACX\xaa\x02\x12Adam.Core.V1alpha1\xca\x02\x12Adam\\Core\\V1alpha1\xe2\x02\x1eAdam\\Core\\V1alpha1\\GPBMetadata\xea\x02\x14Adam::Core::V1alpha1b\x06proto3"
+	"\x14BRAIN_ACTIVITY_STUCK\x10\x05B\xcf\x01\n" +
+	"\x15com.adam.core.v1beta1B\bUseProtoP\x01ZFgithub.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1;corev1beta1\xa2\x02\x03ACX\xaa\x02\x11Adam.Core.V1beta1\xca\x02\x11Adam\\Core\\V1beta1\xe2\x02\x1dAdam\\Core\\V1beta1\\GPBMetadata\xea\x02\x13Adam::Core::V1beta1b\x06proto3"
 
 var (
-	file_adam_core_v1alpha1_use_proto_rawDescOnce sync.Once
-	file_adam_core_v1alpha1_use_proto_rawDescData []byte
+	file_adam_core_v1beta1_use_proto_rawDescOnce sync.Once
+	file_adam_core_v1beta1_use_proto_rawDescData []byte
 )
 
-func file_adam_core_v1alpha1_use_proto_rawDescGZIP() []byte {
-	file_adam_core_v1alpha1_use_proto_rawDescOnce.Do(func() {
-		file_adam_core_v1alpha1_use_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_adam_core_v1alpha1_use_proto_rawDesc), len(file_adam_core_v1alpha1_use_proto_rawDesc)))
+func file_adam_core_v1beta1_use_proto_rawDescGZIP() []byte {
+	file_adam_core_v1beta1_use_proto_rawDescOnce.Do(func() {
+		file_adam_core_v1beta1_use_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_adam_core_v1beta1_use_proto_rawDesc), len(file_adam_core_v1beta1_use_proto_rawDesc)))
 	})
-	return file_adam_core_v1alpha1_use_proto_rawDescData
+	return file_adam_core_v1beta1_use_proto_rawDescData
 }
 
-var file_adam_core_v1alpha1_use_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_adam_core_v1alpha1_use_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
-var file_adam_core_v1alpha1_use_proto_goTypes = []any{
-	(BrainActivity)(0), // 0: adam.core.v1alpha1.BrainActivity
-	(*ModelUse)(nil),   // 1: adam.core.v1alpha1.ModelUse
+var file_adam_core_v1beta1_use_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_adam_core_v1beta1_use_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
+var file_adam_core_v1beta1_use_proto_goTypes = []any{
+	(BrainActivity)(0), // 0: adam.core.v1beta1.BrainActivity
+	(*ModelUse)(nil),   // 1: adam.core.v1beta1.ModelUse
 }
-var file_adam_core_v1alpha1_use_proto_depIdxs = []int32{
+var file_adam_core_v1beta1_use_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for method output_type
 	0, // [0:0] is the sub-list for method input_type
 	0, // [0:0] is the sub-list for extension type_name
@@ -227,27 +227,27 @@ var file_adam_core_v1alpha1_use_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for field type_name
 }
 
-func init() { file_adam_core_v1alpha1_use_proto_init() }
-func file_adam_core_v1alpha1_use_proto_init() {
-	if File_adam_core_v1alpha1_use_proto != nil {
+func init() { file_adam_core_v1beta1_use_proto_init() }
+func file_adam_core_v1beta1_use_proto_init() {
+	if File_adam_core_v1beta1_use_proto != nil {
 		return
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_core_v1alpha1_use_proto_rawDesc), len(file_adam_core_v1alpha1_use_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_core_v1beta1_use_proto_rawDesc), len(file_adam_core_v1beta1_use_proto_rawDesc)),
 			NumEnums:      1,
 			NumMessages:   1,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_adam_core_v1alpha1_use_proto_goTypes,
-		DependencyIndexes: file_adam_core_v1alpha1_use_proto_depIdxs,
-		EnumInfos:         file_adam_core_v1alpha1_use_proto_enumTypes,
-		MessageInfos:      file_adam_core_v1alpha1_use_proto_msgTypes,
+		GoTypes:           file_adam_core_v1beta1_use_proto_goTypes,
+		DependencyIndexes: file_adam_core_v1beta1_use_proto_depIdxs,
+		EnumInfos:         file_adam_core_v1beta1_use_proto_enumTypes,
+		MessageInfos:      file_adam_core_v1beta1_use_proto_msgTypes,
 	}.Build()
-	File_adam_core_v1alpha1_use_proto = out.File
-	file_adam_core_v1alpha1_use_proto_goTypes = nil
-	file_adam_core_v1alpha1_use_proto_depIdxs = nil
+	File_adam_core_v1beta1_use_proto = out.File
+	file_adam_core_v1beta1_use_proto_goTypes = nil
+	file_adam_core_v1beta1_use_proto_depIdxs = nil
 }

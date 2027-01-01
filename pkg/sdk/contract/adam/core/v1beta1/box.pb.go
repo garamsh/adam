@@ -2,9 +2,9 @@
 // versions:
 // 	protoc-gen-go v1.36.12
 // 	protoc        (unknown)
-// source: adam/core/v1alpha1/box.proto
+// source: adam/core/v1beta1/box.proto
 
-package corev1alpha1
+package corev1beta1
 
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
@@ -37,7 +37,7 @@ type Program struct {
 
 func (x *Program) Reset() {
 	*x = Program{}
-	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[0]
+	mi := &file_adam_core_v1beta1_box_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -49,7 +49,7 @@ func (x *Program) String() string {
 func (*Program) ProtoMessage() {}
 
 func (x *Program) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[0]
+	mi := &file_adam_core_v1beta1_box_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -62,7 +62,7 @@ func (x *Program) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Program.ProtoReflect.Descriptor instead.
 func (*Program) Descriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_box_proto_rawDescGZIP(), []int{0}
+	return file_adam_core_v1beta1_box_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *Program) GetPath() string {
@@ -113,7 +113,7 @@ type Box struct {
 
 func (x *Box) Reset() {
 	*x = Box{}
-	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[1]
+	mi := &file_adam_core_v1beta1_box_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -125,7 +125,7 @@ func (x *Box) String() string {
 func (*Box) ProtoMessage() {}
 
 func (x *Box) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[1]
+	mi := &file_adam_core_v1beta1_box_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -138,7 +138,7 @@ func (x *Box) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Box.ProtoReflect.Descriptor instead.
 func (*Box) Descriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_box_proto_rawDescGZIP(), []int{1}
+	return file_adam_core_v1beta1_box_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *Box) GetFolders() []*Folder {
@@ -218,7 +218,7 @@ type Secret struct {
 
 func (x *Secret) Reset() {
 	*x = Secret{}
-	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[2]
+	mi := &file_adam_core_v1beta1_box_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -230,7 +230,7 @@ func (x *Secret) String() string {
 func (*Secret) ProtoMessage() {}
 
 func (x *Secret) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[2]
+	mi := &file_adam_core_v1beta1_box_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -243,7 +243,7 @@ func (x *Secret) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Secret.ProtoReflect.Descriptor instead.
 func (*Secret) Descriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_box_proto_rawDescGZIP(), []int{2}
+	return file_adam_core_v1beta1_box_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *Secret) GetName() string {
@@ -289,7 +289,7 @@ type Folder struct {
 
 func (x *Folder) Reset() {
 	*x = Folder{}
-	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[3]
+	mi := &file_adam_core_v1beta1_box_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -301,7 +301,7 @@ func (x *Folder) String() string {
 func (*Folder) ProtoMessage() {}
 
 func (x *Folder) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[3]
+	mi := &file_adam_core_v1beta1_box_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -314,7 +314,7 @@ func (x *Folder) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Folder.ProtoReflect.Descriptor instead.
 func (*Folder) Descriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_box_proto_rawDescGZIP(), []int{3}
+	return file_adam_core_v1beta1_box_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Folder) GetSource() string {
@@ -351,7 +351,7 @@ type LocalSocket struct {
 
 func (x *LocalSocket) Reset() {
 	*x = LocalSocket{}
-	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[4]
+	mi := &file_adam_core_v1beta1_box_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -363,7 +363,7 @@ func (x *LocalSocket) String() string {
 func (*LocalSocket) ProtoMessage() {}
 
 func (x *LocalSocket) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[4]
+	mi := &file_adam_core_v1beta1_box_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -376,7 +376,7 @@ func (x *LocalSocket) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LocalSocket.ProtoReflect.Descriptor instead.
 func (*LocalSocket) Descriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_box_proto_rawDescGZIP(), []int{4}
+	return file_adam_core_v1beta1_box_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *LocalSocket) GetName() string {
@@ -408,7 +408,7 @@ type ProcessEnd struct {
 
 func (x *ProcessEnd) Reset() {
 	*x = ProcessEnd{}
-	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[5]
+	mi := &file_adam_core_v1beta1_box_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -420,7 +420,7 @@ func (x *ProcessEnd) String() string {
 func (*ProcessEnd) ProtoMessage() {}
 
 func (x *ProcessEnd) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[5]
+	mi := &file_adam_core_v1beta1_box_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -433,7 +433,7 @@ func (x *ProcessEnd) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessEnd.ProtoReflect.Descriptor instead.
 func (*ProcessEnd) Descriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_box_proto_rawDescGZIP(), []int{5}
+	return file_adam_core_v1beta1_box_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ProcessEnd) GetHow() isProcessEnd_How {
@@ -504,7 +504,7 @@ type Lost struct {
 
 func (x *Lost) Reset() {
 	*x = Lost{}
-	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[6]
+	mi := &file_adam_core_v1beta1_box_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -516,7 +516,7 @@ func (x *Lost) String() string {
 func (*Lost) ProtoMessage() {}
 
 func (x *Lost) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_core_v1alpha1_box_proto_msgTypes[6]
+	mi := &file_adam_core_v1beta1_box_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -529,26 +529,26 @@ func (x *Lost) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Lost.ProtoReflect.Descriptor instead.
 func (*Lost) Descriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_box_proto_rawDescGZIP(), []int{6}
+	return file_adam_core_v1beta1_box_proto_rawDescGZIP(), []int{6}
 }
 
-var File_adam_core_v1alpha1_box_proto protoreflect.FileDescriptor
+var File_adam_core_v1beta1_box_proto protoreflect.FileDescriptor
 
-const file_adam_core_v1alpha1_box_proto_rawDesc = "" +
+const file_adam_core_v1beta1_box_proto_rawDesc = "" +
 	"\n" +
-	"\x1cadam/core/v1alpha1/box.proto\x12\x12adam.core.v1alpha1\"S\n" +
+	"\x1badam/core/v1beta1/box.proto\x12\x11adam.core.v1beta1\"S\n" +
 	"\aProgram\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +
 	"\x06digest\x18\x02 \x01(\fR\x06digest\x12\x1c\n" +
-	"\targuments\x18\x03 \x03(\tR\targuments\"\xb0\x02\n" +
-	"\x03Box\x124\n" +
-	"\afolders\x18\x01 \x03(\v2\x1a.adam.core.v1alpha1.FolderR\afolders\x129\n" +
-	"\asockets\x18\x02 \x03(\v2\x1f.adam.core.v1alpha1.LocalSocketR\asockets\x12\x14\n" +
+	"\targuments\x18\x03 \x03(\tR\targuments\"\xad\x02\n" +
+	"\x03Box\x123\n" +
+	"\afolders\x18\x01 \x03(\v2\x19.adam.core.v1beta1.FolderR\afolders\x128\n" +
+	"\asockets\x18\x02 \x03(\v2\x1e.adam.core.v1beta1.LocalSocketR\asockets\x12\x14\n" +
 	"\x05hosts\x18\x03 \x03(\tR\x05hosts\x12(\n" +
 	"\x10max_memory_bytes\x18\x04 \x01(\x04R\x0emaxMemoryBytes\x12\x1d\n" +
 	"\n" +
-	"cpu_weight\x18\x05 \x01(\rR\tcpuWeight\x124\n" +
-	"\asecrets\x18\x06 \x03(\v2\x1a.adam.core.v1alpha1.SecretR\asecrets\x12#\n" +
+	"cpu_weight\x18\x05 \x01(\rR\tcpuWeight\x123\n" +
+	"\asecrets\x18\x06 \x03(\v2\x19.adam.core.v1beta1.SecretR\asecrets\x12#\n" +
 	"\rprivate_hosts\x18\a \x03(\tR\fprivateHosts\"T\n" +
 	"\x06Secret\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
@@ -560,44 +560,44 @@ const file_adam_core_v1alpha1_box_proto_rawDesc = "" +
 	"\bwritable\x18\x03 \x01(\bR\bwritable\"9\n" +
 	"\vLocalSocket\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
-	"\x06source\x18\x02 \x01(\tR\x06source\"\x80\x01\n" +
+	"\x06source\x18\x02 \x01(\tR\x06source\"\x7f\n" +
 	"\n" +
 	"ProcessEnd\x12!\n" +
 	"\vexit_status\x18\x01 \x01(\x05H\x00R\n" +
 	"exitStatus\x12\x18\n" +
-	"\x06signal\x18\x02 \x01(\x05H\x00R\x06signal\x12.\n" +
-	"\x04lost\x18\x03 \x01(\v2\x18.adam.core.v1alpha1.LostH\x00R\x04lostB\x05\n" +
+	"\x06signal\x18\x02 \x01(\x05H\x00R\x06signal\x12-\n" +
+	"\x04lost\x18\x03 \x01(\v2\x17.adam.core.v1beta1.LostH\x00R\x04lostB\x05\n" +
 	"\x03how\"\x06\n" +
-	"\x04LostB\xd6\x01\n" +
-	"\x16com.adam.core.v1alpha1B\bBoxProtoP\x01ZHgithub.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1;corev1alpha1\xa2\x02\x03ACX\xaa\x02\x12Adam.Core.V1alpha1\xca\x02\x12Adam\\Core\\V1alpha1\xe2\x02\x1eAdam\\Core\\V1alpha1\\GPBMetadata\xea\x02\x14Adam::Core::V1alpha1b\x06proto3"
+	"\x04LostB\xcf\x01\n" +
+	"\x15com.adam.core.v1beta1B\bBoxProtoP\x01ZFgithub.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1;corev1beta1\xa2\x02\x03ACX\xaa\x02\x11Adam.Core.V1beta1\xca\x02\x11Adam\\Core\\V1beta1\xe2\x02\x1dAdam\\Core\\V1beta1\\GPBMetadata\xea\x02\x13Adam::Core::V1beta1b\x06proto3"
 
 var (
-	file_adam_core_v1alpha1_box_proto_rawDescOnce sync.Once
-	file_adam_core_v1alpha1_box_proto_rawDescData []byte
+	file_adam_core_v1beta1_box_proto_rawDescOnce sync.Once
+	file_adam_core_v1beta1_box_proto_rawDescData []byte
 )
 
-func file_adam_core_v1alpha1_box_proto_rawDescGZIP() []byte {
-	file_adam_core_v1alpha1_box_proto_rawDescOnce.Do(func() {
-		file_adam_core_v1alpha1_box_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_adam_core_v1alpha1_box_proto_rawDesc), len(file_adam_core_v1alpha1_box_proto_rawDesc)))
+func file_adam_core_v1beta1_box_proto_rawDescGZIP() []byte {
+	file_adam_core_v1beta1_box_proto_rawDescOnce.Do(func() {
+		file_adam_core_v1beta1_box_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_adam_core_v1beta1_box_proto_rawDesc), len(file_adam_core_v1beta1_box_proto_rawDesc)))
 	})
-	return file_adam_core_v1alpha1_box_proto_rawDescData
+	return file_adam_core_v1beta1_box_proto_rawDescData
 }
 
-var file_adam_core_v1alpha1_box_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
-var file_adam_core_v1alpha1_box_proto_goTypes = []any{
-	(*Program)(nil),     // 0: adam.core.v1alpha1.Program
-	(*Box)(nil),         // 1: adam.core.v1alpha1.Box
-	(*Secret)(nil),      // 2: adam.core.v1alpha1.Secret
-	(*Folder)(nil),      // 3: adam.core.v1alpha1.Folder
-	(*LocalSocket)(nil), // 4: adam.core.v1alpha1.LocalSocket
-	(*ProcessEnd)(nil),  // 5: adam.core.v1alpha1.ProcessEnd
-	(*Lost)(nil),        // 6: adam.core.v1alpha1.Lost
+var file_adam_core_v1beta1_box_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_adam_core_v1beta1_box_proto_goTypes = []any{
+	(*Program)(nil),     // 0: adam.core.v1beta1.Program
+	(*Box)(nil),         // 1: adam.core.v1beta1.Box
+	(*Secret)(nil),      // 2: adam.core.v1beta1.Secret
+	(*Folder)(nil),      // 3: adam.core.v1beta1.Folder
+	(*LocalSocket)(nil), // 4: adam.core.v1beta1.LocalSocket
+	(*ProcessEnd)(nil),  // 5: adam.core.v1beta1.ProcessEnd
+	(*Lost)(nil),        // 6: adam.core.v1beta1.Lost
 }
-var file_adam_core_v1alpha1_box_proto_depIdxs = []int32{
-	3, // 0: adam.core.v1alpha1.Box.folders:type_name -> adam.core.v1alpha1.Folder
-	4, // 1: adam.core.v1alpha1.Box.sockets:type_name -> adam.core.v1alpha1.LocalSocket
-	2, // 2: adam.core.v1alpha1.Box.secrets:type_name -> adam.core.v1alpha1.Secret
-	6, // 3: adam.core.v1alpha1.ProcessEnd.lost:type_name -> adam.core.v1alpha1.Lost
+var file_adam_core_v1beta1_box_proto_depIdxs = []int32{
+	3, // 0: adam.core.v1beta1.Box.folders:type_name -> adam.core.v1beta1.Folder
+	4, // 1: adam.core.v1beta1.Box.sockets:type_name -> adam.core.v1beta1.LocalSocket
+	2, // 2: adam.core.v1beta1.Box.secrets:type_name -> adam.core.v1beta1.Secret
+	6, // 3: adam.core.v1beta1.ProcessEnd.lost:type_name -> adam.core.v1beta1.Lost
 	4, // [4:4] is the sub-list for method output_type
 	4, // [4:4] is the sub-list for method input_type
 	4, // [4:4] is the sub-list for extension type_name
@@ -605,12 +605,12 @@ var file_adam_core_v1alpha1_box_proto_depIdxs = []int32{
 	0, // [0:4] is the sub-list for field type_name
 }
 
-func init() { file_adam_core_v1alpha1_box_proto_init() }
-func file_adam_core_v1alpha1_box_proto_init() {
-	if File_adam_core_v1alpha1_box_proto != nil {
+func init() { file_adam_core_v1beta1_box_proto_init() }
+func file_adam_core_v1beta1_box_proto_init() {
+	if File_adam_core_v1beta1_box_proto != nil {
 		return
 	}
-	file_adam_core_v1alpha1_box_proto_msgTypes[5].OneofWrappers = []any{
+	file_adam_core_v1beta1_box_proto_msgTypes[5].OneofWrappers = []any{
 		(*ProcessEnd_ExitStatus)(nil),
 		(*ProcessEnd_Signal)(nil),
 		(*ProcessEnd_Lost)(nil),
@@ -619,17 +619,17 @@ func file_adam_core_v1alpha1_box_proto_init() {
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_core_v1alpha1_box_proto_rawDesc), len(file_adam_core_v1alpha1_box_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_core_v1beta1_box_proto_rawDesc), len(file_adam_core_v1beta1_box_proto_rawDesc)),
 			NumEnums:      0,
 			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_adam_core_v1alpha1_box_proto_goTypes,
-		DependencyIndexes: file_adam_core_v1alpha1_box_proto_depIdxs,
-		MessageInfos:      file_adam_core_v1alpha1_box_proto_msgTypes,
+		GoTypes:           file_adam_core_v1beta1_box_proto_goTypes,
+		DependencyIndexes: file_adam_core_v1beta1_box_proto_depIdxs,
+		MessageInfos:      file_adam_core_v1beta1_box_proto_msgTypes,
 	}.Build()
-	File_adam_core_v1alpha1_box_proto = out.File
-	file_adam_core_v1alpha1_box_proto_goTypes = nil
-	file_adam_core_v1alpha1_box_proto_depIdxs = nil
+	File_adam_core_v1beta1_box_proto = out.File
+	file_adam_core_v1beta1_box_proto_goTypes = nil
+	file_adam_core_v1beta1_box_proto_depIdxs = nil
 }

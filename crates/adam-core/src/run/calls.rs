@@ -312,7 +312,10 @@ mod tests {
     use adam_contract::kind::Package;
     use adam_contract::launcher::v1beta1::core_to_launcher::Request;
     use adam_contract::plugin::v1beta1::input::What;
-    use adam_contract::plugin::v1beta1::{BrainReport, CoreToPlugin, DeviceOffer, Hello, PluginToCore, Reach, RegisterUnit, StreamPiece, core_to_plugin, plugin_to_core};
+    use adam_contract::plugin::v1beta1::{
+        BrainReport, CoreToPlugin, DeviceOffer, Hello, PluginToCore, Reach, RegisterUnit,
+        StreamPiece, core_to_plugin, plugin_to_core,
+    };
     use adam_contract::pool::v1alpha1::ReturnSlot;
     use adam_contract::text::v1beta1::Heard;
     use adam_sdk::channel::{self, Receiver};

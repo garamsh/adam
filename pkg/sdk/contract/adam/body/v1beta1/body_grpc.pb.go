@@ -2,7 +2,7 @@
 // versions:
 // - protoc-gen-go-grpc v1.6.2
 // - protoc             (unknown)
-// source: adam/body/v1alpha1/body.proto
+// source: adam/body/v1beta1/body.proto
 
 // The Body contract: what a host (the command line, garam) and one body say to each other, over
 // gRPC. The core serves it.
@@ -28,7 +28,7 @@
 //
 // After a lost answer a caller sends the same call again: every call can be repeated without harm.
 
-package bodyv1alpha1
+package bodyv1beta1
 
 import (
 	context "context"
@@ -43,17 +43,17 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	BodyService_GetInfo_FullMethodName     = "/adam.body.v1alpha1.BodyService/GetInfo"
-	BodyService_Configure_FullMethodName   = "/adam.body.v1alpha1.BodyService/Configure"
-	BodyService_Say_FullMethodName         = "/adam.body.v1alpha1.BodyService/Say"
-	BodyService_Cancel_FullMethodName      = "/adam.body.v1alpha1.BodyService/Cancel"
-	BodyService_Forget_FullMethodName      = "/adam.body.v1alpha1.BodyService/Forget"
-	BodyService_Halt_FullMethodName        = "/adam.body.v1alpha1.BodyService/Halt"
-	BodyService_Resume_FullMethodName      = "/adam.body.v1alpha1.BodyService/Resume"
-	BodyService_ReadEvents_FullMethodName  = "/adam.body.v1alpha1.BodyService/ReadEvents"
-	BodyService_GetStatus_FullMethodName   = "/adam.body.v1alpha1.BodyService/GetStatus"
-	BodyService_Attach_FullMethodName      = "/adam.body.v1alpha1.BodyService/Attach"
-	BodyService_AttachHalts_FullMethodName = "/adam.body.v1alpha1.BodyService/AttachHalts"
+	BodyService_GetInfo_FullMethodName     = "/adam.body.v1beta1.BodyService/GetInfo"
+	BodyService_Configure_FullMethodName   = "/adam.body.v1beta1.BodyService/Configure"
+	BodyService_Say_FullMethodName         = "/adam.body.v1beta1.BodyService/Say"
+	BodyService_Cancel_FullMethodName      = "/adam.body.v1beta1.BodyService/Cancel"
+	BodyService_Forget_FullMethodName      = "/adam.body.v1beta1.BodyService/Forget"
+	BodyService_Halt_FullMethodName        = "/adam.body.v1beta1.BodyService/Halt"
+	BodyService_Resume_FullMethodName      = "/adam.body.v1beta1.BodyService/Resume"
+	BodyService_ReadEvents_FullMethodName  = "/adam.body.v1beta1.BodyService/ReadEvents"
+	BodyService_GetStatus_FullMethodName   = "/adam.body.v1beta1.BodyService/GetStatus"
+	BodyService_Attach_FullMethodName      = "/adam.body.v1beta1.BodyService/Attach"
+	BodyService_AttachHalts_FullMethodName = "/adam.body.v1beta1.BodyService/AttachHalts"
 )
 
 // BodyServiceClient is the client API for BodyService service.
@@ -69,7 +69,7 @@ type BodyServiceClient interface {
 	// status. A connection whose brain alone changed is handed over and not started again (Route). A
 	// core that starts again uses the spec it has. The same spec again changes nothing. What
 	// the core can see to be wrong it refuses, a folder that would open the body's own to a box among it
-	// (adam.core.v1alpha1.Folder).
+	// (adam.core.v1beta1.Folder).
 	// Right: configure.
 	Configure(ctx context.Context, in *ConfigureRequest, opts ...grpc.CallOption) (*ConfigureResponse, error)
 	// Says something to a brain. Answered when it is on the disk. The same key again is the same
@@ -118,7 +118,7 @@ type BodyServiceClient interface {
 	GetStatus(ctx context.Context, in *GetStatusRequest, opts ...grpc.CallOption) (*GetStatusResponse, error)
 	// Attaches devices that the host holds, as the connection that the spec names for it
 	// (Spec.host_connections). It carries what the main socket of a plugin carries
-	// (adam.plugin.v1alpha1), and the host keeps every rule there for a connection. The receiver's check
+	// (adam.plugin.v1beta1), and the host keeps every rule there for a connection. The receiver's check
 	// is among them and is the host's: it runs behind the last link, right before the device, with
 	// Adam's SDK.
 	//
@@ -286,7 +286,7 @@ type BodyServiceServer interface {
 	// status. A connection whose brain alone changed is handed over and not started again (Route). A
 	// core that starts again uses the spec it has. The same spec again changes nothing. What
 	// the core can see to be wrong it refuses, a folder that would open the body's own to a box among it
-	// (adam.core.v1alpha1.Folder).
+	// (adam.core.v1beta1.Folder).
 	// Right: configure.
 	Configure(context.Context, *ConfigureRequest) (*ConfigureResponse, error)
 	// Says something to a brain. Answered when it is on the disk. The same key again is the same
@@ -335,7 +335,7 @@ type BodyServiceServer interface {
 	GetStatus(context.Context, *GetStatusRequest) (*GetStatusResponse, error)
 	// Attaches devices that the host holds, as the connection that the spec names for it
 	// (Spec.host_connections). It carries what the main socket of a plugin carries
-	// (adam.plugin.v1alpha1), and the host keeps every rule there for a connection. The receiver's check
+	// (adam.plugin.v1beta1), and the host keeps every rule there for a connection. The receiver's check
 	// is among them and is the host's: it runs behind the last link, right before the device, with
 	// Adam's SDK.
 	//
@@ -592,7 +592,7 @@ type BodyService_AttachHaltsServer = grpc.BidiStreamingServer[AttachHaltsRequest
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
 var BodyService_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "adam.body.v1alpha1.BodyService",
+	ServiceName: "adam.body.v1beta1.BodyService",
 	HandlerType: (*BodyServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{
@@ -647,5 +647,5 @@ var BodyService_ServiceDesc = grpc.ServiceDesc{
 			ClientStreams: true,
 		},
 	},
-	Metadata: "adam/body/v1alpha1/body.proto",
+	Metadata: "adam/body/v1beta1/body.proto",
 }

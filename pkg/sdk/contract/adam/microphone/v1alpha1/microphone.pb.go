@@ -12,7 +12,7 @@
 package microphonev1alpha1
 
 import (
-	_ "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1alpha1"
+	_ "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -190,7 +190,7 @@ var File_adam_microphone_v1alpha1_microphone_proto protoreflect.FileDescriptor
 
 const file_adam_microphone_v1alpha1_microphone_proto_rawDesc = "" +
 	"\n" +
-	")adam/microphone/v1alpha1/microphone.proto\x12\x18adam.microphone.v1alpha1\x1a\x1dadam/kind/v1alpha1/kind.proto\"B\n" +
+	")adam/microphone/v1alpha1/microphone.proto\x12\x18adam.microphone.v1alpha1\x1a\x1cadam/kind/v1beta1/kind.proto\"B\n" +
 	"\x06Values\x128\n" +
 	"\x06format\x18\x01 \x01(\v2 .adam.microphone.v1alpha1.FormatR\x06format\"8\n" +
 	"\x06Format\x12\x12\n" +

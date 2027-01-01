@@ -7,14 +7,14 @@
 // The kind `monitor`: what a brain sees of a computer, a phone or a browser. It has no action: a brain
 // works it with the devices that are seen on it, a `pointer` and a `keyboard`.
 //
-// A brain that names this kind reads slots (adam.core.v1alpha1.Slot). It gets the next picture once it
+// A brain that names this kind reads slots (adam.pool.v1alpha1.Slot). It gets the next picture once it
 // has given the last one back, and always the newest: pictures between are left out.
 // Halt and neutral: pictures go on, since nothing moves by them.
 
 package monitorv1alpha1
 
 import (
-	_ "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1alpha1"
+	_ "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -250,7 +250,7 @@ var File_adam_monitor_v1alpha1_monitor_proto protoreflect.FileDescriptor
 
 const file_adam_monitor_v1alpha1_monitor_proto_rawDesc = "" +
 	"\n" +
-	"#adam/monitor/v1alpha1/monitor.proto\x12\x15adam.monitor.v1alpha1\x1a\x1dadam/kind/v1alpha1/kind.proto\"?\n" +
+	"#adam/monitor/v1alpha1/monitor.proto\x12\x15adam.monitor.v1alpha1\x1a\x1cadam/kind/v1beta1/kind.proto\"?\n" +
 	"\x06Values\x125\n" +
 	"\x06format\x18\x01 \x01(\x0e2\x1d.adam.monitor.v1alpha1.FormatR\x06format\"4\n" +
 	"\x04Size\x12\x14\n" +

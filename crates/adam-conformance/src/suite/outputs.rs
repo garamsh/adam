@@ -1,9 +1,7 @@
 //! What a core does with an output that flows. The kind is the arm's, whose `follow` takes targets.
 
 use adam_contract::body::v1beta1::{Brain, KindPackage, Plugin, plugin::Role as SpecRole};
-use adam_contract::core::v1beta1::{
-    Device, DeviceLimits, End, EndReason, Outcome as Ended, Piece,
-};
+use adam_contract::core::v1beta1::{Device, DeviceLimits, End, EndReason, Outcome as Ended, Piece};
 use adam_contract::kind::Package;
 use adam_contract::launcher::v1beta1::core_to_launcher::Request;
 use adam_contract::plugin::v1beta1::{

@@ -153,15 +153,15 @@ func newWorld(t *testing.T) *world {
 		links:      map[string]string{},
 	}
 	w.devices = []*corev1.Device{
-		device(t, 1, "shell", "command", &commandv1.Values{Os: "linux", Shell: "bash", User: "bot", Folder: "/work"}),
-		device(t, 2, "disk", "files", nil),
-		device(t, 3, "chat", "text", nil),
+		device(t, 1, "shell", "command/v1beta1", &commandv1.Values{Os: "linux", Shell: "bash", User: "bot", Folder: "/work"}),
+		device(t, 2, "disk", "files/v1beta1", nil),
+		device(t, 3, "chat", "text/v1beta1", nil),
 	}
 	return w
 }
 
 func device(t *testing.T, number uint64, name, kind string, values proto.Message) *corev1.Device {
-	d := &corev1.Device{Number: number, Name: name, Kind: &corev1.KindVersion{Name: "adam.garam.sh/" + kind + "/v1alpha1", Minor: 1}}
+	d := &corev1.Device{Number: number, Name: name, Kind: &corev1.KindVersion{Name: "adam.garam.sh/" + kind, Minor: 1}}
 	if values != nil {
 		data, err := proto.Marshal(values)
 		require.NoError(t, err)

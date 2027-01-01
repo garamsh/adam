@@ -125,8 +125,8 @@ func decision(action *receive.Action, report *pluginv1beta1.ActionReport) string
 		reason  corev1beta1.EndReason
 	}
 	names := map[pair]string{
-		{corev1beta1.Outcome_OUTCOME_EXPIRED, 0}:                                        "expired",
-		{corev1beta1.Outcome_OUTCOME_GONE, 0}:                                           "gone",
+		{corev1beta1.Outcome_OUTCOME_EXPIRED, 0}:                                       "expired",
+		{corev1beta1.Outcome_OUTCOME_GONE, 0}:                                          "gone",
 		{corev1beta1.Outcome_OUTCOME_FAILED, corev1beta1.EndReason_END_REASON_INVALID}: "invalid",
 		{corev1beta1.Outcome_OUTCOME_CANCELLED, corev1beta1.EndReason_END_REASON_HALT}: "halted",
 		{corev1beta1.Outcome_OUTCOME_FAILED, corev1beta1.EndReason_END_REASON_STALE}:   "stale",

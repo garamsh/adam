@@ -30,7 +30,7 @@ func list(t *testing.T, from, to int) []byte {
 
 func withTools(t *testing.T, n int) *world {
 	w := newWorld(t)
-	w.devices = append(w.devices, device(t, toolsDevice, "docs", "tools", &toolsv1.Values{Server: "docs"}))
+	w.devices = append(w.devices, device(t, toolsDevice, "docs", "tools/v1alpha1", &toolsv1.Values{Server: "docs"}))
 	w.lists[toolsDevice] = list(t, 0, n)
 	return w
 }

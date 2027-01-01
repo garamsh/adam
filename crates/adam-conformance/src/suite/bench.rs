@@ -17,7 +17,12 @@ use adam_contract::launcher::v1beta1::{
     CoreToLauncher, EndPlugin, LauncherToCore, StartPlugin, core_to_launcher::Request,
     launcher_to_core,
 };
-use adam_contract::plugin::v1beta1::{Act, ActionReport, AskOpen, BrainSettings, CoreToPlugin, Envelope, HaltDone, HaltToCore, HaltToPlugin, Hello, Model, OpenSending, Ping, PluginToCore, RegisterUnit, Role, StartInfo, TakePiece, UnitRegistered, Welcome, action_report::Report, core_to_plugin, halt_to_core, halt_to_plugin, plugin_to_core, start_info};
+use adam_contract::plugin::v1beta1::{
+    Act, ActionReport, AskOpen, BrainSettings, CoreToPlugin, Envelope, HaltDone, HaltToCore,
+    HaltToPlugin, Hello, Model, OpenSending, Ping, PluginToCore, RegisterUnit, Role, StartInfo,
+    TakePiece, UnitRegistered, Welcome, action_report::Report, core_to_plugin, halt_to_core,
+    halt_to_plugin, plugin_to_core, start_info,
+};
 use adam_contract::pool::v1alpha1::OpenPool;
 use adam_sdk::channel::{self, Receiver, Sender};
 use adam_sdk::descriptors::{self, Reader};

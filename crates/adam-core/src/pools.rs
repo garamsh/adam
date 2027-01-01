@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::os::fd::{AsFd, OwnedFd};
 use std::sync::Arc;
 
-use adam_contract::pool::v1alpha1::Slot;
 use adam_contract::core::v1beta1::StreamEvent;
+use adam_contract::pool::v1alpha1::Slot;
 use adam_contract::pool::v1alpha1::{OpenPool, PoolOpened, SlotFree};
 use adam_sdk::pool::{SPARE_SLOTS, check};
 

@@ -17,11 +17,13 @@ use std::sync::PoisonError;
 use std::time::Duration;
 
 use adam_contract::core::v1beta1::{Device, End, EndReason, Outcome as Ended, StreamEvent};
-use adam_contract::pool::v1alpha1::Slot;
 use adam_contract::monitor::v1alpha1::Picture;
-use adam_contract::plugin::v1beta1::{Halt, Release, core_to_plugin, halt_to_plugin, plugin_to_core};
-use adam_contract::pool::v1alpha1::SlotFree;
+use adam_contract::plugin::v1beta1::{
+    Halt, Release, core_to_plugin, halt_to_plugin, plugin_to_core,
+};
 use adam_contract::pointer::v1alpha1::Position;
+use adam_contract::pool::v1alpha1::Slot;
+use adam_contract::pool::v1alpha1::SlotFree;
 use prost::Message;
 
 use crate::suite::bench::{Bench, Played};

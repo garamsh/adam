@@ -40,7 +40,9 @@ unexport CARGO_ENCODED_RUSTFLAGS
 # buf and the Go generators, pinned in tools/go.mod. Moved by Dependabot.
 BUF = go tool -modfile=tools/go.mod buf
 
-COMMON_KINDS := command files keyboard microphone monitor pointer speaker text tools
+# Each with its version.
+COMMON_KINDS := command/v1beta1 files/v1beta1 keyboard/v1alpha1 microphone/v1alpha1 monitor/v1alpha1 pointer/v1alpha1 \
+	speaker/v1alpha1 text/v1beta1 tools/v1alpha1
 
 # The Python project of the comparison. The versions are in bench/pyproject.toml and bench/uv.lock.
 UV_RUN = uv run --directory bench --locked
@@ -122,8 +124,8 @@ generate:
 	@$(BUF) generate -o "$(OUT)"
 	@mkdir -p "$(OUT)/proto/kindpkg"
 	@for kind in $(COMMON_KINDS); do \
-	  $(BUF) build --path "proto/adam/$$kind/v1alpha1" --as-file-descriptor-set --exclude-source-info \
-	    -o "$(OUT)/proto/kindpkg/$$kind.v1beta1.binpb" || exit 1; \
+	  $(BUF) build --path "proto/adam/$$kind" --as-file-descriptor-set --exclude-source-info \
+	    -o "$(OUT)/proto/kindpkg/$${kind%/*}.$${kind#*/}.binpb" || exit 1; \
 	done
 	@echo "$@: Go types and $(words $(COMMON_KINDS)) kind package(s) written below $(OUT)"
 

@@ -2,7 +2,7 @@
 // versions:
 // 	protoc-gen-go v1.36.12
 // 	protoc        (unknown)
-// source: adam/command/v1alpha1/command.proto
+// source: adam/command/v1beta1/command.proto
 
 // The kind `command`: programs run by a shell on a computer. A command outlives the connection.
 //
@@ -12,10 +12,10 @@
 // `start` with an older epoch.
 // Neutral, after the loss of a brain or the core: no new command starts. One that runs goes on.
 
-package commandv1alpha1
+package commandv1beta1
 
 import (
-	_ "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1alpha1"
+	_ "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -67,11 +67,11 @@ func (x StartFailureReason) String() string {
 }
 
 func (StartFailureReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_adam_command_v1alpha1_command_proto_enumTypes[0].Descriptor()
+	return file_adam_command_v1beta1_command_proto_enumTypes[0].Descriptor()
 }
 
 func (StartFailureReason) Type() protoreflect.EnumType {
-	return &file_adam_command_v1alpha1_command_proto_enumTypes[0]
+	return &file_adam_command_v1beta1_command_proto_enumTypes[0]
 }
 
 func (x StartFailureReason) Number() protoreflect.EnumNumber {
@@ -80,7 +80,7 @@ func (x StartFailureReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use StartFailureReason.Descriptor instead.
 func (StartFailureReason) EnumDescriptor() ([]byte, []int) {
-	return file_adam_command_v1alpha1_command_proto_rawDescGZIP(), []int{0}
+	return file_adam_command_v1beta1_command_proto_rawDescGZIP(), []int{0}
 }
 
 // Why a signal was not sent.
@@ -120,11 +120,11 @@ func (x SignalFailureReason) String() string {
 }
 
 func (SignalFailureReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_adam_command_v1alpha1_command_proto_enumTypes[1].Descriptor()
+	return file_adam_command_v1beta1_command_proto_enumTypes[1].Descriptor()
 }
 
 func (SignalFailureReason) Type() protoreflect.EnumType {
-	return &file_adam_command_v1alpha1_command_proto_enumTypes[1]
+	return &file_adam_command_v1beta1_command_proto_enumTypes[1]
 }
 
 func (x SignalFailureReason) Number() protoreflect.EnumNumber {
@@ -133,7 +133,7 @@ func (x SignalFailureReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SignalFailureReason.Descriptor instead.
 func (SignalFailureReason) EnumDescriptor() ([]byte, []int) {
-	return file_adam_command_v1alpha1_command_proto_rawDescGZIP(), []int{1}
+	return file_adam_command_v1beta1_command_proto_rawDescGZIP(), []int{1}
 }
 
 // What a `command` device says of itself at registration.
@@ -155,7 +155,7 @@ type Values struct {
 
 func (x *Values) Reset() {
 	*x = Values{}
-	mi := &file_adam_command_v1alpha1_command_proto_msgTypes[0]
+	mi := &file_adam_command_v1beta1_command_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -167,7 +167,7 @@ func (x *Values) String() string {
 func (*Values) ProtoMessage() {}
 
 func (x *Values) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_command_v1alpha1_command_proto_msgTypes[0]
+	mi := &file_adam_command_v1beta1_command_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -180,7 +180,7 @@ func (x *Values) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Values.ProtoReflect.Descriptor instead.
 func (*Values) Descriptor() ([]byte, []int) {
-	return file_adam_command_v1alpha1_command_proto_rawDescGZIP(), []int{0}
+	return file_adam_command_v1beta1_command_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *Values) GetOs() string {
@@ -236,7 +236,7 @@ type Start struct {
 
 func (x *Start) Reset() {
 	*x = Start{}
-	mi := &file_adam_command_v1alpha1_command_proto_msgTypes[1]
+	mi := &file_adam_command_v1beta1_command_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -248,7 +248,7 @@ func (x *Start) String() string {
 func (*Start) ProtoMessage() {}
 
 func (x *Start) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_command_v1alpha1_command_proto_msgTypes[1]
+	mi := &file_adam_command_v1beta1_command_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -261,7 +261,7 @@ func (x *Start) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Start.ProtoReflect.Descriptor instead.
 func (*Start) Descriptor() ([]byte, []int) {
-	return file_adam_command_v1alpha1_command_proto_rawDescGZIP(), []int{1}
+	return file_adam_command_v1beta1_command_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *Start) GetScript() string {
@@ -296,7 +296,7 @@ type StartRunning struct {
 
 func (x *StartRunning) Reset() {
 	*x = StartRunning{}
-	mi := &file_adam_command_v1alpha1_command_proto_msgTypes[2]
+	mi := &file_adam_command_v1beta1_command_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -308,7 +308,7 @@ func (x *StartRunning) String() string {
 func (*StartRunning) ProtoMessage() {}
 
 func (x *StartRunning) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_command_v1alpha1_command_proto_msgTypes[2]
+	mi := &file_adam_command_v1beta1_command_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -321,7 +321,7 @@ func (x *StartRunning) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartRunning.ProtoReflect.Descriptor instead.
 func (*StartRunning) Descriptor() ([]byte, []int) {
-	return file_adam_command_v1alpha1_command_proto_rawDescGZIP(), []int{2}
+	return file_adam_command_v1beta1_command_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *StartRunning) GetOutputPath() string {
@@ -358,7 +358,7 @@ type StartEnd struct {
 
 func (x *StartEnd) Reset() {
 	*x = StartEnd{}
-	mi := &file_adam_command_v1alpha1_command_proto_msgTypes[3]
+	mi := &file_adam_command_v1beta1_command_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -370,7 +370,7 @@ func (x *StartEnd) String() string {
 func (*StartEnd) ProtoMessage() {}
 
 func (x *StartEnd) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_command_v1alpha1_command_proto_msgTypes[3]
+	mi := &file_adam_command_v1beta1_command_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -383,7 +383,7 @@ func (x *StartEnd) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartEnd.ProtoReflect.Descriptor instead.
 func (*StartEnd) Descriptor() ([]byte, []int) {
-	return file_adam_command_v1alpha1_command_proto_rawDescGZIP(), []int{3}
+	return file_adam_command_v1beta1_command_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *StartEnd) GetHow() isStartEnd_How {
@@ -468,14 +468,14 @@ func (*StartEnd_Signal) isStartEnd_How() {}
 type StartFailure struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Why.
-	Reason        StartFailureReason `protobuf:"varint,1,opt,name=reason,proto3,enum=adam.command.v1alpha1.StartFailureReason" json:"reason,omitempty"`
+	Reason        StartFailureReason `protobuf:"varint,1,opt,name=reason,proto3,enum=adam.command.v1beta1.StartFailureReason" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StartFailure) Reset() {
 	*x = StartFailure{}
-	mi := &file_adam_command_v1alpha1_command_proto_msgTypes[4]
+	mi := &file_adam_command_v1beta1_command_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -487,7 +487,7 @@ func (x *StartFailure) String() string {
 func (*StartFailure) ProtoMessage() {}
 
 func (x *StartFailure) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_command_v1alpha1_command_proto_msgTypes[4]
+	mi := &file_adam_command_v1beta1_command_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -500,7 +500,7 @@ func (x *StartFailure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartFailure.ProtoReflect.Descriptor instead.
 func (*StartFailure) Descriptor() ([]byte, []int) {
-	return file_adam_command_v1alpha1_command_proto_rawDescGZIP(), []int{4}
+	return file_adam_command_v1beta1_command_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *StartFailure) GetReason() StartFailureReason {
@@ -523,7 +523,7 @@ type Output struct {
 
 func (x *Output) Reset() {
 	*x = Output{}
-	mi := &file_adam_command_v1alpha1_command_proto_msgTypes[5]
+	mi := &file_adam_command_v1beta1_command_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -535,7 +535,7 @@ func (x *Output) String() string {
 func (*Output) ProtoMessage() {}
 
 func (x *Output) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_command_v1alpha1_command_proto_msgTypes[5]
+	mi := &file_adam_command_v1beta1_command_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -548,7 +548,7 @@ func (x *Output) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Output.ProtoReflect.Descriptor instead.
 func (*Output) Descriptor() ([]byte, []int) {
-	return file_adam_command_v1alpha1_command_proto_rawDescGZIP(), []int{5}
+	return file_adam_command_v1beta1_command_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Output) GetData() []byte {
@@ -572,7 +572,7 @@ type Signal struct {
 
 func (x *Signal) Reset() {
 	*x = Signal{}
-	mi := &file_adam_command_v1alpha1_command_proto_msgTypes[6]
+	mi := &file_adam_command_v1beta1_command_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -584,7 +584,7 @@ func (x *Signal) String() string {
 func (*Signal) ProtoMessage() {}
 
 func (x *Signal) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_command_v1alpha1_command_proto_msgTypes[6]
+	mi := &file_adam_command_v1beta1_command_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -597,7 +597,7 @@ func (x *Signal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Signal.ProtoReflect.Descriptor instead.
 func (*Signal) Descriptor() ([]byte, []int) {
-	return file_adam_command_v1alpha1_command_proto_rawDescGZIP(), []int{6}
+	return file_adam_command_v1beta1_command_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Signal) GetStartKey() string {
@@ -618,14 +618,14 @@ func (x *Signal) GetSignal() string {
 type SignalFailure struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Why.
-	Reason        SignalFailureReason `protobuf:"varint,1,opt,name=reason,proto3,enum=adam.command.v1alpha1.SignalFailureReason" json:"reason,omitempty"`
+	Reason        SignalFailureReason `protobuf:"varint,1,opt,name=reason,proto3,enum=adam.command.v1beta1.SignalFailureReason" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SignalFailure) Reset() {
 	*x = SignalFailure{}
-	mi := &file_adam_command_v1alpha1_command_proto_msgTypes[7]
+	mi := &file_adam_command_v1beta1_command_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -637,7 +637,7 @@ func (x *SignalFailure) String() string {
 func (*SignalFailure) ProtoMessage() {}
 
 func (x *SignalFailure) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_command_v1alpha1_command_proto_msgTypes[7]
+	mi := &file_adam_command_v1beta1_command_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -650,7 +650,7 @@ func (x *SignalFailure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignalFailure.ProtoReflect.Descriptor instead.
 func (*SignalFailure) Descriptor() ([]byte, []int) {
-	return file_adam_command_v1alpha1_command_proto_rawDescGZIP(), []int{7}
+	return file_adam_command_v1beta1_command_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *SignalFailure) GetReason() SignalFailureReason {
@@ -660,26 +660,26 @@ func (x *SignalFailure) GetReason() SignalFailureReason {
 	return SignalFailureReason_SIGNAL_FAILURE_REASON_UNSPECIFIED
 }
 
-var File_adam_command_v1alpha1_command_proto protoreflect.FileDescriptor
+var File_adam_command_v1beta1_command_proto protoreflect.FileDescriptor
 
-const file_adam_command_v1alpha1_command_proto_rawDesc = "" +
+const file_adam_command_v1beta1_command_proto_rawDesc = "" +
 	"\n" +
-	"#adam/command/v1alpha1/command.proto\x12\x15adam.command.v1alpha1\x1a\x1dadam/kind/v1alpha1/kind.proto\"\x84\x01\n" +
+	"\"adam/command/v1beta1/command.proto\x12\x14adam.command.v1beta1\x1a\x1cadam/kind/v1beta1/kind.proto\"\x84\x01\n" +
 	"\x06Values\x12\x0e\n" +
 	"\x02os\x18\x01 \x01(\tR\x02os\x12\x14\n" +
 	"\x05shell\x18\x02 \x01(\tR\x05shell\x12\x16\n" +
 	"\x06folder\x18\x03 \x01(\tR\x06folder\x12\x12\n" +
 	"\x04user\x18\x04 \x01(\tR\x04user\x12(\n" +
-	"\x10max_output_bytes\x18\x05 \x01(\x04R\x0emaxOutputBytes\"\xdf\x02\n" +
+	"\x10max_output_bytes\x18\x05 \x01(\x04R\x0emaxOutputBytes\"\xdb\x02\n" +
 	"\x05Start\x12\"\n" +
 	"\x06script\x18\x01 \x01(\tB\n" +
 	"\xca\xf3\x18\x06\b\x01\x10\xff\xff\aR\x06script\x12\x1f\n" +
-	"\x06folder\x18\x02 \x01(\tB\a\xca\xf3\x18\x03\x10\x80 R\x06folder\x12X\n" +
-	"\venvironment\x18\x03 \x03(\v2-.adam.command.v1alpha1.Start.EnvironmentEntryB\a\xca\xf3\x18\x030\x80\x02R\venvironment\x1a>\n" +
+	"\x06folder\x18\x02 \x01(\tB\a\xca\xf3\x18\x03\x10\x80 R\x06folder\x12W\n" +
+	"\venvironment\x18\x03 \x03(\v2,.adam.command.v1beta1.Start.EnvironmentEntryB\a\xca\xf3\x18\x030\x80\x02R\venvironment\x1a>\n" +
 	"\x10EnvironmentEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01:w\xca\xf3\x18s\n" +
-	"\x05start\x12\x1eadam.command.v1alpha1.StartEnd\x1a\"adam.command.v1alpha1.StartFailure\"\"adam.command.v1alpha1.StartRunning0\x018\x02\"/\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01:t\xca\xf3\x18p\n" +
+	"\x05start\x12\x1dadam.command.v1beta1.StartEnd\x1a!adam.command.v1beta1.StartFailure\"!adam.command.v1beta1.StartRunning0\x018\x02\"/\n" +
 	"\fStartRunning\x12\x1f\n" +
 	"\voutput_path\x18\x01 \x01(\tR\n" +
 	"outputPath\"\xdf\x01\n" +
@@ -693,19 +693,19 @@ const file_adam_command_v1alpha1_command_proto_rawDesc = "" +
 	"\x04head\x18\x05 \x01(\fR\x04head\x12\x12\n" +
 	"\x04tail\x18\x06 \x01(\fR\x04tail\x12#\n" +
 	"\rdropped_bytes\x18\a \x01(\x04R\fdroppedBytesB\x05\n" +
-	"\x03how\"Q\n" +
-	"\fStartFailure\x12A\n" +
-	"\x06reason\x18\x01 \x01(\x0e2).adam.command.v1alpha1.StartFailureReasonR\x06reason\",\n" +
+	"\x03how\"P\n" +
+	"\fStartFailure\x12@\n" +
+	"\x06reason\x18\x01 \x01(\x0e2(.adam.command.v1beta1.StartFailureReasonR\x06reason\",\n" +
 	"\x06Output\x12\x12\n" +
 	"\x04data\x18\x01 \x01(\fR\x04data:\x0e\xd2\xf3\x18\n" +
 	"\n" +
-	"\x06output\x10\x02\"\x86\x01\n" +
+	"\x06output\x10\x02\"\x85\x01\n" +
 	"\x06Signal\x12%\n" +
 	"\tstart_key\x18\x01 \x01(\tB\b\xca\xf3\x18\x04\b\x01\x10@R\bstartKey\x12 \n" +
-	"\x06signal\x18\x02 \x01(\tB\b\xca\xf3\x18\x04\b\x01\x10\x10R\x06signal:3\xca\xf3\x18/\n" +
-	"\x06signal\x1a#adam.command.v1alpha1.SignalFailure8\x02\"S\n" +
-	"\rSignalFailure\x12B\n" +
-	"\x06reason\x18\x01 \x01(\x0e2*.adam.command.v1alpha1.SignalFailureReasonR\x06reason*}\n" +
+	"\x06signal\x18\x02 \x01(\tB\b\xca\xf3\x18\x04\b\x01\x10\x10R\x06signal:2\xca\xf3\x18.\n" +
+	"\x06signal\x1a\"adam.command.v1beta1.SignalFailure8\x02\"R\n" +
+	"\rSignalFailure\x12A\n" +
+	"\x06reason\x18\x01 \x01(\x0e2).adam.command.v1beta1.SignalFailureReasonR\x06reason*}\n" +
 	"\x12StartFailureReason\x12$\n" +
 	" START_FAILURE_REASON_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bSTART_FAILURE_REASON_FOLDER\x10\x01\x12 \n" +
@@ -713,41 +713,41 @@ const file_adam_command_v1alpha1_command_proto_rawDesc = "" +
 	"\x13SignalFailureReason\x12%\n" +
 	"!SIGNAL_FAILURE_REASON_UNSPECIFIED\x10\x00\x12%\n" +
 	"!SIGNAL_FAILURE_REASON_NOT_RUNNING\x10\x01\x12(\n" +
-	"$SIGNAL_FAILURE_REASON_UNKNOWN_SIGNAL\x10\x02B\xb1\x02\xca\xf3\x18>\n" +
-	"\x1eadam.garam.sh/command/v1alpha1\x1a\x1cadam.command.v1alpha1.Values\n" +
-	"\x19com.adam.command.v1alpha1B\fCommandProtoP\x01ZNgithub.com/garamsh/adam/pkg/sdk/contract/adam/command/v1alpha1;commandv1alpha1\xa2\x02\x03ACX\xaa\x02\x15Adam.Command.V1alpha1\xca\x02\x15Adam\\Command\\V1alpha1\xe2\x02!Adam\\Command\\V1alpha1\\GPBMetadata\xea\x02\x17Adam::Command::V1alpha1b\x06proto3"
+	"$SIGNAL_FAILURE_REASON_UNKNOWN_SIGNAL\x10\x02B\xa8\x02\xca\xf3\x18<\n" +
+	"\x1dadam.garam.sh/command/v1beta1\x1a\x1badam.command.v1beta1.Values\n" +
+	"\x18com.adam.command.v1beta1B\fCommandProtoP\x01ZLgithub.com/garamsh/adam/pkg/sdk/contract/adam/command/v1beta1;commandv1beta1\xa2\x02\x03ACX\xaa\x02\x14Adam.Command.V1beta1\xca\x02\x14Adam\\Command\\V1beta1\xe2\x02 Adam\\Command\\V1beta1\\GPBMetadata\xea\x02\x16Adam::Command::V1beta1b\x06proto3"
 
 var (
-	file_adam_command_v1alpha1_command_proto_rawDescOnce sync.Once
-	file_adam_command_v1alpha1_command_proto_rawDescData []byte
+	file_adam_command_v1beta1_command_proto_rawDescOnce sync.Once
+	file_adam_command_v1beta1_command_proto_rawDescData []byte
 )
 
-func file_adam_command_v1alpha1_command_proto_rawDescGZIP() []byte {
-	file_adam_command_v1alpha1_command_proto_rawDescOnce.Do(func() {
-		file_adam_command_v1alpha1_command_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_adam_command_v1alpha1_command_proto_rawDesc), len(file_adam_command_v1alpha1_command_proto_rawDesc)))
+func file_adam_command_v1beta1_command_proto_rawDescGZIP() []byte {
+	file_adam_command_v1beta1_command_proto_rawDescOnce.Do(func() {
+		file_adam_command_v1beta1_command_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_adam_command_v1beta1_command_proto_rawDesc), len(file_adam_command_v1beta1_command_proto_rawDesc)))
 	})
-	return file_adam_command_v1alpha1_command_proto_rawDescData
+	return file_adam_command_v1beta1_command_proto_rawDescData
 }
 
-var file_adam_command_v1alpha1_command_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_adam_command_v1alpha1_command_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
-var file_adam_command_v1alpha1_command_proto_goTypes = []any{
-	(StartFailureReason)(0),  // 0: adam.command.v1alpha1.StartFailureReason
-	(SignalFailureReason)(0), // 1: adam.command.v1alpha1.SignalFailureReason
-	(*Values)(nil),           // 2: adam.command.v1alpha1.Values
-	(*Start)(nil),            // 3: adam.command.v1alpha1.Start
-	(*StartRunning)(nil),     // 4: adam.command.v1alpha1.StartRunning
-	(*StartEnd)(nil),         // 5: adam.command.v1alpha1.StartEnd
-	(*StartFailure)(nil),     // 6: adam.command.v1alpha1.StartFailure
-	(*Output)(nil),           // 7: adam.command.v1alpha1.Output
-	(*Signal)(nil),           // 8: adam.command.v1alpha1.Signal
-	(*SignalFailure)(nil),    // 9: adam.command.v1alpha1.SignalFailure
-	nil,                      // 10: adam.command.v1alpha1.Start.EnvironmentEntry
+var file_adam_command_v1beta1_command_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_adam_command_v1beta1_command_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_adam_command_v1beta1_command_proto_goTypes = []any{
+	(StartFailureReason)(0),  // 0: adam.command.v1beta1.StartFailureReason
+	(SignalFailureReason)(0), // 1: adam.command.v1beta1.SignalFailureReason
+	(*Values)(nil),           // 2: adam.command.v1beta1.Values
+	(*Start)(nil),            // 3: adam.command.v1beta1.Start
+	(*StartRunning)(nil),     // 4: adam.command.v1beta1.StartRunning
+	(*StartEnd)(nil),         // 5: adam.command.v1beta1.StartEnd
+	(*StartFailure)(nil),     // 6: adam.command.v1beta1.StartFailure
+	(*Output)(nil),           // 7: adam.command.v1beta1.Output
+	(*Signal)(nil),           // 8: adam.command.v1beta1.Signal
+	(*SignalFailure)(nil),    // 9: adam.command.v1beta1.SignalFailure
+	nil,                      // 10: adam.command.v1beta1.Start.EnvironmentEntry
 }
-var file_adam_command_v1alpha1_command_proto_depIdxs = []int32{
-	10, // 0: adam.command.v1alpha1.Start.environment:type_name -> adam.command.v1alpha1.Start.EnvironmentEntry
-	0,  // 1: adam.command.v1alpha1.StartFailure.reason:type_name -> adam.command.v1alpha1.StartFailureReason
-	1,  // 2: adam.command.v1alpha1.SignalFailure.reason:type_name -> adam.command.v1alpha1.SignalFailureReason
+var file_adam_command_v1beta1_command_proto_depIdxs = []int32{
+	10, // 0: adam.command.v1beta1.Start.environment:type_name -> adam.command.v1beta1.Start.EnvironmentEntry
+	0,  // 1: adam.command.v1beta1.StartFailure.reason:type_name -> adam.command.v1beta1.StartFailureReason
+	1,  // 2: adam.command.v1beta1.SignalFailure.reason:type_name -> adam.command.v1beta1.SignalFailureReason
 	3,  // [3:3] is the sub-list for method output_type
 	3,  // [3:3] is the sub-list for method input_type
 	3,  // [3:3] is the sub-list for extension type_name
@@ -755,12 +755,12 @@ var file_adam_command_v1alpha1_command_proto_depIdxs = []int32{
 	0,  // [0:3] is the sub-list for field type_name
 }
 
-func init() { file_adam_command_v1alpha1_command_proto_init() }
-func file_adam_command_v1alpha1_command_proto_init() {
-	if File_adam_command_v1alpha1_command_proto != nil {
+func init() { file_adam_command_v1beta1_command_proto_init() }
+func file_adam_command_v1beta1_command_proto_init() {
+	if File_adam_command_v1beta1_command_proto != nil {
 		return
 	}
-	file_adam_command_v1alpha1_command_proto_msgTypes[3].OneofWrappers = []any{
+	file_adam_command_v1beta1_command_proto_msgTypes[3].OneofWrappers = []any{
 		(*StartEnd_ExitStatus)(nil),
 		(*StartEnd_Signal)(nil),
 	}
@@ -768,18 +768,18 @@ func file_adam_command_v1alpha1_command_proto_init() {
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_command_v1alpha1_command_proto_rawDesc), len(file_adam_command_v1alpha1_command_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_command_v1beta1_command_proto_rawDesc), len(file_adam_command_v1beta1_command_proto_rawDesc)),
 			NumEnums:      2,
 			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_adam_command_v1alpha1_command_proto_goTypes,
-		DependencyIndexes: file_adam_command_v1alpha1_command_proto_depIdxs,
-		EnumInfos:         file_adam_command_v1alpha1_command_proto_enumTypes,
-		MessageInfos:      file_adam_command_v1alpha1_command_proto_msgTypes,
+		GoTypes:           file_adam_command_v1beta1_command_proto_goTypes,
+		DependencyIndexes: file_adam_command_v1beta1_command_proto_depIdxs,
+		EnumInfos:         file_adam_command_v1beta1_command_proto_enumTypes,
+		MessageInfos:      file_adam_command_v1beta1_command_proto_msgTypes,
 	}.Build()
-	File_adam_command_v1alpha1_command_proto = out.File
-	file_adam_command_v1alpha1_command_proto_goTypes = nil
-	file_adam_command_v1alpha1_command_proto_depIdxs = nil
+	File_adam_command_v1beta1_command_proto = out.File
+	file_adam_command_v1beta1_command_proto_goTypes = nil
+	file_adam_command_v1beta1_command_proto_depIdxs = nil
 }

@@ -2,7 +2,7 @@
 // versions:
 // 	protoc-gen-go v1.36.12
 // 	protoc        (unknown)
-// source: adam/kind/v1alpha1/kind.proto
+// source: adam/kind/v1beta1/kind.proto
 
 // How a kind of device describes itself. A kind is one or more .proto files that carry these
 // options; its package is the serialized google.protobuf.FileDescriptorSet of them and all they
@@ -16,7 +16,7 @@
 // new of a kind in a field of one of the four, and never in an option of its own, which a reader of
 // this release would not see.
 
-package kindv1alpha1
+package kindv1beta1
 
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
@@ -77,11 +77,11 @@ func (x Lasting) String() string {
 }
 
 func (Lasting) Descriptor() protoreflect.EnumDescriptor {
-	return file_adam_kind_v1alpha1_kind_proto_enumTypes[0].Descriptor()
+	return file_adam_kind_v1beta1_kind_proto_enumTypes[0].Descriptor()
 }
 
 func (Lasting) Type() protoreflect.EnumType {
-	return &file_adam_kind_v1alpha1_kind_proto_enumTypes[0]
+	return &file_adam_kind_v1beta1_kind_proto_enumTypes[0]
 }
 
 func (x Lasting) Number() protoreflect.EnumNumber {
@@ -90,7 +90,7 @@ func (x Lasting) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Lasting.Descriptor instead.
 func (Lasting) EnumDescriptor() ([]byte, []int) {
-	return file_adam_kind_v1alpha1_kind_proto_rawDescGZIP(), []int{0}
+	return file_adam_kind_v1beta1_kind_proto_rawDescGZIP(), []int{0}
 }
 
 // What happens to a stream when its reader is slow.
@@ -134,11 +134,11 @@ func (x DeliveryClass) String() string {
 }
 
 func (DeliveryClass) Descriptor() protoreflect.EnumDescriptor {
-	return file_adam_kind_v1alpha1_kind_proto_enumTypes[1].Descriptor()
+	return file_adam_kind_v1beta1_kind_proto_enumTypes[1].Descriptor()
 }
 
 func (DeliveryClass) Type() protoreflect.EnumType {
-	return &file_adam_kind_v1alpha1_kind_proto_enumTypes[1]
+	return &file_adam_kind_v1beta1_kind_proto_enumTypes[1]
 }
 
 func (x DeliveryClass) Number() protoreflect.EnumNumber {
@@ -147,13 +147,13 @@ func (x DeliveryClass) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use DeliveryClass.Descriptor instead.
 func (DeliveryClass) EnumDescriptor() ([]byte, []int) {
-	return file_adam_kind_v1alpha1_kind_proto_rawDescGZIP(), []int{1}
+	return file_adam_kind_v1beta1_kind_proto_rawDescGZIP(), []int{1}
 }
 
 // What a kind says of itself.
 type KindRule struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// `<owner's domain>/<kind>/<version with its stage>`, such as `adam.garam.sh/command/v1alpha1`.
+	// `<owner's domain>/<kind>/<version with its stage>`, such as `adam.garam.sh/command/v1beta1`.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// Raised with each compatible addition.
 	Minor uint32 `protobuf:"varint,2,opt,name=minor,proto3" json:"minor,omitempty"`
@@ -165,7 +165,7 @@ type KindRule struct {
 
 func (x *KindRule) Reset() {
 	*x = KindRule{}
-	mi := &file_adam_kind_v1alpha1_kind_proto_msgTypes[0]
+	mi := &file_adam_kind_v1beta1_kind_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -177,7 +177,7 @@ func (x *KindRule) String() string {
 func (*KindRule) ProtoMessage() {}
 
 func (x *KindRule) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_kind_v1alpha1_kind_proto_msgTypes[0]
+	mi := &file_adam_kind_v1beta1_kind_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -190,7 +190,7 @@ func (x *KindRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KindRule.ProtoReflect.Descriptor instead.
 func (*KindRule) Descriptor() ([]byte, []int) {
-	return file_adam_kind_v1alpha1_kind_proto_rawDescGZIP(), []int{0}
+	return file_adam_kind_v1beta1_kind_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *KindRule) GetName() string {
@@ -231,7 +231,7 @@ type ActionRule struct {
 	// `uncertain` at once instead of asking.
 	EndCanBeLookedUp bool `protobuf:"varint,6,opt,name=end_can_be_looked_up,json=endCanBeLookedUp,proto3" json:"end_can_be_looked_up,omitempty"`
 	// Whether the action can be taken back.
-	Lasting Lasting `protobuf:"varint,7,opt,name=lasting,proto3,enum=adam.kind.v1alpha1.Lasting" json:"lasting,omitempty"`
+	Lasting Lasting `protobuf:"varint,7,opt,name=lasting,proto3,enum=adam.kind.v1beta1.Lasting" json:"lasting,omitempty"`
 	// A brain that does not hold the device may send it.
 	NeedsNoHold bool `protobuf:"varint,8,opt,name=needs_no_hold,json=needsNoHold,proto3" json:"needs_no_hold,omitempty"`
 	// The content has to name an observation.
@@ -248,7 +248,7 @@ type ActionRule struct {
 
 func (x *ActionRule) Reset() {
 	*x = ActionRule{}
-	mi := &file_adam_kind_v1alpha1_kind_proto_msgTypes[1]
+	mi := &file_adam_kind_v1beta1_kind_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -260,7 +260,7 @@ func (x *ActionRule) String() string {
 func (*ActionRule) ProtoMessage() {}
 
 func (x *ActionRule) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_kind_v1alpha1_kind_proto_msgTypes[1]
+	mi := &file_adam_kind_v1beta1_kind_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -273,7 +273,7 @@ func (x *ActionRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActionRule.ProtoReflect.Descriptor instead.
 func (*ActionRule) Descriptor() ([]byte, []int) {
-	return file_adam_kind_v1alpha1_kind_proto_rawDescGZIP(), []int{1}
+	return file_adam_kind_v1beta1_kind_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *ActionRule) GetType() string {
@@ -359,14 +359,14 @@ type StreamRule struct {
 	// The name in StreamEvent.stream or ActionOutput.stream.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// How it is delivered when its reader is slow.
-	Delivery      DeliveryClass `protobuf:"varint,2,opt,name=delivery,proto3,enum=adam.kind.v1alpha1.DeliveryClass" json:"delivery,omitempty"`
+	Delivery      DeliveryClass `protobuf:"varint,2,opt,name=delivery,proto3,enum=adam.kind.v1beta1.DeliveryClass" json:"delivery,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StreamRule) Reset() {
 	*x = StreamRule{}
-	mi := &file_adam_kind_v1alpha1_kind_proto_msgTypes[2]
+	mi := &file_adam_kind_v1beta1_kind_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -378,7 +378,7 @@ func (x *StreamRule) String() string {
 func (*StreamRule) ProtoMessage() {}
 
 func (x *StreamRule) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_kind_v1alpha1_kind_proto_msgTypes[2]
+	mi := &file_adam_kind_v1beta1_kind_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -391,7 +391,7 @@ func (x *StreamRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamRule.ProtoReflect.Descriptor instead.
 func (*StreamRule) Descriptor() ([]byte, []int) {
-	return file_adam_kind_v1alpha1_kind_proto_rawDescGZIP(), []int{2}
+	return file_adam_kind_v1beta1_kind_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *StreamRule) GetName() string {
@@ -437,7 +437,7 @@ type FieldRule struct {
 
 func (x *FieldRule) Reset() {
 	*x = FieldRule{}
-	mi := &file_adam_kind_v1alpha1_kind_proto_msgTypes[3]
+	mi := &file_adam_kind_v1beta1_kind_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -449,7 +449,7 @@ func (x *FieldRule) String() string {
 func (*FieldRule) ProtoMessage() {}
 
 func (x *FieldRule) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_kind_v1alpha1_kind_proto_msgTypes[3]
+	mi := &file_adam_kind_v1beta1_kind_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -462,7 +462,7 @@ func (x *FieldRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FieldRule.ProtoReflect.Descriptor instead.
 func (*FieldRule) Descriptor() ([]byte, []int) {
-	return file_adam_kind_v1alpha1_kind_proto_rawDescGZIP(), []int{3}
+	return file_adam_kind_v1beta1_kind_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *FieldRule) GetRequired() bool {
@@ -514,38 +514,38 @@ func (x *FieldRule) GetMinBytes() uint64 {
 	return 0
 }
 
-var file_adam_kind_v1alpha1_kind_proto_extTypes = []protoimpl.ExtensionInfo{
+var file_adam_kind_v1beta1_kind_proto_extTypes = []protoimpl.ExtensionInfo{
 	{
 		ExtendedType:  (*descriptorpb.FileOptions)(nil),
 		ExtensionType: (*KindRule)(nil),
 		Field:         51001,
-		Name:          "adam.kind.v1alpha1.kind",
+		Name:          "adam.kind.v1beta1.kind",
 		Tag:           "bytes,51001,opt,name=kind",
-		Filename:      "adam/kind/v1alpha1/kind.proto",
+		Filename:      "adam/kind/v1beta1/kind.proto",
 	},
 	{
 		ExtendedType:  (*descriptorpb.MessageOptions)(nil),
 		ExtensionType: (*ActionRule)(nil),
 		Field:         51001,
-		Name:          "adam.kind.v1alpha1.action",
+		Name:          "adam.kind.v1beta1.action",
 		Tag:           "bytes,51001,opt,name=action",
-		Filename:      "adam/kind/v1alpha1/kind.proto",
+		Filename:      "adam/kind/v1beta1/kind.proto",
 	},
 	{
 		ExtendedType:  (*descriptorpb.MessageOptions)(nil),
 		ExtensionType: (*StreamRule)(nil),
 		Field:         51002,
-		Name:          "adam.kind.v1alpha1.stream",
+		Name:          "adam.kind.v1beta1.stream",
 		Tag:           "bytes,51002,opt,name=stream",
-		Filename:      "adam/kind/v1alpha1/kind.proto",
+		Filename:      "adam/kind/v1beta1/kind.proto",
 	},
 	{
 		ExtendedType:  (*descriptorpb.FieldOptions)(nil),
 		ExtensionType: (*FieldRule)(nil),
 		Field:         51001,
-		Name:          "adam.kind.v1alpha1.field",
+		Name:          "adam.kind.v1beta1.field",
 		Tag:           "bytes,51001,opt,name=field",
-		Filename:      "adam/kind/v1alpha1/kind.proto",
+		Filename:      "adam/kind/v1beta1/kind.proto",
 	},
 }
 
@@ -553,39 +553,39 @@ var file_adam_kind_v1alpha1_kind_proto_extTypes = []protoimpl.ExtensionInfo{
 var (
 	// Set in exactly one file of a kind.
 	//
-	// optional adam.kind.v1alpha1.KindRule kind = 51001;
-	E_Kind = &file_adam_kind_v1alpha1_kind_proto_extTypes[0]
+	// optional adam.kind.v1beta1.KindRule kind = 51001;
+	E_Kind = &file_adam_kind_v1beta1_kind_proto_extTypes[0]
 )
 
 // Extension fields to descriptorpb.MessageOptions.
 var (
 	// Set on the message that holds the arguments of an action type.
 	//
-	// optional adam.kind.v1alpha1.ActionRule action = 51001;
-	E_Action = &file_adam_kind_v1alpha1_kind_proto_extTypes[1]
+	// optional adam.kind.v1beta1.ActionRule action = 51001;
+	E_Action = &file_adam_kind_v1beta1_kind_proto_extTypes[1]
 	// Set on the message that one piece of a stream holds.
 	//
-	// optional adam.kind.v1alpha1.StreamRule stream = 51002;
-	E_Stream = &file_adam_kind_v1alpha1_kind_proto_extTypes[2]
+	// optional adam.kind.v1beta1.StreamRule stream = 51002;
+	E_Stream = &file_adam_kind_v1beta1_kind_proto_extTypes[2]
 )
 
 // Extension fields to descriptorpb.FieldOptions.
 var (
 	// Checked by the receiver before the connection's own code runs.
 	//
-	// optional adam.kind.v1alpha1.FieldRule field = 51001;
-	E_Field = &file_adam_kind_v1alpha1_kind_proto_extTypes[3]
+	// optional adam.kind.v1beta1.FieldRule field = 51001;
+	E_Field = &file_adam_kind_v1beta1_kind_proto_extTypes[3]
 )
 
-var File_adam_kind_v1alpha1_kind_proto protoreflect.FileDescriptor
+var File_adam_kind_v1beta1_kind_proto protoreflect.FileDescriptor
 
-const file_adam_kind_v1alpha1_kind_proto_rawDesc = "" +
+const file_adam_kind_v1beta1_kind_proto_rawDesc = "" +
 	"\n" +
-	"\x1dadam/kind/v1alpha1/kind.proto\x12\x12adam.kind.v1alpha1\x1a google/protobuf/descriptor.proto\"L\n" +
+	"\x1cadam/kind/v1beta1/kind.proto\x12\x11adam.kind.v1beta1\x1a google/protobuf/descriptor.proto\"L\n" +
 	"\bKindRule\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05minor\x18\x02 \x01(\rR\x05minor\x12\x16\n" +
-	"\x06values\x18\x03 \x01(\tR\x06values\"\xff\x02\n" +
+	"\x06values\x18\x03 \x01(\tR\x06values\"\xfe\x02\n" +
 	"\n" +
 	"ActionRule\x12\x12\n" +
 	"\x04type\x18\x01 \x01(\tR\x04type\x12\x10\n" +
@@ -593,17 +593,17 @@ const file_adam_kind_v1alpha1_kind_proto_rawDesc = "" +
 	"\afailure\x18\x03 \x01(\tR\afailure\x12\x18\n" +
 	"\arunning\x18\x04 \x01(\tR\arunning\x12$\n" +
 	"\x0esafe_to_repeat\x18\x05 \x01(\bR\fsafeToRepeat\x12.\n" +
-	"\x14end_can_be_looked_up\x18\x06 \x01(\bR\x10endCanBeLookedUp\x125\n" +
-	"\alasting\x18\a \x01(\x0e2\x1b.adam.kind.v1alpha1.LastingR\alasting\x12\"\n" +
+	"\x14end_can_be_looked_up\x18\x06 \x01(\bR\x10endCanBeLookedUp\x124\n" +
+	"\alasting\x18\a \x01(\x0e2\x1a.adam.kind.v1beta1.LastingR\alasting\x12\"\n" +
 	"\rneeds_no_hold\x18\b \x01(\bR\vneedsNoHold\x12+\n" +
 	"\x11needs_observation\x18\t \x01(\bR\x10needsObservation\x12\x14\n" +
 	"\x05piece\x18\n" +
 	" \x01(\tR\x05piece\x12#\n" +
-	"\rposition_unit\x18\v \x01(\tR\fpositionUnit\"q\n" +
+	"\rposition_unit\x18\v \x01(\tR\fpositionUnit\"p\n" +
 	"\n" +
 	"StreamRule\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12=\n" +
-	"\bdelivery\x18\x02 \x01(\x0e2!.adam.kind.v1alpha1.DeliveryClassR\bdeliveryJ\x04\b\x03\x10\x04R\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12<\n" +
+	"\bdelivery\x18\x02 \x01(\x0e2 .adam.kind.v1beta1.DeliveryClassR\bdeliveryJ\x04\b\x03\x10\x04R\n" +
 	"continuous\"\xbf\x01\n" +
 	"\tFieldRule\x12\x1a\n" +
 	"\brequired\x18\x01 \x01(\bR\brequired\x12\x1b\n" +
@@ -622,49 +622,49 @@ const file_adam_kind_v1alpha1_kind_proto_rawDesc = "" +
 	"\x1aDELIVERY_CLASS_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14DELIVERY_CLASS_STATE\x10\x01\x12\x19\n" +
 	"\x15DELIVERY_CLASS_STREAM\x10\x02\x12\x16\n" +
-	"\x12DELIVERY_CLASS_LOG\x10\x03:P\n" +
-	"\x04kind\x12\x1c.google.protobuf.FileOptions\x18\xb9\x8e\x03 \x01(\v2\x1c.adam.kind.v1alpha1.KindRuleR\x04kind:Y\n" +
-	"\x06action\x12\x1f.google.protobuf.MessageOptions\x18\xb9\x8e\x03 \x01(\v2\x1e.adam.kind.v1alpha1.ActionRuleR\x06action:Y\n" +
-	"\x06stream\x12\x1f.google.protobuf.MessageOptions\x18\xba\x8e\x03 \x01(\v2\x1e.adam.kind.v1alpha1.StreamRuleR\x06stream:T\n" +
-	"\x05field\x12\x1d.google.protobuf.FieldOptions\x18\xb9\x8e\x03 \x01(\v2\x1d.adam.kind.v1alpha1.FieldRuleR\x05fieldB\xd7\x01\n" +
-	"\x16com.adam.kind.v1alpha1B\tKindProtoP\x01ZHgithub.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1alpha1;kindv1alpha1\xa2\x02\x03AKX\xaa\x02\x12Adam.Kind.V1alpha1\xca\x02\x12Adam\\Kind\\V1alpha1\xe2\x02\x1eAdam\\Kind\\V1alpha1\\GPBMetadata\xea\x02\x14Adam::Kind::V1alpha1b\x06proto3"
+	"\x12DELIVERY_CLASS_LOG\x10\x03:O\n" +
+	"\x04kind\x12\x1c.google.protobuf.FileOptions\x18\xb9\x8e\x03 \x01(\v2\x1b.adam.kind.v1beta1.KindRuleR\x04kind:X\n" +
+	"\x06action\x12\x1f.google.protobuf.MessageOptions\x18\xb9\x8e\x03 \x01(\v2\x1d.adam.kind.v1beta1.ActionRuleR\x06action:X\n" +
+	"\x06stream\x12\x1f.google.protobuf.MessageOptions\x18\xba\x8e\x03 \x01(\v2\x1d.adam.kind.v1beta1.StreamRuleR\x06stream:S\n" +
+	"\x05field\x12\x1d.google.protobuf.FieldOptions\x18\xb9\x8e\x03 \x01(\v2\x1c.adam.kind.v1beta1.FieldRuleR\x05fieldB\xd0\x01\n" +
+	"\x15com.adam.kind.v1beta1B\tKindProtoP\x01ZFgithub.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1;kindv1beta1\xa2\x02\x03AKX\xaa\x02\x11Adam.Kind.V1beta1\xca\x02\x11Adam\\Kind\\V1beta1\xe2\x02\x1dAdam\\Kind\\V1beta1\\GPBMetadata\xea\x02\x13Adam::Kind::V1beta1b\x06proto3"
 
 var (
-	file_adam_kind_v1alpha1_kind_proto_rawDescOnce sync.Once
-	file_adam_kind_v1alpha1_kind_proto_rawDescData []byte
+	file_adam_kind_v1beta1_kind_proto_rawDescOnce sync.Once
+	file_adam_kind_v1beta1_kind_proto_rawDescData []byte
 )
 
-func file_adam_kind_v1alpha1_kind_proto_rawDescGZIP() []byte {
-	file_adam_kind_v1alpha1_kind_proto_rawDescOnce.Do(func() {
-		file_adam_kind_v1alpha1_kind_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_adam_kind_v1alpha1_kind_proto_rawDesc), len(file_adam_kind_v1alpha1_kind_proto_rawDesc)))
+func file_adam_kind_v1beta1_kind_proto_rawDescGZIP() []byte {
+	file_adam_kind_v1beta1_kind_proto_rawDescOnce.Do(func() {
+		file_adam_kind_v1beta1_kind_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_adam_kind_v1beta1_kind_proto_rawDesc), len(file_adam_kind_v1beta1_kind_proto_rawDesc)))
 	})
-	return file_adam_kind_v1alpha1_kind_proto_rawDescData
+	return file_adam_kind_v1beta1_kind_proto_rawDescData
 }
 
-var file_adam_kind_v1alpha1_kind_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_adam_kind_v1alpha1_kind_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
-var file_adam_kind_v1alpha1_kind_proto_goTypes = []any{
-	(Lasting)(0),                        // 0: adam.kind.v1alpha1.Lasting
-	(DeliveryClass)(0),                  // 1: adam.kind.v1alpha1.DeliveryClass
-	(*KindRule)(nil),                    // 2: adam.kind.v1alpha1.KindRule
-	(*ActionRule)(nil),                  // 3: adam.kind.v1alpha1.ActionRule
-	(*StreamRule)(nil),                  // 4: adam.kind.v1alpha1.StreamRule
-	(*FieldRule)(nil),                   // 5: adam.kind.v1alpha1.FieldRule
+var file_adam_kind_v1beta1_kind_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_adam_kind_v1beta1_kind_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_adam_kind_v1beta1_kind_proto_goTypes = []any{
+	(Lasting)(0),                        // 0: adam.kind.v1beta1.Lasting
+	(DeliveryClass)(0),                  // 1: adam.kind.v1beta1.DeliveryClass
+	(*KindRule)(nil),                    // 2: adam.kind.v1beta1.KindRule
+	(*ActionRule)(nil),                  // 3: adam.kind.v1beta1.ActionRule
+	(*StreamRule)(nil),                  // 4: adam.kind.v1beta1.StreamRule
+	(*FieldRule)(nil),                   // 5: adam.kind.v1beta1.FieldRule
 	(*descriptorpb.FileOptions)(nil),    // 6: google.protobuf.FileOptions
 	(*descriptorpb.MessageOptions)(nil), // 7: google.protobuf.MessageOptions
 	(*descriptorpb.FieldOptions)(nil),   // 8: google.protobuf.FieldOptions
 }
-var file_adam_kind_v1alpha1_kind_proto_depIdxs = []int32{
-	0,  // 0: adam.kind.v1alpha1.ActionRule.lasting:type_name -> adam.kind.v1alpha1.Lasting
-	1,  // 1: adam.kind.v1alpha1.StreamRule.delivery:type_name -> adam.kind.v1alpha1.DeliveryClass
-	6,  // 2: adam.kind.v1alpha1.kind:extendee -> google.protobuf.FileOptions
-	7,  // 3: adam.kind.v1alpha1.action:extendee -> google.protobuf.MessageOptions
-	7,  // 4: adam.kind.v1alpha1.stream:extendee -> google.protobuf.MessageOptions
-	8,  // 5: adam.kind.v1alpha1.field:extendee -> google.protobuf.FieldOptions
-	2,  // 6: adam.kind.v1alpha1.kind:type_name -> adam.kind.v1alpha1.KindRule
-	3,  // 7: adam.kind.v1alpha1.action:type_name -> adam.kind.v1alpha1.ActionRule
-	4,  // 8: adam.kind.v1alpha1.stream:type_name -> adam.kind.v1alpha1.StreamRule
-	5,  // 9: adam.kind.v1alpha1.field:type_name -> adam.kind.v1alpha1.FieldRule
+var file_adam_kind_v1beta1_kind_proto_depIdxs = []int32{
+	0,  // 0: adam.kind.v1beta1.ActionRule.lasting:type_name -> adam.kind.v1beta1.Lasting
+	1,  // 1: adam.kind.v1beta1.StreamRule.delivery:type_name -> adam.kind.v1beta1.DeliveryClass
+	6,  // 2: adam.kind.v1beta1.kind:extendee -> google.protobuf.FileOptions
+	7,  // 3: adam.kind.v1beta1.action:extendee -> google.protobuf.MessageOptions
+	7,  // 4: adam.kind.v1beta1.stream:extendee -> google.protobuf.MessageOptions
+	8,  // 5: adam.kind.v1beta1.field:extendee -> google.protobuf.FieldOptions
+	2,  // 6: adam.kind.v1beta1.kind:type_name -> adam.kind.v1beta1.KindRule
+	3,  // 7: adam.kind.v1beta1.action:type_name -> adam.kind.v1beta1.ActionRule
+	4,  // 8: adam.kind.v1beta1.stream:type_name -> adam.kind.v1beta1.StreamRule
+	5,  // 9: adam.kind.v1beta1.field:type_name -> adam.kind.v1beta1.FieldRule
 	10, // [10:10] is the sub-list for method output_type
 	10, // [10:10] is the sub-list for method input_type
 	6,  // [6:10] is the sub-list for extension type_name
@@ -672,28 +672,28 @@ var file_adam_kind_v1alpha1_kind_proto_depIdxs = []int32{
 	0,  // [0:2] is the sub-list for field type_name
 }
 
-func init() { file_adam_kind_v1alpha1_kind_proto_init() }
-func file_adam_kind_v1alpha1_kind_proto_init() {
-	if File_adam_kind_v1alpha1_kind_proto != nil {
+func init() { file_adam_kind_v1beta1_kind_proto_init() }
+func file_adam_kind_v1beta1_kind_proto_init() {
+	if File_adam_kind_v1beta1_kind_proto != nil {
 		return
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_kind_v1alpha1_kind_proto_rawDesc), len(file_adam_kind_v1alpha1_kind_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_kind_v1beta1_kind_proto_rawDesc), len(file_adam_kind_v1beta1_kind_proto_rawDesc)),
 			NumEnums:      2,
 			NumMessages:   4,
 			NumExtensions: 4,
 			NumServices:   0,
 		},
-		GoTypes:           file_adam_kind_v1alpha1_kind_proto_goTypes,
-		DependencyIndexes: file_adam_kind_v1alpha1_kind_proto_depIdxs,
-		EnumInfos:         file_adam_kind_v1alpha1_kind_proto_enumTypes,
-		MessageInfos:      file_adam_kind_v1alpha1_kind_proto_msgTypes,
-		ExtensionInfos:    file_adam_kind_v1alpha1_kind_proto_extTypes,
+		GoTypes:           file_adam_kind_v1beta1_kind_proto_goTypes,
+		DependencyIndexes: file_adam_kind_v1beta1_kind_proto_depIdxs,
+		EnumInfos:         file_adam_kind_v1beta1_kind_proto_enumTypes,
+		MessageInfos:      file_adam_kind_v1beta1_kind_proto_msgTypes,
+		ExtensionInfos:    file_adam_kind_v1beta1_kind_proto_extTypes,
 	}.Build()
-	File_adam_kind_v1alpha1_kind_proto = out.File
-	file_adam_kind_v1alpha1_kind_proto_goTypes = nil
-	file_adam_kind_v1alpha1_kind_proto_depIdxs = nil
+	File_adam_kind_v1beta1_kind_proto = out.File
+	file_adam_kind_v1beta1_kind_proto_goTypes = nil
+	file_adam_kind_v1beta1_kind_proto_depIdxs = nil
 }

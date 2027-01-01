@@ -19,7 +19,7 @@
 package speakerv1alpha1
 
 import (
-	_ "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1alpha1"
+	_ "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -335,7 +335,7 @@ var File_adam_speaker_v1alpha1_speaker_proto protoreflect.FileDescriptor
 
 const file_adam_speaker_v1alpha1_speaker_proto_rawDesc = "" +
 	"\n" +
-	"#adam/speaker/v1alpha1/speaker.proto\x12\x15adam.speaker.v1alpha1\x1a\x1dadam/kind/v1alpha1/kind.proto\"A\n" +
+	"#adam/speaker/v1alpha1/speaker.proto\x12\x15adam.speaker.v1alpha1\x1a\x1cadam/kind/v1beta1/kind.proto\"A\n" +
 	"\x06Values\x127\n" +
 	"\aformats\x18\x01 \x03(\v2\x1d.adam.speaker.v1alpha1.FormatR\aformats\"S\n" +
 	"\x06Format\x12!\n" +

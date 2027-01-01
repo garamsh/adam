@@ -2,11 +2,12 @@
 // versions:
 // 	protoc-gen-go v1.36.12
 // 	protoc        (unknown)
-// source: adam/core/v1alpha1/device.proto
+// source: adam/core/v1beta1/device.proto
 
-package corev1alpha1
+package corev1beta1
 
 import (
+	v1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/pool/v1alpha1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -58,11 +59,11 @@ func (x Trust) String() string {
 }
 
 func (Trust) Descriptor() protoreflect.EnumDescriptor {
-	return file_adam_core_v1alpha1_device_proto_enumTypes[0].Descriptor()
+	return file_adam_core_v1beta1_device_proto_enumTypes[0].Descriptor()
 }
 
 func (Trust) Type() protoreflect.EnumType {
-	return &file_adam_core_v1alpha1_device_proto_enumTypes[0]
+	return &file_adam_core_v1beta1_device_proto_enumTypes[0]
 }
 
 func (x Trust) Number() protoreflect.EnumNumber {
@@ -71,7 +72,7 @@ func (x Trust) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Trust.Descriptor instead.
 func (Trust) EnumDescriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_device_proto_rawDescGZIP(), []int{0}
+	return file_adam_core_v1beta1_device_proto_rawDescGZIP(), []int{0}
 }
 
 // The exact version of a kind.
@@ -89,7 +90,7 @@ type KindVersion struct {
 
 func (x *KindVersion) Reset() {
 	*x = KindVersion{}
-	mi := &file_adam_core_v1alpha1_device_proto_msgTypes[0]
+	mi := &file_adam_core_v1beta1_device_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -101,7 +102,7 @@ func (x *KindVersion) String() string {
 func (*KindVersion) ProtoMessage() {}
 
 func (x *KindVersion) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_core_v1alpha1_device_proto_msgTypes[0]
+	mi := &file_adam_core_v1beta1_device_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -114,7 +115,7 @@ func (x *KindVersion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KindVersion.ProtoReflect.Descriptor instead.
 func (*KindVersion) Descriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_device_proto_rawDescGZIP(), []int{0}
+	return file_adam_core_v1beta1_device_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *KindVersion) GetName() string {
@@ -154,7 +155,7 @@ type Identity struct {
 
 func (x *Identity) Reset() {
 	*x = Identity{}
-	mi := &file_adam_core_v1alpha1_device_proto_msgTypes[1]
+	mi := &file_adam_core_v1beta1_device_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -166,7 +167,7 @@ func (x *Identity) String() string {
 func (*Identity) ProtoMessage() {}
 
 func (x *Identity) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_core_v1alpha1_device_proto_msgTypes[1]
+	mi := &file_adam_core_v1beta1_device_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -179,7 +180,7 @@ func (x *Identity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Identity.ProtoReflect.Descriptor instead.
 func (*Identity) Descriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_device_proto_rawDescGZIP(), []int{1}
+	return file_adam_core_v1beta1_device_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *Identity) GetOwn() string {
@@ -219,7 +220,7 @@ type DeviceLimits struct {
 
 func (x *DeviceLimits) Reset() {
 	*x = DeviceLimits{}
-	mi := &file_adam_core_v1alpha1_device_proto_msgTypes[2]
+	mi := &file_adam_core_v1beta1_device_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -231,7 +232,7 @@ func (x *DeviceLimits) String() string {
 func (*DeviceLimits) ProtoMessage() {}
 
 func (x *DeviceLimits) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_core_v1alpha1_device_proto_msgTypes[2]
+	mi := &file_adam_core_v1beta1_device_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -244,7 +245,7 @@ func (x *DeviceLimits) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceLimits.ProtoReflect.Descriptor instead.
 func (*DeviceLimits) Descriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_device_proto_rawDescGZIP(), []int{2}
+	return file_adam_core_v1beta1_device_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *DeviceLimits) GetWatchdogMs() uint64 {
@@ -312,7 +313,7 @@ type Device struct {
 
 func (x *Device) Reset() {
 	*x = Device{}
-	mi := &file_adam_core_v1alpha1_device_proto_msgTypes[3]
+	mi := &file_adam_core_v1beta1_device_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -324,7 +325,7 @@ func (x *Device) String() string {
 func (*Device) ProtoMessage() {}
 
 func (x *Device) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_core_v1alpha1_device_proto_msgTypes[3]
+	mi := &file_adam_core_v1beta1_device_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -337,7 +338,7 @@ func (x *Device) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Device.ProtoReflect.Descriptor instead.
 func (*Device) Descriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_device_proto_rawDescGZIP(), []int{3}
+	return file_adam_core_v1beta1_device_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Device) GetNumber() uint64 {
@@ -430,20 +431,20 @@ type StreamEvent struct {
 	// The actions and inputs that led to it, where known: a repeat key, or `input:<number>`.
 	Causes []string `protobuf:"bytes,8,rep,name=causes,proto3" json:"causes,omitempty"`
 	// From the spec. Set by the core; a connection's word on it is dropped.
-	Trust Trust `protobuf:"varint,9,opt,name=trust,proto3,enum=adam.core.v1alpha1.Trust" json:"trust,omitempty"`
+	Trust Trust `protobuf:"varint,9,opt,name=trust,proto3,enum=adam.core.v1beta1.Trust" json:"trust,omitempty"`
 	// The kind's message for the stream, serialized. At most 9 MiB.
 	Data []byte `protobuf:"bytes,10,opt,name=data,proto3" json:"data,omitempty"`
 	// Where the rest of it is, when that is too large to be copied, such as the pixels of a picture. Only
 	// in a stream of the class state, and never to a host. The reader has it until it gives it back
-	// (adam.plugin.v1alpha1.ReturnSlot).
-	Slot          *Slot `protobuf:"bytes,11,opt,name=slot,proto3" json:"slot,omitempty"`
+	// (adam.pool.v1alpha1.ReturnSlot).
+	Slot          *v1alpha1.Slot `protobuf:"bytes,11,opt,name=slot,proto3" json:"slot,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StreamEvent) Reset() {
 	*x = StreamEvent{}
-	mi := &file_adam_core_v1alpha1_device_proto_msgTypes[4]
+	mi := &file_adam_core_v1beta1_device_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -455,7 +456,7 @@ func (x *StreamEvent) String() string {
 func (*StreamEvent) ProtoMessage() {}
 
 func (x *StreamEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_core_v1alpha1_device_proto_msgTypes[4]
+	mi := &file_adam_core_v1beta1_device_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -468,7 +469,7 @@ func (x *StreamEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamEvent.ProtoReflect.Descriptor instead.
 func (*StreamEvent) Descriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_device_proto_rawDescGZIP(), []int{4}
+	return file_adam_core_v1beta1_device_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *StreamEvent) GetDeviceNumber() uint64 {
@@ -541,83 +542,18 @@ func (x *StreamEvent) GetData() []byte {
 	return nil
 }
 
-func (x *StreamEvent) GetSlot() *Slot {
+func (x *StreamEvent) GetSlot() *v1alpha1.Slot {
 	if x != nil {
 		return x.Slot
 	}
 	return nil
 }
 
-// A place in a pool of shared memory, which both sides map: `slot` times the pool's slot size from its
-// beginning.
-type Slot struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Number of the pool, as its reader was told it. Never given out twice in one run of the core.
-	Pool uint64 `protobuf:"varint,1,opt,name=pool,proto3" json:"pool,omitempty"`
-	// Which of its slots, from 0.
-	Slot uint32 `protobuf:"varint,2,opt,name=slot,proto3" json:"slot,omitempty"`
-	// How many of its bytes hold something, from its beginning.
-	Length        uint64 `protobuf:"varint,3,opt,name=length,proto3" json:"length,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
+var File_adam_core_v1beta1_device_proto protoreflect.FileDescriptor
 
-func (x *Slot) Reset() {
-	*x = Slot{}
-	mi := &file_adam_core_v1alpha1_device_proto_msgTypes[5]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *Slot) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*Slot) ProtoMessage() {}
-
-func (x *Slot) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_core_v1alpha1_device_proto_msgTypes[5]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use Slot.ProtoReflect.Descriptor instead.
-func (*Slot) Descriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_device_proto_rawDescGZIP(), []int{5}
-}
-
-func (x *Slot) GetPool() uint64 {
-	if x != nil {
-		return x.Pool
-	}
-	return 0
-}
-
-func (x *Slot) GetSlot() uint32 {
-	if x != nil {
-		return x.Slot
-	}
-	return 0
-}
-
-func (x *Slot) GetLength() uint64 {
-	if x != nil {
-		return x.Length
-	}
-	return 0
-}
-
-var File_adam_core_v1alpha1_device_proto protoreflect.FileDescriptor
-
-const file_adam_core_v1alpha1_device_proto_rawDesc = "" +
+const file_adam_core_v1beta1_device_proto_rawDesc = "" +
 	"\n" +
-	"\x1fadam/core/v1alpha1/device.proto\x12\x12adam.core.v1alpha1\"O\n" +
+	"\x1eadam/core/v1beta1/device.proto\x12\x11adam.core.v1beta1\x1a\x1dadam/pool/v1alpha1/pool.proto\"O\n" +
 	"\vKindVersion\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05minor\x18\x02 \x01(\rR\x05minor\x12\x16\n" +
@@ -632,19 +568,19 @@ const file_adam_core_v1alpha1_device_proto_rawDesc = "" +
 	"\n" +
 	"must_rearm\x18\x03 \x01(\bR\tmustRearm\x12(\n" +
 	"\x10max_open_actions\x18\x04 \x01(\rR\x0emaxOpenActions\x12\x1b\n" +
-	"\tmax_ahead\x18\x05 \x01(\x04R\bmaxAhead\"\xbf\x02\n" +
+	"\tmax_ahead\x18\x05 \x01(\x04R\bmaxAhead\"\xbd\x02\n" +
 	"\x06Device\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\x04R\x06number\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
-	"\x04unit\x18\x03 \x01(\tR\x04unit\x123\n" +
-	"\x04kind\x18\x04 \x01(\v2\x1f.adam.core.v1alpha1.KindVersionR\x04kind\x12\x16\n" +
-	"\x06values\x18\x05 \x01(\fR\x06values\x128\n" +
-	"\x06limits\x18\x06 \x01(\v2 .adam.core.v1alpha1.DeviceLimitsR\x06limits\x12!\n" +
+	"\x04unit\x18\x03 \x01(\tR\x04unit\x122\n" +
+	"\x04kind\x18\x04 \x01(\v2\x1e.adam.core.v1beta1.KindVersionR\x04kind\x12\x16\n" +
+	"\x06values\x18\x05 \x01(\fR\x06values\x127\n" +
+	"\x06limits\x18\x06 \x01(\v2\x1f.adam.core.v1beta1.DeviceLimitsR\x06limits\x12!\n" +
 	"\fmore_lasting\x18\a \x03(\tR\vmoreLasting\x12\x17\n" +
 	"\aseen_on\x18\b \x01(\tR\x06seenOn\x12\x14\n" +
 	"\x05epoch\x18\t \x01(\x04R\x05epoch\x12\x1c\n" +
 	"\treachable\x18\n" +
-	" \x01(\bR\treachable\"\xe7\x02\n" +
+	" \x01(\bR\treachable\"\xe6\x02\n" +
 	"\vStreamEvent\x12#\n" +
 	"\rdevice_number\x18\x01 \x01(\x04R\fdeviceNumber\x12\x16\n" +
 	"\x06stream\x18\x02 \x01(\tR\x06stream\x12\x1a\n" +
@@ -657,49 +593,45 @@ const file_adam_core_v1alpha1_device_proto_rawDesc = "" +
 	"\n" +
 	"generation\x18\a \x01(\x04R\n" +
 	"generation\x12\x16\n" +
-	"\x06causes\x18\b \x03(\tR\x06causes\x12/\n" +
-	"\x05trust\x18\t \x01(\x0e2\x19.adam.core.v1alpha1.TrustR\x05trust\x12\x12\n" +
+	"\x06causes\x18\b \x03(\tR\x06causes\x12.\n" +
+	"\x05trust\x18\t \x01(\x0e2\x18.adam.core.v1beta1.TrustR\x05trust\x12\x12\n" +
 	"\x04data\x18\n" +
 	" \x01(\fR\x04data\x12,\n" +
-	"\x04slot\x18\v \x01(\v2\x18.adam.core.v1alpha1.SlotR\x04slot\"F\n" +
-	"\x04Slot\x12\x12\n" +
-	"\x04pool\x18\x01 \x01(\x04R\x04pool\x12\x12\n" +
-	"\x04slot\x18\x02 \x01(\rR\x04slot\x12\x16\n" +
-	"\x06length\x18\x03 \x01(\x04R\x06length*F\n" +
+	"\x04slot\x18\v \x01(\v2\x18.adam.pool.v1alpha1.SlotR\x04slot*F\n" +
 	"\x05Trust\x12\x15\n" +
 	"\x11TRUST_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rTRUST_TRUSTED\x10\x01\x12\x13\n" +
-	"\x0fTRUST_UNTRUSTED\x10\x02B\xd9\x01\n" +
-	"\x16com.adam.core.v1alpha1B\vDeviceProtoP\x01ZHgithub.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1;corev1alpha1\xa2\x02\x03ACX\xaa\x02\x12Adam.Core.V1alpha1\xca\x02\x12Adam\\Core\\V1alpha1\xe2\x02\x1eAdam\\Core\\V1alpha1\\GPBMetadata\xea\x02\x14Adam::Core::V1alpha1b\x06proto3"
+	"\x0fTRUST_UNTRUSTED\x10\x02B\xd2\x01\n" +
+	"\x15com.adam.core.v1beta1B\vDeviceProtoP\x01ZFgithub.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1;corev1beta1\xa2\x02\x03ACX\xaa\x02\x11Adam.Core.V1beta1\xca\x02\x11Adam\\Core\\V1beta1\xe2\x02\x1dAdam\\Core\\V1beta1\\GPBMetadata\xea\x02\x13Adam::Core::V1beta1b\x06proto3"
 
 var (
-	file_adam_core_v1alpha1_device_proto_rawDescOnce sync.Once
-	file_adam_core_v1alpha1_device_proto_rawDescData []byte
+	file_adam_core_v1beta1_device_proto_rawDescOnce sync.Once
+	file_adam_core_v1beta1_device_proto_rawDescData []byte
 )
 
-func file_adam_core_v1alpha1_device_proto_rawDescGZIP() []byte {
-	file_adam_core_v1alpha1_device_proto_rawDescOnce.Do(func() {
-		file_adam_core_v1alpha1_device_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_adam_core_v1alpha1_device_proto_rawDesc), len(file_adam_core_v1alpha1_device_proto_rawDesc)))
+func file_adam_core_v1beta1_device_proto_rawDescGZIP() []byte {
+	file_adam_core_v1beta1_device_proto_rawDescOnce.Do(func() {
+		file_adam_core_v1beta1_device_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_adam_core_v1beta1_device_proto_rawDesc), len(file_adam_core_v1beta1_device_proto_rawDesc)))
 	})
-	return file_adam_core_v1alpha1_device_proto_rawDescData
+	return file_adam_core_v1beta1_device_proto_rawDescData
 }
 
-var file_adam_core_v1alpha1_device_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_adam_core_v1alpha1_device_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
-var file_adam_core_v1alpha1_device_proto_goTypes = []any{
-	(Trust)(0),           // 0: adam.core.v1alpha1.Trust
-	(*KindVersion)(nil),  // 1: adam.core.v1alpha1.KindVersion
-	(*Identity)(nil),     // 2: adam.core.v1alpha1.Identity
-	(*DeviceLimits)(nil), // 3: adam.core.v1alpha1.DeviceLimits
-	(*Device)(nil),       // 4: adam.core.v1alpha1.Device
-	(*StreamEvent)(nil),  // 5: adam.core.v1alpha1.StreamEvent
-	(*Slot)(nil),         // 6: adam.core.v1alpha1.Slot
+var file_adam_core_v1beta1_device_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_adam_core_v1beta1_device_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_adam_core_v1beta1_device_proto_goTypes = []any{
+	(Trust)(0),            // 0: adam.core.v1beta1.Trust
+	(*KindVersion)(nil),   // 1: adam.core.v1beta1.KindVersion
+	(*Identity)(nil),      // 2: adam.core.v1beta1.Identity
+	(*DeviceLimits)(nil),  // 3: adam.core.v1beta1.DeviceLimits
+	(*Device)(nil),        // 4: adam.core.v1beta1.Device
+	(*StreamEvent)(nil),   // 5: adam.core.v1beta1.StreamEvent
+	(*v1alpha1.Slot)(nil), // 6: adam.pool.v1alpha1.Slot
 }
-var file_adam_core_v1alpha1_device_proto_depIdxs = []int32{
-	1, // 0: adam.core.v1alpha1.Device.kind:type_name -> adam.core.v1alpha1.KindVersion
-	3, // 1: adam.core.v1alpha1.Device.limits:type_name -> adam.core.v1alpha1.DeviceLimits
-	0, // 2: adam.core.v1alpha1.StreamEvent.trust:type_name -> adam.core.v1alpha1.Trust
-	6, // 3: adam.core.v1alpha1.StreamEvent.slot:type_name -> adam.core.v1alpha1.Slot
+var file_adam_core_v1beta1_device_proto_depIdxs = []int32{
+	1, // 0: adam.core.v1beta1.Device.kind:type_name -> adam.core.v1beta1.KindVersion
+	3, // 1: adam.core.v1beta1.Device.limits:type_name -> adam.core.v1beta1.DeviceLimits
+	0, // 2: adam.core.v1beta1.StreamEvent.trust:type_name -> adam.core.v1beta1.Trust
+	6, // 3: adam.core.v1beta1.StreamEvent.slot:type_name -> adam.pool.v1alpha1.Slot
 	4, // [4:4] is the sub-list for method output_type
 	4, // [4:4] is the sub-list for method input_type
 	4, // [4:4] is the sub-list for extension type_name
@@ -707,27 +639,27 @@ var file_adam_core_v1alpha1_device_proto_depIdxs = []int32{
 	0, // [0:4] is the sub-list for field type_name
 }
 
-func init() { file_adam_core_v1alpha1_device_proto_init() }
-func file_adam_core_v1alpha1_device_proto_init() {
-	if File_adam_core_v1alpha1_device_proto != nil {
+func init() { file_adam_core_v1beta1_device_proto_init() }
+func file_adam_core_v1beta1_device_proto_init() {
+	if File_adam_core_v1beta1_device_proto != nil {
 		return
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_core_v1alpha1_device_proto_rawDesc), len(file_adam_core_v1alpha1_device_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_core_v1beta1_device_proto_rawDesc), len(file_adam_core_v1beta1_device_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   6,
+			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_adam_core_v1alpha1_device_proto_goTypes,
-		DependencyIndexes: file_adam_core_v1alpha1_device_proto_depIdxs,
-		EnumInfos:         file_adam_core_v1alpha1_device_proto_enumTypes,
-		MessageInfos:      file_adam_core_v1alpha1_device_proto_msgTypes,
+		GoTypes:           file_adam_core_v1beta1_device_proto_goTypes,
+		DependencyIndexes: file_adam_core_v1beta1_device_proto_depIdxs,
+		EnumInfos:         file_adam_core_v1beta1_device_proto_enumTypes,
+		MessageInfos:      file_adam_core_v1beta1_device_proto_msgTypes,
 	}.Build()
-	File_adam_core_v1alpha1_device_proto = out.File
-	file_adam_core_v1alpha1_device_proto_goTypes = nil
-	file_adam_core_v1alpha1_device_proto_depIdxs = nil
+	File_adam_core_v1beta1_device_proto = out.File
+	file_adam_core_v1beta1_device_proto_goTypes = nil
+	file_adam_core_v1beta1_device_proto_depIdxs = nil
 }

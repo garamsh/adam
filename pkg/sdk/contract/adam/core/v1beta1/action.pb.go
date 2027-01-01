@@ -2,7 +2,7 @@
 // versions:
 // 	protoc-gen-go v1.36.12
 // 	protoc        (unknown)
-// source: adam/core/v1alpha1/action.proto
+// source: adam/core/v1beta1/action.proto
 
 // What the Plugin and Body contracts share: actions, their ends, devices and events.
 //
@@ -20,7 +20,7 @@
 // Sending number: 1 for the first time the core sends an action under its key, and one more each
 // time after. Key and number together name one sending.
 
-package corev1alpha1
+package corev1beta1
 
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
@@ -90,11 +90,11 @@ func (x Outcome) String() string {
 }
 
 func (Outcome) Descriptor() protoreflect.EnumDescriptor {
-	return file_adam_core_v1alpha1_action_proto_enumTypes[0].Descriptor()
+	return file_adam_core_v1beta1_action_proto_enumTypes[0].Descriptor()
 }
 
 func (Outcome) Type() protoreflect.EnumType {
-	return &file_adam_core_v1alpha1_action_proto_enumTypes[0]
+	return &file_adam_core_v1beta1_action_proto_enumTypes[0]
 }
 
 func (x Outcome) Number() protoreflect.EnumNumber {
@@ -103,7 +103,7 @@ func (x Outcome) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Outcome.Descriptor instead.
 func (Outcome) EnumDescriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_action_proto_rawDescGZIP(), []int{0}
+	return file_adam_core_v1beta1_action_proto_rawDescGZIP(), []int{0}
 }
 
 // Why an action did not end done. The writer is named for each.
@@ -205,11 +205,11 @@ func (x EndReason) String() string {
 }
 
 func (EndReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_adam_core_v1alpha1_action_proto_enumTypes[1].Descriptor()
+	return file_adam_core_v1beta1_action_proto_enumTypes[1].Descriptor()
 }
 
 func (EndReason) Type() protoreflect.EnumType {
-	return &file_adam_core_v1alpha1_action_proto_enumTypes[1]
+	return &file_adam_core_v1beta1_action_proto_enumTypes[1]
 }
 
 func (x EndReason) Number() protoreflect.EnumNumber {
@@ -218,7 +218,7 @@ func (x EndReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EndReason.Descriptor instead.
 func (EndReason) EnumDescriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_action_proto_rawDescGZIP(), []int{1}
+	return file_adam_core_v1beta1_action_proto_rawDescGZIP(), []int{1}
 }
 
 // The part of an action that never changes. It travels as `bytes content`, the serialized form the
@@ -240,7 +240,7 @@ type ActionContent struct {
 
 func (x *ActionContent) Reset() {
 	*x = ActionContent{}
-	mi := &file_adam_core_v1alpha1_action_proto_msgTypes[0]
+	mi := &file_adam_core_v1beta1_action_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -252,7 +252,7 @@ func (x *ActionContent) String() string {
 func (*ActionContent) ProtoMessage() {}
 
 func (x *ActionContent) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_core_v1alpha1_action_proto_msgTypes[0]
+	mi := &file_adam_core_v1beta1_action_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -265,7 +265,7 @@ func (x *ActionContent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActionContent.ProtoReflect.Descriptor instead.
 func (*ActionContent) Descriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_action_proto_rawDescGZIP(), []int{0}
+	return file_adam_core_v1beta1_action_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *ActionContent) GetDevice() string {
@@ -300,9 +300,9 @@ func (x *ActionContent) GetObservation() uint64 {
 type End struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Which end.
-	Outcome Outcome `protobuf:"varint,1,opt,name=outcome,proto3,enum=adam.core.v1alpha1.Outcome" json:"outcome,omitempty"`
+	Outcome Outcome `protobuf:"varint,1,opt,name=outcome,proto3,enum=adam.core.v1beta1.Outcome" json:"outcome,omitempty"`
 	// Why, for every outcome but done.
-	Reason EndReason `protobuf:"varint,2,opt,name=reason,proto3,enum=adam.core.v1alpha1.EndReason" json:"reason,omitempty"`
+	Reason EndReason `protobuf:"varint,2,opt,name=reason,proto3,enum=adam.core.v1beta1.EndReason" json:"reason,omitempty"`
 	// One plain sentence for a person or a model. Holds no key and no secret.
 	Message string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
 	// The kind's message for this end, serialized: ActionRule.end or ActionRule.failure. At most 9 MiB.
@@ -321,7 +321,7 @@ type End struct {
 
 func (x *End) Reset() {
 	*x = End{}
-	mi := &file_adam_core_v1alpha1_action_proto_msgTypes[1]
+	mi := &file_adam_core_v1beta1_action_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -333,7 +333,7 @@ func (x *End) String() string {
 func (*End) ProtoMessage() {}
 
 func (x *End) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_core_v1alpha1_action_proto_msgTypes[1]
+	mi := &file_adam_core_v1beta1_action_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -346,7 +346,7 @@ func (x *End) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use End.ProtoReflect.Descriptor instead.
 func (*End) Descriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_action_proto_rawDescGZIP(), []int{1}
+	return file_adam_core_v1beta1_action_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *End) GetOutcome() Outcome {
@@ -410,7 +410,7 @@ type Piece struct {
 
 func (x *Piece) Reset() {
 	*x = Piece{}
-	mi := &file_adam_core_v1alpha1_action_proto_msgTypes[2]
+	mi := &file_adam_core_v1beta1_action_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -422,7 +422,7 @@ func (x *Piece) String() string {
 func (*Piece) ProtoMessage() {}
 
 func (x *Piece) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_core_v1alpha1_action_proto_msgTypes[2]
+	mi := &file_adam_core_v1beta1_action_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -435,7 +435,7 @@ func (x *Piece) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Piece.ProtoReflect.Descriptor instead.
 func (*Piece) Descriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_action_proto_rawDescGZIP(), []int{2}
+	return file_adam_core_v1beta1_action_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *Piece) GetPosition() uint64 {
@@ -479,7 +479,7 @@ type UnconfirmedStop struct {
 
 func (x *UnconfirmedStop) Reset() {
 	*x = UnconfirmedStop{}
-	mi := &file_adam_core_v1alpha1_action_proto_msgTypes[3]
+	mi := &file_adam_core_v1beta1_action_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -491,7 +491,7 @@ func (x *UnconfirmedStop) String() string {
 func (*UnconfirmedStop) ProtoMessage() {}
 
 func (x *UnconfirmedStop) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_core_v1alpha1_action_proto_msgTypes[3]
+	mi := &file_adam_core_v1beta1_action_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -504,7 +504,7 @@ func (x *UnconfirmedStop) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnconfirmedStop.ProtoReflect.Descriptor instead.
 func (*UnconfirmedStop) Descriptor() ([]byte, []int) {
-	return file_adam_core_v1alpha1_action_proto_rawDescGZIP(), []int{3}
+	return file_adam_core_v1beta1_action_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *UnconfirmedStop) GetRepeatKey() string {
@@ -521,19 +521,19 @@ func (x *UnconfirmedStop) GetReason() string {
 	return ""
 }
 
-var File_adam_core_v1alpha1_action_proto protoreflect.FileDescriptor
+var File_adam_core_v1beta1_action_proto protoreflect.FileDescriptor
 
-const file_adam_core_v1alpha1_action_proto_rawDesc = "" +
+const file_adam_core_v1beta1_action_proto_rawDesc = "" +
 	"\n" +
-	"\x1fadam/core/v1alpha1/action.proto\x12\x12adam.core.v1alpha1\"{\n" +
+	"\x1eadam/core/v1beta1/action.proto\x12\x11adam.core.v1beta1\"{\n" +
 	"\rActionContent\x12\x16\n" +
 	"\x06device\x18\x01 \x01(\tR\x06device\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12\x1c\n" +
 	"\targuments\x18\x03 \x01(\fR\targuments\x12 \n" +
-	"\vobservation\x18\x04 \x01(\x04R\vobservation\"\xee\x01\n" +
-	"\x03End\x125\n" +
-	"\aoutcome\x18\x01 \x01(\x0e2\x1b.adam.core.v1alpha1.OutcomeR\aoutcome\x125\n" +
-	"\x06reason\x18\x02 \x01(\x0e2\x1d.adam.core.v1alpha1.EndReasonR\x06reason\x12\x18\n" +
+	"\vobservation\x18\x04 \x01(\x04R\vobservation\"\xec\x01\n" +
+	"\x03End\x124\n" +
+	"\aoutcome\x18\x01 \x01(\x0e2\x1a.adam.core.v1beta1.OutcomeR\aoutcome\x124\n" +
+	"\x06reason\x18\x02 \x01(\x0e2\x1c.adam.core.v1beta1.EndReasonR\x06reason\x12\x18\n" +
 	"\amessage\x18\x03 \x01(\tR\amessage\x12\x16\n" +
 	"\x06detail\x18\x04 \x01(\fR\x06detail\x12\x19\n" +
 	"\bended_ns\x18\x05 \x01(\x03R\aendedNs\x12\x1f\n" +
@@ -574,34 +574,34 @@ const file_adam_core_v1alpha1_action_proto_rawDesc = "" +
 	"\x13END_REASON_WATCHDOG\x10\r\x12\x15\n" +
 	"\x11END_REASON_DENIED\x10\x0e\x12\x14\n" +
 	"\x10END_REASON_STALE\x10\x0f\x12\x14\n" +
-	"\x10END_REASON_TAKEN\x10\x10B\xd9\x01\n" +
-	"\x16com.adam.core.v1alpha1B\vActionProtoP\x01ZHgithub.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1;corev1alpha1\xa2\x02\x03ACX\xaa\x02\x12Adam.Core.V1alpha1\xca\x02\x12Adam\\Core\\V1alpha1\xe2\x02\x1eAdam\\Core\\V1alpha1\\GPBMetadata\xea\x02\x14Adam::Core::V1alpha1b\x06proto3"
+	"\x10END_REASON_TAKEN\x10\x10B\xd2\x01\n" +
+	"\x15com.adam.core.v1beta1B\vActionProtoP\x01ZFgithub.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1;corev1beta1\xa2\x02\x03ACX\xaa\x02\x11Adam.Core.V1beta1\xca\x02\x11Adam\\Core\\V1beta1\xe2\x02\x1dAdam\\Core\\V1beta1\\GPBMetadata\xea\x02\x13Adam::Core::V1beta1b\x06proto3"
 
 var (
-	file_adam_core_v1alpha1_action_proto_rawDescOnce sync.Once
-	file_adam_core_v1alpha1_action_proto_rawDescData []byte
+	file_adam_core_v1beta1_action_proto_rawDescOnce sync.Once
+	file_adam_core_v1beta1_action_proto_rawDescData []byte
 )
 
-func file_adam_core_v1alpha1_action_proto_rawDescGZIP() []byte {
-	file_adam_core_v1alpha1_action_proto_rawDescOnce.Do(func() {
-		file_adam_core_v1alpha1_action_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_adam_core_v1alpha1_action_proto_rawDesc), len(file_adam_core_v1alpha1_action_proto_rawDesc)))
+func file_adam_core_v1beta1_action_proto_rawDescGZIP() []byte {
+	file_adam_core_v1beta1_action_proto_rawDescOnce.Do(func() {
+		file_adam_core_v1beta1_action_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_adam_core_v1beta1_action_proto_rawDesc), len(file_adam_core_v1beta1_action_proto_rawDesc)))
 	})
-	return file_adam_core_v1alpha1_action_proto_rawDescData
+	return file_adam_core_v1beta1_action_proto_rawDescData
 }
 
-var file_adam_core_v1alpha1_action_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_adam_core_v1alpha1_action_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
-var file_adam_core_v1alpha1_action_proto_goTypes = []any{
-	(Outcome)(0),            // 0: adam.core.v1alpha1.Outcome
-	(EndReason)(0),          // 1: adam.core.v1alpha1.EndReason
-	(*ActionContent)(nil),   // 2: adam.core.v1alpha1.ActionContent
-	(*End)(nil),             // 3: adam.core.v1alpha1.End
-	(*Piece)(nil),           // 4: adam.core.v1alpha1.Piece
-	(*UnconfirmedStop)(nil), // 5: adam.core.v1alpha1.UnconfirmedStop
+var file_adam_core_v1beta1_action_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_adam_core_v1beta1_action_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_adam_core_v1beta1_action_proto_goTypes = []any{
+	(Outcome)(0),            // 0: adam.core.v1beta1.Outcome
+	(EndReason)(0),          // 1: adam.core.v1beta1.EndReason
+	(*ActionContent)(nil),   // 2: adam.core.v1beta1.ActionContent
+	(*End)(nil),             // 3: adam.core.v1beta1.End
+	(*Piece)(nil),           // 4: adam.core.v1beta1.Piece
+	(*UnconfirmedStop)(nil), // 5: adam.core.v1beta1.UnconfirmedStop
 }
-var file_adam_core_v1alpha1_action_proto_depIdxs = []int32{
-	0, // 0: adam.core.v1alpha1.End.outcome:type_name -> adam.core.v1alpha1.Outcome
-	1, // 1: adam.core.v1alpha1.End.reason:type_name -> adam.core.v1alpha1.EndReason
+var file_adam_core_v1beta1_action_proto_depIdxs = []int32{
+	0, // 0: adam.core.v1beta1.End.outcome:type_name -> adam.core.v1beta1.Outcome
+	1, // 1: adam.core.v1beta1.End.reason:type_name -> adam.core.v1beta1.EndReason
 	2, // [2:2] is the sub-list for method output_type
 	2, // [2:2] is the sub-list for method input_type
 	2, // [2:2] is the sub-list for extension type_name
@@ -609,28 +609,28 @@ var file_adam_core_v1alpha1_action_proto_depIdxs = []int32{
 	0, // [0:2] is the sub-list for field type_name
 }
 
-func init() { file_adam_core_v1alpha1_action_proto_init() }
-func file_adam_core_v1alpha1_action_proto_init() {
-	if File_adam_core_v1alpha1_action_proto != nil {
+func init() { file_adam_core_v1beta1_action_proto_init() }
+func file_adam_core_v1beta1_action_proto_init() {
+	if File_adam_core_v1beta1_action_proto != nil {
 		return
 	}
-	file_adam_core_v1alpha1_action_proto_msgTypes[1].OneofWrappers = []any{}
+	file_adam_core_v1beta1_action_proto_msgTypes[1].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_core_v1alpha1_action_proto_rawDesc), len(file_adam_core_v1alpha1_action_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_core_v1beta1_action_proto_rawDesc), len(file_adam_core_v1beta1_action_proto_rawDesc)),
 			NumEnums:      2,
 			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_adam_core_v1alpha1_action_proto_goTypes,
-		DependencyIndexes: file_adam_core_v1alpha1_action_proto_depIdxs,
-		EnumInfos:         file_adam_core_v1alpha1_action_proto_enumTypes,
-		MessageInfos:      file_adam_core_v1alpha1_action_proto_msgTypes,
+		GoTypes:           file_adam_core_v1beta1_action_proto_goTypes,
+		DependencyIndexes: file_adam_core_v1beta1_action_proto_depIdxs,
+		EnumInfos:         file_adam_core_v1beta1_action_proto_enumTypes,
+		MessageInfos:      file_adam_core_v1beta1_action_proto_msgTypes,
 	}.Build()
-	File_adam_core_v1alpha1_action_proto = out.File
-	file_adam_core_v1alpha1_action_proto_goTypes = nil
-	file_adam_core_v1alpha1_action_proto_depIdxs = nil
+	File_adam_core_v1beta1_action_proto = out.File
+	file_adam_core_v1beta1_action_proto_goTypes = nil
+	file_adam_core_v1beta1_action_proto_depIdxs = nil
 }

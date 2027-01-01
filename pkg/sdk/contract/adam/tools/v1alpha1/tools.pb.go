@@ -13,7 +13,7 @@
 package toolsv1alpha1
 
 import (
-	_ "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1alpha1"
+	_ "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -619,7 +619,7 @@ var File_adam_tools_v1alpha1_tools_proto protoreflect.FileDescriptor
 
 const file_adam_tools_v1alpha1_tools_proto_rawDesc = "" +
 	"\n" +
-	"\x1fadam/tools/v1alpha1/tools.proto\x12\x13adam.tools.v1alpha1\x1a\x1dadam/kind/v1alpha1/kind.proto\"H\n" +
+	"\x1fadam/tools/v1alpha1/tools.proto\x12\x13adam.tools.v1alpha1\x1a\x1cadam/kind/v1beta1/kind.proto\"H\n" +
 	"\x06Values\x12\x16\n" +
 	"\x06server\x18\x01 \x01(\tR\x06server\x12&\n" +
 	"\x0fcall_timeout_ms\x18\x02 \x01(\x04R\rcallTimeoutMs\"e\n" +

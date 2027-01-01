@@ -66,11 +66,11 @@ syntax = "proto3";
 // later release added only when the other named its feature (Hello.features, Welcome.features).
 package adam.plugin.v1beta1;
 
-import "adam/pool/v1alpha1/pool.proto";
 import "adam/checker/v1alpha1/checker.proto";
 import "adam/core/v1beta1/action.proto";
 import "adam/core/v1beta1/device.proto";
 import "adam/core/v1beta1/use.proto";
+import "adam/pool/v1alpha1/pool.proto";
 import "adam/text/v1beta1/text.proto";
 
 // Main socket, plugin to core.

@@ -2,7 +2,7 @@
 // versions:
 // 	protoc-gen-go v1.36.12
 // 	protoc        (unknown)
-// source: adam/files/v1alpha1/files.proto
+// source: adam/files/v1beta1/files.proto
 
 // The kind `files`: the files of a computer.
 //
@@ -15,10 +15,10 @@
 //
 // Cancel, halt and neutral: an action that has not begun does not begin; one that has begun ends.
 
-package filesv1alpha1
+package filesv1beta1
 
 import (
-	_ "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1alpha1"
+	_ "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -74,11 +74,11 @@ func (x EntryType) String() string {
 }
 
 func (EntryType) Descriptor() protoreflect.EnumDescriptor {
-	return file_adam_files_v1alpha1_files_proto_enumTypes[0].Descriptor()
+	return file_adam_files_v1beta1_files_proto_enumTypes[0].Descriptor()
 }
 
 func (EntryType) Type() protoreflect.EnumType {
-	return &file_adam_files_v1alpha1_files_proto_enumTypes[0]
+	return &file_adam_files_v1beta1_files_proto_enumTypes[0]
 }
 
 func (x EntryType) Number() protoreflect.EnumNumber {
@@ -87,7 +87,7 @@ func (x EntryType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EntryType.Descriptor instead.
 func (EntryType) EnumDescriptor() ([]byte, []int) {
-	return file_adam_files_v1alpha1_files_proto_rawDescGZIP(), []int{0}
+	return file_adam_files_v1beta1_files_proto_rawDescGZIP(), []int{0}
 }
 
 // Why an action on a file failed.
@@ -147,11 +147,11 @@ func (x FailureReason) String() string {
 }
 
 func (FailureReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_adam_files_v1alpha1_files_proto_enumTypes[1].Descriptor()
+	return file_adam_files_v1beta1_files_proto_enumTypes[1].Descriptor()
 }
 
 func (FailureReason) Type() protoreflect.EnumType {
-	return &file_adam_files_v1alpha1_files_proto_enumTypes[1]
+	return &file_adam_files_v1beta1_files_proto_enumTypes[1]
 }
 
 func (x FailureReason) Number() protoreflect.EnumNumber {
@@ -160,7 +160,7 @@ func (x FailureReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FailureReason.Descriptor instead.
 func (FailureReason) EnumDescriptor() ([]byte, []int) {
-	return file_adam_files_v1alpha1_files_proto_rawDescGZIP(), []int{1}
+	return file_adam_files_v1beta1_files_proto_rawDescGZIP(), []int{1}
 }
 
 // What a `files` device says of itself at registration.
@@ -176,7 +176,7 @@ type Values struct {
 
 func (x *Values) Reset() {
 	*x = Values{}
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[0]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -188,7 +188,7 @@ func (x *Values) String() string {
 func (*Values) ProtoMessage() {}
 
 func (x *Values) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[0]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -201,7 +201,7 @@ func (x *Values) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Values.ProtoReflect.Descriptor instead.
 func (*Values) Descriptor() ([]byte, []int) {
-	return file_adam_files_v1alpha1_files_proto_rawDescGZIP(), []int{0}
+	return file_adam_files_v1beta1_files_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *Values) GetFolder() string {
@@ -233,7 +233,7 @@ type Read struct {
 
 func (x *Read) Reset() {
 	*x = Read{}
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[1]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -245,7 +245,7 @@ func (x *Read) String() string {
 func (*Read) ProtoMessage() {}
 
 func (x *Read) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[1]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -258,7 +258,7 @@ func (x *Read) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Read.ProtoReflect.Descriptor instead.
 func (*Read) Descriptor() ([]byte, []int) {
-	return file_adam_files_v1alpha1_files_proto_rawDescGZIP(), []int{1}
+	return file_adam_files_v1beta1_files_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *Read) GetPath() string {
@@ -301,7 +301,7 @@ type ReadEnd struct {
 
 func (x *ReadEnd) Reset() {
 	*x = ReadEnd{}
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[2]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -313,7 +313,7 @@ func (x *ReadEnd) String() string {
 func (*ReadEnd) ProtoMessage() {}
 
 func (x *ReadEnd) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[2]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -326,7 +326,7 @@ func (x *ReadEnd) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadEnd.ProtoReflect.Descriptor instead.
 func (*ReadEnd) Descriptor() ([]byte, []int) {
-	return file_adam_files_v1alpha1_files_proto_rawDescGZIP(), []int{2}
+	return file_adam_files_v1beta1_files_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *ReadEnd) GetContent() []byte {
@@ -375,7 +375,7 @@ type Write struct {
 
 func (x *Write) Reset() {
 	*x = Write{}
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[3]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -387,7 +387,7 @@ func (x *Write) String() string {
 func (*Write) ProtoMessage() {}
 
 func (x *Write) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[3]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -400,7 +400,7 @@ func (x *Write) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Write.ProtoReflect.Descriptor instead.
 func (*Write) Descriptor() ([]byte, []int) {
-	return file_adam_files_v1alpha1_files_proto_rawDescGZIP(), []int{3}
+	return file_adam_files_v1beta1_files_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Write) GetPath() string {
@@ -478,7 +478,7 @@ type WriteEnd struct {
 
 func (x *WriteEnd) Reset() {
 	*x = WriteEnd{}
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[4]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -490,7 +490,7 @@ func (x *WriteEnd) String() string {
 func (*WriteEnd) ProtoMessage() {}
 
 func (x *WriteEnd) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[4]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -503,7 +503,7 @@ func (x *WriteEnd) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteEnd.ProtoReflect.Descriptor instead.
 func (*WriteEnd) Descriptor() ([]byte, []int) {
-	return file_adam_files_v1alpha1_files_proto_rawDescGZIP(), []int{4}
+	return file_adam_files_v1beta1_files_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *WriteEnd) GetWasThere() bool {
@@ -527,7 +527,7 @@ type Remove struct {
 
 func (x *Remove) Reset() {
 	*x = Remove{}
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[5]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -539,7 +539,7 @@ func (x *Remove) String() string {
 func (*Remove) ProtoMessage() {}
 
 func (x *Remove) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[5]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -552,7 +552,7 @@ func (x *Remove) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Remove.ProtoReflect.Descriptor instead.
 func (*Remove) Descriptor() ([]byte, []int) {
-	return file_adam_files_v1alpha1_files_proto_rawDescGZIP(), []int{5}
+	return file_adam_files_v1beta1_files_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Remove) GetPath() string {
@@ -580,7 +580,7 @@ type RemoveEnd struct {
 
 func (x *RemoveEnd) Reset() {
 	*x = RemoveEnd{}
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[6]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -592,7 +592,7 @@ func (x *RemoveEnd) String() string {
 func (*RemoveEnd) ProtoMessage() {}
 
 func (x *RemoveEnd) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[6]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -605,7 +605,7 @@ func (x *RemoveEnd) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveEnd.ProtoReflect.Descriptor instead.
 func (*RemoveEnd) Descriptor() ([]byte, []int) {
-	return file_adam_files_v1alpha1_files_proto_rawDescGZIP(), []int{6}
+	return file_adam_files_v1beta1_files_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *RemoveEnd) GetWasGone() bool {
@@ -626,7 +626,7 @@ type List struct {
 
 func (x *List) Reset() {
 	*x = List{}
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[7]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -638,7 +638,7 @@ func (x *List) String() string {
 func (*List) ProtoMessage() {}
 
 func (x *List) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[7]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -651,7 +651,7 @@ func (x *List) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use List.ProtoReflect.Descriptor instead.
 func (*List) Descriptor() ([]byte, []int) {
-	return file_adam_files_v1alpha1_files_proto_rawDescGZIP(), []int{7}
+	return file_adam_files_v1beta1_files_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *List) GetPath() string {
@@ -674,7 +674,7 @@ type ListEnd struct {
 
 func (x *ListEnd) Reset() {
 	*x = ListEnd{}
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[8]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -686,7 +686,7 @@ func (x *ListEnd) String() string {
 func (*ListEnd) ProtoMessage() {}
 
 func (x *ListEnd) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[8]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -699,7 +699,7 @@ func (x *ListEnd) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEnd.ProtoReflect.Descriptor instead.
 func (*ListEnd) Descriptor() ([]byte, []int) {
-	return file_adam_files_v1alpha1_files_proto_rawDescGZIP(), []int{8}
+	return file_adam_files_v1beta1_files_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ListEnd) GetEntries() []*Entry {
@@ -722,7 +722,7 @@ type Entry struct {
 	// Absolute.
 	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	// What it is.
-	Type EntryType `protobuf:"varint,2,opt,name=type,proto3,enum=adam.files.v1alpha1.EntryType" json:"type,omitempty"`
+	Type EntryType `protobuf:"varint,2,opt,name=type,proto3,enum=adam.files.v1beta1.EntryType" json:"type,omitempty"`
 	// Bytes, for a file.
 	Size          uint64 `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -731,7 +731,7 @@ type Entry struct {
 
 func (x *Entry) Reset() {
 	*x = Entry{}
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[9]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -743,7 +743,7 @@ func (x *Entry) String() string {
 func (*Entry) ProtoMessage() {}
 
 func (x *Entry) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[9]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -756,7 +756,7 @@ func (x *Entry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Entry.ProtoReflect.Descriptor instead.
 func (*Entry) Descriptor() ([]byte, []int) {
-	return file_adam_files_v1alpha1_files_proto_rawDescGZIP(), []int{9}
+	return file_adam_files_v1beta1_files_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Entry) GetPath() string {
@@ -793,7 +793,7 @@ type Search struct {
 
 func (x *Search) Reset() {
 	*x = Search{}
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[10]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -805,7 +805,7 @@ func (x *Search) String() string {
 func (*Search) ProtoMessage() {}
 
 func (x *Search) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[10]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -818,7 +818,7 @@ func (x *Search) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Search.ProtoReflect.Descriptor instead.
 func (*Search) Descriptor() ([]byte, []int) {
-	return file_adam_files_v1alpha1_files_proto_rawDescGZIP(), []int{10}
+	return file_adam_files_v1beta1_files_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *Search) GetPath() string {
@@ -848,7 +848,7 @@ type SearchEnd struct {
 
 func (x *SearchEnd) Reset() {
 	*x = SearchEnd{}
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[11]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -860,7 +860,7 @@ func (x *SearchEnd) String() string {
 func (*SearchEnd) ProtoMessage() {}
 
 func (x *SearchEnd) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[11]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -873,7 +873,7 @@ func (x *SearchEnd) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchEnd.ProtoReflect.Descriptor instead.
 func (*SearchEnd) Descriptor() ([]byte, []int) {
-	return file_adam_files_v1alpha1_files_proto_rawDescGZIP(), []int{11}
+	return file_adam_files_v1beta1_files_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *SearchEnd) GetPaths() []string {
@@ -894,7 +894,7 @@ func (x *SearchEnd) GetCut() bool {
 type Failure struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Why.
-	Reason FailureReason `protobuf:"varint,1,opt,name=reason,proto3,enum=adam.files.v1alpha1.FailureReason" json:"reason,omitempty"`
+	Reason FailureReason `protobuf:"varint,1,opt,name=reason,proto3,enum=adam.files.v1beta1.FailureReason" json:"reason,omitempty"`
 	// For FAILURE_REASON_OTHER_CONTENT: the digest that is there. Empty: nothing is there.
 	Digest []byte `protobuf:"bytes,2,opt,name=digest,proto3" json:"digest,omitempty"`
 	// For FAILURE_REASON_LINK: where the link leads.
@@ -905,7 +905,7 @@ type Failure struct {
 
 func (x *Failure) Reset() {
 	*x = Failure{}
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[12]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -917,7 +917,7 @@ func (x *Failure) String() string {
 func (*Failure) ProtoMessage() {}
 
 func (x *Failure) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_files_v1alpha1_files_proto_msgTypes[12]
+	mi := &file_adam_files_v1beta1_files_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -930,7 +930,7 @@ func (x *Failure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Failure.ProtoReflect.Descriptor instead.
 func (*Failure) Descriptor() ([]byte, []int) {
-	return file_adam_files_v1alpha1_files_proto_rawDescGZIP(), []int{12}
+	return file_adam_files_v1beta1_files_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *Failure) GetReason() FailureReason {
@@ -954,23 +954,23 @@ func (x *Failure) GetLeadsTo() string {
 	return ""
 }
 
-var File_adam_files_v1alpha1_files_proto protoreflect.FileDescriptor
+var File_adam_files_v1beta1_files_proto protoreflect.FileDescriptor
 
-const file_adam_files_v1alpha1_files_proto_rawDesc = "" +
+const file_adam_files_v1beta1_files_proto_rawDesc = "" +
 	"\n" +
-	"\x1fadam/files/v1alpha1/files.proto\x12\x13adam.files.v1alpha1\x1a\x1dadam/kind/v1alpha1/kind.proto\"L\n" +
+	"\x1eadam/files/v1beta1/files.proto\x12\x12adam.files.v1beta1\x1a\x1cadam/kind/v1beta1/kind.proto\"L\n" +
 	"\x06Values\x12\x16\n" +
 	"\x06folder\x18\x01 \x01(\tR\x06folder\x12*\n" +
-	"\x11max_content_bytes\x18\x02 \x01(\x04R\x0fmaxContentBytes\"\xa6\x01\n" +
+	"\x11max_content_bytes\x18\x02 \x01(\x04R\x0fmaxContentBytes\"\xa4\x01\n" +
 	"\x04Read\x12\x1d\n" +
 	"\x04path\x18\x01 \x01(\tB\t\xca\xf3\x18\x05\b\x01\x10\x80 R\x04path\x12\x16\n" +
 	"\x06offset\x18\x02 \x01(\x04R\x06offset\x12\x1b\n" +
-	"\tmax_bytes\x18\x03 \x01(\x04R\bmaxBytes:J\xca\xf3\x18F\n" +
-	"\x04read\x12\x1badam.files.v1alpha1.ReadEnd\x1a\x1badam.files.v1alpha1.Failure(\x018\x03@\x01\"O\n" +
+	"\tmax_bytes\x18\x03 \x01(\x04R\bmaxBytes:H\xca\xf3\x18D\n" +
+	"\x04read\x12\x1aadam.files.v1beta1.ReadEnd\x1a\x1aadam.files.v1beta1.Failure(\x018\x03@\x01\"O\n" +
 	"\aReadEnd\x12\x18\n" +
 	"\acontent\x18\x01 \x01(\fR\acontent\x12\x16\n" +
 	"\x06digest\x18\x02 \x01(\fR\x06digest\x12\x12\n" +
-	"\x04size\x18\x03 \x01(\x04R\x04size\"\xfb\x01\n" +
+	"\x04size\x18\x03 \x01(\x04R\x04size\"\xf9\x01\n" +
 	"\x05Write\x12\x1d\n" +
 	"\x04path\x18\x01 \x01(\tB\t\xca\xf3\x18\x05\b\x01\x10\x80 R\x04path\x12$\n" +
 	"\x06digest\x18\x02 \x01(\fB\n" +
@@ -978,37 +978,37 @@ const file_adam_files_v1alpha1_files_proto_rawDesc = "" +
 	"\x06absent\x18\x03 \x01(\bH\x00R\x06absent\x12\x1a\n" +
 	"\x02to\x18\x04 \x01(\fB\n" +
 	"\xca\xf3\x18\x06\b\x01\x10 8 R\x02to\x12#\n" +
-	"\acontent\x18\x05 \x01(\fB\t\xca\xf3\x18\x05\x10\x80\x80\x80\x04R\acontent:J\xca\xf3\x18F\n" +
-	"\x05write\x12\x1cadam.files.v1alpha1.WriteEnd\x1a\x1badam.files.v1alpha1.Failure(\x018\x02B\x06\n" +
+	"\acontent\x18\x05 \x01(\fB\t\xca\xf3\x18\x05\x10\x80\x80\x80\x04R\acontent:H\xca\xf3\x18D\n" +
+	"\x05write\x12\x1badam.files.v1beta1.WriteEnd\x1a\x1aadam.files.v1beta1.Failure(\x018\x02B\x06\n" +
 	"\x04from\"'\n" +
 	"\bWriteEnd\x12\x1b\n" +
-	"\twas_there\x18\x01 \x01(\bR\bwasThere\"\x99\x01\n" +
+	"\twas_there\x18\x01 \x01(\bR\bwasThere\"\x97\x01\n" +
 	"\x06Remove\x12\x1d\n" +
 	"\x04path\x18\x01 \x01(\tB\t\xca\xf3\x18\x05\b\x01\x10\x80 R\x04path\x12\"\n" +
 	"\x06digest\x18\x02 \x01(\fB\n" +
-	"\xca\xf3\x18\x06\b\x01\x10 8 R\x06digest:L\xca\xf3\x18H\n" +
-	"\x06remove\x12\x1dadam.files.v1alpha1.RemoveEnd\x1a\x1badam.files.v1alpha1.Failure(\x018\x02\"&\n" +
+	"\xca\xf3\x18\x06\b\x01\x10 8 R\x06digest:J\xca\xf3\x18F\n" +
+	"\x06remove\x12\x1cadam.files.v1beta1.RemoveEnd\x1a\x1aadam.files.v1beta1.Failure(\x018\x02\"&\n" +
 	"\tRemoveEnd\x12\x19\n" +
-	"\bwas_gone\x18\x01 \x01(\bR\awasGone\"q\n" +
+	"\bwas_gone\x18\x01 \x01(\bR\awasGone\"o\n" +
 	"\x04List\x12\x1d\n" +
-	"\x04path\x18\x01 \x01(\tB\t\xca\xf3\x18\x05\b\x01\x10\x80 R\x04path:J\xca\xf3\x18F\n" +
-	"\x04list\x12\x1badam.files.v1alpha1.ListEnd\x1a\x1badam.files.v1alpha1.Failure(\x018\x03@\x01\"Q\n" +
-	"\aListEnd\x124\n" +
-	"\aentries\x18\x01 \x03(\v2\x1a.adam.files.v1alpha1.EntryR\aentries\x12\x10\n" +
-	"\x03cut\x18\x02 \x01(\bR\x03cut\"c\n" +
+	"\x04path\x18\x01 \x01(\tB\t\xca\xf3\x18\x05\b\x01\x10\x80 R\x04path:H\xca\xf3\x18D\n" +
+	"\x04list\x12\x1aadam.files.v1beta1.ListEnd\x1a\x1aadam.files.v1beta1.Failure(\x018\x03@\x01\"P\n" +
+	"\aListEnd\x123\n" +
+	"\aentries\x18\x01 \x03(\v2\x19.adam.files.v1beta1.EntryR\aentries\x12\x10\n" +
+	"\x03cut\x18\x02 \x01(\bR\x03cut\"b\n" +
 	"\x05Entry\x12\x12\n" +
-	"\x04path\x18\x01 \x01(\tR\x04path\x122\n" +
-	"\x04type\x18\x02 \x01(\x0e2\x1e.adam.files.v1alpha1.EntryTypeR\x04type\x12\x12\n" +
-	"\x04size\x18\x03 \x01(\x04R\x04size\"\x9c\x01\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x121\n" +
+	"\x04type\x18\x02 \x01(\x0e2\x1d.adam.files.v1beta1.EntryTypeR\x04type\x12\x12\n" +
+	"\x04size\x18\x03 \x01(\x04R\x04size\"\x9a\x01\n" +
 	"\x06Search\x12\x1d\n" +
 	"\x04path\x18\x01 \x01(\tB\t\xca\xf3\x18\x05\b\x01\x10\x80 R\x04path\x12#\n" +
-	"\apattern\x18\x02 \x01(\tB\t\xca\xf3\x18\x05\b\x01\x10\x80 R\apattern:N\xca\xf3\x18J\n" +
-	"\x06search\x12\x1dadam.files.v1alpha1.SearchEnd\x1a\x1badam.files.v1alpha1.Failure(\x018\x03@\x01\"3\n" +
+	"\apattern\x18\x02 \x01(\tB\t\xca\xf3\x18\x05\b\x01\x10\x80 R\apattern:L\xca\xf3\x18H\n" +
+	"\x06search\x12\x1cadam.files.v1beta1.SearchEnd\x1a\x1aadam.files.v1beta1.Failure(\x018\x03@\x01\"3\n" +
 	"\tSearchEnd\x12\x14\n" +
 	"\x05paths\x18\x01 \x03(\tR\x05paths\x12\x10\n" +
-	"\x03cut\x18\x02 \x01(\bR\x03cut\"x\n" +
-	"\aFailure\x12:\n" +
-	"\x06reason\x18\x01 \x01(\x0e2\".adam.files.v1alpha1.FailureReasonR\x06reason\x12\x16\n" +
+	"\x03cut\x18\x02 \x01(\bR\x03cut\"w\n" +
+	"\aFailure\x129\n" +
+	"\x06reason\x18\x01 \x01(\x0e2!.adam.files.v1beta1.FailureReasonR\x06reason\x12\x16\n" +
 	"\x06digest\x18\x02 \x01(\fR\x06digest\x12\x19\n" +
 	"\bleads_to\x18\x03 \x01(\tR\aleadsTo*h\n" +
 	"\tEntryType\x12\x1a\n" +
@@ -1024,46 +1024,46 @@ const file_adam_files_v1alpha1_files_proto_rawDesc = "" +
 	"\x13FAILURE_REASON_LINK\x10\x04\x12\x1b\n" +
 	"\x17FAILURE_REASON_NO_RIGHT\x10\x05\x12\x1c\n" +
 	"\x18FAILURE_REASON_TOO_LARGE\x10\x06\x12\x1a\n" +
-	"\x16FAILURE_REASON_NO_ROOM\x10\aB\x9d\x02\xca\xf3\x18:\n" +
-	"\x1cadam.garam.sh/files/v1alpha1\x1a\x1aadam.files.v1alpha1.Values\n" +
-	"\x17com.adam.files.v1alpha1B\n" +
-	"FilesProtoP\x01ZJgithub.com/garamsh/adam/pkg/sdk/contract/adam/files/v1alpha1;filesv1alpha1\xa2\x02\x03AFX\xaa\x02\x13Adam.Files.V1alpha1\xca\x02\x13Adam\\Files\\V1alpha1\xe2\x02\x1fAdam\\Files\\V1alpha1\\GPBMetadata\xea\x02\x15Adam::Files::V1alpha1b\x06proto3"
+	"\x16FAILURE_REASON_NO_ROOM\x10\aB\x94\x02\xca\xf3\x188\n" +
+	"\x1badam.garam.sh/files/v1beta1\x1a\x19adam.files.v1beta1.Values\n" +
+	"\x16com.adam.files.v1beta1B\n" +
+	"FilesProtoP\x01ZHgithub.com/garamsh/adam/pkg/sdk/contract/adam/files/v1beta1;filesv1beta1\xa2\x02\x03AFX\xaa\x02\x12Adam.Files.V1beta1\xca\x02\x12Adam\\Files\\V1beta1\xe2\x02\x1eAdam\\Files\\V1beta1\\GPBMetadata\xea\x02\x14Adam::Files::V1beta1b\x06proto3"
 
 var (
-	file_adam_files_v1alpha1_files_proto_rawDescOnce sync.Once
-	file_adam_files_v1alpha1_files_proto_rawDescData []byte
+	file_adam_files_v1beta1_files_proto_rawDescOnce sync.Once
+	file_adam_files_v1beta1_files_proto_rawDescData []byte
 )
 
-func file_adam_files_v1alpha1_files_proto_rawDescGZIP() []byte {
-	file_adam_files_v1alpha1_files_proto_rawDescOnce.Do(func() {
-		file_adam_files_v1alpha1_files_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_adam_files_v1alpha1_files_proto_rawDesc), len(file_adam_files_v1alpha1_files_proto_rawDesc)))
+func file_adam_files_v1beta1_files_proto_rawDescGZIP() []byte {
+	file_adam_files_v1beta1_files_proto_rawDescOnce.Do(func() {
+		file_adam_files_v1beta1_files_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_adam_files_v1beta1_files_proto_rawDesc), len(file_adam_files_v1beta1_files_proto_rawDesc)))
 	})
-	return file_adam_files_v1alpha1_files_proto_rawDescData
+	return file_adam_files_v1beta1_files_proto_rawDescData
 }
 
-var file_adam_files_v1alpha1_files_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_adam_files_v1alpha1_files_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
-var file_adam_files_v1alpha1_files_proto_goTypes = []any{
-	(EntryType)(0),     // 0: adam.files.v1alpha1.EntryType
-	(FailureReason)(0), // 1: adam.files.v1alpha1.FailureReason
-	(*Values)(nil),     // 2: adam.files.v1alpha1.Values
-	(*Read)(nil),       // 3: adam.files.v1alpha1.Read
-	(*ReadEnd)(nil),    // 4: adam.files.v1alpha1.ReadEnd
-	(*Write)(nil),      // 5: adam.files.v1alpha1.Write
-	(*WriteEnd)(nil),   // 6: adam.files.v1alpha1.WriteEnd
-	(*Remove)(nil),     // 7: adam.files.v1alpha1.Remove
-	(*RemoveEnd)(nil),  // 8: adam.files.v1alpha1.RemoveEnd
-	(*List)(nil),       // 9: adam.files.v1alpha1.List
-	(*ListEnd)(nil),    // 10: adam.files.v1alpha1.ListEnd
-	(*Entry)(nil),      // 11: adam.files.v1alpha1.Entry
-	(*Search)(nil),     // 12: adam.files.v1alpha1.Search
-	(*SearchEnd)(nil),  // 13: adam.files.v1alpha1.SearchEnd
-	(*Failure)(nil),    // 14: adam.files.v1alpha1.Failure
+var file_adam_files_v1beta1_files_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_adam_files_v1beta1_files_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_adam_files_v1beta1_files_proto_goTypes = []any{
+	(EntryType)(0),     // 0: adam.files.v1beta1.EntryType
+	(FailureReason)(0), // 1: adam.files.v1beta1.FailureReason
+	(*Values)(nil),     // 2: adam.files.v1beta1.Values
+	(*Read)(nil),       // 3: adam.files.v1beta1.Read
+	(*ReadEnd)(nil),    // 4: adam.files.v1beta1.ReadEnd
+	(*Write)(nil),      // 5: adam.files.v1beta1.Write
+	(*WriteEnd)(nil),   // 6: adam.files.v1beta1.WriteEnd
+	(*Remove)(nil),     // 7: adam.files.v1beta1.Remove
+	(*RemoveEnd)(nil),  // 8: adam.files.v1beta1.RemoveEnd
+	(*List)(nil),       // 9: adam.files.v1beta1.List
+	(*ListEnd)(nil),    // 10: adam.files.v1beta1.ListEnd
+	(*Entry)(nil),      // 11: adam.files.v1beta1.Entry
+	(*Search)(nil),     // 12: adam.files.v1beta1.Search
+	(*SearchEnd)(nil),  // 13: adam.files.v1beta1.SearchEnd
+	(*Failure)(nil),    // 14: adam.files.v1beta1.Failure
 }
-var file_adam_files_v1alpha1_files_proto_depIdxs = []int32{
-	11, // 0: adam.files.v1alpha1.ListEnd.entries:type_name -> adam.files.v1alpha1.Entry
-	0,  // 1: adam.files.v1alpha1.Entry.type:type_name -> adam.files.v1alpha1.EntryType
-	1,  // 2: adam.files.v1alpha1.Failure.reason:type_name -> adam.files.v1alpha1.FailureReason
+var file_adam_files_v1beta1_files_proto_depIdxs = []int32{
+	11, // 0: adam.files.v1beta1.ListEnd.entries:type_name -> adam.files.v1beta1.Entry
+	0,  // 1: adam.files.v1beta1.Entry.type:type_name -> adam.files.v1beta1.EntryType
+	1,  // 2: adam.files.v1beta1.Failure.reason:type_name -> adam.files.v1beta1.FailureReason
 	3,  // [3:3] is the sub-list for method output_type
 	3,  // [3:3] is the sub-list for method input_type
 	3,  // [3:3] is the sub-list for extension type_name
@@ -1071,12 +1071,12 @@ var file_adam_files_v1alpha1_files_proto_depIdxs = []int32{
 	0,  // [0:3] is the sub-list for field type_name
 }
 
-func init() { file_adam_files_v1alpha1_files_proto_init() }
-func file_adam_files_v1alpha1_files_proto_init() {
-	if File_adam_files_v1alpha1_files_proto != nil {
+func init() { file_adam_files_v1beta1_files_proto_init() }
+func file_adam_files_v1beta1_files_proto_init() {
+	if File_adam_files_v1beta1_files_proto != nil {
 		return
 	}
-	file_adam_files_v1alpha1_files_proto_msgTypes[3].OneofWrappers = []any{
+	file_adam_files_v1beta1_files_proto_msgTypes[3].OneofWrappers = []any{
 		(*Write_Digest)(nil),
 		(*Write_Absent)(nil),
 	}
@@ -1084,18 +1084,18 @@ func file_adam_files_v1alpha1_files_proto_init() {
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_files_v1alpha1_files_proto_rawDesc), len(file_adam_files_v1alpha1_files_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_files_v1beta1_files_proto_rawDesc), len(file_adam_files_v1beta1_files_proto_rawDesc)),
 			NumEnums:      2,
 			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_adam_files_v1alpha1_files_proto_goTypes,
-		DependencyIndexes: file_adam_files_v1alpha1_files_proto_depIdxs,
-		EnumInfos:         file_adam_files_v1alpha1_files_proto_enumTypes,
-		MessageInfos:      file_adam_files_v1alpha1_files_proto_msgTypes,
+		GoTypes:           file_adam_files_v1beta1_files_proto_goTypes,
+		DependencyIndexes: file_adam_files_v1beta1_files_proto_depIdxs,
+		EnumInfos:         file_adam_files_v1beta1_files_proto_enumTypes,
+		MessageInfos:      file_adam_files_v1beta1_files_proto_msgTypes,
 	}.Build()
-	File_adam_files_v1alpha1_files_proto = out.File
-	file_adam_files_v1alpha1_files_proto_goTypes = nil
-	file_adam_files_v1alpha1_files_proto_depIdxs = nil
+	File_adam_files_v1beta1_files_proto = out.File
+	file_adam_files_v1beta1_files_proto_goTypes = nil
+	file_adam_files_v1beta1_files_proto_depIdxs = nil
 }

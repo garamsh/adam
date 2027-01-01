@@ -198,7 +198,7 @@ fn registration(
         .iter()
         .map(|name| DeviceOffer {
             name: format!("{}.{name}", info.plugin),
-            kind: session.kind(&format!("adam.garam.sh/{name}/v1alpha1")),
+            kind: session.kind(&format!("adam.garam.sh/{name}/v1beta1")),
             values: match name.as_str() {
                 "command" => command.encode_to_vec().into(),
                 _ => files.encode_to_vec().into(),

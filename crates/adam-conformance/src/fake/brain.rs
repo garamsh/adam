@@ -684,11 +684,13 @@ impl Brain<'_> {
             let samples = line.strip_prefix("play ")?;
             samples.parse::<u64>().ok()
         });
-        let wanted = format!("adam.garam.sh/{kind}/v1alpha1");
-        let device = self
-            .devices
-            .values()
-            .find(|device| device.kind.as_ref().is_some_and(|k| k.name == wanted));
+        let wanted = format!("adam.garam.sh/{kind}/");
+        let device = self.devices.values().find(|device| {
+            device
+                .kind
+                .as_ref()
+                .is_some_and(|k| k.name.starts_with(&wanted))
+        });
         let Some(device) = device else {
             // It may only be on its way.
             self.step = Step::Again;

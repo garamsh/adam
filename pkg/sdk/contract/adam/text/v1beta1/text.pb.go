@@ -2,17 +2,17 @@
 // versions:
 // 	protoc-gen-go v1.36.12
 // 	protoc        (unknown)
-// source: adam/text/v1alpha1/text.proto
+// source: adam/text/v1beta1/text.proto
 
 // The kind `text`: a conversation with whoever is at the host. The core itself serves one device of
 // it, `host.text`; the connection name `host` is taken for that.
 //
 // Halt and neutral: nothing. A text that is on the disk stays.
 
-package textv1alpha1
+package textv1beta1
 
 import (
-	_ "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1alpha1"
+	_ "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -64,11 +64,11 @@ func (x Purpose) String() string {
 }
 
 func (Purpose) Descriptor() protoreflect.EnumDescriptor {
-	return file_adam_text_v1alpha1_text_proto_enumTypes[0].Descriptor()
+	return file_adam_text_v1beta1_text_proto_enumTypes[0].Descriptor()
 }
 
 func (Purpose) Type() protoreflect.EnumType {
-	return &file_adam_text_v1alpha1_text_proto_enumTypes[0]
+	return &file_adam_text_v1beta1_text_proto_enumTypes[0]
 }
 
 func (x Purpose) Number() protoreflect.EnumNumber {
@@ -77,7 +77,7 @@ func (x Purpose) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Purpose.Descriptor instead.
 func (Purpose) EnumDescriptor() ([]byte, []int) {
-	return file_adam_text_v1alpha1_text_proto_rawDescGZIP(), []int{0}
+	return file_adam_text_v1beta1_text_proto_rawDescGZIP(), []int{0}
 }
 
 // Why a brain has no answer. A reader that does not know a value goes by the words beside it.
@@ -125,11 +125,11 @@ func (x Cause) String() string {
 }
 
 func (Cause) Descriptor() protoreflect.EnumDescriptor {
-	return file_adam_text_v1alpha1_text_proto_enumTypes[1].Descriptor()
+	return file_adam_text_v1beta1_text_proto_enumTypes[1].Descriptor()
 }
 
 func (Cause) Type() protoreflect.EnumType {
-	return &file_adam_text_v1alpha1_text_proto_enumTypes[1]
+	return &file_adam_text_v1beta1_text_proto_enumTypes[1]
 }
 
 func (x Cause) Number() protoreflect.EnumNumber {
@@ -138,7 +138,7 @@ func (x Cause) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Cause.Descriptor instead.
 func (Cause) EnumDescriptor() ([]byte, []int) {
-	return file_adam_text_v1alpha1_text_proto_rawDescGZIP(), []int{1}
+	return file_adam_text_v1beta1_text_proto_rawDescGZIP(), []int{1}
 }
 
 // The action `say`: the brain says a whole text. The core answers `done` when the text is on the
@@ -149,18 +149,18 @@ type Say struct {
 	// What is said.
 	Text string `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
 	// What the text is for.
-	Purpose Purpose `protobuf:"varint,2,opt,name=purpose,proto3,enum=adam.text.v1alpha1.Purpose" json:"purpose,omitempty"`
+	Purpose Purpose `protobuf:"varint,2,opt,name=purpose,proto3,enum=adam.text.v1beta1.Purpose" json:"purpose,omitempty"`
 	// Numbers of the inputs it answers, where the brain knows them.
 	Answers []uint64 `protobuf:"varint,3,rep,packed,name=answers,proto3" json:"answers,omitempty"`
 	// With PURPOSE_REPORT: why those inputs get no answer. Since minor 1. The text says it in words.
-	Cause         Cause `protobuf:"varint,4,opt,name=cause,proto3,enum=adam.text.v1alpha1.Cause" json:"cause,omitempty"`
+	Cause         Cause `protobuf:"varint,4,opt,name=cause,proto3,enum=adam.text.v1beta1.Cause" json:"cause,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Say) Reset() {
 	*x = Say{}
-	mi := &file_adam_text_v1alpha1_text_proto_msgTypes[0]
+	mi := &file_adam_text_v1beta1_text_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -172,7 +172,7 @@ func (x *Say) String() string {
 func (*Say) ProtoMessage() {}
 
 func (x *Say) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_text_v1alpha1_text_proto_msgTypes[0]
+	mi := &file_adam_text_v1beta1_text_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -185,7 +185,7 @@ func (x *Say) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Say.ProtoReflect.Descriptor instead.
 func (*Say) Descriptor() ([]byte, []int) {
-	return file_adam_text_v1alpha1_text_proto_rawDescGZIP(), []int{0}
+	return file_adam_text_v1beta1_text_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *Say) GetText() string {
@@ -230,7 +230,7 @@ type Heard struct {
 
 func (x *Heard) Reset() {
 	*x = Heard{}
-	mi := &file_adam_text_v1alpha1_text_proto_msgTypes[1]
+	mi := &file_adam_text_v1beta1_text_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -242,7 +242,7 @@ func (x *Heard) String() string {
 func (*Heard) ProtoMessage() {}
 
 func (x *Heard) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_text_v1alpha1_text_proto_msgTypes[1]
+	mi := &file_adam_text_v1beta1_text_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -255,7 +255,7 @@ func (x *Heard) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Heard.ProtoReflect.Descriptor instead.
 func (*Heard) Descriptor() ([]byte, []int) {
-	return file_adam_text_v1alpha1_text_proto_rawDescGZIP(), []int{1}
+	return file_adam_text_v1beta1_text_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *Heard) GetText() string {
@@ -287,7 +287,7 @@ type Attachment struct {
 
 func (x *Attachment) Reset() {
 	*x = Attachment{}
-	mi := &file_adam_text_v1alpha1_text_proto_msgTypes[2]
+	mi := &file_adam_text_v1beta1_text_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -299,7 +299,7 @@ func (x *Attachment) String() string {
 func (*Attachment) ProtoMessage() {}
 
 func (x *Attachment) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_text_v1alpha1_text_proto_msgTypes[2]
+	mi := &file_adam_text_v1beta1_text_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -312,7 +312,7 @@ func (x *Attachment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Attachment.ProtoReflect.Descriptor instead.
 func (*Attachment) Descriptor() ([]byte, []int) {
-	return file_adam_text_v1alpha1_text_proto_rawDescGZIP(), []int{2}
+	return file_adam_text_v1beta1_text_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *Attachment) GetMediaType() string {
@@ -336,21 +336,21 @@ func (x *Attachment) GetData() []byte {
 	return nil
 }
 
-var File_adam_text_v1alpha1_text_proto protoreflect.FileDescriptor
+var File_adam_text_v1beta1_text_proto protoreflect.FileDescriptor
 
-const file_adam_text_v1alpha1_text_proto_rawDesc = "" +
+const file_adam_text_v1beta1_text_proto_rawDesc = "" +
 	"\n" +
-	"\x1dadam/text/v1alpha1/text.proto\x12\x12adam.text.v1alpha1\x1a\x1dadam/kind/v1alpha1/kind.proto\"\xbf\x01\n" +
+	"\x1cadam/text/v1beta1/text.proto\x12\x11adam.text.v1beta1\x1a\x1cadam/kind/v1beta1/kind.proto\"\xbd\x01\n" +
 	"\x03Say\x12\x1e\n" +
 	"\x04text\x18\x01 \x01(\tB\n" +
-	"\xca\xf3\x18\x06\b\x01\x10\x80\x80@R\x04text\x125\n" +
-	"\apurpose\x18\x02 \x01(\x0e2\x1b.adam.text.v1alpha1.PurposeR\apurpose\x12!\n" +
-	"\aanswers\x18\x03 \x03(\x04B\a\xca\xf3\x18\x030\x80\bR\aanswers\x12/\n" +
-	"\x05cause\x18\x04 \x01(\x0e2\x19.adam.text.v1alpha1.CauseR\x05cause:\r\xca\xf3\x18\t\n" +
-	"\x03say0\x018\x01\"]\n" +
+	"\xca\xf3\x18\x06\b\x01\x10\x80\x80@R\x04text\x124\n" +
+	"\apurpose\x18\x02 \x01(\x0e2\x1a.adam.text.v1beta1.PurposeR\apurpose\x12!\n" +
+	"\aanswers\x18\x03 \x03(\x04B\a\xca\xf3\x18\x030\x80\bR\aanswers\x12.\n" +
+	"\x05cause\x18\x04 \x01(\x0e2\x18.adam.text.v1beta1.CauseR\x05cause:\r\xca\xf3\x18\t\n" +
+	"\x03say0\x018\x01\"\\\n" +
 	"\x05Heard\x12\x12\n" +
-	"\x04text\x18\x01 \x01(\tR\x04text\x12@\n" +
-	"\vattachments\x18\x02 \x03(\v2\x1e.adam.text.v1alpha1.AttachmentR\vattachments\"S\n" +
+	"\x04text\x18\x01 \x01(\tR\x04text\x12?\n" +
+	"\vattachments\x18\x02 \x03(\v2\x1d.adam.text.v1beta1.AttachmentR\vattachments\"S\n" +
 	"\n" +
 	"Attachment\x12\x1d\n" +
 	"\n" +
@@ -366,35 +366,35 @@ const file_adam_text_v1alpha1_text_proto_rawDesc = "" +
 	"\x11CAUSE_KEY_REFUSED\x10\x01\x12\x17\n" +
 	"\x13CAUSE_BALANCE_EMPTY\x10\x02\x12\x15\n" +
 	"\x11CAUSE_USAGE_LIMIT\x10\x03\x12\x0f\n" +
-	"\vCAUSE_OTHER\x10\x04B\xfa\x01\xca\xf3\x18\x1f\n" +
-	"\x1badam.garam.sh/text/v1alpha1\x10\x01\n" +
-	"\x16com.adam.text.v1alpha1B\tTextProtoP\x01ZHgithub.com/garamsh/adam/pkg/sdk/contract/adam/text/v1alpha1;textv1alpha1\xa2\x02\x03ATX\xaa\x02\x12Adam.Text.V1alpha1\xca\x02\x12Adam\\Text\\V1alpha1\xe2\x02\x1eAdam\\Text\\V1alpha1\\GPBMetadata\xea\x02\x14Adam::Text::V1alpha1b\x06proto3"
+	"\vCAUSE_OTHER\x10\x04B\xf2\x01\xca\xf3\x18\x1e\n" +
+	"\x1aadam.garam.sh/text/v1beta1\x10\x01\n" +
+	"\x15com.adam.text.v1beta1B\tTextProtoP\x01ZFgithub.com/garamsh/adam/pkg/sdk/contract/adam/text/v1beta1;textv1beta1\xa2\x02\x03ATX\xaa\x02\x11Adam.Text.V1beta1\xca\x02\x11Adam\\Text\\V1beta1\xe2\x02\x1dAdam\\Text\\V1beta1\\GPBMetadata\xea\x02\x13Adam::Text::V1beta1b\x06proto3"
 
 var (
-	file_adam_text_v1alpha1_text_proto_rawDescOnce sync.Once
-	file_adam_text_v1alpha1_text_proto_rawDescData []byte
+	file_adam_text_v1beta1_text_proto_rawDescOnce sync.Once
+	file_adam_text_v1beta1_text_proto_rawDescData []byte
 )
 
-func file_adam_text_v1alpha1_text_proto_rawDescGZIP() []byte {
-	file_adam_text_v1alpha1_text_proto_rawDescOnce.Do(func() {
-		file_adam_text_v1alpha1_text_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_adam_text_v1alpha1_text_proto_rawDesc), len(file_adam_text_v1alpha1_text_proto_rawDesc)))
+func file_adam_text_v1beta1_text_proto_rawDescGZIP() []byte {
+	file_adam_text_v1beta1_text_proto_rawDescOnce.Do(func() {
+		file_adam_text_v1beta1_text_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_adam_text_v1beta1_text_proto_rawDesc), len(file_adam_text_v1beta1_text_proto_rawDesc)))
 	})
-	return file_adam_text_v1alpha1_text_proto_rawDescData
+	return file_adam_text_v1beta1_text_proto_rawDescData
 }
 
-var file_adam_text_v1alpha1_text_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_adam_text_v1alpha1_text_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
-var file_adam_text_v1alpha1_text_proto_goTypes = []any{
-	(Purpose)(0),       // 0: adam.text.v1alpha1.Purpose
-	(Cause)(0),         // 1: adam.text.v1alpha1.Cause
-	(*Say)(nil),        // 2: adam.text.v1alpha1.Say
-	(*Heard)(nil),      // 3: adam.text.v1alpha1.Heard
-	(*Attachment)(nil), // 4: adam.text.v1alpha1.Attachment
+var file_adam_text_v1beta1_text_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_adam_text_v1beta1_text_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_adam_text_v1beta1_text_proto_goTypes = []any{
+	(Purpose)(0),       // 0: adam.text.v1beta1.Purpose
+	(Cause)(0),         // 1: adam.text.v1beta1.Cause
+	(*Say)(nil),        // 2: adam.text.v1beta1.Say
+	(*Heard)(nil),      // 3: adam.text.v1beta1.Heard
+	(*Attachment)(nil), // 4: adam.text.v1beta1.Attachment
 }
-var file_adam_text_v1alpha1_text_proto_depIdxs = []int32{
-	0, // 0: adam.text.v1alpha1.Say.purpose:type_name -> adam.text.v1alpha1.Purpose
-	1, // 1: adam.text.v1alpha1.Say.cause:type_name -> adam.text.v1alpha1.Cause
-	4, // 2: adam.text.v1alpha1.Heard.attachments:type_name -> adam.text.v1alpha1.Attachment
+var file_adam_text_v1beta1_text_proto_depIdxs = []int32{
+	0, // 0: adam.text.v1beta1.Say.purpose:type_name -> adam.text.v1beta1.Purpose
+	1, // 1: adam.text.v1beta1.Say.cause:type_name -> adam.text.v1beta1.Cause
+	4, // 2: adam.text.v1beta1.Heard.attachments:type_name -> adam.text.v1beta1.Attachment
 	3, // [3:3] is the sub-list for method output_type
 	3, // [3:3] is the sub-list for method input_type
 	3, // [3:3] is the sub-list for extension type_name
@@ -402,27 +402,27 @@ var file_adam_text_v1alpha1_text_proto_depIdxs = []int32{
 	0, // [0:3] is the sub-list for field type_name
 }
 
-func init() { file_adam_text_v1alpha1_text_proto_init() }
-func file_adam_text_v1alpha1_text_proto_init() {
-	if File_adam_text_v1alpha1_text_proto != nil {
+func init() { file_adam_text_v1beta1_text_proto_init() }
+func file_adam_text_v1beta1_text_proto_init() {
+	if File_adam_text_v1beta1_text_proto != nil {
 		return
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_text_v1alpha1_text_proto_rawDesc), len(file_adam_text_v1alpha1_text_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_text_v1beta1_text_proto_rawDesc), len(file_adam_text_v1beta1_text_proto_rawDesc)),
 			NumEnums:      2,
 			NumMessages:   3,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_adam_text_v1alpha1_text_proto_goTypes,
-		DependencyIndexes: file_adam_text_v1alpha1_text_proto_depIdxs,
-		EnumInfos:         file_adam_text_v1alpha1_text_proto_enumTypes,
-		MessageInfos:      file_adam_text_v1alpha1_text_proto_msgTypes,
+		GoTypes:           file_adam_text_v1beta1_text_proto_goTypes,
+		DependencyIndexes: file_adam_text_v1beta1_text_proto_depIdxs,
+		EnumInfos:         file_adam_text_v1beta1_text_proto_enumTypes,
+		MessageInfos:      file_adam_text_v1beta1_text_proto_msgTypes,
 	}.Build()
-	File_adam_text_v1alpha1_text_proto = out.File
-	file_adam_text_v1alpha1_text_proto_goTypes = nil
-	file_adam_text_v1alpha1_text_proto_depIdxs = nil
+	File_adam_text_v1beta1_text_proto = out.File
+	file_adam_text_v1beta1_text_proto_goTypes = nil
+	file_adam_text_v1beta1_text_proto_depIdxs = nil
 }
