@@ -31,6 +31,7 @@ One step of the brain:
 - With each record the brain names the inputs and the ends it holds, so that the core can let go of them.
 - What is written: inputs, texts before they are sent, the model's answers, what the brain is about to do to a file, the results the model gets, and each reason for which a task stopped.
 - The brain writes a snapshot with each [summary](#long-conversations) and at the end of a task. It holds all that the next request is built from, and the core deletes what it stands for. So the log does not grow for ever. Who wants the whole history subscribes to the body's events.
+- **A conversation that is forgotten needs nothing of the brain.** The core [deletes the log](core.md#forgetting-a-conversation) and starts the brain again, which finds none and begins.
 - A record holds the provider's answer as it came. Some providers refuse an answer that was changed when it is sent back.
 - The key of an API and the text of an authentication error are never written. A request with the key follows no redirect.
 - Every request to a model goes through the box's door, its `gateway`. A brain that is started without one does not start and says why, so the box's hosts have to name the model API's.

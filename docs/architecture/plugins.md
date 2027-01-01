@@ -42,6 +42,7 @@ What the core and the launcher say to each other is a protobuf contract of its o
 | end a plugin | core | a request to stop, then `SIGKILL` to all its processes after the time the call gives, which the launcher logs with the plugin's name |
 | ended | launcher | which plugin, with its exit status or signal, or that its box was lost |
 | open a box | PC sandbox connection | a box for one command under a name, the repeat key and sending number, with files the spec names. A name is opened once; a second time is refused as "exists", until the box is forgotten |
+| erase boxes | PC sandbox connection | by the beginning of their names, which all commands of one [conversation](core.md#forgetting-a-conversation) share: end what runs, delete what is kept, and open no box under such a name from then on |
 | signal, look at, forget a box | PC sandbox connection | by its name: signal its processes, with a word on why that is kept, so that a cancelled command is still known as such after a restart; running, ended with its exit status, not started, or unknown; delete what is kept of it |
 | may this unit be here | core | asked before a registration is answered, with where the unit acts, and again for every unit after each connection to the launcher; the launcher refuses one that acts on the machine outside a box beside a brain with a key. With its yes to such a unit goes a [lock](#the-launcher-on-linux), as an open file |
 | what is this unit | PC sandbox connection | the folder, its [identity](devices.md#registration), where the outputs are, and each folder the boxes hold with whether they may change it |
@@ -130,7 +131,7 @@ The body has one folder on its machine, and [no box holds it](#the-bodys-folder)
 - What the launcher itself makes for the agent is the one exception: the folder that an empty `source` stands for, the agent's home, and the outputs of commands.
 
 - **The command line keeps for itself `cli.sock` and `cli/`** in the body's folder. `adam stop` connects to `cli.sock`. `cli/run.lock` is locked as long as an `adam run` holds the body, and `cli/cursor` is the number of the last event `adam events` showed.
-- **A core or a launcher may outlive its `adam run`.** `adam run` refuses a body whose `body.sock` or `launcher.sock` accepts a connection and says why, so that no second pair is started. `adam status`, `say`, `halt` and `resume` call a core that answers, whether an `adam run` holds the body or not.
+- **A core or a launcher may outlive its `adam run`.** `adam run` refuses a body whose `body.sock` or `launcher.sock` accepts a connection and says why, so that no second pair is started. `adam status`, `say`, `halt`, `resume` and `forget` call a core that answers, whether an `adam run` holds the body or not.
 
 ### What a process is started with
 

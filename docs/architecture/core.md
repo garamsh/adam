@@ -149,6 +149,25 @@ Two checkers ship with Adam: **rules** (allow, deny or ask by device, action typ
 - A snapshot names the last record it stands for. When the snapshot is on the disk, the core deletes the records up to that one and the snapshot before it.
 - A brain's `say` has a repeat key too. It ends `done` when it is on the disk; a host reads it by its cursor, so a `say` that is sent again under the same key is one text, for as long as the key is not settled.
 
+### Forgetting a conversation
+
+The conversation of a brain is its state, its inputs, its actions, the events that hold what was said and done, and what connections keep of its actions. A host has it deleted as a whole. **One write begins it, and a core that dies later does the rest before it starts anything.**
+
+| | What becomes of it |
+|---|---|
+| State, inputs and actions of the brain | deleted in the first write, which also gives the brain a new key prefix |
+| The brain | started again. It starts as one that never ran, and its input numbers go on |
+| Kept events | emptied in their place. The number, the source and the time stay, so a cursor stays good, and `ModelUsed` stays whole |
+| The two files of the core | written anew, so that no free page holds an old text |
+| What a connection keeps, and what still runs | the core names the old key prefix to each unit that the brain's actions went to. The connection ends what runs under it at once and deletes its outputs and notes |
+| A unit that is away | the core keeps the prefix on its disk and names it each time the unit is reached, until the unit has answered |
+| Files in a computer, the spec, conversations of other brains | stay |
+
+- The call answers when no unit is left, or after 10 s, and names those that are. It does not wait for a unit that is away.
+- **The key of the call is kept for good.** The same call later says which units are left then, and deletes nothing that came after it.
+- The key of a forgotten input is kept as long as any, without its content. So an input that is sent again late is not taken for a new one.
+- What ran and has not been confirmed to have ended stays among what a halt names.
+
 ### Open actions after a loss
 
 **An action is open while one of its sendings is alive**: the core has decided to send it, and has heard neither an end of it nor "not started". `idle`, the open actions in the status and the limit on open actions of a device all use the word in this sense. The core numbers each sending of an action, and the number is in the intent and the envelope: 1, and one more each time the action is sent again under its key.

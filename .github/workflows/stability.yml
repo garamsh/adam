@@ -22,6 +22,7 @@ jobs:
           - restart_at_each_write
           - a_cancel_before_the_start
           - a_slow_start
+          - a_forgetting_goes_on
           - no_action_twice
           - a_plugin_hangs
           - the_core_hangs

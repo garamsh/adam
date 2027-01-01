@@ -73,8 +73,9 @@ type BodyServiceClient interface {
 	// Right: configure.
 	Configure(ctx context.Context, in *ConfigureRequest, opts ...grpc.CallOption) (*ConfigureResponse, error)
 	// Says something to a brain. Answered when it is on the disk. The same key again is the same
-	// input, for 7 days; with other content it is INVALID_ARGUMENT. Taken while the body is halted
-	// too; the brain acts on it after Resume. Right: say.
+	// input, for 7 days; with other content it is INVALID_ARGUMENT. Once the input was forgotten
+	// (Forget) its key still stands for it, with whatever content, and nothing is said. Taken while the
+	// body is halted too; the brain acts on it after Resume. Right: say.
 	Say(ctx context.Context, in *SayRequest, opts ...grpc.CallOption) (*SayResponse, error)
 	// Asks a brain to stop its present task. Answered when it is on the disk, as an input of the brain.
 	// Commands that the brain left running on purpose go on. On a full disk a Cancel that finds one
@@ -289,8 +290,9 @@ type BodyServiceServer interface {
 	// Right: configure.
 	Configure(context.Context, *ConfigureRequest) (*ConfigureResponse, error)
 	// Says something to a brain. Answered when it is on the disk. The same key again is the same
-	// input, for 7 days; with other content it is INVALID_ARGUMENT. Taken while the body is halted
-	// too; the brain acts on it after Resume. Right: say.
+	// input, for 7 days; with other content it is INVALID_ARGUMENT. Once the input was forgotten
+	// (Forget) its key still stands for it, with whatever content, and nothing is said. Taken while the
+	// body is halted too; the brain acts on it after Resume. Right: say.
 	Say(context.Context, *SayRequest) (*SayResponse, error)
 	// Asks a brain to stop its present task. Answered when it is on the disk, as an input of the brain.
 	// Commands that the brain left running on purpose go on. On a full disk a Cancel that finds one

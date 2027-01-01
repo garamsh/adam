@@ -48,8 +48,9 @@ service BodyService {
   rpc Configure(ConfigureRequest) returns (ConfigureResponse);
 
   // Says something to a brain. Answered when it is on the disk. The same key again is the same
-  // input, for 7 days; with other content it is INVALID_ARGUMENT. Taken while the body is halted
-  // too; the brain acts on it after Resume. Right: say.
+  // input, for 7 days; with other content it is INVALID_ARGUMENT. Once the input was forgotten
+  // (Forget) its key still stands for it, with whatever content, and nothing is said. Taken while the
+  // body is halted too; the brain acts on it after Resume. Right: say.
   rpc Say(SayRequest) returns (SayResponse);
 
   // Asks a brain to stop its present task. Answered when it is on the disk, as an input of the brain.

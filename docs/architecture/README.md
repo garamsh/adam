@@ -76,6 +76,7 @@ ADRs:
 - [0022](adr/0022-a-host-attaches-its-devices-as-a-connection-over-two-calls.md): a host attaches its devices as a connection, over two calls.
 - [0023](adr/0023-a-route-leads-to-a-seat-and-the-spec-hands-it-to-another-brain.md): a route leads to a seat, and the spec hands it to another brain.
 - [0024](adr/0024-the-comparison-and-the-move-of-the-bots-are-no-part-of-v0-1-0.md): the comparison and the move of the present bots are no part of v0.1.0. It changes 0017 in that.
+- [0025](adr/0025-forgetting-a-conversation-begins-with-one-write-and-ends-when-nothing-of-it-is-on-a-disk.md): forgetting a conversation begins with one write and ends when nothing of it is on a disk.
 
 Evidence, the reports the design rests on. They record what was known on their date and are not kept current:
 
