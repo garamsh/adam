@@ -2655,7 +2655,7 @@ func (x *StreamPiece) GetEvent() *v1alpha1.StreamEvent {
 // device's number. A newer pool of the same stream takes the place of the older, as ClosePool does.
 type OpenPool struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The connection's own number for it. Not 0, and not one that it used since it started.
+	// The connection's own number for it. Higher than each one before it since its start, from 1 on.
 	Pool uint64 `protobuf:"varint,1,opt,name=pool,proto3" json:"pool,omitempty"`
 	// The device.
 	DeviceNumber uint64 `protobuf:"varint,2,opt,name=device_number,json=deviceNumber,proto3" json:"device_number,omitempty"`
@@ -2734,8 +2734,9 @@ func (x *OpenPool) GetSlotBytes() uint64 {
 	return 0
 }
 
-// Connection, when nothing more comes in this pool. Its slots are not told as free any more. Who still
-// reads one of them goes on, since the memory lives as long as somebody maps it.
+// Connection, when nothing more comes in this pool. Its slots are not told as free any more, and an event
+// in it that no brain was given is given to none. Who still reads one of them goes on, since the memory
+// lives as long as somebody maps it.
 type ClosePool struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Of the OpenPool.

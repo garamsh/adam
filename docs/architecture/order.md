@@ -36,7 +36,7 @@ v0.1.0 is the first version. It runs one of our cluster bots on Adam, by command
 | Connections | PC sandbox, MICA computer (`command` and `files`), [tool servers](brain.md#tool-servers) | screen and sound of a MICA computer, browser |
 | Brains | the [LLM brain](brain.md); the [voice brain](voice.md), tried with fake sound only; a scripted brain for the trial only | Claude Code and Codex, the voice brain on real sound |
 | Body contract | spec, `say`, events from a cursor, `halt` and `resume`, status; attaching a device, for the trial | answering an `ask`, checkpoint on request |
-| SDK | Rust and Go | Python; frames by file descriptor |
+| SDK | Rust and Go | Python; frames by file descriptor, which the SDK in Rust has |
 | Boxes | the launcher and its messages, a box for each plugin on a PC and in a cluster | what an [engine inside](computers.md#two-kinds-of-computer) needs |
 
 - A spec that names a later part is refused with its name. It is never ignored: a spec that asks for a checker must not run without one.

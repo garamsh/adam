@@ -151,6 +151,7 @@ lint-rust:
 	$(count_rust)
 	@if grep -rIi mica crates/adam-core crates/adam-sdk; then echo "$@: the core knows no provider of computers" >&2; exit 1; fi
 	@if grep -rIiE 'adam.arm|maker\.example' crates/adam-core crates/adam-sdk proto; then echo "$@: the core knows no kind of a maker" >&2; exit 1; fi
+	@if grep -rIiwE 'monitor|pointer|keyboard' crates/adam-core/src; then echo "$@: the core looks at no kind of a screen" >&2; exit 1; fi
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
 

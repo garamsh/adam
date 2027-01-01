@@ -19,7 +19,7 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 - Every event carries: stream, sequence number, when it happened, when it arrived, clock, generation, cause (the events that led to it), source and trust.
 - A client sees a gap from the sequence number.
 - Exported events use CloudEvents names. The inside does not carry that envelope.
-- Large data never travels in an event. The event holds a reference: a shared memory slot on the same machine, a media stream elsewhere. A slow reader gets the newest frame and cannot hold back the writer.
+- Large data never travels in an event. The event holds a reference: a [shared memory slot](#large-data) on the same machine, a media stream elsewhere. A slow reader gets the newest frame and cannot hold back the writer.
 
 ### Delivery classes
 
@@ -31,6 +31,17 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 | state | latest value only | pointer position, joint angle, screen frame reference, progress of an action, how far an output got |
 | stream | in order, bounded, a gap is marked | what flows in: sound from a microphone, command output |
 | log | dropped first, counted | trace |
+
+### Large data
+
+What is too large to be copied stays where the connection wrote it. The connection makes a **pool** of slots in shared memory for a stream of the class `state`, and an event names a slot in it. Any kind can do so: the core looks at no kind and at no byte of a slot.
+
+- **A pool is handed over once**, with its descriptor: from the connection to the core, and from the core to the brain before the first event in it. The core looks at the memory for all readers: it has to be as long as it says, and sealed against another size and against new writers. Otherwise the connection is ended.
+- **A brain holds one slot of a stream at a time**, and gets the next event when it has given that back. What comes meanwhile is left out, so the next event is the newest.
+- The core holds the newest event itself, for a brain that starts or gets the device. So a pool has a slot for each reader and two more, and the connection finds one to write in as long as the readers read. The registration is answered with the number of readers, which is 1 as long as no [checker](#routes-and-checkers) stands on a route.
+- **A slot is the connection's again when nobody holds it.** What a brain held that has ended comes back with its end. A brain that hangs costs its one slot until it is ended, also after its device has gone to another brain.
+- A pool never changes. With a new size the connection opens another one, which closes the older. Who still reads in that one reads to the end.
+- A host gets no slots and has none, since a network carries no descriptor. Its pictures are bytes in the event.
 
 ### Time and recording
 
@@ -88,7 +99,7 @@ Speech and the moves of an arm flow out as sound flows in. **Such an output is o
 
 1. **The core, for every action**: is the run id its own, is the number alive, is the device name in the content that number's device, does this brain hold the device (unless the kind marks the action as [needing no hold](devices.md#kinds)), is the epoch current, has it expired in the queue. This is part of finding the way: the core reads the device name and the action type, never the arguments.
 2. **A checker, only on routes that have one.**
-3. **The receiver, for every action**: form, ranges, expiry, that an action type which needs an observation names one, and the observation's generation, which a resize, a wake or a person's touch raises; where the device supports it, that the target region has not changed since. An unknown field in an action is refused.
+3. **The receiver, for every action**: form, ranges, expiry, that an action type which needs an observation names one, and that one that is named is of the present generation, which a resize, a wake or a person's touch raises. An older one is refused as stale, and any action while a person has the device as taken, each with a reason of its own. The SDK does this for a connection that says when the generation goes up and when a person comes. Where the device supports it, it looks itself that the target region has not changed since. An unknown field in an action is refused.
 
 ### Routes and checkers
 

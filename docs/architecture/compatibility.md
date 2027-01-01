@@ -34,10 +34,10 @@ Each row was walked through against the fields in `proto/` at `d362f0cef450f2e68
 
 | To attach | Tried by | Not carried yet |
 |---|---|---|
-| MICA computer | `command` and `files`, by `crates/adam-mica/tests` against a fake node API | the kinds of a screen and `elements` |
+| MICA computer | `command` and `files`, by `crates/adam-mica/tests` against a fake node API; the kinds of a screen by a fake screen, in the conformance suites | `elements` |
 | PC sandbox | `tests/bot` | nothing |
-| Phone, a browser of its own | nothing | the kinds of a screen and `elements`; an action names its observation by a number and not by its stream, so a screen has one stream that actions are decided from |
-| A person's own PC | `command` and `files` in the PC sandbox | that a person has the device, as a reason that a brain can read; [`contained`](core.md#lasting-actions) |
+| Phone, a browser of its own | nothing | `touch` and `elements` |
+| A person's own PC | `command` and `files` in the PC sandbox | [`contained`](core.md#lasting-actions) |
 | Another VM or cloud sandbox | nothing | a key for a connection that speaks a protocol other than HTTP. An agent on a Unix socket of the machine can hold one |
 | Robot arm | a simulated arm, attached by a host, in `tests/arm` | a device file, such as a serial port, in the box of a plugin; a range of a field whose ends are not whole numbers |
 | Humanoid | nothing | parts of one unit that several brains hold; one device of a unit registered without new numbers for the others |

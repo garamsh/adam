@@ -11,10 +11,11 @@ The fakes of the contracts in `proto/`, as one program for every language and as
 | `fake body --dir <folder>` | the core and the launcher in one process. The Body contract is served on `<folder>/body.sock` |
 | `fake core --dir <folder>` | the core alone. It looks for a launcher at `<folder>/launcher.sock` |
 | `fake launcher --dir <folder>` | the launcher alone. `--key <name>=<descriptor>` gives it a key |
-| `fake plugin brain` | does each line of a text as a step: `run`, `read`, `write`, `call`, `play`, `say`. With the setting `model_url` it asks a model there for them |
+| `fake plugin brain` | does each line of a text as a step: `run`, `read`, `write`, `call`, `play`, `click`, `say`. With the setting `model_url` it asks a model there for them |
 | `fake plugin computer` | `command` and `files` on the folder of the setting `folder` |
 | `fake plugin speaker` | plays `play` in real time, and writes what is heard to the file of the setting `heard` |
 | `fake plugin microphone` | hears the file of the setting `sound` once, from its registration on, and silence after it |
+| `fake plugin screen` | a `monitor` of one color, with a `pointer` and a `keyboard`. It writes what comes in to the file of the setting `came`, and lets happen what it reads in the file of the setting `happens` |
 | `fake plugin tools` | a tool server with `echo`, `count`, `fail`, `slow` and `broken` |
 
 A `fake plugin` is started by a launcher, not by hand: name this program and those arguments in the body's spec.
@@ -41,6 +42,7 @@ A `fake plugin` is started by a launcher, not by hand: name this program and tho
 | `suite files -- <program>` | the same for `files` |
 | `suite speaker -- <program>` | the same for `speaker`. What is heard has to stand in `{folder}/heard`, one play after another, without the silence between |
 | `suite microphone -- <program>` | the same for `microphone`, which hears the samples of `{folder}/sound` once |
+| `suite monitor`, `suite pointer`, `suite keyboard -- <program>` | the same for a connection that has all three kinds. What its computer has to show is [below](#what-a-computer-shows-to-the-suites-of-a-screen) |
 | `suite tools -- <program>` | the same for `tools`, on a server that has the first four tools of the fake one, or any with `--call` |
 
 - `--setting <name>=<value>` goes into the plugin's settings. `{folder}` stands for the folder of the check, and `{model}` for the URL of the fake model of the check, which `brain` alone has.
@@ -50,6 +52,13 @@ A `fake plugin` is started by a launcher, not by hand: name this program and tho
 - `--model-key <key>` is the key that `brain` gives for that model, on descriptor 6, instead of its own made-up one. Never a real one: it stands on the command line. A check fails when the key is in what the brain writes, says or prints. Every other plugin finds an empty file there.
 - `--call '<tool> <JSON object>'` is for `tools` on a server with tools of its own: a call that it answers without an error, and that may run many times. The checks of slow, failing and cancelled calls are `skipped` with it, and the others cannot see whether a call that was refused reached the tool.
 - `--only <words>` runs the checks with these words in their name.
+
+## What a computer shows to the suites of a screen
+
+Its monitor shows one color, but for the pointer itself, and another one after each click and each text that comes in.
+
+- What comes in has to stand in `{folder}/came`, a line for each: `down <button> at <x> <y>`, `up <button> at <x> <y>`, `scroll <horizontal> <vertical> at <x> <y>`, `key <code> down`, `key <code> up`, and `text <JSON string>`, where a text may come in parts.
+- The check adds lines to `{folder}/happens`, and each has to happen once: `paint` is another color, `size <width> <height>` a new size of the monitor, and `person comes` and `person goes` a person who takes the devices and lets go of them.
 
 ## The fake model of the suite `brain`
 

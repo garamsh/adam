@@ -454,7 +454,7 @@ message StreamPiece {
 // way to hand over a descriptor. The pool belongs to one stream of one device and ends with the
 // device's number. A newer pool of the same stream takes the place of the older, as ClosePool does.
 message OpenPool {
-  // The connection's own number for it. Not 0, and not one that it used since it started.
+  // The connection's own number for it. Higher than each one before it since its start, from 1 on.
   uint64 pool = 1;
   // The device.
   uint64 device_number = 2;
@@ -466,8 +466,9 @@ message OpenPool {
   uint64 slot_bytes = 5;
 }
 
-// Connection, when nothing more comes in this pool. Its slots are not told as free any more. Who still
-// reads one of them goes on, since the memory lives as long as somebody maps it.
+// Connection, when nothing more comes in this pool. Its slots are not told as free any more, and an event
+// in it that no brain was given is given to none. Who still reads one of them goes on, since the memory
+// lives as long as somebody maps it.
 message ClosePool {
   // Of the OpenPool.
   uint64 pool = 1;
