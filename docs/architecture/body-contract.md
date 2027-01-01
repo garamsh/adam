@@ -24,6 +24,7 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 - A changed spec starts again only what it changed. Where only the brain of a connection is another one, the connection is [handed over](plugins.md#seats) and goes on.
 - The spec crosses the contract as bytes, so that the core sees a field it does not know and refuses it.
 - Whoever started the body asks for its status every 5 s. The core answers from its own loop, so one that gives no answer for 15 s hangs and is started again. The status also says whether the [launcher](plugins.md#launcher) answers.
+- **`Configure` does not wait for the units.** It can return before a connection's unit is registered. A caller whose first input needs the tools calls `Say` only after `GetStatus` lists the unit as `registered`, or a unit event says so.
 - MCP, A2A and ACP are adapters at this edge, never the inside.
 - The contract has one server, Adam's core. This is an exception to the rule of two production implementations. In its place v0.1.0 has two independent production callers (the command line and garam), a fake server that passes the conformance suite, and a suite that is black-box. MICA's Computer contract has the same exception.
 
