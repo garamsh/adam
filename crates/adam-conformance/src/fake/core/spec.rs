@@ -225,8 +225,9 @@ impl Look<'_> {
             &format!("{field}.program.path"),
             "is not an absolute path",
         );
+        // Empty in a cluster, where the image is named by digest (box.proto).
         self.must(
-            program.digest.len() == 32,
+            matches!(program.digest.len(), 0 | 32),
             &format!("{field}.program.digest"),
             "is not a SHA-256",
         );

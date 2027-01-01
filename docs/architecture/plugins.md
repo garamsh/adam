@@ -53,6 +53,7 @@ What the core and the launcher say to each other is a protobuf contract of its o
 - So a launcher that died at any moment and is asked for a name finds out like the MICA connection: it takes the name if it is not there, and the mark if it is free, and then answers "not started", which is final. If the supervisor has the mark, the answer is "running", the end, or "unknown". It never opens a box again whose name it knows.
 - A cancel or a halt that comes before the start mark takes the mark in the same way, so the command never starts after it.
 - In a cluster the launcher runs in the body's Pod, and the [wrapper](boxes.md#plugin-containers-in-a-cluster) in each plugin container starts and kills the plugin when the launcher says so. The calls are the same, without those for a box.
+- **A program's digest is empty or a SHA-256, and the core takes both.** On a PC the launcher refuses to start a program without one, or whose file has another. In a cluster it is left empty, since the image is named by digest, and the [wrapper](boxes.md#plugin-containers-in-a-cluster) looks at the file only against a digest that is there.
 
 ### The launcher on Linux
 

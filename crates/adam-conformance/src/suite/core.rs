@@ -53,6 +53,14 @@ pub fn checks() -> Vec<Check> {
             "a spec that would open the body's folder is refused",
             body_folder,
         ),
+        Check::new(
+            "a program's digest that is neither empty nor of 32 bytes is refused",
+            short_digest,
+        ),
+        Check::new(
+            "a program without a digest is started without one",
+            no_digest,
+        ),
         Check::new("a spec that comes again changes nothing", same_spec),
         Check::new("the spec outlives the core", spec_stays),
         Check::new(
@@ -319,6 +327,43 @@ async fn body_folder(subject: Subject) -> Outcome {
         is_invalid(place.configure(spec.encode_to_vec(), 0).await, "source")?;
     }
     Ok(())
+}
+
+async fn short_digest(subject: Subject) -> Outcome {
+    let place = Place::bare(subject).await?;
+    let spec = place.spec()?;
+    let mut short = spec.clone();
+    if let Some(program) = short.plugins.first_mut().and_then(|p| p.program.as_mut()) {
+        program.digest = vec![7; 31].into();
+    }
+    is_invalid(
+        place.configure(short.encode_to_vec(), 0).await,
+        "plugins[0].program.digest",
+    )?;
+    // The same spec with the whole digest is taken.
+    place.configures(&spec).await?;
+    Ok(())
+}
+
+/// As in a cluster, where the image is named by digest.
+async fn no_digest(subject: Subject) -> Outcome {
+    let place = Place::bare(subject).await?;
+    let mut spec = place.spec()?;
+    for program in spec.plugins.iter_mut().filter_map(|p| p.program.as_mut()) {
+        program.digest = Vec::new().into();
+    }
+    place.configures(&spec).await?;
+    let started = place
+        .asked
+        .wait("a StartPlugin", |request| match request {
+            Request::StartPlugin(start) => Some(start.clone()),
+            _ => None,
+        })
+        .await?;
+    ensure(
+        started.program.is_some_and(|p| p.digest.is_empty()),
+        "the launcher is given a digest",
+    )
 }
 
 async fn same_spec(subject: Subject) -> Outcome {
