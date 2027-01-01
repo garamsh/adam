@@ -5,10 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use adam_contract::body::v1alpha1::{Route, Seat, Spec, plugin};
 use adam_contract::core::v1alpha1::{Box as Contents, Program};
 use adam_contract::kind::Package;
-use adam_contract::plugin::v1alpha1::{ConnectionSettings, Reach, Role, StartInfo, start_info};
+use adam_contract::plugin::v1alpha1::{
+    CheckerSettings, ConnectionSettings, Reach, Role, StartInfo, start_info,
+};
 use prost::Message;
 
 use super::RunError;
+use crate::checkers;
 use crate::devices::Connection;
 
 /// One plugin as the spec wants it to run.
@@ -38,6 +41,8 @@ pub(super) struct Read {
     pub kinds: Vec<Package>,
     /// The way of what the host says, if the spec has one.
     pub host: Option<HostRoute>,
+    /// The checkers of the routes that have any, by the name of the connection.
+    pub checkers: BTreeMap<String, checkers::Route>,
 }
 
 /// The route of what the host says.
@@ -65,12 +70,27 @@ fn way(route: &Route, seats: &[Seat], away_limit_ms: u64, reach: Reach) -> Conne
     }
 }
 
+/// The checkers of a route, if it has any.
+fn checkers_of(route: &Route) -> Option<(String, checkers::Route)> {
+    let devices = route.device_checkers.iter().map(|own| {
+        let checkers = own.checkers.iter().cloned().collect();
+        (own.device.clone(), checkers)
+    });
+    let checkers = checkers::Route {
+        all: route.checkers.iter().cloned().collect(),
+        devices: devices.collect(),
+    };
+    (checkers != checkers::Route::default()).then(|| (route.connection.clone(), checkers))
+}
+
 /// Reads a serialized spec. No bytes are a spec with nothing in it.
 pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
     let spec = Spec::decode(bytes)?;
     let mut kinds = Package::common()?;
     let mut more_kinds = Vec::new();
+    let mut packages = Vec::new();
     for package in &spec.kinds {
+        packages.push(package.package.clone());
         let package = Package::parse(&package.package)?;
         more_kinds.push(package.version.clone());
         kinds.push(package);
@@ -84,6 +104,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
         brain: brain_of(route, &spec.seats),
         trusted_sources: route.trusted_sources.clone(),
     });
+    let checkers = spec.routes.iter().filter_map(checkers_of).collect();
     let mut trusted = BTreeMap::new();
     let internet_limited = spec.internet_limited;
     let mut wanted = Vec::new();
@@ -116,7 +137,14 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
                     connection.command_box,
                 )
             }
-            _ => {
+            Some(plugin::Role::Checker(_)) => {
+                let settings = CheckerSettings {
+                    more_kinds: packages.clone(),
+                };
+                let info = start_info::Role::Checker(settings);
+                (Role::Checker, info, String::new(), None)
+            }
+            None => {
                 crate::log::line(format_args!("`{}` has no role the core knows", plugin.name));
                 continue;
             }
@@ -181,6 +209,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
         trusted,
         kinds,
         host,
+        checkers,
     })
 }
 

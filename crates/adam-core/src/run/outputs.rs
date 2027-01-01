@@ -2,14 +2,18 @@
 //! An output is an action, so its start, its end and its cancel go the way of every action
 //! (`actions.rs`). What is here is in memory only: no output outlives the core.
 
-use adam_contract::core::v1alpha1::{End, Piece};
+use std::collections::{BTreeSet, VecDeque};
+
+use adam_contract::core::v1alpha1::{End, EndReason, Outcome, Piece};
 use adam_contract::plugin::v1alpha1::{
     CoreToPlugin, CutOff, HaltDone, HaltToPlugin, OutputReached, PieceRefused, SendPiece,
     TakePiece, core_to_plugin, halt_to_plugin,
 };
 
 use adam_sdk::unapplied::{MOST_UNAPPLIED, Unapplied, size_of};
+use bytes::Bytes;
 
+use super::checks::Ruled;
 use super::{Core, to_plugin};
 use crate::key::RepeatKey;
 use crate::queue::Class;
@@ -26,6 +30,14 @@ enum Flow {
     Whole,
     /// None: its brain cancelled it.
     Cut,
+}
+
+/// A piece that waits for its verdicts, or for those of one before it.
+struct Held {
+    /// The number of its check.
+    check: u64,
+    passes: bool,
+    piece: Piece,
 }
 
 /// An output that flows, from its opening to its end.
@@ -48,14 +60,20 @@ pub(super) struct Output {
     /// told when there is room.
     wants: Option<usize>,
     flow: Flow,
+    /// The content of the action that opened it.
+    content: Bytes,
+    /// The pieces that the core has taken and that wait for checkers.
+    held: VecDeque<Held>,
+    /// Why a checker did not let a piece go on.
+    denied: Option<String>,
 }
 
 impl Output {
     pub(super) fn new(
         brain: &str,
-        unit: &str,
-        connection: &str,
+        (unit, connection): (&str, &str),
         (device, device_number, epoch): (&str, u64, u64),
+        content: Bytes,
         sending: u32,
         max_ahead: u64,
     ) -> Self {
@@ -73,6 +91,9 @@ impl Output {
             unapplied: Unapplied::default(),
             wants: None,
             flow: Flow::Open,
+            content,
+            held: VecDeque::new(),
+            denied: None,
         }
     }
 
@@ -114,6 +135,9 @@ fn piece_of<'a>(message: &'a CoreToPlugin, key: &RepeatKey) -> Option<&'a Piece>
 
 impl Core {
     pub(super) fn send_piece(&mut self, brain: &str, send: SendPiece) {
+        if self.holds_piece(brain, &send) {
+            return;
+        }
         let Ok(key) = RepeatKey::parse(&send.repeat_key) else {
             return;
         };
@@ -157,16 +181,88 @@ impl Core {
         if piece.last {
             output.flow = Flow::Whole;
         }
-        let class = Class::Ordered(output.device_number);
-        let connection = output.connection.clone();
+        let checkers = self
+            .registry
+            .checkers_of(&output.connection, &output.device);
+        if checkers.is_empty() && output.held.is_empty() {
+            return self.pass_piece_on(&key, piece);
+        }
+        if !self.registry.is_checked(&output.connection, &output.device) {
+            return self.deny(&key, "a checker of the device is not there".to_owned());
+        }
+        let checkers: BTreeSet<String> = checkers.into_iter().map(str::to_owned).collect();
+        let passes = checkers.is_empty();
+        let (device, content) = (output.device_number, output.content.clone());
+        let check = if passes {
+            0
+        } else {
+            let shown = Some(piece.clone());
+            self.ask_checkers(checkers, (brain, &key), device, content, shown, i64::MAX)
+        };
+        if let Some(output) = self.actions.outputs.get_mut(&key) {
+            output.held.push_back(Held {
+                check,
+                passes,
+                piece,
+            });
+        }
+    }
+
+    fn pass_piece_on(&self, key: &RepeatKey, piece: Piece) {
+        let Some(output) = self.actions.outputs.get(key) else {
+            return;
+        };
         let take = TakePiece {
-            repeat_key: send.repeat_key,
+            repeat_key: key.as_str().to_owned(),
             sending: output.sending,
             piece: Some(piece),
         };
-        if let Some(session) = self.session_of(&connection) {
+        if let Some(session) = self.session_of(&output.connection) {
+            let class = Class::Ordered(output.device_number);
             session.send(class, to_plugin(core_to_plugin::Message::TakePiece(take)));
         }
+    }
+
+    /// Does with a piece what the checkers together said of it. One that does not pass ends the output,
+    /// since nothing may come in its place.
+    pub(super) fn piece_ruled(&mut self, key: &RepeatKey, check: u64, ruled: Ruled) {
+        let Some(output) = self.actions.outputs.get_mut(key) else {
+            return;
+        };
+        let (Ruled::Denied(reason) | Ruled::Unheard(reason)) = ruled else {
+            if let Some(held) = output.held.iter_mut().find(|held| held.check == check) {
+                held.passes = true;
+            }
+            return self.release_pieces(key);
+        };
+        self.deny(key, reason);
+    }
+
+    fn deny(&mut self, key: &RepeatKey, reason: String) {
+        if let Some(output) = self.actions.outputs.get_mut(key) {
+            output.denied = Some(reason);
+            let brain = output.brain.clone();
+            self.stop_action(&brain, key);
+        }
+    }
+
+    /// Sends the pieces that have passed and wait for none before them.
+    fn release_pieces(&mut self, key: &RepeatKey) {
+        while let Some(output) = self.actions.outputs.get_mut(key)
+            && let Some(held) = output.held.pop_front_if(|held| held.passes)
+        {
+            self.pass_piece_on(key, held.piece);
+        }
+    }
+
+    /// A piece of an output was refused before it opened, and its brain waits for room.
+    pub(super) fn wants_room(&mut self, key: &RepeatKey, size: usize) {
+        let Some(output) = self.actions.outputs.get_mut(key) else {
+            return;
+        };
+        output.wants = Some(size);
+        let connection = output.connection.clone();
+        self.tell_of_room(&connection);
     }
 
     /// How many bytes a connection has to apply, over all its outputs.
@@ -243,10 +339,12 @@ impl Core {
         let taken = session.take_back(|message| piece_of(message, key).is_some());
         // What was taken says where it stands: the writer may have sent one more at any moment before.
         let first = taken.first().and_then(|message| piece_of(message, key));
-        if let Some(first) = first.map(|piece| piece.position)
-            && let Some(output) = self.actions.outputs.get_mut(key)
-        {
-            output.next = first;
+        let first = first.map(|piece| piece.position);
+        self.forget_checks(key);
+        if let Some(output) = self.actions.outputs.get_mut(key) {
+            let held = std::mem::take(&mut output.held);
+            let first = first.or(held.front().map(|held| held.piece.position));
+            output.next = first.unwrap_or(output.next);
         }
     }
 
@@ -257,7 +355,8 @@ impl Core {
         let waits = session.and_then(|session| {
             session.first_waiting(|message| piece_of(message, key).map(|piece| piece.position))
         });
-        Some(waits.unwrap_or(output.next))
+        let held = output.held.front().map(|held| held.piece.position);
+        Some(waits.or(held).unwrap_or(output.next))
     }
 
     /// A connection that went to another brain could not confirm that these outputs of the brain before
@@ -354,6 +453,13 @@ impl Core {
             return true;
         };
         let position = *end.position.get_or_insert(output.reached);
+        if let Some(reason) = &output.denied
+            && end.outcome() == Outcome::Cancelled
+        {
+            end.set_outcome(Outcome::Failed);
+            end.set_reason(EndReason::Denied);
+            end.message.clone_from(reason);
+        }
         let written = self.written(key).unwrap_or(output.next);
         output.may_be_at(position, written)
     }

@@ -361,6 +361,8 @@ impl Core {
 
     /// The session of a connection is over, and its units with it.
     pub(super) fn connection_lost(&mut self, connection: &str) {
+        self.checker_lost(connection);
+        self.drop_waiting_of(connection);
         self.release_of(connection);
         self.units
             .pending

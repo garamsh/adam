@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use adam_contract::DESCRIPTORS;
-use adam_contract::body::v1alpha1::{Plugin, Spec, plugin::Role};
+use adam_contract::body::v1alpha1::{Plugin, Route, Spec, plugin::Role};
 use adam_contract::core::v1alpha1::Box as Contents;
 use adam_contract::kind::Package;
 use adam_contract::plugin::v1alpha1::{BrainSettings, Reach};
@@ -60,6 +60,9 @@ const MAX_ROUTES: usize = MAX_PLUGINS + 1;
 const MAX_SEATS: usize = 64;
 const MAX_KINDS: usize = 64;
 const MAX_SECRETS: usize = 64;
+/// Most devices of a route with checkers of their own, and checkers of one device.
+const MAX_DEVICES: usize = 64;
+const MAX_CHECKERS: usize = 8;
 
 /// The field that has more than a spec may have. It is looked at before all else, which takes
 /// longer the more there is.
@@ -71,6 +74,7 @@ fn too_many(spec: &Spec) -> Option<String> {
         };
         plugin.r#box.iter().chain(commands)
     });
+    let own = spec.routes.iter().map(|route| route.device_checkers.len());
     let secrets = boxes.map(|contents| contents.secrets.len()).max();
     [
         (
@@ -82,10 +86,23 @@ fn too_many(spec: &Spec) -> Option<String> {
         ("seats", spec.seats.len(), MAX_SEATS),
         ("kinds", spec.kinds.len(), MAX_KINDS),
         ("the secrets of a box", secrets.unwrap_or(0), MAX_SECRETS),
+        (
+            "the device_checkers of a route",
+            own.max().unwrap_or(0),
+            MAX_DEVICES,
+        ),
     ]
     .into_iter()
     .find(|(_, has, most)| has > most)
     .map(|(field, _, most)| format!("{field}: more than {most}"))
+}
+
+/// What a plugin or a connection of the host is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Brain,
+    Connection,
+    Checker,
 }
 
 struct Look<'a> {
@@ -120,8 +137,12 @@ impl Look<'_> {
         for (at, plugin) in spec.plugins.iter().enumerate() {
             let field = format!("plugins[{at}]");
             self.plugin(plugin, &field, spec);
-            let is_brain = matches!(plugin.role, Some(Role::Brain(_)));
-            let new = roles.insert(plugin.name.as_str(), is_brain).is_none();
+            let part = match plugin.role {
+                Some(Role::Brain(_)) => Part::Brain,
+                Some(Role::Checker(_)) => Part::Checker,
+                Some(Role::Connection(_)) | None => Part::Connection,
+            };
+            let new = roles.insert(plugin.name.as_str(), part).is_none();
             self.must(new, &format!("{field}.name"), "is there twice");
         }
         for (at, held) in spec.host_connections.iter().enumerate() {
@@ -130,7 +151,7 @@ impl Look<'_> {
             self.trusted_streams(&held.trusted_streams, &field);
             let says = held.reach() != Reach::Unspecified;
             self.must(says, &format!("{field}.reach"), "is not said");
-            let new = roles.insert(held.name.as_str(), false).is_none();
+            let new = roles.insert(held.name.as_str(), Part::Connection).is_none();
             self.must(new, &format!("{field}.name"), "is there twice");
         }
         let mut seats = BTreeSet::new();
@@ -143,17 +164,17 @@ impl Look<'_> {
             );
             let new = seats.insert(seat.name.as_str());
             self.must(new, &format!("{field}.name"), "is there twice");
-            let known = roles.get(seat.brain.as_str()) == Some(&true);
+            let known = roles.get(seat.brain.as_str()) == Some(&Part::Brain);
             self.must(known, &format!("{field}.brain"), "is no brain");
         }
         let mut routed = BTreeSet::new();
         for (at, route) in spec.routes.iter().enumerate() {
             let field = format!("routes[{at}]");
             let from = route.connection.as_str();
-            let known = from == "host" || roles.get(from) == Some(&false);
+            let known = from == "host" || roles.get(from) == Some(&Part::Connection);
             self.must(known, &format!("{field}.connection"), "is no connection");
             if route.seat.is_empty() {
-                let known = roles.get(route.brain.as_str()) == Some(&true);
+                let known = roles.get(route.brain.as_str()) == Some(&Part::Brain);
                 self.must(known, &format!("{field}.brain"), "is no brain");
             } else {
                 let known = seats.contains(route.seat.as_str());
@@ -165,14 +186,15 @@ impl Look<'_> {
                 );
             }
             self.must(routed.insert(from), &field, "is a second route");
-            let later = "belongs to a later version";
+            let is_checker = |name: &str| roles.get(name) == Some(&Part::Checker);
+            self.checkers(route, &field, is_checker);
             self.must(
-                route.checkers.is_empty(),
-                &format!("{field}.checkers"),
-                later,
+                !route.approval,
+                &format!("{field}.approval"),
+                "belongs to a later version",
             );
-            self.must(!route.approval, &format!("{field}.approval"), later);
         }
+        self.checkers_stand(spec);
         let mut opens_boxes = false;
         for (at, plugin) in spec.plugins.iter().enumerate() {
             let Some(Role::Connection(connection)) = &plugin.role else {
@@ -189,6 +211,61 @@ impl Look<'_> {
         for (at, held) in spec.host_connections.iter().enumerate() {
             let has = routed.contains(held.name.as_str());
             self.must(has, &format!("host_connections[{at}]"), "has no route");
+        }
+    }
+
+    /// The checkers of a route and of its single devices.
+    fn checkers(&mut self, route: &Route, field: &str, is_checker: impl Fn(&str) -> bool) {
+        let named = |checkers: &[String]| checkers.iter().all(|name| is_checker(name));
+        let once =
+            |checkers: &[String]| checkers.iter().collect::<BTreeSet<_>>().len() == checkers.len();
+        let of_route = format!("{field}.checkers");
+        self.must(named(&route.checkers), &of_route, "names no checker");
+        self.must(once(&route.checkers), &of_route, "names one twice");
+        self.must(
+            route.checkers.len() <= MAX_CHECKERS,
+            &of_route,
+            "are too many",
+        );
+        let mut devices = BTreeSet::new();
+        for (at, own) in route.device_checkers.iter().enumerate() {
+            let field = format!("{field}.device_checkers[{at}]");
+            let device = own.device.strip_prefix(route.connection.as_str());
+            let device = device.and_then(|rest| rest.strip_prefix('.'));
+            self.must(
+                device.is_some_and(|name| !name.is_empty()),
+                &format!("{field}.device"),
+                "is no device of the connection",
+            );
+            let new = devices.insert(own.device.as_str());
+            self.must(new, &format!("{field}.device"), "is there twice");
+            let field = format!("{field}.checkers");
+            self.must(!own.checkers.is_empty(), &field, "are missing");
+            self.must(named(&own.checkers), &field, "names no checker");
+            self.must(once(&own.checkers), &field, "names one twice");
+            self.must(
+                route.checkers.len() + own.checkers.len() <= MAX_CHECKERS,
+                &field,
+                "are too many",
+            );
+        }
+    }
+
+    /// A checker that stands on no route checks nothing, and whoever wrote the spec thinks it does.
+    fn checkers_stand(&mut self, spec: &Spec) {
+        let standing: BTreeSet<&String> = spec
+            .routes
+            .iter()
+            .flat_map(|route| {
+                let own = route.device_checkers.iter().flat_map(|own| &own.checkers);
+                route.checkers.iter().chain(own)
+            })
+            .collect();
+        for (at, plugin) in spec.plugins.iter().enumerate() {
+            if matches!(plugin.role, Some(Role::Checker(_))) {
+                let stands = standing.contains(&plugin.name);
+                self.must(stands, &format!("plugins[{at}]"), "stands on no route");
+            }
         }
     }
 
@@ -250,10 +327,7 @@ impl Look<'_> {
         self.contents(&contents, &format!("{field}.box"));
         match &plugin.role {
             None => self.wrong.push(format!("{field}.role is missing")),
-            Some(Role::Checker(_)) => {
-                self.wrong
-                    .push(format!("{field}.checker belongs to a later version"));
-            }
+            Some(Role::Checker(_)) => {}
             Some(Role::Brain(brain)) => {
                 self.must(
                     contents.secrets.is_empty(),

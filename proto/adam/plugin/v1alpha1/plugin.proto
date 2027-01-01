@@ -1082,7 +1082,7 @@ message ModelUseReport {
 //
 // The checker answers each with one Verdict, in any order. The core waits for it until `due_ns`.
 message Check {
-  // One more with each check that this start of the checker gets.
+  // Greater with each check that a start of the checker gets.
   uint64 number = 1;
   // adam.core.v1alpha1.ActionContent, the exact bytes the brain sent and the device gets. Of a piece:
   // those of the action that opened the output.

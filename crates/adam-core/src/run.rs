@@ -8,6 +8,7 @@ mod actions;
 mod attach;
 mod brain;
 mod calls;
+mod checks;
 mod forget;
 mod launcher;
 mod outputs;
@@ -35,8 +36,8 @@ use adam_contract::launcher::v1alpha1::{
     launcher_to_core,
 };
 use adam_contract::plugin::v1alpha1::{
-    BrainReport, CoreToPlugin, Halt, HaltToPlugin, Hello, HelloRefused, Ping, PluginToCore, Role,
-    Welcome, core_to_plugin, halt_to_core, halt_to_plugin, plugin_to_core,
+    BrainReport, CoreToPlugin, Halt, HaltToPlugin, Hello, HelloRefused, Ping, PluginToCore,
+    Refusal, Role, Welcome, core_to_plugin, halt_to_core, halt_to_plugin, plugin_to_core,
 };
 use adam_sdk::session::CONTRACT;
 use tokio::sync::{mpsc, watch};
@@ -272,6 +273,7 @@ impl Core {
         getrandom::fill(&mut bytes)?;
         let run_id = format!("{:016x}", u64::from_be_bytes(bytes));
         let mut registry = Registry::new(spec.routes.clone(), spec.kinds);
+        registry.set_checkers(spec.checkers);
         registry.set_host(spec.host.as_ref().map(|host| host.brain.as_str()));
         let halted = journal.halt_state()?.halted.then(|| {
             registry.raise_epochs();
@@ -402,6 +404,10 @@ impl Core {
             .set_host(spec.host.as_ref().map(|host| host.brain.as_str()));
         self.host_route = spec.host;
         self.streams.trusted = spec.trusted;
+        if self.registry.set_checkers(spec.checkers) {
+            // Those that stand before them now have not seen them.
+            self.refuse_waiting(Refusal::Away, "the checkers of the route changed");
+        }
         self.send_devices();
         let changed = SpecChanged {
             revision: self.revision,
@@ -508,6 +514,7 @@ impl Core {
                 slot.watch.not_watched(since);
             }
             self.launcher_watch.not_watched(since);
+            self.actions.checks.not_watched(since);
         }
         if self.launcher.is_some() && self.launcher_watch.ask(now) {
             self.ask(core_to_launcher::Request::List(List {}), Vec::new());
@@ -519,6 +526,7 @@ impl Core {
         self.hung_told = hung;
         self.take_out_overdue();
         self.give_up_overdue_actions();
+        self.give_up_overdue_checks();
         self.tell_of_long_kept();
         self.tell_reports();
         self.answer_forgetting();
@@ -780,6 +788,11 @@ impl Core {
             {
                 self.stream_piece(name, piece);
             }
+            Some(plugin_to_core::Message::Verdict(verdict))
+                if slot.wanted.role == Role::Checker =>
+            {
+                self.verdict(name, verdict);
+            }
             // The rest has no way yet.
             _ => {}
         }
@@ -825,8 +838,10 @@ impl Core {
         }
         self.send_halt(name);
         self.plugin_changed(name);
-        if hello.role() == Role::Brain {
-            self.start_brain(name, hello.kinds.clone());
+        match hello.role() {
+            Role::Brain => self.start_brain(name, hello.kinds.clone()),
+            Role::Checker => self.checker_there(name),
+            Role::Connection | Role::Unspecified => {}
         }
     }
 
@@ -936,6 +951,7 @@ impl Core {
         self.list_unanswered();
         // A brain has the input about the halt before the new epochs and the word of it.
         self.deliver(effects);
+        self.refuse_waiting(Refusal::Halted, "the body is halted");
         self.send_devices();
         self.send_body_state();
         self.halt_changed();

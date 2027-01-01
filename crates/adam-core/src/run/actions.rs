@@ -15,6 +15,7 @@ use adam_contract::plugin::v1alpha1::{
 };
 use prost::Message;
 
+use super::checks::Checks;
 use super::outputs::Output;
 use super::{Core, to_plugin};
 use crate::devices;
@@ -57,6 +58,8 @@ pub(super) struct Actions {
     output_to: BTreeMap<RepeatKey, u64>,
     /// The outputs that flow and have not ended.
     pub(super) outputs: BTreeMap<RepeatKey, Output>,
+    /// What waits for checkers.
+    pub(super) checks: Checks,
     /// The actions that nobody confirmed to have stopped, with why.
     unconfirmed: BTreeMap<RepeatKey, String>,
     more_unconfirmed: bool,
@@ -130,7 +133,7 @@ fn wrong_end(end: &End, flows: Option<bool>) -> Option<&'static str> {
         Some("it gave an end without an outcome")
     } else if matches!(
         end.reason(),
-        R::NoAnswer | R::AwayTooLong | R::OtherIdentity | R::NoLookup | R::MemoryLost
+        R::NoAnswer | R::AwayTooLong | R::OtherIdentity | R::NoLookup | R::MemoryLost | R::Denied
     ) {
         Some("it gave an end with a reason that only the core gives")
     } else if end.detail.len() > MAX_DETAIL {
@@ -147,7 +150,7 @@ fn wrong_end(end: &End, flows: Option<bool>) -> Option<&'static str> {
 }
 
 impl Core {
-    fn tell_state(&self, brain: &str, key: &str, state: action_state::State) {
+    pub(super) fn tell_state(&self, brain: &str, key: &str, state: action_state::State) {
         let state = ActionState {
             repeat_key: key.to_owned(),
             state: Some(state),
@@ -155,7 +158,7 @@ impl Core {
         self.tell_brain(brain, core_to_plugin::Message::ActionState(state));
     }
 
-    fn refuse_action(&self, brain: &str, key: &str, refusal: Refusal, reason: &str) {
+    pub(super) fn refuse_action(&self, brain: &str, key: &str, refusal: Refusal, reason: &str) {
         let refused = ActionRefused {
             repeat_key: key.to_owned(),
             refusal: refusal.into(),
@@ -201,7 +204,26 @@ impl Core {
             let reason = "it is valid for 1 to 600,000 ms";
             return self.refuse_action(brain, text, Refusal::Invalid, reason);
         }
-        match self.journal.asked_before(brain, &key, &send.content) {
+        if self.is_waiting(brain, text, Some(&send.content)) {
+            return;
+        }
+        let now = self.now();
+        self.pass_on(brain, &key, &send, now, false);
+    }
+
+    /// Looks at an action and sends it, or has the checkers of its device look at it first. One that
+    /// they have `checked` is looked at as if it had just come: a halt or a new epoch may have come
+    /// meanwhile.
+    pub(super) fn pass_on(
+        &mut self,
+        brain: &str,
+        key: &RepeatKey,
+        send: &SendAction,
+        came_ns: i64,
+        checked: bool,
+    ) {
+        let text = key.as_str();
+        match self.journal.asked_before(brain, key, &send.content) {
             Ok(None) => {}
             Ok(Some(said)) => return self.answer_unsent(brain, text, said),
             Err(error) => return self.refuse_unwritten(brain, text, &error),
@@ -211,13 +233,22 @@ impl Core {
             return self.answer_unsent(brain, text, Accepted::Halted);
         }
         let journal = &mut self.journal;
+        // Those that wait take room too. One that was checked waits for none of them.
+        let waiting = if checked {
+            0
+        } else {
+            self.actions.checks.waiting_on(send.device_number)
+        };
         let admitted = self.registry.admit(
             brain,
             &send.content,
             send.device_number,
             send.epoch,
             // When it cannot be counted, there is no room for one more.
-            |device| journal.open_on(device).unwrap_or(u32::MAX),
+            |device| {
+                let open = journal.open_on(device).unwrap_or(u32::MAX);
+                open.saturating_add(waiting)
+            },
         );
         let admitted = match admitted {
             Ok(admitted) => admitted,
@@ -225,13 +256,18 @@ impl Core {
                 return self.refuse_action(brain, text, denied.refusal, denied.reason);
             }
         };
+        if !checked && !admitted.checkers.is_empty() {
+            let checkers = admitted.checkers.iter().map(|&name| name.to_owned());
+            let checkers = checkers.collect();
+            return self.hold_for_checkers(brain, key.clone(), send.clone(), checkers);
+        }
         let connection = admitted.connection.to_owned();
         let flows = admitted.action.piece.is_some();
         let (unit, max_ahead) = (admitted.unit.to_owned(), admitted.max_ahead);
         let device = admitted.device.to_owned();
         let request = Request {
             brain,
-            key: &key,
+            key,
             unit: admitted.unit,
             identity: admitted.identity,
             device: admitted.device,
@@ -248,7 +284,15 @@ impl Core {
         };
         if flows {
             let device = (device.as_str(), send.device_number, send.epoch);
-            let output = Output::new(brain, &unit, &connection, device, sending, max_ahead);
+            let content = send.content.clone();
+            let output = Output::new(
+                brain,
+                (&unit, &connection),
+                device,
+                content,
+                sending,
+                max_ahead,
+            );
             self.actions.outputs.insert(key.clone(), output);
         }
         let own = connection == devices::HOST;
@@ -259,7 +303,7 @@ impl Core {
                 run_id: self.run_id.clone(),
                 device_number: send.device_number,
                 epoch: send.epoch,
-                expires_ns: self.now().saturating_add(valid_ns),
+                expires_ns: came_ns.saturating_add(valid_ns),
                 repeat_key: text.to_owned(),
                 sending,
             }),
@@ -275,7 +319,7 @@ impl Core {
         self.tell_brain(brain, core_to_plugin::Message::ActionAccepted(accepted));
         self.action_sent(brain, text, sending, &send.content);
         if own {
-            self.serve_say(brain, &key, sending, &act);
+            self.serve_say(brain, key, sending, &act);
         }
     }
 
@@ -301,8 +345,16 @@ impl Core {
         let Ok(key) = RepeatKey::parse(&cancel.repeat_key) else {
             return;
         };
-        self.cut_off(brain, &key);
-        match self.journal.cancel(brain, &key) {
+        if self.drop_waiting(brain, key.as_str()) {
+            return;
+        }
+        self.stop_action(brain, &key);
+    }
+
+    /// Stops an action that was sent.
+    pub(super) fn stop_action(&mut self, brain: &str, key: &RepeatKey) {
+        self.cut_off(brain, key);
+        match self.journal.cancel(brain, key) {
             Ok(effects) => self.deliver(effects),
             // The brain sends it again, as after its own start.
             Err(error) => crate::log::line(format_args!(
@@ -313,6 +365,9 @@ impl Core {
 
     pub(super) fn ask_action(&mut self, brain: &str, ask: &AskAction) {
         let text = ask.repeat_key.as_str();
+        if self.is_waiting(brain, text, None) {
+            return;
+        }
         let Ok(key) = RepeatKey::parse(text) else {
             return self.tell_state(brain, text, state_of(Known::NotStarted));
         };

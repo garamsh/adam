@@ -6057,7 +6057,7 @@ func (x *ModelUseReport) GetUse() *v1alpha1.ModelUse {
 // The checker answers each with one Verdict, in any order. The core waits for it until `due_ns`.
 type Check struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// One more with each check that this start of the checker gets.
+	// Greater with each check that a start of the checker gets.
 	Number uint64 `protobuf:"varint,1,opt,name=number,proto3" json:"number,omitempty"`
 	// adam.core.v1alpha1.ActionContent, the exact bytes the brain sent and the device gets. Of a piece:
 	// those of the action that opened the output.

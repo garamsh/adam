@@ -66,10 +66,14 @@ message Plugin {
     Brain brain = 7;
     // A connection.
     Connection connection = 8;
-    // Refused: a checker.
-    google.protobuf.Struct checker = 9;
+    // A checker.
+    Checker checker = 9;
   }
 }
+
+// What a spec says of a checker. What it judges by is in Plugin.settings, and where it stands is said by
+// the routes: a checker that stands on none is refused.
+message Checker {}
 
 // What a spec says of a brain.
 message Brain {
@@ -128,7 +132,8 @@ message Route {
   string connection = 1;
   // Name of the brain. Empty where `seat` is given: a route has exactly one of the two.
   string brain = 2;
-  // Refused: the checkers on it, in order.
+  // Names of the checkers that see every action for its devices first, also of a brain that does not
+  // hold them. All are asked at once, and the strictest counts. At most 8, with those of a device.
   repeated string checkers = 3;
   // Refused: approval by a person.
   bool approval = 4;
@@ -136,6 +141,18 @@ message Route {
   repeated string trusted_sources = 5;
   // Name of the seat whose brain it goes to.
   string seat = 6;
+  // Checkers of single devices, beside those of the route.
+  repeated DeviceCheckers device_checkers = 7;
+}
+
+// Checkers that stand before one device alone. A rule on one device of a computer does not hold for its
+// others: what may not be done with the pointer can be done with a command.
+message DeviceCheckers {
+  // The device's name, with that of its connection in front, or `host.text`. A device of this name need
+  // not be there, so a name that is written wrong puts the checkers before nothing.
+  string device = 1;
+  // As Route.checkers, at least one.
+  repeated string checkers = 2;
 }
 
 // The package of a kind.

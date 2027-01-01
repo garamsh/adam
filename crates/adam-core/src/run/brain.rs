@@ -85,6 +85,11 @@ impl Core {
         }
     }
 
+    /// Whether a brain may have read something untrusted.
+    pub(super) fn is_tainted(&self, _brain: &str) -> bool {
+        true
+    }
+
     /// The session of a brain that has been told all that was kept.
     pub(super) fn caught_up_session(&self, name: &str) -> Option<&Session> {
         let slot = self.plugins.get(name).filter(|slot| slot.brain.started)?;

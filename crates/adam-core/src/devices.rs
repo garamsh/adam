@@ -12,6 +12,8 @@ use adam_contract::plugin::v1alpha1::{DeviceOffer, Reach, Refusal, RegisterUnit,
 use adam_contract::unknown::unknown_parts;
 use prost::Message;
 
+use crate::checkers::{Checkers, Route};
+
 /// The connection and unit of the core's own device. No plugin has this name.
 pub const HOST: &str = "host";
 /// The one device the core serves itself.
@@ -34,6 +36,8 @@ const DEFAULT_AWAY_MS: u64 = 15 * 60 * 1000;
 
 /// How long a device waits for the end of an output of the brain before until the log says so.
 const LONG_KEPT_NS: i64 = 10_000_000_000;
+
+const NO_CHECKER: &str = "a checker of the device is not there";
 
 /// What the spec says of a connection, as far as devices need it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -108,6 +112,8 @@ pub struct Admitted<'a> {
     pub more_lasting: bool,
     /// How far ahead the device takes the pieces of an output that flows.
     pub max_ahead: u64,
+    /// The checkers that stand before the device. All of them are there.
+    pub checkers: BTreeSet<&'a str>,
 }
 
 /// Why the core's check does not let an action pass.
@@ -166,6 +172,7 @@ pub struct Registry {
     /// when the log is told of one that lasts. Their devices are not reachable until then. A device that
     /// is registered again has another number, and the output flows on.
     unstopped: BTreeMap<(String, String), Option<i64>>,
+    checkers: Checkers,
     next_number: u64,
     next_registration: u64,
     epoch: u64,
@@ -181,6 +188,7 @@ impl Registry {
             units: BTreeMap::new(),
             stopping: BTreeMap::new(),
             unstopped: BTreeMap::new(),
+            checkers: Checkers::default(),
             next_number: 1,
             next_registration: 1,
             epoch: 1,
@@ -208,6 +216,45 @@ impl Registry {
         });
     }
 
+    /// Takes the checkers of a spec. Says whether they stand elsewhere than before.
+    pub fn set_checkers(&mut self, routes: BTreeMap<String, Route>) -> bool {
+        self.checkers.set_routes(routes)
+    }
+
+    /// A checker was welcomed, or has ended. Returns the units whose devices it stands before.
+    pub fn set_checker(&mut self, checker: &str, there: bool) -> Vec<String> {
+        self.checkers.set_there(checker, there);
+        let before = self.checkers.before(checker);
+        let units = self.units.iter();
+        units
+            .filter(|(_, unit)| before.contains(unit.connection.as_str()))
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
+    /// The checkers before a device.
+    pub fn checkers_of(&self, connection: &str, device: &str) -> BTreeSet<&str> {
+        self.checkers.of(connection, device)
+    }
+
+    /// Whether all of them are there.
+    pub fn is_checked(&self, connection: &str, device: &str) -> bool {
+        self.checkers.are_there(connection, device)
+    }
+
+    /// The unit and the version of the kind of a device that is alive.
+    pub fn place_of(&self, number: u64) -> Option<(&str, &KindVersion)> {
+        if let Some((_, own, _)) = &self.host
+            && *own == number
+        {
+            return Some((HOST, &self.host_kind()?.version));
+        }
+        self.units.iter().find_map(|(name, unit)| {
+            let held = unit.devices.iter().find(|held| held.number == number)?;
+            Some((name.as_str(), &self.kinds[held.kind].version))
+        })
+    }
+
     fn host_kind(&self) -> Option<&Package> {
         self.kinds
             .iter()
@@ -225,7 +272,7 @@ impl Registry {
             more_lasting: Vec::new(),
             seen_on: String::new(),
             epoch,
-            reachable: true,
+            reachable: self.checkers.are_there(HOST, HOST_TEXT),
         })
     }
 
@@ -699,6 +746,7 @@ impl Registry {
             && unit.answered
             && !self.stopping.contains_key(&unit.connection)
             && !self.unstopped.keys().any(|(kept, _)| kept == device)
+            && self.checkers.are_there(&unit.connection, device)
     }
 
     /// Whether the devices of this connection are the brain's.
@@ -752,6 +800,9 @@ impl Registry {
         if epoch != unit.epoch {
             return Err(deny(Refusal::OldEpoch, "the device's epoch is another"));
         }
+        if !self.checkers.are_there(&unit.connection, &held.offer.name) {
+            return Err(deny(Refusal::Away, NO_CHECKER));
+        }
         if !self.reachable(unit, &held.offer.name) {
             let reason = "the unit is away, still asked or being handed over";
             return Err(deny(Refusal::Away, reason));
@@ -771,6 +822,7 @@ impl Registry {
             max_ahead: limits_of(&held.offer).max_ahead,
             action_type: content.r#type,
             action,
+            checkers: self.checkers.of(&unit.connection, &held.offer.name),
         })
     }
 }
@@ -802,6 +854,9 @@ impl Registry {
         if !current {
             return Err(deny(Refusal::OldEpoch, "the device's epoch is another"));
         }
+        if !self.checkers.are_there(HOST, HOST_TEXT) {
+            return Err(deny(Refusal::Away, NO_CHECKER));
+        }
         Ok(Admitted {
             unit: HOST,
             identity: &HOST_IDENTITY,
@@ -811,6 +866,7 @@ impl Registry {
             max_ahead: 0,
             action_type: content.r#type,
             action,
+            checkers: self.checkers.of(HOST, HOST_TEXT),
         })
     }
 }

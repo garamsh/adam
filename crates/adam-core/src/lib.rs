@@ -6,6 +6,7 @@
 #![deny(clippy::print_stderr, reason = "see `log::line`")]
 
 pub mod body;
+pub mod checkers;
 pub mod devices;
 pub mod host;
 pub mod journal;
