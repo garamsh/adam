@@ -140,6 +140,9 @@ const (
 	// Connection: an output that flows had nothing left to apply for longer than
 	// DeviceLimits.watchdog_ms, and its last piece had not come. Outcome failed.
 	EndReason_END_REASON_WATCHDOG EndReason = 13
+	// Core: a checker did not let a piece of an output that flows go on, or gave no verdict on one in
+	// time. The output was cut off. Outcome failed.
+	EndReason_END_REASON_DENIED EndReason = 14
 )
 
 // Enum value maps for EndReason.
@@ -159,6 +162,7 @@ var (
 		11: "END_REASON_TIMEOUT",
 		12: "END_REASON_SENDER_GONE",
 		13: "END_REASON_WATCHDOG",
+		14: "END_REASON_DENIED",
 	}
 	EndReason_value = map[string]int32{
 		"END_REASON_UNSPECIFIED":    0,
@@ -175,6 +179,7 @@ var (
 		"END_REASON_TIMEOUT":        11,
 		"END_REASON_SENDER_GONE":    12,
 		"END_REASON_WATCHDOG":       13,
+		"END_REASON_DENIED":         14,
 	}
 )
 
@@ -538,7 +543,7 @@ const file_adam_core_v1alpha1_action_proto_rawDesc = "" +
 	"\x11OUTCOME_CANCELLED\x10\x03\x12\x13\n" +
 	"\x0fOUTCOME_EXPIRED\x10\x04\x12\x10\n" +
 	"\fOUTCOME_GONE\x10\x05\x12\x15\n" +
-	"\x11OUTCOME_UNCERTAIN\x10\x06*\xf2\x02\n" +
+	"\x11OUTCOME_UNCERTAIN\x10\x06*\x89\x03\n" +
 	"\tEndReason\x12\x1a\n" +
 	"\x16END_REASON_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fEND_REASON_KIND\x10\x01\x12\x16\n" +
@@ -554,7 +559,8 @@ const file_adam_core_v1alpha1_action_proto_rawDesc = "" +
 	"\x12\x16\n" +
 	"\x12END_REASON_TIMEOUT\x10\v\x12\x1a\n" +
 	"\x16END_REASON_SENDER_GONE\x10\f\x12\x17\n" +
-	"\x13END_REASON_WATCHDOG\x10\rB\xd9\x01\n" +
+	"\x13END_REASON_WATCHDOG\x10\r\x12\x15\n" +
+	"\x11END_REASON_DENIED\x10\x0eB\xd9\x01\n" +
 	"\x16com.adam.core.v1alpha1B\vActionProtoP\x01ZHgithub.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1;corev1alpha1\xa2\x02\x03ACX\xaa\x02\x12Adam.Core.V1alpha1\xca\x02\x12Adam\\Core\\V1alpha1\xe2\x02\x1eAdam\\Core\\V1alpha1\\GPBMetadata\xea\x02\x14Adam::Core::V1alpha1b\x06proto3"
 
 var (

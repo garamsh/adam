@@ -44,6 +44,12 @@ syntax = "proto3";
 // `cancelled` with END_REASON_SENDER_GONE. When its device goes to another brain, it does so with one
 // whose last piece has come too (Release.handed_over).
 //
+// A checker stands between a brain and the devices of a route. The core holds an action of such a route
+// and sends each checker of the device a Check, all at once. It answers the brain when it has the
+// verdicts: ActionAccepted when every one allows it, and then sends the content it held; ActionRefused
+// otherwise. Until then nothing of the action is on the disk, so a core that dies has not sent it, and
+// it is asked for as one that was not started. Each piece of an output that flows is checked too.
+//
 // Devices of a host. A connection may also be the host itself. The messages are the same, and
 // BodyService.Attach carries those of the main socket and BodyService.AttachHalts those of the halt
 // socket, each message of a socket as one of the call. "Ended" then means that both calls end.
@@ -96,6 +102,9 @@ message PluginToCore {
     ModelUseReport model_use_report = 35;
     // Brain: a piece of an output that flows.
     SendPiece send_piece = 36;
+
+    // Checker: whether this may go on.
+    Verdict verdict = 50;
   }
 }
 
@@ -164,6 +173,9 @@ message CoreToPlugin {
     OutputReached output_reached = 45;
     // Brain: a piece was not passed on.
     PieceRefused piece_refused = 46;
+
+    // Checker: may this go on?
+    Check check = 50;
   }
 }
 
@@ -202,7 +214,8 @@ message Hello {
   // What it is. Has to be the role the spec gives it.
   Role role = 4;
   // A connection: the kinds it may register. A brain: the kinds it can use; it is not given a device
-  // of another. The same major name, and for a brain the highest minor it knows.
+  // of another. The same major name, and for a brain the highest minor it knows. A checker: none, since
+  // it says with each Verdict what it does not know.
   repeated adam.core.v1alpha1.KindVersion kinds = 5;
   // Names of additions to this contract that it understands. None in the first release.
   repeated string features = 6;
@@ -216,6 +229,8 @@ enum Role {
   ROLE_CONNECTION = 1;
   // Takes observations and gives actions.
   ROLE_BRAIN = 2;
+  // Says of an action whether it may go on to its device.
+  ROLE_CHECKER = 3;
 }
 
 // Core, answer to a Hello it takes.
@@ -824,8 +839,8 @@ message SendAction {
   string repeat_key = 6;
 }
 
-// Core: the action has passed the core's check and is on its way. For one that needs an intent, the
-// intent is on the disk. One ActionEnd or an ActionState follows.
+// Core: the action has passed the core's check, every checker of its device allowed it, and it is on its
+// way. For one that needs an intent, the intent is on the disk. One ActionEnd or an ActionState follows.
 message ActionAccepted {
   // Its key.
   string repeat_key = 1;
@@ -861,8 +876,9 @@ enum Refusal {
   REFUSAL_NO_SUCH_TYPE = 5;
   // The body is halted.
   REFUSAL_HALTED = 6;
-  // The unit is away, or the core still asks it for its open actions. The brain waits for a change of
-  // the DeviceList, or tries again.
+  // The unit is away, or the core still asks it for its open actions. Or a checker of the device is not
+  // there, ended, or gave no verdict in time. The brain waits for a change of the DeviceList, or tries
+  // again.
   REFUSAL_AWAY = 7;
   // As many actions are open on the device as its limit allows. The brain waits for an end.
   REFUSAL_TOO_MANY_OPEN = 8;
@@ -870,11 +886,16 @@ enum Refusal {
   REFUSAL_DISK_FULL = 9;
   // The key was used for other content.
   REFUSAL_KEY_USED = 10;
+  // A checker does not allow it, or only when a person does and nobody can be asked. `reason` has the
+  // checker's words. The brain does not send the same again: the answer would be the same.
+  REFUSAL_DENIED = 11;
 }
 
 // Brain: the next piece of an output that flows. Allowed right behind the SendAction that opened it.
 // It belongs to the present sending of the action. After a NotStarted the brain sends the action
-// again and the pieces from the first one. A piece of an action that is not open is dropped without
+// again and the pieces from the first one. A piece that a checker does not allow, that one asks a person
+// about, or for which there is no verdict in time ends the output: it is cut off, and its end is
+// `failed` with END_REASON_DENIED and the position that was applied. A piece of an action that is not open is dropped without
 // an answer: its end or its state is on the way.
 message SendPiece {
   // The action's key.
@@ -909,8 +930,8 @@ message OutputReached {
   uint64 position = 2;
 }
 
-// Brain: stop this action. One that has not left the core ends `cancelled` there. The end comes as
-// for every action. For an action with an end, and for one that was not started, nothing happens.
+// Brain: stop this action. The end comes as for every action. One that still waits for a checker is
+// dropped, and answered by an ActionState that says that it was not started. For an action with an end, and for one that was not started, nothing happens.
 // Allowed too for a key of which a LateAnswer said that it runs. Allowed while the body is halted.
 // The core carries it on (CancelSending). The brain sends it again after its own start or the core's,
 // when an action of work that was stopped still runs, since it may have died before it sent the
@@ -940,7 +961,7 @@ message ActionState {
     // It runs. An ActionEnd follows.
     Running running = 3;
     // The core has sent it, or still asks the connection. Another ActionState or an ActionEnd
-    // follows.
+    // follows. Or a checker still looks at it, and an ActionAccepted or an ActionRefused follows.
     NotKnownYet not_known_yet = 4;
     // It never left the core, or the connection said so. The brain may send it. For an action type
     // that is safe to repeat it may be said of one that ran.
@@ -1052,4 +1073,60 @@ message BrainReport {
 message ModelUseReport {
   // The use of one call.
   adam.core.v1alpha1.ModelUse use = 1;
+}
+
+// Core, one for each action of a route that the checker stands on and for each piece of an output that
+// flows there. It is whole in itself: a checker needs to remember no other, so one that was started anew
+// judges the next piece of an output that it did not see open.
+//
+// The checker answers each with one Verdict, in any order. The core waits for it until `due_ns`.
+message Check {
+  // One more with each check that this start of the checker gets.
+  uint64 number = 1;
+  // adam.core.v1alpha1.ActionContent, the exact bytes the brain sent and the device gets. Of a piece:
+  // those of the action that opened the output.
+  bytes content = 2;
+  // The piece that is judged. Without one it is the action.
+  adam.core.v1alpha1.Piece piece = 3;
+  // The action's key.
+  string repeat_key = 4;
+  // Name of the brain.
+  string brain = 5;
+  // The unit of the device.
+  string unit = 6;
+  // The exact version of the device's kind.
+  adam.core.v1alpha1.KindVersion kind = 7;
+  // The brain has read something untrusted, as far as the core delivered it, or its box has a way to
+  // read such. A hint for rules and no wall.
+  bool tainted = 8;
+  // A verdict counts until then, by the body's clock. 2 s after the action or the piece came, and
+  // never later than the action may start.
+  int64 due_ns = 9;
+}
+
+// Checker: what it says of one Check. Of several checkers deny wins over ask, and ask over allow. One
+// that comes too late, or for a check that is over, counts for nothing.
+//
+// A checker denies what it cannot judge: a version of a kind that it does not know, an action type that
+// the kind does not have, and a field that it does not know in the content, the arguments or the piece.
+message Verdict {
+  // Of the Check.
+  uint64 number = 1;
+  // What it says.
+  Judgement judgement = 2;
+  // Why, for the brain: one or two plain sentences, which a model reads. At most 1 KiB, and the core
+  // cuts off what is more.
+  string reason = 3;
+}
+
+// What a checker says.
+enum Judgement {
+  // Refused: the plugin is ended, and the check has no verdict.
+  JUDGEMENT_UNSPECIFIED = 0;
+  // It may go on.
+  JUDGEMENT_ALLOW = 1;
+  // It does not go on.
+  JUDGEMENT_DENY = 2;
+  // A person has to say. Until the core can ask one it is a refusal that says so.
+  JUDGEMENT_ASK = 3;
 }

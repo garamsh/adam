@@ -345,6 +345,7 @@ fn sender_of(message: &FromPlugin) -> Option<Role> {
         | FromPlugin::StateWrite(_)
         | FromPlugin::BrainReport(_)
         | FromPlugin::ModelUseReport(_) => Some(Role::Brain),
+        FromPlugin::Verdict(_) => Some(Role::Checker),
     }
 }
 
@@ -1146,6 +1147,8 @@ impl Core {
                 }
                 self.save()
             }
+            // No spec that it takes has a checker.
+            FromPlugin::Verdict(_) => Ok(()),
             FromPlugin::ActionsErased(erased) => self.on_erased(name, &erased),
             FromPlugin::SendAction(send) => self.on_send(name, send),
             FromPlugin::SendPiece(send) => {

@@ -303,8 +303,8 @@ type Device struct {
 	SeenOn string `protobuf:"bytes,8,opt,name=seen_on,json=seenOn,proto3" json:"seen_on,omitempty"`
 	// The present epoch. An action with an older one is refused.
 	Epoch uint64 `protobuf:"varint,9,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	// The connection reaches the unit, and the core has its answers about open actions. While false, a
-	// new action is refused as REFUSAL_AWAY.
+	// The connection reaches the unit, the core has its answers about open actions, and every checker of
+	// the device is there. While false, a new action is refused as REFUSAL_AWAY.
 	Reachable     bool `protobuf:"varint,10,opt,name=reachable,proto3" json:"reachable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
