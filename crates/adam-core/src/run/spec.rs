@@ -27,6 +27,8 @@ pub(super) struct Wanted {
     pub info: StartInfo,
     /// The host holds it, and the launcher knows nothing of it.
     pub held: bool,
+    /// A brain that can read what the core does not deliver.
+    pub reads_outside: bool,
 }
 
 /// What the spec says, as far as the core uses it.
@@ -83,6 +85,14 @@ fn checkers_of(route: &Route) -> Option<(String, checkers::Route)> {
     (checkers != checkers::Route::default()).then(|| (route.connection.clone(), checkers))
 }
 
+/// Whether something in the box of a brain leads to what somebody else wrote. A host does not, when the
+/// spec says that all of them are APIs of models alone.
+fn leads_outside(contents: &Contents, model_only: bool) -> bool {
+    !contents.folders.is_empty()
+        || !contents.sockets.is_empty()
+        || (!contents.hosts.is_empty() && !model_only)
+}
+
 /// Reads a serialized spec. No bytes are a spec with nothing in it.
 pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
     let spec = Spec::decode(bytes)?;
@@ -109,8 +119,12 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
     let internet_limited = spec.internet_limited;
     let mut wanted = Vec::new();
     for plugin in spec.plugins {
+        let mut reads_outside = false;
         let (role, info, key, command_box) = match plugin.role {
             Some(plugin::Role::Brain(brain)) => {
+                let contents = plugin.r#box.as_ref();
+                reads_outside =
+                    contents.is_some_and(|contents| leads_outside(contents, brain.model_only));
                 let mut settings = brain.settings.unwrap_or_default();
                 settings.internet_limited = internet_limited;
                 let info = start_info::Role::Brain(settings);
@@ -166,6 +180,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
             command_box,
             key,
             held: false,
+            reads_outside,
         });
     }
     for held in spec.host_connections {
@@ -192,6 +207,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Read, RunError> {
                 ..StartInfo::default()
             },
             held: true,
+            reads_outside: false,
         });
     }
     // Without a route, what the host says goes to the only brain.

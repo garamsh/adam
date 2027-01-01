@@ -1,13 +1,15 @@
 //! A brain: what it starts from, what it is told, and the writes of its state.
 
 use adam_contract::body::v1alpha1::{ActionLearned, InputTaken, event::Data};
-use adam_contract::core::v1alpha1::{Device, KindVersion};
+use adam_contract::core::v1alpha1::{Device, End, KindVersion, Trust};
 use adam_contract::plugin::v1alpha1::{
     ActionEnd, ActionState, BodyState, BrainStart, CaughtUp, DeviceList, NotStarted, Role,
     StatePart, StateRecord, StateRefusal, StateRefused, StateSnapshot, StateStored, StateWrite,
-    action_state, core_to_plugin, input::What, state_refused, state_stored, state_write,
+    action_state, core_to_plugin, input::What, late_answer, state_refused, state_stored,
+    state_write,
 };
 use bytes::{Bytes, BytesMut};
+use std::cell::Cell;
 use std::collections::BTreeSet;
 
 use super::session::Session;
@@ -35,9 +37,19 @@ pub(super) struct Brain {
     writing: Option<(state_write::What, BytesMut)>,
     /// It was told all that was kept for it.
     started: bool,
+    /// It was told something untrusted, or may have read it elsewhere. Only a brain without its old
+    /// state starts without the mark again.
+    tainted: Cell<bool>,
 }
 
 impl Brain {
+    /// Notes what the message, which it is told now, brings with it.
+    fn hears(&self, message: &core_to_plugin::Message) {
+        if taints(message) {
+            self.tainted.set(true);
+        }
+    }
+
     /// Whether it had been started, which it has not been from now on.
     pub(super) fn take_started(&mut self) -> bool {
         std::mem::take(&mut self.started)
@@ -54,6 +66,39 @@ fn parts(content: &Bytes) -> impl Iterator<Item = StatePart> {
             last: index + 1 == count,
         }
     })
+}
+
+/// Whether the end or the progress of an action brings what somebody else wrote: the content of a file,
+/// what a command printed, the words of a server.
+fn end_taints(end: &End) -> bool {
+    !end.detail.is_empty() || !end.message.is_empty()
+}
+
+/// Whether a brain that is told this has read something that the spec does not trust.
+fn taints(message: &core_to_plugin::Message) -> bool {
+    use core_to_plugin::Message as Told;
+    match message {
+        Told::StreamEvent(event) => event.trust() != Trust::Trusted,
+        Told::ActionOutput(_) => true,
+        Told::ActionEnd(ActionEnd { end: Some(end), .. }) => end_taints(end),
+        Told::ActionState(ActionState { state, .. }) => match state {
+            Some(action_state::State::Ended(end)) => end_taints(end),
+            Some(action_state::State::Running(running)) => !running.detail.is_empty(),
+            _ => false,
+        },
+        Told::Input(input) => match &input.what {
+            Some(What::Said(said)) => said.trust() != Trust::Trusted,
+            Some(What::LateAnswer(answer)) => match &answer.answer {
+                Some(late_answer::Answer::Ended(end)) => end_taints(end),
+                Some(late_answer::Answer::Running(running)) => !running.detail.is_empty(),
+                _ => false,
+            },
+            // A plugin may say why.
+            Some(What::Halted(halted)) => halted.by != "host" && !halted.reason.is_empty(),
+            Some(What::Cancel(_)) | None => false,
+        },
+        _ => false,
+    }
 }
 
 fn action_end(ending: Ending) -> core_to_plugin::Message {
@@ -76,18 +121,19 @@ impl Core {
     }
 
     pub(super) fn tell_as(&self, class: Class, name: &str, message: core_to_plugin::Message) {
-        if let Some(session) = self
-            .plugins
-            .get(name)
-            .and_then(|slot| slot.session.as_ref())
+        if let Some(slot) = self.plugins.get(name)
+            && let Some(session) = &slot.session
         {
+            slot.brain.hears(&message);
             session.send(class, to_plugin(message));
         }
     }
 
     /// Whether a brain may have read something untrusted.
-    pub(super) fn is_tainted(&self, _brain: &str) -> bool {
-        true
+    pub(super) fn is_tainted(&self, brain: &str) -> bool {
+        self.plugins
+            .get(brain)
+            .is_none_or(|slot| slot.brain.tainted.get())
     }
 
     /// The session of a brain that has been told all that was kept.
@@ -134,6 +180,8 @@ impl Core {
             slot.brain.kinds = kinds;
             slot.brain.devices = devices.clone();
             slot.brain.started = true;
+            let tainted = kept.start.tainted || slot.wanted.reads_outside;
+            slot.brain.tainted.set(tainted);
         }
         let start = BrainStart {
             key_prefix: kept.start.key_prefix,
@@ -197,14 +245,9 @@ impl Core {
             let list = DeviceList { devices };
             self.tell_first(&name, core_to_plugin::Message::DeviceList(list));
             for event in self.latest_of(&new) {
-                if let Some(session) = self.caught_up_session(&name) {
-                    // After the list, and a newer event of the stream takes the place of this one.
-                    let class = Class::State(key_of(&event));
-                    session.send(
-                        class,
-                        to_plugin(core_to_plugin::Message::StreamEvent(event)),
-                    );
-                }
+                // After the list, and a newer event of the stream takes the place of this one.
+                let class = Class::State(key_of(&event));
+                self.tell_as(class, &name, core_to_plugin::Message::StreamEvent(event));
             }
         }
     }
@@ -249,11 +292,14 @@ impl Core {
         for ending in effects.ends {
             self.action_ended(&ending.brain, &ending.key, &ending.end);
             if brains.contains(&ending.brain)
-                && let Some(session) = self.session_of(&ending.brain)
+                && let Some(slot) = self.plugins.get(&ending.brain)
+                && let Some(session) = &slot.session
             {
                 // The output that still waits goes before the end.
                 let stream = ending.key.as_str().to_owned();
-                session.send_after(&stream, to_plugin(action_end(ending)));
+                let end = action_end(ending);
+                slot.brain.hears(&end);
+                session.send_after(&stream, to_plugin(end));
             }
         }
         self.send_stops(effects.stops);
@@ -315,6 +361,9 @@ impl Core {
                 brains::StateWrite::Snapshot { up_to, content }
             }
         };
+        if self.is_tainted(name) {
+            self.journal.taint(name);
+        }
         // Whose they are is known only before the write drops them.
         let units: BTreeSet<String> = match &write {
             brains::StateWrite::Record { settled_keys, .. } => settled_keys

@@ -7,7 +7,7 @@ use adam_contract::core::v1alpha1::{StreamEvent, Trust};
 use adam_contract::kind::DeliveryClass;
 use adam_contract::plugin::v1alpha1::{StreamPiece, core_to_plugin};
 
-use super::{Core, to_plugin};
+use super::Core;
 use crate::queue::Class;
 
 /// Most bytes of the data of one event.
@@ -96,11 +96,9 @@ impl Core {
             DeliveryClass::Stream | DeliveryClass::Unspecified => Class::Stream(key),
         };
         let number = event.device_number;
-        if let Some(session) = self.caught_up_session(&brain)
-            && self.brain_has(&brain, number)
-        {
+        if self.caught_up_session(&brain).is_some() && self.brain_has(&brain, number) {
             let message = core_to_plugin::Message::StreamEvent(event);
-            session.send(class, to_plugin(message));
+            self.tell_as(class, &brain, message);
         }
     }
 

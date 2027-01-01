@@ -282,7 +282,7 @@ fn take_out_of_use(
         tx.execute(&format!("DELETE FROM {table} WHERE brain = ?1"), [brain])?;
     }
     tx.execute(
-        "UPDATE brain SET key_prefix = ?2, next_record = 1 WHERE name = ?1",
+        "UPDATE brain SET key_prefix = ?2, next_record = 1, tainted = 0 WHERE name = ?1",
         (brain, next),
     )?;
     forget_actions(tx, key_prefix)?;

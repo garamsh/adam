@@ -411,7 +411,12 @@ type Brain struct {
 	// What the plugin is told.
 	Settings *v1alpha11.BrainSettings `protobuf:"bytes,2,opt,name=settings,proto3" json:"settings,omitempty"`
 	// Refused: the brain runs commands by itself, as Claude Code does.
-	ActsAlone     bool `protobuf:"varint,3,opt,name=acts_alone,json=actsAlone,proto3" json:"acts_alone,omitempty"`
+	ActsAlone bool `protobuf:"varint,3,opt,name=acts_alone,json=actsAlone,proto3" json:"acts_alone,omitempty"`
+	// Each host of its box is the API of a model and brings in nothing from elsewhere: no request to it
+	// has the provider search or fetch something. Without this word a brain whose box has a host counts
+	// as tainted from its start (adam.plugin.v1alpha1.Check.tainted), and one whose box has a folder or a
+	// socket does so always.
+	ModelOnly     bool `protobuf:"varint,4,opt,name=model_only,json=modelOnly,proto3" json:"model_only,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -463,6 +468,13 @@ func (x *Brain) GetSettings() *v1alpha11.BrainSettings {
 func (x *Brain) GetActsAlone() bool {
 	if x != nil {
 		return x.ActsAlone
+	}
+	return false
+}
+
+func (x *Brain) GetModelOnly() bool {
+	if x != nil {
+		return x.ModelOnly
 	}
 	return false
 }
@@ -926,12 +938,14 @@ const file_adam_body_v1alpha1_spec_proto_rawDesc = "" +
 	"connection\x127\n" +
 	"\achecker\x18\t \x01(\v2\x1b.adam.body.v1alpha1.CheckerH\x00R\acheckerB\x06\n" +
 	"\x04role\"\t\n" +
-	"\aChecker\"y\n" +
+	"\aChecker\"\x98\x01\n" +
 	"\x05Brain\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12?\n" +
 	"\bsettings\x18\x02 \x01(\v2#.adam.plugin.v1alpha1.BrainSettingsR\bsettings\x12\x1d\n" +
 	"\n" +
-	"acts_alone\x18\x03 \x01(\bR\tactsAlone\"\xe4\x01\n" +
+	"acts_alone\x18\x03 \x01(\bR\tactsAlone\x12\x1d\n" +
+	"\n" +
+	"model_only\x18\x04 \x01(\bR\tmodelOnly\"\xe4\x01\n" +
 	"\n" +
 	"Connection\x12'\n" +
 	"\x0ftrusted_streams\x18\x01 \x03(\tR\x0etrustedStreams\x12\"\n" +

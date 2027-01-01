@@ -26,10 +26,8 @@ use crate::stop::{Side, StopFile, Stops};
 use adam_contract::plugin::v1alpha1::{Input, Running};
 use reserve::Reserve;
 
-/// The layout of the tables. A journal of another is not opened.
-const VERSION: i64 = 3;
-/// The one before, which is brought to this one.
-const BEFORE: i64 = 2;
+/// The layout of the tables. Those from 2 on are brought to it, and a journal of another is not opened.
+const VERSION: i64 = 4;
 
 const ACTION: &str = "
     key TEXT PRIMARY KEY,
@@ -269,6 +267,9 @@ pub struct Journal {
     /// How far the outputs that flow got, as far as it was told. Not on the disk, since none goes on
     /// after the core.
     reached: BTreeMap<RepeatKey, u64>,
+    /// The brains that read something untrusted since they started. Their next write of a state says so
+    /// on the disk.
+    tainted: BTreeSet<String>,
 }
 
 impl Journal {
@@ -299,17 +300,20 @@ impl Journal {
         let tx = db.transaction_with_behavior(TransactionBehavior::Exclusive)?;
         let found: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         match found {
-            0 | BEFORE => {
+            VERSION => tx.commit()?,
+            0 | 2 | 3 => {
                 if found == 0 {
                     tx.execute_batch(&SCHEMA.replace("ACTION_COLUMNS", ACTION))?;
                 }
-                tx.execute_batch(forget::TABLES)?;
+                if found < 3 {
+                    tx.execute_batch(forget::TABLES)?;
+                }
+                tx.execute_batch(brains::TAINTED)?;
                 tx.pragma_update(None, "user_version", VERSION)?;
                 points.before(Write::Schema);
                 tx.commit()?;
                 points.after(Write::Schema);
             }
-            VERSION => tx.commit()?,
             other => {
                 return Err(JournalError::Broken(format!(
                     "it has the layout {other}, this core reads {VERSION}"
@@ -332,6 +336,7 @@ impl Journal {
             refused: false,
             answered: BTreeSet::new(),
             reached: BTreeMap::new(),
+            tainted: BTreeSet::new(),
         };
         // A full disk does not keep the core from starting: it still has to halt and take ends.
         journal.take_room_again()?;
@@ -530,8 +535,9 @@ mod tests {
         let undo = format!(
             "DROP TABLE kept_by; DROP TABLE still_running; DROP TABLE forgotten;
              ALTER TABLE host_call DROP COLUMN brain;
+             ALTER TABLE brain DROP COLUMN tainted;
              INSERT INTO forget VALUES ('desk', '{prefix}1');
-             PRAGMA user_version = {BEFORE};"
+             PRAGMA user_version = 2;"
         );
         journal.db.execute_batch(&undo).unwrap();
         drop(journal);

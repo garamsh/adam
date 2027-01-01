@@ -556,9 +556,9 @@ impl Core {
                     repeat_key: report.repeat_key.clone(),
                     piece: Some(piece),
                 };
-                if let Some(session) = self.caught_up_session(&brain) {
-                    let message = to_plugin(core_to_plugin::Message::ActionOutput(output));
-                    session.send(Class::Stream(report.repeat_key), message);
+                if self.caught_up_session(&brain).is_some() {
+                    let message = core_to_plugin::Message::ActionOutput(output);
+                    self.tell_as(Class::Stream(report.repeat_key), &brain, message);
                 }
                 self.happened(&brain, Data::ActionOutput(event));
             }

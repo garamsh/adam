@@ -12,6 +12,10 @@ use super::{BrainInput, Journal, JournalError, Room, add_input, read_number, sto
 use crate::key::RepeatKey;
 use crate::stop::Write;
 
+/// What the layout 4 has beside that of 3: whether the state of a brain may hold something untrusted. One
+/// from before it may.
+pub(super) const TAINTED: &str = "ALTER TABLE brain ADD COLUMN tainted INTEGER NOT NULL DEFAULT 1;";
+
 const SAY: i64 = 1;
 const CANCEL: i64 = 2;
 
@@ -25,6 +29,8 @@ pub struct Start {
     pub key_prefix: String,
     /// The number the next record has to have.
     pub next_record: u64,
+    /// Its state may hold something untrusted that it read.
+    pub tainted: bool,
 }
 
 /// All that is kept for a brain.
@@ -121,10 +127,14 @@ impl Journal {
         drop(tx);
         let prefix = new_prefix()?;
         self.write(Write::BrainStart, room, |tx| {
-            tx.execute("INSERT INTO brain VALUES (?1, ?2, 1, 1)", (brain, &prefix))?;
+            tx.execute(
+                "INSERT INTO brain VALUES (?1, ?2, 1, 1, 0)",
+                (brain, &prefix),
+            )?;
             Ok(Start {
                 key_prefix: prefix.clone(),
                 next_record: 1,
+                tainted: false,
             })
         })
     }
@@ -226,8 +236,15 @@ impl Journal {
         Ok(found)
     }
 
+    /// The brain read something untrusted. It is on the disk with the next write of its state, and
+    /// without one it is gone with the brain, as what was read is.
+    pub fn taint(&mut self, brain: &str) {
+        self.tainted.insert(brain.to_owned());
+    }
+
     /// Stores a record or a snapshot. A record drops the inputs and keys it names in the same write.
     pub fn write_state(&mut self, brain: &str, write: &StateWrite) -> Result<Stored, JournalError> {
+        let tainted = self.tainted.contains(brain);
         match write {
             StateWrite::Record {
                 number,
@@ -235,11 +252,15 @@ impl Journal {
                 held_inputs,
                 settled_keys,
             } => self.write(Write::Record, Room::Ordinary, |tx| {
-                record(tx, brain, *number, content, held_inputs, settled_keys)
+                let stored = record(tx, brain, *number, content, held_inputs, settled_keys)?;
+                mark(tx, brain, tainted && stored == Stored::Yes)?;
+                Ok(stored)
             }),
             StateWrite::Snapshot { up_to, content } => {
                 self.write(Write::Snapshot, Room::Ordinary, |tx| {
-                    snapshot(tx, brain, *up_to, content)
+                    let stored = snapshot(tx, brain, *up_to, content)?;
+                    mark(tx, brain, tainted && stored == Stored::Yes)?;
+                    Ok(stored)
                 })
             }
         }
@@ -247,6 +268,8 @@ impl Journal {
 
     /// All that is kept for a brain that has started.
     pub fn kept(&mut self, brain: &str) -> Result<Option<Kept>, JournalError> {
+        // What it read before and did not write down is not in what it starts from.
+        self.tainted.remove(brain);
         let tx = self.db.transaction()?;
         let Some(start) = start_of(&tx, brain)? else {
             return Ok(None);
@@ -285,19 +308,33 @@ impl Journal {
 pub(super) fn start_of(tx: &Transaction<'_>, brain: &str) -> Result<Option<Start>, JournalError> {
     let found = tx
         .query_row(
-            "SELECT key_prefix, next_record FROM brain WHERE name = ?1",
+            "SELECT key_prefix, next_record, tainted FROM brain WHERE name = ?1",
             [brain],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+            |row| {
+                let next: i64 = row.get(1)?;
+                Ok((row.get::<_, String>(0)?, next, row.get::<_, bool>(2)?))
+            },
         )
         .optional()?;
     found
-        .map(|(key_prefix, next)| {
+        .map(|(key_prefix, next, tainted)| {
             Ok(Start {
                 key_prefix,
                 next_record: read_number(next)?,
+                tainted,
             })
         })
         .transpose()
+}
+
+fn mark(tx: &Transaction<'_>, brain: &str, tainted: bool) -> Result<(), JournalError> {
+    if tainted {
+        tx.execute(
+            "UPDATE brain SET tainted = 1 WHERE name = ?1 AND tainted = 0",
+            [brain],
+        )?;
+    }
+    Ok(())
 }
 
 /// 12 random characters and `-`.

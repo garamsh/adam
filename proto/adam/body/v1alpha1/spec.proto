@@ -84,6 +84,11 @@ message Brain {
   adam.plugin.v1alpha1.BrainSettings settings = 2;
   // Refused: the brain runs commands by itself, as Claude Code does.
   bool acts_alone = 3;
+  // Each host of its box is the API of a model and brings in nothing from elsewhere: no request to it
+  // has the provider search or fetch something. Without this word a brain whose box has a host counts
+  // as tainted from its start (adam.plugin.v1alpha1.Check.tainted), and one whose box has a folder or a
+  // socket does so always.
+  bool model_only = 4;
 }
 
 // What a spec says of a connection.
