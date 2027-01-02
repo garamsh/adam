@@ -3,11 +3,12 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use adam_sdk::channel::Receiver;
 use prost::Message;
+use tokio::net::UnixStream;
 use tokio::sync::Notify;
 
-use crate::suite::Failure;
+use crate::Failure;
+use crate::place::receive;
 
 /// How long a check waits for something that has to come.
 pub const SOON: Duration = Duration::from_secs(10);
@@ -39,14 +40,14 @@ impl<M> Default for Mail<M> {
 
 impl<M: Clone + Send + 'static> Mail<M> {
     /// Collects what comes on a socket.
-    pub fn of(mut receiver: Receiver<M>) -> Self
+    pub fn of(socket: Arc<UnixStream>) -> Self
     where
         M: Message + Default,
     {
         let mail = Self::default();
         let into = mail.clone();
         tokio::spawn(async move {
-            while let Ok(Some(message)) = receiver.receive().await {
+            while let Ok(Some((message, _))) = receive(&socket).await {
                 into.put(message);
             }
         });
@@ -73,11 +74,6 @@ impl<M: Clone + Send + 'static> Mail<M> {
             .map_err(|_| Failure(format!("nothing came of: {what}")))
     }
 
-    /// The oldest message, whenever it comes.
-    pub async fn next(&self) -> M {
-        self.found(&mut |message| Some(message.clone())).await
-    }
-
     async fn found<T>(&self, pick: &mut impl FnMut(&M) -> Option<T>) -> T {
         loop {
             let news = self.news.notified();
@@ -99,13 +95,5 @@ impl<M: Clone + Send + 'static> Mail<M> {
             .find_map(|(at, message)| Some((at, pick(message)?)))?;
         came.remove(at);
         Some(found)
-    }
-
-    /// All that is here and was not taken.
-    pub fn all(&self) -> Vec<M> {
-        self.came
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
     }
 }

@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::process::{Command, Stdio};
 
-const PROGRAM: &str = env!("CARGO_BIN_EXE_adam-conformance");
+const PROGRAM: &str = env!("CARGO_BIN_EXE_adam-conformance-link");
 
 #[test]
 fn each_line_of_a_text_is_one_call_and_other_lines_are_none() -> Result<(), Box<dyn Error>> {

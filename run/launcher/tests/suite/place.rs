@@ -1,22 +1,21 @@
-//! What every check needs around the program under test: a folder of its own, programs that end with
-//! the check, and a clock.
+//! What every check needs around the program under test: a folder of its own, the frames of its
+//! sockets and a clock.
 
 use std::fs;
 use std::io;
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 
 use adam_contract::core::v1beta1::Program;
-use command_fds::{CommandFdExt, FdMapping};
+use adam_launcher::frames;
+use prost::Message;
 use sha2::{Digest, Sha256};
 use tokio::net::UnixStream;
-use tokio::process::{Child, Command};
 
-use crate::boxes::{now_ms, random_text};
-use crate::suite::Failure;
-use crate::suite::mail::SOON;
+use crate::Failure;
+use crate::mail::SOON;
 
 /// A folder that goes with the check.
 #[derive(Debug)]
@@ -57,38 +56,25 @@ impl Drop for TempFolder {
     }
 }
 
-/// The SHA-256 of a file.
-pub fn digest_of(path: &Path) -> io::Result<Vec<u8>> {
-    Ok(Sha256::digest(fs::read(path)?).to_vec())
+/// Random characters `[a-z0-9]`.
+pub fn random_text(length: usize) -> String {
+    let mut bytes = vec![0; length];
+    rustix::rand::getrandom(bytes.as_mut_slice(), rustix::rand::GetRandomFlags::empty())
+        .expect("the system gives random bytes");
+    bytes
+        .iter()
+        .map(|byte| char::from(b"abcdefghijklmnopqrstuvwxyz012345"[usize::from(byte % 32)]))
+        .collect()
 }
 
 /// The program that this process runs.
 pub fn this_program(arguments: &[&str]) -> io::Result<Program> {
     let path = std::env::current_exe()?;
     Ok(Program {
-        digest: digest_of(&path)?.into(),
+        digest: Sha256::digest(fs::read(&path)?).to_vec().into(),
         path: path.to_string_lossy().into_owned(),
         arguments: arguments.iter().map(|&word| word.to_owned()).collect(),
     })
-}
-
-/// Starts a program that ends with the check.
-pub fn spawn(
-    program: &Path,
-    arguments: &[String],
-    log: &Path,
-    descriptors: Vec<FdMapping>,
-) -> io::Result<Child> {
-    let log = fs::File::options().create(true).append(true).open(log)?;
-    let mut command = std::process::Command::new(program);
-    command
-        .args(arguments)
-        .stdin(Stdio::null())
-        .stdout(log.try_clone()?)
-        .stderr(log)
-        .fd_mappings(descriptors)
-        .map_err(io::Error::other)?;
-    Command::from(command).kill_on_drop(true).spawn()
 }
 
 /// Connects to a socket as soon as somebody listens there.
@@ -106,9 +92,26 @@ pub async fn connect(path: &Path) -> Result<UnixStream, Failure> {
         .map_err(|_| Failure(format!("nobody listens on {}", path.display())))
 }
 
-/// The body's clock of the played core.
-pub fn now_ns() -> i64 {
-    i64::try_from(now_ms())
-        .unwrap_or(0)
-        .saturating_mul(1_000_000)
+/// Sends a message as one frame, and the open files with its first byte.
+pub async fn send<M: Message>(
+    socket: &UnixStream,
+    message: &M,
+    files: &[OwnedFd],
+) -> io::Result<()> {
+    let length = u32::try_from(message.encoded_len()).map_err(io::Error::other)?;
+    let mut frame = length.to_be_bytes().to_vec();
+    message.encode(&mut frame).map_err(io::Error::other)?;
+    frames::write(socket, &frame, files).await
+}
+
+/// The next message and the open files that came with it, or `None` when the other side has ended. It
+/// may not be dropped before it ends.
+pub async fn receive<M: Message + Default>(
+    socket: &UnixStream,
+) -> io::Result<Option<(M, Vec<OwnedFd>)>> {
+    let Some((body, files)) = frames::read(socket).await? else {
+        return Ok(None);
+    };
+    let message = M::decode(body.as_slice()).map_err(io::Error::other)?;
+    Ok(Some((message, files)))
 }

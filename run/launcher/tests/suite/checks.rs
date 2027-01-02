@@ -1,21 +1,20 @@
-//! The suite of the launcher. The program under test is started with `--dir` and with `--key` for the
-//! keys `model` and `git`; the suite plays the core and has a [probe](super::probe) started.
+//! The checks. The program under test is started with `--dir` and with `--key` for the keys `model`
+//! and `git`; a check plays the core and has a [probe](super::probe) started.
 //!
-//! Folders are given with the same path as source and target, so a launcher that closes no box can
-//! pass too. What the box keeps out, the gateway and what goes into sluice's table are not looked at
-//! here: they need sluice and the sandbox of a system, and are the launcher's own tests.
+//! Folders are given with the same path as source and target. What the box keeps out, the gateway and
+//! what goes into sluice's table are not looked at here: they need sluice and the sandbox of a system,
+//! and are the launcher's other tests.
 
 use std::collections::BTreeMap;
-use std::fs;
-use std::io::ErrorKind;
-use std::os::fd::{AsFd, OwnedFd};
+use std::fs::{self, File};
+use std::io::{self, ErrorKind, Seek as _, Write as _};
+use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream as StdUnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::suite::place::connect;
 use adam_contract::core::v1beta1::{
     Box as Contents, Folder, LocalSocket, ProcessEnd, Program, Secret, process_end::How,
 };
@@ -27,23 +26,39 @@ use adam_contract::launcher::v1beta2::{
     sandbox_to_launcher::Request as ToLauncher,
 };
 use adam_contract::start::v1alpha1::Start;
-use adam_sdk::channel::{self, Sender};
-use adam_sdk::descriptors::{self, Reader};
 use command_fds::{CommandFdExt, FdMapping};
+use rustix::fs::{FlockOperation, MemfdFlags, flock, memfd_create};
 use tokio::net::UnixStream;
 use tokio::process::Child;
 use tokio::sync::mpsc;
 
-use crate::boxes::random_text;
-use crate::fake::launcher::unnamed;
-use crate::outside::Outside;
-use crate::suite::mail::{Mail, SOON};
-use crate::suite::place::{TempFolder, this_program};
-use crate::suite::probe_v2::{Do, Found, Order, Started, Told};
-use crate::suite::{Check, Failure, Outcome, Subject, ensure};
+use crate::mail::{Mail, SOON};
+use crate::place::{TempFolder, connect, random_text, receive, send, this_program};
+use crate::probe::{self, Do, Found, Order, Started, Told};
+use crate::{Check, Failure, Outcome, ensure};
 
 const KEY: &str = "the-key-of-the-model";
 const PLACEHOLDER: &str = "ADAM-PLACEHOLDER-GIT";
+
+/// The lock that keeps every brain with a key off the machine while a unit acts there outside a box,
+/// as the core has it. It is given up at once when this is dropped, also while a process that is being
+/// started has a copy of the file.
+#[derive(Debug)]
+struct Outside(OwnedFd);
+
+impl Drop for Outside {
+    fn drop(&mut self) {
+        let _ = flock(&self.0, FlockOperation::Unlock);
+    }
+}
+
+/// A file with no name that holds these bytes, at its beginning.
+fn unnamed(bytes: &[u8]) -> io::Result<OwnedFd> {
+    let mut file = File::from(memfd_create("adam", MemfdFlags::CLOEXEC)?);
+    file.write_all(bytes)?;
+    file.rewind()?;
+    Ok(file.into())
+}
 
 /// The core's side of the launcher's socket.
 #[derive(Debug)]
@@ -68,27 +83,21 @@ impl Link {
         let mail = Mail::default();
         let locks = Mail::default();
         let (into, lent) = (mail.clone(), locks.clone());
+        let socket = Arc::new(socket);
+        let to = Arc::clone(&socket);
         tokio::spawn(async move {
-            let mut reader = Reader::default();
-            loop {
-                tokio::select! {
-                    next = queue.recv() => {
-                        let Some((message, files)) = next else { return };
-                        let files: Vec<_> = files.iter().map(AsFd::as_fd).collect();
-                        if descriptors::send(&socket, &message, &files).await.is_err() {
-                            return;
-                        }
-                    }
-                    message = reader.receive::<LauncherToCore>(&socket) => match message {
-                        Ok(Some((message, files))) => {
-                            if let Some(lock) = Outside::received(files) {
-                                lent.put(Arc::new(lock));
-                            }
-                            into.put(message);
-                        }
-                        _ => return,
-                    },
+            while let Some((message, files)) = queue.recv().await {
+                if send(&to, &message, &files).await.is_err() {
+                    return;
                 }
+            }
+        });
+        tokio::spawn(async move {
+            while let Ok(Some((message, files))) = receive::<LauncherToCore>(&socket).await {
+                if let Some(lock) = files.into_iter().next() {
+                    lent.put(Arc::new(Outside(lock)));
+                }
+                into.put(message);
             }
         });
         Ok(Self {
@@ -193,26 +202,25 @@ pub fn checks() -> Vec<Check> {
 
 struct Place {
     folder: TempFolder,
-    subject: Subject,
+    program: PathBuf,
     process: Child,
     link: Link,
 }
 
 struct Probe {
-    out: Sender<Order>,
+    out: Arc<UnixStream>,
     mail: Mail<Told>,
     instance: String,
     next: u64,
 }
 
-fn start_launcher(subject: &Subject, folder: &TempFolder) -> Result<Child, Failure> {
+fn start_launcher(program: &Path, folder: &TempFolder) -> Result<Child, Failure> {
     let log = fs::File::options()
         .create(true)
         .append(true)
         .open(folder.body().join("launcher.log"))?;
-    let mut command = std::process::Command::new(&subject.program);
+    let mut command = std::process::Command::new(program);
     command
-        .args(&subject.arguments)
         .arg("--dir")
         .arg(folder.body())
         .args(["--key", "model=10", "--key", "git=11"])
@@ -240,20 +248,20 @@ fn start_launcher(subject: &Subject, folder: &TempFolder) -> Result<Child, Failu
 }
 
 impl Place {
-    async fn new(subject: Subject) -> Result<Self, Failure> {
+    async fn new(program: PathBuf) -> Result<Self, Failure> {
         let folder = TempFolder::new()?;
-        let process = start_launcher(&subject, &folder)?;
+        let process = start_launcher(&program, &folder)?;
         Ok(Self {
             link: Link::open(&folder.body()).await?,
             folder,
-            subject,
+            program,
             process,
         })
     }
 
     async fn restart(&mut self) -> Outcome {
         self.process.kill().await?;
-        self.process = start_launcher(&self.subject, &self.folder)?;
+        self.process = start_launcher(&self.program, &self.folder)?;
         self.link = Link::open(&self.folder.body()).await?;
         Ok(())
     }
@@ -271,7 +279,7 @@ impl Place {
         Ok(StartPlugin {
             plugin: name.to_owned(),
             instance: random_text(12),
-            program: Some(this_program(&["probe-v2"])?),
+            program: Some(this_program(&[probe::WORD])?),
             start: Some(Start {
                 name: name.to_owned(),
                 ..Start::default()
@@ -292,10 +300,10 @@ impl Place {
                 main.set_nonblocking(true)?;
                 // The probe says nothing on the halt socket.
                 drop(halt);
-                let (out, receiver) = channel::channel(UnixStream::from_std(main)?);
+                let out = Arc::new(UnixStream::from_std(main)?);
                 Ok(Ok(Probe {
+                    mail: Mail::of(Arc::clone(&out)),
                     out,
-                    mail: Mail::of(receiver),
                     instance,
                     next: 1,
                 }))
@@ -395,14 +403,14 @@ impl Place {
         }
     }
 
-    fn path(&self, name: &str) -> std::path::PathBuf {
+    fn path(&self, name: &str) -> PathBuf {
         self.folder.work().join(name)
     }
 }
 
 impl Probe {
     async fn order(&mut self, what: Do) -> Outcome {
-        Ok(self.out.send(&Order { what: Some(what) }).await?)
+        Ok(send(&self.out, &Order { what: Some(what) }, &[]).await?)
     }
 
     async fn started(&self) -> Result<Started, Failure> {
@@ -539,8 +547,8 @@ fn status(state: &BoxState) -> Option<How> {
     }
 }
 
-async fn descriptors(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn descriptors(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let request = place.request("plain")?;
     let started = place.start(request).await?.started().await?;
     ensure(
@@ -577,8 +585,8 @@ fn same_environment(found: BTreeMap<String, String>, wanted: &[(&str, &str)]) ->
     ensure(found == wanted, format!("it has {names:?}"))
 }
 
-async fn environment(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn environment(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let request = place.request("plain")?;
     let started = place.start(request).await?.started().await?;
     same_environment(
@@ -594,8 +602,8 @@ async fn environment(subject: Subject) -> Outcome {
     )
 }
 
-async fn no_core(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn no_core(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let request = place.request("plain")?;
     let started = place.start(request).await?.started().await?;
     let limits: Vec<_> = started.core_limit.split_whitespace().skip(4).collect();
@@ -605,8 +613,8 @@ async fn no_core(subject: Subject) -> Outcome {
     )
 }
 
-async fn other_digest(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn other_digest(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let mut request = place.request("plain")?;
     if let Some(Program { digest, .. }) = &mut request.program {
         *digest = vec![7; 32].into();
@@ -616,8 +624,8 @@ async fn other_digest(subject: Subject) -> Outcome {
         .await
 }
 
-async fn body_folder(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn body_folder(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let body = place.folder.body();
     let link = place.path("link");
     std::os::unix::fs::symlink(&body, &link)?;
@@ -654,15 +662,15 @@ async fn body_folder(subject: Subject) -> Outcome {
     place.refuses(request, "with a socket of the body").await
 }
 
-async fn unknown_key(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn unknown_key(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let mut request = place.request("mind")?;
     request.key = "nobodys".to_owned();
     place.refuses(request, "without the key it names").await
 }
 
-async fn kept_apart(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn kept_apart(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let mut request = place.request("mind")?;
     request.key = "model".to_owned();
     let lock = place.outside().await?;
@@ -685,8 +693,8 @@ async fn kept_apart(subject: Subject) -> Outcome {
     )
 }
 
-async fn outlives_units_launcher(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn outlives_units_launcher(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let lock = place.outside().await?;
     ensure(
         lock.is_some(),
@@ -731,8 +739,8 @@ async fn grown(path: &Path, from: u64) -> Result<u64, Failure> {
 /// It only appends, with what the shell does itself: the file is never empty between two beats.
 const BEAT: &str = "(while :; do echo >> beat; sleep 0.05; done) > /dev/null 2>&1 &";
 
-async fn ends_all(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn ends_all(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let mut request = place.request("plain")?;
     request.r#box = Some(Contents {
         folders: vec![place.work()],
@@ -757,8 +765,8 @@ async fn ends_all(subject: Subject) -> Outcome {
     ensure(place.list().await?.is_empty(), "it is still listed")
 }
 
-async fn ends_stopped(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn ends_stopped(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let request = place.request("plain")?;
     let mut probe = place.start(request).await?;
     probe.started().await?;
@@ -769,8 +777,8 @@ async fn ends_stopped(subject: Subject) -> Outcome {
     place.end("plain", &instance, 300).await
 }
 
-async fn tells_end(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn tells_end(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let request = place.request("plain")?;
     let mut probe = place.start(request).await?;
     probe.order(Do::Exit(7)).await?;
@@ -793,8 +801,8 @@ async fn tells_end(subject: Subject) -> Outcome {
     place.end("plain", &probe.instance, 0).await
 }
 
-async fn lists(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn lists(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let request = place.request("plain")?;
     let probe = place.start(request).await?;
     let request = place.request("plain")?;
@@ -803,8 +811,8 @@ async fn lists(subject: Subject) -> Outcome {
     ensure(running == [probe.instance], format!("it lists {running:?}"))
 }
 
-async fn restarts(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn restarts(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let request = place.request("plain")?;
     let probe = place.start(request).await?;
     probe.started().await?;
@@ -822,8 +830,8 @@ async fn restarts(subject: Subject) -> Outcome {
     Ok(())
 }
 
-async fn tells_folders(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn tells_folders(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let path = place.folder.path().join("read-only");
     fs::create_dir(&path)?;
     let path = path.to_string_lossy().into_owned();
@@ -859,8 +867,8 @@ async fn tells_folders(subject: Subject) -> Outcome {
     )
 }
 
-async fn command_runs(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn command_runs(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let mut probe = place.sandbox().await?;
     let unit = match probe.ask(ToLauncher::GetUnit(GetUnit {})).await? {
         FromLauncher::Unit(unit) => unit,
@@ -915,8 +923,8 @@ async fn output_of(
     probe.script(&format!("cat {}", end.output_path)).await
 }
 
-async fn command_environment(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn command_environment(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let mut probe = place.sandbox().await?;
     let output = output_of(&place, &mut probe, "a", "env").await?;
     let mut found: BTreeMap<String, String> = output
@@ -945,15 +953,15 @@ async fn command_environment(subject: Subject) -> Outcome {
     )
 }
 
-async fn command_descriptors(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn command_descriptors(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let mut probe = place.sandbox().await?;
     let output = output_of(&place, &mut probe, "a", "ls /proc/$$/fd; true").await?;
     ensure(output == "0\n1\n2\n", format!("it has {output}"))
 }
 
-async fn opened_once(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn opened_once(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let mut probe = place.sandbox().await?;
     let open = place.open("a", "echo run >> runs");
     probe.opens(open.clone()).await?;
@@ -980,8 +988,8 @@ async fn stays_shut(place: &Place, probe: &mut Probe, key: &str) -> Outcome {
     ensure(!place.path("late").exists(), "the command has started")
 }
 
-async fn asked_first(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn asked_first(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let mut probe = place.sandbox().await?;
     let state = probe.look("a").await?;
     ensure(
@@ -991,8 +999,8 @@ async fn asked_first(subject: Subject) -> Outcome {
     stays_shut(&place, &mut probe, "a").await
 }
 
-async fn stopped_first(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn stopped_first(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let mut probe = place.sandbox().await?;
     let state = probe.signal("a", 15, 1000, "cancel").await?;
     ensure(
@@ -1017,8 +1025,8 @@ async fn stopped_first(subject: Subject) -> Outcome {
     ensure(!place.path("end").exists(), "the command ran to its end")
 }
 
-async fn stopped(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn stopped(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let mut probe = place.sandbox().await?;
     let script = "trap '' TERM; touch up; while :; do sleep 0.05; done";
     probe.opens(place.open("a", script)).await?;
@@ -1035,8 +1043,8 @@ async fn stopped(subject: Subject) -> Outcome {
     )
 }
 
-async fn not_started(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn not_started(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let mut probe = place.sandbox().await?;
     let mut late = place.open("a", "touch late");
     late.start_within = Some(prost_types::Duration::default());
@@ -1057,8 +1065,8 @@ async fn not_started(subject: Subject) -> Outcome {
     ensure(!place.path("late").exists(), "the command has started")
 }
 
-async fn limited(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn limited(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let mut probe = place.sandbox().await?;
     let mut open = place.open("a", "printf 0123456789");
     open.max_output_bytes = 4;
@@ -1093,8 +1101,8 @@ async fn goes_on(place: &Place, probe: &mut Probe) -> Outcome {
     ensure(runs == "run\n", "the command ran twice")
 }
 
-async fn outlives_launcher(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn outlives_launcher(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let mut probe = place.sandbox().await?;
     waits(&place, &mut probe).await?;
     place.restart().await?;
@@ -1105,8 +1113,8 @@ async fn outlives_launcher(subject: Subject) -> Outcome {
     goes_on(&place, &mut probe).await
 }
 
-async fn outlives_connection(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn outlives_connection(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let mut probe = place.sandbox().await?;
     waits(&place, &mut probe).await?;
     let instance = probe.instance.clone();
@@ -1115,8 +1123,8 @@ async fn outlives_connection(subject: Subject) -> Outcome {
     goes_on(&place, &mut probe).await
 }
 
-async fn let_go(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn let_go(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let mut probe = place.sandbox().await?;
     probe.opens(place.open("a", "true")).await?;
     probe.end_of("a").await?;
@@ -1159,8 +1167,8 @@ async fn erases(probe: &mut Probe) -> Outcome {
     }
 }
 
-async fn erased(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn erased(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let mut probe = place.sandbox().await?;
     probe
         .opens(place.open("oldconversat-1", "echo said"))
@@ -1189,8 +1197,8 @@ async fn erased(subject: Subject) -> Outcome {
     goes_on(&place, &mut probe).await
 }
 
-async fn erased_first(subject: Subject) -> Outcome {
-    let mut place = Place::new(subject).await?;
+async fn erased_first(program: PathBuf) -> Outcome {
+    let mut place = Place::new(program).await?;
     let mut probe = place.sandbox().await?;
     probe.opens(place.open("oldconversat-1", "true")).await?;
     probe.end_of("oldconversat-1").await?;

@@ -1,18 +1,22 @@
-//! The plugin that the launcher's suite has started: it tells what it finds in its box and does what
-//! the suite asks, over the main socket and with messages of its own.
+//! The plugin that the suite has started: it tells what it finds in its box and does what the suite
+//! asks, over the main socket and with messages of its own.
 
 use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::Arc;
 
 use adam_contract::launcher::v1beta2::{LauncherToSandbox, SandboxToLauncher};
-use adam_part::start::Started as Inherited;
-use adam_sdk::channel::{self, Sender};
+use adam_sdk::start::Started as Inherited;
 use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 
-use crate::fake::FakeError;
+use crate::Failure;
+use crate::place::{connect, receive, send};
+
+/// The argument with which the test program is the probe.
+pub const WORD: &str = "probe-v2";
 
 /// What the probe is to do.
 #[derive(Clone, PartialEq, prost::Message)]
@@ -91,7 +95,7 @@ fn descriptors() -> io::Result<Vec<u32>> {
 }
 
 /// Runs the probe until the suite closes the socket.
-pub fn run() -> Result<(), FakeError> {
+pub fn run() -> Result<(), Failure> {
     let mut open = descriptors()?;
     open.sort_unstable();
     let limits = std::fs::read_to_string("/proc/self/limits")?;
@@ -119,20 +123,21 @@ async fn obey(
     main: std::os::unix::net::UnixStream,
     started: Started,
     boxes: Option<PathBuf>,
-) -> Result<(), FakeError> {
-    let broken = |error: channel::ChannelError| FakeError::Broken(error.to_string());
-    let (mut to_suite, mut orders) = channel::channel::<Told, Order>(UnixStream::from_std(main)?);
+) -> Result<(), Failure> {
+    let main = Arc::new(UnixStream::from_std(main)?);
+    let to_suite = Arc::clone(&main);
     let (tell, mut told) = mpsc::unbounded_channel::<Found>();
     tokio::spawn(async move {
         while let Some(found) = told.recv().await {
-            if to_suite.send(&Told { what: Some(found) }).await.is_err() {
+            let told = Told { what: Some(found) };
+            if send(&to_suite, &told, &[]).await.is_err() {
                 return;
             }
         }
     });
     let _ = tell.send(Found::Start(started));
-    let mut launcher: Option<Sender<SandboxToLauncher>> = None;
-    while let Some(order) = orders.receive().await.map_err(broken)? {
+    let mut launcher: Option<Arc<UnixStream>> = None;
+    while let Some((order, _)) = receive::<Order>(&main).await? {
         match order.what {
             Some(Do::Script(script)) => {
                 let output = tokio::process::Command::new("/bin/sh")
@@ -146,27 +151,25 @@ async fn obey(
             }
             Some(Do::Exit(status)) => std::process::exit(status),
             Some(Do::Sandbox(request)) => {
-                let sent = match &mut launcher {
-                    Some(launcher) => launcher.send(&request).await.is_ok(),
+                let sent = match &launcher {
+                    Some(launcher) => send(launcher, &request, &[]).await.is_ok(),
                     None => false,
                 };
                 if !sent {
                     let path = boxes
                         .as_ref()
-                        .ok_or_else(|| FakeError::Broken("no endpoint `boxes`".to_owned()))?;
-                    let socket = crate::suite::place::connect(path)
-                        .await
-                        .map_err(|failure| FakeError::Broken(failure.0))?;
-                    let (mut sender, mut receiver) =
-                        channel::channel::<SandboxToLauncher, LauncherToSandbox>(socket);
-                    let tell = tell.clone();
+                        .ok_or_else(|| Failure("no endpoint `boxes`".to_owned()))?;
+                    let socket = Arc::new(connect(path).await?);
+                    let (from, tell) = (Arc::clone(&socket), tell.clone());
                     tokio::spawn(async move {
-                        while let Ok(Some(message)) = receiver.receive().await {
+                        while let Ok(Some((message, _))) =
+                            receive::<LauncherToSandbox>(&from).await
+                        {
                             let _ = tell.send(Found::Sandbox(message));
                         }
                     });
-                    sender.send(&request).await.map_err(broken)?;
-                    launcher = Some(sender);
+                    send(&socket, &request, &[]).await?;
+                    launcher = Some(socket);
                 }
             }
             None => {}

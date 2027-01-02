@@ -1,7 +1,6 @@
 #!/bin/sh
 # Every check of this connection against a real MICA computer, in one run that ends with what each
-# part found: the live tests, and the files and command suites of adam-conformance. The computer is
-# the one of ADAM_TEST_MICA_URL, ADAM_TEST_MICA_COMPUTER (namespace/name) and
+# part found: the live tests of the commands and of the files. The computer is the one of ADAM_TEST_MICA_URL, ADAM_TEST_MICA_COMPUTER (namespace/name) and
 # ADAM_TEST_MICA_TOKEN_FILE, with ADAM_TEST_MICA_CA_FILE where the node's certificate has an
 # authority of its own. All it makes, here and on the computer, is in one folder of this run, which
 # it removes by its name.
@@ -12,7 +11,7 @@ unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
 
 : "${ADAM_TEST_MICA_URL:?}" "${ADAM_TEST_MICA_COMPUTER:?}" "${ADAM_TEST_MICA_TOKEN_FILE:?}"
 absolute() { echo "$(cd "$(dirname -- "$1")" && pwd)/$(basename -- "$1")"; }
-# The tests and the plugin do not start where this script was called.
+# The tests do not start where this script was called.
 ADAM_TEST_MICA_TOKEN_FILE=$(absolute "$ADAM_TEST_MICA_TOKEN_FILE")
 export ADAM_TEST_MICA_TOKEN_FILE
 if [ -n "${ADAM_TEST_MICA_CA_FILE:-}" ]; then
@@ -22,11 +21,8 @@ fi
 cd "$(dirname "$0")/../.."
 
 target=$(absolute "${CARGO_TARGET_DIR:-target}")
-cargo build --locked -p adam-conformance
-cargo build --locked -p adam-mica --example folder-shell
-cargo test --locked -p adam-mica --features live --test live_commands --test live_files --no-run
-# Last, so that the plugin under the suites is a build without stop points.
-cargo build --locked -p adam-mica --bin adam-mica
+cargo build --locked -p adam-mica-link --example folder-shell
+cargo test --locked -p adam-mica-link --features live --test live_commands --test live_files --no-run
 
 # The same path here and on the computer: on a disk, and short, since sockets are made in it.
 run=$(mktemp -d /var/tmp/adam-mica-live.XXXXXXXX)
@@ -34,7 +30,6 @@ logs=$target/adam-mica-live/${run##*.}
 mkdir -p "$logs"
 shell=$run/folder-shell
 cp "$target/debug/examples/folder-shell" "$shell"
-cp "$target/debug/adam-mica" "$run/adam-mica"
 
 # Stops the commands that a part left running under this run's folder, and removes the folder.
 clear_computer() {
@@ -78,40 +73,20 @@ part() {
 
 live() {
     ADAM_TEST_MICA_ROOT=$run timeout 600 \
-        cargo test --locked -p adam-mica --features live --test "$1"
-}
-
-suite() {
-    TMPDIR=$run timeout 900 "$target/debug/adam-conformance" suite "$1" \
-        --setting "url=$ADAM_TEST_MICA_URL" \
-        --setting "namespace=${ADAM_TEST_MICA_COMPUTER%%/*}" \
-        --setting "sandbox=${ADAM_TEST_MICA_COMPUTER#*/}" \
-        --setting "token_file=$ADAM_TEST_MICA_TOKEN_FILE" \
-        ${ADAM_TEST_MICA_CA_FILE:+--setting "ca_file=$ADAM_TEST_MICA_CA_FILE"} \
-        --setting 'folder={folder}' \
-        --folder-shell "$shell" \
-        -- "$run/adam-mica"
+        cargo test --locked -p adam-mica-link --features live --test "$1"
 }
 
 part live_commands live live_commands &
 part live_files live live_files &
-part files-suite suite files &
 wait
-# By itself: its checks run several commands at once, and MICA runs no more than 16 of a computer.
-part command-suite suite command
 
 echo
 echo "== MICA checks, logs in $logs"
 failed=0
-for name in live_commands live_files files-suite command-suite; do
+for name in live_commands live_files; do
     read -r status seconds <"$logs/$name.end"
     log=$logs/$name.log
-    case $name in
-    *-suite)
-        counts="$(grep -c '^ok ' "$log" || true) ok, $(grep -c '^FAILED ' "$log" || true) failed, $(grep -c '^skipped ' "$log" || true) skipped"
-        ;;
-    *) counts=$(grep -o '[0-9]* passed; [0-9]* failed' "$log" || echo 'no result') ;;
-    esac
+    counts=$(grep -o '[0-9]* passed; [0-9]* failed' "$log" || echo 'no result')
     if [ "$status" = 0 ]; then
         result=ok
     else
@@ -121,7 +96,7 @@ for name in live_commands live_files files-suite command-suite; do
     printf '%-14s %-12s %4ss  %s\n' "$name" "$result" "$seconds" "$counts"
     if [ "$status" != 0 ]; then
         # What failed, and the first line of why.
-        { grep -A1 -E '^FAILED |panicked at|^error' "$log" || tail -n 3 "$log"; } | head -n 6 | cut -c1-150 | sed 's/^/    /'
+        { grep -A1 -E 'panicked at|^error' "$log" || tail -n 3 "$log"; } | head -n 6 | cut -c1-150 | sed 's/^/    /'
     fi
 done
 exit "$failed"

@@ -1,8 +1,7 @@
 # adam-conformance-link
 
 A suite of the [Link contract](../../../docs/architecture/link.md), played from outside, and stand-ins that show
-that each check notices. The suites of the old contract are one folder up; no release ships them.
-
+that each check notices. 
 Built are the side with devices, the using side and the core. The suite plays the other end of the way, the core or the parts, and looks only at what the program says.
 
 ## How a program is started
@@ -29,6 +28,14 @@ It says in `Hello` that it holds a `never.seen/lamp/v1`, and does what an `asked
 `glow <level> <ms>` for the lamp above. It has no model and needs no key. It keeps its state with the core, so a
 spec says `remembers: true` of it. It takes no `--broken`, and no check runs it.
 [Run an agent on a PC](../../../docs/guide/run.md) uses it.
+
+## The fake model
+
+`fake model --model-key <key>` is a model's API of Anthropic's shape on 127.0.0.1 over plain HTTP, for a body
+whose brain asks a model. It prints its `127.0.0.1:<port>` and serves until it is ended. Each line
+`run <script>` that a user said after its last answer is one call of the tool `run`, and each line
+`call <tool> <arguments>`, with the arguments as one JSON object, one call of that tool. With neither it answers
+`done`. After a call that failed it takes the newest such text only. The tests of a whole body use it.
 
 ## What a part that brings a kind has to do
 
@@ -69,6 +76,7 @@ The archive `adam-conformance` of a release ships this program under the name `a
 | `adam-conformance-link fake device --dir <folder>` | a side with devices that keeps the contract. `--broken <how>` makes it break one rule; a name that it does not know is an error, whose text lists the ones it does |
 | `adam-conformance-link fake user --dir <folder>` | the same for a using side |
 | `adam-conformance-link fake brain` | the brain above |
+| `adam-conformance-link fake model --model-key <key>` | the [fake model](#the-fake-model) |
 | `adam-conformance-link kind` | writes the package of `never.seen/lamp/v1`, which a spec names under `kinds` |
 
 ## What is not looked at

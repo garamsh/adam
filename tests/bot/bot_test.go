@@ -91,7 +91,7 @@ func build(folder string) error {
 		return err
 	}
 	build := []string{"build", "--locked", "--bins"}
-	for _, crate := range []string{"adam-cli", "adam-core-linux", "adam-launcher", "adam-pod", "adam-brain-llm", "adam-sandbox", "adam-tools", "adam-host", "adam-conformance"} {
+	for _, crate := range []string{"adam-cli", "adam-core-linux", "adam-launcher", "adam-pod", "adam-brain-llm", "adam-sandbox", "adam-tools", "adam-host", "adam-conformance-link"} {
 		build = append(build, "-p", crate)
 	}
 	if err := run("cargo", build...); err != nil {
@@ -123,7 +123,7 @@ func build(folder string) error {
 		built("adam-sandbox"):     filepath.Join(libexec, "adam-sandbox"),
 		built("adam-tools"):       filepath.Join(libexec, "adam-tools"),
 		built("adam-host"):        filepath.Join(libexec, "adam-host"),
-		built("adam-conformance"): filepath.Join(folder, "adam-conformance"),
+		built("adam-conformance-link"): filepath.Join(folder, "adam-conformance-link"),
 		sluice:                    filepath.Join(libexec, "sluice"),
 	} {
 		content, err := os.ReadFile(from)
@@ -204,7 +204,7 @@ func plugin(t *testing.T, spec map[string]any, name string) map[string]any {
 // fakeModel starts the fake model and returns its `127.0.0.1:<port>`.
 func fakeModel(t *testing.T) string {
 	t.Helper()
-	command := exec.Command(filepath.Join(programs, "adam-conformance"), "fake", "model", "--model-key", key)
+	command := exec.Command(filepath.Join(programs, "adam-conformance-link"), "fake", "model", "--model-key", key)
 	command.Stderr = os.Stderr
 	output, err := command.StdoutPipe()
 	require.NoError(t, err)

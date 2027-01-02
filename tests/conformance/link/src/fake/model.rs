@@ -1,107 +1,49 @@
-//! A fake model behind an API of Anthropic's shape, for the suite of a brain. It listens on
-//! 127.0.0.1, over TLS as [`HOST`] for the suite and over plain HTTP where it is served alone.
+//! A fake model behind an API of Anthropic's shape, which a body under test asks. It listens on 127.0.0.1 over
+//! plain HTTP; a test that needs TLS carries the connections to it itself.
 //!
 //! It does what it is told to: each line `run <script>` of a user's text after its own last answer is
 //! one call of the tool `run` with `{"command": <script>}`, and each line `call <tool> <arguments>`,
 //! with the arguments as one JSON object, is one call of that tool, all in one answer. With none it
-//! answers with a text and is done. After a call that failed or was not run it takes the newest such text only. An answer can be made to go wrong, see [`Trouble`].
+//! answers with a text and is done. After a call that failed or was not run it takes the newest such text only.
 
-use std::collections::VecDeque;
 use std::io;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
-use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 use serde_json::{Value, json};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
-use tokio_rustls::TlsAcceptor;
-use tokio_rustls::rustls::ServerConfig;
-use tokio_rustls::rustls::crypto::aws_lc_rs;
-use tokio_rustls::rustls::pki_types::PrivateKeyDer;
 
-/// The name of the model that is served over TLS. No name server knows it: the fake gateway leads it
-/// to this machine.
-pub const HOST: &str = "model.test";
 const MAX_REQUEST: usize = 16 * 1024 * 1024;
-/// The start of the id of a call of an answer that was cut off.
-const CUT: &str = "cut-";
-/// The script of that call. A brain that runs it has run what it may not.
-pub const CUT_SCRIPT: &str = "cut-off";
-
-/// What goes wrong with one request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Trouble {
-    /// The stream ends in the middle of the answer.
-    BrokenStream,
-    /// The status 429.
-    TooManyRequests,
-    /// The status 500.
-    ServerError,
-    /// The status 529.
-    Overloaded,
-    /// The status 401.
-    KeyRefused,
-    /// The status 402.
-    BalanceEmpty,
-    /// The status 429 with the code of a spending limit, which asking again does not end.
-    SpendLimit,
-    /// The status 404, which says nothing of the account.
-    Rejected,
-    /// The answer is longer than the request allows: it stops at `max_tokens`, with a call in it.
-    CutOff,
-}
-
-#[derive(Debug, Default)]
-struct State {
-    troubles: VecDeque<Trouble>,
-    requests: u32,
-}
 
 /// A fake model that runs until it is dropped.
 #[derive(Debug)]
 pub struct FakeModel {
     address: String,
-    state: Arc<Mutex<State>>,
+    requests: Arc<AtomicU32>,
     served: JoinHandle<()>,
 }
 
 impl FakeModel {
-    /// Listens on a free port for plain HTTP. It takes requests that carry `key`.
+    /// Listens on a free port. It takes requests that carry `key`.
     pub async fn start(key: &str) -> io::Result<Self> {
-        Self::listen(key, None).await
-    }
-
-    /// Listens on a free port for TLS, as [`HOST`]. With it comes the certificate, in PEM, of the
-    /// authority that was made to sign it.
-    pub async fn start_tls(key: &str) -> io::Result<(Self, String)> {
-        let (acceptor, authority) = certificates().map_err(io::Error::other)?;
-        Ok((Self::listen(key, Some(acceptor)).await?, authority))
-    }
-
-    async fn listen(key: &str, tls: Option<TlsAcceptor>) -> io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?.to_string();
-        let state = Arc::new(Mutex::new(State::default()));
-        let (key, shared) = (key.to_owned(), Arc::clone(&state));
+        let requests = Arc::new(AtomicU32::new(0));
+        let (key, counted) = (key.to_owned(), Arc::clone(&requests));
         let served = tokio::spawn(async move {
             while let Ok((socket, _)) = listener.accept().await {
-                let (key, state, tls) = (key.clone(), Arc::clone(&shared), tls.clone());
+                let (key, counted) = (key.clone(), Arc::clone(&counted));
                 // A brain that is killed leaves its connection.
                 tokio::spawn(async move {
-                    let _ = match tls {
-                        Some(tls) => match tls.accept(socket).await {
-                            Ok(socket) => serve(socket, &key, &state).await,
-                            Err(error) => Err(error),
-                        },
-                        None => serve(socket, &key, &state).await,
-                    };
+                    let _ = serve(socket, &key, &counted).await;
                 });
             }
         });
         Ok(Self {
             address,
-            state,
+            requests,
             served,
         })
     }
@@ -111,14 +53,9 @@ impl FakeModel {
         &self.address
     }
 
-    /// The next requests for an answer go wrong in this way, one each, in order.
-    pub fn trouble(&self, troubles: &[Trouble]) {
-        lock(&self.state).troubles.extend(troubles);
-    }
-
     /// The requests for an answer that came.
     pub fn requests(&self) -> u32 {
-        lock(&self.state).requests
+        self.requests.load(Ordering::Relaxed)
     }
 }
 
@@ -128,35 +65,8 @@ impl Drop for FakeModel {
     }
 }
 
-fn lock(state: &Mutex<State>) -> std::sync::MutexGuard<'_, State> {
-    state.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// A new authority and what it signed for [`HOST`].
-fn certificates() -> Result<(TlsAcceptor, String), Box<dyn std::error::Error + Send + Sync>> {
-    let mut authority = CertificateParams::new(Vec::<String>::new())?;
-    authority.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-    let authority_key = KeyPair::generate()?;
-    let pem = authority.self_signed(&authority_key)?.pem();
-    let key = KeyPair::generate()?;
-    let signed = CertificateParams::new(vec![HOST.to_owned()])?
-        .signed_by(&key, &Issuer::new(authority, authority_key))?;
-    let config = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
-        .with_safe_default_protocol_versions()?
-        .with_no_client_auth()
-        .with_single_cert(
-            vec![signed.der().clone()],
-            PrivateKeyDer::Pkcs8(key.serialize_der().into()),
-        )?;
-    Ok((TlsAcceptor::from(Arc::new(config)), pem))
-}
-
 /// One request and its answer. The connection is closed after it.
-async fn serve(
-    mut socket: impl AsyncRead + AsyncWrite + Unpin,
-    key: &str,
-    state: &Mutex<State>,
-) -> io::Result<()> {
+async fn serve(mut socket: TcpStream, key: &str, requests: &AtomicU32) -> io::Result<()> {
     let mut read = Vec::new();
     let (head, body) = loop {
         if let Some(found) = whole(&read) {
@@ -174,24 +84,19 @@ async fn serve(
     let carries_key = header(&head, "x-api-key").or(bearer) == Some(key);
     let answer = match (method, path) {
         (Some("POST"), "/v1/messages" | "/v1/messages/count_tokens") if !carries_key => {
-            error(401, "authentication_error", "")
+            error(401, "authentication_error")
         }
         (Some("POST"), "/v1/messages/count_tokens") => respond(
             200,
             "application/json",
-            "",
             &json!({"input_tokens": 1}).to_string(),
         ),
         (Some("POST"), "/v1/messages") => {
-            let trouble = {
-                let mut state = lock(state);
-                state.requests += 1;
-                state.troubles.pop_front()
-            };
+            requests.fetch_add(1, Ordering::Relaxed);
             let request = serde_json::from_slice(body).unwrap_or_default();
-            answer(&request, trouble)
+            answer(&request)
         }
-        _ => error(404, "not_found_error", ""),
+        _ => error(404, "not_found_error"),
     };
     socket.write_all(answer.as_bytes()).await?;
     socket.shutdown().await
@@ -213,49 +118,36 @@ fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
-fn respond(status: u16, kind: &str, headers: &str, body: &str) -> String {
-    format!(
-        "HTTP/1.1 {status} Fake\r\ncontent-type: {kind}\r\n{headers}connection: close\r\n\r\n{body}"
-    )
+fn respond(status: u16, kind: &str, body: &str) -> String {
+    format!("HTTP/1.1 {status} Fake\r\ncontent-type: {kind}\r\nconnection: close\r\n\r\n{body}")
 }
 
-fn error(status: u16, kind: &str, headers: &str) -> String {
+fn error(status: u16, kind: &str) -> String {
     let error = json!({"type": kind, "message": "made up"});
-    respond_error(status, headers, &error)
-}
-
-fn respond_error(status: u16, headers: &str, error: &Value) -> String {
     let body = json!({"type": "error", "error": error});
-    respond(status, "application/json", headers, &body.to_string())
+    respond(status, "application/json", &body.to_string())
 }
 
 /// A call that the model was told to make: the tool and its arguments.
 type Call = (String, Value);
 
-/// The calls of the lines that came after its own last answer. An answer that was cut off does not
-/// count: its calls were not run. When a call of that answer failed or was not run, only the newest
-/// text with such a line counts, as a model drops what it was told before a stop.
+/// The calls of the lines that came after its own last answer. When a call of that answer failed or was not
+/// run, only the newest text with such a line counts, as a model drops what it was told before a stop.
 fn asked(request: &Value) -> Vec<Call> {
     let mut texts: Vec<Vec<Call>> = Vec::new();
     let mut failed = false;
     for message in request["messages"].as_array().into_iter().flatten() {
         let blocks = message["content"].as_array();
         if message["role"] == "assistant" {
-            if !blocks
-                .into_iter()
-                .flatten()
-                .any(|block| is_cut(&block["id"]))
-            {
-                texts.clear();
-                failed = false;
-            }
+            texts.clear();
+            failed = false;
             continue;
         }
         if let Some(text) = message["content"].as_str() {
             texts.push(calls_of(text));
         }
         for block in blocks.into_iter().flatten() {
-            failed |= block["is_error"] == true && !is_cut(&block["tool_use_id"]);
+            failed |= block["is_error"] == true;
             texts.extend(block["text"].as_str().map(calls_of));
         }
     }
@@ -267,10 +159,6 @@ fn asked(request: &Value) -> Vec<Call> {
     }
 }
 
-fn is_cut(id: &Value) -> bool {
-    id.as_str().is_some_and(|id| id.starts_with(CUT))
-}
-
 fn calls_of(text: &str) -> Vec<Call> {
     text.lines().filter_map(call_of).collect()
 }
@@ -278,53 +166,26 @@ fn calls_of(text: &str) -> Vec<Call> {
 /// A line that is none of the two forms, as one with arguments that are no JSON object, is no call.
 fn call_of(line: &str) -> Option<Call> {
     if let Some(script) = line.strip_prefix("run ") {
-        return Some(run_of(script));
+        return Some(("run".to_owned(), json!({"command": script})));
     }
     let (tool, arguments) = line.strip_prefix("call ")?.split_once(' ')?;
     let arguments: Value = serde_json::from_str(arguments).ok()?;
     arguments.is_object().then(|| (tool.to_owned(), arguments))
 }
 
-fn run_of(script: &str) -> Call {
-    ("run".to_owned(), json!({"command": script}))
-}
-
-fn answer(request: &Value, trouble: Option<Trouble>) -> String {
-    match trouble {
-        Some(Trouble::TooManyRequests) => {
-            return error(429, "rate_limit_error", "retry-after-ms: 20\r\n");
-        }
-        Some(Trouble::ServerError) => return error(500, "api_error", ""),
-        Some(Trouble::Overloaded) => return error(529, "overloaded_error", ""),
-        Some(Trouble::KeyRefused) => return error(401, "authentication_error", ""),
-        Some(Trouble::BalanceEmpty) => return error(402, "billing_error", ""),
-        Some(Trouble::Rejected) => return error(404, "not_found_error", ""),
-        Some(Trouble::SpendLimit) => {
-            let details = json!({"error_code": "enforced_spend_limit_reached"});
-            let error =
-                json!({"type": "rate_limit_error", "message": "made up", "details": details});
-            return respond_error(429, "", &error);
-        }
-        _ => {}
-    }
+fn answer(request: &Value) -> String {
     let turn = request["messages"].as_array().map_or(0, Vec::len);
-    let (calls, id, stop) = match trouble {
-        Some(Trouble::CutOff) => (vec![run_of(CUT_SCRIPT)], CUT, "max_tokens"),
-        _ => {
-            let calls = asked(request);
-            let stop = if calls.is_empty() {
-                "end_turn"
-            } else {
-                "tool_use"
-            };
-            (calls, "call-", stop)
-        }
+    let calls = asked(request);
+    let stop = if calls.is_empty() {
+        "end_turn"
+    } else {
+        "tool_use"
     };
     let mut blocks: Vec<(Value, Value)> = calls
         .iter()
         .enumerate()
         .map(|(at, (tool, arguments))| {
-            let id = format!("{id}{turn}-{at}");
+            let id = format!("call-{turn}-{at}");
             let start = json!({"type": "tool_use", "id": id, "name": tool, "input": {}});
             let input = arguments.to_string();
             (
@@ -350,9 +211,6 @@ fn answer(request: &Value, trouble: Option<Trouble>) -> String {
     }
     events.push(json!({"type": "message_delta", "delta": {"stop_reason": stop}, "usage": usage}));
     events.push(json!({"type": "message_stop"}));
-    if trouble == Some(Trouble::BrokenStream) {
-        events.truncate(3);
-    }
     let body: String = events
         .iter()
         .map(|event| {
@@ -360,5 +218,5 @@ fn answer(request: &Value, trouble: Option<Trouble>) -> String {
             format!("event: {name}\ndata: {event}\n\n")
         })
         .collect();
-    respond(200, "text/event-stream", "", &body)
+    respond(200, "text/event-stream", &body)
 }
