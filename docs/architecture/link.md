@@ -2,7 +2,7 @@
 
 Governs what two sides say to each other when one has devices and the other uses them, over any way and at any size.
 
-Built are the messages, in `contract/proto/adam/link/` and `contract/proto/adam/kind/v1beta2/`, and their types, in `contract/link` for Rust without `std` and in `sdk/go/contract` for Go. The words for checks are not among them yet. `core/decide` has the side of the core ([sizes.md](sizes.md#the-core)), and no program speaks the contract yet. What runs today is the contract of [plugins.md](plugins.md), [devices.md](devices.md) and [core.md](core.md). The pull request that builds a part of this moves the sentences about that part.
+Built are the messages, in `contract/proto/adam/link/` and `contract/proto/adam/kind/v1beta2/`, and their types, in `contract/link` for Rust without `std` and in `sdk/go/contract` for Go. The words for checks are not among them yet. The new versions of the common kinds and their packages are in `contract/kinds` (`adam-kinds`), which `cargo deny` keeps the core from depending on. `core/decide` has the side of the core ([sizes.md](sizes.md#the-core)), and no program speaks the contract yet. What runs today is the contract of [plugins.md](plugins.md), [devices.md](devices.md) and [core.md](core.md). The pull request that builds a part of this moves the sentences about that part.
 
 ## Current decisions
 
