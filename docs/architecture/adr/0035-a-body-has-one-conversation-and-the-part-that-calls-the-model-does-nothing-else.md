@@ -14,13 +14,16 @@ The text brain is one process that does two things. It calls the model with the 
 | Option | Why not |
 |---|---|
 | Several conversations in one body, each with a name | every word of memory, the tools, the rights of an action, cancelling and forgetting would each need the name, and one process would still see them all. A body of its own keeps them apart with what is there already |
+| Several text brains in one body, one for each conversation or helper | it is no longer clear who acts: identity, rights, a halt and the record of use belong to a body |
 | The key and the conversation in one process, as now | each provider is built into the program that keeps the conversation, and a key belongs in the smallest process that can use it |
 | The model behind a contract of its own | an action with pieces carries it, with its stop, its loss and its limits |
 | The part that calls the model keeps the conversation, and gets only what is new | it would have to remember, and the two could disagree on what was said |
 
 ## Decision
 
-1. **A body has one conversation.** No contract names one. The conversation is what the folder of the body holds. A host that has several opens a body on the folder of each, and runs several bodies for what is to go on at the same time.
+1. **A body is one subject that works, and has one conversation.** Parts that serve that subject, such as a fast and a deep model, may be in one body. No contract names a conversation: it is what the folder of the body holds.
+   - A helper that a bot gives work to is a body of its own, in processes of its own, where the bot is: on the same PC or in the same Pod. So is each further conversation of the same bot.
+   - A program outside every AI starts and ends these bodies, within limits and rights that were set before. It reads nothing of their work, and no AI reaches it. Without a host above it a file of settings sets the limits.
 2. **The brain is two parts.** The **brain** only calls the model. The **context part** keeps the conversation, uses the devices, decides what a request holds, and asks again after a failure. Both are parts of the [Link contract](0032-one-contract-of-words-goes-over-every-way-and-replaces-the-plugin-contract.md), and the core knows neither.
 3. **The brain gives devices of the new common kind `adam.garam.sh/model/v1alpha1`**, one for each model, with one action, `answer`. Every request holds the whole conversation and the answer comes back in pieces. The brain asks its provider once for each action and keeps nothing between two.
 4. **The context part knows no provider.** It reads the window and the limits of a model from the values of its device. It keeps the provider's own form of an answer unread and gives it back unchanged, and leaves it out once anything before it in the conversation changed.
