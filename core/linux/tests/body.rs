@@ -3,15 +3,19 @@
 // Says to clippy that the helpers here are test code too.
 #![cfg(test)]
 
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
+use adam_contract::body::v1beta1::input::What;
 use adam_contract::body::v1beta1::{
-    CancelRequest, ConfigureRequest, GetStatusRequest, HaltRequest, Plugin, ReadEventsRequest,
-    ResumeRequest, SayRequest, Spec, Status, event::Data, read_events_response::Message as Read,
+    CancelRequest, ConfigureRequest, GetStatusRequest, HaltRequest, Host, Plugin,
+    ReadEventsRequest, ResumeRequest, SayRequest, Spec, Status, event::Data,
+    read_events_response::Message as Read,
 };
+use adam_contract::core::v1beta1::Trust;
 use adam_contract::text::v1beta2::Heard;
 use adam_core_linux::body::spec::Part;
 use adam_core_linux::body::{self, serve};
@@ -279,6 +283,67 @@ fn say(key: &str, brain: &str) -> SayRequest {
         source: "person".to_owned(),
         heard: Some(Heard::default()),
     }
+}
+
+#[tokio::test]
+async fn body_sock_is_the_users_alone() {
+    let folder = tempfile::tempdir().unwrap();
+    let (core, _client) = Core::start(folder.path()).await;
+
+    let socket = std::fs::metadata(folder.path().join("body.sock")).unwrap();
+
+    assert_eq!(socket.permissions().mode() & 0o777, 0o600);
+    core.end().await;
+}
+
+#[tokio::test]
+async fn a_file_that_is_no_socket_is_left_and_nothing_is_served() {
+    let folder = tempfile::tempdir().unwrap();
+    let run = Run::open(folder.path(), body::kinds).unwrap();
+    let path = folder.path().join("body.sock");
+    std::fs::write(&path, "of somebody").unwrap();
+
+    let serving = serve(&path, run.remote(), run.id());
+    let refused = tokio::time::timeout(Duration::from_secs(10), serving).await;
+
+    assert!(matches!(refused, Ok(Err(_))), "it is served");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "of somebody");
+}
+
+#[tokio::test]
+async fn what_the_host_says_is_trusted_only_from_a_source_that_the_spec_names() {
+    let folder = tempfile::tempdir().unwrap();
+    let (core, mut client) = Core::start(folder.path()).await;
+    let mut configure = spec(&[("llm", "model")], 0);
+    let mut demo = Spec::decode(configure.spec.clone()).unwrap();
+    demo.host = Some(Host {
+        to: "llm".to_owned(),
+        trusted_sources: vec!["person".to_owned()],
+        ..Host::default()
+    });
+    configure.spec = demo.encode_to_vec().into();
+    client.configure(configure).await.unwrap();
+    client.say(say("a", "")).await.unwrap();
+    let web = SayRequest {
+        source: "web".to_owned(),
+        ..say("b", "")
+    };
+    client.say(web).await.unwrap();
+
+    let mut inputs = read(&mut client, 0, &["input"]).await;
+
+    for (source, trust) in [("person", Trust::Trusted), ("web", Trust::Untrusted)] {
+        let (_, data) = next(&mut inputs).await;
+        let Data::Input(taken) = data else {
+            panic!("{data:?}");
+        };
+        let Some(What::Said(said)) = taken.input.unwrap().what else {
+            panic!("not what was said");
+        };
+        assert_eq!((said.source.as_str(), said.trust()), (source, trust));
+    }
+    drop(inputs);
+    core.end().await;
 }
 
 #[tokio::test]
