@@ -127,6 +127,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-kinds"
+version = "0.0.0"
+dependencies = [
+ "prost",
+ "prost-build",
+ "prost-reflect",
+ "prost-types",
+ "protox",
+ "sha2",
+]
+
+[[package]]
 name = "adam-launcher"
 version = "0.0.0"
 dependencies = [
@@ -141,6 +153,17 @@ dependencies = [
  "tempfile",
  "thiserror",
  "zeroize",
+]
+
+[[package]]
+name = "adam-link"
+version = "0.0.0"
+dependencies = [
+ "prost",
+ "prost-build",
+ "prost-reflect",
+ "prost-types",
+ "protox",
 ]
 
 [[package]]

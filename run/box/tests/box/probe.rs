@@ -1,7 +1,7 @@
 //! What a program in a box tries, and prints of it.
 
 use std::ffi::CString;
-use std::io::{self, IoSlice, IoSliceMut};
+use std::io::{self, IoSlice, IoSliceMut, Read as _, Write as _};
 use std::mem::MaybeUninit;
 use std::net::{SocketAddr, TcpStream};
 use std::os::fd::OwnedFd;
@@ -398,6 +398,7 @@ pub(crate) fn probe(args: &[String]) -> i32 {
                 }
             }
         }
+        "connections" => connections(argument(1).parse().unwrap_or_default()),
         "key" => match find_key(argument(1), argument(2).parse().unwrap_or_default()) {
             Ok(worked) => worked.iter().for_each(|way| println!("{way}")),
             Err(error) => println!("{error}"),
@@ -414,4 +415,35 @@ pub(crate) fn probe(args: &[String]) -> i32 {
         _ => return 2,
     }
     0
+}
+
+/// Holds `count` connections to the gateway at once, closes them and makes one more.
+fn connections(count: usize) {
+    let limits = std::fs::read_to_string("/proc/self/limits").unwrap_or_default();
+    for line in limits
+        .lines()
+        .filter(|line| line.starts_with("Max open files"))
+    {
+        let words: Vec<&str> = line.split_whitespace().take(4).collect();
+        println!("{}", words.join(" "));
+    }
+    let answered = || -> std::io::Result<std::net::TcpStream> {
+        let mut connection = std::net::TcpStream::connect(adam_box::PROXY_ADDRESS)?;
+        connection.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
+        connection.write_all(b"x")?;
+        connection.read_exact(&mut [0])?;
+        Ok(connection)
+    };
+    let mut held = Vec::new();
+    for number in 0..count {
+        match answered() {
+            Ok(connection) => held.push(connection),
+            Err(error) => return println!("connection {number}: {error}"),
+        }
+    }
+    drop(held);
+    match answered() {
+        Ok(_) => println!("all {count}, and one after them"),
+        Err(error) => println!("one after them: {error}"),
+    }
 }

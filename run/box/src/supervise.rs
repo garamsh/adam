@@ -42,6 +42,8 @@ const ORDER: RawFd = 3;
 const RECORD: RawFd = 4;
 /// After the fixed ones come the files for the program, the output if any, and the held files.
 const FIRST_FREE: usize = 7;
+/// How long after a connection could not be taken the next one is looked for.
+const ACCEPT_AGAIN: Duration = Duration::from_millis(50);
 
 /// What the launcher tells a supervisor.
 #[derive(Serialize, Deserialize)]
@@ -77,18 +79,19 @@ fn supervised() -> io::Result<()> {
         .read(true)
         .write(true)
         .open("/proc/self/oom_score_adj")?;
-    alone()?;
+    let open_files = alone()?;
     let (order, files) = take_order()?;
     // One thread: see the head of this module.
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
-        .block_on(serve(order, files, score))
+        .block_on(serve(order, files, score, open_files))
 }
 
 /// Keeps the memory and descriptors of a box's first process from the programs of the box, which run
-/// as the same user, and its own limits and signals in order. It fails in any other process.
-fn alone() -> io::Result<()> {
+/// as the same user, and its own limits and signals in order. It fails in any other process. Returns
+/// the limit on open files as it was, which the program gets.
+fn alone() -> io::Result<Rlimit> {
     rustix::process::set_dumpable_behavior(DumpableBehavior::NotDumpable)?;
     if std::process::id() != 1 {
         return Err(io::Error::other("it is not the first process of a box"));
@@ -104,7 +107,15 @@ fn alone() -> io::Result<()> {
     for handled in [Signal::SIGSEGV, Signal::SIGBUS] {
         sys::set_default(handled)?;
     }
-    Ok(())
+    // Each connection to the gateway takes two of this process's files, and how many a box holds is
+    // not to end at the soft limit that it started with.
+    let open_files = rustix::process::getrlimit(Resource::Nofile);
+    let raised = Rlimit {
+        current: open_files.maximum,
+        maximum: open_files.maximum,
+    };
+    rustix::process::setrlimit(Resource::Nofile, raised)?;
+    Ok(open_files)
 }
 
 /// The files of a supervisor, by what they are.
@@ -171,7 +182,7 @@ fn close_from(first: RawFd) -> io::Result<()> {
     Ok(())
 }
 
-async fn serve(order: Order, files: Files, score: File) -> io::Result<()> {
+async fn serve(order: Order, files: Files, score: File, open_files: Rlimit) -> io::Result<()> {
     let record = files.record.as_fd();
     let _alive = hold_alive(record)?;
     stop::watch(Path::new(&format!("/proc/self/fd/{RECORD}")));
@@ -208,13 +219,18 @@ async fn serve(order: Order, files: Files, score: File) -> io::Result<()> {
     }
     stop::at("supervisor-start-mark.after");
     let score = order.limited.then_some(score);
-    run(&order, files, score).await
+    run(&order, files, score, open_files).await
 }
 
-/// Passes each connection of `listener` on to the Unix socket at `path`.
+/// Passes each connection of `listener` on to the Unix socket at `path`, for as long as the box lives.
 async fn forward(listener: TcpListener, path: Arc<str>) {
-    while let Ok((connection, _)) = listener.accept().await {
-        drop(tokio::spawn(join(connection, Arc::clone(&path))));
+    loop {
+        match listener.accept().await {
+            Ok((connection, _)) => drop(tokio::spawn(join(connection, Arc::clone(&path)))),
+            // A want of files or memory passes, and one connection that broke off says nothing of
+            // the next.
+            Err(_) => tokio::time::sleep(ACCEPT_AGAIN).await,
+        }
     }
 }
 
@@ -320,8 +336,14 @@ fn look_up(name: &str, environment: &[String]) -> io::Result<PathBuf> {
         })
 }
 
-/// Starts the program in a session of its own, with `files` as its descriptors from 0 on.
-fn start(order: &Order, path: &Path, files: &[BorrowedFd<'_>]) -> io::Result<Pid> {
+/// Starts the program in a session of its own, with `files` as its descriptors from 0 on and with
+/// `open_files` as its limit on them.
+fn start(
+    order: &Order,
+    path: &Path,
+    files: &[BorrowedFd<'_>],
+    open_files: Rlimit,
+) -> io::Result<Pid> {
     let text = |bytes: &[u8]| CString::new(bytes).map_err(io::Error::other);
     let path = text(path.as_os_str().as_bytes())?;
     let words = |words: &[String]| {
@@ -345,13 +367,14 @@ fn start(order: &Order, path: &Path, files: &[BorrowedFd<'_>]) -> io::Result<Pid
     for number in (0..3).skip(files.len()) {
         actions.add_close(number)?;
     }
-    Ok(posix_spawn(
-        path.as_c_str(),
-        &actions,
-        &own_session()?,
-        &command,
-        &environment,
-    )?)
+    let session = own_session()?;
+    // A program starts with the limits of the one that starts it. The files that are open already
+    // stay open under a lower one.
+    let raised = rustix::process::getrlimit(Resource::Nofile);
+    rustix::process::setrlimit(Resource::Nofile, open_files)?;
+    let started = posix_spawn(path.as_c_str(), &actions, &session, &command, &environment);
+    rustix::process::setrlimit(Resource::Nofile, raised)?;
+    Ok(started?)
 }
 
 /// Starts a program that the kernel ends before this process when their box is out of memory, so that
@@ -406,7 +429,12 @@ fn reap(program: Pid) -> io::Result<Option<End>> {
 }
 
 /// Runs the program to its end, which it writes in the record.
-async fn run(order: &Order, files: Files, score: Option<File>) -> io::Result<()> {
+async fn run(
+    order: &Order,
+    files: Files,
+    score: Option<File>,
+    open_files: Rlimit,
+) -> io::Result<()> {
     let Files {
         record,
         mut life,
@@ -456,7 +484,7 @@ async fn run(order: &Order, files: Files, score: Option<File>) -> io::Result<()>
     if let Some(end) = &end {
         numbers.extend([end.as_fd(), end.as_fd()]);
     }
-    let spawn = || start(order, &path, &numbers);
+    let spawn = || start(order, &path, &numbers, open_files);
     let program = match &score {
         Some(score) => start_first_to_end(score, spawn),
         None => spawn(),

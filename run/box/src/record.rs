@@ -349,16 +349,11 @@ impl Record {
         self.state()
     }
 
-    /// Sends a signal to all processes in the box, and `SIGKILL` to what is left after `kill_after`
+    /// Sends a signal, by its number, to all processes in the box, and `SIGKILL` to what is left after `kill_after`
     /// when that is not zero. The supervisor keeps that time, so it outlives the launcher. A `why` is
     /// on the disk before the signal. The program gets a signal that comes between the mark and its
     /// start as soon as it is there.
-    pub fn signal(
-        &self,
-        signal: Signal,
-        kill_after: Duration,
-        why: &str,
-    ) -> Result<(), RecordError> {
+    pub fn signal(&self, signal: i32, kill_after: Duration, why: &str) -> Result<(), RecordError> {
         if why.len() > MOST_WHY {
             return Err(RecordError::LongReason(why.len()));
         }
@@ -373,7 +368,7 @@ impl Record {
         }
         let send = || -> io::Result<()> {
             let mut line = serde_json::to_vec(&SignalOrder {
-                signal: signal as i32,
+                signal,
                 kill_after_ms: u32::try_from(kill_after.as_millis()).unwrap_or(u32::MAX),
                 why: why.to_owned(),
             })?;

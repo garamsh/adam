@@ -1,0 +1,24 @@
+[package]
+name = "adam-kinds"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+prost = { version = "0.14.6", default-features = false, features = ["derive"] }
+
+[build-dependencies]
+prost = "0.14.6"
+prost-build = "0.14.6"
+prost-types = "0.14.6"
+protox = "0.10.0"
+sha2 = "0.11.3"
+
+[dev-dependencies]
+prost-reflect = "0.16.5"
+protox = "0.10.0"
+sha2 = "0.11.3"

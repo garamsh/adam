@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = [
+    "contract/kinds",
+    "contract/link",
     "contract/rust",
     "core",
     "old/*",

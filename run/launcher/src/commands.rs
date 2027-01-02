@@ -152,6 +152,11 @@ fn names_with(folder: &Path, prefix: &str) -> Result<Vec<String>, DiskError> {
     Ok(names)
 }
 
+/// Whether this is a file that a crash left half written: a key's is a folder.
+fn is_unfinished(name: &str, path: &Path) -> bool {
+    name.starts_with("new-") && fs::symlink_metadata(path).is_ok_and(|found| found.is_file())
+}
+
 /// Removes a file or a folder that may be gone already.
 fn remove(path: &Path) -> Result<(), DiskError> {
     let removed = match fs::symlink_metadata(path) {
@@ -241,16 +246,20 @@ impl Commands {
         }
     }
 
-    /// Every box that is not of a forgotten action.
-    pub fn all(&self) -> Result<Vec<BoxName>, DiskError> {
-        let mut all = Vec::new();
+    /// Every box that is not of a forgotten action, and why what is kept of others cannot be read.
+    /// One that cannot be read hides no other.
+    pub fn all(&self) -> Result<(Vec<BoxName>, Vec<DiskError>), DiskError> {
+        let (mut all, mut unread) = (Vec::new(), Vec::new());
         for key in names_with(&self.at.boxes(), "")? {
             // A folder beside an entry is what is left of forgetting it.
             if is_key(&key) && !self.is_forgotten(&key) {
-                all.extend(self.sendings(&key)?);
+                match self.sendings(&key) {
+                    Ok(sendings) => all.extend(sendings),
+                    Err(error) => unread.push(error),
+                }
             }
         }
-        Ok(all)
+        Ok((all, unread))
     }
 
     fn entry(&self, key: &str) -> Result<Option<Entry>, CommandError> {
@@ -404,7 +413,13 @@ impl Commands {
     /// The first step of deleting all boxes of a conversation: from here on none starts under this
     /// prefix. Returns the boxes that may have processes, for the caller to end.
     pub fn mark_erased(&self, prefix: &str) -> Result<Vec<BoxName>, CommandError> {
-        if prefix.len() != PREFIX || !prefix.ends_with('-') || !is_key_text(prefix) {
+        let conversation = prefix.strip_suffix('-').is_some_and(|id| {
+            id.len() == PREFIX - 1
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        });
+        if !conversation {
             return Err(CommandError::Name(prefix.to_owned(), 0));
         }
         let mark = self.at.boxes().join(format!("{ERASED}{prefix}"));
@@ -452,7 +467,7 @@ impl Commands {
         let mut over = Vec::new();
         for name in names_with(&self.at.boxes(), "")? {
             let path = self.at.boxes().join(&name);
-            if name.starts_with(DROPPED) {
+            if name.starts_with(DROPPED) || is_unfinished(&name, &path) {
                 remove(&path)?;
             } else if name.starts_with(ERASED) {
                 // Once no request of before can still come.
@@ -476,7 +491,11 @@ impl Commands {
             let Ok(Some(entry)) = self.entry(&key) else {
                 continue;
             };
-            if old(UNIX_EPOCH + Duration::from_secs(entry.a)) {
+            // A time that no clock has is one that never gets old.
+            if UNIX_EPOCH
+                .checked_add(Duration::from_secs(entry.a))
+                .is_some_and(old)
+            {
                 match self.drop_action(&key) {
                     Ok(()) | Err(CommandError::Lives(_)) => continue,
                     Err(error) => return Err(error),

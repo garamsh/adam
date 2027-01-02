@@ -254,15 +254,17 @@ impl Gateway {
         let length = fs::metadata(&log).map_or(0, |found| found.len());
         let anew = length > MAX_LOG;
         let began = if anew { 0 } else { length };
-        // Not a pipe, which would break with the end of the launcher.
+        // Not a pipe, which would break with the end of the launcher. It is written at its end
+        // alone, since a sluice that still runs may write in it too.
         let log = OpenOptions::new()
             .create(true)
-            .append(!anew)
-            .write(true)
-            .truncate(anew)
+            .append(true)
             .mode(0o600)
             .open(&log)
             .map_err(io_at("the log of sluice"))?;
+        if anew {
+            log.set_len(0).map_err(io_at("the log of sluice"))?;
+        }
         let mut random = [0_u8; 16];
         rustix::rand::getrandom(&mut random, rustix::rand::GetRandomFlags::empty())
             .map_err(|error| io_at("a random name")(error.into()))?;

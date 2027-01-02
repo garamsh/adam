@@ -103,5 +103,32 @@ fn an_erased_conversation_leaves_nothing_and_takes_no_name() {
         assert!(!at.outputs().join(name.output()).exists());
         assert!(!at.boxes().join(name.key()).exists());
     }
-    assert_eq!(commands.all().expect("listed"), [other]);
+    assert_eq!(commands.all().expect("listed").0, [other]);
+}
+
+#[test]
+fn a_file_that_a_crash_left_hides_no_box_and_goes() {
+    let (_folder, at, commands) = body();
+    let name = settled(&commands, &at, "one", b"");
+    let left = at.boxes().join("new-0123456789abcdef0123456789abcdef");
+    std::fs::write(&left, b"half").expect("a file");
+    std::fs::write(at.boxes().join("odd"), b"").expect("a file");
+
+    let (all, unread) = commands.all().expect("listed");
+    assert_eq!(all, [name]);
+    assert_eq!(unread.len(), 2);
+
+    commands
+        .drop_forgotten(SystemTime::now(), DAY)
+        .expect("looked");
+    assert!(!left.exists());
+}
+
+#[test]
+fn only_the_beginning_of_a_conversation_s_keys_erases() {
+    let (_folder, _at, commands) = body();
+    for prefix in ["", "abcdefghijkl", "abcd-fghijkl-", "abcdefghijk--"] {
+        assert!(commands.mark_erased(prefix).is_err(), "{prefix:?}");
+    }
+    assert!(commands.mark_erased(PREFIX).is_ok());
 }

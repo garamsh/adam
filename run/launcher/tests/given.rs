@@ -144,3 +144,55 @@ fn no_box_writes_where_a_program_outside_every_box_is() {
     std::fs::remove_dir_all(home.body("one")).expect("deleted");
     home.give("two", &[("work", true)]).expect("given");
 }
+
+#[test]
+fn a_body_whose_name_is_not_text_is_given_nothing_and_notes_nothing() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let home = home();
+    let body = home
+        .body("one")
+        .with_file_name(std::ffi::OsStr::from_bytes(b"b\xff"));
+    std::fs::create_dir_all(&body).expect("made");
+    assert!(matches!(
+        home.machine.give(&body, "plugin", "1", Vec::new()),
+        Err(GivenError::Unnamed(_))
+    ));
+    assert!(matches!(
+        home.machine.note_programs(&body, |_| {}),
+        Err(GivenError::Unnamed(_))
+    ));
+}
+
+#[test]
+fn what_another_launcher_noted_counts_also_under_a_name_that_is_not_text() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let home = home();
+    let name = std::ffi::OsStr::from_bytes(b"b\xff");
+    std::fs::create_dir_all(home.root.join("bodies").join(name)).expect("made");
+    // As the launcher in Go writes it.
+    let noted = home.root.join("bodies/machine/programs");
+    std::fs::create_dir_all(&noted).expect("made");
+    let programs = BodyPrograms {
+        core: Some(Program {
+            of: "the core".to_owned(),
+            names: vec![home.root.join("work/core")],
+        }),
+        others: Vec::new(),
+    };
+    let content = serde_json::to_vec(&programs).expect("written out");
+    std::fs::write(noted.join(name), content).expect("written");
+    assert!(matches!(
+        home.give("two", &[("work", true)]),
+        Err(GivenError::HoldsProgram { .. })
+    ));
+}
+
+#[test]
+fn the_wait_for_another_launcher_ends() {
+    let home = home();
+    drop(home.give("one", &[]).expect("given"));
+    let guard = std::fs::File::open(home.root.join("bodies/machine/guard")).expect("the guard");
+    guard.lock().expect("held as another launcher holds it");
+    let refused = home.give("two", &[]).map(drop).expect_err("refused");
+    assert!(refused.to_string().contains("guard"), "{refused}");
+}
