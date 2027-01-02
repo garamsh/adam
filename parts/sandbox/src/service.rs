@@ -22,7 +22,7 @@ use tokio::time::{Instant, sleep, timeout};
 use crate::boxes::{Boxes, Heard};
 use crate::commands::{
     Command, Commands, MAX_OUTPUT, Name, Open, Runner, SHELL, Stopping, locked, look_request,
-    opening, rank, stop_request,
+    not_begun, opening, rank, running, stop_request,
 };
 use crate::files::{Files, MAX_CONTENT, Refused, Root};
 use crate::{Error, Settings, kind};
@@ -185,6 +185,26 @@ async fn signal_all(boxes: &Boxes, commands: &Commands, names: HashSet<Name>, wh
         });
     }
     all.join_all().await;
+}
+
+/// Keeps that an action is to stop. One that was only to be let go is now to be stopped.
+fn ask_to_stop(stop: &mut Option<Stopping>, why: Stopping) {
+    if matches!(stop, None | Some(Stopping::Release)) {
+        *stop = Some(why);
+    }
+}
+
+/// Sends every stop that the launcher has not taken, as one that came while it was away.
+async fn stop_again(boxes: &Boxes, commands: &Commands) {
+    for why in [Stopping::Cancel, Stopping::Halt] {
+        let names: HashSet<Name> = locked(commands)
+            .iter()
+            .filter(|(_, command)| command.stop == Some(why) && !command.told)
+            .filter(|(_, command)| rank(command.state.as_ref()) < 3)
+            .map(|(name, _)| name.clone())
+            .collect();
+        signal_all(boxes, commands, names, why).await;
+    }
 }
 
 /// What was given to this process and has not ended, with why.
@@ -365,10 +385,11 @@ impl Part {
             return Ok(());
         }
         self.reach(State::Ready);
-        let boxes = self.boxes.clone();
+        let (boxes, commands) = (self.boxes.clone(), self.commands.clone());
         // The states come by themselves, with all that was missed.
         self.tasks.spawn(async move {
             known(&boxes).await;
+            stop_again(&boxes, &commands).await;
         });
         Ok(())
     }
@@ -523,7 +544,7 @@ impl Part {
     fn invalid(&mut self, sending: Sending, message: String) {
         let reporter = self.reporter.clone();
         self.tasks.spawn(async move {
-            let _ = reporter.not_started(&sending, Why::Invalid, message).await;
+            let _ = not_begun(&reporter, &sending, Why::Invalid, message).await;
         });
     }
 
@@ -555,22 +576,47 @@ impl Part {
         commands.insert(name, command);
     }
 
-    /// Answers what became of a sending that the core asks about in a new session, or sends the
-    /// output of a command again. This process remembers all it was given, so one that it does not
-    /// know did not come.
+    /// Answers what the core asks about a sending, and sends the output of a command again. The
+    /// core waits for an answer, and hears of all that has not ended that it goes on, begun or
+    /// not: the contract has no other word for that. This process remembers all it was given, so
+    /// one that it does not know did not come.
     fn ask(&mut self, sending: Sending, action: &str, from: u64) {
-        if let Some(command) = locked(&self.commands).get_mut(&Name::of(&sending)) {
-            command.from = Some(from);
-            command.news.notify_one();
-            return;
-        }
-        if !action.is_empty() {
-            // It runs in a task of this part, which tells its end.
-            return;
-        }
+        let name = Name::of(&sending);
+        let commands = self.commands.clone();
+        let detail = match locked(&commands).get_mut(&name) {
+            Some(command) => {
+                command.from = Some(from);
+                command.news.notify_one();
+                match command.state.as_ref() {
+                    // Its end is on the way.
+                    Some(state)
+                        if matches!(state.state, Some(wire::box_state::State::NotStarted(_))) =>
+                    {
+                        return;
+                    }
+                    Some(state) if rank(Some(state)) > 1 => running(state),
+                    _ => Bytes::new(),
+                }
+            }
+            None if self.writing.contains_key(&name) => Bytes::new(),
+            None => {
+                let work = locked(&self.work);
+                let waits = work.waiting.contains_key(&name);
+                if !waits && !work.doing.contains_key(&name) {
+                    drop(work);
+                    // An action that is named ran in a task of this part, which tells its end.
+                    if action.is_empty() {
+                        self.not_started(sending);
+                    }
+                    return;
+                }
+                Bytes::new()
+            }
+        };
         let reporter = self.reporter.clone();
         self.tasks.spawn(async move {
-            let _ = reporter.not_started(&sending, Why::Unspecified, "").await;
+            // A report that cannot be sent means that the core is lost, which ends the part.
+            let _ = reporter.running(&sending, detail).await;
         });
     }
 
@@ -581,12 +627,12 @@ impl Part {
             return self.let_write_go(writing.sending, why);
         }
         if let Some((_, stop)) = locked(&self.work).waiting.get_mut(&name) {
-            stop.get_or_insert(why);
+            ask_to_stop(stop, why);
             return;
         }
         let tracked = match locked(&self.commands).get_mut(&name) {
             Some(command) => {
-                command.stop.get_or_insert(why);
+                ask_to_stop(&mut command.stop, why);
                 command.news.notify_one();
                 true
             }
@@ -622,7 +668,7 @@ impl Part {
     fn halt(&mut self, epoch: u64) {
         let mut names = HashSet::new();
         for (name, command) in locked(&self.commands).iter_mut() {
-            command.stop.get_or_insert(Stopping::Halt);
+            ask_to_stop(&mut command.stop, Stopping::Halt);
             command.news.notify_one();
             if rank(command.state.as_ref()) < 3 {
                 names.insert(name.clone());
@@ -753,9 +799,15 @@ impl Part {
             return;
         };
         let whole = writing.content.len() as u64;
-        let fits = piece.position == whole && whole + piece.data.len() as u64 <= MAX_CONTENT;
+        // What the core has not heard of as applied comes again after it asked.
+        let again = whole.saturating_sub(piece.position);
+        let new = piece
+            .data
+            .get(usize::try_from(again).unwrap_or(usize::MAX)..);
+        let new = new.unwrap_or_default();
+        let fits = piece.position <= whole && whole + new.len() as u64 <= MAX_CONTENT;
         if fits {
-            writing.content.extend_from_slice(&piece.data);
+            writing.content.extend_from_slice(new);
         }
         if !fits || piece.last {
             let Some(mut writing) = self.writing.remove(&name) else {
@@ -800,7 +852,7 @@ impl Part {
     fn not_started(&mut self, sending: Sending) {
         let reporter = self.reporter.clone();
         self.tasks.spawn(async move {
-            let _ = reporter.not_started(&sending, Why::Unspecified, "").await;
+            let _ = not_begun(&reporter, &sending, Why::Unspecified, String::new()).await;
         });
     }
 
@@ -838,7 +890,7 @@ impl Part {
             };
             let _ = match stop {
                 Some(Stopping::Release) => {
-                    reporter.not_started(&sending, Why::Unspecified, "").await
+                    not_begun(&reporter, &sending, Why::Unspecified, String::new()).await
                 }
                 Some(Stopping::Silently) => return,
                 Some(why) => {
@@ -852,7 +904,7 @@ impl Part {
                 // Its time was over before it began.
                 None if Instant::now() > before => {
                     locked(&work).doing.remove(&name);
-                    reporter.not_started(&sending, Why::Unspecified, "").await
+                    not_begun(&reporter, &sending, Why::Unspecified, String::new()).await
                 }
                 None => {
                     let done = tokio::task::spawn_blocking(move || files.act(&key, &act)).await;
@@ -872,7 +924,7 @@ impl Part {
                             reporter.ended(&sending, end).await
                         }
                         Ok(Err(Refused::Invalid(message))) => {
-                            reporter.not_started(&sending, Why::Invalid, message).await
+                            not_begun(&reporter, &sending, Why::Invalid, message).await
                         }
                         Err(error) => {
                             let message = error.to_string();

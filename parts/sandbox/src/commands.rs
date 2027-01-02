@@ -15,6 +15,7 @@ use adam_sdk::key::Key;
 use adam_sdk::kinds::messages::command::{
     Start, StartEnd, StartFailure, StartFailureReason, StartRunning, start_end::How,
 };
+use adam_sdk::session::SessionError;
 use bytes::Bytes;
 use prost::Message as _;
 use tokio::sync::{Notify, oneshot};
@@ -214,8 +215,32 @@ pub(crate) fn look_request(name: &Name) -> wire::sandbox_to_launcher::Request {
     wire::sandbox_to_launcher::Request::LookAtBox(wire::LookAtBox { name: name.wire() })
 }
 
+/// Tells that an action never started, or that it ended when it was said before to go on, as one
+/// that was asked about and had not begun: after that it cannot be said that it never started.
+pub(crate) async fn not_begun(
+    reporter: &Reporter,
+    sending: &Sending,
+    why: Why,
+    text: String,
+) -> Result<(), SessionError> {
+    match reporter.not_started(sending, why, text.clone()).await {
+        Err(SessionError::Misuse(_)) => {
+            let end = match why {
+                Why::Invalid => End::new(Outcome::Failed, Why::Unspecified, text),
+                _ => End::new(
+                    Outcome::Stopped,
+                    Why::Stopped,
+                    "it was let go before it began",
+                ),
+            };
+            reporter.ended(sending, end).await
+        }
+        told => told,
+    }
+}
+
 /// The detail of a `start` that runs.
-fn running(state: &wire::BoxState) -> Bytes {
+pub(crate) fn running(state: &wire::BoxState) -> Bytes {
     let running = StartRunning {
         output_path: state.output_path.clone(),
     };
@@ -455,7 +480,7 @@ impl Runner {
         let _ = match end {
             None => {
                 let reporter = &self.reporter;
-                reporter.not_started(sending, Why::Unspecified, "").await
+                not_begun(reporter, sending, Why::Unspecified, String::new()).await
             }
             Some(end) => self.reporter.ended(sending, end).await,
         };
