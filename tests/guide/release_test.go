@@ -16,14 +16,13 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"golang.org/x/mod/module"
-	"golang.org/x/mod/zip"
 )
 
 const host = "dl.garam.sh"
@@ -67,22 +66,15 @@ func publish(t *testing.T, folder string) string {
 	return fmt.Sprintf("connect-to = %q\ncacert = %q\n", host+":443:"+listener.Addr().String(), trusted)
 }
 
-// source is a proxy of Go modules, as a URL, that has the last commit of the repository as the release.
+// source is a git repository that has the last commit of this one as the release, as a URL.
 func source(t *testing.T) string {
 	t.Helper()
 	root, err := filepath.Abs(repository)
 	require.NoError(t, err)
-	folder := t.TempDir()
-	release := module.Version{Path: "github.com/garamsh/adam", Version: version()}
-	at := filepath.Join(folder, filepath.FromSlash(release.Path), "@v")
-	require.NoError(t, os.MkdirAll(at, 0o700))
-	archive, err := os.Create(filepath.Join(at, release.Version+".zip"))
-	require.NoError(t, err)
-	require.NoError(t, zip.CreateFromVCS(archive, release, root, "HEAD", ""))
-	require.NoError(t, archive.Close())
-	module, err := os.ReadFile(filepath.Join(root, "go.mod"))
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(at, release.Version+".mod"), module, 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(at, release.Version+".info"), fmt.Appendf(nil, `{"Version":%q}`, release.Version), 0o600))
+	folder := filepath.Join(t.TempDir(), "adam.git")
+	for _, arguments := range [][]string{{"clone", "--quiet", "--bare", root, folder}, {"-C", folder, "tag", "--force", version(), "HEAD"}} {
+		output, err := exec.Command("git", arguments...).CombinedOutput()
+		require.NoError(t, err, "%s", output)
+	}
 	return "file://" + folder
 }

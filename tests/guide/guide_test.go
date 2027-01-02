@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -52,7 +53,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func TestGuide_ThePackageRunsABodyAModelAndThePluginOfThePerson(t *testing.T) {
+func TestGuide_ThePackageRunsABodyAModelAndThePartOfThePerson(t *testing.T) {
 	limit(t, true)
 	p := newPerson(t)
 	run, plugin := stepsOf(t, "run.md"), stepsOf(t, "plugin.md")
@@ -65,9 +66,9 @@ func TestGuide_ThePackageRunsABodyAModelAndThePluginOfThePerson(t *testing.T) {
 	assert.Equal(t, os.FileMode(0o600), p.info("~/try-adam/model.key").Mode().Perm())
 
 	p.follow(plugin)
-	assert.Regexp(t, `^[1-6]\n$`, p.read("~/work/dice/rolls.txt"))
-	p.giveTheDiceToTheModel()
-	assert.Regexp(t, `^[1-6]\n[1-6]\n$`, p.read("~/work/dice/rolls.txt"))
+	// The lamp writes in the folder of its box. The line of an action goes once the core has its end, so
+	// only the mark of its unit stays; `adam events` showed that it glowed.
+	assert.Contains(t, p.read("~/work/lamp/memory"), "mark ")
 
 	remove := p.says("run.md", "sudo apt-get remove adam")
 	p.here().does(remove + " --yes")
@@ -160,15 +161,18 @@ func newPerson(t *testing.T) *person {
 	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(home)) })
 	p := &person{t: t, home: home}
 	p.write("~/.curlrc", publish(t, home), 0o600)
-	p.environment = []string{"HOME=" + home, "TERM=dumb", "LANG=C.UTF-8", "GOPROXY=" + source(t) + ",https://proxy.golang.org", "GONOSUMDB=github.com/garamsh/adam"}
+	// git takes the release's source from here. cargo and rustup keep what they loaded already.
+	p.environment = []string{"HOME=" + home, "TERM=dumb", "LANG=C.UTF-8", "GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=url." + source(t) + ".insteadOf", "GIT_CONFIG_VALUE_0=https://github.com/garamsh/adam"}
+	for name, folder := range map[string]string{"CARGO_HOME": ".cargo", "RUSTUP_HOME": ".rustup"} {
+		value := os.Getenv(name)
+		if value == "" {
+			value = filepath.Join(os.Getenv("HOME"), folder)
+		}
+		p.environment = append(p.environment, name+"="+value)
+	}
 	for _, name := range []string{"PATH", "USER", "LOGNAME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"} {
 		p.environment = append(p.environment, name+"="+os.Getenv(name))
-	}
-	// What was loaded already is not loaded again.
-	for _, name := range []string{"GOMODCACHE", "GOCACHE"} {
-		value, err := exec.Command("go", "env", name).Output()
-		require.NoError(t, err)
-		p.environment = append(p.environment, name+"="+strings.TrimSpace(string(value)))
 	}
 	return p
 }
@@ -255,20 +259,23 @@ func (p *person) follow(steps []step) {
 	}
 }
 
-// bodies are what the bodies of the guides have, as `adam status` says it, by the file of the spec.
+// bodies are what the bodies of the guides have, as `adam events` says it, by the file of the spec.
 var bodies = map[string]struct {
 	name string
 	has  []string
 	// ends is the last thing that the guide has the person see in the events.
 	ends string
 }{
-	"first-bot.yaml": {"first", []string{"plugin brain: running", "unit desk: registered"}, "exit 0: hello.txt"},
-	"one-bot.yaml":   {"demo", []string{"plugin llm: running", "unit desk: registered"}, "done"},
-	"bot.yaml":       {"dice", []string{"plugin brain: running", "unit dice: registered"}, "answer: "},
+	"first-bot.yaml": {"first", []string{"unit desk/desk is there", "unit user is there"}, "said: exit 0: hello.txt"},
+	"one-bot.yaml":   {"demo", []string{"unit desk/desk is there", "unit user is there"}, "done"},
+	"lamp-bot.yaml":  {"hall", []string{"unit lamp/hall is there", "unit user is there"}, "said: glow: done"},
 }
 
-// start starts a body and waits as long as its plugins take, which is less than a person takes to go to
-// another terminal and type.
+// settle is what a person takes to go to another terminal and type.
+const settle = 5 * time.Second
+
+// start starts a body and waits until its units were there. A body that is started again does not tell of
+// them anew, so the wait of a person is waited too.
 func (p *person) start(line string) {
 	p.t.Helper()
 	require.Empty(p.t, p.running, "the guide starts a body in the terminal of another")
@@ -281,11 +288,14 @@ func (p *person) start(line string) {
 	p.here().typed(line)
 	p.here().shows("runs with revision")
 	p.running = body.name
-	p.other().wait("the plugins of "+body.name, func() bool {
-		p.other().typed("adam status " + body.name)
-		p.other().ended("adam status")
-		return !slices.ContainsFunc(body.has, func(has string) bool { return !strings.Contains(p.other().since(), has) })
-	})
+	events := "adam events " + body.name + " --after 0"
+	p.other().typed(events)
+	for _, has := range body.has {
+		p.other().shows(has)
+	}
+	p.other().press("\x03")
+	p.other().ended(events)
+	time.Sleep(settle)
 }
 
 // watch looks at the events until they end as the guide says, and leaves them with Ctrl-C.
@@ -334,13 +344,12 @@ func (p *person) changeToOwnModel() {
 	p.write("~/try-adam/model.key", madeUpKey+"\n", 0o600)
 	address := reach.Open(p.t, p.fakeModel())
 	p.changeSpec("~/try-adam/one-bot.yaml", func(spec map[string]any) {
-		plugins, routes := spec["plugins"].([]any), spec["routes"].([]any)
-		spec["plugins"] = slices.DeleteFunc(plugins, func(plugin any) bool { return plugin.(map[string]any)["name"] == "web" })
-		spec["routes"] = slices.DeleteFunc(routes, func(route any) bool { return route.(map[string]any)["connection"] == "web" })
-		for _, plugin := range spec["plugins"].([]any) {
+		plugins := slices.DeleteFunc(spec["plugins"].([]any), func(plugin any) bool { return plugin.(map[string]any)["name"] == "web" })
+		spec["plugins"] = plugins
+		for _, plugin := range plugins {
 			if llm := plugin.(map[string]any); llm["name"] == "llm" {
 				llm["box"] = map[string]any{"hosts": []any{address}, "private_hosts": []any{address}}
-				llm["settings"] = map[string]any{"base_url": "https://" + address}
+				llm["settings"].(map[string]any)["base_url"] = "https://" + address
 			}
 		}
 	})
@@ -356,11 +365,13 @@ func (p *person) changeSpec(path string, change func(spec map[string]any)) {
 	p.write(path, string(content), 0o600)
 }
 
-// fakeModel starts the fake of the archive that the guide has the person download.
+// fakeModel starts the fake model that `make test-guide` built.
 func (p *person) fakeModel() http.Handler {
 	p.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	command := exec.CommandContext(ctx, p.at("~/try-adam/conformance/adam-conformance"), "fake", "model", "--model-key", madeUpKey)
+	program := os.Getenv("ADAM_GUIDE_FAKE_MODEL")
+	require.NotEmpty(p.t, program, "set ADAM_GUIDE_FAKE_MODEL, as `make test-guide` does")
+	command := exec.CommandContext(ctx, program, "fake", "model", "--model-key", madeUpKey)
 	output, err := command.StdoutPipe()
 	require.NoError(p.t, err)
 	require.NoError(p.t, command.Start())
@@ -371,26 +382,4 @@ func (p *person) fakeModel() http.Handler {
 	address, err := bufio.NewReader(output).ReadString('\n')
 	require.NoError(p.t, err)
 	return httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: strings.TrimSpace(address)})
-}
-
-// giveTheDiceToTheModel does what the guide of the plugin says at the end of "Attach it": the same entry and
-// the same route in the spec of the agent with a model, which then rolls.
-func (p *person) giveTheDiceToTheModel() {
-	p.t.Helper()
-	dice := map[string]any{}
-	require.NoError(p.t, yaml.Unmarshal([]byte(p.read("~/try-adam/dice/bot.yaml")), &dice))
-	p.changeSpec("~/try-adam/one-bot.yaml", func(spec map[string]any) {
-		for _, plugin := range dice["plugins"].([]any) {
-			if entry := plugin.(map[string]any); entry["name"] == "dice" {
-				entry["program"] = map[string]any{"path": "./dice/dice"}
-				spec["plugins"] = append(spec["plugins"].([]any), entry)
-			}
-		}
-		spec["routes"] = append(spec["routes"].([]any), map[string]any{"connection": "dice", "brain": "llm"})
-	})
-	p.here().does("cd " + tried)
-	p.start("adam run one-bot.yaml --key model=model.key")
-	p.other().does(`adam say demo 'call dice__roll {"sides":6}'`)
-	p.watch("adam events demo")
-	p.end("demo")
 }

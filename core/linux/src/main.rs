@@ -1,4 +1,4 @@
-//! The core program: `adam-core-linux <body folder> [--parent-fd <number>]`. It keeps the body's store in the
+//! The core program: `adam-core-linux [--dir] <body folder> [--parent-fd <number>]`. It keeps the body's store in the
 //! folder, serves the body's contract on `body.sock` there, and starts the parts through the launcher that listens
 //! on `launcher.sock` there. It ends its parts and then itself on `SIGTERM`, on `SIGINT`, and when the other end of
 //! the pipe at `--parent-fd` closes.
@@ -19,7 +19,7 @@ use adam_core_linux::parts;
 use adam_core_linux::way::Run;
 use tokio::runtime::Builder;
 
-const USAGE: &str = "usage: adam-core-linux <body folder> [--parent-fd <number>]";
+const USAGE: &str = "usage: adam-core-linux [--dir] <body folder> [--parent-fd <number>]";
 
 fn main() -> ExitCode {
     let Some((folder, parent)) = arguments(std::env::args_os().skip(1)) else {
@@ -40,12 +40,15 @@ fn main() -> ExitCode {
     }
 }
 
-/// The folder of the body, and the number of the parent's pipe.
+/// The folder of the body, which a Pod of v0.1 names with `--dir`, and the number of the parent's
+/// pipe.
 fn arguments(mut given: impl Iterator<Item = OsString>) -> Option<(PathBuf, Option<RawFd>)> {
     let (mut folder, mut parent) = (None, None);
     while let Some(one) = given.next() {
         if one == "--parent-fd" {
             parent = Some(given.next()?.to_str()?.parse().ok()?);
+        } else if one == "--dir" && folder.is_none() {
+            folder = Some(PathBuf::from(given.next()?));
         } else if folder.is_none() && !one.as_encoded_bytes().starts_with(b"-") {
             folder = Some(PathBuf::from(one));
         } else {
@@ -105,4 +108,26 @@ fn run(folder: &Path, parent: Option<File>) -> Result<(), String> {
     // The parts are ended when the loop is gone.
     parts.join().map_err(|_| "the parts were not ended")?;
     ran
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_body_folder_comes_alone_or_after_dir_and_once() {
+        let read = |given: &[&str]| arguments(given.iter().map(OsString::from));
+        let body = Some((PathBuf::from("/b"), None));
+        assert_eq!(read(&["/b"]), body);
+        assert_eq!(read(&["--dir", "/b"]), body);
+        let tied = Some((PathBuf::from("/b"), Some(3)));
+        assert_eq!(read(&["--dir", "/b", "--parent-fd", "3"]), tied);
+        for wrong in [
+            &["--dir"][..],
+            &["/b", "--dir", "/c"],
+            &["--dir", "/b", "/c"],
+        ] {
+            assert_eq!(read(wrong), None, "{wrong:?}");
+        }
+    }
 }

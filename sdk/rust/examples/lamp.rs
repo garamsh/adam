@@ -232,6 +232,8 @@ async fn main() -> Result<(), Failed> {
                 memory.actions.retain(|key, _| !keys.contains(key));
                 memory.write()?;
             }
+            // The core says why, such as a kind that it does not know.
+            Event::Refused { reason, .. } => return Err(reason.into()),
             _ => {}
         }
     }

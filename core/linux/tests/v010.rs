@@ -87,6 +87,13 @@ async fn the_client_of_v0_1_0_talks_to_the_core() {
     let status = client.get_status(GetStatusRequest {}).await.unwrap();
     let status = status.into_inner().status.unwrap();
     assert_eq!((status.revision, status.idle), (1, false));
+    // Nothing of the part has come.
+    let plugins = status.plugins.iter();
+    let plugins: Vec<_> = plugins
+        .map(|one| (one.plugin.as_str(), one.running, one.starts))
+        .collect();
+    assert_eq!(plugins, [("llm", false, 0)]);
+    assert!(status.units.is_empty(), "{:?}", status.units);
 
     drop(events);
     server.abort();
