@@ -2,7 +2,7 @@
 
 Governs the three sizes of machine that Adam runs on, what differs between them, and the limits that CI holds.
 
-Built are the size of a PC and a server as [plugins.md](plugins.md) describes it, and `core/decide` without `under`, pieces, checks and approvals. No program runs `core/decide` yet: what `core/linux` does today it still decides itself.
+Built are the size of a PC and a server as [plugins.md](plugins.md) describes it, and `core/decide` without `under`, pieces, checks and approvals. No program runs `core/decide` yet, and `core/linux` is not there yet. The core of v0.1.0 is in `old/core` until the new one takes its place.
 
 ## Current decisions
 
