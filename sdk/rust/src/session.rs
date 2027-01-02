@@ -43,6 +43,9 @@ const QUEUE: usize = 256;
 /// Why a session ended.
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
+    /// The part asked for what cannot be said.
+    #[error("not possible: {0}")]
+    Misuse(&'static str),
     /// A socket or a frame failed.
     #[error(transparent)]
     Channel(#[from] ChannelError),

@@ -1,5 +1,8 @@
-//! A brain as a part writes it: it takes up its state, hears what happened, sends actions and
-//! writes down what it remembers. [`Brain::next`] is called in the loop that does the part's work.
+//! What a part that uses devices says and hears: a brain takes up its state, hears what happened,
+//! sends actions and writes down what it remembers. [`Brain::next`] is called in the loop that does
+//! the part's work.
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use adam_contract::core::v1beta1 as core_wire;
 use adam_contract::plugin::v1beta1 as wire;
@@ -12,34 +15,68 @@ use bytes::Bytes;
 use prost::Message;
 
 use crate::connection::{self, Program, key};
-use crate::device::{Device, Observation};
-use crate::end::{End, Never, Started};
-use crate::key::Key;
+use crate::device::{Device, Kind, Observation, Seen, State, Use};
+use crate::end::{End, Read, Why};
+use crate::key::{Key, Keys};
 use crate::link::Link;
-use crate::session::{self, Clock, Outbox, Session, SessionError};
+use crate::moment::Moment;
+use crate::session::{self, Outbox, Session, SessionError};
 
 /// Most bytes of one part of a state.
 const STATE_PART: usize = 8 << 20;
+/// How long an action may wait before it starts, where the brain does not say.
+const VALID_FOR: Duration = Duration::from_secs(10);
 
 /// An action that a brain asks for.
 #[derive(Clone, Debug)]
 pub struct Request {
-    /// Its key. The same action is asked for again under the same key.
-    pub key: Key,
-    /// The device's number.
-    pub device_number: u64,
-    /// The device's name.
-    pub device: String,
-    /// The device's present epoch.
-    pub epoch: u64,
+    key: Key,
+    device_number: u64,
+    device: String,
+    epoch: u64,
+    action: String,
+    arguments: Bytes,
+    seen: Option<Seen>,
+    valid_for: Duration,
+}
+
+impl Request {
+    /// Asks the action `action` of a device under a name. The same action is asked for again under
+    /// the same name. `arguments` are the kind's message for it, serialized; a brain that may ask
+    /// again keeps these bytes. The action holds for the device as it was handed in: after a halt
+    /// or a release of it the action is not started, so `device` is the one the brain decided on.
+    /// It may wait ten seconds before it starts.
+    pub fn new(
+        key: Key,
+        device: &Device,
+        action: impl Into<String>,
+        arguments: impl Into<Bytes>,
+    ) -> Self {
+        Self {
+            key,
+            device_number: device.number.into(),
+            device: device.name.clone(),
+            epoch: device.epoch,
+            action: action.into(),
+            arguments: arguments.into(),
+            seen: None,
+            valid_for: VALID_FOR,
+        }
+    }
+
+    /// What it was decided from.
+    #[must_use]
+    pub fn seen(mut self, seen: Seen) -> Self {
+        self.seen = Some(seen);
+        self
+    }
+
     /// How long it may wait before it starts.
-    pub valid_for_ms: u32,
-    /// The action type.
-    pub action: String,
-    /// The kind's message for it, serialized. A brain that may ask again keeps these bytes.
-    pub arguments: Bytes,
-    /// The sequence number of the event it was decided from. 0: none.
-    pub observation: u64,
+    #[must_use]
+    pub fn valid_for(mut self, time: Duration) -> Self {
+        self.valid_for = time;
+        self
+    }
 }
 
 /// A write to the state.
@@ -64,39 +101,20 @@ pub enum NotStored {
     Other,
 }
 
-/// Why the core did not take an action. It is not open and has no end, and the same key may be sent
-/// again.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[expect(
-    missing_docs,
-    reason = "each is the contract's refusal of the same name"
-)]
-pub enum Refusal {
-    Invalid,
-    Gone,
-    OldEpoch,
-    NotHeld,
-    NoSuchType,
-    Halted,
-    Away,
-    TooManyOpen,
-    DiskFull,
-    KeyUsed,
-    Denied,
-    Other,
-}
-
 /// What is heard of an action.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum News {
     /// It is on its way.
-    Accepted,
-    /// The core did not take it.
-    Refused {
-        /// Why.
-        refusal: Refusal,
-        /// In one sentence.
-        reason: String,
+    Sent,
+    /// It did not start, and this sending never will. Only after this may the same be asked for
+    /// again without a risk of doing it twice. Of an action type that is safe to repeat the core
+    /// may say this of one that ran.
+    NotStarted {
+        /// Why. [`Why::Unspecified`] where the present contract says none.
+        why: Why,
+        /// In one sentence, or empty.
+        text: String,
     },
     /// It runs. `detail` is the kind's message for that.
     Running {
@@ -105,9 +123,6 @@ pub enum News {
     },
     /// Not known yet; more follows.
     NotKnownYet,
-    /// It never left the core, or the connection said so; it may be sent. Of an action type that
-    /// is safe to repeat this may be said of one that ran.
-    NotStarted,
     /// A piece of its output. Pieces may be missing when the brain is slow.
     Output {
         /// The kind's name for the stream.
@@ -119,19 +134,23 @@ pub enum News {
         /// The kind's message, serialized.
         data: Bytes,
     },
-    /// It ended. Sent again after a new start until the key is settled.
+    /// It had started, or nobody can tell, and this is its end. Heard again after a new start until
+    /// the name is settled.
     Ended(End),
 }
 
 impl News {
-    /// The first question about an action: did it start? `None` where this news does not say.
-    pub fn started(&self) -> Option<Started> {
-        match self {
-            Self::Refused { .. } => Some(Started::Never(Never::Refused)),
-            Self::NotStarted => Some(Started::Never(Never::NotSent)),
-            Self::Running { .. } | Self::Output { .. } => Some(Started::Yes),
-            Self::Ended(end) => Some(end.started()),
-            Self::Accepted | Self::NotKnownYet => None,
+    fn of(end: core_wire::End) -> Self {
+        match End::read(end) {
+            Read::NotStarted { why, text } => Self::NotStarted { why, text },
+            Read::Ended(end) => Self::Ended(end),
+        }
+    }
+
+    fn not_started() -> Self {
+        Self::NotStarted {
+            why: Why::Unspecified,
+            text: String::new(),
         }
     }
 }
@@ -141,8 +160,8 @@ impl News {
 pub struct Input {
     /// One more with each input of this brain.
     pub number: u64,
-    /// When it was accepted.
-    pub at_ns: i64,
+    /// When it was accepted, by the clock of the wall; `None` when the machine did not know it.
+    pub at: Option<SystemTime>,
     /// What it is.
     pub what: Inputted,
 }
@@ -233,10 +252,10 @@ pub struct ModelUse {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Told {
-    /// The first word: how the brain's keys begin and the number its next record has.
+    /// The first word: how the brain names its actions and the number its next record has.
     Start {
-        /// Every key of the brain begins with it.
-        key_prefix: String,
+        /// Makes the names of its actions.
+        keys: Keys,
         /// The number of the next record.
         next_record: u64,
     },
@@ -256,12 +275,8 @@ pub enum Told {
     },
     /// All that was kept has been sent; now the brain takes up its open calls.
     CaughtUp,
-    /// While halted, nothing is sent.
-    BodyState {
-        /// Whether the body is halted.
-        halted: bool,
-    },
-    /// All devices there are for the brain. The list before no longer holds.
+    /// All devices there are for the brain. The list before no longer holds. While the body is
+    /// halted each is [`State::Halted`] and nothing is sent.
     Devices(Vec<Device>),
     /// An event of a device.
     Observed(Observation),
@@ -301,17 +316,13 @@ pub enum Told {
         /// In one sentence.
         reason: String,
     },
-    /// The body is halted; answered by [`Brain::halt_done`].
-    Halt {
-        /// The new epoch.
-        epoch: u64,
-    },
-    /// Devices were taken from the brain; answered by [`Brain::halt_done`] too.
+    /// The body is halted. Nothing decided before is sent after the next [`Brain::next`].
+    Halt,
+    /// Devices were taken from the brain. Nothing decided before for them is sent after the next
+    /// [`Brain::next`].
     Release {
         /// Their numbers.
-        device_numbers: Vec<u64>,
-        /// The new epoch.
-        epoch: u64,
+        devices: Vec<u32>,
         /// Another brain has them now.
         handed_over: bool,
     },
@@ -324,50 +335,72 @@ pub struct Brain {
     outbox: Outbox,
     /// The parts of a snapshot or a record that have come; nothing else comes in between.
     part: Vec<u8>,
+    /// The devices as the core last listed them, and whether the body is halted.
+    devices: Vec<Device>,
+    halted: bool,
+    /// The epoch of a halt or a release that the brain has heard and the core has not been told.
+    stopping: Option<u64>,
 }
 
 impl Brain {
-    /// Says hello and waits for the welcome.
+    /// Says hello and waits for the welcome. `uses` are the kinds the part reads or acts on.
     ///
     /// # Errors
     ///
     /// When the core does not take the part.
-    pub async fn open(link: Link, program: Program) -> Result<Self, SessionError> {
-        let session = connection::join(link, program, wire::Role::Brain).await?;
+    pub async fn open(link: Link, program: Program, uses: Vec<Use>) -> Result<Self, SessionError> {
+        let mut kinds: Vec<Kind> = Vec::with_capacity(uses.len());
+        for used in uses {
+            if kinds.iter().all(|kind| kind.name() != used.kind.name()) {
+                kinds.push(used.kind);
+            }
+        }
+        let session = connection::join(link, program, wire::Role::Brain, &kinds).await?;
         let outbox = session.outbox();
         Ok(Self {
             session,
             outbox,
             part: Vec::new(),
+            devices: Vec::new(),
+            halted: false,
+            stopping: None,
         })
     }
 
-    /// The body's clock.
-    pub fn clock(&self) -> Clock {
-        self.session.clock()
+    /// The present moment on the body's clock.
+    pub fn now(&self) -> Moment {
+        Moment::of(self.session.clock().now_ns())
     }
 
-    /// The next thing the core says, a halt before all else. A call that is dropped before it ends
-    /// loses nothing.
+    /// The next thing the core says, a halt before all else. A call after a [`Told::Halt`] or a
+    /// [`Told::Release`] first tells the core that nothing from before it is sent any more. A call
+    /// that is dropped before it ends loses nothing.
     ///
     /// # Errors
     ///
     /// When the core is lost or broke the contract.
     pub async fn next(&mut self) -> Result<Told, SessionError> {
+        self.answer_stop().await?;
         loop {
             let told = match self.session.next().await? {
-                session::Event::Halt { epoch } => Some(Told::Halt { epoch }),
+                session::Event::Halt { epoch } => {
+                    self.stopping = Some(epoch);
+                    Some(Told::Halt)
+                }
                 session::Event::Release {
                     device_numbers,
                     epoch,
                     handed_over,
-                } => Some(Told::Release {
-                    device_numbers,
-                    epoch,
-                    handed_over,
-                }),
+                } => {
+                    self.stopping = Some(epoch);
+                    let numbers = device_numbers.into_iter();
+                    Some(Told::Release {
+                        devices: numbers.filter_map(|n| n.try_into().ok()).collect(),
+                        handed_over,
+                    })
+                }
                 session::Event::Lent(event, lent) => {
-                    Some(Told::Observed(Observation::from_wire(event, Some(lent))))
+                    Some(Told::Observed(observed(event, Some(lent))?))
                 }
                 session::Event::Message(said) => self.hear(said)?,
                 session::Event::Act(_) | session::Event::Piece(_) | session::Event::Cut(_) => {
@@ -378,6 +411,24 @@ impl Brain {
                 return Ok(told);
             }
         }
+    }
+
+    async fn answer_stop(&mut self) -> Result<(), SessionError> {
+        if let Some(epoch) = self.stopping {
+            self.session.halt_done(epoch).await?;
+            self.stopping = None;
+        }
+        Ok(())
+    }
+
+    fn listed(&self) -> Told {
+        let mut devices = self.devices.clone();
+        if self.halted {
+            for device in &mut devices {
+                device.state = State::Halted;
+            }
+        }
+        Told::Devices(devices)
     }
 
     /// Takes in one part, and gives the whole with the last one.
@@ -397,7 +448,7 @@ impl Brain {
         };
         Ok(Some(match said {
             Said::BrainStart(start) => Told::Start {
-                key_prefix: start.key_prefix,
+                keys: Keys::of(&start.key_prefix),
                 next_record: start.next_record,
             },
             Said::StateSnapshot(snapshot) => {
@@ -411,36 +462,44 @@ impl Brain {
                 return Ok(whole.map(|data| Told::Record { number, data }));
             }
             Said::CaughtUp(_) => Told::CaughtUp,
-            Said::BodyState(body) => Told::BodyState {
-                halted: body.halted,
-            },
-            Said::DeviceList(list) => {
-                Told::Devices(list.devices.into_iter().map(Device::from_wire).collect())
+            Said::BodyState(body) => {
+                let changed = self.halted != body.halted;
+                self.halted = body.halted;
+                if !changed || self.devices.is_empty() {
+                    return Ok(None);
+                }
+                self.listed()
             }
-            Said::StreamEvent(event) => Told::Observed(Observation::from_wire(event, None)),
+            Said::DeviceList(list) => {
+                let devices = list.devices.into_iter().map(Device::from_wire);
+                let devices = devices.collect::<Option<_>>();
+                self.devices = devices.ok_or(SessionError::Broken("a device number too large"))?;
+                self.listed()
+            }
+            Said::StreamEvent(event) => Told::Observed(observed(event, None)?),
             Said::Input(input) => match inputted(input)? {
                 Some(input) => Told::Input(input),
                 None => return Ok(None),
             },
             Said::ActionAccepted(accepted) => {
-                return action(&accepted.repeat_key, News::Accepted);
+                return action(&accepted.repeat_key, News::Sent);
             }
             Said::ActionRefused(refused) => {
-                let news = News::Refused {
-                    refusal: refusal(refused.refusal()),
-                    reason: refused.reason,
+                let news = News::NotStarted {
+                    why: refusal(refused.refusal()),
+                    text: refused.reason,
                 };
                 return action(&refused.repeat_key, news);
             }
             Said::ActionState(state) => {
                 use action_state::State;
                 let news = match state.state {
-                    Some(State::Ended(end)) => News::Ended(End::from_wire(end)),
+                    Some(State::Ended(end)) => News::of(end),
                     Some(State::Running(running)) => News::Running {
                         detail: running.detail,
                     },
                     Some(State::NotKnownYet(_)) => News::NotKnownYet,
-                    Some(State::NotStarted(_)) => News::NotStarted,
+                    Some(State::NotStarted(_)) => News::not_started(),
                     None => return Ok(None),
                 };
                 return action(&state.repeat_key, news);
@@ -456,7 +515,7 @@ impl Brain {
                 return action(&output.repeat_key, news);
             }
             Said::ActionEnd(end) => {
-                let news = News::Ended(End::from_wire(end.end.unwrap_or_default()));
+                let news = News::of(end.end.unwrap_or_default());
                 return action(&end.repeat_key, news);
             }
             Said::StateStored(stored) => {
@@ -513,14 +572,16 @@ impl Brain {
             device: request.device,
             r#type: request.action,
             arguments: request.arguments,
-            observation: request.observation,
+            observation: request.seen.map_or(0, Seen::sequence),
         };
+        let valid_for_ms = u32::try_from(request.valid_for.as_millis())
+            .map_err(|_| SessionError::Misuse("a time to wait too long to say"))?;
         self.say(plugin_to_core::Message::SendAction(wire::SendAction {
             content: content.encode_to_vec().into(),
             run_id: self.session.welcome().run_id.clone(),
             device_number: request.device_number,
             epoch: request.epoch,
-            valid_for_ms: request.valid_for_ms,
+            valid_for_ms,
             repeat_key: request.key.to_string(),
         }))
         .await
@@ -694,36 +755,36 @@ impl Brain {
             .await
     }
 
-    /// The brain sends nothing more from before the halt or the release.
-    ///
-    /// # Errors
-    ///
-    /// When the core is lost.
-    pub async fn halt_done(&mut self, epoch: u64) -> Result<(), SessionError> {
-        self.session.halt_done(epoch).await
-    }
-
     /// Sends what waits, for at most a second, and closes the link.
-    pub async fn close(self) {
+    pub async fn close(mut self) {
+        // An error says that the core is gone, and so that nobody waits for the answer.
+        let _ = self.answer_stop().await;
         self.session.close().await;
     }
 }
 
-fn refusal(wire: wire::Refusal) -> Refusal {
+fn observed(
+    event: core_wire::StreamEvent,
+    lent: Option<crate::pool::Lent>,
+) -> Result<Observation, SessionError> {
+    Observation::from_wire(event, lent).ok_or(SessionError::Broken("a device number too large"))
+}
+
+fn refusal(wire: wire::Refusal) -> Why {
     use wire::Refusal as W;
     match wire {
-        W::Invalid => Refusal::Invalid,
-        W::Gone => Refusal::Gone,
-        W::OldEpoch => Refusal::OldEpoch,
-        W::NotHeld => Refusal::NotHeld,
-        W::NoSuchType => Refusal::NoSuchType,
-        W::Halted => Refusal::Halted,
-        W::Away => Refusal::Away,
-        W::TooManyOpen => Refusal::TooManyOpen,
-        W::DiskFull => Refusal::DiskFull,
-        W::KeyUsed => Refusal::KeyUsed,
-        W::Denied => Refusal::Denied,
-        W::Unspecified => Refusal::Other,
+        W::Invalid => Why::Invalid,
+        W::Gone => Why::NoDevice,
+        W::OldEpoch => Why::OldEpoch,
+        W::NotHeld => Why::NotHeld,
+        W::NoSuchType => Why::NoType,
+        W::Halted => Why::Halted,
+        W::Away => Why::Away,
+        W::TooManyOpen => Why::Busy,
+        W::DiskFull => Why::NoRoom,
+        W::KeyUsed => Why::KeyUsed,
+        W::Denied => Why::Denied,
+        W::Unspecified => Why::Unspecified,
     }
 }
 
@@ -756,11 +817,11 @@ fn inputted(input: wire::Input) -> Result<Option<Input>, SessionError> {
         },
         input::What::LateAnswer(late) => {
             let news = match late.answer {
-                Some(late_answer::Answer::Ended(end)) => News::Ended(End::from_wire(end)),
+                Some(late_answer::Answer::Ended(end)) => News::of(end),
                 Some(late_answer::Answer::Running(running)) => News::Running {
                     detail: running.detail,
                 },
-                Some(late_answer::Answer::NotStarted(_)) => News::NotStarted,
+                Some(late_answer::Answer::NotStarted(_)) => News::not_started(),
                 None => return Ok(None),
             };
             Inputted::Late {
@@ -771,7 +832,10 @@ fn inputted(input: wire::Input) -> Result<Option<Input>, SessionError> {
     };
     Ok(Some(Input {
         number: input.number,
-        at_ns: input.at_ns,
+        at: u64::try_from(input.at_ns)
+            .ok()
+            .filter(|ns| *ns > 0)
+            .and_then(|ns| UNIX_EPOCH.checked_add(Duration::from_nanos(ns))),
         what,
     }))
 }

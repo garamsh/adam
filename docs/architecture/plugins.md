@@ -226,9 +226,12 @@ MICA's languages are in [its document](https://github.com/garamsh/mica/blob/dev/
 **A part in Rust is written with the SDK's own types, and names no message of the contracts**, so that a change of them is made in the SDK and not in each part. [`sdk/rust`](../../sdk/rust) gives it:
 
 - **One link to the core.** Two Unix sockets are one thing behind it and a channel inside one program another. A part's library takes the link and its settings as values; only its thin program reads what the process inherited.
-- **A connection's and a brain's words as types of their own**: units and devices, actions and their ends, observations, inputs, writes of state and halts. A repeat key is a type, not a text. A state of any size is written and read in one call.
-- **Whether an action started**, asked first of an end: never, yes, or not known. Only after "never" may the same be sent again without a risk of doing it twice; a cancelled and an uncertain end alone say "not known".
+- **What a part gives and what it uses**, each with types of its own: units and devices with the part's own numbers, actions and their ends, observations, inputs, writes of state and halts. A part names what it does and does not name a role.
+- **One answer that an action did not start**, with why, apart from the end of one that had started. Only after that answer may the same be sent again without a risk of doing it twice: a stopped end and one that nobody can tell do not say it.
+- **What is not a part's to read is closed**: the name of an action, what a decision was made from, and a time within one session.
 - **The messages of the kind `command`.** Those of `files`, `tools` and `text` are not yet types of the SDK, and neither are a checker's.
+
+Where the present contract cannot carry what a part says, the SDK refuses it and sends nothing, and does not drop it. Of the words for a use of a kind the present contract carries the kind alone; which part holds a device is the spec's to say.
 
 An [example part](../../sdk/rust/tests/example/part.rs) is written with that alone. `adam-mica` and `adam-arm` are still written with the session below it, which hands the contract's messages through.
 

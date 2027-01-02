@@ -4,12 +4,12 @@ use std::error::Error;
 
 use adam_contract::core::v1beta1::ActionContent;
 use adam_contract::plugin::v1beta1::{
-    ActionRefused, BrainStart, Refusal as WireRefusal, StatePart, StateRecord, Welcome,
+    ActionRefused, BrainStart, DeviceList, Refusal as WireRefusal, StatePart, StateRecord, Welcome,
     core_to_plugin, plugin_to_core, state_write,
 };
-use adam_sdk::brain::{Brain, Refusal, Request, Told};
+use adam_sdk::brain::{Brain, News, Request, Told};
 use adam_sdk::connection::Program;
-use adam_sdk::end::Started;
+use adam_sdk::end::Why;
 use adam_sdk::link::{CoreEnd, Link};
 use prost::Message;
 
@@ -24,7 +24,6 @@ async fn open() -> Result<(CoreEnd, Brain), Failed> {
     let program = Program {
         name: "example".to_owned(),
         version: "0".to_owned(),
-        kinds: Vec::new(),
     };
     let welcome = async {
         hear(&mut core).await?;
@@ -38,7 +37,7 @@ async fn open() -> Result<(CoreEnd, Brain), Failed> {
         .await?;
         Ok::<_, Failed>(())
     };
-    let (welcome, brain) = tokio::join!(welcome, Brain::open(link, program));
+    let (welcome, brain) = tokio::join!(welcome, Brain::open(link, program, Vec::new()));
     welcome?;
     Ok((core, brain?))
 }
@@ -92,22 +91,40 @@ async fn a_state_of_any_size_is_written_and_read_whole() -> Result<(), Failed> {
 #[tokio::test]
 async fn a_refused_action_never_started() -> Result<(), Failed> {
     let (mut core, mut brain) = open().await?;
+    let device = adam_contract::core::v1beta1::Device {
+        number: 5,
+        name: "desk.shell".to_owned(),
+        epoch: 1,
+        reachable: true,
+        ..Default::default()
+    };
+    core.say(core_to_plugin::Message::BrainStart(BrainStart {
+        key_prefix: "p-".to_owned(),
+        next_record: 1,
+    }))
+    .await?;
+    core.say(core_to_plugin::Message::DeviceList(DeviceList {
+        devices: vec![device],
+    }))
+    .await?;
+    let Told::Start { keys, .. } = brain.next().await? else {
+        return Err("no start".into());
+    };
+    let Told::Devices(devices) = brain.next().await? else {
+        return Err("no devices".into());
+    };
+    let [device] = devices.as_slice() else {
+        return Err("not one device".into());
+    };
+    let key = keys.call(1, 0, 0)?;
     brain
-        .send(Request {
-            key: "p-1-0-0".parse()?,
-            device_number: 5,
-            device: "desk.shell".to_owned(),
-            epoch: 1,
-            valid_for_ms: 1000,
-            action: "start".to_owned(),
-            arguments: Default::default(),
-            observation: 0,
-        })
+        .send(Request::new(key, device, "start", Vec::new()))
         .await?;
     let plugin_to_core::Message::SendAction(sent) = hear(&mut core).await? else {
         return Err("no action".into());
     };
     assert_eq!(sent.run_id, "run");
+    assert_eq!((sent.device_number, sent.epoch), (5, 1));
     let content = ActionContent::decode(sent.content)?;
     assert_eq!(content.device, "desk.shell");
 
@@ -120,13 +137,15 @@ async fn a_refused_action_never_started() -> Result<(), Failed> {
     let Told::Action { news, .. } = brain.next().await? else {
         return Err("no news".into());
     };
-    assert!(news.started().is_some_and(Started::may_send_again));
-    assert!(matches!(
-        news,
-        adam_sdk::brain::News::Refused {
-            refusal: Refusal::Halted,
-            ..
-        }
-    ));
+    assert!(
+        matches!(
+            news,
+            News::NotStarted {
+                why: Why::Halted,
+                ..
+            }
+        ),
+        "{news:?}"
+    );
     Ok(())
 }

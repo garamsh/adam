@@ -1,6 +1,11 @@
-//! A connection as a part writes it: it registers units, does the actions the core sends, and says
-//! what became of them. [`Connection::next`] is called in the loop that does the part's work.
+//! What a part that gives devices says and hears: it registers units, does the actions it is sent,
+//! and says what became of them. [`Connection::next`] is called in the loop that does the part's
+//! work.
 
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use adam_contract::core::v1beta1 as core_wire;
 use adam_contract::plugin::v1beta1 as wire;
 use adam_contract::plugin::v1beta1::{
     action_report::Report, core_to_plugin, open_answer::Answer, plugin_to_core,
@@ -8,13 +13,14 @@ use adam_contract::plugin::v1beta1::{
 use bytes::Bytes;
 use prost::Message;
 
-use crate::device::{Kind, Observation, Reach, Unit};
-use crate::end::{End, Outcome, Reason};
+use crate::device::{Kind, Mark, Observation, Reach, Seen, State, Unit};
+use crate::end::{End, Outcome, Read, Why};
 use crate::frame::MAX_FRAME;
-use crate::key::Key;
+use crate::key::{Key, Origin};
 use crate::link::Link;
+use crate::moment::Moment;
 use crate::receive;
-use crate::session::{self, CONTRACT, Clock, Outbox, Session, SessionError};
+use crate::session::{self, CONTRACT, Outbox, Session, SessionError};
 
 /// What a message holds beside its content.
 const BESIDE: usize = 4096;
@@ -28,34 +34,38 @@ pub struct Program {
     pub name: String,
     /// Its version.
     pub version: String,
-    /// The kinds it speaks, or, for a brain, can use.
-    pub kinds: Vec<Kind>,
 }
 
 pub(crate) async fn join(
     link: Link,
     program: Program,
     role: wire::Role,
+    kinds: &[Kind],
 ) -> Result<Session, SessionError> {
     let hello = wire::Hello {
         contract: CONTRACT.to_owned(),
         program: program.name,
         version: program.version,
         role: role.into(),
-        kinds: program.kinds.iter().map(|k| k.0.version.clone()).collect(),
+        kinds: kinds.iter().map(|k| k.0.version.clone()).collect(),
         features: Vec::new(),
     };
-    let packages = program.kinds.iter().map(|kind| (*kind.0).clone());
+    let packages = kinds.iter().map(|kind| (*kind.0).clone());
     Session::join(link, hello, packages).await
 }
 
-/// One sending of an action: the key and the number of the time it was sent.
+/// One sending of an action, which is what is answered.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Sending {
-    /// The action's key.
-    pub key: Key,
-    /// 1 for the first time, and one more each time after.
-    pub number: u32,
+    key: Key,
+    number: u32,
+}
+
+impl Sending {
+    /// The action's name.
+    pub fn key(&self) -> &Key {
+        &self.key
+    }
 }
 
 pub(crate) fn key(text: &str) -> Result<Key, SessionError> {
@@ -72,25 +82,25 @@ fn sending(repeat_key: &str, number: u32) -> Result<Sending, SessionError> {
 
 /// An action that passed the receiver's check.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Action {
     /// Which sending of which action.
     pub sending: Sending,
-    /// The device's number.
-    pub device_number: u64,
-    /// The device's name.
-    pub device: String,
+    /// The part's number of the device.
+    pub device: u32,
     /// The action type.
     pub action: String,
     /// The kind's message for it, serialized. The module of the kind reads it.
     pub arguments: Bytes,
-    /// It may start until then, by the body's clock.
-    pub expires_ns: i64,
-    /// The sequence number of the event it was decided from. 0: none.
-    pub observation: u64,
+    /// It does not start after this.
+    pub start_before: Moment,
+    /// What it was decided from, where it says.
+    pub seen: Option<Seen>,
 }
 
 /// A piece of an output that flows, after its action and in order.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Piece {
     /// The sending that opened the output.
     pub sending: Sending,
@@ -104,53 +114,34 @@ pub struct Piece {
     pub last: bool,
 }
 
-/// A sending that the core asks about after a new start.
-#[derive(Clone, Debug)]
-pub struct Open {
-    /// Which.
-    pub sending: Sending,
-    /// The device's name.
-    pub device: String,
-    /// The action type.
-    pub action: String,
-    /// When it runs, its output is sent from this offset on.
-    pub output_from: u64,
+/// The actions and devices that are not confirmed to have stopped.
+#[derive(Clone, Debug, Default)]
+pub struct Unsure {
+    /// Actions, each with why.
+    pub actions: Vec<(Key, String)>,
 }
 
-/// What became of a sending that was asked about.
-#[derive(Clone, Debug)]
-pub enum Became {
-    /// It ended so.
-    Ended(End),
-    /// It runs.
-    Running,
-    /// It never started and never will.
-    NotStarted,
-    /// Nobody can tell.
-    Unknown,
-}
-
-/// What the core says to a connection.
+/// What a part that gives devices hears.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Event {
-    /// A unit is registered; one number for each of its devices, in their order.
+    /// A unit is registered.
     Registered {
         /// The unit.
         unit: String,
-        /// The numbers.
-        device_numbers: Vec<u64>,
-        /// The epoch they begin with.
-        epoch: u64,
+        /// The mark to keep from now on, beside the memory of its actions. Where it is another one
+        /// than the part had, that memory is of no use any more. Nothing is started before it is
+        /// written down.
+        mark: Mark,
     },
-    /// The core did not take a unit.
+    /// A unit is not taken.
     Refused {
         /// The unit.
         unit: String,
         /// Why, in one sentence.
         reason: String,
     },
-    /// The core took a unit out.
+    /// A unit was taken out.
     TakenOut {
         /// The unit.
         unit: String,
@@ -159,82 +150,154 @@ pub enum Event {
     Act(Action),
     /// A piece of an output that flows.
     Piece(Piece),
-    /// An output takes no more pieces and stops now. It is reported to have ended so, with the
-    /// position it got to.
-    Cut {
+    /// Stop this one, and say how it ended with [`Reporter::ended`].
+    Stop {
         /// Which.
         sending: Sending,
-        /// How it ends, without the position.
-        end: End,
+        /// Why.
+        why: Why,
     },
-    /// The body is halted. The part stops what its kind says and calls [`Connection::halt_done`].
+    /// The body is halted. The part stops what its kind says and calls [`Connection::stopped`].
     Halt {
         /// The new epoch.
         epoch: u64,
     },
-    /// The holder of these devices is gone or another. Answered by [`Connection::halt_done`] too.
+    /// Who used these devices is gone or another. Answered by [`Connection::stopped`] too.
     Release {
         /// Their numbers.
-        device_numbers: Vec<u64>,
+        devices: Vec<u32>,
         /// The new epoch.
         epoch: u64,
-        /// Another brain has them now.
+        /// Another one has them now.
         handed_over: bool,
     },
-    /// What became of these? Each is answered by [`Reporter::answer`].
-    AskOpen {
-        /// The unit.
-        unit: String,
-        /// Which.
-        sendings: Vec<Open>,
-    },
-    /// Stop this one.
-    Cancel {
-        /// The unit.
-        unit: String,
+    /// What became of this one? Answered by [`Reporter::running`], [`Reporter::ended`] or
+    /// [`Reporter::not_started`]; who cannot tell ends it with [`Outcome::Unknown`].
+    Ask {
         /// Which.
         sending: Sending,
-        /// It is stopped for a halt.
-        halt: bool,
+        /// The number of its device.
+        device: u32,
+        /// The action type.
+        action: String,
+        /// When it runs, its output is sent from this position on.
+        output_from: u64,
     },
-    /// Send the output of this one again from an offset.
-    Follow {
-        /// The unit.
-        unit: String,
-        /// Which.
-        sending: Sending,
-        /// From where.
-        from: u64,
-    },
-    /// The core lets go of these actions. Answered by [`Reporter::forgotten`].
+    /// These actions are let go of. Answered by [`Reporter::forgotten`].
     Forget {
         /// The unit.
         unit: String,
         /// Which.
         keys: Vec<Key>,
     },
-    /// Everything of the keys that begin so is deleted. Answered by [`Reporter::erased`].
+    /// Everything kept of one brain's actions is deleted. Answered by [`Reporter::erased`].
     Erase {
         /// The unit.
         unit: String,
-        /// The beginning of the keys.
-        prefix: String,
+        /// Whose.
+        origin: Origin,
     },
+}
+
+/// A unit that was offered and not answered.
+#[derive(Debug)]
+struct Offered {
+    mark: Mark,
+    devices: Vec<u32>,
+    names: Vec<String>,
+}
+
+/// One registered device.
+#[derive(Debug)]
+struct Known {
+    unit: String,
+    name: String,
+    /// The core's number.
+    core: u64,
+    state: State,
+}
+
+/// Why an answer is owed in other words than a report.
+#[derive(Clone, Copy, Debug)]
+enum Owed {
+    /// It was asked about after a new start.
+    Answer,
+    /// Its output was asked for again; that it runs is known.
+    Nothing,
+}
+
+/// What the part and the core have said, as far as the two words differ.
+#[derive(Debug, Default)]
+struct Book {
+    offered: HashMap<String, VecDeque<Offered>>,
+    /// By the part's number.
+    devices: HashMap<u32, Known>,
+    open: HashMap<Sending, (u32, String)>,
+    owed: HashMap<Sending, Owed>,
+    /// How an output that was cut off has ended.
+    cut: HashMap<Sending, core_wire::End>,
+}
+
+impl Book {
+    fn part_number(&self, core: u64) -> Option<u32> {
+        let mut devices = self.devices.iter();
+        devices.find_map(|(number, known)| (known.core == core).then_some(*number))
+    }
+
+    fn core_number(&self, part: u32) -> Result<u64, SessionError> {
+        let known = self.devices.get(&part);
+        let known = known.ok_or(SessionError::Misuse("a device that is not registered"))?;
+        Ok(known.core)
+    }
+
+    fn named(&self, name: &str) -> Result<u32, SessionError> {
+        let mut devices = self.devices.iter();
+        devices
+            .find_map(|(number, known)| (known.name == name).then_some(*number))
+            .ok_or(SessionError::Broken("a device that was not offered"))
+    }
+
+    /// The sending is over.
+    fn over(&mut self, sending: &Sending) -> Option<Owed> {
+        self.open.remove(sending);
+        self.cut.remove(sending);
+        self.owed.remove(sending)
+    }
 }
 
 /// Says to the core what became of things, from anywhere in the part.
 #[derive(Clone, Debug)]
-pub struct Reporter(Outbox);
+pub struct Reporter {
+    outbox: Outbox,
+    book: Arc<Mutex<Book>>,
+}
 
 impl Reporter {
+    fn book(&self) -> MutexGuard<'_, Book> {
+        self.book.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn say(&self, message: plugin_to_core::Message) -> Result<(), SessionError> {
+        self.outbox.send(message).await
+    }
+
     async fn report(&self, sending: &Sending, report: Report) -> Result<(), SessionError> {
         let report = wire::ActionReport {
             repeat_key: sending.key.to_string(),
             sending: sending.number,
             report: Some(report),
         };
-        let report = plugin_to_core::Message::ActionReport(report);
-        self.0.send(report).await
+        self.say(plugin_to_core::Message::ActionReport(report))
+            .await
+    }
+
+    async fn answer(&self, sending: &Sending, answer: Answer) -> Result<(), SessionError> {
+        let answer = wire::OpenAnswer {
+            repeat_key: sending.key.to_string(),
+            sending: sending.number,
+            answer: Some(answer),
+        };
+        self.say(plugin_to_core::Message::OpenAnswer(answer)).await
     }
 
     /// The action started and goes on. `detail` is the kind's message for that, or empty.
@@ -243,8 +306,13 @@ impl Reporter {
     ///
     /// When the core is lost.
     pub async fn running(&self, sending: &Sending, detail: Bytes) -> Result<(), SessionError> {
+        let owed = self.book().owed.remove(sending);
         let running = wire::Running { detail };
-        self.report(sending, Report::Running(running)).await
+        match owed {
+            Some(Owed::Answer) => self.answer(sending, Answer::Running(running)).await,
+            Some(Owed::Nothing) => Ok(()),
+            None => self.report(sending, Report::Running(running)).await,
+        }
     }
 
     /// One piece of what a running action puts out, at most 1 MiB. `offset` and `next_offset` count
@@ -271,28 +339,104 @@ impl Reporter {
         self.report(sending, Report::Output(piece)).await
     }
 
-    /// The action ended. An end too large to ever arrive is reported as uncertain, and says so.
+    /// The action had started, and this is how it ended. An end too large to ever arrive goes out
+    /// as one that nobody can tell, and says so.
     ///
     /// # Errors
     ///
-    /// When the core is lost.
+    /// When the core is lost, the reason is one of an action that did not start, or the present
+    /// contract cannot say this outcome with this reason. Nothing is sent then.
     pub async fn ended(&self, sending: &Sending, end: End) -> Result<(), SessionError> {
-        let mut wire = end.into_wire();
+        let cut = self.book().cut.get(sending).cloned();
+        let mut wire = match cut {
+            // An output that was cut off ends as the cut said, at the position it got to.
+            Some(mut cut) if cut_why(&cut) == end.why => {
+                cut.position = end.reached.or(Some(0));
+                cut.detail = end.detail;
+                cut.ended_ns = end.at.map_or(0, Moment::ns);
+                if !end.text.is_empty() {
+                    cut.message = end.text;
+                }
+                cut
+            }
+            _ => end.into_wire().ok_or(SessionError::Misuse(
+                "an outcome and a reason that the contract cannot say together",
+            ))?,
+        };
         if wire.encoded_len() > MAX_FRAME - BESIDE {
             let large = "its end is too large to send";
-            wire = End::new(Outcome::Uncertain, Reason::Unknown, large).into_wire();
+            let unknown = End::new(Outcome::Unknown, Why::Unspecified, large);
+            wire = unknown.into_wire().ok_or(SessionError::Misuse(large))?;
         }
-        self.report(sending, Report::Ended(wire)).await
+        let owed = self.book().owed.get(sending).copied();
+        let answer = match owed {
+            // The answer that nobody can tell has no room for more than that.
+            Some(Owed::Answer) if wire.outcome() == core_wire::Outcome::Uncertain => {
+                if !wire.message.is_empty() || !wire.detail.is_empty() {
+                    return Err(SessionError::Misuse(
+                        "the answer to a question says nothing beside that nobody can tell",
+                    ));
+                }
+                Some(Answer::Unknown(wire::Unknown {}))
+            }
+            Some(Owed::Answer) => Some(Answer::Ended(wire.clone())),
+            _ => None,
+        };
+        self.book().over(sending);
+        match answer {
+            Some(answer) => self.answer(sending, answer).await,
+            None => self.report(sending, Report::Ended(wire)).await,
+        }
     }
 
-    /// The sending did not start and never will.
+    /// The sending did not start and never will. A promise and not a look: who cannot make sure
+    /// ends it with [`Outcome::Unknown`].
     ///
     /// # Errors
     ///
-    /// When the core is lost.
-    pub async fn not_started(&self, sending: &Sending) -> Result<(), SessionError> {
-        let report = Report::NotStarted(wire::NotStarted {});
-        self.report(sending, report).await
+    /// When the core is lost, or the present contract cannot carry it: it has room for `why` and
+    /// `text` only with [`Why::Invalid`], [`Why::Stale`] and [`Why::Taken`], and then not in the
+    /// answer to an [`Event::Ask`]. Otherwise it is [`Why::Unspecified`] with no text. Nothing is
+    /// sent then.
+    pub async fn not_started(
+        &self,
+        sending: &Sending,
+        why: Why,
+        text: impl Into<String>,
+    ) -> Result<(), SessionError> {
+        let text = text.into();
+        let reason = match why {
+            Why::Invalid => Some(core_wire::EndReason::Invalid),
+            Why::Stale => Some(core_wire::EndReason::Stale),
+            Why::Taken => Some(core_wire::EndReason::Taken),
+            Why::Unspecified if text.is_empty() => None,
+            _ => {
+                return Err(SessionError::Misuse(
+                    "a reason of no start that the contract cannot say",
+                ));
+            }
+        };
+        let asked = matches!(self.book().owed.get(sending), Some(Owed::Answer));
+        if asked && reason.is_some() {
+            return Err(SessionError::Misuse(
+                "the answer to a question has no room for a reason",
+            ));
+        }
+        self.book().over(sending);
+        let nothing = wire::NotStarted {};
+        match reason {
+            _ if asked => self.answer(sending, Answer::NotStarted(nothing)).await,
+            Some(reason) => {
+                let end = core_wire::End {
+                    outcome: core_wire::Outcome::Failed.into(),
+                    reason: reason.into(),
+                    message: text,
+                    ..core_wire::End::default()
+                };
+                self.report(sending, Report::Ended(end)).await
+            }
+            None => self.report(sending, Report::NotStarted(nothing)).await,
+        }
     }
 
     /// An output that flows has been applied up to this position.
@@ -307,48 +451,105 @@ impl Reporter {
 
     /// From now on no action holds that was decided from what this device showed so far. Its next
     /// event has a higher generation.
-    pub fn outdate(&self, device_number: u64) {
-        self.0.outdate(device_number);
+    ///
+    /// # Errors
+    ///
+    /// When the device is not registered.
+    pub fn outdate(&self, device: u32) -> Result<(), SessionError> {
+        let core = self.book().core_number(device)?;
+        self.outbox.outdate(core);
+        Ok(())
     }
 
-    /// A person has these devices from now on, or has let go of them. While one has them every
-    /// action on them is refused.
-    pub fn taken(&self, device_numbers: &[u64], by_a_person: bool) {
-        self.0.taken(device_numbers, by_a_person);
+    /// Says whether these devices can be used now. While a person has one every action on it is
+    /// refused. The present contract says of a whole unit alone that it is away or gone, so those
+    /// two are said of all devices of a unit at once.
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost, a device is not registered, the state is [`State::Halted`], or a
+    /// unit would be away or gone in part.
+    pub async fn state(&self, devices: &[u32], state: State) -> Result<(), SessionError> {
+        if state == State::Halted {
+            return Err(SessionError::Misuse("only the core halts"));
+        }
+        let mut taken = Vec::new();
+        let mut freed = Vec::new();
+        let mut units: HashMap<String, (State, State)> = HashMap::new();
+        {
+            let mut book = self.book();
+            for number in devices {
+                book.core_number(*number)?;
+            }
+            for number in devices {
+                let Some(known) = book.devices.get(number) else {
+                    continue;
+                };
+                let (unit, core, before) = (known.unit.clone(), known.core, known.state);
+                let mut others = book.devices.iter();
+                let split =
+                    matches!(state, State::Away | State::Gone) || matches!(before, State::Away);
+                let whole = others.all(|(other, known)| {
+                    known.unit != unit || devices.contains(other) || known.state == state
+                });
+                if split && !whole {
+                    return Err(SessionError::Misuse("a unit away or gone in part"));
+                }
+                if state == State::Taken {
+                    taken.push(core);
+                } else if before == State::Taken {
+                    freed.push(core);
+                }
+                units.insert(unit, (before, state));
+            }
+            for number in devices {
+                if let Some(known) = book.devices.get_mut(number) {
+                    known.state = state;
+                }
+            }
+            if state == State::Gone {
+                book.devices.retain(|_, known| known.state != State::Gone);
+            }
+        }
+        self.outbox.taken(&taken, true);
+        self.outbox.taken(&freed, false);
+        for (unit, (before, now)) in units {
+            let message = match (before, now) {
+                (_, State::Gone) => plugin_to_core::Message::WithdrawUnit(wire::WithdrawUnit {
+                    unit,
+                    reason: String::new(),
+                }),
+                (State::Away, State::Away) => continue,
+                (_, State::Away) | (State::Away, _) => {
+                    plugin_to_core::Message::UnitReach(wire::UnitReach {
+                        unit,
+                        reachable: now != State::Away,
+                    })
+                }
+                _ => continue,
+            };
+            self.say(message).await?;
+        }
+        Ok(())
     }
 
     /// An event of a device.
     ///
     /// # Errors
     ///
-    /// When the core is lost or the event is too large.
+    /// When the core is lost, the device is not registered, the event is too large, or it says
+    /// what only the core says.
     pub async fn observe(&self, observation: Observation) -> Result<(), SessionError> {
+        if observation.trusted || observation.lent.is_some() {
+            return Err(SessionError::Misuse(
+                "a device does not say what is trusted, nor lend what it sees",
+            ));
+        }
+        let core = self.book().core_number(observation.device)?;
         let piece = wire::StreamPiece {
-            event: Some(observation.into_wire()),
+            event: Some(observation.into_wire(core)),
         };
-        let piece = plugin_to_core::Message::StreamPiece(piece);
-        self.0.send(piece).await
-    }
-
-    /// The answer about one sending of [`Event::AskOpen`].
-    ///
-    /// # Errors
-    ///
-    /// When the core is lost.
-    pub async fn answer(&self, sending: &Sending, became: Became) -> Result<(), SessionError> {
-        let answer = match became {
-            Became::Ended(end) => Answer::Ended(end.into_wire()),
-            Became::Running => Answer::Running(wire::Running::default()),
-            Became::NotStarted => Answer::NotStarted(wire::NotStarted {}),
-            Became::Unknown => Answer::Unknown(wire::Unknown {}),
-        };
-        let answer = wire::OpenAnswer {
-            repeat_key: sending.key.to_string(),
-            sending: sending.number,
-            answer: Some(answer),
-        };
-        let answer = plugin_to_core::Message::OpenAnswer(answer);
-        self.0.send(answer).await
+        self.say(plugin_to_core::Message::StreamPiece(piece)).await
     }
 
     /// What the unit kept of these actions is deleted.
@@ -362,105 +563,116 @@ impl Reporter {
             repeat_keys: keys.iter().map(Key::to_string).collect(),
         };
         let forgotten = plugin_to_core::Message::ActionsForgotten(forgotten);
-        self.0.send(forgotten).await
+        self.say(forgotten).await
     }
 
-    /// Nothing is left of the keys that begin so.
+    /// Nothing is left of the actions of this brain.
     ///
     /// # Errors
     ///
     /// When the core is lost.
-    pub async fn erased(&self, unit: &str, prefix: &str) -> Result<(), SessionError> {
+    pub async fn erased(&self, unit: &str, origin: &Origin) -> Result<(), SessionError> {
         let erased = wire::ActionsErased {
             unit: unit.to_owned(),
-            key_prefix: prefix.to_owned(),
+            key_prefix: origin.as_prefix().to_owned(),
         };
-        let erased = plugin_to_core::Message::ActionsErased(erased);
-        self.0.send(erased).await
-    }
-
-    /// Whether the unit can be reached now.
-    ///
-    /// # Errors
-    ///
-    /// When the core is lost.
-    pub async fn reachable(&self, unit: &str, reachable: bool) -> Result<(), SessionError> {
-        let reach = wire::UnitReach {
-            unit: unit.to_owned(),
-            reachable,
-        };
-        self.0.send(plugin_to_core::Message::UnitReach(reach)).await
-    }
-
-    /// The part gives a unit up.
-    ///
-    /// # Errors
-    ///
-    /// When the core is lost.
-    pub async fn withdraw(&self, unit: &str, reason: &str) -> Result<(), SessionError> {
-        let unit = wire::WithdrawUnit {
-            unit: unit.to_owned(),
-            reason: reason.to_owned(),
-        };
-        let unit = plugin_to_core::Message::WithdrawUnit(unit);
-        self.0.send(unit).await
+        self.say(plugin_to_core::Message::ActionsErased(erased))
+            .await
     }
 }
 
-/// A connection toward the core.
+fn cut_why(cut: &core_wire::End) -> Why {
+    let mut cut = cut.clone();
+    // It took pieces, so it had started.
+    cut.position.get_or_insert(0);
+    match End::read(cut) {
+        Read::Ended(end) => end.why,
+        Read::NotStarted { why, .. } => why,
+    }
+}
+
+/// The way of a part that gives devices to the core.
 #[derive(Debug)]
 pub struct Connection {
     session: Session,
-    kinds: Vec<Kind>,
+    gives: Vec<Kind>,
+    reporter: Reporter,
+    /// Events that came in one message and wait for their turn.
+    waiting: VecDeque<Event>,
 }
 
 impl Connection {
-    /// Says hello and waits for the welcome.
+    /// Says hello and waits for the welcome. `gives` are the kinds of the devices the part has.
     ///
     /// # Errors
     ///
     /// When the core does not take the part.
-    pub async fn open(link: Link, program: Program) -> Result<Self, SessionError> {
-        let kinds = program.kinds.clone();
-        let session = join(link, program, wire::Role::Connection).await?;
-        Ok(Self { session, kinds })
+    pub async fn open(
+        link: Link,
+        program: Program,
+        gives: Vec<Kind>,
+    ) -> Result<Self, SessionError> {
+        let session = join(link, program, wire::Role::Connection, &gives).await?;
+        let reporter = Reporter {
+            outbox: session.outbox(),
+            book: Arc::default(),
+        };
+        Ok(Self {
+            session,
+            gives,
+            reporter,
+            waiting: VecDeque::new(),
+        })
     }
 
-    /// The core's run, which a part may keep with what it remembers.
-    pub fn run_id(&self) -> &str {
-        &self.session.welcome().run_id
-    }
-
-    /// The body's clock.
-    pub fn clock(&self) -> Clock {
-        self.session.clock()
+    /// The present moment on the body's clock.
+    pub fn now(&self) -> Moment {
+        Moment::of(self.session.clock().now_ns())
     }
 
     /// Reports from anywhere. No halt is seen while a report waits, so a part that says much does
     /// it in another task than [`Connection::next`].
     pub fn reporter(&self) -> Reporter {
-        Reporter(self.session.outbox())
+        self.reporter.clone()
     }
 
     /// Registers a unit. The answer is an [`Event::Registered`] or an [`Event::Refused`].
     ///
     /// # Errors
     ///
-    /// When the core is lost, or a device is of a kind that the part did not say it speaks.
+    /// When the core is lost, a device is of a kind that the part did not say it gives, or its
+    /// number is 0 or another one's.
     pub async fn register(&mut self, unit: Unit) -> Result<(), SessionError> {
+        let full = |name: &str| match unit.name.as_str() {
+            "" => name.to_owned(),
+            unit => format!("{unit}.{name}"),
+        };
         let mut devices = Vec::with_capacity(unit.devices.len());
-        for offer in unit.devices {
-            let mut kinds = self.kinds.iter();
-            let kind = kinds
+        let mut numbers = Vec::with_capacity(unit.devices.len());
+        for offer in &unit.devices {
+            let mut gives = self.gives.iter();
+            let kind = gives
                 .find(|kind| kind.name() == offer.kind)
-                .ok_or(SessionError::Broken("a kind that the part did not name"))?;
+                .ok_or(SessionError::Misuse("a kind that the part did not name"))?;
+            let book = self.reporter.book();
+            let used = book.devices.get(&offer.number);
+            if offer.number == 0
+                || numbers.contains(&offer.number)
+                || used.is_some_and(|known| known.unit != unit.name)
+            {
+                return Err(SessionError::Misuse("a device number that is not free"));
+            }
+            numbers.push(offer.number);
             devices.push(wire::DeviceOffer {
-                name: offer.name,
+                name: full(&offer.name),
                 kind: Some(kind.0.version.clone()),
-                values: offer.values,
-                limits: Some(offer.limits.into_wire()),
-                more_lasting: offer.more_lasting,
-                seen_on: offer.seen_on,
+                values: offer.values.clone(),
+                limits: Some(offer.limits.clone().into_wire()),
+                more_lasting: offer.more_lasting.clone(),
+                seen_on: match offer.seen_on.as_str() {
+                    "" => String::new(),
+                    on => full(on),
+                },
                 generation: offer.generation,
             });
         }
@@ -469,9 +681,25 @@ impl Connection {
             Reach::Elsewhere => wire::Reach::Elsewhere,
             Reach::ThisMachine => wire::Reach::ThisMachine,
         };
-        let identity = adam_contract::core::v1beta1::Identity {
+        let mark = match unit.mark.clone() {
+            Some(mark) => mark,
+            None => Mark::new_random().ok_or(SessionError::Misuse("no random bytes"))?,
+        };
+        let names = devices.iter().map(|device| device.name.clone()).collect();
+        let offered = Offered {
+            mark: mark.clone(),
+            devices: numbers,
+            names,
+        };
+        self.reporter
+            .book()
+            .offered
+            .entry(unit.name.clone())
+            .or_default()
+            .push_back(offered);
+        let identity = core_wire::Identity {
             own: unit.own,
-            mark: unit.mark,
+            mark: mark.into_bytes(),
         };
         let register = wire::RegisterUnit {
             unit: unit.name,
@@ -490,29 +718,30 @@ impl Connection {
     /// When the core is lost or broke the contract.
     pub async fn next(&mut self) -> Result<Event, SessionError> {
         loop {
-            let event = self.session.next().await?;
-            if let Some(event) = translate(event)? {
+            if let Some(event) = self.waiting.pop_front() {
                 return Ok(event);
             }
+            let event = self.session.next().await?;
+            let mut book = self.reporter.book();
+            translate(&mut book, &mut self.waiting, event)?;
         }
     }
 
-    /// Every action of the devices has stopped, except these, each with why that is not confirmed.
+    /// Every action of the devices has stopped, except the ones it is not sure of. The answer to an
+    /// [`Event::Halt`] and an [`Event::Release`].
     ///
     /// # Errors
     ///
     /// When the core is lost.
-    pub async fn halt_done(
-        &mut self,
-        epoch: u64,
-        unconfirmed: Vec<(Key, String)>,
-    ) -> Result<(), SessionError> {
-        let unconfirmed = unconfirmed.into_iter().map(|(key, reason)| {
-            adam_contract::core::v1beta1::UnconfirmedStop {
-                repeat_key: key.to_string(),
-                reason,
-            }
-        });
+    pub async fn stopped(&mut self, epoch: u64, unsure: Unsure) -> Result<(), SessionError> {
+        let unconfirmed =
+            unsure
+                .actions
+                .into_iter()
+                .map(|(key, reason)| core_wire::UnconfirmedStop {
+                    repeat_key: key.to_string(),
+                    reason,
+                });
         self.session
             .halt_done_except(epoch, unconfirmed.collect())
             .await
@@ -533,33 +762,44 @@ impl Connection {
     }
 }
 
-pub(crate) fn action(action: receive::Action) -> Result<Action, SessionError> {
+fn action(book: &mut Book, action: receive::Action) -> Result<Action, SessionError> {
+    let sending = sending(&action.repeat_key, action.sending)?;
+    let device = book.part_number(action.device_number);
+    let device = device.ok_or(SessionError::Broken("an action for no device"))?;
+    book.open
+        .insert(sending.clone(), (device, action.r#type.clone()));
     Ok(Action {
-        sending: sending(&action.repeat_key, action.sending)?,
-        device_number: action.device_number,
-        device: action.device,
+        sending,
+        device,
         action: action.r#type,
         arguments: action.arguments,
-        expires_ns: action.expires_ns,
-        observation: action.observation,
+        start_before: Moment::of(action.expires_ns),
+        seen: Seen::of(action.observation),
     })
 }
 
-/// `None` for what a connection has nothing to do with.
-fn translate(event: session::Event) -> Result<Option<Event>, SessionError> {
+/// Puts what a part has to hear of this into `waiting`.
+fn translate(
+    book: &mut Book,
+    waiting: &mut VecDeque<Event>,
+    event: session::Event,
+) -> Result<(), SessionError> {
     use core_to_plugin::Message as Said;
-    Ok(Some(match event {
+    let heard = match event {
         session::Event::Halt { epoch } => Event::Halt { epoch },
         session::Event::Release {
             device_numbers,
             epoch,
             handed_over,
-        } => Event::Release {
-            device_numbers,
-            epoch,
-            handed_over,
-        },
-        session::Event::Act(act) => Event::Act(action(act)?),
+        } => {
+            let numbers = device_numbers.into_iter();
+            Event::Release {
+                devices: numbers.filter_map(|core| book.part_number(core)).collect(),
+                epoch,
+                handed_over,
+            }
+        }
+        session::Event::Act(act) => Event::Act(action(book, act)?),
         session::Event::Piece(piece) => Event::Piece(Piece {
             sending: sending(&piece.repeat_key, piece.sending)?,
             position: piece.position,
@@ -567,47 +807,81 @@ fn translate(event: session::Event) -> Result<Option<Event>, SessionError> {
             data: piece.data,
             last: piece.last,
         }),
-        session::Event::Cut(cut) => Event::Cut {
-            sending: sending(&cut.repeat_key, cut.sending)?,
-            end: End::from_wire(cut.end),
-        },
-        session::Event::Lent(..) => return Ok(None),
+        session::Event::Cut(cut) => {
+            let sending = sending(&cut.repeat_key, cut.sending)?;
+            let why = cut_why(&cut.end);
+            book.cut.insert(sending.clone(), cut.end);
+            Event::Stop { sending, why }
+        }
+        session::Event::Lent(..) => return Ok(()),
         session::Event::Message(said) => match said {
-            Said::UnitRegistered(unit) => Event::Registered {
-                unit: unit.unit,
-                device_numbers: unit.device_numbers,
-                epoch: unit.epoch,
-            },
-            Said::UnitRefused(unit) => Event::Refused {
-                unit: unit.unit,
-                reason: unit.reason,
-            },
-            Said::UnitTakenOut(unit) => Event::TakenOut { unit: unit.unit },
+            Said::UnitRegistered(unit) => {
+                let offered = book.offered.get_mut(&unit.unit);
+                let offered = offered.and_then(VecDeque::pop_front);
+                let offered = offered.ok_or(SessionError::Broken("a unit that was not offered"))?;
+                book.devices.retain(|_, known| known.unit != unit.unit);
+                let numbered = offered.devices.into_iter().zip(offered.names);
+                for ((number, name), core) in numbered.zip(unit.device_numbers) {
+                    let known = Known {
+                        unit: unit.unit.clone(),
+                        name,
+                        core,
+                        state: State::Ready,
+                    };
+                    book.devices.insert(number, known);
+                }
+                Event::Registered {
+                    unit: unit.unit,
+                    mark: offered.mark,
+                }
+            }
+            Said::UnitRefused(unit) => {
+                if let Some(offered) = book.offered.get_mut(&unit.unit) {
+                    offered.pop_front();
+                }
+                Event::Refused {
+                    unit: unit.unit,
+                    reason: unit.reason,
+                }
+            }
+            Said::UnitTakenOut(unit) => {
+                book.devices.retain(|_, known| known.unit != unit.unit);
+                Event::TakenOut { unit: unit.unit }
+            }
             Said::AskOpen(ask) => {
-                let mut sendings = Vec::with_capacity(ask.sendings.len());
                 for open in ask.sendings {
-                    sendings.push(Open {
-                        sending: sending(&open.repeat_key, open.sending)?,
-                        device: open.device,
+                    let sending = sending(&open.repeat_key, open.sending)?;
+                    let device = book.named(&open.device)?;
+                    book.open
+                        .insert(sending.clone(), (device, open.r#type.clone()));
+                    book.owed.insert(sending.clone(), Owed::Answer);
+                    waiting.push_back(Event::Ask {
+                        sending,
+                        device,
                         action: open.r#type,
                         output_from: open.output_from,
                     });
                 }
-                Event::AskOpen {
-                    unit: ask.unit,
-                    sendings,
+                return Ok(());
+            }
+            Said::CancelSending(cancel) => Event::Stop {
+                sending: sending(&cancel.repeat_key, cancel.sending)?,
+                why: if cancel.halt { Why::Halt } else { Why::Stopped },
+            },
+            Said::FollowOutput(follow) => {
+                let sending = sending(&follow.repeat_key, follow.sending)?;
+                // Of one that this part does not have there is nothing to send.
+                let Some((device, action)) = book.open.get(&sending).cloned() else {
+                    return Ok(());
+                };
+                book.owed.insert(sending.clone(), Owed::Nothing);
+                Event::Ask {
+                    sending,
+                    device,
+                    action,
+                    output_from: follow.from_offset,
                 }
             }
-            Said::CancelSending(cancel) => Event::Cancel {
-                sending: sending(&cancel.repeat_key, cancel.sending)?,
-                unit: cancel.unit,
-                halt: cancel.halt,
-            },
-            Said::FollowOutput(follow) => Event::Follow {
-                sending: sending(&follow.repeat_key, follow.sending)?,
-                unit: follow.unit,
-                from: follow.from_offset,
-            },
             Said::ForgetActions(forget) => Event::Forget {
                 unit: forget.unit,
                 keys: forget
@@ -618,9 +892,11 @@ fn translate(event: session::Event) -> Result<Option<Event>, SessionError> {
             },
             Said::EraseActions(erase) => Event::Erase {
                 unit: erase.unit,
-                prefix: erase.key_prefix,
+                origin: Origin::of(&erase.key_prefix),
             },
-            _ => return Ok(None),
+            _ => return Ok(()),
         },
-    }))
+    };
+    waiting.push_back(heard);
+    Ok(())
 }

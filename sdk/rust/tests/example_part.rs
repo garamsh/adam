@@ -63,6 +63,8 @@ async fn greet(core: &mut CoreEnd) -> Result<(), Failed> {
     let plugin_to_core::Message::RegisterUnit(unit) = hear(core).await? else {
         return Err("no unit".into());
     };
+    let named: Vec<_> = unit.devices.iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(named, ["desk.shell"]);
     core.say(core_to_plugin::Message::UnitRegistered(UnitRegistered {
         unit: unit.unit,
         device_numbers: vec![5],
