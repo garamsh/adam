@@ -79,6 +79,11 @@ impl Way {
         self.deaf.store(!read, Ordering::Relaxed);
     }
 
+    /// Bytes of sure words that have come and were not taken.
+    pub fn unread(&self) -> io::Result<u64> {
+        rustix::io::ioctl_fionread(&self.sure).map_err(io::Error::from)
+    }
+
     /// Sends a word.
     pub fn send(&mut self, lane: Lane, word: W) -> io::Result<()> {
         self.send_bytes(lane, &Word { word: Some(word) }.encode_to_vec())
