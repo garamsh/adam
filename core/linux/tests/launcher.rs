@@ -488,3 +488,24 @@ fn the_core_ends_soon_after_its_launcher() {
     let since = gone.recv().unwrap().elapsed();
     assert!(since < Duration::from_secs(10), "{since:?}");
 }
+
+#[test]
+fn a_part_that_never_says_hello_is_ended() {
+    let folder = tempfile::tempdir().unwrap();
+    with_launcher(folder.path(), vec![plugin("arm", "")], |mut core| {
+        let sockets = starts(&mut core);
+        end(&mut core);
+        starts(&mut core);
+        drop(sockets);
+    });
+}
+
+#[test]
+fn a_part_whose_ways_close_before_its_hello_is_ended() {
+    let folder = tempfile::tempdir().unwrap();
+    with_launcher(folder.path(), vec![plugin("arm", "")], |mut core| {
+        drop(starts(&mut core));
+        end(&mut core);
+        starts(&mut core);
+    });
+}
