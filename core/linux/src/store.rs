@@ -17,20 +17,27 @@ use adam_core_decide::{ActionId, End, Erasure, Event, InputWhat, Opened, Record}
 use adam_link::Message as _;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior};
 
+pub(crate) use events::repeat_key;
 pub use events::{Found, Keep};
 pub use forget::{Asked, Forgetting};
 use reserve::Reserve;
 
 /// The layout of the tables. A store of another is not opened.
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 
 const FILE: &str = "core.db";
 /// Where v0.1 kept its body, in the same folder.
 const OLD_BODY: &str = "core/journal.db";
 
 const SCHEMA: &str = "
-CREATE TABLE body (halted INTEGER NOT NULL, resumed INTEGER NOT NULL);
-INSERT INTO body VALUES (0, 0);
+-- `halted_by` and `reason` are of the halt numbered `halted`.
+CREATE TABLE body (
+    halted INTEGER NOT NULL,
+    resumed INTEGER NOT NULL,
+    halted_by TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT ''
+);
+INSERT INTO body (halted, resumed) VALUES (0, 0);
 -- No row until the body is configured.
 CREATE TABLE spec (
     one INTEGER PRIMARY KEY CHECK (one = 0),
@@ -242,7 +249,7 @@ fn may_use(record: &Record) -> May {
         | Record::Forget { .. }
         | Record::Erase(_)
         | Record::Erased { .. } => May::Ends,
-        Record::Stopped(_) | Record::Halted(_) => May::All,
+        Record::Stopped(_) | Record::Halted { .. } => May::All,
     }
 }
 
@@ -296,6 +303,14 @@ impl Store {
                 tx.pragma_update(None, "user_version", VERSION)?;
             }
             VERSION => {}
+            // v0.2.0-dev.1 did not keep who halted and why.
+            1 => {
+                tx.execute_batch(
+                    "ALTER TABLE body ADD COLUMN halted_by TEXT NOT NULL DEFAULT '';
+                    ALTER TABLE body ADD COLUMN reason TEXT NOT NULL DEFAULT '';",
+                )?;
+                tx.pragma_update(None, "user_version", VERSION)?;
+            }
             other => {
                 return Err(StoreError::Broken(format!(
                     "it has the layout {other}, this core reads {VERSION}"
@@ -587,10 +602,11 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
         Record::Memory(kept) => memory::memory(tx, kept)?,
         Record::Input(input) => memory::input(tx, input)?,
         Record::State(state) => memory::state(tx, state)?,
-        Record::Halted(number) => {
+        Record::Halted { number, by, reason } => {
+            // One that the disk did not take at first can come behind a later one.
             tx.execute(
-                "UPDATE body SET halted = max(halted, ?1)",
-                [number.cast_signed()],
+                "UPDATE body SET halted = ?1, halted_by = ?2, reason = ?3 WHERE halted < ?1",
+                (number.cast_signed(), by, reason),
             )?;
             tx.execute("UPDATE action SET stop = 1", [])?;
         }
@@ -657,12 +673,17 @@ fn erase(tx: &Transaction<'_>, erasure: &Erasure) -> Result<(), StoreError> {
 /// actions, and a halt before the single stops.
 fn read(tx: &Transaction<'_>) -> Result<Vec<Record>, StoreError> {
     let mut records = Vec::new();
-    let (halted, resumed): (i64, i64) =
-        tx.query_row("SELECT halted, resumed FROM body", [], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?;
+    let (halted, resumed, by, reason): (i64, i64, String, String) = tx.query_row(
+        "SELECT halted, resumed, halted_by, reason FROM body",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    )?;
     if halted != 0 {
-        records.push(Record::Halted(halted.cast_unsigned()));
+        records.push(Record::Halted {
+            number: halted.cast_unsigned(),
+            by,
+            reason,
+        });
         records.push(Record::Resumed(resumed.cast_unsigned()));
     }
 

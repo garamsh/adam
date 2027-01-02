@@ -526,12 +526,12 @@ fn what_the_disk_refused_of_something_forgotten_is_not_written() {
     let mut bench = Bench::empty(vec![limb()]);
     bench.writes = false;
     mind_comes(&mut bench);
-    bench.core.halt();
+    bench.core.halt("host", "");
     bench.gather();
     // The memory and the input that says so are refused, and the halt is taken.
     for (ticket, record) in std::mem::take(&mut bench.waiting) {
         match record {
-            Record::Halted(_) => bench.core.written(ticket),
+            Record::Halted { .. } => bench.core.written(ticket),
             record => bench.core.not_written(ticket, record),
         }
     }

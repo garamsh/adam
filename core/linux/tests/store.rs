@@ -101,7 +101,7 @@ fn what_is_read_again_makes_the_state_that_the_written_records_make() {
                 5 => Record::Settled(id(next(9))),
                 6 => {
                     halts += 1;
-                    Record::Halted(halts)
+                    halt(halts)
                 }
                 7 => Record::Resumed(halts),
                 _ => Record::Forgotten(["arm", "arm/eye"][usize::from(next(2) == 1)].to_owned()),
@@ -158,15 +158,51 @@ fn actions_are_read_in_the_order_in_which_they_were_opened() {
     assert_eq!(read, [opened(2, 0), opened(5, 1)]);
 }
 
+fn halt(number: u64) -> Record {
+    Record::Halted {
+        number,
+        by: "host".to_owned(),
+        reason: format!("halt {number}"),
+    }
+}
+
 #[test]
 fn a_halt_that_is_given_again_does_not_take_back_a_later_one() {
     let folder = tempfile::tempdir().unwrap();
     let (mut store, _) = Store::open(folder.path(), room()).unwrap();
-    store.write(&Record::Halted(2)).unwrap();
-    store.write(&Record::Halted(1)).unwrap();
+    store.write(&halt(2)).unwrap();
+    store.write(&halt(1)).unwrap();
     drop(store);
     let (_, read) = Store::open(folder.path(), room()).unwrap();
-    assert_eq!(read, [Record::Halted(2), Record::Resumed(0)]);
+    assert_eq!(read, [halt(2), Record::Resumed(0)]);
+}
+
+#[test]
+fn a_store_that_did_not_keep_who_halted_is_still_opened() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(folder.path(), room()).unwrap();
+    store.write(&halt(1)).unwrap();
+    drop(store);
+    // As v0.2.0-dev.1 left it.
+    let db = rusqlite::Connection::open(folder.path().join("core.db")).unwrap();
+    db.execute_batch(
+        "ALTER TABLE body DROP COLUMN halted_by;
+        ALTER TABLE body DROP COLUMN reason;
+        PRAGMA user_version = 1;",
+    )
+    .unwrap();
+    drop(db);
+    let (mut store, read) = Store::open(folder.path(), room()).unwrap();
+    let unsaid = Record::Halted {
+        number: 1,
+        by: String::new(),
+        reason: String::new(),
+    };
+    assert_eq!(read, [unsaid, Record::Resumed(0)]);
+    store.write(&halt(2)).unwrap();
+    drop(store);
+    let (_, read) = Store::open(folder.path(), room()).unwrap();
+    assert_eq!(read, [halt(2), Record::Resumed(0)]);
 }
 
 #[test]
@@ -245,7 +281,7 @@ fn only_the_oldest_events_are_let_go_of() {
     };
     store.set_spec(1, b"a spec", keep).unwrap();
     for number in 1..=20 {
-        store.write(&Record::Halted(number)).unwrap();
+        store.write(&halt(number)).unwrap();
         store.write(&Record::Resumed(number)).unwrap();
     }
     assert_eq!(store.last_event().unwrap(), 41);

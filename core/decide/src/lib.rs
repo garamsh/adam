@@ -305,6 +305,12 @@ pub struct Core {
     /// Parts that have had something to read that may not hold an instruction. What they say may not either.
     misled: BTreeSet<String>,
     halts: u64,
+    /// Who halted it last, and why.
+    halt_by: String,
+    halt_reason: String,
+    /// What nobody confirmed to have stopped for a halt. Not on the disk: it is found anew while the body is
+    /// halted.
+    unconfirmed: BTreeMap<ActionId, &'static str>,
     /// Number of the last halt that is over.
     resumed: u64,
     /// What is kept of each part that remembers, by its name.
@@ -348,6 +354,9 @@ impl Core {
             epoch: 1,
             misled: BTreeSet::new(),
             halts: 0,
+            halt_by: String::new(),
+            halt_reason: String::new(),
+            unconfirmed: BTreeMap::new(),
             resumed: 0,
             memories: BTreeMap::new(),
             erasing: Vec::new(),
@@ -361,6 +370,7 @@ impl Core {
         }
         core.begin_numbers();
         core.stop_what_nobody_leads();
+        core.list_unanswered();
         core
     }
 
@@ -392,9 +402,11 @@ impl Core {
             Record::Forget { memory, erasure } => self.restore_forgotten(memory, erasure),
             Record::Erase(erasure) => self.restore_erasure(erasure),
             Record::Erased { unit, origin } => self.restore_erased(&unit, origin),
-            Record::Halted(number) => {
+            Record::Halted { number, by, reason } => {
                 // One that the disk did not take at first can come behind a later one.
-                self.halts = self.halts.max(number);
+                if number >= self.halts {
+                    (self.halts, self.halt_by, self.halt_reason) = (number, by, reason);
+                }
                 self.open.values_mut().for_each(|open| open.stop = true);
             }
             Record::Memory(memory) => self.restore_memory(memory),
@@ -419,7 +431,12 @@ impl Core {
         );
         // A halt stops all that is before it, so the single stops come after.
         if self.halts > 0 {
-            all.insert(0, Record::Halted(self.halts));
+            let halted = Record::Halted {
+                number: self.halts,
+                by: self.halt_by.clone(),
+                reason: self.halt_reason.clone(),
+            };
+            all.insert(0, halted);
             all.insert(1, Record::Resumed(self.resumed));
         }
         all.extend(

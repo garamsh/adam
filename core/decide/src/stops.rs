@@ -1,7 +1,9 @@
 //! Stop: one action, the devices of who is gone, or the whole body. A stop is sent before it is written, and is
 //! said again until it is carried out.
 
+use alloc::borrow::ToOwned;
 use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use adam_link::word::Word as W;
@@ -14,14 +16,20 @@ use crate::{ActionId, Core, Lane, LinkId, Out, Record, Then, Ticket};
 
 /// Most stops of a session that the core remembers before the action has come.
 const MOST_EARLY: usize = 64;
+/// Most of a halt's reason that is kept.
+const MOST_REASON: usize = 4 << 10;
+/// Most actions that are named as not confirmed to have stopped.
+const MOST_UNCONFIRMED: usize = 64;
 /// Most devices that one word lets go.
 const MOST_RELEASED: usize = 64;
 
 impl Core {
     /// Halts the body. It is done when the ticket is written, and the devices say on their own when they have
     /// stopped ([`Out::Stopped`]).
-    pub fn halt(&mut self) -> Ticket {
+    pub fn halt(&mut self, by: &str, reason: &str) -> Ticket {
         self.halts = self.halts.max(self.resumed) + 1;
+        by.clone_into(&mut self.halt_by);
+        reason[..reason.floor_char_boundary(MOST_REASON)].clone_into(&mut self.halt_reason);
         self.epoch += 1;
         let epoch = self.epoch;
         for open in self.open.values_mut() {
@@ -31,7 +39,13 @@ impl Core {
             self.stop_unit(&unit, epoch);
         }
         self.end_waiting(|_, _| true, Why::Halted);
-        let ticket = self.write(Record::Halted(self.halts), Then::Halt);
+        self.list_unanswered();
+        let halted = Record::Halted {
+            number: self.halts,
+            by: self.halt_by.clone(),
+            reason: self.halt_reason.clone(),
+        };
+        let ticket = self.write(halted, Then::Halt);
         self.halt_is_input();
         self.tell_everybody();
         ticket
@@ -45,7 +59,59 @@ impl Core {
         is_last.then(|| self.write(Record::Resumed(number), Then::Resume(number)))
     }
 
+    /// The number of the newest halt, in force or not. 0: there was none.
+    pub fn last_halt(&self) -> u64 {
+        self.halts
+    }
+
+    /// Who halted the body last and why, in force or not. Empty when it was never halted.
+    pub fn halted_by(&self) -> (&str, &str) {
+        (&self.halt_by, &self.halt_reason)
+    }
+
+    /// The actions that nobody confirmed to have stopped for a halt, with why: at most 64, and whether there are
+    /// more. One leaves when its end comes, also after a resume.
+    pub fn unconfirmed(&mut self) -> (Vec<(ActionId, &'static str)>, bool) {
+        self.list_unanswered();
+        let open = &self.open;
+        self.unconfirmed
+            .retain(|id, _| open.get(id).is_some_and(Open::may_run));
+        let listed = self.unconfirmed.iter().take(MOST_UNCONFIRMED);
+        let listed = listed.map(|(id, why)| (*id, *why)).collect();
+        (listed, self.unconfirmed.len() > MOST_UNCONFIRMED)
+    }
+
+    /// While the body is halted: puts on the list what may still run and no part gives word of. What is on the list
+    /// stays there until its end, so this is also done before a halt is over.
+    pub(crate) fn list_unanswered(&mut self) {
+        if self.halted().is_none() {
+            return;
+        }
+        for (id, open) in self.open.iter().filter(|(_, open)| open.may_run()) {
+            let why = if open.is_unknown() {
+                "nobody can tell what became of it"
+            } else if self
+                .units
+                .get(&open.unit)
+                .and_then(|unit| unit.at)
+                .is_none()
+            {
+                "its unit is not registered"
+            } else {
+                continue;
+            };
+            self.unconfirmed.entry(*id).or_insert(why);
+        }
+    }
+
+    /// A part halts the body.
+    pub(crate) fn halt_of_part(&mut self, link: LinkId, text: &str) {
+        let name = self.links.get(&link).map(|to| to.part.name.clone());
+        self.halt(&name.unwrap_or_default(), text);
+    }
+
     pub(crate) fn resume_now(&mut self, number: u64) {
+        self.list_unanswered();
         self.resumed = self.resumed.max(number);
         if self.halted().is_none() {
             self.tell_everybody();
@@ -117,8 +183,12 @@ impl Core {
                 let devices: Vec<u32> = devices.into_iter().collect();
                 self.release(&devices);
             }
-            _ if self.links.get(&link).is_some_and(|to| to.part.may_halt) => {
-                self.halt();
+            what if self.links.get(&link).is_some_and(|to| to.part.may_halt) => {
+                let text = match what {
+                    Some(stop::What::Halt(all)) => all.text,
+                    _ => String::new(),
+                };
+                self.halt_of_part(link, &text);
             }
             // Who may not halt the body stops all that is its own.
             _ => {
@@ -309,6 +379,26 @@ impl Core {
                 if device.freeing.is_some_and(answers) {
                     device.freeing = None;
                 }
+            }
+        }
+        if halt {
+            let named: BTreeSet<ActionId> = stopped
+                .unsure
+                .iter()
+                .map(|key| ActionId::from(*key))
+                .collect();
+            // A part speaks only of what is on a unit of its own.
+            for (id, _) in self.open.iter().filter(|(id, open)| {
+                open.may_run()
+                    && (named.contains(id) || open.stop && unsure.contains(&open.device))
+                    && self
+                        .units
+                        .get(&open.unit)
+                        .and_then(|unit| unit.at)
+                        .is_some_and(|at| at.link == link)
+            }) {
+                self.unconfirmed
+                    .insert(*id, "its device side could not make sure that it stopped");
             }
         }
         self.out.push(Out::Stopped {

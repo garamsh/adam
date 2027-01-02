@@ -802,7 +802,7 @@ impl World {
     fn is_halted(&self) -> bool {
         let number = |halts: bool| {
             let numbers = self.disk.iter().filter_map(move |record| match record {
-                Record::Halted(number) if halts => Some(*number),
+                Record::Halted { number, .. } if halts => Some(*number),
                 Record::Resumed(number) if !halts => Some(*number),
                 _ => None,
             });
