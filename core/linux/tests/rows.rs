@@ -860,9 +860,13 @@ fn levels_off(samples: &[u64]) -> bool {
 #[tokio::test]
 #[ignore = "takes minutes, and hours with its full numbers"]
 async fn a_long_run() {
-    let keep = times(Duration::from_secs(15), Duration::from_secs(30 * 60));
-    let length = keep * 8;
-    let between = times(Duration::from_secs(30), Duration::from_secs(3600));
+    // The run lasts eight times as long as things are kept, and the body is started again every
+    // two of those times. ADAM_LONG_RUN_MINUTES says how long it lasts: 240 is the row.
+    let keep = match std::env::var("ADAM_LONG_RUN_MINUTES") {
+        Ok(minutes) => Duration::from_secs(minutes.parse::<u64>().unwrap() * 60 / 8),
+        Err(_) => Duration::from_secs(15),
+    };
+    let (length, between) = (keep * 8, keep * 2);
     let mut body = Body::start_keeping(keep).await;
     let (from, mut restarted) = (Instant::now(), Instant::now());
     let mut samples: [Vec<u64>; 5] = Default::default();

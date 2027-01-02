@@ -89,6 +89,7 @@ ADRs:
 - [0032](adr/0032-one-contract-of-words-goes-over-every-way-and-replaces-the-plugin-contract.md): one contract of words goes over every way, and replaces the Plugin contract. It changes 0002, 0006, 0008, 0018 and 0021 in that.
 - [0033](adr/0033-an-action-that-never-started-is-told-apart-and-what-moves-needs-a-guard.md): an action that never started is told apart, and what moves needs a guard.
 - [0034](adr/0034-the-core-is-split-into-deciding-and-running-and-on-a-small-board-all-parts-are-one-program.md): the core is split into deciding and running, and on a small board all parts are one program. It changes 0001 in that.
+- [0036](adr/0036-neither-the-long-run-nor-the-days-of-a-bot-block-a-release.md): neither the long run nor the days of a bot block a release. It changes 0028 in that.
 - [0038](adr/0038-the-core-says-what-a-part-uses-and-is-not-there-and-the-brain-waits-for-it-once.md): the core says what a part uses and is not there, and the brain waits for it once.
 
 Evidence, the reports the design rests on. They record what was known on their date and are not kept current:
