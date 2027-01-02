@@ -69,9 +69,12 @@ dependencies = [
 name = "adam-conformance-link"
 version = "0.0.0"
 dependencies = [
+ "adam-contract",
+ "adam-kinds",
  "adam-link",
  "command-fds",
  "prost",
+ "prost-types",
  "protox",
  "rustix",
  "sha2",
@@ -223,6 +226,7 @@ dependencies = [
 name = "adam-sandbox"
 version = "0.0.0"
 dependencies = [
+ "adam-conformance-link",
  "adam-contract",
  "adam-core-decide",
  "adam-core-linux",

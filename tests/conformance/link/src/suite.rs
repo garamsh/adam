@@ -9,6 +9,8 @@ use crate::check::{Failure, Outcome, ensure};
 use crate::play::{Core, LOST_AFTER, PATIENCE};
 use crate::subject::Subject;
 
+pub mod brain;
+pub mod command;
 pub mod device;
 pub mod user;
 

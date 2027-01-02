@@ -5,6 +5,8 @@ pub mod check;
 pub mod fake;
 pub mod inherited;
 pub mod kind;
+pub mod launcher;
+pub mod part;
 pub mod play;
 pub mod subject;
 pub mod suite;
