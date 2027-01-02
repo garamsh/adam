@@ -1,7 +1,7 @@
 # adam-conformance-link
 
 A suite of the [Link contract](../../../docs/architecture/link.md), played from outside, and stand-ins that show
-that each check notices. 
+that each check notices.
 Built are the side with devices, the using side and the core. The suite plays the other end of the way, the core or the parts, and looks only at what the program says.
 
 ## How a program is started

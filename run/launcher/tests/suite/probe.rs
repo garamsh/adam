@@ -162,8 +162,7 @@ async fn obey(
                     let socket = Arc::new(connect(path).await?);
                     let (from, tell) = (Arc::clone(&socket), tell.clone());
                     tokio::spawn(async move {
-                        while let Ok(Some((message, _))) =
-                            receive::<LauncherToSandbox>(&from).await
+                        while let Ok(Some((message, _))) = receive::<LauncherToSandbox>(&from).await
                         {
                             let _ = tell.send(Found::Sandbox(message));
                         }

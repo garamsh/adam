@@ -3,23 +3,6 @@
 version = 4
 
 [[package]]
-name = "adam-arm"
-version = "0.0.0"
-dependencies = [
- "adam-contract 0.0.0",
- "adam-sdk-old",
- "hyper-util",
- "prost",
- "prost-build",
- "prost-types",
- "protox",
- "thiserror",
- "tokio",
- "tonic",
- "tower",
-]
-
-[[package]]
 name = "adam-box"
 version = "0.0.0"
 dependencies = [
@@ -86,33 +69,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "adam-conformance"
-version = "0.0.0"
-dependencies = [
- "adam-contract 0.0.0",
- "adam-sdk",
- "adam-sdk-old",
- "bytes",
- "command-fds",
- "hyper-util",
- "libc",
- "prost",
- "prost-reflect",
- "prost-types",
- "rcgen",
- "rustix",
- "serde",
- "serde_json",
- "sha2",
- "thiserror",
- "tokio",
- "tokio-rustls",
- "tokio-stream",
- "tonic",
- "tower",
-]
-
-[[package]]
 name = "adam-conformance-link"
 version = "0.0.0"
 dependencies = [
@@ -167,33 +123,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "adam-core"
-version = "0.0.0"
-dependencies = [
- "adam-contract 0.0.0",
- "adam-core",
- "adam-sdk-old",
- "bytes",
- "command-fds",
- "getrandom 0.4.4",
- "hyper-util",
- "nix",
- "prost",
- "prost-reflect",
- "prost-types",
- "rusqlite",
- "rustix",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror",
- "tokio",
- "tokio-stream",
- "tonic",
- "tower",
-]
-
-[[package]]
 name = "adam-core-decide"
 version = "0.0.0"
 dependencies = [
@@ -208,7 +137,7 @@ dependencies = [
 name = "adam-core-linux"
 version = "0.0.0"
 dependencies = [
- "adam-conformance",
+ "adam-conformance-link",
  "adam-contract 0.0.0",
  "adam-contract 0.0.0 (git+https://github.com/garamsh/adam?rev=8dfde242eef863de3fb7e4ad0be010f40b368a50)",
  "adam-core-decide",
@@ -231,22 +160,6 @@ dependencies = [
  "tonic",
  "tonic-prost",
  "tower-layer",
-]
-
-[[package]]
-name = "adam-fake-sound"
-version = "0.0.0"
-dependencies = [
- "adam-contract 0.0.0",
- "adam-sdk-old",
- "hyper-util",
- "prost",
- "prost-types",
- "serde_json",
- "thiserror",
- "tokio",
- "tonic",
- "tower",
 ]
 
 [[package]]
@@ -278,9 +191,10 @@ name = "adam-launcher"
 version = "0.0.0"
 dependencies = [
  "adam-box",
- "adam-conformance",
  "adam-contract 0.0.0",
+ "adam-sdk",
  "adam-sluice",
+ "command-fds",
  "nix",
  "prost",
  "prost-types",
@@ -303,32 +217,6 @@ dependencies = [
  "prost-reflect",
  "prost-types",
  "protox",
-]
-
-[[package]]
-name = "adam-mica"
-version = "0.0.0"
-dependencies = [
- "adam-contract 0.0.0",
- "adam-mica",
- "adam-sdk-old",
- "base64 0.23.1",
- "bytes",
- "diffy",
- "http-body-util",
- "hyper",
- "hyper-util",
- "nix",
- "prost",
- "prost-types",
- "reqwest",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror",
- "tokio",
- "url",
 ]
 
 [[package]]
@@ -420,25 +308,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "adam-sdk-old"
-version = "0.0.0"
-dependencies = [
- "adam-contract 0.0.0",
- "bytes",
- "command-fds",
- "getrandom 0.4.4",
- "prost",
- "prost-reflect",
- "rustix",
- "serde",
- "serde_json",
- "thiserror",
- "tokio",
- "tokio-stream",
- "tonic",
-]
-
-[[package]]
 name = "adam-sluice"
 version = "0.0.0"
 dependencies = [
@@ -458,26 +327,6 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "zeroize",
-]
-
-[[package]]
-name = "adam-stability"
-version = "0.0.0"
-dependencies = [
- "adam-contract 0.0.0",
- "bytes",
- "futures-util",
- "http-body-util",
- "hyper",
- "hyper-util",
- "prost",
- "rcgen",
- "rustix",
- "serde",
- "serde_json",
- "tokio",
- "tokio-rustls",
- "tonic",
 ]
 
 [[package]]

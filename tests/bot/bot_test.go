@@ -115,16 +115,16 @@ func build(folder string) error {
 	}
 	built := func(program string) string { return filepath.Join(target, "debug", program) }
 	for from, to := range map[string]string{
-		built("adam"):             filepath.Join(folder, "bin", "adam"),
-		built("adam-core-linux"):  filepath.Join(libexec, "adam-core"),
-		built("adam-launcher"):    filepath.Join(libexec, "adam-launcher"),
-		built("adam-wrapper"):     filepath.Join(libexec, "adam-wrapper"),
-		built("adam-brain-llm"):   filepath.Join(libexec, "adam-brain-llm"),
-		built("adam-sandbox"):     filepath.Join(libexec, "adam-sandbox"),
-		built("adam-tools"):       filepath.Join(libexec, "adam-tools"),
-		built("adam-host"):        filepath.Join(libexec, "adam-host"),
+		built("adam"):                  filepath.Join(folder, "bin", "adam"),
+		built("adam-core-linux"):       filepath.Join(libexec, "adam-core"),
+		built("adam-launcher"):         filepath.Join(libexec, "adam-launcher"),
+		built("adam-wrapper"):          filepath.Join(libexec, "adam-wrapper"),
+		built("adam-brain-llm"):        filepath.Join(libexec, "adam-brain-llm"),
+		built("adam-sandbox"):          filepath.Join(libexec, "adam-sandbox"),
+		built("adam-tools"):            filepath.Join(libexec, "adam-tools"),
+		built("adam-host"):             filepath.Join(libexec, "adam-host"),
 		built("adam-conformance-link"): filepath.Join(folder, "adam-conformance-link"),
-		sluice:                    filepath.Join(libexec, "sluice"),
+		sluice:                         filepath.Join(libexec, "sluice"),
 	} {
 		content, err := os.ReadFile(from)
 		if err != nil {
