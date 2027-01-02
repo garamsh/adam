@@ -216,7 +216,7 @@ fn parts_are_started_over_the_launcher_and_ended_with_it() {
 }
 
 /// Runs the program before a launcher played here, has it start a part, and has `stop` ask it to end.
-fn the_program_ends_its_parts(stop: impl FnOnce(&Child, PipeWriter)) {
+fn the_program_ends_its_parts(stop: impl FnOnce(&Child, PipeWriter, &str)) -> String {
     let folder = tempfile::tempdir().unwrap();
     let socket = folder.path().join("launcher.sock");
     let listener = UnixListener::bind(&socket).unwrap();
@@ -228,6 +228,7 @@ fn the_program_ends_its_parts(stop: impl FnOnce(&Child, PipeWriter)) {
         child_fd: 9,
     };
     command.fd_mappings(vec![mapping]).unwrap();
+    command.stderr(Stdio::piped());
     let mut program = command.spawn().unwrap();
     drop(command);
 
@@ -267,11 +268,22 @@ fn the_program_ends_its_parts(stop: impl FnOnce(&Child, PipeWriter)) {
             replaces: 0,
         };
         client.configure(configure).await.unwrap();
+
+        // A call that the body does not serve, twice.
+        let channel = tonic::transport::Endpoint::new(address.clone()).unwrap();
+        let mut grpc = tonic::client::Grpc::new(channel.connect().await.unwrap());
+        for _ in 0..2 {
+            grpc.ready().await.unwrap();
+            let path = "/adam.body.v1beta1.BodyService/Nothing".parse().unwrap();
+            let codec = tonic_prost::ProstCodec::<(), ()>::default();
+            let refused = grpc.unary(tonic::Request::new(()), path, codec).await;
+            assert_eq!(refused.unwrap_err().code(), tonic::Code::Unimplemented);
+        }
     });
     let (first, files) = started(&mut core);
     speaks(&files);
 
-    stop(&program, writing);
+    stop(&program, writing, &address);
     assert_eq!(end(&mut core), first.instance);
     // Soon: a part that says no more is ended after a while too, and the program goes on then.
     let since = Instant::now();
@@ -286,21 +298,61 @@ fn the_program_ends_its_parts(stop: impl FnOnce(&Child, PipeWriter)) {
         thread::sleep(Duration::from_millis(10));
     };
     assert!(status.success(), "{status}");
+
+    let mut log = String::new();
+    program
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut log)
+        .unwrap();
+    for line in [
+        "adam-core-linux 0.0.0, speaks adam.body.v1beta1",
+        "a call that is not known: /adam.body.v1beta1.BodyService/Nothing (2 so far)",
+        "llm is attached",
+    ] {
+        assert!(log.contains(line), "no `{line}` in: {log}");
+    }
+    log
 }
 
 #[test]
 fn the_end_of_the_parents_pipe_ends_the_parts_and_the_program() {
-    the_program_ends_its_parts(|_, writing| drop(writing));
+    the_program_ends_its_parts(|_, writing, _| drop(writing));
 }
 
 #[test]
 fn a_terminate_signal_ends_the_parts_and_the_program() {
-    the_program_ends_its_parts(|program, writing| {
+    the_program_ends_its_parts(|program, writing, _| {
         let id = Pid::from_child(program);
         kill_process(id, Signal::TERM).unwrap();
         // Held until the signal is sent: the pipe is not what ends it here.
         std::mem::forget(writing);
     });
+}
+
+#[test]
+fn the_log_says_that_a_part_is_detached_and_why() {
+    let log = the_program_ends_its_parts(|_, writing, address| {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let nothing = Spec {
+            name: "demo".to_owned(),
+            ..Spec::default()
+        };
+        runtime.block_on(async {
+            let connected = BodyServiceClient::connect(address.to_owned()).await;
+            let configure = ConfigureRequest {
+                spec: nothing.encode_to_vec().into(),
+                replaces: 1,
+            };
+            connected.unwrap().configure(configure).await.unwrap();
+        });
+        drop(writing);
+    });
+    assert!(log.contains("llm is detached: its way is closed"), "{log}");
 }
 
 #[test]

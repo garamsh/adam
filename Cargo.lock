@@ -170,6 +170,8 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tonic",
+ "tonic-prost",
+ "tower-layer",
 ]
 
 [[package]]

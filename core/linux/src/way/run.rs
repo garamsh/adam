@@ -19,6 +19,7 @@ use tokio::sync::{oneshot, watch};
 
 use super::queue::{Configure, Inbox, Input, Local, Outbox, Refused};
 use super::socket::{self, PartSockets};
+use crate::parts::log;
 use crate::store::{Found, Keep, Room, Store, StoreError};
 
 /// How often the deciding part is told the time.
@@ -276,6 +277,8 @@ pub struct Run {
     sessions: BTreeMap<LinkId, u32>,
     /// The ways that were closed and are not told yet.
     closed: Vec<LinkId>,
+    /// The names of the parts by their ways, for the log.
+    names: BTreeMap<LinkId, String>,
     /// The store broke outside a record's write.
     broken: Option<StoreError>,
 }
@@ -349,6 +352,7 @@ impl Run {
             happened: Vec::new(),
             sessions: BTreeMap::new(),
             closed: Vec::new(),
+            names: BTreeMap::new(),
             broken: None,
         })
     }
@@ -429,6 +433,7 @@ impl Run {
         match input {
             Input::Open { link, part, out } => {
                 self.out.insert(link, out);
+                self.names.insert(link, part.name.clone());
                 self.core.opened(link, part);
             }
             Input::Heard { link, said } => {
@@ -567,6 +572,9 @@ impl Run {
             if self.sessions.get(&link).copied().unwrap_or(0) != session {
                 self.sessions.insert(link, session);
                 let up = session != 0;
+                if up && let Some(name) = self.names.get(&link) {
+                    log(&format!("{name} is attached"));
+                }
                 seen(Seen::Session { link, up });
             }
         }
@@ -670,7 +678,15 @@ impl Run {
                     unsure,
                     unsure_devices,
                 }),
-                Out::Lost { link, why } => seen(Seen::Lost { link, why }),
+                Out::Lost { link, why } => {
+                    if let Some(name) = self.names.get(&link) {
+                        log(&format!("{name} is detached: {}", reason(&why)));
+                    }
+                    if why == Lost::Closed {
+                        self.names.remove(&link);
+                    }
+                    seen(Seen::Lost { link, why });
+                }
             }
         }
         self.tell_happened()
@@ -716,6 +732,19 @@ fn size(event: &Event) -> usize {
         Event::Sent { act, .. } => act.arguments.len(),
         Event::Ended { ended, .. } => ended.detail.len(),
         _ => 0,
+    }
+}
+
+/// Why a session is over, for the log. A sentence that may be the part's own is left out: it can hold what was said.
+fn reason(why: &Lost) -> &'static str {
+    match why {
+        Lost::Silent => "nothing was heard of it",
+        Lost::NoAnswer => "it did not answer in time",
+        Lost::Broken(_) => "the contract was broken",
+        Lost::Left => "it left or began anew",
+        Lost::DoesNotFit(_) => "what it uses does not fit",
+        Lost::Forgotten => "what it remembered is forgotten",
+        Lost::Closed => "its way is closed",
     }
 }
 

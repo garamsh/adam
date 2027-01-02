@@ -30,6 +30,10 @@ fn main() -> ExitCode {
         Ok(parent) => parent,
         Err(why) => return failed(&format!("--parent-fd: {why}")),
     };
+    log(&format!(
+        "adam-core-linux {}, speaks adam.body.v1beta1, adam.link.v1alpha1, adam.launcher.v1beta2",
+        env!("CARGO_PKG_VERSION")
+    ));
     match run(&folder, parent) {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => failed(&why),
