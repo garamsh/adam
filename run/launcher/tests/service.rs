@@ -49,6 +49,10 @@ fn main() {
         ),
         ("answers_over_its_sockets", answers_over_its_sockets),
         (
+            "ends_the_plugins_when_no_core_comes_back",
+            ends_the_plugins_when_no_core_comes_back,
+        ),
+        (
             "the_program_serves_until_its_parent_is_gone",
             the_program_serves_until_its_parent_is_gone,
         ),
@@ -117,6 +121,7 @@ impl Body {
             max_boxes: 2,
             max_output: 1 << 20,
             kept_for: Duration::from_secs(60),
+            core_back_within: Duration::from_secs(2),
         };
         let service = self
             .runtime
@@ -632,6 +637,138 @@ fn talk(folder: &Path, connection: core::Program) {
     let (id, ended, _) = answer(&again);
     assert_eq!(id, 1);
     assert!(matches!(ended, Message::PluginEnded(_)), "{ended:?}");
+}
+
+/// Serves a launcher of the body to `client` until that returns.
+fn served(body: &Body, client: impl FnOnce(&Path) + Send + 'static) {
+    let run = body.launcher();
+    let folder = body.path("bodies/b");
+    let server = body
+        .runtime
+        .block_on(async { Server::listen(&folder) })
+        .expect("listens");
+    let (done, stop) = tokio::sync::oneshot::channel::<()>();
+    let client = std::thread::spawn(move || {
+        client(&folder);
+        done.send(()).expect("heard");
+    });
+    body.runtime
+        .block_on(server.serve(run.service, run.happened, async {
+            let _ = stop.await;
+        }));
+    client.join().expect("the client");
+}
+
+fn listed(core: &UnixStream) -> usize {
+    ask(
+        core,
+        9,
+        wire::core_to_launcher::Request::List(wire::List {}),
+    );
+    loop {
+        match answer(core) {
+            (9, wire::launcher_to_core::Message::Listing(listing), _) => {
+                return listing.plugins.len();
+            }
+            (0, ..) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+fn start_connection(
+    folder: &Path,
+    program: &core::Program,
+    instance: &str,
+) -> (UnixStream, [UnixStream; 2]) {
+    let core = connect(&folder.join("launcher.sock"));
+    let mut start = plugin("connection", instance, program.clone());
+    start.command_box = Some(core::Box {
+        folders: vec![core::Folder {
+            source: String::new(),
+            target: "/work".to_owned(),
+            writable: true,
+        }],
+        ..core::Box::default()
+    });
+    let sockets = start_over(&core, 1, start);
+    let (_, started, _) = answer(&core);
+    assert!(
+        matches!(started, wire::launcher_to_core::Message::PluginStarted(_)),
+        "{started:?}"
+    );
+    (core, sockets)
+}
+
+fn ends_the_plugins_when_no_core_comes_back() {
+    use wire::launcher_to_sandbox::Message as Told;
+    use wire::sandbox_to_launcher::Request as Ask;
+
+    // As long as `Body::launcher` says.
+    let within = Duration::from_secs(2);
+    let body = Body::new();
+    let program = body.program("connection", "exec sleep 300");
+    let first = program.clone();
+    served(&body, move |folder| {
+        let door = Layout::of(folder).door().join("boxes.sock");
+        let (core, _sockets) = start_connection(folder, &first, "one");
+        let boxes = connect(&door);
+        sandbox(&boxes, 1, Ask::OpenBox(command("long", "exec sleep 300")));
+        assert!(matches!(told(&boxes), (1, Told::BoxOpened(_))));
+
+        // A core that is back in time finds its plugins, also long after.
+        drop(core);
+        std::thread::sleep(within / 4);
+        let core = connect(&folder.join("launcher.sock"));
+        std::thread::sleep(within + within / 2);
+        assert_eq!(listed(&core), 1);
+
+        drop(core);
+        std::thread::sleep(within + within / 2);
+        let (core, _again) = start_connection_after_end(folder, &first);
+        // The command went on.
+        let boxes = connect(&door);
+        sandbox(&boxes, 2, Ask::ListBoxes(wire::ListBoxes {}));
+        let (_, Told::BoxListing(listing)) = told(&boxes) else {
+            panic!("no listing");
+        };
+        assert!(
+            listing
+                .boxes
+                .iter()
+                .any(|b| matches!(b.state, Some(wire::box_state::State::Running(_)))),
+            "{listing:?}"
+        );
+        sandbox(
+            &boxes,
+            3,
+            Ask::SignalBox(wire::SignalBox {
+                name: name("long"),
+                signal: 9,
+                ..wire::SignalBox::default()
+            }),
+        );
+        assert!(matches!(told(&boxes), (3, Told::BoxState(_))));
+        drop(core);
+    });
+
+    // A launcher that took a plugin up and never heard from a core ends it too.
+    served(&body, move |folder| {
+        std::thread::sleep(within + within / 2);
+        let core = connect(&folder.join("launcher.sock"));
+        assert_eq!(listed(&core), 0);
+    });
+}
+
+/// Starts the connection anew at a launcher that has ended the one before.
+fn start_connection_after_end(
+    folder: &Path,
+    program: &core::Program,
+) -> (UnixStream, [UnixStream; 2]) {
+    let core = connect(&folder.join("launcher.sock"));
+    assert_eq!(listed(&core), 0);
+    drop(core);
+    start_connection(folder, program, "two")
 }
 
 fn the_program_serves_until_its_parent_is_gone() {

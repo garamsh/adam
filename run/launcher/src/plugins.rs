@@ -415,6 +415,18 @@ impl Service {
         }
     }
 
+    /// Ends every plugin, as when no core came back for them. The boxes of commands go on.
+    pub(crate) fn end_all_plugins(&mut self) {
+        let grace_ms = u32::try_from(waits::UNASKED_END_GRACE.as_millis()).unwrap_or(u32::MAX);
+        for running in self.plugins() {
+            self.end_plugin(&wire::EndPlugin {
+                plugin: running.plugin,
+                instance: running.instance,
+                grace_ms,
+            });
+        }
+    }
+
     /// What runs. One that the core was not told of yet does not count.
     #[must_use]
     pub fn plugins(&self) -> Vec<wire::RunningPlugin> {
@@ -543,7 +555,7 @@ impl Service {
             self.problem(format!(
                 "{name} ends, since a socket it was given was made anew"
             ));
-            let grace = waits::OLD_SOCKET_GRACE;
+            let grace = waits::UNASKED_END_GRACE;
             if let Err(error) = record.signal(Signal::SIGTERM as i32, grace, "") {
                 self.problem(format!("{name} does not hear that it is to end: {error}"));
             }

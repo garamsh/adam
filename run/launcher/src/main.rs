@@ -15,7 +15,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use adam_box::{Maker, Program, Tools, VERB};
-use adam_launcher::{Config, Secrets, Server, Service, program_of};
+use adam_launcher::{Config, Secrets, Server, Service, program_of, waits};
 use adam_sluice::Gateway;
 use rustix::process::{DumpableBehavior, Resource, Rlimit};
 use tokio::signal::unix::{SignalKind, signal};
@@ -296,6 +296,7 @@ async fn serve(options: Options, parent: Option<File>) -> Result<(), String> {
         max_boxes: options.max_boxes,
         max_output: options.max_output,
         kept_for: options.kept_for,
+        core_back_within: waits::CORE_BACK_WITHIN,
     };
     let service = Service::open(config, sender)
         .await

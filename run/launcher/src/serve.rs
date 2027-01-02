@@ -283,13 +283,29 @@ impl Server {
             erasing: BTreeMap::new(),
         };
         let mut look = tokio::time::interval(waits::LOOK_EVERY);
+        let within = desk.service.core_back_within();
+        // When the plugins end unless a core is connected before. Also from the start: a launcher
+        // that took plugins up may never hear from a core.
+        let mut alone = Some(Instant::now() + within);
+        let mut had_core = false;
         tokio::pin!(stop);
         loop {
             desk.tell();
+            if desk.core.is_some() {
+                (alone, had_core) = (None, true);
+            } else if had_core {
+                (alone, had_core) = (Some(Instant::now() + within), false);
+            }
             let due = desk.service.next_due();
             let wait = async {
                 match due {
                     Some(due) => tokio::time::sleep_until(due.into()).await,
+                    None => std::future::pending().await,
+                }
+            };
+            let unheard = async {
+                match alone {
+                    Some(end) => tokio::time::sleep_until(end.into()).await,
                     None => std::future::pending().await,
                 }
             };
@@ -301,6 +317,10 @@ impl Server {
                 Some(came) = happened.recv() => desk.service.on(came),
                 () = wait => desk.service.due(Instant::now()),
                 _ = look.tick() => desk.service.look(),
+                () = unheard => {
+                    alone = None;
+                    desk.service.end_all_plugins();
+                }
             }
         }
         desk.service

@@ -41,8 +41,11 @@ pub mod waits {
     /// How long a new launcher waits for the lock of the one before, which a process that it was
     /// starting when it ended may still hold.
     pub const LOCK_WITHIN: Duration = Duration::from_secs(2);
-    /// How long a plugin whose socket was made anew has to end.
-    pub const OLD_SOCKET_GRACE: Duration = Duration::from_secs(10);
+    /// How long a plugin that the launcher ends unasked has to end: one whose socket was made anew,
+    /// and every one once no core came back.
+    pub const UNASKED_END_GRACE: Duration = Duration::from_secs(10);
+    /// How long the plugins go on with no core connected, before the launcher ends them.
+    pub const CORE_BACK_WITHIN: Duration = Duration::from_secs(60);
     /// The time between two looks at the logs and the sockets.
     pub const LOOK_EVERY: Duration = Duration::from_secs(5);
 }
@@ -74,6 +77,8 @@ pub struct Config {
     pub max_output: u64,
     /// How long the name and the output of a forgotten command stay.
     pub kept_for: Duration,
+    /// [`waits::CORE_BACK_WITHIN`], which a test makes short.
+    pub core_back_within: Duration,
 }
 
 /// What came of something that takes a while, or that happens by itself.
@@ -233,6 +238,10 @@ impl Service {
         service.take_up_plugins().await?;
         service.take_up_boxes()?;
         Ok(service)
+    }
+
+    pub(crate) fn core_back_within(&self) -> Duration {
+        self.config.core_back_within
     }
 
     /// What there is to say since this was asked last.
