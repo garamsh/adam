@@ -220,6 +220,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-mica-link"
+version = "0.0.0"
+dependencies = [
+ "adam-link",
+ "adam-mica-link",
+ "adam-sdk",
+ "base64 0.23.1",
+ "bytes",
+ "diffy",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "nix",
+ "prost",
+ "prost-types",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "adam-sandbox"
 version = "0.0.0"
 dependencies = [
