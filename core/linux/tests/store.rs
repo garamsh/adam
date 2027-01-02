@@ -241,6 +241,20 @@ fn the_tables_are_those_of_the_number_of_their_layout() {
 }
 
 #[test]
+fn an_empty_store_beside_its_log_is_not_taken_for_a_new_one() {
+    let folder = tempfile::tempdir().unwrap();
+    drop(Store::open(folder.path(), room()).unwrap());
+    let file = database(folder.path()).path().unwrap().to_owned();
+    std::fs::write(&file, b"").unwrap();
+    std::fs::write(format!("{file}-wal"), b"written").unwrap();
+
+    let refused = Store::open(folder.path(), room());
+
+    assert!(matches!(refused, Err(StoreError::Broken(_))));
+    assert_eq!(std::fs::read(&file).unwrap(), b"");
+}
+
+#[test]
 fn a_second_core_does_not_get_the_store() {
     let folder = tempfile::tempdir().unwrap();
     let first = Store::open(folder.path(), room()).unwrap();
