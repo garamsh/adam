@@ -2,7 +2,7 @@
 
 Governs the outer contract of Adam, between a host (garam or any other) and one body, and the adapters at that edge.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. Of what speaks them, the command line, a caller of this contract, the core, which serves it on a PC's socket (not over a network), the SDKs' side of a host that [attaches devices](#attaching-a-device), and the fake core in `tests/conformance` are built.
+**Not all of this is in the core that ships.** `core/linux` does not yet answer `Attach`, `AttachHalts` or `Forget`, and a spec of it has no `routes`, roles or `host_connections` ([the spec as a file](#the-spec-as-a-file)). The text below on those says what v0.1.0 does. This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. Of what speaks them, the command line, a caller of this contract, the core, which serves it on a PC's socket (not over a network), the SDKs' side of a host that [attaches devices](#attaching-a-device), and the fake core in `tests/conformance` are built.
 
 ## Current decisions
 
@@ -63,34 +63,36 @@ A person writes the spec as a YAML file. It is the message `Spec` of `contract/p
 - The file holds the names of keys and secrets. Their values are given to the command line apart from it.
 - The core judges the spec. The reader refuses only what it cannot turn into the message, and shows the core's refusal as it came.
 
-A whole bot with a model, commands, files and a tool server is in [example/one-bot.yaml](../example/one-bot.yaml), which the test of a whole bot runs. In short:
+A whole bot with a model, commands, files and a tool server is in [example/one-bot.yaml](../example/one-bot.yaml), which [the test of the guide](../../tests/guide/guide_test.go) runs. In short:
 
 ```yaml
 name: demo
 plugins:
   - name: desk
     program: {path: adam-sandbox}
-    connection:
-      command_box:
-        folders:
-          - {source: ~/work/demo, target: /work, writable: true}
-        hosts: ["git.example.com:443", "nas.home.arpa:443"]
-        private_hosts: ["nas.home.arpa:443"]  # in a private network; any other host is reached at public addresses alone
-        secrets:
-          - {name: git, hosts: ["git.example.com:443"], placeholder: ADAM-PLACEHOLDER-GIT}
+    command_box:
+      folders:
+        - {source: ~/work/demo, target: /work, writable: true}
+      hosts: ["git.example.com:443", "nas.home.arpa:443"]
+      private_hosts: ["nas.home.arpa:443"]  # in a private network; any other host is reached at public addresses alone
+      secrets:
+        - {name: git, hosts: ["git.example.com:443"], placeholder: ADAM-PLACEHOLDER-GIT}
   - name: llm
     program: {path: adam-brain-llm}
     box: {hosts: ["api.example.com:443"]}
-    brain:
-      key: model
-      settings:
-        instructions: You work on the project in /work.
-        models:
-          - {provider: example, name: example-model, window_tokens: 200000, max_answer_tokens: 32000}
-routes:
-  - {connection: host, brain: llm, trusted_sources: [person]}
-  - {connection: desk, brain: llm}
+    remembers: true
+    key: model
+    settings:
+      instructions: You work on the project in /work.
+      models:
+        - {provider: example, name: example-model, window_tokens: 200000, max_answer_tokens: 32000}
+  - name: user
+    program: {path: adam-host}
+host: {to: llm, from: user, trusted_sources: [person]}
 ```
+
+- A part that `remembers` has its state kept by the core. `host.to` is the part that hears what is said to the body, `host.from` the one whose texts the host reads, and `trusted_sources` are those whose words may be orders.
+- What a part uses is all that the others give, unless one of them says `uses` ([why](link.md#what-a-part-says-of-itself)).
 
 ## Rationale
 

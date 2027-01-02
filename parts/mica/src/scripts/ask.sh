@@ -3,6 +3,10 @@
 # `not-started absent` where there was no folder, `running <group>`, `unknown` or `end <status>`.
 check_mark "$1" "$2"
 d=$3
+if [ ! -e "$d/pgid" ] && [ ! -e "$d/status" ] && named "$d"; then
+    echo "running $pgid $began $booted"
+    exit 0
+fi
 absent=
 [ -d "$d" ] || absent=' absent'
 mkdir -p "$d" 2>/dev/null

@@ -1,16 +1,15 @@
-# A first body on a PC, with no model and no key: the fake brain does each line it is told, and its
-# commands run in a box that holds one folder. docs/guide/run.md walks through it.
+# A first body on a PC, with no model and no key: the brain does each line it is told, and its commands run in
+# a box that holds one folder. docs/guide/run.md walks through it.
 name: first
 plugins:
   - name: brain
-    program: {path: conformance/adam-conformance, arguments: [fake, plugin, brain]}
-    brain: {}
+    program: {path: conformance/adam-conformance, arguments: [fake, brain]}
+    remembers: true
   - name: desk
     program: {path: adam-sandbox}
-    connection:
-      command_box:
-        folders:
-          - {source: ~/work/demo, target: /work, writable: true}
-routes:
-  - {connection: host, brain: brain, trusted_sources: [person]}
-  - {connection: desk, brain: brain}
+    command_box:
+      folders:
+        - {source: ~/work/demo, target: /work, writable: true}
+  - name: user
+    program: {path: adam-host}
+host: {to: brain, from: user, trusted_sources: [person]}

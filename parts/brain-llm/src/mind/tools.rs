@@ -79,7 +79,7 @@ impl Offered {
     /// The tools of the device, whose server calls itself `server`.
     pub fn of(device: &str, server: &str, list: servers::ToolList) -> Vec<Self> {
         // A device's name begins with the name that the spec gives its part.
-        let part = device.split('.').next().unwrap_or(device);
+        let part = device.split(['/', '.']).next().unwrap_or(device);
         let offered = list.tools.into_iter().map(|tool| {
             let name = format!("{part}__{}", tool.name);
             let plain = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
@@ -801,6 +801,20 @@ fn shorten(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tool_is_named_after_the_part_and_not_its_device() {
+        let echo = servers::Tool {
+            name: "echo".to_owned(),
+            ..servers::Tool::default()
+        };
+        let list = servers::ToolList {
+            tools: vec![echo],
+            ..servers::ToolList::default()
+        };
+        let offered = Offered::of("notes/notes.tools", "", list);
+        assert_eq!(offered[0].name, "notes__echo");
+    }
 
     fn ran(head: &str, tail: &str, total: u64) -> command::Ran {
         command::Ran {

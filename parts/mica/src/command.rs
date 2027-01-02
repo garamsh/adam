@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::Duration;
+use tokio::sync::watch;
 
 use adam_sdk::key::Key;
 use adam_sdk::kinds::messages::command as kind;
@@ -310,7 +311,14 @@ impl Computer {
             include_str!("scripts/start.sh")
         );
         let name = name(sending);
-        self.known().entry(name.clone()).or_insert(Known::Unrun);
+        // Dropped with the answer, which is when a stop that came before it looks again.
+        let (_answering, answered) = watch::channel(());
+        {
+            // A stop never finds the one without the other.
+            let mut starting = self.starting();
+            starting.insert(name.clone(), answered);
+            self.known().entry(name.clone()).or_insert(Known::Unrun);
+        }
         let said = stop::at(Write::Start, self.script(script, &arguments)).await;
         // Where the answer is lost or says nothing, the command may run.
         if let Err(error) = &said
@@ -338,6 +346,10 @@ impl Computer {
         }
     }
 
+    fn starting(&self) -> MutexGuard<'_, HashMap<String, watch::Receiver<()>>> {
+        self.starting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn known(&self) -> MutexGuard<'_, HashMap<String, Known>> {
         self.known.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -355,6 +367,7 @@ impl Computer {
     /// Takes over what `before` knew of the commands: another mark says nothing of the processes.
     pub(crate) fn keep_known(&mut self, before: &Computer) {
         self.known = Arc::clone(&before.known);
+        self.starting = Arc::clone(&before.starting);
     }
 
     fn working_folder(&self, folder: &str) -> Result<String, Error> {
@@ -479,7 +492,7 @@ impl Computer {
     /// not started never does.
     pub async fn cancel(&self, sending: Sending<'_>, why: Stop) -> Result<Cancelled, Error> {
         self.command(sending)?;
-        let said = self.stop(why, vec![self.item(&name(sending))]).await?;
+        let said = self.stop_all(why, vec![Some(name(sending))]).await?;
         if said.lines().any(|line| line == "changed") {
             return Err(Error::Changed);
         }
@@ -505,16 +518,16 @@ impl Computer {
         for (place, sending) in running.iter().chain(ended).enumerate() {
             self.command(*sending)?;
             if place == running.len() {
-                items.push("/".to_owned());
+                items.push(None);
             }
             let name = name(*sending);
-            items.push(self.item(&name));
+            items.push(Some(name.clone()));
             names.push(name);
         }
         if names.is_empty() {
             return Ok(Halted::default());
         }
-        let said = self.stop(Stop::Halt, items).await?;
+        let said = self.stop_all(Stop::Halt, items).await?;
         let told: HashMap<&str, &str> = said
             .lines()
             .filter_map(|line| line.split_once(' '))
@@ -534,6 +547,55 @@ impl Computer {
             return Err(Error::Changed);
         }
         Ok(halted)
+    }
+
+    /// Stops the sendings of `names`, those after a `None` only when the ones before are done, and
+    /// gives what the script said of them. One whose `start` is not answered yet may run in a group
+    /// that is not known here: it is not reported before the answer, and is stopped again by the
+    /// group that the answer names.
+    async fn stop_all(&self, why: Stop, names: Vec<Option<String>>) -> Result<String, Error> {
+        let mut unanswered = Vec::new();
+        let items = {
+            let starting = self.starting();
+            let mut items = Vec::with_capacity(names.len());
+            for name in &names {
+                let Some(name) = name else {
+                    items.push("/".to_owned());
+                    continue;
+                };
+                items.push(self.item(name));
+                if let Some(answered) = starting.get(name)
+                    && answered.has_changed().is_ok()
+                {
+                    unanswered.push((name.clone(), answered.clone()));
+                }
+            }
+            items
+        };
+        let said = self.stop(why, items).await?;
+        let mut again = Vec::new();
+        for (name, mut answered) in unanswered {
+            let signalled = format!("signalled {name}");
+            if said.lines().any(|line| line == signalled) {
+                continue;
+            }
+            // Fails when the start is done with its answer, which is all that is waited for.
+            while answered.changed().await.is_ok() {}
+            if matches!(self.known().get(&name), Some(Known::Group(_))) {
+                again.push(name);
+            }
+        }
+        if again.is_empty() {
+            return Ok(said);
+        }
+        let items = again.iter().map(|name| self.item(name)).collect();
+        let second = self.stop(why, items).await?;
+        let of_again = |line: &&str| {
+            let name = line.split_once(' ').map(|(_, name)| name);
+            name.is_some_and(|name| again.iter().any(|other| other == name))
+        };
+        let lines = said.lines().filter(|line| !of_again(line));
+        Ok(lines.chain(second.lines()).collect::<Vec<_>>().join("\n"))
     }
 
     /// How `stop` is told of a sending.

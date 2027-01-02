@@ -238,7 +238,6 @@ HOST_TARGET = --target $(HOST)
 STATIC = RUSTFLAGS="-C target-feature=+crt-static"
 
 test-cluster:
-	go test -tags cluster -count=1 -v -run '^TestCluster_' ./internal/wrapper
 	$(STATIC) cargo build --locked $(HOST_TARGET) -p adam-launcher -p adam-pod --bins
 	ADAM_TEST_PROGRAMS="$(CURDIR)/target/$(HOST)/debug" $(STATIC) cargo test --locked $(HOST_TARGET) -p adam-pod --test cluster
 
@@ -256,7 +255,9 @@ test-bot: build-conformance fetch-sluice
 # Follows docs/guide word by word with what package made: installs it, runs its bodies and takes it off again.
 # It needs ADAM_BOT_CA. It changes the machine as package-apparmor does, so it is for a runner that is thrown away.
 test-guide:
-	ADAM_GUIDE_VERSION="$(VERSION)" go test -tags guide -count=1 -v -timeout 20m ./tests/guide
+	# The guide asks a provider's model. The test stands a fake in its place, which no release ships.
+	cargo build --locked -p adam-conformance
+	ADAM_GUIDE_VERSION="$(VERSION)" ADAM_GUIDE_FAKE_MODEL="$(CURDIR)/target/debug/adam-conformance" go test -tags guide -count=1 -v -timeout 20m ./tests/guide
 
 # Real bodies with a fake model and the faults of failure.md: each row in its short form, or with FULL=1 its
 # full numbers. ADAM_BOT_CA is as for test-bot.
@@ -313,12 +314,11 @@ audit:
 
 # The tag that the packages are for.
 VERSION ?= v0.0.0-dev.0
-# nfpm and go-licenses, pinned in packaging/tools/release/go.mod. Moved by Dependabot.
+# nfpm, pinned in packaging/tools/release/go.mod. Moved by Dependabot.
 RELEASE_TOOL = go tool -modfile=packaging/tools/release/go.mod
 PACKAGES = target/package
 STAGE = $(PACKAGES)/stage
 CONFORMANCE = $(PACKAGES)/conformance
-PACKED = $(wildcard ./cmd/*)
 
 # The packages and archives for this machine's processor. The tools for the notices fail for a library
 # whose licence they do not find or that packaging/about.toml does not name. Needs cargo-about and, for
@@ -327,19 +327,22 @@ package: export SOURCE_DATE_EPOCH = $(shell git log -1 --format=%ct)
 package: fetch-sluice
 	rm -rf $(PACKAGES)
 	mkdir -p $(STAGE)/bin $(STAGE)/libexec/adam $(STAGE)/share/doc/adam $(CONFORMANCE)
-	CGO_ENABLED=0 go build -trimpath -ldflags '-X main.version=$(VERSION)' -o $(STAGE)/libexec/adam/ $(PACKED)
+	# Each alone, so that no other package turns a feature on in it that its notices do not know of.
+	$(call program,run/cli,adam-cli,adam,adam)
 	mv $(STAGE)/libexec/adam/adam $(STAGE)/bin/adam
-	cargo build --release --locked -p adam-core -p adam-conformance
-	# Alone, so that no other package turns a feature on in it that its notices do not know of.
-	cargo build --release --locked -p adam-mica
-	cp target/release/adam-core target/release/adam-mica target/sluice/sluice $(STAGE)/libexec/adam/
-	cp target/release/adam-conformance $(CONFORMANCE)/
-	$(RELEASE_TOOL) go-licenses save $(PACKED) --ignore github.com/garamsh --save_path $(STAGE)/share/doc/adam/go 2>$(PACKAGES)/go-licenses.log \
-		|| { cat $(PACKAGES)/go-licenses.log >&2; exit 1; }
-	cp "$$(ls "$$(go env GOROOT)/LICENSE" /usr/share/licenses/go/LICENSE 2>/dev/null | head -n 1)" $(STAGE)/share/doc/adam/go/LICENSE
-	$(call notices,old/core,$(STAGE)/share/doc/adam,crates-adam-core.txt)
-	$(call notices,old/mica,$(STAGE)/share/doc/adam,crates-adam-mica.txt)
-	$(call notices,tests/conformance,$(CONFORMANCE),crates.txt)
+	$(call program,core/linux,adam-core-linux,adam-core-linux,adam-core)
+	$(call program,run/launcher,adam-launcher,adam-launcher,adam-launcher)
+	$(call program,run/pod,adam-pod,adam-wrapper,adam-wrapper)
+	$(call program,parts/brain-llm,adam-brain-llm,adam-brain-llm,adam-brain-llm)
+	$(call program,parts/mica,adam-mica-link,adam-mica-link,adam-mica)
+	$(call program,parts/tools,adam-tools,adam-tools,adam-tools)
+	$(call program,parts/sandbox,adam-sandbox,adam-sandbox,adam-sandbox)
+	$(call program,parts/host,adam-host,adam-host,adam-host)
+	cp target/sluice/sluice $(STAGE)/libexec/adam/
+	# The checks of the Link contract, and the brain that the first body of docs/guide/run.md is tried with.
+	cargo build --release --locked -p adam-conformance-link
+	cp target/release/adam-conformance-link $(CONFORMANCE)/adam-conformance
+	$(call notices,tests/conformance/link,$(CONFORMANCE),crates.txt)
 	mkdir $(STAGE)/share/doc/adam/sluice
 	tar --extract --gzip --file "target/sluice/sluice-$$(go list -m -f '{{.Version}}' github.com/garamsh/sluice/egressapi)-linux-$$(go env GOARCH).tar.gz" --strip-components 1 \
 		--directory $(STAGE)/share/doc/adam/sluice --wildcards --exclude '*/sluice' '*/*'
@@ -352,6 +355,14 @@ package: fetch-sluice
 	$(call archive,adam,$(STAGE))
 	$(call archive,adam-conformance,$(CONFORMANCE))
 	cd $(PACKAGES)/out && sha256sum -- * && test "$$(ls | wc -l)" -eq 5
+
+# $(call program,<crate's folder>,<package>,<binary>,<name in the package>): the program, with its notices.
+define program
+	ADAM_VERSION="$(VERSION)" cargo build --release --locked -p $(2) --bin $(3)
+	cp target/release/$(3) $(STAGE)/libexec/adam/$(4)
+	$(call notices,$(1),$(STAGE)/share/doc/adam,crates-$(4).txt)
+
+endef
 
 # $(call notices,<crate's folder>,<folder>,<name of the crates' file>)
 define notices
@@ -369,9 +380,11 @@ endef
 # does not.
 DOCS = rm -f /etc/dpkg/dpkg.cfg.d/*; if [ -e /etc/pacman.conf ]; then sed -i /^NoExtract/d /etc/pacman.conf; fi
 
-# Installs what package made on clean systems, starts each program there and takes it off again.
+# Installs what package made on clean systems, starts each program there and takes it off again. On the
+# first, the program of the archive adam-conformance checks the installed adam-tools once.
+CHECKS_TOOLS = mkdir /tmp/checks && tar -xzf /out/adam-conformance-*.tar.gz -C /tmp/checks --strip-components 1 && /tmp/checks/adam-conformance suite tools -- /usr/libexec/adam/adam-tools
 package-check:
-	$(call install,$(UBUNTU),$(DOCS); apt-get -qq update && apt-get -qq install -y /out/*.deb >/dev/null,apt-get -qq purge -y adam >/dev/null)
+	$(call install,$(UBUNTU),$(DOCS); apt-get -qq update && apt-get -qq install -y /out/*.deb >/dev/null && $(CHECKS_TOOLS),apt-get -qq purge -y adam >/dev/null)
 	$(call install,$(DEBIAN),$(DOCS); apt-get -qq update && apt-get -qq install -y /out/*.deb >/dev/null,apt-get -qq purge -y adam >/dev/null)
 	$(call install,$(FEDORA),dnf -q -y install /out/*.rpm >/tmp/log 2>&1 || { cat /tmp/log; exit 1; },dnf -q -y remove adam >/dev/null 2>&1)
 	if [ "$$(go env GOARCH)" = amd64 ]; then \
@@ -380,7 +393,7 @@ package-check:
 
 # What a body in a cluster starts (packaging/deploy/pod.yaml, and the programs that a spec names): the packages and
 # the image have to hold each.
-BODY = adam-core adam-launcher adam-wrapper adam-brain-llm adam-mica adam-tools
+BODY = adam-core adam-launcher adam-wrapper adam-brain-llm adam-mica adam-tools adam-sandbox adam-host
 
 # Each program answers when it is started wrongly. One that lacks a library, or needs a later C library, does not.
 STARTS = adam help >/dev/null; test "$$(adam version)" = "adam $(VERSION)"; \
@@ -390,7 +403,7 @@ STARTS = adam help >/dev/null; test "$$(adam version)" = "adam $(VERSION)"; \
 		case "$$code $$said" in 0* | 12[4-7]* | *GLIBC_*) echo "$$program: $$code $$said" >&2; exit 1 ;; esac; \
 		echo "$$program starts"; done; \
 	command -v bwrap systemd-run busctl >/dev/null; \
-	test -s /usr/share/doc/adam/crates-adam-core.txt; test -s /usr/share/doc/adam/crates-adam-mica.txt; test -s /usr/share/doc/adam/sluice/NOTICE; \
+	for name in adam $(BODY); do test -s /usr/share/doc/adam/crates-$$name.txt; done; test -s /usr/share/doc/adam/sluice/NOTICE; \
 	if [ -e /usr/share/adam/apparmor ]; then test -s /usr/share/doc/adam/apparmor/NOTICE; test -s /usr/share/doc/adam/apparmor/GPL-2.0.txt; fi
 
 # $(call install,<image>,<command that installs>,<command that removes>)
@@ -408,7 +421,7 @@ package-apparmor:
 	$(OWN) --unshare-user --unshare-net --cap-add ALL --ro-bind / / cat /proc/self/attr/current | grep adam-box
 	@if $(OWN) --unshare-user --unshare-net --cap-add ALL --ro-bind / / ip link add other type dummy; then \
 		echo "$@: what runs in a box has rights over its network" >&2; exit 1; fi
-	ADAM_BWRAP=$(OWN) go test -count=1 ./internal/launcher/box
+	ADAM_BWRAP=$(OWN) cargo test --locked -p adam-box --test box
 	sudo apt-get remove --yes adam
 	@for left in $(OWN) /etc/apparmor.d/adam-bwrap; do test ! -e $$left || { echo "$$left is left" >&2; exit 1; }; done; \
 	if sudo grep adam /sys/kernel/security/apparmor/profiles; then echo "$@: a profile is still loaded" >&2; exit 1; fi

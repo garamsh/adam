@@ -104,8 +104,21 @@ impl BoxName {
 /// The part of a box's state that is over for good.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 enum Over {
-    Ended { h: End, d: u64, w: String },
-    NotStarted { n: Cause, r: String, w: String },
+    // The names are short, so that the usual entry fits in the link itself.
+    #[serde(rename = "e")]
+    Ended {
+        h: End,
+        d: u64,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        w: String,
+    },
+    #[serde(rename = "n")]
+    NotStarted {
+        n: Cause,
+        r: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        w: String,
+    },
 }
 
 /// All that stays of a forgotten action: its name is refused and a late question about one of its

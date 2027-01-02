@@ -120,6 +120,8 @@ dependencies = [
  "adam-core-decide",
  "adam-kinds",
  "adam-link",
+ "adam-sdk",
+ "bytes",
  "command-fds",
  "prost",
  "prost-types",
@@ -128,6 +130,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]

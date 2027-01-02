@@ -24,7 +24,7 @@ impl App {
                 libexec.join(name).to_string_lossy()
             )
         };
-        let core = default("the core's program", "adam-core-linux");
+        let core = default("the core's program", "adam-core");
         let launcher = default("the launcher's program", "adam-launcher");
         let flags = [
             Flag {
@@ -80,7 +80,7 @@ impl App {
             }
         };
         let programs = Programs {
-            core: program("core", "adam-core-linux")?,
+            core: program("core", "adam-core")?,
             launcher: program("launcher", "adam-launcher")?,
             bubblewrap: self.bubblewrap(given.value("bwrap"))?,
             kept_for,
