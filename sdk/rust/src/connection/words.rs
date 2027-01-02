@@ -1395,9 +1395,11 @@ impl Connection {
                     device: act.device,
                     action,
                     arguments: act.arguments.into(),
-                    start_before: Moment::of(
-                        i64::try_from(act.start_before_us.saturating_mul(1000)).unwrap_or(i64::MAX),
-                    ),
+                    // 0 is no time to start by, not a time that is over.
+                    start_before: Moment::of(match act.start_before_us {
+                        0 => i64::MAX,
+                        us => i64::try_from(us.saturating_mul(1000)).unwrap_or(i64::MAX),
+                    }),
                     seen: Seen::of(act.seen_us),
                 }));
                 Ok(())

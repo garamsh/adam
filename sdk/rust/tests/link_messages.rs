@@ -78,6 +78,8 @@ async fn reads_the_arguments_and_gives_bytes() -> Result<(), Failed> {
         loop {
             let event = connection.next().await.map_err(|error| error.to_string())?;
             let Event::Act(action) = event else { continue };
+            // The core's word gives no time to start by, so there is none to be over.
+            assert!(action.start_before.since(connection.now()) > Duration::from_secs(3600));
             let signal = messages::command::Signal::decode(action.arguments.clone())
                 .map_err(|error| error.to_string())?;
             let named = Key::numbered(signal.origin, signal.number);
