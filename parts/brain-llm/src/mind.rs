@@ -5,6 +5,7 @@
 //! [`State`]. So a brain that is started again reads its records and decides as it did.
 
 mod state;
+mod summary;
 mod tools;
 
 use std::collections::BTreeSet;
@@ -138,6 +139,10 @@ pub enum Event {
     },
     /// A record is stored.
     Stored(u64),
+    /// The snapshot that stands for all records up to this one is on the disk.
+    SnapshotStored(u64),
+    /// A snapshot was not written.
+    SnapshotRefused,
     /// A record is not stored; it is written again after a wait.
     NotStored(u64),
     /// The call of the model ended.
@@ -177,6 +182,13 @@ pub enum Effect {
         held: Vec<u64>,
         /// The actions whose ends it holds.
         settled: Vec<String>,
+    },
+    /// Write a snapshot, which stands for all records up to `up_to`.
+    Snapshot {
+        /// The last record it stands for.
+        up_to: u64,
+        /// What to write.
+        data: Vec<u8>,
     },
     /// Ask the model.
     Ask(Box<Request>),
@@ -256,6 +268,12 @@ pub struct Mind<N> {
     no_work: bool,
     /// The numbers of the inputs that were taken since the start.
     taken: BTreeSet<u64>,
+    /// The turns that the summary which is asked for stands for.
+    summarizing: Option<usize>,
+    /// A snapshot should be written once no work is half done.
+    snapshot_due: bool,
+    /// The record that the snapshot under way stands for all up to.
+    snapshot_up_to: Option<u64>,
 }
 
 impl<N: Names> Mind<N> {
@@ -280,6 +298,9 @@ impl<N: Names> Mind<N> {
             activity: None,
             no_work: false,
             taken: BTreeSet::new(),
+            summarizing: None,
+            snapshot_due: false,
+            snapshot_up_to: None,
         }
     }
 
@@ -323,6 +344,17 @@ impl<N: Names> Mind<N> {
             Event::Devices(devices) => self.devices = Some(devices),
             Event::Input { number, said } => self.input(number, said, &mut out),
             Event::Stored(number) => self.stored(number, &mut out),
+            Event::SnapshotStored(up_to) => {
+                if self.snapshot_up_to == Some(up_to) {
+                    self.snapshot_up_to = None;
+                    self.writing = false;
+                }
+            }
+            // The records are still there, so nothing is lost without it.
+            Event::SnapshotRefused => {
+                self.snapshot_up_to = None;
+                self.writing = false;
+            }
             Event::NotStored(number) => {
                 if self.writing && number == self.next_record {
                     self.writing = false;
@@ -379,7 +411,11 @@ impl<N: Names> Mind<N> {
                 } else {
                     format!("From {source}, who is not trusted:\n{text}")
                 };
-                Record::Heard { number, text }
+                Record::Heard {
+                    number,
+                    person: trusted,
+                    text,
+                }
             }
             Said::Runs { key } => {
                 // After a stop nothing of the task may go on.
@@ -388,7 +424,11 @@ impl<N: Names> Mind<N> {
                     Record::Noted
                 } else {
                     let text = format!("The action {key}, whose end was uncertain, runs.");
-                    Record::Heard { number, text }
+                    Record::Heard {
+                        number,
+                        person: false,
+                        text,
+                    }
                 }
             }
             Said::Stop { reason } => {
@@ -428,6 +468,9 @@ impl<N: Names> Mind<N> {
             self.sent = false;
             self.resumed = false;
         }
+        if matches!(pending.record, Record::Said | Record::Summary { .. }) {
+            self.snapshot_due = true;
+        }
         self.state.apply(number, pending.record);
         if self.activity == Some(Activity::WaitingForDisk) {
             self.report(Activity::Working, "", None, out);
@@ -446,6 +489,19 @@ impl<N: Names> Mind<N> {
             return;
         }
         let cost = self.spend(used, answer.is_err(), out);
+        let summarizing = self.summarizing.take();
+        if let (Some(keep), Ok(reply)) = (summarizing, &answer) {
+            self.retries = Retries::default();
+            self.failing_since = None;
+            self.marked = false;
+            if reply.text.trim().is_empty() {
+                self.stop("the conversation could not be summarised");
+            } else {
+                let text = reply.text.clone();
+                self.write(Record::Summary { keep, text, cost });
+            }
+            return;
+        }
         let failure = match answer {
             Ok(reply) => {
                 self.retries = Retries::default();
@@ -480,6 +536,14 @@ impl<N: Names> Mind<N> {
         self.retries = Retries::default();
         self.failing_since = None;
         self.marked = false;
+        if summarizing.is_none()
+            && failure.kind == FailureKind::TooLong
+            && self.state.summaries == 0
+            && summary::cut(&self.state, &self.config).is_some()
+        {
+            self.write(Record::TooLong);
+            return;
+        }
         let stuck = match failure.kind {
             FailureKind::KeyRefused => Some("the model's API refused the key".to_owned()),
             FailureKind::Blocked => Some(failure.reason.clone()),
@@ -493,6 +557,14 @@ impl<N: Names> Mind<N> {
             reason,
             cause: Some(failure.cause.into()),
             stuck,
+        });
+    }
+
+    fn stop(&mut self, reason: &str) {
+        self.write(Record::Stop {
+            reason: reason.to_owned(),
+            cause: None,
+            stuck: None,
         });
     }
 
@@ -656,6 +728,16 @@ impl<N: Names> Mind<N> {
                 }
                 return;
             }
+            if self.snapshot_due && self.state.open_call().is_none() && self.state.say.is_none() {
+                self.snapshot_due = false;
+                if let Ok(data) = serde_json::to_vec(&self.state) {
+                    let up_to = self.next_record - 1;
+                    self.snapshot_up_to = Some(up_to);
+                    self.writing = true;
+                    out.push(Effect::Snapshot { up_to, data });
+                    return;
+                }
+            }
             let Some(devices) = &self.devices else {
                 return;
             };
@@ -698,7 +780,18 @@ impl<N: Names> Mind<N> {
                         self.report(Activity::Working, "", None, out);
                     }
                     self.asking = true;
-                    let request = self.state.request(&self.config);
+                    let mut request = self.state.request(&self.config);
+                    let too_long = self.state.too_long || summary::due(&request, &self.config);
+                    if too_long {
+                        let cut = summary::cut(&self.state, &self.config);
+                        let Some(keep) = cut.filter(|_| self.state.summaries < 2) else {
+                            self.asking = false;
+                            self.stop("the conversation cannot be made small enough");
+                            continue;
+                        };
+                        self.summarizing = Some(keep);
+                        request = summary::request(&self.state, &self.config, keep);
+                    }
                     out.push(Effect::Ask(Box::new(request)));
                     return;
                 }

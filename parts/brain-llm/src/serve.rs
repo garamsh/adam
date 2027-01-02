@@ -281,6 +281,11 @@ impl Work {
                 }
                 Event::NotStored(number)
             }
+            Told::Stored(Write::Snapshot(up_to)) => Event::SnapshotStored(up_to),
+            Told::NotStored {
+                write: Write::Snapshot(_),
+                ..
+            } => Event::SnapshotRefused,
             Told::Halt => Event::Halt,
             _ => return Ok(()),
         };
@@ -313,6 +318,7 @@ impl Work {
                     .write_record(number, &data, &held, &settled)
                     .await?;
             }
+            Effect::Snapshot { up_to, data } => self.brain.write_snapshot(up_to, &data).await?,
             Effect::Ask(request) => self.ask = Some(request),
             Effect::GiveUp => self.give_up = true,
             Effect::Send(intent) => {

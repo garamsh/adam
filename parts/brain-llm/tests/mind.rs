@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
 use adam_brain_llm::mind::{Activity, Config, Dev, Effect, Event, Mind, Names, News, Said, State};
-use adam_brain_llm::provider::{Block, Call, Failure, FailureKind, Reply, Request, Stop, Usage};
+use adam_brain_llm::provider::{
+    Block, Call, Failure, FailureKind, Reply, Request, Stop, Turn, Usage,
+};
 use adam_sdk::brain::Cause;
 use adam_sdk::end::Outcome;
 use adam_sdk::kinds::{command, files, text};
@@ -37,6 +39,8 @@ struct World {
     asked: Vec<Request>,
     reports: Vec<(Activity, bool)>,
     said: Vec<String>,
+    /// The newest snapshot, and the record it stands for all up to.
+    snapshot: Option<(u64, Vec<u8>)>,
     /// What happened, in order.
     order: Vec<&'static str>,
 }
@@ -65,6 +69,7 @@ impl World {
             reports: Vec::new(),
             said: Vec::new(),
             order: Vec::new(),
+            snapshot: None,
         }
     }
 
@@ -84,7 +89,11 @@ impl World {
         let mut events = VecDeque::from([Event::Started {
             next_record: self.log.len() as u64 + 1,
         }]);
-        for (at, data) in self.log.iter().enumerate() {
+        let after = self.snapshot.as_ref().map_or(0, |(up_to, _)| *up_to);
+        if let Some((_, data)) = &self.snapshot {
+            events.push_back(Event::Snapshot { data: data.clone() });
+        }
+        for (at, data) in self.log.iter().enumerate().skip(after as usize) {
             events.push_back(Event::Record {
                 number: at as u64 + 1,
                 data: data.clone(),
@@ -126,6 +135,17 @@ impl World {
                         writes += 1;
                         self.order.push("write");
                         events.push_back(Event::Stored(number));
+                    }
+                    Effect::Snapshot { up_to, data } => {
+                        let killed = kill.is_some_and(|(at, _)| at == writes);
+                        if !killed || kill.is_some_and(|(_, stored)| stored) {
+                            self.snapshot = Some((up_to, data));
+                        }
+                        if killed {
+                            return None;
+                        }
+                        writes += 1;
+                        events.push_back(Event::SnapshotStored(up_to));
                     }
                     Effect::Ask(request) => {
                         let answer = (self.model)(&request);
@@ -231,7 +251,7 @@ fn a_said_task_writes_a_file_runs_a_command_and_is_answered() {
     let state = world.run(None).unwrap();
     assert_eq!(world.said, ["I ran it."]);
     assert_eq!(world.sent.len(), 3);
-    let Some(adam_brain_llm::provider::Turn::Brain(results)) = world.asked[1].turns.last() else {
+    let Some(Turn::Brain(results)) = world.asked[1].turns.last() else {
         panic!("no results");
     };
     assert_eq!(
@@ -353,4 +373,80 @@ fn a_stuck_brain_with_no_work_left_says_that_it_rests() {
     world.run(None).unwrap();
     assert_eq!(world.reports.last(), Some(&(Activity::Stuck, true)));
     assert!(world.said[0].contains("did not take the request"));
+}
+
+/// Runs eight long commands, one an answer, and summarises when it is asked to.
+fn long(request: &Request) -> Result<Reply, Failure> {
+    if request.system.starts_with("Summarise") {
+        return answer("SUMMARY", &[], 0);
+    }
+    let last = request.turns.iter().rev().find_map(|turn| match turn {
+        Turn::Model { calls, .. } => calls.first(),
+        Turn::Brain(_) => None,
+    });
+    let step = last.map_or(0, |call| call.id[1..call.id.len() - 2].parse().unwrap());
+    if step == 8 {
+        return answer("done", &[], 9);
+    }
+    let input = format!(r#"{{"command":"echo {step} {}"}}"#, "x".repeat(3_000));
+    answer("", &[("run", &input)], step + 1)
+}
+
+fn long_world() -> World {
+    let mut world = World::new(long).hears(1, "count to eight");
+    world.config.window = 5_000;
+    world
+}
+
+#[test]
+fn a_long_conversation_is_summarised_and_keeps_the_task_and_each_call_with_its_result() {
+    let mut world = long_world();
+    let state = world.run(None).unwrap();
+    assert_eq!(world.said, ["done"]);
+    assert!(world.snapshot.is_some());
+    assert!(state.summary.is_some());
+    let last = world.asked.last().unwrap();
+    let Turn::Brain(first) = &last.turns[0] else {
+        panic!("a request begins with the brain's turn");
+    };
+    let Block::Text(summary) = &first[0] else {
+        panic!("no summary");
+    };
+    assert!(
+        summary.contains("SUMMARY") && summary.contains("count to eight"),
+        "{summary}"
+    );
+    assert!(last.turns.len() < 6, "{}", last.turns.len());
+    for (at, turn) in last.turns.iter().enumerate() {
+        if let Turn::Model { calls, .. } = turn {
+            let Some(Turn::Brain(results)) = last.turns.get(at + 1) else {
+                panic!("a call without its result");
+            };
+            for call in calls {
+                assert!(results.iter().any(
+                    |block| matches!(block, Block::Result { call: id, .. } if *id == call.id)
+                ));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_kill_at_any_write_of_a_long_conversation_changes_no_request() {
+    let mut whole = long_world();
+    whole.run(None).unwrap();
+    for at in 0.. {
+        for stored in [false, true] {
+            let mut world = long_world();
+            if world.run(Some((at, stored))).is_some() {
+                assert!(at > 20, "{at}");
+                return;
+            }
+            world.run(None).unwrap();
+            assert_eq!(world.said, ["done"], "write {at} {stored}");
+            for request in &world.asked {
+                assert!(whole.asked.contains(request), "write {at} {stored}");
+            }
+        }
+    }
 }

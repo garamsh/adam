@@ -1,6 +1,6 @@
 //! What the brain remembers, and the records that change it. The form is the brain's own.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
 use adam_sdk::brain::Cause;
@@ -39,12 +39,25 @@ pub struct Intent {
 /// One change of what the brain remembers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Record {
+    /// The request was too long for the model.
+    TooLong,
+    /// A summary that stands for the older turns.
+    Summary {
+        /// The turns it stands for.
+        keep: usize,
+        /// The model's words.
+        text: String,
+        /// What it cost.
+        cost: u64,
+    },
     /// An input that asks nothing of the model.
     Noted,
     /// An input with words.
     Heard {
         /// Its number.
         number: u64,
+        /// It comes from a person whom the body trusts.
+        person: bool,
         /// What the model is told.
         text: String,
     },
@@ -193,6 +206,16 @@ pub struct State {
     pub intent: Option<Intent>,
     /// The text that is due.
     pub say: Option<Due>,
+    /// The summary that stands before the turns.
+    pub summary: Option<String>,
+    /// The summaries since the last answer.
+    pub summaries: u32,
+    /// The last request was too long.
+    pub too_long: bool,
+    /// What a person said in this task, the task first.
+    pub words: Vec<String>,
+    /// The files that were written.
+    pub changed: BTreeSet<String>,
     /// A stop came and nothing new since.
     pub stopped: bool,
     /// The digests of the files that the model has seen as a whole.
@@ -223,7 +246,14 @@ impl State {
     /// Takes one record, which has the number `number`.
     pub fn apply(&mut self, number: u64, record: Record) {
         match record {
-            Record::Heard { number, text } => {
+            Record::Heard {
+                number,
+                person,
+                text,
+            } => {
+                if person {
+                    self.words.push(text.clone());
+                }
                 self.stopped = false;
                 self.stuck = None;
                 self.stuck_cause = None;
@@ -250,6 +280,10 @@ impl State {
                 unsure,
             } => {
                 self.files.extend(seen);
+                let wrote = self.intent.as_ref().and_then(|i| i.writes.as_ref());
+                if !failed && let Some((path, _)) = wrote {
+                    self.changed.insert(path.clone());
+                }
                 if let Some(key) = unsure {
                     self.unsure.insert(key, false);
                 }
@@ -267,11 +301,27 @@ impl State {
                 self.count(number, made);
             }
             Record::Noted => {}
+            Record::TooLong => self.too_long = true,
+            Record::Summary { keep, text, cost } => {
+                self.cost = self.cost.saturating_add(cost);
+                self.asked = 0;
+                self.too_long = false;
+                self.summaries += 1;
+                self.turns.drain(..keep.min(self.turns.len()));
+                // A turn of the model cannot be sent as it came once what was before it changed.
+                for turn in &mut self.turns {
+                    if let Turn::Model { raw, .. } = turn {
+                        *raw = None;
+                    }
+                }
+                self.summary = Some(self.with_kept_words(text));
+            }
             Record::Said => {
                 self.intent = None;
                 self.say = None;
                 self.unanswered.clear();
                 if !self.wants_model() {
+                    self.words.clear();
                     self.steps = 0;
                     self.cost = 0;
                 }
@@ -313,6 +363,7 @@ impl State {
     }
 
     fn answer(&mut self, number: u64, heard: usize, reply: Reply) {
+        self.summaries = 0;
         let rest = self.inbox.split_off(heard.min(self.inbox.len()));
         let inbox = mem::replace(&mut self.inbox, rest);
         let asked = self.blocks(inbox);
@@ -428,6 +479,41 @@ impl State {
             && (!self.inbox.is_empty() || !self.calls.is_empty())
     }
 
+    /// The model's summary, and after it what must not be left to a summary.
+    fn with_kept_words(&self, summary: String) -> String {
+        let mut text = format!("What happened before, in short:\n{summary}");
+        let mut add = |head: &str, lines: &mut dyn Iterator<Item = &String>| {
+            let lines: Vec<&str> = lines.map(String::as_str).collect();
+            if !lines.is_empty() {
+                text.push_str(&format!("\n\n{head}\n{}", lines.join("\n")));
+            }
+        };
+        // Of the later words the newest are kept, up to about 20,000 tokens.
+        let mut room = 80_000;
+        let later: Vec<&String> = self
+            .words
+            .iter()
+            .skip(1)
+            .rev()
+            .take_while(|words| {
+                let fits = words.len() <= room;
+                room = room.saturating_sub(words.len());
+                fits
+            })
+            .collect();
+        add("The task, word for word:", &mut self.words.iter().take(1));
+        add(
+            "What a person said after it, word for word:",
+            &mut later.into_iter().rev(),
+        );
+        add("The files changed so far:", &mut self.changed.iter());
+        add(
+            "The actions whose end nobody can tell:",
+            &mut self.unsure.keys(),
+        );
+        text
+    }
+
     /// The results of the newest answer, and then `inbox`.
     fn blocks(&self, inbox: Vec<Block>) -> Vec<Block> {
         let results = self.calls.iter().map(|open| {
@@ -446,6 +532,13 @@ impl State {
         let prefix = self.prefix.clone().unwrap_or_default();
         let mut turns = self.turns.clone();
         turns.push(Turn::Brain(self.blocks(self.inbox.clone())));
+        if let Some(summary) = &self.summary {
+            let summary = Block::Text(summary.clone());
+            match turns.first_mut() {
+                Some(Turn::Brain(blocks)) => blocks.insert(0, summary),
+                _ => turns.insert(0, Turn::Brain(vec![summary])),
+            }
+        }
         Request {
             model: config.model.clone(),
             system: prefix.system,
