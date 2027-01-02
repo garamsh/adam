@@ -326,7 +326,7 @@ package: fetch-sluice
 	$(call program,run/launcher,adam-launcher,adam-launcher,adam-launcher)
 	$(call program,run/pod,adam-pod,adam-wrapper,adam-wrapper)
 	$(call program,parts/brain-llm,adam-brain-llm,adam-brain-llm,adam-brain-llm)
-	$(call program,parts/mica,adam-mica,adam-mica,adam-mica)
+	$(call program,parts/mica,adam-mica-link,adam-mica-link,adam-mica)
 	$(call program,parts/tools,adam-tools,adam-tools,adam-tools)
 	$(call program,parts/sandbox,adam-sandbox,adam-sandbox,adam-sandbox)
 	$(call program,parts/host,adam-host,adam-host,adam-host)
