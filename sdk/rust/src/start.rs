@@ -1,4 +1,4 @@
-//! What a part is given when it is started (`adam/start/v1alpha1/start.proto`).
+//! What a plugin is given when it is started (`adam/plugin/v1beta1/start.proto`).
 
 use std::fmt;
 use std::fs::File;
@@ -7,18 +7,18 @@ use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use adam_contract::start::v1alpha1::Start;
+use adam_contract::plugin::v1beta1::StartInfo;
 use prost::Message;
 use rustix::fs::FileType;
 use rustix::io::FdFlags;
 
-/// The descriptor of the socket of ordinary words.
+/// The descriptor of the main socket.
 pub const MAIN: RawFd = 3;
-/// The descriptor of the socket of urgent words.
+/// The descriptor of the halt socket.
 pub const HALT: RawFd = 4;
-/// The descriptor of the file with the `Start`.
+/// The descriptor of the file with the `StartInfo`.
 pub const INFO: RawFd = 5;
-/// The descriptor of the file with the key of a model's API, empty for a part without one.
+/// The descriptor of the file with the key of a model's API, empty for a plugin without one.
 pub const KEY: RawFd = 6;
 
 static TAKEN: AtomicBool = AtomicBool::new(false);
@@ -52,19 +52,19 @@ impl fmt::Debug for Key {
 /// What the process inherited.
 #[derive(Debug)]
 pub struct Inherited {
-    /// The socket of ordinary words.
+    /// The main socket.
     pub main: UnixStream,
-    /// The socket of urgent words.
+    /// The halt socket.
     pub halt: UnixStream,
-    /// What the spec says for this part.
-    pub start: Start,
-    /// The key, where the part has one.
+    /// What the spec says for this plugin.
+    pub info: StartInfo,
+    /// The key, where the plugin has one.
     pub key: Option<Key>,
 }
 
 impl Inherited {
     /// Takes the descriptors, once in a process. It fails when one of them is missing: whoever
-    /// started the process broke the contract, and the part ends. No child process inherits them.
+    /// started the process broke the contract, and the plugin ends. No child process inherits them.
     pub fn take() -> io::Result<Self> {
         if TAKEN.swap(true, Ordering::SeqCst) {
             return Err(io::Error::other("the descriptors were already taken"));
@@ -78,12 +78,12 @@ impl Inherited {
             })?;
         }
         let [main, halt, info, key] = [MAIN, HALT, INFO, KEY].map(claim);
-        let start = Start::decode(read(info?)?.as_slice())
+        let info = StartInfo::decode(read(info?)?.as_slice())
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         Ok(Self {
             main: main?.into(),
             halt: halt?.into(),
-            start,
+            info,
             key: Key::read(key?)?,
         })
     }
