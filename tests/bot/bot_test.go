@@ -2,7 +2,7 @@
 
 // Package bot_test runs one whole bot: the command line, the launcher, the core, the brain, commands
 // and files and one tool server's connection, each as the program that is built, with the spec of
-// one-bot.yaml here. Only the model and the tool server are fakes.
+// docs/example/one-bot.yaml. Only the model and the tool server are fakes.
 package bot_test
 
 import (
@@ -31,7 +31,7 @@ import (
 )
 
 const (
-	example = "one-bot.yaml"
+	example = "../../docs/example/one-bot.yaml"
 	key     = "made-up-model-key"
 	// name is the body's in the example, and work the folder it gives, below the home folder.
 	name = "demo"
@@ -174,7 +174,9 @@ func newBot(t *testing.T, change func(spec map[string]any)) *bot {
 	require.NoError(t, yaml.Unmarshal(text, &spec))
 	llm, web := plugin(t, spec, "llm"), plugin(t, spec, "web")
 	llm["box"] = map[string]any{"hosts": []any{at.model}, "private_hosts": []any{at.model}}
-	llm["settings"] = map[string]any{"base_url": "https://" + at.model}
+	settings, _ := llm["settings"].(map[string]any)
+	require.NotNil(t, settings, "the example gives the brain settings")
+	settings["base_url"] = "https://" + at.model
 	web["box"] = map[string]any{"hosts": []any{at.tools}, "private_hosts": []any{at.tools}}
 	web["settings"] = map[string]any{"url": "https://" + at.tools + "/mcp"}
 	if change != nil {

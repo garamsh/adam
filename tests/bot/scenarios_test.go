@@ -251,8 +251,7 @@ func TestOneBot_ATaskStopsAtItsCostLimit(t *testing.T) {
 	// One token costs a dollar and a task may cost a millionth of one, so the first answer reaches
 	// the limit.
 	b := scenario(t, func(spec map[string]any) {
-		brain, _ := plugin(t, spec, "llm")["brain"].(map[string]any)
-		settings, _ := brain["settings"].(map[string]any)
+		settings, _ := plugin(t, spec, "llm")["settings"].(map[string]any)
 		settings["limits"] = map[string]any{"max_cost_microusd": 1}
 		models, _ := settings["models"].([]any)
 		model, _ := models[0].(map[string]any)
