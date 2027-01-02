@@ -1,5 +1,7 @@
 //! The brain at work: it carries what the core tells to the [`Mind`], and does what that says.
 
+#[cfg(feature = "stop-points")]
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
@@ -181,6 +183,8 @@ pub async fn serve(
         wake: None,
         ask: None,
         give_up: false,
+        #[cfg(feature = "stop-points")]
+        written: BTreeMap::new(),
     };
     work.run(&provider).await
 }
@@ -207,6 +211,9 @@ struct Work {
     wake: Option<Instant>,
     ask: Option<Box<Request>>,
     give_up: bool,
+    /// The place of each record that waits for its acknowledgement.
+    #[cfg(feature = "stop-points")]
+    written: BTreeMap<u64, &'static str>,
 }
 
 impl Work {
@@ -372,7 +379,13 @@ impl Work {
                     news,
                 }
             }
-            Told::Stored(Write::Record(number)) => Event::Stored(number),
+            Told::Stored(Write::Record(number)) => {
+                #[cfg(feature = "stop-points")]
+                if let Some(place) = self.written.remove(&number) {
+                    crate::stop::pass(place, crate::stop::Side::After);
+                }
+                Event::Stored(number)
+            }
             Told::NotStored {
                 write: Write::Record(number),
                 why,
@@ -383,7 +396,11 @@ impl Work {
                 }
                 Event::NotStored(number)
             }
-            Told::Stored(Write::Snapshot(up_to)) => Event::SnapshotStored(up_to),
+            Told::Stored(Write::Snapshot(up_to)) => {
+                #[cfg(feature = "stop-points")]
+                crate::stop::pass("snapshot", crate::stop::Side::After);
+                Event::SnapshotStored(up_to)
+            }
             Told::NotStored {
                 write: Write::Snapshot(_),
                 ..
@@ -445,11 +462,20 @@ impl Work {
                 settled,
             } => {
                 let settled: Vec<Key> = settled.iter().filter_map(|k| k.parse().ok()).collect();
+                #[cfg(feature = "stop-points")]
+                if let Some(place) = crate::stop::record(&data) {
+                    self.written.insert(number, place);
+                    crate::stop::pass(place, crate::stop::Side::Before);
+                }
                 self.brain
                     .write_record(number, &data, &held, &settled)
                     .await?;
             }
-            Effect::Snapshot { up_to, data } => self.brain.write_snapshot(up_to, &data).await?,
+            Effect::Snapshot { up_to, data } => {
+                #[cfg(feature = "stop-points")]
+                crate::stop::pass("snapshot", crate::stop::Side::Before);
+                self.brain.write_snapshot(up_to, &data).await?;
+            }
             Effect::Ask(request) => self.ask = Some(request),
             Effect::GiveUp => self.give_up = true,
             Effect::Send(intent) => {
