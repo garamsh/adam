@@ -578,6 +578,7 @@ fn a_tool_of_a_server_is_called_on_its_device_and_its_answer_is_a_result() {
             outcome: Outcome::Done,
             text: String::new(),
             detail: end.encode().to_vec(),
+            trusted: false,
         },
     });
     assert_eq!(last_result(&d), ("not found".to_owned(), true));
@@ -721,6 +722,7 @@ fn an_edit_whose_file_is_too_large_to_send_is_not_sent_and_the_model_is_told() {
             outcome: Outcome::Done,
             text: String::new(),
             detail: content.encode().to_vec(),
+            trusted: false,
         },
     });
     assert_eq!(d.sent().len(), 1, "only the read went out");
@@ -858,6 +860,7 @@ fn after_the_limit_a_task_starts_without_the_list_and_writes_that_down() {
             outcome: Outcome::Done,
             text: String::new(),
             detail: Vec::new(),
+            trusted: false,
         },
     });
     d.words(2, "again");

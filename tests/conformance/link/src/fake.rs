@@ -5,4 +5,5 @@ pub mod brain;
 pub mod core;
 pub mod device;
 pub mod model;
+pub mod skills;
 pub mod user;

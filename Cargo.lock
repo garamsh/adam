@@ -312,6 +312,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-skills"
+version = "0.0.0"
+dependencies = [
+ "adam-conformance-link",
+ "adam-kinds",
+ "adam-sdk",
+ "adam-tools",
+ "bytes",
+ "prost",
+ "saphyr-parser",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "adam-sluice"
 version = "0.0.0"
 dependencies = [

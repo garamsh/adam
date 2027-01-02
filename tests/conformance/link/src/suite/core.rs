@@ -13,7 +13,7 @@ use crate::subject::Subject;
 use crate::way::Lane;
 
 /// All checks, in the order of the rules they look at.
-pub const CHECKS: [Check; 11] = [
+pub const CHECKS: [Check; 12] = [
     Check {
         name: "a_part_is_answered",
         run: a_part_is_answered,
@@ -33,6 +33,10 @@ pub const CHECKS: [Check; 11] = [
     Check {
         name: "an_action_sent_again_goes_once",
         run: an_action_sent_again_goes_once,
+    },
+    Check {
+        name: "an_end_is_trusted_where_the_spec_trusts_the_device",
+        run: an_end_is_trusted_where_the_spec_trusts_the_device,
     },
     Check {
         name: "what_a_lost_device_did_is_unknown",
@@ -230,6 +234,100 @@ fn an_action_sent_again_goes_once(subject: &Subject, folder: &Path) -> Checked {
     )?;
     // The control: another one does come.
     body.give(body.act(2, LONG)).map(|_| ())
+}
+
+/// The lamps of the check of what is trusted: the spec trusts the first, of the second only what its stream
+/// says, and says nothing of the third.
+const TRUSTED: [(u32, &str, bool); 3] = [
+    (LAMP, "lamp", true),
+    (LAMP + 1, "sconce", false),
+    (LAMP + 2, "candle", false),
+];
+
+fn an_end_is_trusted_where_the_spec_trusts_the_device(subject: &Subject, folder: &Path) -> Checked {
+    let mut parts = Parts::start(subject, folder)?;
+    parts.greet(Who::Room)?;
+    parts.register_lamps(0, &TRUSTED.map(|(number, name, _)| (number, name)))?;
+    parts.greet(Who::Mind)?;
+    let mut known: Vec<Device> = Vec::new();
+    while known.len() < TRUSTED.len() {
+        let more = parts.until(
+            Who::Mind,
+            "Register of the ready lamps",
+            |word| match word {
+                W::Register(register) => Some(register.devices),
+                _ => None,
+            },
+        )?;
+        for device in more {
+            if device.state() == DeviceState::Ready
+                && known.iter().all(|old| old.number != device.number)
+            {
+                known.push(device);
+            }
+        }
+    }
+    let mut number = 0;
+    for (at_room, name, trusted) in TRUSTED {
+        let lamp = known
+            .iter()
+            .find(|device| device.name.ends_with(name))
+            .ok_or_else(|| Failure(format!("the mind was not told of {name}: {known:?}")))?;
+        // What the device side writes there counts for nothing, whichever it writes.
+        for written in [false, true] {
+            number += 1;
+            let key = Some(Key {
+                origin: parts.mind.core.origin,
+                number,
+            });
+            let act = Act {
+                device: lamp.number,
+                r#type: kind::GLOW,
+                key,
+                arguments: Glow {
+                    level: 5,
+                    for_ms: 0,
+                }
+                .encode_to_vec(),
+                epoch: lamp.epoch,
+                ..Act::default()
+            };
+            parts.say(Who::Mind, W::Act(act))?;
+            let got = parts.until(Who::Room, "Act", |word| match word {
+                W::Act(act) => Some(act),
+                _ => None,
+            })?;
+            ensure(
+                got.key == key && got.device == at_room,
+                format!("not the action under its key for {name}: {got:?}"),
+            )?;
+            parts.say(
+                Who::Room,
+                W::Report(Report {
+                    key,
+                    retry: got.retry,
+                    what: Some(report::What::Ended(Ended {
+                        outcome: Outcome::Done.into(),
+                        trusted: written,
+                        ..Ended::default()
+                    })),
+                }),
+            )?;
+            let end = parts.until(Who::Mind, "the end of the action", |word| match word {
+                W::Report(Report {
+                    key: of,
+                    what: Some(report::What::Ended(ended)),
+                    ..
+                }) if of == key => Some(ended),
+                _ => None,
+            })?;
+            ensure(
+                end.trusted == trusted,
+                format!("of {name}, where the device side wrote {written}: {end:?}"),
+            )?;
+        }
+    }
+    Ok(())
 }
 
 fn what_a_lost_device_did_is_unknown(subject: &Subject, folder: &Path) -> Checked {

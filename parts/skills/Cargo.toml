@@ -1,0 +1,27 @@
+[package]
+name = "adam-skills"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+adam-kinds = { version = "0.0.0", path = "../../contract/kinds" }
+adam-sdk = { version = "0.0.0", path = "../../sdk/rust" }
+# The connection to a tool server.
+adam-tools = { version = "0.0.0", path = "../tools" }
+bytes = "1.12.2"
+prost = "0.14.6"
+saphyr-parser = { version = "0.5.0", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.24"
+tokio = { version = "1.55.0", features = ["rt", "macros", "signal", "sync", "time"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+# The suite of the kind that the part brings.
+adam-conformance-link = { version = "0.0.0", path = "../../tests/conformance/link" }
