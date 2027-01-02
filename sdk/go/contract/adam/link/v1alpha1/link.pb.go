@@ -3515,7 +3515,7 @@ type Input struct {
 	Number uint64 `protobuf:"varint,1,opt,name=number,proto3" json:"number,omitempty"`
 	// When it came. It is kept, so it is not on the body's clock. 0 when the machine does not know the time.
 	AtUnixNs int64 `protobuf:"varint,2,opt,name=at_unix_ns,json=atUnixNs,proto3" json:"at_unix_ns,omitempty"`
-	// Who it came from. At most 32 bytes.
+	// Who it came from. At most 256 bytes.
 	Source string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
 	// Whether it may be followed as an instruction. The spec says it.
 	Trusted bool `protobuf:"varint,4,opt,name=trusted,proto3" json:"trusted,omitempty"`

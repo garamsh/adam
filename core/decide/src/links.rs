@@ -13,7 +13,7 @@ use adam_link::{
     Use, input, stop,
 };
 
-use crate::memory::Told;
+use crate::memory::{self, Told};
 use crate::{Core, Kind, Lane, LinkId, Lost, Now, Out, Part, word};
 
 /// The version of the contract that the core speaks.
@@ -231,6 +231,20 @@ impl Core {
                 ByeWhy::Broken,
                 "a limit in Hello is out of range".to_string(),
             ))
+        } else if to.part.remembers && !remembers {
+            Some((
+                ByeWhy::DoesNotFit,
+                "the spec says that the part remembers, and it does not know the addition"
+                    .to_string(),
+            ))
+        } else if remembers && hello.max_word < memory::SMALLEST_WORD {
+            Some((
+                ByeWhy::DoesNotFit,
+                format!(
+                    "a part that remembers takes words of {} bytes",
+                    memory::SMALLEST_WORD
+                ),
+            ))
         } else {
             None
         };
@@ -243,14 +257,17 @@ impl Core {
             self.out.push(Out::Lost { link, why });
             return;
         }
-        let origin = match (remembers, hello.uses.is_empty()) {
+        let (origin, highest) = match (remembers, hello.uses.is_empty()) {
             (true, _) => match self.origin_of(link, &hello) {
-                Some(origin) => origin,
+                Some(known) => known,
                 None => return,
             },
-            (false, true) => 0,
-            (false, false) => self.random(),
+            (false, true) => (0, 0),
+            (false, false) => (self.random(), 0),
         };
+        let unstarted = self
+            .memory_of(origin)
+            .map(|known| core::mem::take(&mut known.unstarted));
         let now = self.now;
         let Some(to) = self.links.get_mut(&link) else {
             return;
@@ -268,8 +285,8 @@ impl Core {
             room: hello.room as usize,
             uses: hello.uses,
             origin,
-            highest: 0,
-            unstarted: BTreeMap::new(),
+            highest,
+            unstarted: unstarted.unwrap_or_default(),
             early_stops: BTreeSet::new(),
             stopped_to: 0,
             epoch: 0,
@@ -353,13 +370,14 @@ impl Core {
 
     /// The session is over: what the part gave is away, and what it held is let go.
     pub(crate) fn lost(&mut self, link: LinkId, why: Lost) {
-        if self
-            .links
-            .get_mut(&link)
-            .and_then(|to| to.up.take())
-            .is_none()
-        {
+        let to = self.links.get_mut(&link);
+        let Some(session) = to.and_then(|to| to.up.take()) else {
             return;
+        };
+        if session.memory.is_some()
+            && let Some(known) = self.memory_of(session.origin)
+        {
+            known.unstarted = session.unstarted;
         }
         self.out.push(Out::Lost { link, why });
         self.part_gone(link);

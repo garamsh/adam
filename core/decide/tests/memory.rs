@@ -41,7 +41,7 @@ fn comes(bench: &mut Bench, max_word: u32) {
 /// A mind that has been told everything.
 fn begin() -> Bench {
     let mut bench = Bench::new();
-    comes(&mut bench, 4_096);
+    comes(&mut bench, 8_192);
     // The arm answers that it has let go of what the mind before held.
     for (_, word) in bench.heard(ARM) {
         if let W::Stop(stop) = word {
@@ -72,6 +72,16 @@ fn snapshot(number: u64, data: &str) -> Keep {
         snapshot: true,
         ..keep(number, data, &[])
     }
+}
+
+/// `Key.origin` of what the mind does.
+fn origin(bench: &Bench) -> u64 {
+    let records = bench.core.records();
+    let mut origins = records.iter().filter_map(|record| match record {
+        Record::Memory(memory) => Some(memory.origin),
+        _ => None,
+    });
+    origins.next().unwrap()
 }
 
 /// What the mind heard of its memory, in order.
@@ -143,6 +153,27 @@ fn what_is_said_is_heard_once_it_is_on_the_disk_and_a_repeat_is_the_same() {
 }
 
 #[test]
+fn a_name_as_long_as_the_body_contract_allows_goes_on_whole() {
+    let mut bench = begin();
+    let name = "가".repeat(85) + "a";
+    assert_eq!(name.len(), 256);
+    bench
+        .core
+        .said("mind", "", &name, true, b"x".to_vec())
+        .unwrap();
+    bench.gather();
+    let heard = bench.heard(MIND);
+    let [(_, W::Input(input))] = &heard[..] else {
+        panic!("{heard:?}")
+    };
+    assert_eq!(input.source, name);
+    let longer = bench
+        .core
+        .said("mind", "", &(name + "a"), true, b"x".to_vec());
+    assert_eq!(longer, Err(NotTaken::TooLarge));
+}
+
+#[test]
 fn what_the_disk_refuses_was_not_said() {
     let mut bench = begin();
     bench.writes = false;
@@ -173,11 +204,11 @@ fn a_part_hears_first_its_state_then_its_devices_then_what_was_said_meanwhile() 
         "input 1 while it was away",
         "ready 3",
     ];
-    comes(&mut bench, 4_096);
+    comes(&mut bench, 8_192);
     assert_eq!(told(&mut bench), all);
     // And the same after a start of the core, before any device is back.
     bench.restart();
-    comes(&mut bench, 4_096);
+    comes(&mut bench, 8_192);
     assert_eq!(told(&mut bench), all);
 }
 
@@ -185,16 +216,16 @@ fn a_part_hears_first_its_state_then_its_devices_then_what_was_said_meanwhile() 
 fn the_origin_of_a_part_is_on_the_disk_before_the_part_hears_it_and_stays() {
     let mut bench = Bench::empty(vec![limb()]);
     bench.writes = false;
-    comes(&mut bench, 4_096);
+    comes(&mut bench, 8_192);
     assert_eq!(told(&mut bench), [""; 0]);
     bench.write();
     bench.gather();
     let origin = bench.origin(MIND);
     bench.writes = true;
-    comes(&mut bench, 4_096);
+    comes(&mut bench, 8_192);
     assert_eq!(bench.origin(MIND), origin);
     bench.restart();
-    comes(&mut bench, 4_096);
+    comes(&mut bench, 8_192);
     assert_eq!(bench.origin(MIND), origin);
 }
 
@@ -206,7 +237,7 @@ fn who_comes_while_its_state_is_written_hears_what_became_of_it() {
         bench.say(MIND, W::Keep(keep(1, "one", &[])));
         bench.say(MIND, W::Keep(keep(2, "two", &[])));
         bench.core.closed(MIND);
-        comes(&mut bench, 4_096);
+        comes(&mut bench, 8_192);
         assert_eq!(told(&mut bench), [""; 0]);
         let (ticket, record) = bench.waiting.remove(0);
         match taken {
@@ -265,16 +296,8 @@ fn a_write_that_is_not_the_next_or_settles_what_is_open_is_refused() {
     ];
     assert_eq!(told(&mut bench), number);
 
-    let origin = bench
-        .core
-        .records()
-        .into_iter()
-        .find_map(|record| match record {
-            Record::Memory(memory) => Some(memory.origin),
-            _ => None,
-        });
     let id = adam_core_decide::ActionId {
-        origin: origin.unwrap(),
+        origin: origin(&bench),
         number: 1,
     };
     bench.say(MIND, W::Act(act(id, GROW, &[])));
@@ -333,9 +356,9 @@ fn what_a_part_cannot_say_ends_its_session() {
 #[test]
 fn large_things_go_in_several_words_both_ways() {
     let mut bench = begin();
-    let large = "0123456789".repeat(300);
-    for (at, some) in large.as_bytes().chunks(700).enumerate() {
-        let more = (at + 1) * 700 < large.len();
+    let large = "0123456789".repeat(3_000);
+    for (at, some) in large.as_bytes().chunks(7_000).enumerate() {
+        let more = (at + 1) * 7_000 < large.len();
         bench.say(
             MIND,
             W::Keep(Keep {
@@ -348,7 +371,7 @@ fn large_things_go_in_several_words_both_ways() {
     assert_eq!(told(&mut bench), ["kept 1"]);
     say(&mut bench, "", &large).unwrap();
     bench.out.clear();
-    comes(&mut bench, 256);
+    comes(&mut bench, 8_192);
     let (mut recalled, mut heard, mut last) = (Vec::new(), Vec::new(), (true, true));
     for (_, word) in bench.heard(MIND) {
         assert!(
@@ -356,7 +379,7 @@ fn large_things_go_in_several_words_both_ways() {
                 word: Some(word.clone())
             }
             .encoded_len()
-                <= 256
+                <= 8_192
         );
         match word {
             W::Recall(recall) => {
@@ -405,7 +428,7 @@ fn what_a_part_does_not_take_in_has_a_limit_and_a_halt_gets_through() {
     assert_eq!(say(&mut bench, "", "x").unwrap().number, 259);
 
     let mut bench = begin();
-    for _ in 0..16 {
+    for _ in 0..4 {
         say(&mut bench, "", &"a".repeat(1 << 20)).unwrap();
     }
     assert_eq!(say(&mut bench, "", "x"), Err(NotTaken::Full));
@@ -415,23 +438,146 @@ fn what_a_part_does_not_take_in_has_a_limit_and_a_halt_gets_through() {
 fn a_state_has_a_limit_and_a_snapshot_makes_room() {
     let mut bench = begin();
     let some = "a".repeat(1 << 20);
-    for number in 1..=16 {
+    for number in 1..=8 {
         bench.say(MIND, W::Keep(keep(number, &some, &[])));
     }
     bench.out.clear();
-    bench.say(MIND, W::Keep(keep(17, "x", &[])));
-    bench.say(MIND, W::Keep(snapshot(16, "x")));
-    bench.say(MIND, W::Keep(keep(17, "x", &[])));
-    assert_eq!(
-        told(&mut bench),
-        ["refused 17 NoRoom", "kept 16", "kept 17"]
-    );
+    bench.say(MIND, W::Keep(keep(9, "x", &[])));
+    // What stays behind it counts too.
+    bench.say(MIND, W::Keep(snapshot(7, &some.repeat(8))));
+    bench.say(MIND, W::Keep(snapshot(8, "x")));
+    bench.say(MIND, W::Keep(keep(9, "x", &[])));
+    let expected = ["refused 9 NoRoom", "refused 7 NoRoom", "kept 8", "kept 9"];
+    assert_eq!(told(&mut bench), expected);
     let states = bench
         .core
         .records()
         .into_iter()
         .filter(|one| matches!(one, Record::State(_)));
     assert_eq!(states.count(), 2);
+}
+
+#[test]
+fn a_state_has_a_limit_for_its_records_and_for_what_is_under_way() {
+    let mut bench = begin();
+    for number in 1..=1_024 {
+        bench.say(MIND, W::Keep(keep(number, "", &[])));
+    }
+    bench.out.clear();
+    bench.say(MIND, W::Keep(keep(1_025, "", &[])));
+    bench.say(MIND, W::Keep(snapshot(1, "")));
+    bench.say(MIND, W::Keep(keep(1_025, "", &[])));
+    let expected = ["refused 1025 NoRoom", "kept 1", "kept 1025"];
+    assert_eq!(told(&mut bench), expected);
+
+    let mut bench = begin();
+    bench.say(MIND, W::Keep(keep(1, "x", &[])));
+    bench.out.clear();
+    bench.writes = false;
+    for _ in 0..3 {
+        bench.say(MIND, W::Keep(snapshot(1, &"a".repeat(4 << 20))));
+    }
+    assert_eq!(told(&mut bench), ["refused 1 NoRoom"]);
+}
+
+/// A way closes on a part for which more than 16 MiB or 4,096 words wait.
+#[test]
+fn what_a_hello_is_answered_with_fits_on_a_way() {
+    let mut bench = begin();
+    bench.say(MIND, W::Keep(keep(1, "x", &[])));
+    bench.say(MIND, W::Keep(snapshot(1, &"a".repeat(4 << 20))));
+    for number in 2..=1_025 {
+        let most = "a".repeat(4 << 10);
+        bench.say(MIND, W::Keep(keep(number, &most, &[])));
+    }
+    assert!(told(&mut bench).iter().all(|told| told.starts_with("kept")));
+    bench.core.closed(MIND);
+    for _ in 0..256 {
+        say(&mut bench, "", &"a".repeat(16 << 10)).unwrap();
+    }
+    bench.core.cancel("mind", "person").unwrap();
+    bench.gather();
+    bench.out.clear();
+    comes(&mut bench, 8_192);
+    let heard = bench.heard(MIND);
+    let bytes: usize = heard
+        .iter()
+        .map(|(_, word)| {
+            let word = Some(word.clone());
+            Word { word }.encoded_len()
+        })
+        .sum();
+    assert!(
+        heard.len() < 4_000 && bytes < 13 << 20,
+        "{} {bytes}",
+        heard.len()
+    );
+}
+
+#[test]
+fn an_action_that_was_taken_is_not_started_again_in_a_later_session() {
+    for (core_starts_anew, shortest) in [(false, false), (true, false), (true, true)] {
+        let mut bench = begin();
+        let origin = origin(&bench);
+        let id = adam_core_decide::ActionId { origin, number: 7 };
+        bench.say(MIND, W::Act(act(id, GROW, &[])));
+        bench.say(ARM, said(id, bench::ended(Outcome::Done, Why::Unspecified)));
+        bench.core.closed(MIND);
+        bench.gather();
+        if shortest {
+            bench.disk = bench.core.records();
+        }
+        if core_starts_anew {
+            bench.restart();
+            bench.join(ARM, "arm");
+        }
+        comes(&mut bench, 8_192);
+        bench.out.clear();
+        bench.say(MIND, W::Act(act(id, GROW, &[])));
+        let heard = bench.heard(ARM);
+        assert!(!heard.iter().any(|(_, word)| matches!(word, W::Act(_))));
+        let (outcome, _) = bench::why(&bench.reports(MIND, id)[0]);
+        assert!(outcome.is_some());
+    }
+}
+
+#[test]
+fn an_action_that_never_started_can_be_sent_again_in_a_later_session() {
+    let mut bench = begin();
+    bench.core.closed(ARM);
+    comes(&mut bench, 8_192);
+    let origin = bench.origin(MIND);
+    let id = adam_core_decide::ActionId { origin, number: 1 };
+    for _ in 0..2 {
+        bench.say(MIND, W::Act(act(id, GROW, &[])));
+        assert_eq!(bench::why(&bench.reports(MIND, id)[0]), (None, Why::Away));
+        comes(&mut bench, 8_192);
+    }
+}
+
+#[test]
+fn a_part_that_cannot_remember_as_the_spec_says_does_not_fit() {
+    for (can, max_word) in [(vec![], 8_192), (vec![Addition::Memory.into()], 8_191)] {
+        let mut bench = Bench::new();
+        comes(&mut bench, 8_192);
+        let hello = Hello {
+            can,
+            max_word,
+            ..hello()
+        };
+        bench.say(MIND, W::Hello(hello));
+        assert_eq!(bench.core.session(MIND), 0);
+        let lost = bench.out.iter().any(|out| {
+            matches!(
+                out,
+                Out::Lost {
+                    why: adam_core_decide::Lost::DoesNotFit(_),
+                    ..
+                }
+            )
+        });
+        assert!(lost);
+    }
 }
 
 #[test]
@@ -472,7 +618,7 @@ fn a_body_is_idle_only_when_its_minds_are_there_and_have_said_so() {
     assert!(!bench.core.is_idle(), "it is not there");
     bench.restart();
     assert!(!bench.core.is_idle(), "it is not there yet");
-    comes(&mut bench, 4_096);
+    comes(&mut bench, 8_192);
     bench.say(MIND, doing(false));
     assert!(bench.core.is_idle());
 }
@@ -482,7 +628,7 @@ fn what_is_said_while_a_part_starts_is_kept_and_its_actions_find_the_device_away
     let mut bench = begin();
     bench.restart();
     say(&mut bench, "a", "one").unwrap();
-    comes(&mut bench, 4_096);
+    comes(&mut bench, 8_192);
     say(&mut bench, "b", "two").unwrap();
     let origin = bench.origin(MIND);
     assert_eq!(
@@ -567,7 +713,7 @@ fn nothing_said_is_lost_or_comes_twice_wherever_the_core_is_killed() {
         let mut bench = Bench::new();
         bench.writes = false;
         let mut mind = Mind::default();
-        comes(&mut bench, 4_096);
+        comes(&mut bench, 8_192);
         let (mut next, mut ticket, mut writes, mut killed) = (0, None, 0, false);
         for _ in 0..200 {
             if next < 10 && ticket.is_none() {
@@ -589,7 +735,7 @@ fn nothing_said_is_lost_or_comes_twice_wherever_the_core_is_killed() {
                     killed = true;
                     bench.restart();
                     ticket = None;
-                    comes(&mut bench, 4_096);
+                    comes(&mut bench, 8_192);
                     continue;
                 }
                 bench.core.written(own);
@@ -599,7 +745,7 @@ fn nothing_said_is_lost_or_comes_twice_wherever_the_core_is_killed() {
                 }
             } else if at % 7 == 0 && bench.now_us.is_multiple_of(11) {
                 bench.core.closed(MIND);
-                comes(&mut bench, 4_096);
+                comes(&mut bench, 8_192);
             }
             bench.now_us += 1;
             mind.live(&mut bench);
@@ -612,7 +758,7 @@ fn nothing_said_is_lost_or_comes_twice_wherever_the_core_is_killed() {
             bench.disk = records;
             bench.restart();
             bench.writes = true;
-            comes(&mut bench, 4_096);
+            comes(&mut bench, 8_192);
             mind.live(&mut bench);
             assert_eq!(mind.state, expected, "killed at write {at}");
         }
@@ -654,7 +800,7 @@ fn what_is_read_from_the_disk_in_another_order_is_the_same() {
             ticket: None
         })
     );
-    comes(&mut bench, 4_096);
+    comes(&mut bench, 8_192);
     assert_eq!(told(&mut bench), ["hello", "input 1 one", "ready 1"]);
     let state = |record: &Record| matches!(record, Record::State(State { .. }));
     assert!(!bench.disk.iter().any(state));

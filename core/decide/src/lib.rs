@@ -297,7 +297,10 @@ impl Core {
                 self.units.remove(&unit);
                 self.devices.retain(|_, device| device.unit != unit);
             }
-            Record::Opened(opened) => self.restore_action(opened),
+            Record::Opened(opened) => {
+                self.action_taken(opened.id);
+                self.restore_action(opened);
+            }
             Record::Stopped(id) => {
                 if let Some(open) = self.open.get_mut(&id) {
                     open.stop = true;

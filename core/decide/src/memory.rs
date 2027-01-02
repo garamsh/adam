@@ -16,17 +16,22 @@ use crate::{ActionId, Core, Lane, LinkId, Out, Record, Then, Ticket};
 /// Most bytes of one thing that is said to a part.
 const MOST_SAID: usize = 1 << 20;
 /// Longest name of who said something, in bytes.
-const MOST_SOURCE: usize = 32;
+const MOST_SOURCE: usize = 256;
 /// Longest key of something that is said, in bytes.
 const MOST_KEY: usize = 128;
 /// Most things that a part has not taken in yet. A halt goes beyond it.
 const MOST_INPUTS: usize = 256;
-/// Most bytes of all that a part has not taken in yet.
-const MOST_INPUT_BYTES: usize = 16 << 20;
+/// Most bytes of all that a part has not taken in yet. With [`MOST_STATE`], [`MOST_RECORDS`] and
+/// [`SMALLEST_WORD`] it keeps what a Hello is answered with below 13 MiB and 4,000 words, which a way has to hold.
+const MOST_INPUT_BYTES: usize = 4 << 20;
 /// For so many of the last inputs of a part the core knows the key when it comes again.
 const MOST_KEYS: usize = 1_024;
 /// Most bytes of the state of a part, which is its snapshot and the records after it.
-const MOST_STATE: usize = 16 << 20;
+const MOST_STATE: usize = 8 << 20;
+/// Most records after the snapshot of a part.
+const MOST_RECORDS: usize = 1_024;
+/// A part that remembers takes words of this many bytes at least.
+pub const SMALLEST_WORD: u32 = 8 << 10;
 /// Most writes of its state that a part has under way.
 const MOST_KEEPS: usize = 64;
 /// Most inputs, and most actions, that one write of the state names.
@@ -43,6 +48,8 @@ pub struct Memory {
     pub last_input: u64,
     /// The number of the last record of the state.
     pub last_record: u64,
+    /// The highest number of an action that was taken. None is started twice.
+    pub last_action: u64,
     /// The keys of the last inputs, with their numbers, the oldest first.
     pub keys: Vec<(String, u64)>,
 }
@@ -132,6 +139,9 @@ pub struct Remembered {
     snapshot: Option<(u64, Arc<[u8]>)>,
     records: BTreeMap<u64, Arc<[u8]>>,
     last_record: u64,
+    last_action: u64,
+    /// What the part may send again, as long as it has no session: see `Session::unstarted`.
+    pub unstarted: BTreeMap<u64, u32>,
     /// Writes of the state, in order. The first of them is at the disk.
     keeps: VecDeque<State>,
     /// The part has said Hello, and is answered when what is at the disk is done.
@@ -187,11 +197,27 @@ impl Remembered {
         )
     }
 
-    fn state_bytes(&self) -> usize {
+    /// Whether the state, with this, is not larger than a state may be, and what is under way neither.
+    fn has_room_for(&self, next: &State) -> bool {
+        let under_way: usize = self.keeps.iter().map(|state| state.data.len()).sum();
+        let after = if next.snapshot { next.number } else { 0 };
+        let later = self.keeps.iter().filter(|state| !state.snapshot);
+        let later = later.map(|state| (state.number, state.data.len()));
+        let records = self
+            .records
+            .iter()
+            .map(|(number, data)| (*number, data.len()));
+        let records = records.chain(later).filter(|(number, _)| *number > after);
+        let (count, bytes) =
+            records.fold((0, 0), |(count, all), (_, bytes)| (count + 1, all + bytes));
+        if next.snapshot {
+            return under_way.max(bytes) + next.data.len() <= MOST_STATE;
+        }
+        let snapshots = self.keeps.iter().filter(|state| state.snapshot);
+        let snapshots = snapshots.map(|state| state.data.len());
         let snapshot = self.snapshot.iter().map(|(_, data)| data.len());
-        let under_way = self.keeps.iter().map(|state| state.data.len());
-        let records = self.records.values().map(|data| data.len());
-        snapshot.chain(under_way).chain(records).sum()
+        let snapshots: usize = snapshots.chain(snapshot).sum();
+        count < MOST_RECORDS && snapshots + bytes + next.data.len() <= MOST_STATE
     }
 
     fn input_bytes(&self) -> usize {
@@ -361,16 +387,30 @@ impl Core {
         self.answer_hello(part);
     }
 
-    /// `Key.origin` of what the part does. None: the part has to wait for the disk, and its Hello is answered then.
-    pub(crate) fn origin_of(&mut self, link: LinkId, hello: &Hello) -> Option<u64> {
+    /// `Key.origin` of what the part does, and the highest number that it has used. None: the part has to wait for
+    /// the disk, and its Hello is answered then.
+    pub(crate) fn origin_of(&mut self, link: LinkId, hello: &Hello) -> Option<(u64, u64)> {
         let part = self.links.get(&link)?.part.name.clone();
         self.remember(&part);
         let known = self.memories.get_mut(&part)?;
         if known.is_written && known.keeps.is_empty() {
-            return Some(known.origin);
+            return Some((known.origin, known.last_action));
         }
         known.hello = Some((link, hello.clone()));
         None
+    }
+
+    /// The memory of which the actions have this origin.
+    pub(crate) fn memory_of(&mut self, origin: u64) -> Option<&mut Remembered> {
+        let mut all = self.memories.values_mut();
+        all.find(|known| known.origin == origin)
+    }
+
+    /// The part has used the number of this action.
+    pub(crate) fn action_taken(&mut self, id: ActionId) {
+        if let Some(known) = self.memory_of(id.origin) {
+            known.last_action = known.last_action.max(id.number);
+        }
     }
 
     fn answer_hello(&mut self, part: &str) {
@@ -480,33 +520,34 @@ impl Core {
         if settles.iter().any(|id| id.origin != known.origin) {
             return Err("a write settles an action of another part".into());
         }
-        let (last, snapshot) = known.ends();
-        let is_next = match keep.snapshot {
-            true => (snapshot..=last).contains(&keep.number),
-            false => keep.number == last + 1,
-        };
-        let is_open = |id: &ActionId| self.open.get(id).is_some_and(|open| !open.is_over());
-        let problem = if !is_next {
-            Some(KeepWhy::Number)
-        } else if settles.iter().any(is_open) {
-            Some(KeepWhy::OpenKey)
-        } else if !keep.snapshot && known.state_bytes() + keep.data.len() > MOST_STATE {
-            Some(KeepWhy::NoRoom)
-        } else {
-            None
-        };
-        if let Some(why) = problem {
-            self.tell_kept(link, keep.number, keep.snapshot, Some(why));
-            return Ok(());
-        }
-        known.keeps.push_back(State {
+        let next = State {
             part: part.clone(),
             number: keep.number,
             snapshot: keep.snapshot,
             data: keep.data.into(),
             inputs: keep.inputs,
             settles,
-        });
+        };
+        let (last, snapshot) = known.ends();
+        let is_next = match next.snapshot {
+            true => (snapshot..=last).contains(&next.number),
+            false => next.number == last + 1,
+        };
+        let is_open = |id: &ActionId| self.open.get(id).is_some_and(|open| !open.is_over());
+        let problem = if !is_next {
+            Some(KeepWhy::Number)
+        } else if next.settles.iter().any(is_open) {
+            Some(KeepWhy::OpenKey)
+        } else if !known.has_room_for(&next) {
+            Some(KeepWhy::NoRoom)
+        } else {
+            None
+        };
+        if let Some(why) = problem {
+            self.tell_kept(link, next.number, next.snapshot, Some(why));
+            return Ok(());
+        }
+        known.keeps.push_back(next);
         if known.keeps.len() == 1 {
             self.write_state(&part);
         }
@@ -607,6 +648,7 @@ impl Core {
         known.is_written = true;
         known.last_input = known.last_input.max(memory.last_input);
         known.last_record = known.last_record.max(memory.last_record);
+        known.last_action = known.last_action.max(memory.last_action);
         known.keys = memory
             .keys
             .into_iter()
@@ -670,6 +712,7 @@ impl Remembered {
             origin: self.origin,
             last_input: self.last_input,
             last_record: self.last_record,
+            last_action: self.last_action,
             keys: self.keys.iter().cloned().collect(),
         }
     }
