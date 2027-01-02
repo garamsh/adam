@@ -37,6 +37,8 @@ use crate::way::{PartSockets, Remote, Seen};
 const MOST: usize = 16 << 20;
 /// A launcher that does not answer for this long hangs.
 const HANGS_AFTER: Duration = Duration::from_secs(15);
+/// How often the launcher is asked what runs, so that one that hangs is seen.
+const LIST_EVERY: Duration = Duration::from_secs(5);
 /// The time a part has between being told to end and being killed.
 const GRACE: Duration = Duration::from_secs(10);
 /// Most bytes of the sentence with which a unit is refused.
@@ -188,6 +190,22 @@ impl Launcher {
         });
         end_what_runs(&shared, &mut from)?;
         from.set_read_timeout(None)?;
+        remote.launcher_heard(true);
+        let asked_again = Arc::downgrade(&shared);
+        thread::Builder::new()
+            .name("listing".to_owned())
+            .spawn(move || {
+                loop {
+                    thread::sleep(LIST_EVERY);
+                    let Some(shared) = asked_again.upgrade() else {
+                        return;
+                    };
+                    // One that takes nothing any more is seen to be gone by who reads from it.
+                    if shared.send(Request::List(List {}), None).is_err() {
+                        return;
+                    }
+                }
+            })?;
         let (heard, gone) = (shared.clone(), remote.clone());
         thread::Builder::new()
             .name("launcher".to_owned())
@@ -195,6 +213,7 @@ impl Launcher {
                 let why = loop {
                     match read(&mut from) {
                         Ok((told, file)) => {
+                            gone.launcher_heard(true);
                             let asked = heard.parts().asked.remove(&told.id);
                             match asked {
                                 Some(asked) => answer(&heard, &gone, asked, told.message, file),
@@ -205,6 +224,7 @@ impl Launcher {
                     }
                 };
                 log(&format!("the launcher is gone: {why}"));
+                gone.launcher_heard(false);
                 heard.parts().gone = true;
                 heard.ended.notify_all();
                 gone.end();

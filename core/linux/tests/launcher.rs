@@ -13,13 +13,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
-use adam_contract::body::v1beta1::{ConfigureRequest, Plugin, Spec};
+use adam_contract::body::v1beta1::{ConfigureRequest, GetStatusRequest, Plugin, Spec};
 use adam_contract::core::v1beta1::{Box as Contents, Folder, Program};
 use adam_contract::launcher::v1beta2::{
     CoreToLauncher, LauncherToCore, Listing, PluginEnded, PluginStarted, Reach, RunningPlugin,
     StartPlugin, UnitChecked, core_to_launcher::Request, launcher_to_core::Message as Told,
 };
-use adam_core_linux::body;
+use adam_core_linux::body::{self, serve};
 use adam_core_linux::launcher::Launcher;
 use adam_core_linux::parts;
 use adam_core_linux::store::Keep;
@@ -34,8 +34,21 @@ use rustix::net::{
 };
 use rustix::process::{Pid, Signal, kill_process};
 
-/// The next request, and the descriptors that came with it.
+/// The next request, and the descriptors that came with it. What the core asks again and again, to see that the
+/// launcher answers, is answered here.
 fn next(core: &mut UnixStream) -> (u64, Request, Vec<UnixStream>) {
+    loop {
+        match request(core) {
+            (id, Request::List(_), _) if id > 1 => {
+                answer(core, id, Told::Listing(Listing::default()));
+            }
+            other => return other,
+        }
+    }
+}
+
+/// The next request as it comes.
+fn request(core: &mut UnixStream) -> (u64, Request, Vec<UnixStream>) {
     let mut length = [0; 4];
     let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
     let mut beside = RecvAncillaryBuffer::new(&mut space);
@@ -299,6 +312,62 @@ fn a_parent_fd_that_is_no_inherited_pipe_is_refused() {
         let status = command.stderr(Stdio::null()).status().unwrap();
         assert!(!status.success(), "{number}");
     }
+}
+
+#[tokio::test]
+async fn the_status_says_whether_the_launcher_answers() {
+    let folder = tempfile::tempdir().unwrap();
+    let (silence, silent) = std::sync::mpsc::channel();
+    let socket = folder.path().join("launcher.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let launcher = thread::spawn(move || {
+        let (mut core, _) = listener.accept().unwrap();
+        let (id, Request::List(_), _) = request(&mut core) else {
+            panic!("not asked what runs");
+        };
+        answer(&mut core, id, Told::Listing(Listing::default()));
+        // Asked again, and answered, until told to say no more. The connection stays.
+        while silent.try_recv().is_err() {
+            let (id, Request::List(_), _) = request(&mut core) else {
+                panic!("not asked what runs");
+            };
+            answer(&mut core, id, Told::Listing(Listing::default()));
+        }
+        core
+    });
+
+    let run = Run::open(folder.path(), body::kinds).unwrap();
+    let (remote, id) = (run.remote(), run.id());
+    assert!(!remote.launcher_answers());
+    let connected = Launcher::connect(&socket, remote.clone()).unwrap();
+    let run = thread::spawn(move || run.run(|_| {}).unwrap());
+    let body = folder.path().join("body.sock");
+    let (at, to) = (body.clone(), remote.clone());
+    let server = tokio::spawn(async move { serve(&at, to, id).await.unwrap() });
+    let address = format!("unix:{}", body.display());
+    let mut client = loop {
+        if let Ok(client) = BodyServiceClient::connect(address.clone()).await {
+            break client;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    let mut answers = async || {
+        let request = GetStatusRequest::default();
+        let status = client.get_status(request).await.unwrap().into_inner();
+        status.status.unwrap().launcher_answers
+    };
+    assert!(answers().await);
+
+    silence.send(()).unwrap();
+    // Past the time it is given, from the last answer.
+    tokio::time::sleep(Duration::from_secs(37)).await;
+    assert!(!answers().await);
+
+    server.abort();
+    remote.end();
+    run.join().unwrap();
+    drop(connected);
+    drop(launcher.join().unwrap());
 }
 
 fn say(to: &mut UnixStream, word: W) {

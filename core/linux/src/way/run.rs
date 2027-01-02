@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use adam_contract::body::v1beta1::Spec;
@@ -115,9 +115,27 @@ pub struct Remote {
     links: Arc<AtomicU32>,
     configured: watch::Receiver<Option<Configured>>,
     last_event: watch::Receiver<u64>,
+    /// When the launcher was last heard. None: there is none, or it is gone.
+    launcher: Arc<Mutex<Option<Instant>>>,
 }
 
+/// A launcher from which nothing came for this long does not answer.
+const LAUNCHER_ANSWERS_WITHIN: Duration = Duration::from_secs(30);
+
 impl Remote {
+    /// Notes that the launcher was heard now, or with `false` that it is gone.
+    pub fn launcher_heard(&self, is_there: bool) {
+        let mut heard = self.launcher.lock().unwrap_or_else(PoisonError::into_inner);
+        *heard = is_there.then(Instant::now);
+    }
+
+    /// Whether the launcher answers.
+    #[must_use]
+    pub fn launcher_answers(&self) -> bool {
+        let heard = self.launcher.lock().unwrap_or_else(PoisonError::into_inner);
+        heard.is_some_and(|at| at.elapsed() < LAUNCHER_ANSWERS_WITHIN)
+    }
+
     fn open(&self, part: Part) -> (LinkId, Arc<Outbox>) {
         let link = self.links.fetch_add(1, Ordering::Relaxed);
         let out = Arc::new(Outbox::default());
@@ -314,6 +332,7 @@ impl Run {
             links: Arc::new(AtomicU32::new(1)),
             configured: is_configured,
             last_event: is_last_event,
+            launcher: Arc::default(),
         };
         Ok(Self {
             core,

@@ -134,6 +134,7 @@ async fn status(remote: &Remote, run_id: &str) -> Result<BodyStatus, Status> {
         halt: Some(halt),
         idle,
         last_event: *remote.last_event().borrow(),
+        launcher_answers: remote.launcher_answers(),
         ..BodyStatus::default()
     })
 }
