@@ -23,6 +23,9 @@ const MOST_WORD: u32 = 1 << 20;
 const MOST_EVENT: u32 = 8 << 20;
 /// Most urgent things that are heard between two writes.
 const HEARD_BETWEEN_WRITES: usize = 16;
+/// With this much left to do, no more words are heard until the disk has caught up: they wait where they are,
+/// which holds back who sends them. What who runs the core wants is still done.
+const MOST_TODO: usize = 1024;
 
 /// What the loop sees that is not for a way.
 #[derive(Debug, PartialEq, Eq)]
@@ -165,39 +168,53 @@ impl Run {
     /// When the store breaks. The body stops then.
     pub fn run(mut self, mut seen: impl FnMut(Seen)) -> Result<(), StoreError> {
         let mut tick_at = Instant::now();
-        while !self.ended {
-            if Instant::now() >= tick_at {
-                self.hear_what_waits(&mut seen)?;
+        loop {
+            if !self.ended && Instant::now() >= tick_at {
+                self.hear_what_waits();
                 self.core.tick(now(self.started));
+                self.gather();
                 tick_at = Instant::now() + TICK;
-                self.carry_out(&mut seen)?;
+            }
+            if !self.todo.is_empty() {
+                // A halt that came while the disk was busy does not wait for the writes that are left.
+                for _ in 0..HEARD_BETWEEN_WRITES {
+                    let Some(input) = self.remote.inbox.take_urgent(self.behind()) else {
+                        break;
+                    };
+                    self.handle(input);
+                }
+                // One write at a time, so that the time goes on between them.
+                self.step(&mut seen)?;
                 continue;
             }
-            if let Some(input) = self.remote.inbox.take(tick_at) {
+            if self.ended {
+                return Ok(());
+            }
+            if let Some(input) = self.remote.inbox.take(tick_at, false) {
                 self.handle(input);
-                self.carry_out(&mut seen)?;
             }
         }
-        Ok(())
+    }
+
+    fn behind(&self) -> bool {
+        self.todo.len() >= MOST_TODO
     }
 
     /// Hears all that waits, before the time is told: after a stall, a part that went on speaking is not taken
     /// for a silent one. Where hearing it took long too, what came meanwhile is heard as well, a few times.
-    fn hear_what_waits(&mut self, seen: &mut impl FnMut(Seen)) -> Result<(), StoreError> {
+    fn hear_what_waits(&mut self) {
         for _ in 0..3 {
             let began = Instant::now();
             for _ in 0..self.remote.inbox.len() {
-                let Some(input) = self.remote.inbox.take(began) else {
+                let Some(input) = self.remote.inbox.take(began, self.behind()) else {
                     break;
                 };
                 self.handle(input);
-                self.carry_out(seen)?;
             }
             if began.elapsed() < TICK {
                 break;
             }
         }
-        Ok(())
     }
 
     fn handle(&mut self, input: Input) {
@@ -217,6 +234,7 @@ impl Run {
             Input::Call(what) => what(&mut self.core),
             Input::End => self.ended = true,
         }
+        self.gather();
     }
 
     fn close(&mut self, link: LinkId) {
@@ -226,13 +244,17 @@ impl Run {
         }
     }
 
-    /// Takes what the deciding part says. A stop goes at once, before any write that it stands behind; the rest
-    /// waits for its turn.
+    /// Takes what the deciding part says. A stop in the urgent lane goes at once, before any write that it stands
+    /// behind. All else waits for its turn, also the stop in the lane of all words, which has to stay behind the
+    /// actions that were sent before it.
     fn gather(&mut self) {
         for out in self.core.take() {
             match out {
                 Out::Send {
-                    link, lane, words, ..
+                    link,
+                    lane: lane @ Lane::Urgent,
+                    words,
+                    ..
                 } if words
                     .iter()
                     .all(|word| matches!(word.word, Some(W::Stop(_)))) =>
@@ -250,12 +272,9 @@ impl Run {
         }
     }
 
-    fn carry_out(&mut self, seen: &mut impl FnMut(Seen)) -> Result<(), StoreError> {
-        loop {
-            self.gather();
-            let Some(out) = self.todo.pop_front() else {
-                return Ok(());
-            };
+    /// Does what is next, up to and with one write.
+    fn step(&mut self, seen: &mut impl FnMut(Seen)) -> Result<(), StoreError> {
+        while let Some(out) = self.todo.pop_front() {
             match out {
                 Out::Send {
                     link, lane, words, ..
@@ -266,14 +285,8 @@ impl Run {
                         Err(StoreError::Full) => self.core.not_written(ticket, record),
                         Err(broken) => return Err(broken),
                     }
-                    // A halt that came while the disk was busy does not wait for the writes behind this one.
-                    for _ in 0..HEARD_BETWEEN_WRITES {
-                        let Some(input) = self.remote.inbox.take_urgent() else {
-                            break;
-                        };
-                        self.handle(input);
-                        self.gather();
-                    }
+                    self.gather();
+                    return Ok(());
                 }
                 Out::Stopped {
                     link,
@@ -286,7 +299,10 @@ impl Run {
                 }),
                 Out::Lost { link, why } => seen(Seen::Lost { link, why }),
             }
+            // Closing a way that does not read gives the deciding part something to say.
+            self.gather();
         }
+        Ok(())
     }
 }
 
