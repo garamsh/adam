@@ -2,13 +2,11 @@
 
 mod arguments;
 mod client;
+mod ending;
 mod events;
 mod folder;
 mod render;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "`adam run` is the one that reads a spec")
-)]
+mod run;
 mod specfile;
 mod yaml;
 
@@ -55,6 +53,21 @@ pub struct Timing {
     pub call_wait: Duration,
     /// How long a program has to end once it is asked to.
     pub stop_wait: Duration,
+    /// Between two status requests to a running core.
+    pub probe: Duration,
+    /// Without an answer after which the core is ended.
+    pub hang: Duration,
+    /// Between two requests to a core that has not answered yet.
+    pub start_probe: Duration,
+    /// The shortest and the longest wait before a program that ended is started again.
+    pub min_delay: Duration,
+    pub max_delay: Duration,
+    /// How long a program has to run for the wait to begin at the shortest again.
+    pub steady: Duration,
+    /// Between two looks at the size of the logs.
+    pub log_check: Duration,
+    /// The bytes a log may have before it is moved aside.
+    pub log_limit: u64,
 }
 
 impl Default for Timing {
@@ -62,6 +75,14 @@ impl Default for Timing {
         Self {
             call_wait: Duration::from_secs(30),
             stop_wait: Duration::from_secs(30),
+            probe: Duration::from_secs(5),
+            hang: Duration::from_secs(15),
+            start_probe: Duration::from_millis(100),
+            min_delay: Duration::from_millis(100),
+            max_delay: Duration::from_secs(5),
+            steady: Duration::from_secs(30),
+            log_check: Duration::from_secs(5),
+            log_limit: 16 << 20,
         }
     }
 }
@@ -76,6 +97,11 @@ pub struct App {
     pub home: PathBuf,
     /// `XDG_STATE_HOME`. Empty or relative: `~/.local/state`.
     pub state_home: PathBuf,
+    /// The path of this program. The programs that came with it are in `../libexec/adam/` beside
+    /// its folder.
+    pub executable: PathBuf,
+    /// The path of the system's bubblewrap.
+    pub bubblewrap: PathBuf,
     /// The release, as its tag names it.
     pub version: &'static str,
     /// How long it waits.
@@ -128,17 +154,23 @@ impl App {
             "resume" => self.resume(arguments).await,
             "forget" => self.forget(arguments).await,
             "stop" => self.stop(arguments).await,
-            "run" => Err(Failure::new("`adam run` is not built yet")),
+            "run" => self.run_body(arguments).await,
             other => Err(Failure::new(format!(
                 "no command {other:?}: wrong arguments; `adam help` shows the commands"
             ))),
         }
     }
 
+    /// Tells the person something beside the output of a command.
+    fn report(&mut self, what: &str) {
+        // A terminal that cannot be written changes nothing of the body.
+        let _ = writeln!(self.err, "adam: {}", render::printable(what));
+    }
+
     fn parse(
         &mut self,
         command: &str,
-        flags: &[Flag],
+        flags: &[Flag<'_>],
         arguments: &[String],
     ) -> Result<Arguments, Failure> {
         arguments::parse(command, flags, arguments, &mut self.err)

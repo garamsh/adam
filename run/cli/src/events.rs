@@ -10,12 +10,12 @@ use std::time::Duration;
 use adam_contract::body::v1beta1::ReadEventsRequest;
 use adam_contract::body::v1beta1::read_events_response::Message;
 use rustix::fs::FlockOperation;
-use tokio::signal::unix::{SignalKind, signal};
 use tokio::time::sleep;
 use tonic::Status;
 
 use crate::arguments::Flag;
 use crate::client::{self, Client};
+use crate::ending::Ending;
 use crate::folder::{self, Folder};
 use crate::{App, Failure, render};
 
@@ -75,15 +75,11 @@ impl App {
             place.after = read_cursor(&folder.cursor())?;
             place.kept = Some(self.folder(name)?);
         }
-        let mut interrupt = signal(SignalKind::interrupt())?;
-        let mut terminate = signal(SignalKind::terminate())?;
-        let mut hangup = signal(SignalKind::hangup())?;
+        let mut ending = Ending::watch()?;
         loop {
             let followed = tokio::select! {
                 followed = self.follow(&mut core, json, &mut place) => followed,
-                _ = interrupt.recv() => return Ok(()),
-                _ = terminate.recv() => return Ok(()),
-                _ = hangup.recv() => return Ok(()),
+                () = ending.came() => return Ok(()),
             };
             // The stream ends only with the connection, however that is told.
             match followed {
@@ -99,9 +95,7 @@ impl App {
             }
             tokio::select! {
                 () = sleep(Duration::from_millis(200)) => {}
-                _ = interrupt.recv() => return Ok(()),
-                _ = terminate.recv() => return Ok(()),
-                _ = hangup.recv() => return Ok(()),
+                () = ending.came() => return Ok(()),
             }
         }
     }

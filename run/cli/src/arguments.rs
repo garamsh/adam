@@ -1,7 +1,6 @@
 //! Flags as the command line has always read them: they may stand before, between or after the other
 //! arguments, begin with one dash or two, and everything after `--` is one of the others.
 
-use std::collections::BTreeMap;
 use std::io::Write;
 use std::num::IntErrorKind;
 
@@ -9,11 +8,11 @@ use crate::Failure;
 
 /// A flag of a command.
 #[derive(Clone, Copy)]
-pub struct Flag {
+pub struct Flag<'a> {
     pub name: &'static str,
     /// What its value is called, and nothing for one that takes none.
     pub value: Option<&'static str>,
-    pub help: &'static str,
+    pub help: &'a str,
 }
 
 pub const BRAIN: Flag = Flag {
@@ -30,29 +29,35 @@ pub const REASON: Flag = Flag {
 
 /// What was given to a command.
 pub struct Arguments {
-    flags: BTreeMap<&'static str, String>,
+    flags: Vec<(&'static str, String)>,
     pub rest: Vec<String>,
 }
 
 impl Arguments {
     /// The value of a flag, empty when it was not given.
     pub fn value(&self, name: &str) -> &str {
-        self.flags.get(name).map_or("", String::as_str)
+        self.all(name).last().copied().unwrap_or("")
     }
 
     pub fn given(&self, name: &str) -> bool {
-        self.flags.contains_key(name)
+        !self.all(name).is_empty()
+    }
+
+    /// Each value of a flag, in the order given.
+    pub fn all(&self, name: &str) -> Vec<&str> {
+        let of_it = self.flags.iter().filter(|(flag, _)| *flag == name);
+        of_it.map(|(_, value)| value.as_str()).collect()
     }
 }
 
 pub fn parse(
     command: &str,
-    flags: &[Flag],
+    flags: &[Flag<'_>],
     arguments: &[String],
     err: &mut dyn Write,
 ) -> Result<Arguments, Failure> {
     let mut parsed = Arguments {
-        flags: BTreeMap::new(),
+        flags: Vec::new(),
         rest: Vec::new(),
     };
     let mut left = arguments.iter();
@@ -82,7 +87,7 @@ pub fn parse(
                 match value {
                     Some(value) => match read(known, &value) {
                         Ok(value) => {
-                            parsed.flags.insert(known.name, value);
+                            parsed.flags.push((known.name, value));
                             continue;
                         }
                         Err(wrong) => wrong,
@@ -108,7 +113,7 @@ pub fn parse(
 }
 
 /// The value in one form, when it is one the flag takes.
-fn read(flag: &Flag, value: &str) -> Result<String, String> {
+fn read(flag: &Flag<'_>, value: &str) -> Result<String, String> {
     let name = flag.name;
     match flag.value {
         None => match value {
@@ -128,6 +133,10 @@ fn read(flag: &Flag, value: &str) -> Result<String, String> {
                 };
                 format!("invalid value {value:?} for flag -{name}: {what}")
             }),
+        Some("seconds") => value
+            .parse::<i64>()
+            .map(|number| number.to_string())
+            .map_err(|_| format!("invalid value {value:?} for flag -{name}: parse error")),
         Some(_) => Ok(value.to_owned()),
     }
 }

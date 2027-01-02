@@ -1,7 +1,7 @@
 //! A caller of one body's core. Every call of the contract can be repeated without harm, so one that
 //! was not answered is sent again: a core that is starting, or being started again, answers soon.
 
-use std::io::{self, Read as _};
+use std::io;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -12,6 +12,7 @@ use adam_contract::body::v1beta1::{
 };
 use adam_contract::text::v1beta1::Heard;
 use hyper_util::rt::TokioIo;
+use tokio::io::AsyncReadExt as _;
 use tokio::time::{Instant, sleep, timeout};
 use tonic::transport::{Channel, Endpoint, Uri};
 use tonic::{Code, Response, Status};
@@ -204,19 +205,18 @@ impl App {
                 }
                 return Ok(writeln!(self.out, "{name} does not run")?);
             }
-            if let Ok(mut connection) = UnixStream::connect(folder.stop_socket()) {
-                let left = until.saturating_duration_since(Instant::now());
+            if let Ok(mut connection) = tokio::net::UnixStream::connect(folder.stop_socket()).await
+            {
                 let mut answer = Vec::new();
-                let read = connection
-                    .set_read_timeout(Some(left.max(Duration::from_millis(1))))
-                    .and_then(|()| connection.read_to_end(&mut answer));
+                let left = until.saturating_duration_since(Instant::now());
+                let read = timeout(left, connection.read_to_end(&mut answer)).await;
                 if answer == b"stopped\n" {
                     return Ok(writeln!(
                         self.out,
                         "{name} is stopped; `adam run` with its spec starts it where it was"
                     )?);
                 }
-                if let Err(why) = read {
+                if let Ok(Err(why)) = read {
                     return Err(Failure::new(format!("wait for {name} to stop: {why}")));
                 }
             }
@@ -230,7 +230,7 @@ impl App {
 
 /// How a person ends the program that answers on `socket`, which `adam` cannot do: it did not start
 /// it. A program that is stopped takes no `SIGTERM`, so the second command is named too.
-fn how_to_end(socket: &Path) -> String {
+pub fn how_to_end(socket: &Path) -> String {
     #[cfg(target_os = "linux")]
     if let Ok(stream) = UnixStream::connect(socket)
         && let Ok(peer) = rustix::net::sockopt::socket_peercred(&stream)

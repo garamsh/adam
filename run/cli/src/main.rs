@@ -9,7 +9,13 @@ fn main() -> ExitCode {
     let Some(home) = std::env::var_os("HOME").filter(|home| !home.is_empty()) else {
         return failed("find the home folder: $HOME is not defined");
     };
+    let executable = match std::env::current_exe() {
+        Ok(executable) => executable,
+        Err(why) => return failed(&format!("find this program: {why}")),
+    };
     let mut app = App {
+        executable,
+        bubblewrap: "/usr/bin/bwrap".into(),
         out: Box::new(io::stdout()),
         err: Box::new(io::stderr()),
         home: home.into(),

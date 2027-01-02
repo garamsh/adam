@@ -59,8 +59,13 @@ impl Folder {
         self.path.join("cli.sock")
     }
 
-    fn run_lock(&self) -> PathBuf {
+    pub fn run_lock(&self) -> PathBuf {
         self.path.join("cli").join("run.lock")
+    }
+
+    /// The log of the core or of the launcher.
+    pub fn log(&self, name: &str) -> PathBuf {
+        self.path.join("logs").join(format!("{name}.log"))
     }
 
     pub fn cursor(&self) -> PathBuf {
