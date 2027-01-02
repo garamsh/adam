@@ -98,8 +98,8 @@ message GetInfoResponse {
   repeated string contracts = 2;
   // Names of additions to them. None in the first release.
   repeated string features = 3;
-  // The kinds built in.
-  repeated adam.core.v1beta1.KindVersion kinds = 4;
+  reserved 4;
+  reserved "kinds";
 }
 
 // Gives the spec.
@@ -395,7 +395,8 @@ message UnitState {
   bool registered = 2;
   // Its devices, when it is.
   repeated adam.core.v1beta1.Device devices = 3;
-  // Why it is not, in one plain sentence.
+  // Why it is not, in one plain sentence. A part of the spec that gives no device, such as one that
+  // only uses them, is listed as attached with nothing registered. That is as it should be.
   string reason = 4;
 }
 

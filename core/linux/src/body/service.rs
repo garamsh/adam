@@ -375,7 +375,6 @@ impl BodyService for Service {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             contracts: vec!["adam.body.v1beta1".to_owned()],
             features: Vec::new(),
-            kinds: Vec::new(),
         }))
     }
 
