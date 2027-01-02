@@ -64,7 +64,7 @@ dependencies = [
 [[package]]
 name = "adam-contract"
 version = "0.0.0"
-source = "git+https://github.com/garamsh/adam?tag=v0.1.0#8dfde242eef863de3fb7e4ad0be010f40b368a50"
+source = "git+https://github.com/garamsh/adam?rev=8dfde242eef863de3fb7e4ad0be010f40b368a50#8dfde242eef863de3fb7e4ad0be010f40b368a50"
 dependencies = [
  "bytes",
  "prost",
@@ -121,7 +121,7 @@ name = "adam-core-linux"
 version = "0.0.0"
 dependencies = [
  "adam-contract 0.0.0",
- "adam-contract 0.0.0 (git+https://github.com/garamsh/adam?tag=v0.1.0)",
+ "adam-contract 0.0.0 (git+https://github.com/garamsh/adam?rev=8dfde242eef863de3fb7e4ad0be010f40b368a50)",
  "adam-core-decide",
  "adam-link",
  "command-fds",

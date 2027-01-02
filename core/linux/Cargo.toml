@@ -25,7 +25,7 @@ tokio-stream = { version = "0.1.18", features = ["net"] }
 tonic = "0.14.11"
 
 [dev-dependencies]
-# The client of a host of v0.1.0, as that release made it.
-adam-contract-v010 = { package = "adam-contract", git = "https://github.com/garamsh/adam", tag = "v0.1.0" }
+# The client of a host of v0.1.0, as that release made it: the commit of the tag.
+adam-contract-v010 = { package = "adam-contract", git = "https://github.com/garamsh/adam", rev = "8dfde242eef863de3fb7e4ad0be010f40b368a50" }
 protox = "0.10.0"
 tempfile = "3.27.0"
