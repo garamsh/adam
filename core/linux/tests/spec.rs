@@ -63,6 +63,7 @@ fn where_one_part_names_what_it_uses_the_others_use_only_what_they_name() {
     spec.host = Some(Host {
         to: "talk".to_owned(),
         trusted_sources: vec!["person".to_owned()],
+        from: "body".to_owned(),
     });
     let body = read(&spec.encode_to_vec()).unwrap();
     assert_eq!(body.talks.as_deref(), Some("talk"));
@@ -119,6 +120,20 @@ fn the_boxes_for_commands_are_one_plugin_s() {
     let why = refused(&spec(vec![opens("shell"), opens("other")]));
     assert!(
         why.contains("plugins[1].command_box `shell` has one already"),
+        "{why}"
+    );
+}
+
+#[test]
+fn what_is_said_is_taken_from_a_part_of_the_spec() {
+    let mut spec = spec(vec![plugin("think", "model", &[])]);
+    spec.host = Some(Host {
+        from: "screen".to_owned(),
+        ..Host::default()
+    });
+    let why = refused(&spec);
+    assert!(
+        why.contains("host.from names `screen`, which is no plugin"),
         "{why}"
     );
 }

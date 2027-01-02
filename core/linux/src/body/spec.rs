@@ -129,6 +129,12 @@ pub fn read(bytes: &[u8]) -> Result<Body, String> {
             ..part(at, plugin, joined, &names, &mut wrong)
         })
         .collect();
+    let from = spec.host.as_ref().map_or("", |host| host.from.as_str());
+    wrong.must(
+        from.is_empty() || names.contains(from),
+        "host.from",
+        &format!("names `{from}`, which is no plugin"),
+    );
     let trusted_sources = spec.host.map(|host| host.trusted_sources);
     let trusted_sources = trusted_sources.unwrap_or_default();
     let many = trusted_sources.len() > MAX_TRUSTED;
