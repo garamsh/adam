@@ -188,11 +188,7 @@ impl Parts {
     }
 
     /// As [`Parts::register`], with more lamps than one, each under its number and its name.
-    pub fn register_lamps(
-        &mut self,
-        mark: u64,
-        of: &[(u32, &str)],
-    ) -> Result<Registered, Failure> {
+    pub fn register_lamps(&mut self, mark: u64, of: &[(u32, &str)]) -> Result<Registered, Failure> {
         for brought in [false, true] {
             self.say(Who::Room, W::Register(lamps(mark, of)))?;
             let answer = self.until(Who::Room, "Registered", |word| match word {

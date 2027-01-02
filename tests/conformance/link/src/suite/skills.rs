@@ -52,7 +52,7 @@ pub const CHECKS: [Check; 13] = [
         run: renewed,
     },
     Check {
-        name: "the same sending twice ends once",
+        name: "the same sending again gets the same end",
         run: twice,
     },
     Check {
@@ -78,7 +78,8 @@ pub const CHECKS: [Check; 13] = [
 ];
 
 /// The text of the skill `alpha`.
-const ALPHA: &str = "---\nname: Alpha\ndescription: Use it for the first letter.\n---\nSay alpha.\n";
+const ALPHA: &str =
+    "---\nname: Alpha\ndescription: Use it for the first letter.\n---\nSay alpha.\n";
 
 /// A brain with the `skills` device of a part.
 struct Desk {
@@ -270,14 +271,19 @@ fn renewed(part: &Part, folder: &Path) -> Outcome {
 fn twice(part: &Part, folder: &Path) -> Outcome {
     let mut desk = Desk::new(part, folder, |_| Ok(()))?;
     desk.send(1, "alpha")?;
+    let first = desk.brain.end(1)?;
+    write(
+        &desk.skills,
+        "alpha",
+        &ALPHA.replace("Say alpha.", "Say beta."),
+    )?;
     desk.send(1, "alpha")?;
-    desk.brain.end(1)?;
     desk.brain.listen(Duration::from_millis(500))?;
-    let ends = desk.brain.reports.iter();
-    let ends = ends
-        .filter(|(of, what)| *of == 1 && matches!(what, What::Ended(_)))
-        .count();
-    ensure(ends == 1, format!("one sending ended {ends} times"))
+    let other = desk.brain.reports.iter().find_map(|(of, what)| match what {
+        What::Ended(ended) if *of == 1 && ended.detail != first.detail => Some(ended),
+        _ => None,
+    });
+    ensure(other.is_none(), format!("read anew: {other:?}"))
 }
 
 fn says_no_trust(part: &Part, folder: &Path) -> Outcome {

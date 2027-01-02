@@ -46,7 +46,9 @@ fn a_list_holds_each_folder_with_a_skill_in_the_order_of_the_ids() -> io::Result
     skill(dir.path(), ".hidden", &plain("no", "no"))?;
     fs::create_dir(dir.path().join("empty"))?;
     fs::write(dir.path().join("note"), "no folder")?;
-    let list = Folder::new(dir.path().to_owned()).list().unwrap_or_default();
+    let list = Folder::new(dir.path().to_owned())
+        .list()
+        .unwrap_or_default();
     assert_eq!(ids(&list), ["a", "b"]);
     assert_eq!(list.unread, "");
     Ok(())
@@ -60,7 +62,10 @@ fn a_link_out_of_the_folder_is_not_followed() -> io::Result<()> {
     skill(&root, "kept", &plain("kept", "yes"))?;
     symlink(outside.join("secret"), root.join("folder"))?;
     fs::create_dir(root.join("file"))?;
-    symlink(outside.join("secret").join(FILE), root.join("file").join(FILE))?;
+    symlink(
+        outside.join("secret").join(FILE),
+        root.join("file").join(FILE),
+    )?;
     // A link that stays inside is followed.
     symlink(root.join("kept"), root.join("again"))?;
     let folder = Folder::new(root);
@@ -71,7 +76,11 @@ fn a_link_out_of_the_folder_is_not_followed() -> io::Result<()> {
         assert_eq!(reason(&folder, id), Some(ReadFailureReason::Unread), "{id}");
     }
     for id in ["../outside/secret", "..", ".", "", "nothing"] {
-        assert_eq!(reason(&folder, id), Some(ReadFailureReason::NoSkill), "{id}");
+        assert_eq!(
+            reason(&folder, id),
+            Some(ReadFailureReason::NoSkill),
+            "{id}"
+        );
     }
     Ok(())
 }
@@ -113,7 +122,9 @@ fn a_list_without_room_keeps_its_start_and_counts_the_rest() -> io::Result<()> {
     for number in 100..200 {
         skill(dir.path(), &number.to_string(), &plain("n", &long))?;
     }
-    let list = Folder::new(dir.path().to_owned()).list().unwrap_or_default();
+    let list = Folder::new(dir.path().to_owned())
+        .list()
+        .unwrap_or_default();
     assert!(list.left_out > 0);
     assert_eq!(list.skills.len() + list.left_out as usize, 100);
     assert!(list.encoded_len() <= MAX_LIST);

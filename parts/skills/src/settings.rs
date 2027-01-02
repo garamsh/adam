@@ -37,7 +37,9 @@ impl Settings {
             _ => return Err(Invalid("the setting folder is missing".to_owned())),
         };
         if !folder.is_absolute() {
-            return Err(Invalid("the setting folder is not an absolute path".to_owned()));
+            return Err(Invalid(
+                "the setting folder is not an absolute path".to_owned(),
+            ));
         }
         Ok(Self {
             source: Source::Folder(Folder::new(folder)),

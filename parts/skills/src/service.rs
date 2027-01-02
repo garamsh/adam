@@ -68,7 +68,7 @@ async fn tell(mut telling: watch::Receiver<Telling>, reporter: Reporter) -> Resu
         let told = telling.borrow_and_update().clone();
         if let Some((list, at)) = &told.list {
             let data = list.encode_to_vec();
-            let piece = Observation::new(DEVICE, STREAM, told.sequence, *at, data.into());
+            let piece = Observation::new(DEVICE, STREAM, told.sequence, *at, data);
             reporter.observe(piece).await?;
         }
     }
@@ -240,8 +240,10 @@ impl Part {
         let sending = action.sending;
         let late = action.start_before.since(connection.now()).is_zero();
         let request = (action.device == DEVICE && action.action == ACTION)
-            .then(|| Read::decode(action.arguments).ok())
-            .flatten();
+            .then(|| Read::decode(&action.arguments[..]).ok())
+            .flatten()
+            // A decoder skips a field that it does not know, and such arguments are refused.
+            .filter(|read| read.encode_to_vec()[..] == action.arguments[..]);
         let reporter = self.reporter.clone();
         let Some(request) = request else {
             self.tasks.spawn(async move {

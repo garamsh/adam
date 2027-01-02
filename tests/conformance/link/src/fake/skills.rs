@@ -110,7 +110,7 @@ impl Source {
                     text,
                     dropped_bytes,
                 };
-                End::done(end.encode_to_vec().into())
+                End::done(end.encode_to_vec())
             }
             Err(mut reason) => {
                 if self.broken == Some(Broken::UnreadIsMissing) {
@@ -203,11 +203,14 @@ async fn serve(link: Link, unit: String, source: Source) -> Result<(), SessionEr
                     Event::Act(action) => {
                         let sending = action.sending;
                         let late = action.start_before.since(connection.now()).is_zero();
-                        match Read::decode(action.arguments) {
+                        let read = Read::decode(&action.arguments[..]).ok().filter(|read| {
+                            read.encode_to_vec()[..] == action.arguments[..]
+                        });
+                        match read {
                             _ if late => {
                                 reporter.not_started(&sending, Why::Unspecified, "").await?;
                             }
-                            Ok(read) if action.device == DEVICE && action.action == "read" => {
+                            Some(read) if action.device == DEVICE && action.action == "read" => {
                                 if !ends.contains_key(&sending) {
                                     let end = source.read(&read.id);
                                     ends.insert(sending.clone(), end.clone());
@@ -240,7 +243,7 @@ async fn serve(link: Link, unit: String, source: Source) -> Result<(), SessionEr
         let list = source.list();
         if told.as_ref() != Some(&list) {
             sequence += 1;
-            let data = list.encode_to_vec().into();
+            let data = list.encode_to_vec();
             let said = Observation::new(DEVICE, "skills", sequence, connection.now(), data);
             connection.reporter().observe(said).await?;
             told = Some(list);

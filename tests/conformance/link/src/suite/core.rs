@@ -220,20 +220,21 @@ const TRUSTED: [(u32, &str, bool); 3] = [
     (LAMP + 2, "candle", false),
 ];
 
-fn an_end_is_trusted_where_the_spec_trusts_the_device(
-    subject: &Subject,
-    folder: &Path,
-) -> Checked {
+fn an_end_is_trusted_where_the_spec_trusts_the_device(subject: &Subject, folder: &Path) -> Checked {
     let mut parts = Parts::start(subject, folder)?;
     parts.greet(Who::Room)?;
     parts.register_lamps(0, &TRUSTED.map(|(number, name, _)| (number, name)))?;
     parts.greet(Who::Mind)?;
     let mut known: Vec<Device> = Vec::new();
     while known.len() < TRUSTED.len() {
-        let more = parts.until(Who::Mind, "Register of the ready lamps", |word| match word {
-            W::Register(register) => Some(register.devices),
-            _ => None,
-        })?;
+        let more = parts.until(
+            Who::Mind,
+            "Register of the ready lamps",
+            |word| match word {
+                W::Register(register) => Some(register.devices),
+                _ => None,
+            },
+        )?;
         for device in more {
             if device.state() == DeviceState::Ready
                 && known.iter().all(|old| old.number != device.number)
