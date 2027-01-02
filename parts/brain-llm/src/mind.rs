@@ -148,6 +148,8 @@ pub enum Event {
         /// The news.
         news: News,
     },
+    /// The call of the model was given up, having used this.
+    Abandoned(Usage),
     /// The wait is over.
     Timer,
     /// The body was halted: a call of the model is given up.
@@ -192,7 +194,12 @@ pub enum Effect {
         no_work: bool,
     },
     /// Report what a call used.
-    Used(Usage),
+    Used {
+        /// What it used.
+        usage: Usage,
+        /// Names the call for good, so that it is counted once.
+        call: String,
+    },
 }
 
 /// What the brain does now.
@@ -264,6 +271,11 @@ impl<N: Names> Mind<N> {
         }
     }
 
+    /// The model's name.
+    pub fn model(&self) -> &str {
+        &self.config.model
+    }
+
     /// What it remembers.
     pub fn state(&self) -> &State {
         &self.state
@@ -305,6 +317,9 @@ impl<N: Names> Mind<N> {
                 jitter,
             } => self.answered(now, answer, used, jitter, &mut out),
             Event::Acted { key, news } => self.acted(&key, news, &mut out),
+            Event::Abandoned(used) => {
+                self.spend(used, true, &mut out);
+            }
             Event::Timer => self.waiting = false,
             Event::Halt => {
                 if std::mem::take(&mut self.asking) {
@@ -396,13 +411,7 @@ impl<N: Names> Mind<N> {
         if !std::mem::take(&mut self.asking) {
             return;
         }
-        let cost = self.cost_of(used);
-        if used != Usage::default() {
-            out.push(Effect::Used(used));
-            if answer.is_err() {
-                self.write(Record::Spent { cost });
-            }
-        }
+        let cost = self.spend(used, answer.is_err(), out);
         let failure = match answer {
             Ok(reply) => {
                 self.retries = Retries::default();
@@ -491,6 +500,22 @@ impl<N: Names> Mind<N> {
             held: Vec::new(),
             settled: vec![intent.key],
         });
+    }
+
+    /// Reports what a call used and gives its cost. Without an answer the cost is written down by
+    /// itself.
+    fn spend(&mut self, used: Usage, unanswered: bool, out: &mut Vec<Effect>) -> u64 {
+        let cost = self.cost_of(used);
+        if used != Usage::default() {
+            // The record that will hold it names the call.
+            let record = self.next_record + self.queue.len() as u64;
+            let call = self.names.text(record).unwrap_or_default();
+            out.push(Effect::Used { usage: used, call });
+            if unanswered {
+                self.write(Record::Spent { cost });
+            }
+        }
+        cost
     }
 
     fn cost_of(&self, used: Usage) -> u64 {

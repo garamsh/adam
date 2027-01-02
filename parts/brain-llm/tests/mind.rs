@@ -183,7 +183,7 @@ impl World {
                         }
                         self.reports.push((activity, no_work));
                     }
-                    Effect::Used(_) | Effect::GiveUp | Effect::Cancel(_) => {}
+                    Effect::Used { .. } | Effect::GiveUp | Effect::Cancel(_) => {}
                 }
             }
         }

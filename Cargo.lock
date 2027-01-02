@@ -29,6 +29,7 @@ dependencies = [
  "httpdate",
  "hyper",
  "hyper-util",
+ "rustix",
  "rustls",
  "rustls-platform-verifier",
  "serde",

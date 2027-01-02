@@ -18,7 +18,8 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 sha2 = "0.11.0"
 thiserror = "2.0.24"
-tokio = { version = "1.55.0", default-features = false, features = ["net", "io-util", "time", "macros"] }
+tokio = { version = "1.55.0", default-features = false, features = ["net", "io-util", "time", "macros", "rt"] }
+rustix = { version = "1", features = ["process"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 
 [dev-dependencies]

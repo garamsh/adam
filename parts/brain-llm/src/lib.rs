@@ -2,3 +2,6 @@
 
 pub mod mind;
 pub mod provider;
+mod serve;
+
+pub use serve::{ServeError, serve};
