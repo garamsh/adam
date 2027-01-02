@@ -19,13 +19,16 @@ option (adam.kind.v1beta2.kind) = {
   name: "adam.garam.sh/speaker/v1alpha2"
   minor: 0
   values: "adam.speaker.v1alpha2.Values"
+  description:
+    "Where sound is made: a loudspeaker, the earpiece of a phone, or what programs take for their "
+    "microphone. Use it to speak or to play a sound."
 };
 
 // What a `speaker` device says of itself at registration. Limits.max_ahead is in samples of
 // one channel, in whichever of the formats the output is.
 message Values {
   // What it plays, the preferred one first. At least one.
-  repeated Format formats = 1;
+  repeated Format formats = 1 [(adam.kind.v1beta2.field) = {description: "The formats that it plays, the preferred one first."}];
 }
 
 // How sound is written: signed 16-bit samples, little-endian, the channels of one moment next to
@@ -36,12 +39,14 @@ message Format {
     has_range: true
     min: 1000
     max: 384000
+    description: "Samples of one channel in a second, such as 24000."
   }];
   // 1: mono. 2: left, then right.
   uint32 channels = 2 [(adam.kind.v1beta2.field) = {
     has_range: true
     min: 1
     max: 8
+    description: "How many channels: 1 is mono, 2 is left and right."
   }];
 }
 
@@ -61,22 +66,31 @@ message Play {
     lasting: LASTING_ALWAYS
     needs_no_guard: true
     ends_with_device: true
+    description:
+      "Plays sound that flows to it piece by piece. Use one for each answer. One that comes while another"
+      " plays waits behind it. Stop it to be silent at once; its end tells how much was heard."
   };
   // How the sound is written. One of Values.formats.
-  Format format = 1 [(adam.kind.v1beta2.field) = {required: true}];
+  Format format = 1 [(adam.kind.v1beta2.field) = {
+    required: true
+    description: "How the sound is written. One of those that the device plays."
+  }];
 }
 
 // A piece of a `play`.
 message Sound {
   // Exactly Piece.count samples for each channel of the format. Another number ends the action failed
   // (WHY_BAD_PIECE).
-  bytes samples = 1 [(adam.kind.v1beta2.field) = {required: true}];
+  bytes samples = 1 [(adam.kind.v1beta2.field) = {
+    required: true
+    description: "Signed 16-bit samples, little-endian, the channels of one moment next to each other."
+  }];
 }
 
 // In Ended.detail when the outcome is failed.
 message PlayFailure {
   // Why.
-  PlayFailureReason reason = 1;
+  PlayFailureReason reason = 1 [(adam.kind.v1beta2.field) = {description: "Why it was not played, or not to its end."}];
 }
 
 // Why sound was not played, or not to its end.
