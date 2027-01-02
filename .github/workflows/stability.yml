@@ -1,34 +1,109 @@
 name: stability
 
-# Started by hand on the commit that is released: the rows of the failure table with their full numbers.
+# The rows of the failure table with their full numbers. By hand it is started on the commit that is released.
+# The release starts it on its tag for the long run alone, and does not wait for it
+# (docs/architecture/failure.md, "The long run").
 on:
   workflow_dispatch:
+    inputs:
+      long_run_minutes:
+        description: "How long the long run lasts. The row is 240; 10 is a quick look."
+        type: number
+        default: 240
+      only_long_run:
+        description: "Leave the other rows out."
+        type: boolean
+        default: false
+      open_issue:
+        description: "Open an issue where the long run does not pass, as the release asks."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
-  # The tests of the body in core/linux, which CI runs in their short form.
-  body:
-    strategy:
-      fail-fast: false
-      matrix:
-        # The long run takes 4 hours, so the others do not wait for it.
-        tests: [a_long_run, --skip a_long_run]
+  long-run:
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
       # Moved by Dependabot (.github/dependabot.yml).
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - &runner
+        name: Record the runner this run resolved
+        run: |
+          test -n "$ImageOS" || { echo "ImageOS is empty"; exit 1; }
+          test -n "$ImageVersion" || { echo "ImageVersion is empty"; exit 1; }
+          echo "runner image: $ImageOS $ImageVersion"
+      - &go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: ./.github/actions/boxes
-      - uses: ./.github/actions/authority
-      - name: Run the rows with their full numbers
+      - &cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - &boxes
+        uses: ./.github/actions/boxes
+      - &authority
+        uses: ./.github/actions/authority
+      - name: Run the long run
+        env:
+          ADAM_LONG_RUN_MINUTES: ${{ inputs.long_run_minutes }}
+        run: make test-first FIRST_ARGS="a_long_run --nocapture"
+
+  rows:
+    if: ${{ !inputs.only_long_run }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - *checkout
+      - *runner
+      - *go
+      - *cache
+      - *boxes
+      - *authority
+      - name: Run the other rows with their full numbers
         env:
           ADAM_STABILITY_FULL: 1
-        run: make test-first FIRST_ARGS="${{ matrix.tests }}"
+        run: make test-first FIRST_ARGS="--skip a_long_run"
+
+  # One issue for each version, however often its long run fails.
+  report:
+    needs: long-run
+    if: ${{ !cancelled() && inputs.open_issue && needs.long-run.result != 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue where this version has none
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: The long run failed on ${{ github.ref_name }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          there=$(gh issue list --repo "$GITHUB_REPOSITORY" --state all --limit 100 --search "\"$TITLE\" in:title" --json title \
+            --jq 'map(select(.title == env.TITLE)) | length')
+          if [ "$there" != 0 ]; then
+            echo "there is one"
+            exit 0
+          fi
+          gh issue create --repo "$GITHUB_REPOSITORY" --label bug --title "$TITLE" --body-file - <<END
+          ## Expected vs actual
+
+          The long run of docs/architecture/failure.md passes. On $GITHUB_REF_NAME it did not.
+
+          ## Reproduction
+
+          $RUN, or the workflow stability started by hand on the tag.
+
+          ## Suspected area
+
+          Not known: the log of the run says what grew.
+
+          ## Done when
+
+          - [ ] The long run passes on the commit of the fix.
+          END

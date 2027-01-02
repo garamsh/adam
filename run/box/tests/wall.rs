@@ -20,7 +20,7 @@ const GOOD_TARGETS: [&[&str]; 5] = [
 ];
 
 /// The folder of the bodies is `/data/bodies`, by the name `/link/bodies` too.
-const BAD_TARGETS: [&[&str]; 24] = [
+const BAD_TARGETS: [&[&str]; 30] = [
     &[""],
     &["work"],
     &["/work/"],
@@ -29,6 +29,12 @@ const BAD_TARGETS: [&[&str]; 24] = [
     &["/etc"],
     &["/etc/x"],
     &["/usr/lib"],
+    &["/bin"],
+    &["/sbin"],
+    &["/lib"],
+    &["/lib64"],
+    &["/dev"],
+    &["/sys"],
     &["/proc"],
     &["/run"],
     &["/run/adam"],
