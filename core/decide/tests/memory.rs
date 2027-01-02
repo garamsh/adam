@@ -449,8 +449,8 @@ fn what_a_part_does_not_take_in_has_a_limit_and_a_halt_gets_through() {
     assert_eq!(say(&mut bench, "", "x"), Err(NotTaken::Full));
     assert_eq!(bench.core.cancel("mind", "", "person").unwrap().number, 257);
     assert_eq!(bench.core.cancel("mind", "", "person").unwrap().number, 257);
-    bench.core.halt();
-    bench.core.halt();
+    bench.core.halt("host", "");
+    bench.core.halt("host", "");
     bench.gather();
     assert!(told(&mut bench).ends_with(&["cancel 257".into(), "halted 258".into()]));
     bench.say(MIND, W::Keep(keep(1, "x", &[1, 2, 3])));

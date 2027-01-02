@@ -136,7 +136,11 @@ fn alive_goes_on_while_writes_wait() {
     }
     let busy = gap(3000);
     let mut acts = 0;
-    while let Some(x) = arm.hear(Duration::from_millis(50)) {
+    // Each waits for its write, so on a loaded machine the next one is a while.
+    while acts < 200 {
+        let Some(x) = arm.hear(Duration::from_secs(10)) else {
+            break;
+        };
         if matches!(x.word, Some(W::Act(_))) {
             acts += 1;
         }

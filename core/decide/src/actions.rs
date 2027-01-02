@@ -129,7 +129,7 @@ impl Open {
         self.intent && !matches!(self.stage, Stage::Over)
     }
 
-    fn may_run(&self) -> bool {
+    pub(crate) fn may_run(&self) -> bool {
         matches!(self.stage, Stage::Sent | Stage::Unknown) && self.end.is_none()
     }
 

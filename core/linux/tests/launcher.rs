@@ -3,7 +3,8 @@
 // Says to clippy that the helpers here are test code too.
 #![cfg(test)]
 
-use std::io::{PipeWriter, Read as _};
+use std::io::{IoSlice, PipeWriter, Read as _};
+use std::mem::MaybeUninit;
 use std::os::fd::AsFd as _;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
@@ -13,11 +14,13 @@ use std::time::{Duration, Instant};
 
 use adam_conformance_link::core_side;
 use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
-use adam_contract::body::v1beta1::{ConfigureRequest, GetStatusRequest, Plugin, Spec};
+use adam_contract::body::v1beta1::{
+    ConfigureRequest, ForgetRequest, GetStatusRequest, Plugin, Spec,
+};
 use adam_contract::core::v1beta1::{Box as Contents, Folder, Program};
 use adam_contract::launcher::v1beta2::{
-    Listing, PluginEnded, PluginStarted, Reach, RunningPlugin, StartPlugin, UnitChecked,
-    core_to_launcher::Request, launcher_to_core::Message as Told,
+    LauncherToCore, Listing, PluginEnded, PluginNotStarted, PluginStarted, Reach, RunningPlugin,
+    StartPlugin, UnitChecked, core_to_launcher::Request, launcher_to_core::Message as Told,
 };
 use adam_core_linux::body::{self, serve};
 use adam_core_linux::launcher::Launcher;
@@ -28,6 +31,7 @@ use adam_link::word::Word as W;
 use adam_link::{Addition, Alive, Hello, Register, Registered, Unit, Word};
 use command_fds::{CommandFdExt as _, FdMapping};
 use prost::Message as _;
+use rustix::net::{RecvFlags, SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
 use rustix::process::{Pid, Signal, kill_process};
 
 /// The next request, and the descriptors that came with it. What the core asks again and again, to see that the
@@ -50,7 +54,11 @@ fn request(core: &mut UnixStream) -> (u64, Request, Vec<UnixStream>) {
 }
 
 fn answer(core: &mut UnixStream, id: u64, told: Told) {
-    core_side::tell(core, id, told, None).unwrap();
+    try_answer(core, id, told).unwrap();
+}
+
+fn try_answer(core: &mut UnixStream, id: u64, told: Told) -> std::io::Result<()> {
+    core_side::tell(core, id, told, None)
 }
 
 /// Ends what it is told to end, and says so.
@@ -63,7 +71,8 @@ fn end(core: &mut UnixStream) -> String {
         instance: asked.instance.clone(),
         end: None,
     };
-    answer(core, id, Told::PluginEnded(ended));
+    // A core that stops does not wait for the answer, and may be gone.
+    let _ = try_answer(core, id, Told::PluginEnded(ended));
     asked.instance
 }
 
@@ -141,7 +150,8 @@ fn parts_are_started_over_the_launcher_and_ended_with_it() {
         assert!(!start.internet_limited);
         assert_eq!(first.command_box, Some(for_commands()));
         speaks(&files);
-        (core, first.instance)
+        // A part whose ways close is lost, so they stay open.
+        (core, first.instance, files)
     });
 
     let run = Run::open(folder.path(), body::kinds).unwrap();
@@ -173,7 +183,7 @@ fn parts_are_started_over_the_launcher_and_ended_with_it() {
         max_age_ms: 0,
     };
     remote.configure(spec.encode_to_vec(), 0, Vec::new(), keep);
-    let (mut core, first) = launcher.join().unwrap();
+    let (mut core, first, _files) = launcher.join().unwrap();
 
     // Another thing to tell it: the part that runs is ended before it is started again.
     spec.internet_limited = true;
@@ -474,9 +484,28 @@ fn checked(allowed: bool, reason: &str) -> Told {
 
 /// Answers with a lock, and gives the other end of it, which ends when the core lets the lock go.
 fn answer_with_lock(core: &mut UnixStream, id: u64) -> UnixStream {
-    let (lock, held) = UnixStream::pair().unwrap();
-    core_side::tell(core, id, checked(true, ""), Some(held.as_fd())).unwrap();
+    let [lock] = answer_with_locks(core, id);
     lock
+}
+/// Answers yes with this many locks.
+fn answer_with_locks<const N: usize>(core: &mut UnixStream, id: u64) -> [UnixStream; N] {
+    let pairs: [(UnixStream, UnixStream); N] = std::array::from_fn(|_| UnixStream::pair().unwrap());
+    let message = LauncherToCore {
+        id,
+        message: Some(checked(true, "")),
+    };
+    let bytes = message.encode_to_vec();
+    let length = u32::try_from(bytes.len()).unwrap();
+    let mut frame = length.to_be_bytes().to_vec();
+    frame.extend_from_slice(&bytes);
+    let files = pairs.each_ref().map(|(_, held)| held.as_fd());
+    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
+    let mut beside = SendAncillaryBuffer::new(&mut space);
+    assert!(beside.push(SendAncillaryMessage::ScmRights(&files)));
+    let all = [IoSlice::new(&frame)];
+    let sent = sendmsg(&*core, &all, &mut beside, SendFlags::NOSIGNAL).unwrap();
+    assert_eq!(sent, frame.len());
+    pairs.map(|(lock, _)| lock)
 }
 
 /// Whether the core still holds the lock, after `wait`.
@@ -722,4 +751,222 @@ fn a_part_whose_ways_close_before_its_hello_is_ended() {
         end(&mut core);
         starts(&mut core);
     });
+}
+
+/// Says of a start that it runs.
+fn says_started(core: &mut UnixStream, asked: &StartPlugin) {
+    let running = PluginStarted {
+        plugin: asked.plugin.clone(),
+        instance: asked.instance.clone(),
+    };
+    answer(core, 0, Told::PluginStarted(running));
+}
+
+fn says_ended(core: &mut UnixStream, asked: &StartPlugin) {
+    let ended = PluginEnded {
+        plugin: asked.plugin.clone(),
+        instance: asked.instance.clone(),
+        end: None,
+    };
+    answer(core, 0, Told::PluginEnded(ended));
+}
+
+/// The core asks for nothing for this long, but what runs.
+fn asks_for_nothing(core: &mut UnixStream, wait: Duration) {
+    let since = Instant::now();
+    while let Some(left) = wait
+        .checked_sub(since.elapsed())
+        .filter(|left| !left.is_zero())
+    {
+        core.set_read_timeout(Some(left)).unwrap();
+        let there = rustix::net::recv(&*core, &mut [0_u8], RecvFlags::PEEK);
+        if there.is_err() {
+            break;
+        }
+        let (id, Request::List(_), _) = request(core) else {
+            panic!("asked for something");
+        };
+        answer(core, id, Told::Listing(Listing::default()));
+    }
+    core.set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+}
+
+#[test]
+fn what_the_launcher_ended_by_itself_is_started_again_at_once() {
+    let folder = tempfile::tempdir().unwrap();
+    with_launcher(folder.path(), vec![plugin("arm", "")], |mut core| {
+        let (first, _files) = started(&mut core);
+        says_started(&mut core, &first);
+
+        let since = Instant::now();
+        says_ended(&mut core, &first);
+        // The core drops the one that is gone, which tells the launcher to end it.
+        assert_eq!(end(&mut core), first.instance);
+        let (second, _files) = started(&mut core);
+        assert!(since.elapsed() < Duration::from_secs(3));
+        assert_ne!(second.instance, first.instance);
+
+        // Late news of the one before changes nothing.
+        says_ended(&mut core, &first);
+        asks_for_nothing(&mut core, Duration::from_secs(2));
+
+        // One that did not start is started again too, after a wait.
+        let since = Instant::now();
+        let not = PluginNotStarted {
+            plugin: second.plugin.clone(),
+            instance: second.instance.clone(),
+            reason: "no".to_owned(),
+        };
+        answer(&mut core, 0, Told::PluginNotStarted(not));
+        assert_eq!(end(&mut core), second.instance);
+        started(&mut core);
+        assert!(since.elapsed() >= Duration::from_secs(1));
+    });
+}
+
+#[test]
+fn the_time_for_the_hello_begins_when_the_part_is_first_said_to_run() {
+    let folder = tempfile::tempdir().unwrap();
+    with_launcher(folder.path(), vec![plugin("arm", "")], |mut core| {
+        let (first, _files) = started(&mut core);
+        // Longer than the time for the hello, which has not begun.
+        asks_for_nothing(&mut core, Duration::from_secs(11));
+
+        says_started(&mut core, &first);
+        let since = Instant::now();
+        asks_for_nothing(&mut core, Duration::from_secs(6));
+        says_started(&mut core, &first);
+        end(&mut core);
+        // Counted from the second time, it would be 16 s at least.
+        assert!(since.elapsed() < Duration::from_millis(15_500));
+    });
+}
+
+#[test]
+fn a_unit_that_is_allowed_with_two_locks_is_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    with_launcher(folder.path(), vec![plugin("arm", "")], |mut core| {
+        let (mut arm, _urgent) = starts(&mut core);
+        begins(&mut arm);
+        registers(&mut arm, adam_link::Reach::ThisMachine);
+        let (id, _) = asked(&mut core);
+        let mut locks: [UnixStream; 2] = answer_with_locks(&mut core, id);
+        assert!(!hears_of_its_unit(&mut arm).taken);
+        for lock in &mut locks {
+            assert!(!is_held(lock, AT_LAST), "a lock of a unit that is refused");
+        }
+
+        // With one it is registered.
+        begins(&mut arm);
+        registers(&mut arm, adam_link::Reach::ThisMachine);
+        let (id, _) = asked(&mut core);
+        let mut lock = answer_with_lock(&mut core, id);
+        assert!(hears_of_its_unit(&mut arm).taken);
+        assert!(is_held(&mut lock, SOON));
+    });
+}
+
+#[test]
+fn a_yes_that_comes_after_the_core_has_refused_leaves_no_lock() {
+    let folder = tempfile::tempdir().unwrap();
+    with_launcher(folder.path(), vec![plugin("arm", "")], |mut core| {
+        let (mut arm, _urgent) = starts(&mut core);
+        begins(&mut arm);
+        registers(&mut arm, adam_link::Reach::ThisMachine);
+        let (id, _) = asked(&mut core);
+        // The core waits no longer than this.
+        assert!(!hears_of_its_unit(&mut arm).taken);
+
+        let mut lock = answer_with_lock(&mut core, id);
+
+        assert!(!is_held(&mut lock, AT_LAST), "the lock of a refused unit");
+    });
+}
+
+#[test]
+fn a_mistyped_folder_becomes_no_body() {
+    let above = tempfile::tempdir().unwrap();
+    let mistyped = above.path().join("mistyped");
+
+    let out = Command::new(env!("CARGO_BIN_EXE_adam-core-linux"))
+        .arg(&mistyped)
+        .output()
+        .unwrap();
+
+    assert!(!out.status.success());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("mistyped"), "{said}");
+    assert!(!mistyped.exists());
+}
+
+/// The core ends the session of a brain whose conversation is forgotten, and the brain ends then, as one made with the
+/// SDK does. However often that comes, it is started again at once.
+#[test]
+fn a_brain_that_is_forgotten_often_is_started_again_at_once_each_time() {
+    let folder = tempfile::tempdir().unwrap();
+    let socket = folder.path().join("launcher.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_adam-core-linux"));
+    let mut program = command.arg(folder.path()).spawn().unwrap();
+    let (mut core, _) = listener.accept().unwrap();
+    core.set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let (id, Request::List(_), _) = next(&mut core) else {
+        panic!("not asked what runs");
+    };
+    answer(&mut core, id, Told::Listing(Listing::default()));
+
+    let address = format!("unix:{}", folder.path().join("body.sock").display());
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime.block_on(async {
+        loop {
+            if let Ok(client) = BodyServiceClient::connect(address.clone()).await {
+                return client;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    let spec = Spec {
+        name: "demo".to_owned(),
+        plugins: vec![plugin("llm", "model")],
+        ..Spec::default()
+    };
+    let configure = ConfigureRequest {
+        spec: spec.encode_to_vec().into(),
+        replaces: 0,
+    };
+    runtime.block_on(client.configure(configure)).unwrap();
+
+    let (mut brain, mut files) = started(&mut core);
+    for round in 0..4 {
+        speaks(&files);
+        let mut client = client.clone();
+        let forgets = runtime.spawn(async move {
+            let request = ForgetRequest {
+                key: format!("k{round}"),
+                brain: "llm".to_owned(),
+            };
+            client.forget(request).await.unwrap();
+        });
+        let mut sure = files[0].try_clone().unwrap();
+        sure.set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        while !matches!(read_word(&mut sure, 1 << 20).unwrap().word, Some(W::Bye(_))) {}
+
+        says_ended(&mut core, &brain);
+        let since = Instant::now();
+        assert_eq!(end(&mut core), brain.instance);
+        (brain, files) = started(&mut core);
+        // Counted as a fault, the third would wait 2 s.
+        let waited = since.elapsed();
+        assert!(waited < Duration::from_millis(900), "{round}: {waited:?}");
+        runtime.block_on(forgets).unwrap();
+    }
+    program.kill().unwrap();
+    program.wait().unwrap();
 }

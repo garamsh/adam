@@ -6,7 +6,7 @@
 //!
 //! Before a unit is registered the launcher is asked ([`Asker`]). What it does not clearly allow is refused.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, IoSlice, IoSliceMut, Read as _, Write as _};
 use std::mem::MaybeUninit;
 use std::net::Shutdown;
@@ -28,6 +28,7 @@ use rustix::net::{
     RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
     SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
 };
+use tokio::sync::Notify;
 
 use crate::body::spec::{Part, Uses};
 use crate::parts::{Starter, log};
@@ -62,6 +63,8 @@ struct Shared {
     parts: Mutex<Parts>,
     /// Told when a part has ended.
     ended: Condvar,
+    /// Told when a part may not run any more.
+    news: Arc<Notify>,
     /// The lock of each unit that may act on this machine, by the way of its part and its name. It is held while
     /// the file is open.
     locks: Mutex<BTreeMap<(LinkId, String), OwnedFd>>,
@@ -73,6 +76,8 @@ struct Parts {
     id: u64,
     /// Each part that was started and is not known to have ended, by instance.
     alive: BTreeMap<String, Alive>,
+    /// The ways of the parts whose session the core ended itself, until they have a new one or are dropped.
+    sent_away: BTreeSet<LinkId>,
     /// The instances that were told to end and have not, with their names.
     ending: BTreeMap<String, String>,
     /// The units that are asked about, by the number of the request.
@@ -139,6 +144,9 @@ impl Asker {
                 self.shared.locks().retain(|(of, _), _| of != link);
                 let mut parts = self.shared.parts();
                 parts.asked.retain(|_, asked| asked.link != *link);
+                if matches!(why, Lost::Forgotten | Lost::NewKinds) {
+                    parts.sent_away.insert(*link);
+                }
                 // Any other one is there to begin anew on the same way.
                 if matches!(
                     why,
@@ -146,10 +154,14 @@ impl Asker {
                 ) {
                     let of_it = parts.alive.values_mut().filter(|one| one.link == *link);
                     of_it.for_each(|one| one.lost = true);
+                    self.shared.news.notify_one();
                 }
             }
             Seen::Session { link, up } => {
                 let mut parts = self.shared.parts();
+                if *up {
+                    parts.sent_away.remove(link);
+                }
                 for one in parts.alive.values_mut().filter(|one| one.link == *link) {
                     one.up = *up;
                     one.without = (!up).then(Instant::now);
@@ -159,6 +171,7 @@ impl Asker {
                 let mut parts = self.shared.parts();
                 let of_it = parts.alive.values_mut().filter(|one| one.link == *link);
                 of_it.for_each(|one| one.lost = true);
+                self.shared.news.notify_one();
             }
             Seen::Doing { .. } | Seen::Stopped { .. } => {}
         }
@@ -189,6 +202,7 @@ impl Launcher {
             to: Mutex::new(to),
             parts: Mutex::default(),
             ended: Condvar::new(),
+            news: Arc::default(),
             locks: Mutex::default(),
         });
         end_what_runs(&shared, &mut from)?;
@@ -218,14 +232,14 @@ impl Launcher {
             .spawn(move || {
                 let why = loop {
                     match read(&mut from) {
-                        Ok((told, file)) => {
+                        Ok((told, files)) => {
                             gone.launcher_heard(true);
                             if matches!(told.message, Some(Told::Listing(_))) {
                                 heard.parts().listing = false;
                             }
                             let asked = heard.parts().asked.remove(&told.id);
                             match asked {
-                                Some(asked) => answer(&heard, &gone, asked, told.message, file),
+                                Some(asked) => answer(&heard, &gone, asked, told.message, files),
                                 None => {
                                     note(&gone, told.message.as_ref());
                                     heard.hear(told);
@@ -284,6 +298,14 @@ impl Starter for Launcher {
         let late = |since: Instant| since.elapsed() >= SESSION_WITHIN;
         of_it.is_some_and(|one| !one.lost && !one.without.is_some_and(late))
     }
+
+    fn was_sent_away(&self, running: &Running) -> bool {
+        self.shared.parts().sent_away.contains(&running.link)
+    }
+
+    fn news(&self) -> Arc<Notify> {
+        self.shared.news.clone()
+    }
 }
 
 impl Launcher {
@@ -328,6 +350,7 @@ impl Drop for Running {
         self.remote.close(self.link);
         let mut parts = self.shared.parts();
         parts.alive.remove(&self.instance);
+        parts.sent_away.remove(&self.link);
         parts
             .ending
             .insert(self.instance.clone(), self.plugin.clone());
@@ -401,6 +424,8 @@ impl Shared {
             Some(Told::PluginStarted(started)) => {
                 if let Some(one) = self.parts().alive.get_mut(&started.instance)
                     && !one.up
+                    // Said again, it gives no new time.
+                    && one.without.is_none()
                 {
                     one.without = Some(Instant::now());
                 }
@@ -417,6 +442,7 @@ impl Shared {
         parts.alive.remove(&instance);
         parts.ending.remove(&instance);
         self.ended.notify_all();
+        self.news.notify_one();
     }
 
     fn wait_for_the_end_of(&self, plugin: &str) -> io::Result<()> {
@@ -453,10 +479,16 @@ fn answer(
     remote: &Remote,
     asked: Asked,
     told: Option<Told>,
-    file: Option<OwnedFd>,
+    mut files: Vec<OwnedFd>,
 ) {
+    let many = files.len() > 1;
+    let file = files.pop();
     let may = match told {
         Some(Told::UnitChecked(checked)) if !checked.allowed => Err(refusal(checked.reason)),
+        // Which of them is the lock is not known.
+        Some(Told::UnitChecked(_)) if many => {
+            Err("the launcher allowed it with more than one lock".to_owned())
+        }
         Some(Told::UnitChecked(_)) if asked.reach == Reach::ThisMachine && file.is_none() => {
             Err("the launcher allowed it without the lock for it".to_owned())
         }
@@ -534,21 +566,22 @@ fn write(to: &mut UnixStream, frame: &[u8], ends: Option<&PartSockets>) -> io::R
     to.write_all(&frame[sent..])
 }
 
-/// A message, and the file that came with its first byte.
-fn read(from: &mut UnixStream) -> io::Result<(LauncherToCore, Option<OwnedFd>)> {
+/// A message, and the files that came with its first byte: one at most from a launcher that holds to the contract.
+fn read(from: &mut UnixStream) -> io::Result<(LauncherToCore, Vec<OwnedFd>)> {
     let mut length = [0; 4];
-    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
     let mut beside = RecvAncillaryBuffer::new(&mut space);
     let mut into = [IoSliceMut::new(&mut length)];
     let got = recvmsg(&*from, &mut into, &mut beside, RecvFlags::CMSG_CLOEXEC)?.bytes;
-    // Those beyond the first are closed as they are dropped.
-    let file = beside
+    // Room for two is enough to see that there is more than one; the kernel closes what has no room.
+    let files = beside
         .drain()
         .filter_map(|one| match one {
-            RecvAncillaryMessage::ScmRights(files) => files.reduce(|first, _| first),
+            RecvAncillaryMessage::ScmRights(files) => Some(files),
             _ => None,
         })
-        .reduce(|first, _| first);
+        .flatten()
+        .collect();
     if got == 0 {
         return Err(io::ErrorKind::UnexpectedEof.into());
     }
@@ -560,7 +593,7 @@ fn read(from: &mut UnixStream) -> io::Result<(LauncherToCore, Option<OwnedFd>)> 
     let mut bytes = vec![0; length];
     from.read_exact(&mut bytes)?;
     let told = LauncherToCore::decode(bytes.as_slice()).map_err(io::Error::other)?;
-    Ok((told, file))
+    Ok((told, files))
 }
 
 /// A name that no start had before.
