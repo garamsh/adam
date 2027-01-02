@@ -146,8 +146,18 @@ impl Desk {
         })
     }
 
-    fn put(&self, name: &str, content: &[u8]) -> Outcome {
-        Ok(self.brain.machine.write(&self.folder.join(name), content)?)
+    /// Writes a file on the computer. That takes many calls of a shell for a large file, and the
+    /// part is heard meanwhile: one that hears nothing gives its session up.
+    fn put(&mut self, name: &str, content: &[u8]) -> Outcome {
+        let (machine, path) = (self.brain.machine.clone(), self.folder.join(name));
+        std::thread::scope(|scope| {
+            let writing = scope.spawn(|| machine.write(&path, content));
+            while !writing.is_finished() {
+                self.brain.listen(Duration::from_millis(20))?;
+            }
+            let written = writing.join().map_err(|_| "the write did not end")?;
+            Ok(written?)
+        })
     }
 
     /// What the file holds, if it is there.

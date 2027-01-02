@@ -8,7 +8,8 @@ mod scratch;
 
 use std::collections::BTreeMap;
 use std::error::Error;
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::Path;
 
 use adam_conformance_link::part::Part;
 use adam_conformance_link::suite::{command, files};
@@ -31,11 +32,15 @@ async fn passes(checks: &[command::Check]) -> Test {
         ("folder", "{folder}/folder".to_owned()),
         ("state", "{folder}/state".to_owned()),
     ];
+    // A computer that is reached over a network takes a while for each call.
+    let shell = node.join("slow-shell");
+    std::fs::write(&shell, "#!/bin/sh\nsleep 0.05\nexec /bin/sh\n")?;
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755))?;
     let part = Part {
         program: Path::new(env!("CARGO_BIN_EXE_adam-mica-link")).to_owned(),
         arguments: Vec::new(),
         settings: BTreeMap::from(settings.map(|(name, value)| (name.to_owned(), value))),
-        folder_shell: Some(PathBuf::from("/bin/sh")),
+        folder_shell: Some(shell),
     };
     let checks = checks.to_vec();
     // A check blocks its thread, and the node answers on the others.
