@@ -1,6 +1,6 @@
 # ADR 0001: One body is one process, with a core in Rust
 
-> Status: accepted
+> Status: accepted; on a small board all parts are in that process, and the core is two crates ([ADR 0034](0034-the-core-is-split-into-deciding-and-running-and-on-a-small-board-all-parts-are-one-program.md))
 > Date: 2026-12-22
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

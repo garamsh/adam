@@ -29,7 +29,7 @@ Each project has one outer contract, for whoever uses it, and one inner contract
 | Computer | MICA | any client and a MICA computer | HTTP for calls, a session for devices and processes |
 | Driver | MICA | MICA and a device's program | declaration in the plugin config, protobuf stream |
 | [Body](body-contract.md) | Adam | garam or any host and one body | gRPC with an event stream |
-| [Plugin](plugins.md) | Adam | the core and a connection, brain or checker; with it the [kinds of device](devices.md#kinds) | protobuf over a Unix socket, large data by file descriptor |
+| [Plugin](plugins.md), which the [Link contract](link.md) replaces | Adam | the core and a connection, brain or checker; with it the [kinds of device](devices.md#kinds) | protobuf over a Unix socket, large data by file descriptor |
 
 - The present Computer contract is `specs/sandbox-capabilities` in garam. It moves to MICA and keeps the name `sandbox.garam.sh`, as decided on 2026-12-20. Devices are new capabilities in it, so v1 clients go on working.
 - Adam's kinds of device and MICA's devices are defined twice. Adam says what a screen or a pointer is to a brain, whatever stands behind it; MICA says how its own computers are used, by anyone. The price is a second set of messages and a translation ([ADR 0006](adr/0006-devices-register-by-kind-a-connection-translates-and-numbers-live-for-one-run.md)).

@@ -1,6 +1,6 @@
 # ADR 0023: A route leads to a seat, and the spec hands it to another brain
 
-> Status: accepted
+> Status: accepted; seats are replaced by what a part uses; the hand over by the spec stands ([ADR 0031](0031-the-core-knows-no-kind-and-a-part-says-only-what-it-gives-and-what-it-uses.md))
 > Date: 2026-12-29
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
