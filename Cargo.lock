@@ -88,6 +88,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "tokio",
+ "tonic",
 ]
 
 [[package]]

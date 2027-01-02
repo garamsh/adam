@@ -7,7 +7,6 @@
 package corev1beta1
 
 import (
-	v1alpha1 "github.com/garamsh/adam/sdk/go/contract/adam/pool/v1alpha1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -78,9 +77,9 @@ func (Trust) EnumDescriptor() ([]byte, []int) {
 // The exact version of a kind.
 type KindVersion struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// As in KindRule.name.
+	// The name of the kind.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// As in KindRule.minor.
+	// Its minor version.
 	Minor uint32 `protobuf:"varint,2,opt,name=minor,proto3" json:"minor,omitempty"`
 	// SHA-256 of the kind's package, 32 bytes.
 	Digest        []byte `protobuf:"bytes,3,opt,name=digest,proto3" json:"digest,omitempty"`
@@ -204,8 +203,6 @@ type DeviceLimits struct {
 	// flows it counts from the moment nothing is left to apply, and not after the last piece. When it
 	// is over, the output ends failed with END_REASON_WATCHDOG.
 	WatchdogMs uint64 `protobuf:"varint,1,opt,name=watchdog_ms,json=watchdogMs,proto3" json:"watchdog_ms,omitempty"`
-	// What the device does then, in the kind's words.
-	Neutral string `protobuf:"bytes,2,opt,name=neutral,proto3" json:"neutral,omitempty"`
 	// It has to be armed again afterwards.
 	MustRearm bool `protobuf:"varint,3,opt,name=must_rearm,json=mustRearm,proto3" json:"must_rearm,omitempty"`
 	// Most open actions on it; one that was not started is not open. 0: 64. The core refuses one more as REFUSAL_TOO_MANY_OPEN.
@@ -255,13 +252,6 @@ func (x *DeviceLimits) GetWatchdogMs() uint64 {
 	return 0
 }
 
-func (x *DeviceLimits) GetNeutral() string {
-	if x != nil {
-		return x.Neutral
-	}
-	return ""
-}
-
 func (x *DeviceLimits) GetMustRearm() bool {
 	if x != nil {
 		return x.MustRearm
@@ -300,8 +290,6 @@ type Device struct {
 	Limits *DeviceLimits `protobuf:"bytes,6,opt,name=limits,proto3" json:"limits,omitempty"`
 	// Action types lasting on this device beyond what the kind says.
 	MoreLasting []string `protobuf:"bytes,7,rep,name=more_lasting,json=moreLasting,proto3" json:"more_lasting,omitempty"`
-	// Name of the device it is seen on, as a pointer on a monitor.
-	SeenOn string `protobuf:"bytes,8,opt,name=seen_on,json=seenOn,proto3" json:"seen_on,omitempty"`
 	// The present epoch. An action with an older one is refused.
 	Epoch uint64 `protobuf:"varint,9,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	// The connection reaches the unit, the core has its answers about open actions, and every checker of
@@ -390,13 +378,6 @@ func (x *Device) GetMoreLasting() []string {
 	return nil
 }
 
-func (x *Device) GetSeenOn() string {
-	if x != nil {
-		return x.SeenOn
-	}
-	return ""
-}
-
 func (x *Device) GetEpoch() uint64 {
 	if x != nil {
 		return x.Epoch
@@ -411,164 +392,25 @@ func (x *Device) GetReachable() bool {
 	return false
 }
 
-// One event of a stream of a device.
-type StreamEvent struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Number of the device.
-	DeviceNumber uint64 `protobuf:"varint,1,opt,name=device_number,json=deviceNumber,proto3" json:"device_number,omitempty"`
-	// The kind's name for the stream.
-	Stream string `protobuf:"bytes,2,opt,name=stream,proto3" json:"stream,omitempty"`
-	// One more with each event of this stream. A reader sees a gap from it.
-	Sequence uint64 `protobuf:"varint,3,opt,name=sequence,proto3" json:"sequence,omitempty"`
-	// When it happened.
-	HappenedNs int64 `protobuf:"varint,4,opt,name=happened_ns,json=happenedNs,proto3" json:"happened_ns,omitempty"`
-	// When the core got it. Set by the core.
-	ArrivedNs int64 `protobuf:"varint,5,opt,name=arrived_ns,json=arrivedNs,proto3" json:"arrived_ns,omitempty"`
-	// Name of the clock `happened_ns` is on. Empty: the body's.
-	Clock string `protobuf:"bytes,6,opt,name=clock,proto3" json:"clock,omitempty"`
-	// Raised when what was seen before no longer holds: a resize, a wake.
-	Generation uint64 `protobuf:"varint,7,opt,name=generation,proto3" json:"generation,omitempty"`
-	// The actions and inputs that led to it, where known: a repeat key, or `input:<number>`.
-	Causes []string `protobuf:"bytes,8,rep,name=causes,proto3" json:"causes,omitempty"`
-	// From the spec. Set by the core; a connection's word on it is dropped.
-	Trust Trust `protobuf:"varint,9,opt,name=trust,proto3,enum=adam.core.v1beta1.Trust" json:"trust,omitempty"`
-	// The kind's message for the stream, serialized. At most 9 MiB.
-	Data []byte `protobuf:"bytes,10,opt,name=data,proto3" json:"data,omitempty"`
-	// Where the rest of it is, when that is too large to be copied, such as the pixels of a picture. Only
-	// in a stream of the class state, and never to a host. The reader has it until it gives it back
-	// (adam.pool.v1alpha1.ReturnSlot).
-	Slot          *v1alpha1.Slot `protobuf:"bytes,11,opt,name=slot,proto3" json:"slot,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *StreamEvent) Reset() {
-	*x = StreamEvent{}
-	mi := &file_adam_core_v1beta1_device_proto_msgTypes[4]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *StreamEvent) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*StreamEvent) ProtoMessage() {}
-
-func (x *StreamEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_core_v1beta1_device_proto_msgTypes[4]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use StreamEvent.ProtoReflect.Descriptor instead.
-func (*StreamEvent) Descriptor() ([]byte, []int) {
-	return file_adam_core_v1beta1_device_proto_rawDescGZIP(), []int{4}
-}
-
-func (x *StreamEvent) GetDeviceNumber() uint64 {
-	if x != nil {
-		return x.DeviceNumber
-	}
-	return 0
-}
-
-func (x *StreamEvent) GetStream() string {
-	if x != nil {
-		return x.Stream
-	}
-	return ""
-}
-
-func (x *StreamEvent) GetSequence() uint64 {
-	if x != nil {
-		return x.Sequence
-	}
-	return 0
-}
-
-func (x *StreamEvent) GetHappenedNs() int64 {
-	if x != nil {
-		return x.HappenedNs
-	}
-	return 0
-}
-
-func (x *StreamEvent) GetArrivedNs() int64 {
-	if x != nil {
-		return x.ArrivedNs
-	}
-	return 0
-}
-
-func (x *StreamEvent) GetClock() string {
-	if x != nil {
-		return x.Clock
-	}
-	return ""
-}
-
-func (x *StreamEvent) GetGeneration() uint64 {
-	if x != nil {
-		return x.Generation
-	}
-	return 0
-}
-
-func (x *StreamEvent) GetCauses() []string {
-	if x != nil {
-		return x.Causes
-	}
-	return nil
-}
-
-func (x *StreamEvent) GetTrust() Trust {
-	if x != nil {
-		return x.Trust
-	}
-	return Trust_TRUST_UNSPECIFIED
-}
-
-func (x *StreamEvent) GetData() []byte {
-	if x != nil {
-		return x.Data
-	}
-	return nil
-}
-
-func (x *StreamEvent) GetSlot() *v1alpha1.Slot {
-	if x != nil {
-		return x.Slot
-	}
-	return nil
-}
-
 var File_adam_core_v1beta1_device_proto protoreflect.FileDescriptor
 
 const file_adam_core_v1beta1_device_proto_rawDesc = "" +
 	"\n" +
-	"\x1eadam/core/v1beta1/device.proto\x12\x11adam.core.v1beta1\x1a\x1dadam/pool/v1alpha1/pool.proto\"O\n" +
+	"\x1eadam/core/v1beta1/device.proto\x12\x11adam.core.v1beta1\"O\n" +
 	"\vKindVersion\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05minor\x18\x02 \x01(\rR\x05minor\x12\x16\n" +
 	"\x06digest\x18\x03 \x01(\fR\x06digest\"0\n" +
 	"\bIdentity\x12\x10\n" +
 	"\x03own\x18\x01 \x01(\tR\x03own\x12\x12\n" +
-	"\x04mark\x18\x02 \x01(\fR\x04mark\"\xaf\x01\n" +
+	"\x04mark\x18\x02 \x01(\fR\x04mark\"\xa4\x01\n" +
 	"\fDeviceLimits\x12\x1f\n" +
 	"\vwatchdog_ms\x18\x01 \x01(\x04R\n" +
-	"watchdogMs\x12\x18\n" +
-	"\aneutral\x18\x02 \x01(\tR\aneutral\x12\x1d\n" +
+	"watchdogMs\x12\x1d\n" +
 	"\n" +
 	"must_rearm\x18\x03 \x01(\bR\tmustRearm\x12(\n" +
 	"\x10max_open_actions\x18\x04 \x01(\rR\x0emaxOpenActions\x12\x1b\n" +
-	"\tmax_ahead\x18\x05 \x01(\x04R\bmaxAhead\"\xbd\x02\n" +
+	"\tmax_ahead\x18\x05 \x01(\x04R\bmaxAheadJ\x04\b\x02\x10\x03R\aneutral\"\xb3\x02\n" +
 	"\x06Device\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\x04R\x06number\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -576,28 +418,10 @@ const file_adam_core_v1beta1_device_proto_rawDesc = "" +
 	"\x04kind\x18\x04 \x01(\v2\x1e.adam.core.v1beta1.KindVersionR\x04kind\x12\x16\n" +
 	"\x06values\x18\x05 \x01(\fR\x06values\x127\n" +
 	"\x06limits\x18\x06 \x01(\v2\x1f.adam.core.v1beta1.DeviceLimitsR\x06limits\x12!\n" +
-	"\fmore_lasting\x18\a \x03(\tR\vmoreLasting\x12\x17\n" +
-	"\aseen_on\x18\b \x01(\tR\x06seenOn\x12\x14\n" +
+	"\fmore_lasting\x18\a \x03(\tR\vmoreLasting\x12\x14\n" +
 	"\x05epoch\x18\t \x01(\x04R\x05epoch\x12\x1c\n" +
 	"\treachable\x18\n" +
-	" \x01(\bR\treachable\"\xe6\x02\n" +
-	"\vStreamEvent\x12#\n" +
-	"\rdevice_number\x18\x01 \x01(\x04R\fdeviceNumber\x12\x16\n" +
-	"\x06stream\x18\x02 \x01(\tR\x06stream\x12\x1a\n" +
-	"\bsequence\x18\x03 \x01(\x04R\bsequence\x12\x1f\n" +
-	"\vhappened_ns\x18\x04 \x01(\x03R\n" +
-	"happenedNs\x12\x1d\n" +
-	"\n" +
-	"arrived_ns\x18\x05 \x01(\x03R\tarrivedNs\x12\x14\n" +
-	"\x05clock\x18\x06 \x01(\tR\x05clock\x12\x1e\n" +
-	"\n" +
-	"generation\x18\a \x01(\x04R\n" +
-	"generation\x12\x16\n" +
-	"\x06causes\x18\b \x03(\tR\x06causes\x12.\n" +
-	"\x05trust\x18\t \x01(\x0e2\x18.adam.core.v1beta1.TrustR\x05trust\x12\x12\n" +
-	"\x04data\x18\n" +
-	" \x01(\fR\x04data\x12,\n" +
-	"\x04slot\x18\v \x01(\v2\x18.adam.pool.v1alpha1.SlotR\x04slot*F\n" +
+	" \x01(\bR\treachableJ\x04\b\b\x10\tR\aseen_on*F\n" +
 	"\x05Trust\x12\x15\n" +
 	"\x11TRUST_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rTRUST_TRUSTED\x10\x01\x12\x13\n" +
@@ -617,26 +441,22 @@ func file_adam_core_v1beta1_device_proto_rawDescGZIP() []byte {
 }
 
 var file_adam_core_v1beta1_device_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_adam_core_v1beta1_device_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_adam_core_v1beta1_device_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_adam_core_v1beta1_device_proto_goTypes = []any{
-	(Trust)(0),            // 0: adam.core.v1beta1.Trust
-	(*KindVersion)(nil),   // 1: adam.core.v1beta1.KindVersion
-	(*Identity)(nil),      // 2: adam.core.v1beta1.Identity
-	(*DeviceLimits)(nil),  // 3: adam.core.v1beta1.DeviceLimits
-	(*Device)(nil),        // 4: adam.core.v1beta1.Device
-	(*StreamEvent)(nil),   // 5: adam.core.v1beta1.StreamEvent
-	(*v1alpha1.Slot)(nil), // 6: adam.pool.v1alpha1.Slot
+	(Trust)(0),           // 0: adam.core.v1beta1.Trust
+	(*KindVersion)(nil),  // 1: adam.core.v1beta1.KindVersion
+	(*Identity)(nil),     // 2: adam.core.v1beta1.Identity
+	(*DeviceLimits)(nil), // 3: adam.core.v1beta1.DeviceLimits
+	(*Device)(nil),       // 4: adam.core.v1beta1.Device
 }
 var file_adam_core_v1beta1_device_proto_depIdxs = []int32{
 	1, // 0: adam.core.v1beta1.Device.kind:type_name -> adam.core.v1beta1.KindVersion
 	3, // 1: adam.core.v1beta1.Device.limits:type_name -> adam.core.v1beta1.DeviceLimits
-	0, // 2: adam.core.v1beta1.StreamEvent.trust:type_name -> adam.core.v1beta1.Trust
-	6, // 3: adam.core.v1beta1.StreamEvent.slot:type_name -> adam.pool.v1alpha1.Slot
-	4, // [4:4] is the sub-list for method output_type
-	4, // [4:4] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	2, // [2:2] is the sub-list for method output_type
+	2, // [2:2] is the sub-list for method input_type
+	2, // [2:2] is the sub-list for extension type_name
+	2, // [2:2] is the sub-list for extension extendee
+	0, // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_adam_core_v1beta1_device_proto_init() }
@@ -650,7 +470,7 @@ func file_adam_core_v1beta1_device_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_core_v1beta1_device_proto_rawDesc), len(file_adam_core_v1beta1_device_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   5,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

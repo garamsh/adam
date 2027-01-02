@@ -2,10 +2,7 @@ syntax = "proto3";
 
 package adam.body.v1beta1;
 
-import "adam/checker/v1alpha1/checker.proto";
 import "adam/core/v1beta1/box.proto";
-import "adam/plugin/v1beta1/plugin.proto";
-import "adam/plugin/v1beta1/start.proto";
 import "google/protobuf/struct.proto";
 
 // What a body is made of. Fields marked "refused" belong to a later version: a spec that sets one is
@@ -29,14 +26,13 @@ message Spec {
   bool internet_limited = 6;
   // Refused: Adam's own long-term memory.
   google.protobuf.Struct memory = 7;
-  // Connections whose devices the host holds, such as the speaker and the microphone of a call. No
-  // program runs for one.
-  repeated HostConnection host_connections = 8;
   // The seats that routes lead to.
   repeated Seat seats = 9;
   // The new core: who the host talks with. The old core does not know this and the fields of Plugin from
   // `uses` on. The new core refuses `routes`, `seats`, `host_connections` and `Plugin.role`.
   Host host = 10;
+  reserved 8;
+  reserved "host_connections";
 }
 
 // The host, to the new core.
@@ -81,8 +77,6 @@ message Plugin {
     Brain brain = 7;
     // A connection.
     Connection connection = 8;
-    // Refused: a checker. An alpha.
-    adam.checker.v1alpha1.Checker checker = 9;
   }
   // The new core: the part behind the plugin's own word for a thing that it uses. Where no part of the
   // spec says this, each part may use all that the others give. Where one does, a part gets only what is
@@ -99,10 +93,12 @@ message Plugin {
   bool remembers = 14;
   // The new core: where what runs on its units can get to. Unspecified: what the part says. The core
   // takes the wider of the two, so neither can narrow the other.
-  adam.plugin.v1beta1.Reach reach = 15;
+  Reach reach = 15;
   // The new core: for a plugin that opens boxes for commands, what those boxes hold. Its launcher
   // then gives it the way to open them.
   adam.core.v1beta1.Box command_box = 16;
+  reserved 9;
+  reserved "checker";
 }
 
 // What a spec says of a brain.
@@ -111,7 +107,7 @@ message Brain {
   // this name.
   string key = 1;
   // What the plugin is told.
-  adam.plugin.v1beta1.BrainSettings settings = 2;
+  BrainSettings settings = 2;
   // Refused: the brain runs commands by itself, as Claude Code does.
   bool acts_alone = 3;
 }
@@ -125,7 +121,7 @@ message Connection {
   uint64 away_limit_ms = 2;
   // Where its actions have their effect. Unspecified: what the connection says. The core takes the
   // wider of the two.
-  adam.plugin.v1beta1.Reach reach = 3;
+  Reach reach = 3;
   // For the PC sandbox: it may open boxes, and this is what they hold. The first folder is where
   // commands start. `files` works on the same folders, and Plugin.box of this plugin names none.
   adam.core.v1beta1.Box command_box = 4;
@@ -133,31 +129,16 @@ message Connection {
   repeated string contained = 5;
 }
 
-// A connection that the host itself is, over BodyService.Attach. Its route, its trust and its open
-// actions are as those of a connection that is a plugin. It has no right to halt here, since the host
-// has BodyService.Halt.
-message HostConnection {
-  // As Plugin.name, and the name of no plugin. Its devices have it in front of theirs.
-  string name = 1;
-  // As Connection.trusted_streams.
-  repeated string trusted_streams = 2;
-  // As Connection.away_limit_ms.
-  uint64 away_limit_ms = 3;
-  // Where its actions have their effect. The spec has to say it, and one that does not is refused. The
-  // core takes the wider of this and what the connection says.
-  adam.plugin.v1beta1.Reach reach = 4;
-}
-
 // The way between a connection and a brain, which it names itself or by its seat.
 //
 // A new spec may lead a connection to another brain. This is a hand over: the connection goes on
-// running, and one that the host holds stays attached. Its devices get a new epoch and are released
-// (adam.plugin.v1beta1.Release), so what the brain before had flowing out is cut off, and that brain
+// running. Its devices get a new epoch and are released
+// (release), so what the brain before had flowing out is cut off, and that brain
 // is told each end with its position. The other brain gets the devices under the same numbers, and
 // they are not reachable for it until the connection has answered the release.
 // What the host says goes over in the same way, with nothing to stop first.
 message Route {
-  // Name of the connection, a plugin or one of the host. `host` for what the host says, which goes to
+  // Name of the connection, a plugin. `host` for what the host says, which goes to
   // the only brain without a route.
   string connection = 1;
   // Name of the brain. Empty where `seat` is given: a route has exactly one of the two.
@@ -174,7 +155,7 @@ message Route {
 
 // The package of a kind.
 message KindPackage {
-  // The serialized FileDescriptorSet (adam.kind.v1beta1). Name, version and digest come from it.
+  // The serialized FileDescriptorSet. Name, version and digest come from it.
   bytes package = 1;
 }
 
@@ -184,4 +165,71 @@ message EventLimits {
   uint64 max_bytes = 1;
   // 0: 7 days.
   uint64 max_age_ms = 2;
+}
+
+// What the spec says for a brain.
+message BrainSettings {
+  // Who the agent is and how it works, for the start of each request to a model.
+  string instructions = 1;
+  // The models it may call, the first one unless its settings say otherwise. It refuses any other
+  // without a request.
+  repeated Model models = 2;
+  // When a task ends.
+  TaskLimits limits = 3;
+  // While true, no tool that runs at the model's provider is turned on.
+  // The core sets it from Spec.internet_limited; a spec that sets it here is refused.
+  bool internet_limited = 4;
+  // Folder on the computer for results that are too large for the model, as `files` sees it. Empty:
+  // what is too large is dropped, and the model is told so.
+  string results_folder = 5;
+}
+
+// One model.
+message Model {
+  // Whose API it is behind, such as `anthropic`. The plugin says which it speaks and refuses others.
+  string provider = 1;
+  // The provider's name for it.
+  string name = 2;
+  // Tokens that a request and its answer may have together. Needed.
+  uint32 window_tokens = 3;
+  // Most tokens of one answer. Needed, and less than `window_tokens`.
+  uint32 max_answer_tokens = 4;
+  // Prices, needed where TaskLimits.max_cost_microusd is set.
+  ModelPrice price = 5;
+}
+
+// Prices in millionths of a US dollar for a million tokens.
+message ModelPrice {
+  // Read without the cache.
+  uint64 input = 1;
+  // Written to the cache.
+  uint64 cache_write = 2;
+  // Read from the cache.
+  uint64 cache_read = 3;
+  // The answer.
+  uint64 output = 4;
+}
+
+// Limits of one task. 0 is no limit, unless it says otherwise.
+message TaskLimits {
+  // Answers of the model.
+  uint32 max_steps = 1;
+  // Cost, by the prices of the models.
+  uint64 max_cost_microusd = 2;
+  // Time since the task's first input.
+  uint64 max_time_ms = 3;
+  // How long one command may run. 0: 2 hours.
+  uint64 max_command_ms = 4;
+}
+
+// Where the actions of a unit have their effect. A higher number is wider.
+enum Reach {
+  // Refused.
+  REACH_UNSPECIFIED = 0;
+  // Only in a box, or a computer with a kernel of its own, on this machine.
+  REACH_IN_BOX = 1;
+  // On another machine or a server, or outside of every machine, as the sound of a speaker.
+  REACH_ELSEWHERE = 2;
+  // On this machine and in no box. Refused beside a brain that holds a key.
+  REACH_THIS_MACHINE = 3;
 }

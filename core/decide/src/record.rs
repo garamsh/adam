@@ -88,7 +88,13 @@ pub enum Record {
         origin: u64,
     },
     /// The body was halted, and with it every action that is open. Numbered from 1 on.
-    Halted(u64),
+    Halted {
+        number: u64,
+        /// Who halted it: `host`, or the name of a part.
+        by: String,
+        /// Why, in one sentence. May be empty.
+        reason: String,
+    },
     /// This halt is over, and all before it.
     Resumed(u64),
 }

@@ -7,26 +7,25 @@ use std::sync::Arc;
 
 use adam_contract::body::v1beta1::body_service_server::{BodyService, BodyServiceServer};
 use adam_contract::body::v1beta1::{
-    AttachHaltsRequest, AttachHaltsResponse, AttachRequest, AttachResponse, CancelRequest,
-    CancelResponse, ConfigureRequest, ConfigureResponse, Expired, ForgetRequest, ForgetResponse,
-    GetInfoRequest, GetInfoResponse, GetStatusRequest, GetStatusResponse, HaltRequest,
-    HaltResponse, HaltState, PluginState, ReadEventsRequest, ReadEventsResponse, ResumeRequest,
-    ResumeResponse, SayRequest, SayResponse, Spec, Status as BodyStatus, UnitState,
+    CancelRequest, CancelResponse, ConfigureRequest, ConfigureResponse, Expired, ForgetRequest,
+    ForgetResponse, GetInfoRequest, GetInfoResponse, GetStatusRequest, GetStatusResponse,
+    HaltRequest, HaltResponse, HaltState, PluginState, ReadEventsRequest, ReadEventsResponse,
+    ResumeRequest, ResumeResponse, SayRequest, SayResponse, Spec, Status as BodyStatus, UnitState,
     read_events_response::Message,
 };
-use adam_contract::core::v1beta1::{Device, DeviceLimits, KindVersion};
+use adam_contract::core::v1beta1::{Device, DeviceLimits, KindVersion, UnconfirmedStop};
 use adam_core_decide::{Core, Kind, NotTaken, Shown};
 use prost::Message as _;
 use tokio::sync::{Semaphore, SemaphorePermit, mpsc, oneshot};
 use tokio_stream::Stream;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::Server;
-use tonic::{Request, Response, Status, Streaming};
+use tonic::{Request, Response, Status};
 
 use super::listen::{self, Busy};
 use super::spec;
 use super::unknown::Unknown;
-use crate::store::{Found, Keep};
+use crate::store::{Found, Keep, repeat_key};
 use crate::way::{NotForgotten, Refused, Remote};
 
 /// Most calls that wait for the core at once. A halt is none of them.
@@ -114,12 +113,24 @@ impl Service {
 }
 
 /// Whether the body is halted, and whether nothing of it may still do something.
-fn halt_of(core: &Core) -> (HaltState, bool) {
+fn halt_of(core: &mut Core) -> (HaltState, bool) {
     let halted = core.halted();
+    let (listed, more_unconfirmed) = core.unconfirmed();
+    let unconfirmed = listed
+        .into_iter()
+        .map(|(id, why)| UnconfirmedStop {
+            repeat_key: repeat_key(id),
+            reason: why.to_owned(),
+        })
+        .collect();
+    let (by, reason) = core.halted_by();
     let state = HaltState {
         halted: halted.is_some(),
-        number: halted.unwrap_or(0),
-        ..HaltState::default()
+        by: by.to_owned(),
+        reason: reason.to_owned(),
+        number: core.last_halt(),
+        unconfirmed,
+        more_unconfirmed,
     };
     (state, core.is_idle())
 }
@@ -154,7 +165,6 @@ fn shown_device(unit: &str, shown: Shown<'_>) -> Device {
         must_rearm: shown.limits.must_rearm,
         max_open_actions: shown.limits.max_open,
         max_ahead: shown.limits.max_ahead.into(),
-        ..DeviceLimits::default()
     };
     Device {
         number: shown.number.into(),
@@ -177,7 +187,6 @@ fn shown_device(unit: &str, shown: Shown<'_>) -> Device {
             .collect(),
         epoch: shown.epoch.into(),
         reachable: shown.reachable,
-        ..Device::default()
     }
 }
 
@@ -314,10 +323,6 @@ fn ended() -> Status {
     Status::unavailable("the core ends")
 }
 
-fn not_yet() -> Status {
-    Status::unimplemented("this core does not do this yet")
-}
-
 #[tonic::async_trait]
 impl BodyService for Service {
     async fn get_info(
@@ -337,8 +342,9 @@ impl BodyService for Service {
         let _busy = Busy::of(&request);
         // No limit of calls: a halt gets in.
         let (number, said) = oneshot::channel();
+        let reason = request.into_inner().reason;
         let written = self.remote.write(true, move |core| {
-            let ticket = core.halt();
+            let ticket = core.halt("host", &reason);
             let _ = number.send(core.halted().unwrap_or(0));
             Some(ticket)
         });
@@ -478,25 +484,5 @@ impl BodyService for Service {
             drop((place, busy));
         });
         Ok(Response::new(Box::pin(ReceiverStream::new(messages))))
-    }
-
-    type AttachStream =
-        Pin<Box<dyn Stream<Item = Result<AttachResponse, Status>> + Send + 'static>>;
-
-    async fn attach(
-        &self,
-        _: Request<Streaming<AttachRequest>>,
-    ) -> Result<Response<Self::AttachStream>, Status> {
-        Err(not_yet())
-    }
-
-    type AttachHaltsStream =
-        Pin<Box<dyn Stream<Item = Result<AttachHaltsResponse, Status>> + Send + 'static>>;
-
-    async fn attach_halts(
-        &self,
-        _: Request<Streaming<AttachHaltsRequest>>,
-    ) -> Result<Response<Self::AttachHaltsStream>, Status> {
-        Err(not_yet())
     }
 }

@@ -230,10 +230,7 @@ type ActionContent struct {
 	// One of the kind's action types.
 	Type string `protobuf:"bytes,2,opt,name=type,proto3" json:"type,omitempty"`
 	// The kind's message for this type, serialized. At most 9 MiB.
-	Arguments []byte `protobuf:"bytes,3,opt,name=arguments,proto3" json:"arguments,omitempty"`
-	// Sequence number of the event it was decided from, where the kind asks for one. It is an event of
-	// the device that this one is seen on, or of this one where it is seen on none.
-	Observation   uint64 `protobuf:"varint,4,opt,name=observation,proto3" json:"observation,omitempty"`
+	Arguments     []byte `protobuf:"bytes,3,opt,name=arguments,proto3" json:"arguments,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -287,13 +284,6 @@ func (x *ActionContent) GetArguments() []byte {
 		return x.Arguments
 	}
 	return nil
-}
-
-func (x *ActionContent) GetObservation() uint64 {
-	if x != nil {
-		return x.Observation
-	}
-	return 0
 }
 
 // How an action ended. An action has one end, and it is never changed.
@@ -525,12 +515,11 @@ var File_adam_core_v1beta1_action_proto protoreflect.FileDescriptor
 
 const file_adam_core_v1beta1_action_proto_rawDesc = "" +
 	"\n" +
-	"\x1eadam/core/v1beta1/action.proto\x12\x11adam.core.v1beta1\"{\n" +
+	"\x1eadam/core/v1beta1/action.proto\x12\x11adam.core.v1beta1\"l\n" +
 	"\rActionContent\x12\x16\n" +
 	"\x06device\x18\x01 \x01(\tR\x06device\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12\x1c\n" +
-	"\targuments\x18\x03 \x01(\fR\targuments\x12 \n" +
-	"\vobservation\x18\x04 \x01(\x04R\vobservation\"\xec\x01\n" +
+	"\targuments\x18\x03 \x01(\fR\targumentsJ\x04\b\x04\x10\x05R\vobservation\"\xec\x01\n" +
 	"\x03End\x124\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x1a.adam.core.v1beta1.OutcomeR\aoutcome\x124\n" +
 	"\x06reason\x18\x02 \x01(\x0e2\x1c.adam.core.v1beta1.EndReasonR\x06reason\x12\x18\n" +

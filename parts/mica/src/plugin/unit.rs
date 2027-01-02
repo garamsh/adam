@@ -79,7 +79,7 @@ enum Internal {
     /// The computer answers, the one registered or another.
     Back(Found),
     /// The core's mark is written down, or cannot be.
-    Marked(Result<(), command::Error>),
+    Marked(Mark, Result<(), command::Error>),
 }
 
 /// What every task of one registered computer works with.
@@ -92,6 +92,11 @@ pub(super) struct Shared {
     follower: mpsc::UnboundedSender<Watch>,
     /// Set while the computer does not answer.
     away: AtomicBool,
+    /// Set while the memory of another core is being dropped: the devices are not ready.
+    cleaning: AtomicBool,
+    /// The newest mark of a core, and the turn to write one down.
+    wanted: Mutex<Vec<u8>>,
+    marking: tokio::sync::Mutex<()>,
     /// Set when a call found another memory than the one registered.
     changed: AtomicBool,
     /// Set when another computer took this one's place: nothing more is said of this one's work.
@@ -177,9 +182,9 @@ pub(super) async fn serve(
                         served.back(&mut connection, found).await?;
                     }
                 }
-                Internal::Marked(written) => {
+                Internal::Marked(mark, written) => {
                     if let Some(served) = &mut served {
-                        served.marked(written)?;
+                        served.marked(&mark, written)?;
                     }
                 }
             },
@@ -290,6 +295,9 @@ impl Shared {
             acting: Mutex::default(),
             stops: Mutex::default(),
             erased: Mutex::default(),
+            cleaning: AtomicBool::new(false),
+            wanted: Mutex::default(),
+            marking: tokio::sync::Mutex::default(),
         });
         tokio::spawn(follower::run(Arc::clone(&shared), told));
         shared
@@ -361,8 +369,51 @@ impl Shared {
         }
     }
 
+    /// Drops the memory of the core before and writes `mark` down, unless a newer one came.
+    async fn remember(self: Arc<Self>, mark: Mark) {
+        let _turn = self.marking.lock().await;
+        let newest = || *lock(&self.wanted) == mark.as_bytes();
+        if !newest() {
+            return;
+        }
+        self.reach(State::Away).await;
+        let mut wait = FIRST_WAIT;
+        let mut said = false;
+        let cleaned = loop {
+            match self.answered(|| self.computer.forsake()).await {
+                Ok(None) => break Ok(()),
+                // Not ready while something of the core before may run.
+                Ok(Some(left)) => {
+                    if !std::mem::replace(&mut said, true) {
+                        crate::log::line(format_args!(
+                            "adam-mica: the computer is not ready, what ran before cannot be ended: {left}"
+                        ));
+                    }
+                    pause(&mut wait).await;
+                }
+                Err(error) => break Err(error),
+            }
+            if self.dead() || !newest() {
+                return;
+            }
+        };
+        let written = match cleaned {
+            Ok(()) => {
+                lock(&self.live).clear();
+                lock(&self.left).clear();
+                lock(&self.stops).clear();
+                lock(&self.erased).clear();
+                self.answered(|| self.computer.keep_core_mark(mark.as_bytes()))
+                    .await
+            }
+            Err(error) => Err(error),
+        };
+        drop(self.internal.send(Internal::Marked(mark, written)));
+    }
+
     async fn reach(&self, state: State) {
-        if !self.dead() {
+        let early = state == State::Ready && self.cleaning.load(Ordering::SeqCst);
+        if !self.dead() && !early {
             // Refused while the core has not answered the registration, which says it is ready.
             drop(self.reporter.state(&[COMMAND, FILES], state).await);
         }
@@ -488,6 +539,8 @@ impl Shared {
             Ok(Started::NoRoom) => Report::Ended(report::of_command(command::Outcome::Failed(
                 StartFailureReason::NoRoom,
             ))),
+            // The core that sent it hears no more of it.
+            Ok(Started::Forgotten) => Report::NotStarted(Why::Unspecified, String::new()),
             Err(command::Error::Invalid(why)) => report::invalid(why),
             Err(command::Error::Changed) => {
                 self.over(&key, true);
@@ -914,27 +967,45 @@ impl Served {
         }
     }
 
-    /// Writes the core's mark down, and holds what is to start until it is there.
+    /// Drops what is kept of the memory of another core, then writes this one's mark down, and
+    /// holds what is to start until it is there.
     fn mark(&mut self, mark: Mark) {
         if self.core_mark.as_ref() == Some(&mark) {
             return;
         }
         self.core_mark = Some(mark.clone());
-        self.held.get_or_insert_default();
-        let shared = Arc::clone(&self.shared);
-        tokio::spawn(async move {
-            let written = shared
-                .answered(|| shared.computer.keep_core_mark(mark.as_bytes()))
-                .await;
-            drop(shared.internal.send(Internal::Marked(written)));
-        });
+        // What waited is of the core before, which hears no more of it.
+        self.held = Some(Vec::new());
+        self.early.clear();
+        self.writing.clear();
+        self.shared.cleaning.store(true, Ordering::SeqCst);
+        *lock(&self.shared.wanted) = mark.as_bytes().to_vec();
+        tokio::spawn(Arc::clone(&self.shared).remember(mark));
     }
 
-    fn marked(&mut self, written: Result<(), command::Error>) -> Result<(), PluginError> {
+    fn marked(
+        &mut self,
+        mark: &Mark,
+        written: Result<(), command::Error>,
+    ) -> Result<(), PluginError> {
+        // A newer mark is on its way.
+        if self.core_mark.as_ref() != Some(mark) {
+            return Ok(());
+        }
         match written {
             Ok(()) => {
+                self.shared.cleaning.store(false, Ordering::SeqCst);
+                if !self.shared.away() {
+                    let shared = Arc::clone(&self.shared);
+                    tokio::spawn(async move { shared.reach(State::Ready).await });
+                }
                 for (action, before) in self.held.take().into_iter().flatten() {
-                    self.take(action, before);
+                    if Instant::now() > before {
+                        let late = Report::NotStarted(Why::Unspecified, String::new());
+                        self.say(Key::of(&action.sending), late);
+                    } else {
+                        self.take(action, before);
+                    }
                 }
                 for piece in std::mem::take(&mut self.early) {
                     self.piece(piece);

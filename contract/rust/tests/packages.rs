@@ -3,9 +3,8 @@
 use std::error::Error;
 
 use adam_contract::DESCRIPTORS;
-use adam_contract::body::v1beta1::{Connection, Grant, Grants, Plugin, Spec, plugin};
+use adam_contract::body::v1beta1::{Connection, Grant, Grants, Plugin, Reach, Spec, plugin};
 use adam_contract::kind::{Lasting, Package, PackageError};
-use adam_contract::plugin::v1beta1::Reach;
 use adam_contract::unknown::unknown_parts;
 use prost::Message;
 use prost_reflect::DescriptorPool;

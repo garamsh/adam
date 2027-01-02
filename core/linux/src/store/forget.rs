@@ -305,26 +305,15 @@ fn empty_rows(tx: &Transaction<'_>, one: &Unwiped) -> Result<(), StoreError> {
 }
 
 /// Whether an event says something of what was said or done in the conversation of `brain`, whose repeat keys
-/// begin with `of_it`. The use of a model is not: the host counts by it.
+/// begin with `of_it`.
 fn is_of(data: &Data, brain: &str, of_it: &str) -> bool {
     match data {
         Data::Input(taken) => taken.brain == brain,
         Data::Said(said) => said.brain == brain,
         Data::ActionSent(sent) => sent.brain == brain,
-        Data::Brain(state) => state.brain == brain,
-        Data::ActionOutput(piece) => piece.repeat_key.starts_with(of_it),
         Data::ActionEnded(ended) => ended.repeat_key.starts_with(of_it),
-        Data::ActionLearned(learned) => learned
-            .answer
-            .as_ref()
-            .is_some_and(|answer| answer.repeat_key.starts_with(of_it)),
-        Data::ModelUsed(_)
-        | Data::Plugin(_)
-        | Data::Unit(_)
-        | Data::Halt(_)
-        | Data::Spec(_)
-        | Data::Stream(_)
-        | Data::Erased(_)
-        | Data::Forgotten(_) => false,
+        Data::Unit(_) | Data::Halt(_) | Data::Spec(_) | Data::Erased(_) | Data::Forgotten(_) => {
+            false
+        }
     }
 }

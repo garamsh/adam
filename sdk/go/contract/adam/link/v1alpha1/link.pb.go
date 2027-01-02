@@ -3969,12 +3969,12 @@ func (x *Kept) GetWhy() KeepWhy {
 	return KeepWhy_KEEP_WHY_UNSPECIFIED
 }
 
-// Brain: what it is doing, for the host, in the form of the body contract. The core looks only at `busy`.
+// Brain: what it is doing. The core looks only at `busy`.
 type Doing struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// It works on a task. Until the first Doing of a session the core takes it that it does.
 	Busy bool `protobuf:"varint,1,opt,name=busy,proto3" json:"busy,omitempty"`
-	// What is shown of it.
+	// What is shown of it. Empty: the body contract has no form for it in this release.
 	Activity      []byte `protobuf:"bytes,2,opt,name=activity,proto3" json:"activity,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
