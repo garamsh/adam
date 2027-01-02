@@ -9,6 +9,7 @@ use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use rustix::fs::{FlockOperation, flock};
 use rustix::io::Errno;
@@ -53,6 +54,12 @@ impl Drop for Guard {
         let _ = flock(&self.0, FlockOperation::Unlock);
     }
 }
+
+/// How long another launcher is waited for, which holds the guard while it looks and writes. The
+/// launcher has one thread, so nothing else is done meanwhile.
+const GUARD_WITHIN: Duration = Duration::from_secs(5);
+/// How often the guard is asked for meanwhile.
+const ASK_EVERY: Duration = Duration::from_millis(5);
 
 /// The folder of what the bodies of a machine share.
 #[derive(Clone, Debug)]
@@ -103,9 +110,16 @@ impl Machine {
             .create(&self.folder)
             .map_err(failed("make", &self.folder))?;
         let file = self.open("guard")?;
-        lock(&file, FlockOperation::LockExclusive)
-            .map_err(|error| self.refused("lock", "guard", error))?;
-        Ok(Guard(file))
+        let until = Instant::now() + GUARD_WITHIN;
+        loop {
+            match lock(&file, FlockOperation::NonBlockingLockExclusive) {
+                Ok(()) => return Ok(Guard(file)),
+                Err(Errno::WOULDBLOCK) if Instant::now() < until => {
+                    std::thread::sleep(ASK_EVERY);
+                }
+                Err(error) => return Err(self.refused("lock", "guard", error)),
+            }
+        }
     }
 
     pub(crate) fn folder(&self) -> &Path {

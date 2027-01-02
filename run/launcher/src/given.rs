@@ -6,6 +6,7 @@
 //! No box may be able to say what another one gets: by a link that it puts at the place of a folder
 //! or a socket, or of a program that runs outside every box.
 
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
@@ -60,6 +61,9 @@ pub enum GivenError {
         /// Who writes.
         writer: String,
     },
+    /// The body's folder has a name that is not text.
+    #[error("the name of the folder {} is not text", .0.display())]
+    Unnamed(PathBuf),
     /// A box could change a program that runs in no box.
     #[error("{}, where a box of {writer} may write, holds the program of {of} of the body {body}, or a link to it, and that runs in no box", through.display())]
     HoldsProgram {
@@ -192,9 +196,13 @@ fn name_of(body: &Path, plugin: &str, instance: &str) -> String {
     hex(&hash.finalize())
 }
 
-fn body_name(body: &Path) -> String {
+/// The name by which the bodies of a machine know one of them. One that cannot be written down as
+/// it is would be taken for another, or for one that was deleted.
+fn body_name(body: &Path) -> Result<String, GivenError> {
     body.file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+        .and_then(OsStr::to_str)
+        .map(str::to_owned)
+        .ok_or_else(|| GivenError::Unnamed(body.to_owned()))
 }
 
 /// Opens a folder that a box could write in, also when a person moved it and left a link.
@@ -303,7 +311,7 @@ impl Machine {
     ) -> Result<Given, GivenError> {
         let _guard = self.guard()?;
         let noted = Noted {
-            body: body_name(body),
+            body: body_name(body)?,
             plugin: plugin.to_owned(),
             sources,
         };
@@ -334,7 +342,7 @@ impl Machine {
             None => self.keep_given(
                 &name,
                 Noted {
-                    body: body_name(body),
+                    body: body_name(body)?,
                     plugin: plugin.to_owned(),
                     sources,
                 },
@@ -363,7 +371,7 @@ impl Machine {
         change: impl FnOnce(&mut BodyPrograms),
     ) -> Result<(), GivenError> {
         let _guard = self.guard()?;
-        let name = body_name(body);
+        let name = body_name(body)?;
         let folder = self.folder().join("programs");
         let mut programs: BodyPrograms = read_json(&folder.join(&name))?.unwrap_or_default();
         change(&mut programs);
@@ -476,23 +484,22 @@ impl Machine {
     fn check_programs(&self, noted: &Noted) -> Result<(), GivenError> {
         let folder = self.folder().join("programs");
         for name in names_in(&folder)? {
-            let Some(body) = name.to_str() else { continue };
-            if body == noted.body {
+            if name == OsStr::new(&noted.body) {
                 continue;
             }
             let bodies = self.folder().parent().unwrap_or(Path::new("."));
             if !bodies
-                .join(body)
+                .join(&name)
                 .try_exists()
                 .map_err(failed("look for", bodies))?
             {
                 // The body was deleted.
-                let gone = folder.join(body);
+                let gone = folder.join(&name);
                 fs::remove_file(&gone).map_err(failed("remove", &gone))?;
                 continue;
             }
-            if let Some(programs) = read_json::<BodyPrograms>(&folder.join(body))? {
-                holds_program(noted, body, &programs)?;
+            if let Some(programs) = read_json::<BodyPrograms>(&folder.join(&name))? {
+                holds_program(noted, &name.to_string_lossy(), &programs)?;
             }
         }
         Ok(())
