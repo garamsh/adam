@@ -130,6 +130,7 @@ fn launcher(boxes: &Path, unit: wire::Unit) -> Result<(), Failed> {
                             })
                         }
                         Some(Request::OpenBox(open)) => Answer::BoxState(run(&open, &outputs)?),
+                        Some(Request::KeepMark(_)) => Answer::MarkKept(wire::MarkKept::default()),
                         other => return Err(format!("unexpected request {other:?}").into()),
                     };
                     let answer = wire::LauncherToSandbox {
