@@ -555,6 +555,9 @@ fn meaning(error: &ServiceError) -> Failed {
 }
 
 #[cfg(test)]
+mod spoken_tests;
+
+#[cfg(test)]
 mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::{SocketAddr, TcpListener};
