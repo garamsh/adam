@@ -217,6 +217,8 @@ pub enum Event {
     Halt,
     /// Devices that went away, by their names.
     Went(Vec<String>),
+    /// No device is halted: the body goes on.
+    Resumed,
 }
 
 /// What is to be done.
@@ -516,6 +518,7 @@ impl Mind {
                 self.halted = true;
             }
             Event::Went(names) => self.gone.extend(names),
+            Event::Resumed => self.halted = false,
         }
         // No try to ask the model goes on past the time that the task has.
         if self.ends_at().is_some_and(|at| at <= self.now) {
@@ -1022,6 +1025,14 @@ impl Mind {
                         },
                     }
                 }
+                again::Step::Unsure { key, text } => Record::Result {
+                    call,
+                    text,
+                    failed: true,
+                    seen: None,
+                    unsure: Some(key),
+                    left: false,
+                },
                 again::Step::Done { text, failed, seen } => Record::Result {
                     call,
                     text,

@@ -455,3 +455,102 @@ async fn a_brain_that_lacks_what_it_needs_does_not_start() -> Result<(), Failed>
     }
     Ok(())
 }
+
+/// A brain that starts while the body is halted and holds words that wait for the model, with no
+/// input to come that would end the halt.
+async fn halted_then_resumed(core: &mut Socket) -> Result<(), Failed> {
+    let mut mind = Mind::new(Config {
+        model: "m".to_owned(),
+        window: 100_000,
+        max_tokens: 1_000,
+        instructions: String::new(),
+        max_steps: 0,
+        max_cost: 0,
+        max_time: Duration::ZERO,
+        max_command: Duration::ZERO,
+        results_folder: String::new(),
+        price: [0; 4],
+    });
+    let words = Said::Words {
+        source: "person".to_owned(),
+        trusted: true,
+        text: "go".to_owned(),
+    };
+    let mut records = Vec::new();
+    for event in [
+        Event::Started { next_record: 1 },
+        Event::CaughtUp,
+        Event::Input {
+            number: 1,
+            said: words,
+        },
+    ] {
+        for effect in mind.step(&Unnamed, Duration::from_secs(1), event) {
+            if let Effect::Write { number, data, .. } = effect {
+                records.push((number, data));
+            }
+        }
+    }
+    let W::Hello(hello) = core.hear().await? else {
+        return Err("no hello".into());
+    };
+    let text = hello.uses.iter().find(|used| used.kind.contains("text"));
+    let kind = text.ok_or("no use of the text kind")?.kind.clone();
+    core.say(W::Hello(wire::Hello {
+        versions: vec![1],
+        max_word: 1 << 20,
+        lost_after_ms: 60_000,
+        now_us: 1000,
+        origin: ORIGIN,
+        room: 1 << 20,
+        ..wire::Hello::default()
+    }))
+    .await?;
+    let next_record = records.last().ok_or("no records")?.0 + 1;
+    for (number, data) in records {
+        core.say(W::Recall(wire::Recall {
+            number,
+            data,
+            ..wire::Recall::default()
+        }))
+        .await?;
+    }
+    let register = |state: wire::DeviceState| {
+        W::Register(wire::Register {
+            unit: Some(wire::Unit {
+                number: 1,
+                name: "desk".to_owned(),
+                ..wire::Unit::default()
+            }),
+            devices: vec![wire::Device {
+                number: 7,
+                name: "chat".to_owned(),
+                kind: Some(wire::Kind {
+                    name: kind.clone(),
+                    ..wire::Kind::default()
+                }),
+                state: state.into(),
+                epoch: 1,
+                ..wire::Device::default()
+            }],
+            more: false,
+        })
+    };
+    core.say(register(wire::DeviceState::Halted)).await?;
+    core.say(W::Ready(wire::Ready {
+        next_record,
+        next_action: 5,
+    }))
+    .await?;
+    core.say(register(wire::DeviceState::Ready)).await?;
+    core.keeps_until(|word| {
+        matches!(word, W::Keep(keep) if String::from_utf8_lossy(&keep.data).contains("Asking"))
+    })
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn asks_the_model_once_a_halt_that_it_started_in_is_over() -> Result<(), Failed> {
+    against(halted_then_resumed).await
+}

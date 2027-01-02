@@ -18,10 +18,19 @@ const CHANGED: &str =
 pub struct Again {
     /// The step of the call that this action is.
     pub step: u32,
-    /// The arguments of the write whose end was uncertain, which the file is read for.
-    pub write: Option<Vec<u8>>,
+    /// The write whose end was uncertain, which the file is read for.
+    pub write: Option<Looked>,
     /// The answer of a tool server that this action keeps in a file.
     pub answer: Option<Answer>,
+}
+
+/// A write whose end was uncertain.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Looked {
+    /// Its key, under which it stays uncertain while the file does not say what became of it.
+    pub key: String,
+    /// Its arguments.
+    pub args: Vec<u8>,
 }
 
 /// The answer of a tool server whose whole text goes into a file.
@@ -38,6 +47,8 @@ pub struct Answer {
 pub(super) enum Step {
     /// Another action of the same call, which still needs its key.
     Send(Box<Intent>),
+    /// The result of the call: a write that the file could not be looked at for.
+    Unsure { key: String, text: String },
     /// The result of the call.
     Done {
         text: String,
@@ -48,20 +59,22 @@ pub(super) enum Step {
 
 /// What follows the end of an action of a file, or nothing where the end is the result.
 pub(super) fn after(intent: &Intent, news: &News) -> Option<Step> {
-    let News::Ended {
-        outcome, detail, ..
-    } = news
-    else {
-        return None;
-    };
-    // A file that keeps an answer only adds to it, whatever becomes of the file.
+    // A file that keeps an answer only adds to it, whatever becomes of the file, and also when
+    // the write never starts: the server has answered.
     if let Some(answer) = intent
         .again
         .as_ref()
         .and_then(|again| again.answer.as_ref())
     {
         let mut text = answer.text.clone();
-        if *outcome == Outcome::Done {
+        let done = matches!(
+            news,
+            News::Ended {
+                outcome: Outcome::Done,
+                ..
+            }
+        );
+        if done {
             text.push_str(&format!("\nAll of it is in {}", answer.path));
         }
         return Some(Step::Done {
@@ -71,61 +84,112 @@ pub(super) fn after(intent: &Intent, news: &News) -> Option<Step> {
         });
     }
     let step = intent.again.as_ref().map_or(0, |again| again.step);
-    let write = intent.again.as_ref().and_then(|again| again.write.as_ref());
-    let next = |action: &str, args: Vec<u8>, write: Option<Vec<u8>>| {
-        Some(Step::Send(Box::new(Intent {
-            action: action.to_owned(),
-            args,
-            again: Some(Box::new(Again {
-                step: step + 1,
-                write,
-                answer: None,
-            })),
-            ..intent.clone()
-        })))
+    if let Some(looked) = intent.again.as_ref().and_then(|again| again.write.as_ref()) {
+        return looked_up(intent, news, looked, step);
+    }
+    let News::Ended { outcome, .. } = news else {
+        return None;
     };
-    let uncertain = *outcome == Outcome::Unknown && step < STEPS;
-    let Some(write) = write else {
-        return match intent.action.as_str() {
-            files::READ if uncertain => next(files::READ, intent.args.clone(), None),
-            files::WRITE if uncertain => {
-                let args = files::Write::decode(&intent.args).ok()?;
-                let look = files::Read {
-                    path: args.path,
-                    offset: 0,
-                    max_bytes: 1,
-                };
-                let write = Some(intent.args.clone());
-                next(files::READ, look.encode().to_vec(), write)
-            }
-            _ => None,
+    if *outcome != Outcome::Unknown || step >= STEPS {
+        return None;
+    }
+    match intent.action.as_str() {
+        files::READ => send(intent, step, files::READ, intent.args.clone(), None),
+        files::WRITE => {
+            let args = files::Write::decode(&intent.args).ok()?;
+            let look = files::Read {
+                path: args.path,
+                offset: 0,
+                max_bytes: 1,
+            };
+            let looked = Looked {
+                key: intent.key.clone(),
+                args: intent.args.clone(),
+            };
+            send(
+                intent,
+                step,
+                files::READ,
+                look.encode().to_vec(),
+                Some(looked),
+            )
+        }
+        _ => None,
+    }
+}
+
+fn send(
+    intent: &Intent,
+    step: u32,
+    action: &str,
+    args: Vec<u8>,
+    write: Option<Looked>,
+) -> Option<Step> {
+    Some(Step::Send(Box::new(Intent {
+        action: action.to_owned(),
+        args,
+        again: Some(Box::new(Again {
+            step: step + 1,
+            write,
+            answer: None,
+        })),
+        ..intent.clone()
+    })))
+}
+
+/// What follows the read that looks for a write. However the read ends, the write may have
+/// happened, unless the file says otherwise.
+fn looked_up(intent: &Intent, news: &News, looked: &Looked, step: u32) -> Option<Step> {
+    let unsure = || {
+        let why = match news {
+            News::NotStarted { text, .. } | News::Ended { text, .. } => text.as_str(),
+            News::Output { .. } => "",
         };
+        Some(Step::Unsure {
+            key: looked.key.clone(),
+            text: format!(
+                "uncertain: the write may have happened, and the file could not be looked at. Look before you repeat it. {why}"
+            ),
+        })
     };
-    let wanted = files::Write::decode(write).ok()?;
+    let wanted = files::Write::decode(looked.args.as_slice()).ok()?;
+    let again = || send(intent, step, files::WRITE, looked.args.clone(), None);
+    let News::Ended {
+        outcome, detail, ..
+    } = news
+    else {
+        return unsure();
+    };
     match outcome {
         Outcome::Done => {
-            let content = files::Content::decode(detail).ok()?;
-            let digest = <[u8; 32]>::try_from(content.digest.as_ref()).ok()?;
-            if digest == wanted.to {
-                Some(Step::Done {
+            let digest = files::Content::decode(detail.as_slice())
+                .ok()
+                .and_then(|content| <[u8; 32]>::try_from(content.digest.as_ref()).ok());
+            match digest {
+                None => unsure(),
+                Some(digest) if digest == wanted.to => Some(Step::Done {
                     text: "written".to_owned(),
                     failed: false,
                     seen: intent.writes.clone(),
-                })
-            } else if wanted.from == Some(digest) {
-                next(files::WRITE, write.clone(), None)
-            } else {
-                Some(Step::Done {
+                }),
+                Some(digest) if wanted.from == Some(digest) => again(),
+                Some(_) => Some(Step::Done {
                     text: CHANGED.to_owned(),
                     failed: true,
                     seen: None,
-                })
+                }),
             }
         }
         // There was to be no file, and the read found none.
-        Outcome::Failed if wanted.from.is_none() => next(files::WRITE, write.clone(), None),
-        _ if uncertain => next(files::READ, intent.args.clone(), Some(write.clone())),
-        _ => None,
+        Outcome::Failed if wanted.from.is_none() => again(),
+        Outcome::Unknown if step < STEPS => send(
+            intent,
+            step,
+            files::READ,
+            intent.args.clone(),
+            Some(looked.clone()),
+        ),
+        _ => unsure(),
     }
 }
 

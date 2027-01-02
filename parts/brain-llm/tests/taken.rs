@@ -167,11 +167,12 @@ fn a_write_whose_end_is_uncertain_is_looked_up_in_the_file() {
     let (old, other) = ([7; 32], [9; 32]);
     for new_file in [false, true] {
         let (_, _, wanted) = uncertain_write(new_file);
+        let known = |new: &'static str, old: &'static str| if new_file { new } else { old };
         let found = [
             (there(wanted), false, "written"),
-            (there(old), !new_file, ""),
+            (there(old), !new_file, known("changed meanwhile", "")),
             (there(other), false, "changed meanwhile"),
-            (None, new_file, ""),
+            (None, new_file, known("", "uncertain")),
         ];
         for (file, again, told) in found {
             let (mut d, look, _) = uncertain_write(new_file);
@@ -204,6 +205,65 @@ fn after_a_stop_the_file_is_still_looked_at_and_nothing_is_written() {
     ended(&mut d, &look, Outcome::Failed, Bytes::new());
     let writes = d.sent().iter().filter(|(_, a)| a == files::WRITE).count();
     assert_eq!(writes, 1);
+}
+
+#[test]
+fn a_write_that_the_file_could_not_be_looked_at_for_stays_uncertain() {
+    // How the read that looks for it ends, on a file that was read before and on a new one.
+    let refusals = [Refused::ForNow, Refused::NoDevice, Refused::ForGood].map(Err);
+    let ends = [Outcome::Stopped, Outcome::Unknown].map(Ok);
+    for end in refusals.into_iter().chain(ends) {
+        for new_file in [false, true] {
+            let (mut d, _, _) = uncertain_write(new_file);
+            for _ in 0..90 {
+                if d.m.state().intent.is_none() {
+                    break;
+                }
+                let (look, action, _) = last_sent(&d);
+                assert_eq!(action, files::READ, "{end:?}");
+                match end {
+                    Err(why) => refused(&mut d, &look, why, "not reached"),
+                    Ok(outcome) => ended(&mut d, &look, outcome, Bytes::new()),
+                }
+                pass(&mut d, 1);
+            }
+            still_uncertain(&d, &format!("{end:?} {new_file}"));
+        }
+    }
+    // A file that was there cannot be read now.
+    let (mut d, look, _) = uncertain_write(false);
+    ended(&mut d, &look, Outcome::Failed, Bytes::new());
+    still_uncertain(&d, "failed");
+
+    // After a stop and a new start the core does not have the read, which is not sent again.
+    let mut d = asked();
+    d.answers("", &[("write", r#"{"path":"/f","content":"new"}"#)]);
+    let (write, _, _) = last_sent(&d);
+    d.stop(2);
+    ended(&mut d, &write, Outcome::Unknown, Bytes::new());
+    let (look, _, _) = last_sent(&d);
+    d.restart(config());
+    d.ev(Event::Acted {
+        key: look,
+        news: News::NotStarted {
+            unexplained: true,
+            again: false,
+            refused: Refused::ForGood,
+            text: String::new(),
+        },
+    });
+    assert!(d.m.state().unsure.contains_key(&write), "after a new start");
+}
+
+/// The write is known to be uncertain under its own key, and the model is told so.
+fn still_uncertain(d: &Driver, case: &str) {
+    let write = d.log.iter().find_map(|effect| match effect {
+        Effect::Send(intent) if intent.action == files::WRITE => Some(intent.key.clone()),
+        _ => None,
+    });
+    assert!(d.m.state().unsure.contains_key(&write.unwrap()), "{case}");
+    let (said, failed) = last_result(d);
+    assert!(failed && said.starts_with("uncertain"), "{case}: {said}");
 }
 
 #[test]
@@ -322,8 +382,11 @@ fn a_large_answer_of_a_tool_server_is_written_to_a_file_before_the_model_gets_it
     let long = "x".repeat(20_000);
     // Where it is written, and how the writing ends.
     let cases = [
-        ("/results", Some(Outcome::Done)),
-        ("/results", Some(Outcome::Failed)),
+        ("/results", Some(Ok(Outcome::Done))),
+        ("/results", Some(Ok(Outcome::Failed))),
+        ("/results", Some(Err(Refused::ForNow))),
+        ("/results", Some(Err(Refused::NoDevice))),
+        ("/results", Some(Err(Refused::ForGood))),
         ("", None),
     ];
     for (folder, wrote) in cases {
@@ -357,14 +420,41 @@ fn a_large_answer_of_a_tool_server_is_written_to_a_file_before_the_model_gets_it
             let write = files::Write::decode(&args).unwrap();
             assert_eq!(write.path, format!("{folder}/{call}.txt"));
             assert_eq!(write.content, long.as_bytes());
-            ended(&mut d, &key, outcome, Bytes::new());
+            match outcome {
+                Ok(outcome) => ended(&mut d, &key, outcome, Bytes::new()),
+                Err(why) => {
+                    for _ in 0..90 {
+                        if d.m.state().intent.is_none() {
+                            break;
+                        }
+                        refused(&mut d, &key, why, "not reached");
+                        pass(&mut d, 1);
+                    }
+                }
+            }
         }
         let (said, failed) = last_result(&d);
         assert!(!failed && said.contains("characters left out"), "{folder}");
         assert_eq!(
             said.contains("All of it is in /results/"),
-            wrote == Some(Outcome::Done),
+            wrote == Some(Ok(Outcome::Done)),
             "{folder} {wrote:?}"
         );
     }
+}
+
+#[test]
+fn what_waits_goes_on_once_no_device_is_halted() {
+    let mut d = asked();
+    d.answers("done", &[]);
+    let (say, _, _) = last_sent(&d);
+    // The halt is heard again by a brain that gets no input to end it.
+    d.ev(Event::Halt);
+    d.words(2, "more");
+    d.ev(Event::Halt);
+    ended(&mut d, &say, Outcome::Done, Bytes::new());
+    pass(&mut d, 600);
+    assert_eq!(d.asks().len(), 1);
+    d.ev(Event::Resumed);
+    assert_eq!(d.asks().len(), 2);
 }

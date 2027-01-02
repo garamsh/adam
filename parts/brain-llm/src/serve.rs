@@ -292,6 +292,14 @@ impl Work {
                     State::Away => [command::KIND, files::KIND].contains(&device.kind.as_str()),
                     _ => true,
                 });
+                // A halt that no input is left to end, as after a start while halted.
+                if !self
+                    .devices
+                    .iter()
+                    .any(|device| device.state == State::Halted)
+                {
+                    self.tell(Event::Resumed).await?;
+                }
                 if !went.is_empty() {
                     self.tell(Event::Went(went)).await?;
                 }
