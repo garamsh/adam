@@ -2,7 +2,7 @@
 
 Governs what a plugin is: manifest, roles, the launcher, brains, memory and the languages they are written in.
 
-**This describes v0.1.0.** From v0.2.0 on the parts speak [the Link contract](link.md), and the launcher below starts them. This is how the parts of v0.1.0 work. [The Link contract](link.md) replaces the roles and the seats described here, and [sizes.md](sizes.md) says how parts run where they are no processes. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. Of what is described here are built the command line's part, the plugin's side of the two sockets with the receiver's check, in `old/sdk` for Rust and in `sdk/go`, the core's side of starting, watching and halting a plugin, in `old/core`, the [launcher](#launcher) for a PC with Linux, with the body's sluice, and the [launcher and the wrapper of a cluster](#the-launcher-in-a-cluster).
+**This describes v0.1.0.** From v0.2.0 on the parts speak [the Link contract](link.md), and the launcher below starts them. This is how the parts of v0.1.0 work. [The Link contract](link.md) replaces the roles and the seats described here, and [sizes.md](sizes.md) says how parts run where they are no processes. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. Of what is described here are built the command line's part, the [launcher](#launcher) for a PC with Linux, with the body's sluice, and the [launcher and the wrapper of a cluster](#the-launcher-in-a-cluster).
 
 ## Current decisions
 
@@ -48,7 +48,7 @@ What the core and the launcher say to each other is a protobuf contract of its o
 | what is this unit | PC sandbox connection | the folder, its [identity](devices.md#registration), where the outputs are, and each folder the boxes hold with whether they may change it |
 | list | core, PC sandbox connection | what runs, asked for after a restart of either side. The core also asks every 5 s, to see that the launcher answers |
 
-- **The core decides, the launcher does.** The core notices that a plugin hangs, by its heartbeat, and asks for its end; it also decides when to start it again. The launcher kills and reports.
+- **The core decides, the launcher does.** The core notices that a plugin hangs, by its heartbeat, and asks for its end; it also decides when to start it again: at once after one that had run for a minute, that the spec changed, or whose session the core ended itself for a forgetting or new kinds, and also after a first quick end; one that keeps ending soon waits 1 s, then twice as long each time, up to a minute. The launcher kills and reports.
 - **A launcher that hangs is seen by the core and started again by whoever started it.** After 15 s without an answer the core says so in the [status](body-contract.md). The caller that started both ends the launcher and starts it again. What runs goes on meanwhile.
 - **The name of a box is on the disk before anything of the box is started**, and its exit status before it is told. The command starts only behind the [start mark](computers.md#commands-and-files-in-v010).
 - So a launcher that died at any moment and is asked for a name finds out like the MICA connection: it takes the name if it is not there, and the mark if it is free, and then answers "not started", which is final. If the supervisor has the mark, the answer is "running", the end, or "unknown". It never opens a box again whose name it knows.
@@ -115,7 +115,7 @@ The body has one folder on its machine, and [no box holds it](#the-bodys-folder)
 | a plugin | the launcher, or the wrapper when the launcher says so | what the spec says |
 
 - `<body folder>/launcher.sock` is the launcher's, `<body folder>/body.sock` is the core's for its callers, `<body folder>/core/` holds what the core keeps and `<body folder>/launcher/` what the launcher keeps. Either may start first, and each is started again when it ends.
-- **What a plugin inherits**: the main and the halt socket, already connected; an open file with its settings; and an open file with a model API's key, which is empty for a plugin without one. The numbers of the descriptors are in `contract/proto/adam/plugin/v1beta1/start.proto`. A plugin always gets all four, and one that misses any does not start: at a free number a program can find a file that its own runtime opened, and would take that for the key. In a cluster the launcher hands the two sockets to the wrapper, so a plugin sees no difference.
+- **What a plugin inherits**: the main and the halt socket, already connected; an open file with its settings; and an open file with a model API's key, which is empty for a plugin without one. The numbers of the descriptors are in `contract/proto/adam/start/v1alpha1/start.proto`. A plugin always gets all four, and one that misses any does not start: at a free number a program can find a file that its own runtime opened, and would take that for the key. In a cluster the launcher hands the two sockets to the wrapper, so a plugin sees no difference.
 - **What it finds by a path** in its box: its gateway socket, the launcher's for the PC sandbox connection, and the sockets its spec names. It connects to these many times, and again after the other side was started anew, which a descriptor cannot do. A socket that the other side made anew is another file, which a box that runs cannot get. So when there is a new socket at the place of one that the spec names, the launcher ends the plugin, and the core starts it again with the new one. A socket that is only gone ends nothing.
 - **To stop a body** and go on later, whoever started it sends `SIGTERM` to the core, which ends the plugins, and then to the launcher. A command that runs goes on, and its end is there at the next start. Who wants it stopped cancels or halts first. A cluster tells all containers of a Pod to stop at once, so there the launcher and the wrappers wait up to 15 s for the core to end the plugins.
 - **The core and the launcher see for themselves that the command line is gone.** The command line keeps a pipe, holds its writing end, which no program it starts gets, and tells both `--parent-fd <number>`, the reading end, which they inherit. A read that returns the end of the file means that the parent has ended, and the program ends as on `SIGTERM`. Both see it at the same moment, so the order of a stop does not hold then. A program that is not told the flag watches no parent, as under another supervisor. On Linux the command line also has the kernel send both `SIGTERM` when it dies.
@@ -219,21 +219,19 @@ The rule: what every event passes, and a connection that itself handles a stream
 | Rules checker | Rust | on the path of every checked action |
 | Brain plugins for LLM APIs, realtime APIs, Claude Code and Codex; the tool server connection; MCP and A2A edges | Go | they wait on the network, and libraries exist in Go |
 | Launcher, PC sandbox, approval checker, command line | Go | they start processes, pass text on or ask a person, and garam's PC sandbox to start from is in Go |
-| Plugin SDKs | Rust and Go; Python later | each has its own small transport and receiver's check, and one file of cases (`sdk/go/receive/testdata/cases.json`) holds the checks to the same decisions. A Go binding to the Rust code would make every Go plugin need a Rust build and a C linker, for a frame reader and a check. Python because control and speech models live there |
+| Plugin SDKs | Rust; Python later | [`sdk/rust`](../../sdk/rust) speaks the Link contract, with its own transport. Python because control and speech models live there |
 
 MICA's languages are in [its document](https://github.com/garamsh/mica/blob/dev/docs/architecture/target.md).
 
 **A part in Rust is written with the SDK's own types, and names no message of the contracts**, so that a change of them is made in the SDK and not in each part. [`sdk/rust`](../../sdk/rust) gives it:
 
-- **One link to the core.** Two Unix sockets are one thing behind it and a channel inside one program another. A part's library takes the link and its settings as values; only its thin program reads what the process inherited.
+- **One link to the core.** Two Unix sockets are behind it, one for ordinary words and one for urgent ones. A part's library takes the link and its settings as values; only its thin program reads what the process inherited.
 - **What a part gives and what it uses**, each with types of its own: units and devices with the part's own numbers, actions and their ends, observations, inputs, writes of state and halts. A part names what it does and does not name a role.
 - **One answer that an action did not start**, with why, apart from the end of one that had started. Only after that answer may the same be sent again without a risk of doing it twice: a stopped end and one that nobody can tell do not say it.
 - **What is not a part's to read is closed**: the name of an action, what a decision was made from, and a time within one session.
 - **The messages of the kind `command`.** Those of `files`, `tools` and `text` are not yet types of the SDK, and neither are a checker's.
 
-Where the present contract cannot carry what a part says, the SDK refuses it and sends nothing, and does not drop it. Of the words for a use of a kind the present contract carries the kind alone; which part holds a device is the spec's to say.
-
-An [example part](../../sdk/rust/tests/example/part.rs) is written with that alone, and so is the connection to a MICA computer in [`parts/mica`](../../parts/mica), which will take the place of `adam-mica`. `adam-mica`, in [`old/mica`](../../old/mica), and `adam-arm` are still written with the session of [`old/sdk`](../../old/sdk), which is below it and hands the contract's messages through.
+An [example part](../../sdk/rust/tests/example/part.rs) is written with that alone, and so is the connection to a MICA computer in [`parts/mica`](../../parts/mica).
 
 ## Rationale
 

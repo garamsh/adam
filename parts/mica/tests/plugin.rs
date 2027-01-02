@@ -375,6 +375,11 @@ impl Drop for Core {
 
 /// Starts a plugin for the computer at `node` and answers its `Hello`.
 async fn core(node: &Node, token_file: &Path, mark: u64) -> Made<Core> {
+    core_of(node, token_file, mark, "computer").await
+}
+
+/// As [`core`], for the computer whose Sandbox has this name.
+async fn core_of(node: &Node, token_file: &Path, mark: u64, sandbox: &str) -> Made<Core> {
     let written = token_file.with_file_name(".adam").join("core-mark");
     let (main, core_main) = Blocking::pair()?;
     let (halt, core_halt) = Blocking::pair()?;
@@ -386,7 +391,7 @@ async fn core(node: &Node, token_file: &Path, mark: u64) -> Made<Core> {
     let settings = [
         ("url", node.url.as_str()),
         ("namespace", "test"),
-        ("sandbox", "computer"),
+        ("sandbox", sandbox),
         ("token_file", &token_file),
     ];
     let settings = settings.into_iter();
@@ -525,6 +530,8 @@ impl Core {
                 }
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
+            // The devices are away while it is written, and ready after.
+            self.reach(true).await?;
         }
         for name in open {
             self.ask(name).await?;
@@ -769,7 +776,8 @@ impl Computer {
     /// Waits until the command made the file.
     async fn made(&self, name: &str) -> Test {
         let until = Instant::now() + Duration::from_secs(10);
-        while !self.folder().join(name).exists() {
+        // Made and written are two steps: one that is there may be empty still.
+        while std::fs::metadata(self.folder().join(name)).map_or(true, |file| file.len() == 0) {
             if Instant::now() > until {
                 return Err(format!("no file {name}").into());
             }
@@ -783,6 +791,143 @@ const MARK: u64 = 42;
 
 fn mark_of(register: &link::Register) -> u64 {
     register.unit.as_ref().map_or(0, |unit| unit.mark)
+}
+
+#[tokio::test]
+async fn a_computer_of_the_longest_name_is_registered_in_the_bytes_a_unit_has() -> Test {
+    let computer = Computer::new().await?;
+    let (long, other) = ("n".repeat(253), format!("{}m", "n".repeat(252)));
+    let token = computer.folder().join("token");
+    let mut owns = Vec::new();
+
+    for sandbox in [&long, &other] {
+        let mut core = core_of(&computer.node, &token, MARK, sandbox).await?;
+        let unit = core.registered(Vec::new()).await?.unit;
+        owns.push(unit.ok_or("no unit")?.own);
+    }
+
+    assert_eq!(
+        owns.iter().map(|own| own.len()).collect::<Vec<_>>(),
+        [32, 32]
+    );
+    assert_ne!(owns.first(), owns.last(), "another computer");
+    Ok(())
+}
+
+#[tokio::test]
+async fn under_a_core_that_does_not_know_the_mark_what_ran_ends_and_what_was_kept_goes() -> Test {
+    let computer = Computer::new().await?;
+    let mut before = computer.core().await?;
+    before.registered(Vec::new()).await?;
+    before.start("a-1", "echo ended").await?;
+    before.ended("a-1").await?;
+    before.start("a-2", "echo $$ >pid; exec sleep 600").await?;
+    computer.made("pid").await?;
+    let pid = std::fs::read_to_string(computer.folder().join("pid"))?;
+    drop(before);
+
+    let token = computer.folder().join("token");
+    let mut new = core(&computer.node, &token, MARK + 1).await?;
+    new.registered(Vec::new()).await?;
+
+    let stat = std::fs::read_to_string(format!("/proc/{}/stat", pid.trim()));
+    let ended = stat.map_or(true, |stat| {
+        stat.rsplit(')')
+            .next()
+            .unwrap_or_default()
+            .trim_start()
+            .starts_with('Z')
+    });
+    assert!(ended, "the command of the core before runs");
+    let kept = std::fs::read_dir(computer.folder().join(".adam/commands"))?.count();
+    assert_eq!(kept, 0, "what was kept of the commands");
+    Ok(())
+}
+
+/// Whether the process with this number has ended.
+fn process_ended(pid: &str) -> bool {
+    let stat = std::fs::read_to_string(format!("/proc/{}/stat", pid.trim()));
+    stat.map_or(true, |stat| {
+        let state = stat.rsplit(')').next().unwrap_or_default();
+        state.trim_start().starts_with('Z')
+    })
+}
+
+#[tokio::test]
+async fn a_clean_that_was_cut_short_is_done_again_for_any_core() -> Test {
+    for next in [MARK, MARK + 1] {
+        let computer = Computer::new().await?;
+        let mut before = computer.core().await?;
+        before.registered(Vec::new()).await?;
+        before.start("a-1", "echo $$ >pid; exec sleep 600").await?;
+        computer.made("pid").await?;
+        let pid = std::fs::read_to_string(computer.folder().join("pid"))?;
+        drop(before);
+        // Where a clean stops, the mark of the core is gone before anything else is.
+        std::fs::remove_file(computer.folder().join(".adam/core-mark"))?;
+
+        let token = computer.folder().join("token");
+        let mut core = core(&computer.node, &token, next).await?;
+        core.registered(Vec::new()).await?;
+
+        assert!(
+            process_ended(&pid),
+            "a command from before runs, under {next}"
+        );
+        let kept = std::fs::read_dir(computer.folder().join(".adam/commands"))?.count();
+        assert_eq!(kept, 0, "under {next}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_command_without_its_folder_is_ended_by_the_clean() -> Test {
+    let computer = Computer::new().await?;
+    let mut before = computer.core().await?;
+    before.registered(Vec::new()).await?;
+    let script = "trap '' TERM; rm -rf .adam/commands; echo $$ >pid; exec sleep 600";
+    before.start("a-1", script).await?;
+    computer.made("pid").await?;
+    let pid = std::fs::read_to_string(computer.folder().join("pid"))?;
+    drop(before);
+
+    let token = computer.folder().join("token");
+    let mut new = core(&computer.node, &token, MARK + 1).await?;
+    new.registered(Vec::new()).await?;
+
+    assert!(process_ended(&pid), "the command of the core before runs");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_devices_are_away_while_something_of_the_core_before_cannot_be_ended() -> Test {
+    let computer = Computer::new().await?;
+    let mut before = computer.core().await?;
+    before.registered(Vec::new()).await?;
+    drop(before);
+    computer
+        .node
+        .rules
+        .set(ERASE, Instead::Said("left a-1.1".to_owned()));
+
+    let token = computer.folder().join("token");
+    let mut new = core(&computer.node, &token, MARK + 1).await?;
+    new.reach(false).await?;
+    let (_, named) = new.halt().await?;
+    let written = computer.core_mark();
+    computer.node.rules.drop_of(ERASE);
+    new.reach(true).await?;
+
+    assert!(named.is_empty());
+    let before = MARK.swap_bytes();
+    assert_eq!(
+        written?,
+        format!("{before:016x}"),
+        "the new mark is written after the clean"
+    );
+    let mark = (MARK + 1).swap_bytes();
+    assert_eq!(computer.core_mark()?, format!("{mark:016x}"));
+    Ok(())
 }
 
 #[tokio::test]
@@ -1065,7 +1210,7 @@ async fn a_command_that_ended_while_no_plugin_ran_gets_its_one_end() -> Test {
     let mut first = computer.core().await?;
     first.registered(Vec::new()).await?;
     first
-        .start("a-1", "until [ -e go ]; do sleep 0.1; done; touch done")
+        .start("a-1", "until [ -e go ]; do sleep 0.1; done; echo >done")
         .await?;
     first.runs("a-1").await?;
     drop(first);
@@ -1613,6 +1758,8 @@ async fn a_conversation_is_erased_once_its_files_are_done_and_the_computer_answe
     let computer = Computer::new().await?;
     let mut core = computer.core().await?;
     let unit = core.registered(Vec::new()).await?;
+    // The clean at the start runs the same script.
+    let cleans = computer.node.rules.came(ERASE);
     computer.node.rules.set(SIGNAL, Instead::Held);
     core.signal("d-2", "d-1", "TERM").await?;
     while computer.node.rules.came(SIGNAL) == 0 {
@@ -1621,7 +1768,7 @@ async fn a_conversation_is_erased_once_its_files_are_done_and_the_computer_answe
 
     erase(&mut core, &unit, 0xd).await?;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(computer.node.rules.came(ERASE), 0);
+    assert_eq!(computer.node.rules.came(ERASE), cleans);
     computer.node.rules.set(ERASE, Instead::Lost);
     computer.node.rules.drop_of(SIGNAL);
     core.reach(false).await?;

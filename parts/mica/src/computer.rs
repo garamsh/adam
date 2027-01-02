@@ -1,7 +1,7 @@
 //! One computer the connection reaches.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
 
@@ -48,6 +48,8 @@ pub struct Computer {
     within: Option<String>,
     shell: String,
     mark: String,
+    /// The core's mark under which a command may start, as it is written down; empty for any.
+    core_mark: Arc<Mutex<String>>,
     /// What this connection knows of each sending, beyond the files, which a command can remove.
     pub(crate) known: Arc<Mutex<HashMap<String, Known>>>,
     /// The sendings whose `start` is not answered yet. It closes with the answer.
@@ -83,6 +85,7 @@ impl Computer {
             within: settings.folder.clone(),
             shell: found.shell,
             mark: found.mark,
+            core_mark: Arc::default(),
             known: Arc::default(),
             starting: Arc::default(),
         })
@@ -122,7 +125,11 @@ impl Computer {
     /// The core's mark of what this computer remembers, where one is written down.
     pub async fn core_mark(&self) -> Result<Option<Vec<u8>>, command::Error> {
         let said = self.core_mark_script("").await?;
-        Ok(unhex(&said))
+        let mark = unhex(&said);
+        if mark.is_some() {
+            self.expect(said);
+        }
+        Ok(mark)
     }
 
     /// Writes the core's mark down beside what it is the mark of.
@@ -132,7 +139,19 @@ impl Computer {
         if said != written {
             return Err(ApiError::Broken("the core's mark was not written down".into()).into());
         }
+        self.expect(written);
         Ok(())
+    }
+
+    fn expect(&self, mark: String) {
+        *self.expected() = mark;
+    }
+
+    /// The core's mark that a `start` of this connection is for.
+    pub(crate) fn expected(&self) -> MutexGuard<'_, String> {
+        self.core_mark
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     async fn core_mark_script(&self, mark: &str) -> Result<String, command::Error> {

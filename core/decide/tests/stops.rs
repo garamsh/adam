@@ -154,7 +154,7 @@ fn a_halt_stops_everything_and_its_end_waits_for_the_devices() {
     bench.say(MIND, W::Act(act(waiting, GROW, &[])));
     bench.heard(MIND);
     bench.out.clear();
-    bench.core.halt();
+    bench.core.halt("host", "");
     bench.gather();
     assert!(matches!(
         bench.out.first(),
@@ -170,7 +170,7 @@ fn a_halt_stops_everything_and_its_end_waits_for_the_devices() {
     assert!(!heard.iter().any(|(_, word)| matches!(word, W::Act(_))));
 
     let (mut bench, id) = begin();
-    bench.core.halt();
+    bench.core.halt("host", "");
     bench.gather();
     let epoch = halted_stop(&stops(&mut bench));
     assert_eq!(state(&mut bench), Some(DeviceState::Halted));
@@ -193,13 +193,15 @@ fn a_halt_stops_everything_and_its_end_waits_for_the_devices() {
 fn a_halt_that_waits_for_the_disk_cannot_be_ended() {
     let (mut bench, _) = begin();
     bench.writes = false;
-    let ticket = bench.core.halt();
+    let ticket = bench.core.halt("host", "");
     bench.gather();
     assert_eq!(bench.core.resume(1), None);
     let (_, record) = bench.waiting.remove(0);
     bench.core.not_written(ticket, record);
     bench.wait(1_100);
-    assert!(matches!(&bench.waiting[..], [(again, Record::Halted(1))] if *again == ticket));
+    assert!(
+        matches!(&bench.waiting[..], [(again, Record::Halted { number: 1, .. })] if *again == ticket)
+    );
     assert!(!bench.core.is_idle());
     bench.write();
     assert!(bench.core.is_idle());
@@ -210,9 +212,9 @@ fn a_halt_that_waits_for_the_disk_cannot_be_ended() {
 fn a_halt_outlives_the_core_and_ends_only_by_its_own_number() {
     let (mut bench, id) = begin();
     bench.say(MIND, W::Act(act(id, GROW, &[])));
-    bench.core.halt();
+    bench.core.halt("host", "");
     bench.gather();
-    bench.core.halt();
+    bench.core.halt("host", "");
     bench.gather();
     bench.restart();
     assert_eq!(bench.core.halted(), Some(2));
@@ -236,7 +238,7 @@ fn a_halt_outlives_the_core_and_ends_only_by_its_own_number() {
 #[test]
 fn a_device_side_that_does_not_say_that_it_stopped_is_lost() {
     let (mut bench, _) = begin();
-    bench.core.halt();
+    bench.core.halt("host", "");
     bench.gather();
     bench.wait(2_900);
     assert_eq!(bench.core.session(ARM), 1);
@@ -251,7 +253,7 @@ fn a_device_side_that_does_not_say_that_it_stopped_is_lost() {
 fn what_a_device_side_is_not_sure_of_is_not_hidden() {
     let (mut bench, id) = begin();
     bench.say(MIND, W::Act(act(id, GROW, &[])));
-    bench.core.halt();
+    bench.core.halt("host", "");
     bench.gather();
     let epoch = halted_stop(&stops(&mut bench));
     let stopped = Stopped {
@@ -344,11 +346,11 @@ fn many_devices_are_let_go_in_words_that_fit_each_with_its_own_epoch() {
 fn a_halt_that_the_disk_took_behind_a_later_one_does_not_hide_the_next() {
     let (mut bench, _) = begin();
     bench.writes = false;
-    bench.core.halt();
+    bench.core.halt("host", "");
     bench.gather();
     let (ticket, record) = bench.waiting.remove(0);
     bench.core.not_written(ticket, record);
-    bench.core.halt();
+    bench.core.halt("host", "");
     bench.gather();
     bench.write();
     bench.wait(1_200);
@@ -356,11 +358,19 @@ fn a_halt_that_the_disk_took_behind_a_later_one_does_not_hide_the_next() {
     assert!(bench.core.resume(2).is_some());
     bench.gather();
     bench.write();
-    let order = [Record::Halted(2), Record::Halted(1), Record::Resumed(2)];
-    assert!(bench.disk.ends_with(&order), "{:?}", bench.disk);
+    let halted = |record: &Record| match record {
+        Record::Halted { number, .. } => Some(*number),
+        _ => None,
+    };
+    let order: Vec<Option<u64>> = bench.disk.iter().map(halted).collect();
+    assert!(
+        order.ends_with(&[Some(2), Some(1), None]),
+        "{:?}",
+        bench.disk
+    );
     bench.restart();
     assert_eq!(bench.core.halted(), None);
-    bench.core.halt();
+    bench.core.halt("host", "");
     assert_eq!(bench.core.halted(), Some(3));
 }
 
@@ -514,4 +524,99 @@ fn stops_go_out_before_anything_is_written() {
     assert_eq!(out.iter().filter(|one| urgent(one)).count(), 5);
     assert_eq!(out.iter().filter(|one| writes(one)).count(), 4);
     assert!(out.iter().rposition(urgent) < out.iter().position(writes));
+}
+
+#[test]
+fn who_halted_and_why_is_of_the_newest_halt_also_after_a_restart() {
+    let (mut bench, _) = begin();
+    assert_eq!(bench.core.halted_by(), ("", ""));
+    bench.core.halt("host", "the task has ended");
+    bench.gather();
+    bench.core.opened(
+        OTHER,
+        Part {
+            may_halt: true,
+            ..part("button")
+        },
+    );
+    bench.say(OTHER, W::Hello(hello()));
+    let what = Some(stop::What::Halt(StopAll {
+        text: "it was pressed".into(),
+    }));
+    bench.say(OTHER, W::Stop(Stop { what, epoch: 0 }));
+    assert_eq!(bench.core.halted_by(), ("button", "it was pressed"));
+    assert_eq!(bench.core.last_halt(), 2);
+    bench.restart();
+    assert_eq!(bench.core.halted_by(), ("button", "it was pressed"));
+    assert!(bench.core.resume(2).is_some());
+    bench.gather();
+    bench.write();
+    bench.restart();
+    assert_eq!(bench.core.halted(), None);
+    assert_eq!(bench.core.halted_by(), ("button", "it was pressed"));
+    assert_eq!(bench.core.last_halt(), 2);
+}
+
+#[test]
+fn a_reason_is_cut_to_4_kib_between_two_characters() {
+    let (mut bench, _) = begin();
+    // Three bytes each, so that the 4,096th is inside one.
+    let long = "\u{d55c}".repeat(1_400);
+    bench.core.halt("host", &long);
+    assert_eq!(bench.core.halted_by().1, "\u{d55c}".repeat(1_365));
+}
+
+fn unconfirmed(bench: &mut Bench) -> Vec<ActionId> {
+    let (listed, more) = bench.core.unconfirmed();
+    assert!(!more);
+    listed.into_iter().map(|(id, _)| id).collect()
+}
+
+#[test]
+fn what_a_device_side_is_unsure_of_is_named_until_its_end_also_after_a_resume() {
+    let (mut bench, id) = begin();
+    bench.say(MIND, W::Act(act(id, GROW, &[])));
+    bench.heard(ARM);
+    bench.core.halt("host", "");
+    bench.gather();
+    let epoch = halted_stop(&stops(&mut bench)[..1]);
+    assert_eq!(unconfirmed(&mut bench), []);
+    let stopped = Stopped {
+        epoch,
+        unsure: vec![id.into()],
+        unsure_devices: Vec::new(),
+        more: false,
+    };
+    bench.say(ARM, W::Stopped(stopped));
+    assert_eq!(unconfirmed(&mut bench), [id]);
+    assert!(bench.core.resume(1).is_some());
+    bench.gather();
+    bench.write();
+    assert_eq!(unconfirmed(&mut bench), [id]);
+    bench.say(ARM, said(id, ended(Outcome::Stopped, Why::Stopped)));
+    assert_eq!(unconfirmed(&mut bench), []);
+}
+
+#[test]
+fn what_may_run_on_a_unit_that_is_not_there_is_named_while_halted() {
+    let (mut bench, id) = begin();
+    bench.say(MIND, W::Act(act(id, GROW, &[])));
+    bench.core.closed(ARM);
+    assert_eq!(unconfirmed(&mut bench), [], "the body is not halted");
+    bench.core.halt("host", "");
+    bench.gather();
+    assert_eq!(unconfirmed(&mut bench), [id]);
+    // And by a core that starts again halted, also when the unit is back before anybody asks, and it stays there
+    // when the halt is over.
+    let mark = bench.disk.iter().find_map(|record| match record {
+        Record::Unit { mark, .. } => Some(*mark),
+        _ => None,
+    });
+    bench.restart();
+    bench.join(ARM, "arm");
+    bench.say(ARM, register(mark.unwrap(), vec![device(7, "left")]));
+    assert!(bench.core.resume(1).is_some());
+    bench.gather();
+    bench.write();
+    assert_eq!(unconfirmed(&mut bench), [id]);
 }

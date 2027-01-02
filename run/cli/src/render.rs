@@ -3,10 +3,9 @@
 use std::fmt::Write as _;
 
 use adam_contract::body::v1beta1::event::Data;
-use adam_contract::body::v1beta1::{Event, HaltState, Status};
-use adam_contract::core::v1beta1::{BrainActivity, Outcome};
-use adam_contract::plugin::v1beta1::input;
-use adam_contract::text::v1beta1::Heard;
+use adam_contract::body::v1beta1::{Event, HaltState, Status, input};
+use adam_contract::core::v1beta1::Outcome;
+use adam_contract::text::v1beta2::Heard;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use prost::Message as _;
@@ -46,13 +45,6 @@ pub fn printable(text: &str) -> String {
 fn words(name: &str, prefix: &str) -> String {
     let name = name.strip_prefix(prefix).unwrap_or(name);
     name.to_lowercase().replace('_', " ")
-}
-
-fn activity(value: i32) -> String {
-    match BrainActivity::try_from(value) {
-        Ok(activity) => words(activity.as_str_name(), "BRAIN_ACTIVITY_"),
-        Err(_) => value.to_string(),
-    }
 }
 
 fn outcome(value: i32) -> String {
@@ -120,15 +112,6 @@ fn said(event: &Event) -> String {
                 data.repeat_key, content.r#type, content.device
             )
         }
-        Some(Data::ActionOutput(data)) => {
-            let piece = data.piece.clone().unwrap_or_default();
-            format!(
-                "output of {}: {} bytes of {}",
-                data.repeat_key,
-                piece.data.len(),
-                piece.stream
-            )
-        }
         Some(Data::ActionEnded(data)) => {
             let end = data.end.clone().unwrap_or_default();
             format!(
@@ -137,20 +120,6 @@ fn said(event: &Event) -> String {
                 outcome(end.outcome),
                 end.message
             )
-        }
-        Some(Data::ActionLearned(data)) => {
-            let answer = data.answer.clone().unwrap_or_default();
-            format!("more is known of {}", answer.repeat_key)
-        }
-        Some(Data::Brain(data)) => format!(
-            "{} is {} {}",
-            data.brain,
-            activity(data.activity),
-            data.message
-        ),
-        Some(Data::Plugin(data)) => {
-            let state = if data.running { "runs" } else { "ended" };
-            format!("plugin {} {state} {}", data.plugin, data.reason)
         }
         Some(Data::Unit(data)) => {
             let state = if data.registered {
@@ -222,16 +191,6 @@ pub fn status(name: &str, status: &Status) -> String {
     }
     if !status.launcher_answers {
         lines.push("the launcher does not answer".to_owned());
-    }
-    for brain in &status.brains {
-        if brain.activity != i32::from(BrainActivity::Unspecified) {
-            lines.push(format!(
-                "brain {}: {} {}",
-                brain.brain,
-                activity(brain.activity),
-                brain.message
-            ));
-        }
     }
     for plugin in &status.plugins {
         let state = if plugin.running {

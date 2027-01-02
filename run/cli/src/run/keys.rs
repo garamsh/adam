@@ -129,4 +129,20 @@ mod tests {
 
         assert!(names(&spec).contains("token"));
     }
+
+    #[test]
+    fn what_was_given_for_a_key_is_not_shown() {
+        let spec = Spec {
+            plugins: vec![Plugin {
+                key: "model".to_owned(),
+                ..Plugin::default()
+            }],
+            ..Spec::default()
+        };
+        // A value where a name, or the name of a file, belongs.
+        for given in ["sk-SECRET", "model=sk-SECRET", "sk-SECRET=", "sk-SECRET=x"] {
+            let why = read(&spec, &[given]).map(|_| ()).expect_err(given);
+            assert!(!why.to_string().contains("SECRET"), "{given}: {why}");
+        }
+    }
 }

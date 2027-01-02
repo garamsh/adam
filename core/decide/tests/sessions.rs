@@ -778,6 +778,10 @@ fn other_kinds_reach_only_who_gives_or_lacks_one() {
     bench.gather();
     assert_eq!(bench.core.session(ARM), 0);
     assert_ne!(bench.core.session(MIND), 0);
+    assert!(bench.out.contains(&Out::Lost {
+        link: ARM,
+        why: Lost::NewKinds
+    }));
     bench.join(ARM, "arm");
     bench.say(ARM, register(0, vec![device(7, "left")]));
     assert!(registered(&mut bench).taken);

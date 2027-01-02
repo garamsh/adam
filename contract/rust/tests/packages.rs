@@ -3,9 +3,8 @@
 use std::error::Error;
 
 use adam_contract::DESCRIPTORS;
-use adam_contract::body::v1beta1::{Connection, Grant, Grants, Plugin, Spec, plugin};
+use adam_contract::body::v1beta1::{Connection, Grant, Grants, Plugin, Reach, Spec, plugin};
 use adam_contract::kind::{Lasting, Package, PackageError};
-use adam_contract::plugin::v1beta1::Reach;
 use adam_contract::unknown::unknown_parts;
 use prost::Message;
 use prost_reflect::DescriptorPool;
@@ -356,10 +355,7 @@ fn an_unknown_value_of_an_enum_is_found() {
 
 #[test]
 fn the_package_of_the_test_kind_is_that_of_its_definition() {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../sdk/go/receive/testdata/arm.binpb"
-    );
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/protos/arm.binpb");
     let made = compile(&["acme/arm/v1alpha1/arm.proto"]).unwrap();
     if std::env::var_os("WRITE_ARM").is_some() {
         std::fs::write(path, &made).unwrap();

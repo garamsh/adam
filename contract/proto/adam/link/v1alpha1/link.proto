@@ -768,6 +768,9 @@ message Ready {
   // also none that left no record. Who does not remember its last number goes on from here. After a start of the
   // core it leaves a gap.
   uint64 next_action = 2;
+  // What this part uses and no part has registered as yet, as the spec names it: the part's own word where the
+  // spec joins one, else the name of the part. None: there is nothing to wait for.
+  repeated string unregistered = 3;
 }
 
 // Brain: write this to my state, with what it makes superfluous, in one write.
@@ -810,11 +813,11 @@ enum KeepWhy {
   KEEP_WHY_OPEN_KEY = 3;
 }
 
-// Brain: what it is doing, for the host, in the form of the body contract. The core looks only at `busy`.
+// Brain: what it is doing. The core looks only at `busy`.
 message Doing {
   // It works on a task. Until the first Doing of a session the core takes it that it does.
   bool busy = 1;
-  // What is shown of it.
+  // What is shown of it. Empty: the body contract has no form for it in this release.
   bytes activity = 2;
 }
 

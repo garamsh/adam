@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use adam_sdk::tunnel::Tunnel;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
@@ -33,10 +34,14 @@ pub struct Endpoint {
     pub token_file: Option<PathBuf>,
     /// PEM of the authority that signed the node API's certificate, in place of the system's.
     pub ca_pem: Option<Vec<u8>>,
-    /// The Unix socket of the box's gateway, where the box has one. Every call then goes to it, as
-    /// an `http` address in absolute form, and the gateway carries it on over TLS: `url` must be
-    /// `https`, and `ca_pem` is not looked at.
+    /// The Unix socket of the box's gateway, where the box has one. Every call then goes through
+    /// it, and `url` must be `https`.
     pub gateway: Option<PathBuf>,
+    /// Whether `token` is the placeholder of a secret of the box that is for the node's host. A
+    /// call then goes to the gateway as an `http` address in absolute form, the gateway carries it
+    /// on over TLS, and `ca_pem` is not looked at. Else the gateway only carries the bytes, and
+    /// the TLS is the connection's own.
+    pub gateway_puts_token: bool,
 }
 
 /// Why a call gave no result.
@@ -276,6 +281,8 @@ pub struct NodeApi {
     token: String,
     token_file: Option<PathBuf>,
     gateway: Option<PathBuf>,
+    /// The socket that `client` uses, where the connection speaks TLS through the gateway.
+    _tunnel: Option<Arc<Tunnel>>,
     short: Arc<Semaphore>,
     urgent: Arc<Semaphore>,
 }
@@ -284,17 +291,30 @@ impl NodeApi {
     /// Makes no call.
     pub fn new(endpoint: &Endpoint) -> Result<Self, ApiError> {
         let mut base = Url::parse(&endpoint.url).map_err(|e| ApiError::Broken(e.to_string()))?;
-        if endpoint.gateway.is_some() {
+        let mut gateway = None;
+        let mut tunnel = None;
+        if let Some(socket) = &endpoint.gateway {
             if base.scheme() != "https" {
                 return Err(ApiError::Broken(
                     "a URL that is not https behind a gateway".into(),
                 ));
             }
-            // The gateway speaks TLS to the node. The port stays, also where it was the default.
             let port = base.port_or_known_default();
-            base.set_scheme("http")
-                .and_then(|()| base.set_port(port))
-                .map_err(|()| ApiError::Broken("a URL the gateway cannot be given".into()))?;
+            if endpoint.gateway_puts_token {
+                // The gateway speaks TLS to the node. The port stays, also where it was the
+                // default.
+                base.set_scheme("http")
+                    .and_then(|()| base.set_port(port))
+                    .map_err(|()| ApiError::Broken("a URL the gateway cannot be given".into()))?;
+                gateway = Some(socket.clone());
+            } else {
+                let host = base.host_str().unwrap_or_default();
+                let authority = format!("{host}:{}", port.unwrap_or(443));
+                let opened = Tunnel::open(socket.clone(), authority).map_err(|error| {
+                    ApiError::Broken(format!("no way through the gateway: {error}"))
+                })?;
+                tunnel = Some(opened);
+            }
         }
         base.path_segments_mut()
             .map_err(|()| ApiError::Broken("a URL that takes no path".into()))?
@@ -314,12 +334,16 @@ impl NodeApi {
         if let Some(pem) = &endpoint.ca_pem {
             client = client.tls_certs_only([reqwest::Certificate::from_pem(pem)?]);
         }
+        if let Some(tunnel) = &tunnel {
+            client = client.unix_socket(tunnel.path());
+        }
         Ok(Self {
             client: client.build()?,
             base,
             token: endpoint.token.clone(),
             token_file: endpoint.token_file.clone(),
-            gateway: endpoint.gateway.clone(),
+            gateway,
+            _tunnel: tunnel.map(Arc::new),
             short: Arc::new(Semaphore::new(SHORT_EXECS)),
             urgent: Arc::new(Semaphore::new(URGENT_EXECS)),
         })
