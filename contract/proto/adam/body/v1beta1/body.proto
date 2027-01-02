@@ -379,7 +379,7 @@ message BrainState {
   adam.text.v1beta1.Cause cause = 4;
 }
 
-// The use of one model call.
+// The use of one model call. A body that speaks the Link contract to its parts does not give it yet.
 message ModelUsed {
   // The brain.
   string brain = 1;

@@ -1908,7 +1908,7 @@ func (x *BrainState) GetCause() v1beta11.Cause {
 	return v1beta11.Cause(0)
 }
 
-// The use of one model call.
+// The use of one model call. A body that speaks the Link contract to its parts does not give it yet.
 type ModelUsed struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The brain.

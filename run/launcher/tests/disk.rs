@@ -4,7 +4,7 @@ use std::io::Read as _;
 use std::os::unix::fs::PermissionsExt as _;
 
 use adam_launcher::{
-    Layout, Machine, MachineError, ProgramError, Programs, agent_folder, own_mark,
+    Commands, Layout, Machine, MachineError, ProgramError, Programs, agent_folder, own_mark,
 };
 use sha2::{Digest as _, Sha256};
 
@@ -102,4 +102,26 @@ fn only_the_program_of_the_digest_is_given_and_a_changed_copy_is_made_again() {
     assert!(copy.exists());
     store.drop_all_but(&[]).expect("dropped");
     assert!(!copy.exists());
+}
+
+#[test]
+fn the_memory_mark_is_kept_with_the_records_of_boxes_and_lost_with_them() {
+    let body = tempfile::tempdir().expect("a folder");
+    let at = Layout::of(body.path());
+    std::fs::create_dir_all(at.boxes()).expect("the folder");
+    let commands = Commands::of(at.clone());
+
+    assert_eq!(commands.memory_mark().expect("none"), 0);
+    commands.keep_mark(7).expect("kept");
+    commands.keep_mark(u64::MAX).expect("another");
+    assert_eq!(
+        Commands::of(at.clone()).memory_mark().expect("it"),
+        u64::MAX
+    );
+    // It is the record of no box.
+    assert!(commands.all().expect("the boxes").0.is_empty());
+
+    std::fs::remove_dir_all(at.boxes()).expect("removed");
+    std::fs::create_dir_all(at.boxes()).expect("made again");
+    assert_eq!(commands.memory_mark().expect("none"), 0);
 }
