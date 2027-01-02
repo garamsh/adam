@@ -157,6 +157,7 @@ fn parts_are_started_over_the_launcher_and_ended_with_it() {
         plugins: vec![Plugin {
             name: "llm".to_owned(),
             key: "model".to_owned(),
+            remembers: true,
             program: Some(Program::default()),
             ..Plugin::default()
         }],
@@ -323,6 +324,7 @@ fn plugin(name: &str, key: &str) -> Plugin {
     Plugin {
         name: name.to_owned(),
         key: key.to_owned(),
+        remembers: !key.is_empty(),
         program: Some(Program::default()),
         ..Plugin::default()
     }

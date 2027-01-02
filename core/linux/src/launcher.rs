@@ -465,8 +465,7 @@ fn decided(part: &Part) -> adam_core_decide::Part {
         lost_after_ms: LOST_AFTER_MS,
         away_after_ms: part.away_after_ms,
         shares_memory: false,
-        // A brain is what names a key.
-        remembers: !part.key.is_empty(),
+        remembers: part.remembers,
         asks_to_register: true,
         may_halt: part.may_halt,
         unguarded: Vec::new(),

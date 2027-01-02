@@ -8,6 +8,7 @@ fn plugin(name: &str, key: &str, uses: &[(&str, &str)]) -> Plugin {
     Plugin {
         name: name.to_owned(),
         key: key.to_owned(),
+        remembers: !key.is_empty(),
         uses: uses
             .iter()
             .map(|(word, part)| ((*word).to_owned(), (*part).to_owned()))
@@ -86,7 +87,7 @@ fn an_old_form_is_refused_with_what_to_write() {
         "{why}"
     );
     assert!(
-        why.contains("plugins[0].brain is the old form: write `key` and `settings`"),
+        why.contains("plugins[0].brain is the old form: write `remembers`, `key` and `settings`"),
         "{why}"
     );
 }
@@ -116,4 +117,21 @@ fn a_field_that_is_not_known_is_refused() {
     bytes.extend([0x98, 0x06, 0x01]);
     let why = read(&bytes).err().unwrap();
     assert!(why.contains("#99 is not known"), "{why}");
+}
+
+/// A brain is known by what the spec says of it, not by a key: one with a model of its own names none.
+#[test]
+fn the_host_talks_with_the_part_that_remembers_and_not_with_the_one_with_a_key() {
+    let keyless = Plugin {
+        remembers: true,
+        ..plugin("llm", "", &[])
+    };
+    let keyed = Plugin {
+        remembers: false,
+        ..plugin("painter", "images", &[])
+    };
+    let mut told = spec(vec![keyed, keyless]);
+    told.host = None;
+    let body = read(&told.encode_to_vec()).unwrap();
+    assert_eq!(body.talks.as_deref(), Some("llm"));
 }

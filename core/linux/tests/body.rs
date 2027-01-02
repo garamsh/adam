@@ -144,6 +144,7 @@ fn spec(plugins: &[(&str, &str)], replaces: u64) -> ConfigureRequest {
         .map(|(name, key)| Plugin {
             name: (*name).to_owned(),
             key: (*key).to_owned(),
+            remembers: !key.is_empty(),
             ..Plugin::default()
         })
         .collect();

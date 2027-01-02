@@ -92,6 +92,8 @@ message Plugin {
   repeated string trusted = 12;
   // The new core: as Connection.away_limit_ms.
   uint64 away_limit_ms = 13;
+  // The new core: it remembers, as a brain does. The core keeps its state and what it has to take in.
+  bool remembers = 14;
 }
 
 // What a spec says of a brain.

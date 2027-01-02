@@ -305,7 +305,9 @@ type Plugin struct {
 	// devices, as `<unit>.<device>`, with what their actions give. All else is untrusted.
 	Trusted []string `protobuf:"bytes,12,rep,name=trusted,proto3" json:"trusted,omitempty"`
 	// The new core: as Connection.away_limit_ms.
-	AwayLimitMs   uint64 `protobuf:"varint,13,opt,name=away_limit_ms,json=awayLimitMs,proto3" json:"away_limit_ms,omitempty"`
+	AwayLimitMs uint64 `protobuf:"varint,13,opt,name=away_limit_ms,json=awayLimitMs,proto3" json:"away_limit_ms,omitempty"`
+	// The new core: it remembers, as a brain does. The core keeps its state and what it has to take in.
+	Remembers     bool `protobuf:"varint,14,opt,name=remembers,proto3" json:"remembers,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -442,6 +444,13 @@ func (x *Plugin) GetAwayLimitMs() uint64 {
 		return x.AwayLimitMs
 	}
 	return 0
+}
+
+func (x *Plugin) GetRemembers() bool {
+	if x != nil {
+		return x.Remembers
+	}
+	return false
 }
 
 type isPlugin_Role interface {
@@ -917,7 +926,7 @@ const file_adam_body_v1beta1_spec_proto_rawDesc = "" +
 	"\x0ftrusted_sources\x18\x02 \x03(\tR\x0etrustedSources\"0\n" +
 	"\x04Seat\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
-	"\x05brain\x18\x02 \x01(\tR\x05brain\"\xdb\x04\n" +
+	"\x05brain\x18\x02 \x01(\tR\x05brain\"\xf9\x04\n" +
 	"\x06Plugin\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x124\n" +
 	"\aprogram\x18\x02 \x01(\v2\x1a.adam.core.v1beta1.ProgramR\aprogram\x12\x14\n" +
@@ -934,7 +943,8 @@ const file_adam_body_v1beta1_spec_proto_rawDesc = "" +
 	" \x03(\v2#.adam.body.v1beta1.Plugin.UsesEntryR\x04uses\x12\x10\n" +
 	"\x03key\x18\v \x01(\tR\x03key\x12\x18\n" +
 	"\atrusted\x18\f \x03(\tR\atrusted\x12\"\n" +
-	"\raway_limit_ms\x18\r \x01(\x04R\vawayLimitMs\x1a7\n" +
+	"\raway_limit_ms\x18\r \x01(\x04R\vawayLimitMs\x12\x1c\n" +
+	"\tremembers\x18\x0e \x01(\bR\tremembers\x1a7\n" +
 	"\tUsesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x06\n" +
