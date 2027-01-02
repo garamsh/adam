@@ -71,6 +71,9 @@ pub struct Part {
     pub trusted: Vec<String>,
     /// How long a unit of it may be away before nobody can tell what became of its actions.
     pub away_after_ms: u32,
+    /// [`Body::internet_limited`], which each part is told at its start. It is here too so that a part that runs is
+    /// started anew when it changes.
+    pub internet_limited: bool,
 }
 
 /// Whose devices a part uses.
@@ -114,7 +117,10 @@ pub fn read(bytes: &[u8]) -> Result<Body, String> {
         .plugins
         .into_iter()
         .enumerate()
-        .map(|(at, plugin)| part(at, plugin, joined, &names, &mut wrong))
+        .map(|(at, plugin)| Part {
+            internet_limited: spec.internet_limited,
+            ..part(at, plugin, joined, &names, &mut wrong)
+        })
         .collect();
     let trusted_sources = spec.host.map(|host| host.trusted_sources);
     let trusted_sources = trusted_sources.unwrap_or_default();
@@ -306,6 +312,8 @@ fn part(
         uses: if joined { Uses::Of(uses) } else { Uses::All },
         trusted: plugin.trusted,
         away_after_ms: away,
+        // Said for the whole body, not for one plugin.
+        internet_limited: false,
     }
 }
 

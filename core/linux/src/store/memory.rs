@@ -28,6 +28,15 @@ pub(super) fn memory(tx: &Transaction<'_>, kept: &Memory) -> Result<(), StoreErr
     for (key, number) in &kept.keys {
         add_key(tx, &kept.part, *number, key)?;
     }
+    // A memory that the disk refused is given again as it was, and an input can be on the disk by then. Its number
+    // is not given again.
+    tx.execute(
+        "UPDATE memory SET last_input = max(last_input,
+            coalesce((SELECT max(number) FROM input WHERE part = ?1), 0),
+            coalesce((SELECT max(number) FROM key WHERE part = ?1), 0))
+        WHERE part = ?1",
+        [&kept.part],
+    )?;
     Ok(())
 }
 

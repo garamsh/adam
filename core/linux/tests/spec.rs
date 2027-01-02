@@ -35,8 +35,13 @@ fn refused(spec: &Spec) -> String {
 fn an_internet_that_is_shut_is_not_dropped() {
     let mut spec = spec(vec![plugin("llm", "model", &[])]);
     assert!(!read(&spec.encode_to_vec()).unwrap().internet_limited);
+    let open = read(&spec.encode_to_vec()).unwrap().parts;
     spec.internet_limited = true;
-    assert!(read(&spec.encode_to_vec()).unwrap().internet_limited);
+    let shut = read(&spec.encode_to_vec()).unwrap();
+    assert!(shut.internet_limited);
+    assert!(shut.parts[0].internet_limited);
+    // A part that runs is kept only while its spec says the same of it.
+    assert_ne!(open, shut.parts);
 }
 
 #[test]
