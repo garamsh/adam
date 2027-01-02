@@ -16,17 +16,18 @@ This is the accepted design of Adam. [Order](order.md#what-v010-builds) says whi
 | A browser of its own | connection; `monitor`, `pointer`, `keyboard`, `elements`, and page actions in a kind of its own | no | no |
 | A person's own PC | connection; the same kinds, person first, not contained, so every command is lasting; no approval unless [turned on](core.md#lasting-actions); a brain that holds a model API's key [cannot run on that PC](boxes.md#the-key-of-a-model-api) | no | no |
 | Another VM or cloud sandbox | connection; `command`, `files` | no | no |
-| Robot arm | connection, or a program outside every box that [attaches it as a host does](body-contract.md#attaching-a-device); the maker's kind: joints with units and ranges, chunks of timed targets, watchdog; movement is lasting; no approval unless [turned on](core.md#lasting-actions) | no | no, a new kind |
-| Humanoid | one unit with several devices, and one connection with a unit of its own for each part that another brain holds, since a [route](core.md#routes-and-checkers) leads from a connection; balance inside its own program | no | no, new kinds; a rate above what two process hops allow stays in the robot |
-| Control model | brain: numbers in, chunks out, no text | no | no |
+| Robot arm | as [moving.md](moving.md) says: a part that holds the arm and controls it; the maker's kind; no approval unless [turned on](core.md#lasting-actions) | no | no, a new kind |
+| Humanoid | the same, with a device for what moves together; balance inside its own program | no | no, new kinds |
+| Control model | a part that [uses a sense and gives or uses a hand](link.md#what-a-part-says-of-itself); numbers in, steps out, no text | no | no |
 | LLM behind an API | brain; text in and out, [its API's key](boxes.md#the-key-of-a-model-api) in its own process | no | no |
 | Realtime voice model | brain, with its API's key as above; the person's microphone and speaker [attached by the host](body-contract.md#attaching-a-device); cut-off with how much was played | no | no |
 | A brain that grows and learns while it runs | brain: a state in records and snapshots of at most 256 MiB each, devices that come and go in the list, of the kinds that it named at its start | no | no |
-| Several brains, fast and slow | [seats](plugins.md#seats) that the spec gives to one brain or to several; one holds a device, others `propose`; a hand over; a cut-off names [one output](core.md#an-output-that-flows) | no | no |
+| Several brains, fast and slow | [what each uses](link.md#what-a-part-says-of-itself), joined by the spec; one holds a device, others read it or ask a device of the holder's; a hand over; a cut-off names [one output](core.md#an-output-that-flows) | no | no |
+| A chip without an operating system | [the piece for a chip](sizes.md) behind a serial line or USB | no | no |
 | A person's camera, pictures | [as devices.md says](devices.md#sight) | no | no, a new kind |
 | Outside training system | a brain or a connection as plugin. A host on the Body contract gives texts and reads the events, but sees no stream of a device and sends no action | no | no; it runs at the devices' own speed |
 
-These rows are what the design intends. The next table says which of them were tried.
+These rows are what the design intends with [the Link contract](link.md). The next table says which of them were tried with the contracts of v0.1.0.
 
 #### What was tried, and what is not carried yet
 
@@ -54,9 +55,9 @@ What this shape does badly: a brain must know a kind to use it. A brain made for
 
 ### When the contracts settle
 
-- The Body and Plugin contracts settle after three things have attached to them: an LLM (question and answer), a realtime voice API (a constant flow in both directions, and cut-off) and a simulated robot arm (timed targets, and a safe state when the link is lost). [Order](order.md#the-trial-before-the-contracts-settle) says how they are tried.
+- A contract between the core and its parts settles after three things have attached to them: an LLM (question and answer), a realtime voice API (a constant flow in both directions, and cut-off) and a simulated robot arm (timed targets, and a safe state when the link is lost). [Order](order.md#the-trial-before-the-contracts-settle) says how they are tried.
 - The test is whether all three attach with no change to the core. Where one needs a change, the contract is corrected then, and the three are run again.
-- Until they pass, both contracts and the kinds the three use may change in any way, and none of them takes a beta name.
+- Until they pass, the contract and the kinds the three use may change in any way, and none of them takes a beta name. The Body and Plugin contracts of v0.1.0 have passed. `adam.link` has not been tried.
 - The event structure stays as it is.
 - The fake sound devices of the trial do not count as one of the [two devices for each kind](#two-devices-for-each-kind).
 
@@ -65,7 +66,7 @@ What this shape does badly: a brain must know a kind to use it. A brain made for
 - They are protobuf, with a breaking-change check in CI that blocks a break in beta and `v1` names, and for alpha names runs and reports without blocking.
 - A name carries its stage ([ADR 0014](adr/0014-a-contracts-name-carries-its-stage-and-the-target-called-v1-0-0-is-adam-v0-1-0.md)). A new contract, capability or kind begins as `v1alpha1`, becomes `v1beta1` in the target release (Adam v0.1.0, MICA v0.5.0; a part that Adam v0.1.0 does not build, in the release that builds it) and `v1` in 1.0.0. MICA's session is `session/v1alpha1` while it is built and `session/v1beta1` in MICA v0.5.0. The packages of the Driver, Computer, Body and Plugin contracts and the common kinds are named the same way.
 - **The names of v0.1.0** ([ADR 0029](adr/0029-which-names-are-betas-in-v0-1-0-and-what-in-them-is-not-promised.md)). `v1beta1` are the packages `body`, `plugin`, `core`, `kind` and `launcher`, and the kinds `text`, `command` and `files`. `v1alpha1` are the kinds `tools`, `speaker`, `microphone`, `monitor`, `pointer` and `keyboard`, and the packages `checker` and `pool`, which are the parts of the Plugin contract that are not promised yet.
-- **The betas of v0.1.0 hold within v0.1 alone** ([ADR 0030](adr/0030-the-betas-of-v0-1-0-hold-within-v0-1-alone-since-the-next-version-designs-the-contracts-anew.md)). v0.1.0 and its patch releases break nothing in them. The next version designs the contracts anew, for small boards and chips too, and may drop a name of v0.1.0 with none beside it. A caller pins the exact release. The old name beside a new one, as the table below says of a beta, is promised from the new contracts on.
+- **The betas of v0.1.0 hold within v0.1 alone** ([ADR 0030](adr/0030-the-betas-of-v0-1-0-hold-within-v0-1-alone-since-the-next-version-designs-the-contracts-anew.md)). v0.1.0 and its patch releases break nothing in them. The next version replaces `adam.plugin`, and what serves it in `adam.core` and `adam.kind`, by [`adam.link.v1alpha1` and `adam.kind.v1beta2`](link.md), for small boards and chips too. It may drop the old names with none beside them. The Body contract keeps its messages. A caller pins the exact release. The old name beside a new one, as the table below says of a beta, is promised from the new contracts on.
 - **A field of a beta that holds a message of an alpha package is as little promised as that message.** The breaking-change check lets such a field change its type and nothing else. What is not promised and has no package of its own says so where it is defined.
 - An unknown field is ignored in an observation and refused in an action, by checkers and receivers alike.
 - A kind of device has a major and a minor version; a registration states the exact one, and a route whose checker does not know it refuses.
@@ -116,6 +117,7 @@ The rule of two production implementations before a stable v1 ([interfaces.md](.
 - [ADR 0006](adr/0006-devices-register-by-kind-a-connection-translates-and-numbers-live-for-one-run.md) and [ADR 0011](adr/0011-a-device-kind-is-a-package-with-a-suite-proven-on-two-devices.md): connections and kinds.
 - [ADR 0014](adr/0014-a-contracts-name-carries-its-stage-and-the-target-called-v1-0-0-is-adam-v0-1-0.md): the stages in names and what each promises.
 - [ADR 0016](adr/0016-the-contracts-settle-only-after-an-llm-a-realtime-voice-api-and-a-simulated-arm-attach.md): what attaches before the contracts settle.
+- [ADR 0032](adr/0032-one-contract-of-words-goes-over-every-way-and-replaces-the-plugin-contract.md): the contract that comes next.
 - [ADR 0030](adr/0030-the-betas-of-v0-1-0-hold-within-v0-1-alone-since-the-next-version-designs-the-contracts-anew.md): why the betas of v0.1.0 hold within v0.1 alone.
 - [ADR 0029](adr/0029-which-names-are-betas-in-v0-1-0-and-what-in-them-is-not-promised.md): which names are betas in v0.1.0, and why checkers and pools are alphas beside them.
 - [ADR 0010](adr/0010-adam-trains-nothing-and-v1-covers-a-pc-agent.md): what is left for later without a contract change.

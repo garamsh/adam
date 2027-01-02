@@ -31,7 +31,7 @@ v0.1.0 is the first version. It runs one of our cluster bots on Adam, by command
 
 | Part | In v0.1.0 | Later |
 |---|---|---|
-| Core | devices and their numbers, holding, [seats](plugins.md#seats) and their hand over by the spec, routes without a checker, queues by delivery class, epochs, halt and cancel, the journal, the asking for open actions with a unit's identity, supervision of plugins | checkers, `ask` and approvals, `held` and `after`, `propose` and the `hand over` by the holder, the taint mark on actions |
+| Core | devices and their numbers, holding, [seats](plugins.md#seats) and their hand over by the spec, routes without a checker, queues by delivery class, epochs, halt and cancel, the journal, the asking for open actions with a unit's identity, supervision of plugins | checkers, `ask` and approvals, `held` and `after`, the taint mark on actions |
 | Kinds | `text`, `command`, `files`, `tools`; `speaker`, `microphone` and the arm's own kind for the [trial](#the-trial-before-the-contracts-settle) only | `monitor`, `pointer`, `keyboard`, `elements`, `memory`, `touch` |
 | Connections | PC sandbox, MICA computer (`command` and `files`), [tool servers](brain.md#tool-servers) | screen and sound of a MICA computer, browser |
 | Brains | the [LLM brain](brain.md); the [voice brain](voice.md), tried with fake sound only; a scripted brain for the trial only | Claude Code and Codex, the voice brain on real sound |

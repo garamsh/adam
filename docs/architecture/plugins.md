@@ -2,7 +2,7 @@
 
 Governs what a plugin is: manifest, roles, the launcher, brains, memory and the languages they are written in.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. Of what is described here are built the command line's part, the plugin's side of the two sockets with the receiver's check, in `sdk/rust` and `sdk/go`, the core's side of starting, watching and halting a plugin, in `core`, the [launcher](#launcher) for a PC with Linux, with the body's sluice, and the [launcher and the wrapper of a cluster](#the-launcher-in-a-cluster).
+This is how the parts of v0.1.0 work. [The Link contract](link.md) replaces the roles and the seats described here, and [sizes.md](sizes.md) says how parts run where they are no processes. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. Of what is described here are built the command line's part, the plugin's side of the two sockets with the receiver's check, in `sdk/rust` and `sdk/go`, the core's side of starting, watching and halting a plugin, in `core`, the [launcher](#launcher) for a PC with Linux, with the body's sluice, and the [launcher and the wrapper of a cluster](#the-launcher-in-a-cluster).
 
 ## Current decisions
 
@@ -164,7 +164,7 @@ The body has one folder on its machine, and [no box holds it](#the-bodys-folder)
 
 ### Brains
 
-- Exactly one brain holds each device at a time. Others watch, and send `propose` to the holder. The holder may `hand over`, only to a brain that is on that route, and the host above the body [by the spec](#seats). A hand over ends the approvals that name the old holder.
+- Exactly one brain holds each device at a time. The host above the body may give a device to another [by the spec](#seats). Reading a device that another brain holds, and asking that brain for something, come with [the Link contract](link.md#who-holds-a-device).
 - An action that the kind marks as needing no hold, such as `recall` or reading a file, a watching brain may send too.
 - A brain that calls a model API holds [that API's key](boxes.md#the-key-of-a-model-api), and so has no tool of its own that runs commands or reads files.
 - Give a brain's door model hosts only. Any other host in it is a hand that no checker sees.
@@ -227,7 +227,7 @@ MICA's languages are in [its document](https://github.com/garamsh/mica/blob/dev/
 
 - [ADR 0001](adr/0001-one-body-is-one-process-with-a-core-in-rust.md): languages.
 - [ADR 0002](adr/0002-a-plugin-is-a-process-speaking-protobuf-over-a-unix-socket.md): process and transport.
-- [ADR 0003](adr/0003-one-brain-holds-a-device.md): holding, `propose`, `hand over`, rights and limits.
+- [ADR 0003](adr/0003-one-brain-holds-a-device.md): holding, rights and limits.
 - [ADR 0023](adr/0023-a-route-leads-to-a-seat-and-the-spec-hands-it-to-another-brain.md): seats, and how the spec hands them over.
 - [ADR 0005](adr/0005-a-checker-stands-on-a-route-and-no-check-is-required-of-every-action.md): checkers.
 - The launcher confines each plugin because, trusted only for being started by the body, one plugin could read another's state or use its model route.
