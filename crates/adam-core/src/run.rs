@@ -45,7 +45,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::devices::{self, Registry};
 use crate::host;
-use crate::journal::{Effects, Journal, JournalError, Options};
+use crate::journal::{Effects, Journal, JournalError, KEYS_KEPT, Options};
 use crate::key::RepeatKey;
 use crate::pools::Pools;
 use crate::queue::Class;
@@ -202,12 +202,17 @@ struct Core {
     stopping: bool,
 }
 
-/// Runs the core of the body in `dir` until `stop` ends, and ends its plugins then.
+/// Runs the core of the body in `dir` until `stop` ends, and ends its plugins then. The key of a host's
+/// call stands for it for `keep_for`, 7 days when that is `None`.
 ///
 /// # Errors
 ///
 /// When the folder, the journal or the spec cannot be used.
-pub async fn run(dir: &Path, stop: impl Future<Output = ()>) -> Result<(), RunError> {
+pub async fn run(
+    dir: &Path,
+    keep_for: Option<Duration>,
+    stop: impl Future<Output = ()>,
+) -> Result<(), RunError> {
     let folder = dir.join("core");
     // Not the body's folder too: a mistyped `--dir` would be a new body.
     match DirBuilder::new().mode(0o700).create(&folder) {
@@ -220,6 +225,7 @@ pub async fn run(dir: &Path, stop: impl Future<Output = ()>) -> Result<(), RunEr
     let options = Options {
         #[cfg(feature = "stop-points")]
         stops: Some(Box::new(crate::stop::StopFile::new(dir))),
+        keys_kept: keep_for.unwrap_or(KEYS_KEPT),
         ..Options::default()
     };
     let journal = Journal::open(&folder, options)?;

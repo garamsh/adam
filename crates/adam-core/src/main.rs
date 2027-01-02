@@ -5,30 +5,42 @@ use std::io::{self, Read};
 use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use rustix::fs::FileType;
 use rustix::io::FdFlags;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::oneshot;
 
-const USAGE: &str = "usage: adam-core --dir <body folder> [--parent-fd <number>]";
+const USAGE: &str =
+    "usage: adam-core --dir <body folder> [--parent-fd <number>] [--keep-for <seconds>]";
 
 struct Arguments {
     dir: PathBuf,
     parent: Option<RawFd>,
+    keep_for: Option<Duration>,
 }
 
 fn arguments(mut given: impl Iterator<Item = String>) -> Option<Arguments> {
     let mut dir = None;
     let mut parent = None;
+    let mut keep_for = None;
     while let Some(flag) = given.next() {
         match flag.as_str() {
             "--dir" => dir = Some(PathBuf::from(given.next()?)),
             "--parent-fd" => parent = Some(given.next()?.parse().ok().filter(|fd| *fd > 2)?),
+            "--keep-for" => {
+                let seconds = given.next()?.parse().ok().filter(|seconds| *seconds > 0)?;
+                keep_for = Some(Duration::from_secs(seconds));
+            }
             _ => return None,
         }
     }
-    Some(Arguments { dir: dir?, parent })
+    Some(Arguments {
+        dir: dir?,
+        parent,
+        keep_for,
+    })
 }
 
 /// Takes the reading end of the pipe the parent holds. No program the core starts inherits it.
@@ -90,7 +102,7 @@ fn serve(arguments: Arguments) -> Result<(), Box<dyn std::error::Error>> {
         .build()?;
     runtime.block_on(async {
         let stop = asked_to_stop(parent)?;
-        adam_core::run::run(&arguments.dir, stop).await?;
+        adam_core::run::run(&arguments.dir, arguments.keep_for, stop).await?;
         Ok(())
     })
 }

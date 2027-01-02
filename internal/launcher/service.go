@@ -130,6 +130,9 @@ func NewService(ctx context.Context, config Config) (Service, error) {
 	if config.MaxOutput == 0 {
 		config.MaxOutput = DefaultMaxOutput
 	}
+	if config.KeptFor == 0 {
+		config.KeptFor = DefaultKeptFor
+	}
 	programs, unknown := ownPrograms(config)
 	l := &service{
 		programs: programs, unknown: unknown, body: body,
@@ -137,7 +140,7 @@ func NewService(ctx context.Context, config Config) (Service, error) {
 		stop: make(chan struct{}), doors: map[string]Door{}, plugins: map[string]*plugin{},
 	}
 	for _, folder := range []string{
-		l.at.launcher(), l.at.agent(), l.at.home(), l.at.outputs(), l.at.boxes(), l.at.plugins(), l.at.programs(), l.at.door(), l.at.logs(),
+		l.at.launcher(), l.at.agent(), l.at.home(), l.at.outputs(), l.at.boxes(), l.at.forgotten(), l.at.plugins(), l.at.programs(), l.at.door(), l.at.logs(),
 	} {
 		if err := os.MkdirAll(folder, 0o700); err != nil {
 			return nil, err
@@ -186,7 +189,8 @@ func takeLock(ctx context.Context, lock *os.File) error {
 
 // look does what is done from time to time.
 func (l *service) look() {
-	often, seldom := time.NewTicker(lookEvery), time.NewTicker(time.Hour)
+	// A short time for which things are kept is looked after as often as it takes to keep to it.
+	often, seldom := time.NewTicker(lookEvery), time.NewTicker(max(min(time.Hour, l.keptFor()/10), time.Second))
 	defer often.Stop()
 	defer seldom.Stop()
 	for {

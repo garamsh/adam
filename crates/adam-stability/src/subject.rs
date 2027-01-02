@@ -31,6 +31,23 @@ pub enum Setup {
     Linked(Duration),
     /// A tool server too, to which the fake model leaves the commands of the script.
     ToolServer,
+    /// What is kept of finished commands and of calls stays for `rows::kept_for` alone.
+    ShortKeep,
+}
+
+/// What a body takes at one moment.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Usage {
+    /// The resident memory of the processes in KiB.
+    pub memory: u64,
+    /// The open files of the processes.
+    pub files: u64,
+    /// The bytes that the body's folder takes on the disk.
+    pub disk: u64,
+    /// Of those, what the launcher keeps of commands.
+    pub commands: u64,
+    /// Of those, the core's journal, with what it keeps of calls.
+    pub journal: u64,
 }
 
 /// A stop point, and the name of the program that is to stop there.
@@ -210,8 +227,8 @@ pub trait Subject {
     async fn restart(&mut self) -> Result<(), Error>;
     /// Stops the body in order.
     fn end(&mut self) -> Result<(), Error>;
-    /// The memory in KiB and the open files of the processes, and the bytes of the body's folder.
-    fn usage(&mut self, processes: &[Process]) -> Result<(u64, u64, u64), Error>;
+    /// What the processes and the body's folder take now.
+    fn usage(&mut self, processes: &[Process]) -> Result<Usage, Error>;
 
     fn arm(&mut self, name: &str, point: &str) -> Result<(), Error>;
     fn disarm(&mut self, name: &str) -> Result<(), Error>;

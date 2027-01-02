@@ -40,9 +40,10 @@ The conformance suite kills the brain, the core and the plugin program in turn.
 
 ### What has to pass
 
-These tests block the release of v0.1.0 and the move of the cluster bots ([order](order.md#what-blocks-a-release)). All but the last use a fake model, so a failure is Adam's and not the model's.
+These tests block the move of the cluster bots, and all but the last the release of v0.1.0 ([order](order.md#what-blocks-a-release)). All but the last use a fake model, so a failure is Adam's and not the model's.
 
 - **When.** On one PC, with the PC sandbox, at the end of [step 2](order.md#the-steps). The rows with a cut link run the real MICA connection against the fake node API of `crates/adam-mica/`. The parts that need the tool server connection come at the start of step 3, before the first bot is tried. That bot is the last row.
+- **The real bot.** Before v0.1.0 one bot on Kubernetes (k3s) works on Adam by commands and files, and the setting takes it back ([step 3](order.md#the-steps)). Its 7 days go on after the release, and what they find is mended in v0.1.1. No other bot moves before the row passes.
 - **The script** takes 50 inputs, runs commands that each add one line with a number of its own to a file, and edits files. One command in ten outlasts the time `run` waits.
 - **The fake model has one branch.** When a command ends `uncertain`, it counts the command as running, and looks. Each command holds a lock on a file of its own for as long as it runs, and the look tries that lock before it reads the file. A lock that is held says that the command runs. Only a lock that is free, with the line not there, says that it does not run any more, and only then does the model ask for a new command that adds the line. A real model is told to look before it repeats.
 - Each line holds the number alone, so a command that ran twice shows as a number that is there twice. The repeat keys are read from the body's events, `action_sent` with its key and sending number.
@@ -62,14 +63,21 @@ These tests block the release of v0.1.0 and the move of the cluster bots ([order
 | The model's API fails | the fake API gives 429, 500, 529, a stream cut in the middle and no answer | the work goes on when the API is back, and no action was sent from a cut answer |
 | The network is cut | the link to the computer is cut for 5 s, 60 s and 10 min during a command | the command went on, its end and all of its output arrive after the cut, and it did not run twice. `uncertain` counts as a failure here, since the computer never stopped |
 | Disk full | the body's disk is filled, then freed | nothing that was accepted is lost, the ends of the running commands neither; new input is refused, `halt` works, and the work goes on without help when there is room |
-| Long run | 72 h of the script, with an idle body stopped and started every hour | memory, open files and disk use level off, and no process is left over |
+| [Long run](#the-long-run) | 4 h of the script, with an idle body stopped and started every hour and finished commands and calls kept for 30 min | memory, open files, disk use, what the launcher keeps of commands and the core's journal level off, and no process is left over |
 | A real bot | one cluster bot for 7 days with a real model | no person had to restart it, and no work was lost |
 
 - 300 kills of one target with no failure mean that its true rate is under 1% with 95% confidence (3 / 300). Random moments miss a short gap between two writes; the row "at each write" is there for those.
 - CI runs each test in a short form for every pull request that touches code. The full numbers are run on the commit that is released.
 
+### The long run
+
+- **Why hours are enough.** The body is started again every hour, so memory and open files show between two starts what they would show in any longer run. What adds up is what stays on the disk, and that stops growing once the oldest of it is older than the time for which things are kept.
+- **Why that time is set.** It is 7 days by default, which no run on a hosted runner reaches. The row makes it 30 min and runs for eight times as long, so that the deleting is part of what passes: without it what is kept grows to the end.
+- **What levels off means.** The mean of the last quarter of the samples is at most a fifth above that of the second. The disk is counted as the blocks and inodes it takes, since most of what is kept has no content.
+
 ## Rationale
 
+- [ADR 0028](adr/0028-v0-1-0-waits-for-neither-7-days-of-a-bot-nor-an-openpgp-signature.md): why the long run takes hours, and why the 7 days of the real bot come after the release.
 - [ADR 0004](adr/0004-events-are-delivered-by-class-and-time-comes-from-the-body.md): a lost connection shows as a gap and never replays a click.
 - An outcome that cannot be known is `uncertain` and is not repeated ([core](core.md#open-actions-after-a-loss)).
 - [ADR 0003](adr/0003-one-brain-holds-a-device.md): the device's own limits cover a hung brain.

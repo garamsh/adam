@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -24,6 +25,15 @@ import (
 // programs are the paths of the core, the launcher and, where the launcher is to be told, bubblewrap.
 type programs struct {
 	core, launcher, bubblewrap string
+	// keptFor, in seconds, is given to the core and the launcher. 0: nothing is said to them.
+	keptFor int64
+}
+
+// keeping adds to a program's arguments how long things are kept.
+func (p programs) keeping(cmd *exec.Cmd) {
+	if p.keptFor != 0 {
+		cmd.Args = append(cmd.Args, "--keep-for", strconv.FormatInt(p.keptFor, 10))
+	}
 }
 
 const noApproval = "No approval stands: what the agent asks for is done, and nobody is asked first."
@@ -123,6 +133,7 @@ func (a App) supervise(ctx context.Context, body bodyFolder, spec *bodyv1beta1.S
 	s.core = process{name: "core", log: body.log("core"), command: func() (*exec.Cmd, func(), error) {
 		// ExtraFiles begin at descriptor 3.
 		cmd := exec.Command(programs.core, "--dir", body.path, "--parent-fd", "3")
+		programs.keeping(cmd)
 		cmd.ExtraFiles = []*os.File{parent}
 		return logged(cmd, body, "core")
 	}}
@@ -196,6 +207,7 @@ func launcherCommand(programs programs, body bodyFolder, parent *os.File, keys m
 	if programs.bubblewrap != "" {
 		cmd.Args = append(cmd.Args, "--bwrap", programs.bubblewrap)
 	}
+	programs.keeping(cmd)
 	files := []*os.File{parent}
 	closeFiles := func() {
 		// The pipe stays open for the next start.

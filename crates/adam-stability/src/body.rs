@@ -25,8 +25,9 @@ use crate::fault::{self, Fault};
 use crate::link::Link;
 use crate::model::{Call, Outcome};
 use crate::needs::{Programs, name_of};
+use crate::rows;
 use crate::script::{EDITED_FILE, NUMBERS_FILE, Task};
-use crate::subject::{Armed, Events, Process, Setup, Subject, Target};
+use crate::subject::{Armed, Events, Process, Setup, Subject, Target, Usage};
 use crate::tool_server::ToolServer;
 use crate::{Error, measure, stop};
 
@@ -152,6 +153,7 @@ pub struct Body {
     state: PathBuf,
     /// What the command line is run under.
     wrap: Vec<OsString>,
+    keep_for: Option<Duration>,
     command_line: Child,
     small_disk: Option<SmallDisk>,
 }
@@ -225,7 +227,8 @@ impl Body {
             wrap.extend(mounts);
             wrap.push("--".into());
         }
-        let command_line = run(programs, &computer, &home, &state, &wrap)?;
+        let keep_for = (setup == Setup::ShortKeep).then(rows::kept_for);
+        let command_line = run(programs, &computer, &home, &state, &wrap, keep_for)?;
         let mut body = Body {
             programs: programs.clone(),
             model,
@@ -234,6 +237,7 @@ impl Body {
             home,
             state,
             wrap,
+            keep_for,
             command_line,
             small_disk: None,
         };
@@ -318,6 +322,7 @@ impl Body {
             &self.home,
             &self.state,
             &self.wrap,
+            self.keep_for,
         )?;
         Ok(())
     }
@@ -651,7 +656,7 @@ impl Subject for Body {
         self.command_line_ends()
     }
 
-    fn usage(&mut self, processes: &[Process]) -> Result<(u64, u64, u64), Error> {
+    fn usage(&mut self, processes: &[Process]) -> Result<Usage, Error> {
         let (mut kib, mut open) = (0, 0);
         for one in processes {
             // A command may end between the list and this look.
@@ -666,7 +671,18 @@ impl Subject for Body {
                 Err(error) => return Err(error.into()),
             }
         }
-        Ok((kib, open, measure::disk(&self.folder())))
+        let folder = self.folder();
+        let launcher = folder.join("launcher");
+        Ok(Usage {
+            memory: kib,
+            files: open,
+            disk: measure::disk(&folder),
+            commands: ["boxes", "outputs", "forgotten"]
+                .iter()
+                .map(|one| measure::disk(&launcher.join(one)))
+                .sum(),
+            journal: measure::disk(&folder.join("core/journal.db")),
+        })
     }
 
     fn arm(&mut self, name: &str, point: &str) -> Result<(), Error> {
@@ -700,13 +716,19 @@ impl Subject for Body {
 
     fn age_forgotten(&mut self) -> Result<(), Error> {
         let long_ago = SystemTime::now() - Duration::from_secs(30 * 24 * 3600);
+        let long_ago = long_ago.duration_since(SystemTime::UNIX_EPOCH)?.as_secs();
+        let launcher = self.folder().join("launcher");
         let mut found = 0;
-        for key in fs::read_dir(self.folder().join("launcher/boxes"))? {
-            let mark = key?.path().join("forgotten");
-            if mark.exists() {
-                fs::File::open(mark)?.set_modified(long_ago)?;
-                found += 1;
-            }
+        for key in fs::read_dir(launcher.join("forgotten"))? {
+            // The target of the link of an entry begins with the time of the forgetting.
+            let entry = key?.path();
+            let kept = fs::read_link(&entry)?;
+            let kept = kept.to_str().ok_or("an entry is not a text")?;
+            let (_, rest) = kept.split_once(',').ok_or("an entry has no time")?;
+            let aged = launcher.join("aged");
+            std::os::unix::fs::symlink(format!("{{\"a\":{long_ago},{rest}"), &aged)?;
+            fs::rename(aged, entry)?;
+            found += 1;
         }
         if found == 0 {
             return Err("no command was forgotten".into());
@@ -828,6 +850,7 @@ fn run(
     home: &Path,
     state: &Path,
     wrap: &[OsString],
+    keep_for: Option<Duration>,
 ) -> Result<Child, Error> {
     let mut command = match wrap.split_first() {
         Some((first, rest)) => {
@@ -838,6 +861,9 @@ fn run(
         None => Command::new(&programs.adam),
     };
     command.arg("run").arg(home.join("spec.yaml"));
+    if let Some(kept) = keep_for {
+        command.arg("--keep-for").arg(kept.as_secs().to_string());
+    }
     let names: &[&str] = match computer {
         Computer::Sandbox { .. } => &["model"],
         Computer::Linked { .. } => &["model", "node"],

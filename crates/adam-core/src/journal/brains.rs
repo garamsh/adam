@@ -15,9 +15,6 @@ use crate::stop::Write;
 const SAY: i64 = 1;
 const CANCEL: i64 = 2;
 
-/// How long a host's key stands for its call.
-const HOST_KEY_NS: i64 = 7 * 24 * 60 * 60 * 1_000_000_000;
-
 /// What a brain starts from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Start {
@@ -139,16 +136,9 @@ impl Journal {
         now_ns: i64,
     ) -> Result<Taken, JournalError> {
         let digest = digest_of(asked);
+        let when = When::new(now_ns, self.keys_kept_ns);
         self.write(Write::HostSaid, Room::Ordinary, |tx| {
-            take(
-                tx,
-                SAY,
-                key,
-                &digest,
-                brain,
-                What::Said(said.clone()),
-                now_ns,
-            )
+            take(tx, SAY, key, &digest, brain, What::Said(said.clone()), when)
         })
     }
 
@@ -163,6 +153,7 @@ impl Journal {
         now_ns: i64,
     ) -> Result<Taken, JournalError> {
         let digest = digest_of(asked);
+        let when = When::new(now_ns, self.keys_kept_ns);
         if self.take_all().is_err() {
             let tx = self.db.transaction()?;
             let waiting = inputs_of(&tx, brain)?
@@ -180,7 +171,7 @@ impl Journal {
                 &digest,
                 brain,
                 What::Cancel(cancel.clone()),
-                now_ns,
+                when,
             )
         })
     }
@@ -202,7 +193,7 @@ impl Journal {
             .db
             .query_row(
                 "SELECT digest, number FROM host_call WHERE call = ?1 AND key = ?2 AND at_ns >= ?3",
-                (call, key, now_ns.saturating_sub(HOST_KEY_NS)),
+                (call, key, now_ns.saturating_sub(self.keys_kept_ns)),
                 |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, i64>(1)?)),
             )
             .optional()?;
@@ -323,6 +314,20 @@ fn is_same(taken: &[u8], digest: &[u8]) -> bool {
     taken.is_empty() || taken == digest
 }
 
+/// When a host's call is taken, and since when a key still stands for its call.
+#[derive(Clone, Copy)]
+struct When {
+    now_ns: i64,
+    since_ns: i64,
+}
+
+impl When {
+    fn new(now_ns: i64, kept_ns: i64) -> Self {
+        let since_ns = now_ns.saturating_sub(kept_ns);
+        Self { now_ns, since_ns }
+    }
+}
+
 fn take(
     tx: &Transaction<'_>,
     call: i64,
@@ -330,15 +335,12 @@ fn take(
     digest: &[u8],
     brain: &str,
     what: What,
-    now_ns: i64,
+    when: When,
 ) -> Result<Taken, JournalError> {
     if start_of(tx, brain)?.is_none() {
         return Ok(Taken::NoSuchBrain);
     }
-    tx.execute(
-        "DELETE FROM host_call WHERE at_ns < ?1",
-        [now_ns.saturating_sub(HOST_KEY_NS)],
-    )?;
+    tx.execute("DELETE FROM host_call WHERE at_ns < ?1", [when.since_ns])?;
     let before = tx
         .query_row(
             "SELECT digest, number FROM host_call WHERE call = ?1 AND key = ?2",
@@ -355,7 +357,7 @@ fn take(
     }
     let input = Input {
         number: 0,
-        at_ns: now_ns,
+        at_ns: when.now_ns,
         what: Some(what),
     };
     let added = add_input(tx, brain, input)?;
@@ -367,7 +369,7 @@ fn take(
             key,
             digest,
             stored(added.input.number)?,
-            now_ns,
+            when.now_ns,
             brain,
         ),
     )?;

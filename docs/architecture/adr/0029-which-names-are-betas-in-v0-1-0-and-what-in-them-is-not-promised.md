@@ -1,4 +1,4 @@
-# ADR 0028: Which names are betas in v0.1.0, and what in them is not promised
+# ADR 0029: Which names are betas in v0.1.0, and what in them is not promised
 
 > Status: accepted
 > Date: 2027-01-02

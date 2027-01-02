@@ -20,6 +20,7 @@ use crate::script::{HELD_SECONDS, RUN_WAIT_SECONDS};
 enum Wrong {
     #[default]
     Nothing,
+    KeepsEveryCommand,
     LosesWorkAtAKill,
     ForgetsAnInputAtAKill,
     RunsTwiceAfterAKill,
@@ -671,14 +672,25 @@ impl Subject for Fake {
         Ok(())
     }
 
-    fn usage(&mut self, _processes: &[Process]) -> Result<(u64, u64, u64), Error> {
+    fn usage(&mut self, _processes: &[Process]) -> Result<Usage, Error> {
         self.kills += 1;
         let memory = if self.wrong == Wrong::Leaks {
             1000 + 100 * self.kills
         } else {
             1000
         };
-        Ok((memory, 10, 100))
+        let commands = if self.wrong == Wrong::KeepsEveryCommand {
+            100 + 100 * self.kills
+        } else {
+            100
+        };
+        Ok(Usage {
+            memory,
+            files: 10,
+            disk: 10_000,
+            commands,
+            journal: 100,
+        })
     }
 
     fn arm(&mut self, name: &str, point: &str) -> Result<(), Error> {
@@ -1004,6 +1016,12 @@ on_one_body!(
     "after the link is joined"
 );
 on_one_body!(a_leak_is_found, a_long_run, Leaks, "memory");
+on_one_body!(
+    commands_that_are_never_deleted_are_found,
+    a_long_run,
+    KeepsEveryCommand,
+    "kept of commands"
+);
 on_one_body!(
     a_process_left_over_is_found,
     a_long_run,

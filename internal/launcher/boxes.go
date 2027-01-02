@@ -1,6 +1,7 @@
 package launcher
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -20,12 +21,10 @@ import (
 )
 
 const (
-	// keptFor is how long the name and the output of a forgotten command stay.
-	keptFor = 7 * 24 * time.Hour
 	// keptOutput is how many bytes of output of forgotten commands stay.
 	keptOutput = 1 << 30
-	// forgotten is the file in an action's folder that says when it was forgotten, by its own time.
-	forgotten = "forgotten"
+	// forgottenMark is the file by which an earlier layout said in an action's folder that it was forgotten.
+	forgottenMark = "forgotten"
 	// dropped begins the name of an action's folder that is being deleted. No key begins so.
 	dropped = ".dropped-"
 	// erased begins the name of the file that says that all boxes of a key prefix are deleted, or being
@@ -37,6 +36,9 @@ const (
 
 // prefixLength is how much all keys of one conversation have in common: 12 characters and `-`.
 const prefixLength = 13
+
+// errLives is returned for what cannot be deleted while a supervisor still lives in it.
+var errLives = errors.New("its box has not ended")
 
 // errErased is why a box of a forgotten conversation does not start.
 var errErased = errors.New("its conversation was forgotten")
@@ -123,7 +125,7 @@ func (l *service) OpenBox(open *launcherv1beta1.OpenBox) (_ string, err error) {
 
 	l.boxesMu.Lock()
 	defer l.boxesMu.Unlock()
-	if _, err := os.Stat(filepath.Join(l.at.boxes(), n.key, forgotten)); err == nil || l.isErased(n.key) {
+	if l.isForgotten(n.key) || l.isErased(n.key) {
 		return "", ErrBoxExists
 	}
 	// Before the limits, since those say that the name was not used.
@@ -272,7 +274,7 @@ func (l *service) boxStarted(n boxName, record box.Record) {
 // settled tells the last state of a box, and makes sure that it is one.
 func (l *service) settled(n boxName, record box.Record, cause box.Cause, reason string) {
 	l.boxesMu.Lock()
-	if l.isErased(n.key) {
+	if l.isErased(n.key) || l.isForgotten(n.key) {
 		// Nobody waits for its end, and its folder goes or is gone.
 		l.boxesMu.Unlock()
 		return
@@ -290,7 +292,8 @@ func (l *service) LookAtBox(name *launcherv1beta1.BoxName) (*launcherv1beta1.Box
 	return l.settle(name, box.CauseAsked, "it was asked about before it started")
 }
 
-// settle takes the name of a box if it is free, and the start mark if it is free.
+// settle takes the name of a box if it is free, and the start mark if it is free. Of a forgotten action it
+// tells what was kept, and takes nothing.
 func (l *service) settle(name *launcherv1beta1.BoxName, cause box.Cause, reason string) (*launcherv1beta1.BoxState, error) {
 	n, err := parseBoxName(name)
 	if err != nil {
@@ -300,6 +303,9 @@ func (l *service) settle(name *launcherv1beta1.BoxName, cause box.Cause, reason 
 	defer l.boxesMu.Unlock()
 	if l.isErased(n.key) {
 		return l.boxState(n, box.State{Phase: box.NotStarted, Cause: cause, Reason: errErased.Error()}), nil
+	}
+	if state, ok, err := l.forgottenState(n, cause, reason); ok || err != nil {
+		return state, err
 	}
 	stop.At("settled-name.before")
 	record, err := l.take(n)
@@ -312,6 +318,21 @@ func (l *service) settle(name *launcherv1beta1.BoxName, cause box.Cause, reason 
 		return nil, err
 	}
 	return l.boxState(n, state), nil
+}
+
+// forgottenState tells what was kept of a sending of a forgotten action, and false for an action that
+// was not forgotten. A sending that never was one did not start and never will, since the name of the
+// action is refused. The caller holds boxesMu.
+func (l *service) forgottenState(n boxName, cause box.Cause, reason string) (*launcherv1beta1.BoxState, bool, error) {
+	k, ok, err := l.readKept(n.key)
+	if !ok || err != nil {
+		return nil, ok, err
+	}
+	state := box.State{Phase: box.NotStarted, Cause: cause, Reason: reason}
+	if sent, was := k.Sent[n.sending]; was {
+		state = sent.state()
+	}
+	return l.boxState(n, state), true, nil
 }
 
 func (l *service) SignalBox(signal *launcherv1beta1.SignalBox) (*launcherv1beta1.BoxState, error) {
@@ -333,6 +354,10 @@ func (l *service) SignalBox(signal *launcherv1beta1.SignalBox) (*launcherv1beta1
 	}
 	l.boxesMu.Lock()
 	defer l.boxesMu.Unlock()
+	// Of a forgotten action there is nothing left to signal.
+	if state, ok, err := l.forgottenState(n, box.CauseAsked, "it was asked about before it started"); ok || err != nil {
+		return state, err
+	}
 	state, err := record.State()
 	if err != nil {
 		return nil, err
@@ -363,30 +388,21 @@ func (l *service) ForgetBox(key string) error {
 	}
 	l.boxesMu.Lock()
 	defer l.boxesMu.Unlock()
-	folder := filepath.Join(l.at.boxes(), key)
-	if _, err := os.Stat(folder); errors.Is(err, fs.ErrNotExist) {
-		// Nothing was ever kept of it.
-		return nil
-	}
-	if _, err := os.Stat(filepath.Join(folder, forgotten)); err == nil {
-		return nil
-	}
-	names, err := l.sendings(key)
-	if err != nil {
-		return err
-	}
-	for _, n := range names.list {
-		// What runs would go on without anyone who could still find it.
-		if state, err := l.record(n).State(); err != nil {
-			return err
-		} else if state.Phase == box.Running || state.Phase == box.Waiting {
-			return fmt.Errorf("the box %s has not ended", n.output())
+	if !l.isForgotten(key) {
+		if _, err := os.Stat(filepath.Join(l.at.boxes(), key)); errors.Is(err, fs.ErrNotExist) {
+			// Nothing was ever kept of it.
+			return nil
 		}
+		stop.At("forget.before")
+		if err := l.keep(key, time.Now()); err != nil {
+			return err
+		}
+		if err := syncFolder(l.at.forgotten()); err != nil {
+			return err
+		}
+		stop.At("forget.after")
 	}
-	stop.At("forget.before")
-	err = writeWhole(filepath.Join(folder, forgotten), nil)
-	stop.At("forget.after")
-	return err
+	return l.fold([]string{key})
 }
 
 func (l *service) EraseBoxes(prefix string) error {
@@ -422,12 +438,12 @@ func (l *service) EraseBoxes(prefix string) error {
 		}
 	}
 	// What an earlier try left whose folder was gone already.
-	for folder, begin := range map[string]string{l.at.outputs(): prefix, l.at.boxes(): dropped + prefix} {
+	for folder, begin := range map[string]string{l.at.outputs(): prefix, l.at.boxes(): dropped + prefix, l.at.forgotten(): prefix} {
 		if err := removeWith(folder, begin); err != nil {
 			return err
 		}
 	}
-	err = errors.Join(syncFolder(l.at.outputs()), syncFolder(l.at.boxes()))
+	err = errors.Join(syncFolder(l.at.outputs()), syncFolder(l.at.boxes()), syncFolder(l.at.forgotten()))
 	stop.At("erase.after")
 	return err
 }
@@ -468,7 +484,8 @@ func (l *service) endErased(prefix string) (map[boxName]<-chan error, error) {
 	ended := map[boxName]<-chan error{}
 	for _, key := range keys {
 		names, err := l.sendings(key)
-		if err != nil {
+		// A forgotten one has its entry alone.
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
 		for _, n := range names.list {
@@ -493,38 +510,63 @@ func (l *service) endErased(prefix string) (map[boxName]<-chan error, error) {
 
 // keysWith returns the actions whose keys begin with this, those that were forgotten too.
 func (l *service) keysWith(prefix string) ([]string, error) {
-	entries, err := os.ReadDir(l.at.boxes())
+	folders, err := namesWith(l.at.boxes(), prefix)
 	if err != nil {
 		return nil, err
 	}
-	var keys []string
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), prefix) {
-			keys = append(keys, entry.Name())
-		}
+	entries, err := l.forgottenKeys(prefix)
+	if err != nil {
+		return nil, err
 	}
-	return keys, nil
+	keys := append(folders, entries...)
+	slices.Sort(keys)
+	return slices.Compact(keys), nil
 }
 
-// drop deletes the outputs and the folder of an action. The caller holds boxesMu.
-func (l *service) drop(key string) error {
-	kept, err := l.sendings(key)
+// namesWith returns the names in a folder that begin with this.
+func namesWith(folder, prefix string) ([]string, error) {
+	entries, err := os.ReadDir(folder)
 	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), prefix) {
+			names = append(names, entry.Name())
+		}
+	}
+	return names, nil
+}
+
+// keptFor is how long the name and the output of a forgotten command stay. A test builds a service without
+// a Config.
+func (l *service) keptFor() time.Duration { return cmp.Or(l.config.KeptFor, DefaultKeptFor) }
+
+// drop deletes the outputs, the folder and the entry of an action. The caller holds boxesMu.
+func (l *service) drop(key string) error {
+	var names []boxName
+	if k, ok, err := l.readKept(key); ok && err == nil {
+		names = k.sendings(key)
+	}
+	if folder, err := l.sendings(key); err == nil {
+		names = append(names, folder.list...)
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	for _, n := range kept.list {
+	for _, n := range names {
 		if err := os.Remove(filepath.Join(l.at.outputs(), n.output())); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
 	stop.At("drop.before")
-	// First under another name, so that a crash leaves no part of it that looks like a box.
-	gone := filepath.Join(l.at.boxes(), dropped+key)
-	if err := errors.Join(os.Rename(filepath.Join(l.at.boxes(), key), gone), syncFolder(l.at.boxes())); err != nil {
+	if err := l.fold([]string{key}); err != nil {
 		return err
 	}
-	stop.At("drop-name.after")
-	if err := os.RemoveAll(gone); err != nil {
+	if _, err := os.Stat(filepath.Join(l.at.boxes(), key)); !errors.Is(err, fs.ErrNotExist) {
+		return errors.Join(err, fmt.Errorf("%s: %w", key, errLives))
+	}
+	// The entry goes last: for as long as it is there, the name is refused.
+	if err := os.Remove(l.entry(key)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	stop.At("drop.after")
@@ -552,16 +594,14 @@ func (l *service) eachBox(do func(boxName, box.Record) error) error {
 		return err
 	}
 	for _, key := range keys {
-		if strings.HasPrefix(key.Name(), dropped) || strings.HasPrefix(key.Name(), erased) {
+		// A folder beside an entry is what is left of forgetting it.
+		if strings.HasPrefix(key.Name(), dropped) || strings.HasPrefix(key.Name(), erased) || l.isForgotten(key.Name()) {
 			continue
 		}
 		names, err := l.sendings(key.Name())
 		if err != nil {
 			// The others are no worse for it.
 			l.config.Log.Error("what is kept of an action cannot be read", "key", key.Name(), "error", err)
-			continue
-		}
-		if names.forgotten != nil {
 			continue
 		}
 		for _, n := range names.list {
@@ -575,8 +615,6 @@ func (l *service) eachBox(do func(boxName, box.Record) error) error {
 
 type sendings struct {
 	list []boxName
-	// forgotten is when, nil when the action is not.
-	forgotten *time.Time
 }
 
 func (l *service) sendings(key string) (sendings, error) {
@@ -586,15 +624,6 @@ func (l *service) sendings(key string) (sendings, error) {
 		return out, err
 	}
 	for _, entry := range entries {
-		if entry.Name() == forgotten {
-			info, err := entry.Info()
-			if err != nil {
-				return out, err
-			}
-			when := info.ModTime()
-			out.forgotten = &when
-			continue
-		}
 		number, err := strconv.ParseUint(entry.Name(), 10, 32)
 		if err != nil {
 			continue
@@ -630,55 +659,45 @@ func (l *service) takeUpBoxes() error {
 	}))
 }
 
-// dropForgotten deletes what was kept of forgotten commands for long enough, and the oldest of it when
-// it is too much.
+// dropForgotten deletes what was kept of forgotten commands for long enough, and the oldest of their
+// output when it is too much. It also goes on with what a crash cut short, and gives a folder of the
+// earlier layout its entry.
 func (l *service) dropForgotten(now time.Time) error {
 	l.boxesMu.Lock()
 	defer l.boxesMu.Unlock()
-	keys, err := os.ReadDir(l.at.boxes())
+	if err := l.foldForgotten(now); err != nil {
+		return err
+	}
+	keys, err := l.forgottenKeys("")
 	if err != nil {
 		return err
 	}
 	type output struct {
 		path string
 		size int64
-		when time.Time
+		when int64
 	}
 	var outputs []output
 	for _, key := range keys {
-		if strings.HasPrefix(key.Name(), dropped) {
-			if err := os.RemoveAll(filepath.Join(l.at.boxes(), key.Name())); err != nil {
-				return err
-			}
-			continue
-		}
-		if strings.HasPrefix(key.Name(), erased) {
-			if err := l.dropOldMark(key, now); err != nil {
-				return err
-			}
-			continue
-		}
-		kept, err := l.sendings(key.Name())
+		k, _, err := l.readKept(key)
 		if err != nil {
+			l.config.Log.Error("what is kept of an action cannot be read", "key", key, "error", err)
 			continue
 		}
-		if kept.forgotten == nil {
-			continue
-		}
-		if now.Sub(*kept.forgotten) >= keptFor {
-			if err := l.drop(key.Name()); err != nil {
+		if now.Sub(time.Unix(k.At, 0)) >= l.keptFor() {
+			if err := l.drop(key); err != nil && !errors.Is(err, errLives) {
 				return err
 			}
 			continue
 		}
-		for _, n := range kept.list {
+		for _, n := range k.sendings(key) {
 			path := filepath.Join(l.at.outputs(), n.output())
 			if info, err := os.Stat(path); err == nil {
-				outputs = append(outputs, output{path: path, size: info.Size(), when: *kept.forgotten})
+				outputs = append(outputs, output{path: path, size: info.Size(), when: k.At})
 			}
 		}
 	}
-	slices.SortFunc(outputs, func(a, b output) int { return b.when.Compare(a.when) })
+	slices.SortFunc(outputs, func(a, b output) int { return cmp.Compare(b.when, a.when) })
 	var total int64
 	for _, o := range outputs {
 		if total += o.size; total > keptOutput {
@@ -690,10 +709,68 @@ func (l *service) dropForgotten(now time.Time) error {
 	return nil
 }
 
+// foldForgotten removes what is left of the folders of forgotten commands, and deletes old marks of
+// erased key prefixes. The caller holds boxesMu.
+func (l *service) foldForgotten(now time.Time) error {
+	keys, err := os.ReadDir(l.at.boxes())
+	if err != nil {
+		return err
+	}
+	var over []string
+	for _, key := range keys {
+		switch {
+		case strings.HasPrefix(key.Name(), dropped):
+			if err := os.RemoveAll(filepath.Join(l.at.boxes(), key.Name())); err != nil {
+				return err
+			}
+		case strings.HasPrefix(key.Name(), erased):
+			if err := l.dropOldMark(key, now); err != nil {
+				return err
+			}
+		case l.isForgotten(key.Name()):
+			over = append(over, key.Name())
+		default:
+			when, ok := l.old(key.Name())
+			if !ok {
+				continue
+			}
+			if err := errors.Join(l.close(key.Name()), l.keep(key.Name(), when)); err != nil {
+				l.config.Log.Error("a forgotten command stays as it is", "key", key.Name(), "error", err)
+				continue
+			}
+			over = append(over, key.Name())
+		}
+	}
+	// The entries are on the disk before a folder goes.
+	if err := syncFolder(l.at.forgotten()); err != nil {
+		return err
+	}
+	return l.fold(over)
+}
+
+// close ends what a crash left open of an action that an earlier layout calls forgotten. The caller holds
+// boxesMu.
+func (l *service) close(key string) error {
+	names, err := l.sendings(key)
+	if err != nil {
+		return err
+	}
+	for _, n := range names.list {
+		record := l.record(n)
+		if err := record.Repair(); err != nil {
+			return err
+		}
+		if _, err := record.Settle(box.CauseAsked, "it was forgotten"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // dropOldMark deletes the mark of an erased key prefix once no request of before can still come.
 func (l *service) dropOldMark(mark fs.DirEntry, now time.Time) error {
 	info, err := mark.Info()
-	if err != nil || now.Sub(info.ModTime()) < keptFor {
+	if err != nil || now.Sub(info.ModTime()) < l.keptFor() {
 		return err
 	}
 	return os.Remove(filepath.Join(l.at.boxes(), mark.Name()))

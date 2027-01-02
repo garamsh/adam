@@ -1,6 +1,6 @@
 # ADR 0024: The comparison and the move of the bots are no part of v0.1.0
 
-> Status: accepted
+> Status: accepted; what its one bot has to show before the release is changed by [ADR 0028](0028-v0-1-0-waits-for-neither-7-days-of-a-bot-nor-an-openpgp-signature.md)
 > Date: 2027-01-01
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

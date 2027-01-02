@@ -1,10 +1,13 @@
 package launcher
 
 import (
+	"github.com/garamsh/adam/internal/launcher/box"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -218,29 +221,101 @@ func TestTrimLog_KeepsTheLimit(t *testing.T) {
 func TestDropForgotten(t *testing.T) {
 	t.Parallel()
 	l := &service{at: folders{t.TempDir()}}
-	for _, folder := range []string{l.at.boxes(), l.at.outputs()} {
+	for _, folder := range []string{l.at.boxes(), l.at.outputs(), l.at.forgotten()} {
 		require.NoError(t, os.MkdirAll(folder, 0o700))
 	}
 	now := time.Now()
 	add := func(key string, gone time.Duration, size int64) {
-		require.NoError(t, os.MkdirAll(filepath.Join(l.at.boxes(), key, "1"), 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(l.at.outputs(), key+".1.log"), nil, 0o600))
 		require.NoError(t, os.Truncate(filepath.Join(l.at.outputs(), key+".1.log"), size))
-		if gone > 0 {
-			mark := filepath.Join(l.at.boxes(), key, forgotten)
-			require.NoError(t, os.WriteFile(mark, nil, 0o600))
-			require.NoError(t, os.Chtimes(mark, now.Add(-gone), now.Add(-gone)))
+		if gone == 0 {
+			require.NoError(t, os.MkdirAll(filepath.Join(l.at.boxes(), key, "1"), 0o700))
+			return
 		}
+		text, err := kept{At: now.Add(-gone).Unix(), Sent: map[uint32]keptState{1: {Phase: box.Ended}}}.text()
+		require.NoError(t, err)
+		require.NoError(t, os.Symlink(text, l.entry(key)))
 	}
 	add("kept", 0, 2*keptOutput)
 	add("new", time.Hour, keptOutput/2)
 	add("middle", 2*time.Hour, keptOutput/2)
 	add("large", 3*time.Hour, keptOutput/2)
-	add("old", keptFor+time.Hour, 1)
+	add("old", DefaultKeptFor+time.Hour, 1)
 	require.NoError(t, l.dropForgotten(now))
 	for key, want := range map[string][2]bool{"kept": {true, true}, "new": {true, true}, "middle": {true, true}, "large": {true, false}, "old": {false, false}} {
-		_, name := os.Stat(filepath.Join(l.at.boxes(), key))
+		_, folder := os.Stat(filepath.Join(l.at.boxes(), key))
 		_, output := os.Stat(filepath.Join(l.at.outputs(), key+".1.log"))
-		assert.Equal(t, want, [2]bool{name == nil, output == nil}, key)
+		assert.Equal(t, want, [2]bool{folder == nil || l.isForgotten(key), output == nil}, key)
 	}
+}
+
+// A body whose folder is of the layout before, or that a kill left between two writes, goes on.
+func TestDropForgotten_GoesOnWithWhatItFinds(t *testing.T) {
+	t.Parallel()
+	l := &service{at: folders{t.TempDir()}, config: Config{Log: slog.Default()}}
+	for _, folder := range []string{l.at.boxes(), l.at.outputs(), l.at.forgotten()} {
+		require.NoError(t, os.MkdirAll(folder, 0o700))
+	}
+	now := time.Now()
+	ended := func(key string) box.Record {
+		require.NoError(t, os.Mkdir(filepath.Join(l.at.boxes(), key), 0o700))
+		record, err := box.Make(filepath.Join(l.at.boxes(), key, "1"))
+		require.NoError(t, err)
+		_, err = record.Settle(box.CauseCancelled, "stopped")
+		require.NoError(t, err)
+		return record
+	}
+	mark := func(key string, gone time.Duration) {
+		path := filepath.Join(l.at.boxes(), key, forgottenMark)
+		require.NoError(t, os.WriteFile(path, nil, 0o600))
+		require.NoError(t, os.Chtimes(path, now.Add(-gone), now.Add(-gone)))
+	}
+	ended("before")
+	mark("before", time.Hour)
+	// Cut short while its folder was made, after the action was forgotten.
+	ended("cut")
+	require.NoError(t, os.Mkdir(filepath.Join(l.at.boxes(), "cut", "2"), 0o700))
+	mark("cut", time.Hour)
+	// Killed between the entry and the removal of the folder.
+	ended("between")
+	require.NoError(t, l.keep("between", now))
+	// Killed after the folder got its other name.
+	require.NoError(t, os.MkdirAll(filepath.Join(l.at.boxes(), dropped+"half", "1"), 0o700))
+	require.NoError(t, os.Symlink(`{"a":1,"s":{}}`, l.entry("long-ago")))
+
+	require.NoError(t, l.dropForgotten(now))
+
+	left, err := os.ReadDir(l.at.boxes())
+	require.NoError(t, err)
+	assert.Empty(t, left)
+	for _, key := range []string{"before", "cut", "between"} {
+		state, ok, err := l.forgottenState(boxName{key: key, sending: 1}, box.CauseAsked, "asked")
+		require.NoError(t, err)
+		require.True(t, ok, key)
+		assert.Equal(t, "stopped", state.GetNotStarted().GetReason(), key)
+	}
+	before, _, err := l.readKept("before")
+	require.NoError(t, err)
+	assert.Equal(t, now.Add(-time.Hour).Unix(), before.At, "its time goes on")
+	assert.False(t, l.isForgotten("long-ago"))
+}
+
+func TestKept_ATextThatDoesNotFitLosesItsSentences(t *testing.T) {
+	t.Parallel()
+	k := kept{At: 1, Sent: map[uint32]keptState{}}
+	for number := range uint32(12) {
+		k.Sent[number+1] = keptState{Phase: box.NotStarted, Cause: box.CauseOther, Reason: strings.Repeat("r", 500)}
+	}
+	text, err := k.text()
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(text), mostKept)
+	require.NoError(t, os.Symlink(text, filepath.Join(t.TempDir(), "entry")))
+}
+
+func TestKept_TheUsualOneTakesNoBlockOfItsOwn(t *testing.T) {
+	t.Parallel()
+	text, err := kept{At: time.Now().Unix(), Sent: map[uint32]keptState{1: keptOf(box.State{Phase: box.Ended, End: box.End{How: box.Exited}})}}.text()
+	require.NoError(t, err)
+	// ext4 keeps the target of a link of up to 59 bytes in the inode.
+	assert.Less(t, len(text), 60, text)
 }
