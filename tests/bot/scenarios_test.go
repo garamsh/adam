@@ -37,8 +37,8 @@ func scenario(t *testing.T, change func(spec map[string]any)) *bot {
 	return b
 }
 
-// countCall asks for the tool server's one tool. The brain puts in front what the server calls itself, here `fake 1`.
-const countCall = "call fake_1__count {}"
+// countCall asks for the tool server's one tool. The brain puts the connection's name in front of it.
+const countCall = "call web__count {}"
 
 // registered waits until a connection of the spec has registered its devices. The status names a unit with the
 // connection in front, `web/web`.
