@@ -2,7 +2,6 @@
 
 use std::fmt::Write as _;
 
-use adam_contract::DESCRIPTORS;
 use adam_contract::body::v1beta1::event::Data;
 use adam_contract::body::v1beta1::{Event, HaltState, Status};
 use adam_contract::core::v1beta1::{BrainActivity, Outcome};
@@ -11,7 +10,7 @@ use adam_contract::text::v1beta1::Heard;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use prost::Message as _;
-use prost_reflect::{DescriptorPool, DynamicMessage, SerializeOptions};
+use prost_reflect::{DynamicMessage, SerializeOptions};
 use unicode_general_category::{GeneralCategory as Category, get_general_category};
 
 use crate::Failure;
@@ -176,10 +175,7 @@ fn said(event: &Event) -> String {
 /// One event in protobuf's JSON form, with the names of the `.proto`, on one line.
 pub fn event_json(event: &Event) -> Result<String, Failure> {
     let failed = |why: String| Failure::new(format!("encode an event: {why}"));
-    let pool = DescriptorPool::decode(DESCRIPTORS).map_err(|why| failed(why.to_string()))?;
-    let descriptor = pool
-        .get_message_by_name("adam.body.v1beta1.Event")
-        .ok_or_else(|| failed("no description of an event".to_owned()))?;
+    let descriptor = crate::descriptor("adam.body.v1beta1.Event")?;
     let dynamic = DynamicMessage::decode(descriptor, event.encode_to_vec().as_slice())
         .map_err(|why| failed(why.to_string()))?;
     let mut line = Vec::new();

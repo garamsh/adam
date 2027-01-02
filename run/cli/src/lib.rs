@@ -5,10 +5,18 @@ mod client;
 mod events;
 mod folder;
 mod render;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "`adam run` is the one that reads a spec")
+)]
+mod specfile;
+mod yaml;
 
 use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
+
+use prost_reflect::{DescriptorPool, MessageDescriptor};
 
 use arguments::{Arguments, Flag};
 use client::Client;
@@ -31,6 +39,14 @@ name other programs than those that came with adam; --bwrap is the bubblewrap th
 its boxes. forget leaves the files that the brain made, and say and forget take
 --brain <name> where a body has several.
 ";
+
+/// A message of the contract by its full name, for what reads and writes protobuf's JSON form.
+fn descriptor(name: &str) -> Result<MessageDescriptor, Failure> {
+    DescriptorPool::decode(adam_contract::DESCRIPTORS)
+        .map_err(|why| Failure::new(why.to_string()))?
+        .get_message_by_name(name)
+        .ok_or_else(|| Failure::new(format!("no description of {name}")))
+}
 
 /// How long the command line waits.
 #[derive(Clone, Copy, Debug)]
