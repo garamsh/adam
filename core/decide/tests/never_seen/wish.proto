@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+// A kind that the core has never heard of: a model that can be asked for something.
+package never.seen.wish.v1;
+
+import "adam/kind/v1beta2/kind.proto";
+
+option (adam.kind.v1beta2.kind) = {name: "never.seen/wish/v1"};
+
+message Fetch {
+  option (adam.kind.v1beta2.action) = {
+    number: 1
+    name: "fetch"
+    safe_to_repeat: true
+    lasting: LASTING_NEVER
+    needs_no_guard: true
+  };
+}

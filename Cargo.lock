@@ -36,7 +36,21 @@ name = "adam-brain-llm"
 version = "0.0.0"
 dependencies = [
  "adam-sdk",
+ "bytes",
+ "http-body-util",
+ "httpdate",
+ "hyper",
+ "hyper-util",
+ "rustix",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
  "thiserror",
+ "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]
@@ -119,6 +133,39 @@ dependencies = [
  "tokio-stream",
  "tonic",
  "tower",
+]
+
+[[package]]
+name = "adam-core-decide"
+version = "0.0.0"
+dependencies = [
+ "adam-link",
+ "prost",
+ "prost-types",
+ "protox",
+ "sha2",
+]
+
+[[package]]
+name = "adam-core-linux"
+version = "0.0.0"
+dependencies = [
+ "adam-contract",
+ "adam-core-decide",
+ "adam-link",
+ "command-fds",
+ "getrandom 0.4.4",
+ "prost",
+ "prost-reflect",
+ "prost-types",
+ "protox",
+ "rusqlite",
+ "rustix",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-stream",
+ "tonic",
 ]
 
 [[package]]

@@ -1,0 +1,13 @@
+syntax = "proto3";
+
+// A kind that the core has never heard of: something that one model finds for others.
+package never.seen.where.v3;
+
+import "adam/kind/v1beta2/kind.proto";
+
+option (adam.kind.v1beta2.kind) = {name: "never.seen/where/v3"};
+
+message Place {
+  option (adam.kind.v1beta2.stream) = {number: 1 name: "place" delivery: DELIVERY_CLASS_STATE};
+  int32 x = 1;
+}

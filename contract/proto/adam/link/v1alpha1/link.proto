@@ -87,6 +87,11 @@ message Word {
 
     // ADDITION_KINDS. What a kind is.
     Package package = 32;
+
+    // ADDITION_POOL. Memory that both sides map.
+    Pool pool = 36;
+    // A slot of it can be written again.
+    SlotFree slot_free = 37;
   }
   // For words of the base: the last with one byte of tag.
   reserved 13 to 15;
@@ -103,10 +108,12 @@ enum Addition {
   // What is kept of actions can be deleted at the word of the core. For a device side that keeps
   // anything of an action on a disk.
   ADDITION_ERASE = 3;
+  // Large events in shared memory, for two sides on one machine whose way hands over an open file.
+  ADDITION_POOL = 4;
   // The device side has the packages of its kinds with it, for a core that does not know them.
   ADDITION_KINDS = 6;
-  // For large data by shared memory, and for a part that judges actions. Their words come with them.
-  reserved 4, 5;
+  // For a part that judges actions. Its words come with it.
+  reserved 5;
 }
 
 // Both sides, the first word. The part says it again every second until it is answered. The core answers
@@ -179,7 +186,7 @@ enum ByeWhy {
   BYE_WHY_NEEDS = 2;
   // The spec has no such part, or joins nothing of this kind to it.
   BYE_WHY_NOT_EXPECTED = 3;
-  // The session is not known. The part says Hello.
+  // The session is not known, or there is none. The part says Hello.
   BYE_WHY_NO_SESSION = 4;
   // Another one has taken its place. It does not come back by itself.
   BYE_WHY_REPLACED = 5;
@@ -194,7 +201,9 @@ enum ByeWhy {
 // Device side: this is so now, of a unit and of devices of it. It states and does not change: the last word
 // on a device holds, and a device that is not named stays as it was. What belongs together comes in one batch,
 // in as many words as it needs, and holds from the word without `more` on. So a brain never sees a pointer
-// without its screen.
+// without its screen. A part has at most 64 units and 256 devices, with those that are away: the unit that is away
+// the longest is forgotten when a new one needs its place and no action of it is open. Devices
+// that a unit had before this session and has not named in it go first.
 message Register {
   // In the first word of a batch.
   Unit unit = 1;
@@ -244,7 +253,8 @@ message Device {
   string name = 2;
   // What kind of device it is.
   Kind kind = 3;
-  // The kind's values message, serialized. At most 4 KiB. Set and empty: every value is its zero.
+  // The kind's values message, serialized. At most 16 KiB, and those of all devices of a part together at most
+  // 1 MiB. Set and empty: every value is its zero.
   optional bytes values = 4;
   // What it can be asked.
   Limits limits = 5;
@@ -252,10 +262,18 @@ message Device {
   // decided from something older (Act.seen_us) is then not started (WHY_STALE).
   uint32 generation = 6;
   // Of this device alone, and never that something which its part uses is not there: that is the end of an
-  // action or the lack of an event. So two parts that use each other do not wait for each other.
+  // action or the lack of an event. So two parts that use each other do not wait for each other. A device that
+  // does not fit the Hello.max_word of a part is away for it and has no values, or is not told when that does not
+  // fit either.
   DeviceState state = 7;
   // Core: an Act for it with a lower one is not started.
   uint32 epoch = 8;
+  // What this one device is, in plain words of who made or set up the part, such as `camera on the left hand`.
+  // At most 120 bytes without a control character, as adam.kind.v1beta2 says it of its descriptions, or the
+  // registration is refused (REGISTER_WHY_VALUES). Empty: nothing is said, or it is as it was. Nobody draws a right,
+  // a guard or an approval from it, and a brain gets it as a text that is not to be trusted. The core hands it on,
+  // and leaves it out for a part whose Hello.max_word has no room for it.
+  string description = 9;
 }
 
 // Whether a device can be used. An open action stays open in every state but GONE.
@@ -302,7 +320,8 @@ message Limits {
   uint32 max_arguments = 5;
   // Numbers of action types that cannot be taken back here, beyond what the kind says. At most 32.
   repeated uint32 lasting = 6;
-  // After a halt or a loss a person or an action of the kind has to arm it again.
+  // After a halt or a loss a person or an action of the kind has to arm it again. A device that can move by itself
+  // sets it, and keeps to it also when it is alone after its line was pulled.
   bool must_rearm = 7;
   // When the program that speaks here dies or hangs, or the machine under it, the device is in its safe state
   // within this time, by something that needs neither. 0: nothing does that, or nobody knows. An action that
@@ -337,7 +356,7 @@ message Registered {
   // that is not reported of it, and only then takes the mark. A thing with room for more than one memory may
   // put the old one aside instead, and shows it only under its own mark. No Report goes out before this word.
   fixed64 mark = 2;
-  // Core: the epoch of its devices.
+  // Core: the epoch of the devices that are new with this batch. One that was there before keeps its own.
   uint32 epoch = 3;
   // The batch holds. Not set: it was refused.
   bool taken = 4;
@@ -345,6 +364,9 @@ message Registered {
   RegisterWhy why = 5;
   // One plain sentence. At most 120 bytes.
   string text = 6;
+  // Core, with ADDITION_POOL: how many parts can read a device at once. A pool has a slot for each, one for the
+  // newest event and one to write in.
+  uint32 readers = 7;
 }
 
 // Why a batch was not taken.
@@ -383,21 +405,33 @@ message Event {
   // The event goes on in the next word of this stream with the same sequence, whose `data` comes behind
   // this. Its reader gets all words of an event or none.
   bool more = 7;
-  // Core: whether it may hold an instruction. The spec says it.
+  // Core: whether it may hold an instruction. The spec says it, and it does not hold for what a part says that
+  // reads anything that may not.
   bool trusted = 8;
+  // ADDITION_POOL: more of it lies here. Only in a stream of the class state. To a reader without the addition
+  // the event comes without this.
+  Slot slot = 9;
 }
 
-// Names one action for good.
+// Names one action for good. To an Act with a key that was used, and did not end as not started, the core answers
+// as to an Ask: that it never started would be untrue. When the Act asks for something else, the answer is
+// NotStarted with WHY_KEY_USED. So an action that never started is sent again under its key only with the same device,
+// type and arguments; who changes one of them takes a new number. One that was refused with WHY_NO_DEVICE can be
+// sent under its key to a device that is there, since the core has nothing to compare it with.
 message Key {
   // Random, made by the core with the empty state of the brain.
   fixed64 origin = 1;
-  // The brain's own. Never used twice.
+  // The brain's own. Never used twice, and less than 2^63: an Act with a higher one breaks the contract, and the
+  // session ends.
   uint64 number = 2;
 }
 
 // Using side: do this. The same words from the brain to the core and from the core to the device; the core
 // puts in its own numbers of device, retry and epoch, and leaves the rest as it is. Before the core sends one
 // that is not safe to repeat, it has it on its disk.
+//
+// What a device does by itself while it is attached is an action too, of a type such as "go on by yourself": so a
+// stop ends it, and it does not begin again before it is asked.
 //
 // A later field that delays or forbids the start comes with an addition, and the core sends such an Act only to
 // who named it: an older receiver would pass over the field and start.
@@ -408,7 +442,8 @@ message Act {
   uint32 type = 2;
   // The action.
   Key key = 3;
-  // Core: how often it was sent before under this key. Every time before ended as not started.
+  // Core: how often it was sent before under this key. Every time before ended as not started, so a device side
+  // that still keeps such an end takes this Act in its place.
   uint32 retry = 4;
   // The kind's message, serialized. What a checker looks at and a person approves, together with device and
   // type; nobody changes it on the way.
@@ -426,11 +461,11 @@ message Act {
 }
 
 // Device side: what became of an action. Of one sending at most one Running, and one of Ended and NotStarted,
-// which the device side keeps until the Settle.
+// which the device side keeps until the Settle. It says those that are not settled again after each Registered.
 message Report {
   // The action.
   Key key = 1;
-  // Of the Act.
+  // Of the Act, and in an answer to an Ask that of the Ask. Who knows only an earlier sending answers NotStarted.
   uint32 retry = 2;
   // One of these. A form that is not known is no end: the core asks
   // once more, and without another answer nobody can tell.
@@ -442,7 +477,7 @@ message Report {
     // It had begun, and this is how it ended.
     Ended ended = 5;
     // It has not begun, and it never will under this `retry`. A promise and not a look: who cannot make sure
-    // says OUTCOME_UNKNOWN.
+    // says OUTCOME_UNSPECIFIED.
     NotStarted not_started = 6;
   }
 }
@@ -452,7 +487,7 @@ message Sent {}
 
 // An action has begun.
 message Running {
-  // The kind's message, serialized. At most 1 KiB.
+  // The kind's message, serialized. At most 1 KiB. Empty towards a part whose Hello.max_word it does not fit.
   bytes detail = 1;
   // It began when.
   uint64 at_us = 2;
@@ -466,7 +501,8 @@ message Ended {
   Why why = 2;
   // One plain sentence. No key, no secret. At most 200 bytes.
   string text = 3;
-  // The kind's message, serialized.
+  // The kind's message, serialized. Towards a part whose Hello.max_word it does not fit it is empty, and the text
+  // says so.
   bytes detail = 4;
   // 0: not known. So it is in every end that the core read from its disk.
   uint64 at_us = 5;
@@ -529,7 +565,11 @@ enum Why {
   WHY_NOT_HELD = 14;
   // A checker said no.
   WHY_DENIED = 15;
-  // The key was used for something else.
+  // The key was used for something else: another device, type or arguments. What was sent now has not begun. It
+  // says nothing of the action that has the key, which an Ask finds out. To send this, take a new number.
+  // The core can tell as long as the action is open, its end is kept, or it may be sent again after it never
+  // started. Later it answers as to an Ask and starts nothing, but for a number of which nothing was on
+  // the disk when the core started: it does not know that one, and Ready.next_action is beyond it.
   WHY_KEY_USED = 16;
   // The device has to be armed first.
   WHY_NOT_ARMED = 17;
@@ -590,7 +630,8 @@ message Stop {
     // One action. Its end is the answer. It is sent on the urgent lane and once more on the sure lane. An action
     // that is not known by then is remembered, and not started when it comes, until the second one is there.
     StopOne one = 1;
-    // Everything. Every device goes to its safe state.
+    // Everything. Every device goes to its safe state. From a part that may not halt the body: everything that
+    // it has asked for.
     StopAll halt = 2;
     // These devices lost who used them. They go to their neutral state.
     StopRelease release = 3;
@@ -615,7 +656,8 @@ message StopAll {
 
 // Names the devices that are let go.
 message StopRelease {
-  // At most 64. Where it takes several words, each has an epoch of its own, since a Stopped names only that.
+  // At most 64 in one word, and more breaks the contract. Where it takes several words, each has an epoch of
+  // its own, since a Stopped names only that.
   repeated uint32 devices = 1;
   // Another one has them now: what flows to them stops, also what has come whole.
   bool handed_over = 2;
@@ -634,8 +676,9 @@ message Stopped {
 }
 
 // Either side, when it has said nothing else for a third of the other's lost_after_ms. It comes from the loop
-// that does the work, never from a timer or a thread beside it. Every word counts as much as this one; what the
-// frames of a way send by themselves does not.
+// that does the work, never from a timer or a thread beside it. In a part that holds a device it is the loop
+// that sends values to that device, also where another one thinks more slowly. Every word counts as much as
+// this one; what the frames of a way send by themselves does not.
 message Alive {
   // Core: the time now.
   uint64 now_us = 1;
@@ -695,7 +738,7 @@ message Input {
   uint64 number = 1;
   // When it came. It is kept, so it is not on the body's clock. 0 when the machine does not know the time.
   int64 at_unix_ns = 2;
-  // Who it came from. At most 32 bytes.
+  // Who it came from. At most 256 bytes.
   string source = 3;
   // Whether it may be followed as an instruction. The spec says it.
   bool trusted = 4;
@@ -721,6 +764,10 @@ message Cancel {}
 message Ready {
   // The number that the next record has to have.
   uint64 next_record = 1;
+  // The number for the next action (Key.number). No action that went to a device had this one or a higher one,
+  // also none that left no record. Who does not remember its last number goes on from here. After a start of the
+  // core it leaves a gap.
+  uint64 next_action = 2;
 }
 
 // Brain: write this to my state, with what it makes superfluous, in one write.
@@ -765,7 +812,7 @@ enum KeepWhy {
 
 // Brain: what it is doing, for the host, in the form of the body contract. The core looks only at `busy`.
 message Doing {
-  // It works on a task.
+  // It works on a task. Until the first Doing of a session the core takes it that it does.
   bool busy = 1;
   // What is shown of it.
   bytes activity = 2;
@@ -798,4 +845,45 @@ message Package {
   bytes data = 2;
   // It goes on in the next word.
   bool more = 3;
+}
+
+// Who writes, before the first event in the pool; and towards a reader the core, with a number of its own. The
+// open file comes with the word: a memfd of at least `slots` times `slot_bytes`, sealed so that nobody changes
+// its size and nobody but who mapped it before writes into it (F_SEAL_GROW, F_SEAL_SHRINK, F_SEAL_FUTURE_WRITE
+// and F_SEAL_SEAL). Another one, or none, breaks the contract. A pool belongs to one stream of one device and
+// ends with the session, with the device, and when a newer one of the same stream is opened.
+message Pool {
+  // The sender's own number for it. Never given twice in a session.
+  uint32 pool = 1;
+  // The device.
+  uint32 device = 2;
+  // The stream, of the class state.
+  uint32 stream = 3;
+  // How many slots it has. 2 to 64. Better Registered.readers and 2.
+  uint32 slots = 4;
+  // Bytes of one slot. At most 2 GiB.
+  uint64 slot_bytes = 5;
+  // Nothing more comes in this pool, and the other fields but `pool` are not set. Who reads a slot of it goes on,
+  // since the memory lives as long as somebody maps it, and gives it back all the same.
+  bool closed = 6;
+}
+
+// A place in a pool: `slot` times the pool's slot size from its beginning.
+message Slot {
+  // The pool.
+  uint32 pool = 1;
+  // Which of its slots, from 0.
+  uint32 slot = 2;
+  // How many of its bytes hold something, from its beginning.
+  uint64 length = 3;
+}
+
+// Using side. A reader, once for each event with a slot: it reads this no more, and until then it gets no later
+// event of the stream with a slot. The core, to who writes: nobody reads this any more, and nobody will. Until
+// then it is not written. Who has no slot free leaves events out, and sends the newest as soon as one is.
+message SlotFree {
+  // Of the event.
+  uint32 pool = 1;
+  // Of the event.
+  uint32 slot = 2;
 }

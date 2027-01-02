@@ -16,12 +16,15 @@ option (adam.kind.v1beta2.kind) = {
   name: "adam.garam.sh/keyboard/v1alpha2"
   minor: 0
   values: "adam.keyboard.v1alpha2.Values"
+  description:
+    "The keyboard of a computer, a phone or a browser. Keys go to whatever has the focus, so look at the "
+    "monitor first. Use `type` for text, and `press` and `release` for single keys and shortcuts."
 };
 
 // What a `keyboard` device says of itself at registration.
 message Values {
   // The most bytes of text that one `type` may carry. A longer one is refused.
-  uint32 max_text_bytes = 1;
+  uint32 max_text_bytes = 1 [(adam.kind.v1beta2.field) = {description: "Most bytes of text that one `type` enters."}];
 }
 
 // A key and what it writes.
@@ -31,10 +34,14 @@ message Key {
     has_range: true
     min: 1
     max: 767
+    description: "The place on the keyboard, as a Linux evdev code, such as 30 for A and 28 for Enter."
   }];
   // What the brain means by the key. Empty for a key that writes nothing. Where the layout of the
   // computer writes something else at that place, the device enters this.
-  string text = 2 [(adam.kind.v1beta2.field) = {max_bytes: 32}];
+  string text = 2 [(adam.kind.v1beta2.field) = {
+    max_bytes: 32
+    description: "What the key is meant to write. Empty for a key that writes nothing, such as Enter or an arrow."
+  }];
 }
 
 // The action `press`: holds a key down, until a `release`.
@@ -45,9 +52,15 @@ message Press {
     needs_no_guard: true
     ends_with_device: true
     lasting: LASTING_UNLESS_CONTAINED
+    description:
+      "Holds a key down until it is released. Use it for shortcuts: press the modifier, press and release"
+      " the key, release the modifier."
   };
   // Which.
-  Key key = 1 [(adam.kind.v1beta2.field) = {required: true}];
+  Key key = 1 [(adam.kind.v1beta2.field) = {
+    required: true
+    description: "The key to hold down."
+  }];
 }
 
 // The action `release`: lets a key go.
@@ -58,12 +71,14 @@ message Release {
     needs_no_guard: true
     ends_with_device: true
     lasting: LASTING_UNLESS_CONTAINED
+    description: "Lets a key go."
   };
   // The evdev code of the key.
   uint32 code = 1 [(adam.kind.v1beta2.field) = {
     has_range: true
     min: 1
     max: 767
+    description: "The evdev code of the key to let go."
   }];
 }
 
@@ -76,15 +91,21 @@ message Type {
     ends_with_device: true
     end: "adam.keyboard.v1alpha2.Entered"
     lasting: LASTING_UNLESS_CONTAINED
+    description:
+      "Enters a text as if it were typed, whatever the layout of the keyboard. Use it for words and "
+      "sentences."
   };
   // The text. Values.max_text_bytes at most.
-  string text = 1 [(adam.kind.v1beta2.field) = {required: true}];
+  string text = 1 [(adam.kind.v1beta2.field) = {
+    required: true
+    description: "The text to enter."
+  }];
 }
 
 // In Ended.detail of a `type` when the outcome is done or stopped.
 message Entered {
   // How much of the text was entered, from its start.
-  uint32 text_bytes = 1;
+  uint32 text_bytes = 1 [(adam.kind.v1beta2.field) = {description: "How many bytes of the text were entered, from its beginning."}];
 }
 
 // The stream `state`: once it is registered and after each change.
@@ -93,9 +114,10 @@ message State {
     number: 1
     name: "state"
     delivery: DELIVERY_CLASS_STATE
+    description: "Which keys are down, and whether a person has the keyboard. It comes after each change."
   };
   // The keys that are down, as evdev codes.
-  repeated uint32 held = 1;
+  repeated uint32 held = 1 [(adam.kind.v1beta2.field) = {description: "The keys that are down, as evdev codes."}];
   // A person has it.
-  bool person = 2;
+  bool person = 2 [(adam.kind.v1beta2.field) = {description: "A person uses the keyboard now, so no action starts."}];
 }

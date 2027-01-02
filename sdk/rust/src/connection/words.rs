@@ -1099,6 +1099,7 @@ impl Connection {
                 devices.push(wire::Device {
                     number: offer.number,
                     name: offer.name.clone(),
+                    description: String::new(),
                     kind: Some(kind.version()),
                     values: Some(offer.values.to_vec()),
                     limits: Some(wire::Limits {
