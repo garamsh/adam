@@ -1,0 +1,265 @@
+syntax = "proto3";
+
+// The kind `files`: the files of a computer.
+//
+// A path is absolute, or relative to Values.folder, with no `.` or `..` part. A path that passes a
+// symbolic link is refused, and the failure says where the link leads.
+// A digest is the SHA-256 of a file's whole content, 32 bytes.
+//
+// The content of a file goes in pieces, which are the bytes themselves: a `read` gives them and a
+// `write` takes them.
+//
+// A part that lost its memory of an action answers that nobody can tell, and the brain reads the
+// file, whose digest says what became of a write.
+//
+// Stop, halt and release: an action that has not begun does not begin; one that has begun ends, and a
+// `write` whose content is not whole changes nothing.
+package adam.files.v1beta2;
+
+import "adam/kind/v1beta2/kind.proto";
+
+option (adam.kind.v1beta2.kind) = {
+  name: "adam.garam.sh/files/v1beta2"
+  minor: 0
+  values: "adam.files.v1beta2.Values"
+};
+
+// What a `files` device says of itself at registration.
+message Values {
+  // What a relative path starts from. Absolute. The same as `command`'s of the same unit.
+  string folder = 1;
+  // Largest content of one read or write, at most 8 MiB.
+  uint64 max_content_bytes = 2;
+}
+
+// The action `read`: a file, or a part of it.
+message Read {
+  option (adam.kind.v1beta2.action) = {
+    number: 1
+    name: "read"
+    end: "adam.files.v1beta2.ReadEnd"
+    failure: "adam.files.v1beta2.Failure"
+    gives: {
+      unit: "bytes"
+      delivery: PIECE_DELIVERY_EVERY
+    }
+    safe_to_repeat: true
+    lasting: LASTING_NEVER
+    needs_no_hold: true
+    needs_no_guard: true
+  };
+  // Which file.
+  string path = 1 [(adam.kind.v1beta2.field) = {
+    required: true
+    max_bytes: 4096
+  }];
+  // First byte wanted.
+  uint64 offset = 2;
+  // Most bytes wanted. 0: to the end of the file, at most Values.max_content_bytes.
+  uint64 max_bytes = 3;
+}
+
+// In Ended.detail of a `read`. Its pieces are the bytes from `offset` on, fewer than asked for at the
+// end of the file, and Piece.position counts from `offset`.
+//
+// The pieces and `digest` come from one read of the file. A change that begins during the read is not
+// missed: the read fails then, and what it gave counts for nothing. A write that is already under way
+// may be seen halfway.
+message ReadEnd {
+  // Of the whole file, from the same read as the pieces.
+  bytes digest = 1;
+  // Bytes in the whole file.
+  uint64 size = 2;
+}
+
+// The action `write`: the whole content of a file, from one digest to another. Its pieces are that
+// content. The receiver changes the file whole or not at all, and only when it is at `from`, after the
+// last piece; a file that is already at `to` ends done, which may be before the pieces came. The rights and the owner of a file stay. A new file and each new folder on its path get
+// the user commands run as.
+message Write {
+  option (adam.kind.v1beta2.action) = {
+    number: 2
+    name: "write"
+    end: "adam.files.v1beta2.WriteEnd"
+    failure: "adam.files.v1beta2.Failure"
+    takes: {
+      unit: "bytes"
+      delivery: PIECE_DELIVERY_EVERY
+    }
+    safe_to_repeat: true
+    lasting: LASTING_UNLESS_CONTAINED
+    needs_no_guard: true
+  };
+  // Which file.
+  string path = 1 [(adam.kind.v1beta2.field) = {
+    required: true
+    max_bytes: 4096
+  }];
+  // What has to be there now.
+  oneof from {
+    // A file with this digest.
+    bytes digest = 2 [(adam.kind.v1beta2.field) = {
+      required: true
+      min_bytes: 32
+      max_bytes: 32
+    }];
+    // Nothing. Only `true` is valid.
+    bool absent = 3;
+  }
+  // Digest of the whole content. When what the pieces hold has another one, the action fails and
+  // changes nothing.
+  bytes to = 4 [(adam.kind.v1beta2.field) = {
+    required: true
+    min_bytes: 32
+    max_bytes: 32
+  }];
+}
+
+// In Ended.detail of a `write`.
+message WriteEnd {
+  // The file was at `to` already.
+  bool was_there = 1;
+}
+
+// The action `remove`: a file, only while it has the digest that was seen. It is `done` when nothing
+// is there.
+message Remove {
+  option (adam.kind.v1beta2.action) = {
+    number: 3
+    name: "remove"
+    end: "adam.files.v1beta2.RemoveEnd"
+    failure: "adam.files.v1beta2.Failure"
+    safe_to_repeat: true
+    lasting: LASTING_UNLESS_CONTAINED
+    needs_no_guard: true
+  };
+  // Which file.
+  string path = 1 [(adam.kind.v1beta2.field) = {
+    required: true
+    max_bytes: 4096
+  }];
+  // Its digest.
+  bytes digest = 2 [(adam.kind.v1beta2.field) = {
+    required: true
+    min_bytes: 32
+    max_bytes: 32
+  }];
+}
+
+// In Ended.detail of a `remove`.
+message RemoveEnd {
+  // Nothing was there.
+  bool was_gone = 1;
+}
+
+// The action `list`: the direct entries of a folder.
+message List {
+  option (adam.kind.v1beta2.action) = {
+    number: 4
+    name: "list"
+    end: "adam.files.v1beta2.ListEnd"
+    failure: "adam.files.v1beta2.Failure"
+    safe_to_repeat: true
+    lasting: LASTING_NEVER
+    needs_no_hold: true
+    needs_no_guard: true
+  };
+  // Which folder.
+  string path = 1 [(adam.kind.v1beta2.field) = {
+    required: true
+    max_bytes: 4096
+  }];
+}
+
+// In Ended.detail of a `list`.
+message ListEnd {
+  // Sorted by path, at most 10,000, and no more than fit one word to the core, at most 960 KiB.
+  repeated Entry entries = 1;
+  // There are more.
+  bool cut = 2;
+}
+
+// One entry of a folder.
+message Entry {
+  // Absolute.
+  string path = 1;
+  // What it is.
+  EntryType type = 2;
+  // Bytes, for a file.
+  uint64 size = 3;
+}
+
+// What an entry of a folder is.
+enum EntryType {
+  // A socket, a device or another thing.
+  ENTRY_TYPE_UNSPECIFIED = 0;
+  // A regular file.
+  ENTRY_TYPE_FILE = 1;
+  // A folder.
+  ENTRY_TYPE_FOLDER = 2;
+  // A symbolic link.
+  ENTRY_TYPE_LINK = 3;
+}
+
+// The action `search`: files below a folder by their path, not by their content.
+message Search {
+  option (adam.kind.v1beta2.action) = {
+    number: 5
+    name: "search"
+    end: "adam.files.v1beta2.SearchEnd"
+    failure: "adam.files.v1beta2.Failure"
+    safe_to_repeat: true
+    lasting: LASTING_NEVER
+    needs_no_hold: true
+    needs_no_guard: true
+  };
+  // Where to start.
+  string path = 1 [(adam.kind.v1beta2.field) = {
+    required: true
+    max_bytes: 4096
+  }];
+  // A glob against the path below `path`: `*` and `?` stay in one part, `**` passes parts.
+  string pattern = 2 [(adam.kind.v1beta2.field) = {
+    required: true
+    max_bytes: 4096
+  }];
+}
+
+// In Ended.detail of a `search`.
+message SearchEnd {
+  // Relative to the folder searched, sorted, at most 10,000, and no more than fit one word to the core,
+  // at most 960 KiB.
+  repeated string paths = 1;
+  // There are more.
+  bool cut = 2;
+}
+
+// In Ended.detail when an action of this kind failed. Nothing was changed.
+message Failure {
+  // Why.
+  FailureReason reason = 1;
+  // For FAILURE_REASON_OTHER_CONTENT: the digest that is there. Empty: nothing is there.
+  bytes digest = 2;
+  // For FAILURE_REASON_LINK: where the link leads.
+  string leads_to = 3;
+}
+
+// Why an action on a file failed.
+enum FailureReason {
+  // None of the below; End.message says it.
+  FAILURE_REASON_UNSPECIFIED = 0;
+  // Nothing is at the path.
+  FAILURE_REASON_NOT_FOUND = 1;
+  // The thing at the path is not of the type the action needs.
+  FAILURE_REASON_WRONG_TYPE = 2;
+  // The file is neither at the digest named nor at the one wanted, or is there though `absent`.
+  FAILURE_REASON_OTHER_CONTENT = 3;
+  // The path passes a symbolic link.
+  FAILURE_REASON_LINK = 4;
+  // The user has no right to it, or the path is outside what the unit was given.
+  FAILURE_REASON_NO_RIGHT = 5;
+  // More than Values.max_content_bytes.
+  FAILURE_REASON_TOO_LARGE = 6;
+  // The disk is full.
+  FAILURE_REASON_NO_ROOM = 7;
+}

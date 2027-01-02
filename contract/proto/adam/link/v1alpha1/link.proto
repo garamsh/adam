@@ -1,0 +1,801 @@
+syntax = "proto3";
+
+// The Link contract: what two sides say to each other when one of them has devices and the other uses
+// them, over any way and at any size (docs/architecture/link.md). Nothing speaks it yet. It takes the
+// place of adam.plugin.v1beta1.
+//
+// Two sides. The device side has devices, and the using side acts on them. Towards a part that gives devices
+// the core uses them; towards a part that uses devices the core gives them. So every word means the same on
+// every link. The side that is not the core is called the part.
+//
+// What a part is, is only what it gives (Register) and what it uses (Hello.uses). One that gives alone is a
+// speaker or a motor. One that uses alone is a brain. One that does both is a model that sees and gives places,
+// or one that is told "take the cup" and moves an arm: its words go over one link, and who sends a word says
+// which side it speaks for. An action is its own when the key has its origin. When the link ends both end: what
+// it gave is away, and what it held goes to its neutral state.
+//
+// Base and additions. The words 1 to 12 are the base, and every part speaks them. All others belong to an
+// addition and are sent only when the other side named it (Hello.can).
+//
+// Limits. A word is at most what the receiver said (Hello.max_word), which is 256 bytes or more and
+// 1 MiB or less. Before it said so, a word to the core is at most 4 KiB and one to a part 256 bytes. A list
+// that does not fit goes in several words. Each text and list says its own limit, and a receiver may take a
+// word beyond one as a break of the contract.
+//
+// Clock. `_us` is in microseconds on the body's clock: counted from the start of the core's run (Hello.run),
+// never going back in it. The part learns it from Hello and Alive, anew in each session. It means nothing in
+// another run, so it is never written to a disk: who keeps a time keeps `_unix_ns`, made once from the
+// Hello of the session (unix_ns + (at_us - now_us) * 1000). What orders what is kept is its number, not its time.
+//
+// What is not known. A word or a field that is not known is ignored, and the zero value of every enum is
+// the careful one, to which a value that is not known is set equal. Two are never ignored: a field that is
+// not known in the arguments or the pieces of an action, which is then not started or ended, and the form
+// of a Stop, which is then a halt.
+package adam.link.v1alpha1;
+
+// One frame holds one word.
+message Word {
+  // Which word it is. One that is not known is passed over.
+  oneof word {
+    // The base, to 12. Who a side is.
+    Hello hello = 1;
+    // The session is over.
+    Bye bye = 2;
+    // What the device side has.
+    Register register = 3;
+    // Taken, or why not.
+    Registered registered = 4;
+    // What a device saw.
+    Event event = 5;
+    // Do this.
+    Act act = 6;
+    // What became of an action.
+    Report report = 7;
+    // The end is safe.
+    Settle settle = 8;
+    // What became of this?
+    Ask ask = 9;
+    // Stop one action or all.
+    Stop stop = 10;
+    // It is done.
+    Stopped stopped = 11;
+    // The side works.
+    Alive alive = 12;
+
+    // ADDITION_FLOW. A piece of what an action takes or gives.
+    Piece piece = 16;
+    // How much of it was applied.
+    Reached reached = 17;
+
+    // ADDITION_MEMORY. What is kept of the brain.
+    Recall recall = 20;
+    // Something for the brain to take in.
+    Input input = 21;
+    // All that was kept is there.
+    Ready ready = 22;
+    // Write this to the state.
+    Keep keep = 23;
+    // It is written.
+    Kept kept = 24;
+    // What the brain does.
+    Doing doing = 25;
+
+    // ADDITION_ERASE. Delete what is kept of actions.
+    Erase erase = 28;
+    // Nothing of it is left.
+    Erased erased = 29;
+
+    // ADDITION_KINDS. What a kind is.
+    Package package = 32;
+  }
+  // For words of the base: the last with one byte of tag.
+  reserved 13 to 15;
+}
+
+// Additions.
+enum Addition {
+  // Never sent. In Hello.can it is ignored, and in Hello.needs it is one that is not there.
+  ADDITION_UNSPECIFIED = 0;
+  // Actions that take or give pieces.
+  ADDITION_FLOW = 1;
+  // The core keeps the brain's state and its inputs, and hears what it does.
+  ADDITION_MEMORY = 2;
+  // What is kept of actions can be deleted at the word of the core. For a device side that keeps
+  // anything of an action on a disk.
+  ADDITION_ERASE = 3;
+  // The device side has the packages of its kinds with it, for a core that does not know them.
+  ADDITION_KINDS = 6;
+  // For large data by shared memory, and for a part that judges actions. Their words come with them.
+  reserved 4, 5;
+}
+
+// Both sides, the first word. The part says it again every second until it is answered. The core answers
+// with its own, or with a Bye. A Hello in a session ends that session and begins the next one.
+message Hello {
+  // Versions of this contract that the side speaks, the best first. At most 4. The core answers with the one
+  // that is spoken from now on.
+  repeated uint32 versions = 1;
+  // Core: names the session, 1 to 255, another one than the last. Frames of a way that can lose bytes carry
+  // it. 0 from a part.
+  uint32 session = 2;
+  // Part: what it uses. Empty: nothing. What it gives it says in Register. At most 32.
+  repeated Use uses = 3;
+  // The largest word it takes, in bytes. 256 to 1,048,576.
+  uint32 max_word = 4;
+  // The other side is lost when nothing was heard of it for this long. 50 to 60,000. The other side sends a
+  // word at least three times in it.
+  uint32 lost_after_ms = 5;
+  // How many bytes of pieces it holds that are not applied, over all actions of the link (Piece).
+  uint32 room = 6;
+  // Additions it understands.
+  repeated Addition can = 7;
+  // Of these, the ones without which it cannot work. The other answers with a Bye (BYE_WHY_NEEDS) when it lacks
+  // one, and it lacks each one that it does not know.
+  repeated Addition needs = 8;
+  // Name and version of the program, for logs. At most 48 bytes.
+  string program = 9;
+  // Core: the time now.
+  uint64 now_us = 10;
+  // Core: the time now as nanoseconds since 1970, for who shows or stores a time. The base needs it nowhere.
+  int64 unix_ns = 11;
+  // Core: names its run. Of use for logs; no word of an old run reaches a new session.
+  fixed64 run = 12;
+  // Core, to a part that uses something: Key.origin of its actions. With ADDITION_MEMORY it is as old as the
+  // memory of the part, and else new in each session.
+  fixed64 origin = 13;
+}
+
+// One thing that a part uses. What it is joined to says the spec; in a body with one part that uses something
+// that is every device whose kind it names.
+message Use {
+  // The part's own word for it, such as `eye`. At most 32 bytes. Empty for a part that takes what there is.
+  string name = 1;
+  // Name of the kind that it can read, as in Kind.name. Another minor is well, another version is not.
+  string kind = 2;
+  // It acts on the device, and not only reads it. One part at a time holds a device.
+  bool holds = 3;
+  // It works without it too.
+  bool can_lack = 4;
+}
+
+// Either side: this session is over, and why. All devices of the device side go to their safe state, as
+// after every end of a session. Also the answer to a word of a session that is not known.
+message Bye {
+  // Why it is over.
+  ByeWhy why = 1;
+  // One plain sentence. At most 120 bytes.
+  string text = 2;
+  // Do not come back before. 0: as soon as you like.
+  uint32 again_after_ms = 3;
+}
+
+// Why a session is over.
+enum ByeWhy {
+  // None of the below.
+  BYE_WHY_UNSPECIFIED = 0;
+  // No version in common.
+  BYE_WHY_VERSION = 1;
+  // An addition that one of the two needs is not there.
+  BYE_WHY_NEEDS = 2;
+  // The spec has no such part, or joins nothing of this kind to it.
+  BYE_WHY_NOT_EXPECTED = 3;
+  // The session is not known. The part says Hello.
+  BYE_WHY_NO_SESSION = 4;
+  // Another one has taken its place. It does not come back by itself.
+  BYE_WHY_REPLACED = 5;
+  // The other side broke the contract.
+  BYE_WHY_BROKEN = 6;
+  // It ends in good order.
+  BYE_WHY_ENDING = 7;
+  // What it uses and what it was joined to are of two kinds. The text names both.
+  BYE_WHY_DOES_NOT_FIT = 8;
+}
+
+// Device side: this is so now, of a unit and of devices of it. It states and does not change: the last word
+// on a device holds, and a device that is not named stays as it was. What belongs together comes in one batch,
+// in as many words as it needs, and holds from the word without `more` on. So a brain never sees a pointer
+// without its screen.
+message Register {
+  // In the first word of a batch.
+  Unit unit = 1;
+  // At most 64 in a word.
+  repeated Device devices = 2;
+  // The batch goes on.
+  bool more = 3;
+}
+
+// One thing with its devices: a computer, an arm, a phone.
+message Unit {
+  // The device side's own for it, in this session. 0 for a side that has one.
+  uint32 number = 1;
+  // `[a-z0-9-]`, at most 32 bytes. Does not change. Empty for a side that has one. The core puts the part's
+  // name in front of it. Towards a part that uses it the core says that part's own word for it (Use.name) where
+  // the spec joins the two, and else the whole name.
+  string name = 2;
+  // Which thing it is, in the thing's own words, such as a serial number. At most 32 bytes.
+  bytes own = 3;
+  // Names the memory that the thing has of the actions of one core. It is as old as that memory: who loses the
+  // memory loses it too. 0: there is none. Only the core makes one, in Registered. A chip keeps it in RAM
+  // beside the table of its actions, and a computer on the disk that holds them.
+  fixed64 mark = 4;
+  // Where its actions have their effect. Towards the core.
+  Reach reach = 5;
+}
+
+// Where the actions of a unit have their effect. The spec may say a wider one.
+enum Reach {
+  // Counts as REACH_THIS_MACHINE, the widest.
+  REACH_UNSPECIFIED = 0;
+  // Only in a box, or a computer with a kernel of its own, on the core's machine.
+  REACH_IN_BOX = 1;
+  // On another machine, or outside of every machine, as sound or a motor.
+  REACH_ELSEWHERE = 2;
+  // On the core's machine and in no box.
+  REACH_THIS_MACHINE = 3;
+}
+
+// One device. After the first time only `number` and what changes need to be there: a field that is not
+// set again is as it was, but for `state`, which always holds.
+message Device {
+  // Chosen by the device side, from 1 on. Given once in a session: a device that was taken out and comes back
+  // has another.
+  uint32 number = 1;
+  // `[a-z0-9-]`, at most 32 bytes. Does not change; configuration and approvals use it.
+  string name = 2;
+  // What kind of device it is.
+  Kind kind = 3;
+  // The kind's values message, serialized. At most 4 KiB. Set and empty: every value is its zero.
+  optional bytes values = 4;
+  // What it can be asked.
+  Limits limits = 5;
+  // Goes up when what was seen before no longer holds: another size, a wake, a person's touch. An Act that was
+  // decided from something older (Act.seen_us) is then not started (WHY_STALE).
+  uint32 generation = 6;
+  // Of this device alone, and never that something which its part uses is not there: that is the end of an
+  // action or the lack of an event. So two parts that use each other do not wait for each other.
+  DeviceState state = 7;
+  // Core: an Act for it with a lower one is not started.
+  uint32 epoch = 8;
+}
+
+// Whether a device can be used. An open action stays open in every state but GONE.
+enum DeviceState {
+  // Counts as AWAY.
+  DEVICE_STATE_UNSPECIFIED = 0;
+  // It can be used. Under a mark of 0, or one that the core does not know, this is a promise too: nothing that was
+  // started before goes on. Who cannot see that, because the device goes on without the program, stops the
+  // device and hears it say so first.
+  DEVICE_STATE_READY = 1;
+  // It is not reached for now, or it is not known what it does.
+  DEVICE_STATE_AWAY = 2;
+  // A person, or the system it is part of, has it.
+  DEVICE_STATE_TAKEN = 3;
+  // The body is halted. Only the core says it.
+  DEVICE_STATE_HALTED = 4;
+  // It is taken out. Its number is dead.
+  DEVICE_STATE_GONE = 5;
+}
+
+// The exact version of a kind.
+message Kind {
+  // `<owner's domain>/<kind>/<version>`, at most 64 bytes.
+  string name = 1;
+  // Raised with each compatible addition to the version.
+  uint32 minor = 2;
+  // The first 8 bytes, little-endian, of the SHA-256 of the kind's package. Finds a mistake, not an attack.
+  fixed64 digest = 3;
+}
+
+// What a device can be asked, and what it does by itself.
+message Limits {
+  // From the moment the session is lost, or a Stop is read, it is in its safe state within this time. The
+  // time until the loss is seen (Hello.lost_after_ms) is not in it. 0: it has nothing that moves, and a device
+  // whose kind has an action that needs a guard is refused with it (REGISTER_WHY_VALUES).
+  uint32 safe_within_ms = 1;
+  // Longest time without a fresh command or piece while it moves. 0: no such limit.
+  uint32 watchdog_ms = 2;
+  // Most actions of it that are not settled. At least 1 where the kind has actions.
+  uint32 max_open = 3;
+  // How far beyond the last Reached a piece may end, in the kind's unit.
+  uint32 max_ahead = 4;
+  // Largest `arguments` of an Act.
+  uint32 max_arguments = 5;
+  // Numbers of action types that cannot be taken back here, beyond what the kind says. At most 32.
+  repeated uint32 lasting = 6;
+  // After a halt or a loss a person or an action of the kind has to arm it again.
+  bool must_rearm = 7;
+  // When the program that speaks here dies or hangs, or the machine under it, the device is in its safe state
+  // within this time, by something that needs neither. 0: nothing does that, or nobody knows. An action that
+  // the kind does not mark with `needs_no_guard` is then not started (WHY_NOT_GUARDED), unless the spec opens the
+  // device.
+  uint32 dead_within_ms = 8;
+  // What does it.
+  Guard guard = 9;
+}
+
+// What brings a device to its safe state when its program cannot.
+enum Guard {
+  // Not said. Counts as none.
+  GUARD_UNSPECIFIED = 0;
+  // The device itself, when it hears nothing for a time. Said only when the time was read back from the device
+  // in this session.
+  GUARD_DEVICE_TIMEOUT = 1;
+  // A circuit that takes the enable line away when the pulses of the program end. The software cannot see it,
+  // so it is the word of who built it, in the configuration of the part.
+  GUARD_ENABLE_CIRCUIT = 2;
+  // The watchdog of the chip that the program runs on, whose reset leaves the outputs safe.
+  GUARD_CHIP_WATCHDOG = 3;
+}
+
+// Using side, for each batch of a Register: taken, or why not. Of a batch that the core refuses nothing holds.
+message Registered {
+  // Of the Unit.
+  uint32 unit = 1;
+  // Core: the mark of the unit from now on. The same as in the Unit when the core knows that one, and else a
+  // new one, also when the Unit had one: then the memory is of another core, or of this one before it lost its
+  // disk. Who gets another mark than it had goes to its safe state, ends what runs, drops that memory with all
+  // that is not reported of it, and only then takes the mark. A thing with room for more than one memory may
+  // put the old one aside instead, and shows it only under its own mark. No Report goes out before this word.
+  fixed64 mark = 2;
+  // Core: the epoch of its devices.
+  uint32 epoch = 3;
+  // The batch holds. Not set: it was refused.
+  bool taken = 4;
+  // Why it was refused.
+  RegisterWhy why = 5;
+  // One plain sentence. At most 120 bytes.
+  string text = 6;
+}
+
+// Why a batch was not taken.
+enum RegisterWhy {
+  // None of the below; the text says it.
+  REGISTER_WHY_UNSPECIFIED = 0;
+  // A name that is not allowed, or is there twice.
+  REGISTER_WHY_NAME = 1;
+  // A kind, a minor or a digest that the core does not know. With ADDITION_KINDS the device side sends the
+  // package and registers again.
+  REGISTER_WHY_KIND = 2;
+  // Values or limits that the kind does not allow.
+  REGISTER_WHY_VALUES = 3;
+  // It may not act there.
+  REGISTER_WHY_REACH = 4;
+  // More devices or units than the core holds.
+  REGISTER_WHY_TOO_MANY = 5;
+}
+
+// Device side: something that a device saw. How it is delivered is the kind's word (StreamRule.delivery).
+message Event {
+  // Number of the device.
+  uint32 device = 1;
+  // Number of the stream in the kind.
+  uint32 stream = 2;
+  // One more with each event of the stream, from 1 on. A gap shows what is missing. The core passes it on as
+  // it is, so an action can name it.
+  uint64 sequence = 3;
+  // When what it tells was so. Of an event that was made from others, the time of the oldest of them: the place
+  // of a cup is as old as the picture it was found in.
+  uint64 at_us = 4;
+  // The kind's message, serialized.
+  bytes data = 5;
+  // Of the device, when it was seen.
+  uint32 generation = 6;
+  // The event goes on in the next word of this stream with the same sequence, whose `data` comes behind
+  // this. Its reader gets all words of an event or none.
+  bool more = 7;
+  // Core: whether it may hold an instruction. The spec says it.
+  bool trusted = 8;
+}
+
+// Names one action for good.
+message Key {
+  // Random, made by the core with the empty state of the brain.
+  fixed64 origin = 1;
+  // The brain's own. Never used twice.
+  uint64 number = 2;
+}
+
+// Using side: do this. The same words from the brain to the core and from the core to the device; the core
+// puts in its own numbers of device, retry and epoch, and leaves the rest as it is. Before the core sends one
+// that is not safe to repeat, it has it on its disk.
+//
+// A later field that delays or forbids the start comes with an addition, and the core sends such an Act only to
+// who named it: an older receiver would pass over the field and start.
+message Act {
+  // Number of the device.
+  uint32 device = 1;
+  // Number of the action type in the kind.
+  uint32 type = 2;
+  // The action.
+  Key key = 3;
+  // Core: how often it was sent before under this key. Every time before ended as not started.
+  uint32 retry = 4;
+  // The kind's message, serialized. What a checker looks at and a person approves, together with device and
+  // type; nobody changes it on the way.
+  bytes arguments = 5;
+  // Event.at_us of what it was decided from, the oldest where there were several. Needed where the kind says so.
+  uint64 seen_us = 6;
+  // Of the device, as the sender knows it.
+  uint32 epoch = 7;
+  // It does not start after this.
+  uint64 start_before_us = 8;
+  // Part to core: the action on a device of its own that this one serves. When that one ends or is stopped, the
+  // core stops this one too, whatever the part does. An approval of that one counts for this one. The core says
+  // no when it is not open, or not on a device that this part gives.
+  Key under = 9;
+}
+
+// Device side: what became of an action. Of one sending at most one Running, and one of Ended and NotStarted,
+// which the device side keeps until the Settle.
+message Report {
+  // The action.
+  Key key = 1;
+  // Of the Act.
+  uint32 retry = 2;
+  // One of these. A form that is not known is no end: the core asks
+  // once more, and without another answer nobody can tell.
+  oneof what {
+    // Core: it is on its way to the device.
+    Sent sent = 3;
+    // It has begun. Can be left out where the end follows at once.
+    Running running = 4;
+    // It had begun, and this is how it ended.
+    Ended ended = 5;
+    // It has not begun, and it never will under this `retry`. A promise and not a look: who cannot make sure
+    // says OUTCOME_UNKNOWN.
+    NotStarted not_started = 6;
+  }
+}
+
+// It is on its way.
+message Sent {}
+
+// An action has begun.
+message Running {
+  // The kind's message, serialized. At most 1 KiB.
+  bytes detail = 1;
+  // It began when.
+  uint64 at_us = 2;
+}
+
+// An action is over, or nobody can tell.
+message Ended {
+  // How it ended.
+  Outcome outcome = 1;
+  // Why, for every outcome but done.
+  Why why = 2;
+  // One plain sentence. No key, no secret. At most 200 bytes.
+  string text = 3;
+  // The kind's message, serialized.
+  bytes detail = 4;
+  // 0: not known. So it is in every end that the core read from its disk.
+  uint64 at_us = 5;
+  // Of an action that takes pieces: how much of them was applied. Not set: it is not known.
+  optional uint64 reached = 6;
+}
+
+// An action has not begun.
+message NotStarted {
+  // Why it did not begin.
+  Why why = 1;
+  // As in Ended.
+  string text = 2;
+}
+
+// How an action ended that had begun.
+enum Outcome {
+  // Nobody can tell. It may be running still. It is never sent again by itself.
+  OUTCOME_UNSPECIFIED = 0;
+  // It did what it was asked.
+  OUTCOME_DONE = 1;
+  // It did not, and it is over.
+  OUTCOME_FAILED = 2;
+  // Something stopped it. What it had done by then stays done.
+  OUTCOME_STOPPED = 3;
+}
+
+// Why an action did not start, or did not end done. 1 to 31 are for NotStarted, 32 and more for Ended.
+enum Why {
+  // None of the below; the text says it.
+  WHY_UNSPECIFIED = 0;
+
+  // Form, range, or a field that is not known. The same again has the same answer.
+  WHY_INVALID = 1;
+  // No such device, or its number is dead.
+  WHY_NO_DEVICE = 2;
+  // The kind has no such type, or this device does not do it.
+  WHY_NO_TYPE = 3;
+  // Larger than the device or the way takes.
+  WHY_TOO_LARGE = 4;
+  // The body was halted, the device released, or given to another, since it was sent.
+  WHY_OLD_EPOCH = 5;
+  // start_before_us is over.
+  WHY_LATE = 6;
+  // What it was decided from no longer holds. Look again.
+  WHY_STALE = 7;
+  // A person, or the system of the thing, has the device.
+  WHY_TAKEN = 8;
+  // The device is not reached.
+  WHY_AWAY = 9;
+  // The body is halted.
+  WHY_HALTED = 10;
+  // As many are open as the device holds.
+  WHY_BUSY = 11;
+  // It was stopped before it began.
+  WHY_STOPPED_BEFORE = 12;
+  // The core could not write it down.
+  WHY_NO_ROOM = 13;
+  // The sender does not hold the device.
+  WHY_NOT_HELD = 14;
+  // A checker said no.
+  WHY_DENIED = 15;
+  // The key was used for something else.
+  WHY_KEY_USED = 16;
+  // The device has to be armed first.
+  WHY_NOT_ARMED = 17;
+  // It moves something, and nothing would stop it if its program died (Limits.dead_within_ms).
+  WHY_NOT_GUARDED = 18;
+
+  // The kind's own reason; `detail` has it.
+  WHY_KIND = 32;
+  // A Stop of this action.
+  WHY_STOPPED = 33;
+  // A halt of the body.
+  WHY_HALT = 34;
+  // Its sender, or the way to it, was gone before the last piece.
+  WHY_SENDER_GONE = 35;
+  // Limits.watchdog_ms is over.
+  WHY_WATCHDOG = 36;
+  // A piece that was wrong.
+  WHY_BAD_PIECE = 37;
+  // The thing was started anew and nothing of the action goes on.
+  WHY_RESTARTED = 38;
+  // Another one took the device.
+  WHY_HANDED_OVER = 39;
+  // Core, with OUTCOME_UNSPECIFIED: the thing did not come back in time, or did not answer.
+  WHY_NO_ANSWER = 40;
+  // Core, with OUTCOME_UNSPECIFIED: the thing has lost its memory, or it is another thing.
+  WHY_NO_MEMORY = 41;
+  // A piece of it was denied.
+  WHY_PIECE_DENIED = 42;
+}
+
+// Using side: you may forget these. The end is where it cannot be lost: on the core's disk, or in the brain's
+// state. Nobody asks for a key or sends under it after that. The core settles as soon as it has the end, or,
+// where the kind says that the thing keeps something for the brain (ActionRule.keeps), when the brain does.
+message Settle {
+  // At most 16.
+  repeated Key keys = 1;
+}
+
+// Using side, after a Registered and at any time: what became of this? One Report is the answer. Until all
+// answers are there the core sends the unit no Act. To a mark that it does not know the core asks nothing.
+message Ask {
+  // The action.
+  Key key = 1;
+  // Of the last sending.
+  uint32 retry = 2;
+  // Number of the device.
+  uint32 device = 3;
+  // ADDITION_FLOW: when the action gives pieces, they go on from here.
+  uint64 from = 4;
+}
+
+// Using side: stop. It goes before everything that waits, needs no session on a way that has no stranger on
+// it, is never refused, and can come twice. From a part to the core `one` stops the part's own action, and
+// `halt` halts the body where the spec allows it.
+message Stop {
+  // A Stop that says none of these, or one that is not known, is a halt.
+  oneof what {
+    // One action. Its end is the answer. It is sent on the urgent lane and once more on the sure lane. An action
+    // that is not known by then is remembered, and not started when it comes, until the second one is there.
+    StopOne one = 1;
+    // Everything. Every device goes to its safe state.
+    StopAll halt = 2;
+    // These devices lost who used them. They go to their neutral state.
+    StopRelease release = 3;
+  }
+  // Core, for halt and release: an Act of these devices with a lower epoch does not start any more.
+  uint32 epoch = 4;
+}
+
+// Names the action to stop.
+message StopOne {
+  // The action.
+  Key key = 1;
+  // As in Act.retry.
+  uint32 retry = 2;
+}
+
+// A halt of the body.
+message StopAll {
+  // One plain sentence. At most 120 bytes.
+  string text = 1;
+}
+
+// Names the devices that are let go.
+message StopRelease {
+  // At most 64. Where it takes several words, each has an epoch of its own, since a Stopped names only that.
+  repeated uint32 devices = 1;
+  // Another one has them now: what flows to them stops, also what has come whole.
+  bool handed_over = 2;
+}
+
+// Device side, for a halt and for a release, within 3 s and within Limits.safe_within_ms.
+message Stopped {
+  // Of the Stop.
+  uint32 epoch = 1;
+  // Actions that it could not make sure of. At most 8.
+  repeated Key unsure = 2;
+  // There are more.
+  bool more = 3;
+  // Devices that did not confirm, also without an action. At most 64.
+  repeated uint32 unsure_devices = 4;
+}
+
+// Either side, when it has said nothing else for a third of the other's lost_after_ms. It comes from the loop
+// that does the work, never from a timer or a thread beside it. Every word counts as much as this one; what the
+// frames of a way send by themselves does not.
+message Alive {
+  // Core: the time now.
+  uint64 now_us = 1;
+}
+
+// A piece of what an action takes (from the using side) or gives (from the device side). Which, and how it is
+// delivered, is the kind's word (ActionRule.takes and .gives). In the order of their positions. Allowed right
+// behind the Act.
+//
+// Who sends stays within two limits that it counts by itself from the Reached it got: Limits.max_ahead, in the
+// kind's unit, and Hello.room, in bytes, where a piece counts as its data and 16 more. Nobody refuses a piece:
+// one beyond a limit is a break of the contract.
+message Piece {
+  // The action.
+  Key key = 1;
+  // As in Act.retry.
+  uint32 retry = 2;
+  // Where it begins, in the kind's unit, from the start of the action.
+  uint64 position = 3;
+  // How many units it holds. 0: as many as `data` has bytes.
+  uint32 count = 4;
+  // The kind's message, serialized; or the bytes themselves where the kind says so.
+  bytes data = 5;
+  // None follows.
+  bool last = 6;
+  // As Act.seen_us. 0: not said. A kind can say how old it may be; the device then leaves out an older one.
+  uint64 seen_us = 7;
+}
+
+// Who takes the pieces: all before this position is applied. At the latest when half of what may be sent ahead
+// was applied since the last one. Only the latest counts.
+message Reached {
+  // The action.
+  Key key = 1;
+  // As in Act.retry.
+  uint32 retry = 2;
+  // In the kind's unit, from the start of the action.
+  uint64 position = 3;
+}
+
+// Core, right after its Hello: what it keeps of the brain. The snapshot first, then the records after it.
+message Recall {
+  // The record that the bytes belong to, or the last one that the snapshot stands for.
+  uint64 number = 1;
+  // It is the snapshot, and no record.
+  bool snapshot = 2;
+  // As the brain gave it in Keep.
+  bytes data = 3;
+  // The same one goes on in the next word.
+  bool more = 4;
+}
+
+// Core: something that the brain has to take in. It is on the core's disk and comes again until a Keep holds
+// it.
+message Input {
+  // One more each time, also after a restart.
+  uint64 number = 1;
+  // When it came. It is kept, so it is not on the body's clock. 0 when the machine does not know the time.
+  int64 at_unix_ns = 2;
+  // Who it came from. At most 32 bytes.
+  string source = 3;
+  // Whether it may be followed as an instruction. The spec says it.
+  bool trusted = 4;
+  // A form that is not known is taken in by its number like any other, or it would come again for ever.
+  oneof what {
+    // From the host, in the form of the body contract. The core does not read it.
+    bytes said = 5;
+    // The host wants the present task to end.
+    Cancel cancel = 6;
+    // The body was halted. At most 120 bytes.
+    string halted = 7;
+    // What became of an action that had ended as nobody could tell.
+    Report late = 8;
+  }
+  // What was said goes on in the next word.
+  bool more = 9;
+}
+
+// The host wants the present task to end.
+message Cancel {}
+
+// Core: all that it kept has been sent. The brain acts from now on.
+message Ready {
+  // The number that the next record has to have.
+  uint64 next_record = 1;
+}
+
+// Brain: write this to my state, with what it makes superfluous, in one write.
+message Keep {
+  // Of the record or the snapshot.
+  uint64 number = 1;
+  // It stands for all records up to `number`, which may then go.
+  bool snapshot = 2;
+  // The bytes.
+  bytes data = 3;
+  // It goes on in the next word.
+  bool more = 4;
+  // In the last word: inputs that are in it. At most 256.
+  repeated uint64 inputs = 5;
+  // In the last word: keys that it settles. At most 256.
+  repeated Key settles = 6;
+}
+
+// Core: it is on the disk, or why not.
+message Kept {
+  // Of the record or the snapshot.
+  uint64 number = 1;
+  // Of a snapshot, and not of a record.
+  bool snapshot = 2;
+  // It is on the disk. Not set: it was refused, and the brain still has it alone.
+  bool kept = 3;
+  // Why it was refused.
+  KeepWhy why = 4;
+}
+
+// Why nothing was written.
+enum KeepWhy {
+  // None of the below.
+  KEEP_WHY_UNSPECIFIED = 0;
+  // No room. The same again later.
+  KEEP_WHY_NO_ROOM = 1;
+  // Not the next number. A fault of the brain.
+  KEEP_WHY_NUMBER = 2;
+  // It settles a key that is open. A fault of the brain.
+  KEEP_WHY_OPEN_KEY = 3;
+}
+
+// Brain: what it is doing, for the host, in the form of the body contract. The core looks only at `busy`.
+message Doing {
+  // It works on a task.
+  bool busy = 1;
+  // What is shown of it.
+  bytes activity = 2;
+}
+
+// Core: end what runs under keys of this origin and delete all that is kept of them. Sent again until answered.
+message Erase {
+  // Of the Unit.
+  uint32 unit = 1;
+  // Key.origin of the actions.
+  fixed64 origin = 2;
+}
+
+// Device side: nothing of it is left.
+message Erased {
+  // Of the Unit.
+  uint32 unit = 1;
+  // Key.origin of the actions.
+  fixed64 origin = 2;
+}
+
+// Device side, after a Registered with REGISTER_WHY_KIND: what the kind is. Then it registers again. The core
+// makes the digest itself. A package that came over a link says what a device wants to be and gives no right:
+// until the spec names the SHA-256 of the whole package, every action of it counts as lasting, none as safe to
+// repeat, and its needs_no_guard, needs_no_hold and ends_with_device count as not said.
+message Package {
+  // What kind of device it is.
+  Kind kind = 1;
+  // The package, serialized, without the files of adam.kind and google.protobuf. At most 64 KiB in all.
+  bytes data = 2;
+  // It goes on in the next word.
+  bool more = 3;
+}
