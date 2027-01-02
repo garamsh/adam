@@ -164,6 +164,34 @@ CREATE TABLE state (
 );
 ";
 
+/// Layout 1 is of v0.2.0-dev.1, which did not keep who halted and why and had no table of what was forgotten, and
+/// of builds after it that had the table.
+const FROM_1: &str = "
+ALTER TABLE body ADD COLUMN halted_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE body ADD COLUMN reason TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS forgotten (
+    key TEXT PRIMARY KEY,
+    asked TEXT NOT NULL,
+    brain TEXT NOT NULL,
+    origin INTEGER NOT NULL,
+    last_input INTEGER NOT NULL,
+    events_up_to INTEGER NOT NULL,
+    wiped INTEGER NOT NULL
+);
+";
+
+/// v0.2.0-dev.1 did not write over what it deleted, so it is still in the file, where no forgetting would reach
+/// it. Writes the file anew without it, and empties the log. The copy that this takes stays in `folder`.
+fn rid_of_the_deleted(db: &Connection, folder: &Path) -> Result<(), StoreError> {
+    // Of the whole program, which has one store and has not started its loop.
+    if let Some(folder) = folder.to_str() {
+        db.pragma_update(None, "temp_directory", folder)?;
+    }
+    let done = db.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);");
+    db.pragma_update(None, "temp_directory", "")?;
+    Ok(done?)
+}
+
 /// Why the store did not do what it was asked.
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -296,19 +324,20 @@ impl Store {
         // Every commit waits until it is on the disk, past the drive's own cache on macOS.
         db.pragma_update(None, "synchronous", "FULL")?;
         db.pragma_update(None, "fullfsync", true)?;
+        let layout = |db: &Connection| db.query_row("PRAGMA user_version", [], |row| row.get(0));
+        // Outside a transaction, and before the layout is changed, so that a core that ends meanwhile does it again.
+        if layout(&db)? == 1_i64 {
+            rid_of_the_deleted(&db, folder)?;
+        }
         let tx = db.transaction_with_behavior(TransactionBehavior::Exclusive)?;
-        match tx.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? {
+        match layout(&tx)? {
             0 => {
                 tx.execute_batch(SCHEMA)?;
                 tx.pragma_update(None, "user_version", VERSION)?;
             }
             VERSION => {}
-            // v0.2.0-dev.1 did not keep who halted and why.
             1 => {
-                tx.execute_batch(
-                    "ALTER TABLE body ADD COLUMN halted_by TEXT NOT NULL DEFAULT '';
-                    ALTER TABLE body ADD COLUMN reason TEXT NOT NULL DEFAULT '';",
-                )?;
+                tx.execute_batch(FROM_1)?;
                 tx.pragma_update(None, "user_version", VERSION)?;
             }
             other => {

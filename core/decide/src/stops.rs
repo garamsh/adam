@@ -73,9 +73,6 @@ impl Core {
     /// more. One leaves when its end comes, also after a resume.
     pub fn unconfirmed(&mut self) -> (Vec<(ActionId, &'static str)>, bool) {
         self.list_unanswered();
-        let open = &self.open;
-        self.unconfirmed
-            .retain(|id, _| open.get(id).is_some_and(Open::may_run));
         let listed = self.unconfirmed.iter().take(MOST_UNCONFIRMED);
         let listed = listed.map(|(id, why)| (*id, *why)).collect();
         (listed, self.unconfirmed.len() > MOST_UNCONFIRMED)
@@ -84,6 +81,9 @@ impl Core {
     /// While the body is halted: puts on the list what may still run and no part gives word of. What is on the list
     /// stays there until its end, so this is also done before a halt is over.
     pub(crate) fn list_unanswered(&mut self) {
+        let open = &self.open;
+        self.unconfirmed
+            .retain(|id, _| open.get(id).is_some_and(Open::may_run));
         if self.halted().is_none() {
             return;
         }
