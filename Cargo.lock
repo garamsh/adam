@@ -224,9 +224,13 @@ name = "adam-sandbox"
 version = "0.0.0"
 dependencies = [
  "adam-contract",
+ "adam-core-decide",
+ "adam-core-linux",
+ "adam-link",
  "adam-sdk",
  "bytes",
  "libc",
+ "prost",
  "prost-types",
  "rustix",
  "sha2",

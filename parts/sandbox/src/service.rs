@@ -5,13 +5,16 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use adam_contract::launcher::v1beta1 as wire;
-use adam_sdk::connection::{Action, Connection, Event, Reporter, Sending, Unsure};
-use adam_sdk::device::{Mark, Offer, Reach, State, Unit};
+use adam_contract::launcher::v1beta2 as wire;
+use adam_sdk::connection::{Action, Connection, Event, Piece, Reporter, Sending, Unsure};
+use adam_sdk::device::{Limits, Offer, Reach, State, Unit};
 use adam_sdk::end::{End, Outcome, Why};
 use adam_sdk::key::{Key, Origin};
-use adam_sdk::kinds::command::{self, Signal, SignalFailure, Start};
-use adam_sdk::kinds::files::{self, Act};
+use adam_sdk::kinds::files::{self, Act, Reason};
+use adam_sdk::kinds::messages::command::{Signal, SignalFailure, SignalFailureReason, Start};
+use adam_sdk::kinds::{command, messages};
+use bytes::Bytes;
+use prost::Message as _;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, timeout};
@@ -22,12 +25,14 @@ use crate::commands::{
     opening, rank, stop_request,
 };
 use crate::files::{Files, MAX_CONTENT, Refused, Root};
-use crate::{Error, Settings};
+use crate::{Error, Settings, kind};
 
 /// The user that scripts run as.
 const USER: &str = "agent";
 /// How long a halt or a release waits for the launcher before it is answered. The core allows 3 s.
 const HALT_WITHIN: Duration = Duration::from_millis(2500);
+/// How often it is looked whether what ran before has ended.
+const CLEAR_LOOK: Duration = Duration::from_millis(100);
 /// The part's numbers of its two devices.
 const COMMAND: u32 = 1;
 const FILES: u32 = 2;
@@ -37,8 +42,20 @@ enum Told {
     Up,
     Down,
     Unit(Box<wire::Unit>),
-    Stopped { epoch: u64, unsure: Unsure },
-    Register,
+    Stopped {
+        epoch: u64,
+        unsure: Unsure,
+    },
+    /// Nothing that a process before this one started runs any more.
+    Cleared,
+}
+
+/// A write whose content is not whole yet.
+struct Writing {
+    sending: Sending,
+    act: Act,
+    before: Instant,
+    content: Vec<u8>,
 }
 
 /// The actions on files that have not ended.
@@ -60,6 +77,9 @@ struct Part {
     unit: Option<wire::Unit>,
     files: Option<Arc<Files>>,
     registered: bool,
+    /// What ran before this process was started is being ended, or has been.
+    clearing: bool,
+    writing: HashMap<Name, Writing>,
     told: mpsc::UnboundedSender<Told>,
     /// Ends when the last command was given to the launcher.
     opened: oneshot::Receiver<()>,
@@ -94,6 +114,8 @@ pub(crate) async fn serve(mut connection: Connection, settings: Settings) -> Res
         unit: None,
         files: None,
         registered: false,
+        clearing: false,
+        writing: HashMap::new(),
         told,
         opened: oneshot::channel().1,
         changed: None,
@@ -114,16 +136,8 @@ pub(crate) async fn serve(mut connection: Connection, settings: Settings) -> Res
             Some(told) = heard.recv() => match told {
                 Told::Up => part.up(),
                 Told::Down => part.reach(State::Away),
-                Told::Unit(unit) => {
-                    if part.keep(*unit)? {
-                        part.register(&mut connection).await?;
-                    }
-                }
-                Told::Register => {
-                    if !part.registered && part.unit.is_some() {
-                        part.register(&mut connection).await?;
-                    }
-                }
+                Told::Unit(unit) => part.keep(*unit)?,
+                Told::Cleared => part.register(&mut connection).await?,
                 Told::Stopped { epoch, unsure } => connection.stopped(epoch, unsure).await?,
             },
         }
@@ -249,9 +263,12 @@ fn signal_number(name: &str) -> Option<i32> {
     })
 }
 
-fn failed_signal(reason: SignalFailure, message: impl Into<String>) -> End {
+fn failed_signal(reason: SignalFailureReason, message: impl Into<String>) -> End {
     let mut end = End::new(Outcome::Failed, Why::Kind, message);
-    end.detail = reason.encode();
+    let failure = SignalFailure {
+        reason: reason.into(),
+    };
+    end.detail = failure.encode_to_vec().into();
     end
 }
 
@@ -259,18 +276,22 @@ fn failed_signal(reason: SignalFailure, message: impl Into<String>) -> End {
 async fn send_signal(boxes: &Boxes, signal: &Signal) -> End {
     let Some(number) = signal_number(&signal.signal) else {
         let message = format!("there is no signal {:?}", signal.signal);
-        return failed_signal(SignalFailure::UnknownSignal, message);
+        return failed_signal(SignalFailureReason::UnknownSignal, message);
     };
     let Some(known) = known(boxes).await else {
-        return failed_signal(SignalFailure::Unspecified, "the launcher is not reached");
+        return failed_signal(
+            SignalFailureReason::Unspecified,
+            "the launcher is not reached",
+        );
     };
+    let start = Key::numbered(signal.origin, signal.number).to_string();
     let not_running = || {
-        let message = format!("no command runs under {}", signal.start_key);
-        failed_signal(SignalFailure::NotRunning, message)
+        let message = format!("no command runs under {start}");
+        failed_signal(SignalFailureReason::NotRunning, message)
     };
     let running = known
         .iter()
-        .filter(|(name, state)| name.key == signal.start_key && rank(Some(state)) == 2);
+        .filter(|(name, state)| name.key == start && rank(Some(state)) == 2);
     let Some((to, _)) = running.max_by_key(|(name, _)| name.number) else {
         return not_running();
     };
@@ -290,7 +311,7 @@ async fn send_signal(boxes: &Boxes, signal: &Signal) -> End {
             if ended.how == Some(adam_contract::core::v1beta1::process_end::How::Signal(number))
     );
     if by_it || rank(Some(&state)) == 2 {
-        End::done(Vec::new())
+        End::done(Bytes::new())
     } else {
         not_running()
     }
@@ -316,8 +337,8 @@ impl Part {
         });
     }
 
-    /// Takes the unit the launcher named. `true` when it is to be registered.
-    fn keep(&mut self, unit: wire::Unit) -> Result<bool, Error> {
+    /// Takes the unit the launcher named.
+    fn keep(&mut self, unit: wire::Unit) -> Result<(), Error> {
         check(&unit)?;
         match &self.unit {
             Some(before) if *before != unit => {
@@ -340,7 +361,8 @@ impl Part {
             }
         }
         if !self.registered {
-            return Ok(true);
+            self.clear();
+            return Ok(());
         }
         self.reach(State::Ready);
         let boxes = self.boxes.clone();
@@ -348,7 +370,39 @@ impl Part {
         self.tasks.spawn(async move {
             known(&boxes).await;
         });
-        Ok(false)
+        Ok(())
+    }
+
+    /// Ends what runs of a process before this one. The part registers with no mark of the core,
+    /// which promises that nothing from before goes on.
+    fn clear(&mut self) {
+        if std::mem::replace(&mut self.clearing, true) {
+            return;
+        }
+        let (boxes, told) = (self.boxes.clone(), self.told.clone());
+        self.tasks.spawn(async move {
+            let mut signalled = HashSet::new();
+            loop {
+                let Some(known) = known(&boxes).await else {
+                    boxes.wait().await;
+                    sleep(CLEAR_LOOK).await;
+                    continue;
+                };
+                let runs = known.into_iter().filter(|(_, state)| rank(Some(state)) < 3);
+                let runs: Vec<Name> = runs.map(|(name, _)| name).collect();
+                if runs.is_empty() {
+                    break;
+                }
+                for name in runs {
+                    let request = stop_request(&name, Stopping::Cancel);
+                    if !signalled.contains(&name) && boxes.ask(request).await.is_ok() {
+                        signalled.insert(name);
+                    }
+                }
+                sleep(CLEAR_LOOK).await;
+            }
+            let _ = told.send(Told::Cleared);
+        });
     }
 
     async fn register(&mut self, connection: &mut Connection) -> Result<(), Error> {
@@ -356,34 +410,41 @@ impl Part {
             return Ok(());
         };
         let identity = unit.identity.clone().unwrap_or_default();
-        let mark = Mark::from_bytes(&identity.mark)
-            .map_err(|_| Error::Launcher("broke the contract: a mark of a wrong length".into()))?;
-        let command = command::Values {
+        let command = messages::command::Values {
             os: std::env::consts::OS.to_owned(),
             shell: SHELL.to_owned(),
             folder: unit.folder.clone(),
             user: USER.to_owned(),
             max_output_bytes: MAX_OUTPUT,
         };
-        let file = files::Values {
+        let file = messages::files::Values {
             folder: unit.folder.clone(),
             max_content_bytes: MAX_CONTENT,
         };
-        let offer = |number, name: &str, kind: &str, values| Offer {
+        let offer = |number, name: &str, kind: &str, values: Vec<u8>| Offer {
             number,
             name: name.to_owned(),
             kind: kind.to_owned(),
-            values,
+            values: values.into(),
             ..Offer::default()
         };
         let devices = vec![
-            offer(COMMAND, "command", command::KIND, command.encode()),
-            offer(FILES, "files", files::KIND, file.encode()),
+            offer(COMMAND, "command", command::KIND, command.encode_to_vec()),
+            Offer {
+                // A write takes pieces, and the whole of its content may be on the way at once.
+                limits: Limits {
+                    max_ahead: MAX_CONTENT,
+                    ..Limits::default()
+                },
+                ..offer(FILES, "files", files::KIND, file.encode_to_vec())
+            },
         ];
         let unit = Unit {
             name: self.settings.unit.clone(),
             own: identity.own,
-            mark: Some(mark),
+            // The core's mark of this part's memory is kept by nobody yet, so a new process has
+            // none.
+            mark: None,
             reach: Reach::InBox,
             devices,
         };
@@ -408,7 +469,11 @@ impl Part {
                 let message = format!("named a unit that the core refused: {reason}");
                 return Err(Error::Launcher(message));
             }
-            Event::TakenOut { .. } => self.taken_out(),
+            // A loss of the core stops nothing that runs: `Lost` says what to let go.
+            Event::Stop {
+                why: Why::SenderGone,
+                ..
+            } => {}
             Event::Stop { sending, why } => {
                 let why = match why {
                     Why::Halt => Stopping::Halt,
@@ -417,17 +482,21 @@ impl Part {
                 self.cancel(sending, why);
             }
             Event::Halt { epoch } => self.halt(epoch),
-            Event::Release { epoch, .. } => self.release(epoch),
+            Event::Release { epoch, .. } => {
+                let work = self.release();
+                self.answer_within(epoch, work, false);
+            }
+            Event::Lost { .. } => {
+                let work = self.release();
+                self.tasks.spawn(work);
+            }
+            Event::Piece(piece) => self.piece(piece),
             Event::Ask {
                 sending,
-                device,
                 action,
                 output_from,
-            } => self.ask(
-                sending,
-                device == COMMAND && action == command::START,
-                output_from,
-            ),
+                ..
+            } => self.ask(sending, &action, output_from),
             Event::Forget { unit, keys } => self.forget(unit, keys),
             Event::Erase { unit, origin } => self.erase(unit, origin),
             _ => {}
@@ -462,7 +531,7 @@ impl Part {
         let sending = action.sending.clone();
         let name = Name::of(&sending);
         let folder = self.unit.as_ref().map_or("", |unit| unit.folder.as_str());
-        let request = Start::decode(&action.arguments)
+        let request = Start::decode(action.arguments.clone())
             .map_err(|error| error.to_string())
             .and_then(|start| opening(&name, start, folder));
         let request = match request {
@@ -486,30 +555,31 @@ impl Part {
         commands.insert(name, command);
     }
 
-    /// Answers what became of a sending that was open when the unit was registered, or sends its
-    /// output again.
-    fn ask(&mut self, sending: Sending, starts: bool, from: u64) {
-        if !starts {
-            let end = End::new(Outcome::Unknown, Why::Unspecified, "");
-            return self.report_end(sending, end);
-        }
-        let name = Name::of(&sending);
-        let runner = self.runner();
-        let mut commands = locked(&self.commands);
-        if let Some(command) = commands.get_mut(&name) {
+    /// Answers what became of a sending that the core asks about in a new session, or sends the
+    /// output of a command again. This process remembers all it was given, so one that it does not
+    /// know did not come.
+    fn ask(&mut self, sending: Sending, action: &str, from: u64) {
+        if let Some(command) = locked(&self.commands).get_mut(&Name::of(&sending)) {
             command.from = Some(from);
             command.news.notify_one();
             return;
         }
-        let mut command = Command::new(sending.key().clone());
-        (command.told_running, command.from) = (true, Some(from));
-        command.task = Some(self.tasks.spawn(runner.answer(sending)));
-        commands.insert(name, command);
+        if !action.is_empty() {
+            // It runs in a task of this part, which tells its end.
+            return;
+        }
+        let reporter = self.reporter.clone();
+        self.tasks.spawn(async move {
+            let _ = reporter.not_started(&sending, Why::Unspecified, "").await;
+        });
     }
 
     /// Stops one sending: a command by its box, an action on files only when it has not begun.
     fn cancel(&mut self, sending: Sending, why: Stopping) {
         let name = Name::of(&sending);
+        if let Some(writing) = self.writing.remove(&name) {
+            return self.let_write_go(writing.sending, why);
+        }
         if let Some((_, stop)) = locked(&self.work).waiting.get_mut(&name) {
             stop.get_or_insert(why);
             return;
@@ -559,6 +629,7 @@ impl Part {
             }
         }
         self.stop_waiting(Stopping::Halt);
+        self.let_writes_go(Stopping::Halt);
         let (boxes, commands) = (self.boxes.clone(), self.commands.clone());
         let work = async move {
             // Not for a unit that is out of reach: the core stops what runs there when it is back.
@@ -577,8 +648,8 @@ impl Part {
         self.answer_within(epoch, work, true);
     }
 
-    /// Lets go what has not started. What runs goes on.
-    fn release(&mut self, epoch: u64) {
+    /// Lets go what has not started, and returns the rest of that work. What runs goes on.
+    fn release(&mut self) -> impl Future<Output = ()> + Send + 'static {
         let mut names = Vec::new();
         for (name, command) in locked(&self.commands).iter_mut() {
             if rank(command.state.as_ref()) < 2 {
@@ -588,15 +659,15 @@ impl Part {
             }
         }
         self.stop_waiting(Stopping::Release);
+        self.let_writes_go(Stopping::Release);
         let boxes = self.boxes.clone();
-        let work = async move {
+        async move {
             for name in names {
                 // Looking takes the name, so that the box is never opened. An unreached launcher
                 // opens none either.
                 let _ = boxes.ask(look_request(&name)).await;
             }
-        };
-        self.answer_within(epoch, work, false);
+        }
     }
 
     /// Answers a halt or a release when `work` is done, or after [`HALT_WITHIN`]. Work that is
@@ -630,28 +701,10 @@ impl Part {
         }
     }
 
-    /// The core asks about what was open when the unit is registered again, so nothing is told of
-    /// it before.
-    fn taken_out(&mut self) {
-        let mut commands = locked(&self.commands);
-        commands.values().for_each(Command::drop_task);
-        commands.clear();
-        drop(commands);
-        for (_, stop) in locked(&self.work).waiting.values_mut() {
-            *stop = Some(Stopping::Silently);
-        }
-        self.registered = false;
-        let (boxes, told) = (self.boxes.clone(), self.told.clone());
-        self.tasks.spawn(async move {
-            boxes.wait().await;
-            let _ = told.send(Told::Register);
-        });
-    }
-
     /// Does the action `signal`.
     fn signal(&mut self, action: &Action) {
         let sending = action.sending.clone();
-        let signal = match Signal::decode(&action.arguments) {
+        let signal = match Signal::decode(action.arguments.clone()) {
             Ok(signal) => signal,
             Err(error) => return self.invalid(sending, error.to_string()),
         };
@@ -666,11 +719,10 @@ impl Part {
         });
     }
 
-    /// Does an action on files after every change that came before it. A change does not wait for
-    /// the reads before it: each of them sees one whole state of a file.
+    /// Takes an action on files. A write waits for its content.
     fn file(&mut self, action: &Action, before: Instant) {
         let sending = action.sending.clone();
-        let act = match Act::decode(&action.action, &action.arguments) {
+        let act = match kind::act(&action.action, action.arguments.clone()) {
             Ok(Some(act)) => act,
             Ok(None) => {
                 let message = format!("the kind has no action {}", action.action);
@@ -678,8 +730,85 @@ impl Part {
             }
             Err(error) => return self.invalid(sending, error.to_string()),
         };
-        let Some(files) = self.files.clone() else {
+        if self.files.is_none() {
             return self.invalid(sending, "the unit is not there yet".to_owned());
+        }
+        if matches!(act, Act::Write { .. }) {
+            let writing = Writing {
+                sending,
+                act,
+                before,
+                content: Vec::new(),
+            };
+            self.writing.insert(Name::of(&writing.sending), writing);
+        } else {
+            self.run(sending, act, before);
+        }
+    }
+
+    /// Takes a piece of the content of a write, which is done after its last one.
+    fn piece(&mut self, piece: Piece) {
+        let name = Name::of(&piece.sending);
+        let Some(writing) = self.writing.get_mut(&name) else {
+            return;
+        };
+        let whole = writing.content.len() as u64;
+        let fits = piece.position == whole && whole + piece.data.len() as u64 <= MAX_CONTENT;
+        if fits {
+            writing.content.extend_from_slice(&piece.data);
+        }
+        if !fits || piece.last {
+            let Some(mut writing) = self.writing.remove(&name) else {
+                return;
+            };
+            if !fits {
+                let message = format!("the content is not at most {MAX_CONTENT} bytes in order");
+                let mut end = End::new(Outcome::Failed, Why::Kind, message);
+                end.detail = kind::failure(Reason::TooLarge);
+                return self.report_end(writing.sending, end);
+            }
+            if let Act::Write { content, .. } = &mut writing.act {
+                *content = writing.content.into();
+            }
+            self.run(writing.sending, writing.act, writing.before);
+        }
+        let (reporter, sending, next) = (self.reporter.clone(), piece.sending, piece.next_position);
+        self.tasks.spawn(async move {
+            // Makes room for the next piece.
+            let _ = reporter.reached(&sending, next).await;
+        });
+    }
+
+    /// Ends a write that was not done, since its content was not whole.
+    fn let_write_go(&mut self, sending: Sending, why: Stopping) {
+        let why = match why {
+            Stopping::Silently => return,
+            Stopping::Release => return self.not_started(sending),
+            Stopping::Halt => Why::Halt,
+            Stopping::Cancel => Why::Stopped,
+        };
+        let end = End::new(Outcome::Stopped, why, "it was stopped before it began");
+        self.report_end(sending, end);
+    }
+
+    fn let_writes_go(&mut self, why: Stopping) {
+        for writing in std::mem::take(&mut self.writing).into_values() {
+            self.let_write_go(writing.sending, why);
+        }
+    }
+
+    fn not_started(&mut self, sending: Sending) {
+        let reporter = self.reporter.clone();
+        self.tasks.spawn(async move {
+            let _ = reporter.not_started(&sending, Why::Unspecified, "").await;
+        });
+    }
+
+    /// Does an action on files after every change that came before it. A change does not wait for
+    /// the reads before it: each of them sees one whole state of a file.
+    fn run(&mut self, sending: Sending, act: Act, before: Instant) {
+        let Some(files) = self.files.clone() else {
+            return;
         };
         let name = Name::of(&sending);
         let changes = matches!(act, Act::Write { .. } | Act::Remove { .. });
@@ -729,10 +858,17 @@ impl Part {
                     let done = tokio::task::spawn_blocking(move || files.act(&key, &act)).await;
                     locked(&work).doing.remove(&name);
                     match done {
-                        Ok(Ok(done)) => reporter.ended(&sending, End::done(done.encode())).await,
+                        Ok(Ok(done)) => {
+                            let (given, detail) = kind::done(done);
+                            if !given.is_empty() {
+                                // A link that is lost fails the end below too.
+                                let _ = reporter.bytes(&sending, 0, given).await;
+                            }
+                            reporter.ended(&sending, End::done(detail)).await
+                        }
                         Ok(Err(Refused::Failed { reason, message })) => {
                             let mut end = End::new(Outcome::Failed, Why::Kind, message);
-                            end.detail = reason.encode();
+                            end.detail = kind::failure(reason);
                             reporter.ended(&sending, end).await
                         }
                         Ok(Err(Refused::Invalid(message))) => {
@@ -777,6 +913,8 @@ impl Part {
                 command.drop_task();
             }
         }
+        self.writing
+            .retain(|_, writing| !origin.made(writing.sending.key()));
         for (key, stop) in locked(&self.work).waiting.values_mut() {
             if origin.made(key) {
                 *stop = Some(Stopping::Silently);

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use adam_contract::launcher::v1beta1 as wire;
+use adam_contract::launcher::v1beta2 as wire;
 use adam_sdk::channel::{Receiver, channel};
 use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot, watch};
