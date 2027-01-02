@@ -44,11 +44,16 @@ struct Reached {
 }
 
 /// Keeps the server reached and tells what changes, until nobody listens.
-async fn follow(server: Server, only_reads: Vec<String>, told: watch::Sender<Reached>) {
+async fn follow(
+    server: Server,
+    only_reads: Vec<String>,
+    poll: Duration,
+    told: watch::Sender<Reached>,
+) {
     let mut delay = RETRY_FIRST;
     loop {
         if let Ok(Some(session)) = timeout(REACH, server.connect()).await
-            && hold(session, &only_reads, &told).await
+            && hold(session, &only_reads, poll, &told).await
         {
             delay = RETRY_FIRST;
         }
@@ -59,7 +64,12 @@ async fn follow(server: Server, only_reads: Vec<String>, told: watch::Sender<Rea
 }
 
 /// Holds one session until it is lost. `true` when it told a list.
-async fn hold(mut session: Session, only_reads: &[String], told: &watch::Sender<Reached>) -> bool {
+async fn hold(
+    mut session: Session,
+    only_reads: &[String],
+    poll: Duration,
+    told: &watch::Sender<Reached>,
+) -> bool {
     let mut listed = false;
     loop {
         let Ok(Some(list)) = timeout(LIST_WITHIN, session.list(only_reads)).await else {
@@ -92,7 +102,7 @@ async fn hold(mut session: Session, only_reads: &[String], told: &watch::Sender<
                 // A server that says so without end is not asked without end.
                 tokio::time::sleep_until(asked + LIST_GAP).await;
             }
-            () = sleep(POLL) => {}
+            () = sleep(poll) => {}
         }
     }
 }
@@ -216,7 +226,7 @@ pub(crate) async fn serve(
 ) -> Result<(), Error> {
     let (told, mut reached) = watch::channel(Reached::default());
     let mut following = JoinSet::new();
-    following.spawn(follow(server, settings.only_reads.clone(), told));
+    following.spawn(follow(server, settings.only_reads.clone(), POLL, told));
     let mut part = Part {
         unit,
         settings,
@@ -327,12 +337,6 @@ impl Part {
                 self.publish(connection).await?;
             }
             Event::Refused { reason, .. } => eprintln!("the core refused the unit: {reason}"),
-            Event::TakenOut { .. } => {
-                (self.registered, self.numbered) = (false, false);
-                if self.reached.caller.is_some() {
-                    self.register(connection).await?;
-                }
-            }
             Event::Act(action) => {
                 let left = action.start_before.since(connection.now());
                 self.act(action, Instant::now() + left);
@@ -492,14 +496,30 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::thread;
 
-    use adam_sdk::given::{Given, Value};
+    use adam_sdk::given::{self, Value};
     use serde_json::json;
 
     use super::*;
 
-    /// Answers one request. A call takes 3 seconds, and a server that is `busy` answers no list
-    /// while one runs.
-    fn answer(stream: TcpStream, busy: bool, running: &AtomicUsize) -> io::Result<()> {
+    /// A server for one test, and what it has been asked.
+    #[derive(Default)]
+    struct Fake {
+        /// It answers no list while a call runs.
+        busy: bool,
+        /// It says with each list that the list changed.
+        restless: bool,
+        /// It drops every connection.
+        gone: AtomicBool,
+        running: AtomicUsize,
+        lists: AtomicUsize,
+        /// It has one tool more, which a call with `change` brings.
+        grown: AtomicBool,
+    }
+
+    /// Answers one request. A call takes 3 seconds, unless its arguments say what else it does:
+    /// `bytes` answers at once with a text of that length, `change` adds a tool and says so, and
+    /// `drop` closes the connection without an answer.
+    fn answer(stream: TcpStream, fake: &Fake) -> io::Result<()> {
         let mut reader = BufReader::new(stream);
         let mut head = String::new();
         while reader.read_line(&mut head)? > 2 {}
@@ -511,55 +531,84 @@ mod tests {
         let mut body = vec![0; length];
         reader.read_exact(&mut body)?;
         let request: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        let mut says_changed = false;
         let result = match request["method"].as_str().unwrap_or_default() {
             "initialize" => Some(json!({
                 "protocolVersion": "2025-11-25",
-                "capabilities": {"tools": {}},
+                "capabilities": {"tools": {"listChanged": true}},
                 "serverInfo": {"name": "fake", "version": "1"},
             })),
             "tools/list" => {
-                while busy && running.load(Ordering::SeqCst) > 0 {
+                while fake.busy && fake.running.load(Ordering::SeqCst) > 0 {
                     thread::sleep(Duration::from_millis(20));
                 }
-                Some(json!({"tools": [{"name": "echo", "inputSchema": {"type": "object"}}]}))
+                fake.lists.fetch_add(1, Ordering::SeqCst);
+                says_changed = fake.restless;
+                let mut tools = vec![json!({"name": "echo", "inputSchema": {"type": "object"}})];
+                if fake.grown.load(Ordering::SeqCst) {
+                    tools.push(json!({"name": "more", "inputSchema": {"type": "object"}}));
+                }
+                Some(json!({"tools": tools}))
             }
             "tools/call" => {
-                running.fetch_add(1, Ordering::SeqCst);
-                thread::sleep(Duration::from_secs(3));
-                running.fetch_sub(1, Ordering::SeqCst);
-                Some(json!({"content": [{"type": "text", "text": "x"}]}))
+                let arguments = &request["params"]["arguments"];
+                if arguments["drop"] == true {
+                    return Ok(());
+                }
+                let text = if let Some(bytes) = arguments["bytes"].as_u64() {
+                    "x".repeat(usize::try_from(bytes).unwrap_or_default())
+                } else if arguments["change"] == true {
+                    fake.grown.store(true, Ordering::SeqCst);
+                    says_changed = true;
+                    "x".to_owned()
+                } else {
+                    fake.running.fetch_add(1, Ordering::SeqCst);
+                    thread::sleep(Duration::from_secs(3));
+                    fake.running.fetch_sub(1, Ordering::SeqCst);
+                    "x".to_owned()
+                };
+                Some(json!({"content": [{"type": "text", "text": text}]}))
             }
             _ => None,
         };
-        let (status, said) = match result {
+        let (status, kind, said) = match result {
             Some(result) => {
                 let said = json!({"jsonrpc": "2.0", "id": request["id"], "result": result});
-                ("200 OK", said.to_string())
+                if says_changed {
+                    let changed = json!({
+                        "jsonrpc": "2.0",
+                        "method": "notifications/tools/list_changed",
+                    });
+                    let events = format!("data: {changed}\n\ndata: {said}\n\n");
+                    ("200 OK", "text/event-stream", events)
+                } else {
+                    ("200 OK", "application/json", said.to_string())
+                }
             }
-            None if request["method"] == "server/discover" => ("404 Not Found", String::new()),
-            None if request["id"].is_null() => ("202 Accepted", String::new()),
-            None => ("405 Method Not Allowed", String::new()),
+            None if request["method"] == "server/discover" => {
+                ("404 Not Found", "application/json", String::new())
+            }
+            None if request["id"].is_null() => ("202 Accepted", "application/json", String::new()),
+            None => ("405 Method Not Allowed", "application/json", String::new()),
         };
         write!(
             reader.into_inner(),
-            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
+            "HTTP/1.1 {status}\r\ncontent-type: {kind}\r\ncontent-length: {}\r\n\
              connection: close\r\n\r\n{said}",
             said.len()
         )
     }
 
-    /// A server that drops every connection while `gone` is set.
-    fn served(busy: bool, gone: Arc<AtomicBool>) -> io::Result<SocketAddr> {
+    fn served(fake: Arc<Fake>) -> io::Result<SocketAddr> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let address = listener.local_addr()?;
-        let running = Arc::new(AtomicUsize::new(0));
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                if gone.load(Ordering::SeqCst) {
+                if fake.gone.load(Ordering::SeqCst) {
                     continue;
                 }
-                let running = running.clone();
-                thread::spawn(move || answer(stream, busy, &running));
+                let fake = fake.clone();
+                thread::spawn(move || answer(stream, &fake));
             }
         });
         Ok(address)
@@ -567,40 +616,45 @@ mod tests {
 
     /// Follows the server until it is reached.
     async fn followed(
-        busy: bool,
-        gone: Arc<AtomicBool>,
+        fake: Arc<Fake>,
+        poll: Duration,
     ) -> Option<(watch::Receiver<Reached>, JoinSet<()>)> {
-        let url = Value::Text(format!("http://{}", served(busy, gone).ok()?));
-        let given = Given {
+        // The path and the query are the server's secret.
+        let url = Value::Text(format!("http://{}/mcp?key=secret", served(fake).ok()?));
+        let given = given::Part {
             settings: [("url".to_owned(), url)].into(),
-            ..Given::default()
+            ..given::Part::default()
         };
         let server = Server::new(&Settings::read(&given).ok()?).ok()?;
         let (told, mut reached) = watch::channel(Reached::default());
         let mut work = JoinSet::new();
-        work.spawn(follow(server, Vec::new(), told));
+        work.spawn(follow(server, Vec::new(), poll, told));
         reached.wait_for(|now| now.caller.is_some()).await.ok()?;
         Some((reached, work))
     }
 
-    async fn called(now: Reached, within: Duration) -> End {
+    async fn called(now: Reached, within: Duration, arguments: &str) -> End {
         let (_stop, stopping) = watch::channel(None);
         let request = Call {
             tool: "echo".to_owned(),
-            arguments: "{}".to_owned(),
+            arguments: arguments.to_owned(),
         };
         call(now, request, within, stopping).await
     }
 
     /// Makes so many calls at once and returns how many were done.
     async fn done(busy: bool, calls: usize) -> Option<usize> {
-        let (reached, _work) = followed(busy, Arc::default()).await?;
+        let fake = Arc::new(Fake {
+            busy,
+            ..Fake::default()
+        });
+        let (reached, _work) = followed(fake, POLL).await?;
         let now = reached.borrow().clone();
         let mut all = JoinSet::new();
         for _ in 0..calls {
             let now = now.clone();
             all.spawn(async move {
-                called(now, Duration::from_secs(20)).await.outcome == Outcome::Done
+                called(now, Duration::from_secs(20), "{}").await.outcome == Outcome::Done
             });
         }
         let ends = all.join_all().await;
@@ -619,25 +673,82 @@ mod tests {
 
     #[tokio::test]
     async fn no_answer_in_time_is_unknown() {
-        let Some((reached, _work)) = followed(false, Arc::default()).await else {
+        let Some((reached, _work)) = followed(Arc::default(), POLL).await else {
             panic!("the server is not reached");
         };
         let now = reached.borrow().clone();
-        let end = called(now, Duration::from_millis(200)).await;
+        let end = called(now, Duration::from_millis(200), "{}").await;
         assert_eq!((end.outcome, end.why), (Outcome::Unknown, Why::NoAnswer));
     }
 
     #[tokio::test]
     async fn a_server_that_goes_away_is_tried_again() {
-        let gone = Arc::new(AtomicBool::new(false));
-        let Some((mut reached, _work)) = followed(false, gone.clone()).await else {
+        let fake = Arc::new(Fake::default());
+        let Some((mut reached, _work)) = followed(fake.clone(), POLL).await else {
             panic!("the server is not reached");
         };
         for away in [true, false] {
-            gone.store(away, Ordering::SeqCst);
+            fake.gone.store(away, Ordering::SeqCst);
             let told = reached.wait_for(|now| now.caller.is_none() == away);
             let told = timeout(Duration::from_secs(20), told).await;
             assert!(matches!(told, Ok(Ok(_))), "away: {away}");
         }
+    }
+
+    /// Never in a test: what brings a list then is the server's word alone.
+    const NEVER: Duration = Duration::from_secs(3600);
+
+    #[tokio::test]
+    async fn an_answer_that_is_too_long_to_read_is_unknown() {
+        let Some((reached, _work)) = followed(Arc::default(), POLL).await else {
+            panic!("the server is not reached");
+        };
+        let now = reached.borrow().clone();
+        let arguments = format!(r#"{{"bytes":{}}}"#, 65 << 20);
+        let end = called(now, Duration::from_secs(60), &arguments).await;
+        assert_eq!((end.outcome, end.why), (Outcome::Unknown, Why::Unspecified));
+    }
+
+    #[tokio::test]
+    async fn a_change_that_the_server_says_brings_the_new_list() {
+        let Some((mut reached, _work)) = followed(Arc::default(), NEVER).await else {
+            panic!("the server is not reached");
+        };
+        let now = reached.borrow().clone();
+        let end = called(now, Duration::from_secs(20), r#"{"change":true}"#).await;
+        assert_eq!(end.outcome, Outcome::Done);
+        let grown = reached.wait_for(|now| now.list.as_ref().is_some_and(|l| l.tools.len() == 2));
+        assert!(matches!(
+            timeout(Duration::from_secs(20), grown).await,
+            Ok(Ok(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_server_that_keeps_saying_it_changed_is_not_asked_without_end() {
+        let fake = Arc::new(Fake {
+            restless: true,
+            ..Fake::default()
+        });
+        let Some((_reached, _work)) = followed(fake.clone(), NEVER).await else {
+            panic!("the server is not reached");
+        };
+        sleep(LIST_GAP * 7 / 2).await;
+        let lists = fake.lists.load(Ordering::SeqCst);
+        assert!((2..=5).contains(&lists), "{lists} lists");
+    }
+
+    #[tokio::test]
+    async fn the_end_of_a_call_that_broke_off_holds_nothing_of_the_address() {
+        let Some((reached, _work)) = followed(Arc::default(), POLL).await else {
+            panic!("the server is not reached");
+        };
+        let now = reached.borrow().clone();
+        let end = called(now, Duration::from_secs(20), r#"{"drop":true}"#).await;
+        assert_eq!(
+            (end.outcome, end.text.as_str()),
+            (Outcome::Unknown, "the call was broken off")
+        );
+        assert!(end.detail.is_empty());
     }
 }

@@ -11,5 +11,5 @@ pub mod tools;
 ///
 /// [`Link::words`]: crate::link::Link::words
 pub mod messages {
-    pub use adam_kinds::{command, files};
+    pub use adam_kinds::{command, files, tools};
 }
