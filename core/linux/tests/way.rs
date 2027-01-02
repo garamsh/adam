@@ -1,0 +1,176 @@
+//! The loop with its two ways: a part over sockets and a part in the same program.
+
+// Says to clippy that the helpers here are test code too.
+#![cfg(test)]
+
+use std::io;
+use std::os::unix::net::UnixStream;
+use std::sync::mpsc;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use adam_core_decide::Part;
+use adam_core_linux::store::StoreError;
+use adam_core_linux::way::{Remote, Run, Seen, read_word, write_word};
+use adam_link::word::Word as W;
+use adam_link::{Alive, Hello, Stop, Word};
+
+/// Long enough that a loaded machine does not make a test fail.
+const SOON: Duration = Duration::from_secs(20);
+/// The part is told that the core is there every quarter of this.
+const LOST_AFTER_MS: u32 = 400;
+
+struct Body {
+    remote: Remote,
+    seen: mpsc::Receiver<Seen>,
+    run: Option<JoinHandle<Result<(), StoreError>>>,
+    _folder: tempfile::TempDir,
+}
+
+impl Body {
+    fn new() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let run = Run::open(folder.path(), Vec::new()).unwrap();
+        let remote = run.remote();
+        let (sees, seen) = mpsc::channel();
+        let run = thread::spawn(move || run.run(|one| drop(sees.send(one))));
+        Self {
+            remote,
+            seen,
+            run: Some(run),
+            _folder: folder,
+        }
+    }
+}
+
+impl Drop for Body {
+    fn drop(&mut self) {
+        self.remote.end();
+        self.run.take().unwrap().join().unwrap().unwrap();
+    }
+}
+
+fn part() -> Part {
+    Part {
+        name: "arm".into(),
+        lost_after_ms: 60_000,
+        away_after_ms: 20_000,
+        may_halt: false,
+        unguarded: Vec::new(),
+    }
+}
+
+fn word(word: W) -> Word {
+    Word { word: Some(word) }
+}
+
+fn hello() -> Word {
+    word(W::Hello(Hello {
+        versions: vec![1],
+        max_word: 4096,
+        lost_after_ms: LOST_AFTER_MS,
+        ..Hello::default()
+    }))
+}
+
+fn hear(socket: &mut UnixStream) -> io::Result<W> {
+    socket.set_read_timeout(Some(SOON))?;
+    Ok(read_word(socket, 1 << 20)?.word.unwrap())
+}
+
+#[test]
+fn a_part_over_sockets_is_greeted_and_then_hears_that_the_core_is_there() {
+    let body = Body::new();
+    let (_, mut to) = body.remote.sockets(part()).unwrap();
+    write_word(&mut to.sure, &hello()).unwrap();
+    let W::Hello(answer) = hear(&mut to.sure).unwrap() else {
+        panic!("no Hello");
+    };
+    assert_eq!(answer.versions, [1]);
+    assert!(matches!(hear(&mut to.sure).unwrap(), W::Alive(_)));
+}
+
+#[test]
+fn a_part_in_the_same_program_is_greeted() {
+    let body = Body::new();
+    let local = body.remote.local(part());
+    local.say(hello());
+    let answer = local.hear(SOON).unwrap();
+    assert!(matches!(answer.word, Some(W::Hello(_))), "{answer:?}");
+}
+
+#[test]
+fn when_the_loop_hangs_the_core_says_no_alive() {
+    let body = Body::new();
+    let local = body.remote.local(part());
+    local.say(hello());
+    assert!(local.hear(SOON).is_some());
+    assert!(local.hear(SOON).is_some(), "no Alive before it hangs");
+
+    let (hangs, hung) = mpsc::channel();
+    let (go_on, wait) = mpsc::channel::<()>();
+    body.remote.call(false, move |_| {
+        hangs.send(()).unwrap();
+        wait.recv().unwrap();
+    });
+    hung.recv_timeout(SOON).unwrap();
+    // What was laid down before it hung is taken first.
+    while local.hear(Duration::ZERO).is_some() {}
+    let quiet = Duration::from_millis(u64::from(LOST_AFTER_MS));
+    assert_eq!(local.hear(quiet), None);
+    go_on.send(()).unwrap();
+    assert!(local.hear(SOON).is_some(), "no Alive after it");
+}
+
+#[test]
+fn a_call_that_is_urgent_comes_before_the_words_that_wait() {
+    let body = Body::new();
+    let (hangs, hung) = mpsc::channel();
+    let (go_on, wait) = mpsc::channel::<()>();
+    body.remote.call(false, move |_| {
+        hangs.send(()).unwrap();
+        wait.recv().unwrap();
+    });
+    hung.recv_timeout(SOON).unwrap();
+    let (says, said) = mpsc::channel();
+    let second = says.clone();
+    body.remote
+        .call(false, move |_| says.send("waiting").unwrap());
+    body.remote
+        .call(true, move |_| second.send("urgent").unwrap());
+    go_on.send(()).unwrap();
+    assert_eq!(said.recv_timeout(SOON).unwrap(), "urgent");
+    assert_eq!(said.recv_timeout(SOON).unwrap(), "waiting");
+}
+
+#[test]
+fn a_part_that_goes_is_seen_to_be_lost() {
+    let body = Body::new();
+    let (link, mut to) = body.remote.sockets(part()).unwrap();
+    write_word(&mut to.sure, &hello()).unwrap();
+    hear(&mut to.sure).unwrap();
+    drop(to);
+    let seen = body.seen.recv_timeout(SOON).unwrap();
+    assert!(matches!(seen, Seen::Lost { link: of, .. } if of == link));
+}
+
+/// The urgent socket is for `Stop` and `Stopped`. Anything else on it would pass what waits.
+#[test]
+fn a_part_that_sends_another_word_the_urgent_way_is_cut_off() {
+    let body = Body::new();
+    for (said, cut) in [
+        (word(W::Stop(Stop::default())), false),
+        (word(W::Alive(Alive::default())), true),
+    ] {
+        let (_, mut to) = body.remote.sockets(part()).unwrap();
+        write_word(&mut to.sure, &hello()).unwrap();
+        hear(&mut to.sure).unwrap();
+        write_word(&mut to.urgent, &said).unwrap();
+        let until = Instant::now() + Duration::from_millis(u64::from(LOST_AFTER_MS) * 2);
+        let mut ended = false;
+        while !ended && Instant::now() < until {
+            ended = hear(&mut to.sure).is_err();
+        }
+        assert_eq!(ended, cut, "{said:?}");
+    }
+}

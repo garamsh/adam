@@ -1,0 +1,244 @@
+//! The loop: one thread that gives the deciding part the words, the news of the disk and the time, and carries out
+//! what it says, in its order. `Alive` comes from this loop, so a loop that hangs says none.
+
+use std::collections::BTreeMap;
+use std::io;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use adam_core_decide::{ActionId, Core, Kind, LinkId, Lost, Now, Out, Part, Settings};
+
+use super::queue::{Inbox, Input, Local, Outbox};
+use super::socket::{self, PartSockets};
+use crate::store::{Room, Store, StoreError};
+
+/// How often the deciding part is told the time.
+const TICK: Duration = Duration::from_millis(20);
+/// The largest word and event that the core takes.
+const MOST_WORD: u32 = 1 << 20;
+const MOST_EVENT: u32 = 8 << 20;
+
+/// What the loop sees that is not for a way.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Seen {
+    /// A device side has answered a halt or a release, and could not make sure of these.
+    Stopped {
+        /// Who answered.
+        link: LinkId,
+        /// Actions.
+        unsure: Vec<ActionId>,
+        /// Numbers of devices.
+        unsure_devices: Vec<u32>,
+    },
+    /// The session of a part is over.
+    Lost {
+        /// Whose.
+        link: LinkId,
+        /// Why.
+        why: Lost,
+    },
+}
+
+/// From where the loop is spoken to, from any thread.
+#[derive(Clone)]
+pub struct Remote {
+    inbox: Arc<Inbox>,
+    links: Arc<AtomicU32>,
+}
+
+impl Remote {
+    fn open(&self, part: Part) -> (LinkId, Arc<Outbox>) {
+        let link = self.links.fetch_add(1, Ordering::Relaxed);
+        let out = Arc::new(Outbox::default());
+        let open = Input::Open {
+            link,
+            part,
+            out: out.clone(),
+        };
+        self.inbox.put(false, open);
+        (link, out)
+    }
+
+    /// Makes the way to a part that runs in this program. It is closed when it is dropped.
+    #[must_use]
+    pub fn local(&self, part: Part) -> Local {
+        let (link, out) = self.open(part);
+        Local {
+            link,
+            inbox: self.inbox.clone(),
+            out,
+        }
+    }
+
+    /// Makes the socket way to a part. Its ends go to that part and to nobody else.
+    ///
+    /// # Errors
+    ///
+    /// When the sockets cannot be made.
+    pub fn sockets(&self, part: Part) -> io::Result<(LinkId, PartSockets)> {
+        let (link, out) = self.open(part);
+        let sockets = socket::attach(link, MOST_WORD as usize, &self.inbox, &out);
+        if sockets.is_err() {
+            self.inbox.put(false, Input::Closed { link });
+        }
+        Ok((link, sockets?))
+    }
+
+    /// Has the loop call this with the deciding part, before the words that wait when it is urgent.
+    pub fn call(&self, urgent: bool, what: impl FnOnce(&mut Core) + Send + 'static) {
+        self.inbox.put(urgent, Input::Call(Box::new(what)));
+    }
+
+    /// Ends the loop.
+    pub fn end(&self) {
+        self.inbox.put(true, Input::End);
+    }
+}
+
+/// The deciding part with its store and its ways.
+pub struct Run {
+    core: Core,
+    store: Store,
+    remote: Remote,
+    out: BTreeMap<LinkId, Arc<Outbox>>,
+    started: Instant,
+}
+
+impl Run {
+    /// Opens the store of the body in `folder` and begins from it. `kinds` are the ones that the body brings.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    pub fn open(folder: &Path, kinds: Vec<Kind>) -> Result<Self, StoreError> {
+        let (store, records) = Store::open(folder, Room::default())?;
+        let started = Instant::now();
+        let settings = Settings {
+            run: random_bits(),
+            max_word: MOST_WORD,
+            max_event: MOST_EVENT,
+        };
+        let now = now(started);
+        let core = Core::new(settings, kinds, Box::new(random_bits), now, records);
+        let remote = Remote {
+            inbox: Arc::new(Inbox::default()),
+            links: Arc::new(AtomicU32::new(1)),
+        };
+        Ok(Self {
+            core,
+            store,
+            remote,
+            out: BTreeMap::new(),
+            started,
+        })
+    }
+
+    /// From where the loop is spoken to.
+    #[must_use]
+    pub fn remote(&self) -> Remote {
+        self.remote.clone()
+    }
+
+    /// Runs until [`Remote::end`].
+    ///
+    /// # Errors
+    ///
+    /// When the store breaks. The body stops then.
+    pub fn run(mut self, mut seen: impl FnMut(Seen)) -> Result<(), StoreError> {
+        let mut tick_at = Instant::now();
+        loop {
+            if Instant::now() >= tick_at {
+                self.core.tick(now(self.started));
+                tick_at = Instant::now() + TICK;
+                self.carry_out(&mut seen)?;
+            }
+            let Some(input) = self.remote.inbox.take(tick_at) else {
+                continue;
+            };
+            match input {
+                Input::Open { link, part, out } => {
+                    self.out.insert(link, out);
+                    self.core.opened(link, part);
+                }
+                Input::Heard { link, word } => {
+                    if self.out.contains_key(&link) {
+                        self.core.heard(link, word, now(self.started));
+                    }
+                }
+                Input::Closed { link } => self.close(link),
+                Input::Call(what) => what(&mut self.core),
+                Input::End => {
+                    self.out.values().for_each(|out| out.close());
+                    return Ok(());
+                }
+            }
+            self.carry_out(&mut seen)?;
+        }
+    }
+
+    fn close(&mut self, link: LinkId) {
+        if let Some(out) = self.out.remove(&link) {
+            out.close();
+            self.core.closed(link);
+        }
+    }
+
+    fn carry_out(&mut self, seen: &mut impl FnMut(Seen)) -> Result<(), StoreError> {
+        loop {
+            let outs = self.core.take();
+            if outs.is_empty() {
+                return Ok(());
+            }
+            let mut full = Vec::new();
+            for out in outs {
+                match out {
+                    Out::Send {
+                        link, lane, words, ..
+                    } => {
+                        if self.out.get(&link).is_some_and(|to| !to.put(lane, words)) {
+                            full.push(link);
+                        }
+                    }
+                    Out::Write { ticket, record } => match self.store.write(&record) {
+                        Ok(()) => self.core.written(ticket),
+                        Err(StoreError::Full) => self.core.not_written(ticket, record),
+                        Err(broken) => return Err(broken),
+                    },
+                    Out::Stopped {
+                        link,
+                        unsure,
+                        unsure_devices,
+                    } => seen(Seen::Stopped {
+                        link,
+                        unsure,
+                        unsure_devices,
+                    }),
+                    Out::Lost { link, why } => seen(Seen::Lost { link, why }),
+                }
+            }
+            for link in full {
+                self.close(link);
+            }
+        }
+    }
+}
+
+fn now(started: Instant) -> Now {
+    let since_1970 = SystemTime::now().duration_since(UNIX_EPOCH);
+    Now {
+        us: u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX) + 1,
+        unix_ns: since_1970.map_or(0, |since| {
+            i64::try_from(since.as_nanos()).unwrap_or(i64::MAX)
+        }),
+    }
+}
+
+/// The kernel's random bytes. Without them no memory can be named, and the core does not go on.
+fn random_bits() -> u64 {
+    match getrandom::u64() {
+        Ok(bits) => bits,
+        Err(error) => panic!("the system gives no random bytes: {error}"),
+    }
+}
