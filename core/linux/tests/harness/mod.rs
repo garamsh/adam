@@ -376,7 +376,12 @@ pub struct Body {
 
 impl Body {
     pub async fn start() -> Self {
-        let folder = tempfile::tempdir().unwrap();
+        Self::start_in(&std::env::temp_dir()).await
+    }
+
+    /// A body whose own folder is below `parent`.
+    pub async fn start_in(parent: &Path) -> Self {
+        let folder = tempfile::tempdir_in(parent).unwrap();
         let work = tempfile::tempdir().unwrap();
         let body = folder.path().join("body");
         fs::DirBuilder::new().mode(0o700).create(&body).unwrap();
@@ -425,6 +430,11 @@ impl Body {
     }
 
     pub async fn say(&mut self, key: &str, said: &str) {
+        self.try_say(key, said).await.unwrap();
+    }
+
+    /// Says it, and gives what the body answered when it did not take it.
+    pub async fn try_say(&mut self, key: &str, said: &str) -> Result<(), tonic::Code> {
         let say = SayRequest {
             key: key.to_owned(),
             brain: String::new(),
@@ -434,7 +444,8 @@ impl Body {
                 ..Heard::default()
             }),
         };
-        self.client.say(say).await.unwrap();
+        let taken = self.client.say(say).await;
+        taken.map(drop).map_err(|status| status.code())
     }
 
     /// The events from the first one on, up to the one that `is_last` says.
