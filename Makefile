@@ -185,9 +185,10 @@ format:
 
 test: test-rust test-go
 
-test-rust:
+# run/sluice is tested with a real sluice.
+test-rust: fetch-sluice
 	$(count_rust)
-	cargo test --workspace --locked
+	ADAM_SLUICE="$(CURDIR)/target/sluice/sluice" cargo test --workspace --locked
 
 # Go tests run the suites of tests/conformance, and a real sluice.
 test-go: build-conformance fetch-sluice
