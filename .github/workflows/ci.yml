@@ -126,8 +126,8 @@ jobs:
           # Both read one cache. The job that builds the most writes it.
           shared-key: test-rust
           save-if: ${{ github.event_name == 'push' && matrix.shard == 'rest' }}
-      # The tests of run/box hold its boxes against those of the Go package.
-      # The release of sluice that the tests of run/sluice run is read from go.mod.
+      # The tests of run/box and of run/cli hold them against those of Go. The release of sluice that
+      # the tests of run/sluice run is read from go.mod.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
