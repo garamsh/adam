@@ -5,6 +5,7 @@ trap '' TERM INT HUP
 check_mark "$1" "$2"
 state=$1 core=$3 d=$4 supervisor=$5 folder=$6 max=$7 shell=$8 script=$9
 shift 9
+own_folder "${d%/*}"
 mkdir -p "${d%/*}" 2>/dev/null
 if ! mkdir "$d" 2>/dev/null; then
     if [ -d "$d" ]; then echo exists; else echo noroom; fi

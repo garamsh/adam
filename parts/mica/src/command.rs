@@ -376,14 +376,7 @@ impl Computer {
     /// writes, which is the memory of one core. The core's mark goes first, so that a clean that
     /// is cut short is done again. Gives what is left, where something may still run.
     pub async fn forsake(&self) -> Result<Option<String>, Error> {
-        let arguments = [self.state.as_str(), self.mark(), ""];
-        let script = concat!(
-            include_str!("scripts/files.sh"),
-            include_str!("scripts/mark.sh"),
-            include_str!("scripts/alive.sh"),
-            include_str!("scripts/erase.sh")
-        );
-        let said = stop::at(Write::Erase, self.script(script, &arguments)).await?;
+        let said = self.erase_kept("").await?;
         match said.trim() {
             "changed" => Err(Error::Changed),
             "erased" => {
@@ -395,6 +388,28 @@ impl Computer {
                 None => Err(ApiError::Broken(format!("a clean said {said:?}")).into()),
             },
         }
+    }
+
+    /// Runs the script that ends and removes what is kept under `prefix`, with the groups that are
+    /// known of.
+    async fn erase_kept(&self, prefix: &str) -> Result<String, Error> {
+        let groups: Vec<String> = self
+            .known()
+            .iter()
+            .filter_map(|(name, known)| match known {
+                Known::Group(group) if name.starts_with(prefix) => Some(format!("{name} {group}")),
+                _ => None,
+            })
+            .collect();
+        let mut arguments = vec![self.state.as_str(), self.mark(), prefix];
+        arguments.extend(groups.iter().map(String::as_str));
+        let script = concat!(
+            include_str!("scripts/files.sh"),
+            include_str!("scripts/mark.sh"),
+            include_str!("scripts/alive.sh"),
+            include_str!("scripts/erase.sh")
+        );
+        Ok(stop::at(Write::Erase, self.script(script, &arguments)).await?)
     }
 
     /// Takes over what `before` knew of the commands: another mark says nothing of the processes.
@@ -735,23 +750,7 @@ impl Computer {
         if !is_key(prefix) {
             return Err(Error::Invalid("a key prefix is not one"));
         }
-        let groups: Vec<String> = self
-            .known()
-            .iter()
-            .filter_map(|(name, known)| match known {
-                Known::Group(group) if name.starts_with(prefix) => Some(format!("{name} {group}")),
-                _ => None,
-            })
-            .collect();
-        let mut arguments = vec![self.state.as_str(), self.mark(), prefix];
-        arguments.extend(groups.iter().map(String::as_str));
-        let script = concat!(
-            include_str!("scripts/files.sh"),
-            include_str!("scripts/mark.sh"),
-            include_str!("scripts/alive.sh"),
-            include_str!("scripts/erase.sh")
-        );
-        let said = stop::at(Write::Erase, self.script(script, &arguments)).await?;
+        let said = self.erase_kept(prefix).await?;
         match said.trim() {
             "changed" => Err(Error::Changed),
             said if said.starts_with("left") => Ok(false),

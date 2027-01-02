@@ -776,7 +776,8 @@ impl Computer {
     /// Waits until the command made the file.
     async fn made(&self, name: &str) -> Test {
         let until = Instant::now() + Duration::from_secs(10);
-        while !self.folder().join(name).exists() {
+        // Made and written are two steps: one that is there may be empty still.
+        while std::fs::metadata(self.folder().join(name)).map_or(true, |file| file.len() == 0) {
             if Instant::now() > until {
                 return Err(format!("no file {name}").into());
             }
@@ -1209,7 +1210,7 @@ async fn a_command_that_ended_while_no_plugin_ran_gets_its_one_end() -> Test {
     let mut first = computer.core().await?;
     first.registered(Vec::new()).await?;
     first
-        .start("a-1", "until [ -e go ]; do sleep 0.1; done; touch done")
+        .start("a-1", "until [ -e go ]; do sleep 0.1; done; echo >done")
         .await?;
     first.runs("a-1").await?;
     drop(first);

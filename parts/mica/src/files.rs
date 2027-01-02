@@ -252,7 +252,11 @@ impl Computer {
         let temporary = format!("{folder}/.adam-{repeat_key}.tmp");
         let note = self.note(repeat_key);
         let noted = [note.as_str(), temporary.as_str()];
-        let script = self.script(include_str!("scripts/note.sh"), &noted);
+        let script = concat!(
+            include_str!("scripts/files.sh"),
+            include_str!("scripts/note.sh")
+        );
+        let script = self.script(script, &noted);
         stop::at(Write::Note, script).await?;
         let written = self.api.write(&temporary, content, &self.owner);
         if let Err(error) = stop::at(Write::Content, written).await {
