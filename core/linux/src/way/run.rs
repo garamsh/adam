@@ -8,9 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use adam_core_decide::{ActionId, Core, Kind, Lane, LinkId, Lost, Now, Out, Part, Settings};
-use adam_link::Word;
-use adam_link::word::Word as W;
+use adam_core_decide::{ActionId, Core, Kind, LinkId, Lost, Now, Out, Part, Settings};
 
 use super::queue::{Inbox, Input, Local, Outbox};
 use super::socket::{self, PartSockets};
@@ -244,31 +242,30 @@ impl Run {
         }
     }
 
-    /// Takes what the deciding part says. A stop in the urgent lane goes at once, before any write that it stands
-    /// behind. All else waits for its turn, also the stop in the lane of all words, which has to stay behind the
-    /// actions that were sent before it.
+    /// Takes what the deciding part says. Words go at once, in its order, so that no `Alive` and no stop waits
+    /// for the disk: it says a word that needs a record only after [`Core::written`]. All else waits for its turn.
     fn gather(&mut self) {
-        for out in self.core.take() {
-            match out {
-                Out::Send {
-                    link,
-                    lane: lane @ Lane::Urgent,
-                    words,
-                    ..
-                } if words
-                    .iter()
-                    .all(|word| matches!(word.word, Some(W::Stop(_)))) =>
-                {
-                    self.send(link, lane, words);
-                }
-                other => self.todo.push_back(other),
+        loop {
+            let said = self.core.take();
+            if said.is_empty() {
+                return;
             }
-        }
-    }
-
-    fn send(&mut self, link: LinkId, lane: Lane, words: Vec<Word>) {
-        if self.out.get(&link).is_some_and(|to| !to.put(lane, words)) {
-            self.close(link);
+            // A way that does not read is closed after the batch, so that what closing it makes the deciding
+            // part say stays behind what it has said already.
+            let mut unread = Vec::new();
+            for out in said {
+                match out {
+                    Out::Send {
+                        link, lane, words, ..
+                    } => {
+                        if self.out.get(&link).is_some_and(|to| !to.put(lane, words)) {
+                            unread.push(link);
+                        }
+                    }
+                    other => self.todo.push_back(other),
+                }
+            }
+            unread.into_iter().for_each(|link| self.close(link));
         }
     }
 
@@ -276,9 +273,8 @@ impl Run {
     fn step(&mut self, seen: &mut impl FnMut(Seen)) -> Result<(), StoreError> {
         while let Some(out) = self.todo.pop_front() {
             match out {
-                Out::Send {
-                    link, lane, words, ..
-                } => self.send(link, lane, words),
+                // Not kept: `gather` sends them.
+                Out::Send { .. } => {}
                 Out::Write { ticket, record } => {
                     match self.store.write(&record) {
                         Ok(()) => self.core.written(ticket),
@@ -299,8 +295,6 @@ impl Run {
                 }),
                 Out::Lost { link, why } => seen(Seen::Lost { link, why }),
             }
-            // Closing a way that does not read gives the deciding part something to say.
-            self.gather();
         }
         Ok(())
     }
