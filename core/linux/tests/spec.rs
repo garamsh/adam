@@ -112,6 +112,19 @@ fn what_does_not_join_is_refused_with_both_names() {
 }
 
 #[test]
+fn the_boxes_for_commands_are_one_plugin_s() {
+    let opens = |name: &str| Plugin {
+        command_box: Some(Default::default()),
+        ..plugin(name, "", &[])
+    };
+    let why = refused(&spec(vec![opens("shell"), opens("other")]));
+    assert!(
+        why.contains("plugins[1].command_box `shell` has one already"),
+        "{why}"
+    );
+}
+
+#[test]
 fn what_is_said_is_taken_from_a_part_of_the_spec() {
     let mut spec = spec(vec![plugin("think", "model", &[])]);
     spec.host = Some(Host {
