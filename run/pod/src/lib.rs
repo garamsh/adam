@@ -14,10 +14,7 @@ use std::path::PathBuf;
 pub use enter::{VERB, enter};
 pub use wrapper::{WrapperError, run};
 
-/// The name of the launcher's socket in the folder of each plugin container.
-pub const SOCKET_NAME: &str = "launcher.sock";
-/// The name of the file beside the socket with what the wrapper has to say.
-pub const TOKEN_NAME: &str = "token";
+pub use adam_launcher::{SOCKET_NAME, TOKEN_NAME};
 
 /// How long each wait of a wrapper may take.
 pub mod waits {

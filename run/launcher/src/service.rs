@@ -48,6 +48,18 @@ pub mod waits {
     pub const CORE_BACK_WITHIN: Duration = Duration::from_secs(60);
     /// The time between two looks at the logs and the sockets.
     pub const LOOK_EVERY: Duration = Duration::from_secs(5);
+
+    /// In a cluster, how long a new launcher waits for the wrappers, which tell it what runs, and
+    /// a start for a wrapper that is away.
+    pub const MET_WITHIN: Duration = Duration::from_secs(5);
+    /// How long a wrapper may be away before what it ran counts as lost.
+    pub const AWAY_FOR: Duration = Duration::from_secs(10);
+    /// How long a wrapper may take to start its plugin. Longer than a box on this machine may.
+    pub const WRAPPED_START_WITHIN: Duration = Duration::from_secs(20);
+    /// How long after the grace of an end and [`AWAY_FOR`] a wrapper may take to tell the end.
+    pub const LATE_END: Duration = Duration::from_secs(5);
+    /// How long a connection may take to say the token of its wrapper.
+    pub const HELLO_WITHIN: Duration = Duration::from_secs(10);
 }
 
 /// The core's share of the processor against 100 of a box whose spec says nothing.

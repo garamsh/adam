@@ -3,6 +3,7 @@
 
 mod boxes;
 mod checks;
+mod cluster;
 mod commands;
 mod disk;
 mod environment;
@@ -23,6 +24,7 @@ mod service;
 pub use checks::{
     MAX_KEY, Refused, Secrets, check_start, is_instance_name, is_name, is_plugin_name, new_door,
 };
+pub use cluster::{Cluster, Events, SOCKET_NAME, TOKEN_NAME};
 pub use commands::{BoxName, CommandError, Commands};
 pub use disk::DiskError;
 pub use environment::{

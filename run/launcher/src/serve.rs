@@ -17,8 +17,12 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc::{Sender, UnboundedReceiver, UnboundedSender};
 use tokio::task::AbortHandle;
 
+use crate::cluster::{Event, NO_BOXES};
 use crate::service::waits;
-use crate::{BOXES_SOCKET, CommandError, Happened, Layout, Service, ServiceError, Tell, frames};
+use crate::{
+    BOXES_SOCKET, Cluster, CommandError, Events, Happened, Held, Layout, Service, ServiceError,
+    Tell, frames,
+};
 
 /// The longest path of a socket that also fits in the address of one on macOS.
 const MOST_SOCKET_PATH: usize = 103;
@@ -26,7 +30,7 @@ const MOST_SOCKET_PATH: usize = 103;
 /// closed, and asks for everything again when it comes back.
 const WRITE_WITHIN: Duration = Duration::from_secs(10);
 /// The pause after a connection could not be taken.
-const ACCEPT_AGAIN: Duration = Duration::from_millis(50);
+pub(crate) const ACCEPT_AGAIN: Duration = Duration::from_millis(50);
 
 /// Which socket a connection came to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,18 +53,25 @@ struct Outgoing {
 }
 
 /// The present connection of one side.
-struct Peer {
-    generation: u64,
+pub(crate) struct Peer {
+    pub(crate) generation: u64,
     stream: Arc<UnixStream>,
     out: UnboundedSender<Outgoing>,
     tasks: [AbortHandle; 2],
 }
 
 impl Peer {
-    fn new(side: Side, generation: u64, stream: UnixStream, incoming: Sender<Incoming>) -> Self {
+    /// Reads and writes `stream`. What comes goes to `incoming` as `came` makes it, and `None`
+    /// once the connection is over.
+    pub(crate) fn new<T: Send + 'static>(
+        generation: u64,
+        stream: UnixStream,
+        incoming: Sender<T>,
+        came: impl Fn(Option<(Vec<u8>, Vec<OwnedFd>)>) -> T + Send + 'static,
+    ) -> Self {
         let stream = Arc::new(stream);
         let (out, queue) = tokio::sync::mpsc::unbounded_channel();
-        let reader = tokio::spawn(read(side, generation, stream.clone(), incoming));
+        let reader = tokio::spawn(read(stream.clone(), incoming, came));
         let writer = tokio::spawn(write(stream.clone(), queue));
         Self {
             generation,
@@ -70,7 +81,7 @@ impl Peer {
         }
     }
 
-    fn send(&self, message: &impl prost::Message, files: Vec<OwnedFd>) {
+    pub(crate) fn send(&self, message: &impl prost::Message, files: Vec<OwnedFd>) {
         let length = message.encoded_len();
         let mut frame = Vec::with_capacity(4 + length);
         // A message of the launcher is far below the limit of the length's four bytes.
@@ -91,12 +102,15 @@ impl Drop for Peer {
     }
 }
 
-async fn read(side: Side, generation: u64, stream: Arc<UnixStream>, incoming: Sender<Incoming>) {
+async fn read<T>(
+    stream: Arc<UnixStream>,
+    incoming: Sender<T>,
+    came: impl Fn(Option<(Vec<u8>, Vec<OwnedFd>)>) -> T,
+) {
     loop {
         match frames::read(&stream).await {
-            Ok(Some((frame, files))) => {
-                let came = Incoming::Frame(side, generation, frame, files);
-                if incoming.send(came).await.is_err() {
+            Ok(Some(frame)) => {
+                if incoming.send(came(Some(frame))).await.is_err() {
                     return;
                 }
             }
@@ -107,7 +121,7 @@ async fn read(side: Side, generation: u64, stream: Arc<UnixStream>, incoming: Se
             }
         }
     }
-    let _ = incoming.send(Incoming::Closed(side, generation)).await;
+    let _ = incoming.send(came(None)).await;
 }
 
 async fn write(stream: Arc<UnixStream>, mut queue: tokio::sync::mpsc::UnboundedReceiver<Outgoing>) {
@@ -130,7 +144,7 @@ async fn write(stream: Arc<UnixStream>, mut queue: tokio::sync::mpsc::UnboundedR
 }
 
 /// Opens a socket that only this user connects to, in place of the one that is there.
-fn listen_at(path: &Path) -> io::Result<UnixListener> {
+pub(crate) fn listen_at(path: &Path) -> io::Result<UnixListener> {
     if path.as_os_str().len() > MOST_SOCKET_PATH {
         return Err(io::Error::other(format!(
             "the path of a socket has at most {MOST_SOCKET_PATH} bytes: {}",
@@ -147,10 +161,212 @@ fn listen_at(path: &Path) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
+/// What is served: a body on a computer, or a Pod.
+trait Launch {
+    /// What comes to it beside the requests.
+    type Happened;
+
+    fn core_back_within(&self) -> Duration;
+    fn tells(&mut self) -> Vec<Tell>;
+    fn on(&mut self, happened: Self::Happened);
+    fn next_due(&self) -> Option<Instant>;
+    fn due(&mut self, now: Instant);
+    /// Does what is done from time to time.
+    fn look(&mut self);
+    /// The core connected, as the process `pid` when that is known.
+    fn meet_core(&mut self, pid: Option<u32>) -> Result<(), String>;
+    async fn start_plugin(
+        &mut self,
+        start: wire::StartPlugin,
+        sockets: Vec<OwnedFd>,
+    ) -> Result<(), ServiceError>;
+    fn end_plugin(&mut self, end: &wire::EndPlugin);
+    fn plugins(&self) -> Vec<wire::RunningPlugin>;
+    fn check_unit(&self, reach: wire::Reach) -> Result<Option<Held>, ServiceError>;
+    fn boxes_ask(
+        &mut self,
+        request: wire::sandbox_to_launcher::Request,
+    ) -> Result<BoxAnswer, String>;
+    fn end_all_plugins(&mut self);
+}
+
+/// The answer to a request about boxes.
+enum BoxAnswer {
+    Now(wire::launcher_to_sandbox::Message),
+    /// Once nothing of the boxes of this beginning of keys is left.
+    WhenErased(String),
+}
+
+impl Launch for Cluster {
+    type Happened = Event;
+
+    fn core_back_within(&self) -> Duration {
+        waits::CORE_BACK_WITHIN
+    }
+
+    fn tells(&mut self) -> Vec<Tell> {
+        Cluster::tells(self)
+    }
+
+    fn on(&mut self, event: Event) {
+        Cluster::on(self, event);
+    }
+
+    fn next_due(&self) -> Option<Instant> {
+        Cluster::next_due(self)
+    }
+
+    fn due(&mut self, now: Instant) {
+        Cluster::due(self, now);
+    }
+
+    fn look(&mut self) {}
+
+    /// No plugin container has a file of the core's.
+    fn meet_core(&mut self, _: Option<u32>) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn start_plugin(
+        &mut self,
+        start: wire::StartPlugin,
+        sockets: Vec<OwnedFd>,
+    ) -> Result<(), ServiceError> {
+        Cluster::start_plugin(self, start, sockets)
+    }
+
+    fn end_plugin(&mut self, end: &wire::EndPlugin) {
+        Cluster::end_plugin(self, end);
+    }
+
+    fn plugins(&self) -> Vec<wire::RunningPlugin> {
+        Cluster::plugins(self)
+    }
+
+    fn check_unit(&self, reach: wire::Reach) -> Result<Option<Held>, ServiceError> {
+        Cluster::check_unit(self, reach).map(|()| None)
+    }
+
+    fn boxes_ask(&mut self, _: wire::sandbox_to_launcher::Request) -> Result<BoxAnswer, String> {
+        Err(NO_BOXES.into())
+    }
+
+    fn end_all_plugins(&mut self) {
+        Cluster::end_all_plugins(self);
+    }
+}
+
+impl Launch for Service {
+    type Happened = Happened;
+
+    fn core_back_within(&self) -> Duration {
+        Service::core_back_within(self)
+    }
+
+    fn tells(&mut self) -> Vec<Tell> {
+        Service::tells(self)
+    }
+
+    fn on(&mut self, happened: Happened) {
+        Service::on(self, happened);
+    }
+
+    fn next_due(&self) -> Option<Instant> {
+        Service::next_due(self)
+    }
+
+    fn due(&mut self, now: Instant) {
+        Service::due(self, now);
+    }
+
+    fn look(&mut self) {
+        Service::look(self);
+    }
+
+    fn meet_core(&mut self, pid: Option<u32>) -> Result<(), String> {
+        let pid = pid.ok_or("its process is not known")?;
+        self.core_runs(pid).map_err(|error| error.to_string())?;
+        if let Err(error) = self.weigh_core(pid) {
+            eprintln!("the core has no weight against the boxes: {error}");
+        }
+        Ok(())
+    }
+
+    async fn start_plugin(
+        &mut self,
+        start: wire::StartPlugin,
+        sockets: Vec<OwnedFd>,
+    ) -> Result<(), ServiceError> {
+        Service::start_plugin(self, start, sockets).await
+    }
+
+    fn end_plugin(&mut self, end: &wire::EndPlugin) {
+        Service::end_plugin(self, end);
+    }
+
+    fn plugins(&self) -> Vec<wire::RunningPlugin> {
+        Service::plugins(self)
+    }
+
+    fn check_unit(&self, reach: wire::Reach) -> Result<Option<Held>, ServiceError> {
+        Service::check_unit(self, reach)
+    }
+
+    fn end_all_plugins(&mut self) {
+        Service::end_all_plugins(self);
+    }
+
+    fn boxes_ask(
+        &mut self,
+        request: wire::sandbox_to_launcher::Request,
+    ) -> Result<BoxAnswer, String> {
+        use wire::launcher_to_sandbox::Message;
+        use wire::sandbox_to_launcher::Request;
+        let failed = |error: ServiceError| error.to_string();
+        let answer = match request {
+            Request::GetUnit(_) => Message::Unit(self.unit().map_err(failed)?),
+            Request::OpenBox(open) => match self.open_box(&open) {
+                Ok(output_path) => Message::BoxOpened(wire::BoxOpened {
+                    name: open.name,
+                    output_path,
+                }),
+                Err(ServiceError::Commands(CommandError::Exists)) => {
+                    Message::BoxExists(wire::BoxExists { name: open.name })
+                }
+                Err(error) => Message::BoxNotOpened(wire::BoxNotOpened {
+                    name: open.name,
+                    reason: error.to_string(),
+                }),
+            },
+            Request::LookAtBox(look) => {
+                Message::BoxState(self.look_at_box(look.name.as_ref()).map_err(failed)?)
+            }
+            Request::SignalBox(signal) => {
+                Message::BoxState(self.signal_box(&signal).map_err(failed)?)
+            }
+            Request::ForgetBox(forget) => {
+                self.forget_box(&forget.repeat_key).map_err(failed)?;
+                Message::BoxForgotten(wire::BoxForgotten {
+                    repeat_key: forget.repeat_key,
+                })
+            }
+            Request::ListBoxes(_) => Message::BoxListing(wire::BoxListing {
+                boxes: self.boxes().map_err(failed)?,
+            }),
+            Request::EraseBoxes(erase) => {
+                self.erase_boxes(&erase.key_prefix).map_err(failed)?;
+                return Ok(BoxAnswer::WhenErased(erase.key_prefix));
+            }
+        };
+        Ok(BoxAnswer::Now(answer))
+    }
+}
+
 /// The sockets of the launcher of one body.
 pub struct Server {
     core: UnixListener,
-    boxes: UnixListener,
+    /// `None` in a cluster, which has no boxes of commands.
+    boxes: Option<UnixListener>,
 }
 
 impl Server {
@@ -160,7 +376,18 @@ impl Server {
         let boxes = listen_at(&Layout::of(folder).door().join(BOXES_SOCKET))?;
         // The last, since who waits for the launcher waits for this one.
         let core = listen_at(&folder.join("launcher.sock"))?;
-        Ok(Self { core, boxes })
+        Ok(Self {
+            core,
+            boxes: Some(boxes),
+        })
+    }
+
+    /// Listens for the core of a Pod in `folder`, as [`Server::listen`] does.
+    pub fn listen_cluster(folder: &Path) -> io::Result<Self> {
+        Ok(Self {
+            core: listen_at(&folder.join("launcher.sock"))?,
+            boxes: None,
+        })
     }
 
     /// Answers until `stop` is done, and returns the service. It runs on a runtime with one thread.
@@ -170,6 +397,27 @@ impl Server {
         mut happened: UnboundedReceiver<Happened>,
         stop: impl Future<Output = ()>,
     ) -> Service {
+        self.answer(service, async || happened.recv().await, stop)
+            .await
+    }
+
+    /// As [`Server::serve`], for a Pod.
+    pub async fn serve_cluster(
+        self,
+        cluster: Cluster,
+        mut events: Events,
+        stop: impl Future<Output = ()>,
+    ) -> Cluster {
+        self.answer(cluster, async || events.next().await, stop)
+            .await
+    }
+
+    async fn answer<L: Launch>(
+        self,
+        service: L,
+        mut happened: impl AsyncFnMut() -> Option<L::Happened>,
+        stop: impl Future<Output = ()>,
+    ) -> L {
         let (sender, mut incoming) = tokio::sync::mpsc::channel(16);
         let mut desk = Desk {
             service,
@@ -211,9 +459,9 @@ impl Server {
             tokio::select! {
                 () = &mut stop => break,
                 came = self.core.accept() => desk.connect(Side::Core, came.map(|c| c.0)).await,
-                came = self.boxes.accept() => desk.connect(Side::Boxes, came.map(|c| c.0)).await,
+                came = accept(self.boxes.as_ref()) => desk.connect(Side::Boxes, came.map(|c| c.0)).await,
                 Some(came) = incoming.recv() => desk.take(came).await,
-                Some(came) = happened.recv() => desk.service.on(came),
+                Some(came) = happened() => desk.service.on(came),
                 () = wait => desk.service.due(Instant::now()),
                 _ = look.tick() => desk.service.look(),
                 () = unheard => {
@@ -227,8 +475,8 @@ impl Server {
 }
 
 /// What the serving keeps beside the service: who is connected, and who waits for which answer.
-struct Desk {
-    service: Service,
+struct Desk<L> {
+    service: L,
     incoming: Sender<Incoming>,
     core: Option<Peer>,
     boxes: Option<Peer>,
@@ -240,7 +488,7 @@ struct Desk {
     erasing: BTreeMap<String, Vec<Asker>>,
 }
 
-impl Desk {
+impl<L: Launch> Desk<L> {
     fn peer(&mut self, side: Side) -> &mut Option<Peer> {
         match side {
             Side::Core => &mut self.core,
@@ -266,23 +514,23 @@ impl Desk {
             return;
         }
         self.generation += 1;
-        let peer = Peer::new(side, self.generation, stream, self.incoming.clone());
+        let generation = self.generation;
+        let peer = Peer::new(
+            generation,
+            stream,
+            self.incoming.clone(),
+            move |came| match came {
+                Some((frame, files)) => Incoming::Frame(side, generation, frame, files),
+                None => Incoming::Closed(side, generation),
+            },
+        );
         *self.peer(side) = Some(peer);
     }
 
     fn meet_core(&mut self, stream: &UnixStream) -> Result<(), String> {
         let found = stream.peer_cred().map_err(|error| error.to_string())?;
-        let pid = found
-            .pid()
-            .and_then(|pid| u32::try_from(pid).ok())
-            .ok_or("its process is not known")?;
-        self.service
-            .core_runs(pid)
-            .map_err(|error| error.to_string())?;
-        if let Err(error) = self.service.weigh_core(pid) {
-            eprintln!("the core has no weight against the boxes: {error}");
-        }
-        Ok(())
+        let pid = found.pid().and_then(|pid| u32::try_from(pid).ok());
+        self.service.meet_core(pid)
     }
 
     async fn take(&mut self, came: Incoming) {
@@ -384,8 +632,6 @@ impl Desk {
     }
 
     fn boxes_ask(&mut self, frame: &[u8], files: &[OwnedFd]) -> Result<(), String> {
-        use wire::launcher_to_sandbox::Message;
-        use wire::sandbox_to_launcher::Request;
         if !files.is_empty() {
             return Err("open files came with a request that takes none".into());
         }
@@ -394,56 +640,13 @@ impl Desk {
             return Ok(());
         };
         let asker = (generation, request.id);
-        let failed = |error: ServiceError| error.to_string();
-        let answer = match request.request {
-            Some(Request::GetUnit(_)) => Message::Unit(self.service.unit().map_err(failed)?),
-            Some(Request::OpenBox(open)) => match self.service.open_box(&open) {
-                Ok(output_path) => Message::BoxOpened(wire::BoxOpened {
-                    name: open.name,
-                    output_path,
-                }),
-                Err(ServiceError::Commands(CommandError::Exists)) => {
-                    Message::BoxExists(wire::BoxExists { name: open.name })
-                }
-                Err(error) => Message::BoxNotOpened(wire::BoxNotOpened {
-                    name: open.name,
-                    reason: error.to_string(),
-                }),
-            },
-            Some(Request::LookAtBox(look)) => Message::BoxState(
-                self.service
-                    .look_at_box(look.name.as_ref())
-                    .map_err(failed)?,
-            ),
-            Some(Request::SignalBox(signal)) => {
-                Message::BoxState(self.service.signal_box(&signal).map_err(failed)?)
-            }
-            Some(Request::ForgetBox(forget)) => {
-                self.service
-                    .forget_box(&forget.repeat_key)
-                    .map_err(failed)?;
-                Message::BoxForgotten(wire::BoxForgotten {
-                    repeat_key: forget.repeat_key,
-                })
-            }
-            Some(Request::ListBoxes(_)) => Message::BoxListing(wire::BoxListing {
-                boxes: self.service.boxes().map_err(failed)?,
-            }),
-            Some(Request::EraseBoxes(erase)) => {
-                self.erasing
-                    .entry(erase.key_prefix.clone())
-                    .or_default()
-                    .push(asker);
-                // Answered once nothing of them is left.
-                return self.service.erase_boxes(&erase.key_prefix).map_err(failed);
-            }
-            None => {
-                return Err(
-                    "the connection asked for something this launcher does not know".into(),
-                );
-            }
+        let Some(request) = request.request else {
+            return Err("the connection asked for something this launcher does not know".into());
         };
-        self.to_boxes(asker, answer);
+        match self.service.boxes_ask(request)? {
+            BoxAnswer::Now(answer) => self.to_boxes(asker, answer),
+            BoxAnswer::WhenErased(prefix) => self.erasing.entry(prefix).or_default().push(asker),
+        }
         Ok(())
     }
 
@@ -503,5 +706,14 @@ impl Desk {
                 Tell::Problem(what) => eprintln!("{what}"),
             }
         }
+    }
+}
+
+async fn accept(
+    listener: Option<&UnixListener>,
+) -> io::Result<(UnixStream, tokio::net::unix::SocketAddr)> {
+    match listener {
+        Some(listener) => listener.accept().await,
+        None => std::future::pending().await,
     }
 }

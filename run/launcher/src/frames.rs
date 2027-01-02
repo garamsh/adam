@@ -17,13 +17,21 @@ const MOST_FRAME: usize = 16 << 20;
 
 /// The next frame and the files that came with it, `None` at the end of the connection.
 pub async fn read(stream: &UnixStream) -> io::Result<Option<(Vec<u8>, Vec<OwnedFd>)>> {
+    read_at_most(stream, MOST_FRAME).await
+}
+
+/// As [`read`], for a message of `most` bytes at most.
+pub(crate) async fn read_at_most(
+    stream: &UnixStream,
+    most: usize,
+) -> io::Result<Option<(Vec<u8>, Vec<OwnedFd>)>> {
     let mut files = Vec::new();
     let mut header = [0; 4];
     if !fill(stream, &mut header, &mut files).await? {
         return Ok(None);
     }
     let length = u32::from_be_bytes(header) as usize;
-    if length > MOST_FRAME {
+    if length > most {
         return Err(io::Error::other(format!("a message of {length} bytes")));
     }
     // Grown as it comes, so that a length alone takes no memory.

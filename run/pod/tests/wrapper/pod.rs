@@ -147,7 +147,7 @@ impl Pod {
             .expect("a folder");
         let at = |name: &str| folder.path().join(name);
         for name in [
-            "w", "keys", "ca", "gateway", "sockets", "work", "read", "other",
+            "w", "w/hands", "keys", "ca", "gateway", "sockets", "work", "read", "other",
         ] {
             fs::create_dir(at(name)).expect("a folder");
         }
@@ -155,11 +155,12 @@ impl Pod {
         write(&at("ca/ca.pem"), "a CA", 0o640);
         write(&at("read/file"), "read", 0o640);
         write(&at("other/file"), "other", 0o640);
-        write(&at("w/token"), "the-token", 0o640);
+        write(&at("w/hands/token"), "the-token", 0o640);
         let sockets = ["gateway/gateway.sock", "sockets/node"]
             .map(|name| UnixListener::bind(at(name)).expect("a socket"))
             .into();
-        let listener = UnixListener::bind(at("w").join(adam_pod::SOCKET_NAME)).expect("listen");
+        let listener =
+            UnixListener::bind(at("w/hands").join(adam_pod::SOCKET_NAME)).expect("listen");
         listener.set_nonblocking(true).expect("a socket");
         let flags = [
             "--key",
@@ -212,7 +213,7 @@ impl Pod {
             .args(["--tmpfs", "/tmp", "--ro-bind"])
             .arg(own)
             .arg(PROGRAM);
-        command.args(["--ro-bind", &self.text("w"), LAUNCHER_AT]);
+        command.args(["--ro-bind", &self.text("w/hands"), LAUNCHER_AT]);
         command.args(["--ro-bind", &self.text("sockets"), "/run/adam/sockets"]);
         command.args(["--ro-bind", &self.text("read"), READ]);
         // What the wrapper is not told of it does not have either.
@@ -268,6 +269,13 @@ impl Pod {
     pub fn start(&mut self) {
         self.start_container();
         self.meet();
+    }
+
+    /// Kills the container with all that is in it, as a cluster may.
+    pub fn kill_container(&mut self) {
+        let mut container = self.container.take().expect("a container");
+        container.kill().expect("kill");
+        container.wait().expect("reap");
     }
 
     /// Ends the connection, as a launcher that dies does.

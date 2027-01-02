@@ -10,6 +10,8 @@
     reason = "a test fails by panicking"
 )]
 
+#[path = "wrapper/cluster.rs"]
+mod cluster;
 #[path = "wrapper/pod.rs"]
 mod pod;
 #[path = "wrapper/probe.rs"]
@@ -20,6 +22,10 @@ use std::process::ExitCode;
 type Test = (&'static str, fn());
 
 const TESTS: &[Test] = &[
+    (
+        "the_launcher_of_a_pod_runs_a_plugin_through_its_wrapper",
+        cluster::runs_a_plugin,
+    ),
     (
         "a_plugin_reaches_only_what_is_its_own",
         pod::reaches_only_its_own,

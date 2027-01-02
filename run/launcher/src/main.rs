@@ -15,7 +15,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use adam_box::{Maker, Program, Tools, VERB};
-use adam_launcher::{Config, Secrets, Server, Service, program_of, waits};
+use adam_launcher::{Cluster, Config, Secrets, Server, Service, program_of, waits};
 use adam_sluice::Gateway;
 use rustix::process::{DumpableBehavior, Resource, Rlimit};
 use tokio::signal::unix::{SignalKind, signal};
@@ -31,7 +31,8 @@ adam-launcher --dir <folder> [flags]
   --keep-for <seconds>         how long the name and the output of a forgotten command are kept
   --bwrap <path>               bubblewrap, where it is in no folder of the system
   --systemd-run <path>         systemd-run, as --bwrap
-  --busctl <path>              busctl, as --bwrap";
+  --busctl <path>              busctl, as --bwrap
+  --wrappers <folder>          the launcher of a Pod: a folder for each plugin container";
 
 /// The most bytes of a value that comes by --key.
 const MAX_SECRET: usize = 64 << 10;
@@ -47,6 +48,8 @@ struct Options {
     max_output: u64,
     kept_for: Duration,
     tools: Tools,
+    /// The folder of the wrappers, for the launcher of a Pod.
+    wrappers: Option<PathBuf>,
 }
 
 fn main() -> ExitCode {
@@ -106,6 +109,7 @@ fn options(args: Vec<OsString>, came: &mut BTreeMap<RawFd, OwnedFd>) -> Result<O
             session: std::env::vars_os().collect(),
             ..Tools::default()
         },
+        wrappers: None,
     };
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -124,6 +128,7 @@ fn options(args: Vec<OsString>, came: &mut BTreeMap<RawFd, OwnedFd>) -> Result<O
             }
         };
         match flag {
+            "wrappers" => options.wrappers = Some(value.into()),
             "dir" => folder = Some(PathBuf::from(value)),
             "parent-fd" => options.parent = Some(number(flag, &value)?),
             "key" => key(&value, came, &mut options.secrets)?,
@@ -137,6 +142,9 @@ fn options(args: Vec<OsString>, came: &mut BTreeMap<RawFd, OwnedFd>) -> Result<O
         }
     }
     let folder = folder.ok_or_else(|| format!("--dir has to be there\n{USAGE}"))?;
+    if options.wrappers.is_some() && !options.secrets.is_empty() {
+        return Err("with --wrappers the keys go to the wrappers, and not to the launcher".into());
+    }
     // A mistyped folder makes no body.
     options.folder = std::path::absolute(folder).map_err(|error| error.to_string())?;
     Ok(options)
@@ -274,6 +282,15 @@ async fn serve(options: Options, parent: Option<File>) -> Result<(), String> {
     let stopped = stop_signals(parent).map_err(|error| error.to_string())?;
     // It is not made here, and a mistyped one stays so.
     fs::metadata(&options.folder).map_err(|error| format!("--dir: {error}"))?;
+    if let Some(wrappers) = &options.wrappers {
+        let (cluster, events) = Cluster::open(wrappers)
+            .await
+            .map_err(|error| error.to_string())?;
+        let server = Server::listen_cluster(&options.folder).map_err(|error| error.to_string())?;
+        // What runs goes on, and the next launcher takes it up.
+        server.serve_cluster(cluster, events, stopped).await;
+        return Ok(());
+    }
     let maker = Maker::new(options.tools).map_err(|error| error.to_string())?;
     if let Some(why) = maker.no_groups() {
         eprintln!("boxes have no control group: {why}");
