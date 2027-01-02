@@ -3,15 +3,17 @@
 // Says to clippy that the helpers here are test code too.
 #![cfg(test)]
 
-use std::io::{IoSlice, IoSliceMut, Read as _, Write as _};
+use std::io::{IoSlice, IoSliceMut, PipeWriter, Read as _, Write as _};
 use std::mem::MaybeUninit;
 use std::os::fd::AsFd as _;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
+use std::process::{Child, Command, Stdio};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use adam_contract::body::v1beta1::{Plugin, Spec};
+use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
+use adam_contract::body::v1beta1::{ConfigureRequest, Plugin, Spec};
 use adam_contract::core::v1beta1::{Box as Contents, Folder, Program};
 use adam_contract::launcher::v1beta2::{
     CoreToLauncher, LauncherToCore, Listing, PluginEnded, PluginStarted, Reach, RunningPlugin,
@@ -24,11 +26,13 @@ use adam_core_linux::store::Keep;
 use adam_core_linux::way::{Run, read_word, write_word};
 use adam_link::word::Word as W;
 use adam_link::{Addition, Alive, Hello, Register, Registered, Unit, Word};
+use command_fds::{CommandFdExt as _, FdMapping};
 use prost::Message as _;
 use rustix::net::{
     RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
     SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
 };
+use rustix::process::{Pid, Signal, kill_process};
 
 /// The next request, and the descriptors that came with it.
 fn next(core: &mut UnixStream) -> (u64, Request, Vec<UnixStream>) {
@@ -196,6 +200,105 @@ fn parts_are_started_over_the_launcher_and_ended_with_it() {
     drop(core);
     run.join().unwrap();
     keeping.join().unwrap();
+}
+
+/// Runs the program before a launcher played here, has it start a part, and has `stop` ask it to end.
+fn the_program_ends_its_parts(stop: impl FnOnce(&Child, PipeWriter)) {
+    let folder = tempfile::tempdir().unwrap();
+    let socket = folder.path().join("launcher.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let (reading, writing) = std::io::pipe().unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_adam-core-linux"));
+    command.arg(folder.path()).args(["--parent-fd", "9"]);
+    let mapping = FdMapping {
+        parent_fd: reading.into(),
+        child_fd: 9,
+    };
+    command.fd_mappings(vec![mapping]).unwrap();
+    let mut program = command.spawn().unwrap();
+    drop(command);
+
+    let (mut core, _) = listener.accept().unwrap();
+    core.set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let (id, Request::List(_), _) = next(&mut core) else {
+        panic!("not asked what runs");
+    };
+    answer(&mut core, id, Told::Listing(Listing::default()));
+
+    let spec = Spec {
+        name: "demo".to_owned(),
+        plugins: vec![Plugin {
+            name: "llm".to_owned(),
+            key: "model".to_owned(),
+            remembers: true,
+            program: Some(Program::default()),
+            ..Plugin::default()
+        }],
+        ..Spec::default()
+    };
+    let address = format!("unix:{}", folder.path().join("body.sock").display());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let mut client = loop {
+            if let Ok(client) = BodyServiceClient::connect(address.clone()).await {
+                break client;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        let configure = ConfigureRequest {
+            spec: spec.encode_to_vec().into(),
+            replaces: 0,
+        };
+        client.configure(configure).await.unwrap();
+    });
+    let (first, files) = started(&mut core);
+    speaks(&files);
+
+    stop(&program, writing);
+    assert_eq!(end(&mut core), first.instance);
+    // Soon: a part that says no more is ended after a while too, and the program goes on then.
+    let since = Instant::now();
+    let status = loop {
+        if let Some(status) = program.try_wait().unwrap() {
+            break status;
+        }
+        if since.elapsed() > AT_LAST {
+            program.kill().unwrap();
+            panic!("the program goes on");
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert!(status.success(), "{status}");
+}
+
+#[test]
+fn the_end_of_the_parents_pipe_ends_the_parts_and_the_program() {
+    the_program_ends_its_parts(|_, writing| drop(writing));
+}
+
+#[test]
+fn a_terminate_signal_ends_the_parts_and_the_program() {
+    the_program_ends_its_parts(|program, writing| {
+        let id = Pid::from_child(program);
+        kill_process(id, Signal::TERM).unwrap();
+        // Held until the signal is sent: the pipe is not what ends it here.
+        std::mem::forget(writing);
+    });
+}
+
+#[test]
+fn a_parent_fd_that_is_no_inherited_pipe_is_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    for number in ["0", "2", "900", "x"] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_adam-core-linux"));
+        command.arg(folder.path()).args(["--parent-fd", number]);
+        let status = command.stderr(Stdio::null()).status().unwrap();
+        assert!(!status.success(), "{number}");
+    }
 }
 
 fn say(to: &mut UnixStream, word: W) {
