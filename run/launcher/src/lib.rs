@@ -1,0 +1,16 @@
+//! What a body's launcher keeps and decides: what is started, what it is given, and what stays on
+//! the disk, so that a launcher that was started anew can go on.
+
+mod disk;
+mod environment;
+mod identity;
+mod layout;
+mod machine;
+mod programs;
+
+pub use disk::DiskError;
+pub use environment::{CA_TARGET, EnvironmentError, Reach, Secret, command, plugin};
+pub use identity::{agent_folder, own_mark};
+pub use layout::Layout;
+pub use machine::{Held, Machine, MachineError};
+pub use programs::{ProgramError, Programs};

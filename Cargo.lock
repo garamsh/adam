@@ -127,6 +127,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-launcher"
+version = "0.0.0"
+dependencies = [
+ "adam-box",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "adam-mica"
 version = "0.0.0"
 dependencies = [

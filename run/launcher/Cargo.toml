@@ -1,0 +1,24 @@
+[package]
+name = "adam-launcher"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# Lets a test of the whole body stop a launcher at the places at which a crash could matter.
+stop-points = ["adam-box/stop-points"]
+
+[lints]
+workspace = true
+
+[dependencies]
+adam-box = { path = "../box" }
+rustix = { version = "1.1.7", default-features = false, features = ["std", "fs", "rand"] }
+sha2 = "0.11.3"
+thiserror = "2.0.24"
+
+[dev-dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tempfile = "3.27.0"
