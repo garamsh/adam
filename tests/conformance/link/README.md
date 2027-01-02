@@ -23,6 +23,13 @@ as the contract allows both.
 It says in `Hello` that it holds a `never.seen/lamp/v1`, and does what an `asked` event of the lamp asks for: a
 `glow` with those arguments. It keeps no memory with the core.
 
+## The brain to try a body with
+
+`fake brain` does each line that is said to it: `run <command>` on a computer, `say <words>`, and
+`glow <level> <ms>` for the lamp above. It has no model and needs no key. It keeps its state with the core, so a
+spec says `remembers: true` of it. It takes no `--broken`, and no check runs it.
+[Run an agent on a PC](../../../docs/guide/run.md) uses it.
+
 ## What a core under test has to have
 
 It is started with two ways, the streams of the first on the descriptors 3 and 4 and of the second on 5 and 6. It
@@ -46,6 +53,8 @@ which is how it looks at a program whose words nobody reads.
 | `adam-conformance-link suite user -- <program>` | the same for a using side |
 | `adam-conformance-link fake device --dir <folder>` | a side with devices that keeps the contract. `--broken <how>` makes it break one rule; a name that it does not know is an error, whose text lists the ones it does |
 | `adam-conformance-link fake user --dir <folder>` | the same for a using side |
+| `adam-conformance-link fake brain` | the brain above |
+| `adam-conformance-link kind` | writes the package of `never.seen/lamp/v1`, which a spec names under `kinds` |
 
 ## What is not looked at
 

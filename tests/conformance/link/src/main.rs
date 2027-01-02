@@ -1,18 +1,21 @@
 //! `adam-conformance-link suite <side> -- <program>` checks a program, and `fake <side> [--broken <how>]` is
 //! one to check. A side is `device`, `user` or `core`.
 
+use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use adam_conformance_link::check::Check;
-use adam_conformance_link::fake::{core, device, user};
+use adam_conformance_link::fake::{brain, core, device, user};
 use adam_conformance_link::subject::Subject;
 use adam_conformance_link::way::Way;
-use adam_conformance_link::{inherited, suite};
+use adam_conformance_link::{inherited, kind, suite};
 
 const USAGE: &str = "usage:
   adam-conformance-link suite device|user|core [--only <words>] -- <program> [argument..]
-  adam-conformance-link fake device|user|core [--broken <how>] --dir <folder>";
+  adam-conformance-link fake device|user|core [--broken <how>] --dir <folder>
+  adam-conformance-link fake brain
+  adam-conformance-link kind";
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -42,12 +45,36 @@ fn main() -> ExitCode {
             Ok(broken) => run(|way| user::run(way, Some(broken))),
             Err(code) => code,
         },
+        ["fake", "brain"] => brain_side(),
+        ["kind"] => match std::io::stdout().write_all(kind::PACKAGE) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        },
         ["fake", "core", "--dir", _] => core_side(None),
         ["fake", "core", "--broken", how, "--dir", _] => match named(&core::Broken::ALL, how) {
             Ok(broken) => core_side(Some(broken)),
             Err(code) => code,
         },
         _ => usage(),
+    }
+}
+
+fn brain_side() -> ExitCode {
+    let run = || -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(async { brain::run(inherited::link()?).await })
+    };
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
     }
 }
 

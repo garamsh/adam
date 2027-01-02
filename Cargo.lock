@@ -118,12 +118,15 @@ version = "0.0.0"
 dependencies = [
  "adam-core-decide",
  "adam-link",
+ "adam-sdk",
+ "bytes",
  "command-fds",
  "prost",
  "protox",
  "rustix",
  "sha2",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]
