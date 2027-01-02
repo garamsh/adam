@@ -91,6 +91,7 @@ ADRs:
 - [0034](adr/0034-the-core-is-split-into-deciding-and-running-and-on-a-small-board-all-parts-are-one-program.md): the core is split into deciding and running, and on a small board all parts are one program. It changes 0001 in that.
 - [0036](adr/0036-neither-the-long-run-nor-the-days-of-a-bot-block-a-release.md): neither the long run nor the days of a bot block a release. It changes 0028 in that.
 - [0038](adr/0038-the-core-says-what-a-part-uses-and-is-not-there-and-the-brain-waits-for-it-once.md): the core says what a part uses and is not there, and the brain waits for it once.
+- [0039](adr/0039-the-stability-run-follows-each-release-candidate-and-release.md): the stability run follows each release candidate and release. It changes 0036 in that.
 
 Evidence, the reports the design rests on. They record what was known on their date and are not kept current:
 

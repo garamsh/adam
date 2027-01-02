@@ -39,7 +39,7 @@ Each for Linux on amd64 and arm64:
 ### How it is published
 
 - A tag `v*` starts `.github/workflows/release.yml`. It takes only a commit that the whole set of checks passed on, on `dev`.
-- After a release that is no `-dev` and no `-rc` has published, the run starts the [long run](failure.md#the-long-run) on the tag and does not wait for it.
+- After a release that is no `-dev` has published, the run starts the [long run and the other rows with their full numbers](failure.md#what-has-to-pass) on the tag and does not wait for them.
 - The files are at `https://dl.garam.sh/adam/<tag>/` and the image is `registry.garam.sh/adam:<tag>`. `SHA256SUMS` lists the files and is put last, after the image too, so a tag that has it is complete.
 - **Nothing that is published is written over.** A run compares every file and the image with what is there, before it writes. Where one is another, it fails and changes nothing. What is there and the same stays, and only what is missing is put. The store itself refuses a file where one is by then. The registry refuses a tag that it has, whatever the push holds.
 - A run that stopped is finished with "Re-run failed jobs" within 7 days, as long as GitHub keeps what it built. A new build may differ in its bytes, since the runner may have, and is then refused. The way on is a new tag.

@@ -1,8 +1,8 @@
 name: stability
 
-# The rows of the failure table with their full numbers. By hand it is started on the commit that is released.
-# The release starts it on its tag for the long run alone, and does not wait for it
-# (docs/architecture/failure.md, "The long run").
+# The rows of the failure table with their full numbers: the long run, and after it the other rows, so
+# that one runner at a time is taken. A release that is no -dev starts it on its tag and does not wait for it
+# (docs/architecture/failure.md, "The long run"). It is also started by hand.
 on:
   workflow_dispatch:
     inputs:
@@ -15,7 +15,7 @@ on:
         type: boolean
         default: false
       open_issue:
-        description: "Open an issue where the long run does not pass, as the release asks."
+        description: "Open an issue where the run does not pass, as the release asks."
         type: boolean
         default: false
 
@@ -54,7 +54,8 @@ jobs:
         run: make test-first FIRST_ARGS="a_long_run --nocapture"
 
   rows:
-    if: ${{ !inputs.only_long_run }}
+    needs: long-run
+    if: ${{ !cancelled() && !inputs.only_long_run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
@@ -69,10 +70,12 @@ jobs:
           ADAM_STABILITY_FULL: 1
         run: make test-first FIRST_ARGS="--skip a_long_run"
 
-  # One issue for each version, however often its long run fails.
+  # One issue for each version, however often its run fails.
   report:
-    needs: long-run
-    if: ${{ !cancelled() && inputs.open_issue && needs.long-run.result != 'success' }}
+    needs: [long-run, rows]
+    if: >-
+      ${{ !cancelled() && inputs.open_issue &&
+      (needs.long-run.result != 'success' || (needs.rows.result != 'success' && needs.rows.result != 'skipped')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -81,7 +84,7 @@ jobs:
       - name: Open an issue where this version has none
         env:
           GH_TOKEN: ${{ github.token }}
-          TITLE: The long run failed on ${{ github.ref_name }}
+          TITLE: The stability run failed on ${{ github.ref_name }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           there=$(gh issue list --repo "$GITHUB_REPOSITORY" --state all --limit 100 --search "\"$TITLE\" in:title" --json title \
@@ -93,7 +96,7 @@ jobs:
           gh issue create --repo "$GITHUB_REPOSITORY" --label bug --title "$TITLE" --body-file - <<END
           ## Expected vs actual
 
-          The long run of docs/architecture/failure.md passes. On $GITHUB_REF_NAME it did not.
+          The long run and the other rows of docs/architecture/failure.md pass. On $GITHUB_REF_NAME they did not.
 
           ## Reproduction
 
@@ -101,9 +104,9 @@ jobs:
 
           ## Suspected area
 
-          Not known: the log of the run says what grew.
+          Not known: the log of the run names the row that failed, and what grew in the long run.
 
           ## Done when
 
-          - [ ] The long run passes on the commit of the fix.
+          - [ ] The run passes on the commit of the fix.
           END

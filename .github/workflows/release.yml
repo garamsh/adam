@@ -370,17 +370,18 @@ jobs:
       - *upload
       - *result
 
-  # The long run of a version that is no -dev and no -rc, on its tag (docs/architecture/failure.md). Nothing
-  # of the release waits for it, and it opens an issue of its own where it does not pass.
-  long-run:
+  # The long run and the other rows with their full numbers, on the tag of a version that is no -dev
+  # (docs/architecture/failure.md). Nothing of the release waits for them, and a run that does not pass
+  # opens an issue.
+  stability:
     needs: publish
-    if: github.event_name == 'push' && !contains(github.ref_name, '-')
+    if: github.event_name == 'push' && !contains(github.ref_name, '-dev.')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: write
     steps:
-      - name: Start the long run on the tag
+      - name: Start the stability run on the tag
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run stability.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f only_long_run=true -f open_issue=true
+        run: gh workflow run stability.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f open_issue=true
