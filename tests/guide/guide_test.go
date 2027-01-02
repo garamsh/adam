@@ -365,11 +365,13 @@ func (p *person) changeSpec(path string, change func(spec map[string]any)) {
 	p.write(path, string(content), 0o600)
 }
 
-// fakeModel starts the fake of the archive that the guide has the person download.
+// fakeModel starts the fake model that `make test-guide` built.
 func (p *person) fakeModel() http.Handler {
 	p.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	command := exec.CommandContext(ctx, p.at("~/try-adam/conformance/adam-conformance"), "fake", "model", "--model-key", madeUpKey)
+	program := os.Getenv("ADAM_GUIDE_FAKE_MODEL")
+	require.NotEmpty(p.t, program, "set ADAM_GUIDE_FAKE_MODEL, as `make test-guide` does")
+	command := exec.CommandContext(ctx, program, "fake", "model", "--model-key", madeUpKey)
 	output, err := command.StdoutPipe()
 	require.NoError(p.t, err)
 	require.NoError(p.t, command.Start())

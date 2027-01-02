@@ -3,7 +3,7 @@
 name: hall
 plugins:
   - name: brain
-    program: {path: conformance/adam-conformance-link, arguments: [fake, brain]}
+    program: {path: conformance/adam-conformance, arguments: [fake, brain]}
     remembers: true
   - name: lamp
     program: {path: ./lamp, arguments: [--dir, /state]}

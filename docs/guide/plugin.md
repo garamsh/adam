@@ -25,7 +25,7 @@ cd ~/try-adam && cp src/target/release/examples/lamp lamp
 The core knows no kind of its own. It takes a lamp only when the spec holds what the kind says, which is its package. This writes it:
 
 ```sh
-conformance/adam-conformance-link kind > lamp.binpb
+conformance/adam-conformance kind > lamp.binpb
 ```
 
 ## Check it
@@ -33,7 +33,7 @@ conformance/adam-conformance-link kind > lamp.binpb
 The checks start the program without a body and play the core's part:
 
 ```sh
-conformance/adam-conformance-link suite device -- ./lamp
+conformance/adam-conformance suite device -- ./lamp
 ```
 
 Each line says `passed` or `failed`, and the last one counts them. [Its README](../../tests/conformance/link/README.md) says what is looked at.
