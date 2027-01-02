@@ -1,5 +1,7 @@
 //! A brain over the Link contract, against a core played by hand.
 
+#[path = "shared/ends.rs"]
+mod ends;
 mod link_core;
 
 use std::time::Duration;
@@ -494,6 +496,59 @@ async fn the_core_hears_that_an_idle_brain_is_not_busy() -> Result<(), Failed> {
             return Err("not what the brain is doing".into());
         };
         assert_eq!(doing.busy, busy, "{activity:?}, no work: {no_work}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn every_outcome_and_reason_of_an_end_is_heard_as_it_was_said() -> Result<(), Failed> {
+    use wire::report::What;
+
+    let (mut brain, mut core, _) = open(1 << 20).await?;
+    let mut number = 0;
+    let mut report = |what| {
+        number += 1;
+        W::Report(wire::Report {
+            key: Some(wire::Key {
+                origin: ORIGIN,
+                number,
+            }),
+            what: Some(what),
+            ..wire::Report::default()
+        })
+    };
+    for (outcome, said) in ends::OUTCOMES {
+        for (why, reason) in ends::ENDED {
+            core.sure
+                .say(report(What::Ended(wire::Ended {
+                    outcome: said.into(),
+                    why: reason.into(),
+                    ..wire::Ended::default()
+                })))
+                .await?;
+            let told = next(&mut brain).await?;
+            let Told::Action {
+                news: News::Ended(end),
+                ..
+            } = &told
+            else {
+                return Err(format!("no end: {told:?}").into());
+            };
+            assert_eq!((end.outcome, end.why), (outcome, why));
+        }
+    }
+    for (why, reason) in ends::NOT_STARTED {
+        core.sure
+            .say(report(What::NotStarted(wire::NotStarted {
+                why: reason.into(),
+                text: String::new(),
+            })))
+            .await?;
+        let told = next(&mut brain).await?;
+        assert!(
+            matches!(&told, Told::Action { news: News::NotStarted { why: heard, .. }, .. } if *heard == why),
+            "{told:?}"
+        );
     }
     Ok(())
 }
