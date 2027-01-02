@@ -432,3 +432,40 @@ fn a_unit_outside_a_box_beside_a_brain_with_a_key_is_refused() {
         drop(brain);
     });
 }
+
+#[test]
+fn a_part_that_is_lost_is_ended_and_started_again() {
+    let folder = tempfile::tempdir().unwrap();
+    with_launcher(folder.path(), vec![plugin("arm", "")], |mut core| {
+        let (mut arm, urgent) = starts(&mut core);
+        begins(&mut arm);
+        // Its ways close while its process goes on.
+        drop((arm, urgent));
+        end(&mut core);
+        starts(&mut core);
+    });
+}
+
+#[test]
+fn the_core_ends_soon_after_its_launcher() {
+    let folder = tempfile::tempdir().unwrap();
+    let (went, gone) = std::sync::mpsc::channel();
+    let plugins = vec![plugin("arm", ""), plugin("eye", "")];
+    with_launcher(folder.path(), plugins, move |mut core| {
+        let parts = [starts(&mut core), starts(&mut core)];
+        let parts = parts.map(|(mut sure, urgent)| {
+            begins(&mut sure);
+            (sure, urgent)
+        });
+        drop(parts);
+        // Both are told to end, and neither has.
+        for _ in 0..2 {
+            let (_, Request::EndPlugin(_), _) = next(&mut core) else {
+                panic!("not told to end");
+            };
+        }
+        went.send(std::time::Instant::now()).unwrap();
+    });
+    let since = gone.recv().unwrap().elapsed();
+    assert!(since < Duration::from_secs(10), "{since:?}");
+}
