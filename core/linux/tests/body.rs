@@ -314,8 +314,31 @@ async fn what_is_said_is_taken_once_and_outlives_the_core() {
     let (core, mut client) = Core::start(folder.path()).await;
     let again = client.say(say("a", "")).await.unwrap().into_inner().input;
     assert_eq!(first, again);
-    let cancel = CancelRequest::default();
-    let cancelled = client.cancel(cancel).await.unwrap().into_inner().input;
+    let mut other = say("a", "");
+    other.heard = Some(Heard {
+        text: "something else".to_owned(),
+        ..Heard::default()
+    });
+    let refused = client.say(other.clone()).await.unwrap_err();
+    assert_eq!(refused.code(), Code::InvalidArgument);
+    let cancel = CancelRequest {
+        key: "stop".to_owned(),
+        ..CancelRequest::default()
+    };
+    let cancelled = client
+        .cancel(cancel.clone())
+        .await
+        .unwrap()
+        .into_inner()
+        .input;
     assert!(cancelled > first);
+    core.end().await;
+
+    // Both keys are known after another start.
+    let (core, mut client) = Core::start(folder.path()).await;
+    let refused = client.say(other).await.unwrap_err();
+    assert_eq!(refused.code(), Code::InvalidArgument);
+    let again = client.cancel(cancel).await.unwrap().into_inner().input;
+    assert_eq!(again, cancelled);
     core.end().await;
 }
