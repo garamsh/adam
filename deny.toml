@@ -4,3 +4,10 @@ yanked = "deny"
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+
+[bans]
+multiple-versions = "allow"
+# The core knows no kind: only the parts named here may depend on the crate of the common kinds.
+deny = [
+  { crate = "adam-kinds", wrappers = ["adam-brain-llm", "adam-mica", "adam-sandbox", "adam-tools"], reason = "the core knows no kind" },
+]
