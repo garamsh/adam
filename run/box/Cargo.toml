@@ -14,12 +14,21 @@ stop-points = []
 workspace = true
 
 [dependencies]
-nix = { version = "0.32.0", default-features = false, features = ["signal"] }
-rustix = { version = "1.1.7", default-features = false, features = ["std", "event", "fs", "pipe", "process"] }
+libc = "0.2.189"
+nix = { version = "0.32.0", default-features = false, features = ["signal", "process"] }
+rustix = { version = "1.1.7", default-features = false, features = ["std", "event", "fs", "pipe", "process", "time"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 thiserror = "2.0.24"
+tokio = { version = "1.55.0", default-features = false, features = ["io-util", "macros", "net", "rt", "signal", "time"] }
 
 [dev-dependencies]
+# The programs of the tests look at a box from inside, which takes more of the kernel.
 nix = { version = "0.32.0", default-features = false, features = ["signal"] }
+rustix = { version = "1.1.7", default-features = false, features = ["net"] }
 tempfile = "3.27.0"
+
+[[test]]
+name = "box"
+# The test program is also the supervisor of its boxes and the program in them.
+harness = false
