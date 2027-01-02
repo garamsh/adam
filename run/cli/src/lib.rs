@@ -259,3 +259,17 @@ impl App {
         Ok(writeln!(self.out, "{line}")?)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // docs/architecture/plugins.md, "Logs".
+    #[test]
+    fn a_log_has_16_mib_and_is_looked_at_every_5_seconds() {
+        let timing = Timing::default();
+
+        assert_eq!(timing.log_limit, 16 * 1024 * 1024);
+        assert_eq!(timing.log_check, Duration::from_secs(5));
+    }
+}

@@ -156,6 +156,7 @@ fn core_rule(broken: core::Broken) -> &'static str {
         Broken::TrustsNoEnd | Broken::BelievesTheDeviceSide | Broken::TrustsByAStream => {
             "an_end_is_trusted_where_the_spec_trusts_the_device"
         }
+        Broken::NamesNoParts => "ready_names_the_parts_that_have_not_registered",
     }
 }
 

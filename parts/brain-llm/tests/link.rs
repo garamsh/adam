@@ -141,6 +141,7 @@ async fn start(core: &mut Socket) -> Result<(), Failed> {
     core.say(W::Ready(wire::Ready {
         next_record: 1,
         next_action: 5,
+        unregistered: Vec::new(),
     }))
     .await
 }
@@ -267,6 +268,7 @@ fn two_calls() -> Vec<(u64, Vec<u8>)> {
         max_command: Duration::ZERO,
         results_folder: String::new(),
         price: [0; 4],
+        parts_wait: Duration::from_secs(10),
     });
     let mut records = Vec::new();
     let call = |id: &str| Call {
@@ -298,7 +300,10 @@ fn two_calls() -> Vec<(u64, Vec<u8>)> {
             kind: command::KIND.to_owned(),
         }]),
         Event::CaughtUp,
-        Event::Started { next_record: 1 },
+        Event::Started {
+            next_record: 1,
+            unregistered: Vec::new(),
+        },
     ];
     let mut answer = events.remove(0);
     while let Some(event) = events.pop() {
@@ -385,6 +390,7 @@ async fn run_two(core: &mut Socket) -> Result<(), Failed> {
     core.say(W::Ready(wire::Ready {
         next_record,
         next_action: 5,
+        unregistered: Vec::new(),
     }))
     .await?;
     for number in [5, 6] {
@@ -471,6 +477,7 @@ async fn halted_then_resumed(core: &mut Socket) -> Result<(), Failed> {
         max_command: Duration::ZERO,
         results_folder: String::new(),
         price: [0; 4],
+        parts_wait: Duration::from_secs(10),
     });
     let words = Said::Words {
         source: "person".to_owned(),
@@ -479,7 +486,10 @@ async fn halted_then_resumed(core: &mut Socket) -> Result<(), Failed> {
     };
     let mut records = Vec::new();
     for event in [
-        Event::Started { next_record: 1 },
+        Event::Started {
+            next_record: 1,
+            unregistered: Vec::new(),
+        },
         Event::CaughtUp,
         Event::Input {
             number: 1,
@@ -541,6 +551,7 @@ async fn halted_then_resumed(core: &mut Socket) -> Result<(), Failed> {
     core.say(W::Ready(wire::Ready {
         next_record,
         next_action: 5,
+        unregistered: Vec::new(),
     }))
     .await?;
     core.say(register(wire::DeviceState::Ready)).await?;

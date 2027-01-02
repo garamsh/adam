@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use adam_conformance_link::check::Check;
-use adam_conformance_link::fake::{brain, core, device, skills, user};
+use adam_conformance_link::fake::{brain, core, device, model, skills, user};
 use adam_conformance_link::part::Part;
 use adam_conformance_link::subject::Subject;
 use adam_conformance_link::way::Way;
@@ -21,6 +21,7 @@ const USAGE: &str = "usage:
   adam-conformance-link fake device|user|core [--broken <how>] --dir <folder>
   adam-conformance-link fake brain
   adam-conformance-link fake skills [--broken <how>]
+  adam-conformance-link fake model --model-key <key>
   adam-conformance-link kind";
 
 fn main() -> ExitCode {
@@ -61,6 +62,7 @@ fn main() -> ExitCode {
             Ok(broken) => skills_side(Some(broken)),
             Err(code) => code,
         },
+        ["fake", "model", "--model-key", key] => model_side(key),
         ["kind"] => match std::io::stdout().write_all(kind::PACKAGE) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
@@ -99,6 +101,27 @@ fn skills_side(broken: Option<skills::Broken>) -> ExitCode {
             .enable_all()
             .build()?;
         runtime.block_on(async { skills::run(inherited::link()?, broken).await })
+    };
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Prints where the fake model listens, and serves until the process is ended.
+fn model_side(key: &str) -> ExitCode {
+    let run = || -> std::io::Result<()> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(async {
+            let model = model::FakeModel::start(key).await?;
+            writeln!(std::io::stdout(), "{}", model.address())?;
+            std::future::pending().await
+        })
     };
     match run() {
         Ok(()) => ExitCode::SUCCESS,

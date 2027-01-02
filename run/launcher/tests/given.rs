@@ -169,7 +169,7 @@ fn what_another_launcher_noted_counts_also_under_a_name_that_is_not_text() {
     let home = home();
     let name = std::ffi::OsStr::from_bytes(b"b\xff");
     std::fs::create_dir_all(home.root.join("bodies").join(name)).expect("made");
-    // As the launcher in Go writes it.
+    // As a launcher writes it.
     let noted = home.root.join("bodies/machine/programs");
     std::fs::create_dir_all(&noted).expect("made");
     let programs = BodyPrograms {

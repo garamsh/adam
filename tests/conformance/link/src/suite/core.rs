@@ -13,7 +13,7 @@ use crate::subject::Subject;
 use crate::way::Lane;
 
 /// All checks, in the order of the rules they look at.
-pub const CHECKS: [Check; 11] = [
+pub const CHECKS: [Check; 12] = [
     Check {
         name: "a_part_is_answered",
         run: a_part_is_answered,
@@ -57,6 +57,10 @@ pub const CHECKS: [Check; 11] = [
     Check {
         name: "a_limit_is_counted_anew_in_a_new_session",
         run: a_limit_is_counted_anew_in_a_new_session,
+    },
+    Check {
+        name: "ready_names_the_parts_that_have_not_registered",
+        run: ready_names_the_parts_that_have_not_registered,
     },
 ];
 
@@ -136,6 +140,26 @@ impl Body {
                 _ => None,
             })
     }
+}
+
+fn ready_names_the_parts_that_have_not_registered(subject: &Subject, folder: &Path) -> Checked {
+    let mut parts = Parts::start(subject, folder)?;
+    for (registered, named) in [(false, vec!["room".to_owned()]), (true, Vec::new())] {
+        if registered {
+            parts.greet(Who::Room)?;
+            parts.register(0)?;
+        }
+        parts.greet(Who::Mind)?;
+        let ready = parts.until(Who::Mind, "Ready", |word| match word {
+            W::Ready(ready) => Some(ready),
+            _ => None,
+        })?;
+        ensure(
+            ready.unregistered == named,
+            format!("not {named:?} as unregistered: {ready:?}"),
+        )?;
+    }
+    Ok(())
 }
 
 fn a_part_is_answered(subject: &Subject, folder: &Path) -> Checked {

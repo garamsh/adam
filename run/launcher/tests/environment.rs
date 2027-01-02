@@ -1,5 +1,4 @@
-//! The environments are those of the Go launcher: `environment.json` is written and checked by
-//! `internal/launcher`.
+//! The environments are those of `environment.json`, which the launcher of the first body wrote.
 
 use std::collections::BTreeMap;
 
@@ -23,9 +22,9 @@ struct Held {
 }
 
 #[test]
-fn the_environments_are_those_of_the_go_launcher() {
+fn the_environments_are_those_that_are_written_down() {
     let vectors: Vec<Vector> =
-        serde_json::from_str(include_str!("environment.json")).expect("the file of Go is read");
+        serde_json::from_str(include_str!("environment.json")).expect("the file is read");
     assert!(!vectors.is_empty());
     for vector in vectors {
         let secrets: Vec<Secret<'_>> = vector

@@ -1,20 +1,13 @@
-//! What no box is given, on folders that the tests make. One test holds the wall against that of the
-//! Go package `internal/launcher`, on the same folders.
-#![expect(
-    clippy::expect_used,
-    clippy::panic,
-    reason = "a test fails by panicking"
-)]
+//! What no box is given, on folders that the tests make.
+#![expect(clippy::expect_used, reason = "a test fails by panicking")]
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use adam_box::{Content, Program, Wall, WallError, machine_files};
-use serde_json::{Value, json};
+use adam_box::{Program, Wall, WallError};
 
 const PROGRAM: &str = "/work-3/bin/plugin";
 
@@ -276,148 +269,9 @@ fn a_folder_goes_only_where_a_box_has_nothing_else() {
     assert!(wall.check_targets(&["/work\0"], None).is_err());
 }
 
-#[test]
-fn the_wall_decides_what_the_go_one_does() {
-    let bodies = Bodies::new();
-    let top = fs::canonicalize(bodies.temporary.path()).expect("its path");
-    fs::create_dir_all(top.join("code/bin")).expect("a folder");
-    fs::create_dir_all(top.join("code/other")).expect("a folder");
-    let body = bodies.body();
-    let wall = Wall::new(&body).expect("a wall");
-
-    let mut targets: Vec<Vec<String>> = GOOD_TARGETS
-        .iter()
-        .chain(&BAD_TARGETS)
-        .map(|case| case.iter().map(|&path| path.to_owned()).collect())
-        .collect();
-    // Each place that a box has for something else, and what is in it.
-    for place in [
-        "/usr",
-        "/bin",
-        "/sbin",
-        "/lib",
-        "/lib32",
-        "/lib64",
-        "/libx32",
-        "/etc",
-        "/proc",
-        "/dev",
-        "/sys",
-        "/run/adam",
-        "/tmp",
-        "/home/agent",
-    ] {
-        targets.push(vec![place.to_owned()]);
-        targets.push(vec![format!("{place}/in")]);
-    }
-    for path in ["above/bodies/one", "to-bodies", "above/beside"] {
-        targets.push(vec![format!("{}/{path}", top.display())]);
-    }
-    let mut opens: Vec<(PathBuf, bool)> = bodies
-        .reaching()
-        .into_iter()
-        .map(|path| (path, false))
-        .collect();
-    for (path, socket) in [
-        ("above/beside", false),
-        ("to-beside", false),
-        ("above/beside", true),
-        ("above/beside/own.sock", true),
-        ("above/beside/own.sock", false),
-        ("above/bodies/one/core.sock", true),
-        ("to-body/core.sock", true),
-        ("above/bodies/one/out", false),
-        ("nowhere", false),
-    ] {
-        opens.push((bodies.at(path), socket));
-    }
-    opens.push((PathBuf::from("relative"), false));
-    let programs = [
-        program("another", Path::new("/usr/bin/env")),
-        program("the launcher", &top.join("code/bin/adam-launcher")),
-        program("the core", &top.join("code/bin/core")),
-    ];
-    let folders: Vec<(PathBuf, bool)> = ["code", "code/bin", "code/other", "above/beside"]
-        .iter()
-        .flat_map(|path| [(top.join(path), false), (top.join(path), true)])
-        .collect();
-
-    let described = |cases: &[(PathBuf, bool)]| -> Vec<Value> {
-        cases
-            .iter()
-            .map(|(path, flag)| json!({"path": path, "flag": flag}))
-            .collect()
-    };
-    let cases = json!({
-        "body": body,
-        "program": PROGRAM,
-        "targets": targets,
-        "opens": described(&opens),
-        "folders": described(&folders),
-        "programs": programs,
-    });
-    let asked = top.join("cases.json");
-    fs::write(&asked, cases.to_string()).expect("the cases");
-    let ran = Command::new("go")
-        .args([
-            "test",
-            "-run",
-            "^TestWallsForRust$",
-            "-count=1",
-            "./internal/launcher",
-        ])
-        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-        .env("ADAM_WALL_COMPARE", &asked)
-        .output()
-        .expect("go");
-    assert!(
-        ran.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&ran.stdout),
-        String::from_utf8_lossy(&ran.stderr)
-    );
-    let answer = fs::read(top.join("cases.json.out")).expect("what the Go wall decided");
-    let theirs: Value = serde_json::from_slice(&answer).expect("its answer");
-
-    let targets: Vec<String> = targets
-        .iter()
-        .map(|case| {
-            let case: Vec<&str> = case.iter().map(String::as_str).collect();
-            verdict(wall.check_targets(&case, Some(PROGRAM)))
-        })
-        .collect();
-    let opens: Vec<String> = opens
-        .iter()
-        .map(|(path, socket)| verdict(wall.open(path, *socket)))
-        .collect();
-    let folders: Vec<String> = folders
-        .iter()
-        .map(|(path, writable)| verdict(wall.open_folder(path, *writable, &programs)))
-        .collect();
-    let user = rustix::process::getuid().as_raw();
-    let group = rustix::process::getgid().as_raw();
-    let machine: BTreeMap<String, String> = machine_files(user, group)
-        .into_iter()
-        .map(|mount| match mount.content {
-            Content::Data(data) => (mount.target, String::from_utf8_lossy(&data).into_owned()),
-            other => panic!("not a file of text: {other:?}"),
-        })
-        .collect();
-    let ours = json!({"targets": targets, "opens": opens, "folders": folders, "machine": machine});
-    assert_eq!(ours, theirs);
-}
-
 fn program(of: &str, name: &Path) -> Program {
     Program {
         of: of.to_owned(),
         names: vec![name.to_owned()],
-    }
-}
-
-fn verdict<T>(decided: Result<T, WallError>) -> String {
-    match decided {
-        Ok(_) => "ok".to_owned(),
-        Err(WallError::Io { .. }) => "cannot".to_owned(),
-        Err(refused) => refused.to_string(),
     }
 }
