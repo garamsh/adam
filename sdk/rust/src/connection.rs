@@ -66,6 +66,11 @@ impl Sending {
     pub fn key(&self) -> &Key {
         &self.key
     }
+
+    /// Which sending of the action it is, from 1.
+    pub fn number(&self) -> u32 {
+        self.number
+    }
 }
 
 pub(crate) fn key(text: &str) -> Result<Key, SessionError> {
