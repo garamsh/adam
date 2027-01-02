@@ -418,6 +418,7 @@ pub fn part(name: &str) -> Part {
         lost_after_ms: 1_000,
         away_after_ms: 20_000,
         shares_memory: false,
+        asks_to_register: false,
         remembers: false,
         may_halt: false,
         unguarded: Vec::new(),
@@ -662,8 +663,12 @@ impl World {
                         }
                     }
                 }
-                Out::Stopped { .. } | Out::Memory { .. } | Out::Doing { .. } | Out::Lost { .. } => {
-                }
+                Out::Stopped { .. }
+                | Out::Memory { .. }
+                | Out::Doing { .. }
+                | Out::Event(_)
+                | Out::MayRegister { .. }
+                | Out::Lost { .. } => {}
             }
         }
     }

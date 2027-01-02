@@ -54,6 +54,10 @@ pub struct Unit {
 }
 
 impl Unit {
+    pub fn reach(&self) -> adam_link::Reach {
+        adam_link::Reach::try_from(self.reach).unwrap_or_default()
+    }
+
     pub fn part(&self) -> &str {
         &self.part
     }
@@ -64,7 +68,7 @@ impl Unit {
 pub struct At {
     pub link: LinkId,
     /// The device side's number for the unit.
-    number: u32,
+    pub number: u32,
 }
 
 /// One device of a unit.
@@ -279,20 +283,32 @@ impl Core {
         let Some(unit) = batch.unit.take() else {
             return Ok(());
         };
+        self.ask_or_take(link, unit, batch.devices)
+    }
+
+    pub(crate) fn take_or_refuse(
+        &mut self,
+        link: LinkId,
+        unit: adam_link::Unit,
+        devices: Vec<Says>,
+    ) {
         let number = unit.number;
-        if let Err((why, text)) = self.take_batch(link, unit, batch.devices) {
+        if let Err((why, text)) = self.take_batch(link, unit, devices) {
             if let Some(session) = self.up(link) {
                 session.lacks_kind |= why == RegisterWhy::Kind;
             }
-            let refused = Registered {
-                unit: number,
-                why: why.into(),
-                text: crate::links::shorten(&text, 120),
-                ..Registered::default()
-            };
-            self.send(link, Lane::Sure, W::Registered(refused));
+            self.refuse_batch(link, number, why, &text);
         }
-        Ok(())
+    }
+
+    pub(crate) fn refuse_batch(&mut self, link: LinkId, unit: u32, why: RegisterWhy, text: &str) {
+        let refused = Registered {
+            unit,
+            why: why.into(),
+            text: crate::links::shorten(text, 120),
+            ..Registered::default()
+        };
+        self.send(link, Lane::Sure, W::Registered(refused));
     }
 
     fn take_batch(
@@ -304,10 +320,8 @@ impl Core {
         let Some(part) = self.links.get(&link).map(|link| link.part.name.clone()) else {
             return Ok(());
         };
-        let name = match says.name.as_str() {
-            "" => part.clone(),
-            own if is_name(own) => format!("{part}/{own}"),
-            _ => return refuse(RegisterWhy::Name, "the unit has a name that is not allowed"),
+        let Some(name) = self.unit_name(&part, &says.name) else {
+            return refuse(RegisterWhy::Name, "the unit has a name that is not allowed");
         };
         let known = self.units.get(&name).and_then(|unit| unit.at);
         if known.is_some_and(|at| at.number != says.number) {
@@ -345,7 +359,11 @@ impl Core {
         let unit = Unit {
             part,
             number: self.unit_number(&name),
-            reach: says.reach,
+            reach: match self.units.get(&name) {
+                // It was said before in this session.
+                Some(unit) if !first && says.reach == 0 => unit.reach,
+                _ => says.reach,
+            },
             own: says.own,
             mark,
             at: Some(At {
@@ -411,7 +429,8 @@ impl Core {
     }
 
     /// Forgets what is away until this batch has room: first devices of the unit that this session has not named,
-    /// then units of the part, the one first that is away the longest. Nothing with an open action is forgotten.
+    /// then units of the part, the one first that is away the longest. Nothing with an open action or with something to
+    /// erase is forgotten.
     /// The numbers of these devices are given back, and when there is no room nothing is forgotten at all.
     fn make_room(&mut self, part: &str, unit: &str, batch: &[Device]) -> Result<Vec<u32>, Refusal> {
         let of_part = |device: &&Device| {
@@ -438,7 +457,9 @@ impl Core {
             .iter()
             .filter(|(name, of)| of.part == part && *name != unit);
         let mut units = others.clone().count() + 1;
-        let is_open = |name: &str| self.open.values().any(|open| open.unit == name);
+        let is_open = |name: &str| {
+            self.has_to_erase(name) || self.open.values().any(|open| open.unit == name)
+        };
         let mut away: Vec<_> = others
             .filter(|(name, of)| of.at.is_none() && !is_open(name))
             .collect();
@@ -876,7 +897,7 @@ impl Core {
     }
 }
 
-fn is_name(name: &str) -> bool {
+pub fn is_name(name: &str) -> bool {
     let allowed = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
     !name.is_empty() && name.len() <= MOST_NAME && name.bytes().all(allowed)
 }
