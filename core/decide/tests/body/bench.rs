@@ -15,6 +15,7 @@ pub const FEEL: u32 = 2;
 pub const GROW: u32 = 3;
 pub const CATCH: u32 = 4;
 pub const DIG: u32 = 5;
+pub const PEEK: u32 = 6;
 
 pub struct Bench {
     pub core: Core,

@@ -11,11 +11,12 @@ mod package;
 
 use std::collections::BTreeMap;
 
-use adam_core_decide::{ActionId, Event, Out, Part, Record};
+use adam_core_decide::{ActionId, Event, Kind, Out, Part, Record};
 use adam_link::word::Word as W;
 use adam_link::*;
 use bench::{
-    ARM, Bench, DIG, FEEL, GROW, MIND, act, device, ended, hello, limb, part, register, said, why,
+    ARM, Bench, DIG, FEEL, GROW, MIND, PEEK, act, device, ended, hello, limb, part, register, said,
+    why,
 };
 
 fn mind_comes(bench: &mut Bench) {
@@ -446,6 +447,181 @@ fn what_happens_to_an_action_is_an_event_in_front_of_its_record() {
     // What the core refuses at once was never taken.
     starts(&mut bench, 2, 99);
     assert_eq!(events(&mut bench), []);
+}
+
+#[test]
+fn what_a_thing_keeps_is_on_the_disk_also_when_it_can_be_done_again() {
+    let mut bench = begin();
+    starts(&mut bench, 1, GROW);
+    let id = starts(&mut bench, 2, PEEK);
+    bench.say(ARM, said(id, done()));
+    let mark = mark(&bench);
+    bench.restart();
+    arm_comes(&mut bench, mark);
+    bench.say(ARM, said(id, done()));
+    assert_eq!(settled(&mut bench, id), 0);
+    mind_comes(&mut bench);
+    assert_eq!(why(&answer(&mut bench, id)).0, Some(Outcome::Done));
+}
+
+/// What the disk was given since this was asked last.
+fn written(bench: &mut Bench) -> Vec<Record> {
+    let given = std::mem::take(&mut bench.out).into_iter();
+    let records = given.filter_map(|out| match out {
+        Out::Write { record, .. } => Some(record),
+        _ => None,
+    });
+    records.collect()
+}
+
+/// The disk refuses the next that it is given.
+fn refuses(bench: &mut Bench) -> Record {
+    let (ticket, record) = bench.waiting.remove(0);
+    bench.core.not_written(ticket, record.clone());
+    record
+}
+
+#[test]
+fn an_end_that_the_disk_refused_is_not_written_when_it_is_settled() {
+    let mut bench = begin();
+    let id = starts(&mut bench, 1, GROW);
+    bench.writes = false;
+    bench.say(ARM, said(id, done()));
+    assert!(matches!(refuses(&mut bench), Record::Ended(_)));
+    bench.writes = true;
+    settle(&mut bench, 1, &[id]);
+    written(&mut bench);
+    bench.wait(2_000);
+    assert_eq!(written(&mut bench), []);
+    // The state says it, and no end was written for it.
+    bench.restart();
+    assert_eq!(bench.core.open().count(), 0);
+}
+
+#[test]
+fn that_nobody_can_tell_is_not_written_when_it_is_known_by_then() {
+    let mut bench = begin();
+    let id = starts(&mut bench, 1, GROW);
+    let mark = mark(&bench);
+    bench.core.closed(ARM);
+    bench.writes = false;
+    for _ in 0..25 {
+        bench.say(MIND, W::Alive(Alive::default()));
+        bench.wait(1_000);
+        if !bench.waiting.is_empty() {
+            break;
+        }
+    }
+    let unknown = Record::Unknown {
+        id,
+        is_settled: false,
+    };
+    assert_eq!(refuses(&mut bench), unknown);
+    bench.writes = true;
+    arm_comes(&mut bench, mark);
+    bench.say(ARM, said(id, done()));
+    bench.wait(2_000);
+    assert!(!bench.disk.contains(&unknown), "{:?}", bench.disk);
+    bench.out.clear();
+    bench.disk = bench.core.records();
+    bench.restart();
+    mind_comes(&mut bench);
+    assert_eq!(why(&answer(&mut bench, id)).0, Some(Outcome::Done));
+}
+
+#[test]
+fn that_nobody_can_tell_is_one_event() {
+    let mut bench = begin();
+    starts(&mut bench, 1, GROW);
+    bench.core.closed(ARM);
+    bench.out.clear();
+    for _ in 0..25 {
+        bench.say(MIND, W::Alive(Alive::default()));
+        bench.wait(1_000);
+    }
+    assert_eq!(events(&mut bench).len(), 1);
+    // It comes back and has forgotten the action, which is no news.
+    arm_comes(&mut bench, 0);
+    assert_eq!(bench.core.open().count(), 0);
+    assert_eq!(events(&mut bench), []);
+    assert_eq!(late(&mut bench), []);
+}
+
+/// Who came back does not get the rest of what an action gives, and one that takes pieces has to stop without them.
+#[test]
+fn an_action_with_pieces_is_not_read_on_in_another_session() {
+    const RINSE: u32 = 4;
+    let kind = Kind::parse(&package::package(include_str!("never_seen/hose.proto")).unwrap());
+    let kind = kind.unwrap();
+    let hose = Device {
+        kind: Some(kind.version()),
+        limits: Some(Limits {
+            max_ahead: 1_000,
+            ..bench::limits()
+        }),
+        ..device(7, "left")
+    };
+    let uses = vec![Use {
+        kind: kind.name.clone(),
+        holds: true,
+        ..Use::default()
+    }];
+    let mut bench = Bench::empty(vec![kind]);
+    let hello = |can: Vec<Addition>| Hello {
+        can: can.into_iter().map(i32::from).collect(),
+        room: 1_000,
+        max_word: 8_192,
+        ..hello()
+    };
+    bench.core.opened(ARM, part("arm"));
+    bench.say(ARM, W::Hello(hello(vec![Addition::Flow])));
+    bench.say(ARM, register(0, vec![hose]));
+    let remembers = Part {
+        remembers: true,
+        ..part("mind")
+    };
+    bench.core.opened(MIND, remembers);
+    let mind = Hello {
+        uses,
+        ..hello(vec![Addition::Flow, Addition::Memory])
+    };
+    bench.say(MIND, W::Hello(mind.clone()));
+    let id = starts(&mut bench, 1, RINSE);
+    bench.say(ARM, said(id, running()));
+    let gives = |position| {
+        W::Piece(Piece {
+            key: Some(id.into()),
+            position,
+            data: vec![1; 4],
+            ..Piece::default()
+        })
+    };
+    bench.say(ARM, gives(0));
+    let is_piece = |(_, word): &(_, W)| matches!(word, W::Piece(_));
+    assert!(bench.heard(MIND).iter().any(is_piece));
+    bench.heard(ARM);
+    bench.say(MIND, W::Hello(mind));
+    let heard = bench.heard(ARM);
+    let is_stop = |word: &W| {
+        matches!(
+            word,
+            W::Stop(Stop {
+                what: Some(stop::What::One(_)),
+                ..
+            })
+        )
+    };
+    assert!(heard.iter().any(|(_, word)| is_stop(word)));
+    bench.say(ARM, gives(4));
+    assert!(!bench.heard(MIND).iter().any(is_piece));
+    let goes_on = bench.heard(ARM);
+    assert!(
+        goes_on
+            .iter()
+            .any(|(_, word)| matches!(word, W::Reached(reached) if reached.position == 8))
+    );
+    bench.say(ARM, said(id, ended(Outcome::Stopped, Why::Unspecified)));
+    assert_eq!(why(&bench.reports(MIND, id)[0]).0, Some(Outcome::Stopped));
 }
 
 /// What the mind of the next test knows of its actions.
