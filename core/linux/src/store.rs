@@ -181,18 +181,23 @@ impl Store {
             May::Ends => self.for_stops.take()?,
             May::All => {}
         }
-        let mut done = self.commit(record);
+        let mut done = self.attempt(record);
         if may != May::Nothing
             && matches!(done, Err(StoreError::Full))
             && self.for_ends.release()?
         {
-            done = self.commit(record);
+            done = self.attempt(record);
         }
         if may == May::All && matches!(done, Err(StoreError::Full)) && self.for_stops.release()? {
-            done = self.commit(record);
+            done = self.attempt(record);
         }
-        // SQLite calls a full quota a failed read or write, so the disk is asked.
-        match done {
+        done
+    }
+
+    /// One try at writing. SQLite calls a full quota a failed read or write, so the disk is asked before it is
+    /// settled what room may be given up.
+    fn attempt(&mut self, record: &Record) -> Result<(), StoreError> {
+        match self.commit(record) {
             Err(StoreError::Broken(_)) if reserve::no_room(&self.folder) => Err(StoreError::Full),
             done => done,
         }
