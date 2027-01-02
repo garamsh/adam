@@ -7,18 +7,17 @@ import "google/protobuf/struct.proto";
 
 // What a body is made of. Fields marked "refused" belong to a later version: a spec that sets one is
 // refused with its name. So is a spec with a field the core does not know, at any depth. It names
-// keys and never holds one. It has at most 64 plugins and connections of the host together, 65 routes
-// (one for each of them and one for what the host says), 64 seats and 64 kinds of its own, and a box
-// at most 64 secrets.
+// keys and never holds one. It has at most 64 plugins and 64 kinds of its own. Fields that say
+// "old form" are refused too, and the refusal says what to write instead.
 message Spec {
   // The agent's name, for logs and events. `[a-z0-9-]`.
   string name = 1;
   // The plugins.
   repeated Plugin plugins = 2;
-  // Which connection's devices go to which brain. Each connection has one route.
+  // The old form: Plugin.uses and `host` say who is joined to whom.
   repeated Route routes = 3;
-  // Packages of kinds that are not among the common ones. A change of them, or of their order, ends every
-  // connection, those of the host too, and each comes back with the new ones.
+  // Packages of kinds that are not among the common ones. After a change of them a part begins anew
+  // when a device that it is told of has other rules or trust now, or when it lacked one of the kinds.
   repeated KindPackage kinds = 4;
   // How long events are kept.
   EventLimits events = 5;
@@ -26,16 +25,15 @@ message Spec {
   bool internet_limited = 6;
   // Refused: Adam's own long-term memory.
   google.protobuf.Struct memory = 7;
-  // The seats that routes lead to.
+  // The old form.
   repeated Seat seats = 9;
-  // The new core: who the host talks with. The old core does not know this and the fields of Plugin from
-  // `uses` on. The new core refuses `routes`, `seats`, `host_connections` and `Plugin.role`.
+  // Who the host talks with.
   Host host = 10;
   reserved 8;
   reserved "host_connections";
 }
 
-// The host, to the new core.
+// The host, as the body knows it.
 message Host {
   // The part that what the host says goes to. Empty: the only part that remembers.
   string to = 1;
@@ -46,19 +44,18 @@ message Host {
   string from = 3;
 }
 
-// A part that a brain plays in the body, such as `fast` for live sound and `deep` for thought and
-// tools. Routes lead to it, so the connections of a seat go to another brain with one change. One
-// brain may have several seats, and a seat may be without a route. The core knows none by its name.
+// The old form, which the core refuses: name the part itself under Plugin.uses and in Host.to.
 message Seat {
-  // `[a-z0-9-]`, once in a spec.
+  // `[a-z0-9-]`.
   string name = 1;
-  // Name of the brain that has it.
+  // Name of the brain that had it.
   string brain = 2;
 }
 
 // One plugin.
 message Plugin {
-  // `[a-z0-9-]`. Not `host`, `core` or `launcher`. A connection's devices have it in front of theirs.
+  // `[a-z0-9-]`. Not `host`, `core` or `launcher`. The names of its units begin with it: `<name>` or
+  // `<name>/<unit>`.
   string name = 1;
   // What runs.
   adam.core.v1beta1.Program program = 2;
@@ -71,37 +68,39 @@ message Plugin {
   google.protobuf.Struct settings = 5;
   // It may halt the body.
   bool may_halt = 6;
-  // What it is.
+  // The old form, which the core refuses: what these said, the plugin says itself.
   oneof role {
     // A brain.
     Brain brain = 7;
     // A connection.
     Connection connection = 8;
   }
-  // The new core: the part behind the plugin's own word for a thing that it uses. Where no part of the
+  // The part behind the plugin's own word for a thing that it uses. Where no part of the
   // spec says this, each part may use all that the others give. Where one does, a part gets only what is
   // named here, and the host's part also what the host says. At most 32.
   map<string, string> uses = 10;
-  // The new core: name of the key of a model's API, as Brain.key.
+  // Name of the key of a model's API, `[a-z0-9-]`. Whoever starts the launcher gives it the key by
+  // this name.
   string key = 11;
-  // The new core: what of it may be an instruction: streams, as `<unit>.<device>.<stream>`, and whole
+  // What of it may be an instruction: streams, as `<unit>.<device>.<stream>`, and whole
   // devices, as `<unit>.<device>`, with what their actions give. All else is untrusted.
   repeated string trusted = 12;
-  // The new core: as Connection.away_limit_ms.
+  // How long a unit of it may be away before its open actions are `uncertain`. 0: 15 minutes.
   uint64 away_limit_ms = 13;
-  // The new core: it remembers, as a brain does. The core keeps its state and what it has to take in.
+  // It remembers, as a brain does. The core keeps its state and what it has to take in.
   bool remembers = 14;
-  // The new core: where what runs on its units can get to. Unspecified: what the part says. The core
+  // Where what runs on its units can get to. Unspecified: what the part says. The core
   // takes the wider of the two, so neither can narrow the other.
   Reach reach = 15;
-  // The new core: for a plugin that opens boxes for commands, what those boxes hold. Its launcher
+  // For a plugin that opens boxes for commands, what those boxes hold. Its launcher
   // then gives it the way to open them.
   adam.core.v1beta1.Box command_box = 16;
   reserved 9;
   reserved "checker";
 }
 
-// What a spec says of a brain.
+// The old form of a brain, which the core refuses: Plugin.key, Plugin.settings and Plugin.remembers
+// say this now.
 message Brain {
   // Name of the key of the model's API, `[a-z0-9-]`. Whoever starts the launcher gives it the key by
   // this name.
@@ -112,7 +111,8 @@ message Brain {
   bool acts_alone = 3;
 }
 
-// What a spec says of a connection.
+// The old form of a connection, which the core refuses: Plugin.trusted, Plugin.away_limit_ms,
+// Plugin.reach and Plugin.command_box say this now.
 message Connection {
   // Streams whose content may be an instruction, `<device>/<stream>`. All others are untrusted. The
   // output of a command cannot be named: a spec with a stream `output` here is refused.
@@ -129,27 +129,20 @@ message Connection {
   repeated string contained = 5;
 }
 
-// The way between a connection and a brain, which it names itself or by its seat.
-//
-// A new spec may lead a connection to another brain. This is a hand over: the connection goes on
-// running. Its devices get a new epoch and are released
-// (release), so what the brain before had flowing out is cut off, and that brain
-// is told each end with its position. The other brain gets the devices under the same numbers, and
-// they are not reachable for it until the connection has answered the release.
-// What the host says goes over in the same way, with nothing to stop first.
+// The old form, which the core refuses: Plugin.uses says who is joined to whom, and Host.to who the
+// host talks with.
 message Route {
-  // Name of the connection, a plugin. `host` for what the host says, which goes to
-  // the only brain without a route.
+  // Name of the connection, a plugin, or `host`.
   string connection = 1;
-  // Name of the brain. Empty where `seat` is given: a route has exactly one of the two.
+  // Name of the brain. Empty where `seat` is given.
   string brain = 2;
-  // Refused: the checkers on it, in order.
+  // The checkers on it, in order.
   repeated string checkers = 3;
-  // Refused: approval by a person.
+  // Approval by a person.
   bool approval = 4;
-  // For `host`: the sources whose texts may be an instruction, such as `person`.
+  // For `host`: the sources whose texts may be an instruction.
   repeated string trusted_sources = 5;
-  // Name of the seat whose brain it goes to.
+  // Name of a seat.
   string seat = 6;
 }
 
@@ -167,7 +160,7 @@ message EventLimits {
   uint64 max_age_ms = 2;
 }
 
-// What the spec says for a brain.
+// The settings of a brain, as Brain.settings had them.
 message BrainSettings {
   // Who the agent is and how it works, for the start of each request to a model.
   string instructions = 1;
@@ -230,6 +223,6 @@ enum Reach {
   REACH_IN_BOX = 1;
   // On another machine or a server, or outside of every machine, as the sound of a speaker.
   REACH_ELSEWHERE = 2;
-  // On this machine and in no box. Refused beside a brain that holds a key.
+  // On this machine and in no box. A unit of it is taken only with the leave of the launcher.
   REACH_THIS_MACHINE = 3;
 }

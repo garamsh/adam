@@ -33,7 +33,7 @@ const (
 	Reach_REACH_IN_BOX Reach = 1
 	// On another machine or a server, or outside of every machine, as the sound of a speaker.
 	Reach_REACH_ELSEWHERE Reach = 2
-	// On this machine and in no box. Refused beside a brain that holds a key.
+	// On this machine and in no box. A unit of it is taken only with the leave of the launcher.
 	Reach_REACH_THIS_MACHINE Reach = 3
 )
 
@@ -82,19 +82,18 @@ func (Reach) EnumDescriptor() ([]byte, []int) {
 
 // What a body is made of. Fields marked "refused" belong to a later version: a spec that sets one is
 // refused with its name. So is a spec with a field the core does not know, at any depth. It names
-// keys and never holds one. It has at most 64 plugins and connections of the host together, 65 routes
-// (one for each of them and one for what the host says), 64 seats and 64 kinds of its own, and a box
-// at most 64 secrets.
+// keys and never holds one. It has at most 64 plugins and 64 kinds of its own. Fields that say
+// "old form" are refused too, and the refusal says what to write instead.
 type Spec struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The agent's name, for logs and events. `[a-z0-9-]`.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// The plugins.
 	Plugins []*Plugin `protobuf:"bytes,2,rep,name=plugins,proto3" json:"plugins,omitempty"`
-	// Which connection's devices go to which brain. Each connection has one route.
+	// The old form: Plugin.uses and `host` say who is joined to whom.
 	Routes []*Route `protobuf:"bytes,3,rep,name=routes,proto3" json:"routes,omitempty"`
-	// Packages of kinds that are not among the common ones. A change of them, or of their order, ends every
-	// connection, those of the host too, and each comes back with the new ones.
+	// Packages of kinds that are not among the common ones. After a change of them a part begins anew
+	// when a device that it is told of has other rules or trust now, or when it lacked one of the kinds.
 	Kinds []*KindPackage `protobuf:"bytes,4,rep,name=kinds,proto3" json:"kinds,omitempty"`
 	// How long events are kept.
 	Events *EventLimits `protobuf:"bytes,5,opt,name=events,proto3" json:"events,omitempty"`
@@ -102,10 +101,9 @@ type Spec struct {
 	InternetLimited bool `protobuf:"varint,6,opt,name=internet_limited,json=internetLimited,proto3" json:"internet_limited,omitempty"`
 	// Refused: Adam's own long-term memory.
 	Memory *structpb.Struct `protobuf:"bytes,7,opt,name=memory,proto3" json:"memory,omitempty"`
-	// The seats that routes lead to.
+	// The old form.
 	Seats []*Seat `protobuf:"bytes,9,rep,name=seats,proto3" json:"seats,omitempty"`
-	// The new core: who the host talks with. The old core does not know this and the fields of Plugin from
-	// `uses` on. The new core refuses `routes`, `seats`, `host_connections` and `Plugin.role`.
+	// Who the host talks with.
 	Host          *Host `protobuf:"bytes,10,opt,name=host,proto3" json:"host,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -204,7 +202,7 @@ func (x *Spec) GetHost() *Host {
 	return nil
 }
 
-// The host, to the new core.
+// The host, as the body knows it.
 type Host struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The part that what the host says goes to. Empty: the only part that remembers.
@@ -269,14 +267,12 @@ func (x *Host) GetFrom() string {
 	return ""
 }
 
-// A part that a brain plays in the body, such as `fast` for live sound and `deep` for thought and
-// tools. Routes lead to it, so the connections of a seat go to another brain with one change. One
-// brain may have several seats, and a seat may be without a route. The core knows none by its name.
+// The old form, which the core refuses: name the part itself under Plugin.uses and in Host.to.
 type Seat struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// `[a-z0-9-]`, once in a spec.
+	// `[a-z0-9-]`.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Name of the brain that has it.
+	// Name of the brain that had it.
 	Brain         string `protobuf:"bytes,2,opt,name=brain,proto3" json:"brain,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -329,7 +325,8 @@ func (x *Seat) GetBrain() string {
 // One plugin.
 type Plugin struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// `[a-z0-9-]`. Not `host`, `core` or `launcher`. A connection's devices have it in front of theirs.
+	// `[a-z0-9-]`. Not `host`, `core` or `launcher`. The names of its units begin with it: `<name>` or
+	// `<name>/<unit>`.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// What runs.
 	Program *v1beta1.Program `protobuf:"bytes,2,opt,name=program,proto3" json:"program,omitempty"`
@@ -342,30 +339,31 @@ type Plugin struct {
 	Settings *structpb.Struct `protobuf:"bytes,5,opt,name=settings,proto3" json:"settings,omitempty"`
 	// It may halt the body.
 	MayHalt bool `protobuf:"varint,6,opt,name=may_halt,json=mayHalt,proto3" json:"may_halt,omitempty"`
-	// What it is.
+	// The old form, which the core refuses: what these said, the plugin says itself.
 	//
 	// Types that are valid to be assigned to Role:
 	//
 	//	*Plugin_Brain
 	//	*Plugin_Connection
 	Role isPlugin_Role `protobuf_oneof:"role"`
-	// The new core: the part behind the plugin's own word for a thing that it uses. Where no part of the
+	// The part behind the plugin's own word for a thing that it uses. Where no part of the
 	// spec says this, each part may use all that the others give. Where one does, a part gets only what is
 	// named here, and the host's part also what the host says. At most 32.
 	Uses map[string]string `protobuf:"bytes,10,rep,name=uses,proto3" json:"uses,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// The new core: name of the key of a model's API, as Brain.key.
+	// Name of the key of a model's API, `[a-z0-9-]`. Whoever starts the launcher gives it the key by
+	// this name.
 	Key string `protobuf:"bytes,11,opt,name=key,proto3" json:"key,omitempty"`
-	// The new core: what of it may be an instruction: streams, as `<unit>.<device>.<stream>`, and whole
+	// What of it may be an instruction: streams, as `<unit>.<device>.<stream>`, and whole
 	// devices, as `<unit>.<device>`, with what their actions give. All else is untrusted.
 	Trusted []string `protobuf:"bytes,12,rep,name=trusted,proto3" json:"trusted,omitempty"`
-	// The new core: as Connection.away_limit_ms.
+	// How long a unit of it may be away before its open actions are `uncertain`. 0: 15 minutes.
 	AwayLimitMs uint64 `protobuf:"varint,13,opt,name=away_limit_ms,json=awayLimitMs,proto3" json:"away_limit_ms,omitempty"`
-	// The new core: it remembers, as a brain does. The core keeps its state and what it has to take in.
+	// It remembers, as a brain does. The core keeps its state and what it has to take in.
 	Remembers bool `protobuf:"varint,14,opt,name=remembers,proto3" json:"remembers,omitempty"`
-	// The new core: where what runs on its units can get to. Unspecified: what the part says. The core
+	// Where what runs on its units can get to. Unspecified: what the part says. The core
 	// takes the wider of the two, so neither can narrow the other.
 	Reach Reach `protobuf:"varint,15,opt,name=reach,proto3,enum=adam.body.v1beta1.Reach" json:"reach,omitempty"`
-	// The new core: for a plugin that opens boxes for commands, what those boxes hold. Its launcher
+	// For a plugin that opens boxes for commands, what those boxes hold. Its launcher
 	// then gives it the way to open them.
 	CommandBox    *v1beta1.Box `protobuf:"bytes,16,opt,name=command_box,json=commandBox,proto3" json:"command_box,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -536,7 +534,8 @@ func (*Plugin_Brain) isPlugin_Role() {}
 
 func (*Plugin_Connection) isPlugin_Role() {}
 
-// What a spec says of a brain.
+// The old form of a brain, which the core refuses: Plugin.key, Plugin.settings and Plugin.remembers
+// say this now.
 type Brain struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Name of the key of the model's API, `[a-z0-9-]`. Whoever starts the launcher gives it the key by
@@ -601,7 +600,8 @@ func (x *Brain) GetActsAlone() bool {
 	return false
 }
 
-// What a spec says of a connection.
+// The old form of a connection, which the core refuses: Plugin.trusted, Plugin.away_limit_ms,
+// Plugin.reach and Plugin.command_box say this now.
 type Connection struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Streams whose content may be an instruction, `<device>/<stream>`. All others are untrusted. The
@@ -686,28 +686,21 @@ func (x *Connection) GetContained() []string {
 	return nil
 }
 
-// The way between a connection and a brain, which it names itself or by its seat.
-//
-// A new spec may lead a connection to another brain. This is a hand over: the connection goes on
-// running. Its devices get a new epoch and are released
-// (release), so what the brain before had flowing out is cut off, and that brain
-// is told each end with its position. The other brain gets the devices under the same numbers, and
-// they are not reachable for it until the connection has answered the release.
-// What the host says goes over in the same way, with nothing to stop first.
+// The old form, which the core refuses: Plugin.uses says who is joined to whom, and Host.to who the
+// host talks with.
 type Route struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name of the connection, a plugin. `host` for what the host says, which goes to
-	// the only brain without a route.
+	// Name of the connection, a plugin, or `host`.
 	Connection string `protobuf:"bytes,1,opt,name=connection,proto3" json:"connection,omitempty"`
-	// Name of the brain. Empty where `seat` is given: a route has exactly one of the two.
+	// Name of the brain. Empty where `seat` is given.
 	Brain string `protobuf:"bytes,2,opt,name=brain,proto3" json:"brain,omitempty"`
-	// Refused: the checkers on it, in order.
+	// The checkers on it, in order.
 	Checkers []string `protobuf:"bytes,3,rep,name=checkers,proto3" json:"checkers,omitempty"`
-	// Refused: approval by a person.
+	// Approval by a person.
 	Approval bool `protobuf:"varint,4,opt,name=approval,proto3" json:"approval,omitempty"`
-	// For `host`: the sources whose texts may be an instruction, such as `person`.
+	// For `host`: the sources whose texts may be an instruction.
 	TrustedSources []string `protobuf:"bytes,5,rep,name=trusted_sources,json=trustedSources,proto3" json:"trusted_sources,omitempty"`
-	// Name of the seat whose brain it goes to.
+	// Name of a seat.
 	Seat          string `protobuf:"bytes,6,opt,name=seat,proto3" json:"seat,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -886,7 +879,7 @@ func (x *EventLimits) GetMaxAgeMs() uint64 {
 	return 0
 }
 
-// What the spec says for a brain.
+// The settings of a brain, as Brain.settings had them.
 type BrainSettings struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Who the agent is and how it works, for the start of each request to a model.
