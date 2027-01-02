@@ -153,6 +153,35 @@ fn what_is_said_is_heard_once_it_is_on_the_disk_and_a_repeat_is_the_same() {
 }
 
 #[test]
+fn a_key_names_one_thing_also_when_that_was_taken_in() {
+    let mut bench = begin();
+    say(&mut bench, "a", "one").unwrap();
+    bench.core.cancel("mind", "b", "person").unwrap();
+    bench.gather();
+    for round in 0..3 {
+        let other = Err(NotTaken::OtherUnderKey);
+        assert_eq!(say(&mut bench, "a", "two"), other, "{round}");
+        assert_eq!(bench.core.cancel("mind", "a", "person"), other);
+        assert_eq!(say(&mut bench, "b", "one"), other);
+        // The answer was lost, and the mind may be at the next task by now.
+        let again = Taken {
+            number: 2,
+            ticket: None,
+        };
+        assert_eq!(bench.core.cancel("mind", "b", "person"), Ok(again));
+        if round == 0 {
+            bench.say(MIND, W::Keep(keep(1, "x", &[1, 2])));
+        } else {
+            bench.disk = bench.core.records();
+            bench.restart();
+        }
+    }
+    let next = bench.core.cancel("mind", "c", "person").unwrap();
+    assert_eq!(next.number, 3);
+    assert_eq!(bench.core.cancel("mind", "d", "person").unwrap().number, 4);
+}
+
+#[test]
 fn a_name_as_long_as_the_body_contract_allows_goes_on_whole() {
     let mut bench = begin();
     let name = "가".repeat(85) + "a";
@@ -418,8 +447,8 @@ fn what_a_part_does_not_take_in_has_a_limit_and_a_halt_gets_through() {
         assert_eq!(say(&mut bench, "", "x").unwrap().number, number);
     }
     assert_eq!(say(&mut bench, "", "x"), Err(NotTaken::Full));
-    assert_eq!(bench.core.cancel("mind", "person").unwrap().number, 257);
-    assert_eq!(bench.core.cancel("mind", "person").unwrap().number, 257);
+    assert_eq!(bench.core.cancel("mind", "", "person").unwrap().number, 257);
+    assert_eq!(bench.core.cancel("mind", "", "person").unwrap().number, 257);
     bench.core.halt();
     bench.core.halt();
     bench.gather();
@@ -495,7 +524,7 @@ fn what_a_hello_is_answered_with_fits_on_a_way() {
     for _ in 0..256 {
         say(&mut bench, "", &"a".repeat(16 << 10)).unwrap();
     }
-    bench.core.cancel("mind", "person").unwrap();
+    bench.core.cancel("mind", "", "person").unwrap();
     bench.gather();
     bench.out.clear();
     comes(&mut bench, 8_192);
@@ -804,4 +833,24 @@ fn what_is_read_from_the_disk_in_another_order_is_the_same() {
     assert_eq!(told(&mut bench), ["hello", "input 1 one", "ready 1"]);
     let state = |record: &Record| matches!(record, Record::State(State { .. }));
     assert!(!bench.disk.iter().any(state));
+}
+
+#[test]
+fn what_was_said_is_heard_also_when_the_disk_had_no_room_for_the_memory() {
+    let mut bench = Bench::empty(vec![limb()]);
+    bench.writes = false;
+    say(&mut bench, "a", "one").unwrap();
+    let (ticket, record) = bench.waiting.remove(0);
+    assert!(matches!(record, Record::Memory(_)));
+    bench.core.not_written(ticket, record);
+    bench.write();
+    // The core is killed before it gives the memory out again.
+    bench.restart();
+    bench.writes = true;
+    comes(&mut bench, 8_192);
+    assert_ne!(bench.origin(MIND), 0);
+    assert_eq!(told(&mut bench), ["hello", "input 1 one", "ready 1"]);
+    bench.say(MIND, W::Keep(keep(1, "x", &[1])));
+    bench.restart();
+    assert_eq!(say(&mut bench, "", "two").unwrap().number, 2);
 }

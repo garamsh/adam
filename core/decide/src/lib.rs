@@ -32,7 +32,7 @@ use adam_link::{Ended, Key, Outcome, Report, Why, Word, report};
 
 pub use joins::Joined;
 pub use kind::{Action, Kind, PackageError, Pieces};
-pub use memory::{Input, InputWhat, Memory, NotTaken, State, Taken};
+pub use memory::{Input, InputKey, InputWhat, Memory, NotTaken, State, Taken};
 pub use record::{ActionId, Opened, Record};
 
 use actions::Open;
