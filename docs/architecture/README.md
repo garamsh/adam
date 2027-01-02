@@ -81,6 +81,7 @@ ADRs:
 - [0027](adr/0027-the-core-keeps-an-action-in-memory-until-its-checkers-have-answered-and-each-check-is-whole-in-itself.md): the core keeps an action in memory until its checkers have answered, and each check is whole in itself.
 - [0028](adr/0028-v0-1-0-waits-for-neither-7-days-of-a-bot-nor-an-openpgp-signature.md): v0.1.0 waits for neither 7 days of a bot nor an OpenPGP signature, and its long run takes hours. It changes 0017 and 0024 in that.
 - [0029](adr/0029-which-names-are-betas-in-v0-1-0-and-what-in-them-is-not-promised.md): which names are betas in v0.1.0, and what in them is not promised.
+- [0030](adr/0030-the-betas-of-v0-1-0-hold-within-v0-1-alone-since-the-next-version-designs-the-contracts-anew.md): the betas of v0.1.0 hold within v0.1 alone, since the next version designs the contracts anew. It changes 0014 in that.
 
 Evidence, the reports the design rests on. They record what was known on their date and are not kept current:
 
