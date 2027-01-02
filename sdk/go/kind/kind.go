@@ -16,9 +16,9 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
 
-	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
-	kindv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1"
-	"github.com/garamsh/adam/proto/kindpkg"
+	"github.com/garamsh/adam/contract/proto/kindpkg"
+	corev1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
+	kindv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/kind/v1beta1"
 )
 
 // ErrNotAPackage is returned for bytes that are not the package of one kind.

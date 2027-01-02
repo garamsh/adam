@@ -15,8 +15,8 @@ import (
 
 	"github.com/garamsh/adam/internal/launcher"
 	"github.com/garamsh/adam/internal/launcher/socket"
-	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
-	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/launcher/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
 )
 
 // SocketName is the name of the launcher's socket in the folder of each plugin container.

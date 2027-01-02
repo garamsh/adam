@@ -12,7 +12,7 @@
 package checkerv1alpha1
 
 import (
-	v1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	v1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -390,8 +390,8 @@ const file_adam_checker_v1alpha1_checker_proto_rawDesc = "" +
 	"\x15JUDGEMENT_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fJUDGEMENT_ALLOW\x10\x01\x12\x12\n" +
 	"\x0eJUDGEMENT_DENY\x10\x02\x12\x11\n" +
-	"\rJUDGEMENT_ASK\x10\x03B\xef\x01\n" +
-	"\x19com.adam.checker.v1alpha1B\fCheckerProtoP\x01ZNgithub.com/garamsh/adam/pkg/sdk/contract/adam/checker/v1alpha1;checkerv1alpha1\xa2\x02\x03ACX\xaa\x02\x15Adam.Checker.V1alpha1\xca\x02\x15Adam\\Checker\\V1alpha1\xe2\x02!Adam\\Checker\\V1alpha1\\GPBMetadata\xea\x02\x17Adam::Checker::V1alpha1b\x06proto3"
+	"\rJUDGEMENT_ASK\x10\x03B\xee\x01\n" +
+	"\x19com.adam.checker.v1alpha1B\fCheckerProtoP\x01ZMgithub.com/garamsh/adam/sdk/go/contract/adam/checker/v1alpha1;checkerv1alpha1\xa2\x02\x03ACX\xaa\x02\x15Adam.Checker.V1alpha1\xca\x02\x15Adam\\Checker\\V1alpha1\xe2\x02!Adam\\Checker\\V1alpha1\\GPBMetadata\xea\x02\x17Adam::Checker::V1alpha1b\x06proto3"
 
 var (
 	file_adam_checker_v1alpha1_checker_proto_rawDescOnce sync.Once

@@ -11,12 +11,12 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/garamsh/adam/internal/voice"
-	corev1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
-	microphonev1 "github.com/garamsh/adam/pkg/sdk/contract/adam/microphone/v1alpha1"
-	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
-	speakerv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/speaker/v1alpha1"
-	textv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1beta1"
-	"github.com/garamsh/adam/pkg/sdk/plugin"
+	corev1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
+	microphonev1 "github.com/garamsh/adam/sdk/go/contract/adam/microphone/v1alpha1"
+	pluginv1 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
+	speakerv1 "github.com/garamsh/adam/sdk/go/contract/adam/speaker/v1alpha1"
+	textv1 "github.com/garamsh/adam/sdk/go/contract/adam/text/v1beta1"
+	"github.com/garamsh/adam/sdk/go/plugin"
 )
 
 const (

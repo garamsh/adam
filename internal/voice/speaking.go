@@ -7,9 +7,9 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	corev1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
-	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
-	speakerv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/speaker/v1alpha1"
+	corev1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
+	pluginv1 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
+	speakerv1 "github.com/garamsh/adam/sdk/go/contract/adam/speaker/v1alpha1"
 )
 
 // answer is one answer of the model, until the speaker is done with it.

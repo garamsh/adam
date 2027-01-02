@@ -766,8 +766,8 @@ mod tests {
         let call = core.attach("call").unwrap();
 
         let mut more = both.clone();
-        let command = include_bytes!("../../../../proto/kindpkg/command.v1beta1.binpb");
-        let files = include_bytes!("../../../../proto/kindpkg/files.v1beta1.binpb");
+        let command = include_bytes!("../../../contract/proto/kindpkg/command.v1beta1.binpb");
+        let files = include_bytes!("../../../contract/proto/kindpkg/files.v1beta1.binpb");
         more.kinds = [command.to_vec(), files.to_vec()]
             .map(|package| KindPackage {
                 package: package.into(),

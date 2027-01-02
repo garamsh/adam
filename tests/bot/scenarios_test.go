@@ -18,8 +18,8 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/encoding/protojson"
 
-	bodyv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1beta1"
-	textv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1beta1"
+	bodyv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/body/v1beta1"
+	textv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/text/v1beta1"
 	"github.com/garamsh/adam/tests/reach"
 )
 

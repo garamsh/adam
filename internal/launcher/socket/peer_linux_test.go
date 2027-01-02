@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
-	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
-	"github.com/garamsh/adam/pkg/sdk/descriptor"
+	launcherv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/launcher/v1beta1"
+	"github.com/garamsh/adam/sdk/go/descriptor"
 )
 
 func TestPeer_AnEventThatComesDuringARequestWaitsForItsAnswer(t *testing.T) {

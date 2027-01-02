@@ -12,7 +12,7 @@
 package microphonev1alpha1
 
 import (
-	_ "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1"
+	_ "github.com/garamsh/adam/sdk/go/contract/adam/kind/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -199,9 +199,9 @@ const file_adam_microphone_v1alpha1_microphone_proto_rawDesc = "" +
 	"\x05Sound\x12\x1a\n" +
 	"\bposition\x18\x01 \x01(\x04R\bposition\x12\x18\n" +
 	"\asamples\x18\x02 \x01(\fR\asamples:\r\xd2\xf3\x18\t\n" +
-	"\x05sound\x10\x02B\xcf\x02\xca\xf3\x18D\n" +
+	"\x05sound\x10\x02B\xce\x02\xca\xf3\x18D\n" +
 	"!adam.garam.sh/microphone/v1alpha1\x1a\x1fadam.microphone.v1alpha1.Values\n" +
-	"\x1ccom.adam.microphone.v1alpha1B\x0fMicrophoneProtoP\x01ZTgithub.com/garamsh/adam/pkg/sdk/contract/adam/microphone/v1alpha1;microphonev1alpha1\xa2\x02\x03AMX\xaa\x02\x18Adam.Microphone.V1alpha1\xca\x02\x18Adam\\Microphone\\V1alpha1\xe2\x02$Adam\\Microphone\\V1alpha1\\GPBMetadata\xea\x02\x1aAdam::Microphone::V1alpha1b\x06proto3"
+	"\x1ccom.adam.microphone.v1alpha1B\x0fMicrophoneProtoP\x01ZSgithub.com/garamsh/adam/sdk/go/contract/adam/microphone/v1alpha1;microphonev1alpha1\xa2\x02\x03AMX\xaa\x02\x18Adam.Microphone.V1alpha1\xca\x02\x18Adam\\Microphone\\V1alpha1\xe2\x02$Adam\\Microphone\\V1alpha1\\GPBMetadata\xea\x02\x1aAdam::Microphone::V1alpha1b\x06proto3"
 
 var (
 	file_adam_microphone_v1alpha1_microphone_proto_rawDescOnce sync.Once

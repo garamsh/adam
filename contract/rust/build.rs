@@ -1,4 +1,4 @@
-//! Makes the Rust types and a descriptor set from the .proto files in `proto/`.
+//! Makes the Rust types and a descriptor set from the .proto files in `contract/proto/`.
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -7,7 +7,7 @@ use std::{env, fs};
 use prost::Message;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let root = Path::new(&env::var("CARGO_MANIFEST_DIR")?).join("../../proto");
+    let root = Path::new(&env::var("CARGO_MANIFEST_DIR")?).join("../proto");
     println!("cargo::rerun-if-changed={}", root.display());
 
     let mut files = Vec::new();

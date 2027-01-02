@@ -28,7 +28,7 @@ use adam_sdk::session::{CONTRACT, Event, Session, SessionError};
 use prost::Message;
 use tokio::net::UnixStream;
 
-const ARM: &[u8] = include_bytes!("../../../pkg/sdk/receive/testdata/arm.binpb");
+const ARM: &[u8] = include_bytes!("../../go/receive/testdata/arm.binpb");
 
 struct Core {
     out: Sender<CoreToPlugin>,

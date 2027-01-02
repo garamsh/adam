@@ -9,7 +9,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/garamsh/adam/pkg/sdk/descriptor"
+	"github.com/garamsh/adam/sdk/go/descriptor"
 )
 
 // writeWithin is how long the other side may take to read a message. One that does not read has the

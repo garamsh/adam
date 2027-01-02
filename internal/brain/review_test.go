@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/adam/internal/brain"
-	corev1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
-	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
+	corev1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
+	pluginv1 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
 )
 
 // encoded are the requests that a model saw, as one text.

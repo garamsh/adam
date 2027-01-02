@@ -20,8 +20,8 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	bodyv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1beta1"
-	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	bodyv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/body/v1beta1"
+	corev1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
 )
 
 // machine is what the reader of a spec knows better than the person who wrote it.

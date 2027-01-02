@@ -52,7 +52,7 @@ pub const DESK: &str = "desk";
 /// The device of the connection.
 pub const COMMAND: &str = "desk.command";
 /// The package of a kind that is not a common one.
-pub const ARM: &[u8] = include_bytes!("../../../../pkg/sdk/receive/testdata/arm.binpb");
+pub const ARM: &[u8] = include_bytes!("../../../../sdk/go/receive/testdata/arm.binpb");
 
 /// A plugin that the core started, played by the suite.
 #[derive(Clone)]

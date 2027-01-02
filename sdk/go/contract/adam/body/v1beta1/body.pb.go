@@ -31,9 +31,9 @@
 package bodyv1beta1
 
 import (
-	v1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
-	v1beta12 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
-	v1beta11 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1beta1"
+	v1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
+	v1beta12 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
+	v1beta11 "github.com/garamsh/adam/sdk/go/contract/adam/text/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -3146,8 +3146,8 @@ const file_adam_body_v1beta1_body_proto_rawDesc = "" +
 	"ReadEvents\x12$.adam.body.v1beta1.ReadEventsRequest\x1a%.adam.body.v1beta1.ReadEventsResponse0\x01\x12V\n" +
 	"\tGetStatus\x12#.adam.body.v1beta1.GetStatusRequest\x1a$.adam.body.v1beta1.GetStatusResponse\x12Q\n" +
 	"\x06Attach\x12 .adam.body.v1beta1.AttachRequest\x1a!.adam.body.v1beta1.AttachResponse(\x010\x01\x12`\n" +
-	"\vAttachHalts\x12%.adam.body.v1beta1.AttachHaltsRequest\x1a&.adam.body.v1beta1.AttachHaltsResponse(\x010\x01B\xd0\x01\n" +
-	"\x15com.adam.body.v1beta1B\tBodyProtoP\x01ZFgithub.com/garamsh/adam/pkg/sdk/contract/adam/body/v1beta1;bodyv1beta1\xa2\x02\x03ABX\xaa\x02\x11Adam.Body.V1beta1\xca\x02\x11Adam\\Body\\V1beta1\xe2\x02\x1dAdam\\Body\\V1beta1\\GPBMetadata\xea\x02\x13Adam::Body::V1beta1b\x06proto3"
+	"\vAttachHalts\x12%.adam.body.v1beta1.AttachHaltsRequest\x1a&.adam.body.v1beta1.AttachHaltsResponse(\x010\x01B\xcf\x01\n" +
+	"\x15com.adam.body.v1beta1B\tBodyProtoP\x01ZEgithub.com/garamsh/adam/sdk/go/contract/adam/body/v1beta1;bodyv1beta1\xa2\x02\x03ABX\xaa\x02\x11Adam.Body.V1beta1\xca\x02\x11Adam\\Body\\V1beta1\xe2\x02\x1dAdam\\Body\\V1beta1\\GPBMetadata\xea\x02\x13Adam::Body::V1beta1b\x06proto3"
 
 var (
 	file_adam_body_v1beta1_body_proto_rawDescOnce sync.Once

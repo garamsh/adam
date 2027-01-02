@@ -19,10 +19,8 @@ fn common(name: &str) -> Option<Package> {
 
 fn compile(files: &[&str]) -> Result<Vec<u8>, protox::Error> {
     let root = env!("CARGO_MANIFEST_DIR");
-    let mut compiler = protox::Compiler::new([
-        format!("{root}/tests/protos"),
-        format!("{root}/../../proto"),
-    ])?;
+    let mut compiler =
+        protox::Compiler::new([format!("{root}/tests/protos"), format!("{root}/../proto")])?;
     compiler.include_imports(true).open_files(files)?;
     Ok(compiler.encode_file_descriptor_set())
 }
@@ -102,7 +100,7 @@ fn with_rules(
 ) -> Result<Result<Package, PackageError>, Box<dyn Error>> {
     let kind = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../proto/adam/kind/v1beta1/kind.proto"
+        "/../proto/adam/kind/v1beta1/kind.proto"
     ))?;
     let limits = "  uint64 min_bytes = 7;";
     assert!(kind.contains(limits));
@@ -360,7 +358,7 @@ fn an_unknown_value_of_an_enum_is_found() {
 fn the_package_of_the_test_kind_is_that_of_its_definition() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../pkg/sdk/receive/testdata/arm.binpb"
+        "/../../sdk/go/receive/testdata/arm.binpb"
     );
     let made = compile(&["acme/arm/v1alpha1/arm.proto"]).unwrap();
     if std::env::var_os("WRITE_ARM").is_some() {

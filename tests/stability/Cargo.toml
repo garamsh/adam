@@ -9,7 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-adam-contract = { version = "0.0.0", path = "../adam-contract" }
+adam-contract = { version = "0.0.0", path = "../../contract/rust" }
 bytes = "1.12.2"
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 http-body-util = "0.1.5"

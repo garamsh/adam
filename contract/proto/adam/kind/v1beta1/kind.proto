@@ -3,7 +3,7 @@ syntax = "proto3";
 // How a kind of device describes itself. A kind is one or more .proto files that carry these
 // options; its package is the serialized google.protobuf.FileDescriptorSet of them and all they
 // import, and its digest is the SHA-256 of those bytes. The common kinds' packages are in
-// proto/kindpkg/. A kind of someone else comes with the body's spec. The core reads the options and
+// contract/proto/kindpkg/. A kind of someone else comes with the body's spec. The core reads the options and
 // never the arguments of an action, so a new kind needs no change to the core.
 //
 // A package is refused when one of these four rules has a field that the reader does not know, or an

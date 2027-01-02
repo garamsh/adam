@@ -18,15 +18,15 @@ pub use crate::generated::adam::kind::v1beta1::{
 use crate::unknown::unknown_parts;
 
 const COMMON: [&[u8]; 9] = [
-    include_bytes!("../../../proto/kindpkg/command.v1beta1.binpb"),
-    include_bytes!("../../../proto/kindpkg/files.v1beta1.binpb"),
-    include_bytes!("../../../proto/kindpkg/keyboard.v1alpha1.binpb"),
-    include_bytes!("../../../proto/kindpkg/microphone.v1alpha1.binpb"),
-    include_bytes!("../../../proto/kindpkg/monitor.v1alpha1.binpb"),
-    include_bytes!("../../../proto/kindpkg/pointer.v1alpha1.binpb"),
-    include_bytes!("../../../proto/kindpkg/speaker.v1alpha1.binpb"),
-    include_bytes!("../../../proto/kindpkg/text.v1beta1.binpb"),
-    include_bytes!("../../../proto/kindpkg/tools.v1alpha1.binpb"),
+    include_bytes!("../../proto/kindpkg/command.v1beta1.binpb"),
+    include_bytes!("../../proto/kindpkg/files.v1beta1.binpb"),
+    include_bytes!("../../proto/kindpkg/keyboard.v1alpha1.binpb"),
+    include_bytes!("../../proto/kindpkg/microphone.v1alpha1.binpb"),
+    include_bytes!("../../proto/kindpkg/monitor.v1alpha1.binpb"),
+    include_bytes!("../../proto/kindpkg/pointer.v1alpha1.binpb"),
+    include_bytes!("../../proto/kindpkg/speaker.v1alpha1.binpb"),
+    include_bytes!("../../proto/kindpkg/text.v1beta1.binpb"),
+    include_bytes!("../../proto/kindpkg/tools.v1alpha1.binpb"),
 ];
 
 /// The definitions of this release. Decoded once, since every package is compared with them.

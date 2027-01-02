@@ -19,7 +19,7 @@
 package pointerv1alpha1
 
 import (
-	_ "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1"
+	_ "github.com/garamsh/adam/sdk/go/contract/adam/kind/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -658,9 +658,9 @@ const file_adam_pointer_v1alpha1_pointer_proto_rawDesc = "" +
 	"\bposition\x18\x01 \x01(\v2\x1f.adam.pointer.v1alpha1.PositionR\bposition\x12\x12\n" +
 	"\x04held\x18\x02 \x03(\rR\x04held\x12\x16\n" +
 	"\x06person\x18\x03 \x01(\bR\x06person:\r\xd2\xf3\x18\t\n" +
-	"\x05state\x10\x01B\xb1\x02\xca\xf3\x18>\n" +
+	"\x05state\x10\x01B\xb0\x02\xca\xf3\x18>\n" +
 	"\x1eadam.garam.sh/pointer/v1alpha1\x1a\x1cadam.pointer.v1alpha1.Values\n" +
-	"\x19com.adam.pointer.v1alpha1B\fPointerProtoP\x01ZNgithub.com/garamsh/adam/pkg/sdk/contract/adam/pointer/v1alpha1;pointerv1alpha1\xa2\x02\x03APX\xaa\x02\x15Adam.Pointer.V1alpha1\xca\x02\x15Adam\\Pointer\\V1alpha1\xe2\x02!Adam\\Pointer\\V1alpha1\\GPBMetadata\xea\x02\x17Adam::Pointer::V1alpha1b\x06proto3"
+	"\x19com.adam.pointer.v1alpha1B\fPointerProtoP\x01ZMgithub.com/garamsh/adam/sdk/go/contract/adam/pointer/v1alpha1;pointerv1alpha1\xa2\x02\x03APX\xaa\x02\x15Adam.Pointer.V1alpha1\xca\x02\x15Adam\\Pointer\\V1alpha1\xe2\x02!Adam\\Pointer\\V1alpha1\\GPBMetadata\xea\x02\x17Adam::Pointer::V1alpha1b\x06proto3"
 
 var (
 	file_adam_pointer_v1alpha1_pointer_proto_rawDescOnce sync.Once

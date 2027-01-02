@@ -12,7 +12,7 @@
 package textv1beta1
 
 import (
-	_ "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1"
+	_ "github.com/garamsh/adam/sdk/go/contract/adam/kind/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -366,9 +366,9 @@ const file_adam_text_v1beta1_text_proto_rawDesc = "" +
 	"\x11CAUSE_KEY_REFUSED\x10\x01\x12\x17\n" +
 	"\x13CAUSE_BALANCE_EMPTY\x10\x02\x12\x15\n" +
 	"\x11CAUSE_USAGE_LIMIT\x10\x03\x12\x0f\n" +
-	"\vCAUSE_OTHER\x10\x04B\xf2\x01\xca\xf3\x18\x1e\n" +
+	"\vCAUSE_OTHER\x10\x04B\xf1\x01\xca\xf3\x18\x1e\n" +
 	"\x1aadam.garam.sh/text/v1beta1\x10\x01\n" +
-	"\x15com.adam.text.v1beta1B\tTextProtoP\x01ZFgithub.com/garamsh/adam/pkg/sdk/contract/adam/text/v1beta1;textv1beta1\xa2\x02\x03ATX\xaa\x02\x11Adam.Text.V1beta1\xca\x02\x11Adam\\Text\\V1beta1\xe2\x02\x1dAdam\\Text\\V1beta1\\GPBMetadata\xea\x02\x13Adam::Text::V1beta1b\x06proto3"
+	"\x15com.adam.text.v1beta1B\tTextProtoP\x01ZEgithub.com/garamsh/adam/sdk/go/contract/adam/text/v1beta1;textv1beta1\xa2\x02\x03ATX\xaa\x02\x11Adam.Text.V1beta1\xca\x02\x11Adam\\Text\\V1beta1\xe2\x02\x1dAdam\\Text\\V1beta1\\GPBMetadata\xea\x02\x13Adam::Text::V1beta1b\x06proto3"
 
 var (
 	file_adam_text_v1beta1_text_proto_rawDescOnce sync.Once

@@ -274,7 +274,7 @@ fn a_registration_is_refused_for_what_is_wrong_with_it() {
 }
 
 /// The kind whose `follow` takes pieces.
-const ARM: &[u8] = include_bytes!("../../../pkg/sdk/receive/testdata/arm.binpb");
+const ARM: &[u8] = include_bytes!("../../sdk/go/receive/testdata/arm.binpb");
 
 #[test]
 fn how_far_ahead_a_device_takes_pieces_is_said_where_its_kind_has_some_and_only_there() {

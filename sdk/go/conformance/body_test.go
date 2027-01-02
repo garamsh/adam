@@ -16,10 +16,10 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	"github.com/garamsh/adam/pkg/sdk/conformance"
-	bodyv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1beta1"
-	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
-	textv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1beta1"
+	"github.com/garamsh/adam/sdk/go/conformance"
+	bodyv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/body/v1beta1"
+	corev1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
+	textv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/text/v1beta1"
 )
 
 // program names a program as a spec does.

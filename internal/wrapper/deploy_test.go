@@ -13,10 +13,10 @@ import (
 
 type object = map[string]any
 
-// examplePod is the Pod of deploy/pod.yaml.
+// examplePod is the Pod of packaging/deploy/pod.yaml.
 func examplePod(t *testing.T) object {
 	t.Helper()
-	content, err := os.ReadFile(filepath.Join("..", "..", "deploy", "pod.yaml"))
+	content, err := os.ReadFile(filepath.Join("..", "..", "packaging", "deploy", "pod.yaml"))
 	require.NoError(t, err)
 	var pod object
 	require.NoError(t, yaml.Unmarshal(content, &pod))

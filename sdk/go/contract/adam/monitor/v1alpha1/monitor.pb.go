@@ -14,7 +14,7 @@
 package monitorv1alpha1
 
 import (
-	_ "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1"
+	_ "github.com/garamsh/adam/sdk/go/contract/adam/kind/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -263,9 +263,9 @@ const file_adam_monitor_v1alpha1_monitor_proto_rawDesc = "" +
 	"\apicture\x10\x01*5\n" +
 	"\x06Format\x12\x16\n" +
 	"\x12FORMAT_UNSPECIFIED\x10\x00\x12\x13\n" +
-	"\x0fFORMAT_XRGB8888\x10\x01B\xb1\x02\xca\xf3\x18>\n" +
+	"\x0fFORMAT_XRGB8888\x10\x01B\xb0\x02\xca\xf3\x18>\n" +
 	"\x1eadam.garam.sh/monitor/v1alpha1\x1a\x1cadam.monitor.v1alpha1.Values\n" +
-	"\x19com.adam.monitor.v1alpha1B\fMonitorProtoP\x01ZNgithub.com/garamsh/adam/pkg/sdk/contract/adam/monitor/v1alpha1;monitorv1alpha1\xa2\x02\x03AMX\xaa\x02\x15Adam.Monitor.V1alpha1\xca\x02\x15Adam\\Monitor\\V1alpha1\xe2\x02!Adam\\Monitor\\V1alpha1\\GPBMetadata\xea\x02\x17Adam::Monitor::V1alpha1b\x06proto3"
+	"\x19com.adam.monitor.v1alpha1B\fMonitorProtoP\x01ZMgithub.com/garamsh/adam/sdk/go/contract/adam/monitor/v1alpha1;monitorv1alpha1\xa2\x02\x03AMX\xaa\x02\x15Adam.Monitor.V1alpha1\xca\x02\x15Adam\\Monitor\\V1alpha1\xe2\x02!Adam\\Monitor\\V1alpha1\\GPBMetadata\xea\x02\x17Adam::Monitor::V1alpha1b\x06proto3"
 
 var (
 	file_adam_monitor_v1alpha1_monitor_proto_rawDescOnce sync.Once

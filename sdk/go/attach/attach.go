@@ -20,9 +20,9 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 
-	bodyv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1beta1"
-	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
-	"github.com/garamsh/adam/pkg/sdk/frame"
+	bodyv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/body/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
+	"github.com/garamsh/adam/sdk/go/frame"
 )
 
 const (

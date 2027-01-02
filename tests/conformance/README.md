@@ -1,6 +1,6 @@
 # adam-conformance
 
-The fakes of the contracts in `proto/`, as one program for every language and as a Rust library. A fake keeps a contract and does little else, so that a part can be built before the part beside it. The suites check a real part against the same contracts.
+The fakes of the contracts in `contract/proto/`, as one program for every language and as a Rust library. A fake keeps a contract and does little else, so that a part can be built before the part beside it. The suites check a real part against the same contracts.
 
 `cargo build -p adam-conformance` makes `target/debug/adam-conformance`. Called without arguments it prints its usage.
 

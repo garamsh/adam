@@ -8,9 +8,9 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/garamsh/adam/internal/sandbox/files"
-	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
-	filesv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/files/v1beta1"
-	"github.com/garamsh/adam/pkg/sdk/receive"
+	corev1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
+	filesv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/files/v1beta1"
+	"github.com/garamsh/adam/sdk/go/receive"
 )
 
 // change is an action on files that has not begun. The service's lock guards stop.

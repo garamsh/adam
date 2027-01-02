@@ -3,9 +3,9 @@ package voice
 import (
 	"context"
 
-	corev1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
-	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
-	"github.com/garamsh/adam/pkg/sdk/plugin"
+	corev1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
+	pluginv1 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
+	"github.com/garamsh/adam/sdk/go/plugin"
 )
 
 // Core is the brain's session with the core.

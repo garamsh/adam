@@ -3,9 +3,9 @@ package tools
 import (
 	"context"
 
-	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
-	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
-	"github.com/garamsh/adam/pkg/sdk/plugin"
+	corev1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
+	"github.com/garamsh/adam/sdk/go/plugin"
 )
 
 // Core is what the connection needs of its session with the core. *plugin.Session is one.

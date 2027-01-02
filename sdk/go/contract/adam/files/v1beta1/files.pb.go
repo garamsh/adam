@@ -18,7 +18,7 @@
 package filesv1beta1
 
 import (
-	_ "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1"
+	_ "github.com/garamsh/adam/sdk/go/contract/adam/kind/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -1024,10 +1024,10 @@ const file_adam_files_v1beta1_files_proto_rawDesc = "" +
 	"\x13FAILURE_REASON_LINK\x10\x04\x12\x1b\n" +
 	"\x17FAILURE_REASON_NO_RIGHT\x10\x05\x12\x1c\n" +
 	"\x18FAILURE_REASON_TOO_LARGE\x10\x06\x12\x1a\n" +
-	"\x16FAILURE_REASON_NO_ROOM\x10\aB\x94\x02\xca\xf3\x188\n" +
+	"\x16FAILURE_REASON_NO_ROOM\x10\aB\x93\x02\xca\xf3\x188\n" +
 	"\x1badam.garam.sh/files/v1beta1\x1a\x19adam.files.v1beta1.Values\n" +
 	"\x16com.adam.files.v1beta1B\n" +
-	"FilesProtoP\x01ZHgithub.com/garamsh/adam/pkg/sdk/contract/adam/files/v1beta1;filesv1beta1\xa2\x02\x03AFX\xaa\x02\x12Adam.Files.V1beta1\xca\x02\x12Adam\\Files\\V1beta1\xe2\x02\x1eAdam\\Files\\V1beta1\\GPBMetadata\xea\x02\x14Adam::Files::V1beta1b\x06proto3"
+	"FilesProtoP\x01ZGgithub.com/garamsh/adam/sdk/go/contract/adam/files/v1beta1;filesv1beta1\xa2\x02\x03AFX\xaa\x02\x12Adam.Files.V1beta1\xca\x02\x12Adam\\Files\\V1beta1\xe2\x02\x1eAdam\\Files\\V1beta1\\GPBMetadata\xea\x02\x14Adam::Files::V1beta1b\x06proto3"
 
 var (
 	file_adam_files_v1beta1_files_proto_rawDescOnce sync.Once

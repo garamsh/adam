@@ -1,4 +1,4 @@
-//! The contracts of Adam as Rust types, made from the .proto files in `proto/`, and the packages of
+//! The contracts of Adam as Rust types, made from the .proto files in `contract/proto/`, and the packages of
 //! the common kinds.
 
 pub mod kind;

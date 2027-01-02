@@ -17,13 +17,13 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	"github.com/garamsh/adam/pkg/sdk/conformance"
-	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
-	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
-	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
-	"github.com/garamsh/adam/pkg/sdk/descriptor"
-	"github.com/garamsh/adam/pkg/sdk/frame"
-	"github.com/garamsh/adam/pkg/sdk/plugin"
+	"github.com/garamsh/adam/sdk/go/conformance"
+	corev1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/launcher/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
+	"github.com/garamsh/adam/sdk/go/descriptor"
+	"github.com/garamsh/adam/sdk/go/frame"
+	"github.com/garamsh/adam/sdk/go/plugin"
 )
 
 // The PC sandbox connection opens a command at the launcher. The test is the core that starts it.

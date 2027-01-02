@@ -24,8 +24,8 @@
 package launcherv1beta1
 
 import (
-	v1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
-	v1beta11 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
+	v1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
+	v1beta11 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	durationpb "google.golang.org/protobuf/types/known/durationpb"
@@ -3082,8 +3082,8 @@ const file_adam_launcher_v1beta1_launcher_proto_rawDesc = "" +
 	"\x1bNOT_STARTED_CAUSE_CANCELLED\x10\x02\x12\x1d\n" +
 	"\x19NOT_STARTED_CAUSE_EXPIRED\x10\x03\x12\x1c\n" +
 	"\x18NOT_STARTED_CAUSE_FOLDER\x10\x04\x12\x1d\n" +
-	"\x19NOT_STARTED_CAUSE_NO_ROOM\x10\x05B\xf0\x01\n" +
-	"\x19com.adam.launcher.v1beta1B\rLauncherProtoP\x01ZNgithub.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1;launcherv1beta1\xa2\x02\x03ALX\xaa\x02\x15Adam.Launcher.V1beta1\xca\x02\x15Adam\\Launcher\\V1beta1\xe2\x02!Adam\\Launcher\\V1beta1\\GPBMetadata\xea\x02\x17Adam::Launcher::V1beta1b\x06proto3"
+	"\x19NOT_STARTED_CAUSE_NO_ROOM\x10\x05B\xef\x01\n" +
+	"\x19com.adam.launcher.v1beta1B\rLauncherProtoP\x01ZMgithub.com/garamsh/adam/sdk/go/contract/adam/launcher/v1beta1;launcherv1beta1\xa2\x02\x03ALX\xaa\x02\x15Adam.Launcher.V1beta1\xca\x02\x15Adam\\Launcher\\V1beta1\xe2\x02!Adam\\Launcher\\V1beta1\\GPBMetadata\xea\x02\x17Adam::Launcher::V1beta1b\x06proto3"
 
 var (
 	file_adam_launcher_v1beta1_launcher_proto_rawDescOnce sync.Once

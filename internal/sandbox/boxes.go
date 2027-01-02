@@ -8,7 +8,7 @@ import (
 	"context"
 	"errors"
 
-	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/launcher/v1beta1"
 )
 
 // ErrAway is returned when the launcher was not reached, or went away before it answered. The request may

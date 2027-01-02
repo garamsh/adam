@@ -1,6 +1,6 @@
 //go:build unix
 
-// Package conformance runs the suites and the fakes of crates/adam-conformance from Go tests. The README
+// Package conformance runs the suites and the fakes of tests/conformance from Go tests. The README
 // there says what each suite and each fake is.
 package conformance
 

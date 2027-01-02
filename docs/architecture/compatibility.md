@@ -2,7 +2,7 @@
 
 Governs how the contracts hold for bodies and brains that come later, and how they change.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Built are the contracts in `proto/`, the conformance suites with their fakes, and what the table of [what was tried](#what-was-tried-and-what-is-not-carried-yet) names.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Built are the contracts in `contract/proto/`, the conformance suites with their fakes, and what the table of [what was tried](#what-was-tried-and-what-is-not-carried-yet) names.
 
 ## Current decisions
 
@@ -30,11 +30,11 @@ These rows are what the design intends. The next table says which of them were t
 
 #### What was tried, and what is not carried yet
 
-Each row was walked through against the fields in `proto/` at `d362f0cef450f2e686491346ed561a32eb33b7e7` and against the core, from the registration to the end of the connection. What is not carried can be added later without breaking a peer, since [a side sends what a later release added only when the other named it](#how-the-contracts-change).
+Each row was walked through against the fields in `contract/proto/` at `d362f0cef450f2e686491346ed561a32eb33b7e7` and against the core, from the registration to the end of the connection. What is not carried can be added later without breaking a peer, since [a side sends what a later release added only when the other named it](#how-the-contracts-change).
 
 | To attach | Tried by | Not carried yet |
 |---|---|---|
-| MICA computer | `command` and `files`, by `crates/adam-mica/tests` against a fake node API; the kinds of a screen by a fake screen, in the conformance suites | `elements` |
+| MICA computer | `command` and `files`, by `parts/mica/tests` against a fake node API; the kinds of a screen by a fake screen, in the conformance suites | `elements` |
 | PC sandbox | `tests/bot` | nothing |
 | Phone, a browser of its own | nothing | `touch` and `elements` |
 | A person's own PC | `command` and `files` in the PC sandbox | [`contained`](core.md#lasting-actions) |

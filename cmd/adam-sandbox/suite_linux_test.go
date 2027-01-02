@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/adam/pkg/sdk/conformance"
+	"github.com/garamsh/adam/sdk/go/conformance"
 )
 
 // The suites `command` and `files` of adam-conformance, against the built program. Their fake launcher closes

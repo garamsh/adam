@@ -16,7 +16,7 @@ import (
 
 	"github.com/garamsh/adam/internal/tools"
 	"github.com/garamsh/adam/internal/tools/mcp"
-	toolsv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/tools/v1alpha1"
+	toolsv1alpha1 "github.com/garamsh/adam/sdk/go/contract/adam/tools/v1alpha1"
 )
 
 var specifications = []struct{ name, speaks string }{

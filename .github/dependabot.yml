@@ -24,8 +24,8 @@ updates:
   - package-ecosystem: gomod
     directories:
       - /
-      - /tools
-      - /tools/release
+      - /packaging/tools
+      - /packaging/tools/release
     target-branch: dev
     schedule:
       interval: weekly
@@ -35,7 +35,7 @@ updates:
       go:
         patterns: ["*"]
     # buf 1.75 and 1.76 need a protobuf for Go that is not released, which would then be mixed with the
-    # released one of the generated types. A buf after them is proposed: take it when `tools/go.mod`
+    # released one of the generated types. A buf after them is proposed: take it when `packaging/tools/go.mod`
     # still names a released google.golang.org/protobuf.
     ignore:
       - dependency-name: github.com/bufbuild/buf

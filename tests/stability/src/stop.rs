@@ -32,7 +32,7 @@ impl Program {
     /// Where the program keeps the list of its points, in the repository.
     pub fn list_file(self) -> &'static str {
         match self {
-            Program::Core => "crates/adam-core/stop-points",
+            Program::Core => "core/stop-points",
             Program::Launcher => "internal/launcher/stop-points",
             Program::Brain => "internal/brain/stop-points",
         }

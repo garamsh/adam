@@ -9,11 +9,11 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/garamsh/adam/pkg/sdk/conformance"
-	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
-	microphonev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/microphone/v1alpha1"
-	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
-	"github.com/garamsh/adam/pkg/sdk/plugin"
+	"github.com/garamsh/adam/sdk/go/conformance"
+	corev1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
+	microphonev1alpha1 "github.com/garamsh/adam/sdk/go/contract/adam/microphone/v1alpha1"
+	pluginv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
+	"github.com/garamsh/adam/sdk/go/plugin"
 )
 
 const (

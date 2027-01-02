@@ -37,10 +37,10 @@ import (
 
 	"github.com/garamsh/adam/internal/brain/anthropic"
 	"github.com/garamsh/adam/internal/brain/session"
-	corev1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
-	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
-	textv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1beta1"
-	"github.com/garamsh/adam/pkg/sdk/frame"
+	corev1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
+	pluginv1 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
+	textv1 "github.com/garamsh/adam/sdk/go/contract/adam/text/v1beta1"
+	"github.com/garamsh/adam/sdk/go/frame"
 )
 
 // asProgram is set for a process of this test binary that is to be the brain.

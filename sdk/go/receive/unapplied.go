@@ -1,6 +1,6 @@
 package receive
 
-import corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+import corev1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
 
 const (
 	// mostUnapplied is the most bytes that one connection may have to apply, over all its outputs. The

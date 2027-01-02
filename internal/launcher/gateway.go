@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/garamsh/adam/internal/launcher/box"
-	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	corev1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
 )
 
 // Gateway is the body's own sluice.

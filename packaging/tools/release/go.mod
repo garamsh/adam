@@ -1,4 +1,4 @@
-module github.com/garamsh/adam/tools/release
+module github.com/garamsh/adam/packaging/tools/release
 
 go 1.27.5
 

@@ -7,9 +7,9 @@
 package bodyv1beta1
 
 import (
-	v1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/checker/v1alpha1"
-	v1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
-	v1beta11 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
+	v1alpha1 "github.com/garamsh/adam/sdk/go/contract/adam/checker/v1alpha1"
+	v1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
+	v1beta11 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	structpb "google.golang.org/protobuf/types/known/structpb"
@@ -854,8 +854,8 @@ const file_adam_body_v1beta1_spec_proto_rawDesc = "" +
 	"\vEventLimits\x12\x1b\n" +
 	"\tmax_bytes\x18\x01 \x01(\x04R\bmaxBytes\x12\x1c\n" +
 	"\n" +
-	"max_age_ms\x18\x02 \x01(\x04R\bmaxAgeMsB\xd0\x01\n" +
-	"\x15com.adam.body.v1beta1B\tSpecProtoP\x01ZFgithub.com/garamsh/adam/pkg/sdk/contract/adam/body/v1beta1;bodyv1beta1\xa2\x02\x03ABX\xaa\x02\x11Adam.Body.V1beta1\xca\x02\x11Adam\\Body\\V1beta1\xe2\x02\x1dAdam\\Body\\V1beta1\\GPBMetadata\xea\x02\x13Adam::Body::V1beta1b\x06proto3"
+	"max_age_ms\x18\x02 \x01(\x04R\bmaxAgeMsB\xcf\x01\n" +
+	"\x15com.adam.body.v1beta1B\tSpecProtoP\x01ZEgithub.com/garamsh/adam/sdk/go/contract/adam/body/v1beta1;bodyv1beta1\xa2\x02\x03ABX\xaa\x02\x11Adam.Body.V1beta1\xca\x02\x11Adam\\Body\\V1beta1\xe2\x02\x1dAdam\\Body\\V1beta1\\GPBMetadata\xea\x02\x13Adam::Body::V1beta1b\x06proto3"
 
 var (
 	file_adam_body_v1beta1_spec_proto_rawDescOnce sync.Once

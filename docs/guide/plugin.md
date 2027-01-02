@@ -8,8 +8,8 @@ It begins where [Run an agent on a PC](run.md) ends: `~/try-adam` holds the prog
 
 - A program that the launcher starts in a box. It gets two sockets to the core and what the spec says for it, and never listens anywhere.
 - A **connection** joins something to the body as devices. A **brain** decides. This one is a connection.
-- Each device is of a kind, which says what actions it takes. The kinds that come with Adam are in [`proto/adam`](../../proto/adam). For something that is called with arguments and answers, take `tools`: every brain that uses tools can call it, and nothing has to be added to the brain.
-- The SDK does the framing, the greeting, the answers to the core's pings and the check of each action: [`pkg/sdk`](../../pkg/sdk) for Go and [`crates/adam-sdk`](../../crates/adam-sdk) for Rust. A plugin in another language speaks [the contract](../../proto/adam/plugin/v1beta1/plugin.proto) itself.
+- Each device is of a kind, which says what actions it takes. The kinds that come with Adam are in [`contract/proto/adam`](../../contract/proto/adam). For something that is called with arguments and answers, take `tools`: every brain that uses tools can call it, and nothing has to be added to the brain.
+- The SDK does the framing, the greeting, the answers to the core's pings and the check of each action: [`sdk/go`](../../sdk/go) for Go and [`sdk/rust`](../../sdk/rust) for Rust. A plugin in another language speaks [the contract](../../contract/proto/adam/plugin/v1beta1/plugin.proto) itself.
 
 ## Build it
 
@@ -39,7 +39,7 @@ There is no manifest file. A plugin says who it is when it runs, and [`main.go`]
 ../conformance/adam-conformance suite tools --setting 'file={folder}/rolls' --call 'roll {"sides":6}' -- ./dice
 ```
 
-Each line says `ok` or `skipped`. `skipped` is what needs a slow or a failing tool. [Its README](../../crates/adam-conformance/README.md#suites) has the suites for the other kinds and for a brain.
+Each line says `ok` or `skipped`. `skipped` is what needs a slow or a failing tool. [Its README](../../tests/conformance/README.md#suites) has the suites for the other kinds and for a brain.
 
 ## Attach it
 

@@ -7,8 +7,8 @@
 package pluginv1beta1
 
 import (
-	v1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/checker/v1alpha1"
-	v1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	v1alpha1 "github.com/garamsh/adam/sdk/go/contract/adam/checker/v1alpha1"
+	v1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	structpb "google.golang.org/protobuf/types/known/structpb"
@@ -643,9 +643,9 @@ const file_adam_plugin_v1beta1_start_proto_rawDesc = "" +
 	"\x0emax_command_ms\x18\x04 \x01(\x04R\fmaxCommandMs\"S\n" +
 	"\x12ConnectionSettings\x12=\n" +
 	"\n" +
-	"more_kinds\x18\x01 \x03(\v2\x1e.adam.core.v1beta1.KindVersionR\tmoreKindsB\xdf\x01\n" +
+	"more_kinds\x18\x01 \x03(\v2\x1e.adam.core.v1beta1.KindVersionR\tmoreKindsB\xde\x01\n" +
 	"\x17com.adam.plugin.v1beta1B\n" +
-	"StartProtoP\x01ZJgithub.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1;pluginv1beta1\xa2\x02\x03APX\xaa\x02\x13Adam.Plugin.V1beta1\xca\x02\x13Adam\\Plugin\\V1beta1\xe2\x02\x1fAdam\\Plugin\\V1beta1\\GPBMetadata\xea\x02\x15Adam::Plugin::V1beta1b\x06proto3"
+	"StartProtoP\x01ZIgithub.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1;pluginv1beta1\xa2\x02\x03APX\xaa\x02\x13Adam.Plugin.V1beta1\xca\x02\x13Adam\\Plugin\\V1beta1\xe2\x02\x1fAdam\\Plugin\\V1beta1\\GPBMetadata\xea\x02\x15Adam::Plugin::V1beta1b\x06proto3"
 
 var (
 	file_adam_plugin_v1beta1_start_proto_rawDescOnce sync.Once

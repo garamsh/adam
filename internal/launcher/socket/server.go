@@ -15,8 +15,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/garamsh/adam/internal/launcher"
-	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
-	"github.com/garamsh/adam/pkg/sdk/descriptor"
+	launcherv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/launcher/v1beta1"
+	"github.com/garamsh/adam/sdk/go/descriptor"
 )
 
 // Server is the launcher's side of both sockets.

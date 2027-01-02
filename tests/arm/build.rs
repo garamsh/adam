@@ -10,7 +10,7 @@ const KIND: &str = "maker/arm/v1alpha1/arm.proto";
 
 fn main() -> Result<(), Box<dyn Error>> {
     let here = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
-    let roots = [here.join("proto"), here.join("../../proto")];
+    let roots = [here.join("proto"), here.join("../../contract/proto")];
     for root in &roots {
         println!("cargo::rerun-if-changed={}", root.display());
     }

@@ -568,8 +568,8 @@ const file_adam_core_v1beta1_box_proto_rawDesc = "" +
 	"\x06signal\x18\x02 \x01(\x05H\x00R\x06signal\x12-\n" +
 	"\x04lost\x18\x03 \x01(\v2\x17.adam.core.v1beta1.LostH\x00R\x04lostB\x05\n" +
 	"\x03how\"\x06\n" +
-	"\x04LostB\xcf\x01\n" +
-	"\x15com.adam.core.v1beta1B\bBoxProtoP\x01ZFgithub.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1;corev1beta1\xa2\x02\x03ACX\xaa\x02\x11Adam.Core.V1beta1\xca\x02\x11Adam\\Core\\V1beta1\xe2\x02\x1dAdam\\Core\\V1beta1\\GPBMetadata\xea\x02\x13Adam::Core::V1beta1b\x06proto3"
+	"\x04LostB\xce\x01\n" +
+	"\x15com.adam.core.v1beta1B\bBoxProtoP\x01ZEgithub.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1;corev1beta1\xa2\x02\x03ACX\xaa\x02\x11Adam.Core.V1beta1\xca\x02\x11Adam\\Core\\V1beta1\xe2\x02\x1dAdam\\Core\\V1beta1\\GPBMetadata\xea\x02\x13Adam::Core::V1beta1b\x06proto3"
 
 var (
 	file_adam_core_v1beta1_box_proto_rawDescOnce sync.Once

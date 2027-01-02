@@ -2,7 +2,7 @@
 
 Governs devices, their kinds, the connections that join them and the numbers the core gives them.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `proto/`. Built so far is the receiver's check, in `crates/adam-sdk` and `pkg/sdk`.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. Built so far is the receiver's check, in `sdk/rust` and `sdk/go`.
 
 ## Current decisions
 
@@ -34,7 +34,7 @@ A unit that registers again replaces all its devices, and each gets a new number
 
 A kind is a small package: the messages, units and ranges, the delivery class of each stream, what halt and neutral mean, the ends an action can have, and a test suite with a fake. For each action type it says whether it is lasting (`always`, `never` or `unless contained`), whether it needs an observation, whether it needs no hold (`recall`, reading a file), whether it is [safe to repeat](#safe-to-repeat), and whether its end can be [looked up by the repeat key](core.md#open-actions-after-a-loss). For an action type that is an [output that flows](core.md#an-output-that-flows) it says that it takes pieces, what a piece holds and the unit its position is counted in, such as samples or targets. It says how it shows that a new action has the same target as an approved one. Its name holds its owner's domain and its major version with the stage: `adam.garam.sh/command/v1beta1`.
 
-The kind says all of this in options on its messages (`proto/adam/kind/`). Its package is the set of descriptors of its messages, as protobuf serializes it, and its digest is the SHA-256 of those bytes. The packages of the common kinds are in `proto/kindpkg/`; the package of another comes with the body's spec. So the core reads the rules of a kind it has never seen.
+The kind says all of this in options on its messages (`contract/proto/adam/kind/`). Its package is the set of descriptors of its messages, as protobuf serializes it, and its digest is the SHA-256 of those bytes. The packages of the common kinds are in `contract/proto/kindpkg/`; the package of another comes with the body's spec. So the core reads the rules of a kind it has never seen.
 
 **A package with a rule that its reader does not know is refused**, by the core and by both SDKs. The rules are the four messages `KindRule`, `ActionRule`, `StreamRule` and `FieldRule`. A field in one of them that is not known counts, and so does a value of an enum, at any depth. The refusal names the rule and the number. Were it read without the rule, a kind would rely on something that nobody holds. So a later release puts what is new into one of the four messages, and never into an option of its own, which an older reader does not see.
 
@@ -73,7 +73,7 @@ A computer's screen is three devices: a `monitor`, and a `pointer` and a `keyboa
 - **A person who uses the computer has the devices at once.** What the brain held goes up, what runs ends, and every action is refused until the person lets go. The state of the pointer and of the keyboard says so.
 - Halt and neutral let all buttons and keys go. The pictures go on.
 
-No connection has these kinds yet. The fake screen of `crates/adam-conformance` passes their suites. [ADR 0026](adr/0026-a-picture-stays-in-shared-memory-and-is-lent-to-one-reader-at-a-time-by-the-core.md) says where they differ from MICA's devices.
+No connection has these kinds yet. The fake screen of `tests/conformance` passes their suites. [ADR 0026](adr/0026-a-picture-stays-in-shared-memory-and-is-lent-to-one-reader-at-a-time-by-the-core.md) says where they differ from MICA's devices.
 
 #### Sight
 

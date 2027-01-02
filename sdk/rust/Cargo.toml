@@ -9,7 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-adam-contract = { version = "0.0.0", path = "../adam-contract" }
+adam-contract = { version = "0.0.0", path = "../../contract/rust" }
 bytes = "1.12.2"
 getrandom = "0.4.4"
 prost = "0.14.6"

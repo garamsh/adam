@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	textv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1beta1"
+	textv1 "github.com/garamsh/adam/sdk/go/contract/adam/text/v1beta1"
 )
 
 // minorOfCause is the minor version of the kind `text` that brought Say.cause.

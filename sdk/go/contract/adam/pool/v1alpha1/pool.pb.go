@@ -485,8 +485,8 @@ const file_adam_pool_v1alpha1_pool_proto_rawDesc = "" +
 	"\x04Slot\x12\x12\n" +
 	"\x04pool\x18\x01 \x01(\x04R\x04pool\x12\x12\n" +
 	"\x04slot\x18\x02 \x01(\rR\x04slot\x12\x16\n" +
-	"\x06length\x18\x03 \x01(\x04R\x06lengthB\xd7\x01\n" +
-	"\x16com.adam.pool.v1alpha1B\tPoolProtoP\x01ZHgithub.com/garamsh/adam/pkg/sdk/contract/adam/pool/v1alpha1;poolv1alpha1\xa2\x02\x03APX\xaa\x02\x12Adam.Pool.V1alpha1\xca\x02\x12Adam\\Pool\\V1alpha1\xe2\x02\x1eAdam\\Pool\\V1alpha1\\GPBMetadata\xea\x02\x14Adam::Pool::V1alpha1b\x06proto3"
+	"\x06length\x18\x03 \x01(\x04R\x06lengthB\xd6\x01\n" +
+	"\x16com.adam.pool.v1alpha1B\tPoolProtoP\x01ZGgithub.com/garamsh/adam/sdk/go/contract/adam/pool/v1alpha1;poolv1alpha1\xa2\x02\x03APX\xaa\x02\x12Adam.Pool.V1alpha1\xca\x02\x12Adam\\Pool\\V1alpha1\xe2\x02\x1eAdam\\Pool\\V1alpha1\\GPBMetadata\xea\x02\x14Adam::Pool::V1alpha1b\x06proto3"
 
 var (
 	file_adam_pool_v1alpha1_pool_proto_rawDescOnce sync.Once

@@ -77,10 +77,10 @@
 package pluginv1beta1
 
 import (
-	v1alpha11 "github.com/garamsh/adam/pkg/sdk/contract/adam/checker/v1alpha1"
-	v1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
-	v1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/pool/v1alpha1"
-	v1beta11 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1beta1"
+	v1alpha11 "github.com/garamsh/adam/sdk/go/contract/adam/checker/v1alpha1"
+	v1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
+	v1alpha1 "github.com/garamsh/adam/sdk/go/contract/adam/pool/v1alpha1"
+	v1beta11 "github.com/garamsh/adam/sdk/go/contract/adam/text/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -6545,8 +6545,8 @@ const file_adam_plugin_v1beta1_plugin_proto_rawDesc = "" +
 	"\x19STATE_REFUSAL_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17STATE_REFUSAL_DISK_FULL\x10\x01\x12\x18\n" +
 	"\x14STATE_REFUSAL_NUMBER\x10\x02\x12\x1a\n" +
-	"\x16STATE_REFUSAL_OPEN_KEY\x10\x03B\xe0\x01\n" +
-	"\x17com.adam.plugin.v1beta1B\vPluginProtoP\x01ZJgithub.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1;pluginv1beta1\xa2\x02\x03APX\xaa\x02\x13Adam.Plugin.V1beta1\xca\x02\x13Adam\\Plugin\\V1beta1\xe2\x02\x1fAdam\\Plugin\\V1beta1\\GPBMetadata\xea\x02\x15Adam::Plugin::V1beta1b\x06proto3"
+	"\x16STATE_REFUSAL_OPEN_KEY\x10\x03B\xdf\x01\n" +
+	"\x17com.adam.plugin.v1beta1B\vPluginProtoP\x01ZIgithub.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1;pluginv1beta1\xa2\x02\x03APX\xaa\x02\x13Adam.Plugin.V1beta1\xca\x02\x13Adam\\Plugin\\V1beta1\xe2\x02\x1fAdam\\Plugin\\V1beta1\\GPBMetadata\xea\x02\x15Adam::Plugin::V1beta1b\x06proto3"
 
 var (
 	file_adam_plugin_v1beta1_plugin_proto_rawDescOnce sync.Once

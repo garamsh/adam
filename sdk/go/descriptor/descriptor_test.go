@@ -14,8 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
-	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
-	"github.com/garamsh/adam/pkg/sdk/descriptor"
+	launcherv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/launcher/v1beta1"
+	"github.com/garamsh/adam/sdk/go/descriptor"
 )
 
 func pair(t *testing.T) (*net.UnixConn, *net.UnixConn) {

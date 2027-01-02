@@ -7,7 +7,7 @@
 package corev1beta1
 
 import (
-	v1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/pool/v1alpha1"
+	v1alpha1 "github.com/garamsh/adam/sdk/go/contract/adam/pool/v1alpha1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -601,8 +601,8 @@ const file_adam_core_v1beta1_device_proto_rawDesc = "" +
 	"\x05Trust\x12\x15\n" +
 	"\x11TRUST_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rTRUST_TRUSTED\x10\x01\x12\x13\n" +
-	"\x0fTRUST_UNTRUSTED\x10\x02B\xd2\x01\n" +
-	"\x15com.adam.core.v1beta1B\vDeviceProtoP\x01ZFgithub.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1;corev1beta1\xa2\x02\x03ACX\xaa\x02\x11Adam.Core.V1beta1\xca\x02\x11Adam\\Core\\V1beta1\xe2\x02\x1dAdam\\Core\\V1beta1\\GPBMetadata\xea\x02\x13Adam::Core::V1beta1b\x06proto3"
+	"\x0fTRUST_UNTRUSTED\x10\x02B\xd1\x01\n" +
+	"\x15com.adam.core.v1beta1B\vDeviceProtoP\x01ZEgithub.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1;corev1beta1\xa2\x02\x03ACX\xaa\x02\x11Adam.Core.V1beta1\xca\x02\x11Adam\\Core\\V1beta1\xe2\x02\x1dAdam\\Core\\V1beta1\\GPBMetadata\xea\x02\x13Adam::Core::V1beta1b\x06proto3"
 
 var (
 	file_adam_core_v1beta1_device_proto_rawDescOnce sync.Once

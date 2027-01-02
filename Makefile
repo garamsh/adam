@@ -37,8 +37,8 @@ HEAD_REF ?= HEAD
 unexport RUSTFLAGS
 unexport CARGO_ENCODED_RUSTFLAGS
 
-# buf and the Go generators, pinned in tools/go.mod. Moved by Dependabot.
-BUF = go tool -modfile=tools/go.mod buf
+# buf and the Go generators, pinned in packaging/tools/go.mod. Moved by Dependabot.
+BUF = go tool -modfile=packaging/tools/go.mod buf
 
 # Each with its version.
 COMMON_KINDS := command/v1beta1 files/v1beta1 keyboard/v1alpha1 microphone/v1alpha1 monitor/v1alpha1 pointer/v1alpha1 \
@@ -91,11 +91,11 @@ lint-commits:
 lint-commits: SHELL := bash
 
 lint-proto:
-	@files=$$($(FILES) -- 'proto/*.proto'); \
+	@files=$$($(FILES) -- 'contract/proto/*.proto'); \
 	if [ -z "$$files" ]; then echo "$@: no *.proto file $(SELECTED)" >&2; exit 1; fi; \
 	echo "$@: $$(echo "$$files" | wc -l) *.proto file(s) $(SELECTED)"
-	$(BUF) lint
-	$(BUF) format --diff --exit-code
+	$(BUF) lint contract
+	$(BUF) format contract --diff --exit-code
 
 # A break in a beta or v1 name fails. One in an alpha name is only shown, and so is a new type of a field
 # that had one of an alpha package, which is as little promised as what it held, or a new name of an
@@ -104,15 +104,16 @@ lint-proto:
 # counts as a break; buf does not look at options.
 breaking:
 	@set -e; \
-	if ! git cat-file -e "$(BASE):proto" 2>/dev/null; then \
-	  echo "$@: no proto/ in $(BASE), nothing to compare with"; exit 0; fi; \
+	at=contract; if ! git cat-file -e "$(BASE):contract/proto" 2>/dev/null; then at=; fi; \
+	if ! git cat-file -e "$(BASE):$${at:-.}/proto" 2>/dev/null; then \
+	  echo "$@: no .proto files in $(BASE), nothing to compare with"; exit 0; fi; \
 	old=$$(mktemp -d); trap 'rm -rf "$$old"' EXIT; \
-	git archive "$(BASE)" proto buf.yaml | tar -x -C "$$old"; \
-	rc=0; $(BUF) breaking --against "$$old" >"$$old/found" || rc=$$?; \
+	git archive "$(BASE):$$at" proto buf.yaml | tar -x -C "$$old"; \
+	rc=0; $(BUF) breaking contract --against "$$old" >"$$old/found" || rc=$$?; \
 	cat "$$old/found"; \
 	if [ "$$rc" -ne 0 ] && [ ! -s "$$old/found" ]; then exit "$$rc"; fi; \
 	$(BUF) build "$$old" --as-file-descriptor-set -o "$$old/old.binpb"; \
-	$(BUF) build --as-file-descriptor-set -o "$$old/new.binpb"; \
+	$(BUF) build contract --as-file-descriptor-set -o "$$old/new.binpb"; \
 	go run ./internal/kindrules "$$old/old.binpb" "$$old/new.binpb" >"$$old/rules"; \
 	cat "$$old/rules"; cat "$$old/rules" >>"$$old/found"; \
 	if grep -vE '^[^:]*/v[0-9]+alpha[0-9]+/|^<input>:.* file "[^"]*/v[0-9]+alpha[0-9]+/| changed (type|name) from "[^"]*\.v[0-9]+alpha[0-9]+\.[^"]*" to ' "$$old/found"; then \
@@ -123,11 +124,11 @@ breaking:
 # builds.
 OUT ?= .
 generate:
-	@$(BUF) generate -o "$(OUT)"
-	@mkdir -p "$(OUT)/proto/kindpkg"
+	@$(BUF) generate contract --template contract/buf.gen.yaml -o "$(OUT)"
+	@mkdir -p "$(OUT)/contract/proto/kindpkg"
 	@for kind in $(COMMON_KINDS); do \
-	  $(BUF) build --path "proto/adam/$$kind" --as-file-descriptor-set --exclude-source-info \
-	    -o "$(OUT)/proto/kindpkg/$${kind%/*}.$${kind#*/}.binpb" || exit 1; \
+	  $(BUF) build contract --path "contract/proto/adam/$$kind" --as-file-descriptor-set --exclude-source-info \
+	    -o "$(OUT)/contract/proto/kindpkg/$${kind%/*}.$${kind#*/}.binpb" || exit 1; \
 	done
 	@echo "$@: Go types and $(words $(COMMON_KINDS)) kind package(s) written below $(OUT)"
 
@@ -136,8 +137,8 @@ lint-generated:
 	@set -e; \
 	new=$$(mktemp -d); trap 'rm -rf "$$new"' EXIT; \
 	$(MAKE) --no-print-directory generate OUT="$$new"; \
-	diff -r "$$new/pkg/sdk/contract" pkg/sdk/contract; \
-	diff -r -x '*.go' "$$new/proto/kindpkg" proto/kindpkg; \
+	diff -r "$$new/sdk/go/contract" sdk/go/contract; \
+	diff -r -x '*.go' "$$new/contract/proto/kindpkg" contract/proto/kindpkg; \
 	echo "$@: $$(find "$$new" -type f | wc -l) generated file(s) are as committed"
 
 CRATES = cargo metadata --no-deps --format-version 1 --locked | grep -o '"manifest_path"' | wc -l
@@ -153,9 +154,9 @@ endef
 
 lint-rust:
 	$(count_rust)
-	@if grep -rIi mica crates/adam-core crates/adam-sdk; then echo "$@: the core knows no provider of computers" >&2; exit 1; fi
-	@if grep -rIiE 'adam.arm|maker\.example' crates/adam-core crates/adam-sdk proto; then echo "$@: the core knows no kind of a maker" >&2; exit 1; fi
-	@if grep -rIiwE 'monitor|pointer|keyboard' crates/adam-core/src; then echo "$@: the core looks at no kind of a screen" >&2; exit 1; fi
+	@if grep -rIi mica core sdk/rust; then echo "$@: the core knows no provider of computers" >&2; exit 1; fi
+	@if grep -rIiE 'adam.arm|maker\.example' core sdk/rust contract/proto; then echo "$@: the core knows no kind of a maker" >&2; exit 1; fi
+	@if grep -rIiwE 'monitor|pointer|keyboard' core/src; then echo "$@: the core looks at no kind of a screen" >&2; exit 1; fi
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
 
@@ -180,7 +181,7 @@ format:
 	$(UV_RUN) ruff format .
 	cargo fmt --all
 	$(GO_FILES) | xargs -0 gofmt -w
-	$(BUF) format -w
+	$(BUF) format contract -w
 
 test: test-rust test-go
 
@@ -188,7 +189,7 @@ test-rust:
 	$(count_rust)
 	cargo test --workspace --locked
 
-# Go tests run the suites of crates/adam-conformance, and a real sluice.
+# Go tests run the suites of tests/conformance, and a real sluice.
 test-go: build-conformance fetch-sluice
 	$(count_go)
 	ADAM_SLUICE="$(CURDIR)/target/sluice/sluice" go test ./...
@@ -220,7 +221,7 @@ test-guide:
 # Real bodies with a fake model and the faults of failure.md: each row in its short form, or with FULL=1 its
 # full numbers. ADAM_BOT_CA is as for test-bot.
 test-stability: fetch-sluice
-	ADAM_SLUICE="$(CURDIR)/target/sluice/sluice" crates/adam-stability/run.sh
+	ADAM_SLUICE="$(CURDIR)/target/sluice/sluice" tests/stability/run.sh
 
 # The script comes with the comparison. Without it there is nothing to run.
 bench-check:
@@ -272,8 +273,8 @@ audit:
 
 # The tag that the packages are for.
 VERSION ?= v0.0.0-dev.0
-# nfpm and go-licenses, pinned in tools/release/go.mod. Moved by Dependabot.
-RELEASE_TOOL = go tool -modfile=tools/release/go.mod
+# nfpm and go-licenses, pinned in packaging/tools/release/go.mod. Moved by Dependabot.
+RELEASE_TOOL = go tool -modfile=packaging/tools/release/go.mod
 PACKAGES = target/package
 STAGE = $(PACKAGES)/stage
 CONFORMANCE = $(PACKAGES)/conformance
@@ -296,9 +297,9 @@ package: fetch-sluice
 	$(RELEASE_TOOL) go-licenses save $(PACKED) --ignore github.com/garamsh --save_path $(STAGE)/share/doc/adam/go 2>$(PACKAGES)/go-licenses.log \
 		|| { cat $(PACKAGES)/go-licenses.log >&2; exit 1; }
 	cp "$$(ls "$$(go env GOROOT)/LICENSE" /usr/share/licenses/go/LICENSE 2>/dev/null | head -n 1)" $(STAGE)/share/doc/adam/go/LICENSE
-	$(call notices,adam-core,$(STAGE)/share/doc/adam,crates-adam-core.txt)
-	$(call notices,adam-mica,$(STAGE)/share/doc/adam,crates-adam-mica.txt)
-	$(call notices,adam-conformance,$(CONFORMANCE),crates.txt)
+	$(call notices,core,$(STAGE)/share/doc/adam,crates-adam-core.txt)
+	$(call notices,parts/mica,$(STAGE)/share/doc/adam,crates-adam-mica.txt)
+	$(call notices,tests/conformance,$(CONFORMANCE),crates.txt)
 	mkdir $(STAGE)/share/doc/adam/sluice
 	tar --extract --gzip --file "target/sluice/sluice-$$(go list -m -f '{{.Version}}' github.com/garamsh/sluice/egressapi)-linux-$$(go env GOARCH).tar.gz" --strip-components 1 \
 		--directory $(STAGE)/share/doc/adam/sluice --wildcards --exclude '*/sluice' '*/*'
@@ -312,9 +313,9 @@ package: fetch-sluice
 	$(call archive,adam-conformance,$(CONFORMANCE))
 	cd $(PACKAGES)/out && sha256sum -- * && test "$$(ls | wc -l)" -eq 5
 
-# $(call notices,<crate>,<folder>,<name of the crates' file>)
+# $(call notices,<crate's folder>,<folder>,<name of the crates' file>)
 define notices
-	cargo about generate --locked --fail --config packaging/about.toml --manifest-path crates/$(1)/Cargo.toml --output-file $(2)/$(3) packaging/crates.hbs
+	cargo about generate --locked --fail --config packaging/about.toml --manifest-path $(1)/Cargo.toml --output-file $(2)/$(3) packaging/crates.hbs
 	cp "$$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" $(2)/rust.html
 endef
 
@@ -337,7 +338,7 @@ package-check:
 		$(call install,$(ARCHLINUX),$(DOCS); pacman -Syu --noconfirm >/dev/null && pacman -U --noconfirm /out/*.pkg.tar.zst >/dev/null,pacman -R --noconfirm adam >/dev/null); \
 	else echo "$@: Arch has no image for this processor, its package was not installed"; fi
 
-# What a body in a cluster starts (deploy/pod.yaml, and the programs that a spec names): the packages and
+# What a body in a cluster starts (packaging/deploy/pod.yaml, and the programs that a spec names): the packages and
 # the image have to hold each.
 BODY = adam-core adam-launcher adam-wrapper adam-brain-llm adam-mica adam-tools
 
@@ -399,10 +400,10 @@ image:
 # What the pipeline runs for the paths that differ from BASE, one name=true or name=false a line. code is all
 # but the prose. slow is the package, the tests on arm64 and those in a cluster: a path that PLAIN does not
 # name gets them, and so do the launcher, the wrapper, the sandbox and the command line, which hold a body's
-# boxes and keys. Of pkg/ those are the packages that WALLS names, which the launcher and the wrapper are
+# boxes and keys. Of sdk/go/ those are the packages that WALLS names, which the launcher and the wrapper are
 # built from. guide is what the guides are made of: it has the package built and followed.
-PLAIN = \.md$$|^docs/|^bench/|^tests/|^pkg/|^crates/[^/]+/(src|tests)/|^internal/(brain|kindrules|tools)/
-WALLS = ^pkg/sdk/(descriptor|frame|contract/adam/(core|kind|launcher|plugin|text))/
+PLAIN = \.md$$|^docs/|^bench/|^tests/(bot|guide|reach|voice)/|^tests/arm/[^/]+\.go$$|^sdk/go/|^(core|contract/rust|sdk/rust|parts/[^/]+|tests/[^/]+)/(src|tests)/|^internal/(brain|kindrules|tools)/
+WALLS = ^sdk/go/(descriptor|frame|contract/adam/(core|kind|launcher|plugin|text))/
 GUIDE = ^docs/(guide|example)/|^tests/(guide|reach)/
 plan:
 	@set -e; files=$$(git diff --name-only --no-renames "$(BASE)...HEAD"); \

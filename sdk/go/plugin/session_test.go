@@ -22,13 +22,13 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
-	commandv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/command/v1beta1"
-	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
-	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
-	pointerv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/pointer/v1alpha1"
-	"github.com/garamsh/adam/pkg/sdk/frame"
-	"github.com/garamsh/adam/pkg/sdk/kind"
-	"github.com/garamsh/adam/pkg/sdk/plugin"
+	commandv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/command/v1beta1"
+	corev1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
+	pointerv1alpha1 "github.com/garamsh/adam/sdk/go/contract/adam/pointer/v1alpha1"
+	"github.com/garamsh/adam/sdk/go/frame"
+	"github.com/garamsh/adam/sdk/go/kind"
+	"github.com/garamsh/adam/sdk/go/plugin"
 )
 
 func pair(t *testing.T) (net.Conn, net.Conn) {

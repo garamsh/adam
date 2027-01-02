@@ -14,8 +14,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	filesv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/files/v1beta1"
-	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
+	filesv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/files/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/launcher/v1beta1"
 )
 
 const (

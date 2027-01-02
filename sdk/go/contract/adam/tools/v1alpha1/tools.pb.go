@@ -13,7 +13,7 @@
 package toolsv1alpha1
 
 import (
-	_ "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1"
+	_ "github.com/garamsh/adam/sdk/go/contract/adam/kind/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -662,10 +662,10 @@ const file_adam_tools_v1alpha1_tools_proto_rawDesc = "" +
 	"\x1bCALL_FAILURE_REASON_NO_TOOL\x10\x01\x12!\n" +
 	"\x1dCALL_FAILURE_REASON_ARGUMENTS\x10\x02\x12 \n" +
 	"\x1cCALL_FAILURE_REASON_NO_RIGHT\x10\x03\x12\x1d\n" +
-	"\x19CALL_FAILURE_REASON_ASKED\x10\x04B\x9d\x02\xca\xf3\x18:\n" +
+	"\x19CALL_FAILURE_REASON_ASKED\x10\x04B\x9c\x02\xca\xf3\x18:\n" +
 	"\x1cadam.garam.sh/tools/v1alpha1\x1a\x1aadam.tools.v1alpha1.Values\n" +
 	"\x17com.adam.tools.v1alpha1B\n" +
-	"ToolsProtoP\x01ZJgithub.com/garamsh/adam/pkg/sdk/contract/adam/tools/v1alpha1;toolsv1alpha1\xa2\x02\x03ATX\xaa\x02\x13Adam.Tools.V1alpha1\xca\x02\x13Adam\\Tools\\V1alpha1\xe2\x02\x1fAdam\\Tools\\V1alpha1\\GPBMetadata\xea\x02\x15Adam::Tools::V1alpha1b\x06proto3"
+	"ToolsProtoP\x01ZIgithub.com/garamsh/adam/sdk/go/contract/adam/tools/v1alpha1;toolsv1alpha1\xa2\x02\x03ATX\xaa\x02\x13Adam.Tools.V1alpha1\xca\x02\x13Adam\\Tools\\V1alpha1\xe2\x02\x1fAdam\\Tools\\V1alpha1\\GPBMetadata\xea\x02\x15Adam::Tools::V1alpha1b\x06proto3"
 
 var (
 	file_adam_tools_v1alpha1_tools_proto_rawDescOnce sync.Once

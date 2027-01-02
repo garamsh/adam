@@ -39,7 +39,7 @@ cp "$target/debug/adam-mica" "$run/adam-mica"
 # Stops the commands that a part left running under this run's folder, and removes the folder.
 clear_computer() {
     {
-        cat crates/adam-mica/src/scripts/alive.sh
+        cat parts/mica/src/scripts/alive.sh
         printf 'd=%s\n' "$run"
         cat <<'END'
 [ -d "$d" ] || exit 0

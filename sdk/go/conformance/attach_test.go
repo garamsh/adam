@@ -12,11 +12,11 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/garamsh/adam/pkg/sdk/attach"
-	"github.com/garamsh/adam/pkg/sdk/conformance"
-	bodyv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1beta1"
-	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
-	"github.com/garamsh/adam/pkg/sdk/plugin"
+	"github.com/garamsh/adam/sdk/go/attach"
+	"github.com/garamsh/adam/sdk/go/conformance"
+	bodyv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/body/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
+	"github.com/garamsh/adam/sdk/go/plugin"
 )
 
 // hostConnection starts a body whose brain works with the devices of the host connection "phone".

@@ -198,8 +198,8 @@ const file_adam_core_v1beta1_use_proto_rawDesc = "" +
 	"\x16BRAIN_ACTIVITY_WORKING\x10\x02\x12$\n" +
 	" BRAIN_ACTIVITY_WAITING_FOR_MODEL\x10\x03\x12#\n" +
 	"\x1fBRAIN_ACTIVITY_WAITING_FOR_DISK\x10\x04\x12\x18\n" +
-	"\x14BRAIN_ACTIVITY_STUCK\x10\x05B\xcf\x01\n" +
-	"\x15com.adam.core.v1beta1B\bUseProtoP\x01ZFgithub.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1;corev1beta1\xa2\x02\x03ACX\xaa\x02\x11Adam.Core.V1beta1\xca\x02\x11Adam\\Core\\V1beta1\xe2\x02\x1dAdam\\Core\\V1beta1\\GPBMetadata\xea\x02\x13Adam::Core::V1beta1b\x06proto3"
+	"\x14BRAIN_ACTIVITY_STUCK\x10\x05B\xce\x01\n" +
+	"\x15com.adam.core.v1beta1B\bUseProtoP\x01ZEgithub.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1;corev1beta1\xa2\x02\x03ACX\xaa\x02\x11Adam.Core.V1beta1\xca\x02\x11Adam\\Core\\V1beta1\xe2\x02\x1dAdam\\Core\\V1beta1\\GPBMetadata\xea\x02\x13Adam::Core::V1beta1b\x06proto3"
 
 var (
 	file_adam_core_v1beta1_use_proto_rawDescOnce sync.Once

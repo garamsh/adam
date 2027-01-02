@@ -9,8 +9,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-adam-contract = { version = "0.0.0", path = "../adam-contract" }
-adam-sdk = { version = "0.0.0", path = "../adam-sdk" }
+adam-contract = { version = "0.0.0", path = "../../contract/rust" }
+adam-sdk = { version = "0.0.0", path = "../../sdk/rust" }
 hyper-util = { version = "0.1.22", features = ["tokio"] }
 prost = "0.14.6"
 prost-types = "0.14.6"

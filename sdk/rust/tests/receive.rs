@@ -12,7 +12,7 @@ use prost::Message;
 use prost_reflect::{DynamicMessage, Value};
 use serde::Deserialize;
 
-const ARM: &[u8] = include_bytes!("../../../pkg/sdk/receive/testdata/arm.binpb");
+const ARM: &[u8] = include_bytes!("../../go/receive/testdata/arm.binpb");
 
 #[derive(Deserialize)]
 struct Case {
@@ -160,7 +160,7 @@ fn every_case_is_decided_as_the_file_says() -> Result<(), Box<dyn Error>> {
     let mut packages: Vec<_> = Package::common()?.into_iter().map(Arc::new).collect();
     packages.push(Arc::new(Package::parse(ARM)?));
     let cases: Vec<Case> =
-        serde_json::from_str(include_str!("../../../pkg/sdk/receive/testdata/cases.json"))?;
+        serde_json::from_str(include_str!("../../go/receive/testdata/cases.json"))?;
     assert!(!cases.is_empty());
     for case in cases {
         let (name, want) = (case.name.clone(), case.want.clone());
@@ -369,9 +369,8 @@ fn does(receiver: &mut Receiver, step: &Step, arm: &Package) -> Result<String, B
 #[test]
 fn every_output_goes_as_the_file_says() -> Result<(), Box<dyn Error>> {
     let arm = Arc::new(Package::parse(ARM)?);
-    let flows: Vec<Flow> = serde_json::from_str(include_str!(
-        "../../../pkg/sdk/receive/testdata/outputs.json"
-    ))?;
+    let flows: Vec<Flow> =
+        serde_json::from_str(include_str!("../../go/receive/testdata/outputs.json"))?;
     assert!(!flows.is_empty());
     for flow in flows {
         let mut receiver = Receiver::new(run());

@@ -8,7 +8,7 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"github.com/garamsh/adam/pkg/sdk/kind"
+	"github.com/garamsh/adam/sdk/go/kind"
 )
 
 const (

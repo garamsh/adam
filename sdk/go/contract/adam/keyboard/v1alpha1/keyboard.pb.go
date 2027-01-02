@@ -17,7 +17,7 @@
 package keyboardv1alpha1
 
 import (
-	_ "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1"
+	_ "github.com/garamsh/adam/sdk/go/contract/adam/kind/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -398,9 +398,9 @@ const file_adam_keyboard_v1alpha1_keyboard_proto_rawDesc = "" +
 	"\x05State\x12\x12\n" +
 	"\x04held\x18\x01 \x03(\rR\x04held\x12\x16\n" +
 	"\x06person\x18\x02 \x01(\bR\x06person:\r\xd2\xf3\x18\t\n" +
-	"\x05state\x10\x01B\xbb\x02\xca\xf3\x18@\n" +
+	"\x05state\x10\x01B\xba\x02\xca\xf3\x18@\n" +
 	"\x1fadam.garam.sh/keyboard/v1alpha1\x1a\x1dadam.keyboard.v1alpha1.Values\n" +
-	"\x1acom.adam.keyboard.v1alpha1B\rKeyboardProtoP\x01ZPgithub.com/garamsh/adam/pkg/sdk/contract/adam/keyboard/v1alpha1;keyboardv1alpha1\xa2\x02\x03AKX\xaa\x02\x16Adam.Keyboard.V1alpha1\xca\x02\x16Adam\\Keyboard\\V1alpha1\xe2\x02\"Adam\\Keyboard\\V1alpha1\\GPBMetadata\xea\x02\x18Adam::Keyboard::V1alpha1b\x06proto3"
+	"\x1acom.adam.keyboard.v1alpha1B\rKeyboardProtoP\x01ZOgithub.com/garamsh/adam/sdk/go/contract/adam/keyboard/v1alpha1;keyboardv1alpha1\xa2\x02\x03AKX\xaa\x02\x16Adam.Keyboard.V1alpha1\xca\x02\x16Adam\\Keyboard\\V1alpha1\xe2\x02\"Adam\\Keyboard\\V1alpha1\\GPBMetadata\xea\x02\x18Adam::Keyboard::V1alpha1b\x06proto3"
 
 var (
 	file_adam_keyboard_v1alpha1_keyboard_proto_rawDescOnce sync.Once

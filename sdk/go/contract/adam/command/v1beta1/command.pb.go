@@ -15,7 +15,7 @@
 package commandv1beta1
 
 import (
-	_ "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1"
+	_ "github.com/garamsh/adam/sdk/go/contract/adam/kind/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -713,9 +713,9 @@ const file_adam_command_v1beta1_command_proto_rawDesc = "" +
 	"\x13SignalFailureReason\x12%\n" +
 	"!SIGNAL_FAILURE_REASON_UNSPECIFIED\x10\x00\x12%\n" +
 	"!SIGNAL_FAILURE_REASON_NOT_RUNNING\x10\x01\x12(\n" +
-	"$SIGNAL_FAILURE_REASON_UNKNOWN_SIGNAL\x10\x02B\xa8\x02\xca\xf3\x18<\n" +
+	"$SIGNAL_FAILURE_REASON_UNKNOWN_SIGNAL\x10\x02B\xa7\x02\xca\xf3\x18<\n" +
 	"\x1dadam.garam.sh/command/v1beta1\x1a\x1badam.command.v1beta1.Values\n" +
-	"\x18com.adam.command.v1beta1B\fCommandProtoP\x01ZLgithub.com/garamsh/adam/pkg/sdk/contract/adam/command/v1beta1;commandv1beta1\xa2\x02\x03ACX\xaa\x02\x14Adam.Command.V1beta1\xca\x02\x14Adam\\Command\\V1beta1\xe2\x02 Adam\\Command\\V1beta1\\GPBMetadata\xea\x02\x16Adam::Command::V1beta1b\x06proto3"
+	"\x18com.adam.command.v1beta1B\fCommandProtoP\x01ZKgithub.com/garamsh/adam/sdk/go/contract/adam/command/v1beta1;commandv1beta1\xa2\x02\x03ACX\xaa\x02\x14Adam.Command.V1beta1\xca\x02\x14Adam\\Command\\V1beta1\xe2\x02 Adam\\Command\\V1beta1\\GPBMetadata\xea\x02\x16Adam::Command::V1beta1b\x06proto3"
 
 var (
 	file_adam_command_v1beta1_command_proto_rawDescOnce sync.Once

@@ -18,11 +18,11 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
-	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
-	"github.com/garamsh/adam/pkg/sdk/frame"
-	"github.com/garamsh/adam/pkg/sdk/kind"
-	"github.com/garamsh/adam/pkg/sdk/receive"
+	corev1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
+	"github.com/garamsh/adam/sdk/go/frame"
+	"github.com/garamsh/adam/sdk/go/kind"
+	"github.com/garamsh/adam/sdk/go/receive"
 )
 
 // Contract is the name of the contract this release speaks.

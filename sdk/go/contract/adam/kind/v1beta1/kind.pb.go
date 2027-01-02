@@ -7,7 +7,7 @@
 // How a kind of device describes itself. A kind is one or more .proto files that carry these
 // options; its package is the serialized google.protobuf.FileDescriptorSet of them and all they
 // import, and its digest is the SHA-256 of those bytes. The common kinds' packages are in
-// proto/kindpkg/. A kind of someone else comes with the body's spec. The core reads the options and
+// contract/proto/kindpkg/. A kind of someone else comes with the body's spec. The core reads the options and
 // never the arguments of an action, so a new kind needs no change to the core.
 //
 // A package is refused when one of these four rules has a field that the reader does not know, or an
@@ -626,8 +626,8 @@ const file_adam_kind_v1beta1_kind_proto_rawDesc = "" +
 	"\x04kind\x12\x1c.google.protobuf.FileOptions\x18\xb9\x8e\x03 \x01(\v2\x1b.adam.kind.v1beta1.KindRuleR\x04kind:X\n" +
 	"\x06action\x12\x1f.google.protobuf.MessageOptions\x18\xb9\x8e\x03 \x01(\v2\x1d.adam.kind.v1beta1.ActionRuleR\x06action:X\n" +
 	"\x06stream\x12\x1f.google.protobuf.MessageOptions\x18\xba\x8e\x03 \x01(\v2\x1d.adam.kind.v1beta1.StreamRuleR\x06stream:S\n" +
-	"\x05field\x12\x1d.google.protobuf.FieldOptions\x18\xb9\x8e\x03 \x01(\v2\x1c.adam.kind.v1beta1.FieldRuleR\x05fieldB\xd0\x01\n" +
-	"\x15com.adam.kind.v1beta1B\tKindProtoP\x01ZFgithub.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1;kindv1beta1\xa2\x02\x03AKX\xaa\x02\x11Adam.Kind.V1beta1\xca\x02\x11Adam\\Kind\\V1beta1\xe2\x02\x1dAdam\\Kind\\V1beta1\\GPBMetadata\xea\x02\x13Adam::Kind::V1beta1b\x06proto3"
+	"\x05field\x12\x1d.google.protobuf.FieldOptions\x18\xb9\x8e\x03 \x01(\v2\x1c.adam.kind.v1beta1.FieldRuleR\x05fieldB\xcf\x01\n" +
+	"\x15com.adam.kind.v1beta1B\tKindProtoP\x01ZEgithub.com/garamsh/adam/sdk/go/contract/adam/kind/v1beta1;kindv1beta1\xa2\x02\x03AKX\xaa\x02\x11Adam.Kind.V1beta1\xca\x02\x11Adam\\Kind\\V1beta1\xe2\x02\x1dAdam\\Kind\\V1beta1\\GPBMetadata\xea\x02\x13Adam::Kind::V1beta1b\x06proto3"
 
 var (
 	file_adam_kind_v1beta1_kind_proto_rawDescOnce sync.Once

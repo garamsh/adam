@@ -4,7 +4,7 @@ import (
 	"errors"
 	"os"
 
-	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
 )
 
 func (l *service) CheckUnit(reach pluginv1beta1.Reach) (*os.File, error) {

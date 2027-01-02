@@ -14,7 +14,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/garamsh/adam/pkg/sdk/frame"
+	"github.com/garamsh/adam/sdk/go/frame"
 )
 
 // MaxFiles is the most open files with one frame.

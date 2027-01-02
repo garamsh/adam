@@ -574,8 +574,8 @@ const file_adam_core_v1beta1_action_proto_rawDesc = "" +
 	"\x13END_REASON_WATCHDOG\x10\r\x12\x15\n" +
 	"\x11END_REASON_DENIED\x10\x0e\x12\x14\n" +
 	"\x10END_REASON_STALE\x10\x0f\x12\x14\n" +
-	"\x10END_REASON_TAKEN\x10\x10B\xd2\x01\n" +
-	"\x15com.adam.core.v1beta1B\vActionProtoP\x01ZFgithub.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1;corev1beta1\xa2\x02\x03ACX\xaa\x02\x11Adam.Core.V1beta1\xca\x02\x11Adam\\Core\\V1beta1\xe2\x02\x1dAdam\\Core\\V1beta1\\GPBMetadata\xea\x02\x13Adam::Core::V1beta1b\x06proto3"
+	"\x10END_REASON_TAKEN\x10\x10B\xd1\x01\n" +
+	"\x15com.adam.core.v1beta1B\vActionProtoP\x01ZEgithub.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1;corev1beta1\xa2\x02\x03ACX\xaa\x02\x11Adam.Core.V1beta1\xca\x02\x11Adam\\Core\\V1beta1\xe2\x02\x1dAdam\\Core\\V1beta1\\GPBMetadata\xea\x02\x13Adam::Core::V1beta1b\x06proto3"
 
 var (
 	file_adam_core_v1beta1_action_proto_rawDescOnce sync.Once
