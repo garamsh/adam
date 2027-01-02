@@ -13,7 +13,7 @@ use adam_link::word::Word as W;
 use adam_link::{self as wire, Word};
 use adam_sdk::connection::{Connection, Event, Program, Unsure};
 use adam_sdk::device::{Guard, Kind, Limits, Offer, Unit};
-use adam_sdk::end::End;
+use adam_sdk::end::{End, Why};
 use adam_sdk::kinds::command;
 use adam_sdk::link::Link;
 use prost::Message;
@@ -544,5 +544,69 @@ async fn a_device_is_not_ready_while_it_runs_what_another_memory_held() -> Resul
     assert_eq!(state(&mut core).await?, wire::DeviceState::Away);
     // The part ends it now, and says nothing of it: the core does not know it.
     assert_eq!(state(&mut core).await?, wire::DeviceState::Ready);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stop_after_a_loss_still_reaches_what_goes_on() -> Result<(), Failed> {
+    let (end, mut core) = link()?;
+    let (heard, mut stops) = mpsc::unbounded_channel();
+    let _part = tokio::spawn(async move {
+        let program = Program {
+            name: "lasting".to_owned(),
+            version: "0".to_owned(),
+        };
+        let gives = vec![Kind::common(command::KIND).map_err(|error| error.to_string())?];
+        let mut connection = Connection::open(end, program, gives).await?;
+        let reporter = connection.reporter();
+        let shell = Offer {
+            number: 1,
+            name: "shell".to_owned(),
+            kind: command::KIND.to_owned(),
+            ..Offer::default()
+        };
+        connection
+            .register(Unit {
+                name: "desk".to_owned(),
+                devices: vec![shell],
+                ..Unit::default()
+            })
+            .await?;
+        loop {
+            match connection.next().await? {
+                Event::Act(action) => {
+                    reporter
+                        .running(&action.sending, Default::default())
+                        .await?;
+                }
+                // What it runs goes on over a loss, so it ends nothing here.
+                Event::Stop { why, .. } => heard.send(why)?,
+                _ => {}
+            }
+        }
+        #[expect(unreachable_code, reason = "it names the error of the loop")]
+        Ok::<(), Box<dyn Error + Send + Sync>>(())
+    });
+    welcome(&mut core, hello(0, 1 << 20, 1 << 20)).await?;
+    core.sure.say(registered(42)).await?;
+    core.sure.say(act(1, "wait")).await?;
+    let running = core.sure.report().await?;
+    assert!(matches!(running, wire::report::What::Running(_)));
+
+    core.sure.say(W::Hello(wire::Hello::default())).await?;
+    welcome(&mut core, hello(0, 1 << 20, 1 << 20)).await?;
+    core.sure.say(registered(42)).await?;
+    assert_eq!(stops.recv().await, Some(Why::SenderGone));
+    core.urgent
+        .say(W::Stop(wire::Stop {
+            what: Some(wire::stop::What::One(wire::StopOne {
+                key: key(1),
+                retry: 1,
+            })),
+            epoch: 0,
+        }))
+        .await?;
+    let stop = timeout(Duration::from_secs(5), stops.recv()).await?;
+    assert_eq!(stop, Some(Why::Stopped));
     Ok(())
 }
