@@ -35,7 +35,7 @@ This changes [ADR 0002](0002-a-plugin-is-a-process-speaking-protobuf-over-a-unix
 
 - One suite holds a program, a process and a chip to the same promises.
 - Every part of v0.1.0 is written again or built with a new SDK. A part that names no message of the contract stays as it is.
-- v0.2.0 takes the contract of parts of v0.1 as well, for that one release, and v0.3.0 removes it. ADR 0030 would allow to drop it at once; with it, parts can move one by one. It is translated at the edge of the core in one folder, which goes as a whole.
+- v0.2.0 has the new contract alone, and a body of v0.1 begins anew. The Body contract stays as it is. ADR 0030 allows to drop the old contract at once, and only the tests of this repository write parts to it by hand, so nobody would use a translation. The new body is built beside the old one and takes its place at once.
 - `adam.link` is an alpha until an LLM, a voice and an arm have attached to it, as [ADR 0016](0016-the-contracts-settle-only-after-an-llm-a-realtime-voice-api-and-a-simulated-arm-attach.md) asks.
 
 ## Signs the decision was wrong
