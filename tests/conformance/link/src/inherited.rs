@@ -10,7 +10,17 @@ use crate::way::Way;
 
 /// The way on the descriptors 3 and 4. Only the first call gets it.
 pub fn way() -> io::Result<Way> {
-    Way::new(UnixStream::from(claim(3)?), UnixStream::from(claim(4)?))
+    at(3)
+}
+
+/// The second way, on 5 and 6, which a core under test has.
+pub fn second_way() -> io::Result<Way> {
+    at(5)
+}
+
+fn at(first: RawFd) -> io::Result<Way> {
+    let sure = UnixStream::from(claim(first)?);
+    Way::new(sure, UnixStream::from(claim(first + 1)?))
 }
 
 #[expect(
