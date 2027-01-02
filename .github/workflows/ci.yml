@@ -135,12 +135,47 @@ jobs:
       - uses: ./.github/actions/boxes
       - name: Test the crates
         run: make ${{ matrix.targets }} RUST_TESTS="${{ matrix.tests }}"
+
+  # A conversation through the real programs and the rows of the failure table on the body they make. In three
+  # jobs, so that each ends soon. The last takes every test that the others do not name, so a new one is run
+  # without a change here.
+  test-body:
+    needs: plan
+    if: ${{ needs.plan.outputs.code == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: launcher-writes
+            tests: the_launcher_dies_at_each_write
+          - shard: core-and-sandbox-writes
+            tests: the_core_dies_at_each_write the_sandbox_dies_at_each_write
+          - shard: rest
+            tests: --skip dies_at_each_write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Record the runner this run resolved
+        run: |
+          test -n "$ImageOS" || { echo "ImageOS is empty"; exit 1; }
+          test -n "$ImageVersion" || { echo "ImageVersion is empty"; exit 1; }
+          echo "runner image: $ImageOS $ImageVersion"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test-rust
+          save-if: false
+      # The release of sluice that the body runs is read from go.mod.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: ./.github/actions/boxes
       # The fake model of the conversation answers over TLS, as a model does.
-      - if: ${{ matrix.shard == 'rest' }}
-        uses: ./.github/actions/authority
+      - uses: ./.github/actions/authority
       - name: Hold a conversation with the real programs
-        if: ${{ matrix.shard == 'rest' }}
-        run: make test-first
+        run: make test-first FIRST_ARGS="${{ matrix.tests }}"
 
   # The code of the comparison, with no model. The tests of its gate use the runner's docker.
   test-bench:
@@ -394,7 +429,7 @@ jobs:
   # skipped, and nothing else does: when plan fails, this does too.
   ci-ok:
     if: ${{ always() }}
-    needs: [plan, lint, test-rust, test-bench, test-go, test-stability, audit, package, test-arm64, test-cluster, tasks]
+    needs: [plan, lint, test-rust, test-body, test-bench, test-go, test-stability, audit, package, test-arm64, test-cluster, tasks]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

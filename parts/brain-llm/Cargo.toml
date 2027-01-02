@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# Lets the brain be stopped at each place that writes, for tests. A release build cannot have it.
+stop-points = []
+
 [dependencies]
 adam-sdk = { version = "0.0.0", path = "../../sdk/rust" }
 bytes = "1"
@@ -23,6 +27,8 @@ rustix = { version = "1", features = ["process"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 
 [dev-dependencies]
+# The tests are built with the stop points, so that the list of them is checked.
+adam-brain-llm = { path = ".", features = ["stop-points"] }
 adam-contract = { version = "0.0.0", path = "../../contract/rust" }
 adam-kinds = { version = "0.0.0", path = "../../contract/kinds" }
 adam-link = { version = "0.0.0", path = "../../contract/link" }

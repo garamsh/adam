@@ -54,7 +54,7 @@ spec:
   containers:
     - name: core
       # In use, name it by digest: no program in it is looked at again.
-      image: registry.garam.sh/adam:v0.1.0
+      image: registry.garam.sh/adam:v0.2.0
       command: [/usr/libexec/adam/adam-core, --dir, /var/lib/adam]
       securityContext: &closed
         allowPrivilegeEscalation: false
@@ -72,7 +72,7 @@ spec:
         - name: body
           mountPath: /var/lib/adam
     - name: launcher
-      image: registry.garam.sh/adam:v0.1.0
+      image: registry.garam.sh/adam:v0.2.0
       command: [/usr/libexec/adam/adam-launcher, --dir, /var/lib/adam, --wrappers, /run/adam/wrappers]
       securityContext: *closed
       resources:
@@ -88,7 +88,7 @@ spec:
         - name: brain-wrapper
           mountPath: /run/adam/wrappers/brain
     - name: brain
-      image: registry.garam.sh/adam:v0.1.0
+      image: registry.garam.sh/adam:v0.2.0
       command:
         - /usr/libexec/adam/adam-wrapper
         - --plugin=brain

@@ -37,6 +37,7 @@ dependencies = [
 name = "adam-brain-llm"
 version = "0.0.0"
 dependencies = [
+ "adam-brain-llm",
  "adam-contract 0.0.0",
  "adam-kinds",
  "adam-link",
@@ -208,7 +209,9 @@ dependencies = [
 name = "adam-core-linux"
 version = "0.0.0"
 dependencies = [
+ "adam-box",
  "adam-conformance",
+ "adam-conformance-link",
  "adam-contract 0.0.0",
  "adam-contract 0.0.0 (git+https://github.com/garamsh/adam?rev=8dfde242eef863de3fb7e4ad0be010f40b368a50)",
  "adam-core-decide",
@@ -381,6 +384,7 @@ dependencies = [
 name = "adam-sandbox"
 version = "0.0.0"
 dependencies = [
+ "adam-box",
  "adam-conformance-link",
  "adam-contract 0.0.0",
  "adam-core-decide",

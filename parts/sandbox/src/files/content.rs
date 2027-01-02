@@ -12,8 +12,11 @@ use rustix::fs::{self, AtFlags, FileType, Gid, Mode, OFlags, Stat};
 use rustix::io::Errno;
 use sha2::{Digest as _, Sha256};
 
-use super::place::{Folder, Place, look};
 use super::{Files, MAX_CONTENT, Refused, Stop};
+use super::{
+    place::{Folder, Place, look},
+    stop,
+};
 
 /// How often a file that changes while it is worked on is taken up again.
 const TRIES: usize = 5;
@@ -266,6 +269,7 @@ fn replace(
         }
     }
     unlink_if_there(folder, beside)?;
+    stop::at("beside.before");
     let flags = OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let fd = fs::openat(folder, beside, flags, Mode::from_raw_mode(mode & 0o777))?;
     let put = || -> Result<bool, Stop> {
@@ -277,11 +281,14 @@ fn replace(
             fs::fchmod(&file, Mode::from_raw_mode(mode))?;
         }
         file.sync_all().map_err(|error| system(&error))?;
+        stop::at("beside.after");
         let Some(was) = was else {
             // A link fails where a rename would replace what came meanwhile.
+            stop::at("link.before");
             return match fs::linkat(folder, beside, folder, name, AtFlags::empty()) {
                 Ok(()) => {
                     folder.sync()?;
+                    stop::at("link.after");
                     Ok(true)
                 }
                 Err(Errno::EXIST) => Ok(false),
@@ -293,8 +300,10 @@ fn replace(
             Ok(is) if !same(&was.info, &is) => return Ok(false),
             looked => looked?,
         };
+        stop::at("rename.before");
         fs::renameat(folder, beside, folder, name)?;
         folder.sync()?;
+        stop::at("rename.after");
         Ok(true)
     };
     let put = put();
@@ -322,8 +331,10 @@ fn remove(place: &Place<'_>, digest: &[u8]) -> Result<Done, Stop> {
         if !look(&folder, name).is_ok_and(|is| same(&there.info, &is)) {
             continue;
         }
+        stop::at("remove.before");
         fs::unlinkat(&folder, name, AtFlags::empty())?;
         folder.sync()?;
+        stop::at("remove.after");
         return Ok(Done::Remove { was_gone: false });
     }
     let message = format!("{} is being changed all the time", place.path());
