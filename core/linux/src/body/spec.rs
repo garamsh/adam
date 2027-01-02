@@ -44,6 +44,8 @@ pub struct Body {
     pub kinds: Vec<Kind>,
     /// How long events are kept.
     pub events: EventLimits,
+    /// The organisation shuts the internet to its parts. Who starts one tells it.
+    pub internet_limited: bool,
 }
 
 /// What a spec says of one part.
@@ -132,6 +134,7 @@ pub fn read(bytes: &[u8]) -> Result<Body, String> {
         trusted_sources,
         kinds,
         events: spec.events.unwrap_or_default(),
+        internet_limited: spec.internet_limited,
     })
 }
 
