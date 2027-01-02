@@ -51,7 +51,7 @@ const BEAT: Duration = Duration::from_secs(1);
 /// A core that did not run for this long may have been given up by a part: one waits 6 s for a word of it,
 /// which comes every quarter of that.
 const AWAY: Duration = Duration::from_secs(4);
-/// What ends this soon after the core was away may have ended because of that.
+/// What ran when the core was away, and ends this soon after, may have ended because of that.
 const AFTER_AWAY: Duration = Duration::from_secs(10);
 
 /// Sees when the core did not run for a while: stopped, or left without a processor.
@@ -68,15 +68,20 @@ impl Absence {
         }
     }
 
-    /// To be called at least every [`BEAT`]. Says whether the core has just been away.
-    fn look(&mut self) -> bool {
+    /// To be called at least every [`BEAT`].
+    fn look(&mut self) {
         let now = Instant::now();
         if now.duration_since(self.seen) >= AWAY {
             self.back = Some(now);
         }
         self.seen = now;
+    }
+
+    /// Whether an end of what was started at `since` may be for the core's having been away. What is started
+    /// once the core is back has no such excuse, so each that ran then has it once.
+    fn excuses(&self, since: Instant) -> bool {
         self.back
-            .is_some_and(|back| now.duration_since(back) < AFTER_AWAY)
+            .is_some_and(|back| since < back && back.elapsed() < AFTER_AWAY)
     }
 }
 
@@ -116,9 +121,8 @@ impl<R> Slot<R> {
 
 /// Keeps the parts of the spec in force running, until the core is gone. A part that the next spec says the same of
 /// goes on; all that are to end are ended before one is started, and one that the spec changed is started at once.
-/// One that the core had end, or that ends right after the core did not run for a while, is started again at once.
-/// One that does not start, or that ends by itself, is started
-/// again at once the first time and after it ran a minute, otherwise after a wait that grows.
+/// One that the core had end, or that ran while the core did not and ends right after, is started again at once.
+/// One that does not start, or that ends by itself, is started again at once the first time and after it ran a minute, otherwise after a wait that grows.
 pub async fn keep<S: Starter>(mut configured: watch::Receiver<Option<Configured>>, mut starter: S) {
     let mut slots: BTreeMap<String, Slot<S::Running>> = BTreeMap::new();
     let news = starter.news();
@@ -132,7 +136,7 @@ pub async fn keep<S: Starter>(mut configured: watch::Receiver<Option<Configured>
                 Ok(body) => {
                     // What it did before a new spec says nothing of what the spec says now.
                     slots.retain(|_, slot| body.parts.contains(&slot.part));
-                    let was_away = absence.look();
+                    absence.look();
                     for slot in slots.values_mut() {
                         if let State::Runs { running, since } = &slot.state
                             && !starter.runs(running)
@@ -141,7 +145,7 @@ pub async fn keep<S: Starter>(mut configured: watch::Receiver<Option<Configured>
                                 slot.failures = 0;
                             }
                             // This drops the one that ran, which ends it.
-                            if was_away || starter.was_sent_away(running) {
+                            if absence.excuses(*since) || starter.was_sent_away(running) {
                                 slot.state = State::Down {
                                     until: Instant::now(),
                                 };

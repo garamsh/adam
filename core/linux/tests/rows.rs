@@ -416,7 +416,6 @@ async fn within(limit: Duration, what: &str, mut done: impl FnMut() -> bool) -> 
     since.elapsed()
 }
 
-/// What is done with the body between a halt and its `resume`.
 /// `SIGSTOP` to the plugin that runs `program`, again and again. It is ended, it is started again
 /// and the work goes on.
 async fn hangs(program: &str) {
@@ -531,6 +530,7 @@ async fn the_parts_of_a_core_that_hung_stay_and_the_work_goes_on() {
     body.end().await;
 }
 
+/// What is done with the body between a halt and its `resume`.
 #[derive(Clone, Copy, PartialEq)]
 enum Between {
     Nothing,

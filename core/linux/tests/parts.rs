@@ -203,8 +203,7 @@ async fn a_part_that_ends_after_the_core_was_away_is_started_again_at_once_each_
         assert_eq!(fake.names().len(), 1 + round, "round {round}");
     }
 
-    // Long after, an end is counted again: at once after the first, then after a wait.
-    passes(20).await;
+    // What was started once the core was back is counted again: at once after the first, then after a wait.
     fake.end_the_last();
     passes(1).await;
     fake.end_the_last();
