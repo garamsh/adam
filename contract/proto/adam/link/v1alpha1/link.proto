@@ -415,8 +415,9 @@ message Event {
 
 // Names one action for good. To an Act with a key that was used, and did not end as not started, the core answers
 // as to an Ask: that it never started would be untrue. When the Act asks for something else, the answer is
-// NotStarted with WHY_KEY_USED. So an action that never started is sent again under its key only as it was, and with
-// anything else in it under a new number.
+// NotStarted with WHY_KEY_USED. So an action that never started is sent again under its key only with the same device,
+// type and arguments; who changes one of them takes a new number. One that was refused with WHY_NO_DEVICE can be
+// sent under its key to a device that is there, since the core has nothing to compare it with.
 message Key {
   // Random, made by the core with the empty state of the brain.
   fixed64 origin = 1;
