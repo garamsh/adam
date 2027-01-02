@@ -159,7 +159,9 @@ pub enum Event {
         /// Their numbers.
         devices: Vec<u32>,
     },
-    /// An action to do.
+    /// An action to do. One whose key the part remembers having run is answered with what it
+    /// remembers, and does not run again: after a new start the core may send it once more, which
+    /// only the part's memory shows.
     Act(Action),
     /// A piece of an output that flows.
     Piece(Piece),
