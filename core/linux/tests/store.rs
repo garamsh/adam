@@ -621,7 +621,7 @@ fn an_erasure_keeps_no_end_of_its_origin() {
     assert!(read.contains(&Record::Erase(erasure)), "{read:?}");
 }
 
-/// A body where `llm` speaks to the owner over the part `host`.
+/// A body where `llm` speaks to the owner over the part `desk`.
 fn speaking(folder: &std::path::Path) -> (Store, Kind) {
     let (mut store, _) = Store::open(folder, room()).unwrap();
     let limb = Kind::parse(&package::limb()).unwrap();
@@ -631,14 +631,14 @@ fn speaking(folder: &std::path::Path) -> (Store, Kind) {
     store.know_kinds(std::slice::from_ref(&words));
     let spec = Spec {
         host: Some(Host {
-            from: "host".to_owned(),
+            from: "desk".to_owned(),
             ..Host::default()
         }),
         ..Spec::default()
     };
     let keep = Keep::default();
     store.set_spec(1, &spec.encode_to_vec(), keep).unwrap();
-    for unit in ["host", "arm"] {
+    for unit in ["desk", "arm"] {
         let kind = adam_link::Kind {
             name: words.name.clone(),
             ..adam_link::Kind::default()
@@ -704,10 +704,10 @@ fn what_is_said_to_the_owner_is_there_once_it_is_done() {
     let (mut store, _) = speaking(folder.path());
     // Done, stopped, never started, no text, and on a part that the owner does not hear.
     let sends = [
-        says(1, "host", hi()),
-        says(2, "host", hi()),
-        says(3, "host", hi()),
-        says(4, "host", vec![0xff]),
+        says(1, "desk", hi()),
+        says(2, "desk", hi()),
+        says(3, "desk", hi()),
+        says(4, "desk", vec![0xff]),
         says(5, "arm", hi()),
     ];
     store.happened(&sends).unwrap();
@@ -736,7 +736,7 @@ fn a_kill_between_a_saying_and_its_end_neither_loses_it_nor_says_it_twice() {
     let folder = tempfile::tempdir().unwrap();
     let (mut store, words) = speaking(folder.path());
     store
-        .write_with(&sent(1), &[says(1, "host", hi())])
+        .write_with(&sent(1), &[says(1, "desk", hi())])
         .unwrap();
     drop(store);
 
