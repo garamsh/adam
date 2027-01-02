@@ -17,7 +17,7 @@ use adam_sdk::brain::Cause;
 use adam_sdk::end::Outcome;
 use adam_sdk::kinds::command;
 
-pub use self::state::{Intent, Record, State};
+pub use self::state::{Edit, Intent, Record, State};
 use crate::provider::retry::Retries;
 use crate::provider::{Failure, FailureKind, Reply, Request, Usage};
 
@@ -51,7 +51,7 @@ pub struct Config {
 /// The names of the brain's actions.
 pub trait Names {
     /// The key of a call of the answer in a record.
-    fn call(&self, record: u64, call: usize) -> Option<String>;
+    fn call(&self, record: u64, call: usize, step: u32) -> Option<String>;
     /// The key of the text that a record made due.
     fn text(&self, record: u64) -> Option<String>;
 }
@@ -684,6 +684,7 @@ impl<N: Names> Mind<N> {
             action: command::START.to_owned(),
             args: Vec::new(),
             writes: None,
+            edit: None,
             wait_seconds: 0,
             at: 0,
             stopped: command.stopped,
@@ -713,7 +714,12 @@ impl<N: Names> Mind<N> {
             return;
         };
         // A result that is already waiting to be written takes no second one.
-        let written = |p: &Pending| matches!(p.record, Record::Result { .. } | Record::Said);
+        let written = |p: &Pending| {
+            matches!(
+                p.record,
+                Record::Result { .. } | Record::Said | Record::Intent(_)
+            )
+        };
         if self.queue.iter().any(written) {
             return;
         }
@@ -736,6 +742,44 @@ impl<N: Names> Mind<N> {
             return;
         }
         self.deadline = None;
+        // An edit that has read its file goes on to write it, unless a stop came.
+        if let (
+            Some(edit),
+            Some(call),
+            News::Ended {
+                outcome: Outcome::Done,
+                detail,
+                ..
+            },
+        ) = (&intent.edit, intent.call, &news)
+            && !intent.stopped
+            && !self.queue.iter().any(stop)
+        {
+            let key = self.names.call(self.state.answer_record, call, 1);
+            let next = key
+                .ok_or_else(|| "the answer has too many calls".to_owned())
+                .and_then(|key| tools::edited(&intent, edit, detail, key));
+            let record = match next {
+                Ok(mut next) => {
+                    next.at = millis(self.now);
+                    Record::Intent(next)
+                }
+                Err(text) => Record::Result {
+                    call,
+                    text,
+                    failed: true,
+                    seen: None,
+                    unsure: None,
+                    left: false,
+                },
+            };
+            self.queue.push_back(Pending {
+                record,
+                held: Vec::new(),
+                settled: vec![intent.key],
+            });
+            return;
+        }
         let record = match intent.call {
             None => Record::Said,
             Some(call) => {

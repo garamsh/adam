@@ -7,13 +7,15 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{Dev, Intent, Names, News, State};
+use super::{Dev, Edit, Intent, Names, News, State};
 use crate::provider::Tool;
 
 const WHOLE: usize = 10_000;
 const HEAD: usize = 4_000;
 const TAIL: usize = 6_000;
 const READ_BYTES: u64 = 30_000;
+/// The largest file that `edit` changes.
+const EDIT_BYTES: u64 = 1_000_000;
 const WAIT_SECONDS: u64 = 120;
 const LONGEST_WAIT: u64 = 600;
 /// A stopped command has this long to end before the model goes on.
@@ -77,6 +79,18 @@ struct WriteFile {
     device: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditFile {
+    path: String,
+    old: String,
+    new: String,
+    #[serde(default)]
+    all: bool,
+    #[serde(default)]
+    device: String,
+}
+
 fn tool(name: &str, description: &str, required: &str, properties: &str) -> Tool {
     let device = r#""device":{"type":"string","description":"Which computer. Only needed when there is more than one."}"#;
     Tool {
@@ -123,6 +137,12 @@ pub(super) fn prefix(instructions: &str, devices: &[Dev]) -> Prefix {
             "Write a new file, or replace a file you have read as a whole.",
             r#""path","content""#,
             r#""path":{"type":"string"},"content":{"type":"string"}"#,
+        ));
+        tools.push(tool(
+            "edit",
+            "Replace a piece of a file. The old text has to be there exactly once, unless all is true.",
+            r#""path","old","new""#,
+            r#""path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"},"all":{"type":"boolean"}"#,
         ));
     }
     let mut system = BASE.to_owned();
@@ -176,12 +196,14 @@ pub(super) fn intent<N: Names>(
             action: action.to_owned(),
             args: Vec::new(),
             writes: None,
+            edit: None,
             wait_seconds: seconds,
             at: 0,
             stopped: false,
         });
     }
     let mut wait_seconds = 0;
+    let mut change = None;
     let (kind, wanted, action, args, writes) = match call.name.as_str() {
         "run" => {
             let run: Run = arguments(&call.input)?;
@@ -208,6 +230,24 @@ pub(super) fn intent<N: Names>(
             };
             (files::KIND, read.device, files::READ, args.encode(), None)
         }
+        "edit" => {
+            let edit: EditFile = arguments(&call.input)?;
+            if edit.old.is_empty() {
+                return Err("old must not be empty: use write for a new file".to_owned());
+            }
+            let args = files::Read {
+                path: edit.path.clone(),
+                offset: 0,
+                max_bytes: EDIT_BYTES,
+            };
+            change = Some(Edit {
+                path: edit.path,
+                old: edit.old,
+                new: edit.new,
+                all: edit.all,
+            });
+            (files::KIND, edit.device, files::READ, args.encode(), None)
+        }
         "write" => {
             let write: WriteFile = arguments(&call.input)?;
             let to: [u8; 32] = Sha256::digest(write.content.as_bytes()).into();
@@ -230,13 +270,14 @@ pub(super) fn intent<N: Names>(
     };
     Ok(Intent {
         key: names
-            .call(state.answer_record, at)
+            .call(state.answer_record, at, 0)
             .ok_or("the answer has too many calls")?,
         call: Some(at),
         device: device(devices, kind, &wanted)?.name.clone(),
         action: action.to_owned(),
         args: args.to_vec(),
         writes,
+        edit: change,
         wait_seconds,
         at: 0,
         stopped: false,
@@ -264,9 +305,51 @@ pub(super) fn say<N: Names>(state: &State, devices: &[Dev], names: &N) -> Option
         action: text::SAY.to_owned(),
         args: say.encode().to_vec(),
         writes: None,
+        edit: None,
         wait_seconds: 0,
         at: 0,
         stopped: false,
+    })
+}
+
+/// The write that an `edit` makes of the file it has read, or what the model is told.
+pub(super) fn edited(
+    read: &Intent,
+    edit: &Edit,
+    detail: &[u8],
+    key: String,
+) -> Result<Intent, String> {
+    let content = files::Content::decode(detail).map_err(|_| "the result cannot be read")?;
+    if content.content.len() as u64 != content.size {
+        return Err("the file is too large to edit: use a command".to_owned());
+    }
+    let digest = <[u8; 32]>::try_from(content.digest.as_ref());
+    let digest = digest.map_err(|_| "the result cannot be read")?;
+    let text = str::from_utf8(&content.content).map_err(|_| "the file is not text")?;
+    let found = text.matches(&edit.old).count();
+    if found == 0 {
+        return Err("the old text is not in the file".to_owned());
+    }
+    if found > 1 && !edit.all {
+        return Err(format!(
+            "the old text is in the file {found} times: give more of it, or set all"
+        ));
+    }
+    let new = text.replace(&edit.old, &edit.new);
+    let to: [u8; 32] = Sha256::digest(new.as_bytes()).into();
+    let args = files::Write {
+        path: edit.path.clone(),
+        from: Some(digest),
+        to,
+        content: Bytes::from(new),
+    };
+    Ok(Intent {
+        key,
+        action: files::WRITE.to_owned(),
+        args: args.encode().to_vec(),
+        writes: Some((edit.path.clone(), to)),
+        edit: None,
+        ..read.clone()
     })
 }
 

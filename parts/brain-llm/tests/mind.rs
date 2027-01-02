@@ -17,8 +17,8 @@ use bytes::Bytes;
 struct Prefixed;
 
 impl Names for Prefixed {
-    fn call(&self, record: u64, call: usize) -> Option<String> {
-        Some(format!("b-{record}-{call}"))
+    fn call(&self, record: u64, call: usize, step: u32) -> Option<String> {
+        Some(format!("b-{record}-{call}-{step}"))
     }
 
     fn text(&self, record: u64) -> Option<String> {
@@ -43,6 +43,8 @@ struct World {
     snapshot: Option<(u64, Vec<u8>)>,
     /// The keys of the commands that run.
     sleeping: Vec<String>,
+    /// The contents that were written.
+    written: Vec<Vec<u8>>,
     /// What happened, in order.
     order: Vec<&'static str>,
 }
@@ -73,6 +75,7 @@ impl World {
             reports: Vec::new(),
             said: Vec::new(),
             order: Vec::new(),
+            written: Vec::new(),
             sleeping: Vec::new(),
             snapshot: None,
         }
@@ -190,6 +193,17 @@ impl World {
                             text::SAY => {
                                 self.said
                                     .push(text::Say::decode(&intent.args).unwrap().text);
+                                Bytes::new()
+                            }
+                            files::READ => files::Content {
+                                content: Bytes::from_static(b"one two two"),
+                                digest: Bytes::from_static(&[7; 32]),
+                                size: 11,
+                            }
+                            .encode(),
+                            files::WRITE => {
+                                let write = files::Write::decode(&intent.args).unwrap();
+                                self.written.push(write.content.to_vec());
                                 Bytes::new()
                             }
                             _ => Bytes::new(),
@@ -552,4 +566,36 @@ fn a_task_stops_at_its_limit_of_time_even_while_it_waits_for_a_command() {
         "{:?}",
         world.said
     );
+}
+
+/// Edits a file, first in a way that is not clear.
+fn edits(request: &Request) -> Result<Reply, Failure> {
+    let edit = |old: &str| format!(r#"{{"path":"a","old":"{old}","new":"three"}}"#);
+    match request.turns.len() {
+        1 => answer("", &[("edit", &edit("two"))], 1),
+        3 => answer("", &[("edit", &edit("one"))], 2),
+        turns => answer("edited", &[], turns),
+    }
+}
+
+#[test]
+fn an_edit_replaces_a_piece_that_is_there_once_and_survives_a_kill() {
+    for at in 0.. {
+        for stored in [false, true] {
+            let mut world = World::new(edits).hears(1, "go");
+            let killed = world.run(Some((at, stored))).is_none();
+            if killed {
+                world.run(None).unwrap();
+            }
+            assert_eq!(world.said, ["edited"], "write {at} {stored}");
+            assert_eq!(
+                world.written,
+                [b"three two two".to_vec()],
+                "write {at} {stored}"
+            );
+            if !killed {
+                return;
+            }
+        }
+    }
 }

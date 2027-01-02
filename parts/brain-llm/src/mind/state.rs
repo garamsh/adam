@@ -32,12 +32,27 @@ pub struct Intent {
     pub args: Vec<u8>,
     /// The file it writes and the digest it has then.
     pub writes: Option<(String, [u8; 32])>,
+    /// The change that is made to the file that this reads.
+    pub edit: Option<Edit>,
     /// When it was written down, in milliseconds of the brain's clock.
     pub at: u64,
     /// How long a call waits for a command.
     pub wait_seconds: u64,
     /// A stop came after it.
     pub stopped: bool,
+}
+
+/// A piece of a file to replace.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Edit {
+    /// The file.
+    pub path: String,
+    /// What is there.
+    pub old: String,
+    /// What comes in its place.
+    pub new: String,
+    /// Every time it is there.
+    pub all: bool,
 }
 
 /// A command that goes on while no call waits for it.

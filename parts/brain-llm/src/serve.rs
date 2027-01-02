@@ -146,9 +146,9 @@ pub async fn serve(
 struct Named(Keys);
 
 impl Names for Named {
-    fn call(&self, record: u64, call: usize) -> Option<String> {
+    fn call(&self, record: u64, call: usize, step: u32) -> Option<String> {
         let call = u32::try_from(call).ok()?;
-        Some(self.0.call(record, call, 0).ok()?.to_string())
+        Some(self.0.call(record, call, step).ok()?.to_string())
     }
 
     fn text(&self, record: u64) -> Option<String> {
