@@ -1054,6 +1054,7 @@ impl Connection {
                     number: offer.number,
                     name: offer.name.clone(),
                     kind: Some(kind.version()),
+                    description: String::new(),
                     values: Some(offer.values.to_vec()),
                     limits: Some(wire::Limits {
                         watchdog_ms: u32::try_from(offer.limits.watchdog_ms).unwrap_or(u32::MAX),

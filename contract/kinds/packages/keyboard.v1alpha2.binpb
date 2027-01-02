@@ -1,21 +1,21 @@
 
-ÿ
-%adam/keyboard/v1alpha2/keyboard.protoadam.keyboard.v1alpha2adam/kind/v1beta2/kind.proto".
-Values$
-max_text_bytes (RmaxTextBytes"B
-Key
-code (Bšô ÿ(Rcode
-text (	Bšô Rtext"S
-Press5
-key (2.adam.keyboard.v1alpha2.KeyBšôRkey:šôpressH`h"A
-Release
-code (Bšô ÿ(Rcode:šôreleaseH`h"V
-Type
-text (	BšôRtext:2šô.type"adam.keyboard.v1alpha2.EnteredH`h"(
-Entered
+‹
+%adam/keyboard/v1alpha2/keyboard.protoadam.keyboard.v1alpha2adam/kind/v1beta2/kind.proto"`
+ValuesV
+max_text_bytes (B0šô,B*Most bytes of text that one `type` enters.RmaxTextBytes"ù
+Keyu
+code (Bašô] ÿ(BTThe place on the keyboard, as a Linux evdev code, such as 30 for A and 28 for Enter.Rcode{
+text (	Bgšôc B_What the key is meant to write. Empty for a key that writes nothing, such as Enter or an arrow.Rtext"ð
+PressL
+key (2.adam.keyboard.v1alpha2.KeyBšôBThe key to hold down.Rkey:˜šô“pressH`hzHolds a key down until it is released. Use it for shortcuts: press the modifier, press and release the key, release the modifier."w
+ReleaseE
+code (B1šô- ÿ(B$The evdev code of the key to let go.Rcode:%šô!releaseH`hzLets a key go."Õ
+Type.
+text (	BšôBThe text to enter.Rtext:œšô—type"adam.keyboard.v1alpha2.EnteredH`hzgEnters a text as if it were typed, whatever the layout of the keyboard. Use it for words and sentences."l
+Entereda
 
-text_bytes (R	textBytes"D
-State
-held (Rheld
-person (Rperson:¢ôstateBDšô@
-adam.garam.sh/keyboard/v1alpha2adam.keyboard.v1alpha2.Valuesbproto3
+text_bytes (BBšô>B<How many bytes of the text were entered, from its beginning.R	textBytes"ˆ
+StateA
+held (B-šô)B'The keys that are down, as evdev codes.RheldR
+person (B:šô6B4A person uses the keyboard now, so no action starts.Rperson:h¢ôdstate"WWhich keys are down, and whether a person has the keyboard. It comes after each change.Bˆšôƒ
+adam.garam.sh/keyboard/v1alpha2adam.keyboard.v1alpha2.Values"ÀThe keyboard of a computer, a phone or a browser. Keys go to whatever has the focus, so look at the monitor first. Use `type` for text, and `press` and `release` for single keys and shortcuts.bproto3

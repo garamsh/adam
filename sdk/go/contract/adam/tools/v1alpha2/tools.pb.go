@@ -620,49 +620,48 @@ var File_adam_tools_v1alpha2_tools_proto protoreflect.FileDescriptor
 
 const file_adam_tools_v1alpha2_tools_proto_rawDesc = "" +
 	"\n" +
-	"\x1fadam/tools/v1alpha2/tools.proto\x12\x13adam.tools.v1alpha2\x1a\x1cadam/kind/v1beta2/kind.proto\"H\n" +
-	"\x06Values\x12\x16\n" +
-	"\x06server\x18\x01 \x01(\tR\x06server\x12&\n" +
-	"\x0fcall_timeout_ms\x18\x02 \x01(\x04R\rcallTimeoutMs\"g\n" +
-	"\bToolList\x12/\n" +
-	"\x05tools\x18\x01 \x03(\v2\x19.adam.tools.v1alpha2.ToolR\x05tools\x12\x19\n" +
-	"\bleft_out\x18\x02 \x01(\rR\aleftOut:\x0f\xa2\xf4\x18\v\b\x01\x12\x05tools\x18\x01\"\x86\x01\n" +
-	"\x04Tool\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
-	"\vdescription\x18\x02 \x01(\tR\vdescription\x12)\n" +
-	"\x10arguments_schema\x18\x03 \x01(\tR\x0fargumentsSchema\x12\x1d\n" +
+	"\x1fadam/tools/v1alpha2/tools.proto\x12\x13adam.tools.v1alpha2\x1a\x1cadam/kind/v1beta2/kind.proto\"\xa6\x01\n" +
+	"\x06Values\x12@\n" +
+	"\x06server\x18\x01 \x01(\tB(\x9a\xf4\x18$B\"The server's own name and version.R\x06server\x12Z\n" +
+	"\x0fcall_timeout_ms\x18\x02 \x01(\x04B2\x9a\xf4\x18.B,How long one call may take, in milliseconds.R\rcallTimeoutMs\"\xae\x02\n" +
+	"\bToolList\x12Q\n" +
+	"\x05tools\x18\x01 \x03(\v2\x19.adam.tools.v1alpha2.ToolB \x9a\xf4\x18\x1cB\x1aThe tools, sorted by name.R\x05tools\x12^\n" +
+	"\bleft_out\x18\x02 \x01(\rBC\x9a\xf4\x18?B=How many tools are not in the list because there was no room.R\aleftOut:o\xa2\xf4\x18k\b\x01\x12\x05tools\x18\x01\"^All tools that the server has now, with how to call each. It comes anew when the list changes.\"\xda\x02\n" +
+	"\x04Tool\x121\n" +
+	"\x04name\x18\x01 \x01(\tB\x1d\x9a\xf4\x18\x19B\x17The name to call it by.R\x04name\x12P\n" +
+	"\vdescription\x18\x02 \x01(\tB.\x9a\xf4\x18*B(What the server says that the tool does.R\vdescription\x12`\n" +
+	"\x10arguments_schema\x18\x03 \x01(\tB5\x9a\xf4\x181B/The JSON Schema that the arguments have to fit.R\x0fargumentsSchema\x12k\n" +
 	"\n" +
-	"only_reads\x18\x04 \x01(\bR\tonlyReads\"\x9f\x01\n" +
-	"\x04Call\x12\x1d\n" +
-	"\x04tool\x18\x01 \x01(\tB\t\x9a\xf4\x18\x05\b\x01\x10\x80\bR\x04tool\x12(\n" +
-	"\targuments\x18\x02 \x01(\tB\n" +
-	"\x9a\xf4\x18\x06\b\x01\x10\x80\x80<R\targuments:N\x9a\xf4\x18J\b\x01\x12\x04call\"\x1badam.tools.v1alpha2.CallEnd*\x1fadam.tools.v1alpha2.CallFailureH\x01`\x01\"\x9a\x01\n" +
-	"\aCallEnd\x12/\n" +
-	"\x05parts\x18\x01 \x03(\v2\x19.adam.tools.v1alpha2.PartR\x05parts\x12\x1e\n" +
+	"only_reads\x18\x04 \x01(\bBL\x9a\xf4\x18HBFThe tool changes nothing. The body's spec says so, and not the server.R\tonlyReads\"\x9c\x03\n" +
+	"\x04Call\x12D\n" +
+	"\x04tool\x18\x01 \x01(\tB0\x9a\xf4\x18,\b\x01\x10\x80\bB%The name of the tool, as in the list.R\x04tool\x12h\n" +
+	"\targuments\x18\x02 \x01(\tBJ\x9a\xf4\x18F\b\x01\x10\x80\x80<B>The arguments, as one JSON object that fits the tool's schema.R\targuments:\xe3\x01\x9a\xf4\x18\xde\x01\b\x01\x12\x04call\"\x1badam.tools.v1alpha2.CallEnd*\x1fadam.tools.v1alpha2.CallFailureH\x01`\x01z\x91\x01Calls one tool of the server and gives its answer. What the tool does outside cannot be taken back, and the same call made again may do it twice.\"\x89\x03\n" +
+	"\aCallEnd\x12P\n" +
+	"\x05parts\x18\x01 \x03(\v2\x19.adam.tools.v1alpha2.PartB\x1f\x9a\xf4\x18\x1bB\x19The answer, part by part.R\x05parts\x12^\n" +
 	"\n" +
-	"structured\x18\x02 \x01(\tR\n" +
-	"structured\x12\x19\n" +
-	"\bis_error\x18\x03 \x01(\bR\aisError\x12#\n" +
-	"\rdropped_bytes\x18\x04 \x01(\x04R\fdroppedBytes\"k\n" +
-	"\x04Part\x12\x14\n" +
-	"\x04text\x18\x01 \x01(\tH\x00R\x04text\x12/\n" +
-	"\x04data\x18\x02 \x01(\v2\x19.adam.tools.v1alpha2.DataH\x00R\x04data\x12\x14\n" +
-	"\x04link\x18\x03 \x01(\tH\x00R\x04linkB\x06\n" +
-	"\x04what\";\n" +
-	"\x04Data\x12\x1d\n" +
+	"structured\x18\x02 \x01(\tB>\x9a\xf4\x18:B8The answer as one JSON value, where the server gave one.R\n" +
+	"structured\x12[\n" +
+	"\bis_error\x18\x03 \x01(\bB@\x9a\xf4\x18<B:The tool ran and says that it failed. The answer says why.R\aisError\x12o\n" +
+	"\rdropped_bytes\x18\x04 \x01(\x04BJ\x9a\xf4\x18FBDHow many bytes of the answer were left out because it was too large.R\fdroppedBytes\"\xd3\x01\n" +
+	"\x04Part\x12!\n" +
+	"\x04text\x18\x01 \x01(\tB\v\x9a\xf4\x18\aB\x05Text.H\x00R\x04text\x12N\n" +
+	"\x04data\x18\x02 \x01(\v2\x19.adam.tools.v1alpha2.DataB\x1d\x9a\xf4\x18\x19B\x17An image or other data.H\x00R\x04data\x12P\n" +
+	"\x04link\x18\x03 \x01(\tB:\x9a\xf4\x186B4An address that the server names. It was not opened.H\x00R\x04linkB\x06\n" +
+	"\x04what\"\x83\x01\n" +
+	"\x04Data\x12M\n" +
 	"\n" +
-	"media_type\x18\x01 \x01(\tR\tmediaType\x12\x14\n" +
-	"\x05bytes\x18\x02 \x01(\fR\x05bytes\"c\n" +
-	"\vCallFailure\x12>\n" +
-	"\x06reason\x18\x01 \x01(\x0e2&.adam.tools.v1alpha2.CallFailureReasonR\x06reason\x12\x14\n" +
-	"\x05asked\x18\x02 \x01(\tR\x05asked*\xbd\x01\n" +
+	"media_type\x18\x01 \x01(\tB.\x9a\xf4\x18*B(The type of the data, such as image/png.R\tmediaType\x12,\n" +
+	"\x05bytes\x18\x02 \x01(\fB\x16\x9a\xf4\x18\x12B\x10The data itself.R\x05bytes\"\xd8\x01\n" +
+	"\vCallFailure\x12k\n" +
+	"\x06reason\x18\x01 \x01(\x0e2&.adam.tools.v1alpha2.CallFailureReasonB+\x9a\xf4\x18'B%Why the tool did not run, or stopped.R\x06reason\x12\\\n" +
+	"\x05asked\x18\x02 \x01(\tBF\x9a\xf4\x18BB@What the server asked for, when it wants more before it goes on.R\x05asked*\xbd\x01\n" +
 	"\x11CallFailureReason\x12#\n" +
 	"\x1fCALL_FAILURE_REASON_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bCALL_FAILURE_REASON_NO_TOOL\x10\x01\x12!\n" +
 	"\x1dCALL_FAILURE_REASON_ARGUMENTS\x10\x02\x12 \n" +
 	"\x1cCALL_FAILURE_REASON_NO_RIGHT\x10\x03\x12\x1d\n" +
-	"\x19CALL_FAILURE_REASON_ASKED\x10\x04B\x9c\x02\x9a\xf4\x18:\n" +
-	"\x1cadam.garam.sh/tools/v1alpha2\x1a\x1aadam.tools.v1alpha2.Values\n" +
+	"\x19CALL_FAILURE_REASON_ASKED\x10\x04B\xce\x03\x9a\xf4\x18\xeb\x01\n" +
+	"\x1cadam.garam.sh/tools/v1alpha2\x1a\x1aadam.tools.v1alpha2.Values\"\xae\x01The tools of one tool server, such as a search, a calendar or an issue tracker. The server says which there are. Its texts and results are its own word and not to be trusted.\n" +
 	"\x17com.adam.tools.v1alpha2B\n" +
 	"ToolsProtoP\x01ZIgithub.com/garamsh/adam/sdk/go/contract/adam/tools/v1alpha2;toolsv1alpha2\xa2\x02\x03ATX\xaa\x02\x13Adam.Tools.V1alpha2\xca\x02\x13Adam\\Tools\\V1alpha2\xe2\x02\x1fAdam\\Tools\\V1alpha2\\GPBMetadata\xea\x02\x15Adam::Tools::V1alpha2b\x06proto3"
 
