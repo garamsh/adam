@@ -9,6 +9,7 @@ use adam_brain_llm::mind::{Config, Dev, Effect, Event, Mind, Names, Said};
 use adam_brain_llm::provider::{Call, Reply, Stop, Usage};
 use adam_brain_llm::{given, serve};
 use adam_contract::text::v1beta1::{Attachment, Heard, Say};
+use adam_kinds::tools::{Tool, ToolList};
 use adam_link::word::Word as W;
 use adam_link::{self as wire, Word};
 use adam_sdk::connection::Program;
@@ -84,13 +85,15 @@ fn input(number: u64, what: wire::input::What) -> W {
     })
 }
 
-/// A core with one text device, up to `Ready`.
+/// A core with a text device and a tool server, up to `Ready`.
 async fn start(core: &mut Socket) -> Result<(), Failed> {
     let W::Hello(hello) = core.hear().await? else {
         return Err("no hello".into());
     };
     let text = hello.uses.iter().find(|used| used.kind.contains("text"));
     let kind = text.ok_or("no use of the text kind")?.kind.clone();
+    let tools = hello.uses.iter().find(|used| used.kind.contains("tools"));
+    let tools = tools.ok_or("no use of the tools kind")?.kind.clone();
     core.say(W::Hello(wire::Hello {
         versions: vec![1],
         max_word: 1 << 20,
@@ -107,17 +110,30 @@ async fn start(core: &mut Socket) -> Result<(), Failed> {
             name: "desk".to_owned(),
             ..wire::Unit::default()
         }),
-        devices: vec![wire::Device {
-            number: 7,
-            name: "chat".to_owned(),
-            kind: Some(wire::Kind {
-                name: kind,
-                ..wire::Kind::default()
-            }),
-            state: wire::DeviceState::Ready.into(),
-            epoch: 3,
-            ..wire::Device::default()
-        }],
+        devices: vec![
+            wire::Device {
+                number: 8,
+                name: "web".to_owned(),
+                kind: Some(wire::Kind {
+                    name: tools,
+                    ..wire::Kind::default()
+                }),
+                state: wire::DeviceState::Ready.into(),
+                epoch: 1,
+                ..wire::Device::default()
+            },
+            wire::Device {
+                number: 7,
+                name: "chat".to_owned(),
+                kind: Some(wire::Kind {
+                    name: kind,
+                    ..wire::Kind::default()
+                }),
+                state: wire::DeviceState::Ready.into(),
+                epoch: 3,
+                ..wire::Device::default()
+            },
+        ],
         more: false,
     }))
     .await?;
@@ -130,6 +146,24 @@ async fn start(core: &mut Socket) -> Result<(), Failed> {
 
 async fn talk(core: &mut Socket) -> Result<(), Failed> {
     start(core).await?;
+    let tool = Tool {
+        name: "find".to_owned(),
+        description: "Finds.".to_owned(),
+        ..Tool::default()
+    };
+    let list = ToolList {
+        tools: vec![tool],
+        left_out: 0,
+    };
+    core.say(W::Event(wire::Event {
+        device: 8,
+        stream: 1,
+        sequence: 1,
+        at_us: 2000,
+        data: list.encode_to_vec(),
+        ..wire::Event::default()
+    }))
+    .await?;
     let heard = Heard {
         text: "hello".to_owned(),
         attachments: vec![Attachment {
@@ -147,6 +181,11 @@ async fn talk(core: &mut Socket) -> Result<(), Failed> {
         matches!(&kept, W::Keep(keep) if String::from_utf8_lossy(&keep.data).contains("inside the note")),
         "{kept:?}"
     );
+    // The list of the server is in the start of the requests, which is written down first.
+    core.keeps_until(|word| {
+        matches!(word, W::Keep(keep) if String::from_utf8_lossy(&keep.data).contains("desk__find"))
+    })
+    .await?;
     core.say(input(2, wire::input::What::Cancel(wire::Cancel::default())))
         .await?;
 

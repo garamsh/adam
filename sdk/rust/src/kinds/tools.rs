@@ -21,6 +21,19 @@ pub struct Values {
 }
 
 impl Values {
+    /// Reads what a device says of itself.
+    ///
+    /// # Errors
+    ///
+    /// When the bytes are none.
+    pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let values = wire::Values::decode(bytes)?;
+        Ok(Self {
+            server: values.server,
+            call_timeout_ms: values.call_timeout_ms,
+        })
+    }
+
     /// The values of the device.
     pub fn encode(&self) -> Bytes {
         let values = wire::Values {
@@ -70,6 +83,25 @@ impl ToolList {
             tools: self.tools.iter().map(Tool::wire).collect(),
             left_out: self.left_out,
         }
+    }
+
+    /// Reads a piece of the stream.
+    ///
+    /// # Errors
+    ///
+    /// When it is none.
+    pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let list = wire::ToolList::decode(bytes)?;
+        let tools = list.tools.into_iter().map(|tool| Tool {
+            name: tool.name,
+            description: tool.description,
+            arguments_schema: tool.arguments_schema,
+            only_reads: tool.only_reads,
+        });
+        Ok(Self {
+            tools: tools.collect(),
+            left_out: list.left_out,
+        })
     }
 
     /// The piece of the stream.
@@ -168,6 +200,32 @@ impl CallEnd {
             is_error: self.is_error,
             dropped_bytes: self.dropped_bytes,
         }
+    }
+
+    /// Reads the detail. A part of a form that is not known is left out.
+    ///
+    /// # Errors
+    ///
+    /// When it is none.
+    pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        use wire::part::What;
+        let end = wire::CallEnd::decode(bytes)?;
+        let parts = end.parts.into_iter().filter_map(|part| {
+            Some(match part.what? {
+                What::Text(text) => Part::Text(text),
+                What::Data(data) => Part::Data {
+                    media_type: data.media_type,
+                    bytes: data.bytes,
+                },
+                What::Link(link) => Part::Link(link),
+            })
+        });
+        Ok(Self {
+            parts: parts.collect(),
+            structured: end.structured,
+            is_error: end.is_error,
+            dropped_bytes: end.dropped_bytes,
+        })
     }
 
     /// The detail.

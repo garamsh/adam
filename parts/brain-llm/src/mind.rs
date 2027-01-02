@@ -18,6 +18,8 @@ use adam_sdk::end::Outcome;
 use adam_sdk::kinds::command;
 
 pub use self::state::{Edit, Intent, Record, State};
+use self::tools::Next;
+pub use self::tools::Offered;
 use crate::provider::retry::Retries;
 use crate::provider::{Failure, FailureKind, Reply, Request, Usage};
 
@@ -168,6 +170,8 @@ pub enum Event {
     CaughtUp,
     /// The devices as they are now.
     Devices(Vec<Dev>),
+    /// The tools of the tool servers as they are now.
+    Tools(Vec<Offered>),
     /// An input.
     Input {
         /// Its number.
@@ -297,6 +301,7 @@ pub struct Mind {
     next_record: u64,
     caught_up: bool,
     devices: Option<Vec<Dev>>,
+    offered: Vec<Offered>,
     queue: VecDeque<Pending>,
     writing: bool,
     asking: bool,
@@ -353,6 +358,7 @@ impl Mind {
             next_record: 1,
             caught_up: false,
             devices: None,
+            offered: Vec::new(),
             queue: VecDeque::new(),
             writing: false,
             asking: false,
@@ -431,6 +437,7 @@ impl Mind {
                 }
             }
             Event::Devices(devices) => self.devices = Some(devices),
+            Event::Tools(offered) => self.offered = offered,
             Event::Input { number, said } => self.input(number, said, &mut out),
             Event::Stored(number) => self.stored(number, &mut out),
             Event::SnapshotStored(up_to) => {
@@ -1132,11 +1139,20 @@ impl Mind {
                 return;
             };
             if let Some(at) = self.state.open_call() {
-                let record = match tools::intent(&self.state, at, devices, names) {
-                    Ok(mut intent) => {
+                let next = tools::intent(&self.state, at, devices, &self.offered, names);
+                let record = match next {
+                    Ok(Next::Act(mut intent)) => {
                         intent.at = millis(self.now);
-                        Record::Intent(intent)
+                        Record::Intent(*intent)
                     }
+                    Ok(Next::Told(text)) => Record::Result {
+                        call: at,
+                        text,
+                        failed: false,
+                        seen: None,
+                        unsure: None,
+                        left: false,
+                    },
                     Err(text) => Record::Result {
                         call: at,
                         text,
@@ -1164,7 +1180,7 @@ impl Mind {
                         stuck: None,
                     });
                 } else if self.state.prefix.is_none() || self.state.renew {
-                    let prefix = tools::prefix(&self.config.instructions, devices);
+                    let prefix = tools::prefix(&self.config.instructions, devices, &self.offered);
                     self.write(Record::Prefix(prefix));
                 } else if !self.marked {
                     self.marked = true;

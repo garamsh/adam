@@ -4,13 +4,13 @@
 
 use std::time::Duration;
 
-use adam_brain_llm::mind::{Config, Dev, Effect, Event, Mind, Names, News, Refused, Said};
+use adam_brain_llm::mind::{Config, Dev, Effect, Event, Mind, Names, News, Offered, Refused, Said};
 use adam_brain_llm::provider::{
     Block, Call, Failure, FailureKind, Reply, Request, Stop, Turn, Usage,
 };
 use adam_sdk::brain::Cause;
 use adam_sdk::end::Outcome;
-use adam_sdk::kinds::{command, files, text};
+use adam_sdk::kinds::{command, files, text, tools};
 struct Keys;
 impl Names for Keys {
     fn call(&self, r: u64, c: usize, s: u32) -> Option<String> {
@@ -704,6 +704,126 @@ fn an_answer_given_up_settles_its_key() {
     assert!(settled, "the core keeps the end for ever");
 }
 
+/// A brain that has also a tool server with `count` tools, each of which requires `q`.
+fn with_server(count: usize) -> Driver {
+    let mut d = Driver::new();
+    let tools = (0..count).map(|n| tools::Tool {
+        name: format!("t{n}"),
+        description: format!("Looks up number{n}."),
+        arguments_schema: r#"{"type":"object","required":["q"]}"#.into(),
+        only_reads: false,
+    });
+    let list = tools::ToolList {
+        tools: tools.collect(),
+        left_out: 0,
+    };
+    d.ev(Event::Tools(Offered::of("s", "web search", list)));
+    d.ev(Event::Devices(vec![Dev {
+        name: "s".into(),
+        kind: tools::KIND.into(),
+    }]));
+    d.words(1, "go");
+    d
+}
+
+fn last_result(d: &Driver) -> (String, bool) {
+    let request = *d.asks().last().unwrap();
+    let Some(Turn::Brain(blocks)) = request.turns.last() else {
+        panic!("{:?}", request.turns.last());
+    };
+    let Some(Block::Result { text, failed, .. }) = blocks.last() else {
+        panic!("{blocks:?}");
+    };
+    (text.clone(), *failed)
+}
+
+fn intent_of(d: &Driver) -> (String, String, tools::Call) {
+    let sent = d.log.iter().rev().find_map(|effect| match effect {
+        Effect::Send(intent) if intent.action == tools::CALL => Some(intent),
+        _ => None,
+    });
+    let sent = sent.unwrap();
+    let call = tools::Call::decode(&sent.args).unwrap();
+    (sent.key.clone(), sent.device.clone(), call)
+}
+
+#[test]
+fn a_tool_of_a_server_is_called_on_its_device_and_its_answer_is_a_result() {
+    let mut d = with_server(1);
+    let request = *d.asks().last().unwrap();
+    assert_eq!(request.tools.last().unwrap().name, "s__t0");
+
+    d.answers("", &[("s__t0", r#"{"q":"x"}"#)]);
+    let (key, device, call) = intent_of(&d);
+    assert_eq!((device.as_str(), call.tool.as_str()), ("s", "t0"));
+    assert_eq!(call.arguments, r#"{"q":"x"}"#);
+
+    let end = tools::CallEnd {
+        parts: vec![tools::Part::Text("not found".into())],
+        is_error: true,
+        ..tools::CallEnd::default()
+    };
+    d.ev(Event::Acted {
+        key,
+        news: News::Ended {
+            outcome: Outcome::Done,
+            text: String::new(),
+            detail: end.encode().to_vec(),
+        },
+    });
+    assert_eq!(last_result(&d), ("not found".to_owned(), true));
+}
+
+#[test]
+fn a_call_that_lacks_a_required_argument_is_not_sent_and_gets_the_description() {
+    let mut d = with_server(1);
+    d.answers("", &[("s__t0", "{}")]);
+    assert!(d.sent().is_empty());
+    let (text, failed) = last_result(&d);
+    assert!(
+        failed && text.contains("Looks up number0."),
+        "{failed} {text}"
+    );
+}
+
+#[test]
+fn above_twenty_tools_the_model_finds_them_and_calls_them_by_name() {
+    let mut d = with_server(21);
+    let request = *d.asks().last().unwrap();
+    let names: Vec<&str> = request
+        .tools
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect();
+    assert_eq!(names, ["find_tools", "call_tool"]);
+    assert!(request.system.lines().any(|line| line == "s__t20"));
+
+    d.answers("", &[("find_tools", r#"{"query":"number7"}"#)]);
+    let (text, failed) = last_result(&d);
+    assert!(!failed && text.starts_with("s__t7\n"), "{failed} {text}");
+
+    d.answers(
+        "",
+        &[("call_tool", r#"{"name":"s__t7","arguments":{"q":1}}"#)],
+    );
+    let (_, _, call) = intent_of(&d);
+    assert_eq!(
+        (call.tool.as_str(), call.arguments.as_str()),
+        ("t7", r#"{"q":1}"#)
+    );
+}
+
+#[test]
+fn a_tool_that_went_away_stays_in_the_request_and_a_call_of_it_says_so() {
+    let mut d = with_server(1);
+    d.ev(Event::Tools(Vec::new()));
+    d.answers("", &[("s__t0", r#"{"q":"x"}"#)]);
+    assert!(d.sent().is_empty());
+    assert_eq!(last_result(&d), ("the tool s__t0 is away".to_owned(), true));
+    let request = *d.asks().last().unwrap();
+    assert_eq!(request.tools.last().unwrap().name, "s__t0");
+}
+
 /// The most records and bytes that are written after one snapshot, as the log of `d` has it.
 fn most_behind(d: &Driver) -> (usize, usize) {
     let (mut records, mut bytes, mut most) = (0, 0, (0, 0));
@@ -769,17 +889,6 @@ fn a_record_refused_for_room_follows_a_snapshot_and_a_stop_is_still_taken() {
     assert!(d.says().last().unwrap().starts_with("I stopped"));
 }
 
-fn result_of(d: &Driver) -> (String, bool) {
-    let request = *d.asks().last().unwrap();
-    let Some(Turn::Brain(blocks)) = request.turns.last() else {
-        panic!("{:?}", request.turns.last());
-    };
-    let Some(Block::Result { text, failed, .. }) = blocks.last() else {
-        panic!("{blocks:?}");
-    };
-    (text.clone(), *failed)
-}
-
 #[test]
 fn an_edit_whose_file_is_too_large_to_send_is_not_sent_and_the_model_is_told() {
     let mut d = Driver::new();
@@ -806,7 +915,7 @@ fn an_edit_whose_file_is_too_large_to_send_is_not_sent_and_the_model_is_told() {
         },
     });
     assert_eq!(d.sent().len(), 1, "only the read went out");
-    let (text, failed) = result_of(&d);
+    let (text, failed) = last_result(&d);
     assert!(failed && text.contains("too large"), "{failed} {text}");
 }
 
@@ -818,4 +927,54 @@ fn a_text_too_long_to_send_is_cut_and_says_so() {
     let said = d.says().pop().unwrap();
     assert!(said.len() <= 983_040, "{}", said.len());
     assert!(said.ends_with("[cut: the rest is too long to send]"));
+}
+
+fn listed(names: &[&str]) -> tools::ToolList {
+    let tools = names.iter().map(|name| tools::Tool {
+        name: (*name).to_owned(),
+        description: "Does it.".into(),
+        ..tools::Tool::default()
+    });
+    tools::ToolList {
+        tools: tools.collect(),
+        left_out: 0,
+    }
+}
+
+#[test]
+fn a_tool_is_named_by_its_part_and_the_servers_word_stays_in_its_description() {
+    let offered = Offered::of("search.main", "Other Name", listed(&["t"]));
+    assert_eq!(offered[0].name, "search__t");
+    assert!(offered[0].description.contains("Other Name"));
+}
+
+#[test]
+fn tools_that_would_share_a_name_are_offered_under_names_of_their_own() {
+    let long = "x".repeat(70);
+    let (one, two) = (format!("{long}1"), format!("{long}2"));
+    let offered = Offered::of("s", "", listed(&["a.b", "a_b", &one, &two]));
+    let (offered, left) = Offered::named(offered);
+    let names: std::collections::BTreeSet<_> = offered.iter().map(|o| &o.name).collect();
+    assert_eq!((names.len(), left.len()), (4, 0), "{names:?}");
+    assert!(names.iter().all(|name| name.len() <= 64), "{names:?}");
+}
+
+#[test]
+fn tools_that_cannot_be_told_apart_are_both_left_out_and_said() {
+    let (offered, left) = Offered::named(Offered::of("s", "", listed(&["a", "a", "b"])));
+    assert_eq!(offered.len(), 1);
+    assert_eq!(offered[0].tool, "b");
+    assert_eq!(left.len(), 2);
+}
+
+#[test]
+fn a_call_goes_to_the_tool_that_the_name_was_offered_for() {
+    let mut d = with_server(1);
+    // The name now stands for another tool.
+    let mut offered = Offered::of("s", "", listed(&["other"]));
+    offered[0].name = "s__t0".into();
+    d.ev(Event::Tools(offered));
+    d.answers("", &[("s__t0", r#"{"q":"x"}"#)]);
+    assert!(d.sent().is_empty(), "{:?}", d.sent());
+    assert_eq!(last_result(&d), ("the tool s__t0 is away".to_owned(), true));
 }
