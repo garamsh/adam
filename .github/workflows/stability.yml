@@ -57,3 +57,28 @@ jobs:
           FULL: 1
           ROWS: ${{ matrix.row }}
         run: make test-stability
+
+  # The same tests of the body in core/linux, which CI runs in their short form.
+  body:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The long run takes 4 hours, so the others do not wait for it.
+        tests: [a_long_run, --skip a_long_run]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      # Moved by Dependabot (.github/dependabot.yml).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/boxes
+      - uses: ./.github/actions/authority
+      - name: Run the rows with their full numbers
+        env:
+          ADAM_STABILITY_FULL: 1
+        run: make test-first FIRST_ARGS="${{ matrix.tests }}"

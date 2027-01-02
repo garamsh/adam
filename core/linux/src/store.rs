@@ -7,6 +7,7 @@
 mod events;
 mod memory;
 mod reserve;
+mod stop;
 
 use std::path::{Path, PathBuf};
 
@@ -248,6 +249,7 @@ impl Store {
     /// When another core has the store, or it cannot be read.
     pub fn open(folder: &Path, room: Room) -> Result<(Self, Vec<Record>), StoreError> {
         std::fs::create_dir_all(folder)?;
+        stop::watch(&folder.join("stop").join("core"));
         let path = folder.join(FILE);
         let length = |path: &Path| std::fs::metadata(path).map_or(0, |file| file.len());
         // A new store beside an old body would look like that body with nothing in it.
@@ -287,7 +289,9 @@ impl Store {
             [],
         )?;
         let records = read(&tx)?;
+        stop::at("open.before");
         tx.commit()?;
+        stop::at("open.after");
         let store = Self {
             db,
             folder: folder.to_owned(),
@@ -328,7 +332,7 @@ impl Store {
             May::All => {}
         }
         if !happened.is_empty() {
-            let both = self.attempt(&|tx| {
+            let both = self.attempt(stop::RECORD_AND_EVENTS, &|tx| {
                 events::happened(tx, happened)?;
                 apply(tx, record)
             });
@@ -353,15 +357,15 @@ impl Store {
             }
         }
         let change = |tx: &Transaction<'_>| apply(tx, record);
-        let mut done = self.attempt(&change);
+        let mut done = self.attempt(stop::RECORD, &change);
         if may != May::Nothing
             && matches!(done, Err(StoreError::Full))
             && self.for_ends.release()?
         {
-            done = self.attempt(&change);
+            done = self.attempt(stop::RECORD, &change);
         }
         if may == May::All && matches!(done, Err(StoreError::Full)) && self.for_stops.release()? {
-            done = self.attempt(&change);
+            done = self.attempt(stop::RECORD, &change);
         }
         done.map(|()| happened.is_empty())
     }
@@ -373,7 +377,7 @@ impl Store {
     /// [`StoreError::Full`] when there is no room for them.
     pub fn happened(&mut self, happened: &[Event]) -> Result<(), StoreError> {
         self.take_room()?;
-        self.attempt(&|tx| events::happened(tx, happened))
+        self.attempt(stop::EVENTS, &|tx| events::happened(tx, happened))
     }
 
     /// The spec in force, as it was given, and its revision.
@@ -416,7 +420,7 @@ impl Store {
     /// [`StoreError::Full`] when there is no room for it. The one before stays then.
     pub fn set_spec(&mut self, revision: u64, bytes: &[u8], keep: Keep) -> Result<(), StoreError> {
         self.take_room()?;
-        self.attempt(&|tx| {
+        self.attempt(stop::SPEC, &|tx| {
             tx.execute(
                 "INSERT OR REPLACE INTO spec VALUES (0, ?1, ?2, ?3, ?4)",
                 (
@@ -432,8 +436,8 @@ impl Store {
 
     /// One try at writing. SQLite calls a full quota a failed read or write, so the disk is asked before it is
     /// settled what room may be given up.
-    fn attempt(&mut self, change: &Change<'_>) -> Result<(), StoreError> {
-        match self.commit(change) {
+    fn attempt(&mut self, at: stop::Write, change: &Change<'_>) -> Result<(), StoreError> {
+        match self.commit(at, change) {
             Err(StoreError::Broken(_)) if reserve::no_room(&self.folder) => Err(StoreError::Full),
             done => done,
         }
@@ -445,12 +449,15 @@ impl Store {
         Ok(self.for_ends.take()?)
     }
 
-    fn commit(&mut self, change: &Change<'_>) -> Result<(), StoreError> {
+    fn commit(&mut self, at: stop::Write, change: &Change<'_>) -> Result<(), StoreError> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         change(&tx)?;
-        Ok(tx.commit()?)
+        stop::at(at.before);
+        tx.commit()?;
+        stop::at(at.after);
+        Ok(())
     }
 }
 

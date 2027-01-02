@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use rustix::fs::{FallocateFlags, fallocate};
 use rustix::io::Errno;
 
+use super::stop;
+
 pub(super) struct Reserve {
     path: PathBuf,
     bytes: u64,
@@ -36,7 +38,10 @@ impl Reserve {
 
     /// Gives the room up. Says whether there was any.
     pub(super) fn release(&self) -> io::Result<bool> {
-        match fs::remove_file(&self.path) {
+        stop::at("reserve-release.before");
+        let removed = fs::remove_file(&self.path);
+        stop::at("reserve-release.after");
+        match removed {
             Ok(()) => Ok(true),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(error) => Err(error),
@@ -47,6 +52,7 @@ impl Reserve {
     /// long takes no room, and one of zeros takes little where files are compressed, so where blocks cannot be set
     /// aside, random bytes are written.
     fn fill(&self) -> io::Result<()> {
+        stop::at("reserve.before");
         let mut file = File::create(&self.path)?;
         match fallocate(&file, FallocateFlags::empty(), 0, self.bytes) {
             Ok(()) => {}
@@ -62,17 +68,21 @@ impl Reserve {
             }
             Err(error) => return Err(error.into()),
         }
-        file.sync_all()
+        file.sync_all()?;
+        stop::at("reserve.after");
+        Ok(())
     }
 }
 
 /// Whether a small write in the folder fails for want of room.
 pub(super) fn no_room(folder: &Path) -> bool {
     let probe = folder.join("probe");
+    stop::at("probe.before");
     let written = File::create(&probe).and_then(|mut file| {
         file.write_all(&[1; 16 * 1024])?;
         file.sync_all()
     });
+    stop::at("probe.after");
     // A probe that stays is overwritten by the next one.
     let _ = fs::remove_file(probe);
     written.is_err_and(|error| {
