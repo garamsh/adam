@@ -1,4 +1,4 @@
-//! What a plugin inherits, in a process of its own.
+//! What a part inherits, in a process of its own.
 
 use std::error::Error;
 use std::fs::File;
@@ -7,7 +7,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::process::{Command, Output, Stdio};
 
-use adam_contract::plugin::v1beta1::StartInfo;
+use adam_contract::start::v1alpha1::Start;
 use adam_sdk::start::Inherited;
 use command_fds::{CommandFdExt, FdMapping};
 use prost::Message;
@@ -34,7 +34,7 @@ fn a_plugin() -> Result<(), Box<dyn Error>> {
     write!(
         inherited.main,
         "{}|{key}|{}|{}",
-        inherited.info.plugin,
+        inherited.start.name,
         format!("{inherited:?}").contains("sk-"),
         String::from_utf8(open.stdout)?
     )?;
@@ -52,9 +52,9 @@ struct Ran {
 fn start(key: &[u8], without: Option<i32>, open: bool) -> Result<Ran, Box<dyn Error>> {
     let (main, mut our_main) = UnixStream::pair()?;
     let (halt, mut our_halt) = UnixStream::pair()?;
-    let info = StartInfo {
-        plugin: "desk".to_owned(),
-        ..StartInfo::default()
+    let info = Start {
+        name: "desk".to_owned(),
+        ..Start::default()
     };
     let file = |bytes: &[u8]| -> std::io::Result<OwnedFd> {
         let (read, mut write) = pipe()?;
