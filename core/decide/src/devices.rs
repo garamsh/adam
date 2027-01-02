@@ -223,6 +223,39 @@ impl Core {
         Some((session.kinds.iter().find(is)?.clone(), false))
     }
 
+    /// The body brings these kinds from now on. Who gives a device of a kind that is known or trusted in another
+    /// way than before begins anew, and so does who was refused for want of a kind. Nobody else notices.
+    pub fn set_kinds(&mut self, kinds: Vec<Kind>) {
+        self.kinds = kinds.into_iter().map(Arc::new).collect();
+        let mut changed = Vec::new();
+        for (number, device) in &self.devices {
+            let link = self.link_of(&device.unit);
+            let known = self.known(&device.kind, link);
+            if known.as_ref().is_some_and(|(_, trusted)| *trusted) != device.trusted {
+                changed.push((*number, link, known));
+            }
+        }
+        let wants = |link: &crate::links::Link| link.up.as_ref().is_some_and(|up| up.lacks_kind);
+        let lacks = self.links.iter().filter(|(_, link)| wants(link));
+        let mut anew: BTreeSet<LinkId> = lacks.map(|(link, _)| *link).collect();
+        for (number, link, known) in changed {
+            anew.extend(link);
+            if let Some(device) = self.devices.get_mut(&number) {
+                device.trusted = known.as_ref().is_some_and(|(_, trusted)| *trusted);
+                device.rules = known.map(|(rules, _)| rules);
+            }
+        }
+        for link in anew {
+            self.bye(
+                link,
+                adam_link::ByeWhy::NoSession,
+                "the kinds of the body are others now",
+                0,
+            );
+            self.lost(link, crate::Lost::Left);
+        }
+    }
+
     pub(crate) fn register(&mut self, link: LinkId, next: Register) -> Result<(), Breach> {
         let Some(session) = self.up(link) else {
             return Ok(());
@@ -248,6 +281,9 @@ impl Core {
         };
         let number = unit.number;
         if let Err((why, text)) = self.take_batch(link, unit, batch.devices) {
+            if let Some(session) = self.up(link) {
+                session.lacks_kind |= why == RegisterWhy::Kind;
+            }
             let refused = Registered {
                 unit: number,
                 why: why.into(),

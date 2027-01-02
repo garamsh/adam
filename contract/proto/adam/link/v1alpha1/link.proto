@@ -788,7 +788,7 @@ enum KeepWhy {
 
 // Brain: what it is doing, for the host, in the form of the body contract. The core looks only at `busy`.
 message Doing {
-  // It works on a task.
+  // It works on a task. Until the first Doing of a session the core takes it that it does.
   bool busy = 1;
   // What is shown of it.
   bytes activity = 2;

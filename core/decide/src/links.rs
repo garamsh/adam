@@ -9,17 +9,17 @@ use alloc::vec::Vec;
 
 use adam_link::word::Word as W;
 use adam_link::{
-    Addition, Alive, Bye, ByeWhy, Event, Hello, Message as _, Package, Register, Use, stop,
+    Addition, Alive, Bye, ByeWhy, Event, Hello, Input, Message as _, Package, Recall, Register,
+    Use, input, stop,
 };
 
+use crate::memory::Told;
 use crate::{Core, Kind, Lane, LinkId, Lost, Now, Out, Part, word};
 
 /// The version of the contract that the core speaks.
 const VERSION: u32 = 1;
-/// The additions that the core understands.
+/// The additions that the core understands on every way and of every part.
 const CAN: [Addition; 2] = [Addition::Flow, Addition::Kinds];
-/// Also on a way that hands over open files.
-const CAN_WITH_FILES: [Addition; 3] = [Addition::Flow, Addition::Kinds, Addition::Pool];
 /// A part has to take words of this many bytes at least, and may say that it takes ones of as many at most.
 const SMALLEST_WORD: u32 = 256;
 const LARGEST_WORD: u32 = 1 << 20;
@@ -58,6 +58,8 @@ pub struct Session {
     pub has_pools: bool,
     /// How many bytes of pieces it holds that are not applied.
     pub room: usize,
+    /// The core keeps its state.
+    pub memory: Option<Told>,
     pub uses: Vec<Use>,
     /// `Key.origin` of its actions. 0: it uses nothing.
     pub origin: u64,
@@ -75,6 +77,8 @@ pub struct Session {
     pub batch: Option<Register>,
     pub event: Option<Event>,
     pub package: Option<Package>,
+    /// It was refused for a kind that the core does not know.
+    pub lacks_kind: bool,
     /// Kinds that the part brought. They give no right.
     pub kinds: Vec<Arc<Kind>>,
     /// The epoch of each stop that is not answered, until when it has to be, and whether it was a halt.
@@ -114,11 +118,15 @@ impl Core {
             session: 0,
             up: None,
         };
+        if link_to.part.remembers {
+            self.remember(&link_to.part.name);
+        }
         self.links.insert(link, link_to);
     }
 
     /// The way is gone.
     pub fn closed(&mut self, link: LinkId) {
+        self.part_gone(link);
         self.lost(link, Lost::Closed);
         self.links.remove(&link);
     }
@@ -167,6 +175,8 @@ impl Core {
             Some(W::Reached(reached)) => self.reached(link, reached),
             Some(W::Pool(pool)) => self.pool(link, pool),
             Some(W::SlotFree(free)) => self.slot_free(link, free),
+            Some(W::Keep(keep)) => self.keep(link, keep),
+            Some(W::Doing(doing)) => self.doing(link, doing),
             Some(W::Registered(registered)) if !registered.taken => {
                 self.does_not_fit(link, &registered.text);
                 Ok(())
@@ -186,13 +196,22 @@ impl Core {
         self.links.get_mut(&link)?.up.as_mut()
     }
 
-    fn hello(&mut self, link: LinkId, hello: Hello) {
+    pub(crate) fn hello(&mut self, link: LinkId, hello: Hello) {
         self.lost(link, Lost::Left);
-        let can: &[Addition] = match self.links.get(&link) {
-            Some(to) if to.part.shares_memory => &CAN_WITH_FILES,
-            Some(_) => &CAN,
-            None => return,
+        let Some(to) = self.links.get(&link) else {
+            return;
         };
+        let mut can = Vec::from(CAN);
+        if to.part.shares_memory {
+            can.push(Addition::Pool);
+        }
+        if to.part.remembers {
+            can.push(Addition::Memory);
+        }
+        let says =
+            |addition: Addition| can.contains(&addition) && hello.can.contains(&(addition as i32));
+        let (has_flow, has_pools) = (says(Addition::Flow), says(Addition::Pool));
+        let remembers = says(Addition::Memory);
         let problem = if !hello.versions.contains(&VERSION) {
             Some((ByeWhy::Version, "the core speaks version 1".to_string()))
         } else if let Some(lacks) = hello
@@ -224,9 +243,13 @@ impl Core {
             self.out.push(Out::Lost { link, why });
             return;
         }
-        let origin = match hello.uses.is_empty() {
-            true => 0,
-            false => self.random(),
+        let origin = match (remembers, hello.uses.is_empty()) {
+            (true, _) => match self.origin_of(link, &hello) {
+                Some(origin) => origin,
+                None => return,
+            },
+            (false, true) => 0,
+            (false, false) => self.random(),
         };
         let now = self.now;
         let Some(to) = self.links.get_mut(&link) else {
@@ -239,8 +262,9 @@ impl Core {
             said_us: now.us,
             lost_after_us: u64::from(hello.lost_after_ms) * 1000,
             max_word: hello.max_word as usize,
-            has_flow: hello.can.contains(&(Addition::Flow as i32)),
-            has_pools: to.part.shares_memory && hello.can.contains(&(Addition::Pool as i32)),
+            has_flow,
+            has_pools,
+            memory: remembers.then(Told::default),
             room: hello.room as usize,
             uses: hello.uses,
             origin,
@@ -252,6 +276,7 @@ impl Core {
             batch: None,
             event: None,
             package: None,
+            lacks_kind: false,
             kinds: Vec::new(),
             stops: BTreeMap::new(),
         });
@@ -274,7 +299,13 @@ impl Core {
         }
         self.assign_holders();
         self.mark_misled();
+        if remembers {
+            self.recall(link);
+        }
         self.tell_all_units(link);
+        if remembers {
+            self.give_inputs(link);
+        }
     }
 
     /// Sends one word, or several where it does not fit in one.
@@ -331,6 +362,7 @@ impl Core {
             return;
         }
         self.out.push(Out::Lost { link, why });
+        self.part_gone(link);
         self.close_pools_of(Some(link), None);
         self.units_away(link);
         self.reader_gone(link);
@@ -399,27 +431,41 @@ fn split(said: W, max_word: usize) -> Option<Vec<adam_link::Word>> {
         return Some(vec![whole]);
     }
     match whole.word? {
-        W::Event(event) => {
-            let head = Event {
-                data: Vec::new(),
-                more: true,
-                ..event.clone()
+        W::Event(mut event) => {
+            let data = core::mem::take(&mut event.data);
+            let of = |data, more| {
+                W::Event(Event {
+                    data,
+                    more,
+                    ..event.clone()
+                })
             };
-            // The tag and the length of `data`, and the length of the event.
-            let room = max_word.checked_sub(word(W::Event(head.clone())).encoded_len() + 8)?;
-            let count = event.data.len().div_ceil(room.max(1));
-            let cut = event
-                .data
-                .chunks(room.max(1))
-                .enumerate()
-                .map(|(at, data)| {
-                    word(W::Event(Event {
-                        data: data.to_vec(),
-                        more: at + 1 < count,
-                        ..head.clone()
-                    }))
-                });
-            Some(cut.collect())
+            cut(&data, max_word, of)
+        }
+        W::Recall(mut recall) => {
+            let data = core::mem::take(&mut recall.data);
+            let of = |data, more| {
+                W::Recall(Recall {
+                    data,
+                    more,
+                    ..recall.clone()
+                })
+            };
+            cut(&data, max_word, of)
+        }
+        W::Input(mut input) => {
+            let Some(input::What::Said(data)) = input.what.take() else {
+                return None;
+            };
+            let of = |data, more| {
+                let what = Some(input::What::Said(data));
+                W::Input(Input {
+                    what,
+                    more,
+                    ..input.clone()
+                })
+            };
+            cut(&data, max_word, of)
         }
         W::Register(register) => {
             let mut words: Vec<Register> = vec![Register {
@@ -451,6 +497,22 @@ fn split(said: W, max_word: usize) -> Option<Vec<adam_link::Word>> {
         }
         _ => None,
     }
+}
+
+/// Words of which each carries a part of `data`, as `of` makes them from it and whether more follows.
+fn cut(
+    data: &[u8],
+    max_word: usize,
+    of: impl Fn(Vec<u8>, bool) -> W,
+) -> Option<Vec<adam_link::Word>> {
+    // The tag and the length of `data`, and the length of what is around it.
+    let room = max_word.checked_sub(word(of(Vec::new(), true)).encoded_len() + 8)?;
+    let count = data.len().div_ceil(room.max(1));
+    let cut = data.chunks(room.max(1)).enumerate();
+    Some(
+        cut.map(|(at, some)| word(of(some.to_vec(), at + 1 < count)))
+            .collect(),
+    )
 }
 
 /// The text, cut between two characters where it is longer.

@@ -51,13 +51,6 @@ fn halted_stop(stops: &[(Lane, Stop)]) -> u32 {
     stop.epoch
 }
 
-fn stopped(epoch: u32) -> W {
-    W::Stopped(Stopped {
-        epoch,
-        ..Stopped::default()
-    })
-}
-
 fn state(bench: &mut Bench) -> Option<DeviceState> {
     bench
         .heard(MIND)

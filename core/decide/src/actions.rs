@@ -92,6 +92,11 @@ impl Open {
         self.end.as_mut()
     }
 
+    /// Its end is known.
+    pub fn is_over(&self) -> bool {
+        matches!(self.stage, Stage::Over) || self.end.is_some()
+    }
+
     pub fn is_kept(&self) -> bool {
         self.intent && !matches!(self.stage, Stage::Over)
     }

@@ -34,6 +34,7 @@ pub fn part(name: &str) -> Part {
         lost_after_ms: 60_000,
         away_after_ms: 20_000,
         shares_memory: false,
+        remembers: false,
         may_halt: false,
         unguarded: Vec::new(),
         trusted: Vec::new(),
@@ -285,5 +286,12 @@ pub fn said(id: ActionId, what: report::What) -> W {
         key: Some(id.into()),
         retry: 0,
         what: Some(what),
+    })
+}
+
+pub fn stopped(epoch: u32) -> W {
+    W::Stopped(Stopped {
+        epoch,
+        ..Stopped::default()
     })
 }

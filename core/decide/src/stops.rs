@@ -31,6 +31,7 @@ impl Core {
         }
         self.end_waiting(|_, _| true, Why::Halted);
         let ticket = self.write(Record::Halted(self.halts), Then::Halt);
+        self.halt_is_input();
         self.tell_everybody();
         ticket
     }

@@ -765,3 +765,30 @@ fn a_unit_that_is_back_is_not_forgotten_by_a_late_write() {
     assert_eq!(name, "arm/u0");
     assert!(bench.core.devices().any(|(_, unit, _)| unit == name));
 }
+
+#[test]
+fn other_kinds_reach_only_who_gives_or_lacks_one() {
+    let mut bench = Bench::empty(Vec::new());
+    bench.join(ARM, "arm");
+    bench.reader(MIND, "mind");
+    bench.say(ARM, register(0, vec![device(7, "left")]));
+    assert_eq!(registered(&mut bench).why(), RegisterWhy::Kind);
+    // Who was refused begins anew, and nobody else.
+    bench.core.set_kinds(vec![limb()]);
+    bench.gather();
+    assert_eq!(bench.core.session(ARM), 0);
+    assert_ne!(bench.core.session(MIND), 0);
+    bench.join(ARM, "arm");
+    bench.say(ARM, register(0, vec![device(7, "left")]));
+    assert!(registered(&mut bench).taken);
+    // The same kinds once more change nothing.
+    bench.core.set_kinds(vec![limb()]);
+    bench.gather();
+    assert_ne!(bench.core.session(ARM), 0);
+    bench.core.set_kinds(Vec::new());
+    bench.gather();
+    assert_eq!(bench.core.session(ARM), 0);
+    bench.join(ARM, "arm");
+    bench.say(ARM, register(0, vec![device(7, "left")]));
+    assert_eq!(registered(&mut bench).why(), RegisterWhy::Kind);
+}

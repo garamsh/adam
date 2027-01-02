@@ -4,6 +4,7 @@
 //! What is sent, what is written before it, and what is told of it.
 
 #[path = "body/bench.rs"]
+#[expect(dead_code, reason = "each test uses a part of the bench")]
 mod bench;
 #[path = "body/package.rs"]
 mod package;

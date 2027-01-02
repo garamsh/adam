@@ -72,6 +72,14 @@ The rest are additions. A side sends one only when the other named it.
 - Of an action whose kind says that only the newest piece counts, one that waits gives way to a newer one.
 - **In a pool each reader has one slot of a stream at a time.** Meanwhile only the newest event waits for it. `SlotFree` tells the writer that nobody has the slot any more and that it is not the newest. A writer that has two slots more than readers always finds one that is free.
 
+### A part that remembers
+
+- The core keeps the state of a part that the spec calls one that remembers, and what the host says to it. It never reads the state. What is kept for how long is in `core/decide/src/memory.rs`.
+- The core tells it, in this order: `Hello`, its state (`Recall`), the devices, what it has not taken in (`Input`), and `Ready`.
+- **Nothing said is lost or comes twice.** An input counts once it is on the disk, also while the part is not there. It is told until a `Keep` names it, and the record and that the input is done are one write. What comes again under the same key is one input.
+- The writes of a state go to the disk one after the other. When one is refused, so are all behind it, and the part gives them again.
+- **The body is idle** when no action is open, nothing waits for the disk, and every part that remembers is there, has taken in everything and has said in `Doing` that it has no task.
+
 ### Waiting
 
 - Everything the core waits for has an end, except what a device side says to be running, a write that must not be lost, and a slot that its reader keeps. The times are in one place, `core/decide/src/waits.rs`.
