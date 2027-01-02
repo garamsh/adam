@@ -5,6 +5,7 @@
 //! [`State`]. So a brain that is started again reads its records and decides as it did.
 
 mod again;
+mod edit;
 mod state;
 mod summary;
 mod tools;
@@ -903,6 +904,7 @@ impl Mind {
             args: Vec::new(),
             writes: None,
             edit: None,
+            diff: None,
             wait_seconds: 0,
             at: 0,
             stopped: command.stopped,
@@ -1073,14 +1075,15 @@ impl Mind {
             && !intent.stopped
             && !self.queue.iter().any(stop)
         {
-            let key = names.call(self.state.answer_record, call, 1);
+            // The read may itself have been a later step of the call.
+            let step = 1 + intent.again.as_ref().map_or(0, |again| again.step);
+            let key = names.call(self.state.answer_record, call, step);
             let next = key
                 .ok_or_else(|| "the answer has too many calls".to_owned())
-                .and_then(|key| tools::edited(&intent, edit, detail, key));
+                .and_then(|key| edit::edited(&intent, edit, detail, key));
             let record = match next {
                 Ok(mut next) => {
                     next.at = millis(self.now);
-                    next.again = None;
                     Record::Intent(next)
                 }
                 Err(text) => Record::Result {

@@ -151,6 +151,11 @@ fn uncertain_write(new_file: bool) -> (Driver, String, [u8; 32]) {
         ended(&mut d, &key, Outcome::Done, content(old, "old"));
     }
     d.answers("", &[("write", r#"{"path":"/f","content":"new"}"#)]);
+    if !new_file {
+        // A file that was read is read again before it is written over.
+        let (key, _, _) = last_sent(&d);
+        ended(&mut d, &key, Outcome::Done, content(old, "old"));
+    }
     let (write, _, args) = last_sent(&d);
     ended(&mut d, &write, Outcome::Unknown, Bytes::new());
     let (look, action, _) = last_sent(&d);
@@ -169,7 +174,7 @@ fn a_write_whose_end_is_uncertain_is_looked_up_in_the_file() {
         let (_, _, wanted) = uncertain_write(new_file);
         let known = |new: &'static str, old: &'static str| if new_file { new } else { old };
         let found = [
-            (there(wanted), false, "written"),
+            (there(wanted), false, known("created /f", "+new")),
             (there(old), !new_file, known("changed meanwhile", "")),
             (there(other), false, "changed meanwhile"),
             (None, new_file, known("", "uncertain")),
@@ -187,7 +192,7 @@ fn a_write_whose_end_is_uncertain_is_looked_up_in_the_file() {
             } else if !told.is_empty() {
                 let (said, failed) = last_result(&d);
                 assert!(said.contains(told), "{said}");
-                assert_eq!(failed, told != "written");
+                assert_eq!(failed, file.is_none_or(|(_, digest)| digest != wanted));
             }
         }
     }

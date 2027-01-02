@@ -5,7 +5,7 @@ use adam_sdk::end::Outcome;
 use adam_sdk::kinds::{files, tools as servers};
 use sha2::{Digest, Sha256};
 
-use super::{Dev, Intent, News, tools};
+use super::{Dev, Intent, News, edit, tools};
 
 /// How many actions one call may take before its uncertain end is given to the model.
 const STEPS: u32 = 6;
@@ -59,6 +59,14 @@ pub(super) enum Step {
 
 /// What follows the end of an action of a file, or nothing where the end is the result.
 pub(super) fn after(intent: &Intent, news: &News) -> Option<Step> {
+    // A `write` over a file that is gone by now makes it anew.
+    if let News::Ended {
+        outcome, detail, ..
+    } = news
+        && let Some(anew) = edit::anew(intent, *outcome, detail)
+    {
+        return Some(Step::Send(Box::new(anew)));
+    }
     // A file that keeps an answer only adds to it, whatever becomes of the file, and also when
     // the write never starts: the server has answered.
     if let Some(answer) = intent
@@ -168,7 +176,7 @@ fn looked_up(intent: &Intent, news: &News, looked: &Looked, step: u32) -> Option
             match digest {
                 None => unsure(),
                 Some(digest) if digest == wanted.to => Some(Step::Done {
-                    text: "written".to_owned(),
+                    text: edit::written(intent),
                     failed: false,
                     seen: intent.writes.clone(),
                 }),
@@ -221,6 +229,7 @@ pub(super) fn keep(intent: &Intent, news: &News, folder: &str, devices: &[Dev]) 
         action: files::WRITE.to_owned(),
         args: write.encode().to_vec(),
         writes: None,
+        diff: None,
         again: Some(Box::new(Again {
             step: 1,
             write: None,

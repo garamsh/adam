@@ -36,7 +36,10 @@ pub struct Intent {
     /// The file it writes and the digest it has then.
     pub writes: Option<(String, [u8; 32])>,
     /// The change that is made to the file that this reads.
-    pub edit: Option<Edit>,
+    pub edit: Option<Box<Edit>>,
+    /// What the model is told when this write is done: the lines that differ.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff: Option<Box<str>>,
     /// When it was written down, in milliseconds of the brain's clock.
     pub at: u64,
     /// How long a call waits for a command.
@@ -59,6 +62,9 @@ pub struct Edit {
     pub new: String,
     /// Every time it is there.
     pub all: bool,
+    /// For a `write` over a file, which has no old text: the digest the model saw of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<[u8; 32]>,
 }
 
 /// A command that goes on while no call waits for it.
