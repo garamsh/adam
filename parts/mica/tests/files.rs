@@ -617,6 +617,7 @@ async fn answering(answer: &'static str) -> Result<(NodeApi, Arc<AtomicUsize>), 
         token_file: None,
         ca_pem: None,
         gateway: None,
+        gateway_puts_token: false,
     })?;
     Ok((api, asked))
 }
@@ -671,6 +672,7 @@ async fn a_read_may_take_longer_than_one_wait() -> Test {
         token_file: None,
         ca_pem: None,
         gateway: None,
+        gateway_puts_token: false,
     })?;
 
     let mut content = Vec::new();

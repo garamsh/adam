@@ -38,6 +38,7 @@ pub async fn connect(name: &str) -> Result<Live, Box<dyn Error>> {
         token_file: None,
         ca_pem,
         gateway: None,
+        gateway_puts_token: false,
     };
     let api = NodeApi::new(&endpoint)?;
     // Whoever runs the tests may say where, to remove it after a test that failed.

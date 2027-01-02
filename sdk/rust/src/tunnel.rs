@@ -1,5 +1,5 @@
-//! A way through the box's gateway on which the part itself speaks TLS to the server: a socket of
-//! the part's own, each connection to which the gateway is asked to carry to the server.
+//! A way through the box's gateway on which a part itself speaks TLS to the far end: a socket of
+//! the part's own, each connection to which the gateway is asked to carry there.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -12,18 +12,23 @@ use tokio::task::JoinSet;
 /// The most bytes of the gateway's answer to a CONNECT.
 const MAX_ANSWER: usize = 8 << 10;
 
-pub(super) struct Tunnel {
+/// The socket, which is there while this value is.
+pub struct Tunnel {
     path: PathBuf,
     _carrying: JoinSet<()>,
 }
 
 impl Tunnel {
     /// A socket whose connections the gateway at `gateway` carries to `authority`, a host and a
-    /// port.
-    pub(super) fn open(gateway: PathBuf, authority: String) -> io::Result<Self> {
+    /// port. It is to be called within a Tokio runtime.
+    ///
+    /// # Errors
+    ///
+    /// When no socket can be made in the folder for temporary files.
+    pub fn open(gateway: PathBuf, authority: String) -> io::Result<Self> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let name = format!(
-            "adam-tools-{}-{}",
+            "adam-tunnel-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         );
@@ -39,7 +44,9 @@ impl Tunnel {
         })
     }
 
-    pub(super) fn path(&self) -> &Path {
+    /// Where the socket is.
+    #[must_use]
+    pub fn path(&self) -> &Path {
         &self.path
     }
 }
@@ -80,5 +87,37 @@ async fn connect(gateway: &Path, authority: &str) -> io::Result<UnixStream> {
     match answer.split(|byte| *byte == b' ').nth(1) {
         Some([b'2', _, _]) => Ok(far),
         _ => Err(io::ErrorKind::ConnectionRefused.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_connection_that_the_gateway_refuses_ends_with_nothing() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("gateway");
+        let listener = UnixListener::bind(&path)?;
+        let tunnel = Tunnel::open(path, "far.test:443".to_owned())?;
+        let gateway = async {
+            let (mut socket, _) = listener.accept().await?;
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(socket.read_u8().await?);
+            }
+            socket.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await?;
+            Ok::<_, io::Error>(head)
+        };
+        let near = async {
+            let mut near = UnixStream::connect(tunnel.path()).await?;
+            let mut got = Vec::new();
+            near.read_to_end(&mut got).await?;
+            Ok::<_, io::Error>(got)
+        };
+        let (head, got) = tokio::try_join!(gateway, near)?;
+        assert!(head.starts_with(b"CONNECT far.test:443 HTTP/1.1\r\n"));
+        assert!(got.is_empty());
+        Ok(())
     }
 }

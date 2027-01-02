@@ -9,7 +9,7 @@ use adam_contract::text::v1beta1::Heard;
 use adam_kinds::files as files_wire;
 use adam_link::word::Word as W;
 use adam_link::{self as wire};
-use adam_sdk::brain::{Brain, Inputted, News, Request, Told, Write};
+use adam_sdk::brain::{Activity, Brain, Inputted, News, Request, Told, Write};
 use adam_sdk::connection::Program;
 use adam_sdk::device::{Kind, Use};
 use adam_sdk::end::{Outcome, Why};
@@ -475,5 +475,23 @@ async fn what_became_of_an_action_is_told_as_the_core_says_it() -> Result<(), Fa
         (end.outcome, end.why, end.text.as_str(), end.reached),
         (Outcome::Stopped, Why::Halt, "a sentence", Some(3))
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_core_hears_that_an_idle_brain_is_not_busy() -> Result<(), Failed> {
+    let (brain, mut core, _) = open(1 << 20).await?;
+    for (activity, no_work, busy) in [
+        (Activity::Working, false, true),
+        (Activity::Idle, false, false),
+        (Activity::Stuck, false, true),
+        (Activity::Stuck, true, false),
+    ] {
+        brain.report(activity, "", no_work, None).await?;
+        let W::Doing(doing) = core.sure.hear().await? else {
+            return Err("not what the brain is doing".into());
+        };
+        assert_eq!(doing.busy, busy, "{activity:?}, no work: {no_work}");
+    }
     Ok(())
 }

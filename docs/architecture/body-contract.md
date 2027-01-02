@@ -60,6 +60,7 @@ A person writes the spec as a YAML file. It is the message `Spec` of `contract/p
 
 - **The command line reads the file at each start of the body** and gives the spec to the core. After an update of Adam the digests in the core's own copy are those of the old programs, so until then the launcher refuses the plugins.
 - Paths of the machine are `program.path`, `package`, and `source` of a folder or a socket. An empty `source` stays empty. Every other value goes over as it stands.
+- A host in Go takes the package of a common kind from `github.com/garamsh/adam/contract/kinds`, which holds the same files as the command line: `kinds.Package("files.v1beta2")` is the `package` of one of the spec's `kinds`.
 - The file holds the names of keys and secrets. Their values are given to the command line apart from it.
 - The core judges the spec. The reader refuses only what it cannot turn into the message, and shows the core's refusal as it came.
 
