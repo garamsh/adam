@@ -7,6 +7,8 @@ use std::path::PathBuf;
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
+use rustix::process::set_parent_process_death_signal;
 use rustix::process::{Pid, Signal, kill_process};
 use tokio::process::{Child, Command};
 use tokio::time::{Instant, timeout};
@@ -54,6 +56,8 @@ impl Process {
             .stdout(log.try_clone()?)
             .stderr(log)
             .process_group(0);
+        #[cfg(target_os = "linux")]
+        end_with_this_process(&mut command);
         self.child = Some(command.spawn()?);
         self.started = Instant::now();
         self.restart = None;
@@ -99,6 +103,19 @@ impl Process {
         if timeout(wait, child.wait()).await.is_err() {
             let _ = child.kill().await;
         }
+    }
+}
+
+/// Has the kernel send the program `SIGTERM` when the command line dies without ending it, so that
+/// the next `adam run` finds the body free. The kernel does so when the thread that started the
+/// program ends: the command line starts them on its only one.
+#[cfg(target_os = "linux")]
+#[expect(unsafe_code, reason = "a child is set up before it runs only this way")]
+fn end_with_this_process(command: &mut Command) {
+    // SAFETY: the closure makes one system call, which allocates nothing and takes no lock, so it
+    // may run between fork and exec.
+    unsafe {
+        command.pre_exec(|| Ok(set_parent_process_death_signal(Some(Signal::TERM))?));
     }
 }
 

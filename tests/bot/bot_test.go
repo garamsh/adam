@@ -2,7 +2,7 @@
 
 // Package bot_test runs one whole bot: the command line, the launcher, the core, the brain, commands
 // and files and one tool server's connection, each as the program that is built, with the spec of
-// one-bot.yaml here. Only the model and the tool server are fakes.
+// docs/example/one-bot.yaml. Only the model and the tool server are fakes.
 package bot_test
 
 import (
@@ -31,7 +31,7 @@ import (
 )
 
 const (
-	example = "one-bot.yaml"
+	example = "../../docs/example/one-bot.yaml"
 	key     = "made-up-model-key"
 	// name is the body's in the example, and work the folder it gives, below the home folder.
 	name = "demo"
@@ -90,14 +90,17 @@ func build(folder string) error {
 	if err := os.MkdirAll(libexec, 0o700); err != nil {
 		return err
 	}
-	if err := run("go", "build", "-o", filepath.Join(folder, "bin", "adam"), "./cmd/adam"); err != nil {
+	build := []string{"build", "--locked", "--bins"}
+	for _, crate := range []string{"adam-cli", "adam-core-linux", "adam-launcher", "adam-pod", "adam-brain-llm", "adam-sandbox", "adam-tools", "adam-host", "adam-conformance-link"} {
+		build = append(build, "-p", crate)
+	}
+	if err := run("cargo", build...); err != nil {
 		return err
 	}
-	if err := run("go", "build", "-o", libexec+"/", "./cmd/adam-launcher", "./cmd/adam-brain-llm", "./cmd/adam-sandbox", "./cmd/adam-tools"); err != nil {
-		return err
-	}
-	if err := run("cargo", "build", "--locked", "-p", "adam-core", "-p", "adam-conformance"); err != nil {
-		return err
+	for _, made := range []string{filepath.Join(folder, "bin"), libexec} {
+		if err := os.MkdirAll(made, 0o700); err != nil {
+			return err
+		}
 	}
 	target := os.Getenv("CARGO_TARGET_DIR")
 	if target == "" {
@@ -110,10 +113,18 @@ func build(folder string) error {
 	if sluice == "" {
 		return errors.New("ADAM_SLUICE is the path of a sluice; `make fetch-sluice` brings one to target/sluice/sluice")
 	}
+	built := func(program string) string { return filepath.Join(target, "debug", program) }
 	for from, to := range map[string]string{
-		filepath.Join(target, "debug", "adam-core"):        filepath.Join(libexec, "adam-core"),
-		filepath.Join(target, "debug", "adam-conformance"): filepath.Join(folder, "adam-conformance"),
-		sluice: filepath.Join(libexec, "sluice"),
+		built("adam"):                  filepath.Join(folder, "bin", "adam"),
+		built("adam-core-linux"):       filepath.Join(libexec, "adam-core"),
+		built("adam-launcher"):         filepath.Join(libexec, "adam-launcher"),
+		built("adam-wrapper"):          filepath.Join(libexec, "adam-wrapper"),
+		built("adam-brain-llm"):        filepath.Join(libexec, "adam-brain-llm"),
+		built("adam-sandbox"):          filepath.Join(libexec, "adam-sandbox"),
+		built("adam-tools"):            filepath.Join(libexec, "adam-tools"),
+		built("adam-host"):             filepath.Join(libexec, "adam-host"),
+		built("adam-conformance-link"): filepath.Join(folder, "adam-conformance-link"),
+		sluice:                         filepath.Join(libexec, "sluice"),
 	} {
 		content, err := os.ReadFile(from)
 		if err != nil {
@@ -163,7 +174,9 @@ func newBot(t *testing.T, change func(spec map[string]any)) *bot {
 	require.NoError(t, yaml.Unmarshal(text, &spec))
 	llm, web := plugin(t, spec, "llm"), plugin(t, spec, "web")
 	llm["box"] = map[string]any{"hosts": []any{at.model}, "private_hosts": []any{at.model}}
-	llm["settings"] = map[string]any{"base_url": "https://" + at.model}
+	settings, _ := llm["settings"].(map[string]any)
+	require.NotNil(t, settings, "the example gives the brain settings")
+	settings["base_url"] = "https://" + at.model
 	web["box"] = map[string]any{"hosts": []any{at.tools}, "private_hosts": []any{at.tools}}
 	web["settings"] = map[string]any{"url": "https://" + at.tools + "/mcp"}
 	if change != nil {
@@ -191,7 +204,7 @@ func plugin(t *testing.T, spec map[string]any, name string) map[string]any {
 // fakeModel starts the fake model and returns its `127.0.0.1:<port>`.
 func fakeModel(t *testing.T) string {
 	t.Helper()
-	command := exec.Command(filepath.Join(programs, "adam-conformance"), "fake", "model", "--model-key", key)
+	command := exec.Command(filepath.Join(programs, "adam-conformance-link"), "fake", "model", "--model-key", key)
 	command.Stderr = os.Stderr
 	output, err := command.StdoutPipe()
 	require.NoError(t, err)
@@ -254,7 +267,7 @@ func (b *bot) start() {
 			b.t.Error("adam run did not end on SIGTERM")
 		}
 		if b.t.Failed() {
-			b.t.Logf("adam run:\n%s\ncore:\n%s\nlauncher:\n%s", said, b.log("core"), b.log("launcher"))
+			b.t.Logf("adam run:\n%s%s", said, b.logs())
 		}
 	})
 	b.wait("the launcher listens", func() bool {
@@ -280,6 +293,20 @@ func (b *bot) log(part string) string {
 		return err.Error()
 	}
 	return string(text)
+}
+
+// logs returns every log of the body, each under its name.
+func (b *bot) logs() string {
+	entries, err := os.ReadDir(filepath.Join(b.folder(), "logs"))
+	if err != nil {
+		return "\n" + err.Error()
+	}
+	var all strings.Builder
+	for _, entry := range entries {
+		part := strings.TrimSuffix(entry.Name(), ".log")
+		fmt.Fprintf(&all, "\n%s:\n%s", part, b.log(part))
+	}
+	return all.String()
 }
 
 func (b *bot) wait(what string, done func() bool) {
