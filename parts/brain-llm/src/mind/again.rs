@@ -46,10 +46,10 @@ pub(super) fn after(intent: &Intent, news: &News) -> Option<Step> {
         Some(Step::Send(Box::new(Intent {
             action: action.to_owned(),
             args,
-            again: Some(Again {
+            again: Some(Box::new(Again {
                 step: step + 1,
                 write,
-            }),
+            })),
             ..intent.clone()
         })))
     };

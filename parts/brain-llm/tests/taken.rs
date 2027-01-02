@@ -296,7 +296,7 @@ fn the_limit_of_time_ends_a_silent_call_and_the_waits_between_tries() {
         let said = d.says();
         assert!(said[0].contains("limit of time"), "{retries}: {said:?}");
         assert_eq!(d.asks().len(), 1, "{retries}");
-        let gave_up = d.log.iter().any(|e| *e == Effect::GiveUp);
+        let gave_up = d.log.contains(&Effect::GiveUp);
         assert_eq!(gave_up, !retries);
     }
 }

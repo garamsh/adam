@@ -45,7 +45,7 @@ pub struct Intent {
     pub stopped: bool,
     /// It is done again, after an end that was uncertain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub again: Option<super::Again>,
+    pub again: Option<Box<super::Again>>,
 }
 
 /// A piece of a file to replace.
