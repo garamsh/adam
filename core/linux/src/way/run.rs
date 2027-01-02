@@ -470,7 +470,7 @@ impl Run {
     /// When the store breaks. The body stops then.
     pub fn run(mut self, mut seen: impl FnMut(Seen)) -> Result<(), StoreError> {
         let mut tick_at = Instant::now();
-        let mut was_put_off = false;
+        let mut told_us = now(self.started).us;
         let mut reclaim_at = Instant::now();
         loop {
             if let Some(broken) = self.broken.take() {
@@ -479,14 +479,16 @@ impl Run {
             self.tell_ways(&mut seen);
             self.answer_forgetting()?;
             if !self.ended && Instant::now() >= tick_at {
-                // After a stall, what has arrived may not have been read off the sockets yet: the time is told one
-                // tick later, so that a part that went on speaking is not taken for a silent one.
-                was_put_off = !was_put_off && tick_at.elapsed() >= STALL;
                 self.hear_what_waits();
-                if !was_put_off {
-                    self.core.tick(now(self.started));
-                    self.gather();
+                // One time for both: a stop after it is read is seen at the next tick.
+                let time = now(self.started);
+                let since_told = Duration::from_micros(time.us.saturating_sub(told_us));
+                if since_told >= TICK + STALL {
+                    self.core.did_not_run(micros(since_told - TICK), time);
                 }
+                self.core.tick(time);
+                told_us = time.us;
+                self.gather();
                 if self.store.is_full() && Instant::now() >= reclaim_at {
                     self.store.reclaim()?;
                     reclaim_at = Instant::now() + RECLAIM_EVERY;
@@ -1061,6 +1063,10 @@ fn now(started: Instant) -> Now {
             i64::try_from(since.as_nanos()).unwrap_or(i64::MAX)
         }),
     }
+}
+
+fn micros(time: Duration) -> u64 {
+    u64::try_from(time.as_micros()).unwrap_or(u64::MAX)
 }
 
 /// The kernel's random bytes. Without them no memory can be named, and the core does not go on.

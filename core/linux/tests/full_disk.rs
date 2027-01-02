@@ -196,6 +196,26 @@ fn events_that_wait_keep_no_record_out() {
         store.events(before, 16).unwrap(),
         Found::Expired { .. }
     ));
+
+    // An event that gets in while others wait does not hide that those are lost after it.
+    fill(&folder.join("filler"));
+    assert!(!store.write_with(&Record::Settled(id(4)), &events).unwrap());
+    let again = Record::Halted {
+        number: 2,
+        by: "host".to_owned(),
+        reason: String::new(),
+    };
+    store.write(&again).unwrap();
+    let before = store.last_event().unwrap();
+    assert!(!store.write_with(&Record::Settled(id(5)), &events).unwrap());
+    drop(store);
+    std::fs::remove_file(folder.join("filler")).unwrap();
+    let (mut store, _) = Store::open(&folder.join("body"), room()).unwrap();
+    store.happened(&events[..1]).unwrap();
+    assert!(matches!(
+        store.events(before, 16).unwrap(),
+        Found::Expired { .. }
+    ));
 }
 
 fn on_a_filesystem_of(size: &str, test: &str) {

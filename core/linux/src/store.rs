@@ -10,7 +10,6 @@ mod memory;
 mod reserve;
 mod stop;
 
-use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -269,11 +268,11 @@ pub struct Store {
     folder: PathBuf,
     for_ends: Reserve,
     for_stops: Reserve,
-    /// The calls that forget and are not on the disk yet, by the origin of what they forget.
     /// The number that was left to no event, while events wait to be written.
     owed: Option<i64>,
     /// Some of those were let go of.
     lost: bool,
+    /// The calls that forget and are not on the disk yet, by the origin of what they forget.
     expected: BTreeMap<u64, Forgetting>,
     /// The last event that was read in deleting what a conversation left, by the key of the call.
     emptied: BTreeMap<String, i64>,
@@ -371,7 +370,6 @@ impl Store {
     /// The same for letting go of one whose end says it. Neither is there then.
     pub fn write_with(&mut self, record: &Record, happened: &[Event]) -> Result<bool, StoreError> {
         let may = may_use(record);
-        let (owed, lost) = (self.owed, self.lost);
         match may {
             May::Nothing => self.take_room()?,
             // What is set aside for stops is never an end's: without it an end waits.
@@ -384,15 +382,12 @@ impl Store {
             forget::taken_out(tx, &expected, record)
         };
         if !happened.is_empty() {
-            let both = self.attempt(stop::RECORD_AND_EVENTS, &|tx| {
-                settle(tx, owed, lost)?;
+            let all = |tx: &Transaction<'_>| {
                 events::happened(tx, happened)?;
                 change(tx)
-            });
+            };
+            let both = self.attempt(stop::RECORD_AND_EVENTS, Events::Written, &all);
             if !matches!(both, Err(StoreError::Full)) {
-                if both.is_ok() {
-                    (self.owed, self.lost) = (None, false);
-                }
                 return both.map(|()| true);
             }
             if let Record::Opened(opened) = record {
@@ -413,27 +408,20 @@ impl Store {
             }
         }
         // The events stay with who writes. Should they be lost with it, a reader sees that it does not have all.
-        let is_new_gap = !happened.is_empty() && owed.is_none();
-        let gap = Cell::new(None);
-        let alone = |tx: &Transaction<'_>| {
-            change(tx)?;
-            if is_new_gap {
-                gap.set(Some(events::leave_gap(tx)?));
-            }
-            Ok(())
+        let events = if happened.is_empty() {
+            Events::AsBefore
+        } else {
+            Events::Waiting
         };
-        let mut done = self.attempt(stop::RECORD, &alone);
+        let mut done = self.attempt(stop::RECORD, events, &change);
         if may != May::Nothing
             && matches!(done, Err(StoreError::Full))
             && self.for_ends.release()?
         {
-            done = self.attempt(stop::RECORD, &alone);
+            done = self.attempt(stop::RECORD, events, &change);
         }
         if may == May::All && matches!(done, Err(StoreError::Full)) && self.for_stops.release()? {
-            done = self.attempt(stop::RECORD, &alone);
-        }
-        if done.is_ok() && is_new_gap {
-            self.owed = gap.get();
+            done = self.attempt(stop::RECORD, events, &change);
         }
         done.map(|()| happened.is_empty())
     }
@@ -445,13 +433,9 @@ impl Store {
     /// [`StoreError::Full`] when there is no room for them.
     pub fn happened(&mut self, happened: &[Event]) -> Result<(), StoreError> {
         self.take_room()?;
-        let (owed, lost) = (self.owed, self.lost);
-        self.attempt(stop::EVENTS, &|tx| {
-            settle(tx, owed, lost)?;
+        self.attempt(stop::EVENTS, Events::Written, &|tx| {
             events::happened(tx, happened)
-        })?;
-        (self.owed, self.lost) = (None, false);
-        Ok(())
+        })
     }
 
     /// Events that were to be written are let go of: a reader is to see that it does not have all.
@@ -516,7 +500,7 @@ impl Store {
     /// [`StoreError::Full`] when there is no room for it. The one before stays then.
     pub fn set_spec(&mut self, revision: u64, bytes: &[u8], keep: Keep) -> Result<(), StoreError> {
         self.take_room()?;
-        self.attempt(stop::SPEC, &|tx| {
+        self.attempt(stop::SPEC, Events::AsBefore, &|tx| {
             tx.execute(
                 "INSERT OR REPLACE INTO spec VALUES (0, ?1, ?2, ?3, ?4)",
                 (
@@ -532,8 +516,13 @@ impl Store {
 
     /// One try at writing. SQLite calls a full quota a failed read or write, so the disk is asked before it is
     /// settled what room may be given up.
-    fn attempt(&mut self, at: stop::Write, change: &Change<'_>) -> Result<(), StoreError> {
-        match self.commit(at, change) {
+    fn attempt(
+        &mut self,
+        at: stop::Write,
+        events: Events,
+        change: &Change<'_>,
+    ) -> Result<(), StoreError> {
+        match self.commit(at, events, change) {
             Err(StoreError::Broken(_)) if reserve::no_room(&self.folder) => Err(StoreError::Full),
             done => done,
         }
@@ -545,16 +534,45 @@ impl Store {
         Ok(self.for_ends.take()?)
     }
 
-    fn commit(&mut self, at: stop::Write, change: &Change<'_>) -> Result<(), StoreError> {
+    fn commit(
+        &mut self,
+        at: stop::Write,
+        events: Events,
+        change: &Change<'_>,
+    ) -> Result<(), StoreError> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if events == Events::Written {
+            settle(&tx, self.owed, self.lost)?;
+        }
         change(&tx)?;
+        let owed = match (events, self.owed) {
+            (Events::Written, _) | (Events::AsBefore, None) => None,
+            (Events::Waiting, owed) | (Events::AsBefore, owed) => {
+                Some(events::leave_last(&tx, owed)?)
+            }
+        };
         stop::at(at.before);
         tx.commit()?;
         stop::at(at.after);
+        self.owed = owed;
+        if events == Events::Written {
+            self.lost = false;
+        }
         Ok(())
     }
+}
+
+/// What one write does with the events of what happened to actions.
+#[derive(Clone, Copy, PartialEq)]
+enum Events {
+    /// It writes all that wait.
+    Written,
+    /// Its own wait, from now on if none did.
+    Waiting,
+    /// It has none of its own.
+    AsBefore,
 }
 
 /// What is done with a gap left for events, in the write that brings them.

@@ -418,6 +418,16 @@ impl Core {
         self.user_gone(link);
     }
 
+    /// Counts `us` in which the core did not run as no link's silence: what a link said meanwhile may not have
+    /// been read yet, and it had nobody to say it to.
+    pub fn did_not_run(&mut self, us: u64, now: Now) {
+        for link in self.links.values_mut() {
+            if let Some(session) = &mut link.up {
+                session.heard_us = session.heard_us.saturating_add(us).min(now.us);
+            }
+        }
+    }
+
     pub(crate) fn tick_links(&mut self) {
         let now = self.now;
         let mut lost = Vec::new();

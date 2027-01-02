@@ -495,6 +495,15 @@ pub(super) fn leave_gap(tx: &Connection) -> Result<i64, StoreError> {
     given(tx)
 }
 
+/// Sees to it that the last number that was given is left to no event: `gap` where that is still the last one,
+/// else a new one. So an event that gets in while others wait does not hide that those may be lost after it.
+pub(super) fn leave_last(tx: &Connection, gap: Option<i64>) -> Result<i64, StoreError> {
+    match gap {
+        Some(gap) if gap == given(tx)? => Ok(gap),
+        _ => leave_gap(tx),
+    }
+}
+
 /// Takes a gap back, where no event came after it.
 pub(super) fn give_back(tx: &Connection, gap: i64) -> Result<(), StoreError> {
     tx.execute(
