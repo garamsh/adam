@@ -9,7 +9,7 @@
 mod package;
 
 use std::fs::File;
-use std::io::{Read as _, Write as _};
+use std::io::{self, Read as _, Write as _};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::Command;
@@ -18,8 +18,8 @@ use std::time::Duration;
 
 use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
 use adam_contract::body::v1beta1::{
-    ConfigureRequest, Host, Plugin, ReadEventsRequest, Said, SayRequest, Spec, event::Data,
-    read_events_response::Message as Read,
+    ConfigureRequest, GetStatusRequest, Host, Plugin, ReadEventsRequest, Said, SayRequest, Spec,
+    event::Data, read_events_response::Message as Read,
 };
 use adam_contract::text::v1beta1::{Heard, Say};
 use adam_core_decide::{ActionId, Joined, Part};
@@ -474,7 +474,7 @@ async fn a_part_that_the_spec_drops_is_told_as_gone() {
     let Saying {
         core,
         mut client,
-        host: _host,
+        mut host,
         brain: _brain,
         act: _,
         _urgent,
@@ -516,6 +516,51 @@ async fn a_part_that_the_spec_drops_is_told_as_gone() {
     };
     let waited = tokio::time::timeout(Duration::from_secs(5), told).await;
     waited.unwrap_or_else(|_| panic!("gone: {is_gone}, ended: {is_ended}"));
+    // Its end, and not a wait that ran out.
+    io::copy(&mut host, &mut io::sink()).expect("the way to what was dropped is open");
+    core.end().await;
+}
+
+#[tokio::test]
+async fn a_brain_that_the_spec_drops_is_not_waited_for() {
+    let folder = tempfile::tempdir().unwrap();
+    let Saying {
+        core,
+        mut client,
+        mut host,
+        brain: _brain,
+        act,
+        _urgent,
+    } = saying(folder.path()).await;
+    let desk = Plugin {
+        name: "desk".to_owned(),
+        ..Plugin::default()
+    };
+    let spec = Spec {
+        name: "demo".to_owned(),
+        plugins: vec![desk],
+        ..Spec::default()
+    };
+    let configure = ConfigureRequest {
+        spec: spec.encode_to_vec().into(),
+        replaces: 1,
+    };
+    client.configure(configure).await.unwrap();
+
+    // What it left running is stopped, and done with.
+    hear(&mut host, |word| matches!(word, W::Stop(_)).then_some(()));
+    is_done(&mut host, &act);
+    let idle = async {
+        loop {
+            let status = client.get_status(GetStatusRequest::default()).await;
+            if status.unwrap().into_inner().status.unwrap().idle {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let waited = tokio::time::timeout(Duration::from_secs(5), idle).await;
+    waited.expect("the body waits for a brain that is no part of it");
     core.end().await;
 }
 
@@ -541,21 +586,24 @@ async fn a_core_that_ended_right_after_a_spec_takes_out_what_it_drops() {
         types: Vec::new(),
     };
     let mut events = client.read_events(request).await.unwrap().into_inner();
+    let (mut gone, mut why) = (None, None);
     let told = async {
-        loop {
+        while gone.is_none() || why.is_none() {
             let next = events.message().await.unwrap().unwrap().message.unwrap();
             let Read::Event(event) = next else {
                 panic!("{next:?}");
             };
-            if let Some(Data::Unit(unit)) = event.data
-                && !unit.registered
-            {
-                return unit.unit;
+            match event.data {
+                Some(Data::Unit(unit)) if !unit.registered => gone = Some(unit.unit),
+                Some(Data::ActionEnded(ended)) => why = ended.end.map(|end| end.message),
+                _ => {}
             }
         }
     };
     let waited = tokio::time::timeout(Duration::from_secs(5), told).await;
-    assert_eq!(waited.unwrap(), "desk");
+    waited.unwrap_or_else(|_| panic!("no end of both"));
+    assert_eq!(gone.as_deref(), Some("desk"));
+    assert_eq!(why.as_deref(), Some("the device was taken out"));
     core.end().await;
 }
 
