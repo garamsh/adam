@@ -7,7 +7,7 @@ use std::io::{BufRead as _, BufReader};
 use std::process::{Command, Stdio};
 
 use adam_core_decide::{ActionId, Core, Now, Opened, Record, Settings};
-use adam_core_linux::store::{Room, Store, StoreError};
+use adam_core_linux::store::{Found, Keep, Room, Store, StoreError};
 
 const FOLDER: &str = "ADAM_CORE_LINUX_TEST_STORE";
 
@@ -214,4 +214,30 @@ fn a_kill_while_it_writes_loses_nothing_that_was_written() {
         assert!(numbers.len() as u64 >= known, "round {round}: {numbers:?}");
         assert!(numbers.iter().copied().eq(0..numbers.len() as u64));
     }
+}
+
+#[test]
+fn only_the_oldest_events_are_let_go_of() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(folder.path(), room()).unwrap();
+    // Room for a few events and no more.
+    let keep = Keep {
+        max_bytes: 100,
+        max_age_ms: 0,
+    };
+    store.set_spec(1, b"a spec", keep).unwrap();
+    for number in 1..=20 {
+        store.write(&Record::Halted(number)).unwrap();
+        store.write(&Record::Resumed(number)).unwrap();
+    }
+    assert_eq!(store.last_event().unwrap(), 41);
+    let Found::Expired { after } = store.events(1, 16).unwrap() else {
+        panic!("an old cursor is not told");
+    };
+    let Found::Kept(kept) = store.events(after, 16).unwrap() else {
+        panic!("cannot go on");
+    };
+    let ids: Vec<u64> = kept.iter().map(|event| event.id).collect();
+    assert!(ids.len() < 16);
+    assert_eq!(ids, (after + 1..=41).collect::<Vec<_>>());
 }

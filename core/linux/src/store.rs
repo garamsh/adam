@@ -4,6 +4,7 @@
 //! Room is set aside on the disk in two files, which the store gives up when the disk is full: one that the end of
 //! an action may use, and one that only a halt and a stop may use. Until both are back, nothing new is taken.
 
+mod events;
 mod reserve;
 
 use std::path::{Path, PathBuf};
@@ -12,6 +13,7 @@ use adam_core_decide::{ActionId, Opened, Record};
 use adam_link::Message as _;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior};
 
+pub use events::{Found, Keep};
 use reserve::Reserve;
 
 /// The layout of the tables. A store of another is not opened.
@@ -23,7 +25,19 @@ const SCHEMA: &str = "
 CREATE TABLE body (halted INTEGER NOT NULL, resumed INTEGER NOT NULL);
 INSERT INTO body VALUES (0, 0);
 -- No row until the body is configured.
-CREATE TABLE spec (one INTEGER PRIMARY KEY CHECK (one = 0), revision INTEGER NOT NULL, bytes BLOB NOT NULL);
+CREATE TABLE spec (
+    one INTEGER PRIMARY KEY CHECK (one = 0),
+    revision INTEGER NOT NULL,
+    bytes BLOB NOT NULL,
+    -- How long events are kept, as the spec says it.
+    max_bytes INTEGER NOT NULL,
+    max_age_ms INTEGER NOT NULL
+);
+-- What happened, written with what made it happen. A number is never given twice.
+CREATE TABLE event (id INTEGER PRIMARY KEY AUTOINCREMENT, ns INTEGER NOT NULL, data BLOB NOT NULL);
+-- The bytes of all that are kept.
+CREATE TABLE kept (bytes INTEGER NOT NULL);
+INSERT INTO kept VALUES (0);
 CREATE TABLE unit (name TEXT PRIMARY KEY, mark INTEGER NOT NULL);
 CREATE TABLE device (
     unit TEXT NOT NULL,
@@ -213,19 +227,42 @@ impl Store {
         Ok(found)
     }
 
+    /// At most `most` of the events after `after`, in their order. 0: from the oldest one kept.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    pub fn events(&self, after: u64, most: u32) -> Result<Found, StoreError> {
+        events::after(&self.db, after, most)
+    }
+
+    /// The number of the newest event. 0: there was none.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    pub fn last_event(&self) -> Result<u64, StoreError> {
+        events::last(&self.db)
+    }
+
     /// Puts a spec in the place of the one in force.
     ///
     /// # Errors
     ///
     /// [`StoreError::Full`] when there is no room for it. The one before stays then.
-    pub fn set_spec(&mut self, revision: u64, bytes: &[u8]) -> Result<(), StoreError> {
+    pub fn set_spec(&mut self, revision: u64, bytes: &[u8], keep: Keep) -> Result<(), StoreError> {
         self.take_room()?;
         self.attempt(&|tx| {
             tx.execute(
-                "INSERT OR REPLACE INTO spec VALUES (0, ?1, ?2)",
-                (revision.cast_signed(), bytes),
+                "INSERT OR REPLACE INTO spec VALUES (0, ?1, ?2, ?3, ?4)",
+                (
+                    revision.cast_signed(),
+                    bytes,
+                    keep.max_bytes.cast_signed(),
+                    keep.max_age_ms.cast_signed(),
+                ),
             )?;
-            Ok(())
+            events::spec(tx, revision)
         })
     }
 
@@ -259,6 +296,8 @@ type Change<'a> = dyn Fn(&Transaction<'_>) -> Result<(), StoreError> + 'a;
 /// Changes the state as the record says. A record that the core gives again after a full disk can be older than
 /// one that is written, so no number goes back.
 fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
+    // Before the tables change: an event says what is new.
+    events::record(tx, record)?;
     match record {
         Record::Unit {
             unit,

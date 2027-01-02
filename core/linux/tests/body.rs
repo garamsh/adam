@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
 use adam_contract::body::v1beta1::{
-    ConfigureRequest, GetStatusRequest, HaltRequest, Plugin, ResumeRequest, SayRequest, Spec,
-    Status,
+    ConfigureRequest, GetStatusRequest, HaltRequest, Plugin, ReadEventsRequest, ResumeRequest,
+    SayRequest, Spec, Status, event::Data, read_events_response::Message as Read,
 };
 use adam_core_linux::body::spec::Part;
 use adam_core_linux::body::{self, serve};
@@ -202,4 +202,66 @@ async fn a_spec_takes_parts_in_and_out_and_outlives_the_core() {
     assert_eq!(said.recv().await.unwrap(), "start arm");
     core.end().await;
     keeping.await.unwrap();
+}
+
+async fn read(
+    client: &mut BodyServiceClient<Channel>,
+    after: u64,
+    types: &[&str],
+) -> tonic::Streaming<adam_contract::body::v1beta1::ReadEventsResponse> {
+    let request = ReadEventsRequest {
+        after,
+        types: types.iter().map(|one| (*one).to_owned()).collect(),
+    };
+    client.read_events(request).await.unwrap().into_inner()
+}
+
+/// The next event: its number and what it says.
+async fn next(
+    events: &mut tonic::Streaming<adam_contract::body::v1beta1::ReadEventsResponse>,
+) -> (u64, Data) {
+    let next = tokio::time::timeout(Duration::from_secs(20), events.message());
+    match next.await.unwrap().unwrap().unwrap().message.unwrap() {
+        Read::Event(event) => (event.id, event.data.unwrap()),
+        Read::Expired(expired) => panic!("expired, goes on after {}", expired.after),
+    }
+}
+
+#[tokio::test]
+async fn events_are_read_from_a_cursor_that_goes_on_after_a_restart() {
+    let folder = tempfile::tempdir().unwrap();
+    let (core, mut client) = Core::start(folder.path()).await;
+    let mut events = read(&mut client, 0, &[]).await;
+    client
+        .configure(spec(&[("llm", "model")], 0))
+        .await
+        .unwrap();
+    let halt = HaltRequest {
+        reason: "stop".to_owned(),
+    };
+    let number = client.halt(halt).await.unwrap().into_inner().number;
+    let (first, data) = next(&mut events).await;
+    assert!(matches!(data, Data::Spec(spec) if spec.revision == 1));
+    let (second, data) = next(&mut events).await;
+    assert!(matches!(data, Data::Halt(halt) if halt.halted && halt.number == number));
+    assert_eq!((first, second), (1, 2));
+    assert_eq!(status(&mut client).await.last_event, 2);
+    drop(events);
+    core.end().await;
+
+    let (core, mut client) = Core::start(folder.path()).await;
+    let mut halts = read(&mut client, 0, &["halt"]).await;
+    assert_eq!(next(&mut halts).await.0, 2);
+    client.resume(ResumeRequest { number }).await.unwrap();
+    let (id, data) = next(&mut halts).await;
+    assert!(matches!(data, Data::Halt(halt) if !halt.halted && halt.number == number));
+    assert_eq!(id, 3);
+
+    let mut ahead = read(&mut client, 100, &[]).await;
+    match ahead.message().await.unwrap().unwrap().message.unwrap() {
+        Read::Expired(expired) => assert_eq!(expired.after, 3),
+        Read::Event(event) => panic!("event {}", event.id),
+    }
+    drop((halts, ahead));
+    core.end().await;
 }

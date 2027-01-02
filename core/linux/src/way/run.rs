@@ -15,7 +15,7 @@ use tokio::sync::{oneshot, watch};
 
 use super::queue::{Configure, Inbox, Input, Local, Outbox, Refused};
 use super::socket::{self, PartSockets};
-use crate::store::{Room, Store, StoreError};
+use crate::store::{Found, Keep, Room, Store, StoreError};
 
 /// How often the deciding part is told the time.
 const TICK: Duration = Duration::from_millis(20);
@@ -24,6 +24,8 @@ const MOST_WORD: u32 = 1 << 20;
 const MOST_EVENT: u32 = 8 << 20;
 /// Most urgent things that are heard between two writes.
 const HEARD_BETWEEN_WRITES: usize = 16;
+/// Most events that are read for one who asks.
+const EVENTS_AT_ONCE: u32 = 16;
 /// With this much left to do, no more words are heard until the disk has caught up: they wait where they are,
 /// which holds back who sends them. What who runs the core wants is still done.
 const MOST_TODO: usize = 1024;
@@ -64,6 +66,7 @@ pub struct Remote {
     inbox: Arc<Inbox>,
     links: Arc<AtomicU32>,
     configured: watch::Receiver<Option<Configured>>,
+    last_event: watch::Receiver<u64>,
 }
 
 impl Remote {
@@ -135,15 +138,30 @@ impl Remote {
         spec: Vec<u8>,
         replaces: u64,
         kinds: Vec<adam_link::Kind>,
+        keep: Keep,
     ) -> oneshot::Receiver<Result<u64, Refused>> {
         let (answer, is_answered) = oneshot::channel();
         let configure = Configure {
             spec,
             replaces,
             kinds,
+            keep,
             answer,
         };
         self.inbox.put(false, Input::Configure(configure));
+        is_answered
+    }
+
+    /// The number of the newest event, and each that follows.
+    #[must_use]
+    pub fn last_event(&self) -> watch::Receiver<u64> {
+        self.last_event.clone()
+    }
+
+    /// The events after `after`, a few at a time. No answer: the loop ends.
+    pub fn events(&self, after: u64) -> oneshot::Receiver<Found> {
+        let (answer, is_answered) = oneshot::channel();
+        self.inbox.put(false, Input::Events { after, answer });
         is_answered
     }
 
@@ -168,6 +186,7 @@ pub struct Run {
     id: u64,
     ended: bool,
     configured: watch::Sender<Option<Configured>>,
+    last_event: watch::Sender<u64>,
     /// The kinds that the deciding part was opened with.
     kinds: Vec<adam_link::Kind>,
     /// The store broke outside a record's write.
@@ -203,6 +222,7 @@ impl Run {
             spec: spec.into(),
         });
         let (configured, is_configured) = watch::channel(stored);
+        let (last_event, is_last_event) = watch::channel(store.last_event()?);
         let started = Instant::now();
         let id = random_bits();
         let settings = Settings {
@@ -216,6 +236,7 @@ impl Run {
             inbox: Arc::new(Inbox::default()),
             links: Arc::new(AtomicU32::new(1)),
             configured: is_configured,
+            last_event: is_last_event,
         };
         Ok(Self {
             core,
@@ -228,6 +249,7 @@ impl Run {
             id,
             ended: false,
             configured,
+            last_event,
             kinds: versions,
             broken: None,
         })
@@ -319,6 +341,11 @@ impl Run {
             }
             Input::Closed { link } => self.close(link),
             Input::Configure(configure) => self.configure(configure),
+            Input::Events { after, answer } => match self.store.events(after, EVENTS_AT_ONCE) {
+                // Who asked may have gone.
+                Ok(found) => drop(answer.send(found)),
+                Err(broken) => self.broken = Some(broken),
+            },
             Input::Call(what) => what(&mut self.core),
             Input::Write(what, done) => match what(&mut self.core) {
                 Some(ticket) => {
@@ -344,8 +371,11 @@ impl Run {
             Err(Refused::Kinds)
         } else {
             let next = revision + 1;
-            match self.store.set_spec(next, &asked.spec) {
+            match self.store.set_spec(next, &asked.spec, asked.keep) {
                 Ok(()) => {
+                    if let Err(broken) = self.tell_events() {
+                        self.broken = Some(broken);
+                    }
                     self.configured.send_replace(Some(Configured {
                         revision: next,
                         spec: asked.spec.into(),
@@ -361,6 +391,14 @@ impl Run {
         };
         // Who asked may have gone.
         let _ = asked.answer.send(done);
+    }
+
+    /// Wakes who waits for an event, when there is one more.
+    fn tell_events(&self) -> Result<(), StoreError> {
+        let last = self.store.last_event()?;
+        self.last_event
+            .send_if_modified(|told| std::mem::replace(told, last) != last);
+        Ok(())
     }
 
     fn close(&mut self, link: LinkId) {
@@ -406,6 +444,7 @@ impl Run {
                 Out::Write { ticket, record } => {
                     match self.store.write(&record) {
                         Ok(()) => {
+                            self.tell_events()?;
                             self.core.written(ticket);
                             if let Some(done) = self.waiting.remove(&ticket) {
                                 // Who asked may have gone.

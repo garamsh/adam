@@ -8,23 +8,29 @@ use std::sync::Arc;
 use adam_contract::body::v1beta1::body_service_server::{BodyService, BodyServiceServer};
 use adam_contract::body::v1beta1::{
     AttachHaltsRequest, AttachHaltsResponse, AttachRequest, AttachResponse, CancelRequest,
-    CancelResponse, ConfigureRequest, ConfigureResponse, ForgetRequest, ForgetResponse,
+    CancelResponse, ConfigureRequest, ConfigureResponse, Expired, ForgetRequest, ForgetResponse,
     GetInfoRequest, GetInfoResponse, GetStatusRequest, GetStatusResponse, HaltRequest,
     HaltResponse, HaltState, ReadEventsRequest, ReadEventsResponse, ResumeRequest, ResumeResponse,
-    SayRequest, SayResponse, Status as BodyStatus,
+    SayRequest, SayResponse, Status as BodyStatus, read_events_response::Message,
 };
 use adam_core_decide::Kind;
-use tokio::sync::{Semaphore, SemaphorePermit, oneshot};
+use tokio::sync::{Semaphore, SemaphorePermit, mpsc, oneshot};
 use tokio_stream::Stream;
+use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::Server;
 use tonic::{Request, Response, Status, Streaming};
 
 use super::listen::{self, Busy};
 use super::spec;
+use crate::store::{Found, Keep};
 use crate::way::{Refused, Remote};
 
 /// Most calls that wait for the core at once. A halt is none of them.
 const CALLS: usize = 64;
+/// Most streams of events at once.
+const STREAMS: usize = 8;
+/// Most events that wait to be sent on one stream.
+const WAITING_EVENTS: usize = 16;
 /// The largest request: a spec of 8 MiB, and what is around it.
 const MOST_REQUEST: usize = (8 << 20) + 64;
 /// Most bytes of what is said to be wrong with a spec.
@@ -50,6 +56,7 @@ pub async fn serve(socket: &Path, remote: Remote, run: u64) -> io::Result<()> {
         remote,
         run_id: format!("{run:016x}"),
         calls: Arc::new(Semaphore::new(CALLS)),
+        streams: Arc::new(Semaphore::new(STREAMS)),
     };
     Server::builder()
         .add_service(BodyServiceServer::new(service).max_decoding_message_size(MOST_REQUEST))
@@ -62,6 +69,7 @@ struct Service {
     remote: Remote,
     run_id: String,
     calls: Arc<Semaphore>,
+    streams: Arc<Semaphore>,
 }
 
 impl Service {
@@ -71,20 +79,96 @@ impl Service {
             .map_err(|_| Status::unavailable("too many calls wait for the core"))
     }
 
-    /// Whether the body is halted, and what of it may still do something.
-    async fn state(&self) -> Result<(HaltState, bool), Status> {
-        let (answer, is_answered) = oneshot::channel();
-        self.remote.call(false, move |core| {
-            let halted = core.halted();
-            let state = HaltState {
-                halted: halted.is_some(),
-                number: halted.unwrap_or(0),
-                ..HaltState::default()
+    async fn status(&self) -> Result<BodyStatus, Status> {
+        status(&self.remote, &self.run_id).await
+    }
+}
+
+/// Whether the body is halted, and whether nothing of it may still do something.
+async fn state(remote: &Remote) -> Result<(HaltState, bool), Status> {
+    let (answer, is_answered) = oneshot::channel();
+    remote.call(false, move |core| {
+        let halted = core.halted();
+        let state = HaltState {
+            halted: halted.is_some(),
+            number: halted.unwrap_or(0),
+            ..HaltState::default()
+        };
+        // Who asked may have gone.
+        let _ = answer.send((state, core.open().next().is_none()));
+    });
+    is_answered.await.map_err(|_| ended())
+}
+
+async fn status(remote: &Remote, run_id: &str) -> Result<BodyStatus, Status> {
+    let (halt, idle) = state(remote).await?;
+    Ok(BodyStatus {
+        run_id: run_id.to_owned(),
+        revision: remote
+            .configured()
+            .borrow()
+            .as_ref()
+            .map_or(0, |in_force| in_force.revision),
+        halt: Some(halt),
+        idle,
+        last_event: *remote.last_event().borrow(),
+        ..BodyStatus::default()
+    })
+}
+
+/// Sends the events after `after` to `stream` until the host is gone or the core is.
+async fn follow(
+    remote: Remote,
+    run_id: String,
+    mut after: u64,
+    types: Vec<String>,
+    stream: mpsc::Sender<Result<ReadEventsResponse, Status>>,
+) {
+    let mut last = remote.last_event();
+    loop {
+        last.borrow_and_update();
+        let Ok(found) = remote.events(after).await else {
+            return;
+        };
+        let messages = match found {
+            Found::Kept(events) if events.is_empty() => {
+                tokio::select! {
+                    changed = last.changed() => {
+                        if changed.is_err() {
+                            return;
+                        }
+                    }
+                    () = stream.closed() => return,
+                }
+                continue;
+            }
+            Found::Kept(events) => {
+                after = events.last().map_or(after, |event| event.id);
+                events
+                    .into_iter()
+                    .filter(|event| types.is_empty() || types.contains(&event.r#type))
+                    .map(Message::Event)
+                    .collect()
+            }
+            Found::Expired { after: next } => {
+                after = next;
+                let Ok(status) = status(&remote, &run_id).await else {
+                    return;
+                };
+                vec![Message::Expired(Expired {
+                    status: Some(status),
+                    after,
+                })]
+            }
+        };
+        for message in messages {
+            let response = ReadEventsResponse {
+                message: Some(message),
             };
-            // Who asked may have gone.
-            let _ = answer.send((state, core.open().next().is_none()));
-        });
-        is_answered.await.map_err(|_| ended())
+            if stream.send(Ok(response)).await.is_err() {
+                return;
+            }
+        }
     }
 }
 
@@ -152,7 +236,7 @@ impl BodyService for Service {
         // A number that is not the last halt changes nothing, and the answer says how it is.
         let written = self.remote.write(false, move |core| core.resume(number));
         written.await.map_err(|_| ended())?;
-        let (halt, _) = self.state().await?;
+        let (halt, _) = state(&self.remote).await?;
         Ok(Response::new(ResumeResponse { halt: Some(halt) }))
     }
 
@@ -162,19 +246,7 @@ impl BodyService for Service {
     ) -> Result<Response<GetStatusResponse>, Status> {
         let _busy = Busy::of(&request);
         let _place = self.place()?;
-        let (halt, idle) = self.state().await?;
-        let status = BodyStatus {
-            run_id: self.run_id.clone(),
-            revision: self
-                .remote
-                .configured()
-                .borrow()
-                .as_ref()
-                .map_or(0, |in_force| in_force.revision),
-            halt: Some(halt),
-            idle,
-            ..BodyStatus::default()
-        };
+        let status = self.status().await?;
         Ok(Response::new(GetStatusResponse {
             status: Some(status),
         }))
@@ -189,7 +261,11 @@ impl BodyService for Service {
         let ConfigureRequest { spec, replaces } = request.into_inner();
         let body = spec::read(&spec).map_err(|wrong| Status::invalid_argument(cut(wrong)))?;
         let kinds = body.kinds.iter().map(Kind::version).collect();
-        let done = self.remote.configure(spec.into(), replaces, kinds);
+        let keep = Keep {
+            max_bytes: body.events.max_bytes,
+            max_age_ms: body.events.max_age_ms,
+        };
+        let done = self.remote.configure(spec.into(), replaces, kinds, keep);
         let revision = done.await.map_err(|_| ended())?.map_err(refused)?;
         Ok(Response::new(ConfigureResponse { revision }))
     }
@@ -211,9 +287,26 @@ impl BodyService for Service {
 
     async fn read_events(
         &self,
-        _: Request<ReadEventsRequest>,
+        request: Request<ReadEventsRequest>,
     ) -> Result<Response<Self::ReadEventsStream>, Status> {
-        Err(not_yet())
+        let busy = Busy::of(&request);
+        let place = Arc::clone(&self.streams)
+            .try_acquire_owned()
+            .map_err(|_| Status::unavailable("too many streams of events"))?;
+        let ReadEventsRequest { after, types } = request.into_inner();
+        let (stream, messages) = mpsc::channel(WAITING_EVENTS);
+        let following = follow(
+            self.remote.clone(),
+            self.run_id.clone(),
+            after,
+            types,
+            stream,
+        );
+        tokio::spawn(async move {
+            following.await;
+            drop((place, busy));
+        });
+        Ok(Response::new(Box::pin(ReceiverStream::new(messages))))
     }
 
     type AttachStream =

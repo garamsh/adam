@@ -11,6 +11,8 @@ use adam_link::word::Word as W;
 use adam_link::{Message as _, Word};
 use tokio::sync::oneshot;
 
+use crate::store::{Found, Keep};
+
 /// Most words of one way that wait for the core. Who has more waits until the core has taken one.
 const MOST_WAITING_IN: usize = 64;
 /// Most words that wait for a part and may not be dropped. A part that lets more gather does not read.
@@ -43,6 +45,7 @@ pub(super) struct Configure {
     pub(super) replaces: u64,
     /// The kinds that it brings.
     pub(super) kinds: Vec<adam_link::Kind>,
+    pub(super) keep: Keep,
     pub(super) answer: oneshot::Sender<Result<u64, Refused>>,
 }
 
@@ -99,6 +102,11 @@ pub(super) enum Input {
         link: LinkId,
     },
     Configure(Configure),
+    /// The events after a number are asked for.
+    Events {
+        after: u64,
+        answer: oneshot::Sender<Found>,
+    },
     Call(Box<dyn FnOnce(&mut Core) + Send>),
     Write(Writes, oneshot::Sender<bool>),
     End,
