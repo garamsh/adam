@@ -206,6 +206,7 @@ dependencies = [
 name = "adam-sdk"
 version = "0.0.0"
 dependencies = [
+ "adam-conformance-link",
  "adam-contract",
  "adam-kinds",
  "adam-link",
