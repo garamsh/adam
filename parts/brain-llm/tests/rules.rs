@@ -971,6 +971,14 @@ fn a_part_that_never_comes_is_named_to_the_model_after_the_wait() {
 }
 
 #[test]
+fn a_core_that_names_no_part_is_not_waited_for() {
+    let mut d = Driver::awaiting(&[]);
+    d.words(1, "go");
+    assert_eq!(d.asks().len(), 1);
+    assert!(!d.asks()[0].system.contains("Not attached"));
+}
+
+#[test]
 fn a_computer_that_comes_during_a_task_is_in_the_next_request() {
     let mut d = Driver::awaiting(&[]);
     d.words(1, "go");

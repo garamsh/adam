@@ -178,6 +178,16 @@ mod tests {
     }
 
     #[test]
+    fn the_wait_for_the_parts_is_handed_on_where_it_is_said() {
+        let said = part(map([("parts_wait_ms", Value::Number(3000.0))]));
+        let given = given(said).unwrap();
+        assert_eq!(
+            given.settings.get("parts_wait_ms"),
+            Some(&Value::Number(3000.0))
+        );
+    }
+
+    #[test]
     fn the_settings_say_the_instructions_the_models_and_the_limits() {
         let model = map([
             ("provider", Value::Text("anthropic".to_owned())),

@@ -117,7 +117,7 @@ async fn hears_what_was_kept_acts_and_writes() -> Result<(), Failed> {
         .say(W::Ready(wire::Ready {
             next_record: 5,
             next_action: 9,
-            unregistered: Vec::new(),
+            unregistered: vec!["web".to_owned()],
         }))
         .await?;
 
@@ -139,7 +139,7 @@ async fn hears_what_was_kept_acts_and_writes() -> Result<(), Failed> {
     assert!(matches!(&input.what, Inputted::Said { text, .. } if text == "list the files"));
     assert!(matches!(
         next(&mut brain).await?,
-        Told::Ready { next_record: 5, unregistered } if unregistered.is_empty()
+        Told::Ready { next_record: 5, unregistered } if unregistered == ["web"]
     ));
     assert!(matches!(next(&mut brain).await?, Told::CaughtUp));
 
