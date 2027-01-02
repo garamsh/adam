@@ -3,7 +3,10 @@ use std::os::unix::fs::symlink;
 
 use tempfile::TempDir;
 
+use prost::Message as _;
+
 use super::*;
+use crate::source::MAX_LIST;
 
 fn skill(folder: &Path, id: &str, text: &str) -> io::Result<()> {
     fs::create_dir_all(folder.join(id))?;

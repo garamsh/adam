@@ -1,7 +1,7 @@
 //! The connection to one tool server, as a device of the kind `tools`. It keeps the server's list
 //! of tools and turns one call into one end.
 
-mod server;
+pub mod server;
 mod service;
 mod settings;
 

@@ -54,6 +54,18 @@ fn only(values: &BTreeMap<String, Value>, names: &[&str]) -> Result<(), Invalid>
 }
 
 impl Settings {
+    /// How long one call may take.
+    #[must_use]
+    pub fn call_timeout(&self) -> Duration {
+        self.call_timeout
+    }
+
+    /// The longest wait between two tries to reach the server.
+    #[must_use]
+    pub fn retry_most(&self) -> Duration {
+        self.retry_most
+    }
+
     /// Reads the settings from what the part was started with. A setting that is none of them is
     /// refused.
     ///

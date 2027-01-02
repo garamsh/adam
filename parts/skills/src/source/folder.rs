@@ -6,18 +6,11 @@ use std::io::{self, ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 
 use adam_kinds::skills::{ReadEnd, ReadFailureReason, Skill, SkillList};
-use prost::Message as _;
 use saphyr_parser::{Event, Parser};
 
-use super::Failed;
+use super::{Failed, Fit, MAX_ID, MAX_NAME, MAX_SUMMARY, MAX_TEXT, MAX_UNREAD, cut};
 
 const FILE: &str = "SKILL.md";
-const MAX_ID: usize = 256;
-const MAX_NAME: usize = 256;
-const MAX_SUMMARY: usize = 4 << 10;
-const MAX_UNREAD: usize = 4 << 10;
-const MAX_LIST: usize = 256 << 10;
-const MAX_TEXT: usize = 256 << 10;
 /// Most entries of the folder that are looked at.
 const MAX_ENTRIES: usize = 4096;
 
@@ -67,12 +60,11 @@ impl Folder {
         names.truncate(MAX_ENTRIES);
         names.sort();
 
-        let mut list = SkillList::default();
+        let mut fit = Fit::default();
         let mut unread = Vec::new();
         if more {
             unread.push(format!("only {MAX_ENTRIES} entries were looked at"));
         }
-        let mut size = 0;
         for name in names {
             // A hidden entry is no skill.
             if name.as_encoded_bytes().starts_with(b".") {
@@ -96,15 +88,9 @@ impl Folder {
                 summary: found.summary,
                 from: "folder".to_owned(),
             };
-            let takes = skill.encoded_len() + 4;
-            // Nothing follows one that is left out, so that the list is the start of the whole.
-            if list.left_out > 0 || size + takes > MAX_LIST {
-                list.left_out += 1;
-            } else {
-                size += takes;
-                list.skills.push(skill);
-            }
+            fit.take(skill);
         }
+        let mut list = fit.list;
         cut(&unread.join("; "), MAX_UNREAD).clone_into(&mut list.unread);
         Ok(list)
     }
@@ -172,11 +158,6 @@ fn find(root: &Path, id: &str) -> Result<Found, Missing> {
         dropped: size.saturating_sub(text.len() as u64),
         text,
     })
-}
-
-/// The start of a text, at most `size` bytes and whole characters.
-fn cut(text: &str, size: usize) -> &str {
-    &text[..text.floor_char_boundary(size)]
 }
 
 /// The `name` and the `description` of the YAML between the first two lines of `---`.

@@ -1,4 +1,5 @@
-//! One tool server over MCP's Streamable HTTP, with the SDK of MCP.
+//! One tool server over MCP's Streamable HTTP, with the SDK of MCP. Another part that speaks to such a
+//! server uses this and not a way of its own.
 
 use std::collections::{HashMap, HashSet};
 use std::error::Error as StdError;
@@ -46,11 +47,11 @@ const MAX_REQUESTS: usize = 4 * MAX_CALLS as usize;
 const MAX_NAME: usize = 1 << 10;
 const MAX_SAID: usize = 1 << 10;
 /// How long opening a session or asking for the list may take.
-pub(crate) const REACH: Duration = Duration::from_secs(30);
+pub const REACH: Duration = Duration::from_secs(30);
 
 /// Why a call has no answer.
 #[derive(Debug)]
-pub(crate) enum Failed {
+pub enum Failed {
     /// It did not run, and why.
     Refused {
         reason: Reason,
@@ -95,7 +96,7 @@ impl ClientHandler for Handler {
 }
 
 /// Where the server is.
-pub(crate) struct Server {
+pub struct Server {
     url: String,
     gateway: Option<String>,
     /// Where the part itself speaks TLS through the gateway: its socket, which `http` uses.
@@ -105,7 +106,7 @@ pub(crate) struct Server {
 }
 
 /// One open way to the server. Dropping it ends it.
-pub(crate) struct Session {
+pub struct Session {
     peer: Peer<RoleClient>,
     /// The server's own name and version.
     pub(crate) name: String,
@@ -119,7 +120,7 @@ pub(crate) struct Session {
 }
 
 impl Server {
-    pub(crate) fn new(settings: &Settings) -> Result<Self, Error> {
+    pub fn new(settings: &Settings) -> Result<Self, Error> {
         let broken = |message: &str| Error::Server(message.to_owned());
         let mut url = settings.url.clone();
         let mut gateway = None;
@@ -208,7 +209,8 @@ impl Server {
         }
     }
 
-    pub(crate) async fn connect(&self) -> Option<Session> {
+    /// Opens a session, or `None` when the server is not reached.
+    pub async fn connect(&self) -> Option<Session> {
         let changed = Arc::new(Notify::new());
         let newest = ClientLifecycleMode::Auto {
             preferred_versions: vec![ProtocolVersion::V_2026_07_28],
@@ -310,7 +312,9 @@ impl Fit<'_> {
 }
 
 impl Session {
-    pub(crate) fn caller(&self) -> Caller {
+    /// What calls a tool over this session.
+    #[must_use]
+    pub fn caller(&self) -> Caller {
         Caller {
             peer: self.peer.clone(),
             calls: self.calls.clone(),
@@ -358,14 +362,14 @@ impl Session {
 
 /// What calls a tool over an open session.
 #[derive(Clone)]
-pub(crate) struct Caller {
+pub struct Caller {
     peer: Peer<RoleClient>,
     calls: Arc<RwLock<()>>,
 }
 
 impl Caller {
     /// Runs a tool once. When `stop` ends, the server is told to cancel and `None` is returned.
-    pub(crate) async fn call(
+    pub async fn call(
         &self,
         tool: String,
         arguments: serde_json::Map<String, Value>,

@@ -1,5 +1,6 @@
-//! The loop of the part: it registers the device, tells the list anew when it changes, and turns
-//! each read into one end.
+//! The loop of the part: it registers the device once the source has answered, tells the list anew
+//! when it changes, and turns each read into one end. The device is away while the source, after a
+//! read did not reach it, still does not answer, and the last list stays.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -7,7 +8,7 @@ use std::time::Duration;
 
 use adam_kinds::skills::{self, Read, ReadEnd, ReadFailure, SkillList, Values};
 use adam_sdk::connection::{Action, Connection, Event, Reporter, Sending, Unsure};
-use adam_sdk::device::{Limits, Observation, Offer, Reach, Unit};
+use adam_sdk::device::{Limits, Observation, Offer, State, Unit};
 use adam_sdk::end::{End, Outcome, Why};
 use adam_sdk::key::{Key, Origin};
 use adam_sdk::moment::Moment;
@@ -18,37 +19,63 @@ use tokio::task::JoinSet;
 use tokio::time::sleep;
 
 use crate::Error;
-use crate::source::Source;
+use crate::source::{Source, Unlisted};
 
 /// The part's number of its one device.
 const DEVICE: u32 = 1;
 const ACTION: &str = "read";
 const STREAM: &str = "skills";
-/// How often the source is looked at.
-const POLL: Duration = Duration::from_secs(2);
+/// The wait before the first new try to reach a source.
+const RETRY_FIRST: Duration = Duration::from_secs(1);
 /// The most reads that the core has open on the device at once.
 const MAX_READS: u32 = 64;
 
-/// Looks at the source and says each list that differs from the one before.
-async fn follow(source: Source, told: watch::Sender<Option<Arc<SkillList>>>) {
+/// What is known of the source.
+#[derive(Clone, Default)]
+pub(crate) struct Known {
+    /// The last list, once the source has answered.
+    pub(crate) list: Option<Arc<SkillList>>,
+    pub(crate) away: bool,
+}
+
+/// Looks at the source and says what differs from before.
+pub(crate) async fn follow(source: Source, told: watch::Sender<Known>) {
+    let mut retry = RETRY_FIRST;
+    let mut missed = false;
     loop {
         let listed = source.list().await;
-        told.send_if_modified(|last| {
+        let wait = if matches!(listed, Err(Unlisted::Unreached)) {
+            let wait = retry;
+            retry = (retry * 2).min(source.retry_most());
+            wait
+        } else {
+            retry = RETRY_FIRST;
+            source.poll()
+        };
+        told.send_if_modified(|known| {
             let list = match listed {
                 Ok(list) => list,
                 // What was read before stays, with why there is nothing newer.
-                Err(unread) => SkillList {
+                Err(Unlisted::Unread(unread)) => SkillList {
                     unread,
-                    ..last.as_deref().cloned().unwrap_or_default()
+                    ..known.list.as_deref().cloned().unwrap_or_default()
                 },
+                Err(Unlisted::Unreached) => {
+                    let away = known.away || missed;
+                    return std::mem::replace(&mut known.away, away) != away;
+                }
             };
-            let changed = last.as_deref() != Some(&list);
+            let was_away = std::mem::take(&mut known.away);
+            let changed = known.list.as_deref() != Some(&list);
             if changed {
-                *last = Some(Arc::new(list));
+                known.list = Some(Arc::new(list));
             }
-            changed
+            changed || was_away
         });
-        sleep(POLL).await;
+        missed = tokio::select! {
+            () = sleep(wait) => false,
+            () = source.missed() => true,
+        };
     }
 }
 
@@ -56,19 +83,34 @@ async fn follow(source: Source, told: watch::Sender<Option<Arc<SkillList>>>) {
 /// takes no more.
 #[derive(Clone, Default)]
 struct Telling {
+    /// How often the core took the unit. It starts from a device that is ready.
+    taken: u64,
+    away: bool,
     /// The number of the newest list to say, from 1 on.
     sequence: u64,
     list: Option<(Arc<SkillList>, Moment)>,
 }
 
-/// Says the list beside the loop: saying waits until the core takes it, and a halt does not wait
-/// for that.
+/// Says the state of the device and the list, beside the loop: saying waits until the core takes
+/// it, and a halt does not wait for that.
 async fn tell(mut telling: watch::Receiver<Telling>, reporter: Reporter) -> Result<(), Error> {
+    let (mut taken, mut away, mut sequence) = (0, false, 0);
     while telling.changed().await.is_ok() {
         let told = telling.borrow_and_update().clone();
-        if let Some((list, at)) = &told.list {
+        if told.taken != taken {
+            (taken, away) = (told.taken, false);
+        }
+        if told.away != away {
+            away = told.away;
+            let state = if away { State::Away } else { State::Ready };
+            reporter.state(&[DEVICE], state).await?;
+        }
+        if told.sequence != sequence
+            && let Some((list, at)) = &told.list
+        {
+            sequence = told.sequence;
             let data = list.encode_to_vec();
-            let piece = Observation::new(DEVICE, STREAM, told.sequence, *at, data);
+            let piece = Observation::new(DEVICE, STREAM, sequence, *at, data);
             reporter.observe(piece).await?;
         }
     }
@@ -112,7 +154,7 @@ struct Part {
     unit: String,
     source: Source,
     reporter: Reporter,
-    listed: watch::Receiver<Option<Arc<SkillList>>>,
+    known: watch::Receiver<Known>,
     reads: Reads,
     registered: bool,
     /// The core has taken the unit, so that it can be told of the device.
@@ -126,7 +168,7 @@ pub(crate) async fn serve(
     source: Source,
     unit: String,
 ) -> Result<(), Error> {
-    let (told, mut listed) = watch::channel(None);
+    let (told, mut known) = watch::channel(Known::default());
     let mut following = JoinSet::new();
     following.spawn(follow(source.clone(), told));
     let (telling, told_core) = watch::channel(Telling::default());
@@ -136,7 +178,7 @@ pub(crate) async fn serve(
         unit,
         source,
         reporter: connection.reporter(),
-        listed: listed.clone(),
+        known: known.clone(),
         reads: Arc::default(),
         registered: false,
         numbered: false,
@@ -146,10 +188,12 @@ pub(crate) async fn serve(
     loop {
         tokio::select! {
             event = connection.next() => part.take(event?, &mut connection).await?,
-            Ok(()) = listed.changed() => {
-                listed.mark_unchanged();
+            Ok(()) = known.changed() => {
+                known.mark_unchanged();
                 if !part.registered {
-                    part.register(&mut connection).await?;
+                    if part.known.borrow().list.is_some() {
+                        part.register(&mut connection).await?;
+                    }
                 } else if part.numbered {
                     part.publish(&connection);
                 }
@@ -183,7 +227,7 @@ impl Part {
         };
         let unit = Unit {
             name: self.unit.clone(),
-            reach: Reach::InBox,
+            reach: self.source.reach(),
             devices: vec![offer],
             ..Unit::default()
         };
@@ -193,13 +237,21 @@ impl Part {
     }
 
     fn publish(&self, connection: &Connection) {
-        let Some(list) = self.listed.borrow().clone() else {
-            return;
-        };
-        let told = (list, connection.now());
-        self.telling.send_modify(|telling| {
-            telling.sequence += 1;
-            telling.list = Some(told);
+        let known = self.known.borrow().clone();
+        let at = connection.now();
+        self.telling.send_if_modified(|telling| {
+            let mut changed = std::mem::replace(&mut telling.away, known.away) != known.away;
+            if let Some(list) = known.list
+                && telling
+                    .list
+                    .as_ref()
+                    .is_none_or(|(told, _)| !Arc::ptr_eq(told, &list))
+            {
+                telling.sequence += 1;
+                telling.list = Some((list, at));
+                changed = true;
+            }
+            changed
         });
     }
 
@@ -207,6 +259,12 @@ impl Part {
         match event {
             Event::Registered { .. } => {
                 self.numbered = true;
+                // The core starts anew from a device that is ready and has no list.
+                self.telling.send_modify(|telling| {
+                    telling.taken += 1;
+                    telling.away = false;
+                    telling.list = None;
+                });
                 self.publish(connection);
             }
             Event::Refused { reason, .. } => eprintln!("the core refused the unit: {reason}"),
