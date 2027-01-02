@@ -10,7 +10,7 @@ use std::error::Error;
 use std::io::{Read as _, Write as _};
 use std::process::ExitCode;
 
-use adam_mica::api::{Endpoint, Exec, ExecEvent, NodeApi};
+use adam_mica_link::api::{Endpoint, Exec, ExecEvent, NodeApi};
 
 fn variable(name: &str) -> Result<String, String> {
     std::env::var(name).map_err(|_| format!("{name} is needed"))

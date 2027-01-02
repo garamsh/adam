@@ -337,7 +337,7 @@ package: fetch-sluice
 		|| { cat $(PACKAGES)/go-licenses.log >&2; exit 1; }
 	cp "$$(ls "$$(go env GOROOT)/LICENSE" /usr/share/licenses/go/LICENSE 2>/dev/null | head -n 1)" $(STAGE)/share/doc/adam/go/LICENSE
 	$(call notices,old/core,$(STAGE)/share/doc/adam,crates-adam-core.txt)
-	$(call notices,parts/mica,$(STAGE)/share/doc/adam,crates-adam-mica.txt)
+	$(call notices,old/mica,$(STAGE)/share/doc/adam,crates-adam-mica.txt)
 	$(call notices,tests/conformance,$(CONFORMANCE),crates.txt)
 	mkdir $(STAGE)/share/doc/adam/sluice
 	tar --extract --gzip --file "target/sluice/sluice-$$(go list -m -f '{{.Version}}' github.com/garamsh/sluice/egressapi)-linux-$$(go env GOARCH).tar.gz" --strip-components 1 \
@@ -441,7 +441,7 @@ image:
 # name gets them, and so do the launcher, the wrapper, the sandbox and the command line, which hold a body's
 # boxes and keys. Of sdk/go/ those are the packages that WALLS names, which the launcher and the wrapper are
 # built from. guide is what the guides are made of: it has the package built and followed.
-PLAIN = \.md$$|^docs/|^bench/|^tests/(bot|guide|reach|voice)/|^tests/arm/[^/]+\.go$$|^sdk/go/|^(core/[^/]+|old/core|old/sdk|contract/(kinds|link|rust)|sdk/rust|parts/[^/]+|tests/[^/]+)/(src|tests)/|^internal/(brain|kindrules|tools)/
+PLAIN = \.md$$|^docs/|^bench/|^tests/(bot|guide|reach|voice)/|^tests/arm/[^/]+\.go$$|^sdk/go/|^(core/[^/]+|old/core|old/mica|old/sdk|contract/(kinds|link|rust)|sdk/rust|parts/[^/]+|tests/[^/]+)/(src|tests)/|^internal/(brain|kindrules|tools)/
 WALLS = ^sdk/go/(descriptor|frame|contract/adam/(core|kind|launcher|plugin|text))/
 GUIDE = ^docs/(guide|example)/|^tests/(guide|reach)/
 plan:

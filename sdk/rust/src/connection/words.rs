@@ -358,7 +358,7 @@ impl Flow {
         Ok(())
     }
 
-    fn forget(&mut self, gone: impl Fn(Id) -> bool) {
+    pub(crate) fn forget(&mut self, gone: impl Fn(Id) -> bool) {
         self.waiting.retain(|(id, _)| !gone(*id));
         self.unapplied.retain(|piece| !gone(piece.id));
         self.waiting_bytes = self

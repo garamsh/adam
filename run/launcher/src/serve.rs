@@ -388,6 +388,10 @@ impl Launch for Service {
                     repeat_key: forget.repeat_key,
                 })
             }
+            Request::KeepMark(keep) => {
+                self.keep_mark(keep.mark).map_err(failed)?;
+                Message::MarkKept(wire::MarkKept {})
+            }
             Request::ListBoxes(_) => Message::BoxListing(wire::BoxListing {
                 boxes: self.boxes().map_err(failed)?,
             }),

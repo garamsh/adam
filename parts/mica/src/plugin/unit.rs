@@ -5,26 +5,25 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use adam_contract::command::v1beta1::{
+use adam_sdk::connection::{Action, Connection, Event, Piece, Reporter, Sending as Sent, Unsure};
+use adam_sdk::device::{Limits, Mark, Offer, Reach, State, Unit};
+use adam_sdk::end::{End, Outcome, Why};
+use adam_sdk::key::Origin;
+use adam_sdk::kinds::messages::command::{
     self as command_kind, SignalFailure, StartFailureReason, StartRunning,
 };
-use adam_contract::core::v1beta1::{
-    DeviceLimits, End, EndReason, Identity, KindVersion, Outcome, UnconfirmedStop,
-};
-use adam_contract::files::v1beta1 as files_kind;
-use adam_contract::plugin::v1beta1::{
-    ActionReport, ActionsErased, ActionsForgotten, AskOpen, DeviceOffer, EraseActions, NotStarted,
-    OpenAnswer, OpenSending, Reach, RegisterUnit, Running, UnitReach, Unknown,
-    action_report::Report, core_to_plugin, open_answer::Answer, plugin_to_core,
-};
-use adam_sdk::receive::Action;
-use adam_sdk::session::{Event, Outbox, Session, SessionError};
+use adam_sdk::kinds::messages::files as files_kind;
+use adam_sdk::kinds::{command as command_name, files as files_name};
+use adam_sdk::session::SessionError;
+use bytes::Bytes;
 use prost::Message;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
+use tokio::time::Instant;
 
+use super::PluginError;
 use super::follower::{self, Watch};
-use super::{PluginError, report};
+use super::report::{self, Report};
 use crate::api::ApiError;
 use crate::command::{self, Open, Sending, Started, Stop};
 use crate::computer::{Computer, ConnectError, Settings};
@@ -34,14 +33,13 @@ use crate::files;
 pub(super) const AWAY_LOOK: Duration = Duration::from_millis(50);
 /// How often an erase looks whether the actions that had begun have ended.
 const ACTING_LOOK: Duration = Duration::from_millis(20);
-const COMMAND: &str = "adam.garam.sh/command/v1beta1";
-const FILES: &str = "adam.garam.sh/files/v1beta1";
-/// The kinds of its devices.
-pub const KINDS: [&str; 2] = [COMMAND, FILES];
 pub(super) const FIRST_WAIT: Duration = Duration::from_millis(200);
 const LONGEST_WAIT: Duration = Duration::from_secs(5);
 /// How long a halt or a release is waited for before it is answered. The core allows 3 s.
 const HALT_WITHIN: Duration = Duration::from_millis(2500);
+/// The part's numbers of its two devices.
+const COMMAND: u32 = 1;
+const FILES: u32 = 2;
 
 /// Why a stop is not confirmed.
 const NO_ANSWER: &str = "the computer does not answer";
@@ -50,18 +48,37 @@ const NOT_REACHED: &str = "nothing confirms that the signal reached it";
 const NOT_ENDED: &str = "it was told to stop and has not ended";
 const BEGUN: &str = "it had begun and has not ended";
 
-/// The sending of one action.
-pub(super) type Key = (String, u32);
+/// The sending of one action: the text of its key, which the computer names its memory by, and
+/// what is answered.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(super) struct Key {
+    pub(super) name: String,
+    sent: Sent,
+}
 
-/// What tasks tell the session loop, which alone holds the session.
+impl Key {
+    fn of(sent: &Sent) -> Self {
+        Self {
+            name: sent.key().to_string(),
+            sent: sent.clone(),
+        }
+    }
+}
+
+/// What the computer is checked to be: itself, and the core's mark that is written down on it.
+type Found = (Box<Computer>, Option<Mark>);
+
+/// What tasks tell the session loop, which alone holds the connection.
 enum Internal {
     /// The computer can be used.
-    Connected(Result<Box<Computer>, ConnectError>),
+    Connected(Result<Found, ConnectError>),
     /// All that a halt or a release asks for is done, as far as it can be. A halt names what may
     /// still run.
-    HaltDone(u64, Vec<UnconfirmedStop>),
+    Stopped(u64, Unsure),
     /// The computer answers, the one registered or another.
-    Back(Box<Computer>),
+    Back(Found),
+    /// The core's mark is written down, or cannot be.
+    Marked(Result<(), command::Error>),
 }
 
 /// What every task of one registered computer works with.
@@ -69,7 +86,7 @@ pub(super) struct Shared {
     pub(super) computer: Computer,
     settings: Arc<Settings>,
     unit: String,
-    out: Outbox,
+    reporter: Reporter,
     internal: mpsc::UnboundedSender<Internal>,
     follower: mpsc::UnboundedSender<Watch>,
     /// Set while the computer does not answer.
@@ -96,9 +113,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Registers the computer and serves it until the session ends.
+/// Registers the computer and serves it until the link ends.
 pub(super) async fn serve(
-    mut session: Session,
+    mut connection: Connection,
     unit: &str,
     settings: Settings,
 ) -> Result<(), PluginError> {
@@ -110,55 +127,55 @@ pub(super) async fn serve(
     loop {
         tokio::select! {
             biased;
-            event = session.next() => match event? {
-                Event::Halt { epoch } => match &served {
-                    Some(served) => {
-                        if let Some(unconfirmed) = served.halt(epoch) {
-                            session.halt_done_except(epoch, unconfirmed).await?;
+            event = connection.next() => {
+                let now = connection.now();
+                match (event?, &mut served) {
+                    (Event::Act(action), Some(served)) => {
+                        let left = action.start_before.since(now);
+                        served.take(action, Instant::now() + left);
+                    }
+                    (Event::Registered { mark, .. }, Some(served)) => served.mark(mark),
+                    (Event::Halt { epoch }, served) => {
+                        let unsure = match served {
+                            Some(served) => served.halt(epoch),
+                            None => Some(Unsure::default()),
+                        };
+                        if let Some(unsure) = unsure {
+                            connection.stopped(epoch, unsure).await?;
                         }
                     }
-                    None => session.halt_done(epoch).await?,
-                },
-                Event::Release { epoch, .. } => match &served {
-                    Some(served) if served.release(epoch) => {}
-                    _ => session.halt_done(epoch).await?,
-                },
-                Event::Act(action) => {
-                    if let Some(served) = &served {
-                        served.act(action);
+                    (Event::Release { epoch, .. }, served) => {
+                        if !served.as_mut().is_some_and(|served| served.release(Some(epoch))) {
+                            connection.stopped(epoch, Unsure::default()).await?;
+                        }
                     }
+                    (event, Some(served)) => served.event(event),
+                    (_, None) => {}
                 }
-                Event::Message(message) => {
-                    if let Some(served) = &mut served {
-                        served.message(message);
-                    }
-                }
-                // No kind that a computer has here takes pieces.
-                _ => {}
-            },
+            }
             Some(told) = told.recv() => match told {
-                Internal::Connected(computer) => {
+                Internal::Connected(found) => {
+                    let (computer, mark) = found?;
                     let shared = Shared::new(
-                        *computer?,
+                        *computer,
                         Arc::clone(&settings),
                         unit,
-                        session.outbox(),
+                        connection.reporter(),
                         internal.clone(),
                     );
-                    let registration = registration(&session, &shared, own.clone());
-                    session.register(registration.clone()).await?;
-                    served = Some(Served {
-                        shared,
-                        registration,
-                        taken_out: false,
-                    });
+                    let first = Served::new(shared, own.clone(), mark);
+                    connection.register(first.registration()).await?;
+                    served = Some(first);
                 }
-                Internal::HaltDone(epoch, unconfirmed) => {
-                    session.halt_done_except(epoch, unconfirmed).await?;
-                }
-                Internal::Back(computer) => {
+                Internal::Stopped(epoch, unsure) => connection.stopped(epoch, unsure).await?,
+                Internal::Back(found) => {
                     if let Some(served) = &mut served {
-                        served.back(&mut session, *computer).await?;
+                        served.back(&mut connection, found).await?;
+                    }
+                }
+                Internal::Marked(written) => {
+                    if let Some(served) = &mut served {
+                        served.marked(written)?;
                     }
                 }
             },
@@ -166,55 +183,38 @@ pub(super) async fn serve(
     }
 }
 
+/// The computer and the mark written down on it.
+async fn look(settings: &Settings) -> Result<Found, ConnectError> {
+    let computer = Computer::connect(settings).await?;
+    let mark = match computer.core_mark().await {
+        Ok(mark) => mark,
+        Err(command::Error::Api(error)) => return Err(error.into()),
+        // Another computer since the look a moment ago.
+        Err(error) => return Err(ApiError::Unreachable(error.to_string()).into()),
+    };
+    // What a command wrote there and is no mark says that there is none.
+    let mark = mark.and_then(|bytes| Mark::from_bytes(&bytes).ok());
+    Ok((Box::new(computer), mark))
+}
+
 /// Tries until the computer answers: the core asks about open actions only of a unit that is there.
 fn connect(settings: Arc<Settings>, internal: mpsc::UnboundedSender<Internal>) {
     tokio::spawn(async move {
         let mut wait = FIRST_WAIT;
-        let connected = loop {
-            match Computer::connect(&settings).await {
+        let found = loop {
+            match look(&settings).await {
                 Err(ConnectError::Api(error)) if transient(&error) => {
                     crate::log::line(format_args!(
                         "adam-mica: the computer does not answer yet: {error}"
                     ));
                     pause(&mut wait).await;
                 }
-                connected => break connected,
+                found => break found,
             }
         };
         // The loop is gone only when the plugin ends.
-        drop(internal.send(Internal::Connected(connected.map(Box::new))));
+        drop(internal.send(Internal::Connected(found)));
     });
-}
-
-fn registration(session: &Session, shared: &Shared, own: String) -> RegisterUnit {
-    let computer = &shared.computer;
-    let device = |name: &str, kind: Option<KindVersion>, values: Vec<u8>| DeviceOffer {
-        name: format!("{}.{name}", shared.unit),
-        kind,
-        values: values.into(),
-        limits: Some(DeviceLimits::default()),
-        ..DeviceOffer::default()
-    };
-    let files = files_kind::Values {
-        folder: computer.folder().to_owned(),
-        max_content_bytes: files::MAX_CONTENT_BYTES,
-    };
-    RegisterUnit {
-        unit: shared.unit.clone(),
-        identity: Some(Identity {
-            own,
-            mark: computer.mark().as_bytes().to_vec().into(),
-        }),
-        devices: vec![
-            device(
-                "command",
-                session.kind(COMMAND),
-                computer.values().encode_to_vec(),
-            ),
-            device("files", session.kind(FILES), files.encode_to_vec()),
-        ],
-        reach: Reach::Elsewhere.into(),
-    }
 }
 
 /// Whether the same call may get an answer later. A computer that sleeps answers 409, and a
@@ -267,7 +267,7 @@ impl Shared {
         computer: Computer,
         settings: Arc<Settings>,
         unit: &str,
-        out: Outbox,
+        reporter: Reporter,
         internal: mpsc::UnboundedSender<Internal>,
     ) -> Arc<Self> {
         let (follower, told) = mpsc::unbounded_channel();
@@ -275,7 +275,7 @@ impl Shared {
             computer,
             settings,
             unit: unit.to_owned(),
-            out,
+            reporter,
             internal,
             follower,
             away: AtomicBool::new(false),
@@ -300,49 +300,68 @@ impl Shared {
         self.away.load(Ordering::SeqCst)
     }
 
-    async fn send(&self, message: plugin_to_core::Message) {
-        if !self.dead()
-            && let Err(error) = self.out.send(message).await
-        {
-            crate::log::line(format_args!("adam-mica: the core was not told: {error}"));
-        }
+    fn is_erased(&self, key: &Key) -> bool {
+        lock(&self.erased).iter().any(|p| key.name.starts_with(p))
     }
 
-    fn is_erased(&self, key: &Key) -> bool {
-        lock(&self.erased).iter().any(|p| key.0.starts_with(p))
+    /// Whether nothing is to be said of this sending.
+    fn silent(&self, key: &Key) -> bool {
+        self.dead() || self.is_erased(key)
     }
 
     pub(super) async fn report(&self, key: &Key, report: Report) {
-        if self.is_erased(key) {
+        if self.silent(key) {
             return;
         }
-        self.send(plugin_to_core::Message::ActionReport(ActionReport {
-            repeat_key: key.0.clone(),
-            sending: key.1,
-            report: Some(report::sendable(report)),
-        }))
-        .await;
+        let told = match report {
+            Report::Ended(end) => self.reporter.ended(&key.sent, end).await,
+            Report::NotStarted(why, text) => self.not_begun(key, why, text).await,
+        };
+        lost_word(told);
     }
 
-    async fn answer(&self, key: &Key, answer: Answer) {
-        if self.is_erased(key) {
-            return;
+    /// Says that a sending never starts. Where it was said to go on already, the core takes no such
+    /// word any more, and gets an end that says as much.
+    async fn not_begun(&self, key: &Key, why: Why, text: String) -> Result<(), SessionError> {
+        match self
+            .reporter
+            .not_started(&key.sent, why, text.clone())
+            .await
+        {
+            Err(SessionError::Misuse(_)) => {
+                let end = match why {
+                    Why::Invalid => End::new(Outcome::Failed, Why::Unspecified, text),
+                    _ => End::new(
+                        Outcome::Stopped,
+                        Why::Stopped,
+                        "it was let go before it began",
+                    ),
+                };
+                self.reporter.ended(&key.sent, end).await
+            }
+            told => told,
         }
-        self.send(plugin_to_core::Message::OpenAnswer(OpenAnswer {
-            repeat_key: key.0.clone(),
-            sending: key.1,
-            answer: Some(answer),
-        }))
-        .await;
     }
 
-    async fn reach(&self, reachable: bool) {
-        let unit = self.unit.clone();
-        self.send(plugin_to_core::Message::UnitReach(UnitReach {
-            unit,
-            reachable,
-        }))
-        .await;
+    /// Says that this sending goes on, begun or not.
+    pub(super) async fn running(&self, key: &Key, detail: Bytes) {
+        if !self.silent(key) {
+            lost_word(self.reporter.running(&key.sent, detail).await);
+        }
+    }
+
+    /// Output of a command, from `offset` on.
+    pub(super) async fn output(&self, key: &Key, offset: u64, data: Bytes) {
+        if !self.silent(key) {
+            lost_word(self.reporter.bytes(&key.sent, offset, data).await);
+        }
+    }
+
+    async fn reach(&self, state: State) {
+        if !self.dead() {
+            // Refused while the core has not answered the registration, which says it is ready.
+            drop(self.reporter.state(&[COMMAND, FILES], state).await);
+        }
     }
 
     fn watch(&self, watch: Watch) {
@@ -384,7 +403,7 @@ impl Shared {
         ));
         let shared = Arc::clone(self);
         tokio::spawn(async move {
-            shared.reach(false).await;
+            shared.reach(State::Away).await;
             shared.check().await;
         });
     }
@@ -403,9 +422,9 @@ impl Shared {
     async fn check(self: Arc<Self>) {
         let mut wait = FIRST_WAIT;
         while !self.dead() {
-            match Computer::connect(&self.settings).await {
-                Ok(computer) => {
-                    drop(self.internal.send(Internal::Back(Box::new(computer))));
+            match look(&self.settings).await {
+                Ok(found) => {
+                    drop(self.internal.send(Internal::Back(found)));
                     return;
                 }
                 Err(_) => pause(&mut wait).await,
@@ -450,7 +469,7 @@ impl Shared {
     pub(super) fn never(&self, key: &Key) -> Report {
         match lock(&self.stops).get(key) {
             Some(why) => Report::Ended(report::stopped(*why, Vec::new())),
-            None => Report::NotStarted(NotStarted {}),
+            None => Report::NotStarted(Why::Unspecified, String::new()),
         }
     }
 
@@ -465,7 +484,7 @@ impl Shared {
             Ok(Started::NoRoom) => Report::Ended(report::of_command(command::Outcome::Failed(
                 StartFailureReason::NoRoom,
             ))),
-            Err(command::Error::Invalid(why)) => Report::Ended(report::invalid(why)),
+            Err(command::Error::Invalid(why)) => report::invalid(why),
             Err(command::Error::Changed) => {
                 self.over(&key, true);
                 return self.changed();
@@ -475,7 +494,7 @@ impl Shared {
                 status: 400,
                 detail,
                 ..
-            })) => Report::Ended(report::invalid(&detail)),
+            })) => report::invalid(&detail),
             Err(command::Error::Api(error)) => {
                 // The supervisor may have been started: the question settles it.
                 self.lost(&error);
@@ -484,100 +503,112 @@ impl Shared {
                 match open {
                     Ok(Open::Running | Open::Ended(_)) => return self.watch(follow),
                     Ok(Open::NotStarted) => self.never(&key),
-                    Ok(Open::Unknown) => report::uncertain("nobody saw it start"),
+                    Ok(Open::Unknown) => Report::Ended(report::uncertain("nobody saw it start")),
                     Err(command::Error::Changed) => return self.over(&key, true),
-                    Err(error) => report::uncertain(&error.to_string()),
+                    Err(error) => Report::Ended(report::uncertain(&error.to_string())),
                 }
             }
         };
-        self.over(&key, report::is_uncertain(&report));
+        self.over(&key, report.is_uncertain());
         self.report(&key, report).await;
     }
 
-    /// Answers for an open `start`, and follows it when it runs.
+    /// Answers what the core asks about a command, and follows it when it runs. One that the
+    /// computer has no folder of never starts from then on.
     async fn open_start(self: Arc<Self>, key: Key, output_from: u64) {
-        let answer = match self.ask(&key).await {
-            Ok(Open::NotStarted) => Answer::NotStarted(NotStarted {}),
+        // The core waits only so long for an answer, and an away computer gives none for now.
+        if self.away() {
+            self.running(&key, Bytes::new()).await;
+        }
+        let report = match self.ask(&key).await {
+            Ok(Open::NotStarted) => self.never(&key),
             Ok(Open::Running) => match self.computer.output_path(sending(&key)) {
                 Ok(output_path) => {
                     self.runs(&key);
-                    let running = started(StartRunning { output_path });
-                    self.answer(&key, Answer::Running(running)).await;
+                    let running = StartRunning { output_path };
+                    self.running(&key, running.encode_to_vec().into()).await;
                     return self.watch(Watch::Add {
                         key,
                         from: output_from,
                         told_running: true,
                     });
                 }
-                Err(_) => Answer::Unknown(Unknown {}),
+                Err(error) => Report::Ended(report::uncertain(&error.to_string())),
             },
             Ok(Open::Ended(outcome)) => {
                 self.watch(Watch::Reported(key.clone()));
-                Answer::Ended(report::of_command(outcome))
+                Report::Ended(report::of_command(outcome))
             }
             Err(command::Error::Changed) => return self.over(&key, true),
-            Ok(Open::Unknown) | Err(_) => Answer::Unknown(Unknown {}),
+            Ok(Open::Unknown) | Err(_) => {
+                Report::Ended(report::uncertain("nobody can tell what became of it"))
+            }
         };
-        self.over(&key, matches!(answer, Answer::Unknown(_)));
-        self.answer(&key, answer).await;
+        self.over(&key, report.is_uncertain());
+        self.report(&key, report).await;
     }
 
-    /// Every action but `start`: one answer, one report.
-    async fn act(self: Arc<Self>, key: Key, r#type: String, arguments: bytes::Bytes) {
-        let end = match r#type.as_str() {
-            "signal" => self.signal(&arguments).await,
-            other => self.file(&key.0, other, &arguments).await,
+    /// Every action on the command device but `start`, and every action on files: one end.
+    async fn act(self: Arc<Self>, key: Key, work: Doing) {
+        let report = match work {
+            Doing::Signal(arguments) => self.signal(&key, &arguments).await,
+            Doing::File(action, arguments) => self.file(&key, &action, &arguments).await,
+            Doing::Write(write, content) => self.write(&key, &write, content).await,
         };
         lock(&self.acting).remove(&key);
-        self.report(&key, Report::Ended(end)).await;
+        self.report(&key, report).await;
     }
 
     /// The end of an action of which the computer gave no answer.
-    fn unanswered(self: &Arc<Self>, outcome: Outcome, error: &ApiError) -> End {
+    fn unanswered(self: &Arc<Self>, outcome: Outcome, error: &ApiError) -> Report {
         self.lost(error);
-        let reason = match error {
-            ApiError::Broken(_) => EndReason::Unknown,
-            _ => EndReason::Timeout,
-        };
-        report::end(outcome, reason, &error.to_string(), Vec::new())
+        let late = !matches!(error, ApiError::Broken(_));
+        Report::Ended(report::unanswered(outcome, late, &error.to_string()))
     }
 
-    async fn signal(self: &Arc<Self>, arguments: &[u8]) -> End {
+    async fn signal(self: &Arc<Self>, key: &Key, arguments: &[u8]) -> Report {
         let Ok(signal) = command_kind::Signal::decode(arguments) else {
             return report::invalid("the arguments cannot be read");
         };
-        match self.computer.signal(&signal).await {
-            Ok(Ok(())) => report::done(Vec::new()),
+        match self.computer.signal(sending(key), &signal).await {
+            Ok(Ok(())) => Report::Ended(report::done(Vec::new())),
             Ok(Err(reason)) => {
-                let reason = reason.into();
-                report::failed(&SignalFailure { reason }, "the signal was not sent")
+                let failure = SignalFailure {
+                    reason: reason.into(),
+                };
+                Report::Ended(report::failed(&failure, "the signal was not sent"))
             }
             Err(command::Error::Invalid(why)) => report::invalid(why),
             Err(error @ command::Error::Changed) => {
                 self.changed();
                 report::invalid(&error.to_string())
             }
-            Err(command::Error::Api(error)) => self.unanswered(Outcome::Uncertain, &error),
+            Err(command::Error::Api(error)) => self.unanswered(Outcome::Unknown, &error),
         }
     }
 
-    async fn file(self: &Arc<Self>, repeat_key: &str, r#type: &str, arguments: &[u8]) -> End {
+    async fn file(self: &Arc<Self>, key: &Key, action: &str, arguments: &[u8]) -> Report {
         let computer = &self.computer;
-        // What changes nothing has surely failed; a write or a removal may have happened.
-        let (done, unanswered) = match r#type {
+        // What changes nothing has surely failed; a removal may have happened.
+        let (done, unanswered) = match action {
             "read" => match files_kind::Read::decode(arguments) {
-                Ok(read) => (encoded(computer.read(&read).await), Outcome::Failed),
-                Err(_) => return report::invalid("the arguments cannot be read"),
-            },
-            "write" => match files_kind::Write::decode(arguments) {
-                Ok(write) => (
-                    encoded(computer.write(repeat_key, &write).await),
-                    Outcome::Uncertain,
-                ),
+                Ok(read) => {
+                    let done = match computer.read(&read).await {
+                        Ok((end, content)) => {
+                            // The end says when it was cut off on the way.
+                            if !content.is_empty() {
+                                self.output(key, 0, content).await;
+                            }
+                            Ok(end.encode_to_vec())
+                        }
+                        Err(error) => Err(error),
+                    };
+                    (done, Outcome::Failed)
+                }
                 Err(_) => return report::invalid("the arguments cannot be read"),
             },
             "remove" => match files_kind::Remove::decode(arguments) {
-                Ok(remove) => (encoded(computer.remove(&remove).await), Outcome::Uncertain),
+                Ok(remove) => (encoded(computer.remove(&remove).await), Outcome::Unknown),
                 Err(_) => return report::invalid("the arguments cannot be read"),
             },
             "list" => match files_kind::List::decode(arguments) {
@@ -590,16 +621,34 @@ impl Shared {
             },
             _ => return report::invalid("there is no such action"),
         };
+        self.file_end(done, unanswered)
+    }
+
+    async fn write(
+        self: &Arc<Self>,
+        key: &Key,
+        write: &files_kind::Write,
+        content: Bytes,
+    ) -> Report {
+        let done = self.computer.write(&key.name, write, content).await;
+        self.file_end(encoded(done), Outcome::Unknown)
+    }
+
+    fn file_end(
+        self: &Arc<Self>,
+        done: Result<Vec<u8>, files::Error>,
+        unanswered: Outcome,
+    ) -> Report {
         match done {
-            Ok(detail) => report::done(detail),
+            Ok(detail) => Report::Ended(report::done(detail)),
             Err(files::Error::Failed(failure)) => {
-                let message = failure.reason().as_str_name();
-                report::failed(&failure, message)
+                let text = failure.reason().as_str_name();
+                Report::Ended(report::failed(&failure, text))
             }
             Err(files::Error::Invalid(why)) => report::invalid(why),
             Err(error @ files::Error::Changing) => {
                 let failure = files_kind::Failure::default();
-                report::failed(&failure, &error.to_string())
+                Report::Ended(report::failed(&failure, &error.to_string()))
             }
             Err(files::Error::Api(error)) => self.unanswered(unanswered, &error),
         }
@@ -616,7 +665,7 @@ impl Shared {
             shared.computer.halt(&running, &ended).await
         });
         // One that is slow goes on by itself: it names only what ran at the halt.
-        let unconfirmed = match tokio::time::timeout(HALT_WITHIN, stop).await {
+        let unsure = match tokio::time::timeout(HALT_WITHIN, stop).await {
             Ok(Ok(Ok(halted))) => {
                 // The core is told of no command that is known to have ended, though processes of it may
                 // be left.
@@ -653,16 +702,12 @@ impl Shared {
             }
             Ok(Err(_)) | Err(_) => self.may_run(&asked, |_| Some(NO_ANSWER)),
         };
-        drop(self.internal.send(Internal::HaltDone(epoch, unconfirmed)));
+        drop(self.internal.send(Internal::Stopped(epoch, unsure)));
     }
 
     /// Those of a halt that may still run, as it names them. `reason` is asked about the commands, and
     /// gives none for one that surely does not run.
-    fn may_run(
-        &self,
-        asked: &Halting,
-        reason: impl Fn(&Key) -> Option<&'static str>,
-    ) -> Vec<UnconfirmedStop> {
+    fn may_run(&self, asked: &Halting, reason: impl Fn(&Key) -> Option<&'static str>) -> Unsure {
         // In this order, since a command goes from the first to the second.
         let live = lock(&self.live).clone();
         let left = lock(&self.left);
@@ -677,13 +722,11 @@ impl Shared {
             Some((key, why))
         });
         let others = asked.acting.iter().filter(|key| acting.contains(key));
-        commands
+        let actions = commands
             .chain(others.map(|key| (key, BEGUN)))
-            .map(|(key, why)| UnconfirmedStop {
-                repeat_key: key.0.clone(),
-                reason: why.to_owned(),
-            })
-            .collect()
+            .map(|(key, why)| (key.sent.key().clone(), why.to_owned()))
+            .collect();
+        Unsure { actions }
     }
 
     /// Makes sure that no `start` of `starting` begins from now on, also where the computer is away
@@ -703,7 +746,8 @@ impl Shared {
         while asked.join_next().await.is_some() {}
     }
 
-    async fn forget(self: Arc<Self>, unit: String, repeat_keys: Vec<String>) {
+    async fn forget(self: Arc<Self>, unit: String, asked: Vec<adam_sdk::key::Key>) {
+        let repeat_keys: Vec<String> = asked.iter().map(ToString::to_string).collect();
         let keys: Vec<&str> = repeat_keys.iter().map(String::as_str).collect();
         let left = match self.answered(|| self.computer.forget_commands(&keys)).await {
             Ok(left) => left,
@@ -715,7 +759,8 @@ impl Shared {
                 return;
             }
         };
-        lock(&self.left).retain(|key, _| !repeat_keys.contains(&key.0) || left.contains(&key.0));
+        lock(&self.left)
+            .retain(|key, _| !repeat_keys.contains(&key.name) || left.contains(&key.name));
         for key in &repeat_keys {
             if let Err(error) = self.computer.forget_write(key).await {
                 crate::log::line(format_args!(
@@ -724,33 +769,33 @@ impl Shared {
                 return;
             }
         }
-        self.send(plugin_to_core::Message::ActionsForgotten(
-            ActionsForgotten { unit, repeat_keys },
-        ))
-        .await;
+        if !self.dead() {
+            lost_word(self.reporter.forgotten(&unit, &asked).await);
+        }
     }
 }
 
 impl Shared {
     /// Ends and removes all there is of a forgotten conversation. Until then a halt names what may run.
-    async fn erase(self: Arc<Self>, unit: String, key_prefix: String) {
+    async fn erase(self: Arc<Self>, unit: String, origin: Origin) {
+        let key_prefix = origin.as_prefix().to_owned();
         // An action on files that has begun goes on, and may leave a temporary file.
         while lock(&self.acting)
             .iter()
-            .any(|key| key.0.starts_with(&key_prefix))
+            .any(|key| key.name.starts_with(&key_prefix))
         {
             tokio::time::sleep(ACTING_LOOK).await;
         }
         let why = match self.answered(|| self.computer.erase(&key_prefix)).await {
             Ok(true) => {
-                let kept = |key: &Key| !key.0.starts_with(&key_prefix);
+                let kept = |key: &Key| !key.name.starts_with(&key_prefix);
                 lock(&self.live).retain(|key, _| kept(key));
                 lock(&self.left).retain(|key, _| kept(key));
                 lock(&self.stops).retain(|key, _| kept(key));
-                let erased = ActionsErased { unit, key_prefix };
-                return self
-                    .send(plugin_to_core::Message::ActionsErased(erased))
-                    .await;
+                if !self.dead() {
+                    lost_word(self.reporter.erased(&unit, &origin).await);
+                }
+                return;
             }
             Ok(false) => "a process may still run".to_owned(),
             Err(error) => error.to_string(),
@@ -764,14 +809,15 @@ impl Shared {
 
 pub(super) fn sending(key: &Key) -> Sending<'_> {
     Sending {
-        key: &key.0,
-        number: key.1,
+        key: &key.name,
+        number: key.sent.number(),
     }
 }
 
-pub(super) fn started(running: StartRunning) -> Running {
-    Running {
-        detail: running.encode_to_vec().into(),
+/// A word that did not go means that the core is lost, which the loop hears of.
+fn lost_word(told: Result<(), SessionError>) {
+    if let Err(error) = told {
+        crate::log::line(format_args!("adam-mica: the core was not told: {error}"));
     }
 }
 
@@ -790,17 +836,229 @@ struct Halting {
     acting: Vec<Key>,
 }
 
+/// What an action other than a `start` does.
+enum Doing {
+    Signal(Bytes),
+    File(String, Bytes),
+    Write(files_kind::Write, Bytes),
+}
+
+/// A write whose content is not whole yet.
+struct Writing {
+    write: files_kind::Write,
+    before: Instant,
+    content: Vec<u8>,
+}
+
 /// The registered computer.
 struct Served {
     shared: Arc<Shared>,
-    registration: RegisterUnit,
+    /// The thing's own identity.
+    own: String,
+    /// The core's mark, as far as it is written down or about to be.
+    core_mark: Option<Mark>,
+    /// The actions that came while the core's mark was being written: none starts before.
+    held: Option<Vec<(Action, Instant)>>,
+    writing: BTreeMap<Key, Writing>,
     taken_out: bool,
 }
 
 impl Served {
+    fn new(shared: Arc<Shared>, own: String, core_mark: Option<Mark>) -> Self {
+        Self {
+            shared,
+            own,
+            core_mark,
+            held: None,
+            writing: BTreeMap::new(),
+            taken_out: false,
+        }
+    }
+
+    fn registration(&self) -> Unit {
+        let computer = &self.shared.computer;
+        let files = files_kind::Values {
+            folder: computer.folder().to_owned(),
+            max_content_bytes: files::MAX_CONTENT_BYTES,
+        };
+        let offer = |number, name: &str, kind: &str, values: Vec<u8>| Offer {
+            number,
+            name: name.to_owned(),
+            kind: kind.to_owned(),
+            values: values.into(),
+            ..Offer::default()
+        };
+        let command = computer.values().encode_to_vec();
+        let devices = vec![
+            offer(COMMAND, "command", command_name::KIND, command),
+            Offer {
+                // A write takes pieces, and the whole of its content may be on the way at once.
+                limits: Limits {
+                    max_ahead: files::MAX_CONTENT_BYTES,
+                    ..Limits::default()
+                },
+                ..offer(FILES, "files", files_name::KIND, files.encode_to_vec())
+            },
+        ];
+        Unit {
+            name: self.shared.unit.clone(),
+            own: self.own.clone(),
+            mark: self.core_mark.clone(),
+            reach: Reach::Elsewhere,
+            devices,
+        }
+    }
+
+    /// Writes the core's mark down, and holds what is to start until it is there.
+    fn mark(&mut self, mark: Mark) {
+        if self.core_mark.as_ref() == Some(&mark) {
+            return;
+        }
+        self.core_mark = Some(mark.clone());
+        self.held.get_or_insert_default();
+        let shared = Arc::clone(&self.shared);
+        tokio::spawn(async move {
+            let written = shared
+                .answered(|| shared.computer.keep_core_mark(mark.as_bytes()))
+                .await;
+            drop(shared.internal.send(Internal::Marked(written)));
+        });
+    }
+
+    fn marked(&mut self, written: Result<(), command::Error>) -> Result<(), PluginError> {
+        match written {
+            Ok(()) => {
+                for (action, before) in self.held.take().into_iter().flatten() {
+                    self.take(action, before);
+                }
+                Ok(())
+            }
+            // Another computer, which is registered as what it is.
+            Err(command::Error::Changed) => Ok(()),
+            Err(error) => Err(PluginError::Mark(error)),
+        }
+    }
+
+    /// Takes an action, which starts at once unless the core's mark is not written down yet.
+    fn take(&mut self, action: Action, before: Instant) {
+        if let Some(held) = &mut self.held {
+            return held.push((action, before));
+        }
+        let key = Key::of(&action.sending);
+        match (action.device, action.action.as_str()) {
+            (COMMAND, command_name::START) => match command_kind::Start::decode(action.arguments) {
+                Ok(start) => {
+                    lock(&self.shared.live).entry(key.clone()).or_insert(false);
+                    tokio::spawn(Arc::clone(&self.shared).start(key, start));
+                }
+                Err(_) => self.say(key, report::invalid("the arguments cannot be read")),
+            },
+            (COMMAND, command_name::SIGNAL) => self.begin(key, Doing::Signal(action.arguments)),
+            (FILES, "write") => match files_kind::Write::decode(action.arguments) {
+                Ok(write) => {
+                    let writing = Writing {
+                        write,
+                        before,
+                        content: Vec::new(),
+                    };
+                    self.writing.insert(key, writing);
+                }
+                Err(_) => self.say(key, report::invalid("the arguments cannot be read")),
+            },
+            (FILES, _) => self.begin(key, Doing::File(action.action, action.arguments)),
+            _ => self.say(key, report::invalid("there is no such action")),
+        }
+    }
+
+    fn begin(&mut self, key: Key, work: Doing) {
+        lock(&self.shared.acting).insert(key.clone());
+        tokio::spawn(Arc::clone(&self.shared).act(key, work));
+    }
+
+    fn say(&self, key: Key, report: Report) {
+        let shared = Arc::clone(&self.shared);
+        tokio::spawn(async move { shared.report(&key, report).await });
+    }
+
+    /// Takes a piece of the content of a write, which is done after its last one.
+    fn piece(&mut self, piece: Piece) {
+        let key = Key::of(&piece.sending);
+        let Some(writing) = self.writing.get_mut(&key) else {
+            return;
+        };
+        let whole = writing.content.len() as u64;
+        // What the core has not heard of as applied comes again after it asked.
+        let again = whole.saturating_sub(piece.position);
+        let new = piece
+            .data
+            .get(usize::try_from(again).unwrap_or(usize::MAX)..);
+        let new = new.unwrap_or_default();
+        let most = files::MAX_CONTENT_BYTES;
+        let fits = piece.position <= whole && whole + new.len() as u64 <= most;
+        if fits {
+            writing.content.extend_from_slice(new);
+        }
+        let reporter = self.shared.reporter.clone();
+        let next = piece.next_position;
+        let sent = piece.sending;
+        tokio::spawn(async move {
+            // Makes room for the next piece.
+            lost_word(reporter.reached(&sent, next).await);
+        });
+        if fits && !piece.last {
+            return;
+        }
+        let Some(writing) = self.writing.remove(&key) else {
+            return;
+        };
+        if !fits {
+            let failure = files_kind::Failure {
+                reason: files_kind::FailureReason::TooLarge.into(),
+                ..files_kind::Failure::default()
+            };
+            let text = format!("the content is not at most {most} bytes in order");
+            self.say(key, Report::Ended(report::failed(&failure, &text)));
+        } else if Instant::now() > writing.before {
+            self.say(key, Report::NotStarted(Why::Unspecified, String::new()));
+        } else {
+            self.begin(key, Doing::Write(writing.write, writing.content.into()));
+        }
+    }
+
+    /// Ends every action that waits, here for the mark or for its content, and that `of` names.
+    /// `why` is `None` where it is only let go.
+    fn let_go(&mut self, why: Option<Stop>, of: impl Fn(&Key) -> bool) {
+        let end = || match why {
+            Some(why) => Report::Ended(report::stopped(why, Vec::new())),
+            None => Report::NotStarted(Why::Unspecified, String::new()),
+        };
+        let mut gone = Vec::new();
+        self.writing.retain(|key, _| {
+            let stays = !of(key);
+            if !stays {
+                gone.push(key.clone());
+            }
+            stays
+        });
+        if let Some(held) = &mut self.held {
+            held.retain(|(action, _)| {
+                let key = Key::of(&action.sending);
+                let stays = !of(&key);
+                if !stays {
+                    gone.push(key);
+                }
+                stays
+            });
+        }
+        for key in gone {
+            self.say(key, end());
+        }
+    }
+
     /// The actions that are not confirmed to have stopped, or nothing where the answer comes later, from
     /// the task that was started.
-    fn halt(&self, epoch: u64) -> Option<Vec<UnconfirmedStop>> {
+    fn halt(&mut self, epoch: u64) -> Option<Unsure> {
+        self.let_go(Some(Stop::Halt), |_| true);
         let running: Vec<Key> = lock(&self.shared.live).keys().cloned().collect();
         let ended: Vec<Key> = lock(&self.shared.left)
             .keys()
@@ -824,8 +1082,10 @@ impl Served {
         None
     }
 
-    /// Whether the answer comes later, from the task that was started.
-    fn release(&self, epoch: u64) -> bool {
+    /// Lets go what has not started. What runs goes on. Whether the answer to `epoch` comes later,
+    /// from the task that was started.
+    fn release(&mut self, epoch: Option<u64>) -> bool {
+        self.let_go(None, |_| true);
         let live = lock(&self.shared.live);
         let starting: Vec<Key> = live
             .iter()
@@ -837,6 +1097,9 @@ impl Served {
             return false;
         }
         let settled = tokio::spawn(Arc::clone(&self.shared).settle(starting));
+        let Some(epoch) = epoch else {
+            return false;
+        };
         if self.shared.away() {
             return false;
         }
@@ -844,116 +1107,141 @@ impl Served {
         tokio::spawn(async move {
             // It goes on by itself when it takes longer.
             drop(tokio::time::timeout(HALT_WITHIN, settled).await);
-            drop(internal.send(Internal::HaltDone(epoch, Vec::new())));
+            drop(internal.send(Internal::Stopped(epoch, Unsure::default())));
         });
         true
     }
 
-    fn act(&self, action: Action) {
-        let key = (action.repeat_key, action.sending);
-        let shared = Arc::clone(&self.shared);
-        if action.r#type != "start" {
-            lock(&shared.acting).insert(key.clone());
-            tokio::spawn(shared.act(key, action.r#type, action.arguments));
-            return;
-        }
-        match command_kind::Start::decode(action.arguments) {
-            Ok(start) => {
-                lock(&shared.live).entry(key.clone()).or_insert(false);
-                tokio::spawn(shared.start(key, start));
-            }
-            Err(_) => {
-                tokio::spawn(async move {
-                    let end = report::invalid("the arguments cannot be read");
-                    shared.report(&key, Report::Ended(end)).await;
-                });
-            }
-        }
-    }
-
-    fn message(&mut self, message: core_to_plugin::Message) {
-        use core_to_plugin::Message as M;
-        match message {
-            M::AskOpen(AskOpen { sendings, .. }) => {
-                for open in sendings {
-                    self.open(open);
-                }
-            }
-            M::CancelSending(cancel) => {
-                let key = (cancel.repeat_key, cancel.sending);
-                let why = if cancel.halt {
-                    Stop::Halt
-                } else {
-                    Stop::Cancel
+    fn event(&mut self, event: Event) {
+        match event {
+            // A loss of the core stops nothing that runs: `Lost` says what to let go.
+            Event::Stop {
+                why: Why::SenderGone,
+                ..
+            } => {}
+            Event::Stop { sending, why } => {
+                let why = match why {
+                    Why::Halt => Stop::Halt,
+                    _ => Stop::Cancel,
                 };
-                self.shared.set_stop(key.clone(), why);
-                let shared = Arc::clone(&self.shared);
-                tokio::spawn(async move {
-                    let sending = sending(&key);
-                    let cancel = shared.answered(|| shared.computer.cancel(sending, why));
-                    if let Err(error) = cancel.await {
-                        crate::log::line(format_args!(
-                            "adam-mica: a command could not be cancelled: {error}"
-                        ));
-                    }
-                });
+                self.stop(Key::of(&sending), why);
             }
-            M::FollowOutput(follow) => {
-                let key = (follow.repeat_key, follow.sending);
-                let from = follow.from_offset;
-                self.shared.watch(Watch::Again { key, from });
+            Event::Lost { .. } => {
+                self.release(None);
             }
-            M::ForgetActions(forget) => {
-                let kept = |key: &Key| !forget.repeat_keys.contains(&key.0);
-                lock(&self.shared.live).retain(|key, _| kept(key));
-                lock(&self.shared.stops).retain(|key, _| kept(key));
-                lock(&self.shared.acting).retain(kept);
-                // What is left of it is still stopped, but nobody waits for its end any more.
-                for (_, unknown) in lock(&self.shared.left)
-                    .iter_mut()
-                    .filter(|(key, _)| !kept(key))
-                {
-                    *unknown = false;
-                }
-                self.shared.watch(Watch::Forget(forget.repeat_keys.clone()));
-                let shared = Arc::clone(&self.shared);
-                tokio::spawn(shared.forget(forget.unit, forget.repeat_keys));
-            }
-            M::EraseActions(EraseActions { unit, key_prefix }) => {
-                let mut erased = lock(&self.shared.erased);
-                if !erased.contains(&key_prefix) {
-                    erased.push(key_prefix.clone());
-                }
-                drop(erased);
-                self.shared.watch(Watch::Erase(key_prefix.clone()));
-                tokio::spawn(Arc::clone(&self.shared).erase(unit, key_prefix));
-            }
-            M::UnitTakenOut(_) => {
+            Event::Piece(piece) => self.piece(piece),
+            Event::Ask {
+                sending,
+                device,
+                action,
+                output_from,
+            } => self.asked(Key::of(&sending), device, &action, output_from),
+            Event::Forget { unit, keys } => self.forget(unit, keys),
+            Event::Erase { unit, origin } => self.erase(unit, origin),
+            Event::TakenOut { .. } => {
                 self.taken_out = true;
                 // One that is away is looked at already.
                 if !self.shared.away() {
                     tokio::spawn(Arc::clone(&self.shared).check());
                 }
             }
-            M::UnitRefused(refused) => {
-                crate::log::line(format_args!(
-                    "adam-mica: the core refused the computer: {}",
-                    refused.reason
-                ));
-            }
+            Event::Refused { reason, .. } => crate::log::line(format_args!(
+                "adam-mica: the core refused the computer: {reason}"
+            )),
             _ => {}
         }
     }
 
-    fn open(&self, open: OpenSending) {
-        let key = (open.repeat_key, open.sending);
+    /// Answers what the core asks about a sending. What this process has in hand goes on. Of what
+    /// it never had, a process before it may have had it: the computer's folders say.
+    fn asked(&mut self, key: Key, device: u32, action: &str, from: u64) {
+        let held = self.held.iter().flatten();
+        let waits = self.writing.contains_key(&key)
+            || held
+                .into_iter()
+                .any(|(held, _)| Key::of(&held.sending) == key)
+            || lock(&self.shared.acting).contains(&key);
+        let live = lock(&self.shared.live).get(&key).copied();
         let shared = Arc::clone(&self.shared);
-        if open.r#type == "start" {
-            lock(&shared.live).entry(key.clone()).or_insert(false);
-            tokio::spawn(shared.open_start(key, open.output_from));
+        if waits || live == Some(false) {
+            tokio::spawn(async move { shared.running(&key, Bytes::new()).await });
+        } else if device != COMMAND {
+            // Nothing is kept of an action on files, so nobody can tell of one from before.
+            let unknown = report::uncertain("nobody can tell what became of it");
+            self.say(key, Report::Ended(unknown));
+        } else if live == Some(true) {
+            self.shared.watch(Watch::Again {
+                key: key.clone(),
+                from,
+            });
+            let output_path = shared.computer.output_path(sending(&key));
+            tokio::spawn(async move {
+                let detail = output_path.map(|output_path| StartRunning { output_path });
+                let detail = detail.map(|running| running.encode_to_vec().into());
+                shared.running(&key, detail.unwrap_or_default()).await;
+            });
+        } else if action == command_name::SIGNAL {
+            // The SDK keeps the end of a signal of this process, and answers with it.
+            self.say(key, Report::Ended(report::uncertain("nobody saw its end")));
         } else {
-            tokio::spawn(async move { shared.answer(&key, Answer::Unknown(Unknown {})).await });
+            lock(&shared.live).entry(key.clone()).or_insert(false);
+            tokio::spawn(shared.open_start(key, from));
         }
+    }
+
+    fn stop(&mut self, key: Key, why: Stop) {
+        self.let_go(Some(why), |other| *other == key);
+        if lock(&self.shared.acting).contains(&key) {
+            return;
+        }
+        let known = lock(&self.shared.live).contains_key(&key)
+            || lock(&self.shared.left).contains_key(&key);
+        self.shared.set_stop(key.clone(), why);
+        // One that a process before this one started is followed to its end from now on.
+        if !known {
+            lock(&self.shared.live).insert(key.clone(), false);
+        }
+        let shared = Arc::clone(&self.shared);
+        tokio::spawn(async move {
+            let cancel = shared.answered(|| shared.computer.cancel(sending(&key), why));
+            if let Err(error) = cancel.await {
+                crate::log::line(format_args!(
+                    "adam-mica: a command could not be cancelled: {error}"
+                ));
+            }
+            if !known {
+                shared.open_start(key, 0).await;
+            }
+        });
+    }
+
+    fn forget(&mut self, unit: String, keys: Vec<adam_sdk::key::Key>) {
+        let names: Vec<String> = keys.iter().map(ToString::to_string).collect();
+        let kept = |key: &Key| !names.contains(&key.name);
+        lock(&self.shared.live).retain(|key, _| kept(key));
+        lock(&self.shared.stops).retain(|key, _| kept(key));
+        lock(&self.shared.acting).retain(kept);
+        // What is left of it is still stopped, but nobody waits for its end any more.
+        for (_, unknown) in lock(&self.shared.left)
+            .iter_mut()
+            .filter(|(key, _)| !kept(key))
+        {
+            *unknown = false;
+        }
+        self.shared.watch(Watch::Forget(names));
+        tokio::spawn(Arc::clone(&self.shared).forget(unit, keys));
+    }
+
+    fn erase(&mut self, unit: String, origin: Origin) {
+        let prefix = origin.as_prefix().to_owned();
+        self.writing.retain(|key, _| !key.name.starts_with(&prefix));
+        let mut erased = lock(&self.shared.erased);
+        if !erased.contains(&prefix) {
+            erased.push(prefix.clone());
+        }
+        drop(erased);
+        self.shared.watch(Watch::Erase(prefix));
+        tokio::spawn(Arc::clone(&self.shared).erase(unit, origin));
     }
 
     /// The computer answers. The one that was registered is said to be reached, or registered again
@@ -961,15 +1249,15 @@ impl Served {
     /// before is let go.
     async fn back(
         &mut self,
-        session: &mut Session,
-        mut computer: Computer,
+        connection: &mut Connection,
+        (mut computer, mark): Found,
     ) -> Result<(), SessionError> {
         if computer.mark() == self.shared.computer.mark() {
             self.shared.changed.store(false, Ordering::SeqCst);
             if std::mem::take(&mut self.taken_out) {
-                session.register(self.registration.clone()).await?;
+                connection.register(self.registration()).await?;
             } else {
-                self.shared.reach(true).await;
+                self.shared.reach(State::Ready).await;
             }
             // Only now, so that nothing of its work is said before.
             self.shared.away.store(false, Ordering::SeqCst);
@@ -980,10 +1268,10 @@ impl Served {
         old.dead.store(true, Ordering::SeqCst);
         old.watch(Watch::Stop);
         let shared = Shared::new(
-            computer,
+            *computer,
             Arc::clone(&old.settings),
             &old.unit,
-            session.outbox(),
+            old.reporter.clone(),
             old.internal.clone(),
         );
         // Another memory says nothing of the processes: a command can write the mark, and a halt
@@ -991,11 +1279,11 @@ impl Served {
         let mut left = std::mem::take(&mut *lock(&old.left));
         left.extend(lock(&old.live).keys().map(|key| (key.clone(), true)));
         *lock(&shared.left) = left;
-        let own = self.registration.identity.as_ref();
-        let own = own.map(|identity| identity.own.clone()).unwrap_or_default();
-        self.registration = registration(session, &shared, own);
         self.shared = shared;
+        self.core_mark = mark;
+        self.held = None;
+        self.writing.clear();
         self.taken_out = false;
-        session.register(self.registration.clone()).await
+        connection.register(self.registration()).await
     }
 }

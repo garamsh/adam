@@ -35,7 +35,7 @@ Each row was walked through against the fields in `contract/proto/` at `d362f0ce
 
 | To attach | Tried by | Not carried yet |
 |---|---|---|
-| MICA computer | `command` and `files`, by `parts/mica/tests` against a fake node API; the kinds of a screen by a fake screen, in the conformance suites | `elements` |
+| MICA computer | `command` and `files`, by `old/mica/tests` against a fake node API; the kinds of a screen by a fake screen, in the conformance suites | `elements` |
 | PC sandbox | `tests/bot` | nothing |
 | Phone, a browser of its own | nothing | `touch` and `elements` |
 | A person's own PC | `command` and `files` in the PC sandbox | [`contained`](core.md#lasting-actions) |

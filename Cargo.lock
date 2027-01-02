@@ -60,6 +60,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-cli"
+version = "0.0.0"
+dependencies = [
+ "adam-contract 0.0.0",
+ "adam-kinds",
+ "getrandom 0.4.4",
+ "hyper-util",
+ "jiff",
+ "prost",
+ "prost-reflect",
+ "prost-types",
+ "rustix",
+ "saphyr-parser",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "tower",
+ "unicode-general-category",
+]
+
+[[package]]
 name = "adam-conformance"
 version = "0.0.0"
 dependencies = [
@@ -299,6 +325,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-mica-link"
+version = "0.0.0"
+dependencies = [
+ "adam-link",
+ "adam-mica-link",
+ "adam-sdk",
+ "base64 0.23.1",
+ "bytes",
+ "diffy",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "nix",
+ "prost",
+ "prost-types",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "adam-pod"
 version = "0.0.0"
 dependencies = [
@@ -342,7 +394,10 @@ dependencies = [
 name = "adam-sdk"
 version = "0.0.0"
 dependencies = [
+ "adam-conformance-link",
  "adam-contract 0.0.0",
+ "adam-core-decide",
+ "adam-core-linux",
  "adam-kinds",
  "adam-link",
  "adam-sdk-old",
@@ -353,6 +408,7 @@ dependencies = [
  "prost-types",
  "rustix",
  "sha2",
+ "tempfile",
  "thiserror",
  "tokio",
 ]
@@ -472,6 +528,12 @@ name = "anyhow"
 version = "1.0.105"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
+
+[[package]]
+name = "arraydeque"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236"
 
 [[package]]
 name = "asn1-rs"
@@ -1470,6 +1532,7 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -2420,6 +2483,16 @@ name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+
+[[package]]
+name = "saphyr-parser"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27fbff2b37a9ac0b496eff9046f702203a77d64c5364f7ada7191ed0d02d9b07"
+dependencies = [
+ "arraydeque",
+ "thiserror",
+]
 
 [[package]]
 name = "schannel"
