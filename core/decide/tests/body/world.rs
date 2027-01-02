@@ -11,6 +11,8 @@ use adam_link::*;
 
 pub const THING: LinkId = 1;
 pub const USER: LinkId = 2;
+/// A part that reads the device, and says nothing of what it hears.
+pub const DEAF: LinkId = 3;
 pub const LIMB: &str = "never.seen/limb/v1";
 
 pub const BEND: u32 = 1;
@@ -391,6 +393,10 @@ pub struct World {
     pub dice: Dice,
     pub thing: Thing,
     pub user: User,
+    deaf: User,
+    pub silence: Silence,
+    /// The disk says nothing of what it was given.
+    pub is_disk_silent: bool,
     down: Way,
     up: Way,
     /// Nothing gets through, and nobody is told.
@@ -435,6 +441,40 @@ pub fn core(run: u64, now_us: u64, seed: u64, records: Vec<Record>) -> Core {
     Core::new(settings, kinds, Box::new(move || dice.next()), now, records)
 }
 
+/// What the parts leave out.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Silence {
+    None,
+    /// All but that they are there.
+    OnlyAlive,
+    All,
+}
+
+fn hello(uses: Use) -> Hello {
+    Hello {
+        versions: vec![1],
+        max_word: 65_536,
+        lost_after_ms: 1_000,
+        uses: vec![uses],
+        ..Hello::default()
+    }
+}
+
+impl User {
+    fn hear(&mut self, word: W) {
+        match word {
+            W::Hello(hello) => self.origin = hello.origin,
+            W::Register(register) => self.device = register.devices.last().cloned(),
+            W::Report(report) => {
+                let id = ActionId::from(report.key.unwrap());
+                let told = self.told.entry((id, report.retry)).or_default();
+                told.push(report.what.unwrap());
+            }
+            _ => {}
+        }
+    }
+}
+
 impl World {
     pub fn new(seed: u64) -> Self {
         let mut world = Self {
@@ -443,6 +483,9 @@ impl World {
             dice: Dice(seed),
             thing: Thing::new(),
             user: User::default(),
+            deaf: User::default(),
+            silence: Silence::None,
+            is_disk_silent: false,
             down: Way::default(),
             up: Way::default(),
             cut: false,
@@ -460,6 +503,50 @@ impl World {
         self.core.opened(THING, part("arm"));
         self.core.opened(USER, part("mind"));
         self.user_begins();
+        self.core.opened(DEAF, part("deaf"));
+        let reads = Use {
+            kind: LIMB.into(),
+            ..Use::default()
+        };
+        self.deaf_says(W::Hello(hello(reads)));
+    }
+
+    fn deaf_says(&mut self, word: W) {
+        self.core.heard(DEAF, Word { word: Some(word) }, self.now());
+        self.carry_out();
+    }
+
+    pub fn deaf_goes(&mut self) {
+        self.core.closed(DEAF);
+        self.carry_out();
+    }
+
+    pub fn user_stops(&mut self, id: ActionId) {
+        let one = StopOne {
+            key: Some(id.into()),
+            retry: 0,
+        };
+        let what = Some(stop::What::One(one));
+        self.user_says(W::Stop(Stop { what, epoch: 0 }));
+    }
+
+    /// The part that does not listen wants something, and never asks for its end.
+    pub fn deaf_acts(&mut self) {
+        let Some(device) = self.deaf.device.clone() else {
+            return;
+        };
+        self.deaf.last += 1;
+        let id = ActionId {
+            origin: self.deaf.origin,
+            number: self.deaf.last,
+        };
+        self.deaf_says(W::Act(Act {
+            device: device.number,
+            r#type: FEEL,
+            key: Some(id.into()),
+            epoch: device.epoch,
+            ..Act::default()
+        }));
     }
 
     pub fn now(&self) -> Now {
@@ -472,18 +559,12 @@ impl World {
     pub fn user_begins(&mut self) {
         self.user.last = 0;
         self.user.device = None;
-        let hello = Hello {
-            versions: vec![1],
-            max_word: 65_536,
-            lost_after_ms: 1_000,
-            uses: vec![Use {
-                kind: LIMB.into(),
-                holds: true,
-                ..Use::default()
-            }],
-            ..Hello::default()
+        let holds = Use {
+            kind: LIMB.into(),
+            holds: true,
+            ..Use::default()
         };
-        self.user_says(W::Hello(hello));
+        self.user_says(W::Hello(hello(holds)));
     }
 
     pub fn user_says(&mut self, word: W) {
@@ -575,7 +656,8 @@ impl World {
                         assert!(!is_act || !self.is_halted(), "an action while halted");
                         match link {
                             THING => self.reach_thing(session, lane, word),
-                            _ => self.user_hears(word),
+                            USER => self.user.hear(word),
+                            _ => self.deaf.hear(word),
                         }
                     }
                 }
@@ -592,23 +674,10 @@ impl World {
         self.down.push(lane == Lane::Urgent, at, session, word);
     }
 
-    fn user_hears(&mut self, word: W) {
-        match word {
-            W::Hello(hello) => self.user.origin = hello.origin,
-            W::Register(register) => self.user.device = register.devices.last().cloned(),
-            W::Report(report) => {
-                let id = ActionId::from(report.key.unwrap());
-                let told = self.user.told.entry((id, report.retry)).or_default();
-                told.push(report.what.unwrap());
-            }
-            _ => {}
-        }
-    }
-
     pub fn tick(&mut self, by_us: u64) {
         self.now_us += by_us;
         // The disk is done with some of what it was given.
-        while !self.writing.is_empty() && !self.dice.one_in(3) {
+        while !self.is_disk_silent && !self.writing.is_empty() && !self.dice.one_in(3) {
             let Some((ticket, record)) = self.writing.pop_front() else {
                 break;
             };
@@ -628,6 +697,14 @@ impl World {
         }
         self.thing.tick(self.now_us);
         for (loose, word) in std::mem::take(&mut self.thing.out) {
+            let passes = match self.silence {
+                Silence::None => true,
+                Silence::OnlyAlive => matches!(word, W::Alive(_)),
+                Silence::All => false,
+            };
+            if !passes {
+                continue;
+            }
             if loose && (self.cut || self.loses && self.dice.one_in(4)) {
                 continue;
             }
@@ -645,7 +722,10 @@ impl World {
                 .heard(THING, Word { word: Some(word) }, self.now());
             self.carry_out();
         }
-        self.user_says(W::Alive(Alive::default()));
+        if self.silence != Silence::All {
+            self.user_says(W::Alive(Alive::default()));
+            self.deaf_says(W::Alive(Alive::default()));
+        }
         self.core.tick(self.now());
         self.carry_out();
     }

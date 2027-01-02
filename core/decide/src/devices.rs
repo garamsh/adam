@@ -19,12 +19,15 @@ use crate::{Core, Joined, Kind, Lane, LinkId, Record, Then};
 const MOST_UNITS: usize = 64;
 /// Most devices of a part, with those of units that are away.
 const MOST_DEVICES: usize = 256;
-/// Longest `Unit.own`, in bytes.
+/// Longest `Unit.own` of a unit, in bytes.
 const MOST_OWN: usize = 32;
 /// The last states of all streams of a part take at most so many times the largest event.
 const MOST_LATEST: usize = 4;
+/// Longest name of a unit or a device, in bytes, without the part's.
 const MOST_NAME: usize = 32;
+/// Most bytes of the values of a device.
 const MOST_VALUES: usize = 4 << 10;
+/// Most action types of a device that it says cannot be taken back.
 const MOST_LASTING: usize = 32;
 /// Most words of a part for what it uses.
 const MOST_WORDS: u32 = 32;

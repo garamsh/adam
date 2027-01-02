@@ -598,3 +598,39 @@ fn what_is_read_is_what_was_sent_whatever_the_room_and_the_losses() {
     }
     assert!(losses > 100, "{losses}");
 }
+
+#[test]
+fn what_nobody_takes_is_left_out_at_last_and_holds_up_no_other() {
+    for is_over in [true, false] {
+        let (mut bench, id) = running((1_000, 20), LOOK);
+        bench.say(ARM, W::Piece(bytes(id, 0, &[1; 4])));
+        bench.say(ARM, W::Piece(bytes(id, 4, &[1; 4])));
+        if is_over {
+            bench.say(ARM, said(id, ended(Outcome::Done, Why::Unspecified)));
+        }
+        bench.heard(MIND);
+        for _ in 0..61 {
+            assert!(bench.core.open().count() == 1 && bench.reports(MIND, id).is_empty());
+            for link in [ARM, MIND] {
+                bench.say(link, W::Alive(Alive::default()));
+            }
+            bench.wait(10_000);
+        }
+        if !is_over {
+            bench.say(ARM, said(id, ended(Outcome::Stopped, Why::Unspecified)));
+        }
+        let Some(report::What::Ended(end)) = bench.reports(MIND, id).pop() else {
+            panic!("no end")
+        };
+        match is_over {
+            true => {
+                assert!(end.outcome() == Outcome::Done && end.text.ends_with("all that it gave)"))
+            }
+            false => assert_eq!(
+                (end.outcome(), end.why()),
+                (Outcome::Stopped, Why::BadPiece)
+            ),
+        }
+        assert!(bench.core.is_idle());
+    }
+}

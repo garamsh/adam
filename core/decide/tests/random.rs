@@ -12,9 +12,8 @@ mod world;
 use std::collections::{BTreeMap, BTreeSet};
 
 use adam_core_decide::{ActionId, Record};
-use adam_link::word::Word as W;
-use adam_link::{DeviceState, Outcome, Stop, StopOne, Why, report, stop};
-use world::{BEND, FEEL, GROW, World};
+use adam_link::{DeviceState, Outcome, Why, report};
+use world::{BEND, FEEL, GROW, Silence, World};
 
 const LIVES: u64 = 400;
 
@@ -32,12 +31,19 @@ struct Seen {
     halts: u64,
 }
 
-fn live(seed: u64, seen: &mut Seen) {
+/// A life up to now, with what the user sent in it, and which of that it had stopped before.
+struct Life {
+    world: World,
+    sent: BTreeMap<ActionId, (u32, Vec<u8>)>,
+    late: BTreeSet<ActionId>,
+}
+
+fn begin(seed: u64, steps: u64) -> Life {
     let mut world = World::new(seed);
     let mut sent = BTreeMap::<ActionId, (u32, Vec<u8>)>::new();
     let mut late = BTreeSet::new();
     world.loses = true;
-    for step in 0..1_500 {
+    for step in 0..steps {
         world.tick(1_000 + step % 7 * 1_000);
         match world.dice.next() % 900 {
             0..90 => {
@@ -64,11 +70,7 @@ fn live(seed: u64, seen: &mut Seen) {
             }
             110..130 => {
                 if let Some((id, _)) = sent.iter().next_back() {
-                    let what = Some(stop::What::One(StopOne {
-                        key: Some((*id).into()),
-                        retry: 0,
-                    }));
-                    world.user_says(W::Stop(Stop { what, epoch: 0 }));
+                    world.user_stops(*id);
                 }
             }
             130..133 => world.cut = true,
@@ -108,9 +110,19 @@ fn live(seed: u64, seen: &mut Seen) {
             189..192 => world.thing_says(DeviceState::Away, 50),
             192..200 => world.thing_says(DeviceState::Ready, 50),
             200 => world.thing.is_unsure = true,
+            201..205 => world.deaf_acts(),
             _ => {}
         }
     }
+    Life { world, sent, late }
+}
+
+fn live(seed: u64, seen: &mut Seen) {
+    let Life {
+        mut world,
+        sent,
+        late,
+    } = begin(seed, 1_500);
     for id in &late {
         assert!(
             !world.thing.began.contains_key(id),
@@ -252,4 +264,54 @@ fn nothing_is_done_twice_and_nothing_untrue_is_told() {
             assert!(count > 10, "{seen:?}");
         }
     }
+}
+
+/// Whoever falls silent, and however it does, soon nobody waits any more.
+#[test]
+fn every_wait_has_an_end() {
+    let mut waited = [0; 4];
+    for seed in 0..120 {
+        let Life {
+            mut world, sent, ..
+        } = begin(seed, 300);
+        let way = (seed % 4) as usize;
+        // What runs is waited for until its sender stops it or is gone.
+        for id in sent.keys() {
+            world.user_stops(*id);
+        }
+        world.deaf_goes();
+        world.silence = [
+            Silence::OnlyAlive,
+            Silence::All,
+            Silence::OnlyAlive,
+            Silence::None,
+        ][way];
+        world.is_disk_silent = way >= 2;
+        // What a disk refuses is given to it again for ever.
+        world.full = false;
+        let own = |world: &World| -> Vec<ActionId> {
+            let own = sent.keys().filter(|id| id.origin == world.user.origin);
+            own.copied().collect()
+        };
+        waited[way] += own(&world)
+            .iter()
+            .filter(|id| world.end(**id).is_none())
+            .count();
+        for _ in 0..100_000 / 50 {
+            world.tick(50_000);
+        }
+        if world.silence != Silence::All {
+            for id in own(&world) {
+                assert!(world.end(id).is_some(), "seed {seed}: {id:?} has no end");
+            }
+        }
+        if !world.is_disk_silent {
+            assert!(
+                world.core.is_idle(),
+                "seed {seed}: {:?}",
+                world.core.open().collect::<Vec<_>>()
+            );
+        }
+    }
+    assert!(waited.iter().all(|count| *count > 3), "{waited:?}");
 }

@@ -11,9 +11,11 @@ use adam_link::{Event, Slot, SlotFree};
 use crate::links::Breach;
 use crate::{Core, Lane, LinkId, Out};
 
-/// Most pools that a part has open.
+/// Most pools that a part has open, over all its units.
 const MOST_POOLS: usize = 16;
+/// Most slots of a pool.
 const MOST_SLOTS: u32 = 64;
+/// Most bytes of a slot.
 const MOST_SLOT_BYTES: u64 = 2 << 30;
 
 /// A pool that is open.

@@ -8,11 +8,10 @@ use adam_link::word::Word as W;
 use adam_link::{DeviceState, Stop, StopAll, StopOne, StopRelease, Stopped, Why, stop};
 
 use crate::links::Breach;
+use crate::waits::STOPPED_US;
 use crate::{ActionId, Core, Lane, LinkId, Out, Record, Then, Ticket};
 
-/// Within this time a device side says that it has stopped.
-const STOPPED_WITHIN_US: u64 = 3_000_000;
-/// Most stops of a part that the core remembers before the action has come.
+/// Most stops of a session that the core remembers before the action has come.
 const MOST_EARLY: usize = 64;
 /// Most devices that one word lets go.
 const MOST_RELEASED: usize = 64;
@@ -70,7 +69,7 @@ impl Core {
             device.freeing = at.map(|_| epoch);
         }
         let Some(link) = at else { return };
-        let until_us = self.now.us + STOPPED_WITHIN_US;
+        let until_us = self.now.us + STOPPED_US;
         let Some(session) = self.up(link) else { return };
         // One word halts all units of a part.
         if session.stops.insert(epoch, (until_us, true)).is_none() {
@@ -234,7 +233,7 @@ impl Core {
                 (device.holder, device.epoch) = (None, self.epoch);
             }
         }
-        let until_us = self.now.us + STOPPED_WITHIN_US;
+        let until_us = self.now.us + STOPPED_US;
         for (link, numbers) in at {
             // Each number takes at most 5 bytes, and the rest of the word less than 32.
             let most = self

@@ -18,6 +18,7 @@ mod pools;
 mod record;
 mod shape;
 mod stops;
+mod waits;
 
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -36,6 +37,7 @@ use actions::Open;
 use devices::{Device, Unit};
 use links::Link;
 use pools::{Pool, Reading};
+use waits::WRITE_AGAIN_US;
 
 /// Names a way to a part, as who runs the core numbers them.
 pub type LinkId = u32;
@@ -220,9 +222,6 @@ pub struct Core {
     again_at_us: u64,
 }
 
-/// How long the core waits before it gives the disk again what it did not take.
-const WRITE_AGAIN_US: u64 = 1_000_000;
-
 impl Core {
     /// Begins from what the disk holds, in the order in which it was written. `kinds` are the ones that the
     /// body brings, which can be trusted.
@@ -331,6 +330,12 @@ impl Core {
     /// Whether the body is halted, and the number of the last halt.
     pub fn halted(&self) -> Option<u64> {
         (self.halts > self.resumed).then_some(self.halts)
+    }
+
+    /// Whether the core waits for nothing: no action is open and nothing has to get to the disk. An action of
+    /// which nobody can tell does not count, since that may never end.
+    pub fn is_idle(&self) -> bool {
+        self.tickets.is_empty() && self.open.values().all(Open::is_unknown)
     }
 
     /// Actions that may still do something.

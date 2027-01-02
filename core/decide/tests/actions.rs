@@ -826,3 +826,75 @@ fn what_runs_and_is_known_to_nobody_has_to_stop() {
     };
     assert_eq!(heard.iter().filter(|one| is_stop(one)).count(), 2);
 }
+
+#[test]
+fn who_says_nothing_of_an_action_is_asked_and_then_lost() {
+    let (mut bench, id) = begin();
+    bench.say(MIND, W::Act(act(id, GROW, &[])));
+    let keep_alive = |bench: &mut Bench, ms| {
+        for _ in 0..ms / 10_000 {
+            bench.say(ARM, W::Alive(Alive::default()));
+            bench.say(MIND, W::Alive(Alive::default()));
+            bench.wait(10_000);
+        }
+    };
+    let asked = |bench: &mut Bench| {
+        let heard = bench.heard(ARM);
+        heard
+            .iter()
+            .filter(|(_, word)| matches!(word, W::Ask(_)))
+            .count()
+    };
+    keep_alive(&mut bench, 30_000);
+    assert_eq!(asked(&mut bench), 0);
+    keep_alive(&mut bench, 10_000);
+    assert_eq!(asked(&mut bench), 1);
+    // What runs is not asked about again, unless it has to stop.
+    bench.say(ARM, said(id, report::What::Running(Running::default())));
+    keep_alive(&mut bench, 200_000);
+    assert_eq!(asked(&mut bench), 0);
+    let one = StopOne {
+        key: Some(id.into()),
+        retry: 0,
+    };
+    bench.say(
+        MIND,
+        W::Stop(Stop {
+            what: Some(stop::What::One(one)),
+            epoch: 0,
+        }),
+    );
+    keep_alive(&mut bench, 40_000);
+    assert_eq!(asked(&mut bench), 1);
+    bench.reports(MIND, id);
+    keep_alive(&mut bench, 40_000);
+    assert_eq!(
+        why(&bench.reports(MIND, id)[0]),
+        (Some(Outcome::Unspecified), Why::NoAnswer)
+    );
+    assert_eq!(bench.core.session(ARM), 0);
+    assert!(bench.core.is_idle());
+}
+
+#[test]
+fn an_action_does_not_wait_for_ever_for_the_disk() {
+    let (mut bench, id) = begin();
+    bench.writes = false;
+    bench.say(MIND, W::Act(act(id, GROW, &[])));
+    bench.wait(9_000);
+    assert_eq!(bench.reports(MIND, id), []);
+    bench.wait(2_000);
+    assert_eq!(why(&bench.reports(MIND, id)[0]), (None, Why::NoRoom));
+    assert!(!bench.core.is_idle());
+    // What the disk takes late starts nothing.
+    bench.write();
+    bench.gather();
+    bench.write();
+    assert!(bench.core.is_idle());
+    assert!(
+        !bench
+            .heard(ARM)
+            .iter()
+            .any(|(_, word)| matches!(word, W::Act(_)))
+    );
+}

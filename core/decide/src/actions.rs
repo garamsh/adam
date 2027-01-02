@@ -12,15 +12,16 @@ use adam_link::{Act, Ask, DeviceState, NotStarted, Outcome, Report, Sent, Settle
 use crate::devices::Device;
 use crate::flows::{Flow, Towards};
 use crate::links::Breach;
+use crate::waits::{ANSWER_US, READ_US, SAID_US, WRITTEN_US};
 use crate::{
     Action, ActionId, Core, Lane, LinkId, Lost, Opened, Record, Then, ended, links, report_of,
 };
 
-/// Most actions that are open in a body.
+/// Most actions that are open in a body, over all its parts.
 const MOST_OPEN: usize = 256;
-/// Most actions that the core still asks about after it has said that nobody can tell.
+/// Most actions of a body that the core still asks about after it has said that nobody can tell.
 const MOST_UNKNOWN: usize = 64;
-/// Most actions of a part that the core remembers as never started.
+/// Most actions of a session that the core remembers as never started.
 const MOST_UNSTARTED: usize = 256;
 /// Longest text of a report, in bytes.
 const MOST_TEXT: usize = 200;
@@ -31,8 +32,6 @@ const AROUND_A_DETAIL: usize = 96;
 /// What the text of an end says when its detail does not fit its reader. An empty detail alone would say that
 /// everything in it is zero.
 const LEFT_OUT: &str = " (the detail does not fit)";
-/// Longest wait for the answer to a question.
-const ANSWER_US: u64 = 30_000_000;
 
 /// An action that is not forgotten.
 pub struct Open {
@@ -66,6 +65,8 @@ pub struct Open {
     asked: Option<(u64, bool)>,
     /// Its place among all that were sent.
     pub place: u64,
+    /// When something last came of what it waits for.
+    pub quiet_since_us: u64,
 }
 
 enum Stage {
@@ -82,6 +83,15 @@ enum Stage {
 }
 
 impl Open {
+    /// Its sender was told that nobody can tell.
+    pub fn is_unknown(&self) -> bool {
+        matches!(self.stage, Stage::Unknown)
+    }
+
+    pub fn has_end(&mut self) -> Option<&mut report::What> {
+        self.end.as_mut()
+    }
+
     pub fn is_kept(&self) -> bool {
         self.intent && !matches!(self.stage, Stage::Over)
     }
@@ -162,6 +172,7 @@ impl Core {
             stop: opened.takes_pieces,
             asked: None,
             place: self.last_place,
+            quiet_since_us: self.now.us,
         };
         self.open.insert(opened.id, open);
     }
@@ -314,6 +325,7 @@ impl Core {
             stop: false,
             asked: None,
             place: self.last_place,
+            quiet_since_us: self.now.us,
         };
         let unit = open.unit.clone();
         match self.opened_record(id, &open).filter(|_| intent) {
@@ -493,6 +505,7 @@ impl Core {
         }
         if let Some(open) = self.open.get_mut(&id) {
             open.stage = Stage::Sent;
+            open.quiet_since_us = now_us;
         }
         self.send(link, Lane::Sure, said);
         self.tell_owner(id, report::What::Sent(Sent {}));
@@ -599,6 +612,7 @@ impl Core {
         if text.len() > MOST_TEXT || running > MOST_RUNNING {
             return Err("a report says more than a report may".into());
         }
+        let now_us = self.now.us;
         let id = ActionId::from(key);
         let Some(open) = self.open.get_mut(&id) else {
             if matches!(report.what, Some(report::What::Running(_))) {
@@ -635,6 +649,7 @@ impl Core {
             return Ok(());
         };
         let asked = open.asked.take();
+        open.quiet_since_us = now_us;
         match report.what {
             Some(report::What::Running(running)) => {
                 open.running = true;
@@ -825,11 +840,37 @@ impl Core {
             };
             unit.at.is_none() && now_us > unit.away_since_us + u64::from(unit.away_after_ms) * 1000
         };
-        let sent = self.open.iter().filter(|(_, open)| {
-            matches!(open.stage, Stage::Sent) && open.end.is_none() && away(open)
+        let which = |which: &dyn Fn(&Open) -> bool| -> Vec<ActionId> {
+            let some = self.open.iter().filter(|(_, open)| which(open));
+            some.map(|(id, _)| *id).collect()
+        };
+        let late = |open: &Open, within_us| now_us > open.quiet_since_us + within_us;
+        let lost =
+            which(&|open| matches!(open.stage, Stage::Sent) && open.end.is_none() && away(open));
+        let unwritten =
+            which(&|open| matches!(open.stage, Stage::Writing(_)) && late(open, WRITTEN_US));
+        let silent = which(&|open| {
+            open.may_run()
+                && open.asked.is_none()
+                && (!open.running || open.stop)
+                && late(open, SAID_US)
+                && self.link_of(&open.unit).is_some()
         });
-        for id in sent.map(|(id, _)| *id).collect::<Vec<_>>() {
+        let unread = which(&|open| {
+            let waits = |flow: &Flow| !flow.is_sent() && now_us > flow.waits_since_us + READ_US;
+            open.owner.is_some() && open.gives.as_ref().is_some_and(waits)
+        });
+        for id in lost {
             self.nobody_can_tell(id, "the device did not come back in time");
+        }
+        for id in unwritten {
+            self.not_started(id, Why::NoRoom, "the disk did not take it in time");
+        }
+        for id in silent {
+            self.ask_device(id, false);
+        }
+        for id in unread {
+            self.leave_out(id);
         }
     }
 
@@ -860,6 +901,7 @@ impl Core {
     /// The action has to stop, which stays so until its end is known. False: the device side needs not be told,
     /// since it had not gone out yet, and does not, or since it was told in this session.
     pub(crate) fn mark_to_stop(&mut self, id: ActionId) -> bool {
+        let now_us = self.now.us;
         let Some(open) = self.open.get_mut(&id) else {
             return false;
         };
@@ -868,6 +910,9 @@ impl Core {
             return false;
         }
         let first = !core::mem::replace(&mut open.stop, true);
+        if first {
+            open.quiet_since_us = now_us;
+        }
         if let Some(flow) = &mut open.takes {
             flow.stop();
         }

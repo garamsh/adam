@@ -7,10 +7,10 @@ use alloc::sync::Arc;
 
 use adam_link::kind::PieceDelivery;
 use adam_link::word::Word as W;
-use adam_link::{Message as _, Piece, Reached, Why};
+use adam_link::{Message as _, Piece, Reached, Why, report};
 
 use crate::kind::Pieces;
-use crate::links::Breach;
+use crate::links::{Breach, shorten};
 use crate::{ActionId, Core, Kind, Lane, LinkId, word};
 
 /// What a piece takes of a room beside its data.
@@ -38,6 +38,8 @@ pub struct Flow {
     reached: u64,
     /// The last piece was there.
     whole: bool,
+    /// Since when something waits for its reader of which that took nothing.
+    pub waits_since_us: u64,
 }
 
 struct Held {
@@ -73,6 +75,7 @@ impl Flow {
             next: 0,
             reached: 0,
             whole: false,
+            waits_since_us: 0,
         }
     }
 
@@ -221,6 +224,7 @@ impl Core {
             return Ok(());
         };
         let room = self.settings.room as usize;
+        let now_us = self.now.us;
         let Some(open) = self.open.get_mut(&id) else {
             return Ok(());
         };
@@ -235,6 +239,9 @@ impl Core {
         let Some(flow) = open.flow(towards) else {
             return Err("a piece is of an action that has none".into());
         };
+        if flow.is_sent() {
+            flow.waits_since_us = now_us;
+        }
         match flow.take(piece) {
             Ok(()) => {}
             Err(Wrong::TooFar) => {
@@ -272,6 +279,7 @@ impl Core {
             Towards::Device => Towards::Owner,
             Towards::Owner => Towards::Device,
         };
+        let now_us = self.now.us;
         let Some(open) = self.open.get_mut(&id) else {
             return Ok(());
         };
@@ -279,6 +287,7 @@ impl Core {
             return Err("what was reached is of an action without pieces".into());
         };
         if flow.apply(said.position) {
+            flow.waits_since_us = now_us;
             self.tell_reached(id, towards);
         }
         self.send_pieces(link);
@@ -392,6 +401,16 @@ impl Core {
         }
     }
 
+    /// Who reads what the action gives has taken nothing of it for too long.
+    pub(crate) fn leave_out(&mut self, id: ActionId) {
+        let end = self.open.get_mut(&id).and_then(|open| open.has_end());
+        if let Some(report::What::Ended(end)) = end {
+            const NOT_ALL: &str = " (its reader did not take all that it gave)";
+            end.text = shorten(&end.text, 200 - NOT_ALL.len()) + NOT_ALL;
+        }
+        self.end_for_piece(id, "its reader took nothing of what it gives");
+    }
+
     /// An action cannot go on without a piece that is not right.
     fn end_for_piece(&mut self, id: ActionId, how: &str) {
         let Some(open) = self.open.get_mut(&id) else {
@@ -405,7 +424,7 @@ impl Core {
             flow.held.truncate(flow.sent);
             flow.whole = true;
         }
-        if self.mark_to_stop(id) {
+        if open.has_end().is_none() && self.mark_to_stop(id) {
             self.send_stop(id);
         }
         self.end_when_read(id);

@@ -20,8 +20,10 @@ const VERSION: u32 = 1;
 const CAN: [Addition; 2] = [Addition::Flow, Addition::Kinds];
 /// Also on a way that hands over open files.
 const CAN_WITH_FILES: [Addition; 3] = [Addition::Flow, Addition::Kinds, Addition::Pool];
+/// A part has to take words of this many bytes at least, and may say that it takes ones of as many at most.
 const SMALLEST_WORD: u32 = 256;
 const LARGEST_WORD: u32 = 1 << 20;
+/// Most entries of `Hello.uses` of a part.
 const MOST_USES: usize = 32;
 /// When a part that could not be taken may come back.
 const AGAIN_AFTER_MS: u32 = 5_000;
@@ -365,6 +367,7 @@ impl Core {
 
     /// A part brings a kind that the core does not know.
     fn package(&mut self, link: LinkId, next: Package) -> Result<(), Breach> {
+        // Of one package, and packages of a session.
         const MOST_BYTES: usize = 64 << 10;
         const MOST_KINDS: usize = 16;
         let Some(session) = self.up(link) else {
