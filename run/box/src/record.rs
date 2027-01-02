@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use nix::sys::signal::Signal;
 use rustix::event::{PollFd, PollFlags, poll};
-use rustix::fs::{AtFlags, FileType, Mode, OFlags};
+use rustix::fs::{AtFlags, FileType, FlockOperation, Mode, OFlags};
 use rustix::io::Errno;
 use rustix::process::{Flock, FlockType, Pid};
 use serde::de::DeserializeOwned;
@@ -28,7 +28,7 @@ const END_ROOM: &str = "end-room";
 const END: &str = "end";
 const WHY: &str = "why";
 /// Locked by the supervisor for as long as it lives.
-const ALIVE: &str = "alive";
+pub(crate) const ALIVE: &str = "alive";
 /// Held open by the box; its end says that nothing of the box is left.
 pub(crate) const LIFE: &str = "life";
 /// Signals, from the launcher to the supervisor.
@@ -521,6 +521,18 @@ pub(crate) fn make_mark(folder: BorrowedFd<'_>, from: &str, mark: &Mark) -> io::
         Err(Errno::EXIST) => Ok(false),
         Err(error) => Err(error.into()),
     }
+}
+
+/// Takes the lock that says a supervisor is there, for as long as the file is open.
+pub(crate) fn hold_alive(folder: BorrowedFd<'_>) -> io::Result<File> {
+    let file = File::from(rustix::fs::openat(
+        folder,
+        ALIVE,
+        OFlags::RDWR | OFlags::CREATE | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        Mode::RUSR | Mode::WUSR,
+    )?);
+    rustix::fs::fcntl_lock(&file, FlockOperation::NonBlockingLockExclusive)?;
+    Ok(file)
 }
 
 /// Writes the end, whole or not at all.

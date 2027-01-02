@@ -23,12 +23,14 @@ dependencies = [
 name = "adam-box"
 version = "0.0.0"
 dependencies = [
+ "libc",
  "nix",
  "rustix",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror",
+ "tokio",
 ]
 
 [[package]]
