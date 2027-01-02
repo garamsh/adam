@@ -56,6 +56,7 @@ pub fn wrap(args: &[String]) -> ExitCode {
         match flag.as_str() {
             "--gateway" => config.gateway = Some(value.into()),
             "--ca" => config.ca = Some(value.into()),
+            "--runtime" => config.image.push(value.into()),
             "--key" => {
                 let (name, path) = value.split_once('=').expect("name=path");
                 config.keys.insert(name.to_owned(), path.into());
@@ -740,4 +741,40 @@ pub fn refuses_starts() {
     // After all of them it still starts one.
     let order = pod.order(&["stay"]);
     assert!(pod.run(order).is_ok());
+}
+
+pub fn gives_no_rights() {
+    let mut pod = Pod::new();
+    pod.start();
+    let order = pod.order(&["rights"]);
+    let processes = format!("processes: {}", adam_box::MAX_TASKS);
+    assert_eq!(
+        pod.run(order).expect("started").rest(),
+        [
+            "CapPrm: 0000000000000000",
+            "CapEff: 0000000000000000",
+            "NoNewPrivs: 1",
+            "Seccomp: 2",
+            &processes,
+            "the wrapper's memory: no",
+        ]
+    );
+}
+
+pub fn empties_nothing_mounted_in_tmp() {
+    let mut pod = Pod::new();
+    write(&pod.path("other/kept"), "kept", 0o600);
+    pod.options = vec![
+        "--bind".to_owned(),
+        pod.text("other"),
+        "/tmp/held".to_owned(),
+    ];
+    // The test says that the mount is the runtime's, so that emptying is what refuses.
+    pod.flags
+        .extend(["--runtime".to_owned(), "/tmp/held".to_owned()]);
+    pod.start();
+    let order = pod.order(&["environment"]);
+    let refused = pod.run(order).err().expect("refused");
+    assert!(refused.contains("a mount in it at /tmp/held"), "{refused}");
+    assert!(pod.path("other/kept").exists());
 }

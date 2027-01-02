@@ -24,6 +24,14 @@ const TESTS: &[Test] = &[
         "a_plugin_reaches_only_what_is_its_own",
         pod::reaches_only_its_own,
     ),
+    (
+        "a_plugin_gets_no_rights_and_few_processes",
+        pod::gives_no_rights,
+    ),
+    (
+        "nothing_mounted_in_tmp_is_emptied",
+        pod::empties_nothing_mounted_in_tmp,
+    ),
     ("a_plugin_starts_as_on_a_pc", pod::starts_as_on_a_pc),
     (
         "nothing_of_one_start_is_left_for_the_next",

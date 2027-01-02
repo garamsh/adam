@@ -84,6 +84,23 @@ pub fn run(args: &[String]) {
                 say(&format!("{what}: {}", if reached { "yes" } else { "no" }));
             }
         }
+        "rights" => {
+            let status = fs::read_to_string("/proc/self/status").expect("my status");
+            let kept = ["CapPrm:", "CapEff:", "NoNewPrivs:", "Seccomp:"];
+            for line in status
+                .lines()
+                .filter(|line| kept.iter().any(|k| line.starts_with(k)))
+            {
+                say(&line.split_whitespace().collect::<Vec<_>>().join(" "));
+            }
+            let most = rustix::process::getrlimit(rustix::process::Resource::Nproc).maximum;
+            say(&format!("processes: {}", most.unwrap_or_default()));
+            let open = fs::File::open("/proc/1/mem").is_ok();
+            say(&format!(
+                "the wrapper's memory: {}",
+                if open { "yes" } else { "no" }
+            ));
+        }
         "temporary" => {
             let left = fs::read_dir("/tmp").expect("/tmp").count();
             // A folder without the right to write, and a link out of /tmp.
