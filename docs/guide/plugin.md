@@ -4,6 +4,8 @@ How a person writes a plugin of their own, one that rolls a die and remembers wh
 
 It begins where [Run an agent on a PC](run.md) ends: `~/try-adam` holds the programs, and `adam` is on the `PATH`. It takes [Go](https://go.dev/doc/install), at the version that `go.mod` names or later.
 
+This guide is for a part of v0.1. For the next version see [Move from v0.1 to v0.2](upgrade.md).
+
 ## What a plugin is
 
 - A program that the launcher starts in a box. It gets two sockets to the core and what the spec says for it, and never listens anywhere.

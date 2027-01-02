@@ -2,6 +2,8 @@
 
 How a person runs one body on their own PC with a published release: a first one that needs no model and no key, and then one with a model. The commands are run as they stand here, one after another, by [a test](../../tests/guide/guide_test.go).
 
+These steps are for v0.1. For the next version see [Move from v0.1 to v0.2](upgrade.md).
+
 ## What the PC needs
 
 | | |
