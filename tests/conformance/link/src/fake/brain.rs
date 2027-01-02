@@ -95,7 +95,7 @@ pub async fn run(link: Link) -> Result<(), Box<dyn std::error::Error + Send + Sy
 impl Work {
     async fn hear(&mut self, told: Told) -> Result<(), SessionError> {
         match told {
-            Told::Ready { next_record } => self.next = Some(next_record),
+            Told::Ready { next_record, .. } => self.next = Some(next_record),
             Told::Devices(devices) => self.devices = devices,
             Told::Input(input) => {
                 let line = match input.what {

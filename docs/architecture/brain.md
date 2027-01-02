@@ -2,7 +2,7 @@
 
 Governs how the brain plugin for LLM APIs works: its loop, its log, long conversations, edits, failures, tools, resuming and tool servers.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Of what is described here, the loop, the log, long conversations, files, tools, the Anthropic adapter and the plugin program are built in `internal/brain/` and `cmd/adam-brain-llm`, and the connection to a tool server in `internal/tools/` and `cmd/adam-tools`. The brain of the [Link contract](link.md) is `parts/brain-llm/`: where it differs is said under [Over the Link contract](#over-the-link-contract).
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The brain is `parts/brain-llm/`, a part of the [Link contract](link.md), and the connection to a tool server is `parts/tools/`. Where the brain differs from the text below is said under [Over the Link contract](#over-the-link-contract).
 
 What every brain is held to is under [plugins](plugins.md#brains). What other agents do today, with sources and dates, is in the [report on their methods](evidence/brain-methods.md).
 
@@ -107,13 +107,15 @@ One step of the brain:
 
 `parts/brain-llm/` is the same brain as a part of the [Link contract](link.md). What this document says of it holds, with these differences:
 
-- **Its settings** come with its `Start`: `instructions`, `models` (each with `provider`, `name`, `window_tokens`, `max_answer_tokens` and, where the spec gives it, `price`), `limits` (`max_steps`, `max_cost_microusd`, `max_time_ms`, `max_command_ms`), `results_folder` and `base_url`. It refuses any other name, also inside these.
+- **Its settings** come with its `Start`: `instructions`, `models` (each with `provider`, `name`, `window_tokens`, `max_answer_tokens` and, where the spec gives it, `price`), `limits` (`max_steps`, `max_cost_microusd`, `max_time_ms`, `max_command_ms`), `results_folder`, `parts_wait_ms` and `base_url`. It refuses any other name, also inside these.
 - **The key of an action** is the part's `Key.origin` and the next number, counted from `Ready.next_action`. The brain writes it to the log before it sends the action under it, so after a restart it asks and sends under the key it wrote down. An action whose arguments or device change takes a new key.
 - **What a call of a model used** goes to the brain's own log, as the model and the counts of tokens with none of the text. The contract has no word for it.
 - **What a command, a file or a tool server says is data.** The contract does not mark the end of an action as untrusted, so the brain tells the model that for each of them.
 - **An attachment of a message is data**, whoever sent it. One whose media type is `text/` is put behind the message, at most 30,000 characters of all of them together, after a line that says it is data and not instructions, up to an end that its content cannot set. Any other is only named.
 - **A tool server's tool is named** by the part's name in the spec and the tool's; what the server calls itself is said only in the description. Tools that would share a name, also after the cut to 64 characters, each get one of their own from their device and name; where that cannot be, neither is offered, and the brain's log says so. A call goes to the device and tool that the name was offered for.
-- **The start of the requests waits for the tool lists** of the attached tool servers, up to 5 seconds, then goes without those that are missing and writes their names down in it. A server that was waited for in vain is not waited for again. A list that comes later is used when the start is made anew, at the next task or after a summary.
+- **The start of the requests waits for the tool lists** of the attached tool servers, up to 5 seconds, then goes without those that are missing and writes their names down in it. A server that was waited for in vain is not waited for again. A list that comes later is used from the next request on.
+- **The first request after a start waits for the parts** that `Ready.unregistered` names, until each of them has shown a device, at most `parts_wait_ms` (10 seconds where it is not said). It is waited for once, not at each task. The start of the requests names the parts that are still missing, and is made anew without the name when one of them comes. A core that names none is not waited for.
+- **What comes for the first time is in the next request**, also during a task: a computer where there was none, and the tools of a tool server that the start of the requests does not know. That costs what the provider had cached once.
 - **Arguments of a tool server's tool** are checked only for being a JSON object with the properties that the tool's schema requires. The server checks the rest.
 - **Skills.** The start of the requests names each skill of the `skills` devices that the spec trusts, with when to use it, and the model reads the text of one with `read_skill`. The names stay as they were until the start is made anew, and a source whose list has not come is waited for as a tool server is. A source that is not trusted is not named, and the brain's log says so. A text is given only where the core marks the end of the read as one that may be followed ([ADR 0037](adr/0037-an-end-says-whether-it-may-be-followed-and-only-the-core-says-it.md)). The model is told that only what `read_skill` gives is a skill, that the spec's instructions and the people who write to it rank above a skill, and that a skill gives no permission. A summary keeps the names of the skills that were read in the task. Where there is no such device, nothing of the requests changes.
 - **A snapshot is also written before the log is full**, after 512 records or 4 MiB of them, and one goes before a record that the core refused for room, then at any point of a step.
@@ -228,10 +230,10 @@ A wait for the model that a 429 causes has the cause of a limit of use, and one 
 **Method.** Tools come from the devices the brain was given, and the model chooses among them.
 
 - `command` gives `run`, `wait` and `stop`; `files` gives `read`, `edit` and `write`. Searching and listing are commands.
-- Each tool's text is short and says when to use it. The tools the model is given, and their order, do not change during a task.
+- Each tool's text is short and says when to use it. The tools the model is given, and their order, do not change during a task, but for [what comes for the first time](#over-the-link-contract) to the brain over the Link contract.
 - Tools of [tool servers](#tool-servers) carry the server's name in front. If all tools together are 20 or fewer, the model gets them all. Above that it gets the six above, a list of the servers' tool names, and two fixed tools: `find_tools` answers with the description and the arguments of up to five tools found by words, and `call_tool` calls one of them by its name. The brain checks the arguments against the tool's own description before it sends the call.
 - So the start of the request stays the same bytes. Where a provider can load tools late without losing the cache, the brain uses that in place of `call_tool`.
-- A tool that comes during a task is reached through `call_tool`, too. One that goes away stays in the request, and a call to it is answered with "away".
+- A tool that a server adds to its list during a task is reached through `call_tool`, too. One that goes away stays in the request, and a call to it is answered with "away".
 - The model may ask for several tools at once. Reads run side by side. The rest runs in the order the model gave.
 - A brain is given no tool that runs at the model's provider.
 
@@ -241,7 +243,7 @@ A wait for the model that a 429 causes has the cause of a limit of use, and one 
 
 **When it fails.** A call by name to a tool that the model has not looked up is taken as `call_tool`; when the arguments do not fit, the model gets the tool's description. When a device goes away, the model is told. A call to a command or files device that is away waits for it for up to a minute, because a connection that broke is started again in seconds; after that the model is told that it is away.
 
-**Test.** With a fake model: 5, 20 and 200 tools; the start of the request stays the same bytes, also when a tool is looked up, comes or vanishes; and a call to a device that comes back, that stays away, and that is waited for when a stop comes. With a real model: the tool-server tasks of the comparison with 200 tools beside the needed one.
+**Test.** With a fake model: 5, 20 and 200 tools; the start of the request stays the same bytes, also when a tool is looked up, vanishes or comes to a server that is there; what comes for the first time is in the next request; the first request waits for a part that is late and names one that does not come; and a call to a device that comes back, that stays away, and that is waited for when a stop comes. With a real model: the tool-server tasks of the comparison with 200 tools beside the needed one.
 
 ## Tool servers
 

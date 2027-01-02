@@ -1,6 +1,6 @@
 name: stability
 
-# Started by hand on the commit that is released: the stability tests with their full numbers.
+# Started by hand on the commit that is released: the rows of the failure table with their full numbers.
 on:
   workflow_dispatch:
 
@@ -8,57 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  stability:
-    strategy:
-      fail-fast: false
-      matrix:
-        row:
-          - restart_no_loss_of_the_brain
-          - restart_no_loss_of_the_core
-          - restart_no_loss_of_the_launcher
-          - restart_no_loss_of_the_computer
-          - restart_no_loss_of_the_whole_body
-          - restart_at_each_write
-          - a_cancel_before_the_start
-          - a_slow_start
-          - a_forgetting_goes_on
-          - no_action_twice
-          - a_plugin_hangs
-          - the_core_hangs
-          - halt
-          - the_models_api_fails
-          - the_disk_is_full
-          - the_network_is_cut
-          - a_long_run
-          - a_long_cut
-          - a_halt_over_a_cut_link
-          - the_mica_connection_dies_and_hangs
-          - the_tool_server_connection_dies_and_hangs
-    runs-on: ubuntu-24.04
-    timeout-minutes: 350
-    steps:
-      # Moved by Dependabot (.github/dependabot.yml).
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Record the runner this run resolved
-        run: |
-          test -n "$ImageOS" || { echo "ImageOS is empty"; exit 1; }
-          test -n "$ImageVersion" || { echo "ImageVersion is empty"; exit 1; }
-          echo "runner image: $ImageOS $ImageVersion"
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: ./.github/actions/boxes
-      - uses: ./.github/actions/authority
-      - name: Run the row
-        env:
-          FULL: 1
-          ROWS: ${{ matrix.row }}
-        run: make test-stability
-
-  # The same tests of the body in core/linux, which CI runs in their short form.
+  # The tests of the body in core/linux, which CI runs in their short form.
   body:
     strategy:
       fail-fast: false

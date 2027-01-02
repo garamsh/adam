@@ -1,6 +1,5 @@
 //! What a part is given when it is started. [`Started`] reads the `Start` of
-//! `adam/start/v1alpha1/start.proto`; [`Inherited`] reads the `StartInfo` of the contract that is
-//! spoken today, and goes with it.
+//! `adam/start/v1alpha1/start.proto`.
 
 use std::fmt;
 use std::fs::File;
@@ -9,7 +8,6 @@ use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use adam_contract::plugin::v1beta1::StartInfo;
 use adam_contract::start::v1alpha1::Start;
 use prost::Message;
 use rustix::fs::FileType;
@@ -21,7 +19,7 @@ use crate::given::Part;
 pub const MAIN: RawFd = 3;
 /// The descriptor of the halt socket.
 pub const HALT: RawFd = 4;
-/// The descriptor of the file with the `StartInfo` or the `Start`.
+/// The descriptor of the file with the `Start`.
 pub const INFO: RawFd = 5;
 /// The descriptor of the file with the key of a model's API, empty for a plugin without one.
 pub const KEY: RawFd = 6;
@@ -54,33 +52,6 @@ impl fmt::Debug for Key {
     }
 }
 
-/// What the process inherited.
-#[derive(Debug)]
-pub struct Inherited {
-    /// The main socket.
-    pub main: UnixStream,
-    /// The halt socket.
-    pub halt: UnixStream,
-    /// What the spec says for this plugin.
-    pub info: StartInfo,
-    /// The key, where the plugin has one.
-    pub key: Option<Key>,
-}
-
-impl Inherited {
-    /// Takes the descriptors, once in a process. It fails when one of them is missing: whoever
-    /// started the process broke the contract, and the plugin ends. No child process inherits them.
-    pub fn take() -> io::Result<Self> {
-        let (main, halt, info, key) = take::<StartInfo>()?;
-        Ok(Self {
-            main,
-            halt,
-            info,
-            key,
-        })
-    }
-}
-
 /// What the process of a part inherited.
 #[derive(Debug)]
 pub struct Started {
@@ -95,35 +66,30 @@ pub struct Started {
 }
 
 impl Started {
-    /// As [`Inherited::take`], for a part that is started with a `Start`. A process takes its
-    /// descriptors once, by one of the two.
+    /// Takes the descriptors, once in a process. It fails when one of them is missing: whoever
+    /// started the process broke the contract, and the part ends. No child process inherits them.
     pub fn take() -> io::Result<Self> {
-        let (main, halt, start, key) = take::<Start>()?;
+        if TAKEN.swap(true, Ordering::SeqCst) {
+            return Err(io::Error::other("the descriptors were already taken"));
+        }
+        for (number, socket) in [(MAIN, true), (HALT, true), (INFO, false), (KEY, false)] {
+            look(number, socket).map_err(|problem| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("descriptor {number} {problem}"),
+                )
+            })?;
+        }
+        let [main, halt, info, key] = [MAIN, HALT, INFO, KEY].map(claim);
+        let start = Start::decode(read(info?)?.as_slice())
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         Ok(Self {
-            main,
-            halt,
+            main: main?.into(),
+            halt: halt?.into(),
             part: start.into(),
-            key,
+            key: Key::read(key?)?,
         })
     }
-}
-
-fn take<M: Message + Default>() -> io::Result<(UnixStream, UnixStream, M, Option<Key>)> {
-    if TAKEN.swap(true, Ordering::SeqCst) {
-        return Err(io::Error::other("the descriptors were already taken"));
-    }
-    for (number, socket) in [(MAIN, true), (HALT, true), (INFO, false), (KEY, false)] {
-        look(number, socket).map_err(|problem| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("descriptor {number} {problem}"),
-            )
-        })?;
-    }
-    let [main, halt, info, key] = [MAIN, HALT, INFO, KEY].map(claim);
-    let info = M::decode(read(info?)?.as_slice())
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    Ok((main?.into(), halt?.into(), info, Key::read(key?)?))
 }
 
 /// Makes sure that the number came from whoever started the process.

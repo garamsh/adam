@@ -128,7 +128,7 @@ fn a_brain_started_again_asks_with_the_same_start() {
     give(&mut d, "Say alpha.", true);
     let before = (*d.asks().last().unwrap()).clone();
     let asked = d.asks().len();
-    d.restart(config());
+    d.restart_with(config(), devices());
     assert_eq!(d.asks().len(), asked + 1);
     assert_eq!(*d.asks()[asked], before);
 }

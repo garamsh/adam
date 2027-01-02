@@ -59,6 +59,31 @@ pub struct Prefix {
     /// Where each skill that is named here is read, by the name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skills: BTreeMap<String, skills::At>,
+    /// The awaited parts that had no device when this was made.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unattached: Vec<String>,
+}
+
+/// Says in the start of the requests which parts are not there.
+pub(super) fn unattached(prefix: &mut Prefix, parts: &[String]) {
+    if parts.is_empty() {
+        return;
+    }
+    prefix
+        .system
+        .push_str("\n\nNot attached yet, so you have none of their tools: ");
+    prefix.system.push_str(&parts.join(", "));
+    prefix.unattached = parts.to_vec();
+}
+
+/// Whether something is there that has no tool in the start of the requests.
+pub(super) fn lacks(prefix: &Prefix, devices: &[Dev], offered: &[Offered]) -> bool {
+    let has = |name: &str| prefix.tools.iter().any(|tool| tool.name == name);
+    let there = |kind| devices.iter().any(|device| device.kind == kind);
+    let named = |device: &str| prefix.servers.iter().any(|(_, of, _)| of == device);
+    (there(command::KIND) && !has("run"))
+        || (there(files::KIND) && !has("read"))
+        || offered.iter().any(|offered| !named(&offered.device))
 }
 
 /// A tool of a tool server, as the server has it now.
@@ -314,6 +339,7 @@ pub(super) fn prefix(
         servers: servers.collect(),
         unlisted: Vec::new(),
         skills: named,
+        unattached: Vec::new(),
     }
 }
 

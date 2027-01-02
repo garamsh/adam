@@ -40,7 +40,7 @@ pub struct Programs {
     pub core: PathBuf,
     pub launcher: PathBuf,
     pub bubblewrap: Option<PathBuf>,
-    /// In seconds, given to both. 0: nothing is said to them.
+    /// In seconds, given to the launcher. 0: nothing is said to it.
     pub kept_for: i64,
 }
 
@@ -247,10 +247,10 @@ impl Supervision<'_> {
     fn start_core(&mut self) -> io::Result<()> {
         let mut command = Command::new(&self.programs.core);
         command
+            .arg("--dir")
             .arg(&self.folder.path)
             .arg("--parent-fd")
             .arg(self.parent.as_raw_fd().to_string());
-        self.keeping(&mut command);
         self.core.start(command)?;
         self.starts += 1;
         self.answered = Instant::now();
@@ -269,7 +269,11 @@ impl Supervision<'_> {
         if let Some(bubblewrap) = &self.programs.bubblewrap {
             command.arg("--bwrap").arg(bubblewrap);
         }
-        self.keeping(&mut command);
+        if self.programs.kept_for != 0 {
+            command
+                .arg("--keep-for")
+                .arg(self.programs.kept_for.to_string());
+        }
         let mut pipes = Vec::new();
         for (name, value) in &self.keys {
             let pipe = keys::pipe(value)?;
@@ -280,14 +284,6 @@ impl Supervision<'_> {
         }
         // The pipes are closed here once the launcher has them.
         self.launcher.start(command)
-    }
-
-    fn keeping(&self, command: &mut Command) {
-        if self.programs.kept_for != 0 {
-            command
-                .arg("--keep-for")
-                .arg(self.programs.kept_for.to_string());
-        }
     }
 
     /// Asks the core for its status, and gives it the spec as long as it has not taken it.

@@ -866,7 +866,6 @@ struct Served {
     /// The pieces of writes that are held with it, which are sent but once.
     early: Vec<Piece>,
     writing: BTreeMap<Key, Writing>,
-    taken_out: bool,
 }
 
 impl Served {
@@ -878,7 +877,6 @@ impl Served {
             held: None,
             early: Vec::new(),
             writing: BTreeMap::new(),
-            taken_out: false,
         }
     }
 
@@ -1153,13 +1151,6 @@ impl Served {
             } => self.asked(Key::of(&sending), device, &action, output_from),
             Event::Forget { unit, keys } => self.forget(unit, keys),
             Event::Erase { unit, origin } => self.erase(unit, origin),
-            Event::TakenOut { .. } => {
-                self.taken_out = true;
-                // One that is away is looked at already.
-                if !self.shared.away() {
-                    tokio::spawn(Arc::clone(&self.shared).check());
-                }
-            }
             Event::Refused { reason, .. } => crate::log::line(format_args!(
                 "adam-mica: the core refused the computer: {reason}"
             )),
@@ -1259,9 +1250,8 @@ impl Served {
         tokio::spawn(Arc::clone(&self.shared).erase(unit, origin));
     }
 
-    /// The computer answers. The one that was registered is said to be reached, or registered again
-    /// if the core took it out; another one is registered as what it is, and the work of the one
-    /// before is let go.
+    /// The computer answers. The one that was registered is said to be reached; another one is
+    /// registered as what it is, and the work of the one before is let go.
     async fn back(
         &mut self,
         connection: &mut Connection,
@@ -1269,11 +1259,7 @@ impl Served {
     ) -> Result<(), SessionError> {
         if computer.mark() == self.shared.computer.mark() {
             self.shared.changed.store(false, Ordering::SeqCst);
-            if std::mem::take(&mut self.taken_out) {
-                connection.register(self.registration()).await?;
-            } else {
-                self.shared.reach(State::Ready).await;
-            }
+            self.shared.reach(State::Ready).await;
             // Only now, so that nothing of its work is said before.
             self.shared.away.store(false, Ordering::SeqCst);
             return Ok(());
@@ -1299,7 +1285,6 @@ impl Served {
         self.held = None;
         self.early.clear();
         self.writing.clear();
-        self.taken_out = false;
         connection.register(self.registration()).await
     }
 }

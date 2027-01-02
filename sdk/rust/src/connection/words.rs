@@ -8,10 +8,9 @@ use std::os::unix::net::UnixStream as StdUnixStream;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use adam_contract::command::v1beta1 as command_present;
+use adam_contract::command::v1beta1 as command_module;
 use adam_link::word::Word as W;
 use adam_link::{self as wire, Word};
-use adam_sdk_old::frame::{self, Decoder};
 use bytes::{Bytes, BytesMut};
 use prost::Message;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -23,6 +22,7 @@ use tokio::time::{Instant, sleep_until, timeout};
 use super::{Action, Event, Piece, Program, Sending, Unsure};
 use crate::device::{Guard, Kind, Mark, Observation, Reach, Seen, State, Unit};
 use crate::end::{End, Outcome, Why};
+use crate::frame::{self, Decoder};
 use crate::key::{Key, Origin};
 use crate::moment::Moment;
 use crate::session::SessionError;
@@ -698,10 +698,10 @@ impl Reporter {
             let device = held.and_then(|held| book.devices.get(&held.device));
             device.map(|device| device.kind.name.clone())
         };
-        // What a command prints is a message in the contract of today, and the bytes themselves here.
+        // What a command prints is a message in the module of the kind, and the bytes themselves here.
         let data = match (kind, stream) {
             (Some(kind), "output") if kind == adam_kinds::command::KIND.name => {
-                command_present::Output::decode(data)
+                command_module::Output::decode(data)
                     .map_err(|_| SessionError::Misuse("an output that is none"))?
                     .data
             }
@@ -902,9 +902,9 @@ impl Reporter {
     }
 
     pub(super) async fn observe(&self, observation: Observation) -> Result<(), SessionError> {
-        if observation.trusted || observation.lent.is_some() {
+        if observation.trusted {
             return Err(SessionError::Misuse(
-                "a device does not say what is trusted, nor lend what it sees",
+                "a device does not say what is trusted",
             ));
         }
         let event = {
@@ -955,10 +955,6 @@ impl Reporter {
     }
 
     /// Nothing answers a `Settle`: the core sends it again until the part is done with it.
-    #[expect(
-        clippy::unused_async,
-        reason = "the other contract says it to the core"
-    )]
     pub(super) async fn forgotten(&self, _unit: &str, _keys: &[Key]) -> Result<(), SessionError> {
         Ok(())
     }
