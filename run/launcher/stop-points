@@ -1,6 +1,17 @@
+drop.after
+drop.before
+erase-mark.after
+erase-mark.before
+erase.after
+erase.before
+fold-name.after
+fold.after
+fold.before
 folder-identity.after
 folder-identity.before
 folder.after
+forget.after
+forget.before
 machine-mark.after
 machine-mark.before
 program.after
