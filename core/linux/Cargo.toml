@@ -1,0 +1,22 @@
+[package]
+name = "adam-core-linux"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+adam-core-decide = { version = "0.0.0", path = "../decide" }
+adam-link = { version = "0.0.0", path = "../../contract/link" }
+getrandom = "0.4.4"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+rustix = { version = "1.1.7", features = ["fs"] }
+thiserror = "2.0.24"
+
+[dev-dependencies]
+prost-types = "0.14.6"
+protox = "0.10.0"
+tempfile = "3.27.0"

@@ -100,6 +100,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-core-linux"
+version = "0.0.0"
+dependencies = [
+ "adam-core-decide",
+ "adam-link",
+ "getrandom 0.4.4",
+ "prost-types",
+ "protox",
+ "rusqlite",
+ "rustix",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "adam-fake-sound"
 version = "0.0.0"
 dependencies = [

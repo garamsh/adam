@@ -1,0 +1,197 @@
+//! The store keeps the state that the records make, through a close and through a kill of the program that writes.
+
+// Says to clippy that the helpers here are test code too.
+#![cfg(test)]
+
+use std::io::{BufRead as _, BufReader};
+use std::process::{Command, Stdio};
+
+use adam_core_decide::{ActionId, Core, Now, Opened, Record, Settings};
+use adam_core_linux::store::{Room, Store, StoreError};
+
+const FOLDER: &str = "ADAM_CORE_LINUX_TEST_STORE";
+
+fn room() -> Room {
+    Room {
+        ends: 1 << 16,
+        stops: 1 << 16,
+    }
+}
+
+fn unit(name: &str, mark: u64) -> Record {
+    let kind = adam_link::Kind {
+        name: "never.seen/limb/v1".into(),
+        minor: 2,
+        digest: u64::MAX - 1,
+    };
+    Record::Unit {
+        unit: name.into(),
+        mark,
+        devices: vec![("left".into(), kind.clone()), ("a".into(), kind)],
+    }
+}
+
+fn opened(number: u64, retry: u32) -> Record {
+    Record::Opened(Opened {
+        id: id(number),
+        unit: "arm".into(),
+        device: "left".into(),
+        retry,
+        ends_with_device: number.is_multiple_of(2),
+    })
+}
+
+/// Origins are random numbers, so the upper bit is set as often as not.
+fn id(number: u64) -> ActionId {
+    ActionId {
+        origin: u64::MAX - number % 2,
+        number,
+    }
+}
+
+fn state(records: Vec<Record>) -> Vec<Record> {
+    let settings = Settings {
+        run: 1,
+        max_word: 65_536,
+        max_event: 1 << 20,
+    };
+    let now = Now { us: 1, unix_ns: 0 };
+    Core::new(settings, Vec::new(), Box::new(|| 1), now, records).records()
+}
+
+/// Random records of every sort, each after which the store is closed and opened again. What `core/decide` makes
+/// of what the store gives back is what it makes of the records themselves.
+#[test]
+fn what_is_read_again_makes_the_state_that_the_written_records_make() {
+    for seed in 1..=5_u64 {
+        let folder = tempfile::tempdir().unwrap();
+        let mut bits = seed;
+        let mut next = |of: u64| {
+            bits = bits.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (bits >> 33) % of
+        };
+        let mut written = vec![unit("arm", u64::MAX)];
+        let (mut store, _) = Store::open(folder.path(), room()).unwrap();
+        store.write(&written[0]).unwrap();
+        let mut halts = 0;
+        for step in 0..60 {
+            let record = match next(8) {
+                0 => unit("arm", next(u64::MAX)),
+                1 => unit("arm/eye", next(5)),
+                2 | 3 => opened(next(9), step),
+                4 => Record::Stopped(id(next(9))),
+                5 => Record::Settled(id(next(9))),
+                6 => {
+                    halts += 1;
+                    Record::Halted(halts)
+                }
+                _ => Record::Resumed(halts),
+            };
+            store.write(&record).unwrap();
+            written.push(record);
+            drop(store);
+            let (again, read) = Store::open(folder.path(), room()).unwrap();
+            store = again;
+            assert_eq!(
+                state(read),
+                state(written.clone()),
+                "seed {seed} step {step}"
+            );
+        }
+    }
+}
+
+/// The order in which actions were opened is the order in which the core takes them up again.
+#[test]
+fn actions_are_read_in_the_order_in_which_they_were_opened() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(folder.path(), room()).unwrap();
+    for record in [
+        opened(5, 0),
+        opened(2, 0),
+        opened(9, 0),
+        opened(5, 1),
+        Record::Settled(id(9)),
+    ] {
+        store.write(&record).unwrap();
+    }
+    drop(store);
+    let (_, read) = Store::open(folder.path(), room()).unwrap();
+    assert_eq!(read, [opened(2, 0), opened(5, 1)]);
+}
+
+#[test]
+fn a_halt_that_is_given_again_does_not_take_back_a_later_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(folder.path(), room()).unwrap();
+    store.write(&Record::Halted(2)).unwrap();
+    store.write(&Record::Halted(1)).unwrap();
+    drop(store);
+    let (_, read) = Store::open(folder.path(), room()).unwrap();
+    assert_eq!(read, [Record::Halted(2), Record::Resumed(0)]);
+}
+
+#[test]
+fn a_second_core_does_not_get_the_store() {
+    let folder = tempfile::tempdir().unwrap();
+    let first = Store::open(folder.path(), room()).unwrap();
+    assert!(matches!(
+        Store::open(folder.path(), room()),
+        Err(StoreError::Broken(_))
+    ));
+    drop(first);
+    assert!(Store::open(folder.path(), room()).is_ok());
+}
+
+/// Not a test of its own: writes until it is killed, and says each write that has returned.
+#[test]
+#[ignore = "run by a_kill_while_it_writes_loses_nothing_that_was_written"]
+fn writes_until_it_is_killed() {
+    let folder = std::env::var_os(FOLDER).expect("started by the test");
+    let (mut store, read) = Store::open(folder.as_ref(), room()).unwrap();
+    for number in read.len() as u64..u64::MAX {
+        store.write(&opened(number, 0)).unwrap();
+        println!("written {number}");
+    }
+}
+
+#[test]
+fn a_kill_while_it_writes_loses_nothing_that_was_written() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut known = 0;
+    for round in 1..=10 {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "writes_until_it_is_killed",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env(FOLDER, folder.path())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut said = BufReader::new(child.stdout.take().unwrap()).lines();
+        let mut heard = 0;
+        while heard < round * 3 {
+            let line = said.next().expect("it writes until killed").unwrap();
+            // The harness writes its own words before the first of them, on the same line.
+            if let Some((_, number)) = line.split_once("written ") {
+                known = number.parse::<u64>().unwrap() + 1;
+                heard += 1;
+            }
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let (_, read) = Store::open(folder.path(), room()).unwrap();
+        let numbers: Vec<u64> = read
+            .iter()
+            .map(|record| match record {
+                Record::Opened(opened) => opened.id.number,
+                other => panic!("not written: {other:?}"),
+            })
+            .collect();
+        assert!(numbers.len() as u64 >= known, "round {round}: {numbers:?}");
+        assert!(numbers.iter().copied().eq(0..numbers.len() as u64));
+    }
+}

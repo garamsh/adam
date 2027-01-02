@@ -1,0 +1,336 @@
+//! What the core has on its disk: the state that the records of `core/decide` make, in SQLite. A record is there
+//! for good when [`Store::write`] has returned, and of a write that failed nothing is there.
+//!
+//! Room is set aside on the disk in two files, which the store gives up when the disk is full: one that the end of
+//! an action may use, and one that only a halt and a stop may use. Until both are back, nothing new is taken.
+
+mod reserve;
+
+use std::path::{Path, PathBuf};
+
+use adam_core_decide::{ActionId, Opened, Record};
+use adam_link::Message as _;
+use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
+
+use reserve::Reserve;
+
+/// The layout of the tables. A store of another is not opened.
+const VERSION: i64 = 1;
+
+const FILE: &str = "core.db";
+
+const SCHEMA: &str = "
+CREATE TABLE body (halted INTEGER NOT NULL, resumed INTEGER NOT NULL);
+INSERT INTO body VALUES (0, 0);
+CREATE TABLE unit (name TEXT PRIMARY KEY, mark INTEGER NOT NULL);
+CREATE TABLE device (
+    unit TEXT NOT NULL,
+    place INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    kind BLOB NOT NULL,
+    PRIMARY KEY (unit, place)
+);
+-- Read in the order of the rowid, which is the order in which the actions were opened.
+CREATE TABLE action (
+    origin INTEGER NOT NULL,
+    number INTEGER NOT NULL,
+    unit TEXT NOT NULL,
+    device TEXT NOT NULL,
+    retry INTEGER NOT NULL,
+    ends_with_device INTEGER NOT NULL,
+    stop INTEGER NOT NULL,
+    PRIMARY KEY (origin, number)
+);
+";
+
+/// Why the store did not do what it was asked.
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    /// No room. The same call works when there is room again.
+    #[error("the disk is full")]
+    Full,
+    /// The store cannot be read or written, or what is in it makes no sense. The body stops; it is not repaired
+    /// by guessing.
+    #[error("the store is broken: {0}")]
+    Broken(String),
+}
+
+impl From<rusqlite::Error> for StoreError {
+    fn from(error: rusqlite::Error) -> Self {
+        match error.sqlite_error_code() {
+            Some(ErrorCode::DiskFull) => Self::Full,
+            _ => Self::Broken(error.to_string()),
+        }
+    }
+}
+
+impl From<std::io::Error> for StoreError {
+    fn from(error: std::io::Error) -> Self {
+        match error.kind() {
+            std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded => Self::Full,
+            _ => Self::Broken(error.to_string()),
+        }
+    }
+}
+
+/// How much room is set aside.
+#[derive(Clone, Copy, Debug)]
+pub struct Room {
+    /// Bytes for ends.
+    pub ends: u64,
+    /// Bytes for halts and stops alone.
+    pub stops: u64,
+}
+
+impl Default for Room {
+    fn default() -> Self {
+        Self {
+            ends: 4 << 20,
+            stops: 1 << 20,
+        }
+    }
+}
+
+/// What a write may use of the room set aside.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum May {
+    /// None: it is refused while any is given up.
+    Nothing,
+    Ends,
+    All,
+}
+
+fn may_use(record: &Record) -> May {
+    match record {
+        Record::Unit { .. } | Record::Opened(_) | Record::Resumed(_) => May::Nothing,
+        Record::Settled(_) => May::Ends,
+        Record::Stopped(_) | Record::Halted(_) => May::All,
+    }
+}
+
+/// The store of one body. One core has it at a time.
+pub struct Store {
+    db: Connection,
+    folder: PathBuf,
+    for_ends: Reserve,
+    for_stops: Reserve,
+}
+
+impl Store {
+    /// Opens the store in the body's `folder`, and makes it when there is none. With it come the records that
+    /// `Core::new` begins from.
+    ///
+    /// # Errors
+    ///
+    /// When another core has the store, or it cannot be read.
+    pub fn open(folder: &Path, room: Room) -> Result<(Self, Vec<Record>), StoreError> {
+        std::fs::create_dir_all(folder)?;
+        let path = folder.join(FILE);
+        let length = |path: &Path| std::fs::metadata(path).map_or(0, |file| file.len());
+        // SQLite would take it for a new store, and the body would not be halted any more.
+        if length(&path) == 0 && length(&folder.join(format!("{FILE}-wal"))) > 0 {
+            return Err(StoreError::Broken(format!(
+                "{FILE} is empty and its log is not"
+            )));
+        }
+        let mut db = Connection::open(path)?;
+        // Held for as long as the store is open, so that a second core cannot write it.
+        db.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
+        db.pragma_update(None, "journal_mode", "WAL")?;
+        // Every commit waits until it is on the disk, past the drive's own cache on macOS.
+        db.pragma_update(None, "synchronous", "FULL")?;
+        db.pragma_update(None, "fullfsync", true)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        match tx.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? {
+            0 => {
+                tx.execute_batch(SCHEMA)?;
+                tx.pragma_update(None, "user_version", VERSION)?;
+            }
+            VERSION => {}
+            other => {
+                return Err(StoreError::Broken(format!(
+                    "it has the layout {other}, this core reads {VERSION}"
+                )));
+            }
+        }
+        let records = read(&tx)?;
+        tx.commit()?;
+        let store = Self {
+            db,
+            folder: folder.to_owned(),
+            for_ends: Reserve::new(folder.join("reserve"), room.ends),
+            for_stops: Reserve::new(folder.join("reserve-stops"), room.stops),
+        };
+        // A full disk does not keep the core from starting: it still has to halt and take ends.
+        match store.take_room() {
+            Ok(()) | Err(StoreError::Full) => Ok((store, records)),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Writes one record.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Full`] when there is no room for it. Nothing of it is there then.
+    pub fn write(&mut self, record: &Record) -> Result<(), StoreError> {
+        let may = may_use(record);
+        match may {
+            May::Nothing => self.take_room()?,
+            // What is set aside for stops is never an end's: without it an end waits.
+            May::Ends => self.for_stops.take()?,
+            May::All => {}
+        }
+        let mut done = self.commit(record);
+        if may != May::Nothing
+            && matches!(done, Err(StoreError::Full))
+            && self.for_ends.release()?
+        {
+            done = self.commit(record);
+        }
+        if may == May::All && matches!(done, Err(StoreError::Full)) && self.for_stops.release()? {
+            done = self.commit(record);
+        }
+        // SQLite calls a full quota a failed read or write, so the disk is asked.
+        match done {
+            Err(StoreError::Broken(_)) if reserve::no_room(&self.folder) => Err(StoreError::Full),
+            done => done,
+        }
+    }
+
+    /// The room for stops first: it is the one that must not be missing.
+    fn take_room(&self) -> Result<(), StoreError> {
+        self.for_stops.take()?;
+        Ok(self.for_ends.take()?)
+    }
+
+    fn commit(&mut self, record: &Record) -> Result<(), StoreError> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        apply(&tx, record)?;
+        Ok(tx.commit()?)
+    }
+}
+
+/// Changes the state as the record says. A record that the core gives again after a full disk can be older than
+/// one that is written, so no number goes back.
+fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
+    match record {
+        Record::Unit {
+            unit,
+            mark,
+            devices,
+        } => {
+            tx.execute(
+                "INSERT OR REPLACE INTO unit VALUES (?1, ?2)",
+                (unit, mark.cast_signed()),
+            )?;
+            tx.execute("DELETE FROM device WHERE unit = ?1", [unit])?;
+            for (place, (name, kind)) in (0_i64..).zip(devices) {
+                tx.execute(
+                    "INSERT INTO device VALUES (?1, ?2, ?3, ?4)",
+                    (unit, place, name, kind.encode_to_vec()),
+                )?;
+            }
+        }
+        Record::Opened(opened) => {
+            tx.execute(
+                "INSERT OR REPLACE INTO action VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)",
+                (
+                    opened.id.origin.cast_signed(),
+                    opened.id.number.cast_signed(),
+                    &opened.unit,
+                    &opened.device,
+                    opened.retry,
+                    opened.ends_with_device,
+                ),
+            )?;
+        }
+        Record::Stopped(id) => {
+            tx.execute(
+                "UPDATE action SET stop = 1 WHERE origin = ?1 AND number = ?2",
+                (id.origin.cast_signed(), id.number.cast_signed()),
+            )?;
+        }
+        Record::Settled(id) => {
+            tx.execute(
+                "DELETE FROM action WHERE origin = ?1 AND number = ?2",
+                (id.origin.cast_signed(), id.number.cast_signed()),
+            )?;
+        }
+        Record::Halted(number) => {
+            tx.execute(
+                "UPDATE body SET halted = max(halted, ?1)",
+                [number.cast_signed()],
+            )?;
+            tx.execute("UPDATE action SET stop = 1", [])?;
+        }
+        Record::Resumed(number) => {
+            tx.execute(
+                "UPDATE body SET resumed = max(resumed, ?1)",
+                [number.cast_signed()],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// The fewest records that make the state, in an order in which `core/decide` takes them: a unit before its
+/// actions, and a halt before the single stops.
+fn read(tx: &Transaction<'_>) -> Result<Vec<Record>, StoreError> {
+    let mut records = Vec::new();
+    let (halted, resumed): (i64, i64) =
+        tx.query_row("SELECT halted, resumed FROM body", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+    if halted != 0 {
+        records.push(Record::Halted(halted.cast_unsigned()));
+        records.push(Record::Resumed(resumed.cast_unsigned()));
+    }
+
+    let mut units = tx.prepare("SELECT name, mark FROM unit ORDER BY name")?;
+    let mut devices = tx.prepare("SELECT name, kind FROM device WHERE unit = ?1 ORDER BY place")?;
+    let mut rows = units.query([])?;
+    while let Some(row) = rows.next()? {
+        let unit: String = row.get(0)?;
+        let mark: i64 = row.get(1)?;
+        let mut of_unit = Vec::new();
+        let mut rows = devices.query([&unit])?;
+        while let Some(row) = rows.next()? {
+            let kind: Vec<u8> = row.get(1)?;
+            let kind = adam_link::Kind::decode(kind.as_slice())
+                .map_err(|error| StoreError::Broken(error.to_string()))?;
+            of_unit.push((row.get(0)?, kind));
+        }
+        records.push(Record::Unit {
+            unit,
+            mark: mark.cast_unsigned(),
+            devices: of_unit,
+        });
+    }
+
+    let mut actions = tx.prepare(
+        "SELECT origin, number, unit, device, retry, ends_with_device, stop FROM action ORDER BY rowid",
+    )?;
+    let mut rows = actions.query([])?;
+    let mut stopped = Vec::new();
+    while let Some(row) = rows.next()? {
+        let id = ActionId {
+            origin: row.get::<_, i64>(0)?.cast_unsigned(),
+            number: row.get::<_, i64>(1)?.cast_unsigned(),
+        };
+        records.push(Record::Opened(Opened {
+            id,
+            unit: row.get(2)?,
+            device: row.get(3)?,
+            retry: row.get(4)?,
+            ends_with_device: row.get(5)?,
+        }));
+        if row.get(6)? {
+            stopped.push(Record::Stopped(id));
+        }
+    }
+    records.extend(stopped);
+    Ok(records)
+}
