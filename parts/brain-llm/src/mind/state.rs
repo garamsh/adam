@@ -159,6 +159,13 @@ pub enum Record {
     },
     /// The text that was due is said, or will never be.
     Said,
+    /// The text that is due found no such device: it goes out under a new key.
+    Moved,
+    /// The text that was due is refused for good.
+    Unsaid {
+        /// Why, in words.
+        why: String,
+    },
     /// The task stops.
     Stop {
         /// Why.
@@ -264,6 +271,8 @@ pub struct State {
     pub unanswered: Vec<u64>,
     /// How many of those the text that is due answers.
     pub seen: usize,
+    /// What the model is told with the next input.
+    pub untold: Vec<String>,
     /// A task ended, so the next one starts with the tools and instructions of its own time.
     pub renew: bool,
     /// The calls of the newest answer.
@@ -342,6 +351,9 @@ impl State {
                 self.unreadable = 0;
                 self.unchanged.clear();
                 self.unanswered.push(number);
+                for untold in mem::take(&mut self.untold) {
+                    self.note(&untold);
+                }
                 self.inbox.push(Block::Text(text));
             }
             Record::Prefix(prefix) => {
@@ -359,6 +371,7 @@ impl State {
                 self.note(&text);
             }
             Record::Shrink { free } => {
+                self.asked = 0;
                 self.too_long = false;
                 self.shrink(free);
             }
@@ -441,7 +454,11 @@ impl State {
                     self.unsure.insert(key, stopped);
                 }
             }
-            Record::TooLong => self.too_long = true,
+            // The model's API answered, so the brain did not end while it asked.
+            Record::TooLong => {
+                self.asked = 0;
+                self.too_long = true;
+            }
             Record::Summary { keep, text, cost } => {
                 self.cost = self.cost.saturating_add(cost);
                 self.asked = 0;
@@ -466,6 +483,29 @@ impl State {
                     self.steps = 0;
                     self.cost = 0;
                     self.renew = true;
+                }
+            }
+            Record::Moved => {
+                self.intent = None;
+                // After a stop only its report is still due.
+                if let Some(next) = self.say.as_mut().and_then(|due| due.then.take()) {
+                    self.say = Some(*next);
+                } else if let Some(due) = &mut self.say {
+                    // The core keeps the end of the old key and would say it again.
+                    due.record = number;
+                }
+            }
+            Record::Unsaid { why } => {
+                self.apply(number, Record::Said);
+                if self.say.is_none() {
+                    let note = format!("Your last text could not be sent: {why}");
+                    if self.wants_model() {
+                        self.note(&note);
+                    } else {
+                        // It wakes nobody: a person has to act, and hears it from the report.
+                        self.stuck = Some(format!("a text could not be sent: {why}"));
+                        self.untold.push(note);
+                    }
                 }
             }
             Record::Stop {

@@ -5,7 +5,9 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
-use adam_brain_llm::mind::{Activity, Config, Dev, Effect, Event, Mind, Names, News, Said, State};
+use adam_brain_llm::mind::{
+    Activity, Config, Dev, Effect, Event, Mind, Names, News, Refused, Said, State,
+};
 use adam_brain_llm::provider::{
     Block, Call, Failure, FailureKind, Reply, Request, Stop, Turn, Usage,
 };
@@ -189,7 +191,7 @@ impl World {
                             let news = News::NotStarted {
                                 unexplained: false,
                                 again: false,
-                                halted: true,
+                                refused: Refused::ForNow,
                                 text: "the body is halted".to_owned(),
                             };
                             events.push_back(Event::Acted {
@@ -257,7 +259,7 @@ impl World {
                         let news = self.done.get(&key).cloned().unwrap_or(News::NotStarted {
                             unexplained: true,
                             again: false,
-                            halted: false,
+                            refused: Refused::ForGood,
                             text: String::new(),
                         });
                         events.push_back(Event::Acted { key, news });
