@@ -4,6 +4,8 @@
 //! Everything it remembers is a [`Record`], and only a record that the core stored changes the
 //! [`State`]. So a brain that is started again reads its records and decides as it did.
 
+mod again;
+mod edit;
 mod state;
 mod summary;
 mod tools;
@@ -15,8 +17,9 @@ use std::time::Duration;
 
 use adam_sdk::brain::Cause;
 use adam_sdk::end::Outcome;
-use adam_sdk::kinds::command;
+use adam_sdk::kinds::{command, files};
 
+pub use self::again::Again;
 pub use self::state::{Edit, Intent, Record, State};
 use self::tools::Next;
 pub use self::tools::Offered;
@@ -45,6 +48,8 @@ pub struct Config {
     pub max_time: Duration,
     /// The longest a command may run, or zero.
     pub max_command: Duration,
+    /// Where a large answer of a tool server is written. Empty: nowhere.
+    pub results_folder: String,
     /// The price of a million tokens of each sort, in millionths of a dollar: input, cache write,
     /// cache read and output.
     pub price: [u64; 4],
@@ -211,6 +216,10 @@ pub enum Event {
     Timer,
     /// The body was halted: a call of the model is given up.
     Halt,
+    /// Devices that went away, by their names.
+    Went(Vec<String>),
+    /// No device is halted: the body goes on.
+    Resumed,
 }
 
 /// What is to be done.
@@ -297,6 +306,8 @@ pub(crate) const MOST_ARGUMENTS: usize = 1_000_000;
 const LIST_WAIT: Duration = Duration::from_secs(5);
 /// How long after a text did not start it is sent again.
 const UNSENT_WAIT: Duration = Duration::from_secs(1);
+/// How long a call waits for a computer that cannot take its action for now.
+const AWAY_WAIT: Duration = Duration::from_secs(60);
 
 /// The brain's deciding.
 pub struct Mind {
@@ -327,6 +338,12 @@ pub struct Mind {
     marked: bool,
     retries: Retries,
     failing_since: Option<Duration>,
+    /// Why the newest try to ask the model failed.
+    failure: Option<(Cause, String)>,
+    /// A halt gave up a call of the model, which the record of its stop says.
+    cut: bool,
+    /// A halt was heard and the input that tells of it was not taken yet.
+    halted: bool,
     /// What was reported last. Nothing after a start.
     activity: Option<Activity>,
     no_work: bool,
@@ -356,6 +373,10 @@ pub struct Mind {
     deadline: Option<Duration>,
     /// The last output of each command, as far as this run heard it.
     output: BTreeMap<String, String>,
+    /// The devices that went away and that the model is not yet told of.
+    gone: Vec<String>,
+    /// Those that went away while the last answer was said, told with the next input.
+    later: Vec<String>,
 }
 
 impl Mind {
@@ -382,6 +403,9 @@ impl Mind {
             marked: false,
             retries: Retries::default(),
             failing_since: None,
+            failure: None,
+            cut: false,
+            halted: false,
             activity: None,
             no_work: false,
             taken: BTreeSet::new(),
@@ -397,6 +421,8 @@ impl Mind {
             now: Duration::ZERO,
             deadline: None,
             output: BTreeMap::new(),
+            gone: Vec::new(),
+            later: Vec::new(),
         }
     }
 
@@ -492,10 +518,26 @@ impl Mind {
                 }
             }
             Event::Halt => {
-                if std::mem::take(&mut self.asking) {
-                    out.push(Effect::GiveUp);
+                self.cut |= self.give_up_asking(&mut out);
+                self.halted = true;
+            }
+            Event::Went(names) => {
+                // An answer that is being said is the last one: asking for the news would give
+                // the person a second.
+                let answered = self.state.say.is_some()
+                    && self.state.open_call().is_none()
+                    && !self.state.wants_model();
+                if answered {
+                    self.later.extend(names);
+                } else {
+                    self.gone.extend(names);
                 }
             }
+            Event::Resumed => self.halted = false,
+        }
+        // No try to ask the model goes on past the time that the task has.
+        if self.ends_at().is_some_and(|at| at <= self.now) {
+            self.give_up_asking(&mut out);
         }
         self.pump(names, &mut out);
         self.time(&mut out);
@@ -505,8 +547,26 @@ impl Mind {
     /// Cancels the commands that ran too long, and asks to be woken for the next thing that is
     /// due by the clock.
     fn time(&mut self, out: &mut Vec<Effect>) {
-        let clocks = [self.retry_at, self.deadline, self.list_until];
+        let clocks = [
+            self.retry_at,
+            self.deadline,
+            self.list_until,
+            self.ends_at(),
+        ];
         let mut next = clocks.into_iter().flatten().min();
+        if let Some(since) = self.failing_since
+            && let Some((cause, why)) = self.failure.clone()
+            && self.activity != Some(Activity::WaitingForModel)
+            && self.state.wants_model()
+        {
+            let until = since + QUIET_WAIT;
+            if until <= self.now {
+                let message = format!("waiting for the model: {why}");
+                self.report(Activity::WaitingForModel, &message, Some(cause), out);
+            } else {
+                next = Some(next.map_or(until, |next| next.min(until)));
+            }
+        }
         if self.caught_up && !self.config.max_command.is_zero() {
             for (key, command) in &self.state.running {
                 let until = Duration::from_millis(command.since) + self.config.max_command;
@@ -525,6 +585,29 @@ impl Mind {
             self.wake = Some(next);
             out.push(Effect::Wait(next.saturating_sub(self.now)));
         }
+    }
+
+    /// When the time of the task is over, while it waits for the model.
+    fn ends_at(&self) -> Option<Duration> {
+        let waits = self.asking || self.failing_since.is_some();
+        let bounded = waits && !self.config.max_time.is_zero() && self.state.wants_model();
+        let began = self.state.began.filter(|_| bounded)?;
+        Some(Duration::from_millis(began) + self.config.max_time)
+    }
+
+    /// Gives up a call of the model and the waits for another one. Says whether one was under way.
+    fn give_up_asking(&mut self, out: &mut Vec<Effect>) -> bool {
+        let asking = std::mem::take(&mut self.asking);
+        if asking {
+            out.push(Effect::GiveUp);
+        }
+        if asking || self.failing_since.take().is_some() {
+            self.retry_at = None;
+        }
+        self.marked = false;
+        self.summarizing = None;
+        self.retries = Retries::default();
+        asking
     }
 
     fn count_behind(&mut self, bytes: usize) {
@@ -561,7 +644,11 @@ impl Mind {
         }
         // A new input ends the waiting for a command, so that a person is not held up.
         if matches!(said, Said::Words { .. }) {
+            self.gone.append(&mut self.later);
             self.leave();
+        }
+        if matches!(said, Said::Words { .. } | Said::Stop { .. }) {
+            self.halted = false;
         }
         // Busy is said before the input is written down.
         if matches!(said, Said::Words { .. }) && self.caught_up {
@@ -607,9 +694,10 @@ impl Mind {
                 at: millis(self.now),
                 text: format!("An answer came late for the action {key}."),
             },
-            Said::Stop { reason } => {
-                if std::mem::take(&mut self.asking) {
-                    out.push(Effect::GiveUp);
+            Said::Stop { mut reason } => {
+                let cut = std::mem::take(&mut self.cut);
+                if self.give_up_asking(out) || cut {
+                    reason.push_str("; the answer of the model that was under way is not used");
                 }
                 if let Some(intent) = &self.state.intent
                     && intent.call.is_some()
@@ -711,18 +799,8 @@ impl Mind {
             Err(failure) => failure,
         };
         if let Some(wait) = self.retries.failed(failure.kind, jitter) {
-            let since = *self.failing_since.get_or_insert(now);
-            if now.saturating_sub(since) >= QUIET_WAIT
-                && self.activity != Some(Activity::WaitingForModel)
-            {
-                let message = format!("waiting for the model: {}", failure.reason);
-                self.report(
-                    Activity::WaitingForModel,
-                    &message,
-                    Some(failure.cause),
-                    out,
-                );
-            }
+            self.failing_since.get_or_insert(now);
+            self.failure = Some((failure.cause, failure.reason));
             self.retry_at = Some(now + wait);
             return;
         }
@@ -826,9 +904,11 @@ impl Mind {
             args: Vec::new(),
             writes: None,
             edit: None,
+            diff: None,
             wait_seconds: 0,
             at: 0,
             stopped: command.stopped,
+            again: None,
         };
         let unsure = uncertain(&news);
         let (text, _, _) = tools::result(&intent, news);
@@ -894,6 +974,25 @@ impl Mind {
             out.push(Effect::Send(intent));
             return;
         }
+        // A connection that broke is back in seconds, and a model that is told at once asks the
+        // same again.
+        if let News::NotStarted {
+            refused: Refused::ForNow,
+            ..
+        } = &news
+            && intent.call.is_some()
+            && matches!(
+                intent.action.as_str(),
+                command::START | files::READ | files::WRITE
+            )
+            && !self.queue.iter().any(stop)
+            && self.now < Duration::from_millis(intent.at) + AWAY_WAIT
+        {
+            (self.sent, self.resumed) = (false, false);
+            self.deadline = None;
+            self.retry_at = Some(self.now + UNSENT_WAIT);
+            return;
+        }
         if let News::NotStarted { refused, text, .. } = &news
             && intent.call.is_none()
             && !self.drops(&intent)
@@ -916,6 +1015,53 @@ impl Mind {
             return;
         }
         self.deadline = None;
+        if let Some(call) = intent.call
+            && let Some(step) = again::after(&intent, &news).or_else(|| {
+                let devices = self.devices.as_deref().unwrap_or_default();
+                again::keep(&intent, &news, &self.config.results_folder, devices)
+            })
+        {
+            let record = match step {
+                again::Step::Send(mut next) => {
+                    // A stop that is still being written counts for what follows.
+                    next.stopped |= self.queue.iter().any(stop);
+                    next.at = millis(self.now);
+                    let step = next.again.as_ref().map_or(0, |again| again.step);
+                    match names.call(self.state.answer_record, call, step) {
+                        Some(key) => {
+                            next.key = key;
+                            Record::Intent(*next)
+                        }
+                        None => Record::Result {
+                            call,
+                            text: "the answer has too many calls".to_owned(),
+                            failed: true,
+                            seen: None,
+                            unsure: None,
+                            left: false,
+                        },
+                    }
+                }
+                again::Step::Unsure { key, text } => Record::Result {
+                    call,
+                    text,
+                    failed: true,
+                    seen: None,
+                    unsure: Some(key),
+                    left: false,
+                },
+                again::Step::Done { text, failed, seen } => Record::Result {
+                    call,
+                    text,
+                    failed,
+                    seen,
+                    unsure: None,
+                    left: false,
+                },
+            };
+            self.give_up_key(record, intent.key);
+            return;
+        }
         // An edit that has read its file goes on to write it, unless a stop came.
         if let (
             Some(edit),
@@ -929,10 +1075,12 @@ impl Mind {
             && !intent.stopped
             && !self.queue.iter().any(stop)
         {
-            let key = names.call(self.state.answer_record, call, 1);
+            // The read may itself have been a later step of the call.
+            let step = 1 + intent.again.as_ref().map_or(0, |again| again.step);
+            let key = names.call(self.state.answer_record, call, step);
             let next = key
                 .ok_or_else(|| "the answer has too many calls".to_owned())
-                .and_then(|key| tools::edited(&intent, edit, detail, key));
+                .and_then(|key| edit::edited(&intent, edit, detail, key));
             let record = match next {
                 Ok(mut next) => {
                     next.at = millis(self.now);
@@ -981,7 +1129,16 @@ impl Mind {
     fn drops(&self, intent: &Intent) -> bool {
         let report = self.state.say.as_ref().is_some_and(|due| due.report);
         // A call that stops a command only takes away, so it still goes.
-        intent.stopped && intent.action != tools::STOP && !(intent.call.is_none() && report)
+        // A read that says whether a write happened only looks, so it still goes.
+        let looks = intent
+            .again
+            .as_ref()
+            .is_some_and(|again| again.write.is_some())
+            && intent.action == files::READ;
+        intent.stopped
+            && intent.action != tools::STOP
+            && !looks
+            && !(intent.call.is_none() && report)
     }
 
     /// Reports what a call used and gives its cost. Without an answer the cost is written down by
@@ -1042,6 +1199,8 @@ impl Mind {
         }
         // A task that was stopped while it waited leaves no clock behind.
         self.list_until = None;
+        // Without a task there is nobody to tell.
+        self.gone.clear();
         match self.state.stuck.clone() {
             Some(why) => {
                 let cause = self.state.stuck_cause.map(Into::into);
@@ -1094,6 +1253,17 @@ impl Mind {
                 });
                 return;
             }
+            let at_work = self.state.intent.is_some()
+                || self.state.open_call().is_some()
+                || self.state.wants_model();
+            if !self.gone.is_empty() && !self.asking && at_work {
+                let text = (self.gone.drain(..))
+                    .map(|name| format!("The device {name} went away."))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                self.write(Record::Went { text });
+                continue;
+            }
             if let Some(intent) = &self.state.intent {
                 // Nothing from before a stop goes out after it. An earlier run may have sent it,
                 // which is why that one is only asked about.
@@ -1103,12 +1273,18 @@ impl Mind {
                         true => "the action is too large to send",
                         false => state::NOT_RUN_STOPPED,
                     };
+                    // The tool server has answered, also when its answer is not kept.
+                    let answer = intent.again.as_ref().and_then(|again| again.answer.clone());
+                    let (text, failed) = match answer {
+                        Some(answer) => (answer.text, answer.failed),
+                        None => (why.to_owned(), true),
+                    };
                     let record = match intent.call {
                         None => Record::Said,
                         Some(call) => Record::Result {
                             call,
-                            text: why.to_owned(),
-                            failed: true,
+                            text,
+                            failed,
                             seen: None,
                             unsure: None,
                             // The command that it waits for goes on.
@@ -1186,7 +1362,7 @@ impl Mind {
                 };
                 self.write(Record::Intent(intent));
             } else if self.state.wants_model() {
-                if self.asking {
+                if self.asking || self.halted {
                     return;
                 }
                 if let Some(reason) = self.spent_out() {
@@ -1216,6 +1392,7 @@ impl Mind {
                         self.report(Activity::Working, "", None, out);
                     }
                     self.asking = true;
+                    self.cut = false;
                     let mut request = self.state.request(&self.config);
                     let too_long = self.state.too_long || summary::due(&request, &self.config);
                     if too_long {

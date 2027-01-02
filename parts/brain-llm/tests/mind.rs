@@ -70,6 +70,7 @@ impl World {
                 max_cost: 0,
                 max_time: Duration::ZERO,
                 max_command: Duration::ZERO,
+                results_folder: String::new(),
                 price: [1_000_000; 4],
             },
             model,
