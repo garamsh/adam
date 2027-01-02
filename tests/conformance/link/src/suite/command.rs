@@ -363,8 +363,6 @@ fn stop_one(part: &Part, folder: &Path) -> Outcome {
     brain.goes_on(2)
 }
 
-/// Halts, and gives the keys that the answer does not vouch for.
-
 fn halt(part: &Part, folder: &Path) -> Outcome {
     let (mut brain, device) = meet(part, folder)?;
     sleeper(&mut brain, device, 1)?;
@@ -524,7 +522,6 @@ fn stop_while_away(part: &Part, folder: &Path) -> Outcome {
     stopped_by(&brain.end(1)?, Why::Stopped)
 }
 
-/// A start of a command that leaves a mark when it runs.
 fn refused(part: &Part, folder: &Path) -> Outcome {
     let (mut brain, device) = meet(part, folder)?;
     let start = Start {
