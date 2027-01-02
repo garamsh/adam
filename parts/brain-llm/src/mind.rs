@@ -18,6 +18,8 @@ use adam_sdk::end::Outcome;
 use adam_sdk::kinds::command;
 
 pub use self::state::{Edit, Intent, Record, State};
+use self::tools::Next;
+pub use self::tools::Offered;
 use crate::provider::retry::Retries;
 use crate::provider::{Failure, FailureKind, Reply, Request, Usage};
 
@@ -55,7 +57,9 @@ impl Config {
     }
 }
 
-/// The names of the brain's actions.
+/// The names of the brain's actions. Each that is returned names a new action, which the brain
+/// writes down before it sends it. The arguments say what it is for, for a source that names by
+/// that.
 pub trait Names {
     /// The key of a call of the answer in a record.
     fn call(&self, record: u64, call: usize, step: u32) -> Option<String>;
@@ -166,6 +170,10 @@ pub enum Event {
     CaughtUp,
     /// The devices as they are now.
     Devices(Vec<Dev>),
+    /// The tools of the tool servers as they are now.
+    Tools(Vec<Offered>),
+    /// The attached tool servers whose list has not come, by their devices' names.
+    Unlisted(Vec<String>),
     /// An input.
     Input {
         /// Its number.
@@ -253,8 +261,6 @@ pub enum Effect {
     Used {
         /// What it used.
         usage: Usage,
-        /// Names the call for good, so that it is counted once.
-        call: String,
     },
 }
 
@@ -281,17 +287,30 @@ struct Pending {
 
 /// The bytes of a command's output that are remembered for the model.
 const OUTPUT_KEPT: usize = 6_000;
+/// Records and bytes after a snapshot from which the next one is written: well before what the core
+/// keeps, 1,024 records and 8 MiB.
+const SNAPSHOT_RECORDS: usize = 512;
+const SNAPSHOT_BYTES: usize = 4 << 20;
+/// The largest arguments of an action: a word to the core, of 1 MiB, holds them and what is beside.
+pub(crate) const MOST_ARGUMENTS: usize = 1_000_000;
+/// How long the start of the requests waits for the list of an attached tool server.
+const LIST_WAIT: Duration = Duration::from_secs(5);
 /// How long after a text did not start it is sent again.
 const UNSENT_WAIT: Duration = Duration::from_secs(1);
 
 /// The brain's deciding.
-pub struct Mind<N> {
+pub struct Mind {
     config: Config,
-    names: N,
     state: State,
     next_record: u64,
     caught_up: bool,
     devices: Option<Vec<Dev>>,
+    offered: Vec<Offered>,
+    unlisted: Vec<String>,
+    /// The tool servers that were waited for in vain, which are not waited for again.
+    waited: BTreeSet<String>,
+    /// Until when the start of the requests waits for the lists.
+    list_until: Option<Duration>,
     queue: VecDeque<Pending>,
     writing: bool,
     asking: bool,
@@ -325,6 +344,12 @@ pub struct Mind<N> {
     snapshot_due: bool,
     /// The record that the snapshot under way stands for all up to.
     snapshot_up_to: Option<u64>,
+    /// The records after the last snapshot, and their bytes.
+    behind: (usize, usize),
+    /// The size of the record under way.
+    writing_bytes: usize,
+    /// A record was refused for room: a snapshot goes before it.
+    make_room: bool,
     /// The time of the event that is taken.
     now: Duration,
     /// When the call under way stops waiting for its command.
@@ -333,16 +358,19 @@ pub struct Mind<N> {
     output: BTreeMap<String, String>,
 }
 
-impl<N: Names> Mind<N> {
+impl Mind {
     /// A mind that has heard nothing yet.
-    pub fn new(config: Config, names: N) -> Self {
+    pub fn new(config: Config) -> Self {
         Self {
             config,
-            names,
             state: State::default(),
             next_record: 1,
             caught_up: false,
             devices: None,
+            offered: Vec::new(),
+            unlisted: Vec::new(),
+            waited: BTreeSet::new(),
+            list_until: None,
             queue: VecDeque::new(),
             writing: false,
             asking: false,
@@ -363,6 +391,9 @@ impl<N: Names> Mind<N> {
             summarizing: None,
             snapshot_due: false,
             snapshot_up_to: None,
+            behind: (0, 0),
+            writing_bytes: 0,
+            make_room: false,
             now: Duration::ZERO,
             deadline: None,
             output: BTreeMap::new(),
@@ -380,7 +411,7 @@ impl<N: Names> Mind<N> {
     }
 
     /// Takes what happened at `now`, a time since any fixed point, and says what to do.
-    pub fn step(&mut self, now: Duration, event: Event) -> Vec<Effect> {
+    pub fn step(&mut self, names: &impl Names, now: Duration, event: Event) -> Vec<Effect> {
         let mut out = Vec::new();
         self.now = now;
         if self.unreadable {
@@ -397,7 +428,10 @@ impl<N: Names> Mind<N> {
                 Err(_) => self.unreadable = true,
             },
             Event::Record { number, data } => match serde_json::from_slice(&data) {
-                Ok(record) => self.state.apply(number, record),
+                Ok(record) => {
+                    self.count_behind(data.len());
+                    self.state.apply(number, record);
+                }
                 Err(_) => self.unreadable = true,
             },
             Event::CaughtUp => {
@@ -415,12 +449,15 @@ impl<N: Names> Mind<N> {
                 }
             }
             Event::Devices(devices) => self.devices = Some(devices),
+            Event::Tools(offered) => self.offered = offered,
+            Event::Unlisted(unlisted) => self.unlisted = unlisted,
             Event::Input { number, said } => self.input(number, said, &mut out),
             Event::Stored(number) => self.stored(number, &mut out),
             Event::SnapshotStored(up_to) => {
                 if self.snapshot_up_to == Some(up_to) {
                     self.snapshot_up_to = None;
                     self.writing = false;
+                    self.behind = (0, 0);
                 }
             }
             // The records are still there, so nothing is lost without it.
@@ -431,6 +468,7 @@ impl<N: Names> Mind<N> {
             Event::NotStored(number) => {
                 if self.writing && number == self.next_record {
                     self.writing = false;
+                    self.make_room = self.behind.0 > 0;
                     self.retry_at = Some(now + Duration::from_millis(500));
                     self.report(Activity::WaitingForDisk, "no room to write", None, &mut out);
                 }
@@ -440,7 +478,7 @@ impl<N: Names> Mind<N> {
                 used,
                 jitter,
             } => self.answered(now, answer, used, jitter, &mut out),
-            Event::Acted { key, news } => self.acted(&key, news, &mut out),
+            Event::Acted { key, news } => self.acted(names, &key, news, &mut out),
             Event::Abandoned(used) => {
                 self.spend(used, true, &mut out);
             }
@@ -459,7 +497,7 @@ impl<N: Names> Mind<N> {
                 }
             }
         }
-        self.pump(&mut out);
+        self.pump(names, &mut out);
         self.time(&mut out);
         out
     }
@@ -467,7 +505,8 @@ impl<N: Names> Mind<N> {
     /// Cancels the commands that ran too long, and asks to be woken for the next thing that is
     /// due by the clock.
     fn time(&mut self, out: &mut Vec<Effect>) {
-        let mut next = [self.retry_at, self.deadline].into_iter().flatten().min();
+        let clocks = [self.retry_at, self.deadline, self.list_until];
+        let mut next = clocks.into_iter().flatten().min();
         if self.caught_up && !self.config.max_command.is_zero() {
             for (key, command) in &self.state.running {
                 let until = Duration::from_millis(command.since) + self.config.max_command;
@@ -486,6 +525,25 @@ impl<N: Names> Mind<N> {
             self.wake = Some(next);
             out.push(Effect::Wait(next.saturating_sub(self.now)));
         }
+    }
+
+    fn count_behind(&mut self, bytes: usize) {
+        self.behind = (self.behind.0 + 1, self.behind.1 + bytes);
+        if self.behind.0 >= SNAPSHOT_RECORDS || self.behind.1 >= SNAPSHOT_BYTES {
+            self.snapshot_due = true;
+        }
+    }
+
+    /// Writes the state as it is after the last stored record.
+    fn snapshot(&mut self, out: &mut Vec<Effect>) -> bool {
+        let Ok(data) = serde_json::to_vec(&self.state) else {
+            return false;
+        };
+        let up_to = self.next_record - 1;
+        self.snapshot_up_to = Some(up_to);
+        self.writing = true;
+        out.push(Effect::Snapshot { up_to, data });
+        true
     }
 
     fn write(&mut self, record: Record) {
@@ -579,6 +637,7 @@ impl<N: Names> Mind<N> {
         }
         self.writing = false;
         self.next_record += 1;
+        self.count_behind(self.writing_bytes);
         let Some(pending) = self.queue.pop_front() else {
             return;
         };
@@ -785,7 +844,7 @@ impl<N: Names> Mind<N> {
         });
     }
 
-    fn acted(&mut self, key: &str, news: News, out: &mut Vec<Effect>) {
+    fn acted(&mut self, names: &impl Names, key: &str, news: News, out: &mut Vec<Effect>) {
         if let News::Output { data } = &news {
             let output = self.output.entry(key.to_owned()).or_default();
             output.push_str(&String::from_utf8_lossy(data));
@@ -870,7 +929,7 @@ impl<N: Names> Mind<N> {
             && !intent.stopped
             && !self.queue.iter().any(stop)
         {
-            let key = self.names.call(self.state.answer_record, call, 1);
+            let key = names.call(self.state.answer_record, call, 1);
             let next = key
                 .ok_or_else(|| "the answer has too many calls".to_owned())
                 .and_then(|key| tools::edited(&intent, edit, detail, key));
@@ -930,10 +989,7 @@ impl<N: Names> Mind<N> {
     fn spend(&mut self, used: Usage, unanswered: bool, out: &mut Vec<Effect>) -> u64 {
         let cost = self.cost_of(used);
         if used != Usage::default() {
-            // The record that will hold it names the call.
-            let record = self.next_record + self.queue.len() as u64;
-            let call = self.names.text(record).unwrap_or_default();
-            out.push(Effect::Used { usage: used, call });
+            out.push(Effect::Used { usage: used });
             if unanswered {
                 self.write(Record::Spent { cost });
             }
@@ -984,6 +1040,8 @@ impl<N: Names> Mind<N> {
         if self.busy() {
             return;
         }
+        // A task that was stopped while it waited leaves no clock behind.
+        self.list_until = None;
         match self.state.stuck.clone() {
             Some(why) => {
                 let cause = self.state.stuck_cause.map(Into::into);
@@ -1016,13 +1074,18 @@ impl<N: Names> Mind<N> {
     }
 
     /// Does the next thing that can be done now.
-    fn pump(&mut self, out: &mut Vec<Effect>) {
+    fn pump(&mut self, names: &impl Names, out: &mut Vec<Effect>) {
         while self.caught_up && !self.writing && self.retry_at.is_none() {
+            // The state holds all, also what is half done, so it may be written at any point.
+            if std::mem::take(&mut self.make_room) && self.snapshot(out) {
+                return;
+            }
             if let Some(pending) = self.queue.front() {
                 let Ok(data) = serde_json::to_vec(&pending.record) else {
                     return;
                 };
                 self.writing = true;
+                self.writing_bytes = data.len();
                 out.push(Effect::Write {
                     number: self.next_record,
                     data,
@@ -1034,12 +1097,17 @@ impl<N: Names> Mind<N> {
             if let Some(intent) = &self.state.intent {
                 // Nothing from before a stop goes out after it. An earlier run may have sent it,
                 // which is why that one is only asked about.
-                if !self.sent && !self.resumed && self.drops(intent) {
+                let too_large = intent.args.len() > MOST_ARGUMENTS;
+                if !self.sent && (too_large || (!self.resumed && self.drops(intent))) {
+                    let why = match too_large {
+                        true => "the action is too large to send",
+                        false => state::NOT_RUN_STOPPED,
+                    };
                     let record = match intent.call {
                         None => Record::Said,
                         Some(call) => Record::Result {
                             call,
-                            text: state::NOT_RUN_STOPPED.to_owned(),
+                            text: why.to_owned(),
                             failed: true,
                             seen: None,
                             unsure: None,
@@ -1079,11 +1147,7 @@ impl<N: Names> Mind<N> {
             }
             if self.snapshot_due && self.state.open_call().is_none() && self.state.say.is_none() {
                 self.snapshot_due = false;
-                if let Ok(data) = serde_json::to_vec(&self.state) {
-                    let up_to = self.next_record - 1;
-                    self.snapshot_up_to = Some(up_to);
-                    self.writing = true;
-                    out.push(Effect::Snapshot { up_to, data });
+                if self.snapshot(out) {
                     return;
                 }
             }
@@ -1091,11 +1155,20 @@ impl<N: Names> Mind<N> {
                 return;
             };
             if let Some(at) = self.state.open_call() {
-                let record = match tools::intent(&self.state, at, devices, &self.names) {
-                    Ok(mut intent) => {
+                let next = tools::intent(&self.state, at, devices, &self.offered, names);
+                let record = match next {
+                    Ok(Next::Act(mut intent)) => {
                         intent.at = millis(self.now);
-                        Record::Intent(intent)
+                        Record::Intent(*intent)
                     }
+                    Ok(Next::Told(text)) => Record::Result {
+                        call: at,
+                        text,
+                        failed: false,
+                        seen: None,
+                        unsure: None,
+                        left: false,
+                    },
                     Err(text) => Record::Result {
                         call: at,
                         text,
@@ -1108,7 +1181,7 @@ impl<N: Names> Mind<N> {
                 self.write(record);
             } else if self.state.say.is_some() {
                 // Without a device to speak on, the text waits for one.
-                let Some(intent) = tools::say(&self.state, devices, &self.names) else {
+                let Some(intent) = tools::say(&self.state, devices, names) else {
                     return;
                 };
                 self.write(Record::Intent(intent));
@@ -1123,7 +1196,17 @@ impl<N: Names> Mind<N> {
                         stuck: None,
                     });
                 } else if self.state.prefix.is_none() || self.state.renew {
-                    let prefix = tools::prefix(&self.config.instructions, devices);
+                    if self.unlisted.iter().any(|name| !self.waited.contains(name)) {
+                        let until = *self.list_until.get_or_insert(self.now + LIST_WAIT);
+                        if self.now < until {
+                            return;
+                        }
+                        self.waited.extend(self.unlisted.iter().cloned());
+                    }
+                    self.list_until = None;
+                    let mut prefix =
+                        tools::prefix(&self.config.instructions, devices, &self.offered);
+                    prefix.unlisted = self.unlisted.clone();
                     self.write(Record::Prefix(prefix));
                 } else if !self.marked {
                     self.marked = true;

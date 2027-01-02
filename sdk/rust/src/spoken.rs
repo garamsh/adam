@@ -6,13 +6,17 @@ use adam_link::kind::{ActionRule, KindRule, PieceDelivery, StreamRule};
 use prost::Message;
 use sha2::{Digest, Sha256};
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Spoken {
     pub name: String,
     pub minor: u32,
     pub digest: u64,
     pub actions: Vec<(u32, String)>,
     pub streams: Vec<(u32, String)>,
+    /// What the kind says of itself.
+    pub description: String,
+    /// What each action says of itself, by its name.
+    pub told: Vec<(String, String)>,
     /// The actions whose output has to arrive whole: nothing keeps it, and none may be left out.
     pub every: Vec<u32>,
 }
@@ -62,11 +66,13 @@ pub(crate) fn read(bytes: &[u8]) -> Option<Spoken> {
     let kind = KindRule::decode(kind).ok()?;
     let mut actions = Vec::new();
     let mut streams = Vec::new();
+    let mut told = Vec::new();
     let mut every = Vec::new();
     let messages = set.file.iter().flat_map(|file| &file.messages);
     for options in messages.filter_map(|message| message.options.as_ref()) {
         if let Some(action) = &options.action {
             let action = ActionRule::decode(action.as_slice()).ok()?;
+            told.push((action.name.clone(), action.description));
             let whole = (action.gives.as_ref())
                 .is_some_and(|gives| gives.delivery() == PieceDelivery::Every);
             if whole && !action.keeps {
@@ -87,6 +93,8 @@ pub(crate) fn read(bytes: &[u8]) -> Option<Spoken> {
         digest: u64::from_le_bytes(digest),
         actions,
         streams,
+        description: kind.description,
+        told,
         every,
     })
 }

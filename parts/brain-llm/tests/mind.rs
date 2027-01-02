@@ -101,7 +101,7 @@ impl World {
 
     /// Runs one brain until it has nothing to do, or is killed. It returns its state.
     fn run(&mut self, kill: Kill) -> Option<State> {
-        let mut mind = Mind::new(self.config.clone(), Prefixed);
+        let mut mind = Mind::new(self.config.clone());
         let mut events = VecDeque::from([Event::Started {
             next_record: self.log.len() as u64 + 1,
         }]);
@@ -141,7 +141,7 @@ impl World {
         }) {
             taken += 1;
             assert!(taken < 2_000, "the brain does not come to rest");
-            for effect in mind.step(now, event) {
+            for effect in mind.step(&Prefixed, now, event) {
                 match effect {
                     Effect::Write {
                         number, data, held, ..

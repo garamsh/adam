@@ -23,6 +23,10 @@ rustix = { version = "1", features = ["process"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 
 [dev-dependencies]
+adam-contract = { version = "0.0.0", path = "../../contract/rust" }
+adam-kinds = { version = "0.0.0", path = "../../contract/kinds" }
+adam-link = { version = "0.0.0", path = "../../contract/link" }
+prost = "0.14.6"
 tempfile = "3.27.0"
 tokio = { version = "1.55.0", features = ["rt", "macros", "process", "test-util"] }
 
