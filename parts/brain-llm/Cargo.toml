@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 adam-sdk = { version = "0.0.0", path = "../../sdk/rust" }
+bytes = "1"
 http-body-util = "0.1.5"
 httpdate = "1.0.4"
 hyper = { version = "1.13.1", default-features = false, features = ["client", "http1"] }
@@ -15,11 +16,13 @@ rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs
 rustls-platform-verifier = "0.7.1"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
+sha2 = "0.11.0"
 thiserror = "2.0.24"
 tokio = { version = "1.55.0", default-features = false, features = ["net", "io-util", "time", "macros"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 
 [dev-dependencies]
+bytes = "1"
 tempfile = "3.27.0"
 tokio = { version = "1.55.0", features = ["rt", "test-util"] }
 

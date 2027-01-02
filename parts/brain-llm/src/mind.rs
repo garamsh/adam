@@ -1,0 +1,640 @@
+//! What the brain decides. It takes an event and the time and gives back what to write and do. It
+//! reads no clock, does no I/O and starts no task.
+//!
+//! Everything it remembers is a [`Record`], and only a record that the core stored changes the
+//! [`State`]. So a brain that is started again reads its records and decides as it did.
+
+mod state;
+mod tools;
+
+use std::collections::VecDeque;
+use std::time::Duration;
+
+use adam_sdk::brain::Cause;
+use adam_sdk::end::Outcome;
+
+pub use self::state::{Intent, Record, State};
+use crate::provider::retry::Retries;
+use crate::provider::{Failure, FailureKind, Reply, Request, Usage};
+
+const QUIET_WAIT: Duration = Duration::from_secs(60);
+const ASKED_LIMIT: u32 = 5;
+
+/// What the spec says of this brain.
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// The model's name.
+    pub model: String,
+    /// The model's window, in tokens.
+    pub window: u32,
+    /// The most tokens of an answer.
+    pub max_tokens: u32,
+    /// What the spec tells the model.
+    pub instructions: String,
+    /// The most steps of a task. 0: no limit.
+    pub max_steps: u32,
+    /// The most a task may cost, in millionths of a dollar. 0: no limit.
+    pub max_cost: u64,
+    /// The price of a million tokens of each sort, in millionths of a dollar: input, cache write,
+    /// cache read and output.
+    pub price: [u64; 4],
+}
+
+/// The names of the brain's actions.
+pub trait Names {
+    /// The key of a call of the answer in a record.
+    fn call(&self, record: u64, call: usize) -> Option<String>;
+    /// The key of the text that a record made due.
+    fn text(&self, record: u64) -> Option<String>;
+}
+
+/// A device that the brain may act on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dev {
+    /// Its name.
+    pub name: String,
+    /// The name of its kind.
+    pub kind: String,
+}
+
+/// What an input says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Said {
+    /// Words to the brain.
+    Words {
+        /// Who wrote them.
+        source: String,
+        /// The source is a person whom the body trusts.
+        trusted: bool,
+        /// The words.
+        text: String,
+    },
+    /// The task is to stop.
+    Stop {
+        /// Why.
+        reason: String,
+    },
+}
+
+/// What came of an action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum News {
+    /// It did not start.
+    NotStarted {
+        /// The core gave no reason, which it does for a key that it never got.
+        unexplained: bool,
+        /// Why, in words.
+        text: String,
+    },
+    /// It ended.
+    Ended {
+        /// How.
+        outcome: Outcome,
+        /// In words.
+        text: String,
+        /// What its kind gives.
+        detail: Vec<u8>,
+    },
+}
+
+/// What happened.
+#[derive(Debug)]
+pub enum Event {
+    /// The stored state follows.
+    Started {
+        /// The number of the next record.
+        next_record: u64,
+    },
+    /// The state as it was at a record.
+    Snapshot {
+        /// [`State`] as it was written.
+        data: Vec<u8>,
+    },
+    /// A record after it.
+    Record {
+        /// Its number.
+        number: u64,
+        /// [`Record`] as it was written.
+        data: Vec<u8>,
+    },
+    /// The state is whole.
+    CaughtUp,
+    /// The devices as they are now.
+    Devices(Vec<Dev>),
+    /// An input.
+    Input {
+        /// Its number.
+        number: u64,
+        /// What it says.
+        said: Said,
+    },
+    /// A record is stored.
+    Stored(u64),
+    /// A record is not stored; it is written again after a wait.
+    NotStored(u64),
+    /// The call of the model ended.
+    Answered {
+        /// Its answer.
+        answer: Result<Reply, Failure>,
+        /// What it used.
+        used: Usage,
+        /// From 0 to 1, for the wait before another try.
+        jitter: f64,
+    },
+    /// News of an action.
+    Acted {
+        /// Its key.
+        key: String,
+        /// The news.
+        news: News,
+    },
+    /// The wait is over.
+    Timer,
+    /// The body was halted: a call of the model is given up.
+    Halt,
+}
+
+/// What is to be done.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// Write a record.
+    Write {
+        /// Its number.
+        number: u64,
+        /// The record.
+        data: Vec<u8>,
+        /// The inputs it holds.
+        held: Vec<u64>,
+        /// The actions whose ends it holds.
+        settled: Vec<String>,
+    },
+    /// Ask the model.
+    Ask(Box<Request>),
+    /// Give up the call of the model.
+    GiveUp,
+    /// Send an action.
+    Send(Intent),
+    /// Ask what became of an action.
+    Look(String),
+    /// Cancel an action.
+    Cancel(String),
+    /// Wake the mind after a time.
+    Wait(Duration),
+    /// Say what the brain does.
+    Report {
+        /// Nothing, work, or a wait.
+        activity: Activity,
+        /// In words.
+        message: String,
+        /// Why the model gives no answer.
+        cause: Option<Cause>,
+        /// It is stuck and has no work left.
+        no_work: bool,
+    },
+    /// Report what a call used.
+    Used(Usage),
+}
+
+/// What the brain does now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Activity {
+    /// Nothing.
+    Idle,
+    /// A task.
+    Working,
+    /// It waits for the model.
+    WaitingForModel,
+    /// It waits for room to write.
+    WaitingForDisk,
+    /// It cannot go on without a person.
+    Stuck,
+}
+
+struct Pending {
+    record: Record,
+    held: Vec<u64>,
+    settled: Vec<String>,
+}
+
+/// The brain's deciding.
+pub struct Mind<N> {
+    config: Config,
+    names: N,
+    state: State,
+    next_record: u64,
+    caught_up: bool,
+    devices: Option<Vec<Dev>>,
+    queue: VecDeque<Pending>,
+    writing: bool,
+    asking: bool,
+    /// The intent of the state was sent or looked up by this run.
+    sent: bool,
+    /// The intent was stored by an earlier run.
+    resumed: bool,
+    waiting: bool,
+    /// The request that is due is written down as asked by this run.
+    marked: bool,
+    retries: Retries,
+    failing_since: Option<Duration>,
+    activity: Activity,
+    no_work: bool,
+}
+
+impl<N: Names> Mind<N> {
+    /// A mind that has heard nothing yet.
+    pub fn new(config: Config, names: N) -> Self {
+        Self {
+            config,
+            names,
+            state: State::default(),
+            next_record: 1,
+            caught_up: false,
+            devices: None,
+            queue: VecDeque::new(),
+            writing: false,
+            asking: false,
+            sent: false,
+            resumed: false,
+            waiting: false,
+            marked: false,
+            retries: Retries::default(),
+            failing_since: None,
+            activity: Activity::Idle,
+            no_work: false,
+        }
+    }
+
+    /// What it remembers.
+    pub fn state(&self) -> &State {
+        &self.state
+    }
+
+    /// Takes what happened at `now`, a time since any fixed point, and says what to do.
+    pub fn step(&mut self, now: Duration, event: Event) -> Vec<Effect> {
+        let mut out = Vec::new();
+        match event {
+            Event::Started { next_record } => self.next_record = next_record,
+            Event::Snapshot { data } => {
+                if let Ok(state) = serde_json::from_slice(&data) {
+                    self.state = state;
+                }
+            }
+            Event::Record { number, data } => {
+                if let Ok(record) = serde_json::from_slice(&data) {
+                    self.state.apply(number, record);
+                }
+            }
+            Event::CaughtUp => {
+                self.caught_up = true;
+                self.resumed = self.state.intent.is_some();
+            }
+            Event::Devices(devices) => self.devices = Some(devices),
+            Event::Input { number, said } => self.input(number, said, &mut out),
+            Event::Stored(number) => self.stored(number, &mut out),
+            Event::NotStored(number) => {
+                if self.writing && number == self.next_record {
+                    self.writing = false;
+                    self.waiting = true;
+                    self.report(Activity::WaitingForDisk, "no room to write", None, &mut out);
+                    out.push(Effect::Wait(Duration::from_secs(5)));
+                }
+            }
+            Event::Answered {
+                answer,
+                used,
+                jitter,
+            } => self.answered(now, answer, used, jitter, &mut out),
+            Event::Acted { key, news } => self.acted(&key, news, &mut out),
+            Event::Timer => self.waiting = false,
+            Event::Halt => {
+                if std::mem::take(&mut self.asking) {
+                    out.push(Effect::GiveUp);
+                }
+            }
+        }
+        self.pump(&mut out);
+        out
+    }
+
+    fn write(&mut self, record: Record) {
+        self.queue.push_back(Pending {
+            record,
+            held: Vec::new(),
+            settled: Vec::new(),
+        });
+    }
+
+    fn input(&mut self, number: u64, said: Said, out: &mut Vec<Effect>) {
+        // Busy is said before the input is written down.
+        if matches!(said, Said::Words { .. }) && self.caught_up {
+            self.report(Activity::Working, "", None, out);
+        }
+        let record = match said {
+            Said::Words {
+                source,
+                trusted,
+                text,
+            } => {
+                let text = if trusted {
+                    text
+                } else {
+                    format!("From {source}, who is not trusted:\n{text}")
+                };
+                Record::Heard { number, text }
+            }
+            Said::Stop { reason } => {
+                if std::mem::take(&mut self.asking) {
+                    out.push(Effect::GiveUp);
+                }
+                if let Some(intent) = &self.state.intent
+                    && intent.call.is_some()
+                {
+                    out.push(Effect::Cancel(intent.key.clone()));
+                }
+                self.waiting = false;
+                Record::Stop {
+                    reason,
+                    cause: None,
+                    stuck: None,
+                }
+            }
+        };
+        self.queue.push_back(Pending {
+            record,
+            held: vec![number],
+            settled: Vec::new(),
+        });
+    }
+
+    fn stored(&mut self, number: u64, out: &mut Vec<Effect>) {
+        if !self.writing || number != self.next_record {
+            return;
+        }
+        self.writing = false;
+        self.next_record += 1;
+        let Some(pending) = self.queue.pop_front() else {
+            return;
+        };
+        if matches!(pending.record, Record::Intent(_)) {
+            self.sent = false;
+            self.resumed = false;
+        }
+        self.state.apply(number, pending.record);
+        if self.activity == Activity::WaitingForDisk {
+            self.report(Activity::Working, "", None, out);
+        }
+    }
+
+    fn answered(
+        &mut self,
+        now: Duration,
+        answer: Result<Reply, Failure>,
+        used: Usage,
+        jitter: f64,
+        out: &mut Vec<Effect>,
+    ) {
+        if !std::mem::take(&mut self.asking) {
+            return;
+        }
+        let cost = self.cost_of(used);
+        if used != Usage::default() {
+            out.push(Effect::Used(used));
+            if answer.is_err() {
+                self.write(Record::Spent { cost });
+            }
+        }
+        let failure = match answer {
+            Ok(reply) => {
+                self.retries = Retries::default();
+                self.failing_since = None;
+                if self.activity == Activity::WaitingForModel {
+                    self.report(Activity::Working, "", None, out);
+                }
+                let heard = self.state.inbox.len();
+                self.marked = false;
+                self.write(Record::Answer { heard, reply, cost });
+                return;
+            }
+            Err(failure) => failure,
+        };
+        if let Some(wait) = self.retries.failed(failure.kind, jitter) {
+            let since = *self.failing_since.get_or_insert(now);
+            if now.saturating_sub(since) >= QUIET_WAIT && self.activity != Activity::WaitingForModel
+            {
+                let message = format!("waiting for the model: {}", failure.reason);
+                self.report(
+                    Activity::WaitingForModel,
+                    &message,
+                    Some(failure.cause),
+                    out,
+                );
+            }
+            self.waiting = true;
+            out.push(Effect::Wait(wait));
+            return;
+        }
+        self.retries = Retries::default();
+        self.failing_since = None;
+        self.marked = false;
+        let stuck = match failure.kind {
+            FailureKind::KeyRefused => Some("the model's API refused the key".to_owned()),
+            FailureKind::Blocked => Some(failure.reason.clone()),
+            _ => None,
+        };
+        let reason = format!(
+            "the model's API did not take the request: {}",
+            failure.reason
+        );
+        self.write(Record::Stop {
+            reason,
+            cause: Some(failure.cause.into()),
+            stuck,
+        });
+    }
+
+    fn acted(&mut self, key: &str, news: News, out: &mut Vec<Effect>) {
+        let Some(intent) = self.state.intent.clone() else {
+            return;
+        };
+        // A result that is already waiting to be written takes no second one.
+        if intent.key != key || !self.queue.is_empty() {
+            return;
+        }
+        if self.resumed
+            && matches!(
+                news,
+                News::NotStarted {
+                    unexplained: true,
+                    ..
+                }
+            )
+        {
+            // The core never got it, so it is sent now, under the same key.
+            self.resumed = false;
+            out.push(Effect::Send(intent));
+            return;
+        }
+        let record = match intent.call {
+            None => Record::Said,
+            Some(call) => {
+                let (text, failed, seen) = tools::result(&intent, news);
+                Record::Result {
+                    call,
+                    text,
+                    failed,
+                    seen,
+                }
+            }
+        };
+        self.queue.push_back(Pending {
+            record,
+            held: Vec::new(),
+            settled: vec![intent.key],
+        });
+    }
+
+    fn cost_of(&self, used: Usage) -> u64 {
+        let tokens = [used.input, used.cache_write, used.cache_read, used.output];
+        let micro = tokens.iter().zip(self.config.price);
+        micro.fold(0u64, |sum, (count, price)| {
+            sum.saturating_add(count.saturating_mul(price))
+        }) / 1_000_000
+    }
+
+    /// Whether there is work that the brain has to do. The one place that answers this.
+    fn busy(&self) -> bool {
+        let state = &self.state;
+        !self.queue.is_empty()
+            || state.intent.is_some()
+            || state.open_call().is_some()
+            || state.say.is_some()
+            || state.wants_model()
+    }
+
+    fn report(
+        &mut self,
+        activity: Activity,
+        message: &str,
+        cause: Option<Cause>,
+        out: &mut Vec<Effect>,
+    ) {
+        let no_work = activity == Activity::Stuck && !self.busy();
+        if (self.activity, self.no_work) == (activity, no_work) {
+            return;
+        }
+        (self.activity, self.no_work) = (activity, no_work);
+        out.push(Effect::Report {
+            activity,
+            message: message.to_owned(),
+            cause,
+            no_work,
+        });
+    }
+
+    /// Says that there is nothing to do, or that the brain is still stuck.
+    fn rest(&mut self, out: &mut Vec<Effect>) {
+        if self.busy() {
+            return;
+        }
+        match self.state.stuck.clone() {
+            Some(why) => {
+                let cause = self.state.stuck_cause.map(Into::into);
+                self.report(Activity::Stuck, &why, cause, out);
+            }
+            None => self.report(Activity::Idle, "", None, out),
+        }
+    }
+
+    /// Why the model is not asked again.
+    fn spent_out(&self) -> Option<&'static str> {
+        let (config, state) = (&self.config, &self.state);
+        if config.max_steps > 0 && state.steps >= config.max_steps {
+            Some("the limit of steps was reached")
+        } else if config.max_cost > 0 && state.cost >= config.max_cost {
+            Some("the limit of cost was reached")
+        } else if !self.marked && state.asked >= ASKED_LIMIT {
+            Some("the brain ended five times while it asked the model")
+        } else {
+            None
+        }
+    }
+
+    /// Does the next thing that can be done now.
+    fn pump(&mut self, out: &mut Vec<Effect>) {
+        while self.caught_up && !self.writing && !self.waiting {
+            if let Some(pending) = self.queue.front() {
+                let Ok(data) = serde_json::to_vec(&pending.record) else {
+                    return;
+                };
+                self.writing = true;
+                out.push(Effect::Write {
+                    number: self.next_record,
+                    data,
+                    held: pending.held.clone(),
+                    settled: pending.settled.clone(),
+                });
+                return;
+            }
+            if let Some(intent) = &self.state.intent {
+                if !self.sent {
+                    self.sent = true;
+                    out.push(if self.resumed {
+                        Effect::Look(intent.key.clone())
+                    } else {
+                        Effect::Send(intent.clone())
+                    });
+                }
+                return;
+            }
+            let Some(devices) = &self.devices else {
+                return;
+            };
+            if let Some(at) = self.state.open_call() {
+                let record = match tools::intent(&self.state, at, devices, &self.names) {
+                    Ok(intent) => Record::Intent(intent),
+                    Err(text) => Record::Result {
+                        call: at,
+                        text,
+                        failed: true,
+                        seen: None,
+                    },
+                };
+                self.write(record);
+            } else if self.state.say.is_some() {
+                // Without a device to speak on, the text waits for one.
+                let Some(intent) = tools::say(&self.state, devices, &self.names) else {
+                    return;
+                };
+                self.write(Record::Intent(intent));
+            } else if self.state.wants_model() {
+                if self.asking {
+                    return;
+                }
+                if let Some(reason) = self.spent_out() {
+                    self.write(Record::Stop {
+                        reason: reason.to_owned(),
+                        cause: None,
+                        stuck: None,
+                    });
+                } else if self.state.prefix.is_none() {
+                    let prefix = tools::prefix(&self.config.instructions, devices);
+                    self.write(Record::Prefix(prefix));
+                } else if !self.marked {
+                    self.marked = true;
+                    self.write(Record::Asking);
+                } else {
+                    if !matches!(self.activity, Activity::WaitingForModel) {
+                        self.report(Activity::Working, "", None, out);
+                    }
+                    self.asking = true;
+                    let request = self.state.request(&self.config);
+                    out.push(Effect::Ask(Box::new(request)));
+                    return;
+                }
+            } else {
+                self.rest(out);
+                return;
+            }
+        }
+    }
+}

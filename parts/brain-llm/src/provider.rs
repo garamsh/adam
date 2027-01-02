@@ -10,9 +10,10 @@ use std::future::Future;
 use std::time::Duration;
 
 use adam_sdk::brain::Cause;
+use serde::{Deserialize, Serialize};
 
 /// One part of a turn that the brain wrote.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Block {
     /// Words.
     Text(String),
@@ -28,7 +29,7 @@ pub enum Block {
 }
 
 /// One turn of the conversation.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Turn {
     /// A turn that the brain wrote: inputs, results and notes.
     Brain(Vec<Block>),
@@ -45,7 +46,7 @@ pub enum Turn {
 }
 
 /// A tool that the model may call.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tool {
     /// The name the model calls it by.
     pub name: String,
@@ -73,7 +74,7 @@ pub struct Request {
 }
 
 /// One call of a tool.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Call {
     /// The name of this call, which its result repeats.
     pub id: String,
@@ -85,7 +86,7 @@ pub struct Call {
 }
 
 /// Why an answer ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Stop {
     /// It is whole.
     Done,
@@ -109,7 +110,7 @@ pub struct Reply {
 }
 
 /// What a call used, as the provider counted it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
     /// Tokens of the request that no cache held.
     pub input: u64,

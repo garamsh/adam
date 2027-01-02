@@ -1,0 +1,441 @@
+//! What the brain remembers, and the records that change it. The form is the brain's own.
+
+use std::collections::BTreeMap;
+use std::mem;
+
+use adam_sdk::brain::Cause;
+use serde::{Deserialize, Serialize};
+
+use super::Config;
+use super::tools::Prefix;
+use crate::provider::{Block, Call, Reply, Request, Stop, Turn};
+
+const CUT_OFF_LIMIT: u32 = 3;
+const EMPTY_LIMIT: u32 = 3;
+const SAME_CALL_WARN: u32 = 4;
+const SAME_CALL_LIMIT: u32 = 8;
+const NOT_RUN_STOPPED: &str = "not run: the task was stopped.";
+const NOT_RUN_BROKEN: &str = "not run: an earlier call of this answer did not end done.";
+
+/// An action that is written down before it is sent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Intent {
+    /// Its key.
+    pub key: String,
+    /// The call of the newest answer that it is a step of. Nothing for a text.
+    pub call: Option<usize>,
+    /// The device's name.
+    pub device: String,
+    /// The action's type.
+    pub action: String,
+    /// Its arguments.
+    pub args: Vec<u8>,
+    /// The file it writes and the digest it has then.
+    pub writes: Option<(String, [u8; 32])>,
+}
+
+/// One change of what the brain remembers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Record {
+    /// An input with words.
+    Heard {
+        /// Its number.
+        number: u64,
+        /// What the model is told.
+        text: String,
+    },
+    /// The start of every request, fixed when it is first needed.
+    Prefix(Prefix),
+    /// A whole answer.
+    Answer {
+        /// How many of the inputs that wait were in the request.
+        heard: usize,
+        /// The answer.
+        #[serde(with = "reply")]
+        reply: Reply,
+        /// What it cost, in millionths of a dollar.
+        cost: u64,
+    },
+    /// The model is about to be asked.
+    Asking,
+    /// A call without an answer used something.
+    Spent {
+        /// What it cost, in millionths of a dollar.
+        cost: u64,
+    },
+    /// An action is about to be sent.
+    Intent(Intent),
+    /// What came of a call.
+    Result {
+        /// Its place in the answer.
+        call: usize,
+        /// What the model is told.
+        text: String,
+        /// It did not do what it was asked.
+        failed: bool,
+        /// A file that was read or written, with its digest.
+        seen: Option<(String, [u8; 32])>,
+    },
+    /// The text that was due is said, or will never be.
+    Said,
+    /// The task stops.
+    Stop {
+        /// Why.
+        reason: String,
+        /// Why the model gives no answer.
+        cause: Option<Why>,
+        /// The brain cannot go on without a person.
+        stuck: Option<String>,
+    },
+}
+
+/// [`Cause`] as it is written down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Why {
+    /// The key was refused.
+    Key,
+    /// The balance is empty.
+    Balance,
+    /// A limit of use.
+    Limit,
+    /// Something else.
+    Other,
+}
+
+impl From<Cause> for Why {
+    fn from(cause: Cause) -> Self {
+        match cause {
+            Cause::KeyRefused => Self::Key,
+            Cause::BalanceEmpty => Self::Balance,
+            Cause::UsageLimit => Self::Limit,
+            Cause::Other => Self::Other,
+        }
+    }
+}
+
+impl From<Why> for Cause {
+    fn from(why: Why) -> Self {
+        match why {
+            Why::Key => Self::KeyRefused,
+            Why::Balance => Self::BalanceEmpty,
+            Why::Limit => Self::UsageLimit,
+            Why::Other => Self::Other,
+        }
+    }
+}
+
+mod reply {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use crate::provider::{Call, Reply, Stop};
+
+    type Parts = (String, String, Vec<Call>, Stop);
+
+    pub(super) fn serialize<S: Serializer>(reply: &Reply, to: S) -> Result<S::Ok, S::Error> {
+        (&reply.raw, &reply.text, &reply.calls, reply.stop).serialize(to)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Reply, D::Error> {
+        let (raw, text, calls, stop) = Parts::deserialize(from)?;
+        Ok(Reply {
+            raw,
+            text,
+            calls,
+            stop,
+        })
+    }
+}
+
+/// A call of the newest answer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Open {
+    /// The call.
+    pub call: Call,
+    /// Its result: the text, and whether it failed.
+    pub result: Option<(String, bool)>,
+}
+
+/// A text that is to be said.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Due {
+    /// The record that made it due, which names its action.
+    pub record: u64,
+    /// The words.
+    pub text: String,
+    /// It reports a stop and answers nothing.
+    pub report: bool,
+    /// Why the model gives no answer.
+    pub cause: Option<Why>,
+}
+
+/// What the brain remembers.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct State {
+    /// The start of every request.
+    pub prefix: Option<Prefix>,
+    /// The conversation so far.
+    pub turns: Vec<Turn>,
+    /// What came in and was not yet in an answered request.
+    pub inbox: Vec<Block>,
+    /// The numbers of the inputs that no text answered yet.
+    pub unanswered: Vec<u64>,
+    /// The calls of the newest answer.
+    pub calls: Vec<Open>,
+    /// The record of that answer.
+    pub answer_record: u64,
+    /// The action that is under way.
+    pub intent: Option<Intent>,
+    /// The text that is due.
+    pub say: Option<Due>,
+    /// A stop came and nothing new since.
+    pub stopped: bool,
+    /// The digests of the files that the model has seen as a whole.
+    pub files: BTreeMap<String, [u8; 32]>,
+    /// The answers of the task so far.
+    pub steps: u32,
+    /// Answers in a row that were cut off.
+    pub cut_off: u32,
+    /// Answers in a row with nothing in them.
+    pub empty: u32,
+    /// What the task has cost, in millionths of a dollar: every call counts.
+    pub cost: u64,
+    /// The times the request that is due was begun without an answer.
+    pub asked: u32,
+    /// The last call with its result.
+    pub last_call: String,
+    /// The times in a row it was made.
+    pub same: u32,
+    /// Why the brain cannot go on without a person.
+    pub stuck: Option<String>,
+    /// The cause of that, where the model's API is the reason.
+    pub stuck_cause: Option<Why>,
+}
+
+impl State {
+    /// Takes one record, which has the number `number`.
+    pub fn apply(&mut self, number: u64, record: Record) {
+        match record {
+            Record::Heard { number, text } => {
+                self.stopped = false;
+                self.stuck = None;
+                self.stuck_cause = None;
+                // What a person says can change what the same call gives.
+                self.last_call.clear();
+                self.same = 0;
+                self.unanswered.push(number);
+                self.inbox.push(Block::Text(text));
+            }
+            Record::Prefix(prefix) => self.prefix = Some(prefix),
+            Record::Answer { heard, reply, cost } => {
+                self.asked = 0;
+                self.cost = self.cost.saturating_add(cost);
+                self.answer(number, heard, reply);
+            }
+            Record::Asking => self.asked += 1,
+            Record::Spent { cost } => self.cost = self.cost.saturating_add(cost),
+            Record::Intent(intent) => self.intent = Some(intent),
+            Record::Result {
+                call,
+                text,
+                failed,
+                seen,
+            } => {
+                self.files.extend(seen);
+                if self.intent.as_ref().is_some_and(|i| i.call == Some(call)) {
+                    self.intent = None;
+                }
+                let Some(open) = self.calls.get_mut(call) else {
+                    return;
+                };
+                let made = format!("{}\n{}\n{text}", open.call.name, open.call.input);
+                open.result = Some((text, failed));
+                if failed {
+                    self.not_run(call + 1, NOT_RUN_BROKEN);
+                }
+                self.count(number, made);
+            }
+            Record::Said => {
+                self.intent = None;
+                self.say = None;
+                self.unanswered.clear();
+                if !self.wants_model() {
+                    self.steps = 0;
+                    self.cost = 0;
+                }
+            }
+            Record::Stop {
+                reason,
+                cause,
+                stuck,
+            } => {
+                let active = !self.inbox.is_empty() || !self.calls.is_empty() || self.steps > 0;
+                let running = self.intent.as_ref().and_then(|i| i.call);
+                for (at, open) in self.calls.iter_mut().enumerate() {
+                    if Some(at) != running && open.result.is_none() {
+                        open.result = Some((NOT_RUN_STOPPED.to_owned(), true));
+                    }
+                }
+                self.stopped = true;
+                self.stuck_cause = cause.filter(|_| stuck.is_some());
+                self.stuck = stuck;
+                self.asked = 0;
+                if active && self.say.is_none() {
+                    self.say = Some(Due {
+                        record: number,
+                        text: format!("I stopped: {reason}.\nSteps taken: {}.", self.steps),
+                        report: true,
+                        cause,
+                    });
+                }
+                self.steps = 0;
+                self.cost = 0;
+                self.cut_off = 0;
+                self.empty = 0;
+            }
+        }
+    }
+
+    fn answer(&mut self, number: u64, heard: usize, reply: Reply) {
+        let rest = self.inbox.split_off(heard.min(self.inbox.len()));
+        let inbox = mem::replace(&mut self.inbox, rest);
+        let asked = self.blocks(inbox);
+        self.turns.push(Turn::Brain(asked));
+        self.calls.clear();
+        self.steps += 1;
+        self.cut_off = if reply.stop == Stop::CutOff {
+            self.cut_off + 1
+        } else {
+            0
+        };
+        // An answer with nothing in it is not kept.
+        if reply.text.trim().is_empty() && reply.calls.is_empty() {
+            self.empty += 1;
+        } else {
+            self.empty = 0;
+            self.turns.push(Turn::Model {
+                raw: Some(reply.raw),
+                text: reply.text.clone(),
+                calls: reply.calls.clone(),
+            });
+        }
+        self.answer_record = number;
+        self.calls = reply
+            .calls
+            .into_iter()
+            .map(|call| Open { call, result: None })
+            .collect();
+        let end = match reply.stop {
+            Stop::Done => {
+                if self.calls.is_empty() {
+                    if self.empty >= EMPTY_LIMIT {
+                        Some("the model answered with nothing three times")
+                    } else if self.empty > 0 {
+                        self.note("Your answer was empty.");
+                        None
+                    } else {
+                        self.say = Some(Due {
+                            record: number,
+                            text: reply.text,
+                            report: false,
+                            cause: None,
+                        });
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+            Stop::CutOff => {
+                self.not_run(0, "not run: the answer was cut off.");
+                if self.calls.is_empty() {
+                    self.note("Your answer was cut off at its length limit.");
+                }
+                (self.cut_off >= CUT_OFF_LIMIT).then_some("the answers were cut off three times")
+            }
+            Stop::Refused => {
+                self.not_run(0, "not run: the answer was refused.");
+                Some("the model refused to answer")
+            }
+        };
+        if let Some(reason) = end {
+            let stop = Record::Stop {
+                reason: reason.to_owned(),
+                cause: None,
+                stuck: None,
+            };
+            self.apply(number, stop);
+        }
+    }
+
+    fn count(&mut self, number: u64, made: String) {
+        self.same = if made == self.last_call {
+            self.same + 1
+        } else {
+            1
+        };
+        self.last_call = made;
+        if self.same == SAME_CALL_WARN {
+            self.note("You have made the same call with the same result several times in a row. Try something else or say what stands in the way.");
+        } else if self.same >= SAME_CALL_LIMIT {
+            let stop = Record::Stop {
+                reason: "the same call gave the same result again and again".to_owned(),
+                cause: None,
+                stuck: None,
+            };
+            self.apply(number, stop);
+        }
+    }
+
+    fn note(&mut self, text: &str) {
+        self.inbox.push(Block::Text(text.to_owned()));
+    }
+
+    fn not_run(&mut self, from: usize, why: &str) {
+        for open in self.calls.iter_mut().skip(from) {
+            if open.result.is_none() {
+                open.result = Some((why.to_owned(), true));
+            }
+        }
+    }
+
+    /// The call that is next to run.
+    pub fn open_call(&self) -> Option<usize> {
+        self.calls.iter().position(|open| open.result.is_none())
+    }
+
+    /// The model has something to answer.
+    pub fn wants_model(&self) -> bool {
+        !self.stopped
+            && self.say.is_none()
+            && self.open_call().is_none()
+            && (!self.inbox.is_empty() || !self.calls.is_empty())
+    }
+
+    /// The results of the newest answer, and then `inbox`.
+    fn blocks(&self, inbox: Vec<Block>) -> Vec<Block> {
+        let results = self.calls.iter().map(|open| {
+            let (text, failed) = open.result.clone().unwrap_or_default();
+            Block::Result {
+                call: open.call.id.clone(),
+                text,
+                failed,
+            }
+        });
+        results.chain(inbox).collect()
+    }
+
+    /// The request that is due. It is made of the state alone, so it is the same after a restart.
+    pub fn request(&self, config: &Config) -> Request {
+        let prefix = self.prefix.clone().unwrap_or_default();
+        let mut turns = self.turns.clone();
+        turns.push(Turn::Brain(self.blocks(self.inbox.clone())));
+        Request {
+            model: config.model.clone(),
+            system: prefix.system,
+            tools: prefix.tools,
+            turns,
+            max_tokens: config.max_tokens,
+            window: config.window,
+        }
+    }
+}

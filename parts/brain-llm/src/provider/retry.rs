@@ -9,6 +9,8 @@ const LONGEST: Duration = Duration::from_secs(60);
 const PATIENT_TRIES: u32 = 10;
 const PATIENT: Duration = Duration::from_secs(5 * 60);
 const UNREADABLE_LIMIT: u32 = 3;
+/// About eight hours of patient tries: a request is not asked for ever.
+const GIVE_UP: u32 = 100;
 
 /// The tries of one request.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -34,6 +36,9 @@ impl Retries {
             _ => return None,
         };
         self.tries = self.tries.saturating_add(1);
+        if self.tries >= GIVE_UP {
+            return None;
+        }
         if self.tries >= PATIENT_TRIES {
             return Some(PATIENT);
         }
@@ -63,6 +68,13 @@ mod tests {
                 500, 1000, 2000, 4000, 8000, 16000, 32000, 60000, 60000, 300_000
             ]
         );
+    }
+
+    #[test]
+    fn a_request_is_not_asked_for_ever() {
+        let mut retries = Retries::default();
+        let waits = std::iter::from_fn(|| retries.failed(AGAIN, 0.0));
+        assert_eq!(waits.take(1000).count(), 99);
     }
 
     #[test]
