@@ -23,7 +23,7 @@ use adam_contract::body::v1beta1::{
     read_events_response::Message as Read,
 };
 use adam_contract::core::v1beta1::{Box as Contents, Folder, Program, Secret};
-use adam_contract::text::v1beta1::Heard;
+use adam_contract::text::v1beta2::Heard;
 use prost::Message as _;
 use prost_types::{ListValue, Struct, Value, value::Kind};
 use rcgen::{CertificateParams, Issuer, KeyPair};

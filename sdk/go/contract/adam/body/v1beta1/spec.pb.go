@@ -7,9 +7,7 @@
 package bodyv1beta1
 
 import (
-	v1alpha1 "github.com/garamsh/adam/sdk/go/contract/adam/checker/v1alpha1"
 	v1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
-	v1beta11 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	structpb "google.golang.org/protobuf/types/known/structpb"
@@ -24,6 +22,63 @@ const (
 	// Verify that runtime/protoimpl is sufficiently up-to-date.
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
+
+// Where the actions of a unit have their effect. A higher number is wider.
+type Reach int32
+
+const (
+	// Refused.
+	Reach_REACH_UNSPECIFIED Reach = 0
+	// Only in a box, or a computer with a kernel of its own, on this machine.
+	Reach_REACH_IN_BOX Reach = 1
+	// On another machine or a server, or outside of every machine, as the sound of a speaker.
+	Reach_REACH_ELSEWHERE Reach = 2
+	// On this machine and in no box. Refused beside a brain that holds a key.
+	Reach_REACH_THIS_MACHINE Reach = 3
+)
+
+// Enum value maps for Reach.
+var (
+	Reach_name = map[int32]string{
+		0: "REACH_UNSPECIFIED",
+		1: "REACH_IN_BOX",
+		2: "REACH_ELSEWHERE",
+		3: "REACH_THIS_MACHINE",
+	}
+	Reach_value = map[string]int32{
+		"REACH_UNSPECIFIED":  0,
+		"REACH_IN_BOX":       1,
+		"REACH_ELSEWHERE":    2,
+		"REACH_THIS_MACHINE": 3,
+	}
+)
+
+func (x Reach) Enum() *Reach {
+	p := new(Reach)
+	*p = x
+	return p
+}
+
+func (x Reach) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Reach) Descriptor() protoreflect.EnumDescriptor {
+	return file_adam_body_v1beta1_spec_proto_enumTypes[0].Descriptor()
+}
+
+func (Reach) Type() protoreflect.EnumType {
+	return &file_adam_body_v1beta1_spec_proto_enumTypes[0]
+}
+
+func (x Reach) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Reach.Descriptor instead.
+func (Reach) EnumDescriptor() ([]byte, []int) {
+	return file_adam_body_v1beta1_spec_proto_rawDescGZIP(), []int{0}
+}
 
 // What a body is made of. Fields marked "refused" belong to a later version: a spec that sets one is
 // refused with its name. So is a spec with a field the core does not know, at any depth. It names
@@ -47,9 +102,6 @@ type Spec struct {
 	InternetLimited bool `protobuf:"varint,6,opt,name=internet_limited,json=internetLimited,proto3" json:"internet_limited,omitempty"`
 	// Refused: Adam's own long-term memory.
 	Memory *structpb.Struct `protobuf:"bytes,7,opt,name=memory,proto3" json:"memory,omitempty"`
-	// Connections whose devices the host holds, such as the speaker and the microphone of a call. No
-	// program runs for one.
-	HostConnections []*HostConnection `protobuf:"bytes,8,rep,name=host_connections,json=hostConnections,proto3" json:"host_connections,omitempty"`
 	// The seats that routes lead to.
 	Seats []*Seat `protobuf:"bytes,9,rep,name=seats,proto3" json:"seats,omitempty"`
 	// The new core: who the host talks with. The old core does not know this and the fields of Plugin from
@@ -134,13 +186,6 @@ func (x *Spec) GetInternetLimited() bool {
 func (x *Spec) GetMemory() *structpb.Struct {
 	if x != nil {
 		return x.Memory
-	}
-	return nil
-}
-
-func (x *Spec) GetHostConnections() []*HostConnection {
-	if x != nil {
-		return x.HostConnections
 	}
 	return nil
 }
@@ -303,7 +348,6 @@ type Plugin struct {
 	//
 	//	*Plugin_Brain
 	//	*Plugin_Connection
-	//	*Plugin_Checker
 	Role isPlugin_Role `protobuf_oneof:"role"`
 	// The new core: the part behind the plugin's own word for a thing that it uses. Where no part of the
 	// spec says this, each part may use all that the others give. Where one does, a part gets only what is
@@ -320,7 +364,7 @@ type Plugin struct {
 	Remembers bool `protobuf:"varint,14,opt,name=remembers,proto3" json:"remembers,omitempty"`
 	// The new core: where what runs on its units can get to. Unspecified: what the part says. The core
 	// takes the wider of the two, so neither can narrow the other.
-	Reach v1beta11.Reach `protobuf:"varint,15,opt,name=reach,proto3,enum=adam.plugin.v1beta1.Reach" json:"reach,omitempty"`
+	Reach Reach `protobuf:"varint,15,opt,name=reach,proto3,enum=adam.body.v1beta1.Reach" json:"reach,omitempty"`
 	// The new core: for a plugin that opens boxes for commands, what those boxes hold. Its launcher
 	// then gives it the way to open them.
 	CommandBox    *v1beta1.Box `protobuf:"bytes,16,opt,name=command_box,json=commandBox,proto3" json:"command_box,omitempty"`
@@ -425,15 +469,6 @@ func (x *Plugin) GetConnection() *Connection {
 	return nil
 }
 
-func (x *Plugin) GetChecker() *v1alpha1.Checker {
-	if x != nil {
-		if x, ok := x.Role.(*Plugin_Checker); ok {
-			return x.Checker
-		}
-	}
-	return nil
-}
-
 func (x *Plugin) GetUses() map[string]string {
 	if x != nil {
 		return x.Uses
@@ -469,11 +504,11 @@ func (x *Plugin) GetRemembers() bool {
 	return false
 }
 
-func (x *Plugin) GetReach() v1beta11.Reach {
+func (x *Plugin) GetReach() Reach {
 	if x != nil {
 		return x.Reach
 	}
-	return v1beta11.Reach(0)
+	return Reach_REACH_UNSPECIFIED
 }
 
 func (x *Plugin) GetCommandBox() *v1beta1.Box {
@@ -497,16 +532,9 @@ type Plugin_Connection struct {
 	Connection *Connection `protobuf:"bytes,8,opt,name=connection,proto3,oneof"`
 }
 
-type Plugin_Checker struct {
-	// Refused: a checker. An alpha.
-	Checker *v1alpha1.Checker `protobuf:"bytes,9,opt,name=checker,proto3,oneof"`
-}
-
 func (*Plugin_Brain) isPlugin_Role() {}
 
 func (*Plugin_Connection) isPlugin_Role() {}
-
-func (*Plugin_Checker) isPlugin_Role() {}
 
 // What a spec says of a brain.
 type Brain struct {
@@ -515,7 +543,7 @@ type Brain struct {
 	// this name.
 	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
 	// What the plugin is told.
-	Settings *v1beta11.BrainSettings `protobuf:"bytes,2,opt,name=settings,proto3" json:"settings,omitempty"`
+	Settings *BrainSettings `protobuf:"bytes,2,opt,name=settings,proto3" json:"settings,omitempty"`
 	// Refused: the brain runs commands by itself, as Claude Code does.
 	ActsAlone     bool `protobuf:"varint,3,opt,name=acts_alone,json=actsAlone,proto3" json:"acts_alone,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -559,7 +587,7 @@ func (x *Brain) GetKey() string {
 	return ""
 }
 
-func (x *Brain) GetSettings() *v1beta11.BrainSettings {
+func (x *Brain) GetSettings() *BrainSettings {
 	if x != nil {
 		return x.Settings
 	}
@@ -583,7 +611,7 @@ type Connection struct {
 	AwayLimitMs uint64 `protobuf:"varint,2,opt,name=away_limit_ms,json=awayLimitMs,proto3" json:"away_limit_ms,omitempty"`
 	// Where its actions have their effect. Unspecified: what the connection says. The core takes the
 	// wider of the two.
-	Reach v1beta11.Reach `protobuf:"varint,3,opt,name=reach,proto3,enum=adam.plugin.v1beta1.Reach" json:"reach,omitempty"`
+	Reach Reach `protobuf:"varint,3,opt,name=reach,proto3,enum=adam.body.v1beta1.Reach" json:"reach,omitempty"`
 	// For the PC sandbox: it may open boxes, and this is what they hold. The first folder is where
 	// commands start. `files` works on the same folders, and Plugin.box of this plugin names none.
 	CommandBox *v1beta1.Box `protobuf:"bytes,4,opt,name=command_box,json=commandBox,proto3" json:"command_box,omitempty"`
@@ -637,11 +665,11 @@ func (x *Connection) GetAwayLimitMs() uint64 {
 	return 0
 }
 
-func (x *Connection) GetReach() v1beta11.Reach {
+func (x *Connection) GetReach() Reach {
 	if x != nil {
 		return x.Reach
 	}
-	return v1beta11.Reach(0)
+	return Reach_REACH_UNSPECIFIED
 }
 
 func (x *Connection) GetCommandBox() *v1beta1.Box {
@@ -658,87 +686,11 @@ func (x *Connection) GetContained() []string {
 	return nil
 }
 
-// A connection that the host itself is, over BodyService.Attach. Its route, its trust and its open
-// actions are as those of a connection that is a plugin. It has no right to halt here, since the host
-// has BodyService.Halt.
-type HostConnection struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// As Plugin.name, and the name of no plugin. Its devices have it in front of theirs.
-	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// As Connection.trusted_streams.
-	TrustedStreams []string `protobuf:"bytes,2,rep,name=trusted_streams,json=trustedStreams,proto3" json:"trusted_streams,omitempty"`
-	// As Connection.away_limit_ms.
-	AwayLimitMs uint64 `protobuf:"varint,3,opt,name=away_limit_ms,json=awayLimitMs,proto3" json:"away_limit_ms,omitempty"`
-	// Where its actions have their effect. The spec has to say it, and one that does not is refused. The
-	// core takes the wider of this and what the connection says.
-	Reach         v1beta11.Reach `protobuf:"varint,4,opt,name=reach,proto3,enum=adam.plugin.v1beta1.Reach" json:"reach,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *HostConnection) Reset() {
-	*x = HostConnection{}
-	mi := &file_adam_body_v1beta1_spec_proto_msgTypes[6]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *HostConnection) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*HostConnection) ProtoMessage() {}
-
-func (x *HostConnection) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_body_v1beta1_spec_proto_msgTypes[6]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use HostConnection.ProtoReflect.Descriptor instead.
-func (*HostConnection) Descriptor() ([]byte, []int) {
-	return file_adam_body_v1beta1_spec_proto_rawDescGZIP(), []int{6}
-}
-
-func (x *HostConnection) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *HostConnection) GetTrustedStreams() []string {
-	if x != nil {
-		return x.TrustedStreams
-	}
-	return nil
-}
-
-func (x *HostConnection) GetAwayLimitMs() uint64 {
-	if x != nil {
-		return x.AwayLimitMs
-	}
-	return 0
-}
-
-func (x *HostConnection) GetReach() v1beta11.Reach {
-	if x != nil {
-		return x.Reach
-	}
-	return v1beta11.Reach(0)
-}
-
 // The way between a connection and a brain, which it names itself or by its seat.
 //
 // A new spec may lead a connection to another brain. This is a hand over: the connection goes on
 // running, and one that the host holds stays attached. Its devices get a new epoch and are released
-// (adam.plugin.v1beta1.Release), so what the brain before had flowing out is cut off, and that brain
+// (release), so what the brain before had flowing out is cut off, and that brain
 // is told each end with its position. The other brain gets the devices under the same numbers, and
 // they are not reachable for it until the connection has answered the release.
 // What the host says goes over in the same way, with nothing to stop first.
@@ -763,7 +715,7 @@ type Route struct {
 
 func (x *Route) Reset() {
 	*x = Route{}
-	mi := &file_adam_body_v1beta1_spec_proto_msgTypes[7]
+	mi := &file_adam_body_v1beta1_spec_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -775,7 +727,7 @@ func (x *Route) String() string {
 func (*Route) ProtoMessage() {}
 
 func (x *Route) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_body_v1beta1_spec_proto_msgTypes[7]
+	mi := &file_adam_body_v1beta1_spec_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -788,7 +740,7 @@ func (x *Route) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Route.ProtoReflect.Descriptor instead.
 func (*Route) Descriptor() ([]byte, []int) {
-	return file_adam_body_v1beta1_spec_proto_rawDescGZIP(), []int{7}
+	return file_adam_body_v1beta1_spec_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Route) GetConnection() string {
@@ -836,7 +788,7 @@ func (x *Route) GetSeat() string {
 // The package of a kind.
 type KindPackage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The serialized FileDescriptorSet (adam.kind.v1beta1). Name, version and digest come from it.
+	// The serialized FileDescriptorSet. Name, version and digest come from it.
 	Package       []byte `protobuf:"bytes,1,opt,name=package,proto3" json:"package,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -844,7 +796,7 @@ type KindPackage struct {
 
 func (x *KindPackage) Reset() {
 	*x = KindPackage{}
-	mi := &file_adam_body_v1beta1_spec_proto_msgTypes[8]
+	mi := &file_adam_body_v1beta1_spec_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -856,7 +808,7 @@ func (x *KindPackage) String() string {
 func (*KindPackage) ProtoMessage() {}
 
 func (x *KindPackage) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_body_v1beta1_spec_proto_msgTypes[8]
+	mi := &file_adam_body_v1beta1_spec_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -869,7 +821,7 @@ func (x *KindPackage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KindPackage.ProtoReflect.Descriptor instead.
 func (*KindPackage) Descriptor() ([]byte, []int) {
-	return file_adam_body_v1beta1_spec_proto_rawDescGZIP(), []int{8}
+	return file_adam_body_v1beta1_spec_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *KindPackage) GetPackage() []byte {
@@ -892,7 +844,7 @@ type EventLimits struct {
 
 func (x *EventLimits) Reset() {
 	*x = EventLimits{}
-	mi := &file_adam_body_v1beta1_spec_proto_msgTypes[9]
+	mi := &file_adam_body_v1beta1_spec_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -904,7 +856,7 @@ func (x *EventLimits) String() string {
 func (*EventLimits) ProtoMessage() {}
 
 func (x *EventLimits) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_body_v1beta1_spec_proto_msgTypes[9]
+	mi := &file_adam_body_v1beta1_spec_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -917,7 +869,7 @@ func (x *EventLimits) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventLimits.ProtoReflect.Descriptor instead.
 func (*EventLimits) Descriptor() ([]byte, []int) {
-	return file_adam_body_v1beta1_spec_proto_rawDescGZIP(), []int{9}
+	return file_adam_body_v1beta1_spec_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *EventLimits) GetMaxBytes() uint64 {
@@ -934,11 +886,324 @@ func (x *EventLimits) GetMaxAgeMs() uint64 {
 	return 0
 }
 
+// What the spec says for a brain.
+type BrainSettings struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Who the agent is and how it works, for the start of each request to a model.
+	Instructions string `protobuf:"bytes,1,opt,name=instructions,proto3" json:"instructions,omitempty"`
+	// The models it may call, the first one unless its settings say otherwise. It refuses any other
+	// without a request.
+	Models []*Model `protobuf:"bytes,2,rep,name=models,proto3" json:"models,omitempty"`
+	// When a task ends.
+	Limits *TaskLimits `protobuf:"bytes,3,opt,name=limits,proto3" json:"limits,omitempty"`
+	// While true, no tool that runs at the model's provider is turned on.
+	// The core sets it from Spec.internet_limited; a spec that sets it here is refused.
+	InternetLimited bool `protobuf:"varint,4,opt,name=internet_limited,json=internetLimited,proto3" json:"internet_limited,omitempty"`
+	// Folder on the computer for results that are too large for the model, as `files` sees it. Empty:
+	// what is too large is dropped, and the model is told so.
+	ResultsFolder string `protobuf:"bytes,5,opt,name=results_folder,json=resultsFolder,proto3" json:"results_folder,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BrainSettings) Reset() {
+	*x = BrainSettings{}
+	mi := &file_adam_body_v1beta1_spec_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BrainSettings) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BrainSettings) ProtoMessage() {}
+
+func (x *BrainSettings) ProtoReflect() protoreflect.Message {
+	mi := &file_adam_body_v1beta1_spec_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BrainSettings.ProtoReflect.Descriptor instead.
+func (*BrainSettings) Descriptor() ([]byte, []int) {
+	return file_adam_body_v1beta1_spec_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *BrainSettings) GetInstructions() string {
+	if x != nil {
+		return x.Instructions
+	}
+	return ""
+}
+
+func (x *BrainSettings) GetModels() []*Model {
+	if x != nil {
+		return x.Models
+	}
+	return nil
+}
+
+func (x *BrainSettings) GetLimits() *TaskLimits {
+	if x != nil {
+		return x.Limits
+	}
+	return nil
+}
+
+func (x *BrainSettings) GetInternetLimited() bool {
+	if x != nil {
+		return x.InternetLimited
+	}
+	return false
+}
+
+func (x *BrainSettings) GetResultsFolder() string {
+	if x != nil {
+		return x.ResultsFolder
+	}
+	return ""
+}
+
+// One model.
+type Model struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Whose API it is behind, such as `anthropic`. The plugin says which it speaks and refuses others.
+	Provider string `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
+	// The provider's name for it.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Tokens that a request and its answer may have together. Needed.
+	WindowTokens uint32 `protobuf:"varint,3,opt,name=window_tokens,json=windowTokens,proto3" json:"window_tokens,omitempty"`
+	// Most tokens of one answer. Needed, and less than `window_tokens`.
+	MaxAnswerTokens uint32 `protobuf:"varint,4,opt,name=max_answer_tokens,json=maxAnswerTokens,proto3" json:"max_answer_tokens,omitempty"`
+	// Prices, needed where TaskLimits.max_cost_microusd is set.
+	Price         *ModelPrice `protobuf:"bytes,5,opt,name=price,proto3" json:"price,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Model) Reset() {
+	*x = Model{}
+	mi := &file_adam_body_v1beta1_spec_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Model) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Model) ProtoMessage() {}
+
+func (x *Model) ProtoReflect() protoreflect.Message {
+	mi := &file_adam_body_v1beta1_spec_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Model.ProtoReflect.Descriptor instead.
+func (*Model) Descriptor() ([]byte, []int) {
+	return file_adam_body_v1beta1_spec_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *Model) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *Model) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Model) GetWindowTokens() uint32 {
+	if x != nil {
+		return x.WindowTokens
+	}
+	return 0
+}
+
+func (x *Model) GetMaxAnswerTokens() uint32 {
+	if x != nil {
+		return x.MaxAnswerTokens
+	}
+	return 0
+}
+
+func (x *Model) GetPrice() *ModelPrice {
+	if x != nil {
+		return x.Price
+	}
+	return nil
+}
+
+// Prices in millionths of a US dollar for a million tokens.
+type ModelPrice struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Read without the cache.
+	Input uint64 `protobuf:"varint,1,opt,name=input,proto3" json:"input,omitempty"`
+	// Written to the cache.
+	CacheWrite uint64 `protobuf:"varint,2,opt,name=cache_write,json=cacheWrite,proto3" json:"cache_write,omitempty"`
+	// Read from the cache.
+	CacheRead uint64 `protobuf:"varint,3,opt,name=cache_read,json=cacheRead,proto3" json:"cache_read,omitempty"`
+	// The answer.
+	Output        uint64 `protobuf:"varint,4,opt,name=output,proto3" json:"output,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ModelPrice) Reset() {
+	*x = ModelPrice{}
+	mi := &file_adam_body_v1beta1_spec_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ModelPrice) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ModelPrice) ProtoMessage() {}
+
+func (x *ModelPrice) ProtoReflect() protoreflect.Message {
+	mi := &file_adam_body_v1beta1_spec_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ModelPrice.ProtoReflect.Descriptor instead.
+func (*ModelPrice) Descriptor() ([]byte, []int) {
+	return file_adam_body_v1beta1_spec_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *ModelPrice) GetInput() uint64 {
+	if x != nil {
+		return x.Input
+	}
+	return 0
+}
+
+func (x *ModelPrice) GetCacheWrite() uint64 {
+	if x != nil {
+		return x.CacheWrite
+	}
+	return 0
+}
+
+func (x *ModelPrice) GetCacheRead() uint64 {
+	if x != nil {
+		return x.CacheRead
+	}
+	return 0
+}
+
+func (x *ModelPrice) GetOutput() uint64 {
+	if x != nil {
+		return x.Output
+	}
+	return 0
+}
+
+// Limits of one task. 0 is no limit, unless it says otherwise.
+type TaskLimits struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Answers of the model.
+	MaxSteps uint32 `protobuf:"varint,1,opt,name=max_steps,json=maxSteps,proto3" json:"max_steps,omitempty"`
+	// Cost, by the prices of the models.
+	MaxCostMicrousd uint64 `protobuf:"varint,2,opt,name=max_cost_microusd,json=maxCostMicrousd,proto3" json:"max_cost_microusd,omitempty"`
+	// Time since the task's first input.
+	MaxTimeMs uint64 `protobuf:"varint,3,opt,name=max_time_ms,json=maxTimeMs,proto3" json:"max_time_ms,omitempty"`
+	// How long one command may run. 0: 2 hours.
+	MaxCommandMs  uint64 `protobuf:"varint,4,opt,name=max_command_ms,json=maxCommandMs,proto3" json:"max_command_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TaskLimits) Reset() {
+	*x = TaskLimits{}
+	mi := &file_adam_body_v1beta1_spec_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TaskLimits) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TaskLimits) ProtoMessage() {}
+
+func (x *TaskLimits) ProtoReflect() protoreflect.Message {
+	mi := &file_adam_body_v1beta1_spec_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TaskLimits.ProtoReflect.Descriptor instead.
+func (*TaskLimits) Descriptor() ([]byte, []int) {
+	return file_adam_body_v1beta1_spec_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *TaskLimits) GetMaxSteps() uint32 {
+	if x != nil {
+		return x.MaxSteps
+	}
+	return 0
+}
+
+func (x *TaskLimits) GetMaxCostMicrousd() uint64 {
+	if x != nil {
+		return x.MaxCostMicrousd
+	}
+	return 0
+}
+
+func (x *TaskLimits) GetMaxTimeMs() uint64 {
+	if x != nil {
+		return x.MaxTimeMs
+	}
+	return 0
+}
+
+func (x *TaskLimits) GetMaxCommandMs() uint64 {
+	if x != nil {
+		return x.MaxCommandMs
+	}
+	return 0
+}
+
 var File_adam_body_v1beta1_spec_proto protoreflect.FileDescriptor
 
 const file_adam_body_v1beta1_spec_proto_rawDesc = "" +
 	"\n" +
-	"\x1cadam/body/v1beta1/spec.proto\x12\x11adam.body.v1beta1\x1a#adam/checker/v1alpha1/checker.proto\x1a\x1badam/core/v1beta1/box.proto\x1a adam/plugin/v1beta1/plugin.proto\x1a\x1fadam/plugin/v1beta1/start.proto\x1a\x1cgoogle/protobuf/struct.proto\"\xf5\x03\n" +
+	"\x1cadam/body/v1beta1/spec.proto\x12\x11adam.body.v1beta1\x1a\x1badam/core/v1beta1/box.proto\x1a\x1cgoogle/protobuf/struct.proto\"\xbf\x03\n" +
 	"\x04Spec\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x123\n" +
 	"\aplugins\x18\x02 \x03(\v2\x19.adam.body.v1beta1.PluginR\aplugins\x120\n" +
@@ -946,18 +1211,17 @@ const file_adam_body_v1beta1_spec_proto_rawDesc = "" +
 	"\x05kinds\x18\x04 \x03(\v2\x1e.adam.body.v1beta1.KindPackageR\x05kinds\x126\n" +
 	"\x06events\x18\x05 \x01(\v2\x1e.adam.body.v1beta1.EventLimitsR\x06events\x12)\n" +
 	"\x10internet_limited\x18\x06 \x01(\bR\x0finternetLimited\x12/\n" +
-	"\x06memory\x18\a \x01(\v2\x17.google.protobuf.StructR\x06memory\x12L\n" +
-	"\x10host_connections\x18\b \x03(\v2!.adam.body.v1beta1.HostConnectionR\x0fhostConnections\x12-\n" +
+	"\x06memory\x18\a \x01(\v2\x17.google.protobuf.StructR\x06memory\x12-\n" +
 	"\x05seats\x18\t \x03(\v2\x17.adam.body.v1beta1.SeatR\x05seats\x12+\n" +
 	"\x04host\x18\n" +
-	" \x01(\v2\x17.adam.body.v1beta1.HostR\x04host\"S\n" +
+	" \x01(\v2\x17.adam.body.v1beta1.HostR\x04hostJ\x04\b\b\x10\tR\x10host_connections\"S\n" +
 	"\x04Host\x12\x0e\n" +
 	"\x02to\x18\x01 \x01(\tR\x02to\x12'\n" +
 	"\x0ftrusted_sources\x18\x02 \x03(\tR\x0etrustedSources\x12\x12\n" +
 	"\x04from\x18\x03 \x01(\tR\x04from\"0\n" +
 	"\x04Seat\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
-	"\x05brain\x18\x02 \x01(\tR\x05brain\"\xe4\x05\n" +
+	"\x05brain\x18\x02 \x01(\tR\x05brain\"\xb5\x05\n" +
 	"\x06Plugin\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x124\n" +
 	"\aprogram\x18\x02 \x01(\v2\x1a.adam.core.v1beta1.ProgramR\aprogram\x12\x14\n" +
@@ -968,39 +1232,34 @@ const file_adam_body_v1beta1_spec_proto_rawDesc = "" +
 	"\x05brain\x18\a \x01(\v2\x18.adam.body.v1beta1.BrainH\x00R\x05brain\x12?\n" +
 	"\n" +
 	"connection\x18\b \x01(\v2\x1d.adam.body.v1beta1.ConnectionH\x00R\n" +
-	"connection\x12:\n" +
-	"\achecker\x18\t \x01(\v2\x1e.adam.checker.v1alpha1.CheckerH\x00R\achecker\x127\n" +
+	"connection\x127\n" +
 	"\x04uses\x18\n" +
 	" \x03(\v2#.adam.body.v1beta1.Plugin.UsesEntryR\x04uses\x12\x10\n" +
 	"\x03key\x18\v \x01(\tR\x03key\x12\x18\n" +
 	"\atrusted\x18\f \x03(\tR\atrusted\x12\"\n" +
 	"\raway_limit_ms\x18\r \x01(\x04R\vawayLimitMs\x12\x1c\n" +
-	"\tremembers\x18\x0e \x01(\bR\tremembers\x120\n" +
-	"\x05reach\x18\x0f \x01(\x0e2\x1a.adam.plugin.v1beta1.ReachR\x05reach\x127\n" +
+	"\tremembers\x18\x0e \x01(\bR\tremembers\x12.\n" +
+	"\x05reach\x18\x0f \x01(\x0e2\x18.adam.body.v1beta1.ReachR\x05reach\x127\n" +
 	"\vcommand_box\x18\x10 \x01(\v2\x16.adam.core.v1beta1.BoxR\n" +
 	"commandBox\x1a7\n" +
 	"\tUsesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x06\n" +
-	"\x04role\"x\n" +
+	"\x04roleJ\x04\b\t\x10\n" +
+	"R\achecker\"v\n" +
 	"\x05Brain\x12\x10\n" +
-	"\x03key\x18\x01 \x01(\tR\x03key\x12>\n" +
-	"\bsettings\x18\x02 \x01(\v2\".adam.plugin.v1beta1.BrainSettingsR\bsettings\x12\x1d\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12<\n" +
+	"\bsettings\x18\x02 \x01(\v2 .adam.body.v1beta1.BrainSettingsR\bsettings\x12\x1d\n" +
 	"\n" +
-	"acts_alone\x18\x03 \x01(\bR\tactsAlone\"\xe2\x01\n" +
+	"acts_alone\x18\x03 \x01(\bR\tactsAlone\"\xe0\x01\n" +
 	"\n" +
 	"Connection\x12'\n" +
 	"\x0ftrusted_streams\x18\x01 \x03(\tR\x0etrustedStreams\x12\"\n" +
-	"\raway_limit_ms\x18\x02 \x01(\x04R\vawayLimitMs\x120\n" +
-	"\x05reach\x18\x03 \x01(\x0e2\x1a.adam.plugin.v1beta1.ReachR\x05reach\x127\n" +
+	"\raway_limit_ms\x18\x02 \x01(\x04R\vawayLimitMs\x12.\n" +
+	"\x05reach\x18\x03 \x01(\x0e2\x18.adam.body.v1beta1.ReachR\x05reach\x127\n" +
 	"\vcommand_box\x18\x04 \x01(\v2\x16.adam.core.v1beta1.BoxR\n" +
 	"commandBox\x12\x1c\n" +
-	"\tcontained\x18\x05 \x03(\tR\tcontained\"\xa3\x01\n" +
-	"\x0eHostConnection\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12'\n" +
-	"\x0ftrusted_streams\x18\x02 \x03(\tR\x0etrustedStreams\x12\"\n" +
-	"\raway_limit_ms\x18\x03 \x01(\x04R\vawayLimitMs\x120\n" +
-	"\x05reach\x18\x04 \x01(\x0e2\x1a.adam.plugin.v1beta1.ReachR\x05reach\"\xb2\x01\n" +
+	"\tcontained\x18\x05 \x03(\tR\tcontained\"\xb2\x01\n" +
 	"\x05Route\x12\x1e\n" +
 	"\n" +
 	"connection\x18\x01 \x01(\tR\n" +
@@ -1015,7 +1274,38 @@ const file_adam_body_v1beta1_spec_proto_rawDesc = "" +
 	"\vEventLimits\x12\x1b\n" +
 	"\tmax_bytes\x18\x01 \x01(\x04R\bmaxBytes\x12\x1c\n" +
 	"\n" +
-	"max_age_ms\x18\x02 \x01(\x04R\bmaxAgeMsB\xcf\x01\n" +
+	"max_age_ms\x18\x02 \x01(\x04R\bmaxAgeMs\"\xee\x01\n" +
+	"\rBrainSettings\x12\"\n" +
+	"\finstructions\x18\x01 \x01(\tR\finstructions\x120\n" +
+	"\x06models\x18\x02 \x03(\v2\x18.adam.body.v1beta1.ModelR\x06models\x125\n" +
+	"\x06limits\x18\x03 \x01(\v2\x1d.adam.body.v1beta1.TaskLimitsR\x06limits\x12)\n" +
+	"\x10internet_limited\x18\x04 \x01(\bR\x0finternetLimited\x12%\n" +
+	"\x0eresults_folder\x18\x05 \x01(\tR\rresultsFolder\"\xbd\x01\n" +
+	"\x05Model\x12\x1a\n" +
+	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12#\n" +
+	"\rwindow_tokens\x18\x03 \x01(\rR\fwindowTokens\x12*\n" +
+	"\x11max_answer_tokens\x18\x04 \x01(\rR\x0fmaxAnswerTokens\x123\n" +
+	"\x05price\x18\x05 \x01(\v2\x1d.adam.body.v1beta1.ModelPriceR\x05price\"z\n" +
+	"\n" +
+	"ModelPrice\x12\x14\n" +
+	"\x05input\x18\x01 \x01(\x04R\x05input\x12\x1f\n" +
+	"\vcache_write\x18\x02 \x01(\x04R\n" +
+	"cacheWrite\x12\x1d\n" +
+	"\n" +
+	"cache_read\x18\x03 \x01(\x04R\tcacheRead\x12\x16\n" +
+	"\x06output\x18\x04 \x01(\x04R\x06output\"\x9b\x01\n" +
+	"\n" +
+	"TaskLimits\x12\x1b\n" +
+	"\tmax_steps\x18\x01 \x01(\rR\bmaxSteps\x12*\n" +
+	"\x11max_cost_microusd\x18\x02 \x01(\x04R\x0fmaxCostMicrousd\x12\x1e\n" +
+	"\vmax_time_ms\x18\x03 \x01(\x04R\tmaxTimeMs\x12$\n" +
+	"\x0emax_command_ms\x18\x04 \x01(\x04R\fmaxCommandMs*]\n" +
+	"\x05Reach\x12\x15\n" +
+	"\x11REACH_UNSPECIFIED\x10\x00\x12\x10\n" +
+	"\fREACH_IN_BOX\x10\x01\x12\x13\n" +
+	"\x0fREACH_ELSEWHERE\x10\x02\x12\x16\n" +
+	"\x12REACH_THIS_MACHINE\x10\x03B\xcf\x01\n" +
 	"\x15com.adam.body.v1beta1B\tSpecProtoP\x01ZEgithub.com/garamsh/adam/sdk/go/contract/adam/body/v1beta1;bodyv1beta1\xa2\x02\x03ABX\xaa\x02\x11Adam.Body.V1beta1\xca\x02\x11Adam\\Body\\V1beta1\xe2\x02\x1dAdam\\Body\\V1beta1\\GPBMetadata\xea\x02\x13Adam::Body::V1beta1b\x06proto3"
 
 var (
@@ -1030,48 +1320,50 @@ func file_adam_body_v1beta1_spec_proto_rawDescGZIP() []byte {
 	return file_adam_body_v1beta1_spec_proto_rawDescData
 }
 
-var file_adam_body_v1beta1_spec_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_adam_body_v1beta1_spec_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_adam_body_v1beta1_spec_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_adam_body_v1beta1_spec_proto_goTypes = []any{
-	(*Spec)(nil),                   // 0: adam.body.v1beta1.Spec
-	(*Host)(nil),                   // 1: adam.body.v1beta1.Host
-	(*Seat)(nil),                   // 2: adam.body.v1beta1.Seat
-	(*Plugin)(nil),                 // 3: adam.body.v1beta1.Plugin
-	(*Brain)(nil),                  // 4: adam.body.v1beta1.Brain
-	(*Connection)(nil),             // 5: adam.body.v1beta1.Connection
-	(*HostConnection)(nil),         // 6: adam.body.v1beta1.HostConnection
-	(*Route)(nil),                  // 7: adam.body.v1beta1.Route
-	(*KindPackage)(nil),            // 8: adam.body.v1beta1.KindPackage
-	(*EventLimits)(nil),            // 9: adam.body.v1beta1.EventLimits
-	nil,                            // 10: adam.body.v1beta1.Plugin.UsesEntry
-	(*structpb.Struct)(nil),        // 11: google.protobuf.Struct
-	(*v1beta1.Program)(nil),        // 12: adam.core.v1beta1.Program
-	(*v1beta1.Box)(nil),            // 13: adam.core.v1beta1.Box
-	(*v1alpha1.Checker)(nil),       // 14: adam.checker.v1alpha1.Checker
-	(v1beta11.Reach)(0),            // 15: adam.plugin.v1beta1.Reach
-	(*v1beta11.BrainSettings)(nil), // 16: adam.plugin.v1beta1.BrainSettings
+	(Reach)(0),              // 0: adam.body.v1beta1.Reach
+	(*Spec)(nil),            // 1: adam.body.v1beta1.Spec
+	(*Host)(nil),            // 2: adam.body.v1beta1.Host
+	(*Seat)(nil),            // 3: adam.body.v1beta1.Seat
+	(*Plugin)(nil),          // 4: adam.body.v1beta1.Plugin
+	(*Brain)(nil),           // 5: adam.body.v1beta1.Brain
+	(*Connection)(nil),      // 6: adam.body.v1beta1.Connection
+	(*Route)(nil),           // 7: adam.body.v1beta1.Route
+	(*KindPackage)(nil),     // 8: adam.body.v1beta1.KindPackage
+	(*EventLimits)(nil),     // 9: adam.body.v1beta1.EventLimits
+	(*BrainSettings)(nil),   // 10: adam.body.v1beta1.BrainSettings
+	(*Model)(nil),           // 11: adam.body.v1beta1.Model
+	(*ModelPrice)(nil),      // 12: adam.body.v1beta1.ModelPrice
+	(*TaskLimits)(nil),      // 13: adam.body.v1beta1.TaskLimits
+	nil,                     // 14: adam.body.v1beta1.Plugin.UsesEntry
+	(*structpb.Struct)(nil), // 15: google.protobuf.Struct
+	(*v1beta1.Program)(nil), // 16: adam.core.v1beta1.Program
+	(*v1beta1.Box)(nil),     // 17: adam.core.v1beta1.Box
 }
 var file_adam_body_v1beta1_spec_proto_depIdxs = []int32{
-	3,  // 0: adam.body.v1beta1.Spec.plugins:type_name -> adam.body.v1beta1.Plugin
+	4,  // 0: adam.body.v1beta1.Spec.plugins:type_name -> adam.body.v1beta1.Plugin
 	7,  // 1: adam.body.v1beta1.Spec.routes:type_name -> adam.body.v1beta1.Route
 	8,  // 2: adam.body.v1beta1.Spec.kinds:type_name -> adam.body.v1beta1.KindPackage
 	9,  // 3: adam.body.v1beta1.Spec.events:type_name -> adam.body.v1beta1.EventLimits
-	11, // 4: adam.body.v1beta1.Spec.memory:type_name -> google.protobuf.Struct
-	6,  // 5: adam.body.v1beta1.Spec.host_connections:type_name -> adam.body.v1beta1.HostConnection
-	2,  // 6: adam.body.v1beta1.Spec.seats:type_name -> adam.body.v1beta1.Seat
-	1,  // 7: adam.body.v1beta1.Spec.host:type_name -> adam.body.v1beta1.Host
-	12, // 8: adam.body.v1beta1.Plugin.program:type_name -> adam.core.v1beta1.Program
-	13, // 9: adam.body.v1beta1.Plugin.box:type_name -> adam.core.v1beta1.Box
-	11, // 10: adam.body.v1beta1.Plugin.settings:type_name -> google.protobuf.Struct
-	4,  // 11: adam.body.v1beta1.Plugin.brain:type_name -> adam.body.v1beta1.Brain
-	5,  // 12: adam.body.v1beta1.Plugin.connection:type_name -> adam.body.v1beta1.Connection
-	14, // 13: adam.body.v1beta1.Plugin.checker:type_name -> adam.checker.v1alpha1.Checker
-	10, // 14: adam.body.v1beta1.Plugin.uses:type_name -> adam.body.v1beta1.Plugin.UsesEntry
-	15, // 15: adam.body.v1beta1.Plugin.reach:type_name -> adam.plugin.v1beta1.Reach
-	13, // 16: adam.body.v1beta1.Plugin.command_box:type_name -> adam.core.v1beta1.Box
-	16, // 17: adam.body.v1beta1.Brain.settings:type_name -> adam.plugin.v1beta1.BrainSettings
-	15, // 18: adam.body.v1beta1.Connection.reach:type_name -> adam.plugin.v1beta1.Reach
-	13, // 19: adam.body.v1beta1.Connection.command_box:type_name -> adam.core.v1beta1.Box
-	15, // 20: adam.body.v1beta1.HostConnection.reach:type_name -> adam.plugin.v1beta1.Reach
+	15, // 4: adam.body.v1beta1.Spec.memory:type_name -> google.protobuf.Struct
+	3,  // 5: adam.body.v1beta1.Spec.seats:type_name -> adam.body.v1beta1.Seat
+	2,  // 6: adam.body.v1beta1.Spec.host:type_name -> adam.body.v1beta1.Host
+	16, // 7: adam.body.v1beta1.Plugin.program:type_name -> adam.core.v1beta1.Program
+	17, // 8: adam.body.v1beta1.Plugin.box:type_name -> adam.core.v1beta1.Box
+	15, // 9: adam.body.v1beta1.Plugin.settings:type_name -> google.protobuf.Struct
+	5,  // 10: adam.body.v1beta1.Plugin.brain:type_name -> adam.body.v1beta1.Brain
+	6,  // 11: adam.body.v1beta1.Plugin.connection:type_name -> adam.body.v1beta1.Connection
+	14, // 12: adam.body.v1beta1.Plugin.uses:type_name -> adam.body.v1beta1.Plugin.UsesEntry
+	0,  // 13: adam.body.v1beta1.Plugin.reach:type_name -> adam.body.v1beta1.Reach
+	17, // 14: adam.body.v1beta1.Plugin.command_box:type_name -> adam.core.v1beta1.Box
+	10, // 15: adam.body.v1beta1.Brain.settings:type_name -> adam.body.v1beta1.BrainSettings
+	0,  // 16: adam.body.v1beta1.Connection.reach:type_name -> adam.body.v1beta1.Reach
+	17, // 17: adam.body.v1beta1.Connection.command_box:type_name -> adam.core.v1beta1.Box
+	11, // 18: adam.body.v1beta1.BrainSettings.models:type_name -> adam.body.v1beta1.Model
+	13, // 19: adam.body.v1beta1.BrainSettings.limits:type_name -> adam.body.v1beta1.TaskLimits
+	12, // 20: adam.body.v1beta1.Model.price:type_name -> adam.body.v1beta1.ModelPrice
 	21, // [21:21] is the sub-list for method output_type
 	21, // [21:21] is the sub-list for method input_type
 	21, // [21:21] is the sub-list for extension type_name
@@ -1087,20 +1379,20 @@ func file_adam_body_v1beta1_spec_proto_init() {
 	file_adam_body_v1beta1_spec_proto_msgTypes[3].OneofWrappers = []any{
 		(*Plugin_Brain)(nil),
 		(*Plugin_Connection)(nil),
-		(*Plugin_Checker)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_body_v1beta1_spec_proto_rawDesc), len(file_adam_body_v1beta1_spec_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   11,
+			NumEnums:      1,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
 		GoTypes:           file_adam_body_v1beta1_spec_proto_goTypes,
 		DependencyIndexes: file_adam_body_v1beta1_spec_proto_depIdxs,
+		EnumInfos:         file_adam_body_v1beta1_spec_proto_enumTypes,
 		MessageInfos:      file_adam_body_v1beta1_spec_proto_msgTypes,
 	}.Build()
 	File_adam_body_v1beta1_spec_proto = out.File

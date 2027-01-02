@@ -17,20 +17,18 @@ use std::time::{Duration, Instant};
 use adam_cli::{App, Failure, Timing};
 use adam_contract::body::v1beta1::body_service_server::{BodyService, BodyServiceServer};
 use adam_contract::body::v1beta1::{
-    AttachHaltsRequest, AttachHaltsResponse, AttachRequest, AttachResponse, CancelRequest,
-    CancelResponse, ConfigureRequest, ConfigureResponse, Erased, Event, Expired, ForgetRequest,
-    ForgetResponse, Forgotten, GetInfoRequest, GetInfoResponse, GetStatusRequest,
-    GetStatusResponse, HaltRequest, HaltResponse, InputTaken, ReadEventsRequest,
+    CancelRequest, CancelResponse, ConfigureRequest, ConfigureResponse, Erased, Event, Expired,
+    ForgetRequest, ForgetResponse, Forgotten, GetInfoRequest, GetInfoResponse, GetStatusRequest,
+    GetStatusResponse, HaltRequest, HaltResponse, HostSaid, Input, InputTaken, ReadEventsRequest,
     ReadEventsResponse, ResumeRequest, ResumeResponse, Said, SayRequest, SayResponse,
-    Status as Body, event::Data, read_events_response::Message,
+    Status as Body, event::Data, input, read_events_response::Message,
 };
-use adam_contract::plugin::v1beta1::{HostSaid, Input, input};
-use adam_contract::text::v1beta1::Say;
+use adam_contract::text::v1beta2::Say;
 use rustix::fs::{FlockOperation, flock};
 use tokio::time::{sleep, timeout};
 use tokio_stream::Stream;
 use tokio_stream::wrappers::{ReceiverStream, UnixListenerStream};
-use tonic::{Request, Response, Status, Streaming};
+use tonic::{Request, Response, Status};
 
 /// What the played core keeps, and how it is to behave.
 #[derive(Default)]
@@ -231,22 +229,6 @@ impl BodyService for Core {
         not_asked()
     }
     async fn resume(&self, _: Request<ResumeRequest>) -> Result<Response<ResumeResponse>, Status> {
-        not_asked()
-    }
-
-    type AttachStream = Answers<AttachResponse>;
-    async fn attach(
-        &self,
-        _: Request<Streaming<AttachRequest>>,
-    ) -> Result<Response<Self::AttachStream>, Status> {
-        not_asked()
-    }
-
-    type AttachHaltsStream = Answers<AttachHaltsResponse>;
-    async fn attach_halts(
-        &self,
-        _: Request<Streaming<AttachHaltsRequest>>,
-    ) -> Result<Response<Self::AttachHaltsStream>, Status> {
         not_asked()
     }
 }

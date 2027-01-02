@@ -17,7 +17,7 @@ syntax = "proto3";
 // is room; Halt and Cancel never answer it, since the core has set room aside for them.
 // PERMISSION_DENIED names the right that is missing. UNAVAILABLE: the core is starting, which for
 // Say and Cancel it still is while it has no spec, or too many calls wait for it or too many read the
-// events. ABORTED: the core ended an attached device's calls, and the message says why.
+// events.
 //
 // Limits. The core holds 256 connections and, of those, 64 event streams. One connection more closes
 // the oldest that no call is on. At most 64 calls wait for the core; Halt is none of them.
@@ -28,9 +28,7 @@ package adam.body.v1beta1;
 import "adam/core/v1beta1/action.proto";
 import "adam/core/v1beta1/box.proto";
 import "adam/core/v1beta1/device.proto";
-import "adam/core/v1beta1/use.proto";
-import "adam/plugin/v1beta1/plugin.proto";
-import "adam/text/v1beta1/text.proto";
+import "adam/text/v1beta2/text.proto";
 import "google/protobuf/timestamp.proto";
 
 // One body.
@@ -97,30 +95,6 @@ service BodyService {
   // it every 5 s and takes a core that did not answer for 15 s as hung, ends it and starts it again.
   // Right: read.
   rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);
-
-  // Attaches devices that the host holds, as the connection that the spec names for it
-  // (Spec.host_connections). It carries what the main socket of a plugin carries
-  // (adam.plugin.v1beta1), and the host keeps every rule there for a connection. The receiver's check
-  // is among them and is the host's: it runs behind the last link, right before the device, with
-  // Adam's SDK.
-  //
-  // The devices are there while this call and an AttachHalts with the same `attachment` are both open.
-  // Each begins with an open message. When both came, within 10 s of each other, the core awaits Hello.
-  // When one of the two ends, the connection is lost, and the host attaches again as a new attachment.
-  // An attachment takes the place of the one before it of the same connection, whose calls end.
-  //
-  // The end says why. FAILED_PRECONDITION: the spec has no such connection of the host. ABORTED: the
-  // host broke the Plugin contract, did not answer in time, was replaced by a newer attachment, or the
-  // spec changed. After ABORTED a host looks at the reason before it attaches again, and one that was
-  // replaced does not, or two would replace each other without end.
-  // Right: configure.
-  rpc Attach(stream AttachRequest) returns (stream AttachResponse);
-
-  // The halt socket of an attachment. The host opens it on a gRPC connection of its own: the calls of
-  // one connection share its room, and a halt or a cut-off would wait behind the sound that is on its
-  // way. A RequestHalt here is ignored, since the host has Halt.
-  // Right: configure.
-  rpc AttachHalts(stream AttachHaltsRequest) returns (stream AttachHaltsResponse);
 }
 
 // Asks what the core speaks.
@@ -130,7 +104,7 @@ message GetInfoRequest {}
 message GetInfoResponse {
   // Version of the core.
   string version = 1;
-  // The contracts it serves, such as `adam.body.v1beta1` and `adam.plugin.v1beta1`.
+  // The contracts it serves, such as `adam.body.v1beta1` and `adam.link.v1alpha1`.
   repeated string contracts = 2;
   // Names of additions to them. None in the first release.
   repeated string features = 3;
@@ -165,7 +139,7 @@ message SayRequest {
   // them are trusted. At most 256 bytes.
   string source = 3;
   // What is said.
-  adam.text.v1beta1.Heard heard = 4;
+  adam.text.v1beta2.Heard heard = 4;
 }
 
 // It is on the disk.
@@ -180,8 +154,8 @@ message CancelRequest {
   string key = 1;
   // As in SayRequest.
   string brain = 2;
-  // One plain sentence for the brain. May be empty. At most 4 KiB.
-  string reason = 3;
+  // Number 3 was `reason`, one plain sentence for the brain. The next release brings it back with
+  // that number.
 }
 
 // It is on the disk.
@@ -275,31 +249,25 @@ message Event {
     Said said = 11;
     // An action was accepted.
     ActionSent action_sent = 12;
-    // Output of an action. The class `stream`: pieces may be missing.
-    ActionPiece action_output = 13;
     // An action ended.
     ActionEnded action_ended = 14;
-    // More was learned of an action that ended `uncertain`.
-    ActionLearned action_learned = 15;
-    // What a brain is doing changed.
-    BrainState brain = 16;
-    // A model call was paid.
-    ModelUsed model_used = 17;
-    // A plugin started or ended.
-    PluginState plugin = 18;
+    // The next release brings these back with their numbers: 15 `action_learned`, more learned of an
+    // action that ended `uncertain`; 17 `model_used`, the use of a model call (ModelUsed with its
+    // `brain` = 1 and `use` = 2, and adam.core.v1beta1.ModelUse); 18 `plugin`, that a plugin started
+    // or ended (PluginState).
     // A unit was registered, went away, came back or was taken out.
     UnitState unit = 19;
     // The body was halted, or a halt ended.
     HaltState halt = 20;
     // A new spec is in force.
     SpecChanged spec = 21;
-    // An event of a device's stream of the class `state`.
-    adam.core.v1beta1.StreamEvent stream = 22;
     // What was here belonged to a conversation that was forgotten (BodyService.Forget).
     Erased erased = 23;
     // A conversation was forgotten.
     Forgotten forgotten = 24;
   }
+  reserved 13, 16, 22;
+  reserved "action_output", "brain", "stream";
 }
 
 // The place of an event whose content was deleted. Its number, source and time stay.
@@ -316,8 +284,81 @@ message InputTaken {
   // The brain.
   string brain = 1;
   // As the brain gets it.
-  adam.plugin.v1beta1.Input input = 2;
+  Input input = 2;
 }
+
+// Something a brain has to take in. It is on the core's disk before it is sent and stays there until
+// the brain has written it down. A brain that dies before gets it again.
+message Input {
+  // One more with each input of this brain, also after a restart. The order they came in. They go on
+  // after a conversation that was forgotten, so the first one of a brain without a state can have any.
+  uint64 number = 1;
+  // When it was accepted.
+  int64 at_ns = 2;
+  // What it is.
+  oneof what {
+    // The host said something.
+    HostSaid said = 3;
+    // The host asks to stop the present task. Sent also when there is none.
+    HostCancel cancel = 4;
+    // The body was halted. The first word of it comes on the halt socket.
+    BodyHalted halted = 5;
+    // What became of an action that ended `uncertain` because time ran out.
+    LateAnswer late_answer = 6;
+  }
+}
+
+// Something the host said.
+message HostSaid {
+  // Who it comes from, in the host's words, such as `person`, `garam` or `web`.
+  string source = 1;
+  // From the spec, by the stream name `host.text/<source>`.
+  adam.core.v1beta1.Trust trust = 2;
+  // What was said.
+  adam.text.v1beta2.Heard heard = 3;
+}
+
+// A cancel by the host.
+message HostCancel {
+  // Number 1 was `reason`. The next release brings it back with that number.
+}
+
+// A halt of the body. One for each time the body becomes halted; a further halt while it is halted
+// adds none. To a brain that runs the core sends it before the DeviceList with the new epochs and
+// before the BodyState with `halted` false. A brain that starts gets it before CaughtUp. So a brain
+// that takes the messages in their order has seen the stop before it can send an action that the core
+// would take.
+message BodyHalted {
+  // Who halted: `host`, or the name of a plugin.
+  string by = 1;
+  // One plain sentence, if there is one.
+  string reason = 2;
+}
+
+// What became of an `uncertain` action. Its end stays as it is. Nothing is sent when the connection
+// cannot tell either.
+message LateAnswer {
+  // The action's key, settled or not.
+  string repeat_key = 1;
+  // What is known now.
+  oneof answer {
+    // It ended.
+    adam.core.v1beta1.End ended = 2;
+    // It runs. Its end comes later as another LateAnswer. The brain may cancel it.
+    Running running = 3;
+    // It never started and never will.
+    NotStarted not_started = 4;
+  }
+}
+
+// Says that a sending runs.
+message Running {
+  // The kind's message, serialized: ActionRule.running.
+  bytes detail = 1;
+}
+
+// Says that something was not started.
+message NotStarted {}
 
 // Something a brain said.
 message Said {
@@ -326,7 +367,7 @@ message Said {
   // Its repeat key. The text is there once for each key.
   string repeat_key = 2;
   // The text.
-  adam.text.v1beta1.Say say = 3;
+  adam.text.v1beta2.Say say = 3;
 }
 
 // An action.
@@ -343,14 +384,6 @@ message ActionSent {
   bool cut = 5;
 }
 
-// Output of an action.
-message ActionPiece {
-  // Its key.
-  string repeat_key = 1;
-  // The piece.
-  adam.plugin.v1beta1.OutputPiece piece = 2;
-}
-
 // The end of an action.
 message ActionEnded {
   // Its key.
@@ -359,32 +392,6 @@ message ActionEnded {
   adam.core.v1beta1.End end = 2;
   // `end.detail` was longer than 64 KiB and is left out.
   bool cut = 3;
-}
-
-// News of an `uncertain` action.
-message ActionLearned {
-  // What is known now.
-  adam.plugin.v1beta1.LateAnswer answer = 1;
-}
-
-// What a brain is doing.
-message BrainState {
-  // The brain.
-  string brain = 1;
-  // What it does.
-  adam.core.v1beta1.BrainActivity activity = 2;
-  // One plain sentence.
-  string message = 3;
-  // With WAITING_FOR_MODEL: why the model's API takes no requests.
-  adam.text.v1beta1.Cause cause = 4;
-}
-
-// The use of one model call. A body that speaks the Link contract to its parts does not give it yet.
-message ModelUsed {
-  // The brain.
-  string brain = 1;
-  // The use. A caller counts each `call` once.
-  adam.core.v1beta1.ModelUse use = 2;
 }
 
 // Whether a plugin runs.
@@ -464,8 +471,6 @@ message Status {
   bool disk_full = 5;
   // The last event.
   uint64 last_event = 6;
-  // The brains.
-  repeated BrainState brains = 7;
   // The plugins.
   repeated PluginState plugins = 8;
   // The units.
@@ -475,6 +480,8 @@ message Status {
   // The launcher answers. When it is false, whoever started the launcher ends it and starts it again.
   // Plugins and commands go on meanwhile.
   bool launcher_answers = 11;
+  reserved 7;
+  reserved "brains";
 }
 
 // Who may do what over a network. Whoever starts the core gives it as a file, in protobuf's JSON
@@ -512,45 +519,4 @@ enum Right {
   RIGHT_RESUME = 4;
   // Forget.
   RIGHT_FORGET = 5;
-}
-
-// The first message of an Attach and of its AttachHalts.
-message Attachment {
-  // Name of the connection (HostConnection.name).
-  string connection = 1;
-  // Names this attachment, the same in both calls and never used before: 16 to 64 random characters
-  // of the host.
-  string attachment = 2;
-}
-
-// What the host sends.
-message AttachRequest {
-  oneof message {
-    // First, and only then.
-    Attachment open = 1;
-    // What a connection sends on its main socket.
-    adam.plugin.v1beta1.PluginToCore from_connection = 2;
-  }
-}
-
-// What the core sends.
-message AttachResponse {
-  // What a connection gets on its main socket.
-  adam.plugin.v1beta1.CoreToPlugin to_connection = 1;
-}
-
-// What the host sends.
-message AttachHaltsRequest {
-  oneof message {
-    // First, and only then.
-    Attachment open = 1;
-    // What a connection sends on its halt socket.
-    adam.plugin.v1beta1.HaltToCore from_connection = 2;
-  }
-}
-
-// What the core sends.
-message AttachHaltsResponse {
-  // What a connection gets on its halt socket.
-  adam.plugin.v1beta1.HaltToPlugin to_connection = 1;
 }

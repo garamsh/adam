@@ -11,7 +11,7 @@ use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
 use adam_contract::body::v1beta1::{
     ForgetRequest, GetStatusRequest, HaltRequest, ResumeRequest, SayRequest, Status as Body,
 };
-use adam_contract::text::v1beta1::Heard;
+use adam_contract::text::v1beta2::Heard;
 use hyper_util::rt::TokioIo;
 use tokio::io::AsyncReadExt as _;
 use tokio::time::{Instant, sleep, timeout, timeout_at};

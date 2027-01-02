@@ -399,7 +399,8 @@ impl Brain {
         self.0.send_piece(key, position, next_position, data, last)
     }
 
-    /// Says what the brain is doing, once after [`Told::CaughtUp`] and then with each change.
+    /// Says what the brain is doing, once after [`Told::CaughtUp`] and then with each change. The core is
+    /// told only whether the brain is busy: `message` and `cause` are shown by no host in this release.
     ///
     /// # Errors
     ///
@@ -407,11 +408,11 @@ impl Brain {
     pub async fn report(
         &self,
         activity: Activity,
-        message: &str,
+        _message: &str,
         no_work: bool,
-        cause: Option<Cause>,
+        _cause: Option<Cause>,
     ) -> Result<(), SessionError> {
-        self.0.report(activity, message, no_work, cause)
+        self.0.report(activity, no_work)
     }
 
     /// Sends what waits, for at most a second, and closes the link.
