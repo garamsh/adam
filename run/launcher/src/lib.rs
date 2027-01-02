@@ -8,6 +8,8 @@ mod given;
 mod identity;
 mod layout;
 mod machine;
+mod mounts;
+mod outside;
 mod programs;
 
 pub use commands::{BoxName, CommandError, Commands};
@@ -17,4 +19,6 @@ pub use given::{BodyPrograms, Given, GivenError, Source};
 pub use identity::{agent_folder, own_mark};
 pub use layout::Layout;
 pub use machine::{Held, Machine, MachineError};
+pub use mounts::{Mounts, trusted};
+pub use outside::{UnknownProgram, program_of};
 pub use programs::{ProgramError, Programs};
