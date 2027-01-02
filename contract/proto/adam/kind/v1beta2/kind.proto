@@ -10,6 +10,12 @@ syntax = "proto3";
 // has a value that it does not know, at any depth: a rule that nobody holds would be trusted. The refusal
 // names the rule and the number of the field. So a later release says something new of a kind in a field of
 // a rule that is here, and never in an option of its own, which a reader of this release would not see.
+//
+// Each rule has a description: plain words of who made the kind, for people and for an AI, that say what it is
+// and when to use it. Nobody draws a right, a guard or an approval from them, and a brain gets them as a text
+// that is not to be trusted. A package is refused when one is longer than its rule says or holds a control
+// character: a line break, also U+2028 and U+2029, or one that changes the direction of the text, which Unicode
+// calls Bidi_Control.
 package adam.kind.v1beta2;
 
 import "google/protobuf/descriptor.proto";
@@ -41,6 +47,8 @@ message KindRule {
   uint32 minor = 2;
   // Full name of the message with the values a device gives at registration. Empty: none.
   string values = 3;
+  // What a device of this kind is and what it is for. At most 1,024 bytes.
+  string description = 4;
 }
 
 // What a kind says of one action type. Left out, `safe_to_repeat`, `lasting`, `needs_no_hold`,
@@ -78,6 +86,8 @@ message ActionRule {
   // The thing keeps something of it that its sender may come for after the end, such as the file with the
   // output of a command. The core then settles it only when the sender does.
   bool keeps = 14;
+  // What it does, when to use it, and what cannot be taken back. At most 1,024 bytes.
+  string description = 15;
 }
 
 // Pieces of an action.
@@ -129,6 +139,8 @@ message StreamRule {
   string name = 2;
   // How it is delivered when its reader is slow.
   DeliveryClass delivery = 3;
+  // What it tells. At most 256 bytes.
+  string description = 4;
 }
 
 // What happens to a stream when its reader is slow.
@@ -166,4 +178,6 @@ message FieldRule {
   uint32 max_items = 6;
   // Shortest string or bytes, in bytes, when the field is set. Holds for each entry of a repeated field.
   uint64 min_bytes = 7;
+  // What it means, with its unit. No limit, and not looked at with the arguments. At most 256 bytes.
+  string description = 8;
 }

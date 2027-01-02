@@ -617,43 +617,43 @@ var File_adam_pointer_v1alpha2_pointer_proto protoreflect.FileDescriptor
 
 const file_adam_pointer_v1alpha2_pointer_proto_rawDesc = "" +
 	"\n" +
-	"#adam/pointer/v1alpha2/pointer.proto\x12\x15adam.pointer.v1alpha2\x1a\x1cadam/kind/v1beta2/kind.proto\"M\n" +
-	"\x06Values\x12\x18\n" +
-	"\abuttons\x18\x01 \x03(\rR\abuttons\x12)\n" +
-	"\x10checks_unchanged\x18\x02 \x01(\bR\x0fchecksUnchanged\"&\n" +
-	"\bPosition\x12\f\n" +
-	"\x01x\x18\x01 \x01(\rR\x01x\x12\f\n" +
-	"\x01y\x18\x02 \x01(\rR\x01y\"l\n" +
-	"\x04Rect\x12\f\n" +
-	"\x01x\x18\x01 \x01(\rR\x01x\x12\f\n" +
-	"\x01y\x18\x02 \x01(\rR\x01y\x12\"\n" +
-	"\x05width\x18\x03 \x01(\rB\f\x9a\xf4\x18\b\x18\x01 \x80\x80\x01(\x01R\x05width\x12$\n" +
-	"\x06height\x18\x04 \x01(\rB\f\x9a\xf4\x18\b\x18\x01 \x80\x80\x01(\x01R\x06height\"v\n" +
-	"\x04Move\x127\n" +
-	"\x02to\x18\x01 \x01(\v2\x1f.adam.pointer.v1alpha2.PositionB\x06\x9a\xf4\x18\x02\b\x01R\x02to:5\x9a\xf4\x181\b\x01\x12\x04move\"\x1dadam.pointer.v1alpha2.Applied@\x01H\x03X\x01`\x01h\x01\"S\n" +
-	"\x05Press\x12\x16\n" +
-	"\x06button\x18\x01 \x01(\rR\x06button:2\x9a\xf4\x18.\b\x02\x12\x05press\"\x1dadam.pointer.v1alpha2.AppliedH\x02`\x01h\x01\"W\n" +
-	"\aRelease\x12\x16\n" +
-	"\x06button\x18\x01 \x01(\rR\x06button:4\x9a\xf4\x180\b\x03\x12\arelease\"\x1dadam.pointer.v1alpha2.AppliedH\x02`\x01h\x01\"\xe9\x01\n" +
-	"\x05Click\x127\n" +
-	"\x02at\x18\x01 \x01(\v2\x1f.adam.pointer.v1alpha2.PositionB\x06\x9a\xf4\x18\x02\b\x01R\x02at\x12\x16\n" +
-	"\x06button\x18\x02 \x01(\rR\x06button\x12\x1e\n" +
-	"\x05count\x18\x03 \x01(\rB\b\x9a\xf4\x18\x04 \x03(\x01R\x05count\x129\n" +
-	"\tunchanged\x18\x04 \x01(\v2\x1b.adam.pointer.v1alpha2.RectR\tunchanged:4\x9a\xf4\x180\b\x04\x12\x05click\"\x1dadam.pointer.v1alpha2.AppliedH\x02X\x01`\x01h\x01\"\xef\x01\n" +
-	"\x06Scroll\x127\n" +
-	"\x02at\x18\x01 \x01(\v2\x1f.adam.pointer.v1alpha2.PositionB\x06\x9a\xf4\x18\x02\b\x01R\x02at\x12\x1e\n" +
+	"#adam/pointer/v1alpha2/pointer.proto\x12\x15adam.pointer.v1alpha2\x1a\x1cadam/kind/v1beta2/kind.proto\"\xf5\x01\n" +
+	"\x06Values\x12l\n" +
+	"\abuttons\x18\x01 \x03(\rBR\x9a\xf4\x18NBLThe buttons that it has, as evdev codes: 272 is left, 273 right, 274 middle.R\abuttons\x12}\n" +
+	"\x10checks_unchanged\x18\x02 \x01(\bBR\x9a\xf4\x18NBLIt can hold a click or a scroll back when a part of the picture has changed.R\x0fchecksUnchanged\"}\n" +
+	"\bPosition\x128\n" +
+	"\x01x\x18\x01 \x01(\rB*\x9a\xf4\x18&B$Pixels from the left of the picture.R\x01x\x127\n" +
+	"\x01y\x18\x02 \x01(\rB)\x9a\xf4\x18%B#Pixels from the top of the picture.R\x01y\"\xf0\x01\n" +
+	"\x04Rect\x128\n" +
+	"\x01x\x18\x01 \x01(\rB*\x9a\xf4\x18&B$Pixels from the left of the picture.R\x01x\x127\n" +
+	"\x01y\x18\x02 \x01(\rB)\x9a\xf4\x18%B#Pixels from the top of the picture.R\x01y\x128\n" +
+	"\x05width\x18\x03 \x01(\rB\"\x9a\xf4\x18\x1e\x18\x01 \x80\x80\x01(\x01B\x14Its width in pixels.R\x05width\x12;\n" +
+	"\x06height\x18\x04 \x01(\rB#\x9a\xf4\x18\x1f\x18\x01 \x80\x80\x01(\x01B\x15Its height in pixels.R\x06height\"\x83\x02\n" +
+	"\x04Move\x12N\n" +
+	"\x02to\x18\x01 \x01(\v2\x1f.adam.pointer.v1alpha2.PositionB\x1d\x9a\xf4\x18\x19\b\x01B\x15The place to move to.R\x02to:\xaa\x01\x9a\xf4\x18\xa5\x01\b\x01\x12\x04move\"\x1dadam.pointer.v1alpha2.Applied@\x01H\x03X\x01`\x01h\x01zrMoves the pointer to a place without pressing anything. Use it to hover, or to drag between a press and a release.\"\xee\x01\n" +
+	"\x05Press\x12_\n" +
+	"\x06button\x18\x01 \x01(\rBG\x9a\xf4\x18CBAThe button, as an evdev code: 272 is left, 273 right, 274 middle.R\x06button:\x83\x01\x9a\xf4\x18\x7f\b\x02\x12\x05press\"\x1dadam.pointer.v1alpha2.AppliedH\x02`\x01h\x01zOHolds a button down where the pointer is. Use it with move and release to drag.\"\xeb\x01\n" +
+	"\aRelease\x12_\n" +
+	"\x06button\x18\x01 \x01(\rBG\x9a\xf4\x18CBAThe button, as an evdev code: 272 is left, 273 right, 274 middle.R\x06button:\x7f\x9a\xf4\x18{\b\x03\x12\arelease\"\x1dadam.pointer.v1alpha2.AppliedH\x02`\x01h\x01zILets a button go where the pointer is. What was dragged is dropped there.\"\xd6\x04\n" +
+	"\x05Click\x12L\n" +
+	"\x02at\x18\x01 \x01(\v2\x1f.adam.pointer.v1alpha2.PositionB\x1b\x9a\xf4\x18\x17\b\x01B\x13The place to click.R\x02at\x12_\n" +
+	"\x06button\x18\x02 \x01(\rBG\x9a\xf4\x18CBAThe button, as an evdev code: 272 is left, 273 right, 274 middle.R\x06button\x12X\n" +
+	"\x05count\x18\x03 \x01(\rBB\x9a\xf4\x18> \x03(\x01B8How many times to click: 2 is a double click. 0 is once.R\x05count\x12\x9e\x01\n" +
+	"\tunchanged\x18\x04 \x01(\v2\x1b.adam.pointer.v1alpha2.RectBc\x9a\xf4\x18_B]A part of the picture that has to look as it did. When it has changed, the click is not done.R\tunchanged:\xa2\x01\x9a\xf4\x18\x9d\x01\b\x04\x12\x05click\"\x1dadam.pointer.v1alpha2.AppliedH\x02X\x01`\x01h\x01zkMoves the pointer to a place and clicks there, once or several times. Use it for buttons, links and fields.\"\x82\x05\n" +
+	"\x06Scroll\x12P\n" +
+	"\x02at\x18\x01 \x01(\v2\x1f.adam.pointer.v1alpha2.PositionB\x1f\x9a\xf4\x18\x1b\b\x01B\x17The place to scroll at.R\x02at\x12w\n" +
 	"\n" +
-	"horizontal\x18\x02 \x01(\x11R\n" +
-	"horizontal\x12\x1a\n" +
-	"\bvertical\x18\x03 \x01(\x11R\bvertical\x129\n" +
-	"\tunchanged\x18\x04 \x01(\v2\x1b.adam.pointer.v1alpha2.RectR\tunchanged:5\x9a\xf4\x181\b\x05\x12\x06scroll\"\x1dadam.pointer.v1alpha2.AppliedH\x02X\x01`\x01h\x01\"F\n" +
-	"\aApplied\x12;\n" +
-	"\bposition\x18\x01 \x01(\v2\x1f.adam.pointer.v1alpha2.PositionR\bposition\"\x81\x01\n" +
-	"\x05State\x12;\n" +
-	"\bposition\x18\x01 \x01(\v2\x1f.adam.pointer.v1alpha2.PositionR\bposition\x12\x12\n" +
-	"\x04held\x18\x02 \x03(\rR\x04held\x12\x16\n" +
-	"\x06person\x18\x03 \x01(\bR\x06person:\x0f\xa2\xf4\x18\v\b\x01\x12\x05state\x18\x01B\xb0\x02\x9a\xf4\x18>\n" +
-	"\x1eadam.garam.sh/pointer/v1alpha2\x1a\x1cadam.pointer.v1alpha2.Values\n" +
+	"horizontal\x18\x02 \x01(\x11BW\x9a\xf4\x18SBQHow far to the right, in 120ths of a notch of the wheel. Negative is to the left.R\n" +
+	"horizontal\x12b\n" +
+	"\bvertical\x18\x03 \x01(\x11BF\x9a\xf4\x18BB@How far up, in 120ths of a notch of the wheel. Negative is down.R\bvertical\x12\x9f\x01\n" +
+	"\tunchanged\x18\x04 \x01(\v2\x1b.adam.pointer.v1alpha2.RectBd\x9a\xf4\x18`B^A part of the picture that has to look as it did. When it has changed, the scroll is not done.R\tunchanged:\xa6\x01\x9a\xf4\x18\xa1\x01\b\x05\x12\x06scroll\"\x1dadam.pointer.v1alpha2.AppliedH\x02X\x01`\x01h\x01znMoves the pointer to a place and turns the wheel there. Use it to see what is further up, down or to the side.\"g\n" +
+	"\aApplied\x12\\\n" +
+	"\bposition\x18\x01 \x01(\v2\x1f.adam.pointer.v1alpha2.PositionB\x1f\x9a\xf4\x18\x1bB\x19Where the pointer is now.R\bposition\"\xf8\x02\n" +
+	"\x05State\x12X\n" +
+	"\bposition\x18\x01 \x01(\v2\x1f.adam.pointer.v1alpha2.PositionB\x1b\x9a\xf4\x18\x17B\x15Where the pointer is.R\bposition\x12D\n" +
+	"\x04held\x18\x02 \x03(\rB0\x9a\xf4\x18,B*The buttons that are down, as evdev codes.R\x04held\x12O\n" +
+	"\x06person\x18\x03 \x01(\bB7\x9a\xf4\x183B1A person uses the mouse now, so no action starts.R\x06person:~\xa2\xf4\x18z\b\x01\x12\x05state\x18\x01\"mWhere the pointer is, which buttons are down, and whether a person has the mouse. It comes after each change.B\xd9\x03\x9a\xf4\x18\xe6\x01\n" +
+	"\x1eadam.garam.sh/pointer/v1alpha2\x1a\x1cadam.pointer.v1alpha2.Values\"\xa5\x01The mouse of a computer, or a finger used as one. Places are pixels of a picture of the monitor, so each action with a place is decided from a picture that was seen.\n" +
 	"\x19com.adam.pointer.v1alpha2B\fPointerProtoP\x01ZMgithub.com/garamsh/adam/sdk/go/contract/adam/pointer/v1alpha2;pointerv1alpha2\xa2\x02\x03APX\xaa\x02\x15Adam.Pointer.V1alpha2\xca\x02\x15Adam\\Pointer\\V1alpha2\xe2\x02!Adam\\Pointer\\V1alpha2\\GPBMetadata\xea\x02\x17Adam::Pointer::V1alpha2b\x06proto3"
 
 var (

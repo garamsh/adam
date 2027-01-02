@@ -339,22 +339,21 @@ var File_adam_text_v1beta2_text_proto protoreflect.FileDescriptor
 
 const file_adam_text_v1beta2_text_proto_rawDesc = "" +
 	"\n" +
-	"\x1cadam/text/v1beta2/text.proto\x12\x11adam.text.v1beta2\x1a\x1cadam/kind/v1beta2/kind.proto\"\xbf\x01\n" +
-	"\x03Say\x12\x1e\n" +
-	"\x04text\x18\x01 \x01(\tB\n" +
-	"\x9a\xf4\x18\x06\b\x01\x10\x80\x80<R\x04text\x124\n" +
-	"\apurpose\x18\x02 \x01(\x0e2\x1a.adam.text.v1beta2.PurposeR\apurpose\x12!\n" +
-	"\aanswers\x18\x03 \x03(\x04B\a\x9a\xf4\x18\x030\x80\bR\aanswers\x12.\n" +
-	"\x05cause\x18\x04 \x01(\x0e2\x18.adam.text.v1beta2.CauseR\x05cause:\x0f\x9a\xf4\x18\v\b\x01\x12\x03sayH\x01`\x01\"\\\n" +
-	"\x05Heard\x12\x12\n" +
-	"\x04text\x18\x01 \x01(\tR\x04text\x12?\n" +
-	"\vattachments\x18\x02 \x03(\v2\x1d.adam.text.v1beta2.AttachmentR\vattachments\"S\n" +
+	"\x1cadam/text/v1beta2/text.proto\x12\x11adam.text.v1beta2\x1a\x1cadam/kind/v1beta2/kind.proto\"\xba\x04\n" +
+	"\x03Say\x12-\n" +
+	"\x04text\x18\x01 \x01(\tB\x19\x9a\xf4\x18\x15\b\x01\x10\x80\x80<B\rWhat is said.R\x04text\x12\x94\x01\n" +
+	"\apurpose\x18\x02 \x01(\x0e2\x1a.adam.text.v1beta2.PurposeB^\x9a\xf4\x18ZBXWhether it is the answer that ends a task, or a report of why the work stopped or waits.R\apurpose\x12I\n" +
+	"\aanswers\x18\x03 \x03(\x04B/\x9a\xf4\x18+0\x80\bB&Numbers of the inputs that it answers.R\aanswers\x12a\n" +
+	"\x05cause\x18\x04 \x01(\x0e2\x18.adam.text.v1beta2.CauseB1\x9a\xf4\x18-B+For a report: why the inputs get no answer.R\x05cause:\xbe\x01\x9a\xf4\x18\xb9\x01\b\x01\x12\x03sayH\x01`\x01z\xab\x01Says one whole text to the person. Use it for an answer, or to report that the work stopped or waits. It is done when the text is safely kept, and it cannot be taken back.\"\xae\x01\n" +
+	"\x05Heard\x12/\n" +
+	"\x04text\x18\x01 \x01(\tB\x1b\x9a\xf4\x18\x17B\x15What the person said.R\x04text\x12t\n" +
+	"\vattachments\x18\x02 \x03(\v2\x1d.adam.text.v1beta2.AttachmentB3\x9a\xf4\x18/B-Files and other data that came with the text.R\vattachments\"\xb2\x01\n" +
 	"\n" +
-	"Attachment\x12\x1d\n" +
+	"Attachment\x12M\n" +
 	"\n" +
-	"media_type\x18\x01 \x01(\tR\tmediaType\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
-	"\x04data\x18\x03 \x01(\fR\x04data*J\n" +
+	"media_type\x18\x01 \x01(\tB.\x9a\xf4\x18*B(The type of the data, such as image/png.R\tmediaType\x12)\n" +
+	"\x04name\x18\x02 \x01(\tB\x15\x9a\xf4\x18\x11B\x0fA name to show.R\x04name\x12*\n" +
+	"\x04data\x18\x03 \x01(\fB\x16\x9a\xf4\x18\x12B\x10The data itself.R\x04data*J\n" +
 	"\aPurpose\x12\x17\n" +
 	"\x13PURPOSE_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0ePURPOSE_ANSWER\x10\x01\x12\x12\n" +
@@ -364,8 +363,8 @@ const file_adam_text_v1beta2_text_proto_rawDesc = "" +
 	"\x11CAUSE_KEY_REFUSED\x10\x01\x12\x17\n" +
 	"\x13CAUSE_BALANCE_EMPTY\x10\x02\x12\x15\n" +
 	"\x11CAUSE_USAGE_LIMIT\x10\x03\x12\x0f\n" +
-	"\vCAUSE_OTHER\x10\x04B\xef\x01\x9a\xf4\x18\x1c\n" +
-	"\x1aadam.garam.sh/text/v1beta2\n" +
+	"\vCAUSE_OTHER\x10\x04B\xe3\x02\x9a\xf4\x18\x8f\x01\n" +
+	"\x1aadam.garam.sh/text/v1beta2\"qA conversation in text with whoever is at the host. Use it to answer a person, or to report why the work stopped.\n" +
 	"\x15com.adam.text.v1beta2B\tTextProtoP\x01ZEgithub.com/garamsh/adam/sdk/go/contract/adam/text/v1beta2;textv1beta2\xa2\x02\x03ATX\xaa\x02\x11Adam.Text.V1beta2\xca\x02\x11Adam\\Text\\V1beta2\xe2\x02\x1dAdam\\Text\\V1beta2\\GPBMetadata\xea\x02\x13Adam::Text::V1beta2b\x06proto3"
 
 var (

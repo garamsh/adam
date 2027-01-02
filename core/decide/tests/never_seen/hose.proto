@@ -1,0 +1,56 @@
+syntax = "proto3";
+
+// A kind that the core has never heard of, whose actions have pieces of every delivery.
+package never.seen.hose.v1;
+
+import "adam/kind/v1beta2/kind.proto";
+
+option (adam.kind.v1beta2.kind) = {name: "never.seen/hose/v1"};
+
+// Every piece counts.
+message Fill {
+  option (adam.kind.v1beta2.action) = {
+    number: 1
+    name: "fill"
+    takes: {unit: "bytes" delivery: PIECE_DELIVERY_EVERY}
+    gives: {unit: "bytes" delivery: PIECE_DELIVERY_GAPS}
+  };
+}
+
+// Only the newest piece counts.
+message Steer {
+  option (adam.kind.v1beta2.action) = {
+    number: 2
+    name: "steer"
+    takes: {message: "never.seen.hose.v1.Aim" unit: "aims" delivery: PIECE_DELIVERY_NEWEST}
+  };
+}
+
+// Changes nothing and gives what there is.
+message Look {
+  option (adam.kind.v1beta2.action) = {
+    number: 3
+    name: "look"
+    safe_to_repeat: true
+    lasting: LASTING_NEVER
+    needs_no_hold: true
+    needs_no_guard: true
+    gives: {unit: "bytes" delivery: PIECE_DELIVERY_EVERY}
+  };
+}
+
+// Takes pieces, gives some, and keeps something.
+message Rinse {
+  option (adam.kind.v1beta2.action) = {
+    number: 4
+    name: "rinse"
+    needs_no_guard: true
+    keeps: true
+    takes: {unit: "bytes" delivery: PIECE_DELIVERY_EVERY}
+    gives: {unit: "bytes" delivery: PIECE_DELIVERY_EVERY}
+  };
+}
+
+message Aim {
+  int32 at = 1 [(adam.kind.v1beta2.field) = {has_range: true min: 0 max: 90}];
+}
