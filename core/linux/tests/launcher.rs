@@ -10,7 +10,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
 use adam_contract::body::v1beta1::{ConfigureRequest, Plugin, Spec};
@@ -247,7 +247,19 @@ fn the_program_ends_its_parts(stop: impl FnOnce(&Child, PipeWriter)) {
 
     stop(&program, writing);
     assert_eq!(end(&mut core), first.instance);
-    assert!(program.wait().unwrap().success());
+    // Soon: a part that says no more is ended after a while too, and the program goes on then.
+    let since = Instant::now();
+    let status = loop {
+        if let Some(status) = program.try_wait().unwrap() {
+            break status;
+        }
+        if since.elapsed() > AT_LAST {
+            program.kill().unwrap();
+            panic!("the program goes on");
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert!(status.success(), "{status}");
 }
 
 #[test]
