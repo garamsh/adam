@@ -284,6 +284,17 @@ impl Body {
             ..wire::OpenBox::default()
         };
         let opened = sandbox(&mut boxes, launcher, Ask::OpenBox(open))?;
+        // A launcher that died after it started the command left it running, and what runs is not
+        // forgotten.
+        if matches!(opened, Told::BoxExists(_)) {
+            let look = wire::LookAtBox { name: name(KEY) };
+            while matches!(
+                sandbox(&mut boxes, launcher, Ask::LookAtBox(look.clone()))?,
+                Told::BoxState(s) if matches!(s.state, Some(wire::box_state::State::Running(_)))
+            ) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
         if matches!(opened, Told::BoxOpened(_)) {
             loop {
                 let told: wire::LauncherToSandbox = boxes.receive(launcher)?;

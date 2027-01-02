@@ -64,7 +64,7 @@ pub(crate) async fn join(
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Sending {
     key: Key,
-    number: u32,
+    retry: u32,
 }
 
 impl Sending {
@@ -75,7 +75,8 @@ impl Sending {
 
     /// Which sending of the action it is, from 1.
     pub fn number(&self) -> u32 {
-        self.number
+        // The Link counts the sendings before this one.
+        self.retry.saturating_add(1)
     }
 }
 
@@ -84,10 +85,10 @@ pub(crate) fn key(text: &str) -> Result<Key, SessionError> {
         .map_err(|_| SessionError::Broken("a repeat key that is none"))
 }
 
-fn sending(repeat_key: &str, number: u32) -> Result<Sending, SessionError> {
+fn sending(repeat_key: &str, retry: u32) -> Result<Sending, SessionError> {
     Ok(Sending {
         key: key(repeat_key)?,
-        number,
+        retry,
     })
 }
 
@@ -344,6 +345,32 @@ impl Reporter {
         }
     }
 
+    /// Bytes of an output that flows, as they are, from `offset` on and of any length: what an
+    /// action over [`Link::words`] gives. While there is no session they are left out. An action
+    /// whose output has to arrive whole, as a file that is read, is then not said done: its end
+    /// says that it was cut off.
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost, or the link speaks today's contract, whose pieces are messages of
+    /// their kind.
+    pub async fn bytes(
+        &self,
+        sending: &Sending,
+        offset: u64,
+        data: Bytes,
+    ) -> Result<(), SessionError> {
+        match &self.0 {
+            Reports::Present(_) => Err(SessionError::Misuse(
+                "bytes that the contract of today cannot say",
+            )),
+            Reports::Words(words) => {
+                let next = offset.saturating_add(data.len() as u64);
+                words.output(sending, "", offset, next, data).await
+            }
+        }
+    }
+
     /// The action had started, and this is how it ended. An end too large to ever arrive goes out
     /// as one that nobody can tell, and says so.
     ///
@@ -476,7 +503,7 @@ impl Present {
     async fn report(&self, sending: &Sending, report: Report) -> Result<(), SessionError> {
         let report = wire::ActionReport {
             repeat_key: sending.key.to_string(),
-            sending: sending.number,
+            sending: sending.retry,
             report: Some(report),
         };
         self.say(plugin_to_core::Message::ActionReport(report))
@@ -486,7 +513,7 @@ impl Present {
     async fn answer(&self, sending: &Sending, answer: Answer) -> Result<(), SessionError> {
         let answer = wire::OpenAnswer {
             repeat_key: sending.key.to_string(),
-            sending: sending.number,
+            sending: sending.retry,
             answer: Some(answer),
         };
         self.say(plugin_to_core::Message::OpenAnswer(answer)).await
