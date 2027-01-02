@@ -25,9 +25,9 @@ It says in `Hello` that it holds a `never.seen/lamp/v1`, and does what an `asked
 
 ## What a part that brings a kind has to do
 
-`suite command` checks a part that brings the kind `command`. The suite starts the part as a core does, with
+`suite command` checks a part that brings the kind `command`, and `suite files` one that brings `files`. The suite starts the part as a core does, with
 [its four descriptors](../../../docs/architecture/link.md), and is its core and its launcher: commands run on the
-machine that the suite runs on, as its user, in a folder of the check's own. `--setting <name>=<value>` gives a
+machine that the suite runs on, as its user, in a folder of the check's own, with a second folder that is given to read. `--setting <name>=<value>` gives a
 setting of the part, in which `{folder}` is that folder.
 
 ## Faults that came back
@@ -43,6 +43,7 @@ which is how it looks at a program whose words nobody reads.
 | `adam-conformance-link suite device -- <program>` | checks a side with devices. `--only <words>` runs the checks with these words in their name |
 | `adam-conformance-link suite user -- <program>` | the same for a using side |
 | `adam-conformance-link suite command -- <program>` | checks a part that brings the kind `command` |
+| `adam-conformance-link suite files -- <program>` | the same for a part that brings the kind `files` |
 | `adam-conformance-link fake device --dir <folder>` | a side with devices that keeps the contract. `--broken <how>` makes it break one rule; a name that it does not know is an error, whose text lists the ones it does |
 | `adam-conformance-link fake user --dir <folder>` | the same for a using side |
 

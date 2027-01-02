@@ -22,6 +22,7 @@ fn main() -> ExitCode {
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
     match words.as_slice() {
         ["suite", "command", rest @ ..] => kind(&suite::command::CHECKS, rest),
+        ["suite", "files", rest @ ..] => kind(&suite::files::CHECKS, rest),
         ["suite", side, rest @ ..] => {
             let checks: &[Check] = match *side {
                 "device" => &suite::device::CHECKS,

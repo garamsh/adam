@@ -43,6 +43,7 @@ pub struct Launcher {
     socket: PathBuf,
     folder: PathBuf,
     outputs: PathBuf,
+    read_only: PathBuf,
     kept: Arc<Mutex<Kept>>,
 }
 
@@ -51,10 +52,12 @@ fn locked(kept: &Mutex<Kept>) -> MutexGuard<'_, Kept> {
 }
 
 impl Launcher {
-    /// Serves in `within`: the unit's folder is `within/folder`.
+    /// Serves in `within`: the unit's folder is `within/folder`, and `within/read-only` is given to read.
     pub fn serve(within: &Path) -> io::Result<Self> {
-        let [folder, outputs] = ["folder", "outputs"].map(|name| within.join(name));
+        let [folder, outputs, read_only] =
+            ["folder", "outputs", "read-only"].map(|name| within.join(name));
         fs::create_dir_all(&folder)?;
+        fs::create_dir_all(&read_only)?;
         fs::create_dir_all(&outputs)?;
         let socket = within.join("boxes.sock");
         let listener = UnixListener::bind(&socket)?;
@@ -66,10 +69,12 @@ impl Launcher {
             }),
             folder: folder.display().to_string(),
             outputs: outputs.display().to_string(),
-            folders: vec![wire::UnitFolder {
-                target: folder.display().to_string(),
-                writable: true,
-            }],
+            folders: [(&folder, true), (&read_only, false)]
+                .map(|(target, writable)| wire::UnitFolder {
+                    target: target.display().to_string(),
+                    writable,
+                })
+                .into(),
         };
         let (served, into) = (kept.clone(), outputs.clone());
         // It ends with the process: a check's launcher has nobody to reach it after the check.
@@ -87,6 +92,7 @@ impl Launcher {
             socket,
             folder,
             outputs,
+            read_only,
             kept,
         })
     }
@@ -99,6 +105,11 @@ impl Launcher {
     /// The folder that commands start in.
     pub fn folder(&self) -> &Path {
         &self.folder
+    }
+
+    /// The folder that is given to read only.
+    pub fn read_only(&self) -> &Path {
+        &self.read_only
     }
 
     /// The folder with the outputs of the commands.

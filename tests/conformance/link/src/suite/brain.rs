@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use adam_link::report::What;
 use adam_link::word::Word as W;
 use adam_link::{
-    Act, Ask, Ended, Erase, Key, Outcome as Outcome_, Reached, Register, Stop, StopOne, Stopped,
+    Act, Ask, Ended, Erase, Key, Outcome as Outcome_, Piece, Reached, Register, Stop, StopOne,
+    Stopped,
 };
 
 use crate::check::{Failure, Outcome, ensure};
@@ -36,6 +37,10 @@ pub struct Brain {
     pub reports: Vec<(u64, What)>,
     /// The bytes that came in pieces of each action, by where they belong.
     pub pieces: BTreeMap<u64, BTreeMap<u64, Vec<u8>>>,
+    /// How far the part has taken what was sent to each action.
+    pub reached: BTreeMap<u64, u64>,
+    /// Whether it says that it has taken what an action gave.
+    pub takes: bool,
     /// The answers to halts and releases.
     pub stopped: Vec<Stopped>,
     /// The origins whose erasure was answered.
@@ -64,6 +69,8 @@ impl Brain {
             epoch: 1,
             reports: Vec::new(),
             pieces: BTreeMap::new(),
+            reached: BTreeMap::new(),
+            takes: true,
             stopped: Vec::new(),
             erased: Vec::new(),
         };
@@ -101,6 +108,24 @@ impl Brain {
         });
         let found = found.map(|device| device.number);
         found.ok_or_else(|| Failure(format!("it registers no device of {kind}")))
+    }
+
+    /// How far beyond what was taken a piece to this device may end.
+    pub fn max_ahead(&self, device: u32) -> u64 {
+        let found = self.registered.devices.iter().find(|d| d.number == device);
+        let limits = found.and_then(|device| device.limits.as_ref());
+        limits.map_or(0, |limits| limits.max_ahead.into())
+    }
+
+    /// Sends a piece of what the action of this number takes.
+    pub fn piece(&mut self, number: u64, position: u64, data: &[u8], last: bool) -> Outcome {
+        self.core.say(W::Piece(Piece {
+            key: Some(key(number)),
+            position,
+            data: data.to_vec(),
+            last,
+            ..Piece::default()
+        }))
     }
 
     /// Sends the action of this number.
@@ -179,11 +204,19 @@ impl Brain {
                 let position = piece.position + piece.data.len() as u64;
                 let of = self.pieces.entry(key.number).or_default();
                 of.insert(piece.position, piece.data);
-                self.core.say(W::Reached(Reached {
-                    key: Some(key),
-                    retry: piece.retry,
-                    position,
-                }))?;
+                if self.takes {
+                    self.core.say(W::Reached(Reached {
+                        key: Some(key),
+                        retry: piece.retry,
+                        position,
+                    }))?;
+                }
+            }
+            Some(W::Reached(reached)) => {
+                if let Some(key) = reached.key {
+                    let taken = self.reached.entry(key.number).or_default();
+                    *taken = (*taken).max(reached.position);
+                }
             }
             Some(W::Stopped(stopped)) => self.stopped.push(stopped),
             Some(W::Erased(erased)) => self.erased.push(erased.origin),

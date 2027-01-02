@@ -12,6 +12,7 @@ use crate::subject::Subject;
 pub mod brain;
 pub mod command;
 pub mod device;
+pub mod files;
 pub mod user;
 
 fn hello_comes_first(subject: &Subject, folder: &Path) -> Outcome {

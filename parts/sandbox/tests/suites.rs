@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use adam_conformance_link::part::Part;
-use adam_conformance_link::suite::command;
+use adam_conformance_link::suite::{command, files};
 
 fn sandbox() -> Part {
     Part {
@@ -14,10 +14,9 @@ fn sandbox() -> Part {
     }
 }
 
-#[test]
-fn the_command_suite_passes() {
+fn passes(checks: &[command::Check]) {
     let part = sandbox();
-    let failed: Vec<String> = command::CHECKS
+    let failed: Vec<String> = checks
         .iter()
         .filter_map(|check| {
             let why = check.pass(&part).err()?;
@@ -25,4 +24,14 @@ fn the_command_suite_passes() {
         })
         .collect();
     assert!(failed.is_empty(), "{failed:#?}");
+}
+
+#[test]
+fn the_command_suite_passes() {
+    passes(&command::CHECKS);
+}
+
+#[test]
+fn the_files_suite_passes() {
+    passes(&files::CHECKS);
 }
