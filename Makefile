@@ -154,8 +154,8 @@ endef
 
 lint-rust:
 	$(count_rust)
-	@if grep -rIi mica core sdk/rust; then echo "$@: the core knows no provider of computers" >&2; exit 1; fi
-	@if grep -rIiE 'adam.arm|maker\.example' core sdk/rust contract/proto; then echo "$@: the core knows no kind of a maker" >&2; exit 1; fi
+	@if grep -rIi mica core sdk/rust old/sdk; then echo "$@: the core knows no provider of computers" >&2; exit 1; fi
+	@if grep -rIiE 'adam.arm|maker\.example' core sdk/rust old/sdk contract/proto; then echo "$@: the core knows no kind of a maker" >&2; exit 1; fi
 	@if grep -rIiwE 'monitor|pointer|keyboard' core/src; then echo "$@: the core looks at no kind of a screen" >&2; exit 1; fi
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -403,7 +403,7 @@ image:
 # name gets them, and so do the launcher, the wrapper, the sandbox and the command line, which hold a body's
 # boxes and keys. Of sdk/go/ those are the packages that WALLS names, which the launcher and the wrapper are
 # built from. guide is what the guides are made of: it has the package built and followed.
-PLAIN = \.md$$|^docs/|^bench/|^tests/(bot|guide|reach|voice)/|^tests/arm/[^/]+\.go$$|^sdk/go/|^(core|contract/rust|sdk/rust|parts/[^/]+|tests/[^/]+)/(src|tests)/|^internal/(brain|kindrules|tools)/
+PLAIN = \.md$$|^docs/|^bench/|^tests/(bot|guide|reach|voice)/|^tests/arm/[^/]+\.go$$|^sdk/go/|^(core|contract/rust|sdk/rust|old/sdk|parts/[^/]+|tests/[^/]+)/(src|tests)/|^internal/(brain|kindrules|tools)/
 WALLS = ^sdk/go/(descriptor|frame|contract/adam/(core|kind|launcher|plugin|text))/
 GUIDE = ^docs/(guide|example)/|^tests/(guide|reach)/
 plan:

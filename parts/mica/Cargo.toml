@@ -17,7 +17,7 @@ workspace = true
 
 [dependencies]
 adam-contract = { version = "0.0.0", path = "../../contract/rust" }
-adam-sdk = { version = "0.0.0", path = "../../sdk/rust" }
+adam-sdk = { package = "adam-sdk-old", version = "0.0.0", path = "../../old/sdk" }
 base64 = "0.23.1"
 bytes = "1.12.2"
 http-body-util = "0.1.5"

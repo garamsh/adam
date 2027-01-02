@@ -114,7 +114,7 @@ Wherever a person signed in, in a MICA computer as on a PC, a captured engine al
 | Part | On macOS |
 |---|---|
 | `adam-launcher`, `adam-wrapper` | do not build: the boxes are written for Linux |
-| `sdk/rust`, and so `adam-core`, `adam-mica`, `adam-arm`, `adam-conformance` and `adam-fake-sound` | do not build: the SDK sets two options of a socket that macOS does not have. What else is missing behind that was not seen |
+| `old/sdk`, and so `sdk/rust`, `adam-core`, `adam-mica`, `adam-arm`, `adam-conformance` and `adam-fake-sound` | do not build: the SDK sets two options of a socket that macOS does not have. What else is missing behind that was not seen |
 | `tests/stability` | does not build: the number of a device has another type there |
 | `contract/rust` | builds, and its tests pass |
 | `adam`, `adam-brain-llm`, `adam-brain-voice`, `adam-sandbox`, `adam-tools` | build. The tests of the command line, the LLM brain, the PC sandbox's connection, the tool servers and the voice brain that need no launcher and no program in Rust pass |
