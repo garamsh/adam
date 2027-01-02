@@ -481,7 +481,7 @@ impl Part {
         ];
         let unit = Unit {
             name: self.settings.unit.clone(),
-            own: identity.own,
+            own: identity.own.into_bytes(),
             mark: Some(self.mark)
                 .filter(|mark| *mark != 0)
                 .and_then(|mark| Mark::from_bytes(&mark.to_le_bytes()).ok()),
