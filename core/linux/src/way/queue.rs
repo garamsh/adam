@@ -150,13 +150,17 @@ impl Waiting {
         }
     }
 
-    fn urgent(&mut self) -> Option<Input> {
-        self.own.pop_front().or_else(|| self.urgent_word())
+    fn urgent(&mut self, held: bool) -> Option<Input> {
+        self.own.pop_front().or_else(|| match held {
+            true => None,
+            false => self.urgent_word(),
+        })
     }
 
-    fn next(&mut self) -> Option<Input> {
-        if let Some(own) = self.own.pop_front() {
-            return Some(own);
+    /// With the words held, only what who runs the core wants done before all else.
+    fn next(&mut self, held: bool) -> Option<Input> {
+        if held || !self.own.is_empty() {
+            return self.own.pop_front();
         }
         if self.in_a_row >= URGENT_IN_A_ROW && !self.other.is_empty() {
             self.in_a_row = 0;
@@ -233,10 +237,10 @@ impl Inbox {
 
     /// The next thing to do, what is urgent first, and now and then one that is not. None: nothing came until
     /// then.
-    pub(super) fn take(&self, until: Instant) -> Option<Input> {
+    pub(super) fn take(&self, until: Instant, held: bool) -> Option<Input> {
         let mut waiting = locked(&self.waiting);
         loop {
-            if let Some(next) = waiting.next() {
+            if let Some(next) = waiting.next(held) {
                 self.taken.notify_all();
                 return Some(next);
             }
@@ -250,8 +254,8 @@ impl Inbox {
     }
 
     /// The next urgent thing that waits already.
-    pub(super) fn take_urgent(&self) -> Option<Input> {
-        let next = locked(&self.waiting).urgent();
+    pub(super) fn take_urgent(&self, held: bool) -> Option<Input> {
+        let next = locked(&self.waiting).urgent(held);
         if next.is_some() {
             self.taken.notify_all();
         }
@@ -409,8 +413,10 @@ impl Outbox {
                     _ => &mut lanes.bounded,
                 };
                 let bytes: usize = words.iter().map(Word::encoded_len).sum();
-                let room = queue.words + words.len() <= MOST_DROPPABLE
-                    && queue.bytes + bytes <= MOST_BYTES_DROPPABLE;
+                // One that waits alone is taken whatever its size, or a large event would never get through.
+                let room = queue.words == 0
+                    || (queue.words + words.len() <= MOST_DROPPABLE
+                        && queue.bytes + bytes <= MOST_BYTES_DROPPABLE);
                 if room {
                     queue.push(words);
                 }
@@ -568,7 +574,7 @@ mod tests {
     }
 
     fn heard(inbox: &Inbox) -> Vec<(LinkId, Word)> {
-        std::iter::from_fn(|| inbox.take(Instant::now()))
+        std::iter::from_fn(|| inbox.take(Instant::now(), false))
             .filter_map(|input| match input {
                 Input::Heard { link, said } => Some((link, said.read()?)),
                 _ => None,
@@ -610,6 +616,26 @@ mod tests {
             .take_while(|_| out.put(Lane::Sure, vec![large.clone()]))
             .count();
         assert_eq!(taken, 15);
+    }
+
+    #[test]
+    fn what_may_be_dropped_is_taken_when_nothing_waits_however_large() {
+        let out = Outbox::default();
+        let words = vec![alive(1); MOST_DROPPABLE + 1];
+        assert!(out.put(Lane::Bounded, words.clone()));
+        assert!(out.put(Lane::Bounded, vec![alive(2)]));
+        assert_eq!(all_of(&out, Of::All), words);
+    }
+
+    #[test]
+    fn words_that_are_held_stay_and_what_the_core_wants_is_done() {
+        let inbox = Inbox::default();
+        put(&inbox, true, 1, alive(1));
+        put(&inbox, false, 1, alive(2));
+        inbox.put(true, Input::End);
+        assert!(matches!(inbox.take(Instant::now(), true), Some(Input::End)));
+        assert!(inbox.take(Instant::now(), true).is_none());
+        assert_eq!(heard(&inbox).len(), 2);
     }
 
     #[test]
