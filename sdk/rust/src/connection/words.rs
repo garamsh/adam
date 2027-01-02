@@ -1094,7 +1094,6 @@ impl Connection {
                     },
                 ));
                 devices.push(wire::Device {
-                    description: String::new(),
                     number: offer.number,
                     name: offer.name.clone(),
                     kind: Some(kind.version()),
