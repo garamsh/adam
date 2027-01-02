@@ -22,6 +22,7 @@ Built are the messages, in `contract/proto/adam/link/` and `contract/proto/adam/
 - A part that does both has one link. Who sends a word says for which side it is meant. When the link ends, what it gave is away and what it held is released.
 - **The spec joins uses to parts.** Where one part alone uses something, it gets all there is and the spec says nothing. Where several do, each names under `uses` the part behind its own word for a thing, and the core calls the unit by that word towards it. Nothing in the spec changes, joins or filters a value: that is a part's work.
 - What does not fit ends with a `Bye` at the start that names both kinds. So does a circle of parts that act on each other. A circle in which they only read each other is allowed.
+- **A part that the Linux core starts says `Hello` within 10 s**, of being started and of the end of a session, or it is ended and started again. One that takes long to get ready says `Hello` first and registers its devices after.
 
 ### Words
 
@@ -86,6 +87,7 @@ The rest are additions. A side sends one only when the other named it.
 - The core keeps the state of a part that the spec calls one that remembers, and what the host says to it. It never reads the state. What is kept for how long is in `core/decide/src/memory.rs`.
 - The core tells it, in this order: `Hello`, its state (`Recall`), the devices, what it has not taken in (`Input`), and `Ready`.
 - **Nothing said is lost or comes twice.** An input counts once it is on the disk, also while the part is not there. It is told until a `Keep` names it, and the record and that the input is done are one write. What comes again under the same key is one input.
+- **What a brain says to the owner is an action `say`** on a device of the part that the spec names under `host.from`. When it ends done, the host reads its text as `Said`, once for its key; one that did not start, failed or was stopped is not said. One of which nobody can tell is read when it turns out done. The action goes out only once its text is on the disk. Only the code of the Body contract reads the text.
 - The writes of a state go to the disk one after the other. When one is refused, so are all behind it, and the part gives them again.
 - **A state has a limit**, in bytes and in records after its snapshot. A record for which there is no room is refused, and the part writes a snapshot before it gives that record again. All that answers a `Hello` fits at once on the way, so a part that remembers takes words of 8 KiB at least.
 - **No action is started twice.** The numbers that a part has used count beyond its session and beyond a start of the core. To a used one the core answers as to an `Ask`, unless the action never started. `Ready.next_action` says where a part goes on that does not remember its last number. It counts the actions that left no record too: one whose number is more than 1,024 beyond the last on the disk goes to the disk as well, and after a start of the core the number is beyond that distance.
