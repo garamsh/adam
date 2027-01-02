@@ -47,7 +47,8 @@ impl Origin {
         Self(prefix.to_owned())
     }
 
-    pub(crate) fn as_prefix(&self) -> &str {
+    /// What the names of all its actions begin with.
+    pub fn as_prefix(&self) -> &str {
         &self.0
     }
 
