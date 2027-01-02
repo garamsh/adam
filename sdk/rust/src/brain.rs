@@ -238,18 +238,6 @@ pub enum Cause {
     Other,
 }
 
-/// What a call of a model cost.
-#[derive(Clone, Debug, Default)]
-#[expect(missing_docs, reason = "each is the contract's field of the same name")]
-pub struct ModelUse {
-    pub model: String,
-    pub input_tokens: u64,
-    pub cache_write_tokens: u64,
-    pub cache_read_tokens: u64,
-    pub output_tokens: u64,
-    pub call: String,
-}
-
 /// What the core says to a brain.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -345,7 +333,6 @@ pub enum Told {
 /// - A halt is heard as [`Told::Halt`] beside the devices that are [`State::Halted`];
 ///   [`Told::Release`] is not said, and the devices say what the brain holds.
 /// - [`Brain::next`] fails with [`SessionError::CoreLost`] when the core is silent or begins anew.
-/// - [`Brain::model_used`] says nothing: the contract has no word for it yet.
 #[derive(Debug)]
 pub struct Brain(Carried);
 
@@ -517,18 +504,6 @@ impl Brain {
         match &self.0 {
             Carried::Present(brain) => brain.report(activity, message, no_work, cause).await,
             Carried::Words(brain) => brain.report(activity, message, no_work, cause),
-        }
-    }
-
-    /// Says what a call of a model cost, after the record with its answer is stored.
-    ///
-    /// # Errors
-    ///
-    /// When the core is lost.
-    pub async fn model_used(&self, cost: ModelUse) -> Result<(), SessionError> {
-        match &self.0 {
-            Carried::Present(brain) => brain.model_used(cost).await,
-            Carried::Words(_) => Ok(()),
         }
     }
 
@@ -949,25 +924,6 @@ impl Present {
             cause: cause.into(),
         }))
         .await
-    }
-
-    /// Says what a call of a model cost, after the record with its answer is stored.
-    ///
-    /// # Errors
-    ///
-    /// When the core is lost.
-    pub async fn model_used(&self, cost: ModelUse) -> Result<(), SessionError> {
-        let cost = core_wire::ModelUse {
-            model: cost.model,
-            input_tokens: cost.input_tokens,
-            cache_write_tokens: cost.cache_write_tokens,
-            cache_read_tokens: cost.cache_read_tokens,
-            output_tokens: cost.output_tokens,
-            call: cost.call,
-        };
-        let report = wire::ModelUseReport { r#use: Some(cost) };
-        self.say(plugin_to_core::Message::ModelUseReport(report))
-            .await
     }
 
     /// Sends what waits, for at most a second, and closes the link.
