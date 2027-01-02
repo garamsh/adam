@@ -1,7 +1,6 @@
 //! What happened, as a host reads it. An event is written in the transaction of what made it, so there is none
 //! without its change and no change without its event.
 
-use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use adam_contract::body::v1beta1::event::Data;
@@ -27,9 +26,6 @@ const MAX_AGE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 /// Longest arguments and detail that an event holds.
 const MOST_SHOWN: usize = 64 << 10;
-
-/// The name of each action type, by the name of the kind and the number of the type.
-pub(super) type Types = BTreeMap<(String, u32), String>;
 
 /// How long events are kept. 0: the value of the contract.
 #[derive(Clone, Copy, Debug, Default)]
@@ -168,11 +164,7 @@ fn input_taken(tx: &Transaction<'_>, input: &Input) -> Result<(), StoreError> {
 }
 
 /// The events of what happened to actions.
-pub(super) fn happened(
-    tx: &Transaction<'_>,
-    types: &Types,
-    all: &[Happened],
-) -> Result<(), StoreError> {
+pub(super) fn happened(tx: &Transaction<'_>, all: &[Happened]) -> Result<(), StoreError> {
     for one in all {
         match one {
             Happened::Sent {
@@ -180,19 +172,10 @@ pub(super) fn happened(
                 unit,
                 device,
                 act,
-                ..
+                r#type,
             } => {
-                let kind: Option<Vec<u8>> = tx
-                    .query_row(
-                        "SELECT kind FROM device WHERE unit = ?1 AND name = ?2",
-                        [unit, device],
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-                let kind = kind.and_then(|kind| adam_link::Kind::decode(kind.as_slice()).ok());
-                let of_type = kind.and_then(|kind| types.get(&(kind.name, act.r#type)));
                 let from_part = unit.split('/').next();
-                if of_type.is_some_and(|name| name == "say")
+                if r#type == "say"
                     && from_part == speaker(tx)?.as_deref()
                     && let Some(key) = act.key
                 {
@@ -210,7 +193,7 @@ pub(super) fn happened(
                 let cut = act.arguments.len() > MOST_SHOWN;
                 let content = ActionContent {
                     device: format!("{unit}.{device}"),
-                    r#type: of_type.cloned().unwrap_or_default(),
+                    r#type: r#type.clone(),
                     arguments: if cut {
                         Default::default()
                     } else {

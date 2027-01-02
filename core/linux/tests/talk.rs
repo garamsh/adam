@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
 use adam_contract::body::v1beta1::{
-    ConfigureRequest, Host, KindPackage, Plugin, ReadEventsRequest, Said, SayRequest, Spec,
-    event::Data, read_events_response::Message as Read,
+    ConfigureRequest, Host, Plugin, ReadEventsRequest, Said, SayRequest, Spec, event::Data,
+    read_events_response::Message as Read,
 };
 use adam_contract::text::v1beta1::{Heard, Say};
 use adam_core_decide::{ActionId, Joined, Part};
@@ -25,7 +25,7 @@ use adam_core_linux::way::{Remote, Run, read_word, write_word};
 use adam_link::word::Word as W;
 use adam_link::{
     Act, Addition, Device, DeviceState, Ended, Guard, Hello, Limits, Message as _, Outcome,
-    Register, Report, Unit, Use, Word, report,
+    Package, Register, Report, Unit, Use, Word, report,
 };
 use tonic::transport::Channel;
 
@@ -128,9 +128,17 @@ fn hello(can: Vec<i32>, uses: Vec<Use>) -> W {
 
 /// The part of the host: one device that takes what is said to the owner.
 fn host_registers(host: &mut UnixStream) {
-    say(host, hello(Vec::new(), Vec::new()));
+    // The kind is the part's own: the spec brings none.
+    say(host, hello(vec![Addition::Kinds.into()], Vec::new()));
     hear(host, |word| matches!(word, W::Hello(_)).then_some(()));
-    let voice = adam_core_decide::Kind::parse(&package::package(VOICE).unwrap()).unwrap();
+    let data = package::package(VOICE).unwrap();
+    let voice = adam_core_decide::Kind::parse(&data).unwrap();
+    let brought = Package {
+        kind: Some(voice.version()),
+        data,
+        more: false,
+    };
+    say(host, W::Package(brought));
     let device = Device {
         number: 1,
         name: "voice".into(),
@@ -214,9 +222,6 @@ async fn what_the_host_says_is_answered_to_it() {
             from: "desk".to_owned(),
             ..Host::default()
         }),
-        kinds: vec![KindPackage {
-            package: package::package(VOICE).unwrap().into(),
-        }],
         ..Spec::default()
     };
     let configure = ConfigureRequest {

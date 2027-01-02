@@ -10,11 +10,10 @@ mod reserve;
 
 use std::path::{Path, PathBuf};
 
-use adam_core_decide::{ActionId, End, Erasure, Event, InputWhat, Kind, Opened, Record};
+use adam_core_decide::{ActionId, End, Erasure, Event, InputWhat, Opened, Record};
 use adam_link::Message as _;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior};
 
-use events::Types;
 pub use events::{Found, Keep};
 use reserve::Reserve;
 
@@ -229,7 +228,6 @@ pub struct Store {
     folder: PathBuf,
     for_ends: Reserve,
     for_stops: Reserve,
-    types: Types,
 }
 
 impl Store {
@@ -276,7 +274,6 @@ impl Store {
             folder: folder.to_owned(),
             for_ends: Reserve::new(folder.join("reserve"), room.ends),
             for_stops: Reserve::new(folder.join("reserve-stops"), room.stops),
-            types: Types::new(),
         };
         // A full disk does not keep the core from starting: it still has to halt and take ends.
         match store.take_room() {
@@ -309,14 +306,12 @@ impl Store {
             May::Ends => self.for_stops.take()?,
             May::All => {}
         }
-        let types = std::mem::take(&mut self.types);
         if !happened.is_empty() {
             let both = self.attempt(&|tx| {
-                events::happened(tx, &types, happened)?;
+                events::happened(tx, happened)?;
                 apply(tx, record)
             });
             if !matches!(both, Err(StoreError::Full)) {
-                self.types = types;
                 return both.map(|()| true);
             }
         }
@@ -331,7 +326,6 @@ impl Store {
         if may == May::All && matches!(done, Err(StoreError::Full)) && self.for_stops.release()? {
             done = self.attempt(&change);
         }
-        self.types = types;
         done.map(|()| happened.is_empty())
     }
 
@@ -342,20 +336,7 @@ impl Store {
     /// [`StoreError::Full`] when there is no room for them.
     pub fn happened(&mut self, happened: &[Event]) -> Result<(), StoreError> {
         self.take_room()?;
-        let types = std::mem::take(&mut self.types);
-        let done = self.attempt(&|tx| events::happened(tx, &types, happened));
-        self.types = types;
-        done
-    }
-
-    /// Says which kinds there are, so that an event names the type of its action.
-    pub fn know_kinds(&mut self, kinds: &[Kind]) {
-        for kind in kinds {
-            for (number, action) in &kind.actions {
-                let of = (kind.name.clone(), *number);
-                self.types.insert(of, action.rule.name.clone());
-            }
-        }
+        self.attempt(&|tx| events::happened(tx, happened))
     }
 
     /// The spec in force, as it was given, and its revision.

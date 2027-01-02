@@ -622,13 +622,8 @@ fn an_erasure_keeps_no_end_of_its_origin() {
 }
 
 /// A body where `llm` speaks to the owner over the part `desk`.
-fn speaking(folder: &std::path::Path) -> (Store, Kind) {
+fn speaking(folder: &std::path::Path) -> Store {
     let (mut store, _) = Store::open(folder, room()).unwrap();
-    let limb = Kind::parse(&package::limb()).unwrap();
-    // The action that says is known by its name, whatever kind has it.
-    let mut words = limb.clone();
-    words.actions.get_mut(&1).unwrap().rule.name = "say".to_owned();
-    store.know_kinds(std::slice::from_ref(&words));
     let spec = Spec {
         host: Some(Host {
             from: "desk".to_owned(),
@@ -640,7 +635,7 @@ fn speaking(folder: &std::path::Path) -> (Store, Kind) {
     store.set_spec(1, &spec.encode_to_vec(), keep).unwrap();
     for unit in ["desk", "arm"] {
         let kind = adam_link::Kind {
-            name: words.name.clone(),
+            name: "never.seen/limb/v1".to_owned(),
             ..adam_link::Kind::default()
         };
         let unit = Record::Unit {
@@ -650,7 +645,7 @@ fn speaking(folder: &std::path::Path) -> (Store, Kind) {
         };
         written(&mut store, &[unit]);
     }
-    (store, words)
+    store
 }
 
 fn says(number: u64, unit: &str, arguments: Vec<u8>) -> Event {
@@ -658,6 +653,8 @@ fn says(number: u64, unit: &str, arguments: Vec<u8>) -> Event {
         by: "llm".to_owned(),
         unit: unit.to_owned(),
         device: "left".to_owned(),
+        // The action that says is known by its name, whatever kind has it.
+        r#type: "say".to_owned(),
         act: Act {
             r#type: 1,
             key: Some(of_llm(number).into()),
@@ -701,7 +698,7 @@ fn said(store: &Store) -> Vec<(String, String)> {
 #[test]
 fn what_is_said_to_the_owner_is_there_once_it_is_done() {
     let folder = tempfile::tempdir().unwrap();
-    let (mut store, _) = speaking(folder.path());
+    let mut store = speaking(folder.path());
     // Done, stopped, never started, no text, and on a part that the owner does not hear.
     let sends = [
         says(1, "desk", hi()),
@@ -734,14 +731,13 @@ fn what_is_said_to_the_owner_is_there_once_it_is_done() {
 #[test]
 fn a_kill_between_a_saying_and_its_end_neither_loses_it_nor_says_it_twice() {
     let folder = tempfile::tempdir().unwrap();
-    let (mut store, words) = speaking(folder.path());
+    let mut store = speaking(folder.path());
     store
         .write_with(&sent(1), &[says(1, "desk", hi())])
         .unwrap();
     drop(store);
 
     let (mut store, _) = Store::open(folder.path(), room()).unwrap();
-    store.know_kinds(std::slice::from_ref(&words));
     assert_eq!(said(&store), []);
     // The end is written, and the core is gone before it could tell of it beside.
     store.write(&Record::Ended(done(1))).unwrap();
@@ -763,7 +759,6 @@ fn an_action_has_its_events() {
     let folder = tempfile::tempdir().unwrap();
     let (mut store, _) = Store::open(folder.path(), room()).unwrap();
     let limb = Kind::parse(&package::limb()).unwrap();
-    store.know_kinds(std::slice::from_ref(&limb));
     let kind = adam_link::Kind {
         name: limb.name.clone(),
         ..adam_link::Kind::default()

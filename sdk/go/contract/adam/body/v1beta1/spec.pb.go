@@ -167,7 +167,7 @@ type Host struct {
 	// The sources whose texts may be an instruction, such as `person`.
 	TrustedSources []string `protobuf:"bytes,2,rep,name=trusted_sources,json=trustedSources,proto3" json:"trusted_sources,omitempty"`
 	// The part that takes what a brain says to the owner: `Said` is there for each `say` on one of its devices
-	// that ends done, where the device's kind is one of `kinds`. Empty: there is no `Said`.
+	// that ends done. Empty: there is no `Said`.
 	From          string `protobuf:"bytes,3,opt,name=from,proto3" json:"from,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
