@@ -1,0 +1,56 @@
+syntax = "proto3";
+
+// The kind `monitor`: what a brain sees of a computer, a phone or a browser. It has no action: a brain
+// works it with the devices that are seen on it, a `pointer` and a `keyboard`.
+//
+// Pictures are a state, so a slow reader gets the newest and those between are left out. Large pictures
+// in shared memory on one machine come with the addition of the contract for that.
+// Halt and release: pictures go on, since nothing moves by them.
+package adam.monitor.v1alpha2;
+
+import "adam/kind/v1beta2/kind.proto";
+
+option (adam.kind.v1beta2.kind) = {
+  name: "adam.garam.sh/monitor/v1alpha2"
+  minor: 0
+  values: "adam.monitor.v1alpha2.Values"
+};
+
+// What a `monitor` device says of itself at registration.
+message Values {
+  // How its pictures are written. A device that changes it registers anew.
+  Format format = 1;
+}
+
+// How the pixels of a picture are written.
+enum Format {
+  // Not said. No picture can be read.
+  FORMAT_UNSPECIFIED = 0;
+  // Four bytes a pixel, in the order blue, green, red, unused. Rows from the top, `stride` bytes apart.
+  FORMAT_XRGB8888 = 1;
+}
+
+// The size of a picture in pixels.
+message Size {
+  // From 1 to 16384.
+  uint32 width = 1;
+  // The same.
+  uint32 height = 2;
+}
+
+// The stream `picture`: the whole of what is shown, once it is registered and after each change.
+// Event.at_us is when it was shown, which an action decided from it says (Act.seen_us). Event.generation
+// is raised by a new size, a wake, and a person who takes the devices or gives them back.
+message Picture {
+  option (adam.kind.v1beta2.stream) = {
+    number: 1
+    name: "picture"
+    delivery: DELIVERY_CLASS_STATE
+  };
+  // Its size.
+  Size size = 1;
+  // Bytes from the beginning of one row to that of the next.
+  uint32 stride = 2;
+  // The pixels, where they are in no shared memory. At most 9 MiB, in as many words as it takes (Event.more).
+  bytes pixels = 3;
+}
