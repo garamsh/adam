@@ -10,7 +10,9 @@ mod bench;
 #[path = "body/package.rs"]
 mod package;
 
-use adam_core_decide::{Input, InputWhat, NotTaken, Out, Part, Record, State, Taken};
+use adam_core_decide::{
+    Event as Event_, Input, InputWhat, NotTaken, Out, Part, Record, State, Taken,
+};
 use adam_link::word::Word as W;
 use adam_link::{Input as Input_, *};
 use bench::{ARM, Bench, GROW, MIND, act, hello, limb, part, said};
@@ -875,4 +877,31 @@ fn a_part_that_remembers_against_the_spec_does_not_fit() {
     let bye = bye.unwrap();
     assert_eq!(bye.why(), ByeWhy::DoesNotFit);
     assert!(bye.text.contains("remembers"), "{}", bye.text);
+}
+
+#[test]
+fn what_a_call_used_is_handed_on_unread_and_one_that_is_too_large_ends_the_session() {
+    let used = |bytes| {
+        W::Used(Used {
+            what: vec![b'u'; bytes],
+        })
+    };
+    let told = |bench: &Bench| -> Vec<Out> {
+        let events = bench.out.iter();
+        let events = events.filter(|out| matches!(out, Out::Event(Event_::Used { .. })));
+        events.cloned().collect()
+    };
+    let mut bench = begin();
+    bench.say(MIND, used(1_024));
+    let expected = Event_::Used {
+        by: "mind".to_owned(),
+        what: vec![b'u'; 1_024],
+    };
+    assert_eq!(told(&bench), [Out::Event(expected)]);
+    assert_ne!(bench.core.session(MIND), 0);
+
+    bench.out.clear();
+    bench.say(MIND, used(1_025));
+    assert_eq!(told(&bench), []);
+    assert_eq!(bench.core.session(MIND), 0);
 }

@@ -10,8 +10,8 @@ use std::pin::pin;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use adam_sdk::brain::{
-    Activity as Says, Attachment, Brain, Inputted, News as Told_, NotStored, Request as Action,
-    Told, Write,
+    Activity as Says, Attachment, Brain, Inputted, ModelUse, News as Told_, NotStored,
+    Request as Action, Told, Write,
 };
 use adam_sdk::connection::Program;
 use adam_sdk::device::{Device, Kind, KindError, State, Use};
@@ -530,15 +530,25 @@ impl Work {
                     .report(activity, &message, no_work, cause)
                     .await?;
             }
-            // The brain's own log: the counts of each call of the model, and none of its text.
-            Effect::Used { usage } => eprintln!(
-                "model {}: {} input, {} written to the cache, {} read from it and {} output tokens",
-                self.mind.model(),
-                usage.input,
-                usage.cache_write,
-                usage.cache_read,
-                usage.output,
-            ),
+            Effect::Used { usage } => {
+                // The brain's own log: the counts of each call of the model, and none of its text.
+                eprintln!(
+                    "model {}: {} input, {} written to the cache, {} read from it and {} output tokens",
+                    self.mind.model(),
+                    usage.input,
+                    usage.cache_write,
+                    usage.cache_read,
+                    usage.output,
+                );
+                let used = ModelUse {
+                    model: self.mind.model().to_owned(),
+                    input: usage.input,
+                    cache_write: usage.cache_write,
+                    cache_read: usage.cache_read,
+                    output: usage.output,
+                };
+                self.brain.used(used).await?;
+            }
         }
         Ok(None)
     }

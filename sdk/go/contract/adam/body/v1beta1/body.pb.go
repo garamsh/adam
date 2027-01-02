@@ -159,7 +159,7 @@ type GetInfoResponse struct {
 	Version string `protobuf:"bytes,1,opt,name=version,proto3" json:"version,omitempty"`
 	// The contracts it serves, such as `adam.body.v1beta1` and `adam.plugin.v1beta1`.
 	Contracts []string `protobuf:"bytes,2,rep,name=contracts,proto3" json:"contracts,omitempty"`
-	// Names of additions to them. None in the first release.
+	// Names of additions to them. `model_use`: the events say what each call of a model used (ModelUsed).
 	Features []string `protobuf:"bytes,3,rep,name=features,proto3" json:"features,omitempty"`
 	// The kinds built in.
 	Kinds         []*v1beta1.KindVersion `protobuf:"bytes,4,rep,name=kinds,proto3" json:"kinds,omitempty"`
@@ -1908,7 +1908,8 @@ func (x *BrainState) GetCause() v1beta11.Cause {
 	return v1beta11.Cause(0)
 }
 
-// The use of one model call. A body that speaks the Link contract to its parts does not give it yet.
+// The use of one model call. It is there also for a call that failed and had used something, and stays when its
+// conversation is forgotten. A body gives it when GetInfo.features has `model_use`.
 type ModelUsed struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The brain.

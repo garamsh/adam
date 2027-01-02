@@ -238,6 +238,38 @@ pub enum Cause {
     Other,
 }
 
+/// What one call of a model used, in tokens as the provider counted them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModelUse {
+    /// The model's name as the spec lists it.
+    pub model: String,
+    /// Read without the cache.
+    pub input: u64,
+    /// Written to the cache.
+    pub cache_write: u64,
+    /// Read from the cache.
+    pub cache_read: u64,
+    /// Of the answer.
+    pub output: u64,
+}
+
+impl ModelUse {
+    /// With a name for the call that no other one gets.
+    fn named(self) -> Result<core_wire::ModelUse, SessionError> {
+        let mut name = [0; 16];
+        getrandom::fill(&mut name)
+            .map_err(|_| SessionError::Misuse("the system gives no random bytes"))?;
+        Ok(core_wire::ModelUse {
+            model: self.model,
+            input_tokens: self.input,
+            cache_write_tokens: self.cache_write,
+            cache_read_tokens: self.cache_read,
+            output_tokens: self.output,
+            call: format!("{:032x}", u128::from_le_bytes(name)),
+        })
+    }
+}
+
 /// What the core says to a brain.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -506,6 +538,25 @@ impl Brain {
         match &self.0 {
             Carried::Present(brain) => brain.report(activity, message, no_work, cause).await,
             Carried::Words(brain) => brain.report(activity, message, no_work, cause),
+        }
+    }
+
+    /// Says what one call of a model used, once for each call, also for one that brought no answer. It comes before the
+    /// write of the answer. A core that does not take it is not told.
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost.
+    pub async fn used(&self, used: ModelUse) -> Result<(), SessionError> {
+        let used = used.named()?;
+        match &self.0 {
+            Carried::Present(brain) => {
+                let report = wire::ModelUseReport { r#use: Some(used) };
+                brain
+                    .say(plugin_to_core::Message::ModelUseReport(report))
+                    .await
+            }
+            Carried::Words(brain) => brain.used(&used),
         }
     }
 

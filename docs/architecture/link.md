@@ -50,6 +50,7 @@ The rest are additions. A side sends one only when the other named it.
 | pools | large pictures in shared memory on one machine |
 | checks | a part that judges actions |
 | packages | a device whose kind the core does not know |
+| use | a part that says what a call of a model used |
 
 ### An action
 
@@ -95,6 +96,13 @@ The rest are additions. A side sends one only when the other named it.
 - **No end is lost.** The core keeps the end of each action until a `Keep` of its sender settles it, also over its own death, and says it to who asks. What ended while the part was away it asks for when it is back.
 - When the session of such a part ends, its actions stop, but for those of which the thing keeps something (`ActionRule.keeps`) and that take no pieces. Those go on, and the part hears of them again when it is back. What they gave meanwhile is not told again, since the thing keeps it.
 - What is found out late of an action of which nobody could tell is an `Input`: that it runs, and how it ended.
+
+### What a model used
+
+- A part that calls a model says what each call used (`Used`), in the form of the Body contract and under a name that no other call gets. The core does not read it, and the host gets it as the event `ModelUsed`.
+- **A call is counted once.** The host counts by the name, so an event that it reads twice adds nothing.
+- It is said before the answer that the call brought is kept, and the core writes the two in that order. So a use is missing only where the answer was lost with the core and the call is made again. A call that failed or was given up is told as far as the provider had counted it.
+- It holds no text and stays when the conversation is forgotten. While the disk is full it waits, and the other events that wait make room for it first.
 
 ### Forgetting
 

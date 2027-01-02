@@ -10,7 +10,7 @@
 #[expect(dead_code, reason = "the rows kill more than this test does")]
 mod harness;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 
@@ -102,6 +102,8 @@ async fn conversation(is_killed: bool) {
     let seen = body.read_until(|data| matches!(data, Data::Said(_))).await;
     let mut ends = BTreeMap::new();
     let mut said = None;
+    let mut calls = BTreeSet::new();
+    let mut uses = 0_u32;
     for data in seen {
         match data {
             Data::ActionEnded(ended) => {
@@ -110,10 +112,28 @@ async fn conversation(is_killed: bool) {
                 *ends.entry(ended.repeat_key).or_insert(0) += 1;
             }
             Data::Said(found) => said = Some(found),
+            Data::ModelUsed(used) => {
+                assert_eq!(used.brain, "mind");
+                let used = used.r#use.unwrap();
+                assert!(used.input_tokens > 0 && used.output_tokens > 0, "{used:?}");
+                calls.insert(used.call);
+                uses += 1;
+            }
             _ => {}
         }
     }
     let said = said.unwrap();
+    assert_eq!(
+        calls.len(),
+        uses as usize,
+        "each call has a name of its own"
+    );
+    // One for each answer. Of a call that the kill cut off nobody counted.
+    let asked = body.fake.requests();
+    assert!(uses >= 2 && uses <= asked, "{uses} of {asked}");
+    if !is_killed {
+        assert_eq!(uses, asked);
+    }
     // The command, the write, the read and the say, each with one end.
     assert!(
         ends.len() >= 3 && ends.values().all(|ends| *ends == 1),
