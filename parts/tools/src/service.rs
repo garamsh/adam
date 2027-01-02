@@ -1,5 +1,6 @@
 //! The loop of the connection: it keeps the server reached, registers the device when it is first
-//! reached, tells the list, and turns each call into one end.
+//! reached, tells the list, and turns each call into one end. The device stays ready while the
+//! server is away, and a call tries to reach it; it is away once such a try has failed.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -32,7 +33,8 @@ const LIST_WITHIN: Duration = if cfg!(test) {
 /// The least time between two requests for the list that the server's word of a change brings.
 const LIST_GAP: Duration = Duration::from_secs(1);
 const RETRY_FIRST: Duration = Duration::from_secs(1);
-const RETRY_MOST: Duration = Duration::from_secs(60);
+/// How long a call waits for a server that is not reached.
+const ON_CALL: Duration = Duration::from_secs(10);
 
 /// What is known of the server.
 #[derive(Clone, Default)]
@@ -42,6 +44,10 @@ struct Reached {
     server: String,
     /// The last list, which stays while the server is away.
     list: Option<Arc<ToolList>>,
+    /// How often a try to reach the server failed.
+    failed: u64,
+    /// A call asked for the server and it was not reached.
+    away: bool,
 }
 
 /// Keeps the server reached and tells what changes, until nobody listens.
@@ -49,18 +55,38 @@ async fn follow(
     server: Server,
     only_reads: Vec<String>,
     poll: Duration,
+    retry_most: Duration,
+    mut wanted: watch::Receiver<()>,
     told: watch::Sender<Reached>,
 ) {
     let mut delay = RETRY_FIRST;
+    // A call ended the wait before this try.
+    let mut woken = false;
     loop {
-        if let Ok(Some(session)) = timeout(REACH, server.connect()).await
-            && hold(session, &only_reads, poll, &told).await
-        {
+        let listed = match timeout(REACH, server.connect()).await {
+            Ok(Some(session)) => hold(session, &only_reads, poll, &told).await,
+            _ => false,
+        };
+        // The calls that asked up to here are answered by this try.
+        let asked = woken || wanted.has_changed().unwrap_or_default();
+        wanted.mark_unchanged();
+        told.send_if_modified(|reached| {
+            let lost = reached.caller.take().is_some();
+            if listed {
+                return lost;
+            }
+            reached.failed += 1;
+            reached.away |= asked;
+            true
+        });
+        if listed {
             delay = RETRY_FIRST;
         }
-        told.send_if_modified(|reached| reached.caller.take().is_some());
-        sleep(delay).await;
-        delay = (delay * 2).min(RETRY_MOST);
+        woken = tokio::select! {
+            () = sleep(delay) => false,
+            Ok(()) = wanted.changed() => true,
+        };
+        delay = (delay * 2).min(retry_most);
     }
 }
 
@@ -90,6 +116,7 @@ async fn hold(
         told.send_if_modified(|reached| {
             let changed = reached.caller.is_none() || reached.list.as_deref() != Some(&list);
             reached.caller = Some(caller);
+            reached.away = false;
             reached.server.clone_from(&session.name);
             if changed {
                 reached.list = Some(Arc::new(list));
@@ -244,11 +271,36 @@ async fn tell(mut telling: watch::Receiver<Telling>, reporter: Reporter) -> Resu
     Ok(())
 }
 
+/// What is known of the server once it is reached, a try to reach it has failed, the call was
+/// stopped or its time to wait is over. A try that is under way is waited for.
+async fn reach(
+    mut reached: watch::Receiver<Reached>,
+    wanted: &watch::Sender<()>,
+    stop: &mut watch::Receiver<Option<Why>>,
+    within: Duration,
+) -> Reached {
+    let now = reached.borrow_and_update().clone();
+    if now.caller.is_some() {
+        return now;
+    }
+    wanted.send_replace(());
+    tokio::select! {
+        _ = timeout(within, reached.wait_for(|then| {
+            then.caller.is_some() || then.failed != now.failed
+        })) => {}
+        _ = stop.wait_for(Option::is_some) => {}
+    }
+    reached.borrow().clone()
+}
+
 struct Part {
     unit: String,
     settings: Settings,
     reporter: Reporter,
     reached: Reached,
+    /// The newest of what is known, for a call that waits for the server.
+    newest: watch::Receiver<Reached>,
+    wanted: watch::Sender<()>,
     calls: Calls,
     /// The registration was sent, and answered.
     registered: bool,
@@ -265,7 +317,15 @@ pub(crate) async fn serve(
 ) -> Result<(), Error> {
     let (told, mut reached) = watch::channel(Reached::default());
     let mut following = JoinSet::new();
-    following.spawn(follow(server, settings.only_reads.clone(), POLL, told));
+    let (wanted, woken) = watch::channel(());
+    following.spawn(follow(
+        server,
+        settings.only_reads.clone(),
+        POLL,
+        settings.retry_most,
+        woken,
+        told,
+    ));
     let (telling, told_core) = watch::channel(Telling::default());
     let mut teller = JoinSet::new();
     teller.spawn(tell(told_core, connection.reporter()));
@@ -274,6 +334,8 @@ pub(crate) async fn serve(
         settings,
         reporter: connection.reporter(),
         reached: Reached::default(),
+        newest: reached.clone(),
+        wanted,
         calls: Arc::default(),
         registered: false,
         numbered: false,
@@ -332,7 +394,7 @@ impl Part {
     }
 
     async fn update(&mut self, now: Reached, connection: &mut Connection) -> Result<(), Error> {
-        let was = self.reached.caller.is_some();
+        let was = self.reached.away;
         let is = now.caller.is_some();
         self.reached = now;
         if !self.registered {
@@ -340,7 +402,7 @@ impl Part {
                 self.register(connection).await?;
             }
         } else if self.numbered {
-            if was != is {
+            if was != self.reached.away {
                 self.state();
             }
             if is {
@@ -351,7 +413,7 @@ impl Part {
     }
 
     fn state(&self) {
-        let away = self.reached.caller.is_none();
+        let away = self.reached.away;
         self.telling.send_modify(|telling| telling.away = away);
     }
 
@@ -428,7 +490,7 @@ impl Part {
             return;
         };
         let name = sending.clone();
-        let (stop, stopping) = watch::channel(None);
+        let (stop, mut stopping) = watch::channel(None);
         {
             let mut calls = locked(&self.calls);
             // The same sending again: its end comes once.
@@ -442,9 +504,13 @@ impl Part {
             };
             calls.insert(name.clone(), kept);
         }
-        let (reached, calls) = (self.reached.clone(), self.calls.clone());
+        let (newest, wanted) = (self.newest.clone(), self.wanted.clone());
+        let calls = self.calls.clone();
         let within = self.settings.call_timeout;
         self.tasks.spawn(async move {
+            let came = Instant::now();
+            let reached = reach(newest, &wanted, &mut stopping, within.min(ON_CALL)).await;
+            let within = within.saturating_sub(came.elapsed());
             if Instant::now() > before {
                 locked(&calls).remove(&name);
                 let _ = reporter.not_started(&sending, Why::Unspecified, "").await;
@@ -551,6 +617,10 @@ pub(super) mod tests {
         pub(super) restless: bool,
         /// It drops every connection.
         pub(super) gone: AtomicBool,
+        /// It takes connections and never answers.
+        pub(super) mute: AtomicBool,
+        /// How often it was asked to start a session.
+        pub(super) started: AtomicUsize,
         pub(super) running: AtomicUsize,
         /// How often it was told to cancel a call.
         pub(super) cancelled: AtomicUsize,
@@ -575,8 +645,14 @@ pub(super) mod tests {
             .unwrap_or(0);
         let mut body = vec![0; length];
         reader.read_exact(&mut body)?;
+        while fake.mute.load(Ordering::SeqCst) {
+            thread::sleep(Duration::from_millis(20));
+        }
         let request: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
         let mut says_changed = false;
+        if request["method"] == "initialize" {
+            fake.started.fetch_add(1, Ordering::SeqCst);
+        }
         if request["method"] == "notifications/cancelled" {
             fake.cancelled.fetch_add(1, Ordering::SeqCst);
         }
@@ -686,7 +762,20 @@ pub(super) mod tests {
         let server = Server::new(&Settings::read(&given).ok()?).ok()?;
         let (told, mut reached) = watch::channel(Reached::default());
         let mut work = JoinSet::new();
-        work.spawn(follow(server, Vec::new(), poll, told));
+        let (wanted, woken) = watch::channel(());
+        work.spawn(async move {
+            // Nothing asks for the server here, and the way to ask stays open.
+            let _wanted = wanted;
+            follow(
+                server,
+                Vec::new(),
+                poll,
+                Duration::from_secs(60),
+                woken,
+                told,
+            )
+            .await;
+        });
         reached.wait_for(|now| now.caller.is_some()).await.ok()?;
         Some((reached, work))
     }
