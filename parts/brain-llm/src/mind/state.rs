@@ -17,7 +17,7 @@ const BAD_CALL_LIMIT: u32 = 3;
 const CHANGE_LIMIT: u32 = 3;
 const SAME_CALL_WARN: u32 = 4;
 const SAME_CALL_LIMIT: u32 = 8;
-const NOT_RUN_STOPPED: &str = "not run: the task was stopped.";
+pub(super) const NOT_RUN_STOPPED: &str = "not run: the task was stopped.";
 const NOT_RUN_BROKEN: &str = "not run: an earlier call of this answer did not end done.";
 
 /// An action that is written down before it is sent.
@@ -89,6 +89,22 @@ pub enum Record {
         key: String,
         /// What the model is told.
         text: String,
+        /// Its end was uncertain.
+        unsure: bool,
+    },
+    /// An input about an earlier action. It restarts nothing that a stop ended.
+    Late {
+        /// Its number.
+        number: u64,
+        /// When it came, as [`Intent::at`].
+        at: u64,
+        /// What the model is told.
+        text: String,
+    },
+    /// Room is made in what is sent to the model.
+    Shrink {
+        /// The bytes that are to be freed.
+        free: usize,
     },
     /// An input that asks nothing of the model.
     Noted,
@@ -109,6 +125,8 @@ pub enum Record {
     Answer {
         /// How many of the inputs that wait were in the request.
         heard: usize,
+        /// How many of the numbers of [`State::unanswered`] were in it.
+        answers: usize,
         /// The answer.
         #[serde(with = "reply")]
         reply: Reply,
@@ -229,6 +247,8 @@ pub struct Due {
     pub report: bool,
     /// Why the model gives no answer.
     pub cause: Option<Why>,
+    /// The text that is due after this one.
+    pub then: Option<Box<Due>>,
 }
 
 /// What the brain remembers.
@@ -242,6 +262,10 @@ pub struct State {
     pub inbox: Vec<Block>,
     /// The numbers of the inputs that no text answered yet.
     pub unanswered: Vec<u64>,
+    /// How many of those the text that is due answers.
+    pub seen: usize,
+    /// A task ended, so the next one starts with the tools and instructions of its own time.
+    pub renew: bool,
     /// The calls of the newest answer.
     pub calls: Vec<Open>,
     /// The record of that answer.
@@ -318,8 +342,31 @@ impl State {
                 self.unanswered.push(number);
                 self.inbox.push(Block::Text(text));
             }
-            Record::Prefix(prefix) => self.prefix = Some(prefix),
-            Record::Answer { heard, reply, cost } => {
+            Record::Prefix(prefix) => {
+                self.renew = false;
+                if self.prefix.as_ref().is_some_and(|old| *old != prefix) {
+                    self.forget_raw();
+                }
+                self.prefix = Some(prefix);
+            }
+            Record::Late { number, at, text } => {
+                if !self.stopped {
+                    self.began.get_or_insert(at);
+                    self.unanswered.push(number);
+                }
+                self.note(&text);
+            }
+            Record::Shrink { free } => {
+                self.too_long = false;
+                self.shrink(free);
+            }
+            Record::Answer {
+                heard,
+                answers,
+                reply,
+                cost,
+            } => {
+                self.seen = answers;
                 self.asked = 0;
                 self.cost = self.cost.saturating_add(cost);
                 self.answer(number, heard, reply);
@@ -360,7 +407,8 @@ impl State {
                     self.changed.insert(path.clone());
                 }
                 if let Some(key) = unsure {
-                    self.unsure.insert(key, false);
+                    let stopped = self.intent.as_ref().is_some_and(|i| i.stopped);
+                    self.unsure.insert(key, stopped);
                 }
                 if self.intent.as_ref().is_some_and(|i| i.call == Some(call)) {
                     self.intent = None;
@@ -381,9 +429,15 @@ impl State {
                 self.count(number, made);
             }
             Record::Noted => {}
-            Record::Ended { key, text } => {
-                self.running.remove(&key);
-                self.note(&format!("The command with the handle {key} ended: {text}"));
+            Record::Ended { key, text, unsure } => {
+                let command = self.running.remove(&key);
+                self.note(&format!(
+                    "From the command with the handle {key}, which ended, not from a person:\n{text}"
+                ));
+                if unsure {
+                    let stopped = command.is_some_and(|command| command.stopped);
+                    self.unsure.insert(key, stopped);
+                }
             }
             Record::TooLong => self.too_long = true,
             Record::Summary { keep, text, cost } => {
@@ -392,23 +446,24 @@ impl State {
                 self.too_long = false;
                 self.summaries += 1;
                 self.turns.drain(..keep.min(self.turns.len()));
-                // A turn of the model cannot be sent as it came once what was before it changed.
-                for turn in &mut self.turns {
-                    if let Turn::Model { raw, .. } = turn {
-                        *raw = None;
-                    }
-                }
+                self.forget_raw();
                 self.summary = Some(self.with_kept_words(text));
             }
             Record::Said => {
                 self.intent = None;
-                self.say = None;
-                self.unanswered.clear();
+                if let Some(next) = self.say.take().and_then(|due| due.then) {
+                    self.say = Some(*next);
+                    return;
+                }
+                self.unanswered
+                    .drain(..self.seen.min(self.unanswered.len()));
+                self.seen = 0;
                 if !self.wants_model() {
                     self.words.clear();
                     self.began = None;
                     self.steps = 0;
                     self.cost = 0;
+                    self.renew = true;
                 }
             }
             Record::Stop {
@@ -435,14 +490,24 @@ impl State {
                 self.stuck_cause = cause.filter(|_| stuck.is_some());
                 self.stuck = stuck;
                 self.asked = 0;
-                if active && self.say.is_none() {
-                    self.say = Some(Due {
+                if active || self.say.is_some() {
+                    let report = Due {
                         record: number,
                         text: format!("I stopped: {reason}.\nSteps taken: {}.", self.steps),
                         report: true,
                         cause,
-                    });
+                        then: None,
+                    };
+                    let sending = self.intent.as_ref().is_some_and(|i| i.call.is_none());
+                    match &mut self.say {
+                        Some(due) if due.report => {}
+                        // The text may be out already: the report follows it.
+                        Some(due) if sending => due.then = Some(Box::new(report)),
+                        _ => self.say = Some(report),
+                    }
+                    self.seen = self.unanswered.len();
                 }
+                self.renew = true;
                 self.steps = 0;
                 self.cost = 0;
                 self.cut_off = 0;
@@ -495,6 +560,7 @@ impl State {
                             text: reply.text,
                             report: false,
                             cause: None,
+                            then: None,
                         });
                         None
                     }
@@ -556,6 +622,15 @@ impl State {
         *failures += 1;
         if *failures == CHANGE_LIMIT {
             self.note(&format!("Changing {path} failed three times in a row. Read it again, or write the whole file."));
+        }
+    }
+
+    /// A turn of the model cannot be sent as it came once what was before it changed.
+    pub(super) fn forget_raw(&mut self) {
+        for turn in &mut self.turns {
+            if let Turn::Model { raw, .. } = turn {
+                *raw = None;
+            }
         }
     }
 

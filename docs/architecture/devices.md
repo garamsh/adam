@@ -2,7 +2,7 @@
 
 Governs devices, their kinds, the connections that join them and the numbers the core gives them.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. [The Link contract](link.md) replaces the one by which a device is registered here. Built so far is the receiver's check, in `sdk/rust` and `sdk/go`.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. [The Link contract](link.md) replaces the one by which a device is registered here. Built so far is the receiver's check, in `old/sdk` for Rust and in `sdk/go`.
 
 ## Current decisions
 

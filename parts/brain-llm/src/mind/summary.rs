@@ -34,14 +34,119 @@ fn turn_bytes(turn: &Turn) -> usize {
     }
 }
 
+/// What stands where a result was left out.
+const LEFT_OUT: &str = "[left out to make room]";
+/// The bytes that stay of a long text.
+const CLIPPED: usize = 8_000;
+
+/// A text is clipped only where that makes it shorter.
+fn long(text: &str) -> bool {
+    text.len() > CLIPPED + 100
+}
+
+fn clip(text: &mut String) -> usize {
+    if !long(text) {
+        return 0;
+    }
+    let before = text.len();
+    let head = text.floor_char_boundary(CLIPPED / 2);
+    let tail = text.ceil_char_boundary(before - CLIPPED / 2);
+    let gap = format!("\n[{} bytes left out to make room]\n", tail - head);
+    text.replace_range(head..tail, &gap);
+    before - text.len()
+}
+
+fn leave_out(text: &mut String) -> usize {
+    let freed = text.len().saturating_sub(LEFT_OUT.len());
+    if freed > 0 {
+        LEFT_OUT.clone_into(text);
+    }
+    freed
+}
+
+impl State {
+    /// Whether [`State::shrink`] can free anything.
+    pub(super) fn shrinkable(&self) -> bool {
+        let droppable = |text: &str| text.len() > LEFT_OUT.len();
+        let told = |block: &Block| match block {
+            Block::Text(text) => long(text),
+            Block::Result { text, .. } => droppable(text),
+        };
+        self.turns.iter().any(|turn| match turn {
+            Turn::Brain(blocks) => blocks.iter().any(told),
+            Turn::Model { .. } => false,
+        }) || self.inbox.iter().any(told)
+            || self.summary.as_deref().is_some_and(long)
+            || self.calls.iter().any(|open| {
+                open.result
+                    .as_ref()
+                    .is_some_and(|(text, _)| droppable(text))
+            })
+    }
+
+    /// Frees `free` bytes, about: the results of tools go first, the oldest first, and then the
+    /// middle of long texts.
+    pub(super) fn shrink(&mut self, mut free: usize) {
+        self.forget_raw();
+        for turn in &mut self.turns {
+            let Turn::Brain(blocks) = turn else { continue };
+            for block in blocks {
+                if let Block::Result { text, .. } = block
+                    && free > 0
+                {
+                    free = free.saturating_sub(leave_out(text));
+                }
+            }
+        }
+        for open in &mut self.calls {
+            if let Some((text, _)) = &mut open.result
+                && free > 0
+            {
+                free = free.saturating_sub(leave_out(text));
+            }
+        }
+        let turns = self.turns.iter_mut().flat_map(|turn| match turn {
+            Turn::Brain(blocks) => blocks.as_mut_slice(),
+            Turn::Model { .. } => &mut [],
+        });
+        for block in turns.chain(&mut self.inbox) {
+            if let Block::Text(text) = block
+                && free > 0
+            {
+                free = free.saturating_sub(clip(text));
+            }
+        }
+        if free > 0
+            && let Some(summary) = &mut self.summary
+        {
+            clip(summary);
+        }
+        // What a later summary keeps word for word has to fit too.
+        for words in &mut self.words {
+            clip(words);
+        }
+    }
+}
+
+/// The bytes that are to be freed so that the request fits.
+pub(super) fn excess(request: &Request, config: &Config) -> usize {
+    let bytes = size(request);
+    let over = bytes.saturating_sub(usable(config) / 5 * 4 * BYTES_PER_TOKEN);
+    // The model's API may count more than this guess does.
+    if over > 0 { over } else { bytes / 4 }
+}
+
 /// Whether the request is over 80% of what it may fill.
 pub(super) fn due(request: &Request, config: &Config) -> bool {
+    size(request) / BYTES_PER_TOKEN > usable(config) / 5 * 4
+}
+
+fn size(request: &Request) -> usize {
     let tools = request.tools.iter();
     let tools = tools.map(|t| t.name.len() + t.description.len() + t.schema.len());
-    let bytes = request.system.len()
+    request.system.len()
         + tools.sum::<usize>()
-        + request.turns.iter().map(turn_bytes).sum::<usize>();
-    bytes / BYTES_PER_TOKEN > usable(config) / 5 * 4
+        + request.turns.iter().map(turn_bytes).sum::<usize>()
 }
 
 /// The number of the older turns that a summary can stand for, if there is any.

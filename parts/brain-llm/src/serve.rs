@@ -45,6 +45,9 @@ pub enum ServeError {
     /// A setting is not one of the brain.
     #[error("the setting {0} is not one of the brain")]
     Setting(String),
+    /// A limit of cost cannot be held without the prices.
+    #[error("the spec limits the cost but gives the model no price")]
+    NoPrice,
     /// The address of the model's API is not taken.
     #[error(transparent)]
     Address(#[from] AddressError),
@@ -115,6 +118,9 @@ pub async fn serve(
         },
         price,
     };
+    if !config.priced() {
+        return Err(ServeError::NoPrice);
+    }
     let mut uses = Vec::new();
     for kind in [command::KIND, files::KIND, text::KIND] {
         let mut used = Use::new("", Kind::common(kind)?);
@@ -263,10 +269,8 @@ impl Work {
                     } => Said::Runs {
                         key: key.to_string(),
                     },
-                    Inputted::Late { key, .. } => Said::Words {
-                        source: "the body".to_owned(),
-                        trusted: false,
-                        text: format!("An answer came late for the action {key}."),
+                    Inputted::Late { key, .. } => Said::Late {
+                        key: key.to_string(),
                     },
                 };
                 Event::Input {

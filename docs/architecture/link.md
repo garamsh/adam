@@ -2,7 +2,7 @@
 
 Governs what two sides say to each other when one has devices and the other uses them, over any way and at any size.
 
-Built are the messages, in `contract/proto/adam/link/` and `contract/proto/adam/kind/v1beta2/`, and their types, in `contract/link` for Rust without `std` and in `sdk/go/contract` for Go. The words for pools and checks are not among them yet. Nothing speaks the contract yet. What runs today is the contract of [plugins.md](plugins.md), [devices.md](devices.md) and [core.md](core.md). The pull request that builds a part of this moves the sentences about that part.
+Built are the messages, in `contract/proto/adam/link/` and `contract/proto/adam/kind/v1beta2/`, and their types, in `contract/link` for Rust without `std` and in `sdk/go/contract` for Go. The words for pools and checks are not among them yet. The new versions of the common kinds and their packages are in `contract/kinds` (`adam-kinds`), which `cargo deny` keeps the core from depending on. Nothing speaks the contract yet. What runs today is the contract of [plugins.md](plugins.md), [devices.md](devices.md) and [core.md](core.md). The pull request that builds a part of this moves the sentences about that part.
 
 ## Current decisions
 
@@ -92,6 +92,13 @@ The contract asks a way for bytes in order, for knowing who is at the other end,
 - The contract makes no encryption of its own. A chip that cannot hold a certificate stands behind a machine that can.
 - A stop waits at most for the word that is being sent. So a slow way takes small words: 256 bytes are about 23 ms at 115,200 bits a second.
 - A side names the largest word that it takes in its `Hello`, and before that a word to the core is at most 4 KiB and one to a part 256 bytes. What the core says to every part fits in 256 bytes, and a list that does not fit goes in several words.
+
+### How a part is started
+
+Of this section, the message `Start` is defined and the Rust SDK reads it; no program hands one over yet.
+
+- A part that runs as a process of its own inherits four descriptors: **3** the socket of ordinary words, **4** the socket of urgent words (`Stop`, `Stopped`), **5** a file with one `Start` (`adam/start/v1alpha1/start.proto`), **6** a file with the key of a model's API, empty for a part without one. No environment variable says any of it. A part that misses one does not start, and passes none of them on.
+- `Start` carries the part's name, its settings, its endpoints, the names, hosts and placeholders of its secrets, and whether the internet is limited. It has no field for a role: what a brain is told is in its settings, which it reads in its own shape and of which it refuses a name it does not know. The kinds a part may use are the core's alone.
 
 ### Frames
 

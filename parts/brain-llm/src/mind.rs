@@ -48,6 +48,13 @@ pub struct Config {
     pub price: [u64; 4],
 }
 
+impl Config {
+    /// Whether the limit of cost can be held: it needs the prices of input and answer.
+    pub fn priced(&self) -> bool {
+        self.max_cost == 0 || (self.price[0] > 0 && self.price[3] > 0)
+    }
+}
+
 /// The names of the brain's actions.
 pub trait Names {
     /// The key of a call of the answer in a record.
@@ -79,6 +86,11 @@ pub enum Said {
     },
     /// An action that ended uncertain turns out to run.
     Runs {
+        /// Its key.
+        key: String,
+    },
+    /// An answer for an earlier action came late.
+    Late {
         /// Its key.
         key: String,
     },
@@ -258,8 +270,8 @@ struct Pending {
 
 /// The bytes of a command's output that are remembered for the model.
 const OUTPUT_KEPT: usize = 6_000;
-/// How long after a halt refused a text it is sent again.
-const HALTED_WAIT: Duration = Duration::from_secs(1);
+/// How long after a text did not start it is sent again.
+const UNSENT_WAIT: Duration = Duration::from_secs(1);
 
 /// The brain's deciding.
 pub struct Mind<N> {
@@ -290,6 +302,12 @@ pub struct Mind<N> {
     no_work: bool,
     /// The numbers of the inputs that were taken since the start.
     taken: BTreeSet<u64>,
+    /// The stored state cannot be read, so nothing is done and nothing is written over it.
+    unreadable: bool,
+    /// How many blocks and input numbers were in the request that is asked.
+    asked_with: (usize, usize),
+    /// Ends that came while the record that leaves their command running was being written.
+    early: BTreeMap<String, News>,
     /// The turns that the summary which is asked for stands for.
     summarizing: Option<usize>,
     /// A snapshot should be written once no work is half done.
@@ -328,6 +346,9 @@ impl<N: Names> Mind<N> {
             activity: None,
             no_work: false,
             taken: BTreeSet::new(),
+            unreadable: false,
+            asked_with: (0, 0),
+            early: BTreeMap::new(),
             summarizing: None,
             snapshot_due: false,
             snapshot_up_to: None,
@@ -351,18 +372,23 @@ impl<N: Names> Mind<N> {
     pub fn step(&mut self, now: Duration, event: Event) -> Vec<Effect> {
         let mut out = Vec::new();
         self.now = now;
+        if self.unreadable {
+            if matches!(event, Event::CaughtUp) {
+                let why = "what the brain remembers cannot be read";
+                self.report(Activity::Stuck, why, None, &mut out);
+            }
+            return out;
+        }
         match event {
             Event::Started { next_record } => self.next_record = next_record,
-            Event::Snapshot { data } => {
-                if let Ok(state) = serde_json::from_slice(&data) {
-                    self.state = state;
-                }
-            }
-            Event::Record { number, data } => {
-                if let Ok(record) = serde_json::from_slice(&data) {
-                    self.state.apply(number, record);
-                }
-            }
+            Event::Snapshot { data } => match serde_json::from_slice(&data) {
+                Ok(state) => self.state = state,
+                Err(_) => self.unreadable = true,
+            },
+            Event::Record { number, data } => match serde_json::from_slice(&data) {
+                Ok(record) => self.state.apply(number, record),
+                Err(_) => self.unreadable = true,
+            },
             Event::CaughtUp => {
                 self.caught_up = true;
                 self.resumed = self.state.intent.is_some();
@@ -492,19 +518,22 @@ impl<N: Names> Mind<N> {
             }
             Said::Runs { key } => {
                 // After a stop nothing of the task may go on.
-                if self.state.unsure.get(&key) == Some(&true) {
+                if self.state.stopped || self.state.unsure.get(&key) == Some(&true) {
                     out.push(Effect::Cancel(key));
                     Record::Noted
                 } else {
-                    let text = format!("The action {key}, whose end was uncertain, runs.");
-                    Record::Heard {
+                    Record::Late {
                         number,
                         at: millis(self.now),
-                        person: false,
-                        text,
+                        text: format!("The action {key}, whose end was uncertain, runs."),
                     }
                 }
             }
+            Said::Late { key } => Record::Late {
+                number,
+                at: millis(self.now),
+                text: format!("An answer came late for the action {key}."),
+            },
             Said::Stop { reason } => {
                 if std::mem::take(&mut self.asking) {
                     out.push(Effect::GiveUp);
@@ -545,7 +574,16 @@ impl<N: Names> Mind<N> {
         if matches!(pending.record, Record::Said | Record::Summary { .. }) {
             self.snapshot_due = true;
         }
+        let left = match &pending.record {
+            Record::Result { left: true, .. } => self.state.intent.as_ref().map(|i| i.key.clone()),
+            _ => None,
+        };
         self.state.apply(number, pending.record);
+        if let Some(key) = left
+            && let Some(news) = self.early.remove(&key)
+        {
+            self.ended(&key, news);
+        }
         if self.activity == Some(Activity::WaitingForDisk) {
             self.report(Activity::Working, "", None, out);
         }
@@ -583,9 +621,14 @@ impl<N: Names> Mind<N> {
                 if self.activity == Some(Activity::WaitingForModel) {
                     self.report(Activity::Working, "", None, out);
                 }
-                let heard = self.state.inbox.len();
+                let (heard, answers) = self.asked_with;
                 self.marked = false;
-                self.write(Record::Answer { heard, reply, cost });
+                self.write(Record::Answer {
+                    heard,
+                    answers,
+                    reply,
+                    cost,
+                });
                 return;
             }
             Err(failure) => failure,
@@ -611,8 +654,8 @@ impl<N: Names> Mind<N> {
         self.marked = false;
         if summarizing.is_none()
             && failure.kind == FailureKind::TooLong
-            && self.state.summaries == 0
-            && summary::cut(&self.state, &self.config).is_some()
+            && (self.state.summaries == 0 && summary::cut(&self.state, &self.config).is_some()
+                || self.state.shrinkable())
         {
             self.write(Record::TooLong);
             return;
@@ -693,12 +736,14 @@ impl<N: Names> Mind<N> {
             at: 0,
             stopped: command.stopped,
         };
+        let unsure = uncertain(&news);
         let (text, _, _) = tools::result(&intent, news);
         self.output.remove(key);
         self.queue.push_back(Pending {
             record: Record::Ended {
                 key: intent.key.clone(),
                 text,
+                unsure,
             },
             held: Vec::new(),
             settled: vec![intent.key],
@@ -725,12 +770,11 @@ impl<N: Names> Mind<N> {
             )
         };
         if self.queue.iter().any(written) {
-            return;
-        }
-        // A text waits out a halt: it goes out once the body is resumed.
-        if matches!(news, News::NotStarted { halted: true, .. }) && intent.call.is_none() {
-            self.sent = false;
-            self.retry_at = Some(self.now + HALTED_WAIT);
+            let leaving = |p: &Pending| matches!(p.record, Record::Result { left: true, .. });
+            // The command is not yet remembered as running: its end waits until it is.
+            if matches!(news, News::Ended { .. }) && self.queue.iter().any(leaving) {
+                self.early.insert(intent.key, news);
+            }
             return;
         }
         // The core never got it, or the epoch it was sent in is over: it goes out under the same
@@ -749,6 +793,13 @@ impl<N: Names> Mind<N> {
         {
             self.resumed = false;
             out.push(Effect::Send(intent));
+            return;
+        }
+        // A text that did not start waits for the device, or for the body to be resumed.
+        if matches!(news, News::NotStarted { .. }) && intent.call.is_none() && !self.drops(&intent)
+        {
+            (self.sent, self.resumed) = (false, false);
+            self.retry_at = Some(self.now + UNSENT_WAIT);
             return;
         }
         self.deadline = None;
@@ -790,17 +841,11 @@ impl<N: Names> Mind<N> {
             });
             return;
         }
+        self.output.remove(key);
         let record = match intent.call {
             None => Record::Said,
             Some(call) => {
-                let unsure = matches!(
-                    news,
-                    News::Ended {
-                        outcome: Outcome::Unknown,
-                        ..
-                    }
-                )
-                .then(|| intent.key.clone());
+                let unsure = uncertain(&news).then(|| intent.key.clone());
                 let (text, failed, seen) = tools::result(&intent, news);
                 Record::Result {
                     call,
@@ -817,6 +862,12 @@ impl<N: Names> Mind<N> {
             held: Vec::new(),
             settled: vec![intent.key],
         });
+    }
+
+    /// Whether a stop keeps this action from going out. The report of the stop still does.
+    fn drops(&self, intent: &Intent) -> bool {
+        let report = self.state.say.as_ref().is_some_and(|due| due.report);
+        intent.stopped && !(intent.call.is_none() && report)
     }
 
     /// Reports what a call used and gives its cost. Without an answer the cost is written down by
@@ -926,6 +977,25 @@ impl<N: Names> Mind<N> {
                 return;
             }
             if let Some(intent) = &self.state.intent {
+                // Nothing from before a stop goes out after it. An earlier run may have sent it,
+                // which is why that one is only asked about.
+                if !self.sent && !self.resumed && self.drops(intent) {
+                    let record = match intent.call {
+                        None => Record::Said,
+                        Some(call) => Record::Result {
+                            call,
+                            text: state::NOT_RUN_STOPPED.to_owned(),
+                            failed: true,
+                            seen: None,
+                            unsure: None,
+                            // The command that it waits for or stops goes on.
+                            left: matches!(intent.action.as_str(), tools::WAIT | tools::STOP),
+                        },
+                    };
+                    self.sent = true;
+                    self.write(record);
+                    continue;
+                }
                 if !self.sent {
                     self.sent = true;
                     out.push(match intent.action.as_str() {
@@ -997,7 +1067,7 @@ impl<N: Names> Mind<N> {
                         cause: None,
                         stuck: None,
                     });
-                } else if self.state.prefix.is_none() {
+                } else if self.state.prefix.is_none() || self.state.renew {
                     let prefix = tools::prefix(&self.config.instructions, devices);
                     self.write(Record::Prefix(prefix));
                 } else if !self.marked {
@@ -1014,12 +1084,18 @@ impl<N: Names> Mind<N> {
                         let cut = summary::cut(&self.state, &self.config);
                         let Some(keep) = cut.filter(|_| self.state.summaries < 2) else {
                             self.asking = false;
-                            self.stop("the conversation cannot be made small enough");
+                            if self.state.shrinkable() {
+                                let free = summary::excess(&request, &self.config);
+                                self.write(Record::Shrink { free });
+                            } else {
+                                self.stop("the conversation cannot be made small enough");
+                            }
                             continue;
                         };
                         self.summarizing = Some(keep);
                         request = summary::request(&self.state, &self.config, keep);
                     }
+                    self.asked_with = (self.state.inbox.len(), self.state.unanswered.len());
                     out.push(Effect::Ask(Box::new(request)));
                     return;
                 }
@@ -1029,6 +1105,16 @@ impl<N: Names> Mind<N> {
             }
         }
     }
+}
+
+fn uncertain(news: &News) -> bool {
+    matches!(
+        news,
+        News::Ended {
+            outcome: Outcome::Unknown,
+            ..
+        }
+    )
 }
 
 fn millis(time: Duration) -> u64 {
