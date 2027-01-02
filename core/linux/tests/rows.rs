@@ -453,6 +453,38 @@ async fn a_slow_start() {
     body.end().await;
 }
 
+/// A start that is held for longer than a command may wait for one: the command does not run, and
+/// ends as stopped.
+#[tokio::test]
+#[ignore = "takes what the_first_conversation takes, and a launcher with stop-points"]
+async fn a_start_held_past_its_time() {
+    let mut body = Body::start_stopping_at("launcher", "box-name.after").await;
+    let held = body.hold_before_start(FIRST).await;
+    let first = body.part("adam-sandbox");
+    body.kill_part("adam-sandbox");
+    until("the sandbox again", || {
+        body.part("adam-sandbox")
+            .is_some_and(|id| Some(id) != first)
+    })
+    .await;
+    // A command of the brain may start within 10 s of when it was sent.
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    let_go(&held).await;
+    let events = body.read_until(|data| matches!(data, Data::Said(_))).await;
+    let ends: Vec<Outcome> = events
+        .iter()
+        .filter_map(|data| match data {
+            Data::ActionEnded(ended) => ended.end.as_ref().map(|end| end.outcome()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ends, [Outcome::Cancelled], "the command did not end stopped");
+    for name in ["started", "command.txt"] {
+        assert!(!body.work().join(name).exists(), "the command ran");
+    }
+    body.end().await;
+}
+
 /// `full` where `ADAM_STABILITY_FULL` is set, as the stability run sets it, else `short`: the
 /// numbers of docs/architecture/failure.md take too long for every change.
 fn times<T>(short: T, full: T) -> T {
@@ -1067,13 +1099,23 @@ async fn a_hung_tool_server_connection_is_ended_and_started_again() {
     body.end().await;
 }
 
-/// Whether the mean of the last quarter of the samples is at most a fifth above that of the second.
-fn levels_off(samples: &[u64]) -> bool {
+/// What one number stands for the samples of a quarter of the long run.
+fn mean(part: &[u64]) -> u64 {
+    part.iter().sum::<u64>() / part.len() as u64
+}
+
+/// The highest of them, for what rises and is dropped again between two starts of the body: its
+/// mean over a quarter moves with where in that rise the quarter begins.
+fn peak(part: &[u64]) -> u64 {
+    part.iter().copied().max().unwrap_or_default()
+}
+
+/// Whether `of` the last quarter of the samples is at most a fifth above that of the second.
+fn levels_off(samples: &[u64], of: fn(&[u64]) -> u64) -> bool {
     let quarter = samples.len() / 4;
     assert!(quarter > 0, "too few samples: {samples:?}");
-    let mean = |part: &[u64]| part.iter().sum::<u64>() / quarter as u64;
-    let early = mean(&samples[quarter..2 * quarter]);
-    let late = mean(&samples[samples.len() - quarter..]);
+    let early = of(&samples[quarter..2 * quarter]);
+    let late = of(&samples[samples.len() - quarter..]);
     println!("second and last quarter: {early} and {late}");
     late <= early + early / 5
 }
@@ -1142,7 +1184,9 @@ async fn a_long_run() {
     let mut grows = Vec::new();
     for (name, samples) in names.iter().zip(&samples) {
         println!("{name}, {} samples", samples.len());
-        if !levels_off(samples) {
+        // The journal's write-ahead log fills up and is gone when the core stops.
+        let of = if *name == "journal" { peak } else { mean };
+        if !levels_off(samples, of) {
             grows.push(*name);
         }
     }
