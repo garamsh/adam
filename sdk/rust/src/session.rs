@@ -16,13 +16,13 @@ use adam_contract::plugin::v1beta1::{
     halt_to_core, halt_to_plugin, plugin_to_core,
 };
 use adam_contract::pool::v1alpha1::{OpenPool, ReturnSlot};
-use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout};
 
-use crate::channel::{self, ChannelError, Ready, Receiver as Incoming, Sender};
+use crate::channel::{ChannelError, Ready};
 use crate::frame;
+use crate::link::{Link, Rx as Incoming, Tx as Sender};
 use crate::pool::{Lent, Opened, Returns};
 use crate::receive::{Action, Cut, Piece, Receiver};
 
@@ -43,6 +43,9 @@ const QUEUE: usize = 256;
 /// Why a session ended.
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
+    /// The part asked for what cannot be said.
+    #[error("not possible: {0}")]
+    Misuse(&'static str),
     /// A socket or a frame failed.
     #[error(transparent)]
     Channel(#[from] ChannelError),
@@ -325,11 +328,25 @@ impl Session {
         hello: Hello,
         packages: impl IntoIterator<Item = Package>,
     ) -> Result<Self, SessionError> {
-        main.set_nonblocking(true)?;
-        halt.set_nonblocking(true)?;
-        let (mut sender, mut incoming) =
-            channel::channel::<PluginToCore, CoreToPlugin>(UnixStream::from_std(main)?);
-        let (halt_out, halts) = channel::channel(UnixStream::from_std(halt)?);
+        Self::join(Link::unix(main, halt)?, hello, packages).await
+    }
+
+    /// As [`Session::open`], over a [`Link`].
+    ///
+    /// # Errors
+    ///
+    /// When the core does not take the plugin.
+    pub async fn join(
+        link: Link,
+        hello: Hello,
+        packages: impl IntoIterator<Item = Package>,
+    ) -> Result<Self, SessionError> {
+        let Link {
+            out: mut sender,
+            from: mut incoming,
+            halt_out,
+            halt_from: halts,
+        } = link;
         let welcome = timeout(WELCOME_WITHIN, greet(&mut sender, &mut incoming, hello));
         let welcome = welcome.await.map_err(|_| SessionError::CoreLost)??;
         // Written by a task of its own, so that a core that does not read holds up no reading here.
