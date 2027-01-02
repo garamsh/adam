@@ -31,8 +31,9 @@ impl Link {
         Ok(Self(Way::Present(Box::new(link))))
     }
 
-    /// Over the two sockets of a part that is started with a `Start`, in the Link contract. Of the
-    /// two sides of the SDK only [`connection`](crate::connection) speaks it yet.
+    /// Over the two sockets of a part that is started with a `Start`, in the Link contract: for
+    /// [`connection`](crate::connection) and for [`brain`](crate::brain). One part is one of the
+    /// two over one pair of sockets.
     ///
     /// # Errors
     ///

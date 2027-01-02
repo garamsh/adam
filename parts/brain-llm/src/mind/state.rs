@@ -431,7 +431,8 @@ impl State {
                 let Some(open) = self.calls.get_mut(call) else {
                     return;
                 };
-                let readable = tools::readable(&open.call.name, &open.call.input);
+                let readable =
+                    tools::readable(self.prefix.as_ref(), &open.call.name, &open.call.input);
                 let made = format!("{}\n{}\n{text}", open.call.name, open.call.input);
                 open.result = Some((text, failed));
                 if failed {

@@ -3,5 +3,7 @@
 pub mod mind;
 pub mod provider;
 mod serve;
+mod settings;
 
 pub use serve::{ServeError, serve};
+pub use settings::{SettingsError, given};

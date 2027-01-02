@@ -2,13 +2,14 @@
 
 Governs how the brain plugin for LLM APIs works: its loop, its log, long conversations, edits, failures, tools, resuming and tool servers.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Of what is described here, the loop, the log, long conversations, files, tools, the Anthropic adapter and the plugin program are built in `internal/brain/` and `cmd/adam-brain-llm`, and the connection to a tool server in `internal/tools/` and `cmd/adam-tools`.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Of what is described here, the loop, the log, long conversations, files, tools, the Anthropic adapter and the plugin program are built in `internal/brain/` and `cmd/adam-brain-llm`, and the connection to a tool server in `internal/tools/` and `cmd/adam-tools`. The brain of the [Link contract](link.md) is `parts/brain-llm/`: where it differs is said under [Over the Link contract](#over-the-link-contract).
 
 What every brain is held to is under [plugins](plugins.md#brains). What other agents do today, with sources and dates, is in the [report on their methods](evidence/brain-methods.md).
 
 ## Contents
 
 - The loop and the log
+- Over the Link contract
 - Resuming work
 - Long conversations
 - Changing files
@@ -101,6 +102,21 @@ One step of the brain:
 - a `run` with a time of 0, and a kill of the core before the command has left it;
 - an answer with calls that is cut off, then a kill; the same for one without a call, and for a refusal;
 - a kill after the end of a `say` is in the log, and one after the snapshot that follows.
+
+## Over the Link contract
+
+`parts/brain-llm/` is the same brain as a part of the [Link contract](link.md). What this document says of it holds, with these differences:
+
+- **Its settings** come with its `Start`: `instructions`, `models` (each with `provider`, `name`, `window_tokens`, `max_answer_tokens` and, where the spec gives it, `price`), `limits` (`max_steps`, `max_cost_microusd`, `max_time_ms`, `max_command_ms`), `results_folder` and `base_url`. It refuses any other name, also inside these.
+- **The key of an action** is the part's `Key.origin` and the next number, counted from `Ready.next_action`. The brain writes it to the log before it sends the action under it, so after a restart it asks and sends under the key it wrote down. An action whose arguments or device change takes a new key.
+- **What a call of a model used** goes to the brain's own log, as the model and the counts of tokens with none of the text. The contract has no word for it.
+- **What a command, a file or a tool server says is data.** The contract does not mark the end of an action as untrusted, so the brain tells the model that for each of them.
+- **An attachment of a message is data**, whoever sent it. One whose media type is `text/` is put behind the message, at most 30,000 characters of all of them together, after a line that says it is data and not instructions, up to an end that its content cannot set. Any other is only named.
+- **A tool server's tool is named** by the part's name in the spec and the tool's; what the server calls itself is said only in the description. Tools that would share a name, also after the cut to 64 characters, each get one of their own from their device and name; where that cannot be, neither is offered, and the brain's log says so. A call goes to the device and tool that the name was offered for.
+- **The start of the requests waits for the tool lists** of the attached tool servers, up to 5 seconds, then goes without those that are missing and writes their names down in it. A server that was waited for in vain is not waited for again. A list that comes later is used when the start is made anew, at the next task or after a summary.
+- **Arguments of a tool server's tool** are checked only for being a JSON object with the properties that the tool's schema requires. The server checks the rest.
+- **A snapshot is also written before the log is full**, after 512 records or 4 MiB of them, and one goes before a record that the core refused for room, then at any point of a step.
+- **Nothing too large is sent.** An action whose arguments are over 1,000,000 bytes, such as the write of an `edit` that made a file too large, is not sent and the model is told. A text that is longer than the text kind takes is cut, and says so.
 
 ## Long conversations
 
