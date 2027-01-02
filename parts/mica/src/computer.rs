@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use sha2::{Digest as _, Sha256};
 
 use crate::api::{ApiError, Endpoint, Exec, Finished, NodeApi};
-use crate::command::Known;
+use crate::command::{self, Known};
 use crate::guest::{self, clip};
 use crate::stop::{self, Write};
 
@@ -115,6 +115,37 @@ impl Computer {
         &self.mark
     }
 
+    /// The core's mark of what this computer remembers, where one is written down.
+    pub async fn core_mark(&self) -> Result<Option<Vec<u8>>, command::Error> {
+        let said = self.core_mark_script("").await?;
+        Ok(unhex(&said))
+    }
+
+    /// Writes the core's mark down beside what it is the mark of.
+    pub async fn keep_core_mark(&self, mark: &[u8]) -> Result<(), command::Error> {
+        let written: String = mark.iter().map(|b| format!("{b:02x}")).collect();
+        let said = self.core_mark_script(&written).await?;
+        if said != written {
+            return Err(ApiError::Broken("the core's mark was not written down".into()).into());
+        }
+        Ok(())
+    }
+
+    async fn core_mark_script(&self, mark: &str) -> Result<String, command::Error> {
+        let script = concat!(
+            include_str!("scripts/files.sh"),
+            include_str!("scripts/mark.sh"),
+            include_str!("scripts/core-mark.sh")
+        );
+        let said = self
+            .script(script, &[&self.state, self.mark(), mark])
+            .await?;
+        match said.trim() {
+            "changed" => Err(command::Error::Changed),
+            said => Ok(said.to_owned()),
+        }
+    }
+
     /// The user commands run as: its name, or its number when it has none.
     pub fn user(&self) -> &str {
         &self.user
@@ -135,6 +166,18 @@ impl Computer {
     pub(crate) fn within(&self) -> Option<&str> {
         self.within.as_deref()
     }
+}
+
+/// The bytes of a mark as it is written down, or nothing of what is none.
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    let pairs = text.as_bytes().chunks(2);
+    let bytes: Option<Vec<u8>> = pairs
+        .map(|pair| {
+            let pair = std::str::from_utf8(pair).ok().filter(|p| p.len() == 2)?;
+            u8::from_str_radix(pair, 16).ok()
+        })
+        .collect();
+    bytes.filter(|bytes| !bytes.is_empty())
 }
 
 fn exec_of(script: &str, arguments: &[&str]) -> Exec {

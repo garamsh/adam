@@ -7,9 +7,9 @@ mod real_computer;
 use std::error::Error;
 use std::time::Duration;
 
-use adam_contract::command::v1beta1::start_end::How;
-use adam_contract::command::v1beta1::{Signal, Start, StartFailureReason};
-use adam_mica::command::{Cancelled, Event, Follow, Open, Outcome, Sending, Stop};
+use adam_mica_link::command::{Cancelled, Event, Follow, Open, Outcome, Sending, Stop};
+use adam_sdk::kinds::messages::command::start_end::How;
+use adam_sdk::kinds::messages::command::{Signal, Start, StartFailureReason};
 
 type Test = Result<(), Box<dyn Error>>;
 
@@ -93,15 +93,16 @@ async fn the_command_actions_hold_on_a_real_computer() -> Test {
     assert_eq!(&end.head[..], b"a b\nc\nerr\nlate\n");
 
     computer
-        .start(first("k-2"), &script("sleep 30 & echo up; wait"))
+        .start(first("7-2"), &script("sleep 30 & echo up; wait"))
         .await?;
-    let mut follow = computer.follow(first("k-2"), 0).await?;
+    let mut follow = computer.follow(first("7-2"), 0).await?;
     printed(&mut follow, "up").await?;
     let signal = Signal {
-        start_key: "k-2".into(),
+        origin: 7,
+        number: 2,
         signal: "INT".into(),
     };
-    assert_eq!(computer.signal(&signal).await?, Ok(()));
+    assert_eq!(computer.signal(first("s-1"), &signal).await?, Ok(()));
     // The shell's background child ignores INT; the shell itself does not.
     let (_, outcome) = ended(&mut follow).await?;
     assert_eq!(how(&outcome)?, (How::Signal(2), None));

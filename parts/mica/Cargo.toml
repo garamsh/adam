@@ -1,5 +1,5 @@
 [package]
-name = "adam-mica"
+name = "adam-mica-link"
 version = "0.0.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -16,8 +16,7 @@ stop-points = ["dep:nix"]
 workspace = true
 
 [dependencies]
-adam-contract = { version = "0.0.0", path = "../../contract/rust" }
-adam-sdk = { package = "adam-sdk-old", version = "0.0.0", path = "../../old/sdk" }
+adam-sdk = { version = "0.0.0", path = "../../sdk/rust" }
 base64 = "0.23.1"
 bytes = "1.12.2"
 http-body-util = "0.1.5"
@@ -34,7 +33,8 @@ thiserror = "2.0.24"
 tokio = { version = "1.55.0", features = ["rt", "time", "macros", "sync", "net"] }
 
 [dev-dependencies]
-adam-mica = { path = ".", features = ["stop-points"] }
+adam-mica-link = { path = ".", features = ["stop-points"] }
+adam-link = { version = "0.0.0", path = "../../contract/link" }
 diffy = { version = "0.5.2", features = ["std"] }
 http-body-util = "0.1.5"
 hyper = { version = "1.13.1", features = ["server", "http1"] }

@@ -4,12 +4,13 @@
 //! `exec` starts a supervisor on the computer, and the supervisor keeps what becomes of the command
 //! in a folder of its own, under the state folder.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use adam_contract::command::v1beta1 as kind;
-use adam_contract::command::v1beta1::{SignalFailureReason, StartFailureReason};
+use adam_sdk::key::Key;
+use adam_sdk::kinds::messages::command as kind;
+use adam_sdk::kinds::messages::command::{SignalFailureReason, StartFailureReason};
 use bytes::Bytes;
 
 use crate::api::{ApiError, Exec, ExecEvent, ExecStream};
@@ -466,8 +467,8 @@ impl Computer {
                 how: Some(how),
                 output_path: format!("{folder}/out"),
                 output_bytes: bytes,
-                head: ends.stdout.into(),
-                tail: ends.stderr.into(),
+                head: ends.stdout,
+                tail: ends.stderr,
                 dropped_bytes: dropped,
             },
             stopped,
@@ -559,9 +560,13 @@ impl Computer {
     /// The action `signal`. The inner result is the action's end.
     pub async fn signal(
         &self,
+        sending: Sending<'_>,
         signal: &kind::Signal,
     ) -> Result<Result<(), SignalFailureReason>, Error> {
-        if !is_key(&signal.start_key) {
+        let own = self.command(sending)?;
+        // The name of the `start` that it is for.
+        let start = Key::numbered(signal.origin, signal.number).to_string();
+        if !is_key(&start) {
             return Ok(Err(SignalFailureReason::NotRunning));
         }
         if !SIGNALS.contains(&signal.signal.as_str()) {
@@ -576,13 +581,15 @@ impl Computer {
         let arguments = [
             self.state.as_str(),
             self.mark(),
-            &signal.start_key,
+            &start,
             &signal.signal,
+            &own,
         ];
         let said = self.script(script, &arguments).await?;
         match said.trim() {
             "changed" => Err(Error::Changed),
             "sent" => Ok(Ok(())),
+            "taken" => Err(ApiError::Broken("this signal may have been sent before".into()).into()),
             "not-running" => Ok(Err(SignalFailureReason::NotRunning)),
             _ => Err(ApiError::Broken(format!("a signal said {:?}", guest::clip(&said))).into()),
         }
@@ -672,7 +679,7 @@ fn key_of(name: &str) -> &str {
 }
 
 /// The environment as `name=value` arguments of `env`.
-fn variables(environment: &HashMap<String, String>) -> Result<Vec<String>, Error> {
+fn variables(environment: &BTreeMap<String, String>) -> Result<Vec<String>, Error> {
     if environment.len() > MAX_VARIABLES {
         return Err(Error::Invalid("the environment has too many names"));
     }

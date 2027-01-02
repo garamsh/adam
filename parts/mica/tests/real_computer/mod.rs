@@ -3,8 +3,8 @@
 use std::env;
 use std::error::Error;
 
-use adam_mica::api::{Endpoint, Exec, NodeApi};
-use adam_mica::{Computer, Settings};
+use adam_mica_link::api::{Endpoint, Exec, NodeApi};
+use adam_mica_link::{Computer, Settings};
 
 fn needed(name: &str) -> Result<String, String> {
     env::var(name).map_err(|_| format!("the live tests need {name}"))
