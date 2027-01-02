@@ -410,3 +410,48 @@ async fn run_two(core: &mut Socket) -> Result<(), Failed> {
 async fn each_call_goes_out_under_its_own_number() -> Result<(), Failed> {
     against(run_two).await
 }
+
+#[tokio::test]
+async fn a_brain_that_lacks_what_it_needs_does_not_start() -> Result<(), Failed> {
+    let model = |provider: &str| {
+        let model = [
+            ("provider", Value::Text(provider.to_owned())),
+            ("name", Value::Text("m".to_owned())),
+            ("window_tokens", Value::Number(100_000.0)),
+            ("max_answer_tokens", Value::Number(1_000.0)),
+        ];
+        let model = model.map(|(name, value)| (name.to_owned(), value));
+        Value::List(vec![Value::Map(model.into_iter().collect())])
+    };
+    let gateway = Some("/nowhere/gateway");
+    for (settings, gateway, expected) in [
+        (vec![], gateway, "no model"),
+        (vec![("models", model("other"))], gateway, "no model"),
+        (vec![("models", model("anthropic"))], None, "no gateway"),
+    ] {
+        let part = Part {
+            name: "mind".to_owned(),
+            settings: settings
+                .into_iter()
+                .map(|(name, value)| (name.to_owned(), value))
+                .collect(),
+            endpoints: gateway
+                .map(|path| ("gateway".to_owned(), path.to_owned()))
+                .into_iter()
+                .collect(),
+            ..Part::default()
+        };
+        let (main, _sure) = socket()?;
+        let (halt, _urgent) = socket()?;
+        let program = Program {
+            name: "brain".to_owned(),
+            version: "0".to_owned(),
+        };
+        let link = Link::words(main, halt)?;
+        let given = given(part)?;
+        let ended = timeout(Duration::from_secs(30), serve(link, program, &given, "key")).await?;
+        let refused = ended.err().ok_or("the brain started")?.to_string();
+        assert!(refused.contains(expected), "{refused}");
+    }
+    Ok(())
+}
