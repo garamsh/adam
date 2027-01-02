@@ -2,10 +2,7 @@ module github.com/garamsh/adam/packaging/tools/release
 
 go 1.27.5
 
-tool (
-	github.com/google/go-licenses/v2
-	github.com/goreleaser/nfpm/v2/cmd/nfpm
-)
+tool github.com/goreleaser/nfpm/v2/cmd/nfpm
 
 require (
 	charm.land/lipgloss/v2 v2.0.4 // indirect
@@ -42,7 +39,6 @@ require (
 	github.com/go-logr/logr v1.2.0 // indirect
 	github.com/gobwas/glob v0.2.3 // indirect
 	github.com/golang/groupcache v0.0.0-20241129210726-2c02b8208cf8 // indirect
-	github.com/google/go-licenses/v2 v2.0.1 // indirect
 	github.com/google/licenseclassifier/v2 v2.0.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/goreleaser/chglog v0.7.6 // indirect

@@ -232,7 +232,6 @@ HOST_TARGET = --target $(HOST)
 STATIC = RUSTFLAGS="-C target-feature=+crt-static"
 
 test-cluster:
-	go test -tags cluster -count=1 -v -run '^TestCluster_' ./internal/wrapper
 	$(STATIC) cargo build --locked $(HOST_TARGET) -p adam-launcher -p adam-pod --bins
 	ADAM_TEST_PROGRAMS="$(CURDIR)/target/$(HOST)/debug" $(STATIC) cargo test --locked $(HOST_TARGET) -p adam-pod --test cluster
 
@@ -307,12 +306,11 @@ audit:
 
 # The tag that the packages are for.
 VERSION ?= v0.0.0-dev.0
-# nfpm and go-licenses, pinned in packaging/tools/release/go.mod. Moved by Dependabot.
+# nfpm, pinned in packaging/tools/release/go.mod. Moved by Dependabot.
 RELEASE_TOOL = go tool -modfile=packaging/tools/release/go.mod
 PACKAGES = target/package
 STAGE = $(PACKAGES)/stage
 CONFORMANCE = $(PACKAGES)/conformance
-PACKED = $(wildcard ./cmd/*)
 
 # The packages and archives for this machine's processor. The tools for the notices fail for a library
 # whose licence they do not find or that packaging/about.toml does not name. Needs cargo-about and, for
@@ -321,18 +319,20 @@ package: export SOURCE_DATE_EPOCH = $(shell git log -1 --format=%ct)
 package: fetch-sluice
 	rm -rf $(PACKAGES)
 	mkdir -p $(STAGE)/bin $(STAGE)/libexec/adam $(STAGE)/share/doc/adam $(CONFORMANCE)
-	CGO_ENABLED=0 go build -trimpath -ldflags '-X main.version=$(VERSION)' -o $(STAGE)/libexec/adam/ $(PACKED)
+	# Each alone, so that no other package turns a feature on in it that its notices do not know of.
+	$(call program,run/cli,adam-cli,adam,adam)
 	mv $(STAGE)/libexec/adam/adam $(STAGE)/bin/adam
-	cargo build --release --locked -p adam-core -p adam-conformance
-	# Alone, so that no other package turns a feature on in it that its notices do not know of.
-	cargo build --release --locked -p adam-mica
-	cp target/release/adam-core target/release/adam-mica target/sluice/sluice $(STAGE)/libexec/adam/
+	$(call program,core/linux,adam-core-linux,adam-core-linux,adam-core)
+	$(call program,run/launcher,adam-launcher,adam-launcher,adam-launcher)
+	$(call program,run/pod,adam-pod,adam-wrapper,adam-wrapper)
+	$(call program,parts/brain-llm,adam-brain-llm,adam-brain-llm,adam-brain-llm)
+	$(call program,parts/mica,adam-mica,adam-mica,adam-mica)
+	$(call program,parts/tools,adam-tools,adam-tools,adam-tools)
+	$(call program,parts/sandbox,adam-sandbox,adam-sandbox,adam-sandbox)
+	$(call program,parts/host,adam-host,adam-host,adam-host)
+	cp target/sluice/sluice $(STAGE)/libexec/adam/
+	cargo build --release --locked -p adam-conformance
 	cp target/release/adam-conformance $(CONFORMANCE)/
-	$(RELEASE_TOOL) go-licenses save $(PACKED) --ignore github.com/garamsh --save_path $(STAGE)/share/doc/adam/go 2>$(PACKAGES)/go-licenses.log \
-		|| { cat $(PACKAGES)/go-licenses.log >&2; exit 1; }
-	cp "$$(ls "$$(go env GOROOT)/LICENSE" /usr/share/licenses/go/LICENSE 2>/dev/null | head -n 1)" $(STAGE)/share/doc/adam/go/LICENSE
-	$(call notices,old/core,$(STAGE)/share/doc/adam,crates-adam-core.txt)
-	$(call notices,parts/mica,$(STAGE)/share/doc/adam,crates-adam-mica.txt)
 	$(call notices,tests/conformance,$(CONFORMANCE),crates.txt)
 	mkdir $(STAGE)/share/doc/adam/sluice
 	tar --extract --gzip --file "target/sluice/sluice-$$(go list -m -f '{{.Version}}' github.com/garamsh/sluice/egressapi)-linux-$$(go env GOARCH).tar.gz" --strip-components 1 \
@@ -346,6 +346,14 @@ package: fetch-sluice
 	$(call archive,adam,$(STAGE))
 	$(call archive,adam-conformance,$(CONFORMANCE))
 	cd $(PACKAGES)/out && sha256sum -- * && test "$$(ls | wc -l)" -eq 5
+
+# $(call program,<crate's folder>,<package>,<binary>,<name in the package>): the program, with its notices.
+define program
+	ADAM_VERSION="$(VERSION)" cargo build --release --locked -p $(2) --bin $(3)
+	cp target/release/$(3) $(STAGE)/libexec/adam/$(4)
+	$(call notices,$(1),$(STAGE)/share/doc/adam,crates-$(4).txt)
+
+endef
 
 # $(call notices,<crate's folder>,<folder>,<name of the crates' file>)
 define notices
@@ -374,7 +382,7 @@ package-check:
 
 # What a body in a cluster starts (packaging/deploy/pod.yaml, and the programs that a spec names): the packages and
 # the image have to hold each.
-BODY = adam-core adam-launcher adam-wrapper adam-brain-llm adam-mica adam-tools
+BODY = adam-core adam-launcher adam-wrapper adam-brain-llm adam-mica adam-tools adam-sandbox adam-host
 
 # Each program answers when it is started wrongly. One that lacks a library, or needs a later C library, does not.
 STARTS = adam help >/dev/null; test "$$(adam version)" = "adam $(VERSION)"; \
@@ -384,7 +392,7 @@ STARTS = adam help >/dev/null; test "$$(adam version)" = "adam $(VERSION)"; \
 		case "$$code $$said" in 0* | 12[4-7]* | *GLIBC_*) echo "$$program: $$code $$said" >&2; exit 1 ;; esac; \
 		echo "$$program starts"; done; \
 	command -v bwrap systemd-run busctl >/dev/null; \
-	test -s /usr/share/doc/adam/crates-adam-core.txt; test -s /usr/share/doc/adam/crates-adam-mica.txt; test -s /usr/share/doc/adam/sluice/NOTICE; \
+	for name in adam $(BODY); do test -s /usr/share/doc/adam/crates-$$name.txt; done; test -s /usr/share/doc/adam/sluice/NOTICE; \
 	if [ -e /usr/share/adam/apparmor ]; then test -s /usr/share/doc/adam/apparmor/NOTICE; test -s /usr/share/doc/adam/apparmor/GPL-2.0.txt; fi
 
 # $(call install,<image>,<command that installs>,<command that removes>)
@@ -402,7 +410,7 @@ package-apparmor:
 	$(OWN) --unshare-user --unshare-net --cap-add ALL --ro-bind / / cat /proc/self/attr/current | grep adam-box
 	@if $(OWN) --unshare-user --unshare-net --cap-add ALL --ro-bind / / ip link add other type dummy; then \
 		echo "$@: what runs in a box has rights over its network" >&2; exit 1; fi
-	ADAM_BWRAP=$(OWN) go test -count=1 ./internal/launcher/box
+	ADAM_BWRAP=$(OWN) cargo test --locked -p adam-box --test box
 	sudo apt-get remove --yes adam
 	@for left in $(OWN) /etc/apparmor.d/adam-bwrap; do test ! -e $$left || { echo "$$left is left" >&2; exit 1; }; done; \
 	if sudo grep adam /sys/kernel/security/apparmor/profiles; then echo "$@: a profile is still loaded" >&2; exit 1; fi
