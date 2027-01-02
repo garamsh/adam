@@ -45,6 +45,8 @@ struct World {
     sleeping: Vec<String>,
     /// The contents that were written.
     written: Vec<Vec<u8>>,
+    /// How often a text is refused for a halt.
+    halted: u32,
     /// What happened, in order.
     order: Vec<&'static str>,
 }
@@ -75,6 +77,7 @@ impl World {
             reports: Vec::new(),
             said: Vec::new(),
             order: Vec::new(),
+            halted: 0,
             written: Vec::new(),
             sleeping: Vec::new(),
             snapshot: None,
@@ -176,6 +179,20 @@ impl World {
                     }
                     Effect::Send(intent) => {
                         assert!(!self.done.contains_key(&intent.key), "sent twice");
+                        if intent.action == text::SAY && self.halted > 0 {
+                            self.halted -= 1;
+                            let news = News::NotStarted {
+                                unexplained: false,
+                                again: false,
+                                halted: true,
+                                text: "the body is halted".to_owned(),
+                            };
+                            events.push_back(Event::Acted {
+                                key: intent.key,
+                                news,
+                            });
+                            continue;
+                        }
                         // A command that sleeps does not end by itself.
                         if intent.action == command::START
                             && command::Start::decode(&intent.args).unwrap().script == "sleep"
@@ -235,6 +252,7 @@ impl World {
                         let news = self.done.get(&key).cloned().unwrap_or(News::NotStarted {
                             unexplained: true,
                             again: false,
+                            halted: false,
                             text: String::new(),
                         });
                         events.push_back(Event::Acted { key, news });
@@ -598,4 +616,12 @@ fn an_edit_replaces_a_piece_that_is_there_once_and_survives_a_kill() {
             }
         }
     }
+}
+
+#[test]
+fn a_text_that_a_halt_refused_goes_out_after_it() {
+    let mut world = World::new(works).hears(1, "go");
+    world.halted = 3;
+    world.run(None).unwrap();
+    assert_eq!(world.said, ["I ran it."]);
 }

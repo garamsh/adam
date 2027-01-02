@@ -100,6 +100,8 @@ pub enum News {
         text: String,
         /// It was sent in an epoch that is over, so it is sent again.
         again: bool,
+        /// The body is halted, so nothing starts until it is resumed.
+        halted: bool,
     },
     /// It printed.
     Output {
@@ -256,6 +258,8 @@ struct Pending {
 
 /// The bytes of a command's output that are remembered for the model.
 const OUTPUT_KEPT: usize = 6_000;
+/// How long after a halt refused a text it is sent again.
+const HALTED_WAIT: Duration = Duration::from_secs(1);
 
 /// The brain's deciding.
 pub struct Mind<N> {
@@ -721,6 +725,12 @@ impl<N: Names> Mind<N> {
             )
         };
         if self.queue.iter().any(written) {
+            return;
+        }
+        // A text waits out a halt: it goes out once the body is resumed.
+        if matches!(news, News::NotStarted { halted: true, .. }) && intent.call.is_none() {
+            self.sent = false;
+            self.retry_at = Some(self.now + HALTED_WAIT);
             return;
         }
         // The core never got it, or the epoch it was sent in is over: it goes out under the same

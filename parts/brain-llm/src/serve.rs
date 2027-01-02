@@ -235,13 +235,22 @@ impl Work {
                     Inputted::Said {
                         source,
                         trusted,
-                        text,
-                        ..
-                    } => Said::Words {
-                        source,
-                        trusted,
-                        text,
-                    },
+                        mut text,
+                        attachments,
+                    } => {
+                        // The brain does not read them yet, and the model is told so.
+                        for attachment in attachments {
+                            text.push_str(&format!(
+                                "\n[an attachment that cannot be read here: {} ({})]",
+                                attachment.name, attachment.media_type
+                            ));
+                        }
+                        Said::Words {
+                            source,
+                            trusted,
+                            text,
+                        }
+                    }
                     Inputted::Cancel { reason } => Said::Stop {
                         reason: format!("the task was cancelled: {reason}"),
                     },
@@ -270,6 +279,7 @@ impl Work {
                     Told_::NotStarted { why, text } => News::NotStarted {
                         unexplained: why == Why::Unspecified,
                         again: why == Why::OldEpoch,
+                        halted: why == Why::Halted,
                         text,
                     },
                     Told_::Output { data, .. } => match command::read_output(&data) {
@@ -349,6 +359,7 @@ impl Work {
                         news: News::NotStarted {
                             unexplained: false,
                             again: false,
+                            halted: false,
                             text: "the device is gone".to_owned(),
                         },
                     }));
