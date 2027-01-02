@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use adam_cli::{App, Failure, Timing};
 use adam_contract::body::v1beta1::body_service_server::{BodyService, BodyServiceServer};
 use adam_contract::body::v1beta1::*;
-use rustix::process::{Pid, Signal, kill_process};
+use rustix::process::{Pid, Resource, Signal, getrlimit, kill_process, setrlimit};
 use tokio_stream::Stream;
 use tokio_stream::wrappers::UnixListenerStream;
 use tonic::{Request, Response, Status, Streaming};
@@ -35,7 +35,12 @@ fn main() -> ExitCode {
 }
 
 fn tests(arguments: &[String]) -> ExitCode {
-    let all: [(&str, fn()); 8] = [
+    let all: [(&str, fn()); 15] = [
+        // First: a run of this program forbids dumps to all that come after it.
+        (
+            "neither_program_can_leave_a_core_dump",
+            neither_program_can_leave_a_core_dump,
+        ),
         (
             "a_body_runs_until_it_is_stopped",
             a_body_runs_until_it_is_stopped,
@@ -64,6 +69,30 @@ fn tests(arguments: &[String]) -> ExitCode {
         (
             "the_programs_end_with_a_killed_command_line",
             the_programs_end_with_a_killed_command_line,
+        ),
+        (
+            "the_version_is_that_of_the_release",
+            the_version_is_that_of_the_release,
+        ),
+        (
+            "the_launcher_is_told_of_the_bubblewrap_that_came_or_is_named",
+            the_launcher_is_told_of_the_bubblewrap_that_came_or_is_named,
+        ),
+        (
+            "a_bubblewrap_that_is_named_and_not_there_is_said_at_once",
+            a_bubblewrap_that_is_named_and_not_there_is_said_at_once,
+        ),
+        (
+            "a_program_named_without_a_folder_is_the_one_here",
+            a_program_named_without_a_folder_is_the_one_here,
+        ),
+        (
+            "how_long_to_keep_is_said_to_the_launcher_alone",
+            how_long_to_keep_is_said_to_the_launcher_alone,
+        ),
+        (
+            "a_bubblewrap_that_is_not_that_of_the_system_is_warned_of",
+            a_bubblewrap_that_is_not_that_of_the_system_is_warned_of,
         ),
     ];
     let wanted = arguments.iter().find(|argument| !argument.starts_with('-'));
@@ -95,6 +124,15 @@ fn after(arguments: &[String], flag: &str) -> Option<String> {
     arguments.get(at + 1).cloned()
 }
 
+/// Keeps how large a core dump of this program may be.
+fn note_core_dumps(folder: &Path, program: &str) {
+    let limits = fs::read_to_string("/proc/self/limits").unwrap();
+    let core = limits
+        .lines()
+        .find(|line| line.starts_with("Max core file size"));
+    fs::write(folder.join(format!("{program}.dumps")), core.unwrap()).unwrap();
+}
+
 /// Ends this program when the other end of the pipe closes.
 fn end_with_the_parent(arguments: &[String]) {
     let descriptor = after(arguments, "--parent-fd").expect("--parent-fd");
@@ -117,6 +155,7 @@ fn launcher(arguments: &[String]) -> ExitCode {
         given = format!("{given}\t{name}:{value}");
     }
     let words = started(&folder, "launcher", &given);
+    note_core_dumps(&folder, "launcher");
     end_with_the_parent(arguments);
     if words.contains("late") {
         std::thread::sleep(Duration::from_millis(300));
@@ -134,12 +173,20 @@ fn launcher(arguments: &[String]) -> ExitCode {
 }
 
 fn core(arguments: &[String]) -> ExitCode {
-    let folder = PathBuf::from(&arguments[0]);
+    // As the core, which ends at an argument that it does not know.
+    for pair in arguments.chunks(2) {
+        assert!(
+            ["--dir", "--parent-fd"].contains(&pair[0].as_str()),
+            "{pair:?}"
+        );
+    }
+    let folder = PathBuf::from(after(arguments, "--dir").expect("--dir"));
     let mut given = arguments.join(" ");
     if !folder.join("launcher.sock").exists() {
         given.push_str("\tno launcher");
     }
     let words = started(&folder, "core", &given);
+    note_core_dumps(&folder, "core");
     if words.contains("broken") {
         eprintln!("the machine is looked at\nthe machine lacks something");
         return ExitCode::FAILURE;
@@ -356,9 +403,13 @@ impl Machine {
 
     /// Runs the body until `seen`, then stops it.
     fn run_until(&self, seen: impl Fn() -> bool) {
+        self.run_with(&self.arguments(), seen);
+    }
+
+    fn run_with(&self, arguments: &[String], seen: impl Fn() -> bool) {
         block_on(async {
-            let (mut app, arguments) = (self.app(), self.arguments());
-            let running = app.run(&arguments);
+            let mut app = self.app();
+            let running = app.run(arguments);
             tokio::pin!(running);
             tokio::select! {
                 ended = &mut running => panic!("the run ended: {ended:?}\n{}", self.said.text()),
@@ -508,6 +559,139 @@ plugins:
         let why = block_on(ran).expect("refused at once").expect_err(field);
 
         assert!(why.to_string().contains("cannot be given"), "{why}");
+    }
+}
+
+fn the_version_is_that_of_the_release() {
+    let machine = Machine::new(SPEC);
+    for command in ["version", "--version"] {
+        block_on(machine.app().run(&[command.to_owned()])).unwrap();
+    }
+
+    assert_eq!(machine.said.text(), "adam test\nadam test\n");
+    let more = ["version", "demo"].map(str::to_owned);
+    assert!(block_on(machine.app().run(&more)).is_err());
+}
+
+fn the_launcher_is_told_of_the_bubblewrap_that_came_or_is_named() {
+    // Whether one came with adam, whether one is named, and what the launcher is told.
+    for (came, named, told) in [
+        (false, false, None),
+        (true, false, Some("libexec/adam/bwrap")),
+        (true, true, Some("other")),
+    ] {
+        let machine = Machine::new(SPEC);
+        fs::write(machine.path("other"), "program").unwrap();
+        if came {
+            fs::write(machine.path("libexec/adam/bwrap"), "program").unwrap();
+        }
+        let mut arguments = machine.arguments();
+        if named {
+            arguments.extend([
+                "--bwrap".to_owned(),
+                machine.path("other").display().to_string(),
+            ]);
+        }
+
+        machine.run_with(&arguments, || !machine.starts("launcher").is_empty());
+
+        let launcher = &machine.starts("launcher")[0];
+        match told {
+            Some(told) => {
+                let told = format!("--bwrap {}", machine.path(told).display());
+                assert!(launcher.contains(&told), "{launcher}");
+            }
+            None => assert!(!launcher.contains("--bwrap"), "{launcher}"),
+        }
+    }
+}
+
+fn a_bubblewrap_that_is_not_that_of_the_system_is_warned_of() {
+    for (system, warned) in [("program", false), ("newer", true)] {
+        let machine = Machine::new(SPEC);
+        fs::write(machine.path("libexec/adam/bwrap"), "program").unwrap();
+        fs::write(machine.path("no-bwrap"), system).unwrap();
+
+        machine.run_until(|| !machine.starts("launcher").is_empty());
+
+        let said = machine.said.text();
+        assert_eq!(
+            said.contains("may lack a security update"),
+            warned,
+            "{said}"
+        );
+    }
+}
+
+fn how_long_to_keep_is_said_to_the_launcher_alone() {
+    let machine = Machine::new(SPEC);
+    let mut arguments = machine.arguments();
+    arguments.extend(["--keep-for", "60"].map(str::to_owned));
+
+    // The core that is played ends at an argument that the core does not know.
+    machine.run_with(&arguments, || {
+        machine.said.text().contains("runs with revision")
+    });
+
+    let launcher = &machine.starts("launcher")[0];
+    assert!(launcher.contains("--keep-for 60"), "{launcher}");
+    assert!(!machine.starts("core")[0].contains("--keep-for"));
+}
+
+fn a_bubblewrap_that_is_named_and_not_there_is_said_at_once() {
+    let machine = Machine::new(SPEC);
+    let mut arguments = machine.arguments();
+    arguments.extend([
+        "--bwrap".to_owned(),
+        machine.path("missing").display().to_string(),
+    ]);
+
+    let why = block_on(machine.app().run(&arguments)).expect_err("refused");
+
+    assert!(
+        why.to_string().contains("a program of adam is missing"),
+        "{why}"
+    );
+}
+
+fn a_program_named_without_a_folder_is_the_one_here() {
+    let machine = Machine::new(SPEC);
+    let mut arguments = machine.arguments();
+    let named = ["--core", "adam-core", "--launcher", "adam-launcher"];
+    arguments.extend(named.map(str::to_owned));
+    let before = std::env::current_dir().unwrap();
+    // The tests of this program run one after another.
+    std::env::set_current_dir(machine.path("libexec/adam")).unwrap();
+
+    machine.run_with(&arguments, || !machine.starts("core").is_empty());
+
+    std::env::set_current_dir(before).unwrap();
+}
+
+fn neither_program_can_leave_a_core_dump() {
+    let machine = Machine::new(SPEC);
+    let dumps = |program: &str| {
+        let kept = machine.path(&format!("state/adam/demo/{program}.dumps"));
+        fs::read_to_string(kept).unwrap_or_default()
+    };
+
+    // A machine that allows no dump as it is would show nothing.
+    let mut allowed = getrlimit(Resource::Core);
+    allowed.current = allowed.maximum;
+    if allowed.current == Some(0) {
+        println!("  not shown here: this machine allows no dump to anyone");
+        return;
+    }
+    setrlimit(Resource::Core, allowed).unwrap();
+
+    machine.run_until(|| !dumps("core").is_empty() && !dumps("launcher").is_empty());
+
+    for program in ["core", "launcher"] {
+        let words: Vec<String> = dumps(program)
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(words[4..6], ["0", "0"], "{program}: {words:?}");
     }
 }
 
