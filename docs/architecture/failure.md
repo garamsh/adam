@@ -2,7 +2,7 @@
 
 Governs what the system does on sleep, wake and failure.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Of [what has to pass](#what-has-to-pass), these have a test: the restart of the core, the launcher, the PC sandbox and the brain, and the full disk, in [`core/linux/tests/rows.rs`](../../core/linux/tests/rows.rs), which CI runs for every pull request that touches code. The launcher is also stopped at each of its writes ([`kill.rs`](../../run/launcher/tests/kill.rs)), and so is the MICA connection ([`stop_points.rs`](../../parts/mica/tests/stop_points.rs)). The other rows have no test: those of v0.1.0 went with the programs that they ran.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The rows of [what has to pass](#what-has-to-pass) that have a test are in [`core/linux/tests/rows.rs`](../../core/linux/tests/rows.rs) and, for the MICA connection, in [`parts/mica/tests/whole_body.rs`](../../parts/mica/tests/whole_body.rs); CI runs both for every pull request that touches code. Neither file has the long cut, the cut network or the real bot, and their stops at each write leave the brain out. The launcher is also stopped at each of its writes ([`kill.rs`](../../run/launcher/tests/kill.rs)), and so is the MICA connection ([`stop_points.rs`](../../parts/mica/tests/stop_points.rs)).
 
 ## Current decisions
 
@@ -54,7 +54,7 @@ These tests block the move of the cluster bots. All but the last two, the long r
 | Restart at each write | brain, core, launcher and each connection are stopped before and after each single write to the disk, once for each place in the code that writes. The launcher is also stopped right after it has started a process, and the supervisor of a command before and after the start mark | the same |
 | Forgetting goes on | brain, core, launcher, the connection and the whole body are killed at a random moment of a [forgetting](core.md#forgetting-a-conversation), 50 times each. The row above also stops the core and the launcher at each write of one | no file of the body holds a text of the conversation, the next one tells the model nothing of it, and the files in the computer are as they were |
 | A cancel before the start | the brain is killed after a command was accepted and before it starts, `cancel` is given, and the brain comes back | the command never runs, the brain writes "not run" and settles the key, and the body becomes idle |
-| A slow start | the supervisor is held before the start mark until the connection has been asked, then let go | the answer is "not started", the held supervisor starts nothing, and the command runs once |
+| A slow start | the supervisor is held before the start mark, the part that sent the start is killed, and the supervisor is let go after another has taken over | the part that takes over says that the command runs, and the held supervisor starts it once. Held past the time in which the command may start, it does not run and ends as stopped |
 | A long cut | the link to the computer is cut for 20 min during a command of 30 min | the command is `uncertain`, the brain is told when the computer is back that it runs, and later its end; it is not started a second time |
 | No action twice | the same runs look at the numbers in the file and at the repeat keys in the events | no number is there twice, and no action that has an [intent](core.md#what-stays-in-the-core-on-every-route) was sent twice under one key with one sending number; each end that could not be known is `uncertain` and was told to the brain. A run in which nothing was `uncertain`, and no command that was called still running turned out [not started](brain.md#resuming-work), sends the model the same requests as a run without a kill |
 | A plugin hangs | `SIGSTOP` to each plugin in turn, 20 times each | it is ended within 10 s, its devices are neutral, it is started again and the work goes on; other plugins never wait for it |
@@ -67,7 +67,7 @@ These tests block the move of the cluster bots. All but the last two, the long r
 | A real bot | one cluster bot for 7 days with a real model | no person had to restart it, and no work was lost |
 
 - 300 kills of one target with no failure mean that its true rate is under 1% with 95% confidence (3 / 300). Random moments miss a short gap between two writes; the row "at each write" is there for those.
-- A test of a row is to run in a short form in CI for every pull request that touches code, and with the full numbers on the commit that is released. The [long run](#the-long-run) is run after the release instead.
+- A test of a row runs in a short form in CI for every pull request that touches code. The full numbers run only when [`stability.yml`](../../.github/workflows/stability.yml) is started by hand. A release starts it by itself for the [long run](#the-long-run) alone, and nothing waits for either.
 
 ### The long run
 
