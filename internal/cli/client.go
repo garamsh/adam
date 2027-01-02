@@ -15,8 +15,8 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	grpcstatus "google.golang.org/grpc/status"
 
-	bodyv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1alpha1"
-	textv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1alpha1"
+	bodyv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1beta1"
+	textv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1beta1"
 )
 
 // maxMessage is the most bytes of a message of the Body contract.
@@ -28,7 +28,7 @@ const source = "person"
 // client is a caller of one body's core.
 type client struct {
 	conn *grpc.ClientConn
-	body bodyv1alpha1.BodyServiceClient
+	body bodyv1beta1.BodyServiceClient
 	wait time.Duration
 }
 
@@ -51,7 +51,7 @@ func dial(body bodyFolder) (*client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("make a client of the core: %w", err)
 	}
-	return &client{conn: conn, body: bodyv1alpha1.NewBodyServiceClient(conn)}, nil
+	return &client{conn: conn, body: bodyv1beta1.NewBodyServiceClient(conn)}, nil
 }
 
 func (c *client) close() { _ = c.conn.Close() }
@@ -138,13 +138,13 @@ func plain(err error) error {
 }
 
 func (c *client) say(ctx context.Context, brain, text string) (uint64, error) {
-	request := &bodyv1alpha1.SayRequest{
+	request := &bodyv1beta1.SayRequest{
 		Key:    rand.Text(),
 		Brain:  brain,
 		Source: source,
-		Heard:  &textv1alpha1.Heard{Text: text},
+		Heard:  &textv1beta1.Heard{Text: text},
 	}
-	response, err := again(ctx, c.wait, func(ctx context.Context) (*bodyv1alpha1.SayResponse, error) {
+	response, err := again(ctx, c.wait, func(ctx context.Context) (*bodyv1beta1.SayResponse, error) {
 		return c.body.Say(ctx, request)
 	})
 	return response.GetInput(), err
@@ -152,24 +152,24 @@ func (c *client) say(ctx context.Context, brain, text string) (uint64, error) {
 
 // forget returns the units that have not deleted their part yet.
 func (c *client) forget(ctx context.Context, brain string) ([]string, error) {
-	request := &bodyv1alpha1.ForgetRequest{Key: rand.Text(), Brain: brain}
+	request := &bodyv1beta1.ForgetRequest{Key: rand.Text(), Brain: brain}
 	// The core waits for the units, so one attempt gets all the time there is.
-	response, err := againAfter(ctx, c.wait, c.wait, func(ctx context.Context) (*bodyv1alpha1.ForgetResponse, error) {
+	response, err := againAfter(ctx, c.wait, c.wait, func(ctx context.Context) (*bodyv1beta1.ForgetResponse, error) {
 		return c.body.Forget(ctx, request)
 	})
 	return response.GetUnitsLeft(), err
 }
 
-func (c *client) status(ctx context.Context) (*bodyv1alpha1.Status, error) {
-	response, err := again(ctx, c.wait, func(ctx context.Context) (*bodyv1alpha1.GetStatusResponse, error) {
-		return c.body.GetStatus(ctx, &bodyv1alpha1.GetStatusRequest{})
+func (c *client) status(ctx context.Context) (*bodyv1beta1.Status, error) {
+	response, err := again(ctx, c.wait, func(ctx context.Context) (*bodyv1beta1.GetStatusResponse, error) {
+		return c.body.GetStatus(ctx, &bodyv1beta1.GetStatusRequest{})
 	})
 	return response.GetStatus(), err
 }
 
 func (c *client) halt(ctx context.Context, reason string) (uint64, error) {
-	response, err := again(ctx, c.wait, func(ctx context.Context) (*bodyv1alpha1.HaltResponse, error) {
-		return c.body.Halt(ctx, &bodyv1alpha1.HaltRequest{Reason: reason})
+	response, err := again(ctx, c.wait, func(ctx context.Context) (*bodyv1beta1.HaltResponse, error) {
+		return c.body.Halt(ctx, &bodyv1beta1.HaltRequest{Reason: reason})
 	})
 	return response.GetNumber(), err
 }
@@ -177,8 +177,8 @@ func (c *client) halt(ctx context.Context, reason string) (uint64, error) {
 // resume ends the halt the person named, and never a newer one.
 func (c *client) resume(ctx context.Context, out io.Writer, name string, number uint64) error {
 	var newer bool
-	response, err := again(ctx, c.wait, func(ctx context.Context) (*bodyv1alpha1.ResumeResponse, error) {
-		response, err := c.body.Resume(ctx, &bodyv1alpha1.ResumeRequest{Number: number})
+	response, err := again(ctx, c.wait, func(ctx context.Context) (*bodyv1beta1.ResumeResponse, error) {
+		response, err := c.body.Resume(ctx, &bodyv1beta1.ResumeRequest{Number: number})
 		newer = grpcstatus.Code(err) == codes.FailedPrecondition
 		return response, err
 	})

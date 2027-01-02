@@ -1,0 +1,76 @@
+syntax = "proto3";
+
+// What the core and a checker say to each other, and what a spec says of one. v0.1.0 runs no checker, so
+// this is an alpha beside contracts that are betas: the fields that hold a message of it
+// (adam.plugin.v1beta1.CoreToPlugin.check, PluginToCore.verdict and StartInfo.checker, and
+// adam.body.v1beta1.Plugin.checker) are not promised either.
+package adam.checker.v1alpha1;
+
+import "adam/core/v1beta1/action.proto";
+import "adam/core/v1beta1/device.proto";
+
+// Core, one for each action of a route that the checker stands on and for each piece of an output that
+// flows there. It is whole in itself: a checker needs to remember no other, so one that was started anew
+// judges the next piece of an output that it did not see open.
+//
+// The checker answers each with one Verdict, in any order. The core waits for it until `due_ns`.
+message Check {
+  // One more with each check that this start of the checker gets.
+  uint64 number = 1;
+  // adam.core.v1beta1.ActionContent, the exact bytes the brain sent and the device gets. Of a piece:
+  // those of the action that opened the output.
+  bytes content = 2;
+  // The piece that is judged. Without one it is the action.
+  adam.core.v1beta1.Piece piece = 3;
+  // The action's key.
+  string repeat_key = 4;
+  // Name of the brain.
+  string brain = 5;
+  // The unit of the device.
+  string unit = 6;
+  // The exact version of the device's kind.
+  adam.core.v1beta1.KindVersion kind = 7;
+  // The brain has read something untrusted, as far as the core delivered it, or its box has a way to
+  // read such. A hint for rules and no wall.
+  bool tainted = 8;
+  // A verdict counts until then, by the body's clock. 2 s after the action or the piece came, and
+  // never later than the action may start.
+  int64 due_ns = 9;
+}
+
+// Checker: what it says of one Check. Of several checkers deny wins over ask, and ask over allow. One
+// that comes too late, or for a check that is over, counts for nothing.
+//
+// A checker denies what it cannot judge: a version of a kind that it does not know, an action type that
+// the kind does not have, and a field that it does not know in the content, the arguments or the piece.
+message Verdict {
+  // Of the Check.
+  uint64 number = 1;
+  // What it says.
+  Judgement judgement = 2;
+  // Why, for the brain: one or two plain sentences, which a model reads. At most 1 KiB, and the core
+  // cuts off what is more.
+  string reason = 3;
+}
+
+// What a checker says.
+enum Judgement {
+  // Refused: the plugin is ended, and the check has no verdict.
+  JUDGEMENT_UNSPECIFIED = 0;
+  // It may go on.
+  JUDGEMENT_ALLOW = 1;
+  // It does not go on.
+  JUDGEMENT_DENY = 2;
+  // A person has to say. Until the core can ask one it is a refusal that says so.
+  JUDGEMENT_ASK = 3;
+}
+
+// What the spec says for a checker. What it judges by is in StartInfo.settings.
+message CheckerSettings {
+  // The packages of the kinds that the spec brings beside the common ones, each a serialized
+  // FileDescriptorSet (adam.kind.v1beta1), so that it can read the arguments of their actions.
+  repeated bytes more_kinds = 1;
+}
+
+// What a spec says of a checker. Nothing yet: a spec that has one is refused.
+message Checker {}

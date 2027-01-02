@@ -7,8 +7,8 @@
 use std::path::Path;
 use std::process::{Child, Command};
 
-use adam_contract::body::v1alpha1::{ActionSent, event::Data};
-use adam_contract::core::v1alpha1::Identity;
+use adam_contract::body::v1beta1::{ActionSent, event::Data};
+use adam_contract::core::v1beta1::Identity;
 use adam_core::host::{Events, Found};
 use adam_core::journal::actions::{Known, Request};
 use adam_core::journal::{Journal, Options};

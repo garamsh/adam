@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/adam/internal/brain"
-	corev1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	corev1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 )
 
 // scenario is a fixed script: what the model answers, what the host and the devices do, and how

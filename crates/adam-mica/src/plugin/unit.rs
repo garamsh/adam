@@ -5,14 +5,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use adam_contract::command::v1alpha1::{
+use adam_contract::command::v1beta1::{
     self as command_kind, SignalFailure, StartFailureReason, StartRunning,
 };
-use adam_contract::core::v1alpha1::{
+use adam_contract::core::v1beta1::{
     DeviceLimits, End, EndReason, Identity, KindVersion, Outcome, UnconfirmedStop,
 };
-use adam_contract::files::v1alpha1 as files_kind;
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::files::v1beta1 as files_kind;
+use adam_contract::plugin::v1beta1::{
     ActionReport, ActionsErased, ActionsForgotten, AskOpen, DeviceOffer, EraseActions, NotStarted,
     OpenAnswer, OpenSending, Reach, RegisterUnit, Running, UnitReach, Unknown,
     action_report::Report, core_to_plugin, open_answer::Answer, plugin_to_core,
@@ -34,8 +34,8 @@ use crate::files;
 pub(super) const AWAY_LOOK: Duration = Duration::from_millis(50);
 /// How often an erase looks whether the actions that had begun have ended.
 const ACTING_LOOK: Duration = Duration::from_millis(20);
-const COMMAND: &str = "adam.garam.sh/command/v1alpha1";
-const FILES: &str = "adam.garam.sh/files/v1alpha1";
+const COMMAND: &str = "adam.garam.sh/command/v1beta1";
+const FILES: &str = "adam.garam.sh/files/v1beta1";
 /// The kinds of its devices.
 pub const KINDS: [&str; 2] = [COMMAND, FILES];
 pub(super) const FIRST_WAIT: Duration = Duration::from_millis(200);

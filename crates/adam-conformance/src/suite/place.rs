@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use adam_contract::core::v1alpha1::Program;
+use adam_contract::core::v1beta1::Program;
 use command_fds::{CommandFdExt, FdMapping};
 use sha2::{Digest, Sha256};
 use tokio::net::UnixStream;

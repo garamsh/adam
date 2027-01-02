@@ -7,9 +7,9 @@ syntax = "proto3";
 // not known, or `cancelled` when it had not left the connection. Neutral: no new call is sent.
 package adam.tools.v1alpha1;
 
-import "adam/kind/v1alpha1/kind.proto";
+import "adam/kind/v1beta1/kind.proto";
 
-option (adam.kind.v1alpha1.kind) = {
+option (adam.kind.v1beta1.kind) = {
   name: "adam.garam.sh/tools/v1alpha1"
   minor: 0
   values: "adam.tools.v1alpha1.Values"
@@ -26,7 +26,7 @@ message Values {
 // The state stream `tools`: the whole list. Sent after the registration and with each change. A
 // server that cannot be reached is told by UnitReach, and the last list stays.
 message ToolList {
-  option (adam.kind.v1alpha1.stream) = {
+  option (adam.kind.v1beta1.stream) = {
     name: "tools"
     delivery: DELIVERY_CLASS_STATE
   };
@@ -50,19 +50,19 @@ message Tool {
 
 // The action `call`. Never sent to the server twice under one repeat key.
 message Call {
-  option (adam.kind.v1alpha1.action) = {
+  option (adam.kind.v1beta1.action) = {
     type: "call"
     end: "adam.tools.v1alpha1.CallEnd"
     failure: "adam.tools.v1alpha1.CallFailure"
     lasting: LASTING_ALWAYS
   };
   // Which tool.
-  string tool = 1 [(adam.kind.v1alpha1.field) = {
+  string tool = 1 [(adam.kind.v1beta1.field) = {
     required: true
     max_bytes: 1024
   }];
   // A JSON object.
-  string arguments = 2 [(adam.kind.v1alpha1.field) = {
+  string arguments = 2 [(adam.kind.v1beta1.field) = {
     required: true
     max_bytes: 1048576
   }];

@@ -6,8 +6,8 @@ use std::error::Error;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use adam_contract::body::v1alpha1::body_service_client::BodyServiceClient;
-use adam_contract::plugin::v1alpha1::StartInfo;
+use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
+use adam_contract::plugin::v1beta1::StartInfo;
 use adam_fake_sound::{SoundError, Sounds, hello, run};
 use adam_sdk::attach::attach;
 use adam_sdk::session::{Session, SessionError};

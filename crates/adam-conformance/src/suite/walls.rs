@@ -2,9 +2,9 @@
 
 use std::time::Duration;
 
-use adam_contract::body::v1alpha1::{Brain, Plugin, Route, Spec, plugin::Role as SpecRole};
-use adam_contract::core::v1alpha1::{End, Outcome as Ended, StreamEvent, Trust};
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::body::v1beta1::{Brain, Plugin, Route, Spec, plugin::Role as SpecRole};
+use adam_contract::core::v1beta1::{End, Outcome as Ended, StreamEvent, Trust};
+use adam_contract::plugin::v1beta1::{
     DeviceOffer, HaltToCore, Reach, Refusal, RequestHalt, Role, StreamPiece, action_report::Report,
     action_state::State, core_to_plugin::Message as FromCore, halt_to_core, input,
     open_answer::Answer, plugin_to_core::Message as ToCore,
@@ -36,7 +36,7 @@ pub fn checks() -> Vec<Check> {
 }
 
 /// The role of the connection `desk` in this spec.
-fn connection(spec: &mut Spec) -> Result<&mut adam_contract::body::v1alpha1::Connection, Failure> {
+fn connection(spec: &mut Spec) -> Result<&mut adam_contract::body::v1beta1::Connection, Failure> {
     spec.plugins
         .iter_mut()
         .find_map(|plugin| match plugin.role.as_mut() {

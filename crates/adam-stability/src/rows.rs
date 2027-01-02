@@ -6,12 +6,12 @@ use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::time::Duration;
 
-use adam_contract::body::v1alpha1::Status;
-use adam_contract::body::v1alpha1::event::Data;
-use adam_contract::command::v1alpha1::StartEnd;
-use adam_contract::command::v1alpha1::start_end::How;
-use adam_contract::core::v1alpha1::{End, Outcome};
-use adam_contract::plugin::v1alpha1::late_answer;
+use adam_contract::body::v1beta1::Status;
+use adam_contract::body::v1beta1::event::Data;
+use adam_contract::command::v1beta1::StartEnd;
+use adam_contract::command::v1beta1::start_end::How;
+use adam_contract::core::v1beta1::{End, Outcome};
+use adam_contract::plugin::v1beta1::late_answer;
 use futures_util::StreamExt as _;
 use prost::Message as _;
 use tokio::time::{Instant, sleep, timeout};

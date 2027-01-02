@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/descriptor"
 )
 
@@ -53,7 +53,7 @@ func TestReader_OpenFilesArriveWithTheirMessageAndInItsOrder(t *testing.T) {
 			read, write := pipe(t)
 			reads, writes = append(reads, read), append(writes, write)
 		}
-		require.NoError(t, descriptor.Write(ours, &launcherv1alpha1.CoreToLauncher{Id: uint64(i) + 1}, writes...))
+		require.NoError(t, descriptor.Write(ours, &launcherv1beta1.CoreToLauncher{Id: uint64(i) + 1}, writes...))
 		for _, write := range writes {
 			require.NoError(t, write.Close())
 		}
@@ -61,7 +61,7 @@ func TestReader_OpenFilesArriveWithTheirMessageAndInItsOrder(t *testing.T) {
 	require.NoError(t, ours.Close())
 
 	r := descriptor.NewReader(theirs)
-	message := &launcherv1alpha1.CoreToLauncher{}
+	message := &launcherv1beta1.CoreToLauncher{}
 	for i, some := range words {
 		files, err := r.Next(message)
 		require.NoError(t, err)
@@ -113,7 +113,7 @@ func TestReader_OpenFilesThatDoNotFitEndTheConnection(t *testing.T) {
 			require.NoError(t, write.Close())
 
 			r := descriptor.NewReader(theirs)
-			files, err := r.Next(&launcherv1alpha1.CoreToLauncher{})
+			files, err := r.Next(&launcherv1beta1.CoreToLauncher{})
 			if !tt.fails {
 				require.NoError(t, err)
 				assert.Len(t, files, tt.files)
@@ -127,7 +127,7 @@ func TestReader_OpenFilesThatDoNotFitEndTheConnection(t *testing.T) {
 			require.NoError(t, err)
 			_, err = ours.Write(frame)
 			require.Error(t, err)
-			_, err = r.Next(&launcherv1alpha1.CoreToLauncher{})
+			_, err = r.Next(&launcherv1beta1.CoreToLauncher{})
 			require.Error(t, err)
 		})
 	}

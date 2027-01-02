@@ -18,7 +18,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/frame"
 )
 
@@ -30,7 +30,7 @@ func TestThePluginEndsWhenItIsAskedToBeforeItsWelcome(t *testing.T) {
 	require.NoError(t, err, "%s", output)
 	settings, err := structpb.NewStruct(map[string]any{"url": "http://tools.invalid/mcp"})
 	require.NoError(t, err)
-	info, err := proto.Marshal(&pluginv1alpha1.StartInfo{Plugin: "web", Settings: settings})
+	info, err := proto.Marshal(&pluginv1beta1.StartInfo{Plugin: "web", Settings: settings})
 	require.NoError(t, err)
 	core, main := sockets(t)
 	_, halt := sockets(t)
@@ -39,7 +39,7 @@ func TestThePluginEndsWhenItIsAskedToBeforeItsWelcome(t *testing.T) {
 	plugin.Stderr = said
 	plugin.ExtraFiles = []*os.File{main, halt, pipe(t, info), pipe(t, nil)}
 	require.NoError(t, plugin.Start())
-	hello := &pluginv1alpha1.PluginToCore{}
+	hello := &pluginv1beta1.PluginToCore{}
 	require.NoError(t, frame.Read(core, hello))
 	require.NotNil(t, hello.GetHello())
 

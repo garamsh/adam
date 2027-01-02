@@ -24,7 +24,7 @@ import (
 
 	"github.com/garamsh/adam/internal/launcher/cluster"
 	"github.com/garamsh/adam/internal/wrapper"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/frame"
 )
 
@@ -209,8 +209,8 @@ func probe(to *os.File, name string, args []string) {
 		_, err := os.ReadFile(launcherAt + "/" + cluster.TokenName)
 		say("token: %t", err == nil)
 		say("mode: %t", os.Chmod(socket, 0) == nil)
-		hello := &launcherv1alpha1.WrapperToLauncher{Message: &launcherv1alpha1.WrapperToLauncher_Hello{
-			Hello: &launcherv1alpha1.WrapperHello{Plugin: "hands", Token: args[0]},
+		hello := &launcherv1beta1.WrapperToLauncher{Message: &launcherv1beta1.WrapperToLauncher_Hello{
+			Hello: &launcherv1beta1.WrapperHello{Plugin: "hands", Token: args[0]},
 		}}
 		conn, err := net.Dial("unix", socket)
 		if err != nil {

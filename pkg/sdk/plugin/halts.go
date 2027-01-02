@@ -11,7 +11,7 @@ import (
 	"net"
 	"syscall"
 
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/frame"
 )
 
@@ -58,7 +58,7 @@ func (h *halts) wait(closed <-chan struct{}) {
 
 // take returns the next message that came, or nil. It does not wait. An error is
 // final, since the bytes that led to it stay.
-func (h *halts) take() (*pluginv1alpha1.HaltToPlugin, error) {
+func (h *halts) take() (*pluginv1beta1.HaltToPlugin, error) {
 	for !h.whole() {
 		more, err := h.read()
 		if errors.Is(err, syscall.EAGAIN) {
@@ -70,7 +70,7 @@ func (h *halts) take() (*pluginv1alpha1.HaltToPlugin, error) {
 		h.bytes = append(h.bytes, more...)
 	}
 	from := bytes.NewReader(h.bytes)
-	message := &pluginv1alpha1.HaltToPlugin{}
+	message := &pluginv1beta1.HaltToPlugin{}
 	if err := frame.Read(from, message); err != nil {
 		return nil, coreLost(err)
 	}

@@ -17,7 +17,7 @@ import (
 
 	"github.com/garamsh/adam/internal/sandbox"
 	"github.com/garamsh/adam/internal/sandbox/boxsocket"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/frame"
 )
 
@@ -28,7 +28,7 @@ type watcher struct{ seen chan string }
 
 func (w watcher) Up(context.Context) error { w.seen <- "up"; return nil }
 func (w watcher) Down()                    { w.seen <- "down" }
-func (w watcher) BoxChanged(state *launcherv1alpha1.BoxState) {
+func (w watcher) BoxChanged(state *launcherv1beta1.BoxState) {
 	w.seen <- state.GetName().GetRepeatKey()
 }
 
@@ -52,7 +52,7 @@ func TestBoxes_ComeBackWithTheLauncher(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	over := make(chan error, 1)
 	go func() { over <- boxes.Run(ctx, w) }()
-	list := &launcherv1alpha1.SandboxToLauncher{Request: &launcherv1alpha1.SandboxToLauncher_ListBoxes{ListBoxes: &launcherv1alpha1.ListBoxes{}}}
+	list := &launcherv1beta1.SandboxToLauncher{Request: &launcherv1beta1.SandboxToLauncher_ListBoxes{ListBoxes: &launcherv1beta1.ListBoxes{}}}
 	_, err = boxes.Ask(ctx, list)
 	require.ErrorIs(t, err, sandbox.ErrAway, "nobody listens yet")
 
@@ -65,7 +65,7 @@ func TestBoxes_ComeBackWithTheLauncher(t *testing.T) {
 		require.NoError(t, boxes.Wait(ctx))
 
 		type result struct {
-			answer *launcherv1alpha1.LauncherToSandbox
+			answer *launcherv1beta1.LauncherToSandbox
 			err    error
 		}
 		ask := func() chan result {
@@ -77,16 +77,16 @@ func TestBoxes_ComeBackWithTheLauncher(t *testing.T) {
 			return out
 		}
 		// Two at once, answered the other way round, each with a state that is told before its answer.
-		first, second := &launcherv1alpha1.SandboxToLauncher{}, &launcherv1alpha1.SandboxToLauncher{}
+		first, second := &launcherv1beta1.SandboxToLauncher{}, &launcherv1beta1.SandboxToLauncher{}
 		one := ask()
 		require.NoError(t, frame.Read(conn, first))
 		two := ask()
 		require.NoError(t, frame.Read(conn, second))
 		require.NotEqual(t, first.GetId(), second.GetId())
-		answer := func(id uint64, key string) *launcherv1alpha1.LauncherToSandbox {
-			state := &launcherv1alpha1.BoxState{Name: &launcherv1alpha1.BoxName{RepeatKey: key, Sending: 1}}
-			return &launcherv1alpha1.LauncherToSandbox{Id: id, Message: &launcherv1alpha1.LauncherToSandbox_BoxListing{
-				BoxListing: &launcherv1alpha1.BoxListing{Boxes: []*launcherv1alpha1.BoxState{state}},
+		answer := func(id uint64, key string) *launcherv1beta1.LauncherToSandbox {
+			state := &launcherv1beta1.BoxState{Name: &launcherv1beta1.BoxName{RepeatKey: key, Sending: 1}}
+			return &launcherv1beta1.LauncherToSandbox{Id: id, Message: &launcherv1beta1.LauncherToSandbox_BoxListing{
+				BoxListing: &launcherv1beta1.BoxListing{Boxes: []*launcherv1beta1.BoxState{state}},
 			}}
 		}
 		require.NoError(t, frame.Write(conn, answer(second.GetId(), "second")))

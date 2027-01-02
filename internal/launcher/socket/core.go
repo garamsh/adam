@@ -9,7 +9,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
 )
 
 // maxStarts is the most starts that wait for the one before.
@@ -40,9 +40,9 @@ func (s *Server) serveCore(ctx context.Context, p *peer) {
 		}
 	})
 	answered := map[string]chan struct{}{}
-	read(p, func() *launcherv1alpha1.CoreToLauncher { return &launcherv1alpha1.CoreToLauncher{} },
-		func(m *launcherv1alpha1.CoreToLauncher, files []*os.File) error {
-			if request, ok := m.GetRequest().(*launcherv1alpha1.CoreToLauncher_StartPlugin); ok {
+	read(p, func() *launcherv1beta1.CoreToLauncher { return &launcherv1beta1.CoreToLauncher{} },
+		func(m *launcherv1beta1.CoreToLauncher, files []*os.File) error {
+			if request, ok := m.GetRequest().(*launcherv1beta1.CoreToLauncher_StartPlugin); ok {
 				done := make(chan struct{})
 				start := func() {
 					defer close(done)
@@ -60,31 +60,31 @@ func (s *Server) serveCore(ctx context.Context, p *peer) {
 			}
 			closeAll(files)
 			switch request := m.GetRequest().(type) {
-			case *launcherv1alpha1.CoreToLauncher_EndPlugin:
+			case *launcherv1beta1.CoreToLauncher_EndPlugin:
 				started := answered[request.EndPlugin.GetPlugin()]
 				working.Go(func() {
 					if started != nil {
 						<-started
 					}
-					p.reply(&launcherv1alpha1.LauncherToCore{Id: m.GetId(), Message: &launcherv1alpha1.LauncherToCore_PluginEnded{
+					p.reply(&launcherv1beta1.LauncherToCore{Id: m.GetId(), Message: &launcherv1beta1.LauncherToCore_PluginEnded{
 						PluginEnded: s.service.EndPlugin(request.EndPlugin),
 					}})
 				})
-			case *launcherv1alpha1.CoreToLauncher_List:
-				p.reply(&launcherv1alpha1.LauncherToCore{Id: m.GetId(), Message: &launcherv1alpha1.LauncherToCore_Listing{
-					Listing: &launcherv1alpha1.Listing{Plugins: s.service.Plugins()},
+			case *launcherv1beta1.CoreToLauncher_List:
+				p.reply(&launcherv1beta1.LauncherToCore{Id: m.GetId(), Message: &launcherv1beta1.LauncherToCore_Listing{
+					Listing: &launcherv1beta1.Listing{Plugins: s.service.Plugins()},
 				}})
-			case *launcherv1alpha1.CoreToLauncher_CheckUnit:
-				checked := &launcherv1alpha1.UnitChecked{Allowed: true}
+			case *launcherv1beta1.CoreToLauncher_CheckUnit:
+				checked := &launcherv1beta1.UnitChecked{Allowed: true}
 				lock, err := s.service.CheckUnit(request.CheckUnit.GetReach())
 				if err != nil {
-					checked = &launcherv1alpha1.UnitChecked{Reason: err.Error()}
+					checked = &launcherv1beta1.UnitChecked{Reason: err.Error()}
 				}
 				var locks []*os.File
 				if lock != nil {
 					locks = append(locks, lock)
 				}
-				p.reply(&launcherv1alpha1.LauncherToCore{Id: m.GetId(), Message: &launcherv1alpha1.LauncherToCore_UnitChecked{UnitChecked: checked}}, locks...)
+				p.reply(&launcherv1beta1.LauncherToCore{Id: m.GetId(), Message: &launcherv1beta1.LauncherToCore_UnitChecked{UnitChecked: checked}}, locks...)
 				// From here on the lock is the core's alone, also while the answer is on its way.
 				closeAll(locks)
 			default:
@@ -94,13 +94,13 @@ func (s *Server) serveCore(ctx context.Context, p *peer) {
 		})
 }
 
-func (s *Server) startPlugin(ctx context.Context, id uint64, start *launcherv1alpha1.StartPlugin, files []*os.File) proto.Message {
+func (s *Server) startPlugin(ctx context.Context, id uint64, start *launcherv1beta1.StartPlugin, files []*os.File) proto.Message {
 	if err := s.service.StartPlugin(ctx, start, files); err != nil {
-		return &launcherv1alpha1.LauncherToCore{Id: id, Message: &launcherv1alpha1.LauncherToCore_PluginNotStarted{
-			PluginNotStarted: &launcherv1alpha1.PluginNotStarted{Plugin: start.GetPlugin(), Instance: start.GetInstance(), Reason: err.Error()},
+		return &launcherv1beta1.LauncherToCore{Id: id, Message: &launcherv1beta1.LauncherToCore_PluginNotStarted{
+			PluginNotStarted: &launcherv1beta1.PluginNotStarted{Plugin: start.GetPlugin(), Instance: start.GetInstance(), Reason: err.Error()},
 		}}
 	}
-	return &launcherv1alpha1.LauncherToCore{Id: id, Message: &launcherv1alpha1.LauncherToCore_PluginStarted{
-		PluginStarted: &launcherv1alpha1.PluginStarted{Plugin: start.GetPlugin(), Instance: start.GetInstance()},
+	return &launcherv1beta1.LauncherToCore{Id: id, Message: &launcherv1beta1.LauncherToCore_PluginStarted{
+		PluginStarted: &launcherv1beta1.PluginStarted{Plugin: start.GetPlugin(), Instance: start.GetInstance()},
 	}}
 }

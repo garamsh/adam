@@ -23,14 +23,14 @@ import (
 
 	"github.com/garamsh/adam/internal/launcher"
 	"github.com/garamsh/adam/internal/launcher/box"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 )
 
-func withFolder(source, target string, writable bool) func(*launcherv1alpha1.StartPlugin) {
-	return func(s *launcherv1alpha1.StartPlugin) {
-		s.Box.Folders = append(s.Box.Folders, &corev1alpha1.Folder{Source: source, Target: target, Writable: writable})
+func withFolder(source, target string, writable bool) func(*launcherv1beta1.StartPlugin) {
+	return func(s *launcherv1beta1.StartPlugin) {
+		s.Box.Folders = append(s.Box.Folders, &corev1beta1.Folder{Source: source, Target: target, Writable: writable})
 	}
 }
 
@@ -99,7 +99,7 @@ func TestPlugin_ReachesTheNetworkThroughItsDoorAlone(t *testing.T) {
 	require.NoError(t, err)
 	defer unixListener.Close()
 
-	hosts := func(s *launcherv1alpha1.StartPlugin) { s.Box.Hosts = []string{"api.example.com:443"} }
+	hosts := func(s *launcherv1beta1.StartPlugin) { s.Box.Hosts = []string{"api.example.com:443"} }
 	open, shut, second := b.plugin("open", hosts), b.plugin("shut"), b.plugin("second", hosts)
 	for _, p := range []*running{open, shut} {
 		for _, to := range [][]string{{"tcp", listener.Addr().String()}, {"unix", abstract}} {
@@ -131,16 +131,16 @@ func TestPlugin_EnvironmentIsExactlyWhatIsWrittenDown(t *testing.T) {
 		"CURL_CA_BUNDLE=/run/adam/ca.pem", "GIT_SSL_CAINFO=/run/adam/ca.pem", "NODE_EXTRA_CA_CERTS=/run/adam/ca.pem",
 		"REQUESTS_CA_BUNDLE=/run/adam/ca.pem", "SSL_CERT_FILE=/run/adam/ca.pem",
 	}
-	rules := func(r *corev1alpha1.Box) {
+	rules := func(r *corev1beta1.Box) {
 		r.Hosts = []string{"code.example.com:443"}
-		r.Secrets = []*corev1alpha1.Secret{{Name: "code-host", Hosts: r.Hosts, Placeholder: "placeholder-0123456789"}}
+		r.Secrets = []*corev1beta1.Secret{{Name: "code-host", Hosts: r.Hosts, Placeholder: "placeholder-0123456789"}}
 	}
 	lines := func(s string) []string { return strings.Split(strings.TrimSpace(s), "\n") }
 	assert.ElementsMatch(t, plain, lines(b.plugin("plain").shell(environ)))
-	assert.ElementsMatch(t, append(plain, trust...), lines(b.plugin("trusting", func(s *launcherv1alpha1.StartPlugin) { rules(s.Box) }).shell(environ)))
+	assert.ElementsMatch(t, append(plain, trust...), lines(b.plugin("trusting", func(s *launcherv1beta1.StartPlugin) { rules(s.Box) }).shell(environ)))
 
-	assert.ElementsMatch(t, plain, lines(b.plugin("nowhere", func(s *launcherv1alpha1.StartPlugin) {
-		s.Box.Secrets = []*corev1alpha1.Secret{{Name: "code-host", Placeholder: "placeholder-0123456789"}}
+	assert.ElementsMatch(t, plain, lines(b.plugin("nowhere", func(s *launcherv1beta1.StartPlugin) {
+		s.Box.Secrets = []*corev1beta1.Secret{{Name: "code-host", Placeholder: "placeholder-0123456789"}}
 	}).shell(environ)), "a secret for no host needs no CA")
 
 	hands := b.hands()
@@ -149,7 +149,7 @@ func TestPlugin_EnvironmentIsExactlyWhatIsWrittenDown(t *testing.T) {
 	}
 	const own = `tr '\0' '\n' < /proc/$$/environ | sort`
 	assert.ElementsMatch(t, command, lines(b.command(own)))
-	assert.ElementsMatch(t, append(command[1:], "HOME=/work", "MORE=1"), lines(b.command(own, func(o *launcherv1alpha1.OpenBox) {
+	assert.ElementsMatch(t, append(command[1:], "HOME=/work", "MORE=1"), lines(b.command(own, func(o *launcherv1beta1.OpenBox) {
 		o.Environment = map[string]string{"HOME": "/work", "MORE": "1"}
 	})), "the action's own wins")
 	b.end(hands, 0)
@@ -195,8 +195,8 @@ func TestPlugin_TheKeyIsInItsBrainAlone(t *testing.T) {
 	// Made here, since the program of the plugins, which holds the text of this test, is on the disk too.
 	key := rand.Text()
 	b := newBody(t, func(c *launcher.Config) { c.Secrets = map[string][]byte{"model": []byte(key)} })
-	brain := b.plugin("brain", func(s *launcherv1alpha1.StartPlugin) {
-		s.Key, s.Info = "model", &pluginv1alpha1.StartInfo{Role: &pluginv1alpha1.StartInfo_Brain{Brain: &pluginv1alpha1.BrainSettings{}}}
+	brain := b.plugin("brain", func(s *launcherv1beta1.StartPlugin) {
+		s.Key, s.Info = "model", &pluginv1beta1.StartInfo{Role: &pluginv1beta1.StartInfo_Brain{Brain: &pluginv1beta1.BrainSettings{}}}
 	})
 	other := b.plugin("other")
 	b.hands()
@@ -223,10 +223,10 @@ func TestPlugin_ABrainWithAKeyAndAUnitOutsideAreNeverOnOneMachine(t *testing.T) 
 	bodies := filepath.Join(shortFolder(t), "bodies")
 	secrets := func(c *launcher.Config) { c.Secrets = map[string][]byte{"model": []byte("the-key")} }
 	one, two := bodyIn(t, folderOfBody(t, bodies, "one"), secrets), bodyIn(t, folderOfBody(t, bodies, "two"), secrets)
-	withKey := func(s *launcherv1alpha1.StartPlugin) {
-		s.Key, s.Info = "model", &pluginv1alpha1.StartInfo{Role: &pluginv1alpha1.StartInfo_Brain{Brain: &pluginv1alpha1.BrainSettings{}}}
+	withKey := func(s *launcherv1beta1.StartPlugin) {
+		s.Key, s.Info = "model", &pluginv1beta1.StartInfo{Role: &pluginv1beta1.StartInfo_Brain{Brain: &pluginv1beta1.BrainSettings{}}}
 	}
-	here := pluginv1alpha1.Reach_REACH_THIS_MACHINE
+	here := pluginv1beta1.Reach_REACH_THIS_MACHINE
 	refusedHere := func(b *body) {
 		t.Helper()
 		lock, err := b.CheckUnit(here)
@@ -253,9 +253,9 @@ func TestPlugin_ABrainWithAKeyAndAUnitOutsideAreNeverOnOneMachine(t *testing.T) 
 		// The brain was there first.
 		brain := b.plugin("brain", withKey)
 		refusedHere(one)
-		_, err = one.CheckUnit(pluginv1alpha1.Reach_REACH_UNSPECIFIED)
+		_, err = one.CheckUnit(pluginv1beta1.Reach_REACH_UNSPECIFIED)
 		require.Error(t, err)
-		for _, reach := range []pluginv1alpha1.Reach{pluginv1alpha1.Reach_REACH_IN_BOX, pluginv1alpha1.Reach_REACH_ELSEWHERE} {
+		for _, reach := range []pluginv1beta1.Reach{pluginv1beta1.Reach_REACH_IN_BOX, pluginv1beta1.Reach_REACH_ELSEWHERE} {
 			lock, err := one.CheckUnit(reach)
 			require.NoError(t, err, "the control")
 			require.Nil(t, lock)
@@ -304,15 +304,15 @@ func TestPlugin_AUnitIsCheckedOnlyOnceABrainThatStartsHasItsLock(t *testing.T) {
 
 	started := make(chan error, 1)
 	go func() {
-		_, err := one.try("brain", func(s *launcherv1alpha1.StartPlugin) {
-			s.Key, s.Info = "model", &pluginv1alpha1.StartInfo{Role: &pluginv1alpha1.StartInfo_Brain{Brain: &pluginv1alpha1.BrainSettings{}}}
+		_, err := one.try("brain", func(s *launcherv1beta1.StartPlugin) {
+			s.Key, s.Info = "model", &pluginv1beta1.StartInfo{Role: &pluginv1beta1.StartInfo_Brain{Brain: &pluginv1beta1.BrainSettings{}}}
 		})
 		started <- err
 	}()
 	awaitWaiting(t, keys.Name())
 	checked := make(chan error, 1)
 	go func() {
-		_, err := two.CheckUnit(pluginv1alpha1.Reach_REACH_THIS_MACHINE)
+		_, err := two.CheckUnit(pluginv1beta1.Reach_REACH_THIS_MACHINE)
 		checked <- err
 	}()
 	awaitWaiting(t, filepath.Join(bodies, ".machine", "guard"))
@@ -373,14 +373,14 @@ func TestPlugin_ABrainWithAKeyThatDoesNotStartKeepsNoUnitOut(t *testing.T) {
 		c.Secrets, c.Gateway = map[string][]byte{"model": []byte("the-key")}, g
 	})
 
-	_, err := b.try("brain", func(s *launcherv1alpha1.StartPlugin) {
-		s.Key, s.Info = "model", &pluginv1alpha1.StartInfo{Role: &pluginv1alpha1.StartInfo_Brain{Brain: &pluginv1alpha1.BrainSettings{}}}
+	_, err := b.try("brain", func(s *launcherv1beta1.StartPlugin) {
+		s.Key, s.Info = "model", &pluginv1beta1.StartInfo{Role: &pluginv1beta1.StartInfo_Brain{Brain: &pluginv1beta1.BrainSettings{}}}
 		s.Box.Hosts = []string{"model.example"}
 	})
 	require.ErrorContains(t, err, "no door opens")
 	require.Equal(t, 1, g.copies)
 
-	lock, err := b.CheckUnit(pluginv1alpha1.Reach_REACH_THIS_MACHINE)
+	lock, err := b.CheckUnit(pluginv1beta1.Reach_REACH_THIS_MACHINE)
 	require.NoError(t, err)
 	require.NoError(t, lock.Close())
 }
@@ -412,8 +412,8 @@ func TestPlugin_IsEndedWithAllItsProcesses(t *testing.T) {
 		}
 		return all, stopped
 	}
-	marked := func(s *launcherv1alpha1.StartPlugin) {
-		s.Program = &corev1alpha1.Program{Path: s.Program.Path, Digest: s.Program.Digest, Arguments: []string{"plugin", marker}}
+	marked := func(s *launcherv1beta1.StartPlugin) {
+		s.Program = &corev1beta1.Program{Path: s.Program.Path, Digest: s.Program.Digest, Arguments: []string{"plugin", marker}}
 	}
 	// The plugin and what it left behind in sessions of their own.
 	awaitCount := func(t *testing.T, all, stopped int) {
@@ -492,35 +492,35 @@ func TestPlugin_IsRefused(t *testing.T) {
 	})
 	b.end(b.plugin("control"), 0)
 	hosts := []string{"code.example.com:443"}
-	secret := &corev1alpha1.Secret{Name: "code", Hosts: hosts, Placeholder: "placeholder-0123456789"}
-	inside := &corev1alpha1.Secret{Name: "model", Hosts: hosts, Placeholder: "a-placeholder-0123456789"}
+	secret := &corev1beta1.Secret{Name: "code", Hosts: hosts, Placeholder: "placeholder-0123456789"}
+	inside := &corev1beta1.Secret{Name: "model", Hosts: hosts, Placeholder: "a-placeholder-0123456789"}
 	place := filepath.Dir(itself().GetPath())
 	links := t.TempDir()
 	require.NoError(t, os.Symlink(b.folder, filepath.Join(links, "body")))
 	require.NoError(t, os.Symlink("body", filepath.Join(links, "link")))
-	commandsWith := func(change func(*corev1alpha1.Box)) func(*launcherv1alpha1.StartPlugin) { return b.commands(change) }
-	folder := func(source, target string) func(*launcherv1alpha1.StartPlugin) {
-		return commandsWith(func(r *corev1alpha1.Box) {
-			r.Folders = append(r.Folders, &corev1alpha1.Folder{Source: source, Target: target, Writable: true})
+	commandsWith := func(change func(*corev1beta1.Box)) func(*launcherv1beta1.StartPlugin) { return b.commands(change) }
+	folder := func(source, target string) func(*launcherv1beta1.StartPlugin) {
+		return commandsWith(func(r *corev1beta1.Box) {
+			r.Folders = append(r.Folders, &corev1beta1.Folder{Source: source, Target: target, Writable: true})
 		})
 	}
 	tests := map[string]struct {
-		change func(*launcherv1alpha1.StartPlugin)
+		change func(*launcherv1beta1.StartPlugin)
 		want   string
 	}{
-		"with a name that is a path":  {func(s *launcherv1alpha1.StartPlugin) { s.Plugin = "../x" }, "name of a plugin"},
-		"with the name of the core":   {func(s *launcherv1alpha1.StartPlugin) { s.Plugin = "core" }, "name of a plugin"},
-		"with a start that is a path": {func(s *launcherv1alpha1.StartPlugin) { s.Instance = "../x" }, "does not name a start"},
-		"with another digest":         {func(s *launcherv1alpha1.StartPlugin) { s.Program.Digest = make([]byte, 32) }, "another digest"},
-		"without a digest":            {func(s *launcherv1alpha1.StartPlugin) { s.Program.Digest = nil }, "no digest"},
-		"with a key nobody gave":      {func(s *launcherv1alpha1.StartPlugin) { s.Key = "other" }, "not given the key"},
-		"with hosts and no gateway":   {func(s *launcherv1alpha1.StartPlugin) { s.Box.Hosts = hosts }, "no gateway"},
-		"as a brain with a secret": {func(s *launcherv1alpha1.StartPlugin) {
+		"with a name that is a path":  {func(s *launcherv1beta1.StartPlugin) { s.Plugin = "../x" }, "name of a plugin"},
+		"with the name of the core":   {func(s *launcherv1beta1.StartPlugin) { s.Plugin = "core" }, "name of a plugin"},
+		"with a start that is a path": {func(s *launcherv1beta1.StartPlugin) { s.Instance = "../x" }, "does not name a start"},
+		"with another digest":         {func(s *launcherv1beta1.StartPlugin) { s.Program.Digest = make([]byte, 32) }, "another digest"},
+		"without a digest":            {func(s *launcherv1beta1.StartPlugin) { s.Program.Digest = nil }, "no digest"},
+		"with a key nobody gave":      {func(s *launcherv1beta1.StartPlugin) { s.Key = "other" }, "not given the key"},
+		"with hosts and no gateway":   {func(s *launcherv1beta1.StartPlugin) { s.Box.Hosts = hosts }, "no gateway"},
+		"as a brain with a secret": {func(s *launcherv1beta1.StartPlugin) {
 			s.Key = "model"
 			s.Box.Hosts = hosts
-			s.Box.Secrets = []*corev1alpha1.Secret{secret}
+			s.Box.Secrets = []*corev1beta1.Secret{secret}
 		}, "no secret but the key"},
-		"with a program that does not start": {func(s *launcherv1alpha1.StartPlugin) {
+		"with a program that does not start": {func(s *launcherv1beta1.StartPlugin) {
 			s.Program.Path = "/etc/hostname"
 			s.Program.Digest = digestOf("/etc/hostname")
 		}, ""},
@@ -533,31 +533,31 @@ func TestPlugin_IsRefused(t *testing.T) {
 		"with the folder of the bodies for the commands":        {folder(filepath.Dir(b.folder), "/data"), "every right"},
 		"with the launcher's program to write":                  {withFolder(place, "/data", true), "program of the launcher"},
 		"with the launcher's program for the commands to write": {folder(place, "/data"), "program of the launcher"},
-		"with a socket for the commands": {commandsWith(func(r *corev1alpha1.Box) {
-			r.Sockets = []*corev1alpha1.LocalSocket{{Name: "mica", Source: "/run/mica.sock"}}
+		"with a socket for the commands": {commandsWith(func(r *corev1beta1.Box) {
+			r.Sockets = []*corev1beta1.LocalSocket{{Name: "mica", Source: "/run/mica.sock"}}
 		}), "no socket of the machine"},
-		"with a secret for a host out of reach": {commandsWith(func(r *corev1alpha1.Box) {
-			r.Hosts, r.Secrets = []string{"other.example.com:443"}, []*corev1alpha1.Secret{secret}
+		"with a secret for a host out of reach": {commandsWith(func(r *corev1beta1.Box) {
+			r.Hosts, r.Secrets = []string{"other.example.com:443"}, []*corev1beta1.Secret{secret}
 		}), "may not reach"},
-		"with a private host that is no host": {commandsWith(func(r *corev1alpha1.Box) {
+		"with a private host that is no host": {commandsWith(func(r *corev1beta1.Box) {
 			r.Hosts, r.PrivateHosts = []string{"a.example.com:443"}, []string{"b.example.com:443"}
 		}), "is not among the hosts"},
-		"with a private host with a wildcard": {commandsWith(func(r *corev1alpha1.Box) {
+		"with a private host with a wildcard": {commandsWith(func(r *corev1beta1.Box) {
 			r.Hosts, r.PrivateHosts = []string{"*.example.com:443"}, []string{"*.example.com:443"}
 		}), "not named in full"},
-		"with placeholders that hold each other": {commandsWith(func(r *corev1alpha1.Box) {
-			r.Hosts, r.Secrets = hosts, []*corev1alpha1.Secret{secret, inside}
+		"with placeholders that hold each other": {commandsWith(func(r *corev1beta1.Box) {
+			r.Hosts, r.Secrets = hosts, []*corev1beta1.Secret{secret, inside}
 		}), "hold each other"},
-		"with placeholders that hold each other the other way round": {commandsWith(func(r *corev1alpha1.Box) {
-			r.Hosts, r.Secrets = hosts, []*corev1alpha1.Secret{inside, secret}
+		"with placeholders that hold each other the other way round": {commandsWith(func(r *corev1beta1.Box) {
+			r.Hosts, r.Secrets = hosts, []*corev1beta1.Secret{inside, secret}
 		}), "hold each other"},
-		"with command boxes without a folder":  {func(s *launcherv1alpha1.StartPlugin) { s.CommandBox = &corev1alpha1.Box{} }, "no folder"},
-		"with a folder of its own beside them": {func(s *launcherv1alpha1.StartPlugin) { b.commands()(s); withFolder(b.work, "/data", false)(s) }, "no folder of its own"},
+		"with command boxes without a folder":  {func(s *launcherv1beta1.StartPlugin) { s.CommandBox = &corev1beta1.Box{} }, "no folder"},
+		"with a folder of its own beside them": {func(s *launcherv1beta1.StartPlugin) { b.commands()(s); withFolder(b.work, "/data", false)(s) }, "no folder of its own"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			_, err := b.try("one", func(s *launcherv1alpha1.StartPlugin) {
-				s.Program = &corev1alpha1.Program{Path: s.Program.Path, Arguments: s.Program.Arguments, Digest: s.Program.Digest}
+			_, err := b.try("one", func(s *launcherv1beta1.StartPlugin) {
+				s.Program = &corev1beta1.Program{Path: s.Program.Path, Arguments: s.Program.Arguments, Digest: s.Program.Digest}
 				tt.change(s)
 			})
 			require.Error(t, err)
@@ -566,9 +566,9 @@ func TestPlugin_IsRefused(t *testing.T) {
 		})
 	}
 	t.Run("with the key of a brain as a secret, whichever comes first", func(t *testing.T) {
-		withKey := func(s *launcherv1alpha1.StartPlugin) { s.Key = "model" }
-		withSecret := b.commands(func(r *corev1alpha1.Box) {
-			r.Secrets = []*corev1alpha1.Secret{{Name: "model", Placeholder: "placeholder-0123456789"}}
+		withKey := func(s *launcherv1beta1.StartPlugin) { s.Key = "model" }
+		withSecret := b.commands(func(r *corev1beta1.Box) {
+			r.Secrets = []*corev1beta1.Secret{{Name: "model", Placeholder: "placeholder-0123456789"}}
 		})
 		brain := b.plugin("brain", withKey)
 		_, err := b.try("other", withSecret)
@@ -596,8 +596,8 @@ func TestPlugin_ANewSocketEndsItAndAGoneOneDoesNot(t *testing.T) {
 		return l
 	}
 	first := listen()
-	p := b.plugin("one", func(s *launcherv1alpha1.StartPlugin) {
-		s.Box.Sockets = []*corev1alpha1.LocalSocket{{Name: "mica", Source: path}}
+	p := b.plugin("one", func(s *launcherv1beta1.StartPlugin) {
+		s.Box.Sockets = []*corev1beta1.LocalSocket{{Name: "mica", Source: path}}
 	})
 	require.Equal(t, "connected", p.do(task{Dial: []string{"unix", "/run/adam/sockets/mica"}}))
 	require.NoError(t, first.Close())
@@ -662,15 +662,15 @@ func (b *body) recordOf(p *running) string {
 	return filepath.Join(b.folder, "launcher", "plugins", p.name, p.instance)
 }
 
-func (b *body) recordOfBox(name *launcherv1alpha1.BoxName) string {
+func (b *body) recordOfBox(name *launcherv1beta1.BoxName) string {
 	return filepath.Join(b.folder, "launcher", "boxes", name.GetRepeatKey(), strconv.Itoa(int(name.GetSending())))
 }
 
 func TestBoxes_HaveTheLimitsOfTheirRules(t *testing.T) {
 	t.Parallel()
 	b := newBody(t)
-	hands := b.plugin("hands", b.commands(func(r *corev1alpha1.Box) { r.MaxMemoryBytes, r.CpuWeight = 128<<20, 70 }),
-		func(s *launcherv1alpha1.StartPlugin) { s.Box.MaxMemoryBytes, s.Box.CpuWeight = 256<<20, 300 })
+	hands := b.plugin("hands", b.commands(func(r *corev1beta1.Box) { r.MaxMemoryBytes, r.CpuWeight = 128<<20, 70 }),
+		func(s *launcherv1beta1.StartPlugin) { s.Box.MaxMemoryBytes, s.Box.CpuWeight = 256<<20, 300 })
 	assert.Equal(t, "300 268435456", limits(t, b.recordOf(hands)))
 	name := named("long", 1)
 	_, err := b.OpenBox(opening(name, "sleep 600"))
@@ -690,7 +690,7 @@ func TestBoxes_OneWhoseSupervisorHangsIsEnded(t *testing.T) {
 	for _, record := range []string{b.recordOfBox(name), b.recordOf(other)} {
 		require.NoError(t, unix.Kill(supervisorOf(t, record), unix.SIGSTOP))
 	}
-	_, err = b.SignalBox(&launcherv1alpha1.SignalBox{Name: name, Signal: 15, KillAfterMs: 1, Why: "cancel"})
+	_, err = b.SignalBox(&launcherv1beta1.SignalBox{Name: name, Signal: 15, KillAfterMs: 1, Why: "cancel"})
 	require.NoError(t, err)
 	assert.NotNil(t, b.end(other, time.Millisecond).GetEnd().GetLost())
 	assert.NotNil(t, b.await(name).GetEnded().GetLost(), "nobody saw how it ended")
@@ -767,7 +767,7 @@ func TestPlugin_NoProgramOutsideTheBoxesIsInAFolderToWrite(t *testing.T) {
 			folder, b, want := make()
 			_, err := b.try("one", withFolder(folder, "/data", true))
 			require.ErrorContains(t, err, want)
-			_, err = b.try("one", b.commands(func(r *corev1alpha1.Box) { r.Folders[0].Source = folder }))
+			_, err = b.try("one", b.commands(func(r *corev1beta1.Box) { r.Folders[0].Source = folder }))
 			require.ErrorContains(t, err, want)
 			b.end(b.plugin("one", withFolder(folder, "/data", false)), 0)
 			b.end(b.plugin("one", withFolder(b.work, "/data", true)), 0)
@@ -816,12 +816,12 @@ func TestPlugin_NoBoxSaysWhatAnotherGets(t *testing.T) {
 	l, err := net.Listen("unix", socket)
 	require.NoError(t, err)
 	defer l.Close()
-	withSocket := func(s *launcherv1alpha1.StartPlugin) {
-		s.Box.Sockets = []*corev1alpha1.LocalSocket{{Name: "mica", Source: socket}}
+	withSocket := func(s *launcherv1beta1.StartPlugin) {
+		s.Box.Sockets = []*corev1beta1.LocalSocket{{Name: "mica", Source: socket}}
 	}
-	and := func(source string) func(*corev1alpha1.Box) {
-		return func(r *corev1alpha1.Box) {
-			r.Folders = append(r.Folders, &corev1alpha1.Folder{Source: source, Target: "/data"})
+	and := func(source string) func(*corev1beta1.Box) {
+		return func(r *corev1beta1.Box) {
+			r.Folders = append(r.Folders, &corev1beta1.Folder{Source: source, Target: "/data"})
 		}
 	}
 	const want = "where a box of"
@@ -831,7 +831,7 @@ func TestPlugin_NoBoxSaysWhatAnotherGets(t *testing.T) {
 	}
 	other := t.TempDir()
 	hands := b.hands(and(other))
-	for name, change := range map[string]func(*launcherv1alpha1.StartPlugin){
+	for name, change := range map[string]func(*launcherv1beta1.StartPlugin){
 		"a folder": withFolder(inner, "/data", false), "a folder behind a link": withFolder(link, "/data", false), "a socket": withSocket,
 	} {
 		_, err := b.try("one", change)
@@ -877,7 +877,7 @@ func TestPlugin_ACommandOfAnEarlierSpecCounts(t *testing.T) {
 				b.end(hands, 0)
 			}
 			between(t, b)
-			narrowed := b.commands(func(r *corev1alpha1.Box) { r.Folders[0].Source = inner })
+			narrowed := b.commands(func(r *corev1beta1.Box) { r.Folders[0].Source = inner })
 			if name == "a new launcher without the list" {
 				_, err = b.try("one", withFolder(inner, "/data", false))
 				require.ErrorContains(t, err, "where a box of hands")
@@ -885,7 +885,7 @@ func TestPlugin_ACommandOfAnEarlierSpecCounts(t *testing.T) {
 			}
 			_, err = b.try("hands", narrowed)
 			require.ErrorContains(t, err, "where a box of hands")
-			_, err = b.SignalBox(&launcherv1alpha1.SignalBox{Name: old, Signal: 9})
+			_, err = b.SignalBox(&launcherv1beta1.SignalBox{Name: old, Signal: 9})
 			require.NoError(t, err)
 			b.await(old)
 			b.plugin("hands", narrowed)
@@ -909,7 +909,7 @@ func TestPlugin_NoBoxSaysWhatThatOfAnotherBodyGets(t *testing.T) {
 		for _, source := range []string{inner, link} {
 			_, err := b.try("one", withFolder(source, "/data", false))
 			require.ErrorContains(t, err, want, when)
-			_, err = b.try("hands", b.commands(func(r *corev1alpha1.Box) { r.Folders[0].Source = source }))
+			_, err = b.try("hands", b.commands(func(r *corev1beta1.Box) { r.Folders[0].Source = source }))
 			require.ErrorContains(t, err, want, when)
 		}
 	}
@@ -933,7 +933,7 @@ func TestPlugin_NoBoxSaysWhatThatOfAnotherBodyGets(t *testing.T) {
 	_, err = b.try("one", withFolder(inner, "/data", false))
 	require.Error(t, err, "while the command runs, and no launcher")
 	a.open()
-	_, err = a.SignalBox(&launcherv1alpha1.SignalBox{Name: swaps, Signal: 9})
+	_, err = a.SignalBox(&launcherv1beta1.SignalBox{Name: swaps, Signal: 9})
 	require.NoError(t, err)
 	a.await(swaps)
 

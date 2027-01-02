@@ -13,9 +13,9 @@ syntax = "proto3";
 // Neutral, after the loss of a brain or the core: silence.
 package adam.speaker.v1alpha1;
 
-import "adam/kind/v1alpha1/kind.proto";
+import "adam/kind/v1beta1/kind.proto";
 
-option (adam.kind.v1alpha1.kind) = {
+option (adam.kind.v1beta1.kind) = {
   name: "adam.garam.sh/speaker/v1alpha1"
   minor: 0
   values: "adam.speaker.v1alpha1.Values"
@@ -32,13 +32,13 @@ message Values {
 // each other.
 message Format {
   // Samples of one channel in a second, such as 24000.
-  uint32 rate = 1 [(adam.kind.v1alpha1.field) = {
+  uint32 rate = 1 [(adam.kind.v1beta1.field) = {
     has_range: true
     min: 1000
     max: 384000
   }];
   // 1: mono. 2: left, then right.
-  uint32 channels = 2 [(adam.kind.v1alpha1.field) = {
+  uint32 channels = 2 [(adam.kind.v1beta1.field) = {
     has_range: true
     min: 1
     max: 8
@@ -49,7 +49,7 @@ message Format {
 // ends at 24000 at a rate of 24000 ends one second after the start of the output. The position of its
 // end says how much was heard.
 message Play {
-  option (adam.kind.v1alpha1.action) = {
+  option (adam.kind.v1beta1.action) = {
     type: "play"
     failure: "adam.speaker.v1alpha1.PlayFailure"
     lasting: LASTING_ALWAYS
@@ -57,14 +57,14 @@ message Play {
     position_unit: "samples"
   };
   // How the sound is written. One of Values.formats.
-  Format format = 1 [(adam.kind.v1alpha1.field) = {required: true}];
+  Format format = 1 [(adam.kind.v1beta1.field) = {required: true}];
 }
 
 // A piece of a `play`.
 message Sound {
   // Exactly as many samples as the piece's positions say, for each channel of the format. Another
   // number ends the output `failed` with END_REASON_INVALID.
-  bytes samples = 1 [(adam.kind.v1alpha1.field) = {required: true}];
+  bytes samples = 1 [(adam.kind.v1beta1.field) = {required: true}];
 }
 
 // In End.detail when the outcome is failed.

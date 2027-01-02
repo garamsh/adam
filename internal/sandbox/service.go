@@ -14,19 +14,19 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/garamsh/adam/internal/sandbox/files"
-	commandv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/command/v1alpha1"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	filesv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/files/v1alpha1"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	commandv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/command/v1beta1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	filesv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/files/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/plugin"
 	"github.com/garamsh/adam/pkg/sdk/receive"
 )
 
 const (
 	// CommandKind and FilesKind are the kinds this connection registers.
-	CommandKind = "adam.garam.sh/command/v1alpha1"
-	FilesKind   = "adam.garam.sh/files/v1alpha1"
+	CommandKind = "adam.garam.sh/command/v1beta1"
+	FilesKind   = "adam.garam.sh/files/v1beta1"
 
 	shell = "/bin/sh"
 	user  = "agent"
@@ -37,10 +37,10 @@ const (
 // Core is the core as this connection sees it, a plugin.Session.
 type Core interface {
 	Next(ctx context.Context) (*plugin.Event, error)
-	Send(message *pluginv1alpha1.PluginToCore) error
-	Register(unit *pluginv1alpha1.RegisterUnit) error
-	HaltDone(epoch uint64, unconfirmed ...*corev1alpha1.UnconfirmedStop) error
-	Kind(name string) *corev1alpha1.KindVersion
+	Send(message *pluginv1beta1.PluginToCore) error
+	Register(unit *pluginv1beta1.RegisterUnit) error
+	HaltDone(epoch uint64, unconfirmed ...*corev1beta1.UnconfirmedStop) error
+	Kind(name string) *corev1beta1.KindVersion
 	NowNs() int64
 }
 
@@ -62,7 +62,7 @@ type service struct {
 
 	mu sync.Mutex
 	// told is what the launcher said that this is the connection of. files is made from it.
-	told  *launcherv1alpha1.Unit
+	told  *launcherv1beta1.Unit
 	files *files.Files
 	// registered says that the core has the unit.
 	registered bool
@@ -113,7 +113,7 @@ func (s *service) Run(ctx context.Context) error {
 }
 
 // send sends to the core. Without a core there is nothing to do any more.
-func (s *service) send(message *pluginv1alpha1.PluginToCore) {
+func (s *service) send(message *pluginv1beta1.PluginToCore) {
 	if err := s.core.Send(message); err != nil {
 		s.fail(err)
 	}
@@ -133,23 +133,23 @@ func (s *service) take(event *plugin.Event) error {
 	return nil
 }
 
-func (s *service) hear(message *pluginv1alpha1.CoreToPlugin) error {
+func (s *service) hear(message *pluginv1beta1.CoreToPlugin) error {
 	switch m := message.GetMessage().(type) {
-	case *pluginv1alpha1.CoreToPlugin_UnitRefused:
+	case *pluginv1beta1.CoreToPlugin_UnitRefused:
 		return fmt.Errorf("the core refused the unit: %s", m.UnitRefused.GetReason())
-	case *pluginv1alpha1.CoreToPlugin_UnitTakenOut:
+	case *pluginv1beta1.CoreToPlugin_UnitTakenOut:
 		s.takenOut()
-	case *pluginv1alpha1.CoreToPlugin_AskOpen:
+	case *pluginv1beta1.CoreToPlugin_AskOpen:
 		for _, open := range m.AskOpen.GetSendings() {
 			go s.answer(open)
 		}
-	case *pluginv1alpha1.CoreToPlugin_CancelSending:
+	case *pluginv1beta1.CoreToPlugin_CancelSending:
 		s.cancel(m.CancelSending)
-	case *pluginv1alpha1.CoreToPlugin_FollowOutput:
+	case *pluginv1beta1.CoreToPlugin_FollowOutput:
 		go s.follow(m.FollowOutput)
-	case *pluginv1alpha1.CoreToPlugin_ForgetActions:
+	case *pluginv1beta1.CoreToPlugin_ForgetActions:
 		go s.forget(m.ForgetActions)
-	case *pluginv1alpha1.CoreToPlugin_EraseActions:
+	case *pluginv1beta1.CoreToPlugin_EraseActions:
 		go s.erase(m.EraseActions)
 	}
 	return nil
@@ -168,7 +168,7 @@ func (s *service) act(action *receive.Action) {
 
 // Up is called by the launcher's side when the launcher is reached.
 func (s *service) Up(ctx context.Context) error {
-	answer, err := s.boxes.Ask(ctx, &launcherv1alpha1.SandboxToLauncher{Request: &launcherv1alpha1.SandboxToLauncher_GetUnit{GetUnit: &launcherv1alpha1.GetUnit{}}})
+	answer, err := s.boxes.Ask(ctx, &launcherv1beta1.SandboxToLauncher{Request: &launcherv1beta1.SandboxToLauncher_GetUnit{GetUnit: &launcherv1beta1.GetUnit{}}})
 	if err != nil {
 		return err
 	}
@@ -196,7 +196,7 @@ func (s *service) Up(ctx context.Context) error {
 	return s.list(ctx)
 }
 
-func check(unit *launcherv1alpha1.Unit) error {
+func check(unit *launcherv1beta1.Unit) error {
 	if len(unit.GetIdentity().GetMark()) < 16 {
 		return errors.New("the launcher broke the contract: a unit without a mark")
 	}
@@ -216,29 +216,29 @@ func (s *service) reach(reachable bool) {
 	registered := s.registered
 	s.mu.Unlock()
 	if registered {
-		s.send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_UnitReach{UnitReach: &pluginv1alpha1.UnitReach{Unit: s.unit, Reachable: reachable}}})
+		s.send(&pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_UnitReach{UnitReach: &pluginv1beta1.UnitReach{Unit: s.unit, Reachable: reachable}}})
 	}
 }
 
 func (s *service) list(ctx context.Context) error {
-	_, err := s.boxes.Ask(ctx, &launcherv1alpha1.SandboxToLauncher{Request: &launcherv1alpha1.SandboxToLauncher_ListBoxes{ListBoxes: &launcherv1alpha1.ListBoxes{}}})
+	_, err := s.boxes.Ask(ctx, &launcherv1beta1.SandboxToLauncher{Request: &launcherv1beta1.SandboxToLauncher_ListBoxes{ListBoxes: &launcherv1beta1.ListBoxes{}}})
 	return err
 }
 
 func (s *service) register() error {
-	command, err := proto.Marshal(&commandv1alpha1.Values{Os: runtime.GOOS, Shell: shell, Folder: s.told.GetFolder(), User: user, MaxOutputBytes: maxOutput})
+	command, err := proto.Marshal(&commandv1beta1.Values{Os: runtime.GOOS, Shell: shell, Folder: s.told.GetFolder(), User: user, MaxOutputBytes: maxOutput})
 	if err != nil {
 		return err
 	}
-	file, err := proto.Marshal(&filesv1alpha1.Values{Folder: s.told.GetFolder(), MaxContentBytes: files.MaxContent})
+	file, err := proto.Marshal(&filesv1beta1.Values{Folder: s.told.GetFolder(), MaxContentBytes: files.MaxContent})
 	if err != nil {
 		return err
 	}
-	return s.core.Register(&pluginv1alpha1.RegisterUnit{
-		Unit: s.unit, Identity: s.told.GetIdentity(), Reach: pluginv1alpha1.Reach_REACH_IN_BOX,
-		Devices: []*pluginv1alpha1.DeviceOffer{
-			{Name: s.unit + ".command", Kind: s.core.Kind(CommandKind), Values: command, Limits: &corev1alpha1.DeviceLimits{Neutral: "starts no new command"}},
-			{Name: s.unit + ".files", Kind: s.core.Kind(FilesKind), Values: file, Limits: &corev1alpha1.DeviceLimits{Neutral: "begins no new action"}},
+	return s.core.Register(&pluginv1beta1.RegisterUnit{
+		Unit: s.unit, Identity: s.told.GetIdentity(), Reach: pluginv1beta1.Reach_REACH_IN_BOX,
+		Devices: []*pluginv1beta1.DeviceOffer{
+			{Name: s.unit + ".command", Kind: s.core.Kind(CommandKind), Values: command, Limits: &corev1beta1.DeviceLimits{Neutral: "starts no new command"}},
+			{Name: s.unit + ".files", Kind: s.core.Kind(FilesKind), Values: file, Limits: &corev1beta1.DeviceLimits{Neutral: "begins no new action"}},
 		},
 	})
 }
@@ -271,20 +271,20 @@ func (s *service) takenOut() {
 	}()
 }
 
-func (s *service) report(name sending, report *pluginv1alpha1.ActionReport) {
+func (s *service) report(name sending, report *pluginv1beta1.ActionReport) {
 	report.RepeatKey, report.Sending = name.key, name.number
-	s.send(&pluginv1alpha1.PluginToCore{Message: &pluginv1alpha1.PluginToCore_ActionReport{ActionReport: report}})
+	s.send(&pluginv1beta1.PluginToCore{Message: &pluginv1beta1.PluginToCore_ActionReport{ActionReport: report}})
 }
 
-func (s *service) end(name sending, end *corev1alpha1.End) {
+func (s *service) end(name sending, end *corev1beta1.End) {
 	if end.GetEndedNs() == 0 {
 		end.EndedNs = s.core.NowNs()
 	}
-	s.report(name, &pluginv1alpha1.ActionReport{Report: &pluginv1alpha1.ActionReport_Ended{Ended: end}})
+	s.report(name, &pluginv1beta1.ActionReport{Report: &pluginv1beta1.ActionReport_Ended{Ended: end}})
 }
 
 func (s *service) notStarted(name sending) {
-	s.report(name, &pluginv1alpha1.ActionReport{Report: &pluginv1alpha1.ActionReport_NotStarted{NotStarted: &pluginv1alpha1.NotStarted{}}})
+	s.report(name, &pluginv1beta1.ActionReport{Report: &pluginv1beta1.ActionReport_NotStarted{NotStarted: &pluginv1beta1.NotStarted{}}})
 }
 
 // left is how long an action may still wait for its start.

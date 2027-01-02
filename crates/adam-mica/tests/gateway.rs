@@ -12,9 +12,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use adam_contract::command::v1alpha1 as command;
-use adam_contract::files::v1alpha1 as kind;
-use adam_contract::files::v1alpha1::write::From as Before;
+use adam_contract::command::v1beta1 as command;
+use adam_contract::files::v1beta1 as kind;
+use adam_contract::files::v1beta1::write::From as Before;
 use adam_mica::api::{ApiError, Endpoint};
 use adam_mica::command::{Error, Event, Sending};
 use adam_mica::{Computer, ConnectError, Settings};

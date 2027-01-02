@@ -1,8 +1,8 @@
 //! A brain: what it starts from, what it is told, and the writes of its state.
 
-use adam_contract::body::v1alpha1::{ActionLearned, InputTaken, event::Data};
-use adam_contract::core::v1alpha1::{Device, KindVersion};
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::body::v1beta1::{ActionLearned, InputTaken, event::Data};
+use adam_contract::core::v1beta1::{Device, KindVersion};
+use adam_contract::plugin::v1beta1::{
     ActionEnd, ActionState, BodyState, BrainStart, CaughtUp, DeviceList, NotStarted, Role,
     StatePart, StateRecord, StateRefusal, StateRefused, StateSnapshot, StateStored, StateWrite,
     action_state, core_to_plugin, input::What, state_refused, state_stored, state_write,

@@ -8,7 +8,7 @@ import (
 	"context"
 	"errors"
 
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
 )
 
 // ErrAway is returned when the launcher was not reached, or went away before it answered. The request may
@@ -23,7 +23,7 @@ type Watcher interface {
 	// Down is called when it is not reached any more.
 	Down()
 	// BoxChanged says that a command started or ended.
-	BoxChanged(state *launcherv1alpha1.BoxState)
+	BoxChanged(state *launcherv1beta1.BoxState)
 }
 
 // Boxes is the launcher as this connection sees it. Requests may be made at the same time.
@@ -33,5 +33,5 @@ type Boxes interface {
 	// Wait returns when the launcher is reached.
 	Wait(ctx context.Context) error
 	// Ask makes one request. It returns ErrAway when no answer came.
-	Ask(ctx context.Context, request *launcherv1alpha1.SandboxToLauncher) (*launcherv1alpha1.LauncherToSandbox, error)
+	Ask(ctx context.Context, request *launcherv1beta1.SandboxToLauncher) (*launcherv1beta1.LauncherToSandbox, error)
 }

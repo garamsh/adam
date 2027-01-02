@@ -10,11 +10,11 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
 
-use adam_contract::body::v1alpha1 as contract;
-use adam_contract::body::v1alpha1::body_service_client::BodyServiceClient;
-use adam_contract::body::v1alpha1::event::Data;
-use adam_contract::body::v1alpha1::read_events_response::Message;
-use adam_contract::text::v1alpha1::Heard;
+use adam_contract::body::v1beta1 as contract;
+use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
+use adam_contract::body::v1beta1::event::Data;
+use adam_contract::body::v1beta1::read_events_response::Message;
+use adam_contract::text::v1beta1::Heard;
 use rustix::process::Pid;
 use tokio::time::{Instant, sleep, timeout};
 use tonic::transport::Channel;

@@ -3,12 +3,12 @@
 
 use std::time::Duration;
 
-use adam_contract::command::v1alpha1::{
+use adam_contract::command::v1beta1::{
     Output, Signal, SignalFailure, SignalFailureReason, Start, StartEnd, StartFailure,
     StartFailureReason, start_end::How,
 };
-use adam_contract::core::v1alpha1::{Device, End, EndReason, Outcome as Ended};
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::core::v1beta1::{Device, End, EndReason, Outcome as Ended};
+use adam_contract::plugin::v1beta1::{
     CancelSending, FollowOutput, Halt, OpenSending, Release, action_report::Report, core_to_plugin,
     halt_to_plugin, open_answer::Answer, plugin_to_core,
 };

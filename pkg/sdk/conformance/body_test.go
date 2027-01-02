@@ -17,18 +17,18 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/garamsh/adam/pkg/sdk/conformance"
-	bodyv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1alpha1"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	textv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1alpha1"
+	bodyv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1beta1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	textv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1beta1"
 )
 
 // program names a program as a spec does.
-func program(t *testing.T, path string, arguments ...string) *corev1alpha1.Program {
+func program(t *testing.T, path string, arguments ...string) *corev1beta1.Program {
 	t.Helper()
 	content, err := os.ReadFile(path)
 	require.NoError(t, err)
 	digest := sha256.Sum256(content)
-	return &corev1alpha1.Program{Path: path, Digest: digest[:], Arguments: arguments}
+	return &corev1beta1.Program{Path: path, Digest: digest[:], Arguments: arguments}
 }
 
 // folders makes the folder of a body and one to work in. Their paths are short: a socket's path has at
@@ -54,46 +54,46 @@ func TestStartFake_AHostTalksToABody(t *testing.T) {
 	fakes := conformance.Program(t)
 	settings, err := structpb.NewStruct(map[string]any{"folder": work})
 	require.NoError(t, err)
-	configure(t, host, &bodyv1alpha1.Spec{
+	configure(t, host, &bodyv1beta1.Spec{
 		Name: "example",
-		Plugins: []*bodyv1alpha1.Plugin{
-			{Name: "mind", Program: program(t, fakes, "fake", "plugin", "brain"), Role: &bodyv1alpha1.Plugin_Brain{Brain: &bodyv1alpha1.Brain{}}},
-			{Name: "desk", Program: program(t, fakes, "fake", "plugin", "computer"), Settings: settings, Role: &bodyv1alpha1.Plugin_Connection{Connection: &bodyv1alpha1.Connection{}}},
+		Plugins: []*bodyv1beta1.Plugin{
+			{Name: "mind", Program: program(t, fakes, "fake", "plugin", "brain"), Role: &bodyv1beta1.Plugin_Brain{Brain: &bodyv1beta1.Brain{}}},
+			{Name: "desk", Program: program(t, fakes, "fake", "plugin", "computer"), Settings: settings, Role: &bodyv1beta1.Plugin_Connection{Connection: &bodyv1beta1.Connection{}}},
 		},
-		Routes: []*bodyv1alpha1.Route{{Connection: "desk", Brain: "mind"}},
+		Routes: []*bodyv1beta1.Route{{Connection: "desk", Brain: "mind"}},
 	})
 	say(t, host, "run echo hello")
 	assert.Equal(t, "done\nexit 0: hello", said(t, host, "done"))
 }
 
 // dial gives a client with a connection of its own to the body in this folder.
-func dial(t *testing.T, body string) bodyv1alpha1.BodyServiceClient {
+func dial(t *testing.T, body string) bodyv1beta1.BodyServiceClient {
 	t.Helper()
 	conn, err := grpc.NewClient("unix:"+filepath.Join(body, "body.sock"), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, conn.Close()) })
-	return bodyv1alpha1.NewBodyServiceClient(conn)
+	return bodyv1beta1.NewBodyServiceClient(conn)
 }
 
-func configure(t *testing.T, host bodyv1alpha1.BodyServiceClient, wanted *bodyv1alpha1.Spec) {
+func configure(t *testing.T, host bodyv1beta1.BodyServiceClient, wanted *bodyv1beta1.Spec) {
 	t.Helper()
 	spec, err := proto.Marshal(wanted)
 	require.NoError(t, err)
-	_, err = host.Configure(t.Context(), &bodyv1alpha1.ConfigureRequest{Spec: spec})
+	_, err = host.Configure(t.Context(), &bodyv1beta1.ConfigureRequest{Spec: spec})
 	require.NoError(t, err)
 }
 
 // say says a text to the body, with the text as its key.
-func say(t *testing.T, host bodyv1alpha1.BodyServiceClient, text string) {
+func say(t *testing.T, host bodyv1beta1.BodyServiceClient, text string) {
 	t.Helper()
-	_, err := host.Say(t.Context(), &bodyv1alpha1.SayRequest{Key: text, Source: "person", Heard: &textv1alpha1.Heard{Text: text}})
+	_, err := host.Say(t.Context(), &bodyv1beta1.SayRequest{Key: text, Source: "person", Heard: &textv1beta1.Heard{Text: text}})
 	require.NoError(t, err)
 }
 
 // said waits until the body says a text that begins so.
-func said(t *testing.T, host bodyv1alpha1.BodyServiceClient, begin string) string {
+func said(t *testing.T, host bodyv1beta1.BodyServiceClient, begin string) string {
 	t.Helper()
-	events, err := host.ReadEvents(t.Context(), &bodyv1alpha1.ReadEventsRequest{})
+	events, err := host.ReadEvents(t.Context(), &bodyv1beta1.ReadEventsRequest{})
 	require.NoError(t, err)
 	for {
 		next, err := events.Recv()

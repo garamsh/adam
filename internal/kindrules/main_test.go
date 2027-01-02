@@ -8,15 +8,15 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 
-	kindv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1alpha1"
+	kindv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1"
 	"github.com/garamsh/adam/proto/kindpkg"
 )
 
-const file = "adam/command/v1alpha1/command.proto"
+const file = "adam/command/v1beta1/command.proto"
 
 func command(t *testing.T) (*descriptorpb.FileDescriptorSet, *descriptorpb.FileDescriptorProto) {
 	t.Helper()
-	data, err := kindpkg.Files.ReadFile("command.v1alpha1.binpb")
+	data, err := kindpkg.Files.ReadFile("command.v1beta1.binpb")
 	require.NoError(t, err)
 	set := &descriptorpb.FileDescriptorSet{}
 	require.NoError(t, proto.Unmarshal(data, set))
@@ -48,18 +48,18 @@ func TestChanges_FindsARuleThatChanged(t *testing.T) {
 	}{
 		{"an action becomes safe to repeat", func(t *testing.T, f *descriptorpb.FileDescriptorProto) {
 			actionRule(message(t, f, "Start")).SafeToRepeat = true
-		}, "adam.command.v1alpha1.Start"},
+		}, "adam.command.v1beta1.Start"},
 		{"an action has no rule any more", func(t *testing.T, f *descriptorpb.FileDescriptorProto) {
-			proto.ClearExtension(message(t, f, "Start").GetOptions(), kindv1alpha1.E_Action)
-		}, "adam.command.v1alpha1.Start"},
+			proto.ClearExtension(message(t, f, "Start").GetOptions(), kindv1beta1.E_Action)
+		}, "adam.command.v1beta1.Start"},
 		{"a stream is delivered in another way", func(t *testing.T, f *descriptorpb.FileDescriptorProto) {
-			streamRule(message(t, f, "Output")).Delivery = kindv1alpha1.DeliveryClass_DELIVERY_CLASS_LOG
-		}, "adam.command.v1alpha1.Output"},
+			streamRule(message(t, f, "Output")).Delivery = kindv1beta1.DeliveryClass_DELIVERY_CLASS_LOG
+		}, "adam.command.v1beta1.Output"},
 		{"a field takes less", func(t *testing.T, f *descriptorpb.FileDescriptorProto) {
 			fieldRule(message(t, f, "Start").GetField()[0]).MaxBytes = 1
-		}, "adam.command.v1alpha1.Start.script"},
+		}, "adam.command.v1beta1.Start.script"},
 		{"the kind has other values", func(_ *testing.T, f *descriptorpb.FileDescriptorProto) {
-			proto.GetExtension(f.GetOptions(), kindv1alpha1.E_Kind).(*kindv1alpha1.KindRule).Values = ""
+			proto.GetExtension(f.GetOptions(), kindv1beta1.E_Kind).(*kindv1beta1.KindRule).Values = ""
 		}, "the kind"},
 	}
 	for _, tt := range tests {
@@ -79,7 +79,7 @@ func TestChanges_LetsAnAdditionPass(t *testing.T) {
 	after, f := command(t)
 	assert.Empty(t, changes(before, after))
 
-	proto.GetExtension(f.GetOptions(), kindv1alpha1.E_Kind).(*kindv1alpha1.KindRule).Minor++
+	proto.GetExtension(f.GetOptions(), kindv1beta1.E_Kind).(*kindv1beta1.KindRule).Minor++
 	old.MessageType = old.GetMessageType()[1:]
 	assert.Empty(t, changes(before, after))
 }

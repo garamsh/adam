@@ -19,8 +19,8 @@ import (
 
 	"github.com/garamsh/adam/internal/launcher"
 	"github.com/garamsh/adam/internal/launcher/box"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
 )
 
 // temporary is the folder that is empty at each start.
@@ -45,7 +45,7 @@ var always = []string{
 }
 
 // start starts the plugin. The caller holds mu.
-func (w *wrapper) start(s *launcherv1alpha1.StartPlugin, sockets []*os.File) error {
+func (w *wrapper) start(s *launcherv1beta1.StartPlugin, sockets []*os.File) error {
 	b := s.GetBox()
 	switch {
 	case s.GetPlugin() != w.config.Plugin:
@@ -181,7 +181,7 @@ func onlySockets(folder string, named []string) error {
 	})
 }
 
-func checkProgram(p *corev1alpha1.Program) error {
+func checkProgram(p *corev1beta1.Program) error {
 	if !filepath.IsAbs(p.GetPath()) || filepath.Clean(p.GetPath()) != p.GetPath() {
 		return fmt.Errorf("%q is not a clean absolute path of a program", p.GetPath())
 	}
@@ -205,7 +205,7 @@ func checkProgram(p *corev1alpha1.Program) error {
 }
 
 // addFolders lets the plugin have the folders of its spec, which whoever made the Pod mounted there.
-func (w *wrapper) addFolders(o *order, folders []*corev1alpha1.Folder) error {
+func (w *wrapper) addFolders(o *order, folders []*corev1beta1.Folder) error {
 	kept := []string{filepath.Dir(w.config.Socket)}
 	for _, path := range w.config.Keys {
 		kept = append(kept, path)
@@ -372,7 +372,7 @@ func empty(folder string) error {
 }
 
 // spawn starts this program again as Verb, which becomes the plugin, and returns when it did.
-func spawn(o order, s *launcherv1alpha1.StartPlugin, sockets []*os.File, gateway string, key []byte) (int, error) {
+func spawn(o order, s *launcherv1beta1.StartPlugin, sockets []*os.File, gateway string, key []byte) (int, error) {
 	var own []*os.File
 	defer func() {
 		for _, f := range own {

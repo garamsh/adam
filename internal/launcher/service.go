@@ -12,8 +12,8 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/garamsh/adam/internal/launcher/stop"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 )
 
 // lookEvery is how often the logs and the sockets of the specs are looked at.
@@ -29,11 +29,11 @@ type Service interface {
 
 	// StartPlugin starts a plugin and returns when it runs. sockets are its main and its halt socket;
 	// the caller closes them. An error says why the plugin does not run.
-	StartPlugin(ctx context.Context, start *launcherv1alpha1.StartPlugin, sockets []*os.File) error
+	StartPlugin(ctx context.Context, start *launcherv1beta1.StartPlugin, sockets []*os.File) error
 	// EndPlugin ends a plugin and returns when none of its processes is left.
-	EndPlugin(end *launcherv1alpha1.EndPlugin) *launcherv1alpha1.PluginEnded
+	EndPlugin(end *launcherv1beta1.EndPlugin) *launcherv1beta1.PluginEnded
 	// Plugins returns what runs.
-	Plugins() []*launcherv1alpha1.RunningPlugin
+	Plugins() []*launcherv1beta1.RunningPlugin
 
 	// CoreRuns says which process is the core, whose program no box may change. It fails when one of
 	// another body may, and the core is not to be served then.
@@ -42,23 +42,23 @@ type Service interface {
 	// CheckUnit returns why a unit may not be on this machine. For one that may, and that acts here
 	// outside a box, it returns the lock that keeps every brain with a key out for as long as the file
 	// is open anywhere. It is for the core, and the caller closes its own. For any other it is nil.
-	CheckUnit(reach pluginv1alpha1.Reach) (*os.File, error)
+	CheckUnit(reach pluginv1beta1.Reach) (*os.File, error)
 
 	// Unit returns what the connection registers.
-	Unit() (*launcherv1alpha1.Unit, error)
+	Unit() (*launcherv1beta1.Unit, error)
 	// OpenBox takes the name of a box, has it started and returns where its output goes. ErrBoxExists:
 	// the name was used. Any other error: it was not, and nothing starts.
-	OpenBox(open *launcherv1alpha1.OpenBox) (output string, err error)
+	OpenBox(open *launcherv1beta1.OpenBox) (output string, err error)
 	// LookAtBox settles what became of a box and returns it.
-	LookAtBox(name *launcherv1alpha1.BoxName) (*launcherv1alpha1.BoxState, error)
+	LookAtBox(name *launcherv1beta1.BoxName) (*launcherv1beta1.BoxState, error)
 	// SignalBox signals a box and returns what is known of it then.
-	SignalBox(signal *launcherv1alpha1.SignalBox) (*launcherv1alpha1.BoxState, error)
+	SignalBox(signal *launcherv1beta1.SignalBox) (*launcherv1beta1.BoxState, error)
 	// ForgetBox lets what is kept of all sendings of an action go.
 	ForgetBox(repeatKey string) error
 	// EraseBoxes ends every box whose key begins with this and deletes all that is kept of each.
 	EraseBoxes(keyPrefix string) error
 	// Boxes returns every box that is not forgotten.
-	Boxes() ([]*launcherv1alpha1.BoxState, error)
+	Boxes() ([]*launcherv1beta1.BoxState, error)
 
 	// Close stops the work of the launcher. What runs goes on.
 	Close() error
@@ -94,7 +94,7 @@ type service struct {
 
 	eventsMu sync.Mutex
 	events   Events
-	untold   []*launcherv1alpha1.PluginEnded
+	untold   []*launcherv1beta1.PluginEnded
 
 	// startMu is held for the whole of a start, so that two starts do not pass the same check.
 	startMu   sync.Mutex
@@ -223,7 +223,7 @@ func (l *service) Tell(e Events) {
 	l.untold = nil
 }
 
-func (l *service) tellPluginEnded(ended *launcherv1alpha1.PluginEnded) {
+func (l *service) tellPluginEnded(ended *launcherv1beta1.PluginEnded) {
 	l.eventsMu.Lock()
 	defer l.eventsMu.Unlock()
 	if l.events == nil {
@@ -233,7 +233,7 @@ func (l *service) tellPluginEnded(ended *launcherv1alpha1.PluginEnded) {
 	l.events.PluginEnded(ended)
 }
 
-func (l *service) tellBox(state *launcherv1alpha1.BoxState) {
+func (l *service) tellBox(state *launcherv1beta1.BoxState) {
 	l.eventsMu.Lock()
 	defer l.eventsMu.Unlock()
 	if l.events != nil {

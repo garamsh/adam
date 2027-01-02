@@ -19,9 +19,9 @@ import (
 
 	"github.com/garamsh/adam/internal/launcher/box"
 	"github.com/garamsh/adam/internal/launcher/stop"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 )
 
 const (
@@ -42,7 +42,7 @@ const (
 // plugin is one start of a plugin.
 type plugin struct {
 	record box.Record
-	start  *launcherv1alpha1.StartPlugin
+	start  *launcherv1beta1.StartPlugin
 	// started is closed when the program runs, and ended when nothing of the box is left.
 	started, ended chan struct{}
 	// sockets says which file was put in for each socket of the spec, by its place on the machine.
@@ -55,7 +55,7 @@ type plugin struct {
 	takenUp bool
 }
 
-func (l *service) StartPlugin(ctx context.Context, start *launcherv1alpha1.StartPlugin, sockets []*os.File) error {
+func (l *service) StartPlugin(ctx context.Context, start *launcherv1beta1.StartPlugin, sockets []*os.File) error {
 	l.startMu.Lock()
 	defer l.startMu.Unlock()
 	if err := l.checkStart(start, sockets); err != nil {
@@ -209,7 +209,7 @@ func (l *service) awaitStart(p *plugin) error {
 }
 
 // checkStart refuses what can be refused before anything is touched.
-func (l *service) checkStart(start *launcherv1alpha1.StartPlugin, sockets []*os.File) error {
+func (l *service) checkStart(start *launcherv1beta1.StartPlugin, sockets []*os.File) error {
 	switch name := start.GetPlugin(); {
 	case !IsPluginName(name):
 		return fmt.Errorf("%q is not the name of a plugin", name)
@@ -256,8 +256,8 @@ func (l *service) checkStart(start *launcherv1alpha1.StartPlugin, sockets []*os.
 }
 
 // checkKeyNames refuses a brain's key that a box would use as a secret. It would be in two places.
-func (l *service) checkKeyNames(start *launcherv1alpha1.StartPlugin) error {
-	starts := []*launcherv1alpha1.StartPlugin{start}
+func (l *service) checkKeyNames(start *launcherv1beta1.StartPlugin) error {
+	starts := []*launcherv1beta1.StartPlugin{start}
 	for _, other := range l.plugins {
 		starts = append(starts, other.start)
 	}
@@ -337,8 +337,8 @@ func (l *service) pluginMounts(p *plugin, opening *Opening) (_ *mounts, err erro
 }
 
 // pluginFiles are the descriptors that a plugin inherits, in the order of
-// adam.plugin.v1alpha1.StartInfo.
-func (l *service) pluginFiles(start *launcherv1alpha1.StartPlugin, sockets []*os.File, opening *Opening) (files []*os.File, done func(), err error) {
+// adam.plugin.v1beta1.StartInfo.
+func (l *service) pluginFiles(start *launcherv1beta1.StartPlugin, sockets []*os.File, opening *Opening) (files []*os.File, done func(), err error) {
 	var own []*os.File
 	done = func() {
 		for _, f := range own {
@@ -383,20 +383,20 @@ func (l *service) pluginFiles(start *launcherv1alpha1.StartPlugin, sockets []*os
 
 // InfoFile is what a plugin is told, with the endpoints of its box. gateway and boxes are empty where
 // it has none.
-func InfoFile(start *launcherv1alpha1.StartPlugin, gateway, boxes string) (*os.File, error) {
-	info := &pluginv1alpha1.StartInfo{}
+func InfoFile(start *launcherv1beta1.StartPlugin, gateway, boxes string) (*os.File, error) {
+	info := &pluginv1beta1.StartInfo{}
 	if start.GetInfo() != nil {
 		info = proto.CloneOf(start.GetInfo())
 	}
 	info.Endpoints = nil
 	for _, s := range start.GetBox().GetSockets() {
-		info.Endpoints = append(info.Endpoints, &pluginv1alpha1.Endpoint{Name: s.GetName(), Path: SocketsTarget + "/" + s.GetName()})
+		info.Endpoints = append(info.Endpoints, &pluginv1beta1.Endpoint{Name: s.GetName(), Path: SocketsTarget + "/" + s.GetName()})
 	}
 	if gateway != "" {
-		info.Endpoints = append(info.Endpoints, &pluginv1alpha1.Endpoint{Name: "gateway", Path: gateway})
+		info.Endpoints = append(info.Endpoints, &pluginv1beta1.Endpoint{Name: "gateway", Path: gateway})
 	}
 	if boxes != "" {
-		info.Endpoints = append(info.Endpoints, &pluginv1alpha1.Endpoint{Name: "boxes", Path: boxes})
+		info.Endpoints = append(info.Endpoints, &pluginv1beta1.Endpoint{Name: "boxes", Path: boxes})
 	}
 	content, err := proto.Marshal(info)
 	if err != nil {
@@ -448,11 +448,11 @@ func (l *service) pluginGone(p *plugin) {
 	close(p.ended)
 }
 
-func ended(plugin, instance string, state box.State) *launcherv1alpha1.PluginEnded {
-	return &launcherv1alpha1.PluginEnded{Plugin: plugin, Instance: instance, End: processEnd(state)}
+func ended(plugin, instance string, state box.State) *launcherv1beta1.PluginEnded {
+	return &launcherv1beta1.PluginEnded{Plugin: plugin, Instance: instance, End: processEnd(state)}
 }
 
-func (l *service) EndPlugin(end *launcherv1alpha1.EndPlugin) *launcherv1alpha1.PluginEnded {
+func (l *service) EndPlugin(end *launcherv1beta1.EndPlugin) *launcherv1beta1.PluginEnded {
 	l.pluginsMu.Lock()
 	p := l.plugins[end.GetPlugin()]
 	if p != nil && p.start.GetInstance() == end.GetInstance() {
@@ -498,10 +498,10 @@ func (l *service) EndPlugin(end *launcherv1alpha1.EndPlugin) *launcherv1alpha1.P
 	return ended(end.GetPlugin(), end.GetInstance(), state)
 }
 
-func (l *service) Plugins() []*launcherv1alpha1.RunningPlugin {
+func (l *service) Plugins() []*launcherv1beta1.RunningPlugin {
 	l.pluginsMu.Lock()
 	defer l.pluginsMu.Unlock()
-	out := make([]*launcherv1alpha1.RunningPlugin, 0, len(l.plugins))
+	out := make([]*launcherv1beta1.RunningPlugin, 0, len(l.plugins))
 	for name, p := range l.plugins {
 		select {
 		case <-p.started:
@@ -509,14 +509,14 @@ func (l *service) Plugins() []*launcherv1alpha1.RunningPlugin {
 			// Nobody was told yet that it runs.
 			continue
 		}
-		out = append(out, &launcherv1alpha1.RunningPlugin{Plugin: name, Instance: p.start.GetInstance()})
+		out = append(out, &launcherv1beta1.RunningPlugin{Plugin: name, Instance: p.start.GetInstance()})
 	}
-	slices.SortFunc(out, func(a, b *launcherv1alpha1.RunningPlugin) int { return strings.Compare(a.GetPlugin(), b.GetPlugin()) })
+	slices.SortFunc(out, func(a, b *launcherv1beta1.RunningPlugin) int { return strings.Compare(a.GetPlugin(), b.GetPlugin()) })
 	return out
 }
 
 // commandRules says what the boxes of commands hold.
-func (l *service) commandRules() (*corev1alpha1.Box, error) {
+func (l *service) commandRules() (*corev1beta1.Box, error) {
 	l.pluginsMu.Lock()
 	defer l.pluginsMu.Unlock()
 	p, err := l.connection()
@@ -538,7 +538,7 @@ func (l *service) connection() (*plugin, error) {
 
 // commandsGiven returns what the boxes of commands hold and what they are given of the machine, with
 // the lock of one more box on that, which the caller closes.
-func (l *service) commandsGiven() (*corev1alpha1.Box, *given, error) {
+func (l *service) commandsGiven() (*corev1beta1.Box, *given, error) {
 	l.pluginsMu.Lock()
 	defer l.pluginsMu.Unlock()
 	p, err := l.connection()
@@ -558,7 +558,7 @@ func (l *service) takeUpPlugins(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	used, boxes := map[string]bool{}, map[string]*corev1alpha1.Box{}
+	used, boxes := map[string]bool{}, map[string]*corev1beta1.Box{}
 	for _, folder := range folders {
 		files, err := os.ReadDir(filepath.Join(l.at.plugins(), folder.Name()))
 		if err != nil {
@@ -595,7 +595,7 @@ func (l *service) takeUpPlugin(folder, instance string) (*plugin, error) {
 	if err != nil {
 		return nil, err
 	}
-	start := &launcherv1alpha1.StartPlugin{}
+	start := &launcherv1beta1.StartPlugin{}
 	if err := proto.Unmarshal(content, start); err != nil {
 		return nil, err
 	}

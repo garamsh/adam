@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use adam_contract::core::v1alpha1::{Lost, ProcessEnd, process_end::How};
-use adam_contract::launcher::v1alpha1::{
+use adam_contract::core::v1beta1::{Lost, ProcessEnd, process_end::How};
+use adam_contract::launcher::v1beta1::{
     BoxName, BoxNotStarted, BoxRunning, BoxState, BoxWaiting, NotStartedCause, box_state::State,
 };
 use prost::Message;

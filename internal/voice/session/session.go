@@ -19,7 +19,7 @@ import (
 
 	"github.com/garamsh/adam/internal/modelapi"
 	"github.com/garamsh/adam/internal/voice"
-	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/kind"
 	"github.com/garamsh/adam/pkg/sdk/plugin"
 )

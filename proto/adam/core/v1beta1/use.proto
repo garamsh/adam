@@ -1,0 +1,38 @@
+syntax = "proto3";
+
+package adam.core.v1beta1;
+
+// What one model call used, as the provider counted it.
+message ModelUse {
+  // The model's name as the spec lists it.
+  string model = 1;
+  // Tokens read without the cache.
+  uint64 input_tokens = 2;
+  // Tokens written to the cache.
+  uint64 cache_write_tokens = 3;
+  // Tokens read from the cache.
+  uint64 cache_read_tokens = 4;
+  // Tokens of the answer.
+  uint64 output_tokens = 5;
+  // Names the call for good, so that a report that comes twice is counted once. A brain that writes
+  // its answers down uses the brain's key prefix and the number of the answer's record.
+  string call = 6;
+}
+
+// What a brain is doing. The body is idle when every brain is idle, or stuck with no work left, and no
+// action is open.
+enum BrainActivity {
+  // Not reported yet.
+  BRAIN_ACTIVITY_UNSPECIFIED = 0;
+  // It waits for an input.
+  BRAIN_ACTIVITY_IDLE = 1;
+  // It has a task.
+  BRAIN_ACTIVITY_WORKING = 2;
+  // The model's API takes no requests for now; it tries again. Said once for a wait, which ends with
+  // the next other activity.
+  BRAIN_ACTIVITY_WAITING_FOR_MODEL = 3;
+  // A record could not be written; it tries again.
+  BRAIN_ACTIVITY_WAITING_FOR_DISK = 4;
+  // It gave up and needs a person: a key refused, or five deaths at one record.
+  BRAIN_ACTIVITY_STUCK = 5;
+}

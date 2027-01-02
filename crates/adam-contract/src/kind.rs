@@ -11,21 +11,21 @@ use prost_reflect::{
 use sha2::{Digest, Sha256};
 
 use crate::DESCRIPTORS;
-use crate::core::v1alpha1::KindVersion;
-pub use crate::generated::adam::kind::v1alpha1::{
+use crate::core::v1beta1::KindVersion;
+pub use crate::generated::adam::kind::v1beta1::{
     ActionRule, DeliveryClass, FieldRule, KindRule, Lasting, StreamRule,
 };
 use crate::unknown::unknown_parts;
 
 const COMMON: [&[u8]; 9] = [
-    include_bytes!("../../../proto/kindpkg/command.v1alpha1.binpb"),
-    include_bytes!("../../../proto/kindpkg/files.v1alpha1.binpb"),
+    include_bytes!("../../../proto/kindpkg/command.v1beta1.binpb"),
+    include_bytes!("../../../proto/kindpkg/files.v1beta1.binpb"),
     include_bytes!("../../../proto/kindpkg/keyboard.v1alpha1.binpb"),
     include_bytes!("../../../proto/kindpkg/microphone.v1alpha1.binpb"),
     include_bytes!("../../../proto/kindpkg/monitor.v1alpha1.binpb"),
     include_bytes!("../../../proto/kindpkg/pointer.v1alpha1.binpb"),
     include_bytes!("../../../proto/kindpkg/speaker.v1alpha1.binpb"),
-    include_bytes!("../../../proto/kindpkg/text.v1alpha1.binpb"),
+    include_bytes!("../../../proto/kindpkg/text.v1beta1.binpb"),
     include_bytes!("../../../proto/kindpkg/tools.v1alpha1.binpb"),
 ];
 
@@ -111,10 +111,10 @@ impl Package {
             pool.get_extension_by_name(name)
                 .ok_or_else(|| PackageError::Descriptors(format!("no option `{name}`")))
         };
-        let kind_option = extension("adam.kind.v1alpha1.kind")?;
-        let action_option = extension("adam.kind.v1alpha1.action")?;
-        let stream_option = extension("adam.kind.v1alpha1.stream")?;
-        let field_option = extension("adam.kind.v1alpha1.field")?;
+        let kind_option = extension("adam.kind.v1beta1.kind")?;
+        let action_option = extension("adam.kind.v1beta1.action")?;
+        let stream_option = extension("adam.kind.v1beta1.stream")?;
+        let field_option = extension("adam.kind.v1beta1.field")?;
 
         let known = KNOWN
             .as_ref()

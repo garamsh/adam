@@ -40,7 +40,9 @@ unexport CARGO_ENCODED_RUSTFLAGS
 # buf and the Go generators, pinned in tools/go.mod. Moved by Dependabot.
 BUF = go tool -modfile=tools/go.mod buf
 
-COMMON_KINDS := command files keyboard microphone monitor pointer speaker text tools
+# Each with its version.
+COMMON_KINDS := command/v1beta1 files/v1beta1 keyboard/v1alpha1 microphone/v1alpha1 monitor/v1alpha1 pointer/v1alpha1 \
+	speaker/v1alpha1 text/v1beta1 tools/v1alpha1
 
 # The Python project of the comparison. The versions are in bench/pyproject.toml and bench/uv.lock.
 UV_RUN = uv run --directory bench --locked
@@ -95,9 +97,11 @@ lint-proto:
 	$(BUF) lint
 	$(BUF) format --diff --exit-code
 
-# A break in a beta or v1 name fails. One in an alpha name is only shown. buf's own switch for this
-# lets breaks in beta names pass too, so the path decides. A changed rule of a kind counts as a break;
-# buf does not look at options.
+# A break in a beta or v1 name fails. One in an alpha name is only shown, and so is a new type of a field
+# that had one of an alpha package, which is as little promised as what it held, or a new name of an
+# extension that was an alpha's. buf's own switch for this lets breaks in beta names pass too, so the path
+# and the name before decide. A changed rule of a kind
+# counts as a break; buf does not look at options.
 breaking:
 	@set -e; \
 	if ! git cat-file -e "$(BASE):proto" 2>/dev/null; then \
@@ -111,7 +115,7 @@ breaking:
 	$(BUF) build --as-file-descriptor-set -o "$$old/new.binpb"; \
 	go run ./internal/kindrules "$$old/old.binpb" "$$old/new.binpb" >"$$old/rules"; \
 	cat "$$old/rules"; cat "$$old/rules" >>"$$old/found"; \
-	if grep -vE '^[^:]*/v[0-9]+alpha[0-9]+/|^<input>:.* file "[^"]*/v[0-9]+alpha[0-9]+/' "$$old/found"; then \
+	if grep -vE '^[^:]*/v[0-9]+alpha[0-9]+/|^<input>:.* file "[^"]*/v[0-9]+alpha[0-9]+/| changed (type|name) from "[^"]*\.v[0-9]+alpha[0-9]+\.[^"]*" to ' "$$old/found"; then \
 	  echo "$@: the lines above, printed twice, break a name that is not an alpha" >&2; exit 1; fi; \
 	echo "$@: compared with $(BASE), $$(wc -l <"$$old/found") break(s), all in alpha names"
 
@@ -122,8 +126,8 @@ generate:
 	@$(BUF) generate -o "$(OUT)"
 	@mkdir -p "$(OUT)/proto/kindpkg"
 	@for kind in $(COMMON_KINDS); do \
-	  $(BUF) build --path "proto/adam/$$kind/v1alpha1" --as-file-descriptor-set --exclude-source-info \
-	    -o "$(OUT)/proto/kindpkg/$$kind.v1alpha1.binpb" || exit 1; \
+	  $(BUF) build --path "proto/adam/$$kind" --as-file-descriptor-set --exclude-source-info \
+	    -o "$(OUT)/proto/kindpkg/$${kind%/*}.$${kind#*/}.binpb" || exit 1; \
 	done
 	@echo "$@: Go types and $(words $(COMMON_KINDS)) kind package(s) written below $(OUT)"
 

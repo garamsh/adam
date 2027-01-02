@@ -5,9 +5,9 @@
 
 use std::time::Duration;
 
-use adam_contract::core::v1alpha1::StreamEvent;
+use adam_contract::core::v1beta1::StreamEvent;
 use adam_contract::microphone::v1alpha1::{Format, Sound, Values};
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::plugin::v1beta1::{
     DeviceOffer, Reach, RegisterUnit, StartInfo, StreamPiece, core_to_plugin, plugin_to_core,
 };
 use adam_sdk::session::{Event, Session};

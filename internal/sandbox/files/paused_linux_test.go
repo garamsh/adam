@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
-	filesv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/files/v1alpha1"
+	filesv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/files/v1beta1"
 )
 
 // The requests of userfaultfd, from linux/userfaultfd.h.
@@ -81,7 +81,7 @@ func TestFiles_ChangeNothingFromAHalfOfAWrite(t *testing.T) {
 			return err
 		},
 		"remove": func(d desk) error {
-			_, err := d.Remove(&filesv1alpha1.Remove{Path: "f", Digest: digest(half)})
+			_, err := d.Remove(&filesv1beta1.Remove{Path: "f", Digest: digest(half)})
 			return err
 		},
 	} {
@@ -90,7 +90,7 @@ func TestFiles_ChangeNothingFromAHalfOfAWrite(t *testing.T) {
 			put(t, d.work+"/f", old)
 			finish := halfWrite(t, d.work+"/f", size)
 
-			end, err := d.Read(&filesv1alpha1.Read{Path: "f"})
+			end, err := d.Read(&filesv1beta1.Read{Path: "f"})
 			require.NoError(t, err)
 			assert.True(t, half == string(end.GetContent()), "the read sees the half")
 			assert.Equal(t, digest(half), end.GetDigest())

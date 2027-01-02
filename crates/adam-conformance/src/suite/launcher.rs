@@ -15,16 +15,16 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use adam_contract::core::v1alpha1::{
+use adam_contract::core::v1beta1::{
     Box as Contents, Folder, LocalSocket, ProcessEnd, Program, Secret, process_end::How,
 };
-use adam_contract::launcher::v1alpha1::{
+use adam_contract::launcher::v1beta1::{
     BoxName, BoxState, CheckUnit, EndPlugin, EraseBoxes, ForgetBox, GetUnit, LauncherToSandbox,
     List, ListBoxes, LookAtBox, NotStartedCause, OpenBox, SandboxToLauncher, SignalBox,
     StartPlugin, box_state::State, core_to_launcher::Request, launcher_to_core,
     launcher_to_sandbox::Message as FromLauncher, sandbox_to_launcher::Request as ToLauncher,
 };
-use adam_contract::plugin::v1alpha1::{Reach, StartInfo};
+use adam_contract::plugin::v1beta1::{Reach, StartInfo};
 use adam_sdk::channel::{self, Sender};
 use command_fds::{CommandFdExt, FdMapping};
 use tokio::net::UnixStream;

@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/plugin"
 )
 
@@ -81,7 +81,7 @@ func start(t *testing.T, how, key string, without int) (string, string, string, 
 		syscall.CloseOnExec(pair[1])
 		files[i], ends[i] = os.NewFile(uintptr(pair[0]), "socket"), os.NewFile(uintptr(pair[1]), "socket")
 	}
-	info, err := proto.Marshal(&pluginv1alpha1.StartInfo{Plugin: "desk"})
+	info, err := proto.Marshal(&pluginv1beta1.StartInfo{Plugin: "desk"})
 	require.NoError(t, err)
 	for i, content := range []string{string(info), key} {
 		read, write, err := os.Pipe()

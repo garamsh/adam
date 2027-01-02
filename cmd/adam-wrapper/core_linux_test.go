@@ -15,8 +15,8 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/proto"
 
-	bodyv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1alpha1"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
+	bodyv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1beta1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
 )
 
 // output keeps what a program writes, for a test that reads it while the program runs.
@@ -73,7 +73,7 @@ func TestPrograms_APluginWithoutADigestStartsInACluster(t *testing.T) {
 	spec, err := proto.Marshal(&bodyv1.Spec{
 		Name: "pod",
 		Plugins: []*bodyv1.Plugin{{
-			Name: "hands", Program: &corev1alpha1.Program{Path: "/usr/bin/plugin"}, Box: &corev1alpha1.Box{},
+			Name: "hands", Program: &corev1beta1.Program{Path: "/usr/bin/plugin"}, Box: &corev1beta1.Box{},
 			Role: &bodyv1.Plugin_Brain{Brain: &bodyv1.Brain{}},
 		}},
 	})

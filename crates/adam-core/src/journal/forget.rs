@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use adam_contract::body::v1alpha1::{Erased, Event, event::Data};
+use adam_contract::body::v1beta1::{Erased, Event, event::Data};
 use prost::Message;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
@@ -382,11 +382,11 @@ pub(super) fn letting_go_of(
 
 #[cfg(test)]
 mod tests {
-    use adam_contract::body::v1alpha1::{
+    use adam_contract::body::v1beta1::{
         ActionEnded, ActionLearned, ActionPiece, ActionSent, BrainState, InputTaken, ModelUsed,
         Said, SpecChanged,
     };
-    use adam_contract::plugin::v1alpha1::{HostSaid, LateAnswer};
+    use adam_contract::plugin::v1beta1::{HostSaid, LateAnswer};
 
     use super::*;
     use crate::host::{Events as _, Found};

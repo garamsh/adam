@@ -1,6 +1,6 @@
 //! What a connection answers that keeps nothing on a disk.
 
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::plugin::v1beta1::{
     ActionReport, ActionsErased, ActionsForgotten, OpenAnswer, Unknown, action_report::Report,
     core_to_plugin, open_answer::Answer, plugin_to_core,
 };

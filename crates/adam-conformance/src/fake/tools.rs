@@ -10,8 +10,8 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use adam_contract::core::v1alpha1::{DeviceLimits, End, EndReason, Outcome, StreamEvent};
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::core::v1beta1::{DeviceLimits, End, EndReason, Outcome, StreamEvent};
+use adam_contract::plugin::v1beta1::{
     DeviceOffer, Reach, RegisterUnit, StartInfo, StreamPiece, action_report::Report,
     core_to_plugin, plugin_to_core,
 };

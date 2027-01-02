@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/garamsh/adam/internal/launcher/box"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
 )
 
 var errBodies = errors.New("it is, holds or is in the folder of the bodies, and what reaches a body's socket has every right on it")
@@ -127,7 +127,7 @@ var taken = []string{"/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx
 
 // checkTargets refuses a folder at a place that a box has for something else. program is what runs in
 // the box, empty when that is a command.
-func (w wall) checkTargets(folders []*corev1alpha1.Folder, program string) error {
+func (w wall) checkTargets(folders []*corev1beta1.Folder, program string) error {
 	for i, folder := range folders {
 		target := folder.GetTarget()
 		if !filepath.IsAbs(target) || filepath.Clean(target) != target || strings.Contains(target, "\x00") {
@@ -199,12 +199,12 @@ func (m *mounts) addData(target string, data []byte) {
 }
 
 // addFolders puts in the folders of a spec. program is as in checkTargets.
-func (l *service) addFolders(m *mounts, folders []*corev1alpha1.Folder, program string) error {
+func (l *service) addFolders(m *mounts, folders []*corev1beta1.Folder, program string) error {
 	if err := l.wall.checkTargets(folders, program); err != nil {
 		return err
 	}
 	programs, err := l.outside()
-	if err != nil && slices.ContainsFunc(folders, func(f *corev1alpha1.Folder) bool { return f.GetWritable() && f.GetSource() != "" }) {
+	if err != nil && slices.ContainsFunc(folders, func(f *corev1beta1.Folder) bool { return f.GetWritable() && f.GetSource() != "" }) {
 		return err
 	}
 	for _, folder := range folders {

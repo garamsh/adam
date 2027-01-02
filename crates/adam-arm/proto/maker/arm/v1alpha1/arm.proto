@@ -12,9 +12,9 @@ syntax = "proto3";
 // stays enabled.
 package maker.arm.v1alpha1;
 
-import "adam/kind/v1alpha1/kind.proto";
+import "adam/kind/v1beta1/kind.proto";
 
-option (adam.kind.v1alpha1.kind) = {
+option (adam.kind.v1beta1.kind) = {
   name: "maker.example/arm/v1alpha1"
   minor: 0
   values: "maker.arm.v1alpha1.Values"
@@ -61,7 +61,7 @@ enum Unit {
 // Lets the arm move. An arm that is enabled stays so. It is not safe to repeat: a loss may have come in
 // between, and the brain has to look first.
 message Enable {
-  option (adam.kind.v1alpha1.action) = {
+  option (adam.kind.v1beta1.action) = {
     type: "enable"
     failure: "maker.arm.v1alpha1.EnableFailure"
     lasting: LASTING_NEVER
@@ -74,7 +74,7 @@ message EnableFailure {}
 // Moves the arm along targets that come while it moves. It ends done at the time of the last target.
 // Without a target to follow the arm holds its position. An arm follows one move at a time.
 message Move {
-  option (adam.kind.v1alpha1.action) = {
+  option (adam.kind.v1beta1.action) = {
     type: "move"
     failure: "maker.arm.v1alpha1.MoveFailure"
     lasting: LASTING_ALWAYS
@@ -86,7 +86,7 @@ message Move {
 // The next targets of a move. Either all of a piece are taken, or the move ends.
 message Targets {
   // As many as the piece says.
-  repeated Target targets = 1 [(adam.kind.v1alpha1.field) = {max_items: 100}];
+  repeated Target targets = 1 [(adam.kind.v1beta1.field) = {max_items: 100}];
 }
 
 // Where the arm is at a time. On the way there each joint keeps one speed.
@@ -94,7 +94,7 @@ message Target {
   // On the body's clock. Later than now, and than the target before.
   int64 at_ns = 1;
   // One for each joint, within its range.
-  repeated double positions = 2 [(adam.kind.v1alpha1.field) = {
+  repeated double positions = 2 [(adam.kind.v1beta1.field) = {
     has_range: true
     min: -1000
     max: 1000
@@ -132,7 +132,7 @@ enum MoveFailureReason {
 
 // Where the arm is.
 message State {
-  option (adam.kind.v1alpha1.stream) = {
+  option (adam.kind.v1beta1.stream) = {
     name: "state"
     delivery: DELIVERY_CLASS_STATE
   };

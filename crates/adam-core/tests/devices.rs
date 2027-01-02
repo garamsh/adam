@@ -5,10 +5,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use adam_contract::command::v1alpha1::Values;
-use adam_contract::core::v1alpha1::{ActionContent, DeviceLimits, Identity, KindVersion};
+use adam_contract::command::v1beta1::Values;
+use adam_contract::core::v1beta1::{ActionContent, DeviceLimits, Identity, KindVersion};
 use adam_contract::kind::Package;
-use adam_contract::plugin::v1alpha1::{DeviceOffer, Reach, Refusal, RegisterUnit, UnitRefusal};
+use adam_contract::plugin::v1beta1::{DeviceOffer, Reach, Refusal, RegisterUnit, UnitRefusal};
 use adam_core::devices::{Connection, Registry};
 use bytes::Bytes;
 use prost::Message;

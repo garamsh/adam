@@ -7,7 +7,7 @@ use std::mem::MaybeUninit;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream as StdUnixStream;
 
-use adam_contract::launcher::v1alpha1::CoreToLauncher;
+use adam_contract::launcher::v1beta1::CoreToLauncher;
 use adam_sdk::descriptors::Reader;
 use rustix::io::Errno;
 use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};

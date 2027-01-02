@@ -3,16 +3,16 @@
 
 use std::time::Duration;
 
-use adam_contract::body::v1alpha1::{
+use adam_contract::body::v1beta1::{
     AttachHaltsRequest, AttachRequest, Attachment, HostConnection, KindPackage, Route, Spec,
     attach_halts_request, attach_request, plugin::Role as SpecRole,
 };
-use adam_contract::core::v1alpha1::{
+use adam_contract::core::v1beta1::{
     Device, DeviceLimits, End, EndReason, Outcome as Ended, Piece, StreamEvent, Trust,
 };
 use adam_contract::kind::Package;
 use adam_contract::microphone::v1alpha1::{Format as Hears, Sound as Heard, Values as Microphone};
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::plugin::v1beta1::{
     CancelAction, DeviceOffer, HaltToCore, Hello, OpenSending, PluginToCore, Reach, Reached,
     RegisterUnit, RequestHalt, Role, SendAction, SendPiece, StreamPiece, TakePiece,
     action_report::Report, core_to_plugin::Message as FromCore, halt_to_core, halt_to_plugin,

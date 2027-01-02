@@ -1,7 +1,7 @@
 //! The sound of the fake brain's line `play`: silence, sent as far ahead as the speaker takes it.
 
-use adam_contract::core::v1alpha1::{Device, Piece};
-use adam_contract::plugin::v1alpha1::SendPiece;
+use adam_contract::core::v1beta1::{Device, Piece};
+use adam_contract::plugin::v1beta1::SendPiece;
 use adam_contract::speaker::v1alpha1::{Format, Play, Sound, Values};
 use prost::Message;
 

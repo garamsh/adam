@@ -1,8 +1,8 @@
 //! Forgetting the conversation of a brain (ADR 0025): the call of the host, and what connections have
 //! yet to delete.
 
-use adam_contract::body::v1alpha1::{self as body, ForgetRequest, event::Data};
-use adam_contract::plugin::v1alpha1::{ActionsErased, BrainReport, EraseActions, core_to_plugin};
+use adam_contract::body::v1beta1::{self as body, ForgetRequest, event::Data};
+use adam_contract::plugin::v1beta1::{ActionsErased, BrainReport, EraseActions, core_to_plugin};
 
 use super::Core;
 use super::calls::failed;

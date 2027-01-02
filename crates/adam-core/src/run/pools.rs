@@ -3,11 +3,10 @@
 
 use std::os::fd::OwnedFd;
 
-use adam_contract::core::v1alpha1::StreamEvent;
+use adam_contract::core::v1beta1::StreamEvent;
 use adam_contract::kind::DeliveryClass;
-use adam_contract::plugin::v1alpha1::{
-    ClosePool, OpenPool, PoolClosed, ReturnSlot, core_to_plugin,
-};
+use adam_contract::plugin::v1beta1::core_to_plugin;
+use adam_contract::pool::v1alpha1::{ClosePool, OpenPool, PoolClosed, ReturnSlot};
 
 use super::session::Outgoing;
 use super::streams::{key, key_of};

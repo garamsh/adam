@@ -18,8 +18,8 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/encoding/protojson"
 
-	bodyv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1alpha1"
-	textv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1alpha1"
+	bodyv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1beta1"
+	textv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1beta1"
 	"github.com/garamsh/adam/tests/reach"
 )
 
@@ -67,7 +67,7 @@ func (b *bot) said(times int) string {
 }
 
 // say is like said, and returns all that the last of them holds.
-func (b *bot) say(times int) *textv1alpha1.Say {
+func (b *bot) say(times int) *textv1beta1.Say {
 	b.t.Helper()
 	ctx, cancel := context.WithTimeout(b.t.Context(), within)
 	defer cancel()
@@ -82,7 +82,7 @@ func (b *bot) say(times int) *textv1alpha1.Say {
 	lines := bufio.NewScanner(output)
 	lines.Buffer(nil, 16<<20)
 	for lines.Scan() {
-		event := &bodyv1alpha1.Event{}
+		event := &bodyv1beta1.Event{}
 		require.NoError(b.t, protojson.Unmarshal(lines.Bytes(), event))
 		if said := event.GetSaid(); said != nil {
 			if times--; times == 0 {
@@ -146,7 +146,7 @@ func (b *bot) cancel() {
 	defer func() { assert.NoError(b.t, conn.Close()) }()
 	ctx, cancel := context.WithTimeout(b.t.Context(), within)
 	defer cancel()
-	_, err = bodyv1alpha1.NewBodyServiceClient(conn).Cancel(ctx, &bodyv1alpha1.CancelRequest{Key: "cancel-1"})
+	_, err = bodyv1beta1.NewBodyServiceClient(conn).Cancel(ctx, &bodyv1beta1.CancelRequest{Key: "cancel-1"})
 	require.NoError(b.t, err)
 }
 
@@ -269,12 +269,12 @@ func TestOneBot_ACallerReadsWhyAnInputGotNoAnswer(t *testing.T) {
 	b := scenario(t, nil)
 	for i, test := range []struct {
 		refused refusal
-		cause   textv1alpha1.Cause
+		cause   textv1beta1.Cause
 	}{
-		{refusal{401, `{"type":"authentication_error","message":"made up"}`}, textv1alpha1.Cause_CAUSE_KEY_REFUSED},
-		{refusal{402, `{"type":"billing_error","message":"made up"}`}, textv1alpha1.Cause_CAUSE_BALANCE_EMPTY},
-		{refusal{429, `{"type":"rate_limit_error","message":"made up","details":{"error_code":"enforced_spend_limit_reached"}}`}, textv1alpha1.Cause_CAUSE_USAGE_LIMIT},
-		{refusal{404, `{"type":"not_found_error","message":"made up"}`}, textv1alpha1.Cause_CAUSE_OTHER},
+		{refusal{401, `{"type":"authentication_error","message":"made up"}`}, textv1beta1.Cause_CAUSE_KEY_REFUSED},
+		{refusal{402, `{"type":"billing_error","message":"made up"}`}, textv1beta1.Cause_CAUSE_BALANCE_EMPTY},
+		{refusal{429, `{"type":"rate_limit_error","message":"made up","details":{"error_code":"enforced_spend_limit_reached"}}`}, textv1beta1.Cause_CAUSE_USAGE_LIMIT},
+		{refusal{404, `{"type":"not_found_error","message":"made up"}`}, textv1beta1.Cause_CAUSE_OTHER},
 	} {
 		b.refusals <- test.refused
 
@@ -290,7 +290,7 @@ func TestOneBot_ACallerReadsWhyAnInputGotNoAnswer(t *testing.T) {
 	b.adam("say", name, "hello")
 	say := b.say(5)
 	assert.Equal(t, "done", say.GetText())
-	assert.Equal(t, textv1alpha1.Cause_CAUSE_UNSPECIFIED, say.GetCause())
+	assert.Equal(t, textv1beta1.Cause_CAUSE_UNSPECIFIED, say.GetCause())
 }
 
 func TestOneBot_AForgottenConversationIsInNoFileAndTheNextKnowsNothingOfIt(t *testing.T) {

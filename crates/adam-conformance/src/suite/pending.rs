@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
-use adam_contract::core::v1alpha1::{DeviceLimits, EndReason, Outcome as Ended};
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::core::v1beta1::{DeviceLimits, EndReason, Outcome as Ended};
+use adam_contract::plugin::v1beta1::{
     NotStarted, Refusal, Role, Running, UnitReach, action_report::Report, action_state::State,
     core_to_plugin::Message as FromCore, open_answer::Answer, plugin_to_core::Message as ToCore,
 };

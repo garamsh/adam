@@ -3,7 +3,7 @@ package brain
 import (
 	"context"
 
-	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 )
 
 // Message is what arrives from the core.

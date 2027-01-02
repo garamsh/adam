@@ -2,9 +2,9 @@
 
 use std::io;
 
-use adam_contract::core::v1alpha1::{Device, End, EndReason, Outcome as Ended};
+use adam_contract::core::v1beta1::{Device, End, EndReason, Outcome as Ended};
 use adam_contract::keyboard::v1alpha1::{Entered, Key, Press, Release, State, Type, Values};
-use adam_contract::plugin::v1alpha1::{CancelSending, core_to_plugin};
+use adam_contract::plugin::v1beta1::{CancelSending, core_to_plugin};
 use prost::Message;
 
 use crate::suite::bench::Bench;

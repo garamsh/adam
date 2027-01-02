@@ -11,8 +11,8 @@ import (
 	"slices"
 	"strings"
 
-	commandv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/command/v1alpha1"
-	corev1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
+	commandv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/command/v1beta1"
+	corev1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
 	toolsv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/tools/v1alpha1"
 	"github.com/google/jsonschema-go/jsonschema"
 	"google.golang.org/protobuf/proto"

@@ -8,8 +8,8 @@ mod scratch;
 use std::error::Error;
 use std::time::{Duration, Instant};
 
-use adam_contract::command::v1alpha1::start_end::How;
-use adam_contract::command::v1alpha1::{Signal, SignalFailureReason, Start, StartFailureReason};
+use adam_contract::command::v1beta1::start_end::How;
+use adam_contract::command::v1beta1::{Signal, SignalFailureReason, Start, StartFailureReason};
 use adam_mica::api::{ApiError, Exec, NodeApi};
 use adam_mica::command::{Cancelled, Error as CommandError, Event, Open, Outcome, Sending};
 use adam_mica::command::{Started, Stop};

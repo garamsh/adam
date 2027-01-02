@@ -9,8 +9,8 @@ import (
 	"regexp"
 	"syscall"
 
-	bodyv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1alpha1"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
+	bodyv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1beta1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
 )
 
 // maxSocketPath is the most bytes the path of a Unix socket has on Linux and macOS alike.
@@ -71,10 +71,10 @@ func (f bodyFolder) make() error {
 // checkPlaces says why a folder or a socket of the spec cannot be given to a box, when it is the
 // folder of all bodies, is in it or holds it. The launcher is the wall and the core refuses the same;
 // this is where a person hears what to do instead.
-func checkPlaces(spec *bodyv1alpha1.Spec, bodies string) error {
+func checkPlaces(spec *bodyv1beta1.Spec, bodies string) error {
 	bodies = resolved(bodies)
 	for _, plugin := range spec.GetPlugins() {
-		for _, box := range []*corev1alpha1.Box{plugin.GetBox(), plugin.GetConnection().GetCommandBox()} {
+		for _, box := range []*corev1beta1.Box{plugin.GetBox(), plugin.GetConnection().GetCommandBox()} {
 			var places []string
 			for _, folder := range box.GetFolders() {
 				places = append(places, folder.GetSource())

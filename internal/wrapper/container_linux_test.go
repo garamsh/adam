@@ -21,8 +21,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/adam/internal/launcher/cluster"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
 )
 
 // Where a container of these tests has what a Pod's would.
@@ -46,7 +46,7 @@ type pod struct {
 	// wrappers is the folder of the launcher, and files holds what is mounted into the container.
 	wrappers, files string
 	service         *cluster.Service
-	ended           chan *launcherv1alpha1.PluginEnded
+	ended           chan *launcherv1beta1.PluginEnded
 	container       *exec.Cmd
 	// flags are what the wrapper is told beside its plugin and socket.
 	flags []string
@@ -59,10 +59,10 @@ type pod struct {
 }
 
 // PluginEnded takes an event.
-func (p *pod) PluginEnded(ended *launcherv1alpha1.PluginEnded) { p.ended <- ended }
+func (p *pod) PluginEnded(ended *launcherv1beta1.PluginEnded) { p.ended <- ended }
 
 // BoxChanged is never called.
-func (p *pod) BoxChanged(*launcherv1alpha1.BoxState) { p.t.Error("a cluster has no box of commands") }
+func (p *pod) BoxChanged(*launcherv1beta1.BoxState) { p.t.Error("a cluster has no box of commands") }
 
 func newPod(t *testing.T) *pod {
 	t.Helper()
@@ -71,7 +71,7 @@ func newPod(t *testing.T) *pod {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(folder) })
 	p := &pod{
-		t: t, wrappers: filepath.Join(folder, "w"), files: filepath.Join(folder, "f"), ended: make(chan *launcherv1alpha1.PluginEnded, 8),
+		t: t, wrappers: filepath.Join(folder, "w"), files: filepath.Join(folder, "f"), ended: make(chan *launcherv1beta1.PluginEnded, 8),
 		flags: []string{"--key", "model=" + keyPath, "--ca", caPath, "--gateway", gatewayPath},
 	}
 	for _, name := range []string{"w/hands", "f/keys", "f/ca", "f/gateway", "f/sockets", "f/work", "f/read", "f/other"} {
@@ -171,15 +171,15 @@ func (p *pod) start() {
 }
 
 // order is a start of the plugin that runs a probe, with all that a box may have.
-func (p *pod) order(probe ...string) *launcherv1alpha1.StartPlugin {
+func (p *pod) order(probe ...string) *launcherv1beta1.StartPlugin {
 	p.t.Helper()
 	p.starts++
-	return &launcherv1alpha1.StartPlugin{
+	return &launcherv1beta1.StartPlugin{
 		Plugin: "hands", Instance: "start-" + strconv.Itoa(p.starts),
-		Program: &corev1alpha1.Program{Path: programPath, Arguments: append([]string{"probe"}, probe...), Digest: ownDigest(p.t)},
-		Box: &corev1alpha1.Box{
-			Folders: []*corev1alpha1.Folder{{Target: workPath, Writable: true}, {Target: readPath}},
-			Sockets: []*corev1alpha1.LocalSocket{{Name: "node"}},
+		Program: &corev1beta1.Program{Path: programPath, Arguments: append([]string{"probe"}, probe...), Digest: ownDigest(p.t)},
+		Box: &corev1beta1.Box{
+			Folders: []*corev1beta1.Folder{{Target: workPath, Writable: true}, {Target: readPath}},
+			Sockets: []*corev1beta1.LocalSocket{{Name: "node"}},
 			Hosts:   []string{"example.com:443"},
 		},
 	}
@@ -201,7 +201,7 @@ type core struct {
 }
 
 // run starts a plugin and returns the core's end of its main socket.
-func (p *pod) run(order *launcherv1alpha1.StartPlugin) (*core, error) {
+func (p *pod) run(order *launcherv1beta1.StartPlugin) (*core, error) {
 	p.t.Helper()
 	var ends []*os.File
 	var c *core
@@ -246,7 +246,7 @@ func (c *core) rest() []string {
 	return out
 }
 
-func (p *pod) nextEnd() *launcherv1alpha1.PluginEnded {
+func (p *pod) nextEnd() *launcherv1beta1.PluginEnded {
 	p.t.Helper()
 	select {
 	case ended := <-p.ended:

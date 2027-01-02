@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use adam_contract::command::v1alpha1::{Output, StartRunning};
-use adam_contract::plugin::v1alpha1::{OutputPiece, action_report::Report};
+use adam_contract::command::v1beta1::{Output, StartRunning};
+use adam_contract::plugin::v1beta1::{OutputPiece, action_report::Report};
 use prost::Message;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 

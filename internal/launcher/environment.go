@@ -7,14 +7,14 @@ import (
 	"strings"
 
 	"github.com/garamsh/adam/internal/launcher/box"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
 )
 
 // The environment of a box starts empty: nothing of the launcher's own is passed on. The table is in
 // docs/architecture/plugins.md, "What a process is started with".
 
 // PluginEnvironment is that of a plugin. ca is where its box has the CA of its gateway.
-func PluginEnvironment(b *corev1alpha1.Box, ca string) []string {
+func PluginEnvironment(b *corev1beta1.Box, ca string) []string {
 	e := map[string]string{
 		"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp", "USER": "agent", "LOGNAME": "agent",
 		"LANG": "C.UTF-8", "TMPDIR": "/tmp",
@@ -23,7 +23,7 @@ func PluginEnvironment(b *corev1alpha1.Box, ca string) []string {
 	return entries(e)
 }
 
-func commandEnvironment(b *corev1alpha1.Box, own map[string]string) ([]string, error) {
+func commandEnvironment(b *corev1beta1.Box, own map[string]string) ([]string, error) {
 	e := map[string]string{
 		"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": homeTarget, "USER": "agent", "LOGNAME": "agent",
 		"SHELL": "/bin/sh", "TERM": "dumb", "LANG": "C.UTF-8", "TMPDIR": "/tmp",
@@ -50,11 +50,11 @@ func commandEnvironment(b *corev1alpha1.Box, own map[string]string) ([]string, e
 }
 
 // NeedsCA says whether a box gets the CA of its gateway, which is made for the hosts of its secrets.
-func NeedsCA(b *corev1alpha1.Box) bool {
-	return slices.ContainsFunc(b.GetSecrets(), func(s *corev1alpha1.Secret) bool { return len(s.GetHosts()) > 0 })
+func NeedsCA(b *corev1beta1.Box) bool {
+	return slices.ContainsFunc(b.GetSecrets(), func(s *corev1beta1.Secret) bool { return len(s.GetHosts()) > 0 })
 }
 
-func trust(e map[string]string, b *corev1alpha1.Box, ca string) {
+func trust(e map[string]string, b *corev1beta1.Box, ca string) {
 	if !NeedsCA(b) {
 		return
 	}

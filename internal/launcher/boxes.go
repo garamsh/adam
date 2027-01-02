@@ -16,8 +16,8 @@ import (
 
 	"github.com/garamsh/adam/internal/launcher/box"
 	"github.com/garamsh/adam/internal/launcher/stop"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
 )
 
 const (
@@ -49,15 +49,15 @@ type boxName struct {
 	sending uint32
 }
 
-func parseBoxName(n *launcherv1alpha1.BoxName) (boxName, error) {
+func parseBoxName(n *launcherv1beta1.BoxName) (boxName, error) {
 	if !repeatKey.MatchString(n.GetRepeatKey()) || n.GetSending() == 0 {
 		return boxName{}, fmt.Errorf("%q with the number %d does not name a box", n.GetRepeatKey(), n.GetSending())
 	}
 	return boxName{key: n.GetRepeatKey(), sending: n.GetSending()}, nil
 }
 
-func (n boxName) proto() *launcherv1alpha1.BoxName {
-	return &launcherv1alpha1.BoxName{RepeatKey: n.key, Sending: n.sending}
+func (n boxName) proto() *launcherv1beta1.BoxName {
+	return &launcherv1beta1.BoxName{RepeatKey: n.key, Sending: n.sending}
 }
 
 func (n boxName) output() string { return fmt.Sprintf("%s.%d.log", n.key, n.sending) }
@@ -89,7 +89,7 @@ func (l *service) take(n boxName) (box.Record, error) {
 	return box.Make(l.record(n).Path())
 }
 
-func (l *service) OpenBox(open *launcherv1alpha1.OpenBox) (_ string, err error) {
+func (l *service) OpenBox(open *launcherv1beta1.OpenBox) (_ string, err error) {
 	n, err := parseBoxName(open.GetName())
 	if err != nil {
 		return "", err
@@ -176,7 +176,7 @@ func (l *service) checkRoom() error {
 	return nil
 }
 
-func (l *service) start(n boxName, record box.Record, rules *corev1alpha1.Box, given *given, spec box.Spec) {
+func (l *service) start(n boxName, record box.Record, rules *corev1beta1.Box, given *given, spec box.Spec) {
 	defer given.close()
 	if err := l.tryStart(n, record, rules, given, spec); err != nil {
 		l.settled(n, record, box.CauseNoRoom, err.Error())
@@ -185,7 +185,7 @@ func (l *service) start(n boxName, record box.Record, rules *corev1alpha1.Box, g
 	stop.At("box-process.after")
 }
 
-func (l *service) tryStart(n boxName, record box.Record, rules *corev1alpha1.Box, given *given, spec box.Spec) error {
+func (l *service) tryStart(n boxName, record box.Record, rules *corev1beta1.Box, given *given, spec box.Spec) error {
 	opening, err := l.opening(commandsDoor)
 	if err != nil {
 		return err
@@ -236,7 +236,7 @@ func (l *service) makeOutput(n boxName) (*os.File, error) {
 }
 
 // commandMounts is all that a command's box holds beside what every box has.
-func (l *service) commandMounts(rules *corev1alpha1.Box, opening *Opening) (_ *mounts, err error) {
+func (l *service) commandMounts(rules *corev1beta1.Box, opening *Opening) (_ *mounts, err error) {
 	m := &mounts{}
 	defer func() {
 		if err != nil {
@@ -288,13 +288,13 @@ func (l *service) settled(n boxName, record box.Record, cause box.Cause, reason 
 	l.tellBox(l.boxState(n, state))
 }
 
-func (l *service) LookAtBox(name *launcherv1alpha1.BoxName) (*launcherv1alpha1.BoxState, error) {
+func (l *service) LookAtBox(name *launcherv1beta1.BoxName) (*launcherv1beta1.BoxState, error) {
 	return l.settle(name, box.CauseAsked, "it was asked about before it started")
 }
 
 // settle takes the name of a box if it is free, and the start mark if it is free. Of a forgotten action it
 // tells what was kept, and takes nothing.
-func (l *service) settle(name *launcherv1alpha1.BoxName, cause box.Cause, reason string) (*launcherv1alpha1.BoxState, error) {
+func (l *service) settle(name *launcherv1beta1.BoxName, cause box.Cause, reason string) (*launcherv1beta1.BoxState, error) {
 	n, err := parseBoxName(name)
 	if err != nil {
 		return nil, err
@@ -323,7 +323,7 @@ func (l *service) settle(name *launcherv1alpha1.BoxName, cause box.Cause, reason
 // forgottenState tells what was kept of a sending of a forgotten action, and false for an action that
 // was not forgotten. A sending that never was one did not start and never will, since the name of the
 // action is refused. The caller holds boxesMu.
-func (l *service) forgottenState(n boxName, cause box.Cause, reason string) (*launcherv1alpha1.BoxState, bool, error) {
+func (l *service) forgottenState(n boxName, cause box.Cause, reason string) (*launcherv1beta1.BoxState, bool, error) {
 	k, ok, err := l.readKept(n.key)
 	if !ok || err != nil {
 		return nil, ok, err
@@ -335,7 +335,7 @@ func (l *service) forgottenState(n boxName, cause box.Cause, reason string) (*la
 	return l.boxState(n, state), true, nil
 }
 
-func (l *service) SignalBox(signal *launcherv1alpha1.SignalBox) (*launcherv1alpha1.BoxState, error) {
+func (l *service) SignalBox(signal *launcherv1beta1.SignalBox) (*launcherv1beta1.BoxState, error) {
 	n, err := parseBoxName(signal.GetName())
 	if err != nil {
 		return nil, err
@@ -573,10 +573,10 @@ func (l *service) drop(key string) error {
 	return nil
 }
 
-func (l *service) Boxes() ([]*launcherv1alpha1.BoxState, error) {
+func (l *service) Boxes() ([]*launcherv1beta1.BoxState, error) {
 	l.boxesMu.Lock()
 	defer l.boxesMu.Unlock()
-	var out []*launcherv1alpha1.BoxState
+	var out []*launcherv1beta1.BoxState
 	err := l.eachBox(func(n boxName, record box.Record) error {
 		state, err := record.State()
 		if err == nil {
@@ -776,17 +776,17 @@ func (l *service) dropOldMark(mark fs.DirEntry, now time.Time) error {
 	return os.Remove(filepath.Join(l.at.boxes(), mark.Name()))
 }
 
-func (l *service) boxState(n boxName, state box.State) *launcherv1alpha1.BoxState {
-	out := &launcherv1alpha1.BoxState{Name: n.proto(), DroppedBytes: state.Dropped, Why: state.Why}
+func (l *service) boxState(n boxName, state box.State) *launcherv1beta1.BoxState {
+	out := &launcherv1beta1.BoxState{Name: n.proto(), DroppedBytes: state.Dropped, Why: state.Why}
 	switch state.Phase {
 	case box.Waiting:
-		out.State = &launcherv1alpha1.BoxState_Waiting{Waiting: &launcherv1alpha1.BoxWaiting{}}
+		out.State = &launcherv1beta1.BoxState_Waiting{Waiting: &launcherv1beta1.BoxWaiting{}}
 	case box.Running:
-		out.State = &launcherv1alpha1.BoxState_Running{Running: &launcherv1alpha1.BoxRunning{}}
+		out.State = &launcherv1beta1.BoxState_Running{Running: &launcherv1beta1.BoxRunning{}}
 	case box.Ended:
-		out.State = &launcherv1alpha1.BoxState_Ended{Ended: processEnd(state)}
+		out.State = &launcherv1beta1.BoxState_Ended{Ended: processEnd(state)}
 	case box.NotStarted:
-		out.State = &launcherv1alpha1.BoxState_NotStarted{NotStarted: &launcherv1alpha1.BoxNotStarted{Cause: cause(state.Cause), Reason: state.Reason}}
+		out.State = &launcherv1beta1.BoxState_NotStarted{NotStarted: &launcherv1beta1.BoxNotStarted{Cause: cause(state.Cause), Reason: state.Reason}}
 		return out
 	default:
 		panic(unsaid("the phase", state.Phase))
@@ -798,20 +798,20 @@ func (l *service) boxState(n boxName, state box.State) *launcherv1alpha1.BoxStat
 	return out
 }
 
-func cause(c box.Cause) launcherv1alpha1.NotStartedCause {
+func cause(c box.Cause) launcherv1beta1.NotStartedCause {
 	switch c {
 	case box.CauseOther:
-		return launcherv1alpha1.NotStartedCause_NOT_STARTED_CAUSE_UNSPECIFIED
+		return launcherv1beta1.NotStartedCause_NOT_STARTED_CAUSE_UNSPECIFIED
 	case box.CauseAsked:
-		return launcherv1alpha1.NotStartedCause_NOT_STARTED_CAUSE_ASKED
+		return launcherv1beta1.NotStartedCause_NOT_STARTED_CAUSE_ASKED
 	case box.CauseCancelled:
-		return launcherv1alpha1.NotStartedCause_NOT_STARTED_CAUSE_CANCELLED
+		return launcherv1beta1.NotStartedCause_NOT_STARTED_CAUSE_CANCELLED
 	case box.CauseExpired:
-		return launcherv1alpha1.NotStartedCause_NOT_STARTED_CAUSE_EXPIRED
+		return launcherv1beta1.NotStartedCause_NOT_STARTED_CAUSE_EXPIRED
 	case box.CauseFolder:
-		return launcherv1alpha1.NotStartedCause_NOT_STARTED_CAUSE_FOLDER
+		return launcherv1beta1.NotStartedCause_NOT_STARTED_CAUSE_FOLDER
 	case box.CauseNoRoom:
-		return launcherv1alpha1.NotStartedCause_NOT_STARTED_CAUSE_NO_ROOM
+		return launcherv1beta1.NotStartedCause_NOT_STARTED_CAUSE_NO_ROOM
 	}
 	panic(unsaid("the cause", c))
 }

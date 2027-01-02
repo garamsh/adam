@@ -7,8 +7,8 @@
 //! A server with tools of its own is told by one call that it answers. The checks that need the four
 //! tools are left out then, and whether a refused call reached a tool is not seen.
 
-use adam_contract::core::v1alpha1::{Device, End, EndReason, Outcome as Ended};
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::core::v1beta1::{Device, End, EndReason, Outcome as Ended};
+use adam_contract::plugin::v1beta1::{
     CancelSending, Halt, core_to_plugin, halt_to_plugin, plugin_to_core,
 };
 use adam_contract::tools::v1alpha1::{

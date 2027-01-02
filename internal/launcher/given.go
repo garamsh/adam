@@ -14,8 +14,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
 )
 
 // lateRelease is how long after the end of a box a lock of it may still seem held.
@@ -65,7 +65,7 @@ func (g *given) check(sources []source) error {
 
 // sourcesNow are what a plugin's box and those of its commands name of the machine, by what it leads to
 // now.
-func sourcesNow(start *launcherv1alpha1.StartPlugin) []source {
+func sourcesNow(start *launcherv1beta1.StartPlugin) []source {
 	var out []source
 	add := func(path string, writable bool) {
 		real, err := filepath.EvalSymlinks(path)
@@ -74,7 +74,7 @@ func sourcesNow(start *launcherv1alpha1.StartPlugin) []source {
 		}
 		out = append(out, source{Path: path, Real: real, Writable: writable})
 	}
-	for _, b := range []*corev1alpha1.Box{start.GetBox(), start.GetCommandBox()} {
+	for _, b := range []*corev1beta1.Box{start.GetBox(), start.GetCommandBox()} {
 		for _, folder := range b.GetFolders() {
 			if folder.GetSource() != "" {
 				add(folder.GetSource(), folder.GetWritable())
@@ -88,12 +88,12 @@ func sourcesNow(start *launcherv1alpha1.StartPlugin) []source {
 }
 
 // givenName names the file of one start of a plugin among those of all bodies.
-func (l *service) givenName(start *launcherv1alpha1.StartPlugin) string {
+func (l *service) givenName(start *launcherv1beta1.StartPlugin) string {
 	sum := sha256.Sum256([]byte(l.body + "\x00" + start.GetPlugin() + "\x00" + start.GetInstance()))
 	return hex.EncodeToString(sum[:])
 }
 
-func (l *service) newGiven(start *launcherv1alpha1.StartPlugin, sources []source) *given {
+func (l *service) newGiven(start *launcherv1beta1.StartPlugin, sources []source) *given {
 	return &given{Body: filepath.Base(l.body), Plugin: start.GetPlugin(), Sources: sources}
 }
 

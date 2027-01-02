@@ -15,8 +15,8 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/dynamicpb"
 
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/kind"
 	"github.com/garamsh/adam/pkg/sdk/receive"
 )
@@ -96,7 +96,7 @@ func (s *flowStep) does(t *testing.T, r *receive.Receiver, arm *kind.Package) st
 		}
 		return nameOf(report.GetEnded())
 	case "piece", "no piece":
-		take := &pluginv1alpha1.TakePiece{RepeatKey: "k-1", Sending: s.Sending}
+		take := &pluginv1beta1.TakePiece{RepeatKey: "k-1", Sending: s.Sending}
 		if s.Do == "piece" {
 			take.Piece = s.piece(t, arm)
 		}
@@ -111,7 +111,7 @@ func (s *flowStep) does(t *testing.T, r *receive.Receiver, arm *kind.Package) st
 		return "taken"
 	case "pieces":
 		for position := s.Position; position < s.To; position++ {
-			piece, _ := r.CheckPiece(&pluginv1alpha1.TakePiece{RepeatKey: "k-1", Sending: s.Sending, Piece: &corev1alpha1.Piece{
+			piece, _ := r.CheckPiece(&pluginv1beta1.TakePiece{RepeatKey: "k-1", Sending: s.Sending, Piece: &corev1beta1.Piece{
 				Position: position, NextPosition: position + 1, Data: []byte{0x0a, 1, 2},
 			}})
 			require.NotNil(t, piece)
@@ -120,9 +120,9 @@ func (s *flowStep) does(t *testing.T, r *receive.Receiver, arm *kind.Package) st
 	case "cut off":
 		return cuts(r.CutOff("k-1", s.Sending))
 	case "release":
-		return cuts(r.Release(&pluginv1alpha1.Release{DeviceNumbers: []uint64{s.DeviceNumber}, Epoch: s.Epoch})...)
+		return cuts(r.Release(&pluginv1beta1.Release{DeviceNumbers: []uint64{s.DeviceNumber}, Epoch: s.Epoch})...)
 	case "hand over":
-		return cuts(r.Release(&pluginv1alpha1.Release{DeviceNumbers: []uint64{s.DeviceNumber}, Epoch: s.Epoch, HandedOver: true})...)
+		return cuts(r.Release(&pluginv1beta1.Release{DeviceNumbers: []uint64{s.DeviceNumber}, Epoch: s.Epoch, HandedOver: true})...)
 	case "halt":
 		return cuts(r.Halt(s.Epoch)...)
 	case "cancel":
@@ -145,16 +145,16 @@ func (s *flowStep) does(t *testing.T, r *receive.Receiver, arm *kind.Package) st
 	return nothing
 }
 
-func nameOf(end *corev1alpha1.End) string {
+func nameOf(end *corev1beta1.End) string {
 	type pair struct {
-		outcome corev1alpha1.Outcome
-		reason  corev1alpha1.EndReason
+		outcome corev1beta1.Outcome
+		reason  corev1beta1.EndReason
 	}
 	names := map[pair]string{
-		{corev1alpha1.Outcome_OUTCOME_FAILED, corev1alpha1.EndReason_END_REASON_INVALID}:        "invalid",
-		{corev1alpha1.Outcome_OUTCOME_CANCELLED, corev1alpha1.EndReason_END_REASON_HALT}:        "halted",
-		{corev1alpha1.Outcome_OUTCOME_CANCELLED, corev1alpha1.EndReason_END_REASON_CANCEL}:      "cancelled",
-		{corev1alpha1.Outcome_OUTCOME_CANCELLED, corev1alpha1.EndReason_END_REASON_SENDER_GONE}: "sender gone",
+		{corev1beta1.Outcome_OUTCOME_FAILED, corev1beta1.EndReason_END_REASON_INVALID}:        "invalid",
+		{corev1beta1.Outcome_OUTCOME_CANCELLED, corev1beta1.EndReason_END_REASON_HALT}:        "halted",
+		{corev1beta1.Outcome_OUTCOME_CANCELLED, corev1beta1.EndReason_END_REASON_CANCEL}:      "cancelled",
+		{corev1beta1.Outcome_OUTCOME_CANCELLED, corev1beta1.EndReason_END_REASON_SENDER_GONE}: "sender gone",
 	}
 	name := names[pair{end.GetOutcome(), end.GetReason()}]
 	if end != nil && end.Position != nil {
@@ -163,7 +163,7 @@ func nameOf(end *corev1alpha1.End) string {
 	return name
 }
 
-func (s *flowStep) act(t *testing.T, arm *kind.Package) *pluginv1alpha1.Act {
+func (s *flowStep) act(t *testing.T, arm *kind.Package) *pluginv1beta1.Act {
 	t.Helper()
 	arguments := dynamicpb.NewMessage(arm.Actions[s.Type].Arguments)
 	if s.Type == "follow" {
@@ -171,14 +171,14 @@ func (s *flowStep) act(t *testing.T, arm *kind.Package) *pluginv1alpha1.Act {
 	}
 	data, err := proto.Marshal(arguments)
 	require.NoError(t, err)
-	content, err := proto.Marshal(&corev1alpha1.ActionContent{Device: "desk.arm", Type: s.Type, Arguments: data})
+	content, err := proto.Marshal(&corev1beta1.ActionContent{Device: "desk.arm", Type: s.Type, Arguments: data})
 	require.NoError(t, err)
-	return &pluginv1alpha1.Act{Content: content, Envelope: &pluginv1alpha1.Envelope{
+	return &pluginv1beta1.Act{Content: content, Envelope: &pluginv1beta1.Envelope{
 		RunId: "run", DeviceNumber: s.DeviceNumber, Epoch: s.Epoch, ExpiresNs: 2000, RepeatKey: "k-1", Sending: s.Sending,
 	}}
 }
 
-func (s *flowStep) piece(t *testing.T, arm *kind.Package) *corev1alpha1.Piece {
+func (s *flowStep) piece(t *testing.T, arm *kind.Package) *corev1beta1.Piece {
 	t.Helper()
 	targets := dynamicpb.NewMessage(arm.Actions["follow"].Piece)
 	angles := targets.Mutable(targets.Descriptor().Fields().ByName("angles")).List()
@@ -189,7 +189,7 @@ func (s *flowStep) piece(t *testing.T, arm *kind.Package) *corev1alpha1.Piece {
 	require.NoError(t, err)
 	extra, err := hex.DecodeString(s.Extra)
 	require.NoError(t, err)
-	return &corev1alpha1.Piece{
+	return &corev1beta1.Piece{
 		Position: s.Position, NextPosition: s.To, Data: append(data, bytes.Repeat(extra, s.Repeat)...), Last: s.Last,
 	}
 }

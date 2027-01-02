@@ -5,8 +5,8 @@
 
 use std::io;
 
-use adam_contract::core::v1alpha1::{Device, End, EndReason, Outcome as Ended, Piece};
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::core::v1beta1::{Device, End, EndReason, Outcome as Ended, Piece};
+use adam_contract::plugin::v1beta1::{
     CancelSending, CutOff, Halt, Release, action_report::Report, core_to_plugin, halt_to_plugin,
 };
 use adam_contract::speaker::v1alpha1::{

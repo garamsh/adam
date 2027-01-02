@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 
 	"github.com/garamsh/adam/internal/launcher/stop"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
 )
 
 // ownMark returns the random mark on the disk that holds the boxes' names, and makes it once.
@@ -60,17 +60,17 @@ func (l *service) makeAgentFolder() error {
 }
 
 // Unit says what the connection that may open boxes registers.
-func (l *service) Unit() (*launcherv1alpha1.Unit, error) {
+func (l *service) Unit() (*launcherv1beta1.Unit, error) {
 	rules, err := l.commandRules()
 	if err != nil {
 		return nil, err
 	}
 	first := rules.GetFolders()[0]
-	unit := &launcherv1alpha1.Unit{
-		Identity: &corev1alpha1.Identity{Mark: l.mark}, Folder: first.GetTarget(), Outputs: outputsTarget,
+	unit := &launcherv1beta1.Unit{
+		Identity: &corev1beta1.Identity{Mark: l.mark}, Folder: first.GetTarget(), Outputs: outputsTarget,
 	}
 	for _, folder := range rules.GetFolders() {
-		unit.Folders = append(unit.Folders, &launcherv1alpha1.UnitFolder{Target: folder.GetTarget(), Writable: folder.GetWritable()})
+		unit.Folders = append(unit.Folders, &launcherv1beta1.UnitFolder{Target: folder.GetTarget(), Writable: folder.GetWritable()})
 	}
 	if first.GetSource() == "" {
 		if err := l.makeAgentFolder(); err != nil {

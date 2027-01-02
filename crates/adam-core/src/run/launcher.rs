@@ -1,10 +1,10 @@
-//! The connection to the launcher, made again when it ends (`adam.launcher.v1alpha1`).
+//! The connection to the launcher, made again when it ends (`adam.launcher.v1beta1`).
 
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use adam_contract::launcher::v1alpha1::{CoreToLauncher, LauncherToCore};
+use adam_contract::launcher::v1beta1::{CoreToLauncher, LauncherToCore};
 use adam_sdk::descriptors::{self, Reader};
 use tokio::net::UnixStream;
 use tokio::sync::mpsc;

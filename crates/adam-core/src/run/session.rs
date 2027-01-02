@@ -8,7 +8,7 @@ use std::pin::pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::plugin::v1beta1::{
     CoreToPlugin, HaltToCore, HaltToPlugin, PluginToCore, plugin_to_core,
 };
 use adam_sdk::channel::{self, ChannelError, Ready, Receiver, Sender};
@@ -383,7 +383,7 @@ async fn write_halts(socket: Arc<HaltSocket>, plugin: String) {
 
 #[cfg(test)]
 mod tests {
-    use adam_contract::plugin::v1alpha1::Pong;
+    use adam_contract::plugin::v1beta1::Pong;
 
     use super::*;
 

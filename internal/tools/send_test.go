@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/adam/internal/tools"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
 	toolsv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/tools/v1alpha1"
 )
 
@@ -57,7 +57,7 @@ func TestACallThatTheLibraryWouldSendAgainIsSentOnce(t *testing.T) {
 	end := j.Call(t.Context(), call("echo"))
 
 	assert.Equal(t, int32(1), calls.Load())
-	assert.Equal(t, corev1alpha1.Outcome_OUTCOME_UNCERTAIN, end.GetOutcome(), end.GetMessage())
+	assert.Equal(t, corev1beta1.Outcome_OUTCOME_UNCERTAIN, end.GetOutcome(), end.GetMessage())
 	// The library did ask anew, so it was about to send the call again.
 	assert.Greater(t, lists.Load(), int32(1))
 }
@@ -70,7 +70,7 @@ func TestACallThatTimedOutAtTheServerIsUncertain(t *testing.T) {
 
 	end := j.Call(t.Context(), call("echo"))
 
-	assert.Equal(t, corev1alpha1.Outcome_OUTCOME_UNCERTAIN, end.GetOutcome(), end.GetMessage())
+	assert.Equal(t, corev1beta1.Outcome_OUTCOME_UNCERTAIN, end.GetOutcome(), end.GetMessage())
 }
 
 func TestAnAnswerThatIsTooLongToReadIsUncertain(t *testing.T) {
@@ -82,7 +82,7 @@ func TestAnAnswerThatIsTooLongToReadIsUncertain(t *testing.T) {
 
 	end := j.Call(t.Context(), call("echo"))
 
-	assert.Equal(t, corev1alpha1.Outcome_OUTCOME_UNCERTAIN, end.GetOutcome(), end.GetMessage())
+	assert.Equal(t, corev1beta1.Outcome_OUTCOME_UNCERTAIN, end.GetOutcome(), end.GetMessage())
 }
 
 // The many parts are given to the service as they are: read from JSON they would take gigabytes of

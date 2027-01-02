@@ -13,7 +13,7 @@ import (
 
 	"github.com/garamsh/adam/internal/sandbox"
 	"github.com/garamsh/adam/internal/sandbox/boxsocket"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/kind"
 	"github.com/garamsh/adam/pkg/sdk/plugin"
 )
@@ -51,7 +51,7 @@ func run() error {
 		}
 		kinds[name] = common[name]
 	}
-	hello := &pluginv1alpha1.Hello{Program: "adam-sandbox", Version: "0.1.0", Role: pluginv1alpha1.Role_ROLE_CONNECTION}
+	hello := &pluginv1beta1.Hello{Program: "adam-sandbox", Version: "0.1.0", Role: pluginv1beta1.Role_ROLE_CONNECTION}
 	session, err := plugin.Open(inherited.Main, inherited.Halt, hello, kinds)
 	if err != nil {
 		return err

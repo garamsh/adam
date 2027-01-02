@@ -9,7 +9,7 @@ import (
 	"slices"
 	"time"
 
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 )
 
 // gatewayEndpoint is the name of the endpoint of sluice.
@@ -38,7 +38,7 @@ type Settings struct {
 //	                 of the box, `header` is Authorization and `prefix` "Bearer " unless they say else.
 //
 // A setting that is none of these is refused.
-func ReadSettings(info *pluginv1alpha1.StartInfo) (Settings, error) {
+func ReadSettings(info *pluginv1beta1.StartInfo) (Settings, error) {
 	var settings Settings
 	for _, endpoint := range info.GetEndpoints() {
 		if endpoint.GetName() == gatewayEndpoint {
@@ -86,7 +86,7 @@ func ReadSettings(info *pluginv1alpha1.StartInfo) (Settings, error) {
 	return settings, nil
 }
 
-func (s *Settings) readKey(value any, address *url.URL, info *pluginv1alpha1.StartInfo) error {
+func (s *Settings) readKey(value any, address *url.URL, info *pluginv1beta1.StartInfo) error {
 	key, ok := value.(map[string]any)
 	if !ok {
 		return errors.New("the setting key is not an object")

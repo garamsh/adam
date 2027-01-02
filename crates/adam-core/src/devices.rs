@@ -5,10 +5,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use adam_contract::core::v1alpha1::{ActionContent, Device, DeviceLimits, Identity, KindVersion};
+use adam_contract::core::v1beta1::{ActionContent, Device, DeviceLimits, Identity, KindVersion};
 use adam_contract::kind::DeliveryClass;
 use adam_contract::kind::{Action, Package};
-use adam_contract::plugin::v1alpha1::{DeviceOffer, Reach, Refusal, RegisterUnit, UnitRefusal};
+use adam_contract::plugin::v1beta1::{DeviceOffer, Reach, Refusal, RegisterUnit, UnitRefusal};
 use adam_contract::unknown::unknown_parts;
 use prost::Message;
 
@@ -16,7 +16,7 @@ use prost::Message;
 pub const HOST: &str = "host";
 /// The one device the core serves itself.
 pub const HOST_TEXT: &str = "host.text";
-const TEXT_KIND: &str = "adam.garam.sh/text/v1alpha1";
+const TEXT_KIND: &str = "adam.garam.sh/text/v1beta1";
 /// The core's own device has no thing behind it that could be another one.
 static HOST_IDENTITY: Identity = Identity {
     own: String::new(),

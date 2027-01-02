@@ -14,8 +14,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	filesv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/files/v1alpha1"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
+	filesv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/files/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
 )
 
 const (
@@ -39,7 +39,7 @@ type root struct {
 }
 
 // New returns the files of a unit.
-func New(unit *launcherv1alpha1.Unit) *Files {
+func New(unit *launcherv1beta1.Unit) *Files {
 	f := &Files{folder: path.Clean(unit.GetFolder()), roots: []root{{path: path.Clean(unit.GetOutputs())}}}
 	for _, folder := range unit.GetFolders() {
 		f.roots = append(f.roots, root{path: path.Clean(folder.GetTarget()), writable: folder.GetWritable()})
@@ -49,7 +49,7 @@ func New(unit *launcherv1alpha1.Unit) *Files {
 
 // Failure is why an action failed. Nothing was changed.
 type Failure struct {
-	Detail  *filesv1alpha1.Failure
+	Detail  *filesv1beta1.Failure
 	Message string
 }
 
@@ -60,12 +60,12 @@ type InvalidError string
 
 func (e InvalidError) Error() string { return string(e) }
 
-func failed(reason filesv1alpha1.FailureReason, format string, args ...any) error {
-	return &Failure{Detail: &filesv1alpha1.Failure{Reason: reason}, Message: fmt.Sprintf(format, args...)}
+func failed(reason filesv1beta1.FailureReason, format string, args ...any) error {
+	return &Failure{Detail: &filesv1beta1.Failure{Reason: reason}, Message: fmt.Sprintf(format, args...)}
 }
 
 func otherContent(digest []byte, message string) error {
-	return &Failure{Detail: &filesv1alpha1.Failure{Reason: filesv1alpha1.FailureReason_FAILURE_REASON_OTHER_CONTENT, Digest: digest}, Message: message}
+	return &Failure{Detail: &filesv1beta1.Failure{Reason: filesv1beta1.FailureReason_FAILURE_REASON_OTHER_CONTENT, Digest: digest}, Message: message}
 }
 
 // failure turns what the system said into why the action failed.
@@ -74,16 +74,16 @@ func failure(name string, err error) error {
 	if err == nil || errors.As(err, &known) {
 		return err
 	}
-	reason := filesv1alpha1.FailureReason_FAILURE_REASON_UNSPECIFIED
+	reason := filesv1beta1.FailureReason_FAILURE_REASON_UNSPECIFIED
 	switch {
 	case errors.Is(err, unix.ENOENT):
-		reason = filesv1alpha1.FailureReason_FAILURE_REASON_NOT_FOUND
+		reason = filesv1beta1.FailureReason_FAILURE_REASON_NOT_FOUND
 	case errors.Is(err, unix.ENOTDIR), errors.Is(err, unix.EISDIR), errors.Is(err, unix.ENXIO):
-		reason = filesv1alpha1.FailureReason_FAILURE_REASON_WRONG_TYPE
+		reason = filesv1beta1.FailureReason_FAILURE_REASON_WRONG_TYPE
 	case errors.Is(err, unix.EACCES), errors.Is(err, unix.EPERM), errors.Is(err, unix.EROFS):
-		reason = filesv1alpha1.FailureReason_FAILURE_REASON_NO_RIGHT
+		reason = filesv1beta1.FailureReason_FAILURE_REASON_NO_RIGHT
 	case errors.Is(err, unix.ENOSPC), errors.Is(err, unix.EDQUOT):
-		reason = filesv1alpha1.FailureReason_FAILURE_REASON_NO_ROOM
+		reason = filesv1beta1.FailureReason_FAILURE_REASON_NO_ROOM
 	}
 	return failed(reason, "%s: %v", name, err)
 }
@@ -106,7 +106,7 @@ func (f *Files) find(name string) (place, error) {
 	for part := range strings.SplitSeq(full, "/") {
 		switch {
 		case part == "." || part == ".." || strings.ContainsRune(part, 0):
-			return place{}, failed(filesv1alpha1.FailureReason_FAILURE_REASON_NO_RIGHT, "%q: a path has no part `.` or `..` and no zero byte", name)
+			return place{}, failed(filesv1beta1.FailureReason_FAILURE_REASON_NO_RIGHT, "%q: a path has no part `.` or `..` and no zero byte", name)
 		case part != "":
 			parts = append(parts, part)
 		}
@@ -120,7 +120,7 @@ func (f *Files) find(name string) (place, error) {
 		}
 	}
 	if !found {
-		return place{}, failed(filesv1alpha1.FailureReason_FAILURE_REASON_NO_RIGHT, "%s is outside the folders of this unit", whole)
+		return place{}, failed(filesv1beta1.FailureReason_FAILURE_REASON_NO_RIGHT, "%s is outside the folders of this unit", whole)
 	}
 	below := strings.Trim(strings.TrimPrefix(whole, best.path), "/")
 	if below == "" {
@@ -136,10 +136,10 @@ func (f *Files) change(name string) (place, error) {
 		return p, err
 	}
 	if !p.root.writable {
-		return p, failed(filesv1alpha1.FailureReason_FAILURE_REASON_NO_RIGHT, "%s can only be read", p.root.path)
+		return p, failed(filesv1beta1.FailureReason_FAILURE_REASON_NO_RIGHT, "%s can only be read", p.root.path)
 	}
 	if len(p.parts) == 0 {
-		return p, failed(filesv1alpha1.FailureReason_FAILURE_REASON_WRONG_TYPE, "%s is a folder", p)
+		return p, failed(filesv1beta1.FailureReason_FAILURE_REASON_WRONG_TYPE, "%s is a folder", p)
 	}
 	return p, nil
 }
@@ -184,7 +184,7 @@ func step(dir *os.File, name string, make bool) (*os.File, error) {
 			return nil, err
 		}
 		if info.Mode&unix.S_IFMT != unix.S_IFDIR {
-			return nil, failed(filesv1alpha1.FailureReason_FAILURE_REASON_WRONG_TYPE, "%s is not a folder", path.Join(dir.Name(), name))
+			return nil, failed(filesv1beta1.FailureReason_FAILURE_REASON_WRONG_TYPE, "%s is not a folder", path.Join(dir.Name(), name))
 		}
 		fd, err := unix.Openat(int(dir.Fd()), name, openFolder|unix.O_NOFOLLOW, 0)
 		if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) || (errors.Is(err, unix.ENOENT) && make) {
@@ -217,7 +217,7 @@ func look(dir *os.File, name string) (unix.Stat_t, error) {
 		leadsTo = path.Join(dir.Name(), leadsTo)
 	}
 	return info, &Failure{
-		Detail:  &filesv1alpha1.Failure{Reason: filesv1alpha1.FailureReason_FAILURE_REASON_LINK, LeadsTo: strings.ToValidUTF8(leadsTo, "\uFFFD")},
+		Detail:  &filesv1beta1.Failure{Reason: filesv1beta1.FailureReason_FAILURE_REASON_LINK, LeadsTo: strings.ToValidUTF8(leadsTo, "\uFFFD")},
 		Message: fmt.Sprintf("%s is a symbolic link to %s", path.Join(dir.Name(), name), leadsTo),
 	}
 }
@@ -230,7 +230,7 @@ func openFile(dir *os.File, name string) (*os.File, unix.Stat_t, error) {
 			return nil, info, err
 		}
 		if info.Mode&unix.S_IFMT != unix.S_IFREG {
-			return nil, info, failed(filesv1alpha1.FailureReason_FAILURE_REASON_WRONG_TYPE, "%s is not a file", path.Join(dir.Name(), name))
+			return nil, info, failed(filesv1beta1.FailureReason_FAILURE_REASON_WRONG_TYPE, "%s is not a file", path.Join(dir.Name(), name))
 		}
 		// A pipe that took its place meanwhile does not hold up the open.
 		fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)

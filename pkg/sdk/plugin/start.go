@@ -15,10 +15,10 @@ import (
 	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
 
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 )
 
-// The descriptors a plugin inherits (adam/plugin/v1alpha1/start.proto).
+// The descriptors a plugin inherits (adam/plugin/v1beta1/start.proto).
 const (
 	mainDescriptor = 3
 	haltDescriptor = 4
@@ -56,7 +56,7 @@ type Inherited struct {
 	// Halt is the halt socket.
 	Halt net.Conn
 	// Info is what the spec says for this plugin.
-	Info *pluginv1alpha1.StartInfo
+	Info *pluginv1beta1.StartInfo
 	// Key is the key of a model's API, nil where the plugin has none.
 	Key *Key
 }
@@ -72,7 +72,7 @@ func Inherit() (*Inherited, error) {
 	for number := mainDescriptor; number <= keyDescriptor; number++ {
 		syscall.CloseOnExec(number)
 	}
-	in := &Inherited{Info: &pluginv1alpha1.StartInfo{}}
+	in := &Inherited{Info: &pluginv1beta1.StartInfo{}}
 	data, err := read(infoDescriptor)
 	if err != nil {
 		return nil, fmt.Errorf("read the start info: %w", err)

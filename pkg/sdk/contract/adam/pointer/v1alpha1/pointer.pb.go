@@ -19,7 +19,7 @@
 package pointerv1alpha1
 
 import (
-	_ "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1alpha1"
+	_ "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -617,7 +617,7 @@ var File_adam_pointer_v1alpha1_pointer_proto protoreflect.FileDescriptor
 
 const file_adam_pointer_v1alpha1_pointer_proto_rawDesc = "" +
 	"\n" +
-	"#adam/pointer/v1alpha1/pointer.proto\x12\x15adam.pointer.v1alpha1\x1a\x1dadam/kind/v1alpha1/kind.proto\"M\n" +
+	"#adam/pointer/v1alpha1/pointer.proto\x12\x15adam.pointer.v1alpha1\x1a\x1cadam/kind/v1beta1/kind.proto\"M\n" +
 	"\x06Values\x12\x18\n" +
 	"\abuttons\x18\x01 \x03(\rR\abuttons\x12)\n" +
 	"\x10checks_unchanged\x18\x02 \x01(\bR\x0fchecksUnchanged\"&\n" +

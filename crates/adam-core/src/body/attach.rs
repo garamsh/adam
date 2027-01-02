@@ -8,11 +8,11 @@ use std::os::fd::OwnedFd;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use adam_contract::body::v1alpha1::{
+use adam_contract::body::v1beta1::{
     AttachHaltsRequest, AttachHaltsResponse, AttachRequest, AttachResponse, Attachment,
     attach_halts_request, attach_request,
 };
-use adam_contract::plugin::v1alpha1::{CoreToPlugin, HaltToCore, HaltToPlugin, PluginToCore};
+use adam_contract::plugin::v1beta1::{CoreToPlugin, HaltToCore, HaltToPlugin, PluginToCore};
 use adam_sdk::carry::{Over, carry};
 use prost::Message;
 use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot, watch};

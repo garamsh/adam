@@ -5,7 +5,7 @@ use std::os::unix::net::UnixStream as StdUnixStream;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use adam_contract::body::v1alpha1::Attachment;
+use adam_contract::body::v1beta1::Attachment;
 use adam_sdk::carry::{Over, carry};
 use prost::Message;
 use tokio::sync::{mpsc, oneshot, watch};

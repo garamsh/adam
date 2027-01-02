@@ -14,9 +14,9 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	kindv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1alpha1"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	kindv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/kind"
 )
 
@@ -116,13 +116,13 @@ func (r *Receiver) Remove(numbers ...uint64) {
 // Halt says that the body was halted. It returns the outputs from before, which have to stop.
 func (r *Receiver) Halt(epoch uint64) []*Cut {
 	r.halted = max(r.halted, epoch)
-	return r.cut(corev1alpha1.EndReason_END_REASON_HALT, "the body was halted", func(o *output) bool { return o.epoch < epoch })
+	return r.cut(corev1beta1.EndReason_END_REASON_HALT, "the body was halted", func(o *output) bool { return o.epoch < epoch })
 }
 
 // Release says that the holder of these devices is gone or another. It returns its outputs that have
 // to stop: all of them when another brain has the devices now, and else those whose last piece had not
 // come.
-func (r *Receiver) Release(release *pluginv1alpha1.Release) []*Cut {
+func (r *Receiver) Release(release *pluginv1beta1.Release) []*Cut {
 	numbers, epoch := release.GetDeviceNumbers(), release.GetEpoch()
 	for _, number := range numbers {
 		if d, ok := r.devices[number]; ok {
@@ -131,33 +131,33 @@ func (r *Receiver) Release(release *pluginv1alpha1.Release) []*Cut {
 			r.released[number] = max(r.released[number], epoch)
 		}
 	}
-	return r.cut(corev1alpha1.EndReason_END_REASON_SENDER_GONE, "who sent it is gone", func(o *output) bool {
+	return r.cut(corev1beta1.EndReason_END_REASON_SENDER_GONE, "who sent it is gone", func(o *output) bool {
 		return (release.GetHandedOver() || !o.whole) && o.epoch < epoch && slices.Contains(numbers, o.deviceNumber)
 	})
 }
 
 // Check looks at an action. Where the action does not pass, it returns what the connection reports,
 // and nothing starts.
-func (r *Receiver) Check(act *pluginv1alpha1.Act, nowNs int64) (*Action, *pluginv1alpha1.ActionReport) {
+func (r *Receiver) Check(act *pluginv1beta1.Act, nowNs int64) (*Action, *pluginv1beta1.ActionReport) {
 	envelope := act.GetEnvelope()
-	report := &pluginv1alpha1.ActionReport{RepeatKey: envelope.GetRepeatKey(), Sending: envelope.GetSending()}
-	end := func(outcome corev1alpha1.Outcome, reason corev1alpha1.EndReason, message string) (*Action, *pluginv1alpha1.ActionReport) {
-		ended := &corev1alpha1.End{Outcome: outcome, Reason: reason, Message: message}
+	report := &pluginv1beta1.ActionReport{RepeatKey: envelope.GetRepeatKey(), Sending: envelope.GetSending()}
+	end := func(outcome corev1beta1.Outcome, reason corev1beta1.EndReason, message string) (*Action, *pluginv1beta1.ActionReport) {
+		ended := &corev1beta1.End{Outcome: outcome, Reason: reason, Message: message}
 		if r.opensAnOutput(act) {
 			ended.Position = proto.Uint64(0)
 		}
-		report.Report = &pluginv1alpha1.ActionReport_Ended{Ended: ended}
+		report.Report = &pluginv1beta1.ActionReport_Ended{Ended: ended}
 		return nil, report
 	}
-	invalid := func(message string) (*Action, *pluginv1alpha1.ActionReport) {
-		return end(corev1alpha1.Outcome_OUTCOME_FAILED, corev1alpha1.EndReason_END_REASON_INVALID, message)
+	invalid := func(message string) (*Action, *pluginv1beta1.ActionReport) {
+		return end(corev1beta1.Outcome_OUTCOME_FAILED, corev1beta1.EndReason_END_REASON_INVALID, message)
 	}
-	const none = corev1alpha1.EndReason_END_REASON_UNSPECIFIED
+	const none = corev1beta1.EndReason_END_REASON_UNSPECIFIED
 
 	if envelope == nil {
 		return invalid("the action has no envelope")
 	}
-	content := &corev1alpha1.ActionContent{}
+	content := &corev1beta1.ActionContent{}
 	if err := proto.Unmarshal(act.GetContent(), content); err != nil {
 		return invalid("the content cannot be read")
 	}
@@ -170,21 +170,21 @@ func (r *Receiver) Check(act *pluginv1alpha1.Act, nowNs int64) (*Action, *plugin
 		rest = rest[n:]
 	}
 	if envelope.GetRunId() != r.runID {
-		return end(corev1alpha1.Outcome_OUTCOME_GONE, none, "the action is from another run")
+		return end(corev1beta1.Outcome_OUTCOME_GONE, none, "the action is from another run")
 	}
 	d, ok := r.devices[envelope.GetDeviceNumber()]
 	if !ok {
-		return end(corev1alpha1.Outcome_OUTCOME_GONE, none, "the device's number is dead")
+		return end(corev1beta1.Outcome_OUTCOME_GONE, none, "the device's number is dead")
 	}
 	if envelope.GetEpoch() < r.halted {
-		return end(corev1alpha1.Outcome_OUTCOME_CANCELLED, corev1alpha1.EndReason_END_REASON_HALT, "the body was halted")
+		return end(corev1beta1.Outcome_OUTCOME_CANCELLED, corev1beta1.EndReason_END_REASON_HALT, "the body was halted")
 	}
 	if envelope.GetEpoch() < d.released {
-		report.Report = &pluginv1alpha1.ActionReport_NotStarted{NotStarted: &pluginv1alpha1.NotStarted{}}
+		report.Report = &pluginv1beta1.ActionReport_NotStarted{NotStarted: &pluginv1beta1.NotStarted{}}
 		return nil, report
 	}
 	if envelope.GetExpiresNs() < nowNs {
-		return end(corev1alpha1.Outcome_OUTCOME_EXPIRED, none, "the time to start is over")
+		return end(corev1beta1.Outcome_OUTCOME_EXPIRED, none, "the time to start is over")
 	}
 	if content.GetDevice() != d.name {
 		return invalid("the number belongs to another device")
@@ -197,7 +197,7 @@ func (r *Receiver) Check(act *pluginv1alpha1.Act, nowNs int64) (*Action, *plugin
 		return invalid("the kind has no such action type")
 	}
 	if _, taken := r.taken[envelope.GetDeviceNumber()]; taken {
-		return end(corev1alpha1.Outcome_OUTCOME_FAILED, corev1alpha1.EndReason_END_REASON_TAKEN, "a person has the device")
+		return end(corev1beta1.Outcome_OUTCOME_FAILED, corev1beta1.EndReason_END_REASON_TAKEN, "a person has the device")
 	}
 	// Of a device that shows nothing no observation is known, and only an action that needs one is refused
 	// for it.
@@ -210,14 +210,14 @@ func (r *Receiver) Check(act *pluginv1alpha1.Act, nowNs int64) (*Action, *plugin
 	case observation > seen.last:
 		return invalid("the action names an observation that there is not")
 	case observation < seen.since:
-		return end(corev1alpha1.Outcome_OUTCOME_FAILED, corev1alpha1.EndReason_END_REASON_STALE, "what it was decided from no longer holds")
+		return end(corev1beta1.Outcome_OUTCOME_FAILED, corev1beta1.EndReason_END_REASON_STALE, "what it was decided from no longer holds")
 	}
 	if err := checkKindMessage(d.kind, action.Arguments, content.GetArguments()); err != nil {
 		return invalid(err.Error())
 	}
 	key := outputKey{envelope.GetRepeatKey(), envelope.GetSending()}
 	if _, cut := r.cutEarly[key]; cut && action.Piece != nil {
-		return end(corev1alpha1.Outcome_OUTCOME_CANCELLED, corev1alpha1.EndReason_END_REASON_CANCEL, "it was cut off before it came")
+		return end(corev1beta1.Outcome_OUTCOME_CANCELLED, corev1beta1.EndReason_END_REASON_CANCEL, "it was cut off before it came")
 	}
 	// The same sending once more is the same output.
 	if _, open := r.outputs[key]; !open && action.Piece != nil {
@@ -285,7 +285,7 @@ type fieldError string
 
 func (e fieldError) Error() string { return string(e) }
 
-func checkField(rule *kindv1alpha1.FieldRule, message protoreflect.Message, field protoreflect.FieldDescriptor) error {
+func checkField(rule *kindv1beta1.FieldRule, message protoreflect.Message, field protoreflect.FieldDescriptor) error {
 	set := message.Has(field)
 	if rule.GetRequired() {
 		oneof := field.ContainingOneof()
@@ -333,7 +333,7 @@ func isEmpty(value protoreflect.Value) bool {
 	}
 }
 
-func checkOne(rule *kindv1alpha1.FieldRule, value protoreflect.Value) error {
+func checkOne(rule *kindv1beta1.FieldRule, value protoreflect.Value) error {
 	inRange := true
 	switch v := value.Interface().(type) {
 	case string:
@@ -361,16 +361,16 @@ func checkOne(rule *kindv1alpha1.FieldRule, value protoreflect.Value) error {
 	return nil
 }
 
-func holds(rule *kindv1alpha1.FieldRule, number int64) bool {
+func holds(rule *kindv1beta1.FieldRule, number int64) bool {
 	return rule.GetMin() <= number && number <= rule.GetMax()
 }
 
 // holdsFloat is false for NaN. The bounds are exact, since a package with others is refused.
-func holdsFloat(rule *kindv1alpha1.FieldRule, number float64) bool {
+func holdsFloat(rule *kindv1beta1.FieldRule, number float64) bool {
 	return float64(rule.GetMin()) <= number && number <= float64(rule.GetMax())
 }
 
-func checkLength(rule *kindv1alpha1.FieldRule, length int) error {
+func checkLength(rule *kindv1beta1.FieldRule, length int) error {
 	if uint64(length) < rule.GetMinBytes() {
 		return fieldError("is too short")
 	}

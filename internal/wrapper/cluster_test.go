@@ -18,8 +18,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
 )
 
 // Moved by: the PM, by hand.
@@ -238,7 +238,7 @@ func TestInPod(t *testing.T) {
 	if os.Getenv(inPod) == "" {
 		t.Skip("TestCluster_PluginsOfOnePodAreKeptApart runs it in a Pod")
 	}
-	p := &pod{t: t, wrappers: "/run/adam/wrappers", files: "/files", ended: make(chan *launcherv1alpha1.PluginEnded, 8)}
+	p := &pod{t: t, wrappers: "/run/adam/wrappers", files: "/files", ended: make(chan *launcherv1beta1.PluginEnded, 8)}
 	p.fill()
 	p.startLauncher()
 
@@ -260,7 +260,7 @@ func TestInPod(t *testing.T) {
 	}
 	require.Equal(t, "ready", hands.line())
 	seeking := p.order("seek")
-	seeking.Plugin, seeking.Box = "eyes", &corev1alpha1.Box{}
+	seeking.Plugin, seeking.Box = "eyes", &corev1beta1.Box{}
 	eyes, err := p.run(seeking)
 	require.NoError(t, err)
 	var none []string
@@ -269,10 +269,10 @@ func TestInPod(t *testing.T) {
 	}
 	assert.Equal(t, none, eyes.rest(), "eyes reaches what is of hands")
 	p.nextEnd()
-	p.service.EndPlugin(&launcherv1alpha1.EndPlugin{Plugin: "hands", Instance: order.GetInstance()})
+	p.service.EndPlugin(&launcherv1beta1.EndPlugin{Plugin: "hands", Instance: order.GetInstance()})
 
 	order = p.order("share", neighbour)
-	order.Plugin, order.Box = "eyes", &corev1alpha1.Box{}
+	order.Plugin, order.Box = "eyes", &corev1beta1.Box{}
 	eyes, err = p.run(order)
 	require.NoError(t, err)
 	require.Equal(t, "ready", eyes.line())
@@ -306,7 +306,7 @@ func TestInPod(t *testing.T) {
 	hands, err = p.run(order)
 	require.NoError(t, err)
 	require.Equal(t, "ready", hands.line())
-	ended := p.service.EndPlugin(&launcherv1alpha1.EndPlugin{Plugin: "hands", Instance: order.GetInstance(), GraceMs: 300})
+	ended := p.service.EndPlugin(&launcherv1beta1.EndPlugin{Plugin: "hands", Instance: order.GetInstance(), GraceMs: 300})
 	assert.EqualValues(t, 9, ended.GetEnd().GetSignal())
 	assert.Empty(t, hands.rest())
 	require.Len(t, p.service.Plugins(), 1, "eyes goes on")

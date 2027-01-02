@@ -8,13 +8,14 @@ use std::os::unix::net::UnixStream as StdUnixStream;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use adam_contract::core::v1alpha1::{KindVersion, StreamEvent, UnconfirmedStop};
+use adam_contract::core::v1beta1::{KindVersion, StreamEvent, UnconfirmedStop};
 use adam_contract::kind::Package;
-use adam_contract::plugin::v1alpha1::{
-    CoreToPlugin, DeviceOffer, HaltDone, HaltToCore, HaltToPlugin, Hello, OpenPool, PluginToCore,
-    Pong, RegisterUnit, RequestHalt, ReturnSlot, UnitRegistered, Welcome, action_report::Report,
-    core_to_plugin, halt_to_core, halt_to_plugin, plugin_to_core,
+use adam_contract::plugin::v1beta1::{
+    CoreToPlugin, DeviceOffer, HaltDone, HaltToCore, HaltToPlugin, Hello, PluginToCore, Pong,
+    RegisterUnit, RequestHalt, UnitRegistered, Welcome, action_report::Report, core_to_plugin,
+    halt_to_core, halt_to_plugin, plugin_to_core,
 };
+use adam_contract::pool::v1alpha1::{OpenPool, ReturnSlot};
 use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -26,7 +27,7 @@ use crate::pool::{Lent, Opened, Returns};
 use crate::receive::{Action, Cut, Piece, Receiver};
 
 /// The name of the contract this release speaks.
-pub const CONTRACT: &str = "adam.plugin.v1alpha1";
+pub const CONTRACT: &str = "adam.plugin.v1beta1";
 
 /// How long the core has for its answer to a hello.
 const WELCOME_WITHIN: Duration = Duration::from_secs(30);

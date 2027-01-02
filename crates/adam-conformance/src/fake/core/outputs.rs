@@ -1,8 +1,8 @@
 //! The outputs that flow, as the fake core has them: the piece's way to the connection, how far the
 //! output got, and the cut. It holds no piece back, so there is none to drop at a cut.
 
-use adam_contract::core::v1alpha1::{Device, End, Outcome, Piece};
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::core::v1beta1::{Device, End, Outcome, Piece};
+use adam_contract::plugin::v1beta1::{
     CutOff, HaltDone, OutputReached, PieceRefused, SendPiece, TakePiece,
     core_to_plugin::Message as ToPlugin, halt_to_plugin,
 };

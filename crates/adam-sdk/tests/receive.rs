@@ -4,9 +4,9 @@ use std::collections::HashSet;
 use std::error::Error;
 use std::sync::Arc;
 
-use adam_contract::core::v1alpha1::{ActionContent, End, EndReason, Outcome, Piece};
+use adam_contract::core::v1beta1::{ActionContent, End, EndReason, Outcome, Piece};
 use adam_contract::kind::Package;
-use adam_contract::plugin::v1alpha1::{Act, Envelope, Release, TakePiece, action_report::Report};
+use adam_contract::plugin::v1beta1::{Act, Envelope, Release, TakePiece, action_report::Report};
 use adam_sdk::receive::{Cut, Receiver};
 use prost::Message;
 use prost_reflect::{DynamicMessage, Value};

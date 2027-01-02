@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use adam_contract::body::v1alpha1::{
+use adam_contract::body::v1beta1::{
     Event, Expired, ReadEventsResponse, read_events_response::Message,
 };
 use prost::Message as _;

@@ -8,13 +8,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-use adam_contract::body::v1alpha1::{Brain, Connection, Event, Plugin, Spec, plugin};
-use adam_contract::core::v1alpha1::{Box as Contents, Program, Secret};
-use adam_contract::launcher::v1alpha1::{
+use adam_contract::body::v1beta1::{Brain, Connection, Event, Plugin, Spec, plugin};
+use adam_contract::core::v1beta1::{Box as Contents, Program, Secret};
+use adam_contract::launcher::v1beta1::{
     CoreToLauncher, EndPlugin, LauncherToCore, Listing, PluginEnded, RunningPlugin, StartPlugin,
     core_to_launcher, launcher_to_core,
 };
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::plugin::v1beta1::{
     CoreToPlugin, CutOff, HaltToCore, HaltToPlugin, Hello, PluginToCore, Release, Role, Welcome,
     core_to_plugin, halt_to_core, halt_to_plugin, plugin_to_core,
 };

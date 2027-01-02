@@ -5,19 +5,19 @@ use std::sync::PoisonError;
 use std::time::Duration;
 
 use adam_contract::DESCRIPTORS;
-use adam_contract::body::v1alpha1::{
+use adam_contract::body::v1beta1::{
     Brain, Plugin, SayRequest, Spec, event::Data, plugin::Role as SpecRole,
 };
-use adam_contract::core::v1alpha1::{
+use adam_contract::core::v1beta1::{
     ActionContent, Device, End, EndReason, Identity, KindVersion, Outcome,
 };
-use adam_contract::launcher::v1alpha1::core_to_launcher::Request;
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::launcher::v1beta1::core_to_launcher::Request;
+use adam_contract::plugin::v1beta1::{
     AskAction, CancelAction, DeviceOffer, Hello, PluginToCore, Reach, Refusal, RegisterUnit, Role,
     UnitRefusal, WithdrawUnit, action_report::Report, action_state::State,
     core_to_plugin::Message as FromCore, open_answer::Answer, plugin_to_core::Message as ToCore,
 };
-use adam_contract::text::v1alpha1::{Attachment, Heard, Say};
+use adam_contract::text::v1beta1::{Attachment, Heard, Say};
 use adam_sdk::session::CONTRACT;
 use prost::Message;
 use prost_reflect::{DescriptorPool, DynamicMessage, SerializeOptions};
@@ -191,7 +191,7 @@ impl SpecCase {
         let place = Place::bare(subject).await?;
         let pool = DescriptorPool::decode(DESCRIPTORS)?;
         let form = pool
-            .get_message_by_name("adam.body.v1alpha1.Spec")
+            .get_message_by_name("adam.body.v1beta1.Spec")
             .ok_or("there is no Spec")?;
         let spec = DynamicMessage::decode(form, place.spec()?.encode_to_vec().as_slice())?;
         let options = SerializeOptions::new().use_proto_field_name(true);
@@ -207,7 +207,7 @@ impl SpecCase {
             }
             put(&mut spec, &path, value)?;
         }
-        let spec: Spec = message("adam.body.v1alpha1.Spec", spec)?;
+        let spec: Spec = message("adam.body.v1beta1.Spec", spec)?;
         match place.configure(spec.encode_to_vec(), 0).await {
             Ok(_) => Ok("taken".to_owned()),
             Err(status) if status.code() == Code::InvalidArgument => {
@@ -330,7 +330,7 @@ impl SayCase {
         let place = Place::new(subject).await?;
         let mind = place.mind().await?;
         let device = mind.device("host.text").await?;
-        let mut say: Say = message("adam.text.v1alpha1.Say", self.arguments)?;
+        let mut say: Say = message("adam.text.v1beta1.Say", self.arguments)?;
         if self.text_bytes > 0 {
             say.text = text(self.text_bytes);
         }
@@ -446,7 +446,7 @@ impl EndCase {
     async fn run(self, subject: Subject) -> Result<String, Failure> {
         let mut place = Place::new(subject).await?;
         let (mut mind, mut desk, key) = place.sent().await?;
-        let mut end: End = message("adam.core.v1alpha1.End", self.end)?;
+        let mut end: End = message("adam.core.v1beta1.End", self.end)?;
         end.detail = text(self.detail_bytes).into();
         if self.how == "answer" {
             place.restart().await?;
@@ -516,7 +516,7 @@ impl MessageCase {
             side.greet(role, all_kinds(&place)).await?;
         }
         if self.halt {
-            side.tell_halt(message("adam.plugin.v1alpha1.HaltToCore", self.send)?);
+            side.tell_halt(message("adam.plugin.v1beta1.HaltToCore", self.send)?);
             // Nothing can be asked after it: the main socket has no order with this one. A core ends
             // a plugin without a Hello after 10 s anyway, so the wait is shorter than that.
             return tokio::select! {
@@ -524,7 +524,7 @@ impl MessageCase {
                 () = tokio::time::sleep(Duration::from_secs(5)) => Ok("taken".to_owned()),
             };
         }
-        let sent: PluginToCore = message("adam.plugin.v1alpha1.PluginToCore", self.send)?;
+        let sent: PluginToCore = message("adam.plugin.v1beta1.PluginToCore", self.send)?;
         side.tell(sent.message.ok_or("the case sends nothing")?);
         // The core answers this one only when it still takes what the plugin says.
         let answered = async {
@@ -561,7 +561,7 @@ async fn wrong_answers(subject: Subject) -> Checked {
     };
     desk.answer(&key, 99, Answer::Ended(done.clone()));
     desk.tell(ToCore::OpenAnswer(
-        adam_contract::plugin::v1alpha1::OpenAnswer {
+        adam_contract::plugin::v1beta1::OpenAnswer {
             repeat_key: key.clone(),
             sending: 1,
             answer: None,

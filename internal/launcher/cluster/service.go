@@ -15,8 +15,8 @@ import (
 
 	"github.com/garamsh/adam/internal/launcher"
 	"github.com/garamsh/adam/internal/launcher/socket"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
-	pluginv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1alpha1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
 )
 
 // SocketName is the name of the launcher's socket in the folder of each plugin container.
@@ -48,7 +48,7 @@ type Service struct {
 
 	eventsMu sync.Mutex
 	events   launcher.Events
-	untold   []*launcherv1alpha1.PluginEnded
+	untold   []*launcherv1beta1.PluginEnded
 }
 
 var _ launcher.Service = (*Service)(nil)
@@ -111,7 +111,7 @@ func (s *Service) Tell(e launcher.Events) {
 	s.untold = nil
 }
 
-func (s *Service) tellPluginEnded(ended *launcherv1alpha1.PluginEnded) {
+func (s *Service) tellPluginEnded(ended *launcherv1beta1.PluginEnded) {
 	s.eventsMu.Lock()
 	defer s.eventsMu.Unlock()
 	if s.events == nil {
@@ -122,7 +122,7 @@ func (s *Service) tellPluginEnded(ended *launcherv1alpha1.PluginEnded) {
 }
 
 // StartPlugin has the wrapper of the plugin's container start it.
-func (s *Service) StartPlugin(ctx context.Context, start *launcherv1alpha1.StartPlugin, sockets []*os.File) error {
+func (s *Service) StartPlugin(ctx context.Context, start *launcherv1beta1.StartPlugin, sockets []*os.File) error {
 	c := s.containers[start.GetPlugin()]
 	switch {
 	case c == nil:
@@ -136,7 +136,7 @@ func (s *Service) StartPlugin(ctx context.Context, start *launcherv1alpha1.Start
 }
 
 // EndPlugin has the wrapper end its plugin.
-func (s *Service) EndPlugin(end *launcherv1alpha1.EndPlugin) *launcherv1alpha1.PluginEnded {
+func (s *Service) EndPlugin(end *launcherv1beta1.EndPlugin) *launcherv1beta1.PluginEnded {
 	c := s.containers[end.GetPlugin()]
 	if c == nil {
 		return lost(end.GetPlugin(), end.GetInstance())
@@ -145,14 +145,14 @@ func (s *Service) EndPlugin(end *launcherv1alpha1.EndPlugin) *launcherv1alpha1.P
 }
 
 // Plugins returns what runs.
-func (s *Service) Plugins() []*launcherv1alpha1.RunningPlugin {
-	var out []*launcherv1alpha1.RunningPlugin
+func (s *Service) Plugins() []*launcherv1beta1.RunningPlugin {
+	var out []*launcherv1beta1.RunningPlugin
 	for name, c := range s.containers {
 		if instance := c.runs(); instance != "" {
-			out = append(out, &launcherv1alpha1.RunningPlugin{Plugin: name, Instance: instance})
+			out = append(out, &launcherv1beta1.RunningPlugin{Plugin: name, Instance: instance})
 		}
 	}
-	slices.SortFunc(out, func(a, b *launcherv1alpha1.RunningPlugin) int { return strings.Compare(a.GetPlugin(), b.GetPlugin()) })
+	slices.SortFunc(out, func(a, b *launcherv1beta1.RunningPlugin) int { return strings.Compare(a.GetPlugin(), b.GetPlugin()) })
 	return out
 }
 
@@ -160,31 +160,31 @@ func (s *Service) Plugins() []*launcherv1alpha1.RunningPlugin {
 func (s *Service) CoreRuns(int) error { return nil }
 
 // CheckUnit refuses a unit that acts on the node.
-func (s *Service) CheckUnit(reach pluginv1alpha1.Reach) (*os.File, error) {
+func (s *Service) CheckUnit(reach pluginv1beta1.Reach) (*os.File, error) {
 	switch reach {
-	case pluginv1alpha1.Reach_REACH_IN_BOX, pluginv1alpha1.Reach_REACH_ELSEWHERE:
+	case pluginv1beta1.Reach_REACH_IN_BOX, pluginv1beta1.Reach_REACH_ELSEWHERE:
 		return nil, nil
-	case pluginv1alpha1.Reach_REACH_THIS_MACHINE:
+	case pluginv1beta1.Reach_REACH_THIS_MACHINE:
 		return nil, errors.New("a unit that acts outside every box has no place on the node of a cluster")
-	case pluginv1alpha1.Reach_REACH_UNSPECIFIED:
+	case pluginv1beta1.Reach_REACH_UNSPECIFIED:
 	}
 	// Also a reach that a later release added.
 	return nil, errors.New("it is not said where the unit acts")
 }
 
 // Unit fails, as all below do: a cluster has no boxes of commands.
-func (s *Service) Unit() (*launcherv1alpha1.Unit, error) { return nil, errComputer }
+func (s *Service) Unit() (*launcherv1beta1.Unit, error) { return nil, errComputer }
 
 // OpenBox fails.
-func (s *Service) OpenBox(*launcherv1alpha1.OpenBox) (string, error) { return "", errComputer }
+func (s *Service) OpenBox(*launcherv1beta1.OpenBox) (string, error) { return "", errComputer }
 
 // LookAtBox fails.
-func (s *Service) LookAtBox(*launcherv1alpha1.BoxName) (*launcherv1alpha1.BoxState, error) {
+func (s *Service) LookAtBox(*launcherv1beta1.BoxName) (*launcherv1beta1.BoxState, error) {
 	return nil, errComputer
 }
 
 // SignalBox fails.
-func (s *Service) SignalBox(*launcherv1alpha1.SignalBox) (*launcherv1alpha1.BoxState, error) {
+func (s *Service) SignalBox(*launcherv1beta1.SignalBox) (*launcherv1beta1.BoxState, error) {
 	return nil, errComputer
 }
 
@@ -195,7 +195,7 @@ func (s *Service) ForgetBox(string) error { return errComputer }
 func (s *Service) EraseBoxes(string) error { return errComputer }
 
 // Boxes fails.
-func (s *Service) Boxes() ([]*launcherv1alpha1.BoxState, error) { return nil, errComputer }
+func (s *Service) Boxes() ([]*launcherv1beta1.BoxState, error) { return nil, errComputer }
 
 // Idle returns when no plugin runs, or after patience.
 func (s *Service) Idle(patience time.Duration) {

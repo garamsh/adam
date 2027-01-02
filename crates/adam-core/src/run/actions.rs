@@ -3,11 +3,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use adam_contract::body::v1alpha1::{
+use adam_contract::body::v1beta1::{
     ActionEnded, ActionLearned, ActionPiece, ActionSent, event::Data,
 };
-use adam_contract::core::v1alpha1::{ActionContent, End, EndReason, Outcome, UnconfirmedStop};
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::core::v1beta1::{ActionContent, End, EndReason, Outcome, UnconfirmedStop};
+use adam_contract::plugin::v1beta1::{
     Act, ActionAccepted, ActionOutput, ActionRefused, ActionReport, ActionState, ActionsForgotten,
     AskAction, CancelAction, CancelSending, Envelope, FollowOutput, ForgetActions, HaltDone,
     NotKnownYet, NotStarted, OpenAnswer, Refusal, Role, Running, SendAction, action_report,
@@ -790,7 +790,7 @@ impl Core {
 
     /// Tells the readers of the body what was learned late of an action.
     pub(super) fn action_learned(&mut self, brain: &str, mut learned: ActionLearned) {
-        use adam_contract::plugin::v1alpha1::late_answer::Answer;
+        use adam_contract::plugin::v1beta1::late_answer::Answer;
         if let Some(Answer::Ended(end)) = learned.answer.as_mut().and_then(|a| a.answer.as_mut())
             && end.detail.len() > MOST_IN_EVENT
         {

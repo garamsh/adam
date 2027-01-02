@@ -1,7 +1,7 @@
 //! What is kept for each brain: the start of its keys, its inputs, and its state, which the core
 //! never reads.
 
-use adam_contract::plugin::v1alpha1::{HostCancel, HostSaid, Input, input::What};
+use adam_contract::plugin::v1beta1::{HostCancel, HostSaid, Input, input::What};
 use bytes::Bytes;
 use prost::Message;
 use rusqlite::{OptionalExtension, Transaction};

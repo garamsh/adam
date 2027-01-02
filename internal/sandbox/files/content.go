@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	filesv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/files/v1alpha1"
+	filesv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/files/v1beta1"
 )
 
 // tries is how often a file that changes while it is read is read again.
@@ -64,7 +64,7 @@ func readFile(dir *os.File, name string, offset, most uint64, beside ...io.Write
 			return s, part.kept, nil
 		}
 	}
-	return seen{}, nil, failed(filesv1alpha1.FailureReason_FAILURE_REASON_UNSPECIFIED, "%s is being changed all the time", path.Join(dir.Name(), name))
+	return seen{}, nil, failed(filesv1beta1.FailureReason_FAILURE_REASON_UNSPECIFIED, "%s is being changed all the time", path.Join(dir.Name(), name))
 }
 
 // settle waits until a change from now on gives a file another stamp than it has. It returns false when
@@ -115,10 +115,10 @@ func (w *window) Write(b []byte) (int, error) {
 }
 
 // Read reads a file or a part of it.
-func (f *Files) Read(action *filesv1alpha1.Read) (*filesv1alpha1.ReadEnd, error) {
+func (f *Files) Read(action *filesv1beta1.Read) (*filesv1beta1.ReadEnd, error) {
 	most := action.GetMaxBytes()
 	if most > MaxContent {
-		return nil, failed(filesv1alpha1.FailureReason_FAILURE_REASON_TOO_LARGE, "at most %d bytes are read at once", MaxContent)
+		return nil, failed(filesv1beta1.FailureReason_FAILURE_REASON_TOO_LARGE, "at most %d bytes are read at once", MaxContent)
 	}
 	if most == 0 {
 		most = MaxContent
@@ -128,7 +128,7 @@ func (f *Files) Read(action *filesv1alpha1.Read) (*filesv1alpha1.ReadEnd, error)
 		return nil, err
 	}
 	if len(p.parts) == 0 {
-		return nil, failed(filesv1alpha1.FailureReason_FAILURE_REASON_WRONG_TYPE, "%s is a folder", p)
+		return nil, failed(filesv1beta1.FailureReason_FAILURE_REASON_WRONG_TYPE, "%s is a folder", p)
 	}
 	dir, err := p.open(false, false)
 	if err != nil {
@@ -139,19 +139,19 @@ func (f *Files) Read(action *filesv1alpha1.Read) (*filesv1alpha1.ReadEnd, error)
 	if err != nil {
 		return nil, failure(p.String(), err)
 	}
-	return &filesv1alpha1.ReadEnd{Content: content, Digest: s.digest, Size: uint64(s.info.Size)}, nil
+	return &filesv1beta1.ReadEnd{Content: content, Digest: s.digest, Size: uint64(s.info.Size)}, nil
 }
 
 // Write brings a file from one digest to another. key is the action's, so that a write that comes again
 // after a crash takes up what the first one left.
-func (f *Files) Write(key string, action *filesv1alpha1.Write) (*filesv1alpha1.WriteEnd, error) {
+func (f *Files) Write(key string, action *filesv1beta1.Write) (*filesv1beta1.WriteEnd, error) {
 	digest := sha256.Sum256(action.GetContent())
 	if !bytes.Equal(digest[:], action.GetTo()) {
 		return nil, InvalidError("`to` is not the digest of the content")
 	}
 	switch from := action.GetFrom().(type) {
-	case *filesv1alpha1.Write_Digest:
-	case *filesv1alpha1.Write_Absent:
+	case *filesv1beta1.Write_Digest:
+	case *filesv1beta1.Write_Absent:
 		if !from.Absent {
 			return nil, InvalidError("`absent` can only be true")
 		}
@@ -166,7 +166,7 @@ func (f *Files) Write(key string, action *filesv1alpha1.Write) (*filesv1alpha1.W
 	return end, failure(p.String(), err)
 }
 
-func (p place) write(key string, action *filesv1alpha1.Write) (*filesv1alpha1.WriteEnd, error) {
+func (p place) write(key string, action *filesv1beta1.Write) (*filesv1beta1.WriteEnd, error) {
 	absent := action.GetAbsent()
 	dir, err := p.open(false, absent)
 	if errors.Is(err, unix.ENOENT) {
@@ -187,18 +187,18 @@ func (p place) write(key string, action *filesv1alpha1.Write) (*filesv1alpha1.Wr
 			return nil, err
 		}
 		if there && bytes.Equal(now.digest, action.GetTo()) {
-			return &filesv1alpha1.WriteEnd{WasThere: true}, nil
+			return &filesv1beta1.WriteEnd{WasThere: true}, nil
 		}
 		if there == absent || (there && !bytes.Equal(now.digest, action.GetDigest())) {
 			return nil, otherContent(now.digest, "the file is not at the content that was named")
 		}
 		put, err := replace(dir, name, ".adam-"+key, action.GetContent(), there, now)
 		if put || err != nil {
-			return &filesv1alpha1.WriteEnd{}, err
+			return &filesv1beta1.WriteEnd{}, err
 		}
 		// It changed meanwhile, so what is there now decides.
 	}
-	return nil, failed(filesv1alpha1.FailureReason_FAILURE_REASON_UNSPECIFIED, "%s is being changed all the time", p)
+	return nil, failed(filesv1beta1.FailureReason_FAILURE_REASON_UNSPECIFIED, "%s is being changed all the time", p)
 }
 
 // replace writes the content beside the file and brings it to its name in one step. It returns false when
@@ -270,14 +270,14 @@ func fill(file *os.File, content []byte, there bool, mode uint32, was seen) erro
 }
 
 // Remove removes a file that has the digest that was seen.
-func (f *Files) Remove(action *filesv1alpha1.Remove) (*filesv1alpha1.RemoveEnd, error) {
+func (f *Files) Remove(action *filesv1beta1.Remove) (*filesv1beta1.RemoveEnd, error) {
 	p, err := f.change(action.GetPath())
 	if err != nil {
 		return nil, err
 	}
 	dir, err := p.open(false, false)
 	if errors.Is(err, unix.ENOENT) {
-		return &filesv1alpha1.RemoveEnd{WasGone: true}, nil
+		return &filesv1beta1.RemoveEnd{WasGone: true}, nil
 	}
 	if err != nil {
 		return nil, failure(p.String(), err)
@@ -290,7 +290,7 @@ func (f *Files) Remove(action *filesv1alpha1.Remove) (*filesv1alpha1.RemoveEnd, 
 		}
 		now, _, err := readFile(dir, name, 0, 0)
 		if errors.Is(err, unix.ENOENT) {
-			return &filesv1alpha1.RemoveEnd{WasGone: true}, nil
+			return &filesv1beta1.RemoveEnd{WasGone: true}, nil
 		}
 		if err != nil {
 			return nil, failure(p.String(), err)
@@ -304,7 +304,7 @@ func (f *Files) Remove(action *filesv1alpha1.Remove) (*filesv1alpha1.RemoveEnd, 
 		if err := unix.Unlinkat(int(dir.Fd()), name, 0); err != nil {
 			return nil, failure(p.String(), err)
 		}
-		return &filesv1alpha1.RemoveEnd{}, failure(p.String(), syncFolder(dir))
+		return &filesv1beta1.RemoveEnd{}, failure(p.String(), syncFolder(dir))
 	}
-	return nil, failed(filesv1alpha1.FailureReason_FAILURE_REASON_UNSPECIFIED, "%s is being changed all the time", p)
+	return nil, failed(filesv1beta1.FailureReason_FAILURE_REASON_UNSPECIFIED, "%s is being changed all the time", p)
 }

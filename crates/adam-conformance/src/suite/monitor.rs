@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use adam_contract::core::v1alpha1::{EndReason, Outcome as Ended};
+use adam_contract::core::v1beta1::{EndReason, Outcome as Ended};
 use adam_contract::monitor::v1alpha1::{Format, Size, Values};
 use prost::Message;
 

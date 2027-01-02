@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
 	toolsv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/tools/v1alpha1"
 )
 
@@ -17,7 +17,7 @@ type Service interface {
 	Watch(ctx context.Context, report func(Update))
 	// Call sends one call to the server, at most once, and returns its end. To cancel or halt it,
 	// cancel ctx with ErrCancelled or ErrHalted as the cause.
-	Call(ctx context.Context, call *toolsv1alpha1.Call) *corev1alpha1.End
+	Call(ctx context.Context, call *toolsv1alpha1.Call) *corev1beta1.End
 }
 
 // Options are what the spec says and how often the server is looked at.

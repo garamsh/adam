@@ -11,7 +11,7 @@ use std::time::Duration;
 use adam_arm::brain::{self, Script};
 use adam_arm::host::{self, Held};
 use adam_arm::{ArmError, PACKAGE, package};
-use adam_contract::body::v1alpha1::body_service_client::BodyServiceClient;
+use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
 use adam_sdk::attach::attach;
 use adam_sdk::session::{Session, SessionError};
 use adam_sdk::start::Inherited;

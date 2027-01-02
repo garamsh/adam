@@ -13,8 +13,8 @@ import (
 
 	"github.com/garamsh/adam/internal/launcher"
 	"github.com/garamsh/adam/internal/launcher/sluice"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
 )
 
 func TestBoxes_TheirWayOutIsTheBodysSluice(t *testing.T) {
@@ -34,9 +34,9 @@ func TestBoxes_TheirWayOutIsTheBodysSluice(t *testing.T) {
 		c.Gateway, c.Secrets = newSluice(), map[string][]byte{"code-host": []byte(value)}
 	})
 	hosts := []string{"code.invalid:443"}
-	hands := b.hands(func(r *corev1alpha1.Box) {
+	hands := b.hands(func(r *corev1beta1.Box) {
 		r.Hosts = hosts
-		r.Secrets = []*corev1alpha1.Secret{{Name: "code-host", Hosts: hosts, Placeholder: placeholder}}
+		r.Secrets = []*corev1beta1.Secret{{Name: "code-host", Hosts: hosts, Placeholder: placeholder}}
 	})
 	// The answer to a host that the box may not reach comes from sluice itself, and no network is needed.
 	const ask = `exec 3<>/dev/tcp/127.0.0.1/3128; printf 'CONNECT other.invalid:443 HTTP/1.1\r\nHost: other.invalid:443\r\n\r\n' >&3; head -n 1 <&3`
@@ -68,7 +68,7 @@ func TestBoxes_TheirWayOutIsTheBodysSluice(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 	b.open()
-	b.EndPlugin(&launcherv1alpha1.EndPlugin{Plugin: hands.name, Instance: hands.instance})
+	b.EndPlugin(&launcherv1beta1.EndPlugin{Plugin: hands.name, Instance: hands.instance})
 	b.shut()
 	_, err = net.Dial("unix", control)
 	require.Error(t, err)
@@ -99,9 +99,9 @@ func TestBoxes_OfTwoBodiesHaveNothingOfEachOthersSluice(t *testing.T) {
 		})
 		// Both name the same host, secret and placeholder.
 		hosts := []string{"code.invalid:443"}
-		hands := b.hands(func(r *corev1alpha1.Box) {
+		hands := b.hands(func(r *corev1beta1.Box) {
 			r.Hosts = hosts
-			r.Secrets = []*corev1alpha1.Secret{{Name: "code-host", Hosts: hosts, Placeholder: placeholder}}
+			r.Secrets = []*corev1beta1.Secret{{Name: "code-host", Hosts: hosts, Placeholder: placeholder}}
 		})
 		return side{b, hands, value, filepath.Join(folder, "sluice", "control.sock")}
 	}

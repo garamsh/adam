@@ -14,12 +14,12 @@
 
 use std::collections::BTreeSet;
 
-use adam_contract::command::v1alpha1::Start;
-use adam_contract::core::v1alpha1::{
+use adam_contract::command::v1beta1::Start;
+use adam_contract::core::v1beta1::{
     ActionContent, BrainActivity, Device, End, EndReason, KindVersion, Outcome as Ended, Trust,
 };
 use adam_contract::kind::Package;
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::plugin::v1beta1::{
     ActionAccepted, ActionEnd, ActionRefused, ActionState, BodyHalted, BodyState, BrainStart,
     CaughtUp, DeviceList, Halt, HostCancel, HostSaid, Input, LateAnswer, NotStarted, Refusal, Role,
     Running, SendAction, StatePart, StateRecord, StateRefusal, StateRefused, StateSnapshot,
@@ -27,7 +27,7 @@ use adam_contract::plugin::v1alpha1::{
     halt_to_plugin, input::What, late_answer, plugin_to_core::Message as ToCore, state_refused,
     state_stored, state_write,
 };
-use adam_contract::text::v1alpha1::{Cause, Heard, Purpose, Say};
+use adam_contract::text::v1beta1::{Cause, Heard, Purpose, Say};
 use prost::Message;
 use tokio::time::Instant;
 
@@ -158,7 +158,7 @@ impl Core {
             packages
                 .iter()
                 .map(|package| package.version.clone())
-                .find(|version| version.name == format!("adam.garam.sh/{name}/v1alpha1"))
+                .find(|version| version.name.starts_with(&format!("adam.garam.sh/{name}/")))
                 .ok_or_else(|| Failure(format!("there is no kind {name}")))
         };
         let (kind, text_kind) = (kind("command")?, kind("text")?);

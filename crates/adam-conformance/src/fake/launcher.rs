@@ -17,17 +17,15 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use adam_contract::core::v1alpha1::{
-    Box as Contents, Identity, Lost, ProcessEnd, process_end::How,
-};
-use adam_contract::launcher::v1alpha1::{
+use adam_contract::core::v1beta1::{Box as Contents, Identity, Lost, ProcessEnd, process_end::How};
+use adam_contract::launcher::v1beta1::{
     BoxExists, BoxForgotten, BoxListing, BoxName, BoxNotOpened, BoxOpened, BoxState, BoxesErased,
     CoreToLauncher, LauncherToCore, LauncherToSandbox, Listing, NotStartedCause, OpenBox,
     PluginEnded, PluginNotStarted, PluginStarted, RunningPlugin, SandboxToLauncher, StartPlugin,
     Unit, UnitChecked, UnitFolder, box_state::State, core_to_launcher, launcher_to_core,
     launcher_to_sandbox, sandbox_to_launcher,
 };
-use adam_contract::plugin::v1alpha1::{Endpoint, Reach, start_info::Role};
+use adam_contract::plugin::v1beta1::{Endpoint, Reach, start_info::Role};
 use adam_sdk::channel::{self, ChannelError};
 use adam_sdk::descriptors::{self, Reader};
 use adam_sdk::start::{HALT, INFO, KEY, MAIN};
@@ -662,7 +660,7 @@ impl Launcher {
             return Ok(BoxState {
                 name: Some(name.clone()),
                 state: Some(State::NotStarted(
-                    adam_contract::launcher::v1alpha1::BoxNotStarted {
+                    adam_contract::launcher::v1beta1::BoxNotStarted {
                         cause,
                         reason: String::new(),
                     },

@@ -9,23 +9,23 @@ mod body;
 #[path = "fake_body/voice.rs"]
 mod voice_unit;
 
-use adam_contract::body::v1alpha1::{
+use adam_contract::body::v1beta1::{
     ForgetRequest, GetStatusRequest, KindPackage, Route, SayRequest, Spec, Status,
     body_service_client::BodyServiceClient, event::Data,
 };
-use adam_contract::core::v1alpha1::{
+use adam_contract::core::v1beta1::{
     ActionContent, BrainActivity, DeviceLimits, End, EndReason, Outcome, Piece, UnconfirmedStop,
 };
-use adam_contract::files::v1alpha1::Values as FilesValues;
+use adam_contract::files::v1beta1::Values as FilesValues;
 use adam_contract::kind::Package;
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::plugin::v1beta1::{
     ActionReport, ActionsErased, ActionsForgotten, AskAction, AskOpen, BrainReport, CancelAction,
     DeviceOffer, HaltDone, NotStarted, OpenAnswer, OutputPiece, Reach, Reached, Refusal,
     RequestHalt, Role, Running, SendAction, SendPiece, StatePart, StateWrite, UnitReach, Unknown,
     WithdrawUnit, action_report, action_state, core_to_plugin, halt_to_core, input, late_answer,
     open_answer, plugin_to_core, state_write,
 };
-use adam_contract::text::v1alpha1::{Heard, Say};
+use adam_contract::text::v1beta1::{Heard, Say};
 use body::{Body, Launcher, Plug, hello};
 use bytes::Bytes;
 use hyper_util::rt::TokioIo;
@@ -96,7 +96,7 @@ fn with_files() -> plugin_to_core::Message {
     let plugin_to_core::Message::RegisterUnit(mut register) = register(Reach::InBox) else {
         panic!("not a registration");
     };
-    register.identity = Some(adam_contract::core::v1alpha1::Identity {
+    register.identity = Some(adam_contract::core::v1beta1::Identity {
         mark: Bytes::from_static(b"the very same thing"),
         ..Default::default()
     });

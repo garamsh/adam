@@ -8,8 +8,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/garamsh/adam/internal/sandbox/files"
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	filesv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/files/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	filesv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/files/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/receive"
 )
 
@@ -53,9 +53,9 @@ func (s *service) file(action *receive.Action) {
 			s.notStarted(name)
 		case stopSilently:
 		case stopCancel, stopHalt:
-			s.end(name, &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_CANCELLED, Reason: stopReason(stop), Message: "it was stopped before it began"})
+			s.end(name, &corev1beta1.End{Outcome: corev1beta1.Outcome_OUTCOME_CANCELLED, Reason: stopReason(stop), Message: "it was stopped before it began"})
 		default:
-			end := &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_EXPIRED, Message: "its time was over before it began"}
+			end := &corev1beta1.End{Outcome: corev1beta1.Outcome_OUTCOME_EXPIRED, Message: "its time was over before it began"}
 			if s.left(action.ExpiresNs) > 0 {
 				end = endOfFile(work, action)
 			}
@@ -65,16 +65,16 @@ func (s *service) file(action *receive.Action) {
 	}()
 }
 
-func endOfFile(work *files.Files, action *receive.Action) *corev1alpha1.End {
+func endOfFile(work *files.Files, action *receive.Action) *corev1beta1.End {
 	detail, err := doFile(work, action)
 	var failure *files.Failure
 	switch {
 	case err == nil:
-		return &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_DONE, Detail: encode(detail)}
+		return &corev1beta1.End{Outcome: corev1beta1.Outcome_OUTCOME_DONE, Detail: encode(detail)}
 	case errors.As(err, &failure):
-		return &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_FAILED, Reason: corev1alpha1.EndReason_END_REASON_KIND, Message: readable(failure.Message), Detail: encode(failure.Detail)}
+		return &corev1beta1.End{Outcome: corev1beta1.Outcome_OUTCOME_FAILED, Reason: corev1beta1.EndReason_END_REASON_KIND, Message: readable(failure.Message), Detail: encode(failure.Detail)}
 	}
-	return &corev1alpha1.End{Outcome: corev1alpha1.Outcome_OUTCOME_FAILED, Reason: corev1alpha1.EndReason_END_REASON_INVALID, Message: readable(err.Error())}
+	return &corev1beta1.End{Outcome: corev1beta1.Outcome_OUTCOME_FAILED, Reason: corev1beta1.EndReason_END_REASON_INVALID, Message: readable(err.Error())}
 }
 
 func doFile(work *files.Files, action *receive.Action) (proto.Message, error) {
@@ -82,7 +82,7 @@ func doFile(work *files.Files, action *receive.Action) (proto.Message, error) {
 	case "read":
 		return with(action, work.Read)
 	case "write":
-		return with(action, func(m *filesv1alpha1.Write) (*filesv1alpha1.WriteEnd, error) { return work.Write(action.RepeatKey, m) })
+		return with(action, func(m *filesv1beta1.Write) (*filesv1beta1.WriteEnd, error) { return work.Write(action.RepeatKey, m) })
 	case "remove":
 		return with(action, work.Remove)
 	case "list":

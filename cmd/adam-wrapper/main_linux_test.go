@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
-	corev1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1alpha1"
-	launcherv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1alpha1"
+	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
 	"github.com/garamsh/adam/pkg/sdk/descriptor"
 	"github.com/garamsh/adam/pkg/sdk/frame"
 )
@@ -92,14 +92,14 @@ func TestPrograms_TheCoreStartsAPluginThroughLauncherAndWrapper(t *testing.T) {
 		defer far.Close()
 		ends = append(ends, far)
 	}
-	next := func() *launcherv1alpha1.LauncherToCore {
-		m := &launcherv1alpha1.LauncherToCore{}
+	next := func() *launcherv1beta1.LauncherToCore {
+		m := &launcherv1beta1.LauncherToCore{}
 		require.NoError(t, frame.Read(conn, m))
 		return m
 	}
 
-	require.NoError(t, descriptor.Write(conn, &launcherv1alpha1.CoreToLauncher{Id: 1, Request: &launcherv1alpha1.CoreToLauncher_StartPlugin{
-		StartPlugin: &launcherv1alpha1.StartPlugin{Plugin: "hands", Instance: "first", Key: "model", Program: &corev1alpha1.Program{Path: "/usr/bin/plugin"}},
+	require.NoError(t, descriptor.Write(conn, &launcherv1beta1.CoreToLauncher{Id: 1, Request: &launcherv1beta1.CoreToLauncher_StartPlugin{
+		StartPlugin: &launcherv1beta1.StartPlugin{Plugin: "hands", Instance: "first", Key: "model", Program: &corev1beta1.Program{Path: "/usr/bin/plugin"}},
 	}}, ends...))
 	started := next()
 	require.NotNil(t, started.GetPluginStarted(), "%v", started)

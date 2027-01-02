@@ -6,8 +6,8 @@ use std::io;
 use std::path::PathBuf;
 use std::process::Stdio;
 
-use adam_contract::launcher::v1alpha1::{LauncherToSandbox, SandboxToLauncher};
-use adam_contract::plugin::v1alpha1::StartInfo;
+use adam_contract::launcher::v1beta1::{LauncherToSandbox, SandboxToLauncher};
+use adam_contract::plugin::v1beta1::StartInfo;
 use adam_sdk::channel::{self, Sender};
 use adam_sdk::start::Inherited;
 use tokio::net::UnixStream;

@@ -3,14 +3,14 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use adam_contract::body::v1alpha1::{ForgetRequest, event::Data};
-use adam_contract::core::v1alpha1::BrainActivity;
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::body::v1beta1::{ForgetRequest, event::Data};
+use adam_contract::core::v1beta1::BrainActivity;
+use adam_contract::plugin::v1beta1::{
     ActionsErased, ActionsForgotten, HaltDone, HaltToCore, Running, action_report::Report,
     core_to_plugin::Message as FromCore, halt_to_core, halt_to_plugin,
     plugin_to_core::Message as ToCore,
 };
-use adam_contract::text::v1alpha1::Say;
+use adam_contract::text::v1beta1::Say;
 use tonic::Code;
 
 use crate::suite::body::{BRAIN, COMMAND, DESK, Mind, Place, Side};
@@ -239,7 +239,7 @@ async fn leaves_nothing(subject: Subject) -> Outcome {
     )
 }
 
-fn said_in(events: &[adam_contract::body::v1alpha1::Event], word: &str) -> bool {
+fn said_in(events: &[adam_contract::body::v1beta1::Event], word: &str) -> bool {
     events
         .iter()
         .any(|event| format!("{event:?}").contains(word))

@@ -9,8 +9,8 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use adam_contract::core::v1alpha1::{ActionContent, BrainActivity, Device, End, Outcome, Piece};
-use adam_contract::plugin::v1alpha1::{
+use adam_contract::core::v1beta1::{ActionContent, BrainActivity, Device, End, Outcome, Piece};
+use adam_contract::plugin::v1beta1::{
     BrainReport, CancelAction, Hello, Input, Role, SendAction, SendPiece, StartInfo, StatePart,
     StateWrite, action_state, core_to_plugin, plugin_to_core, state_write,
 };
