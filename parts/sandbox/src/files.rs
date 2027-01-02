@@ -7,6 +7,7 @@
 mod content;
 mod names;
 mod place;
+mod stop;
 
 use adam_sdk::key::Key;
 use adam_sdk::kinds::files::{Act, Done, Reason};
