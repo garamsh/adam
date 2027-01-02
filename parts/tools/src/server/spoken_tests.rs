@@ -430,6 +430,58 @@ async fn only_the_placeholder_leaves_through_the_gateway() {
     }
 }
 
+/// With no key the gateway carries bytes as they are, so what leaves the part has to be TLS.
+#[tokio::test]
+async fn a_server_with_an_https_address_and_no_key_is_reached_over_tls() {
+    let Ok(dir) = tempfile::tempdir() else {
+        panic!("no folder");
+    };
+    let socket = dir.path().join("gateway");
+    let Ok(listener) = UnixListener::bind(&socket) else {
+        panic!("no socket");
+    };
+    let seen: Arc<Mutex<Vec<(String, u8)>>> = Arc::default();
+    let saw = seen.clone();
+    thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut head = Vec::new();
+            let mut byte = [0];
+            while !head.ends_with(b"\r\n\r\n") && stream.read_exact(&mut byte).is_ok() {
+                head.push(byte[0]);
+            }
+            if stream
+                .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                .is_ok()
+                && stream.read_exact(&mut byte).is_ok()
+            {
+                let head = String::from_utf8_lossy(&head).into_owned();
+                let mut saw = saw.lock().unwrap_or_else(PoisonError::into_inner);
+                saw.push((head, byte[0]));
+            }
+        }
+    });
+    let url = Value::Text("https://tools.example.com/mcp".to_owned());
+    let given = Given {
+        settings: [("url".to_owned(), url)].into(),
+        endpoints: [("gateway".to_owned(), socket.display().to_string())].into(),
+        ..Given::default()
+    };
+    let Ok(Ok(server)) = Settings::read(&given).map(|settings| Server::new(&settings)) else {
+        panic!("no server");
+    };
+    assert!(server.connect().await.is_none());
+    let seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
+    assert!(!seen.is_empty());
+    for (head, first) in seen.iter() {
+        assert!(
+            head.starts_with("CONNECT tools.example.com:443 HTTP/1.1\r\n"),
+            "{head}"
+        );
+        // A record of the TLS handshake.
+        assert_eq!(*first, 0x16);
+    }
+}
+
 #[test]
 fn what_a_servers_error_said_goes_to_the_caller_cut_and_without_its_data() {
     for (code, starts) in [
