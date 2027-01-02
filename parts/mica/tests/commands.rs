@@ -1320,6 +1320,7 @@ async fn holding_starts(
         token_file: None,
         ca_pem: None,
         gateway: None,
+        gateway_puts_token: false,
     })
 }
 

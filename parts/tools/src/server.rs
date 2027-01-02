@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use adam_sdk::kinds::tools::{CallEnd, Part, Reason, Tool, ToolList};
+use adam_sdk::tunnel::Tunnel;
 use reqwest::header::{HeaderName, HeaderValue};
 use rmcp::model::{
     CallToolRequest, CallToolRequestParams, CancelledNotificationParam, ClientCapabilities,
@@ -26,10 +27,7 @@ use tokio::sync::{Notify, RwLock, oneshot};
 use tokio::task::JoinSet;
 
 use crate::Error;
-use crate::server::tunnel::Tunnel;
 use crate::settings::Settings;
-
-mod tunnel;
 
 /// The most bytes of a list, and of one tool's description.
 const MAX_LIST: usize = 8 << 20;

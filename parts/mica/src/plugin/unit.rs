@@ -17,6 +17,7 @@ use adam_sdk::kinds::{command as command_name, files as files_name};
 use adam_sdk::session::SessionError;
 use bytes::Bytes;
 use prost::Message;
+use sha2::{Digest as _, Sha256};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
@@ -120,7 +121,10 @@ pub(super) async fn serve(
     settings: Settings,
 ) -> Result<(), PluginError> {
     let (internal, mut told) = mpsc::unbounded_channel();
-    let own = format!("{}/{}", settings.endpoint.namespace, settings.endpoint.name);
+    let named = format!("{}/{}", settings.endpoint.namespace, settings.endpoint.name);
+    // A unit says which thing it is in 32 bytes, which a computer's names may be longer than.
+    let own = Sha256::digest(named.as_bytes()).to_vec();
+    crate::log::line(format_args!("serving the computer {named}"));
     let settings = Arc::new(settings);
     connect(Arc::clone(&settings), internal.clone());
     let mut served: Option<Served> = None;
@@ -854,7 +858,7 @@ struct Writing {
 struct Served {
     shared: Arc<Shared>,
     /// The thing's own identity.
-    own: String,
+    own: Vec<u8>,
     /// The core's mark, as far as it is written down or about to be.
     core_mark: Option<Mark>,
     /// The actions that came while the core's mark was being written: none starts before.
@@ -862,11 +866,10 @@ struct Served {
     /// The pieces of writes that are held with it, which are sent but once.
     early: Vec<Piece>,
     writing: BTreeMap<Key, Writing>,
-    taken_out: bool,
 }
 
 impl Served {
-    fn new(shared: Arc<Shared>, own: String, core_mark: Option<Mark>) -> Self {
+    fn new(shared: Arc<Shared>, own: Vec<u8>, core_mark: Option<Mark>) -> Self {
         Self {
             shared,
             own,
@@ -874,7 +877,6 @@ impl Served {
             held: None,
             early: Vec::new(),
             writing: BTreeMap::new(),
-            taken_out: false,
         }
     }
 
@@ -1149,13 +1151,6 @@ impl Served {
             } => self.asked(Key::of(&sending), device, &action, output_from),
             Event::Forget { unit, keys } => self.forget(unit, keys),
             Event::Erase { unit, origin } => self.erase(unit, origin),
-            Event::TakenOut { .. } => {
-                self.taken_out = true;
-                // One that is away is looked at already.
-                if !self.shared.away() {
-                    tokio::spawn(Arc::clone(&self.shared).check());
-                }
-            }
             Event::Refused { reason, .. } => crate::log::line(format_args!(
                 "adam-mica: the core refused the computer: {reason}"
             )),
@@ -1255,9 +1250,8 @@ impl Served {
         tokio::spawn(Arc::clone(&self.shared).erase(unit, origin));
     }
 
-    /// The computer answers. The one that was registered is said to be reached, or registered again
-    /// if the core took it out; another one is registered as what it is, and the work of the one
-    /// before is let go.
+    /// The computer answers. The one that was registered is said to be reached; another one is
+    /// registered as what it is, and the work of the one before is let go.
     async fn back(
         &mut self,
         connection: &mut Connection,
@@ -1265,11 +1259,7 @@ impl Served {
     ) -> Result<(), SessionError> {
         if computer.mark() == self.shared.computer.mark() {
             self.shared.changed.store(false, Ordering::SeqCst);
-            if std::mem::take(&mut self.taken_out) {
-                connection.register(self.registration()).await?;
-            } else {
-                self.shared.reach(State::Ready).await;
-            }
+            self.shared.reach(State::Ready).await;
             // Only now, so that nothing of its work is said before.
             self.shared.away.store(false, Ordering::SeqCst);
             return Ok(());
@@ -1295,7 +1285,6 @@ impl Served {
         self.held = None;
         self.early.clear();
         self.writing.clear();
-        self.taken_out = false;
         connection.register(self.registration()).await
     }
 }

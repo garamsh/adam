@@ -823,13 +823,13 @@ fn the_sluice_that_came_with_a_program_lies_beside_it() {
     assert_eq!(find(&program).expect("found"), sluice);
 }
 
-// The release that this crate speaks is the one that the tests run, as `go.mod` names it.
+// The release that this crate speaks is the one that the tests run, as the Makefile names it.
 #[test]
-fn the_release_is_the_one_in_go_mod() {
-    let go_mod = include_str!("../../../go.mod");
-    let line = format!("github.com/garamsh/sluice/egressapi {RELEASE}");
+fn the_release_is_the_one_that_the_makefile_fetches() {
+    let makefile = include_str!("../../../Makefile");
+    let line = format!("\nSLUICE_VERSION := {RELEASE}\n");
     assert!(
-        go_mod.contains(&line),
-        "go.mod has another release of sluice than {RELEASE}"
+        makefile.contains(&line),
+        "the Makefile has another release of sluice than {RELEASE}"
     );
 }

@@ -289,6 +289,8 @@ pub struct Core {
     now: Now,
     out: Vec<Out>,
     links: BTreeMap<LinkId, Link>,
+    /// The parts that the spec names.
+    parts: BTreeSet<String>,
     units: BTreeMap<String, Unit>,
     /// Units that are not registered yet, since the answer is not there.
     asking: Vec<Asking>,
@@ -337,6 +339,7 @@ impl Core {
             now,
             out: Vec::new(),
             links: BTreeMap::new(),
+            parts: BTreeSet::new(),
             units: BTreeMap::new(),
             asking: Vec::new(),
             last_question: 0,

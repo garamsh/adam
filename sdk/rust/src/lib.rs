@@ -1,19 +1,20 @@
 //! The SDK of Adam. A part is written with [`connection`] or [`brain`] over a [`link::Link`]:
 //! it names no message of the contracts, so that a change of them is made here. [`start`] is for
 //! the thin program that reads what the process inherited.
-//!
-//! Below these is the session of the contract that is spoken today, in `adam-sdk-old`.
 
 pub mod brain;
+pub mod channel;
 pub mod connection;
+mod descriptors;
 pub mod device;
 pub mod end;
+pub mod frame;
 pub mod given;
 pub mod key;
 pub mod kinds;
 pub mod link;
 pub mod moment;
+pub mod session;
 mod spoken;
 pub mod start;
-
-pub use adam_sdk_old::{channel, pool, session};
+pub mod tunnel;
