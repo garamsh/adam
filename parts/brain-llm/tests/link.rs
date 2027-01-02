@@ -264,6 +264,7 @@ fn two_calls() -> Vec<(u64, Vec<u8>)> {
         max_cost: 0,
         max_time: Duration::ZERO,
         max_command: Duration::ZERO,
+        results_folder: String::new(),
         price: [0; 4],
     });
     let mut records = Vec::new();

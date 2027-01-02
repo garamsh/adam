@@ -47,6 +47,8 @@ pub struct Config {
     pub max_time: Duration,
     /// The longest a command may run, or zero.
     pub max_command: Duration,
+    /// Where a large answer of a tool server is written. Empty: nowhere.
+    pub results_folder: String,
     /// The price of a million tokens of each sort, in millionths of a dollar: input, cache write,
     /// cache read and output.
     pub price: [u64; 4],
@@ -963,7 +965,6 @@ impl Mind {
                 intent.action.as_str(),
                 command::START | files::READ | files::WRITE
             )
-            && !self.drops(&intent)
             && !self.queue.iter().any(stop)
             && self.now < Duration::from_millis(intent.at) + AWAY_WAIT
         {
@@ -995,7 +996,10 @@ impl Mind {
         }
         self.deadline = None;
         if let Some(call) = intent.call
-            && let Some(step) = again::after(&intent, &news)
+            && let Some(step) = again::after(&intent, &news).or_else(|| {
+                let devices = self.devices.as_deref().unwrap_or_default();
+                again::keep(&intent, &news, &self.config.results_folder, devices)
+            })
         {
             let record = match step {
                 again::Step::Send(mut next) => {
@@ -1240,12 +1244,18 @@ impl Mind {
                         true => "the action is too large to send",
                         false => state::NOT_RUN_STOPPED,
                     };
+                    // The tool server has answered, also when its answer is not kept.
+                    let answer = intent.again.as_ref().and_then(|again| again.answer.clone());
+                    let (text, failed) = match answer {
+                        Some(answer) => (answer.text, answer.failed),
+                        None => (why.to_owned(), true),
+                    };
                     let record = match intent.call {
                         None => Record::Said,
                         Some(call) => Record::Result {
                             call,
-                            text: why.to_owned(),
-                            failed: true,
+                            text,
+                            failed,
                             seen: None,
                             unsure: None,
                             // The command that it waits for goes on.

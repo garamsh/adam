@@ -6,11 +6,11 @@ mod driver;
 
 use std::time::Duration;
 
-use adam_brain_llm::mind::{Activity, Config, Effect, Event, News, Refused};
+use adam_brain_llm::mind::{Activity, Config, Dev, Effect, Event, News, Offered, Refused};
 use adam_brain_llm::provider::{Failure, FailureKind, Usage};
 use adam_sdk::brain::Cause;
 use adam_sdk::end::Outcome;
-use adam_sdk::kinds::{files, text};
+use adam_sdk::kinds::{files, text, tools};
 use bytes::Bytes;
 
 use driver::*;
@@ -314,5 +314,57 @@ fn a_stop_that_gives_up_a_call_of_the_model_says_that_its_answer_is_not_used() {
         let said = d.says();
         assert!(said[0].contains("is not used"), "{halted}: {said:?}");
         assert_eq!(d.asks().len(), 1, "{halted}");
+    }
+}
+
+#[test]
+fn a_large_answer_of_a_tool_server_is_written_to_a_file_before_the_model_gets_it() {
+    let long = "x".repeat(20_000);
+    // Where it is written, and how the writing ends.
+    let cases = [
+        ("/results", Some(Outcome::Done)),
+        ("/results", Some(Outcome::Failed)),
+        ("", None),
+    ];
+    for (folder, wrote) in cases {
+        let mut d = limited(|config| folder.clone_into(&mut config.results_folder));
+        let mut devices: Vec<Dev> = [files::KIND, text::KIND, tools::KIND]
+            .map(|kind| Dev {
+                name: kind.into(),
+                kind: kind.into(),
+            })
+            .to_vec();
+        devices[2].name = "s".into();
+        let list = tools::ToolList {
+            tools: vec![tools::Tool {
+                name: "t".into(),
+                ..tools::Tool::default()
+            }],
+            left_out: 0,
+        };
+        d.ev(Event::Tools(Offered::of("s", "", list)));
+        d.ev(Event::Devices(devices));
+        d.answers("", &[("s__t", "{}")]);
+        let (call, _, _) = last_sent(&d);
+        let end = tools::CallEnd {
+            parts: vec![tools::Part::Text(long.clone())],
+            ..tools::CallEnd::default()
+        };
+        ended(&mut d, &call, Outcome::Done, end.encode());
+        if let Some(outcome) = wrote {
+            let (key, action, args) = last_sent(&d);
+            assert_eq!(action, files::WRITE);
+            let write = files::Write::decode(&args).unwrap();
+            assert_eq!(write.path, format!("{folder}/{call}.txt"));
+            assert_eq!(write.content, long.as_bytes());
+            ended(&mut d, &key, outcome, Bytes::new());
+        }
+        let (said, failed) = last_result(&d);
+        assert!(!failed && said.contains("characters left out"), "{folder}");
+        assert_eq!(
+            said.contains("All of it is in /results/"),
+            wrote == Some(Outcome::Done),
+            "{folder} {wrote:?}"
+        );
     }
 }

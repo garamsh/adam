@@ -161,6 +161,7 @@ pub async fn serve(
             ms => Duration::from_millis(ms),
         },
         price,
+        results_folder: spec.results_folder.clone(),
     };
     if !config.priced() {
         return Err(ServeError::NoPrice);

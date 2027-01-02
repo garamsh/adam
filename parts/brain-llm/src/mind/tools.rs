@@ -740,8 +740,18 @@ fn done(intent: &Intent, detail: &[u8]) -> (String, bool, Seen) {
     }
 }
 
-/// What a tool server answered, as text.
-fn answered(end: &servers::CallEnd) -> String {
+/// The whole text of an answer of which the model gets only the start and the end. Of a text that
+/// is too large to send, its start.
+pub(super) fn too_long(end: &servers::CallEnd) -> Option<String> {
+    let mut text = whole(end);
+    if text.chars().count() <= WHOLE {
+        return None;
+    }
+    text.truncate(text.floor_char_boundary(SAID));
+    Some(text)
+}
+
+fn whole(end: &servers::CallEnd) -> String {
     let parts = end.parts.iter().map(|part| match part {
         servers::Part::Text(text) => text.clone(),
         servers::Part::Link(link) => link.clone(),
@@ -753,7 +763,12 @@ fn answered(end: &servers::CallEnd) -> String {
     if text.is_empty() {
         text.clone_from(&end.structured);
     }
-    let mut text = shorten(&text);
+    text
+}
+
+/// What a tool server answered, as the model gets it.
+pub(super) fn answered(end: &servers::CallEnd) -> String {
+    let mut text = shorten(&whole(end));
     if end.dropped_bytes > 0 {
         let dropped = end.dropped_bytes;
         text.push_str(&format!("\n[{dropped} bytes of the answer are left out]"));

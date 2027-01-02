@@ -29,6 +29,7 @@ pub fn config() -> Config {
         max_cost: 0,
         max_time: Duration::ZERO,
         max_command: Duration::ZERO,
+        results_folder: String::new(),
         price: [0; 4],
     }
 }
