@@ -789,8 +789,8 @@ message Erased {
 
 // Device side, after a Registered with REGISTER_WHY_KIND: what the kind is. Then it registers again. The core
 // makes the digest itself. A package that came over a link says what a device wants to be and gives no right:
-// every action of it counts as lasting, and none as safe to repeat, until the spec names the SHA-256 of the
-// whole package.
+// until the spec names the SHA-256 of the whole package, every action of it counts as lasting, none as safe to
+// repeat, and its needs_no_guard, needs_no_hold and ends_with_device count as not said.
 message Package {
   // What kind of device it is.
   Kind kind = 1;
