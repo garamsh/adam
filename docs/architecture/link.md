@@ -88,6 +88,7 @@ The rest are additions. A side sends one only when the other named it.
 
 - The core keeps the state of a part that the spec calls one that remembers, and what the host says to it. It never reads the state. What is kept for how long is in `core/decide/src/memory.rs`.
 - The core tells it, in this order: `Hello`, its state (`Recall`), the devices, what it has not taken in (`Input`), and `Ready`.
+- **`Ready` names what the part uses and is not there yet** (`unregistered`): of the parts that the spec names behind its `uses`, or of all the others where no part says `uses`, those that have no unit attached, each by the word the part knows it by, else by its name. The core says only that. Whether to wait, and how long, is the part's.
 - **Nothing said is lost or comes twice.** An input counts once it is on the disk, also while the part is not there. It is told until a `Keep` names it, and the record and that the input is done are one write. What comes again under the same key is one input.
 - **What a brain says to the owner is an action `say`** on a device of the part that the spec names under `host.from`. When it ends done, the host reads its text as `Said`, once for its key; one that did not start, failed or was stopped is not said. One of which nobody can tell is read when it turns out done. The action goes out only once its text is on the disk. Only the code of the Body contract reads the text.
 - The writes of a state go to the disk one after the other. When one is refused, so are all behind it, and the part gives them again.

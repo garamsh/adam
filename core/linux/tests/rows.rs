@@ -21,7 +21,7 @@ use adam_contract::core::v1beta1::Outcome;
 #[expect(dead_code, reason = "the rows look at no file that the body keeps")]
 mod harness;
 
-use adam_conformance::suite::model::Trouble;
+use adam_conformance_link::fake::model::Trouble;
 
 use harness::Body;
 

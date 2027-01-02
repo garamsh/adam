@@ -15,7 +15,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use adam_conformance::suite::model::FakeModel;
+use adam_conformance_link::fake::model::FakeModel;
 use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
 use adam_contract::body::v1beta1::{
     ConfigureRequest, EventLimits, ForgetRequest, HaltRequest, Host, KindPackage, Plugin,

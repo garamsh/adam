@@ -507,6 +507,7 @@ impl Core {
     /// The spec names these parts and no other. The units of any other are taken out, and who uses them is told.
     /// What another one remembers stays, as with [`Core::retire`]. Its way has to be closed before.
     pub fn keep_parts(&mut self, named: &BTreeSet<&str>) {
+        self.parts = named.iter().map(|name| (*name).into()).collect();
         let units = self.units.iter();
         let gone: Vec<String> = units
             .filter(|(_, of)| !named.contains(of.part.as_str()))

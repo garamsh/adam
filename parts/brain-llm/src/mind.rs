@@ -60,6 +60,8 @@ pub struct Config {
     /// The price of a million tokens of each sort, in millionths of a dollar: input, cache write,
     /// cache read and output.
     pub price: [u64; 4],
+    /// The longest that requests wait, after a start, for the parts that had not registered then.
+    pub parts_wait: Duration,
 }
 
 impl Config {
@@ -192,6 +194,8 @@ pub enum Event {
     Started {
         /// The number of the next record.
         next_record: u64,
+        /// The parts that the brain uses and that had not registered, by the names their devices begin with.
+        unregistered: Vec<String>,
     },
     /// The state as it was at a record.
     Snapshot {
@@ -360,6 +364,10 @@ pub struct Mind {
     waited: BTreeSet<String>,
     /// Until when the start of the requests waits for the lists.
     list_until: Option<Duration>,
+    /// The parts of [`Event::Started`] that have shown no device since.
+    awaited: Vec<String>,
+    /// Until when requests wait for them. None: they are waited for no more.
+    parts_until: Option<Duration>,
     queue: VecDeque<Pending>,
     writing: bool,
     asking: bool,
@@ -431,6 +439,8 @@ impl Mind {
             unlisted: Vec::new(),
             waited: BTreeSet::new(),
             list_until: None,
+            awaited: Vec::new(),
+            parts_until: None,
             queue: VecDeque::new(),
             writing: false,
             asking: false,
@@ -487,7 +497,15 @@ impl Mind {
             return out;
         }
         match event {
-            Event::Started { next_record } => self.next_record = next_record,
+            Event::Started {
+                next_record,
+                unregistered,
+            } => {
+                self.next_record = next_record;
+                self.awaited = unregistered;
+                self.parts_until = Some(now + self.config.parts_wait);
+                self.arrived();
+            }
             Event::Snapshot { data } => match serde_json::from_slice(&data) {
                 Ok(state) => self.state = state,
                 Err(_) => self.unreadable = true,
@@ -513,7 +531,10 @@ impl Mind {
                     self.report(Activity::Working, "", None, &mut out);
                 }
             }
-            Event::Devices(devices) => self.devices = Some(devices),
+            Event::Devices(devices) => {
+                self.devices = Some(devices);
+                self.arrived();
+            }
             Event::Tools(offered) => self.offered = offered,
             Event::Skills(skills) => self.skills = skills,
             Event::Unlisted(unlisted) => self.unlisted = unlisted,
@@ -575,6 +596,9 @@ impl Mind {
             }
             Event::Resumed => self.halted = false,
         }
+        if self.awaited.is_empty() || self.parts_until.is_some_and(|at| at <= self.now) {
+            self.parts_until = None;
+        }
         // No try to ask the model goes on past the time that the task has.
         if self.ends_at().is_some_and(|at| at <= self.now) {
             self.give_up_asking(&mut out);
@@ -584,6 +608,20 @@ impl Mind {
         out
     }
 
+    /// Takes the parts that have a device now out of the ones that are awaited.
+    fn arrived(&mut self) {
+        let Some(devices) = &self.devices else {
+            return;
+        };
+        self.awaited.retain(|part| {
+            let of_it = |device: &Dev| {
+                let rest = device.name.strip_prefix(part.as_str());
+                rest.is_some_and(|rest| rest.starts_with(['.', '/']))
+            };
+            !devices.iter().any(of_it)
+        });
+    }
+
     /// Cancels the commands that ran too long, and asks to be woken for the next thing that is
     /// due by the clock.
     fn time(&mut self, out: &mut Vec<Effect>) {
@@ -591,6 +629,7 @@ impl Mind {
             self.retry_at,
             self.deadline,
             self.list_until,
+            self.parts_until,
             self.ends_at(),
         ];
         let mut next = clocks.into_iter().flatten().min();
@@ -1399,7 +1438,7 @@ impl Mind {
                 };
                 self.write(Record::Intent(intent));
             } else if self.state.wants_model() {
-                if self.asking || self.halted {
+                if self.asking || self.halted || self.parts_until.is_some() {
                     return;
                 }
                 if let Some(reason) = self.spent_out() {
@@ -1408,7 +1447,12 @@ impl Mind {
                         cause: None,
                         stuck: None,
                     });
-                } else if self.state.prefix.is_none() || self.state.renew {
+                } else if self.state.renew
+                    || (self.state.prefix.as_ref()).is_none_or(|prefix| {
+                        prefix.unattached != self.awaited
+                            || tools::lacks(prefix, devices, &self.offered)
+                    })
+                {
                     if self.unlisted.iter().any(|name| !self.waited.contains(name)) {
                         let until = *self.list_until.get_or_insert(self.now + LIST_WAIT);
                         if self.now < until {
@@ -1425,6 +1469,7 @@ impl Mind {
                         &self.config.visible_tools,
                     );
                     prefix.unlisted = self.unlisted.clone();
+                    tools::unattached(&mut prefix, &self.awaited);
                     self.write(Record::Prefix(prefix));
                 } else if !self.marked {
                     self.marked = true;

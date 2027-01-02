@@ -37,6 +37,8 @@ use crate::provider::{Provider, Request, Usage};
 
 /// How long a command may run, unless the spec says otherwise.
 const MAX_COMMAND: Duration = Duration::from_secs(2 * 60 * 60);
+/// How long requests wait for the parts after a start where the settings do not say.
+const PARTS_WAIT: Duration = Duration::from_secs(10);
 
 /// The most characters of all attachments of one input that the model is given.
 const ATTACHED: usize = 30_000;
@@ -154,12 +156,17 @@ pub async fn serve(
     let model = model.ok_or(ServeError::NoModel)?;
     let mut address = Address::anthropic();
     let (mut programs, mut visible_tools) = (Vec::new(), Vec::new());
+    let mut parts_wait = PARTS_WAIT;
     for (name, value) in &given.settings {
-        match (name.as_str(), value) {
-            ("base_url", Value::Text(text)) => address = Address::parse(text)?,
-            ("base_url", _) => return Err(AddressError::NotAnAddress.into()),
-            ("programs", value) => programs = names(name, value)?,
-            ("visible_tools", value) => visible_tools = names(name, value)?,
+        match value {
+            Value::Number(ms) if name == "parts_wait_ms" => {
+                parts_wait = Duration::try_from_secs_f64(ms / 1000.0)
+                    .map_err(|_| ServeError::Setting(name.clone()))?;
+            }
+            Value::Text(text) if name == "base_url" => address = Address::parse(text)?,
+            _ if name == "base_url" => return Err(AddressError::NotAnAddress.into()),
+            value if name == "programs" => programs = names(name, value)?,
+            value if name == "visible_tools" => visible_tools = names(name, value)?,
             _ => return Err(ServeError::Setting(name.clone())),
         }
     }
@@ -188,6 +195,7 @@ pub async fn serve(
         results_folder: spec.results_folder.clone(),
         programs,
         visible_tools,
+        parts_wait,
     };
     if !config.priced() {
         return Err(ServeError::NoPrice);
@@ -311,7 +319,13 @@ impl Work {
         let event = match told {
             Told::Snapshot { data, .. } => Event::Snapshot { data },
             Told::Record { number, data } => Event::Record { number, data },
-            Told::Ready { next_record } => Event::Started { next_record },
+            Told::Ready {
+                next_record,
+                unregistered,
+            } => Event::Started {
+                next_record,
+                unregistered,
+            },
             Told::CaughtUp => Event::CaughtUp,
             Told::Devices(devices) => {
                 let gone = |device: &Device| matches!(device.state, State::Away | State::Gone);
@@ -382,8 +396,9 @@ impl Work {
                             text,
                         }
                     }
-                    Inputted::Cancel { reason } => Said::Stop {
-                        reason: format!("the task was cancelled: {reason}"),
+                    // Only the host asks for this, and the Link contract gives it no reason.
+                    Inputted::Cancel { .. } => Said::Stop {
+                        reason: "the task was cancelled by the host".to_owned(),
                     },
                     Inputted::Halted { by, reason } => Said::Stop {
                         reason: format!("the body was halted by {by}: {reason}"),

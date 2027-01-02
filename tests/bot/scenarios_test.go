@@ -37,14 +37,22 @@ func scenario(t *testing.T, change func(spec map[string]any)) *bot {
 	return b
 }
 
-// countCall asks for the tool server's one tool. The brain puts in front what the server calls itself, here `fake 1`.
-const countCall = "call fake_1__count {}"
+// countCall asks for the tool server's one tool. The brain puts the connection's name in front of it.
+const countCall = "call web__count {}"
 
-// registered waits until a connection of the spec has registered its devices.
+// registered waits until a connection of the spec has registered its devices. The status names a unit with the
+// connection in front, `web/web`.
 func (b *bot) registered(unit string) {
 	b.t.Helper()
+	var status string
+	defer func() {
+		if b.t.Failed() {
+			b.t.Logf("status:\n%s", status)
+		}
+	}()
 	b.wait(unit+" registers", func() bool {
-		return strings.Contains(b.adam("status", name), "unit "+unit+": registered")
+		status = b.adam("status", name)
+		return strings.Contains(status, "unit "+unit+": registered")
 	})
 }
 
@@ -190,15 +198,21 @@ func TestOneBot_CommandsAndFilesThatWereKilledComeBackAndDoNothingTwice(t *testi
 
 func TestOneBot_AToolServersConnectionThatWasKilledComesBack(t *testing.T) {
 	b := scenario(t, nil)
-	b.registered("web")
+	b.registered("web/web")
 	b.adam("say", name, countCall)
 	assert.Equal(t, "done", b.said(1))
 
 	b.kill("adam-tools")
-	b.registered("web")
-	b.adam("say", name, countCall)
 
-	assert.Equal(t, "done", b.said(2))
+	// A call that comes while the connection is away is refused, and the status keeps the unit over such a
+	// time. So it is asked until the server was called.
+	answers := 1
+	b.wait("the tool is called again", func() bool {
+		b.adam("say", name, countCall)
+		answers++
+		assert.Equal(t, "done", b.said(answers))
+		return b.calls.Load() > 1
+	})
 	assert.EqualValues(t, 2, b.calls.Load())
 }
 
@@ -251,8 +265,7 @@ func TestOneBot_ATaskStopsAtItsCostLimit(t *testing.T) {
 	// One token costs a dollar and a task may cost a millionth of one, so the first answer reaches
 	// the limit.
 	b := scenario(t, func(spec map[string]any) {
-		brain, _ := plugin(t, spec, "llm")["brain"].(map[string]any)
-		settings, _ := brain["settings"].(map[string]any)
+		settings, _ := plugin(t, spec, "llm")["settings"].(map[string]any)
 		settings["limits"] = map[string]any{"max_cost_microusd": 1}
 		models, _ := settings["models"].([]any)
 		model, _ := models[0].(map[string]any)
@@ -313,7 +326,7 @@ func TestOneBot_AForgottenConversationIsInNoFileAndTheNextKnowsNothingOfIt(t *te
 
 func TestOneBot_AToolOfAToolServerIsCalled(t *testing.T) {
 	b := scenario(t, nil)
-	b.registered("web")
+	b.registered("web/web")
 
 	b.adam("say", name, countCall)
 

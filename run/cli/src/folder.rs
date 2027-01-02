@@ -109,3 +109,35 @@ pub fn lock(path: &Path, how: FlockOperation) -> Result<Option<File>, Failure> {
 pub fn answers(socket: &Path) -> bool {
     UnixStream::connect(socket).is_ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_body_without_a_state_home_is_in_the_home_folder() -> Result<(), Failure> {
+        for state_home in ["", "state"] {
+            let folder = Folder::of(Path::new("/home/a"), Path::new(state_home), "demo")?;
+            assert_eq!(
+                folder.path,
+                Path::new("/home/a/.local/state/adam/demo"),
+                "{state_home:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_folder_too_long_for_a_socket_is_refused() {
+        let home = Path::new("/home/a");
+
+        let refused = Folder::of(home, Path::new(""), &"n".repeat(100));
+
+        let why = refused.err().map(|why| why.to_string()).unwrap_or_default();
+        assert!(
+            why.contains("set XDG_STATE_HOME to a shorter folder"),
+            "{why}"
+        );
+        assert!(Folder::of(home, Path::new(""), "n").is_ok());
+    }
+}
