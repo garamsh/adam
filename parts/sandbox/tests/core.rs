@@ -294,6 +294,7 @@ fn runs_a_command_and_writes_a_file_for_a_brain_of_a_core() -> Result<(), Failed
         }),
         folder: folder_name.clone(),
         outputs: outputs.display().to_string(),
+        memory_mark: 0,
         folders: vec![wire::UnitFolder {
             target: folder_name,
             writable: true,

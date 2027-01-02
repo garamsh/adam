@@ -68,6 +68,7 @@ impl Launcher {
             }),
             folder: folder.clone(),
             outputs: outputs.display().to_string(),
+            memory_mark: 0,
             folders: vec![wire::UnitFolder {
                 target: folder,
                 writable: true,
