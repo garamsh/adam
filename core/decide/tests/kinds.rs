@@ -1,0 +1,287 @@
+// Says to clippy that the helpers here are test code too.
+#![cfg(test)]
+
+//! The package of a kind, and messages held against it.
+
+#[path = "body/package.rs"]
+mod package;
+
+use adam_core_decide::Kind;
+use adam_link::Message as _;
+use package::{limb, package};
+use prost_types::FileDescriptorSet;
+
+fn read(source: &str) -> Result<Kind, String> {
+    Kind::parse(&package(source).unwrap()).map_err(|error| error.to_string())
+}
+
+/// A kind with one action, which carries `rule` and has `fields`.
+fn with_action(rule: &str, fields: &str) -> Result<Kind, String> {
+    with(
+        r#"name: "never.seen/one/v1""#,
+        &format!(
+            "message Go {{ option (adam.kind.v1beta2.action) = {{{rule}}}; {fields} }}
+             message Inner {{ int32 deep = 1 [(adam.kind.v1beta2.field) = {{required: true}}]; }}
+             message Again {{ Again next = 1; }}
+             enum Colour {{ COLOUR_UNSPECIFIED = 0; COLOUR_RED = 1; }}"
+        ),
+    )
+}
+
+fn with(kind: &str, messages: &str) -> Result<Kind, String> {
+    read(&format!(
+        r#"syntax = "proto3"; package one; import "adam/kind/v1beta2/kind.proto";
+           option (adam.kind.v1beta2.kind) = {{{kind}}}; {messages}"#
+    ))
+}
+
+/// What the check says of `bytes` as the arguments of an action with these fields.
+fn said(fields: &str, bytes: &[u8]) -> Result<(), String> {
+    let kind = with_action(r#"number: 1 name: "go""#, fields).unwrap();
+    kind.check_arguments(&kind.actions[&1], bytes)
+}
+
+#[test]
+fn a_package_holds_the_kind_alone_and_says_what_the_kind_says() {
+    let package = limb();
+    assert_eq!(
+        FileDescriptorSet::decode(package.as_slice())
+            .unwrap()
+            .file
+            .len(),
+        1
+    );
+    let kind = Kind::parse(&package).unwrap();
+    assert_eq!((kind.name.as_str(), kind.minor), ("never.seen/limb/v1", 2));
+    assert_eq!(kind.version().digest.to_le_bytes(), kind.digest[..8]);
+    assert_eq!(
+        kind.actions.keys().copied().collect::<Vec<_>>(),
+        [1, 2, 3, 4]
+    );
+    assert!(kind.actions[&1].rule.ends_with_device);
+    assert_eq!(kind.streams[&2].name, "bump");
+    assert!(kind.check_values(&[8, 90]).is_ok());
+    assert!(kind.check_values(&[8, 91]).is_err());
+}
+
+#[test]
+fn a_package_that_says_too_little_or_too_much_is_refused() {
+    let go = "message Go { option (adam.kind.v1beta2.action) = {number: 1 name: \"go\"}; }";
+    let name = r#"name: "never.seen/one/v1""#;
+    assert!(with(name, go).is_ok());
+    let refused = [
+        (r#"name: "one""#, go),
+        (r#"name: "never.seen//v1""#, go),
+        (r#"name: "never.seen/one/v1" values: "one.Gone""#, go),
+        (
+            name,
+            r#"message Go { option (adam.kind.v1beta2.action) = {name: "go"}; }"#,
+        ),
+        (
+            name,
+            "message Go { option (adam.kind.v1beta2.action) = {number: 1}; }",
+        ),
+        (
+            name,
+            r#"message Go { option (adam.kind.v1beta2.action) = {number: 1 name: "go" end: "one.Gone"}; }"#,
+        ),
+        (
+            name,
+            r#"message Go { option (adam.kind.v1beta2.action) = {number: 1 name: "go" takes: {unit: "steps"}}; }"#,
+        ),
+        (
+            name,
+            r#"message Go { option (adam.kind.v1beta2.action) = {number: 1 name: "go" gives: {delivery: PIECE_DELIVERY_GAPS}}; }"#,
+        ),
+        (
+            name,
+            r#"message Go { option (adam.kind.v1beta2.action) = {number: 1 name: "go"}; }
+               message Went { option (adam.kind.v1beta2.action) = {number: 1 name: "went"}; }"#,
+        ),
+        (
+            name,
+            r#"message Go { option (adam.kind.v1beta2.action) = {number: 1 name: "go"}; }
+               message Went { option (adam.kind.v1beta2.action) = {number: 2 name: "go"}; }"#,
+        ),
+        (
+            name,
+            r#"message Seen { option (adam.kind.v1beta2.stream) = {number: 1 name: "seen"}; }"#,
+        ),
+        (
+            name,
+            r#"message Seen { option (adam.kind.v1beta2.stream) = {name: "seen" delivery: DELIVERY_CLASS_LOG}; }"#,
+        ),
+    ];
+    for (kind, messages) in refused {
+        assert!(with(kind, messages).is_err(), "{kind} {messages}");
+    }
+    assert!(
+        read(r#"syntax = "proto3"; message Go {}"#).is_err(),
+        "no kind at all"
+    );
+    assert!(Kind::parse(&[1, 2, 3]).is_err());
+}
+
+#[test]
+fn a_rule_that_this_release_does_not_know_is_refused() {
+    // The rule of an action, number 51011 of its options, has the field 15 more, which is no field of it, or a
+    // value of `lasting` that is none.
+    let package = limb();
+    let rule = [8, 2, 18, 4, b'f', b'e', b'e', b'l'];
+    let at = package
+        .windows(rule.len())
+        .position(|part| part == rule)
+        .unwrap();
+    assert!(Kind::parse(&package).is_ok());
+    let changed = |from: &[u8], to: &[u8]| {
+        let mut package = package.clone();
+        let at = at
+            + package[at..]
+                .windows(from.len())
+                .position(|part| part == from)
+                .unwrap();
+        package[at..at + to.len()].copy_from_slice(to);
+        Kind::parse(&package)
+            .map_err(|error| error.to_string())
+            .unwrap_err()
+    };
+    // `safe_to_repeat` is 8 and `lasting` is 9.
+    assert!(changed(&[8 << 3, 1], &[15 << 3, 1]).contains("the field 15"));
+    assert!(changed(&[9 << 3, 3], &[9 << 3, 7]).contains("the value 7"));
+}
+
+#[test]
+fn a_limit_that_nobody_would_hold_is_refused() {
+    let rule = |field: &str, rule: &str| {
+        let field = format!("{field} = 1 [(adam.kind.v1beta2.field) = {{{rule}}}];");
+        with_action(r#"number: 1 name: "go""#, &field)
+    };
+    let held = [
+        ("int32 a", "has_range: true min: -1 max: 1"),
+        ("repeated double a", "has_range: true max: 9007199254740992"),
+        ("string a", "min_bytes: 2 max_bytes: 2"),
+        ("repeated bytes a", "max_bytes: 2 max_items: 2"),
+        ("map<string, Inner> a", "max_items: 2"),
+        ("Inner a", "required: true"),
+        ("Colour a", "required: true"),
+    ];
+    for (field, limits) in held {
+        assert!(rule(field, limits).is_ok(), "{field} with {limits}");
+    }
+    let not_held = [
+        ("string a", "has_range: true max: 1"),
+        ("bool a", "has_range: true max: 1"),
+        ("Colour a", "has_range: true max: 1"),
+        ("Inner a", "has_range: true max: 1"),
+        ("map<string, int32> a", "has_range: true max: 1"),
+        ("int32 a", "has_range: true min: 2 max: 1"),
+        ("int32 a", "max: 1"),
+        ("double a", "has_range: true max: 9007199254740993"),
+        ("int32 a", "max_bytes: 1"),
+        ("map<string, string> a", "max_bytes: 1"),
+        ("string a", "min_bytes: 2 max_bytes: 1"),
+        ("string a", "max_items: 1"),
+    ];
+    for (field, limits) in not_held {
+        assert!(rule(field, limits).is_err(), "{field} with {limits}");
+    }
+}
+
+#[test]
+fn arguments_keep_the_limits_of_their_fields() {
+    let limits =
+        |field: &str, rule: &str| format!("{field} = 1 [(adam.kind.v1beta2.field) = {{{rule}}}];");
+    let whole = limits("int32 a", "has_range: true min: 1 max: 9");
+    let signed = limits("sint32 a", "has_range: true min: -3 max: 3");
+    let float = limits("float a", "has_range: true min: -1 max: 1");
+    let text = limits("string a", "required: true min_bytes: 2 max_bytes: 3");
+    let maybe = limits("optional string a", "required: true");
+    let many = limits(
+        "repeated int32 a",
+        "has_range: true min: 1 max: 9 max_items: 2",
+    );
+    let map = limits("map<int32, Inner> a", "max_items: 1");
+    let inner = limits("Inner a", "required: true");
+    let oneof =
+        "oneof which { int32 a = 1 [(adam.kind.v1beta2.field) = {required: true}]; int32 b = 2; }";
+    let cases: [(&str, &[u8], bool); 35] = [
+        (&whole, &[8, 9], true),
+        (&whole, &[8, 10], false),
+        // Not sent means 0, which is out of range, and so does a 0 that was sent.
+        (&whole, &[], false),
+        (&whole, &[8, 0], false),
+        // The last of two counts for most readers, and the first for none that says so.
+        (&whole, &[8, 9, 8, 9], false),
+        (&whole, &[8, 9, 8, 0], false),
+        (&whole, &[8, 0x89, 0x80, 0x80, 0x80, 0x10], false),
+        (&signed, &[8, 5], true),
+        (&signed, &[8, 7], false),
+        (&float, &[13, 0, 0, 0x80, 0xBF], true),
+        (&float, &[13, 1, 0, 0x80, 0x3F], false),
+        (&float, &[13, 0, 0, 0xC0, 0x7F], false),
+        (&text, &[10, 2, b'a', b'b'], true),
+        (&text, &[10, 1, b'a'], false),
+        (&text, &[10, 4, b'a', b'b', b'c', b'd'], false),
+        (&text, &[10, 2, 0xFF, 0xFF], false),
+        (&text, &[10, 0], false),
+        (&text, &[], false),
+        (&maybe, &[10, 1, b'a'], true),
+        (&maybe, &[10, 0], false),
+        (&many, &[8, 1, 8, 2], true),
+        (&many, &[10, 2, 1, 2], true),
+        (&many, &[8, 1, 10, 2, 1, 2], false),
+        (&many, &[10, 1, 10], false),
+        (&map, &[10, 6, 8, 1, 18, 2, 8, 1], true),
+        // An entry without its value has one that is empty, and there `deep` is missing.
+        (&map, &[10, 2, 8, 1], false),
+        (&inner, &[10, 2, 8, 1], true),
+        (&inner, &[10, 0], false),
+        (&inner, &[], false),
+        (oneof, &[16, 0], true),
+        (oneof, &[], false),
+        (oneof, &[8, 1, 16, 1], false),
+        ("Colour a = 1;", &[8, 1], true),
+        ("Colour a = 1;", &[8, 2], false),
+        ("int32 a = 1;", &[16, 1], false),
+    ];
+    for (fields, bytes, good) in cases {
+        assert_eq!(
+            said(fields, bytes).is_ok(),
+            good,
+            "{fields} with {bytes:?}: {:?}",
+            said(fields, bytes)
+        );
+    }
+}
+
+#[test]
+fn bytes_that_are_no_message_are_refused() {
+    let cases: [&[u8]; 7] = [
+        &[8],
+        &[8, 0x80],
+        &[10, 5, 1],
+        &[13, 0, 0, 0, 0],
+        &[11],
+        &[0, 0],
+        &[8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 2],
+    ];
+    for bytes in cases {
+        assert!(said("int64 a = 1;", bytes).is_err(), "{bytes:?}");
+    }
+}
+
+#[test]
+fn arguments_that_go_too_deep_or_hold_too_much_are_refused() {
+    let nested = |count: usize| {
+        (0..count).fold(Vec::new(), |inner: Vec<u8>, _| {
+            let mut outer = vec![10, (inner.len() as u8) | 0x80, (inner.len() >> 7) as u8];
+            outer.extend(inner);
+            outer
+        })
+    };
+    assert!(said("Again next = 1;", &nested(63)).is_ok());
+    assert!(said("Again next = 1;", &nested(64)).is_err());
+    let many = |count: usize| [8, 1].repeat(count);
+    assert!(said("repeated int32 a = 1;", &many(65_536)).is_ok());
+    assert!(said("repeated int32 a = 1;", &many(65_537)).is_err());
+}

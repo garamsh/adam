@@ -89,6 +89,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-core-decide"
+version = "0.0.0"
+dependencies = [
+ "adam-link",
+ "prost",
+ "prost-types",
+ "protox",
+ "sha2",
+]
+
+[[package]]
 name = "adam-fake-sound"
 version = "0.0.0"
 dependencies = [

@@ -1,0 +1,497 @@
+// Says to clippy that the helpers here are test code too.
+#![cfg(test)]
+
+//! Who is there: the first words, signs of life, and devices that register.
+
+#[path = "body/bench.rs"]
+#[expect(dead_code, reason = "each test uses a part of the bench")]
+mod bench;
+#[path = "body/package.rs"]
+mod package;
+
+use adam_core_decide::{Lane, Lost, Out, Record};
+use adam_link::word::Word as W;
+use adam_link::*;
+use bench::{ARM, Bench, MIND, OTHER, device, hello, limb, limits, part, register};
+
+fn bye_of(hello: Hello) -> Option<ByeWhy> {
+    let mut bench = Bench::empty(Vec::new());
+    bench.core.opened(ARM, part("arm"));
+    bench.say(ARM, W::Hello(hello));
+    bench
+        .heard(ARM)
+        .into_iter()
+        .find_map(|(_, word)| match word {
+            W::Bye(bye) => Some(bye.why()),
+            _ => None,
+        })
+}
+
+#[test]
+fn a_part_that_the_core_cannot_serve_hears_why() {
+    assert_eq!(bye_of(hello()), None);
+    let not_known = Hello {
+        can: vec![99],
+        ..hello()
+    };
+    assert_eq!(bye_of(not_known), None);
+    let refused = [
+        (
+            Hello {
+                versions: vec![2],
+                ..hello()
+            },
+            ByeWhy::Version,
+        ),
+        (
+            Hello {
+                needs: vec![99],
+                ..hello()
+            },
+            ByeWhy::Needs,
+        ),
+        (
+            Hello {
+                needs: vec![0],
+                ..hello()
+            },
+            ByeWhy::Needs,
+        ),
+        (
+            Hello {
+                max_word: 255,
+                ..hello()
+            },
+            ByeWhy::Broken,
+        ),
+        (
+            Hello {
+                lost_after_ms: 49,
+                ..hello()
+            },
+            ByeWhy::Broken,
+        ),
+        (
+            Hello {
+                uses: vec![Use::default(); 33],
+                ..hello()
+            },
+            ByeWhy::Broken,
+        ),
+    ];
+    for (hello, why) in refused {
+        assert_eq!(bye_of(hello), Some(why));
+    }
+}
+
+#[test]
+fn each_session_has_a_number_of_its_own_and_ends_the_one_before() {
+    let mut bench = Bench::empty(vec![limb()]);
+    bench.join(ARM, "arm");
+    assert_eq!(bench.core.session(ARM), 1);
+    bench.say(ARM, W::Hello(hello()));
+    assert_eq!(bench.core.session(ARM), 2);
+    assert!(bench.out.contains(&Out::Lost {
+        link: ARM,
+        why: Lost::Left
+    }));
+    for _ in 0..253 {
+        bench.say(ARM, W::Hello(hello()));
+    }
+    assert_eq!(bench.core.session(ARM), 255);
+    bench.say(ARM, W::Hello(hello()));
+    assert_eq!(bench.core.session(ARM), 1);
+}
+
+#[test]
+fn a_part_that_is_silent_is_lost_and_every_word_is_a_sign_of_life() {
+    let mut bench = Bench::empty(vec![limb()]);
+    bench.join(ARM, "arm");
+    for _ in 0..3 {
+        bench.wait(40_000);
+        // A word that is not known.
+        bench.say_word(ARM, Word::default());
+    }
+    assert_eq!(bench.core.session(ARM), 1);
+    bench.wait(61_000);
+    assert!(bench.out.contains(&Out::Lost {
+        link: ARM,
+        why: Lost::Silent
+    }));
+    bench.heard(ARM);
+    bench.say(ARM, W::Alive(Alive::default()));
+    let [(_, W::Bye(bye))] = &bench.heard(ARM)[..] else {
+        panic!("no Bye")
+    };
+    assert_eq!(bye.why(), ByeWhy::NoSession);
+    bench.say(ARM, W::Bye(Bye::default()));
+    assert_eq!(bench.heard(ARM), []);
+}
+
+#[test]
+fn the_core_says_something_three_times_in_the_time_after_which_it_is_lost() {
+    let mut bench = Bench::empty(Vec::new());
+    bench.core.opened(ARM, part("arm"));
+    bench.say(
+        ARM,
+        W::Hello(Hello {
+            lost_after_ms: 600,
+            ..hello()
+        }),
+    );
+    bench.out.clear();
+    bench.wait(600);
+    let alive = |out: &&Out| {
+        matches!(
+            out,
+            Out::Send {
+                lane: Lane::Newest,
+                ..
+            }
+        )
+    };
+    assert!(bench.out.iter().filter(alive).count() >= 3);
+}
+
+#[test]
+fn a_new_way_to_a_part_takes_the_place_of_the_old() {
+    let mut bench = Bench::new();
+    bench.join(OTHER, "arm");
+    let [(_, W::Bye(bye))] = &bench.heard(ARM)[..] else {
+        panic!("no Bye")
+    };
+    assert_eq!(bye.why(), ByeWhy::Replaced);
+    assert_eq!(bench.core.session(ARM), 0);
+}
+
+fn registered(bench: &mut Bench) -> Registered {
+    let heard = bench.heard(ARM).into_iter().rev();
+    let mut answers = heard.filter_map(|(_, word)| match word {
+        W::Registered(registered) => Some(registered),
+        _ => None,
+    });
+    answers.next().unwrap()
+}
+
+#[test]
+fn of_a_batch_that_is_refused_nothing_holds() {
+    let good = || device(7, "left");
+    let refused = [
+        (
+            Device {
+                name: "Right".into(),
+                ..device(8, "")
+            },
+            RegisterWhy::Name,
+        ),
+        (
+            Device {
+                name: String::new(),
+                ..device(8, "")
+            },
+            RegisterWhy::Name,
+        ),
+        (device(7, "right"), RegisterWhy::Name),
+        (device(0, "right"), RegisterWhy::Name),
+        (device(8, "left"), RegisterWhy::Name),
+        (
+            Device {
+                kind: None,
+                ..device(8, "right")
+            },
+            RegisterWhy::Kind,
+        ),
+        (
+            Device {
+                kind: Some(Kind {
+                    digest: 1,
+                    ..limb().version()
+                }),
+                ..device(8, "right")
+            },
+            RegisterWhy::Kind,
+        ),
+        (
+            Device {
+                values: Some(vec![8, 91]),
+                ..device(8, "right")
+            },
+            RegisterWhy::Values,
+        ),
+        (
+            Device {
+                limits: None,
+                ..device(8, "right")
+            },
+            RegisterWhy::Values,
+        ),
+        (
+            Device {
+                limits: Some(Limits {
+                    safe_within_ms: 0,
+                    ..limits()
+                }),
+                ..device(8, "right")
+            },
+            RegisterWhy::Values,
+        ),
+    ];
+    for (bad, why) in refused {
+        let mut bench = Bench::empty(vec![limb()]);
+        bench.join(ARM, "arm");
+        bench.say(ARM, register(0, vec![good(), bad.clone()]));
+        let answer = registered(&mut bench);
+        assert!(!answer.taken && answer.mark == 0, "{bad:?}");
+        assert_eq!(answer.why(), why, "{bad:?}: {}", answer.text);
+        assert_eq!(bench.core.devices().count(), 0);
+        bench.say(ARM, register(0, vec![good()]));
+        assert!(registered(&mut bench).taken);
+    }
+}
+
+#[test]
+fn a_batch_holds_from_its_last_word_on() {
+    let mut bench = Bench::empty(vec![limb()]);
+    bench.join(ARM, "arm");
+    let W::Register(first) = register(0, vec![device(1, "left")]) else {
+        unreachable!()
+    };
+    bench.say(
+        ARM,
+        W::Register(Register {
+            more: true,
+            ..first
+        }),
+    );
+    assert_eq!(bench.core.devices().count(), 0);
+    let last = Register {
+        devices: vec![device(2, "right")],
+        ..Register::default()
+    };
+    bench.say(ARM, W::Register(last.clone()));
+    assert_eq!(bench.core.devices().count(), 2);
+    // Without its first word it is no batch.
+    bench.say(ARM, W::Register(last));
+    assert!(matches!(
+        &bench.out.last(),
+        Some(Out::Lost {
+            why: Lost::Broken(_),
+            ..
+        })
+    ));
+}
+
+/// The device as the mind hears of it.
+fn told(bench: &mut Bench) -> Device {
+    let told = bench
+        .heard(MIND)
+        .into_iter()
+        .rev()
+        .find_map(|(_, word)| match word {
+            W::Register(register) => register.devices.last().cloned(),
+            _ => None,
+        });
+    told.unwrap()
+}
+
+#[test]
+fn what_is_not_set_stays_and_values_that_are_all_zero_hold() {
+    let mut bench = Bench::empty(vec![limb()]);
+    bench.join(ARM, "arm");
+    bench.user(MIND, "mind");
+    let with = |values| Device {
+        values,
+        ..device(7, "left")
+    };
+    bench.say(ARM, register(0, vec![with(Some(vec![8, 50]))]));
+    assert_eq!(told(&mut bench).values, Some(vec![8, 50]));
+    let only = |values, state: DeviceState| Device {
+        number: 7,
+        state: state.into(),
+        values,
+        ..Device::default()
+    };
+    bench.say(ARM, register(0, vec![only(None, DeviceState::Taken)]));
+    let device = told(&mut bench);
+    assert_eq!(
+        (device.values, device.state),
+        (Some(vec![8, 50]), DeviceState::Taken.into())
+    );
+    bench.say(
+        ARM,
+        register(0, vec![only(Some(vec![]), DeviceState::Ready)]),
+    );
+    assert_eq!(told(&mut bench).values, Some(vec![]));
+}
+
+#[test]
+fn a_mark_is_kept_only_when_this_core_gave_it() {
+    let mut bench = Bench::empty(vec![limb()]);
+    let mark = |bench: &mut Bench, says| {
+        bench.join(ARM, "arm");
+        bench.say(ARM, register(says, vec![device(7, "left")]));
+        registered(bench).mark
+    };
+    let first = mark(&mut bench, 0);
+    assert_ne!(first, 0);
+    assert_eq!(mark(&mut bench, first), first);
+    let second = mark(&mut bench, 12_345);
+    assert!(second != first && second != 12_345);
+    let third = mark(&mut bench, 0);
+    assert!(third != second && third != 0);
+    bench.restart();
+    assert_eq!(mark(&mut bench, third), third);
+}
+
+#[test]
+fn after_a_restart_of_the_core_a_device_is_away_and_not_unknown() {
+    let mut bench = Bench::new();
+    bench.restart();
+    bench.user(MIND, "mind");
+    let device = told(&mut bench);
+    assert_eq!(
+        (device.name.as_str(), device.state()),
+        ("left", DeviceState::Away)
+    );
+    bench.join(ARM, "arm");
+    bench.say(ARM, register(0, vec![bench::device(3, "left")]));
+    let back = told(&mut bench);
+    assert_eq!(
+        (back.number, back.state()),
+        (device.number, DeviceState::Ready)
+    );
+}
+
+#[test]
+fn a_unit_whose_record_the_disk_does_not_take_is_not_used() {
+    let mut bench = Bench::empty(vec![limb()]);
+    bench.writes = false;
+    bench.join(ARM, "arm");
+    bench.say(ARM, register(0, vec![device(7, "left")]));
+    let (ticket, record) = bench.waiting.remove(0);
+    assert!(matches!(record, Record::Unit { .. }));
+    bench.core.not_written(ticket, record);
+    bench.gather();
+    assert_eq!(bench.core.session(ARM), 0);
+}
+
+#[test]
+fn events_go_to_who_uses_the_device_and_are_cut_to_what_that_takes() {
+    let mut bench = Bench::new();
+    bench.core.opened(OTHER, part("small"));
+    let uses = vec![Use {
+        kind: limb().name,
+        ..Use::default()
+    }];
+    bench.say(
+        OTHER,
+        W::Hello(Hello {
+            uses,
+            max_word: 256,
+            ..hello()
+        }),
+    );
+    bench.heard(OTHER);
+    let data: Vec<u8> = (0..1_000).map(|at| at as u8).collect();
+    let event = Event {
+        device: 7,
+        stream: 2,
+        sequence: 5,
+        trusted: true,
+        ..Event::default()
+    };
+    for (data, more) in [(&data[..600], true), (&data[600..], false)] {
+        let data = data.to_vec();
+        bench.say(
+            ARM,
+            W::Event(Event {
+                data,
+                more,
+                ..event.clone()
+            }),
+        );
+    }
+    let [(lane, W::Event(whole))] = &bench.heard(MIND)[..] else {
+        panic!("not one event")
+    };
+    assert_eq!((*lane, &whole.data, whole.sequence), (Lane::Sure, &data, 5));
+    assert!(!whole.trusted, "only the spec says that");
+    assert_eq!(whole.device, 1);
+    let cut: Vec<Event> = bench
+        .heard(OTHER)
+        .into_iter()
+        .map(|(_, word)| {
+            let word = Word { word: Some(word) };
+            assert!(word.encoded_len() <= 256);
+            let Some(W::Event(event)) = word.word else {
+                panic!("no event")
+            };
+            event
+        })
+        .collect();
+    assert!(cut.len() > 4);
+    assert_eq!(
+        cut.iter()
+            .flat_map(|event| event.data.clone())
+            .collect::<Vec<_>>(),
+        data
+    );
+    let (last, rest) = cut.split_last().unwrap();
+    assert!(!last.more && rest.iter().all(|event| event.more));
+}
+
+#[test]
+fn who_comes_later_gets_the_last_state_and_no_other_event() {
+    let mut bench = Bench::new();
+    for (stream, sequence) in [(1, 1), (1, 2), (2, 1)] {
+        let event = Event {
+            device: 7,
+            stream,
+            sequence,
+            ..Event::default()
+        };
+        bench.say(ARM, W::Event(event));
+    }
+    bench.user(OTHER, "other");
+    let events: Vec<_> = bench
+        .heard(OTHER)
+        .into_iter()
+        .filter_map(|(_, word)| match word {
+            W::Event(event) => Some((event.stream, event.sequence)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(events, [(1, 2)]);
+}
+
+#[test]
+fn an_event_of_no_stream_or_too_large_a_one_breaks_the_contract() {
+    for event in [
+        Event {
+            device: 7,
+            stream: 9,
+            ..Event::default()
+        },
+        Event {
+            device: 7,
+            stream: 2,
+            data: vec![0; 4_097],
+            ..Event::default()
+        },
+    ] {
+        let mut bench = Bench::new();
+        bench.say(ARM, W::Event(event));
+        assert_eq!(bench.core.session(ARM), 0);
+    }
+    // Of a device that was refused it is only passed over.
+    let mut bench = Bench::new();
+    bench.say(
+        ARM,
+        W::Event(Event {
+            device: 8,
+            stream: 9,
+            ..Event::default()
+        }),
+    );
+    assert_eq!(bench.core.session(ARM), 1);
+}

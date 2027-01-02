@@ -1,0 +1,70 @@
+syntax = "proto3";
+
+// A kind that the core has never heard of.
+package never.seen.limb.v1;
+
+import "adam/kind/v1beta2/kind.proto";
+
+option (adam.kind.v1beta2.kind) = {
+  name: "never.seen/limb/v1"
+  minor: 2
+  values: "never.seen.limb.v1.Values"
+};
+
+message Values {
+  uint32 reach = 1 [(adam.kind.v1beta2.field) = {has_range: true min: 0 max: 90}];
+}
+
+// Moves, and ends with the device.
+message Bend {
+  option (adam.kind.v1beta2.action) = {
+    number: 1
+    name: "bend"
+    lasting: LASTING_ALWAYS
+    ends_with_device: true
+  };
+  int32 by = 1 [(adam.kind.v1beta2.field) = {has_range: true min: 1 max: 90}];
+}
+
+// Changes nothing, and can be done again.
+message Feel {
+  option (adam.kind.v1beta2.action) = {
+    number: 2
+    name: "feel"
+    safe_to_repeat: true
+    lasting: LASTING_NEVER
+    needs_no_hold: true
+    needs_no_guard: true
+  };
+}
+
+// Lasts, and goes on without who began it.
+message Grow {
+  option (adam.kind.v1beta2.action) = {
+    number: 3
+    name: "grow"
+    lasting: LASTING_UNLESS_CONTAINED
+    needs_no_guard: true
+  };
+  string how = 1 [(adam.kind.v1beta2.field) = {max_bytes: 100}];
+}
+
+// Needs to say what it was decided from.
+message Catch {
+  option (adam.kind.v1beta2.action) = {
+    number: 4
+    name: "catch"
+    lasting: LASTING_ALWAYS
+    needs_observation: true
+    needs_no_guard: true
+  };
+}
+
+message Angle {
+  option (adam.kind.v1beta2.stream) = {number: 1 name: "angle" delivery: DELIVERY_CLASS_STATE};
+  int32 at = 1;
+}
+
+message Bump {
+  option (adam.kind.v1beta2.stream) = {number: 2 name: "bump" delivery: DELIVERY_CLASS_EVERY};
+}

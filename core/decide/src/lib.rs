@@ -1,0 +1,378 @@
+//! What the core of a body decides, and nothing else. In go the words of the parts, the time, and the news that
+//! something is on the disk. Out come the words to send, what to write, and whose session is over. Here is no
+//! clock, no disk, no socket, no thread and no task, and no name of a kind.
+//!
+//! Whoever runs it calls [`Core::tick`] at least every 50 ms and carries out what [`Core::take`] gives, in its
+//! order, after every call.
+#![no_std]
+
+extern crate alloc;
+
+mod actions;
+mod devices;
+mod kind;
+mod links;
+mod record;
+mod shape;
+mod stops;
+
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use alloc::string::String;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+
+use adam_link::word::Word as W;
+use adam_link::{Ended, Key, Outcome, Report, Why, Word, report};
+
+pub use kind::{Action, Kind, PackageError};
+pub use record::{ActionId, Opened, Record};
+
+use actions::Open;
+use devices::{Device, Unit};
+use links::Link;
+
+/// Names a way to a part, as who runs the core numbers them.
+pub type LinkId = u32;
+
+/// Names something that was given to be written.
+pub type Ticket = u64;
+
+/// How a way treats words that wait in it.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Lane {
+    /// Before everything that waits. Never dropped.
+    Urgent,
+    /// In order, never dropped.
+    Sure,
+    /// A newer one of the same stream takes its place.
+    Newest,
+    /// In order and bounded. What does not fit is dropped.
+    Bounded,
+    /// Dropped first, and counted.
+    Log,
+}
+
+/// Something for who runs the core to do.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Out {
+    /// Send these words, all or none: what does not fit in one goes in several.
+    Send {
+        /// To whom.
+        link: LinkId,
+        /// Which session frames of a way that can lose bytes carry. 0: there is none.
+        session: u32,
+        /// How.
+        lane: Lane,
+        /// In this order.
+        words: Vec<Word>,
+    },
+    /// Write this, in the order in which it comes, and say [`Core::written`] when it cannot be lost any more, or
+    /// [`Core::not_written`].
+    Write {
+        /// Names it in the answer.
+        ticket: Ticket,
+        /// What to write.
+        record: Record,
+    },
+    /// A device side has answered a halt or a release.
+    Stopped {
+        /// Who answered.
+        link: LinkId,
+        /// Actions that it could not make sure of.
+        unsure: Vec<ActionId>,
+        /// Numbers of devices that it could not make sure of.
+        unsure_devices: Vec<u32>,
+    },
+    /// The session of a part is over. It can begin another one on the same way.
+    Lost {
+        /// Whose.
+        link: LinkId,
+        /// Why.
+        why: Lost,
+    },
+}
+
+/// Why a session is over.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Lost {
+    /// Nothing was heard of the part for the time it was given.
+    Silent,
+    /// It did not say in time that its devices have stopped, or what became of an action. It hangs.
+    NoAnswer,
+    /// It broke the contract. The sentence says how.
+    Broken(String),
+    /// It said `Bye`, or began anew.
+    Left,
+    /// What it uses does not fit what it was joined to, or the core speaks nothing that it speaks.
+    DoesNotFit(String),
+    /// Who runs the core closed the way.
+    Closed,
+}
+
+/// The time. Who runs the core gives it with every call, and it never goes back.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Now {
+    /// Microseconds since the core's run began, from 1 on.
+    pub us: u64,
+    /// Nanoseconds since 1970.
+    pub unix_ns: i64,
+}
+
+/// What the spec says of a part.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Part {
+    /// `[a-z0-9-]`. Its units have it in front of theirs.
+    pub name: String,
+    /// The part is lost when nothing was heard of it for this long.
+    pub lost_after_ms: u32,
+    /// Nobody can tell what became of an action when its unit has been away for this long.
+    pub away_after_ms: u32,
+    /// It may halt the body.
+    pub may_halt: bool,
+    /// Devices, as `<unit>.<device>`, that act without a guard for when their program dies.
+    pub unguarded: Vec<String>,
+}
+
+/// What holds for a run of the core.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Settings {
+    /// Names the run.
+    pub run: u64,
+    /// The largest word that the core takes, in bytes.
+    pub max_word: u32,
+    /// The largest event that the core puts together from several words, in bytes.
+    pub max_event: u32,
+}
+
+/// Gives 64 random bits, other ones each time and in each core: they name memories.
+pub type Random = Box<dyn FnMut() -> u64 + Send>;
+
+/// What follows when something is on the disk.
+enum Then {
+    /// The action may go to its device.
+    Send(ActionId),
+    /// The device may forget the action.
+    Settle(ActionId),
+    /// The halt outlives the core, and can be ended.
+    Halt,
+    /// The halt with this number is over.
+    Resume(u64),
+    /// It is used only once it can be found again.
+    Unit(String),
+    Nothing,
+}
+
+/// The deciding part of the core of one body.
+pub struct Core {
+    settings: Settings,
+    random: Random,
+    kinds: Vec<Arc<Kind>>,
+    now: Now,
+    out: Vec<Out>,
+    links: BTreeMap<LinkId, Link>,
+    units: BTreeMap<String, Unit>,
+    /// By the number that the core gave them.
+    devices: BTreeMap<u32, Device>,
+    last_device: u32,
+    open: BTreeMap<ActionId, Open>,
+    last_place: u64,
+    epoch: u32,
+    halts: u64,
+    /// Number of the last halt that is over.
+    resumed: u64,
+    tickets: BTreeMap<Ticket, Then>,
+    last_ticket: Ticket,
+    /// What the disk did not take and has to.
+    again: Vec<(Ticket, Record)>,
+    again_at_us: u64,
+}
+
+/// How long the core waits before it gives the disk again what it did not take.
+const WRITE_AGAIN_US: u64 = 1_000_000;
+
+impl Core {
+    /// Begins from what the disk holds, in the order in which it was written. `kinds` are the ones that the
+    /// body brings, which can be trusted.
+    pub fn new(
+        settings: Settings,
+        kinds: Vec<Kind>,
+        random: Random,
+        now: Now,
+        records: impl IntoIterator<Item = Record>,
+    ) -> Self {
+        let mut core = Self {
+            settings,
+            random,
+            kinds: kinds.into_iter().map(Arc::new).collect(),
+            now,
+            out: Vec::new(),
+            links: BTreeMap::new(),
+            units: BTreeMap::new(),
+            devices: BTreeMap::new(),
+            last_device: 0,
+            open: BTreeMap::new(),
+            last_place: 0,
+            epoch: 1,
+            halts: 0,
+            resumed: 0,
+            tickets: BTreeMap::new(),
+            last_ticket: 0,
+            again: Vec::new(),
+            again_at_us: 0,
+        };
+        for record in records {
+            core.restore(record);
+        }
+        core
+    }
+
+    fn restore(&mut self, record: Record) {
+        match record {
+            Record::Unit {
+                unit,
+                mark,
+                devices,
+            } => self.restore_unit(unit, mark, devices),
+            Record::Opened(opened) => self.restore_action(opened),
+            Record::Stopped(id) => {
+                if let Some(open) = self.open.get_mut(&id) {
+                    open.stop = true;
+                }
+            }
+            Record::Settled(id) => {
+                self.open.remove(&id);
+            }
+            Record::Halted(number) => {
+                self.halts = number;
+                self.open.values_mut().for_each(|open| open.stop = true);
+            }
+            Record::Resumed(number) => self.resumed = number,
+        }
+    }
+
+    /// The fewest records that make the state that is on the disk or on its way there, for who writes the disk
+    /// anew and shorter.
+    pub fn records(&self) -> Vec<Record> {
+        let mut all: Vec<Record> = self
+            .units
+            .keys()
+            .filter_map(|unit| self.unit_record(unit))
+            .collect();
+        let kept = self.open.iter().filter(|(_, open)| open.is_kept());
+        all.extend(
+            kept.clone()
+                .filter_map(|(id, open)| self.opened_record(*id, open)),
+        );
+        // A halt stops all that is before it, so the single stops come after.
+        if self.halts > 0 {
+            all.insert(0, Record::Halted(self.halts));
+            all.insert(1, Record::Resumed(self.resumed));
+        }
+        all.extend(
+            kept.filter(|(_, open)| open.stop)
+                .map(|(id, _)| Record::Stopped(*id)),
+        );
+        all
+    }
+
+    /// What there is to do, in this order. Empty when everything was given out.
+    pub fn take(&mut self) -> Vec<Out> {
+        core::mem::take(&mut self.out)
+    }
+
+    /// Whether the body is halted, and the number of the last halt.
+    pub fn halted(&self) -> Option<u64> {
+        (self.halts > self.resumed).then_some(self.halts)
+    }
+
+    /// Actions that may still do something.
+    pub fn open(&self) -> impl Iterator<Item = ActionId> {
+        self.open.keys().copied()
+    }
+
+    /// A time has come for something that was waited for. To be called at least every 50 ms.
+    pub fn tick(&mut self, now: Now) {
+        self.now = now;
+        self.tick_links();
+        self.tick_actions();
+        if !self.again.is_empty() && now.us >= self.again_at_us {
+            for (ticket, record) in core::mem::take(&mut self.again) {
+                // The action can be over by now, and another sending of it on the disk.
+                if let Record::Stopped(id) = &record
+                    && !self.open.get(id).is_some_and(|open| open.stop)
+                {
+                    self.tickets.remove(&ticket);
+                    continue;
+                }
+                self.out.push(Out::Write { ticket, record });
+            }
+        }
+    }
+
+    /// What was given to be written is on the disk.
+    pub fn written(&mut self, ticket: Ticket) {
+        match self.tickets.remove(&ticket) {
+            Some(Then::Send(id)) => self.action_written(id),
+            Some(Then::Settle(id)) => self.settle(id),
+            Some(Then::Resume(number)) => self.resume_now(number),
+            Some(Then::Unit(_) | Then::Halt | Then::Nothing) | None => {}
+        }
+    }
+
+    /// The disk did not take it. An action that waits for it is not started. What must not be lost is given out
+    /// again after a while, under the same ticket.
+    pub fn not_written(&mut self, ticket: Ticket, record: Record) {
+        match self.tickets.remove(&ticket) {
+            Some(Then::Send(id)) => {
+                self.not_started(id, Why::NoRoom, "the core could not write it down")
+            }
+            Some(Then::Resume(_)) | None => {}
+            // Without its record the core would not know its actions again.
+            Some(Then::Unit(unit)) => self.unit_not_written(&unit),
+            Some(then @ (Then::Settle(_) | Then::Halt | Then::Nothing)) => {
+                self.tickets.insert(ticket, then);
+                self.again.push((ticket, record));
+                self.again_at_us = self.now.us + WRITE_AGAIN_US;
+            }
+        }
+    }
+
+    fn write(&mut self, record: Record, then: Then) -> Ticket {
+        self.last_ticket += 1;
+        let ticket = self.last_ticket;
+        self.tickets.insert(ticket, then);
+        self.out.push(Out::Write { ticket, record });
+        ticket
+    }
+
+    fn random(&mut self) -> u64 {
+        loop {
+            let bits = (self.random)();
+            if bits != 0 {
+                return bits;
+            }
+        }
+    }
+}
+
+fn word(word: W) -> Word {
+    Word { word: Some(word) }
+}
+
+fn report_of(id: ActionId, retry: u32, what: report::What) -> W {
+    W::Report(Report {
+        key: Some(Key::from(id)),
+        retry,
+        what: Some(what),
+    })
+}
+
+fn ended(outcome: Outcome, why: Why, text: &str) -> report::What {
+    report::What::Ended(Ended {
+        outcome: outcome.into(),
+        why: why.into(),
+        text: text.into(),
+        ..Ended::default()
+    })
+}

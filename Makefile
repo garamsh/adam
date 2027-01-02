@@ -153,7 +153,7 @@ define count_rust
 endef
 
 # The crates that a chip without an operating system runs too, so they build without std.
-ON_A_CHIP = adam-link
+ON_A_CHIP = adam-link adam-core-decide
 lint-rust:
 	$(count_rust)
 	@if grep -rIi mica core sdk/rust; then echo "$@: the core knows no provider of computers" >&2; exit 1; fi
