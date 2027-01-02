@@ -148,6 +148,10 @@ fn main() {
             lists_no_plugin_that_never_ran,
         ),
         (
+            "no_command_replaces_the_program_of_the_command_line",
+            no_command_replaces_the_program_of_the_command_line,
+        ),
+        (
             "a_box_s_way_out_is_its_body_s_sluice_and_has_no_secret",
             a_box_s_way_out_is_its_body_s_sluice_and_has_no_secret,
         ),
@@ -2113,5 +2117,79 @@ fn a_box_s_way_out_is_its_body_s_sluice_and_has_no_secret() {
         // With nothing that runs, the sluice ends with its launcher.
         body.runtime.block_on(run.service.close()).expect("closed");
         UnixStream::connect(control).expect_err("the sluice is there");
+    }
+}
+
+/// With `--parent-fd` the launcher holds that who started it is the command line, whose program no
+/// box may change. Here a copy of the shell starts it.
+fn no_command_replaces_the_program_of_the_command_line() {
+    use wire::launcher_to_core::Message;
+    for parent_is_the_command_line in [true, false] {
+        let body = Body::new();
+        let folder = body.path("bodies/b");
+        let held = body.path("line");
+        fs::create_dir(&held).expect("made");
+        let shell = held.join("sh");
+        fs::copy("/bin/sh", &shell).expect("copied");
+        let flag = if parent_is_the_command_line {
+            "--parent-fd 3"
+        } else {
+            ""
+        };
+        // The shell stays, as the launcher's parent. A job of it in the background has no input of
+        // its own, so the pipe is put aside first.
+        let mut line = std::process::Command::new(&shell)
+            .arg("-c")
+            .arg(format!(
+                r#"exec 3<&0; "$1" --dir "$2" {flag} & echo $!; wait"#
+            ))
+            .arg("sh")
+            .args([Path::new(env!("CARGO_BIN_EXE_adam-launcher")), &folder])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("started");
+        let mut said = String::new();
+        std::io::BufRead::read_line(
+            &mut std::io::BufReader::new(line.stdout.take().expect("piped")),
+            &mut said,
+        )
+        .expect("the launcher's process");
+        let socket = folder.join("launcher.sock");
+        let until = Instant::now() + PATIENCE;
+        while UnixStream::connect(&socket).is_err() {
+            assert!(Instant::now() < until, "it does not listen");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let core = connect(&socket);
+        let program = body.program("connection", "exec sleep 300");
+        let mut start = plugin("connection", "one", program);
+        start.command_box = Some(self::folder(&held, "/work", true));
+        let _sockets = start_over(&core, 2, start);
+        let (_, answered, _) = answer(&core);
+        match answered {
+            Message::PluginNotStarted(not) => {
+                assert!(parent_is_the_command_line, "{}", not.reason);
+                assert!(
+                    not.reason.contains("may not write in the folder"),
+                    "{}",
+                    not.reason
+                );
+            }
+            Message::PluginStarted(_) => {
+                assert!(!parent_is_the_command_line);
+                ask(
+                    &core,
+                    3,
+                    wire::core_to_launcher::Request::EndPlugin(end("connection", "one", 0)),
+                );
+                answer(&core);
+            }
+            other => panic!("{other:?}"),
+        }
+        let launcher = said.trim().parse().expect("a number");
+        let launcher = rustix::process::Pid::from_raw(launcher).expect("a process");
+        rustix::process::kill_process(launcher, rustix::process::Signal::TERM).expect("ended");
+        line.wait().expect("ended");
     }
 }
