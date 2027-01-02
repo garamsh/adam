@@ -2,7 +2,7 @@
 
 Governs devices, their kinds, the connections that join them and the numbers the core gives them.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. Built so far is the receiver's check, in `sdk/rust` and `sdk/go`.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. [The Link contract](link.md) replaces the one by which a device is registered here. Built so far is the receiver's check, in `sdk/rust` and `sdk/go`.
 
 ## Current decisions
 
@@ -20,7 +20,7 @@ A connection registers a **unit** (one computer, one phone, one arm) with all it
 - its limits, and any action it declares [lasting](core.md#lasting-actions) beyond what the kind says;
 - what it is seen on: a pointer names its monitor, so a click can name the picture it was decided from.
 
-All devices of a connection go to the brain of its [route](core.md#routes-and-checkers). Parts that several brains hold separately, such as those of a humanoid, are registered by a connection each.
+All devices of a connection go to the brain of its [route](core.md#routes-and-checkers). Parts that several brains hold separately are registered by a connection each.
 
 A unit that registers again replaces all its devices, and each gets a new number. So taking one sensor out of a unit cuts off the [outputs that flow](core.md#an-output-that-flows) to its other devices.
 
@@ -81,7 +81,7 @@ None of this is built. It says how it would attach, so that the contracts leave 
 
 - **A camera** is a device that a host [attaches](body-contract.md#attaching-a-device) beside the microphone, of a common kind of its own, `camera`. It has one stream of pictures and no action. The stream is of the class state, so a slow brain gets the newest picture. Over a network each picture is a compressed image inside the event, below the limit of 9 MiB. On one machine it is a [slot of shared memory](core.md#large-data), as for a `monitor`. It is not a `monitor`, since nothing is clicked in it and no pointer is seen on it.
 - **A picture that a person sends** needs nothing new. It is data beside the text of an input, with its media type, and comes with the words that belong to it.
-- **A sense that a brain cannot take can be turned into text by an optional part.** It is a plugin that the spec puts on a route, as it puts a checker there, but for what flows in: it reads the stream of the device, and the brain gets a device of the kind `text` in its place. The kind has no stream yet, only the action `say`, and gets one in a later minor. What it writes is trusted no more than what it read. A brain that can use the device itself gets it directly, and the part is left out of the spec. This needs a role of its own in the Plugin contract. A later release can add one, because [each side says first what it understands](compatibility.md#how-the-contracts-change).
+- **A sense that a brain cannot take can be turned into text by an optional part.** It is a plugin that the spec puts on a route, as it puts a checker there, but for what flows in: it reads the stream of the device, and the brain gets a device of the kind `text` in its place. The kind has no stream yet, only the action `say`, and gets one in a later minor. What it writes is trusted no more than what it read. A brain that can use the device itself gets it directly, and the part is left out of the spec. With [the Link contract](link.md#what-a-part-says-of-itself) it is a part that uses the one device and gives the other.
 
 #### Safe to repeat
 
@@ -107,7 +107,7 @@ Its connection, or the thing itself, enforces them:
 - what it does then, one text for the whole device in the words of its kind: hold, zero, or a named safe state. A kind whose values differ in this says so in the values of the device;
 - whether it must be re-armed afterwards.
 
-A brain that hangs is caught by this, not only one that dies. A machine that must be safe without its program needs that in its hardware.
+A brain that hangs is caught by this, not only one that dies. What stops a machine whose program died is said in [moving.md](moving.md#when-the-program-dies).
 
 ## Rationale
 
@@ -119,4 +119,4 @@ A brain that hangs is caught by this, not only one that dies. A machine that mus
 
 ## Open questions
 
-- A rate above what two process hops allow stays in the thing itself. Where that line lies has not been measured.
+None. [moving.md](moving.md#who-does-what) says which rates stay in the thing itself.
