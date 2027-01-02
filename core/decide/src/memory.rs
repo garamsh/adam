@@ -97,7 +97,8 @@ pub enum InputWhat {
 }
 
 impl InputWhat {
-    fn digest(&self) -> [u8; 32] {
+    /// SHA-256 of the form and the bytes, as it stands in [`InputKey`].
+    pub fn digest(&self) -> [u8; 32] {
         let (form, bytes): (u8, &[u8]) = match self {
             Self::Said(bytes) => (1, bytes),
             Self::Cancel => (2, &[]),
