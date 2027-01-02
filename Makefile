@@ -205,6 +205,12 @@ test-rust: fetch-sluice
 	$(count_rust)
 	ADAM_SLUICE="$(CURDIR)/target/sluice/sluice" cargo test $(RUST_TESTS) --locked
 
+# A conversation through the core, the launcher and real parts, with a fake model, and the rows of
+# docs/architecture/failure.md that kill one of them or fill the disk. It needs ADAM_BOT_CA, docker and bubblewrap.
+test-first: fetch-sluice
+	cargo build --locked -p adam-launcher -p adam-brain-llm -p adam-sandbox -p adam-host
+	ADAM_SLUICE="$(CURDIR)/target/sluice/sluice" cargo test --locked -p adam-core-linux --test first --test rows -- --ignored
+
 # The launcher stopped at each of its writes, which only a build with the stop points can be.
 test-rust-stops:
 	cargo test -p adam-launcher --features stop-points --test kill --locked

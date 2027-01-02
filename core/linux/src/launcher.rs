@@ -226,7 +226,10 @@ impl Launcher {
                             let asked = heard.parts().asked.remove(&told.id);
                             match asked {
                                 Some(asked) => answer(&heard, &gone, asked, told.message, file),
-                                None => heard.hear(told),
+                                None => {
+                                    note(&gone, told.message.as_ref());
+                                    heard.hear(told);
+                                }
                             }
                         }
                         Err(why) => break why,
@@ -267,6 +270,24 @@ impl Starter for Launcher {
     type Running = Running;
 
     fn start(&mut self, part: &Part) -> io::Result<Running> {
+        let started = self.start_one(part);
+        if let Err(why) = &started {
+            let why = why.to_string();
+            self.remote.part_ran(&part.name, |ran| ran.reason = why);
+        }
+        started
+    }
+
+    fn runs(&self, running: &Running) -> bool {
+        let parts = self.shared.parts();
+        let of_it = parts.alive.get(&running.instance);
+        let late = |since: Instant| since.elapsed() >= SESSION_WITHIN;
+        of_it.is_some_and(|one| !one.lost && !one.without.is_some_and(late))
+    }
+}
+
+impl Launcher {
+    fn start_one(&mut self, part: &Part) -> io::Result<Running> {
         let program = part.program.clone();
         let program = program.ok_or_else(|| io::Error::other("it has no program to run"))?;
         // Two of a part would act twice.
@@ -299,13 +320,6 @@ impl Starter for Launcher {
         };
         self.shared.send(Request::StartPlugin(start), Some(&ends))?;
         Ok(running)
-    }
-
-    fn runs(&self, running: &Running) -> bool {
-        let parts = self.shared.parts();
-        let of_it = parts.alive.get(&running.instance);
-        let late = |since: Instant| since.elapsed() >= SESSION_WITHIN;
-        of_it.is_some_and(|one| !one.lost && !one.without.is_some_and(late))
     }
 }
 
@@ -416,6 +430,19 @@ impl Shared {
             return Err(io::Error::other("the one before it has not ended"));
         }
         Ok(())
+    }
+}
+
+/// Keeps what the launcher says of how a part ran, for the status.
+fn note(remote: &Remote, told: Option<&Told>) {
+    match told {
+        Some(Told::PluginEnded(ended)) => {
+            remote.part_ran(&ended.plugin, |ran| ran.end = ended.end);
+        }
+        Some(Told::PluginNotStarted(not)) => {
+            remote.part_ran(&not.plugin, |ran| ran.reason.clone_from(&not.reason));
+        }
+        _ => {}
     }
 }
 

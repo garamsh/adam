@@ -10,10 +10,12 @@ use adam_contract::body::v1beta1::{
     AttachHaltsRequest, AttachHaltsResponse, AttachRequest, AttachResponse, CancelRequest,
     CancelResponse, ConfigureRequest, ConfigureResponse, Expired, ForgetRequest, ForgetResponse,
     GetInfoRequest, GetInfoResponse, GetStatusRequest, GetStatusResponse, HaltRequest,
-    HaltResponse, HaltState, ReadEventsRequest, ReadEventsResponse, ResumeRequest, ResumeResponse,
-    SayRequest, SayResponse, Status as BodyStatus, read_events_response::Message,
+    HaltResponse, HaltState, PluginState, ReadEventsRequest, ReadEventsResponse, ResumeRequest,
+    ResumeResponse, SayRequest, SayResponse, Spec, Status as BodyStatus, UnitState,
+    read_events_response::Message,
 };
-use adam_core_decide::{Kind, NotTaken};
+use adam_contract::core::v1beta1::{Device, DeviceLimits, KindVersion};
+use adam_core_decide::{Kind, NotTaken, Shown};
 use prost::Message as _;
 use tokio::sync::{Semaphore, SemaphorePermit, mpsc, oneshot};
 use tokio_stream::Stream;
@@ -124,8 +126,82 @@ async fn state(remote: &Remote) -> Result<(HaltState, bool), Status> {
     is_answered.await.map_err(|_| ended())
 }
 
+/// The units that are registered, as the deciding part has them.
+async fn units(remote: &Remote) -> Result<Vec<UnitState>, Status> {
+    let (answer, is_answered) = oneshot::channel();
+    remote.call(false, move |core| {
+        let units = core.units().map(|(unit, devices)| {
+            let devices = devices.into_iter().map(|shown| shown_device(unit, shown));
+            UnitState {
+                unit: unit.to_owned(),
+                registered: true,
+                devices: devices.collect(),
+                reason: String::new(),
+            }
+        });
+        // Who asked may have gone.
+        let _ = answer.send(units.collect());
+    });
+    is_answered.await.map_err(|_| ended())
+}
+
+fn shown_device(unit: &str, shown: Shown<'_>) -> Device {
+    let limits = DeviceLimits {
+        watchdog_ms: shown.limits.watchdog_ms.into(),
+        must_rearm: shown.limits.must_rearm,
+        max_open_actions: shown.limits.max_open,
+        max_ahead: shown.limits.max_ahead.into(),
+        ..DeviceLimits::default()
+    };
+    Device {
+        number: shown.number.into(),
+        name: format!("{unit}.{}", shown.name),
+        unit: unit.to_owned(),
+        kind: Some(KindVersion {
+            name: shown.kind.name.clone(),
+            minor: shown.kind.minor,
+            digest: shown
+                .digest
+                .map(|it| it.to_vec().into())
+                .unwrap_or_default(),
+        }),
+        values: shown.values.to_vec().into(),
+        limits: Some(limits),
+        more_lasting: shown
+            .more_lasting
+            .iter()
+            .map(|&one| one.to_owned())
+            .collect(),
+        epoch: shown.epoch.into(),
+        reachable: shown.reachable,
+        ..Device::default()
+    }
+}
+
+/// Each plugin of the spec in force, and how it has run.
+fn plugins(remote: &Remote) -> Vec<PluginState> {
+    let configured = remote.configured();
+    let in_force = configured.borrow();
+    let spec = in_force
+        .as_ref()
+        .and_then(|it| Spec::decode(&*it.spec).ok());
+    let named = spec.map(|spec| spec.plugins).unwrap_or_default();
+    let states = named.into_iter().map(|plugin| {
+        let ran = remote.ran(&plugin.name);
+        PluginState {
+            plugin: plugin.name,
+            running: ran.is_running,
+            end: ran.end,
+            starts: ran.starts,
+            reason: ran.reason,
+        }
+    });
+    states.collect()
+}
+
 async fn status(remote: &Remote, run_id: &str) -> Result<BodyStatus, Status> {
     let (halt, idle) = state(remote).await?;
+    let units = units(remote).await?;
     Ok(BodyStatus {
         run_id: run_id.to_owned(),
         revision: remote
@@ -136,6 +212,8 @@ async fn status(remote: &Remote, run_id: &str) -> Result<BodyStatus, Status> {
         halt: Some(halt),
         idle,
         last_event: *remote.last_event().borrow(),
+        plugins: plugins(remote),
+        units,
         launcher_answers: remote.launcher_answers(),
         ..BodyStatus::default()
     })

@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use adam_contract::body::v1beta1::Spec;
+use adam_contract::core::v1beta1::ProcessEnd;
 use adam_core_decide::{
     ActionId, Core, Event, InputWhat, Kind, LinkId, Lost, NotTaken, Now, Out, Part, Record,
     Settings, Taken, Ticket,
@@ -118,6 +119,21 @@ pub struct Remote {
     last_event: watch::Receiver<u64>,
     /// When the launcher was last heard. None: there is none, or it is gone.
     launcher: Arc<Mutex<Option<Instant>>>,
+    /// How each part has run, by its name.
+    parts: Arc<Mutex<BTreeMap<String, Ran>>>,
+}
+
+/// How a part has run since the core started.
+#[derive(Clone, Debug, Default)]
+pub struct Ran {
+    /// It has a session.
+    pub is_running: bool,
+    /// How often a way to it was made.
+    pub starts: u32,
+    /// How its last process ended, where one did and none was started since.
+    pub end: Option<ProcessEnd>,
+    /// Why it was ended or could not start last, in one sentence of the core or the launcher.
+    pub reason: String,
 }
 
 /// A launcher from which nothing came for this long does not answer.
@@ -135,6 +151,19 @@ impl Remote {
     pub fn launcher_answers(&self) -> bool {
         let heard = self.launcher.lock().unwrap_or_else(PoisonError::into_inner);
         heard.is_some_and(|at| at.elapsed() < LAUNCHER_ANSWERS_WITHIN)
+    }
+
+    /// Changes what is known of how the part of this name has run.
+    pub(crate) fn part_ran(&self, part: &str, change: impl FnOnce(&mut Ran)) {
+        let mut parts = self.parts.lock().unwrap_or_else(PoisonError::into_inner);
+        change(parts.entry(part.to_owned()).or_default());
+    }
+
+    /// How the part of this name has run.
+    #[must_use]
+    pub fn ran(&self, part: &str) -> Ran {
+        let parts = self.parts.lock().unwrap_or_else(PoisonError::into_inner);
+        parts.get(part).cloned().unwrap_or_default()
     }
 
     fn open(&self, part: Part) -> (LinkId, Arc<Outbox>) {
@@ -336,6 +365,7 @@ impl Run {
             configured: is_configured,
             last_event: is_last_event,
             launcher: Arc::default(),
+            parts: Arc::default(),
         };
         Ok(Self {
             core,
@@ -437,6 +467,11 @@ impl Run {
                 if self.is_dropped(&part.name) {
                     self.close(link);
                 } else {
+                    self.remote.part_ran(&part.name, |ran| {
+                        ran.starts += 1;
+                        ran.end = None;
+                        ran.reason.clear();
+                    });
                     self.names.insert(link, part.name.clone());
                     self.core.opened(link, part);
                 }
@@ -579,6 +614,9 @@ impl Run {
     fn close(&mut self, link: LinkId) {
         if let Some(out) = self.out.remove(&link) {
             out.close();
+            if let Some(name) = self.names.get(&link) {
+                self.remote.part_ran(name, |ran| ran.is_running = false);
+            }
             self.core.closed(link);
             self.closed.push(link);
         }
@@ -595,6 +633,9 @@ impl Run {
             if self.sessions.get(&link).copied().unwrap_or(0) != session {
                 self.sessions.insert(link, session);
                 let up = session != 0;
+                if let Some(name) = self.names.get(&link) {
+                    self.remote.part_ran(name, |ran| ran.is_running = up);
+                }
                 seen(Seen::Session { link, up });
             }
         }
@@ -701,6 +742,13 @@ impl Run {
                 Out::Lost { link, why } => {
                     if let Some(name) = self.names.get(&link) {
                         log(&format!("{name} is detached: {}", reason(&why)));
+                        self.remote.part_ran(name, |ran| {
+                            ran.is_running = false;
+                            // A way that the core closes says nothing of why it did.
+                            if why != Lost::Closed {
+                                ran.reason = reason(&why).to_string();
+                            }
+                        });
                     }
                     if why == Lost::Closed {
                         self.names.remove(&link);

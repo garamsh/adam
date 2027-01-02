@@ -33,6 +33,7 @@ use alloc::vec::Vec;
 use adam_link::word::Word as W;
 use adam_link::{Act, Ended, Key, NotStarted, Outcome, Reach, Report, Why, Word, report};
 
+pub use devices::Shown;
 pub use ends::End;
 pub use erase::Erasure;
 pub use joins::Joined;
