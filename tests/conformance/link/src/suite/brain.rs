@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use adam_link::report::What;
 use adam_link::word::Word as W;
 use adam_link::{
-    Act, Ask, Ended, Erase, Key, Outcome as Outcome_, Piece, Reached, Register, Stop, StopOne,
-    Stopped,
+    Act, Ask, Ended, Erase, Event, Key, Outcome as Outcome_, Piece, Reached, Register, Settle,
+    Stop, StopAll, StopOne, StopRelease, Stopped,
 };
 
 use crate::check::{Failure, Outcome, ensure};
@@ -41,6 +41,10 @@ pub struct Brain {
     pub reached: BTreeMap<u64, u64>,
     /// Whether it says that it has taken what an action gave.
     pub takes: bool,
+    /// The events that a device said, each whole, by device and stream.
+    pub events: Vec<((u32, u32), Vec<u8>)>,
+    /// The events that go on in a next word.
+    saying: BTreeMap<(u32, u32), Vec<u8>>,
     /// The answers to halts and releases.
     pub stopped: Vec<Stopped>,
     /// The origins whose erasure was answered.
@@ -71,6 +75,8 @@ impl Brain {
             pieces: BTreeMap::new(),
             reached: BTreeMap::new(),
             takes: true,
+            events: Vec::new(),
+            saying: BTreeMap::new(),
             stopped: Vec::new(),
             erased: Vec::new(),
         };
@@ -186,6 +192,99 @@ impl Brain {
         self.core.say(W::Erase(Erase { unit, origin }))
     }
 
+    /// Halts the part, and returns the numbers of the actions that its answer names as not over.
+    pub fn halt(&mut self) -> Result<Vec<u64>, Failure> {
+        self.epoch += 1;
+        let text = "a person said so".to_owned();
+        self.urgent(adam_link::stop::What::Halt(StopAll { text }))?;
+        self.stop_answer()
+    }
+
+    /// Releases the devices, and hears the answer.
+    pub fn release(&mut self, devices: Vec<u32>) -> Result<Vec<u64>, Failure> {
+        self.epoch += 1;
+        self.urgent(adam_link::stop::What::Release(StopRelease {
+            devices,
+            handed_over: false,
+        }))?;
+        self.stop_answer()
+    }
+
+    fn stop_answer(&mut self) -> Result<Vec<u64>, Failure> {
+        let epoch = self.epoch;
+        self.until("Stopped", |brain| {
+            let answer = brain.stopped.iter().find(|one| one.epoch == epoch)?;
+            Some(answer.unsure.iter().map(|key| key.number).collect())
+        })
+    }
+
+    /// Sends the action, which would leave a trace if it were started, in each way in which it may
+    /// not be, as the actions 1 to 6, and hears each refused.
+    pub fn refuses(&mut self, (device, action): (u32, u32), arguments: Vec<u8>) -> Outcome {
+        let before_halt = self.epoch;
+        self.halt()?;
+        let before_release = self.epoch;
+        self.release(vec![device])?;
+        let wrong: [&dyn Fn(&mut Act); 6] = [
+            &|act| act.device += 100,
+            &|act| act.r#type += 100,
+            // A field of a number that no action has.
+            &|act| act.arguments.extend([0xf8, 0x06, 0x01]),
+            &|act| act.start_before_us = 1,
+            &|act| act.epoch = before_halt,
+            &|act| act.epoch = before_release,
+        ];
+        for (number, change) in (1..).zip(wrong) {
+            let mut act = Act {
+                device,
+                r#type: action,
+                key: Some(key(number)),
+                arguments: arguments.clone(),
+                epoch: self.epoch,
+                ..Act::default()
+            };
+            change(&mut act);
+            self.say_act(act)?;
+        }
+        for number in 1..=6 {
+            self.until(&format!("refusal of action {number}"), |brain| {
+                brain.refused(number).then_some(())
+            })?;
+        }
+        self.listen(Duration::from_millis(500))
+    }
+
+    /// Has it let go of an action and a conversation that it never knew, and hears the answer.
+    pub fn erases_unknown(&mut self) -> Outcome {
+        let origin = ORIGIN + 7;
+        self.core.say(W::Settle(Settle {
+            keys: vec![key(900)],
+        }))?;
+        self.erase(origin)?;
+        self.until("Erased", |brain| {
+            brain.erased.contains(&origin).then_some(())
+        })
+    }
+
+    /// Closes the way, and holds when the part ends by itself.
+    pub fn leaves(self) -> Outcome {
+        ensure(
+            self.core.leave(Duration::from_secs(10)),
+            "it goes on without a core",
+        )
+    }
+
+    fn event(&mut self, event: Event) {
+        let of = (event.device, event.stream);
+        let mut data = self.saying.remove(&of).unwrap_or_default();
+        data.extend(event.data);
+        if event.more {
+            self.saying.insert(of, data);
+        } else {
+            self.events.push((of, data));
+        }
+    }
+
     /// Takes one word, if one comes before this moment.
     fn hear(&mut self, until: Instant) -> Result<bool, Failure> {
         let Some(heard) = self.core.next(until)? else {
@@ -218,6 +317,7 @@ impl Brain {
                     *taken = (*taken).max(reached.position);
                 }
             }
+            Some(W::Event(event)) => self.event(event),
             Some(W::Stopped(stopped)) => self.stopped.push(stopped),
             Some(W::Erased(erased)) => self.erased.push(erased.origin),
             _ => {}

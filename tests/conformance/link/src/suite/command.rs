@@ -10,7 +10,7 @@ use adam_kinds::command::{
 };
 use adam_link::report::What;
 use adam_link::stop::What as Stops;
-use adam_link::{Act, Ended, Key, Outcome as Ends, Settle, StopAll, StopRelease, Why};
+use adam_link::{Act, Ended, Key, Outcome as Ends, Settle, StopRelease, Why};
 use prost::Message as _;
 
 use super::brain::{Brain, ORIGIN, key};
@@ -364,25 +364,12 @@ fn stop_one(part: &Part, folder: &Path) -> Outcome {
 }
 
 /// Halts, and gives the keys that the answer does not vouch for.
-fn halted(brain: &mut Brain) -> Result<Vec<u64>, Failure> {
-    brain.epoch += 1;
-    let text = "a person said so".to_owned();
-    brain.urgent(Stops::Halt(StopAll { text }))?;
-    let epoch = brain.epoch;
-    brain.until("Stopped", |brain| {
-        let answer = brain
-            .stopped
-            .iter()
-            .find(|stopped| stopped.epoch == epoch)?;
-        Some(answer.unsure.iter().map(|key| key.number).collect())
-    })
-}
 
 fn halt(part: &Part, folder: &Path) -> Outcome {
     let (mut brain, device) = meet(part, folder)?;
     sleeper(&mut brain, device, 1)?;
     sleeper(&mut brain, device, 2)?;
-    halted(&mut brain)?;
+    brain.halt()?;
     for number in [1, 2] {
         stopped_by(&brain.end(number)?, Why::Halt)?;
     }
@@ -399,7 +386,7 @@ fn halt_unsure(part: &Part, folder: &Path) -> Outcome {
         "trap '' TERM; echo ready; sleep 60",
     )?;
     brain.gives(1, "ready")?;
-    let unsure = halted(&mut brain)?;
+    let unsure = brain.halt()?;
     ensure(unsure == [1], format!("unsure of {unsure:?}"))
 }
 
@@ -408,7 +395,7 @@ fn halt_after_loss(part: &Part, folder: &Path) -> Outcome {
     sleeper(&mut brain, device, 1)?;
     brain.lose()?;
     brain.ask(1, device, 0)?;
-    halted(&mut brain)?;
+    brain.halt()?;
     stopped_by(&brain.end(1)?, Why::Halt)
 }
 
@@ -537,66 +524,21 @@ fn stop_while_away(part: &Part, folder: &Path) -> Outcome {
     stopped_by(&brain.end(1)?, Why::Stopped)
 }
 
-/// A start of a command that leaves a mark when it runs, as an action that a change makes wrong.
-fn marking(brain: &Brain, device: u32, number: u64, change: impl FnOnce(&mut Act)) -> Act {
+/// A start of a command that leaves a mark when it runs.
+fn refused(part: &Part, folder: &Path) -> Outcome {
+    let (mut brain, device) = meet(part, folder)?;
     let start = Start {
         script: "echo ran >> marks".to_owned(),
         ..Start::default()
     };
-    let mut act = Act {
-        device,
-        r#type: action::START,
-        key: Some(key(number)),
-        arguments: start.encode_to_vec(),
-        epoch: brain.epoch,
-        ..Act::default()
-    };
-    change(&mut act);
-    act
-}
-
-fn refused(part: &Part, folder: &Path) -> Outcome {
-    let (mut brain, device) = meet(part, folder)?;
-    halted(&mut brain)?;
-    let old = brain.epoch - 1;
-    let wrong: [fn(&mut Act); 4] = [
-        |act| act.device += 100,
-        |act| act.r#type += 100,
-        // A field of a number that the action does not have.
-        |act| act.arguments.extend([0xf8, 0x06, 0x01]),
-        |act| act.start_before_us = 1,
-    ];
-    for (number, change) in (1..).zip(wrong) {
-        let act = marking(&brain, device, number, change);
-        brain.say_act(act)?;
-    }
-    let act = marking(&brain, device, 5, |act| act.epoch = old);
-    brain.say_act(act)?;
-    for number in 1..=5 {
-        brain.until(&format!("refusal of action {number}"), |brain| {
-            brain.refused(number).then_some(())
-        })?;
-    }
-    brain.listen(Duration::from_millis(500))?;
+    brain.refuses((device, action::START), start.encode_to_vec())?;
     ensure(marks(&brain) == 0, format!("{} of them ran", marks(&brain)))
 }
 
 fn erase_unknown(part: &Part, folder: &Path) -> Outcome {
-    let (mut brain, _) = meet(part, folder)?;
-    brain.erase(ORIGIN + 7)?;
-    brain.core.say(adam_link::word::Word::Settle(Settle {
-        keys: vec![key(900)],
-    }))?;
-    brain.until("Erased", |brain| {
-        brain.erased.contains(&(ORIGIN + 7)).then_some(())
-    })
+    meet(part, folder)?.0.erases_unknown()
 }
 
 fn core_goes(part: &Part, folder: &Path) -> Outcome {
-    let (brain, _) = meet(part, folder)?;
-    let Brain { core, .. } = brain;
-    ensure(
-        core.leave(Duration::from_secs(10)),
-        "it goes on without a core",
-    )
+    meet(part, folder)?.0.leaves()
 }

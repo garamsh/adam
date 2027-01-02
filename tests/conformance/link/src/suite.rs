@@ -14,6 +14,7 @@ pub mod command;
 pub mod core;
 pub mod device;
 pub mod files;
+pub mod tools;
 pub mod user;
 
 fn hello_comes_first(subject: &Subject, folder: &Path) -> Outcome {

@@ -95,6 +95,7 @@ dependencies = [
  "prost-types",
  "protox",
  "rustix",
+ "serde_json",
  "sha2",
  "tempfile",
 ]
@@ -386,6 +387,7 @@ dependencies = [
 name = "adam-tools"
 version = "0.0.0"
 dependencies = [
+ "adam-conformance-link",
  "adam-contract",
  "adam-core-decide",
  "adam-core-linux",

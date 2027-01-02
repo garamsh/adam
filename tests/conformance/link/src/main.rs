@@ -14,7 +14,7 @@ use adam_conformance_link::{inherited, suite};
 
 const USAGE: &str = "usage:
   adam-conformance-link suite device|user|core [--only <words>] -- <program> [argument..]
-  adam-conformance-link suite command [--only <words>] [--setting <name>=<value>].. -- <program> [argument..]
+  adam-conformance-link suite command|files|tools [--only <words>] [--setting <name>=<value>].. -- <program> [argument..]
   adam-conformance-link fake device|user|core [--broken <how>] --dir <folder>";
 
 fn main() -> ExitCode {
@@ -23,6 +23,7 @@ fn main() -> ExitCode {
     match words.as_slice() {
         ["suite", "command", rest @ ..] => kind(&suite::command::CHECKS, rest),
         ["suite", "files", rest @ ..] => kind(&suite::files::CHECKS, rest),
+        ["suite", "tools", rest @ ..] => kind(&suite::tools::CHECKS, rest),
         ["suite", side, rest @ ..] => {
             let checks: &[Check] = match *side {
                 "device" => &suite::device::CHECKS,

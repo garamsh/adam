@@ -9,6 +9,7 @@ pub mod launcher;
 pub mod part;
 pub mod parts;
 pub mod play;
+pub mod server;
 pub mod subject;
 pub mod suite;
 pub mod way;
