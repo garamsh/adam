@@ -48,6 +48,7 @@ enum Wrong {
     KeepsWhatItForgot,
     TellsTheNextConversation,
     TakesTheFilesToo,
+    AsksOtherwiseAfterAKill,
 }
 
 /// The programs of the body, each one process here.
@@ -745,7 +746,11 @@ impl Subject for Fake {
     }
 
     fn requests(&mut self) -> Vec<String> {
-        self.requests.clone()
+        let mut requests = self.requests.clone();
+        if self.wrong == Wrong::AsksOtherwiseAfterAKill && self.kills > 0 {
+            requests.push("more".to_owned());
+        }
+        requests
     }
 
     fn exchanges(&mut self) -> Vec<(Call, Option<model::Outcome>)> {
@@ -888,6 +893,12 @@ on_many_bodies!(
     no_action_twice,
     RunsTwiceAfterAKill,
     "is there"
+);
+on_many_bodies!(
+    a_model_asked_otherwise_after_a_kill_is_found,
+    no_action_twice,
+    AsksOtherwiseAfterAKill,
+    "the model was asked otherwise"
 );
 on_many_bodies!(
     an_uncertain_end_kept_from_the_brain_is_found,
