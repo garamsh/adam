@@ -22,6 +22,7 @@ Built are the messages, in `contract/proto/adam/link/` and `contract/proto/adam/
 - A part that does both has one link. Who sends a word says for which side it is meant. When the link ends, what it gave is away and what it held is released.
 - **The spec joins uses to parts.** Where one part alone uses something, it gets all there is and the spec says nothing. Where several do, each names under `uses` the part behind its own word for a thing, and the core calls the unit by that word towards it. Nothing in the spec changes, joins or filters a value: that is a part's work.
 - What does not fit ends with a `Bye` at the start that names both kinds. So does a circle of parts that act on each other. A circle in which they only read each other is allowed.
+- **A part that the Linux core starts says `Hello` within 10 s**, of being started and of the end of a session, or it is ended and started again. One that takes long to get ready says `Hello` first and registers its devices after.
 
 ### Words
 
