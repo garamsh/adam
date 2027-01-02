@@ -709,6 +709,16 @@ impl<N: Names> Mind<N> {
         });
     }
 
+    /// Writes a record after which nothing is sent under `key` again: the core need not keep
+    /// its end.
+    fn give_up_key(&mut self, record: Record, key: String) {
+        self.queue.push_back(Pending {
+            record,
+            held: Vec::new(),
+            settled: vec![key],
+        });
+    }
+
     /// Lets the command go on that the call under way waits for.
     fn leave(&mut self) {
         if self.deadline.take().is_none() {
@@ -838,9 +848,11 @@ impl<N: Names> Mind<N> {
                 // The text is written down anew, for a device that is there.
                 Refused::NoDevice => {
                     self.retry_at = after;
-                    self.write(Record::Moved);
+                    self.give_up_key(Record::Moved, intent.key);
                 }
-                Refused::ForGood => self.write(Record::Unsaid { why: text.clone() }),
+                Refused::ForGood => {
+                    self.give_up_key(Record::Unsaid { why: text.clone() }, intent.key);
+                }
             }
             return;
         }

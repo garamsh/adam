@@ -637,3 +637,43 @@ fn a_command_that_was_to_be_stopped_is_cancelled_by_a_stop_too() {
     d.free();
     assert!(d.cancels().contains(&key));
 }
+
+/// The core keeps the end `gone` of a key, and says it again to each sending under that key.
+#[test]
+fn a_text_whose_key_ended_gone_holds_up_no_later_input() {
+    let mut d = Driver::new();
+    d.words(1, "go");
+    d.answers("the answer", &[]);
+    let first = d.sent().last().unwrap().0.clone();
+    d.words(2, "hello?");
+    let mut told = 0;
+    for _ in 0..100 {
+        let sent = d.sent();
+        if sent.len() == told {
+            break;
+        }
+        told = sent.len();
+        let key = sent.last().unwrap().0.clone();
+        if key == first {
+            refused(&mut d, &key, Refused::NoDevice, "gone");
+        } else {
+            d.end(&key, Outcome::Done);
+        }
+        d.now += 2_000;
+        d.ev(Event::Timer);
+    }
+    assert_eq!(d.asks().len(), 2);
+}
+#[test]
+fn an_answer_given_up_settles_its_key() {
+    let mut d = Driver::new();
+    d.words(1, "go");
+    d.answers("the answer", &[]);
+    let key = d.sent().last().unwrap().0.clone();
+    refused(&mut d, &key, Refused::ForGood, "invalid");
+    let settled = d
+        .log
+        .iter()
+        .any(|e| matches!(e, Effect::Write { settled, .. } if settled.contains(&key)));
+    assert!(settled, "the core keeps the end for ever");
+}

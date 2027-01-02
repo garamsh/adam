@@ -156,7 +156,7 @@ pub enum Record {
     },
     /// The text that was due is said, or will never be.
     Said,
-    /// The text that is due found no such device.
+    /// The text that is due found no such device: it goes out under a new key.
     Moved,
     /// The text that was due is refused for good.
     Unsaid {
@@ -467,6 +467,9 @@ impl State {
                 // After a stop only its report is still due.
                 if let Some(next) = self.say.as_mut().and_then(|due| due.then.take()) {
                     self.say = Some(*next);
+                } else if let Some(due) = &mut self.say {
+                    // The core keeps the end of the old key and would say it again.
+                    due.record = number;
                 }
             }
             Record::Unsaid { why } => {
