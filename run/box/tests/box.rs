@@ -81,6 +81,7 @@ tests! {
     a_supervisor_that_comes_late_starts_nothing,
     has_no_network_and_no_socket_of_the_machine,
     gateway,
+    the_gateway_takes_more_connections_than_the_soft_limit_holds,
     its_program_writes_only_where_it_may,
     its_program_has_the_rights_of_nobody_else,
     every_process_has_core_dumps_off,
@@ -584,6 +585,38 @@ fn gateway() {
     spec.mounts = vec![open("/run/gateway", &mounted, false)];
     assert_eq!(start(spec).succeeded(), "back");
     assert_eq!(&reached.join().expect("the gateway"), b"hello");
+}
+
+/// More connections than the soft limit that a supervisor starts with lets it pass on, each of which
+/// takes two of its files.
+fn the_gateway_takes_more_connections_than_the_soft_limit_holds() {
+    let at = temporary();
+    let listener = UnixListener::bind(at.path().join("s")).expect("listen");
+    std::thread::spawn(move || {
+        for connection in listener.incoming() {
+            let mut connection = connection.expect("accept");
+            std::thread::spawn(move || {
+                let mut byte = [0];
+                while connection.read_exact(&mut byte).is_ok() {
+                    connection.write_all(&byte).expect("write");
+                }
+            });
+        }
+    });
+    let before = getrlimit(Resource::Nofile);
+    let mut usual = before;
+    usual.current = Some(1024);
+    setrlimit(Resource::Nofile, usual).expect("the usual limit");
+    let mounted = folder(at.path());
+    let mut spec = command(probing(&["connections", "700"]));
+    spec.gateway = Some("/run/gateway/s".to_owned());
+    spec.mounts = vec![open("/run/gateway", &mounted, false)];
+    let printed = start(spec).succeeded();
+    setrlimit(Resource::Nofile, before).expect("the limit as it was");
+    assert_eq!(
+        printed,
+        "Max open files 1024\nall 700, and one after them\n"
+    );
 }
 
 fn its_program_writes_only_where_it_may() {
