@@ -7,7 +7,7 @@ use std::io::{BufRead as _, BufReader};
 use std::process::{Command, Stdio};
 
 use adam_core_decide::{
-    ActionId, Core, Input, InputWhat, Memory, Now, Opened, Record, Settings, State,
+    ActionId, Core, Input, InputKey, InputWhat, Memory, Now, Opened, Record, Settings, State,
 };
 use adam_core_linux::store::{Found, Keep, Room, Store, StoreError};
 
@@ -248,12 +248,20 @@ fn only_the_oldest_events_are_let_go_of() {
     assert_eq!(ids, (after + 1..=41).collect::<Vec<_>>());
 }
 
+fn kept_key(key: &str, number: u64, what: &InputWhat) -> InputKey {
+    InputKey {
+        key: key.to_owned(),
+        number,
+        digest: what.digest(),
+    }
+}
+
 #[test]
 fn what_is_kept_of_a_part_is_read_as_it_was_written() {
     let folder = tempfile::tempdir().unwrap();
     let (mut store, _) = Store::open(folder.path(), room()).unwrap();
     let part = "llm".to_owned();
-    let memory = |keys: &[(&str, u64)], last_input, last_record| {
+    let memory = |keys: &[(&str, u64, &InputWhat)], last_input, last_record| {
         Record::Memory(Memory {
             part: "llm".to_owned(),
             origin: 7,
@@ -262,7 +270,7 @@ fn what_is_kept_of_a_part_is_read_as_it_was_written() {
             last_action: 0,
             keys: keys
                 .iter()
-                .map(|(key, at)| ((*key).to_owned(), *at))
+                .map(|(key, at, what)| kept_key(key, *at, what))
                 .collect(),
         })
     };
@@ -330,7 +338,7 @@ fn what_is_kept_of_a_part_is_read_as_it_was_written() {
                 last_input: 3,
                 last_record: 3,
                 last_action: 9,
-                keys: vec![("a".to_owned(), 1), ("c".to_owned(), 3)],
+                keys: vec![kept_key("a", 1, &said), kept_key("c", 3, &said)],
             }),
             state(2, true, &[]),
             state(3, false, &[]),
@@ -356,6 +364,14 @@ fn a_number_of_an_input_that_came_before_its_memory_is_not_given_again() {
             what: InputWhat::Said(b"words".to_vec().into()),
         }))
         .unwrap();
+    drop(store);
+    let (mut store, records) = Store::open(folder.path(), room()).unwrap();
+    assert!(
+        records
+            .iter()
+            .any(|record| matches!(record, Record::Input(input) if input.number == 1)),
+        "what was said is not there without the memory of its part: {records:?}"
+    );
     store
         .write(&Record::Memory(Memory {
             part: "llm".to_owned(),

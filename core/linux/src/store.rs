@@ -71,8 +71,14 @@ CREATE TABLE memory (
     -- The highest number of an action that it has sent: none is started again under it or a lower one.
     last_action INTEGER NOT NULL
 );
--- The keys of the last inputs of a part.
-CREATE TABLE key (part TEXT NOT NULL, number INTEGER NOT NULL, key TEXT NOT NULL, PRIMARY KEY (part, number));
+-- The keys of the last inputs of a part, each with the digest of what was said under it.
+CREATE TABLE key (
+    part TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    key TEXT NOT NULL,
+    digest BLOB NOT NULL,
+    PRIMARY KEY (part, number)
+);
 -- What a part has not taken in. `what`: 0 said, with its bytes in `data`, 1 cancel, 2 halted.
 CREATE TABLE input (
     part TEXT NOT NULL,

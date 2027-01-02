@@ -1,6 +1,6 @@
 //! What is kept of the parts that remember: their memory, what they have not taken in, and their state.
 
-use adam_core_decide::{ActionId, Input, InputWhat, Memory, Record, State};
+use adam_core_decide::{ActionId, Input, InputKey, InputWhat, Memory, Record, State};
 use rusqlite::{OptionalExtension as _, Transaction};
 
 use super::StoreError;
@@ -25,8 +25,8 @@ pub(super) fn memory(tx: &Transaction<'_>, kept: &Memory) -> Result<(), StoreErr
             kept.last_action.cast_signed(),
         ),
     )?;
-    for (key, number) in &kept.keys {
-        add_key(tx, &kept.part, *number, key)?;
+    for key in &kept.keys {
+        add_key(tx, &kept.part, key.number, &key.key, key.digest)?;
     }
     // A memory that the disk refused is given again as it was, and an input can be on the disk by then. Its number
     // is not given again.
@@ -73,15 +73,22 @@ pub(super) fn input(tx: &Transaction<'_>, input: &Input) -> Result<(), StoreErro
         (&input.part, input.number.cast_signed()),
     )?;
     if !input.key.is_empty() {
-        add_key(tx, &input.part, input.number, &input.key)?;
+        let digest = input.what.digest();
+        add_key(tx, &input.part, input.number, &input.key, digest)?;
     }
     Ok(())
 }
 
-fn add_key(tx: &Transaction<'_>, part: &str, number: u64, key: &str) -> Result<(), StoreError> {
+fn add_key(
+    tx: &Transaction<'_>,
+    part: &str,
+    number: u64,
+    key: &str,
+    digest: [u8; 32],
+) -> Result<(), StoreError> {
     tx.execute(
-        "INSERT OR REPLACE INTO key VALUES (?1, ?2, ?3)",
-        (part, number.cast_signed(), key),
+        "INSERT OR REPLACE INTO key VALUES (?1, ?2, ?3, ?4)",
+        (part, number.cast_signed(), key, digest),
     )?;
     tx.execute(
         "DELETE FROM key WHERE part = ?1 AND number <= ?2",
@@ -127,23 +134,25 @@ pub(super) fn state(tx: &Transaction<'_>, state: &State) -> Result<(), StoreErro
 }
 
 /// Adds what makes the memories again: of each part the memory, then the snapshot and the records after it, then
-/// the inputs.
+/// the inputs. An input is there also where the disk did not take the memory of its part.
 pub(super) fn read(tx: &Transaction<'_>, records: &mut Vec<Record>) -> Result<(), StoreError> {
     let mut parts = tx.prepare(
         "SELECT part, origin, last_input, last_record, last_action FROM memory ORDER BY part",
     )?;
-    let mut keys = tx.prepare("SELECT key, number FROM key WHERE part = ?1 ORDER BY number")?;
+    let mut keys =
+        tx.prepare("SELECT key, number, digest FROM key WHERE part = ?1 ORDER BY number")?;
     let mut states =
         tx.prepare("SELECT number, snapshot, data FROM state WHERE part = ?1 ORDER BY number")?;
-    let mut inputs = tx.prepare(
-        "SELECT number, key, ns, source, trusted, what, data FROM input WHERE part = ?1 ORDER BY number",
-    )?;
     let mut rows = parts.query([])?;
     while let Some(row) = rows.next()? {
         let part: String = row.get(0)?;
         let keys = keys
             .query_map([&part], |row| {
-                Ok((row.get(0)?, row.get::<_, i64>(1)?.cast_unsigned()))
+                Ok(InputKey {
+                    key: row.get(0)?,
+                    number: row.get::<_, i64>(1)?.cast_unsigned(),
+                    digest: row.get(2)?,
+                })
             })?
             .collect::<Result<_, _>>()?;
         records.push(Record::Memory(Memory {
@@ -165,26 +174,33 @@ pub(super) fn read(tx: &Transaction<'_>, records: &mut Vec<Record>) -> Result<()
                 settles: Vec::new(),
             }));
         }
-        let mut of_part = inputs.query([&part])?;
-        while let Some(row) = of_part.next()? {
-            let what = match row.get(5)? {
-                SAID => InputWhat::Said(row.get::<_, Vec<u8>>(6)?.into()),
-                CANCEL => InputWhat::Cancel,
-                HALTED => InputWhat::Halted,
-                other => {
-                    return Err(StoreError::Broken(format!("an input of the sort {other}")));
-                }
-            };
-            records.push(Record::Input(Input {
-                part: part.clone(),
-                number: row.get::<_, i64>(0)?.cast_unsigned(),
-                key: row.get(1)?,
-                at_unix_ns: row.get(2)?,
-                source: row.get(3)?,
-                trusted: row.get(4)?,
-                what,
-            }));
-        }
+    }
+    inputs(tx, records)
+}
+
+fn inputs(tx: &Transaction<'_>, records: &mut Vec<Record>) -> Result<(), StoreError> {
+    let mut all = tx.prepare(
+        "SELECT part, number, key, ns, source, trusted, what, data FROM input ORDER BY part, number",
+    )?;
+    let mut rows = all.query([])?;
+    while let Some(row) = rows.next()? {
+        let what = match row.get(6)? {
+            SAID => InputWhat::Said(row.get::<_, Vec<u8>>(7)?.into()),
+            CANCEL => InputWhat::Cancel,
+            HALTED => InputWhat::Halted,
+            other => {
+                return Err(StoreError::Broken(format!("an input of the sort {other}")));
+            }
+        };
+        records.push(Record::Input(Input {
+            part: row.get(0)?,
+            number: row.get::<_, i64>(1)?.cast_unsigned(),
+            key: row.get(2)?,
+            at_unix_ns: row.get(3)?,
+            source: row.get(4)?,
+            trusted: row.get(5)?,
+            what,
+        }));
     }
     Ok(())
 }

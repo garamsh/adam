@@ -213,6 +213,7 @@ fn not_taken(why: NotTaken) -> Status {
         NotTaken::TooLarge => {
             Status::invalid_argument("what is said, its key or its source is too long")
         }
+        NotTaken::OtherUnderKey => Status::invalid_argument("its key was used for something else"),
         NotTaken::Full => Status::resource_exhausted("there is no room for it now"),
     }
 }
@@ -323,11 +324,11 @@ impl BodyService for Service {
     ) -> Result<Response<CancelResponse>, Status> {
         let _busy = Busy::of(&request);
         // No limit of calls: it stops a task, and so it gets in.
-        let CancelRequest { brain, .. } = request.into_inner();
+        let CancelRequest { brain, key, .. } = request.into_inner();
         let (brain, _) = self.brain(brain, "")?;
         let taken = self
             .remote
-            .take(true, move |core| core.cancel(&brain, "host"));
+            .take(true, move |core| core.cancel(&brain, &key, "host"));
         let input = taken.await.map_err(|_| ended())?.map_err(not_taken)?;
         Ok(Response::new(CancelResponse { input }))
     }
