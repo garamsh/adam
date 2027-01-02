@@ -7,11 +7,14 @@ use adam_sdk::brain::Cause;
 use serde::{Deserialize, Serialize};
 
 use super::Config;
-use super::tools::Prefix;
+use super::tools::{self, Prefix};
 use crate::provider::{Block, Call, Reply, Request, Stop, Turn};
 
 const CUT_OFF_LIMIT: u32 = 3;
 const EMPTY_LIMIT: u32 = 3;
+/// Calls in a row that cannot be read, and failures in a row to change one file, before it ends.
+const BAD_CALL_LIMIT: u32 = 3;
+const CHANGE_LIMIT: u32 = 3;
 const SAME_CALL_WARN: u32 = 4;
 const SAME_CALL_LIMIT: u32 = 8;
 const NOT_RUN_STOPPED: &str = "not run: the task was stopped.";
@@ -271,6 +274,10 @@ pub struct State {
     pub cut_off: u32,
     /// Answers in a row with nothing in them.
     pub empty: u32,
+    /// Calls in a row that could not be read.
+    pub unreadable: u32,
+    /// Failures in a row to change a file, by its path.
+    pub unchanged: BTreeMap<String, u32>,
     /// What the task has cost, in millionths of a dollar: every call counts.
     pub cost: u64,
     /// The times the request that is due was begun without an answer.
@@ -306,6 +313,8 @@ impl State {
                 self.stuck_cause = None;
                 // What a person says can change what the same call gives.
                 self.same = 0;
+                self.unreadable = 0;
+                self.unchanged.clear();
                 self.unanswered.push(number);
                 self.inbox.push(Block::Text(text));
             }
@@ -339,6 +348,13 @@ impl State {
                     }
                 }
                 self.files.extend(seen);
+                let changing = self.intent.as_ref().and_then(|i| {
+                    let written = i.writes.as_ref().map(|(path, _)| path);
+                    written.or(i.edit.as_ref().map(|e| &e.path)).cloned()
+                });
+                if let Some(path) = changing {
+                    self.changing(path, failed);
+                }
                 let wrote = self.intent.as_ref().and_then(|i| i.writes.as_ref());
                 if !failed && let Some((path, _)) = wrote {
                     self.changed.insert(path.clone());
@@ -352,10 +368,15 @@ impl State {
                 let Some(open) = self.calls.get_mut(call) else {
                     return;
                 };
+                let readable = tools::readable(&open.call.name, &open.call.input);
                 let made = format!("{}\n{}\n{text}", open.call.name, open.call.input);
                 open.result = Some((text, failed));
                 if failed {
                     self.not_run(call + 1, NOT_RUN_BROKEN);
+                }
+                self.unreadable = if readable { 0 } else { self.unreadable + 1 };
+                if self.unreadable >= BAD_CALL_LIMIT {
+                    self.give_up(number, "three tool calls in a row could not be read");
                 }
                 self.count(number, made);
             }
@@ -513,12 +534,28 @@ impl State {
         if self.same == SAME_CALL_WARN {
             self.note("You have made the same call with the same result several times in a row. Try something else or say what stands in the way.");
         } else if self.same >= SAME_CALL_LIMIT {
-            let stop = Record::Stop {
-                reason: "the same call gave the same result again and again".to_owned(),
-                cause: None,
-                stuck: None,
-            };
-            self.apply(number, stop);
+            self.give_up(number, "the same call gave the same result again and again");
+        }
+    }
+
+    fn give_up(&mut self, number: u64, reason: &str) {
+        let stop = Record::Stop {
+            reason: reason.to_owned(),
+            cause: None,
+            stuck: None,
+        };
+        self.apply(number, stop);
+    }
+
+    fn changing(&mut self, path: String, failed: bool) {
+        if !failed {
+            self.unchanged.remove(&path);
+            return;
+        }
+        let failures = self.unchanged.entry(path.clone()).or_default();
+        *failures += 1;
+        if *failures == CHANGE_LIMIT {
+            self.note(&format!("Changing {path} failed three times in a row. Read it again, or write the whole file."));
         }
     }
 

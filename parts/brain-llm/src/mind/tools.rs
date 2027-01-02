@@ -172,6 +172,18 @@ fn arguments<T: DeserializeOwned>(input: &str) -> Result<T, String> {
     serde_json::from_str(input).map_err(|error| format!("the arguments cannot be read: {error}"))
 }
 
+/// Whether a call names a tool and its arguments can be read.
+pub(super) fn readable(name: &str, input: &str) -> bool {
+    match name {
+        "wait" | "stop" => arguments::<Handle>(input).is_ok(),
+        "run" => arguments::<Run>(input).is_ok(),
+        "read" => arguments::<ReadFile>(input).is_ok(),
+        "edit" => arguments::<EditFile>(input).is_ok(),
+        "write" => arguments::<WriteFile>(input).is_ok(),
+        _ => false,
+    }
+}
+
 /// The action of the call at `at`, or what the model is told when it cannot be one.
 pub(super) fn intent<N: Names>(
     state: &State,

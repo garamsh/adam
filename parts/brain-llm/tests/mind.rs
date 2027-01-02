@@ -639,3 +639,34 @@ fn an_input_that_is_given_twice_is_heard_once() {
     let asked = format!("{:?}", world.asked.last().unwrap().turns);
     assert_eq!(asked.matches("\"go\"").count(), 1, "{asked}");
 }
+
+fn unreadable(request: &Request) -> Result<Reply, Failure> {
+    answer("", &[("nothing", "{}")], request.turns.len())
+}
+
+#[test]
+fn three_calls_that_cannot_be_read_stop_the_task() {
+    let mut world = World::new(unreadable).hears(1, "go");
+    let state = world.run(None).unwrap();
+    assert!(state.stopped);
+    assert!(world.said[0].starts_with("I stopped: three tool calls"));
+    assert_eq!(world.asked.len(), 3);
+}
+
+fn misses(request: &Request) -> Result<Reply, Failure> {
+    match request.turns.len() {
+        turns @ (1 | 3 | 5) => {
+            let input = format!(r#"{{"path":"a","old":"no{turns}","new":"x"}}"#);
+            answer("", &[("edit", &input)], turns)
+        }
+        turns => answer("gave up", &[], turns),
+    }
+}
+
+#[test]
+fn the_model_hears_of_three_failures_in_a_row_to_change_one_file() {
+    let mut world = World::new(misses).hears(1, "go");
+    world.run(None).unwrap();
+    let asked = format!("{:?}", world.asked.last().unwrap().turns);
+    assert_eq!(asked.matches("failed three times").count(), 1, "{asked}");
+}
