@@ -8,8 +8,11 @@
 #[expect(dead_code, reason = "the kind of this test is its own")]
 mod package;
 
+use std::fs::File;
+use std::io::Write as _;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::process::Command;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -25,7 +28,7 @@ use adam_core_linux::way::{Remote, Run, read_word, write_word};
 use adam_link::word::Word as W;
 use adam_link::{
     Act, Addition, Device, DeviceState, Ended, Guard, Hello, Limits, Message as _, Outcome,
-    Package, Register, Report, Unit, Use, Word, report,
+    Package, Register, Report, Unit, Use, Why, Word, report,
 };
 use tonic::transport::Channel;
 
@@ -37,7 +40,7 @@ import "adam/kind/v1beta2/kind.proto";
 option (adam.kind.v1beta2.kind) = {name: "never.seen/voice/v1"};
 message Say {
   option (adam.kind.v1beta2.action) = {number: 1 name: "say" lasting: LASTING_ALWAYS needs_no_guard: true};
-  string text = 1 [(adam.kind.v1beta2.field) = {max_bytes: 1000}];
+  string text = 1 [(adam.kind.v1beta2.field) = {max_bytes: 60000}];
 }
 "#;
 
@@ -146,7 +149,7 @@ fn host_registers(host: &mut UnixStream) {
         limits: Some(Limits {
             safe_within_ms: 10,
             max_open: 4,
-            max_arguments: 4096,
+            max_arguments: 61000,
             dead_within_ms: 50,
             guard: Guard::DeviceTimeout.into(),
             ..Limits::default()
@@ -354,4 +357,111 @@ async fn a_say_that_nobody_can_tell_of_is_told_when_it_turns_out_done() {
 
     assert_eq!(said(&mut client).await.say.unwrap().text, "hello");
     core.end().await;
+}
+
+/// Set where the disk of the test below is the small one.
+const SMALL: &str = "ADAM_CORE_LINUX_TEST_SMALL_DISK";
+
+/// Takes all the room that is left.
+fn fill(path: &Path) {
+    let mut file = File::create(path).unwrap();
+    let mut size = 1 << 20;
+    while size > 0 {
+        if file.write_all(&vec![1; size]).is_err() {
+            size /= 2;
+        }
+    }
+}
+
+/// Not a test of its own: the run inside the small filesystem.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "run by what_waits_for_a_full_disk_stays_within_its_limit"]
+async fn says_again_and_again_on_a_full_disk() {
+    let folder = std::env::var_os(SMALL).expect("started by the test");
+    let folder = Path::new(&folder);
+    let Saying {
+        core,
+        mut client,
+        mut host,
+        mut brain,
+        act,
+        _urgent,
+    } = saying(&folder.join("body")).await;
+    is_done(&mut host, &act);
+    said(&mut client).await;
+    fill(&folder.join("filler"));
+
+    let origin = act.key.as_ref().unwrap().origin;
+    let long = Say {
+        text: "x".repeat(59_000),
+        ..Say::default()
+    };
+    let again = Act {
+        key: Some(ActionId { origin, number: 2 }.into()),
+        device: act.device,
+        r#type: 1,
+        arguments: long.encode_to_vec(),
+        epoch: act.epoch,
+        ..Act::default()
+    };
+    for _ in 0..400 {
+        say(&mut brain, W::Act(again.clone()));
+        let why = hear(&mut brain, |word| match word {
+            W::Report(Report {
+                what: Some(report::What::NotStarted(refused)),
+                ..
+            }) => Some(refused.why()),
+            _ => None,
+        });
+        // Each was refused for the disk alone, so each was sent and waits to be told.
+        assert_eq!(why, Why::NoRoom);
+    }
+    std::fs::remove_file(folder.join("filler")).unwrap();
+    // The next write takes what waits with it.
+    let next = SayRequest {
+        key: "two".to_owned(),
+        source: "person".to_owned(),
+        heard: Some(Heard {
+            text: "hi".to_owned(),
+            ..Heard::default()
+        }),
+        ..SayRequest::default()
+    };
+    client.say(next).await.unwrap();
+
+    let request = ReadEventsRequest {
+        after: 0,
+        types: Vec::new(),
+    };
+    let mut events = client.read_events(request).await.unwrap().into_inner();
+    let mut long_ones = 0;
+    while let Ok(next) = tokio::time::timeout(Duration::from_secs(3), events.message()).await {
+        let message = next.unwrap().unwrap().message.unwrap();
+        if let Read::Event(event) = message
+            && let Some(Data::ActionSent(sent)) = event.data
+            && sent.content.is_some_and(|c| c.arguments.len() > 50_000)
+        {
+            long_ones += 1;
+        }
+    }
+    // All 400 would be told without a limit. What waits holds 4 MiB, 71 of them, and the store has room left
+    // for some on the full disk.
+    assert!((1..200).contains(&long_ones), "{long_ones}");
+    core.end().await;
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_waits_for_a_full_disk_stays_within_its_limit() {
+    let folder = tempfile::tempdir().unwrap();
+    let mount = "mount -t tmpfs -o size=32m tmpfs \"$1\" && exec \"$2\" --exact says_again_and_again_on_a_full_disk --ignored --nocapture";
+    let status = Command::new("unshare")
+        .args(["-Urm", "sh", "-c", mount, "sh"])
+        .arg(folder.path())
+        .arg(std::env::current_exe().unwrap())
+        .env(SMALL, folder.path())
+        .status()
+        .unwrap();
+    assert!(status.success(), "{status}");
 }
