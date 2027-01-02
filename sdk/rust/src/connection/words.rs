@@ -82,13 +82,22 @@ struct Writer {
 }
 
 impl Writer {
-    /// A call that is dropped before it ends leaves the rest of its word to the next one, so that no
-    /// half of a word is ever followed by another.
-    async fn send(&mut self, word: W) -> Result<(), SessionError> {
+    /// Puts a word behind those that are still to be written.
+    fn push(&mut self, word: W) -> Result<(), SessionError> {
         frame::encode(&Word { word: Some(word) }, &mut self.buffer)
-            .map_err(|_| SessionError::Misuse("a word too large to send"))?;
+            .map_err(|_| SessionError::Misuse("a word too large to send"))
+    }
+
+    /// Writes what waits. A call that is dropped before it ends leaves the rest to the next one, so
+    /// that no half of a word is ever followed by another.
+    async fn flush(&mut self) -> Result<(), SessionError> {
         self.socket.write_all_buf(&mut self.buffer).await?;
         Ok(())
+    }
+
+    async fn send(&mut self, word: W) -> Result<(), SessionError> {
+        self.push(word)?;
+        self.flush().await
     }
 }
 
@@ -509,6 +518,8 @@ pub(super) struct Connection {
     sure: Reader,
     urgent: Reader,
     waiting: VecDeque<Event>,
+    /// What hearing a word made this side owe the core.
+    owed: VecDeque<W>,
     heard: Instant,
     said: Instant,
     /// How often the core wants to hear of this part.
@@ -595,6 +606,7 @@ impl Connection {
             sure,
             urgent,
             waiting: VecDeque::new(),
+            owed: VecDeque::new(),
             heard: now,
             said: now,
             alive_every,
@@ -706,6 +718,7 @@ impl Connection {
 
     pub(super) async fn next(&mut self) -> Result<Event, SessionError> {
         loop {
+            self.pay().await?;
             if let Some(event) = self.waiting.pop_front() {
                 return Ok(event);
             }
@@ -722,17 +735,37 @@ impl Connection {
                 () = sleep_until(self.heard + LOST_AFTER) => return Err(SessionError::CoreLost),
             };
             self.heard = Instant::now();
-            self.hear(word.ok_or(SessionError::CoreLost)?, lane).await?;
+            self.hear(word.ok_or(SessionError::CoreLost)?, lane)?;
         }
     }
 
-    async fn hear(&mut self, word: W, lane: Lane) -> Result<(), SessionError> {
+    /// Says what is owed. Nothing of it is lost when the call is dropped.
+    async fn pay(&mut self) -> Result<(), SessionError> {
+        if self.owed.is_empty() {
+            return Ok(());
+        }
+        let mut writer = self.reporter.sure.lock().await;
+        while let Some(word) = self.owed.pop_front() {
+            writer.push(word)?;
+        }
+        writer.flush().await
+    }
+
+    fn report_later(&mut self, id: Id, retry: u32, what: wire::report::What) {
+        self.owed.push_back(W::Report(wire::Report {
+            key: Some(wire_key(id)),
+            retry,
+            what: Some(what),
+        }));
+    }
+
+    fn hear(&mut self, word: W, lane: Lane) -> Result<(), SessionError> {
         match word {
             // A new session: what this part gave is away, so it ends and starts anew.
             W::Hello(_) | W::Bye(_) => return Err(SessionError::CoreLost),
             W::Alive(alive) => self.reporter.book().clock = (alive.now_us, Instant::now()),
             W::Registered(registered) => self.registered(registered)?,
-            W::Act(act) => self.act(act).await?,
+            W::Act(act) => self.act(act)?,
             W::Piece(piece) => {
                 let Some(name) = piece.key else {
                     return Ok(());
@@ -761,7 +794,7 @@ impl Connection {
                     }));
                 }
             }
-            W::Ask(ask) => self.ask(ask).await?,
+            W::Ask(ask) => self.ask(&ask)?,
             W::Settle(settle) => self.settle(&settle)?,
             W::Stop(stop) => self.stop(stop, lane)?,
             W::Erase(erase) => {
@@ -820,7 +853,7 @@ impl Connection {
     }
 
     /// Starts an action, says again what is known of it, or refuses it.
-    async fn act(&mut self, act: wire::Act) -> Result<(), SessionError> {
+    fn act(&mut self, act: wire::Act) -> Result<(), SessionError> {
         let Some(name) = act.key else {
             return Err(SessionError::Broken("an action without a name"));
         };
@@ -828,7 +861,10 @@ impl Connection {
         let decided = decide(&mut self.reporter.book(), id, &act);
         match decided {
             Decided::Nothing => Ok(()),
-            Decided::Say(retry, what) => self.reporter.report(id, retry, what).await,
+            Decided::Say(retry, what) => {
+                self.report_later(id, retry, what);
+                Ok(())
+            }
             Decided::Start(action) => {
                 self.waiting.push_back(Event::Act(Action {
                     sending: Sending {
@@ -848,7 +884,7 @@ impl Connection {
         }
     }
 
-    async fn ask(&mut self, ask: wire::Ask) -> Result<(), SessionError> {
+    fn ask(&mut self, ask: &wire::Ask) -> Result<(), SessionError> {
         let Some(name) = ask.key else {
             return Ok(());
         };
@@ -868,7 +904,8 @@ impl Connection {
             )
         };
         if let Some((retry, what)) = again {
-            return self.reporter.report(id, retry, what).await;
+            self.report_later(id, retry, what);
+            return Ok(());
         }
         self.waiting.push_back(Event::Ask {
             sending: Sending {
