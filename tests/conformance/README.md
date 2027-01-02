@@ -37,6 +37,7 @@ A `fake plugin` is started by a launcher, not by hand: name this program and tho
 |---|---|
 | `suite core -- <program>` | a core. Its rules for single messages are in [cases/core.json](cases/README.md). It gets `--dir <body>` and finds the launcher at `launcher.sock` there. The suite is also a host that attaches devices |
 | `suite launcher -- <program>` | a launcher. It gets `--dir <body>`, and `--key` as above |
+| `suite launcher-v1beta2 -- <program>` | a launcher of `adam.launcher.v1beta2`, which hands a plugin `adam.start.v1alpha1.Start`. The same checks, given and asked the same way |
 | `suite brain -- <program>` | a brain that does the lines of a text in order; one that asks a model gets a [fake model](#the-fake-model-of-the-suite-brain) that answers so |
 | `suite command -- <program>` | a connection with a device of the kind `command` |
 | `suite files -- <program>` | the same for `files` |

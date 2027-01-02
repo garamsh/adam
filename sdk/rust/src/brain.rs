@@ -355,6 +355,7 @@ impl Brain {
                 kinds.push(used.kind);
             }
         }
+        let link = link.present()?;
         let session = connection::join(link, program, wire::Role::Brain, &kinds).await?;
         let outbox = session.outbox();
         Ok(Self {
