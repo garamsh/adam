@@ -24,8 +24,8 @@ import (
 
 	"github.com/garamsh/adam/internal/launcher/cluster"
 	"github.com/garamsh/adam/internal/wrapper"
-	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
-	"github.com/garamsh/adam/pkg/sdk/frame"
+	launcherv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/launcher/v1beta1"
+	"github.com/garamsh/adam/sdk/go/frame"
 )
 
 // TestMain lets the test binary be the wrapper of a container, as adam-wrapper is, and a plugin in one.

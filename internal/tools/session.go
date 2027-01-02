@@ -3,7 +3,7 @@ package tools
 import (
 	"context"
 
-	toolsv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/tools/v1alpha1"
+	toolsv1alpha1 "github.com/garamsh/adam/sdk/go/contract/adam/tools/v1alpha1"
 )
 
 // Session is one open way to a tool server.

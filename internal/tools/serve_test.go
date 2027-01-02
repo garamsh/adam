@@ -14,11 +14,11 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/garamsh/adam/internal/tools"
-	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
-	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
-	toolsv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/tools/v1alpha1"
-	"github.com/garamsh/adam/pkg/sdk/plugin"
-	"github.com/garamsh/adam/pkg/sdk/receive"
+	corev1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
+	toolsv1alpha1 "github.com/garamsh/adam/sdk/go/contract/adam/tools/v1alpha1"
+	"github.com/garamsh/adam/sdk/go/plugin"
+	"github.com/garamsh/adam/sdk/go/receive"
 )
 
 // What the suite of adam-conformance does not look at: the reach of the server, a unit that was taken

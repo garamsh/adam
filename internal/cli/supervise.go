@@ -19,7 +19,7 @@ import (
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	bodyv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1beta1"
+	bodyv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/body/v1beta1"
 )
 
 // programs are the paths of the core, the launcher and, where the launcher is to be told, bubblewrap.

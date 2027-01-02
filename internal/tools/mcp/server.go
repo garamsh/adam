@@ -15,7 +15,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/garamsh/adam/internal/tools"
-	toolsv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/tools/v1alpha1"
+	toolsv1alpha1 "github.com/garamsh/adam/sdk/go/contract/adam/tools/v1alpha1"
 )
 
 // The specifications a server may speak: 2026-07-28 and the two before it.

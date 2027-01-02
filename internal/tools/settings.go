@@ -9,7 +9,7 @@ import (
 	"slices"
 	"time"
 
-	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
 )
 
 // gatewayEndpoint is the name of the endpoint of sluice.

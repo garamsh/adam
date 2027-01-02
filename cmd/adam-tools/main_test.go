@@ -18,8 +18,8 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
-	"github.com/garamsh/adam/pkg/sdk/frame"
+	pluginv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
+	"github.com/garamsh/adam/sdk/go/frame"
 )
 
 // A core that stops answers no hello, so a connection that has just started is asked to end before it

@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	filesv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/files/v1beta1"
+	filesv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/files/v1beta1"
 )
 
 // tries is how often a file that changes while it is read is read again.

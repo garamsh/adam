@@ -8,8 +8,8 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 
-	kindv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1"
-	"github.com/garamsh/adam/proto/kindpkg"
+	"github.com/garamsh/adam/contract/proto/kindpkg"
+	kindv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/kind/v1beta1"
 )
 
 const file = "adam/command/v1beta1/command.proto"

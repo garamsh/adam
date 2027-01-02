@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/garamsh/adam/internal/launcher/box"
-	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	corev1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
 )
 
 var errBodies = errors.New("it is, holds or is in the folder of the bodies, and what reaches a body's socket has every right on it")

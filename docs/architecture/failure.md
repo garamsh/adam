@@ -2,7 +2,7 @@
 
 Governs what the system does on sleep, wake and failure.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. All rows of [what has to pass](#what-has-to-pass) but the real bot are in `crates/adam-stability/`. On each pull request that touches code they run in their short form; the full numbers are started by hand on the commit that is released.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. All rows of [what has to pass](#what-has-to-pass) but the real bot are in `tests/stability/`. On each pull request that touches code they run in their short form; the full numbers are started by hand on the commit that is released.
 
 ## Current decisions
 
@@ -42,7 +42,7 @@ The conformance suite kills the brain, the core and the plugin program in turn.
 
 These tests block the move of the cluster bots, and all but the last the release of v0.1.0 ([order](order.md#what-blocks-a-release)). All but the last use a fake model, so a failure is Adam's and not the model's.
 
-- **When.** On one PC, with the PC sandbox, at the end of [step 2](order.md#the-steps). The rows with a cut link run the real MICA connection against the fake node API of `crates/adam-mica/`. The parts that need the tool server connection come at the start of step 3, before the first bot is tried. That bot is the last row.
+- **When.** On one PC, with the PC sandbox, at the end of [step 2](order.md#the-steps). The rows with a cut link run the real MICA connection against the fake node API of `parts/mica/`. The parts that need the tool server connection come at the start of step 3, before the first bot is tried. That bot is the last row.
 - **The real bot.** Before v0.1.0 one bot on Kubernetes (k3s) works on Adam by commands and files, and the setting takes it back ([step 3](order.md#the-steps)). Its 7 days go on after the release, and what they find is mended in v0.1.1. No other bot moves before the row passes.
 - **The script** takes 50 inputs, runs commands that each add one line with a number of its own to a file, and edits files. One command in ten outlasts the time `run` waits.
 - **The fake model has one branch.** When a command ends `uncertain`, it counts the command as running, and looks. Each command holds a lock on a file of its own for as long as it runs, and the look tries that lock before it reads the file. A lock that is held says that the command runs. Only a lock that is free, with the line not there, says that it does not run any more, and only then does the model ask for a new command that adds the line. A real model is told to look before it repeats.

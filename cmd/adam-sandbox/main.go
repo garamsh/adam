@@ -13,9 +13,9 @@ import (
 
 	"github.com/garamsh/adam/internal/sandbox"
 	"github.com/garamsh/adam/internal/sandbox/boxsocket"
-	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
-	"github.com/garamsh/adam/pkg/sdk/kind"
-	"github.com/garamsh/adam/pkg/sdk/plugin"
+	pluginv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
+	"github.com/garamsh/adam/sdk/go/kind"
+	"github.com/garamsh/adam/sdk/go/plugin"
 )
 
 func main() {

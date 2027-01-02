@@ -8,7 +8,7 @@ import (
 	"log/slog"
 	"time"
 
-	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
+	pluginv1 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
 )
 
 // Rate is the samples of one second, for hearing and for speaking. The sound is signed 16 bits,

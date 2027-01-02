@@ -15,8 +15,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/garamsh/adam/internal/sandbox"
-	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
-	"github.com/garamsh/adam/pkg/sdk/frame"
+	launcherv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/launcher/v1beta1"
+	"github.com/garamsh/adam/sdk/go/frame"
 )
 
 const (

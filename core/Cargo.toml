@@ -1,0 +1,43 @@
+[package]
+name = "adam-core"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# Lets the core be stopped at each place that writes, for tests. A build that serves does not have it.
+stop-points = ["dep:nix"]
+
+[lints]
+workspace = true
+
+[dependencies]
+adam-contract = { version = "0.0.0", path = "../contract/rust" }
+adam-sdk = { version = "0.0.0", path = "../sdk/rust" }
+bytes = "1.12.2"
+getrandom = "0.4.4"
+nix = { version = "0.32.0", default-features = false, features = ["signal"], optional = true }
+prost = "0.14.6"
+prost-reflect = "0.16.5"
+prost-types = "0.14.6"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+rustix = { version = "1.1.7", features = ["fs", "process"] }
+sha2 = "0.11.3"
+thiserror = "2.0.24"
+tokio = { version = "1.55.0", default-features = false, features = ["rt", "macros", "net", "sync", "time", "signal"] }
+tokio-stream = { version = "0.1.18", features = ["net"] }
+tonic = "0.14.11"
+
+[dev-dependencies]
+adam-core = { path = ".", features = ["stop-points"] }
+command-fds = "0.3.4"
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+nix = { version = "0.32.0", default-features = false, features = ["signal", "process"] }
+serde_json = "1.0.157"
+tempfile = "3.27.0"
+tower = "0.5.3"
+
+[[bench]]
+name = "speed"
+harness = false

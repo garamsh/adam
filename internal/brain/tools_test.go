@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
-	toolsv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/tools/v1alpha1"
+	toolsv1 "github.com/garamsh/adam/sdk/go/contract/adam/tools/v1alpha1"
 )
 
 const toolsDevice = 4

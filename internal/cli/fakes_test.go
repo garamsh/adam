@@ -30,9 +30,9 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/garamsh/adam/internal/cli"
-	bodyv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1beta1"
-	pluginv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
-	textv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1beta1"
+	bodyv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/body/v1beta1"
+	pluginv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
+	textv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/text/v1beta1"
 )
 
 func TestMain(m *testing.M) {

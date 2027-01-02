@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/garamsh/adam/internal/launcher/box"
-	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	corev1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
 )
 
 // The environment of a box starts empty: nothing of the launcher's own is passed on. The table is in

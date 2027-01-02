@@ -22,8 +22,8 @@ import (
 
 	"github.com/garamsh/adam/internal/voice/openai"
 	"github.com/garamsh/adam/internal/voice/session"
-	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
-	"github.com/garamsh/adam/pkg/sdk/frame"
+	pluginv1 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
+	"github.com/garamsh/adam/sdk/go/frame"
 )
 
 // asProgram is set for a process of this test binary that is to be the brain.

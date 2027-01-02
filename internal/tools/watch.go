@@ -8,7 +8,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	toolsv1alpha1 "github.com/garamsh/adam/pkg/sdk/contract/adam/tools/v1alpha1"
+	toolsv1alpha1 "github.com/garamsh/adam/sdk/go/contract/adam/tools/v1alpha1"
 )
 
 // reachTimeout is how long opening a session or asking for the list may take.

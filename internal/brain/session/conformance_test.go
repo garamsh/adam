@@ -7,7 +7,7 @@ import (
 
 	"github.com/garamsh/adam/internal/brain/anthropic"
 	"github.com/garamsh/adam/internal/brain/session"
-	"github.com/garamsh/adam/pkg/sdk/conformance"
+	"github.com/garamsh/adam/sdk/go/conformance"
 )
 
 // asSuiteSubject makes a process of this test binary the brain that the suite looks at.

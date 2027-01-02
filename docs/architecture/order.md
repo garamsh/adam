@@ -2,7 +2,7 @@
 
 Governs what moves from where, the order of the work, and the points still open.
 
-This is the accepted design of Adam. The contracts of step 1 are defined in `proto/`, and of step 2 the launcher is built for Linux; nothing else described here is built.
+This is the accepted design of Adam. The contracts of step 1 are defined in `contract/proto/`, and of step 2 the launcher is built for Linux; nothing else described here is built.
 
 ## Current decisions
 
@@ -89,7 +89,7 @@ Three things that differ in nature attach before the Body and Plugin contracts [
 | A realtime voice API | a constant flow in both directions, and speech cut off by new input | the [voice brain](voice.md) on the real API, with the fake sound devices below |
 | A simulated robot arm | targets that carry a time, and a safe state when the link is lost | a scripted brain sends chunks of timed targets to the arm's own kind; the brain, the core and the link are cut in turn while it moves |
 
-The fake sound devices are `crates/adam-fake-sound`. They need no driver and no hardware:
+The fake sound devices are `tests/fake-sound`. They need no driver and no hardware:
 
 - the `microphone` plays two recordings into the body at their real pace, by the body's clock, with silence between them. The second starts a stated time after the fake speaker plays the first sound of the answer, whenever the API begins it, so that it cuts the answer off;
 - the `speaker` takes sound at the pace it would be played, writes what it played to a file, reports how far it got, and drops the rest at a cut-off;
@@ -97,9 +97,9 @@ The fake sound devices are `crates/adam-fake-sound`. They need no driver and no 
 
 A run passes when the file holds nothing of the old answer after the cut-off, and the position the brain was told is the length of that answer in the file. CI runs it against a fake API that replays a recorded session, with no key and no network. The run against the real API is made by hand, since it needs a key and costs money. [The voice brain](voice.md#how-it-is-tried) says what it showed.
 
-The simulated arm is `crates/adam-arm`. It needs no hardware, and one program holds its three roles:
+The simulated arm is `tests/arm`. It needs no hardware, and one program holds its three roles:
 
-- `adam-arm attach` attaches the arm as a host attaches a person's own devices. The arm has a kind of its own, defined in the crate and not in `proto/`, and moves by the body's clock. The time within which it is safe after a loss is a value of the device;
+- `adam-arm attach` attaches the arm as a host attaches a person's own devices. The arm has a kind of its own, defined in the crate and not in `contract/proto/`, and moves by the body's clock. The time within which it is safe after a loss is a value of the device;
 - `adam-arm brain` reads chunks of timed targets from a file and sends them a few at a time, before their time;
 - each position the arm took, with its time, is a line of its output, so that a test reads what it did and not what it was told.
 
@@ -148,7 +148,7 @@ Items 2 and 3 of decision A of garam ADR 0366, the high-level versioned MCP tool
 | Question | Answered by |
 |---|---|
 | p99 on a quiet machine, first frame after a wake, 1, 4 and 8 copies, element tree, microphone | the prepared tests on the branches `spike/fast-path` (this repository, see [Resume](evidence/fast-path.md#resume)) and `spike/drivers` (MICA), about an hour of a quiet PC |
-| Whether the fields of each contract, defined in `proto/`, hold | the fakes and suites of step 1, then the trial of step 6 |
+| Whether the fields of each contract, defined in `contract/proto/`, hold | the fakes and suites of step 1, then the trial of step 6 |
 | How a device that speaks UDP or is found on a local network is reached | when the first one is attached, after v0.1.0 |
 | How the cluster's RBAC tells the roles person and agent apart with no policy server | step 8: the role is asked for as a resource of its own at `acquire` |
 | Shared frames with more than one reader | step 8: the number of readers is stated at `acquire`, and a new pool is made when a reader is removed |

@@ -15,8 +15,8 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	grpcstatus "google.golang.org/grpc/status"
 
-	bodyv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/body/v1beta1"
-	textv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/text/v1beta1"
+	bodyv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/body/v1beta1"
+	textv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/text/v1beta1"
 )
 
 // maxMessage is the most bytes of a message of the Body contract.

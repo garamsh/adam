@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/adam/pkg/sdk/conformance"
+	"github.com/garamsh/adam/sdk/go/conformance"
 )
 
 func TestDice_EachToolPassesTheToolsSuite(t *testing.T) {

@@ -1,0 +1,13 @@
+version: v2
+managed:
+  enabled: true
+  override:
+    - file_option: go_package_prefix
+      value: github.com/garamsh/adam/sdk/go/contract
+plugins:
+  - local: [go, tool, -modfile=packaging/tools/go.mod, protoc-gen-go]
+    out: sdk/go/contract
+    opt: paths=source_relative
+  - local: [go, tool, -modfile=packaging/tools/go.mod, protoc-gen-go-grpc]
+    out: sdk/go/contract
+    opt: paths=source_relative

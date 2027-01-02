@@ -19,9 +19,9 @@ import (
 
 	"github.com/garamsh/adam/internal/modelapi"
 	"github.com/garamsh/adam/internal/voice"
-	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
-	"github.com/garamsh/adam/pkg/sdk/kind"
-	"github.com/garamsh/adam/pkg/sdk/plugin"
+	pluginv1 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
+	"github.com/garamsh/adam/sdk/go/kind"
+	"github.com/garamsh/adam/sdk/go/plugin"
 )
 
 // Model is the model API the program is built with.

@@ -18,8 +18,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
-	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
+	corev1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/launcher/v1beta1"
 )
 
 // Moved by: the PM, by hand.
@@ -49,7 +49,7 @@ func TestCluster_PluginsOfOnePodAreKeptApart(t *testing.T) {
 		require.NotEmpty(t, os.Getenv(name), "the test needs a cluster: %s is not set", name)
 	}
 	for _, name := range []string{"pod.yaml", "network-policy.yaml"} {
-		out, err := kubectl(t, nil, "apply", "--dry-run=server", "--filename", filepath.Join("..", "..", "deploy", name))
+		out, err := kubectl(t, nil, "apply", "--dry-run=server", "--filename", filepath.Join("..", "..", "packaging", "deploy", name))
 		require.NoError(t, err, out)
 	}
 
@@ -148,7 +148,7 @@ const neighbour = "@adam-wrapper-neighbour"
 // closedBefore is what the node's runtime or the Pod may have closed without the wrapper.
 var closedBefore = []string{"io_uring", "clone into a namespace", "clone3", "unshare", "setns", "writing in a folder to read"}
 
-// testPod is the Pod of deploy/pod.yaml with a second plugin container, and with this program in place of
+// testPod is the Pod of packaging/deploy/pod.yaml with a second plugin container, and with this program in place of
 // those of the image. All else that the example says of a container stays: its user, its rights, its limits
 // and how the folders are mounted, and that of the gateway is a folder of the node.
 func testPod(t *testing.T, name, node string) object {

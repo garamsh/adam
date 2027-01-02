@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	corev1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
-	pluginv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/plugin/v1beta1"
+	corev1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
+	pluginv1 "github.com/garamsh/adam/sdk/go/contract/adam/plugin/v1beta1"
 )
 
 // askRunning asks, once after a start, about every command that the log calls still running. One

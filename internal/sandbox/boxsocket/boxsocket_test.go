@@ -17,8 +17,8 @@ import (
 
 	"github.com/garamsh/adam/internal/sandbox"
 	"github.com/garamsh/adam/internal/sandbox/boxsocket"
-	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
-	"github.com/garamsh/adam/pkg/sdk/frame"
+	launcherv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/launcher/v1beta1"
+	"github.com/garamsh/adam/sdk/go/frame"
 )
 
 const patience = 20 * time.Second

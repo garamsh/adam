@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	commandv1 "github.com/garamsh/adam/pkg/sdk/contract/adam/command/v1beta1"
-	corev1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	commandv1 "github.com/garamsh/adam/sdk/go/contract/adam/command/v1beta1"
+	corev1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
 	"google.golang.org/protobuf/proto"
 )
 

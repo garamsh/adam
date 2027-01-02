@@ -13,7 +13,7 @@ import (
 	"syscall"
 
 	"github.com/garamsh/adam/internal/launcher/stop"
-	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
+	corev1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
 )
 
 // program returns the plugin's executable from the launcher's own store, where nobody changes it

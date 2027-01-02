@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/adam/pkg/sdk/conformance"
+	"github.com/garamsh/adam/sdk/go/conformance"
 )
 
 // The suite `launcher` of adam-conformance, against the built program with real boxes.

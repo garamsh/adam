@@ -12,10 +12,10 @@ import (
 	"sync"
 	"time"
 
-	corev1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/core/v1beta1"
-	launcherv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/launcher/v1beta1"
-	"github.com/garamsh/adam/pkg/sdk/descriptor"
-	"github.com/garamsh/adam/pkg/sdk/frame"
+	corev1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/core/v1beta1"
+	launcherv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/launcher/v1beta1"
+	"github.com/garamsh/adam/sdk/go/descriptor"
+	"github.com/garamsh/adam/sdk/go/frame"
 )
 
 // writeWithin is how long a wrapper may take to read a message.

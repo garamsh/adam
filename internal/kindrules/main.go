@@ -12,7 +12,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 
-	kindv1beta1 "github.com/garamsh/adam/pkg/sdk/contract/adam/kind/v1beta1"
+	kindv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/kind/v1beta1"
 )
 
 func main() {

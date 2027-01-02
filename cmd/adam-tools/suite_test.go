@@ -18,7 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/adam/pkg/sdk/conformance"
+	"github.com/garamsh/adam/sdk/go/conformance"
 )
 
 // The `tools` suite of adam-conformance, against the built program and a fake tool server.

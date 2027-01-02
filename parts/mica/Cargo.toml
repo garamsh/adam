@@ -1,0 +1,44 @@
+[package]
+name = "adam-mica"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# Tests against a real MICA computer. They need ADAM_TEST_MICA_URL, ADAM_TEST_MICA_COMPUTER and
+# ADAM_TEST_MICA_TOKEN_FILE and fail without them.
+live = []
+# Lets the plugin be stopped at each place that writes, for tests. A release build cannot have it.
+stop-points = ["dep:nix"]
+
+[lints]
+workspace = true
+
+[dependencies]
+adam-contract = { version = "0.0.0", path = "../../contract/rust" }
+adam-sdk = { version = "0.0.0", path = "../../sdk/rust" }
+base64 = "0.23.1"
+bytes = "1.12.2"
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", features = ["client", "http1"] }
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+nix = { version = "0.32.0", default-features = false, features = ["signal"], optional = true }
+prost = "0.14.6"
+prost-types = "0.14.6"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "query"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+thiserror = "2.0.24"
+tokio = { version = "1.55.0", features = ["rt", "time", "macros", "sync", "net"] }
+
+[dev-dependencies]
+adam-mica = { path = ".", features = ["stop-points"] }
+diffy = { version = "0.5.2", features = ["std"] }
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", features = ["server", "http1"] }
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+tempfile = "3.27.0"
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "process", "net", "io-util", "test-util"] }
+url = "2.5.9"
