@@ -1,0 +1,13 @@
+[package]
+name = "adam-brain-llm"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+adam-sdk = { version = "0.0.0", path = "../../sdk/rust" }
+thiserror = "2.0.24"
