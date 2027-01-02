@@ -72,6 +72,11 @@ impl Sending {
     pub fn key(&self) -> &Key {
         &self.key
     }
+
+    /// Which sending of the action it is, from 1.
+    pub fn number(&self) -> u32 {
+        self.number
+    }
 }
 
 pub(crate) fn key(text: &str) -> Result<Key, SessionError> {
@@ -152,7 +157,16 @@ pub enum Event {
         /// The unit.
         unit: String,
     },
-    /// An action to do.
+    /// The core is not heard of any more: the part makes these devices safe by itself, also those
+    /// that do nothing. Nothing answers it. Where [`Connection::next`] fails, the same holds of all
+    /// devices.
+    Lost {
+        /// Their numbers.
+        devices: Vec<u32>,
+    },
+    /// An action to do. One whose key the part remembers having run is answered with what it
+    /// remembers, and does not run again: after a new start the core may send it once more, which
+    /// only the part's memory shows.
     Act(Action),
     /// A piece of an output that flows.
     Piece(Piece),
@@ -272,6 +286,13 @@ impl Book {
 }
 
 /// Says to the core what became of things, from anywhere in the part.
+///
+/// Over [`Link::words`] a report and a piece of output are on their way when the call returns, not
+/// yet written. A piece goes when the core has room for it, which it says to [`Connection::next`],
+/// an end goes behind the pieces of its action, and [`Reporter::output`] waits only when some
+/// mebibytes wait for room. So a part that prints that much does it beside the loop that calls
+/// `next`. [`Connection::close`] waits for what can go; what still waits for room is dropped, and
+/// the core asks for it in the next session.
 #[derive(Clone, Debug)]
 pub struct Reporter(Reports);
 
@@ -845,9 +866,27 @@ impl Connection {
     ///
     /// When the core is lost.
     pub async fn stopped(&mut self, epoch: u64, unsure: Unsure) -> Result<(), SessionError> {
+        self.stopped_unsure_of(epoch, unsure, &[]).await
+    }
+
+    /// As [`Connection::stopped`], and names the devices that did not confirm that they are still,
+    /// with an action or without one. Only the Link contract can say that.
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost, or a device is named to a core of today's contract.
+    pub async fn stopped_unsure_of(
+        &mut self,
+        epoch: u64,
+        unsure: Unsure,
+        devices: &[u32],
+    ) -> Result<(), SessionError> {
         match &mut self.0 {
-            Carried::Present(present) => present.stopped(epoch, unsure).await,
-            Carried::Words(words) => words.stopped(epoch, unsure).await,
+            Carried::Present(present) if devices.is_empty() => present.stopped(epoch, unsure).await,
+            Carried::Present(_) => Err(SessionError::Misuse(
+                "the contract of today cannot name a device that did not confirm",
+            )),
+            Carried::Words(words) => words.stopped(epoch, unsure, devices).await,
         }
     }
 

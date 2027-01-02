@@ -1,0 +1,30 @@
+[package]
+name = "adam-sluice"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = "0.23.1"
+hpke = { version = "0.15.3", default-features = false, features = ["alloc", "chacha", "getrandom", "x25519"] }
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", features = ["client", "http1"] }
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+rustix = { version = "1.1.7", default-features = false, features = ["std", "net", "process", "rand"] }
+semver = "1.0.28"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+thiserror = "2.0.24"
+tokio = { version = "1.55.0", default-features = false, features = ["net", "rt", "sync", "time", "macros"] }
+zeroize = "1.9.0"
+
+[dev-dependencies]
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+tempfile = "3.27.0"
+tokio = { version = "1.55.0", default-features = false, features = ["io-util"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }

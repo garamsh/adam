@@ -1,0 +1,22 @@
+[package]
+name = "adam-tools"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+adam-sdk = { version = "0.0.0", path = "../../sdk/rust" }
+base64 = "0.22.1"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+rmcp = { version = "3.17.1", default-features = false, features = ["client", "transport-streamable-http-client-reqwest", "transport-streamable-http-client-unix-socket"] }
+serde_json = "1.0.157"
+thiserror = "2.0.24"
+tokio = { version = "1.55.0", features = ["rt", "macros", "sync", "time"] }
+
+
+[dev-dependencies]
+serde_json = "1"

@@ -1,0 +1,221 @@
+[
+  {
+    "hosts": false,
+    "secrets": null,
+    "own": null,
+    "plugin": [
+      "HOME=/tmp",
+      "LANG=C.UTF-8",
+      "LOGNAME=agent",
+      "PATH=/usr/local/bin:/usr/bin:/bin",
+      "TMPDIR=/tmp",
+      "USER=agent"
+    ],
+    "command": [
+      "HOME=/home/agent",
+      "LANG=C.UTF-8",
+      "LOGNAME=agent",
+      "PATH=/usr/local/bin:/usr/bin:/bin",
+      "SHELL=/bin/sh",
+      "TERM=dumb",
+      "TMPDIR=/tmp",
+      "USER=agent"
+    ]
+  },
+  {
+    "hosts": true,
+    "secrets": null,
+    "own": null,
+    "plugin": [
+      "HOME=/tmp",
+      "LANG=C.UTF-8",
+      "LOGNAME=agent",
+      "PATH=/usr/local/bin:/usr/bin:/bin",
+      "TMPDIR=/tmp",
+      "USER=agent"
+    ],
+    "command": [
+      "ALL_PROXY=http://127.0.0.1:3128",
+      "HOME=/home/agent",
+      "HTTPS_PROXY=http://127.0.0.1:3128",
+      "HTTP_PROXY=http://127.0.0.1:3128",
+      "LANG=C.UTF-8",
+      "LOGNAME=agent",
+      "NO_PROXY=localhost,127.0.0.1,::1",
+      "PATH=/usr/local/bin:/usr/bin:/bin",
+      "SHELL=/bin/sh",
+      "TERM=dumb",
+      "TMPDIR=/tmp",
+      "USER=agent",
+      "all_proxy=http://127.0.0.1:3128",
+      "http_proxy=http://127.0.0.1:3128",
+      "https_proxy=http://127.0.0.1:3128",
+      "no_proxy=localhost,127.0.0.1,::1"
+    ]
+  },
+  {
+    "hosts": false,
+    "secrets": [
+      {
+        "name": "a2",
+        "placeholder": "adam-secret-2",
+        "sent": false
+      }
+    ],
+    "own": null,
+    "plugin": [
+      "HOME=/tmp",
+      "LANG=C.UTF-8",
+      "LOGNAME=agent",
+      "PATH=/usr/local/bin:/usr/bin:/bin",
+      "TMPDIR=/tmp",
+      "USER=agent"
+    ],
+    "command": [
+      "ADAM_SECRET_A2=adam-secret-2",
+      "HOME=/home/agent",
+      "LANG=C.UTF-8",
+      "LOGNAME=agent",
+      "PATH=/usr/local/bin:/usr/bin:/bin",
+      "SHELL=/bin/sh",
+      "TERM=dumb",
+      "TMPDIR=/tmp",
+      "USER=agent"
+    ]
+  },
+  {
+    "hosts": true,
+    "secrets": [
+      {
+        "name": "git-token",
+        "placeholder": "adam-secret-1",
+        "sent": true
+      },
+      {
+        "name": "a2",
+        "placeholder": "adam-secret-2",
+        "sent": false
+      }
+    ],
+    "own": null,
+    "plugin": [
+      "CURL_CA_BUNDLE=/run/adam/plugin-ca.pem",
+      "GIT_SSL_CAINFO=/run/adam/plugin-ca.pem",
+      "HOME=/tmp",
+      "LANG=C.UTF-8",
+      "LOGNAME=agent",
+      "NODE_EXTRA_CA_CERTS=/run/adam/plugin-ca.pem",
+      "PATH=/usr/local/bin:/usr/bin:/bin",
+      "REQUESTS_CA_BUNDLE=/run/adam/plugin-ca.pem",
+      "SSL_CERT_FILE=/run/adam/plugin-ca.pem",
+      "TMPDIR=/tmp",
+      "USER=agent"
+    ],
+    "command": [
+      "ADAM_SECRET_A2=adam-secret-2",
+      "ADAM_SECRET_GIT_TOKEN=adam-secret-1",
+      "ALL_PROXY=http://127.0.0.1:3128",
+      "CURL_CA_BUNDLE=/run/adam/ca.pem",
+      "GIT_SSL_CAINFO=/run/adam/ca.pem",
+      "HOME=/home/agent",
+      "HTTPS_PROXY=http://127.0.0.1:3128",
+      "HTTP_PROXY=http://127.0.0.1:3128",
+      "LANG=C.UTF-8",
+      "LOGNAME=agent",
+      "NODE_EXTRA_CA_CERTS=/run/adam/ca.pem",
+      "NO_PROXY=localhost,127.0.0.1,::1",
+      "PATH=/usr/local/bin:/usr/bin:/bin",
+      "REQUESTS_CA_BUNDLE=/run/adam/ca.pem",
+      "SHELL=/bin/sh",
+      "SSL_CERT_FILE=/run/adam/ca.pem",
+      "TERM=dumb",
+      "TMPDIR=/tmp",
+      "USER=agent",
+      "all_proxy=http://127.0.0.1:3128",
+      "http_proxy=http://127.0.0.1:3128",
+      "https_proxy=http://127.0.0.1:3128",
+      "no_proxy=localhost,127.0.0.1,::1"
+    ]
+  },
+  {
+    "hosts": false,
+    "secrets": null,
+    "own": {
+      "A": "",
+      "PATH": "/x",
+      "TERM": "xterm",
+      "b": "c=d"
+    },
+    "plugin": [
+      "HOME=/tmp",
+      "LANG=C.UTF-8",
+      "LOGNAME=agent",
+      "PATH=/usr/local/bin:/usr/bin:/bin",
+      "TMPDIR=/tmp",
+      "USER=agent"
+    ],
+    "command": [
+      "A=",
+      "HOME=/home/agent",
+      "LANG=C.UTF-8",
+      "LOGNAME=agent",
+      "PATH=/x",
+      "SHELL=/bin/sh",
+      "TERM=xterm",
+      "TMPDIR=/tmp",
+      "USER=agent",
+      "b=c=d"
+    ]
+  },
+  {
+    "hosts": true,
+    "secrets": [
+      {
+        "name": "git-token",
+        "placeholder": "adam-secret-1",
+        "sent": true
+      }
+    ],
+    "own": {
+      "ADAM_SECRET_GIT_TOKEN": "mine",
+      "HTTP_PROXY": ""
+    },
+    "plugin": [
+      "CURL_CA_BUNDLE=/run/adam/plugin-ca.pem",
+      "GIT_SSL_CAINFO=/run/adam/plugin-ca.pem",
+      "HOME=/tmp",
+      "LANG=C.UTF-8",
+      "LOGNAME=agent",
+      "NODE_EXTRA_CA_CERTS=/run/adam/plugin-ca.pem",
+      "PATH=/usr/local/bin:/usr/bin:/bin",
+      "REQUESTS_CA_BUNDLE=/run/adam/plugin-ca.pem",
+      "SSL_CERT_FILE=/run/adam/plugin-ca.pem",
+      "TMPDIR=/tmp",
+      "USER=agent"
+    ],
+    "command": [
+      "ADAM_SECRET_GIT_TOKEN=mine",
+      "ALL_PROXY=http://127.0.0.1:3128",
+      "CURL_CA_BUNDLE=/run/adam/ca.pem",
+      "GIT_SSL_CAINFO=/run/adam/ca.pem",
+      "HOME=/home/agent",
+      "HTTPS_PROXY=http://127.0.0.1:3128",
+      "HTTP_PROXY=",
+      "LANG=C.UTF-8",
+      "LOGNAME=agent",
+      "NODE_EXTRA_CA_CERTS=/run/adam/ca.pem",
+      "NO_PROXY=localhost,127.0.0.1,::1",
+      "PATH=/usr/local/bin:/usr/bin:/bin",
+      "REQUESTS_CA_BUNDLE=/run/adam/ca.pem",
+      "SHELL=/bin/sh",
+      "SSL_CERT_FILE=/run/adam/ca.pem",
+      "TERM=dumb",
+      "TMPDIR=/tmp",
+      "USER=agent",
+      "all_proxy=http://127.0.0.1:3128",
+      "http_proxy=http://127.0.0.1:3128",
+      "https_proxy=http://127.0.0.1:3128",
+      "no_proxy=localhost,127.0.0.1,::1"
+    ]
+  }
+]

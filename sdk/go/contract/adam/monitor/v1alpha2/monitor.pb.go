@@ -249,20 +249,20 @@ var File_adam_monitor_v1alpha2_monitor_proto protoreflect.FileDescriptor
 
 const file_adam_monitor_v1alpha2_monitor_proto_rawDesc = "" +
 	"\n" +
-	"#adam/monitor/v1alpha2/monitor.proto\x12\x15adam.monitor.v1alpha2\x1a\x1cadam/kind/v1beta2/kind.proto\"?\n" +
-	"\x06Values\x125\n" +
-	"\x06format\x18\x01 \x01(\x0e2\x1d.adam.monitor.v1alpha2.FormatR\x06format\"4\n" +
-	"\x04Size\x12\x14\n" +
-	"\x05width\x18\x01 \x01(\rR\x05width\x12\x16\n" +
-	"\x06height\x18\x02 \x01(\rR\x06height\"}\n" +
-	"\aPicture\x12/\n" +
-	"\x04size\x18\x01 \x01(\v2\x1b.adam.monitor.v1alpha2.SizeR\x04size\x12\x16\n" +
-	"\x06stride\x18\x02 \x01(\rR\x06stride\x12\x16\n" +
-	"\x06pixels\x18\x03 \x01(\fR\x06pixels:\x11\xa2\xf4\x18\r\b\x01\x12\apicture\x18\x01*5\n" +
+	"#adam/monitor/v1alpha2/monitor.proto\x12\x15adam.monitor.v1alpha2\x1a\x1cadam/kind/v1beta2/kind.proto\"r\n" +
+	"\x06Values\x12h\n" +
+	"\x06format\x18\x01 \x01(\x0e2\x1d.adam.monitor.v1alpha2.FormatB1\x9a\xf4\x18-B+How the pixels of its pictures are written.R\x06format\"m\n" +
+	"\x04Size\x120\n" +
+	"\x05width\x18\x01 \x01(\rB\x1a\x9a\xf4\x18\x16B\x14Its width in pixels.R\x05width\x123\n" +
+	"\x06height\x18\x02 \x01(\rB\x1b\x9a\xf4\x18\x17B\x15Its height in pixels.R\x06height\"\xb0\x03\n" +
+	"\aPicture\x12O\n" +
+	"\x04size\x18\x01 \x01(\v2\x1b.adam.monitor.v1alpha2.SizeB\x1e\x9a\xf4\x18\x1aB\x18The size of the picture.R\x04size\x12_\n" +
+	"\x06stride\x18\x02 \x01(\rBG\x9a\xf4\x18CBABytes from the beginning of one row to the beginning of the next.R\x06stride\x12o\n" +
+	"\x06pixels\x18\x03 \x01(\fBW\x9a\xf4\x18SBQThe pixels, row by row from the top. Empty where the picture is in shared memory.R\x06pixels:\x81\x01\xa2\xf4\x18}\b\x01\x12\apicture\x18\x01\"nAll that the screen shows, as one picture. It comes after each change, and a slow reader gets only the newest.*5\n" +
 	"\x06Format\x12\x16\n" +
 	"\x12FORMAT_UNSPECIFIED\x10\x00\x12\x13\n" +
-	"\x0fFORMAT_XRGB8888\x10\x01B\xb0\x02\x9a\xf4\x18>\n" +
-	"\x1eadam.garam.sh/monitor/v1alpha2\x1a\x1cadam.monitor.v1alpha2.Values\n" +
+	"\x0fFORMAT_XRGB8888\x10\x01B\xce\x03\x9a\xf4\x18\xdb\x01\n" +
+	"\x1eadam.garam.sh/monitor/v1alpha2\x1a\x1cadam.monitor.v1alpha2.Values\"\x9a\x01The screen of a computer, a phone or a browser, as pictures. Use it to see what is shown. It is worked with the pointer and the keyboard of the same unit.\n" +
 	"\x19com.adam.monitor.v1alpha2B\fMonitorProtoP\x01ZMgithub.com/garamsh/adam/sdk/go/contract/adam/monitor/v1alpha2;monitorv1alpha2\xa2\x02\x03AMX\xaa\x02\x15Adam.Monitor.V1alpha2\xca\x02\x15Adam\\Monitor\\V1alpha2\xe2\x02!Adam\\Monitor\\V1alpha2\\GPBMetadata\xea\x02\x17Adam::Monitor::V1alpha2b\x06proto3"
 
 var (

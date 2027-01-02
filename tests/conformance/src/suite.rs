@@ -22,6 +22,7 @@ pub mod files;
 pub mod forget;
 pub mod keyboard;
 pub mod launcher;
+pub mod launcher_v2;
 pub mod mail;
 pub mod microphone;
 pub mod model;
@@ -32,6 +33,7 @@ pub mod place;
 pub mod pointer;
 pub mod pools;
 pub mod probe;
+pub mod probe_v2;
 pub mod rules;
 pub mod screen;
 pub mod seats;
@@ -164,6 +166,7 @@ pub fn named(name: &str) -> Option<Vec<Check>> {
         "files" => Some(files::checks()),
         "keyboard" => Some(keyboard::checks()),
         "launcher" => Some(launcher::checks()),
+        "launcher-v1beta2" => Some(launcher_v2::checks()),
         "microphone" => Some(microphone::checks()),
         "monitor" => Some(monitor::checks()),
         "pointer" => Some(pointer::checks()),

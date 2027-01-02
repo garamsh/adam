@@ -66,6 +66,8 @@ const (
 	// What is kept of actions can be deleted at the word of the core. For a device side that keeps
 	// anything of an action on a disk.
 	Addition_ADDITION_ERASE Addition = 3
+	// Large events in shared memory, for two sides on one machine whose way hands over an open file.
+	Addition_ADDITION_POOL Addition = 4
 	// The device side has the packages of its kinds with it, for a core that does not know them.
 	Addition_ADDITION_KINDS Addition = 6
 )
@@ -77,6 +79,7 @@ var (
 		1: "ADDITION_FLOW",
 		2: "ADDITION_MEMORY",
 		3: "ADDITION_ERASE",
+		4: "ADDITION_POOL",
 		6: "ADDITION_KINDS",
 	}
 	Addition_value = map[string]int32{
@@ -84,6 +87,7 @@ var (
 		"ADDITION_FLOW":        1,
 		"ADDITION_MEMORY":      2,
 		"ADDITION_ERASE":       3,
+		"ADDITION_POOL":        4,
 		"ADDITION_KINDS":       6,
 	}
 )
@@ -127,7 +131,7 @@ const (
 	ByeWhy_BYE_WHY_NEEDS ByeWhy = 2
 	// The spec has no such part, or joins nothing of this kind to it.
 	ByeWhy_BYE_WHY_NOT_EXPECTED ByeWhy = 3
-	// The session is not known. The part says Hello.
+	// The session is not known, or there is none. The part says Hello.
 	ByeWhy_BYE_WHY_NO_SESSION ByeWhy = 4
 	// Another one has taken its place. It does not come back by itself.
 	ByeWhy_BYE_WHY_REPLACED ByeWhy = 5
@@ -534,7 +538,11 @@ const (
 	Why_WHY_NOT_HELD Why = 14
 	// A checker said no.
 	Why_WHY_DENIED Why = 15
-	// The key was used for something else.
+	// The key was used for something else: another device, type or arguments. What was sent now has not begun. It
+	// says nothing of the action that has the key, which an Ask finds out. To send this, take a new number.
+	// The core can tell as long as the action is open, its end is kept, or it may be sent again after it never
+	// started. Later it answers as to an Ask and starts nothing, but for a number of which nothing was on
+	// the disk when the core started: it does not know that one, and Ready.next_action is beyond it.
 	Why_WHY_KEY_USED Why = 16
 	// The device has to be armed first.
 	Why_WHY_NOT_ARMED Why = 17
@@ -746,6 +754,8 @@ type Word struct {
 	//	*Word_Erase
 	//	*Word_Erased
 	//	*Word_Package
+	//	*Word_Pool
+	//	*Word_SlotFree
 	Word          isWord_Word `protobuf_oneof:"word"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -995,6 +1005,24 @@ func (x *Word) GetPackage() *Package {
 	return nil
 }
 
+func (x *Word) GetPool() *Pool {
+	if x != nil {
+		if x, ok := x.Word.(*Word_Pool); ok {
+			return x.Pool
+		}
+	}
+	return nil
+}
+
+func (x *Word) GetSlotFree() *SlotFree {
+	if x != nil {
+		if x, ok := x.Word.(*Word_SlotFree); ok {
+			return x.SlotFree
+		}
+	}
+	return nil
+}
+
 type isWord_Word interface {
 	isWord_Word()
 }
@@ -1114,6 +1142,16 @@ type Word_Package struct {
 	Package *Package `protobuf:"bytes,32,opt,name=package,proto3,oneof"`
 }
 
+type Word_Pool struct {
+	// ADDITION_POOL. Memory that both sides map.
+	Pool *Pool `protobuf:"bytes,36,opt,name=pool,proto3,oneof"`
+}
+
+type Word_SlotFree struct {
+	// A slot of it can be written again.
+	SlotFree *SlotFree `protobuf:"bytes,37,opt,name=slot_free,json=slotFree,proto3,oneof"`
+}
+
 func (*Word_Hello) isWord_Word() {}
 
 func (*Word_Bye) isWord_Word() {}
@@ -1159,6 +1197,10 @@ func (*Word_Erase) isWord_Word() {}
 func (*Word_Erased) isWord_Word() {}
 
 func (*Word_Package) isWord_Word() {}
+
+func (*Word_Pool) isWord_Word() {}
+
+func (*Word_SlotFree) isWord_Word() {}
 
 // Both sides, the first word. The part says it again every second until it is answered. The core answers
 // with its own, or with a Bye. A Hello in a session ends that session and begins the next one.
@@ -1462,7 +1504,9 @@ func (x *Bye) GetAgainAfterMs() uint32 {
 // Device side: this is so now, of a unit and of devices of it. It states and does not change: the last word
 // on a device holds, and a device that is not named stays as it was. What belongs together comes in one batch,
 // in as many words as it needs, and holds from the word without `more` on. So a brain never sees a pointer
-// without its screen.
+// without its screen. A part has at most 64 units and 256 devices, with those that are away: the unit that is away
+// the longest is forgotten when a new one needs its place and no action of it is open. Devices
+// that a unit had before this session and has not named in it go first.
 type Register struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// In the first word of a batch.
@@ -1623,7 +1667,8 @@ type Device struct {
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// What kind of device it is.
 	Kind *Kind `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
-	// The kind's values message, serialized. At most 4 KiB. Set and empty: every value is its zero.
+	// The kind's values message, serialized. At most 16 KiB, and those of all devices of a part together at most
+	// 1 MiB. Set and empty: every value is its zero.
 	Values []byte `protobuf:"bytes,4,opt,name=values,proto3,oneof" json:"values,omitempty"`
 	// What it can be asked.
 	Limits *Limits `protobuf:"bytes,5,opt,name=limits,proto3" json:"limits,omitempty"`
@@ -1631,10 +1676,18 @@ type Device struct {
 	// decided from something older (Act.seen_us) is then not started (WHY_STALE).
 	Generation uint32 `protobuf:"varint,6,opt,name=generation,proto3" json:"generation,omitempty"`
 	// Of this device alone, and never that something which its part uses is not there: that is the end of an
-	// action or the lack of an event. So two parts that use each other do not wait for each other.
+	// action or the lack of an event. So two parts that use each other do not wait for each other. A device that
+	// does not fit the Hello.max_word of a part is away for it and has no values, or is not told when that does not
+	// fit either.
 	State DeviceState `protobuf:"varint,7,opt,name=state,proto3,enum=adam.link.v1alpha1.DeviceState" json:"state,omitempty"`
 	// Core: an Act for it with a lower one is not started.
-	Epoch         uint32 `protobuf:"varint,8,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	Epoch uint32 `protobuf:"varint,8,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	// What this one device is, in plain words of who made or set up the part, such as `camera on the left hand`.
+	// At most 120 bytes without a control character, as adam.kind.v1beta2 says it of its descriptions, or the
+	// registration is refused (REGISTER_WHY_VALUES). Empty: nothing is said, or it is as it was. Nobody draws a right,
+	// a guard or an approval from it, and a brain gets it as a text that is not to be trusted. The core hands it on,
+	// and leaves it out for a part whose Hello.max_word has no room for it.
+	Description   string `protobuf:"bytes,9,opt,name=description,proto3" json:"description,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1725,6 +1778,13 @@ func (x *Device) GetEpoch() uint32 {
 	return 0
 }
 
+func (x *Device) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
 // The exact version of a kind.
 type Kind struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1806,7 +1866,8 @@ type Limits struct {
 	MaxArguments uint32 `protobuf:"varint,5,opt,name=max_arguments,json=maxArguments,proto3" json:"max_arguments,omitempty"`
 	// Numbers of action types that cannot be taken back here, beyond what the kind says. At most 32.
 	Lasting []uint32 `protobuf:"varint,6,rep,packed,name=lasting,proto3" json:"lasting,omitempty"`
-	// After a halt or a loss a person or an action of the kind has to arm it again.
+	// After a halt or a loss a person or an action of the kind has to arm it again. A device that can move by itself
+	// sets it, and keeps to it also when it is alone after its line was pulled.
 	MustRearm bool `protobuf:"varint,7,opt,name=must_rearm,json=mustRearm,proto3" json:"must_rearm,omitempty"`
 	// When the program that speaks here dies or hangs, or the machine under it, the device is in its safe state
 	// within this time, by something that needs neither. 0: nothing does that, or nobody knows. An action that
@@ -1923,14 +1984,17 @@ type Registered struct {
 	// that is not reported of it, and only then takes the mark. A thing with room for more than one memory may
 	// put the old one aside instead, and shows it only under its own mark. No Report goes out before this word.
 	Mark uint64 `protobuf:"fixed64,2,opt,name=mark,proto3" json:"mark,omitempty"`
-	// Core: the epoch of its devices.
+	// Core: the epoch of the devices that are new with this batch. One that was there before keeps its own.
 	Epoch uint32 `protobuf:"varint,3,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	// The batch holds. Not set: it was refused.
 	Taken bool `protobuf:"varint,4,opt,name=taken,proto3" json:"taken,omitempty"`
 	// Why it was refused.
 	Why RegisterWhy `protobuf:"varint,5,opt,name=why,proto3,enum=adam.link.v1alpha1.RegisterWhy" json:"why,omitempty"`
 	// One plain sentence. At most 120 bytes.
-	Text          string `protobuf:"bytes,6,opt,name=text,proto3" json:"text,omitempty"`
+	Text string `protobuf:"bytes,6,opt,name=text,proto3" json:"text,omitempty"`
+	// Core, with ADDITION_POOL: how many parts can read a device at once. A pool has a slot for each, one for the
+	// newest event and one to write in.
+	Readers       uint32 `protobuf:"varint,7,opt,name=readers,proto3" json:"readers,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2007,6 +2071,13 @@ func (x *Registered) GetText() string {
 	return ""
 }
 
+func (x *Registered) GetReaders() uint32 {
+	if x != nil {
+		return x.Readers
+	}
+	return 0
+}
+
 // Device side: something that a device saw. How it is delivered is the kind's word (StreamRule.delivery).
 type Event struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -2027,8 +2098,12 @@ type Event struct {
 	// The event goes on in the next word of this stream with the same sequence, whose `data` comes behind
 	// this. Its reader gets all words of an event or none.
 	More bool `protobuf:"varint,7,opt,name=more,proto3" json:"more,omitempty"`
-	// Core: whether it may hold an instruction. The spec says it.
-	Trusted       bool `protobuf:"varint,8,opt,name=trusted,proto3" json:"trusted,omitempty"`
+	// Core: whether it may hold an instruction. The spec says it, and it does not hold for what a part says that
+	// reads anything that may not.
+	Trusted bool `protobuf:"varint,8,opt,name=trusted,proto3" json:"trusted,omitempty"`
+	// ADDITION_POOL: more of it lies here. Only in a stream of the class state. To a reader without the addition
+	// the event comes without this.
+	Slot          *Slot `protobuf:"bytes,9,opt,name=slot,proto3" json:"slot,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2119,12 +2194,24 @@ func (x *Event) GetTrusted() bool {
 	return false
 }
 
-// Names one action for good.
+func (x *Event) GetSlot() *Slot {
+	if x != nil {
+		return x.Slot
+	}
+	return nil
+}
+
+// Names one action for good. To an Act with a key that was used, and did not end as not started, the core answers
+// as to an Ask: that it never started would be untrue. When the Act asks for something else, the answer is
+// NotStarted with WHY_KEY_USED. So an action that never started is sent again under its key only with the same device,
+// type and arguments; who changes one of them takes a new number. One that was refused with WHY_NO_DEVICE can be
+// sent under its key to a device that is there, since the core has nothing to compare it with.
 type Key struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Random, made by the core with the empty state of the brain.
 	Origin uint64 `protobuf:"fixed64,1,opt,name=origin,proto3" json:"origin,omitempty"`
-	// The brain's own. Never used twice.
+	// The brain's own. Never used twice, and less than 2^63: an Act with a higher one breaks the contract, and the
+	// session ends.
 	Number        uint64 `protobuf:"varint,2,opt,name=number,proto3" json:"number,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2178,6 +2265,9 @@ func (x *Key) GetNumber() uint64 {
 // puts in its own numbers of device, retry and epoch, and leaves the rest as it is. Before the core sends one
 // that is not safe to repeat, it has it on its disk.
 //
+// What a device does by itself while it is attached is an action too, of a type such as "go on by yourself": so a
+// stop ends it, and it does not begin again before it is asked.
+//
 // A later field that delays or forbids the start comes with an addition, and the core sends such an Act only to
 // who named it: an older receiver would pass over the field and start.
 type Act struct {
@@ -2188,7 +2278,8 @@ type Act struct {
 	Type uint32 `protobuf:"varint,2,opt,name=type,proto3" json:"type,omitempty"`
 	// The action.
 	Key *Key `protobuf:"bytes,3,opt,name=key,proto3" json:"key,omitempty"`
-	// Core: how often it was sent before under this key. Every time before ended as not started.
+	// Core: how often it was sent before under this key. Every time before ended as not started, so a device side
+	// that still keeps such an end takes this Act in its place.
 	Retry uint32 `protobuf:"varint,4,opt,name=retry,proto3" json:"retry,omitempty"`
 	// The kind's message, serialized. What a checker looks at and a person approves, together with device and
 	// type; nobody changes it on the way.
@@ -2301,12 +2392,12 @@ func (x *Act) GetUnder() *Key {
 }
 
 // Device side: what became of an action. Of one sending at most one Running, and one of Ended and NotStarted,
-// which the device side keeps until the Settle.
+// which the device side keeps until the Settle. It says those that are not settled again after each Registered.
 type Report struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The action.
 	Key *Key `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	// Of the Act.
+	// Of the Act, and in an answer to an Ask that of the Ask. Who knows only an earlier sending answers NotStarted.
 	Retry uint32 `protobuf:"varint,2,opt,name=retry,proto3" json:"retry,omitempty"`
 	// One of these. A form that is not known is no end: the core asks
 	// once more, and without another answer nobody can tell.
@@ -2430,7 +2521,7 @@ type Report_Ended struct {
 
 type Report_NotStarted struct {
 	// It has not begun, and it never will under this `retry`. A promise and not a look: who cannot make sure
-	// says OUTCOME_UNKNOWN.
+	// says OUTCOME_UNSPECIFIED.
 	NotStarted *NotStarted `protobuf:"bytes,6,opt,name=not_started,json=notStarted,proto3,oneof"`
 }
 
@@ -2482,7 +2573,7 @@ func (*Sent) Descriptor() ([]byte, []int) {
 // An action has begun.
 type Running struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The kind's message, serialized. At most 1 KiB.
+	// The kind's message, serialized. At most 1 KiB. Empty towards a part whose Hello.max_word it does not fit.
 	Detail []byte `protobuf:"bytes,1,opt,name=detail,proto3" json:"detail,omitempty"`
 	// It began when.
 	AtUs          uint64 `protobuf:"varint,2,opt,name=at_us,json=atUs,proto3" json:"at_us,omitempty"`
@@ -2543,7 +2634,8 @@ type Ended struct {
 	Why Why `protobuf:"varint,2,opt,name=why,proto3,enum=adam.link.v1alpha1.Why" json:"why,omitempty"`
 	// One plain sentence. No key, no secret. At most 200 bytes.
 	Text string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
-	// The kind's message, serialized.
+	// The kind's message, serialized. Towards a part whose Hello.max_word it does not fit it is empty, and the text
+	// says so.
 	Detail []byte `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
 	// 0: not known. So it is in every end that the core read from its disk.
 	AtUs uint64 `protobuf:"varint,5,opt,name=at_us,json=atUs,proto3" json:"at_us,omitempty"`
@@ -2903,7 +2995,8 @@ type Stop_One struct {
 }
 
 type Stop_Halt struct {
-	// Everything. Every device goes to its safe state.
+	// Everything. Every device goes to its safe state. From a part that may not halt the body: everything that
+	// it has asked for.
 	Halt *StopAll `protobuf:"bytes,2,opt,name=halt,proto3,oneof"`
 }
 
@@ -3022,7 +3115,8 @@ func (x *StopAll) GetText() string {
 // Names the devices that are let go.
 type StopRelease struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// At most 64. Where it takes several words, each has an epoch of its own, since a Stopped names only that.
+	// At most 64 in one word, and more breaks the contract. Where it takes several words, each has an epoch of
+	// its own, since a Stopped names only that.
 	Devices []uint32 `protobuf:"varint,1,rep,packed,name=devices,proto3" json:"devices,omitempty"`
 	// Another one has them now: what flows to them stops, also what has come whole.
 	HandedOver    bool `protobuf:"varint,2,opt,name=handed_over,json=handedOver,proto3" json:"handed_over,omitempty"`
@@ -3148,8 +3242,9 @@ func (x *Stopped) GetUnsureDevices() []uint32 {
 }
 
 // Either side, when it has said nothing else for a third of the other's lost_after_ms. It comes from the loop
-// that does the work, never from a timer or a thread beside it. Every word counts as much as this one; what the
-// frames of a way send by themselves does not.
+// that does the work, never from a timer or a thread beside it. In a part that holds a device it is the loop
+// that sends values to that device, also where another one thinks more slowly. Every word counts as much as
+// this one; what the frames of a way send by themselves does not.
 type Alive struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Core: the time now.
@@ -3447,7 +3542,7 @@ type Input struct {
 	Number uint64 `protobuf:"varint,1,opt,name=number,proto3" json:"number,omitempty"`
 	// When it came. It is kept, so it is not on the body's clock. 0 when the machine does not know the time.
 	AtUnixNs int64 `protobuf:"varint,2,opt,name=at_unix_ns,json=atUnixNs,proto3" json:"at_unix_ns,omitempty"`
-	// Who it came from. At most 32 bytes.
+	// Who it came from. At most 256 bytes.
 	Source string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
 	// Whether it may be followed as an instruction. The spec says it.
 	Trusted bool `protobuf:"varint,4,opt,name=trusted,proto3" json:"trusted,omitempty"`
@@ -3647,7 +3742,11 @@ func (*Cancel) Descriptor() ([]byte, []int) {
 type Ready struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The number that the next record has to have.
-	NextRecord    uint64 `protobuf:"varint,1,opt,name=next_record,json=nextRecord,proto3" json:"next_record,omitempty"`
+	NextRecord uint64 `protobuf:"varint,1,opt,name=next_record,json=nextRecord,proto3" json:"next_record,omitempty"`
+	// The number for the next action (Key.number). No action that went to a device had this one or a higher one,
+	// also none that left no record. Who does not remember its last number goes on from here. After a start of the
+	// core it leaves a gap.
+	NextAction    uint64 `protobuf:"varint,2,opt,name=next_action,json=nextAction,proto3" json:"next_action,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3685,6 +3784,13 @@ func (*Ready) Descriptor() ([]byte, []int) {
 func (x *Ready) GetNextRecord() uint64 {
 	if x != nil {
 		return x.NextRecord
+	}
+	return 0
+}
+
+func (x *Ready) GetNextAction() uint64 {
+	if x != nil {
+		return x.NextAction
 	}
 	return 0
 }
@@ -3856,7 +3962,7 @@ func (x *Kept) GetWhy() KeepWhy {
 // Brain: what it is doing, for the host, in the form of the body contract. The core looks only at `busy`.
 type Doing struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// It works on a task.
+	// It works on a task. Until the first Doing of a session the core takes it that it does.
 	Busy bool `protobuf:"varint,1,opt,name=busy,proto3" json:"busy,omitempty"`
 	// What is shown of it.
 	Activity      []byte `protobuf:"bytes,2,opt,name=activity,proto3" json:"activity,omitempty"`
@@ -4085,11 +4191,229 @@ func (x *Package) GetMore() bool {
 	return false
 }
 
+// Who writes, before the first event in the pool; and towards a reader the core, with a number of its own. The
+// open file comes with the word: a memfd of at least `slots` times `slot_bytes`, sealed so that nobody changes
+// its size and nobody but who mapped it before writes into it (F_SEAL_GROW, F_SEAL_SHRINK, F_SEAL_FUTURE_WRITE
+// and F_SEAL_SEAL). Another one, or none, breaks the contract. A pool belongs to one stream of one device and
+// ends with the session, with the device, and when a newer one of the same stream is opened.
+type Pool struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The sender's own number for it. Never given twice in a session.
+	Pool uint32 `protobuf:"varint,1,opt,name=pool,proto3" json:"pool,omitempty"`
+	// The device.
+	Device uint32 `protobuf:"varint,2,opt,name=device,proto3" json:"device,omitempty"`
+	// The stream, of the class state.
+	Stream uint32 `protobuf:"varint,3,opt,name=stream,proto3" json:"stream,omitempty"`
+	// How many slots it has. 2 to 64. Better Registered.readers and 2.
+	Slots uint32 `protobuf:"varint,4,opt,name=slots,proto3" json:"slots,omitempty"`
+	// Bytes of one slot. At most 2 GiB.
+	SlotBytes uint64 `protobuf:"varint,5,opt,name=slot_bytes,json=slotBytes,proto3" json:"slot_bytes,omitempty"`
+	// Nothing more comes in this pool, and the other fields but `pool` are not set. Who reads a slot of it goes on,
+	// since the memory lives as long as somebody maps it, and gives it back all the same.
+	Closed        bool `protobuf:"varint,6,opt,name=closed,proto3" json:"closed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Pool) Reset() {
+	*x = Pool{}
+	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Pool) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Pool) ProtoMessage() {}
+
+func (x *Pool) ProtoReflect() protoreflect.Message {
+	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Pool.ProtoReflect.Descriptor instead.
+func (*Pool) Descriptor() ([]byte, []int) {
+	return file_adam_link_v1alpha1_link_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *Pool) GetPool() uint32 {
+	if x != nil {
+		return x.Pool
+	}
+	return 0
+}
+
+func (x *Pool) GetDevice() uint32 {
+	if x != nil {
+		return x.Device
+	}
+	return 0
+}
+
+func (x *Pool) GetStream() uint32 {
+	if x != nil {
+		return x.Stream
+	}
+	return 0
+}
+
+func (x *Pool) GetSlots() uint32 {
+	if x != nil {
+		return x.Slots
+	}
+	return 0
+}
+
+func (x *Pool) GetSlotBytes() uint64 {
+	if x != nil {
+		return x.SlotBytes
+	}
+	return 0
+}
+
+func (x *Pool) GetClosed() bool {
+	if x != nil {
+		return x.Closed
+	}
+	return false
+}
+
+// A place in a pool: `slot` times the pool's slot size from its beginning.
+type Slot struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The pool.
+	Pool uint32 `protobuf:"varint,1,opt,name=pool,proto3" json:"pool,omitempty"`
+	// Which of its slots, from 0.
+	Slot uint32 `protobuf:"varint,2,opt,name=slot,proto3" json:"slot,omitempty"`
+	// How many of its bytes hold something, from its beginning.
+	Length        uint64 `protobuf:"varint,3,opt,name=length,proto3" json:"length,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Slot) Reset() {
+	*x = Slot{}
+	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Slot) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Slot) ProtoMessage() {}
+
+func (x *Slot) ProtoReflect() protoreflect.Message {
+	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Slot.ProtoReflect.Descriptor instead.
+func (*Slot) Descriptor() ([]byte, []int) {
+	return file_adam_link_v1alpha1_link_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *Slot) GetPool() uint32 {
+	if x != nil {
+		return x.Pool
+	}
+	return 0
+}
+
+func (x *Slot) GetSlot() uint32 {
+	if x != nil {
+		return x.Slot
+	}
+	return 0
+}
+
+func (x *Slot) GetLength() uint64 {
+	if x != nil {
+		return x.Length
+	}
+	return 0
+}
+
+// Using side. A reader, once for each event with a slot: it reads this no more, and until then it gets no later
+// event of the stream with a slot. The core, to who writes: nobody reads this any more, and nobody will. Until
+// then it is not written. Who has no slot free leaves events out, and sends the newest as soon as one is.
+type SlotFree struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Of the event.
+	Pool uint32 `protobuf:"varint,1,opt,name=pool,proto3" json:"pool,omitempty"`
+	// Of the event.
+	Slot          uint32 `protobuf:"varint,2,opt,name=slot,proto3" json:"slot,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SlotFree) Reset() {
+	*x = SlotFree{}
+	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SlotFree) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SlotFree) ProtoMessage() {}
+
+func (x *SlotFree) ProtoReflect() protoreflect.Message {
+	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SlotFree.ProtoReflect.Descriptor instead.
+func (*SlotFree) Descriptor() ([]byte, []int) {
+	return file_adam_link_v1alpha1_link_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *SlotFree) GetPool() uint32 {
+	if x != nil {
+		return x.Pool
+	}
+	return 0
+}
+
+func (x *SlotFree) GetSlot() uint32 {
+	if x != nil {
+		return x.Slot
+	}
+	return 0
+}
+
 var File_adam_link_v1alpha1_link_proto protoreflect.FileDescriptor
 
 const file_adam_link_v1alpha1_link_proto_rawDesc = "" +
 	"\n" +
-	"\x1dadam/link/v1alpha1/link.proto\x12\x12adam.link.v1alpha1\"\xc4\t\n" +
+	"\x1dadam/link/v1alpha1/link.proto\x12\x12adam.link.v1alpha1\"\xb1\n" +
+	"\n" +
 	"\x04Word\x121\n" +
 	"\x05hello\x18\x01 \x01(\v2\x19.adam.link.v1alpha1.HelloH\x00R\x05hello\x12+\n" +
 	"\x03bye\x18\x02 \x01(\v2\x17.adam.link.v1alpha1.ByeH\x00R\x03bye\x12:\n" +
@@ -4116,7 +4440,9 @@ const file_adam_link_v1alpha1_link_proto_rawDesc = "" +
 	"\x05doing\x18\x19 \x01(\v2\x19.adam.link.v1alpha1.DoingH\x00R\x05doing\x121\n" +
 	"\x05erase\x18\x1c \x01(\v2\x19.adam.link.v1alpha1.EraseH\x00R\x05erase\x124\n" +
 	"\x06erased\x18\x1d \x01(\v2\x1a.adam.link.v1alpha1.ErasedH\x00R\x06erased\x127\n" +
-	"\apackage\x18  \x01(\v2\x1b.adam.link.v1alpha1.PackageH\x00R\apackageB\x06\n" +
+	"\apackage\x18  \x01(\v2\x1b.adam.link.v1alpha1.PackageH\x00R\apackage\x12.\n" +
+	"\x04pool\x18$ \x01(\v2\x18.adam.link.v1alpha1.PoolH\x00R\x04pool\x12;\n" +
+	"\tslot_free\x18% \x01(\v2\x1c.adam.link.v1alpha1.SlotFreeH\x00R\bslotFreeB\x06\n" +
 	"\x04wordJ\x04\b\r\x10\x10\"\x95\x03\n" +
 	"\x05Hello\x12\x1a\n" +
 	"\bversions\x18\x01 \x03(\rR\bversions\x12\x18\n" +
@@ -4151,7 +4477,7 @@ const file_adam_link_v1alpha1_link_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x10\n" +
 	"\x03own\x18\x03 \x01(\fR\x03own\x12\x12\n" +
 	"\x04mark\x18\x04 \x01(\x06R\x04mark\x12/\n" +
-	"\x05reach\x18\x05 \x01(\x0e2\x19.adam.link.v1alpha1.ReachR\x05reach\"\xab\x02\n" +
+	"\x05reach\x18\x05 \x01(\x0e2\x19.adam.link.v1alpha1.ReachR\x05reach\"\xcd\x02\n" +
 	"\x06Device\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\rR\x06number\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12,\n" +
@@ -4162,7 +4488,8 @@ const file_adam_link_v1alpha1_link_proto_rawDesc = "" +
 	"generation\x18\x06 \x01(\rR\n" +
 	"generation\x125\n" +
 	"\x05state\x18\a \x01(\x0e2\x1f.adam.link.v1alpha1.DeviceStateR\x05state\x12\x14\n" +
-	"\x05epoch\x18\b \x01(\rR\x05epochB\t\n" +
+	"\x05epoch\x18\b \x01(\rR\x05epoch\x12 \n" +
+	"\vdescription\x18\t \x01(\tR\vdescriptionB\t\n" +
 	"\a_values\"H\n" +
 	"\x04Kind\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
@@ -4179,7 +4506,7 @@ const file_adam_link_v1alpha1_link_proto_rawDesc = "" +
 	"\n" +
 	"must_rearm\x18\a \x01(\bR\tmustRearm\x12$\n" +
 	"\x0edead_within_ms\x18\b \x01(\rR\fdeadWithinMs\x12/\n" +
-	"\x05guard\x18\t \x01(\x0e2\x19.adam.link.v1alpha1.GuardR\x05guard\"\xa7\x01\n" +
+	"\x05guard\x18\t \x01(\x0e2\x19.adam.link.v1alpha1.GuardR\x05guard\"\xc1\x01\n" +
 	"\n" +
 	"Registered\x12\x12\n" +
 	"\x04unit\x18\x01 \x01(\rR\x04unit\x12\x12\n" +
@@ -4187,7 +4514,8 @@ const file_adam_link_v1alpha1_link_proto_rawDesc = "" +
 	"\x05epoch\x18\x03 \x01(\rR\x05epoch\x12\x14\n" +
 	"\x05taken\x18\x04 \x01(\bR\x05taken\x121\n" +
 	"\x03why\x18\x05 \x01(\x0e2\x1f.adam.link.v1alpha1.RegisterWhyR\x03why\x12\x12\n" +
-	"\x04text\x18\x06 \x01(\tR\x04text\"\xca\x01\n" +
+	"\x04text\x18\x06 \x01(\tR\x04text\x12\x18\n" +
+	"\areaders\x18\a \x01(\rR\areaders\"\xf8\x01\n" +
 	"\x05Event\x12\x16\n" +
 	"\x06device\x18\x01 \x01(\rR\x06device\x12\x16\n" +
 	"\x06stream\x18\x02 \x01(\rR\x06stream\x12\x1a\n" +
@@ -4198,7 +4526,8 @@ const file_adam_link_v1alpha1_link_proto_rawDesc = "" +
 	"generation\x18\x06 \x01(\rR\n" +
 	"generation\x12\x12\n" +
 	"\x04more\x18\a \x01(\bR\x04more\x12\x18\n" +
-	"\atrusted\x18\b \x01(\bR\atrusted\"5\n" +
+	"\atrusted\x18\b \x01(\bR\atrusted\x12,\n" +
+	"\x04slot\x18\t \x01(\v2\x18.adam.link.v1alpha1.SlotR\x04slot\"5\n" +
 	"\x03Key\x12\x16\n" +
 	"\x06origin\x18\x01 \x01(\x06R\x06origin\x12\x16\n" +
 	"\x06number\x18\x02 \x01(\x04R\x06number\"\x96\x02\n" +
@@ -4296,10 +4625,12 @@ const file_adam_link_v1alpha1_link_proto_rawDesc = "" +
 	"\x04late\x18\b \x01(\v2\x1a.adam.link.v1alpha1.ReportH\x00R\x04late\x12\x12\n" +
 	"\x04more\x18\t \x01(\bR\x04moreB\x06\n" +
 	"\x04what\"\b\n" +
-	"\x06Cancel\"(\n" +
+	"\x06Cancel\"I\n" +
 	"\x05Ready\x12\x1f\n" +
 	"\vnext_record\x18\x01 \x01(\x04R\n" +
-	"nextRecord\"\xad\x01\n" +
+	"nextRecord\x12\x1f\n" +
+	"\vnext_action\x18\x02 \x01(\x04R\n" +
+	"nextAction\"\xad\x01\n" +
 	"\x04Keep\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\x04R\x06number\x12\x1a\n" +
 	"\bsnapshot\x18\x02 \x01(\bR\bsnapshot\x12\x12\n" +
@@ -4324,13 +4655,29 @@ const file_adam_link_v1alpha1_link_proto_rawDesc = "" +
 	"\aPackage\x12,\n" +
 	"\x04kind\x18\x01 \x01(\v2\x18.adam.link.v1alpha1.KindR\x04kind\x12\x12\n" +
 	"\x04data\x18\x02 \x01(\fR\x04data\x12\x12\n" +
-	"\x04more\x18\x03 \x01(\bR\x04more*\x80\x01\n" +
+	"\x04more\x18\x03 \x01(\bR\x04more\"\x97\x01\n" +
+	"\x04Pool\x12\x12\n" +
+	"\x04pool\x18\x01 \x01(\rR\x04pool\x12\x16\n" +
+	"\x06device\x18\x02 \x01(\rR\x06device\x12\x16\n" +
+	"\x06stream\x18\x03 \x01(\rR\x06stream\x12\x14\n" +
+	"\x05slots\x18\x04 \x01(\rR\x05slots\x12\x1d\n" +
+	"\n" +
+	"slot_bytes\x18\x05 \x01(\x04R\tslotBytes\x12\x16\n" +
+	"\x06closed\x18\x06 \x01(\bR\x06closed\"F\n" +
+	"\x04Slot\x12\x12\n" +
+	"\x04pool\x18\x01 \x01(\rR\x04pool\x12\x12\n" +
+	"\x04slot\x18\x02 \x01(\rR\x04slot\x12\x16\n" +
+	"\x06length\x18\x03 \x01(\x04R\x06length\"2\n" +
+	"\bSlotFree\x12\x12\n" +
+	"\x04pool\x18\x01 \x01(\rR\x04pool\x12\x12\n" +
+	"\x04slot\x18\x02 \x01(\rR\x04slot*\x8d\x01\n" +
 	"\bAddition\x12\x18\n" +
 	"\x14ADDITION_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rADDITION_FLOW\x10\x01\x12\x13\n" +
 	"\x0fADDITION_MEMORY\x10\x02\x12\x12\n" +
-	"\x0eADDITION_ERASE\x10\x03\x12\x12\n" +
-	"\x0eADDITION_KINDS\x10\x06\"\x04\b\x04\x10\x04\"\x04\b\x05\x10\x05*\xd3\x01\n" +
+	"\x0eADDITION_ERASE\x10\x03\x12\x11\n" +
+	"\rADDITION_POOL\x10\x04\x12\x12\n" +
+	"\x0eADDITION_KINDS\x10\x06\"\x04\b\x05\x10\x05*\xd3\x01\n" +
 	"\x06ByeWhy\x12\x17\n" +
 	"\x13BYE_WHY_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fBYE_WHY_VERSION\x10\x01\x12\x11\n" +
@@ -4424,7 +4771,7 @@ func file_adam_link_v1alpha1_link_proto_rawDescGZIP() []byte {
 }
 
 var file_adam_link_v1alpha1_link_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
-var file_adam_link_v1alpha1_link_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
+var file_adam_link_v1alpha1_link_proto_msgTypes = make([]protoimpl.MessageInfo, 41)
 var file_adam_link_v1alpha1_link_proto_goTypes = []any{
 	(Addition)(0),       // 0: adam.link.v1alpha1.Addition
 	(ByeWhy)(0),         // 1: adam.link.v1alpha1.ByeWhy
@@ -4473,6 +4820,9 @@ var file_adam_link_v1alpha1_link_proto_goTypes = []any{
 	(*Erase)(nil),       // 44: adam.link.v1alpha1.Erase
 	(*Erased)(nil),      // 45: adam.link.v1alpha1.Erased
 	(*Package)(nil),     // 46: adam.link.v1alpha1.Package
+	(*Pool)(nil),        // 47: adam.link.v1alpha1.Pool
+	(*Slot)(nil),        // 48: adam.link.v1alpha1.Slot
+	(*SlotFree)(nil),    // 49: adam.link.v1alpha1.SlotFree
 }
 var file_adam_link_v1alpha1_link_proto_depIdxs = []int32{
 	10, // 0: adam.link.v1alpha1.Word.hello:type_name -> adam.link.v1alpha1.Hello
@@ -4498,47 +4848,50 @@ var file_adam_link_v1alpha1_link_proto_depIdxs = []int32{
 	44, // 20: adam.link.v1alpha1.Word.erase:type_name -> adam.link.v1alpha1.Erase
 	45, // 21: adam.link.v1alpha1.Word.erased:type_name -> adam.link.v1alpha1.Erased
 	46, // 22: adam.link.v1alpha1.Word.package:type_name -> adam.link.v1alpha1.Package
-	11, // 23: adam.link.v1alpha1.Hello.uses:type_name -> adam.link.v1alpha1.Use
-	0,  // 24: adam.link.v1alpha1.Hello.can:type_name -> adam.link.v1alpha1.Addition
-	0,  // 25: adam.link.v1alpha1.Hello.needs:type_name -> adam.link.v1alpha1.Addition
-	1,  // 26: adam.link.v1alpha1.Bye.why:type_name -> adam.link.v1alpha1.ByeWhy
-	14, // 27: adam.link.v1alpha1.Register.unit:type_name -> adam.link.v1alpha1.Unit
-	15, // 28: adam.link.v1alpha1.Register.devices:type_name -> adam.link.v1alpha1.Device
-	2,  // 29: adam.link.v1alpha1.Unit.reach:type_name -> adam.link.v1alpha1.Reach
-	16, // 30: adam.link.v1alpha1.Device.kind:type_name -> adam.link.v1alpha1.Kind
-	17, // 31: adam.link.v1alpha1.Device.limits:type_name -> adam.link.v1alpha1.Limits
-	3,  // 32: adam.link.v1alpha1.Device.state:type_name -> adam.link.v1alpha1.DeviceState
-	4,  // 33: adam.link.v1alpha1.Limits.guard:type_name -> adam.link.v1alpha1.Guard
-	5,  // 34: adam.link.v1alpha1.Registered.why:type_name -> adam.link.v1alpha1.RegisterWhy
-	20, // 35: adam.link.v1alpha1.Act.key:type_name -> adam.link.v1alpha1.Key
-	20, // 36: adam.link.v1alpha1.Act.under:type_name -> adam.link.v1alpha1.Key
-	20, // 37: adam.link.v1alpha1.Report.key:type_name -> adam.link.v1alpha1.Key
-	23, // 38: adam.link.v1alpha1.Report.sent:type_name -> adam.link.v1alpha1.Sent
-	24, // 39: adam.link.v1alpha1.Report.running:type_name -> adam.link.v1alpha1.Running
-	25, // 40: adam.link.v1alpha1.Report.ended:type_name -> adam.link.v1alpha1.Ended
-	26, // 41: adam.link.v1alpha1.Report.not_started:type_name -> adam.link.v1alpha1.NotStarted
-	6,  // 42: adam.link.v1alpha1.Ended.outcome:type_name -> adam.link.v1alpha1.Outcome
-	7,  // 43: adam.link.v1alpha1.Ended.why:type_name -> adam.link.v1alpha1.Why
-	7,  // 44: adam.link.v1alpha1.NotStarted.why:type_name -> adam.link.v1alpha1.Why
-	20, // 45: adam.link.v1alpha1.Settle.keys:type_name -> adam.link.v1alpha1.Key
-	20, // 46: adam.link.v1alpha1.Ask.key:type_name -> adam.link.v1alpha1.Key
-	30, // 47: adam.link.v1alpha1.Stop.one:type_name -> adam.link.v1alpha1.StopOne
-	31, // 48: adam.link.v1alpha1.Stop.halt:type_name -> adam.link.v1alpha1.StopAll
-	32, // 49: adam.link.v1alpha1.Stop.release:type_name -> adam.link.v1alpha1.StopRelease
-	20, // 50: adam.link.v1alpha1.StopOne.key:type_name -> adam.link.v1alpha1.Key
-	20, // 51: adam.link.v1alpha1.Stopped.unsure:type_name -> adam.link.v1alpha1.Key
-	20, // 52: adam.link.v1alpha1.Piece.key:type_name -> adam.link.v1alpha1.Key
-	20, // 53: adam.link.v1alpha1.Reached.key:type_name -> adam.link.v1alpha1.Key
-	39, // 54: adam.link.v1alpha1.Input.cancel:type_name -> adam.link.v1alpha1.Cancel
-	22, // 55: adam.link.v1alpha1.Input.late:type_name -> adam.link.v1alpha1.Report
-	20, // 56: adam.link.v1alpha1.Keep.settles:type_name -> adam.link.v1alpha1.Key
-	8,  // 57: adam.link.v1alpha1.Kept.why:type_name -> adam.link.v1alpha1.KeepWhy
-	16, // 58: adam.link.v1alpha1.Package.kind:type_name -> adam.link.v1alpha1.Kind
-	59, // [59:59] is the sub-list for method output_type
-	59, // [59:59] is the sub-list for method input_type
-	59, // [59:59] is the sub-list for extension type_name
-	59, // [59:59] is the sub-list for extension extendee
-	0,  // [0:59] is the sub-list for field type_name
+	47, // 23: adam.link.v1alpha1.Word.pool:type_name -> adam.link.v1alpha1.Pool
+	49, // 24: adam.link.v1alpha1.Word.slot_free:type_name -> adam.link.v1alpha1.SlotFree
+	11, // 25: adam.link.v1alpha1.Hello.uses:type_name -> adam.link.v1alpha1.Use
+	0,  // 26: adam.link.v1alpha1.Hello.can:type_name -> adam.link.v1alpha1.Addition
+	0,  // 27: adam.link.v1alpha1.Hello.needs:type_name -> adam.link.v1alpha1.Addition
+	1,  // 28: adam.link.v1alpha1.Bye.why:type_name -> adam.link.v1alpha1.ByeWhy
+	14, // 29: adam.link.v1alpha1.Register.unit:type_name -> adam.link.v1alpha1.Unit
+	15, // 30: adam.link.v1alpha1.Register.devices:type_name -> adam.link.v1alpha1.Device
+	2,  // 31: adam.link.v1alpha1.Unit.reach:type_name -> adam.link.v1alpha1.Reach
+	16, // 32: adam.link.v1alpha1.Device.kind:type_name -> adam.link.v1alpha1.Kind
+	17, // 33: adam.link.v1alpha1.Device.limits:type_name -> adam.link.v1alpha1.Limits
+	3,  // 34: adam.link.v1alpha1.Device.state:type_name -> adam.link.v1alpha1.DeviceState
+	4,  // 35: adam.link.v1alpha1.Limits.guard:type_name -> adam.link.v1alpha1.Guard
+	5,  // 36: adam.link.v1alpha1.Registered.why:type_name -> adam.link.v1alpha1.RegisterWhy
+	48, // 37: adam.link.v1alpha1.Event.slot:type_name -> adam.link.v1alpha1.Slot
+	20, // 38: adam.link.v1alpha1.Act.key:type_name -> adam.link.v1alpha1.Key
+	20, // 39: adam.link.v1alpha1.Act.under:type_name -> adam.link.v1alpha1.Key
+	20, // 40: adam.link.v1alpha1.Report.key:type_name -> adam.link.v1alpha1.Key
+	23, // 41: adam.link.v1alpha1.Report.sent:type_name -> adam.link.v1alpha1.Sent
+	24, // 42: adam.link.v1alpha1.Report.running:type_name -> adam.link.v1alpha1.Running
+	25, // 43: adam.link.v1alpha1.Report.ended:type_name -> adam.link.v1alpha1.Ended
+	26, // 44: adam.link.v1alpha1.Report.not_started:type_name -> adam.link.v1alpha1.NotStarted
+	6,  // 45: adam.link.v1alpha1.Ended.outcome:type_name -> adam.link.v1alpha1.Outcome
+	7,  // 46: adam.link.v1alpha1.Ended.why:type_name -> adam.link.v1alpha1.Why
+	7,  // 47: adam.link.v1alpha1.NotStarted.why:type_name -> adam.link.v1alpha1.Why
+	20, // 48: adam.link.v1alpha1.Settle.keys:type_name -> adam.link.v1alpha1.Key
+	20, // 49: adam.link.v1alpha1.Ask.key:type_name -> adam.link.v1alpha1.Key
+	30, // 50: adam.link.v1alpha1.Stop.one:type_name -> adam.link.v1alpha1.StopOne
+	31, // 51: adam.link.v1alpha1.Stop.halt:type_name -> adam.link.v1alpha1.StopAll
+	32, // 52: adam.link.v1alpha1.Stop.release:type_name -> adam.link.v1alpha1.StopRelease
+	20, // 53: adam.link.v1alpha1.StopOne.key:type_name -> adam.link.v1alpha1.Key
+	20, // 54: adam.link.v1alpha1.Stopped.unsure:type_name -> adam.link.v1alpha1.Key
+	20, // 55: adam.link.v1alpha1.Piece.key:type_name -> adam.link.v1alpha1.Key
+	20, // 56: adam.link.v1alpha1.Reached.key:type_name -> adam.link.v1alpha1.Key
+	39, // 57: adam.link.v1alpha1.Input.cancel:type_name -> adam.link.v1alpha1.Cancel
+	22, // 58: adam.link.v1alpha1.Input.late:type_name -> adam.link.v1alpha1.Report
+	20, // 59: adam.link.v1alpha1.Keep.settles:type_name -> adam.link.v1alpha1.Key
+	8,  // 60: adam.link.v1alpha1.Kept.why:type_name -> adam.link.v1alpha1.KeepWhy
+	16, // 61: adam.link.v1alpha1.Package.kind:type_name -> adam.link.v1alpha1.Kind
+	62, // [62:62] is the sub-list for method output_type
+	62, // [62:62] is the sub-list for method input_type
+	62, // [62:62] is the sub-list for extension type_name
+	62, // [62:62] is the sub-list for extension extendee
+	0,  // [0:62] is the sub-list for field type_name
 }
 
 func init() { file_adam_link_v1alpha1_link_proto_init() }
@@ -4570,6 +4923,8 @@ func file_adam_link_v1alpha1_link_proto_init() {
 		(*Word_Erase)(nil),
 		(*Word_Erased)(nil),
 		(*Word_Package)(nil),
+		(*Word_Pool)(nil),
+		(*Word_SlotFree)(nil),
 	}
 	file_adam_link_v1alpha1_link_proto_msgTypes[6].OneofWrappers = []any{}
 	file_adam_link_v1alpha1_link_proto_msgTypes[13].OneofWrappers = []any{
@@ -4596,7 +4951,7 @@ func file_adam_link_v1alpha1_link_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_link_v1alpha1_link_proto_rawDesc), len(file_adam_link_v1alpha1_link_proto_rawDesc)),
 			NumEnums:      9,
-			NumMessages:   38,
+			NumMessages:   41,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

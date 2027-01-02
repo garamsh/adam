@@ -101,7 +101,7 @@ fn a_package_is_small_says_its_kind_and_has_the_digest_that_a_part_says()
 -> Result<(), Box<dyn Error>> {
     for kind in ALL {
         assert!(
-            kind.package.len() <= 2048,
+            kind.package.len() <= 8192,
             "{}: {} bytes",
             kind.name,
             kind.package.len()
@@ -121,6 +121,42 @@ fn a_package_is_small_says_its_kind_and_has_the_digest_that_a_part_says()
         assert!(values.is_empty() || pool.get_message_by_name(&values).is_some());
         let sha = Sha256::digest(kind.package);
         assert_eq!(kind.digest.to_le_bytes(), sha[..8], "{}", kind.name);
+    }
+    Ok(())
+}
+
+#[test]
+fn each_kind_action_stream_and_field_has_a_description() -> Result<(), Box<dyn Error>> {
+    for kind in ALL {
+        let pool = load(&kind)?;
+        let mut silent = Vec::new();
+        let mut look = |what: &str, options: &DynamicMessage, rules: &[&str]| {
+            let rules = rules.iter().filter_map(|rule| option(&pool, options, rule));
+            let said: Vec<_> = rules.map(|rule| text_of(&rule, "description")).collect();
+            if said.iter().any(String::is_empty) || said.is_empty() {
+                silent.push(what.to_owned());
+            }
+        };
+        let own = |file: &str| !file.starts_with("google/") && !file.starts_with("adam/kind/");
+        for file in pool.files().filter(|file| own(file.name())) {
+            look(file.name(), &file.options(), &["kind"]);
+        }
+        for message in pool
+            .all_messages()
+            .filter(|m| own(m.parent_file().name()) && !m.is_map_entry())
+        {
+            let options = message.options();
+            if ["action", "stream"]
+                .iter()
+                .any(|rule| option(&pool, &options, rule).is_some())
+            {
+                look(message.full_name(), &options, &["action", "stream"]);
+            }
+            for field in message.fields() {
+                look(field.full_name(), &field.options(), &["field"]);
+            }
+        }
+        assert!(silent.is_empty(), "{}: {silent:?}", kind.name);
     }
     Ok(())
 }

@@ -11,10 +11,15 @@ use std::time::Duration;
 use adam_contract::command::v1beta1::Start;
 use adam_link::word::Word as W;
 use adam_link::{self as wire, Word};
+use adam_sdk::connection::{Connection, Event, Program, Unsure};
+use adam_sdk::device::{Guard, Kind, Limits, Offer, Unit};
+use adam_sdk::end::End;
+use adam_sdk::kinds::command;
 use adam_sdk::link::Link;
 use prost::Message;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
+use tokio::sync::mpsc;
 use tokio::time::timeout;
 
 type Failed = Box<dyn Error>;
@@ -78,6 +83,8 @@ async fn greet(core: &mut Core, known: u64) -> Result<u64, Failed> {
             max_word: 1 << 20,
             lost_after_ms: 60_000,
             now_us: 1000,
+            room: 1 << 20,
+            can: vec![wire::Addition::Flow.into()],
             ..wire::Hello::default()
         }))
         .await?;
@@ -231,5 +238,311 @@ async fn a_new_session_stops_what_ran_and_offers_the_unit_again() -> Result<(), 
         return Err("no end".into());
     };
     assert_eq!(ended.why(), wire::Why::SenderGone);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_guard_and_a_device_that_did_not_confirm_are_said() -> Result<(), Failed> {
+    let (end, mut core) = link()?;
+    let part = tokio::spawn(async move {
+        let program = Program {
+            name: "arm".to_owned(),
+            version: "0".to_owned(),
+        };
+        let kind = Kind::common(command::KIND).map_err(|error| error.to_string())?;
+        let mut connection = Connection::open(end, program, vec![kind]).await?;
+        connection
+            .register(Unit {
+                devices: vec![Offer {
+                    number: 1,
+                    name: "shell".to_owned(),
+                    kind: command::KIND.to_owned(),
+                    limits: Limits {
+                        dead_within_ms: 20,
+                        guard: Some(Guard::ChipWatchdog),
+                        ..Limits::default()
+                    },
+                    ..Offer::default()
+                }],
+                ..Unit::default()
+            })
+            .await?;
+        loop {
+            if let Event::Halt { epoch } = connection.next().await? {
+                connection
+                    .stopped_unsure_of(epoch, Unsure::default(), &[1])
+                    .await?;
+            }
+        }
+        #[expect(unreachable_code, reason = "it names the error of the loop")]
+        Ok::<(), Box<dyn Error + Send + Sync>>(())
+    });
+
+    let W::Hello(_) = core.sure.hear().await? else {
+        return Err("no hello".into());
+    };
+    core.sure
+        .say(W::Hello(wire::Hello {
+            versions: vec![1],
+            max_word: 1 << 20,
+            lost_after_ms: 60_000,
+            ..wire::Hello::default()
+        }))
+        .await?;
+    let W::Register(register) = core.sure.hear().await? else {
+        return Err("no unit".into());
+    };
+    let limits = register.devices.first().and_then(|d| d.limits.as_ref());
+    let limits = limits.ok_or("no limits")?;
+    assert_eq!(
+        (limits.dead_within_ms, limits.guard()),
+        (20, wire::Guard::ChipWatchdog)
+    );
+    core.urgent
+        .say(W::Stop(wire::Stop {
+            what: None,
+            epoch: 2,
+        }))
+        .await?;
+    let W::Stopped(stopped) = core.urgent.hear().await? else {
+        return Err("no stopped".into());
+    };
+    assert_eq!(stopped.unsure_devices, [1]);
+    part.abort();
+    Ok(())
+}
+
+/// A part that prints `printed` bytes for each action and ends it when told to by `ends`: at once,
+/// or only when it hears of a registration after the first.
+async fn printer(
+    end: Link,
+    printed: usize,
+    ends: Ends,
+    heard: mpsc::UnboundedSender<Vec<u32>>,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    let program = Program {
+        name: "printer".to_owned(),
+        version: "0".to_owned(),
+    };
+    let gives = vec![Kind::common(command::KIND)?];
+    let mut connection = Connection::open(end, program, gives).await?;
+    let reporter = connection.reporter();
+    let shell = Offer {
+        number: 1,
+        name: "shell".to_owned(),
+        kind: command::KIND.to_owned(),
+        ..Offer::default()
+    };
+    connection
+        .register(Unit {
+            name: "desk".to_owned(),
+            devices: vec![shell],
+            ..Unit::default()
+        })
+        .await?;
+    let mut held = Vec::new();
+    let mut registered = 0;
+    loop {
+        match connection.next().await? {
+            Event::Act(action) => {
+                reporter
+                    .running(&action.sending, Default::default())
+                    .await?;
+                let output = vec![b'a'; printed];
+                command::write_output(&reporter, &action.sending, 0, &output).await?;
+                if ends == Ends::AtOnce {
+                    let end = End::done(Vec::new());
+                    reporter.ended(&action.sending, end).await?;
+                } else {
+                    held.push(action.sending);
+                }
+            }
+            Event::Registered { .. } => {
+                registered += 1;
+                if registered > 1 {
+                    for sending in held.drain(..) {
+                        let end = End::done(Vec::new());
+                        reporter.ended(&sending, end).await?;
+                    }
+                }
+            }
+            Event::Halt { epoch } => connection.stopped(epoch, Unsure::default()).await?,
+            Event::Lost { devices } => heard.send(devices)?,
+            _ => {}
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Ends {
+    AtOnce,
+    AfterAReturn,
+}
+
+fn hello(now_us: u64, max_word: u32, room: u32) -> W {
+    W::Hello(wire::Hello {
+        versions: vec![1],
+        max_word,
+        lost_after_ms: 60_000,
+        now_us,
+        room,
+        can: vec![wire::Addition::Flow.into()],
+        ..wire::Hello::default()
+    })
+}
+
+fn registered(mark: u64) -> W {
+    W::Registered(wire::Registered {
+        unit: 1,
+        mark,
+        epoch: 1,
+        taken: true,
+        ..wire::Registered::default()
+    })
+}
+
+fn halt(epoch: u32) -> W {
+    W::Stop(wire::Stop { what: None, epoch })
+}
+
+/// Hears the `Hello` of a part, answers it and hears its unit.
+async fn welcome(core: &mut Core, answer: W) -> Result<(), Failed> {
+    let W::Hello(_) = core.sure.hear().await? else {
+        return Err("no hello".into());
+    };
+    core.sure.say(answer).await?;
+    let W::Register(_) = core.sure.hear().await? else {
+        return Err("no unit".into());
+    };
+    Ok(())
+}
+
+async fn piece(core: &mut Core) -> Result<(u64, usize), Failed> {
+    match core.sure.hear().await? {
+        W::Piece(piece) => Ok((piece.position, piece.data.len())),
+        other => Err(format!("not a piece: {other:?}").into()),
+    }
+}
+
+async fn never_started(core: &mut Core) -> Result<wire::Why, Failed> {
+    match core.sure.report().await? {
+        wire::report::What::NotStarted(nothing) => Ok(nothing.why()),
+        other => Err(format!("it started: {other:?}").into()),
+    }
+}
+
+async fn state(core: &mut Core) -> Result<wire::DeviceState, Failed> {
+    match core.sure.hear().await? {
+        W::Register(register) => Ok(register.devices.first().ok_or("no device")?.state()),
+        other => Err(format!("not a state: {other:?}").into()),
+    }
+}
+
+#[tokio::test]
+async fn pieces_wait_for_room_and_a_halt_is_heard_meanwhile() -> Result<(), Failed> {
+    use wire::report::What;
+
+    let (end, mut core) = link()?;
+    let (heard, _lost) = mpsc::unbounded_channel();
+    let _part = tokio::spawn(printer(end, 300, Ends::AtOnce, heard));
+    welcome(&mut core, hello(0, 256, 200)).await?;
+    core.sure.say(registered(42)).await?;
+    core.sure.say(act(1, "")).await?;
+    assert!(matches!(core.sure.report().await?, What::Running(_)));
+    assert_eq!(piece(&mut core).await?, (0, 84));
+    assert_eq!(piece(&mut core).await?, (84, 84));
+
+    core.urgent.say(halt(2)).await?;
+    assert!(matches!(core.urgent.hear().await?, W::Stopped(_)));
+
+    core.sure
+        .say(W::Reached(wire::Reached {
+            key: key(1),
+            retry: 1,
+            position: 168,
+        }))
+        .await?;
+    assert_eq!(piece(&mut core).await?, (168, 84));
+    assert_eq!(piece(&mut core).await?, (252, 48));
+    // Behind all that was printed.
+    assert!(matches!(core.sure.report().await?, What::Ended(_)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_core_that_takes_no_more_does_not_keep_a_halt_back() -> Result<(), Failed> {
+    let (end, mut core) = link()?;
+    let (heard, _lost) = mpsc::unbounded_channel();
+    // More than a socket holds, which the core does not read.
+    let _part = tokio::spawn(printer(end, 3 << 20, Ends::AtOnce, heard));
+    welcome(&mut core, hello(0, 1 << 20, 8 << 20)).await?;
+    core.sure.say(registered(42)).await?;
+    core.sure.say(act(1, "")).await?;
+    let running = core.sure.report().await?;
+    assert!(matches!(running, wire::report::What::Running(_)));
+    core.urgent.say(halt(2)).await?;
+    assert!(matches!(core.urgent.hear().await?, W::Stopped(_)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_is_read_late_does_not_undo_what_was_heard() -> Result<(), Failed> {
+    let (end, mut core) = link()?;
+    let (heard, _lost) = mpsc::unbounded_channel();
+    let _part = tokio::spawn(printer(end, 0, Ends::AtOnce, heard));
+    welcome(&mut core, hello(1_000_000, 1 << 20, 1 << 20)).await?;
+    // The halt overtakes the answer of the unit, which holds the epoch from before it.
+    core.urgent.say(halt(2)).await?;
+    assert!(matches!(core.urgent.hear().await?, W::Stopped(_)));
+    core.sure.say(registered(42)).await?;
+    core.sure.say(act(1, "")).await?;
+    assert_eq!(never_started(&mut core).await?, wire::Why::OldEpoch);
+
+    // A time from before: the clock does not go back.
+    core.sure.say(W::Alive(wire::Alive { now_us: 5 })).await?;
+    let mut late = act(2, "");
+    if let W::Act(act) = &mut late {
+        (act.epoch, act.start_before_us) = (2, 500_000);
+    }
+    core.sure.say(late).await?;
+    assert_eq!(never_started(&mut core).await?, wire::Why::Late);
+
+    // A stop of the next sending, ahead of it.
+    core.urgent
+        .say(W::Stop(wire::Stop {
+            what: Some(wire::stop::What::One(wire::StopOne {
+                key: key(2),
+                retry: 2,
+            })),
+            epoch: 0,
+        }))
+        .await?;
+    let mut again = act(2, "");
+    if let W::Act(act) = &mut again {
+        (act.epoch, act.retry) = (2, 2);
+    }
+    core.sure.say(again).await?;
+    assert_eq!(never_started(&mut core).await?, wire::Why::StoppedBefore);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_device_is_not_ready_while_it_runs_what_another_memory_held() -> Result<(), Failed> {
+    let (end, mut core) = link()?;
+    let (heard, mut lost) = mpsc::unbounded_channel();
+    let _part = tokio::spawn(printer(end, 0, Ends::AfterAReturn, heard));
+    welcome(&mut core, hello(0, 1 << 20, 1 << 20)).await?;
+    core.sure.say(registered(42)).await?;
+    core.sure.say(act(1, "")).await?;
+    let running = core.sure.report().await?;
+    assert!(matches!(running, wire::report::What::Running(_)));
+
+    core.sure.say(W::Hello(wire::Hello::default())).await?;
+    welcome(&mut core, hello(0, 1 << 20, 1 << 20)).await?;
+    assert_eq!(lost.recv().await, Some(vec![1]));
+    core.sure.say(registered(43)).await?;
+    assert_eq!(state(&mut core).await?, wire::DeviceState::Away);
+    // The part ends it now, and says nothing of it: the core does not know it.
+    assert_eq!(state(&mut core).await?, wire::DeviceState::Ready);
     Ok(())
 }

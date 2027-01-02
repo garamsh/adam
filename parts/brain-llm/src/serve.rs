@@ -1,0 +1,422 @@
+//! The brain at work: it carries what the core tells to the [`Mind`], and does what that says.
+
+use std::collections::hash_map::RandomState;
+use std::hash::BuildHasher;
+use std::path::PathBuf;
+use std::pin::pin;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use adam_sdk::brain::{
+    Activity as Says, Brain, Inputted, ModelUse, News as Told_, NotStored, Request as Action, Told,
+    Write,
+};
+use adam_sdk::connection::Program;
+use adam_sdk::device::{Device, Kind, KindError, State, Use};
+use adam_sdk::end::Why;
+use adam_sdk::given::{Given, Value};
+use adam_sdk::key::{Key, Keys};
+use adam_sdk::kinds::{command, files, text};
+use adam_sdk::link::Link;
+use adam_sdk::session::SessionError;
+use tokio::time::{Instant, sleep_until};
+
+use crate::mind::{Activity, Config, Dev, Effect, Event, Mind, Names, News, Refused, Said};
+use crate::provider::address::{Address, AddressError};
+use crate::provider::anthropic::{Anthropic, BadKey};
+use crate::provider::door::Gateway;
+use crate::provider::{Provider, Request, Usage};
+
+/// How long a command may run, unless the spec says otherwise.
+const MAX_COMMAND: Duration = Duration::from_secs(2 * 60 * 60);
+
+/// The time by the system's clock: what is written down has to hold over a restart.
+fn clock() -> Duration {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+}
+
+/// Why the brain cannot run.
+#[derive(Debug, thiserror::Error)]
+pub enum ServeError {
+    /// The spec does not say which model to ask.
+    #[error("the spec names no model of the provider anthropic")]
+    NoModel,
+    /// A setting is not one of the brain.
+    #[error("the setting {0} is not one of the brain")]
+    Setting(String),
+    /// A limit of cost cannot be held without the prices.
+    #[error("the spec limits the cost but gives the model no price")]
+    NoPrice,
+    /// The address of the model's API is not taken.
+    #[error(transparent)]
+    Address(#[from] AddressError),
+    /// There is no way out of the box.
+    #[error(
+        "the start gave no gateway endpoint: the hosts of the brain's box have to name the model API's"
+    )]
+    NoGateway,
+    /// The key cannot be used.
+    #[error(transparent)]
+    Key(#[from] BadKey),
+    /// The system's authorities cannot be used.
+    #[error("the system's certificates cannot be used: {0}")]
+    Certificates(std::io::Error),
+    /// This release of the SDK lacks a kind.
+    #[error(transparent)]
+    Kind(#[from] KindError),
+    /// The core is lost, or broke the contract.
+    #[error(transparent)]
+    Session(#[from] SessionError),
+}
+
+/// Runs the brain until its core is lost: over `link`, as `given` says, asking the model with `key`.
+///
+/// # Errors
+///
+/// When it cannot start or cannot go on.
+pub async fn serve(
+    link: Link,
+    program: Program,
+    given: &Given,
+    key: &str,
+) -> Result<(), ServeError> {
+    let spec = given.brain.as_ref().ok_or(ServeError::NoModel)?;
+    let model = spec
+        .models
+        .iter()
+        .find(|model| model.provider == "anthropic");
+    let model = model.ok_or(ServeError::NoModel)?;
+    let mut address = Address::anthropic();
+    for (name, value) in &given.settings {
+        match value {
+            Value::Text(text) if name == "base_url" => address = Address::parse(text)?,
+            _ if name == "base_url" => return Err(AddressError::NotAnAddress.into()),
+            _ => return Err(ServeError::Setting(name.clone())),
+        }
+    }
+    let path = given
+        .endpoints
+        .get("gateway")
+        .ok_or(ServeError::NoGateway)?;
+    let door = Gateway::new(PathBuf::from(path)).map_err(ServeError::Certificates)?;
+    let provider = Anthropic::new(door, address, key)?;
+    let price = model
+        .price
+        .map_or([0; 4], |p| [p.input, p.cache_write, p.cache_read, p.output]);
+    let config = Config {
+        model: model.name.clone(),
+        window: model.window_tokens,
+        max_tokens: model.max_answer_tokens,
+        instructions: spec.instructions.clone(),
+        max_steps: spec.limits.max_steps,
+        max_cost: spec.limits.max_cost_microusd,
+        max_time: Duration::from_millis(spec.limits.max_time_ms),
+        max_command: match spec.limits.max_command_ms {
+            0 => MAX_COMMAND,
+            ms => Duration::from_millis(ms),
+        },
+        price,
+    };
+    if !config.priced() {
+        return Err(ServeError::NoPrice);
+    }
+    let mut uses = Vec::new();
+    for kind in [command::KIND, files::KIND, text::KIND] {
+        let mut used = Use::new("", Kind::common(kind)?);
+        used.holds = true;
+        used.can_lack = true;
+        uses.push(used);
+    }
+    let mut brain = Brain::open(link, program, uses).await?;
+    // A halt comes before all else, also before the start.
+    let (keys, next_record) = loop {
+        match brain.next().await? {
+            Told::Start { keys, next_record } => break (keys, next_record),
+            Told::Halt => {}
+            _ => return Err(SessionError::Broken("no start of the brain").into()),
+        }
+    };
+    let mut work = Work {
+        mind: Mind::new(config, Named(keys)),
+        brain,
+        devices: Vec::new(),
+        wake: None,
+        ask: None,
+        give_up: false,
+    };
+    work.tell(Event::Started { next_record }).await?;
+    work.run(&provider).await
+}
+
+struct Named(Keys);
+
+impl Names for Named {
+    fn call(&self, record: u64, call: usize, step: u32) -> Option<String> {
+        let call = u32::try_from(call).ok()?;
+        Some(self.0.call(record, call, step).ok()?.to_string())
+    }
+
+    fn text(&self, record: u64) -> Option<String> {
+        Some(self.0.text(record).ok()?.to_string())
+    }
+}
+
+struct Work {
+    mind: Mind<Named>,
+    brain: Brain,
+    devices: Vec<Device>,
+    wake: Option<Instant>,
+    ask: Option<Box<Request>>,
+    give_up: bool,
+}
+
+impl Work {
+    async fn run(&mut self, provider: &impl Provider) -> Result<(), ServeError> {
+        loop {
+            if let Some(request) = self.ask.take() {
+                self.asked(provider, &request).await?;
+                continue;
+            }
+            tokio::select! {
+                told = self.brain.next() => self.heard(told?).await?,
+                () = sleep_until(self.wake.unwrap_or_else(Instant::now)), if self.wake.is_some() => {
+                    self.wake = None;
+                    self.tell(Event::Timer).await?;
+                }
+            }
+        }
+    }
+
+    /// Asks the model, and goes on hearing the core meanwhile.
+    async fn asked(
+        &mut self,
+        provider: &impl Provider,
+        request: &Request,
+    ) -> Result<(), ServeError> {
+        let mut used = Usage::default();
+        self.give_up = false;
+        let answer = {
+            let mut call = pin!(provider.answer(request, &mut used));
+            loop {
+                if self.give_up {
+                    break None;
+                }
+                tokio::select! {
+                    biased;
+                    answer = &mut call => break Some(answer),
+                    told = self.brain.next() => self.heard(told?).await?,
+                }
+            }
+        };
+        let event = match answer {
+            Some(answer) => Event::Answered {
+                answer,
+                used,
+                // A random number that no other brain shares, from the seed of a hasher.
+                jitter: f64::from(RandomState::new().hash_one(0) as u32) / f64::from(u32::MAX),
+            },
+            None => Event::Abandoned(used),
+        };
+        self.tell(event).await
+    }
+
+    async fn heard(&mut self, told: Told) -> Result<(), ServeError> {
+        let event = match told {
+            Told::Snapshot { data, .. } => Event::Snapshot { data },
+            Told::Record { number, data } => Event::Record { number, data },
+            Told::CaughtUp => Event::CaughtUp,
+            Told::Devices(devices) => {
+                self.devices = devices;
+                self.devices
+                    .retain(|device| !matches!(device.state, State::Away | State::Gone));
+                let seen = self.devices.iter().map(|device| Dev {
+                    name: device.name.clone(),
+                    kind: device.kind.clone(),
+                });
+                Event::Devices(seen.collect())
+            }
+            Told::Input(input) => {
+                let said = match input.what {
+                    Inputted::Said {
+                        source,
+                        trusted,
+                        mut text,
+                        attachments,
+                    } => {
+                        // The brain does not read them yet, and the model is told so.
+                        for attachment in attachments {
+                            text.push_str(&format!(
+                                "\n[an attachment that cannot be read here: {} ({})]",
+                                attachment.name, attachment.media_type
+                            ));
+                        }
+                        Said::Words {
+                            source,
+                            trusted,
+                            text,
+                        }
+                    }
+                    Inputted::Cancel { reason } => Said::Stop {
+                        reason: format!("the task was cancelled: {reason}"),
+                    },
+                    Inputted::Halted { by, reason } => Said::Stop {
+                        reason: format!("the body was halted by {by}: {reason}"),
+                    },
+                    Inputted::Late {
+                        key,
+                        news: Told_::Running { .. },
+                    } => Said::Runs {
+                        key: key.to_string(),
+                    },
+                    Inputted::Late { key, .. } => Said::Late {
+                        key: key.to_string(),
+                    },
+                };
+                Event::Input {
+                    number: input.number,
+                    said,
+                }
+            }
+            Told::Action { key, news } => {
+                let news = match news {
+                    Told_::NotStarted { why, text } => News::NotStarted {
+                        unexplained: why == Why::Unspecified,
+                        again: why == Why::OldEpoch,
+                        refused: match why {
+                            Why::Away | Why::Halted | Why::Busy | Why::NoRoom => Refused::ForNow,
+                            Why::NoDevice => Refused::NoDevice,
+                            _ => Refused::ForGood,
+                        },
+                        text,
+                    },
+                    Told_::Output { data, .. } => match command::read_output(&data) {
+                        Ok(data) => News::Output {
+                            data: data.to_vec(),
+                        },
+                        Err(_) => return Ok(()),
+                    },
+                    Told_::Ended(end) => News::Ended {
+                        outcome: end.outcome,
+                        text: end.text,
+                        detail: end.detail.to_vec(),
+                    },
+                    _ => return Ok(()),
+                };
+                Event::Acted {
+                    key: key.to_string(),
+                    news,
+                }
+            }
+            Told::Stored(Write::Record(number)) => Event::Stored(number),
+            Told::NotStored {
+                write: Write::Record(number),
+                why,
+                reason,
+            } => {
+                if why != NotStored::DiskFull {
+                    return Err(SessionError::Refused(reason).into());
+                }
+                Event::NotStored(number)
+            }
+            Told::Stored(Write::Snapshot(up_to)) => Event::SnapshotStored(up_to),
+            Told::NotStored {
+                write: Write::Snapshot(_),
+                ..
+            } => Event::SnapshotRefused,
+            Told::Halt => Event::Halt,
+            _ => return Ok(()),
+        };
+        self.tell(event).await
+    }
+
+    async fn tell(&mut self, event: Event) -> Result<(), ServeError> {
+        let mut events = vec![event];
+        while let Some(event) = events.pop() {
+            for effect in self.mind.step(clock(), event) {
+                if let Some(next) = self.act(effect).await? {
+                    events.push(next);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Does one effect, and returns what came of it at once.
+    async fn act(&mut self, effect: Effect) -> Result<Option<Event>, ServeError> {
+        match effect {
+            Effect::Write {
+                number,
+                data,
+                held,
+                settled,
+            } => {
+                let settled: Vec<Key> = settled.iter().filter_map(|k| k.parse().ok()).collect();
+                self.brain
+                    .write_record(number, &data, &held, &settled)
+                    .await?;
+            }
+            Effect::Snapshot { up_to, data } => self.brain.write_snapshot(up_to, &data).await?,
+            Effect::Ask(request) => self.ask = Some(request),
+            Effect::GiveUp => self.give_up = true,
+            Effect::Send(intent) => {
+                let device = self.devices.iter().find(|d| d.name == intent.device);
+                let (Some(device), Ok(key)) = (device, intent.key.parse::<Key>()) else {
+                    return Ok(Some(Event::Acted {
+                        key: intent.key,
+                        news: News::NotStarted {
+                            unexplained: false,
+                            again: false,
+                            refused: Refused::NoDevice,
+                            text: "the device is gone".to_owned(),
+                        },
+                    }));
+                };
+                let action = Action::new(key, device, intent.action, intent.args);
+                self.brain.send(action).await?;
+            }
+            Effect::Look(key) => {
+                if let Ok(key) = key.parse() {
+                    self.brain.ask(&key, 0).await?;
+                }
+            }
+            Effect::Cancel(key) => {
+                if let Ok(key) = key.parse() {
+                    self.brain.cancel(&key).await?;
+                }
+            }
+            Effect::Wait(time) => self.wake = Some(Instant::now() + time),
+            Effect::Report {
+                activity,
+                message,
+                cause,
+                no_work,
+            } => {
+                let activity = match activity {
+                    Activity::Idle => Says::Idle,
+                    Activity::Working => Says::Working,
+                    Activity::WaitingForModel => Says::WaitingForModel,
+                    Activity::WaitingForDisk => Says::WaitingForDisk,
+                    Activity::Stuck => Says::Stuck,
+                };
+                self.brain
+                    .report(activity, &message, no_work, cause)
+                    .await?;
+            }
+            Effect::Used { usage, call } => {
+                let model = self.mind.model().to_owned();
+                self.brain
+                    .model_used(ModelUse {
+                        model,
+                        input_tokens: usage.input,
+                        cache_write_tokens: usage.cache_write,
+                        cache_read_tokens: usage.cache_read,
+                        output_tokens: usage.output,
+                        call,
+                    })
+                    .await?;
+            }
+        }
+        Ok(None)
+    }
+}

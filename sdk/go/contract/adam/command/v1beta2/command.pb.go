@@ -626,43 +626,42 @@ var File_adam_command_v1beta2_command_proto protoreflect.FileDescriptor
 
 const file_adam_command_v1beta2_command_proto_rawDesc = "" +
 	"\n" +
-	"\"adam/command/v1beta2/command.proto\x12\x14adam.command.v1beta2\x1a\x1cadam/kind/v1beta2/kind.proto\"\x84\x01\n" +
-	"\x06Values\x12\x0e\n" +
-	"\x02os\x18\x01 \x01(\tR\x02os\x12\x14\n" +
-	"\x05shell\x18\x02 \x01(\tR\x05shell\x12\x16\n" +
-	"\x06folder\x18\x03 \x01(\tR\x06folder\x12\x12\n" +
-	"\x04user\x18\x04 \x01(\tR\x04user\x12(\n" +
-	"\x10max_output_bytes\x18\x05 \x01(\x04R\x0emaxOutputBytes\"\xeb\x02\n" +
-	"\x05Start\x12\"\n" +
-	"\x06script\x18\x01 \x01(\tB\n" +
-	"\x9a\xf4\x18\x06\b\x01\x10\xff\xff\aR\x06script\x12\x1f\n" +
-	"\x06folder\x18\x02 \x01(\tB\a\x9a\xf4\x18\x03\x10\x80 R\x06folder\x12W\n" +
-	"\venvironment\x18\x03 \x03(\v2,.adam.command.v1beta2.Start.EnvironmentEntryB\a\x9a\xf4\x18\x030\x80\x02R\venvironment\x1a>\n" +
+	"\"adam/command/v1beta2/command.proto\x12\x14adam.command.v1beta2\x1a\x1cadam/kind/v1beta2/kind.proto\"\xa0\x03\n" +
+	"\x06Values\x12<\n" +
+	"\x02os\x18\x01 \x01(\tB,\x9a\xf4\x18(B&The operating system: linux or darwin.R\x02os\x12Q\n" +
+	"\x05shell\x18\x02 \x01(\tB;\x9a\xf4\x187B5The shell that runs the scripts, as an absolute path.R\x05shell\x12h\n" +
+	"\x06folder\x18\x03 \x01(\tBP\x9a\xf4\x18LBJThe folder where a command starts when it names none, as an absolute path.R\x06folder\x128\n" +
+	"\x04user\x18\x04 \x01(\tB$\x9a\xf4\x18 B\x1eThe user that commands run as.R\x04user\x12a\n" +
+	"\x10max_output_bytes\x18\x05 \x01(\x04B7\x9a\xf4\x183B1Most bytes that are kept of one command's output.R\x0emaxOutputBytes\"\x87\x06\n" +
+	"\x05Start\x12J\n" +
+	"\x06script\x18\x01 \x01(\tB2\x9a\xf4\x18.\b\x01\x10\xff\xff\aB&What the shell runs, as after `sh -c`.R\x06script\x12\x81\x01\n" +
+	"\x06folder\x18\x02 \x01(\tBi\x9a\xf4\x18e\x10\x80 B`The folder to start in, absolute or relative to the device's folder. Empty: the device's folder.R\x06folder\x12\xab\x01\n" +
+	"\venvironment\x18\x03 \x03(\v2,.adam.command.v1beta2.Start.EnvironmentEntryB[\x9a\xf4\x18W0\x80\x02BREnvironment variables that are added or replaced for this command. Never a secret.R\venvironment\x1a>\n" +
 	"\x10EnvironmentEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01:\x83\x01\x9a\xf4\x18\x7f\b\x01\x12\x05start\x1a!adam.command.v1beta2.StartRunning\"\x1dadam.command.v1beta2.StartEnd*!adam.command.v1beta2.StartFailure:\t\x12\x05bytes\x18\x03H\x02`\x01p\x01\"/\n" +
-	"\fStartRunning\x12\x1f\n" +
-	"\voutput_path\x18\x01 \x01(\tR\n" +
-	"outputPath\"\xdf\x01\n" +
-	"\bStartEnd\x12!\n" +
-	"\vexit_status\x18\x01 \x01(\x05H\x00R\n" +
-	"exitStatus\x12\x18\n" +
-	"\x06signal\x18\x02 \x01(\x05H\x00R\x06signal\x12\x1f\n" +
-	"\voutput_path\x18\x03 \x01(\tR\n" +
-	"outputPath\x12!\n" +
-	"\foutput_bytes\x18\x04 \x01(\x04R\voutputBytes\x12\x12\n" +
-	"\x04head\x18\x05 \x01(\fR\x04head\x12\x12\n" +
-	"\x04tail\x18\x06 \x01(\fR\x04tail\x12#\n" +
-	"\rdropped_bytes\x18\a \x01(\x04R\fdroppedBytesB\x05\n" +
-	"\x03how\"P\n" +
-	"\fStartFailure\x12@\n" +
-	"\x06reason\x18\x01 \x01(\x0e2(.adam.command.v1beta2.StartFailureReasonR\x06reason\"\x9a\x01\n" +
-	"\x06Signal\x12\x1e\n" +
-	"\x06origin\x18\x01 \x01(\x06B\x06\x9a\xf4\x18\x02\b\x01R\x06origin\x12\x16\n" +
-	"\x06number\x18\x02 \x01(\x04R\x06number\x12 \n" +
-	"\x06signal\x18\x03 \x01(\tB\b\x9a\xf4\x18\x04\b\x01\x10\x10R\x06signal:6\x9a\xf4\x182\b\x02\x12\x06signal*\"adam.command.v1beta2.SignalFailureH\x02`\x01\"R\n" +
-	"\rSignalFailure\x12A\n" +
-	"\x06reason\x18\x01 \x01(\x0e2).adam.command.v1beta2.SignalFailureReasonR\x06reason*}\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01:\xbf\x02\x9a\xf4\x18\xba\x02\b\x01\x12\x05start\x1a!adam.command.v1beta2.StartRunning\"\x1dadam.command.v1beta2.StartEnd*!adam.command.v1beta2.StartFailure:\t\x12\x05bytes\x18\x03H\x02`\x01p\x01z\xb8\x01Runs a script in the shell. Use it for any command. It stays open until the command ends, gives the output while it runs, and tells at the end how it ended. Stop it to end the command.\"\x85\x01\n" +
+	"\fStartRunning\x12u\n" +
+	"\voutput_path\x18\x01 \x01(\tBT\x9a\xf4\x18PBNThe file that the whole output goes to. It can be read while the command runs.R\n" +
+	"outputPath\"\xe0\x04\n" +
+	"\bStartEnd\x12[\n" +
+	"\vexit_status\x18\x01 \x01(\x05B8\x9a\xf4\x184B2The exit status. 0 mostly means that it went well.H\x00R\n" +
+	"exitStatus\x12G\n" +
+	"\x06signal\x18\x02 \x01(\x05B-\x9a\xf4\x18)B'The number of the signal that ended it.H\x00R\x06signal\x12L\n" +
+	"\voutput_path\x18\x03 \x01(\tB+\x9a\xf4\x18'B%The file that holds the whole output.R\n" +
+	"outputPath\x12H\n" +
+	"\foutput_bytes\x18\x04 \x01(\x04B%\x9a\xf4\x18!B\x1fHow many bytes that file holds.R\voutputBytes\x126\n" +
+	"\x04head\x18\x05 \x01(\fB\"\x9a\xf4\x18\x1eB\x1cThe beginning of the output.R\x04head\x12d\n" +
+	"\x04tail\x18\x06 \x01(\fBP\x9a\xf4\x18LBJThe end of the output. It overlaps the beginning when the output is short.R\x04tail\x12q\n" +
+	"\rdropped_bytes\x18\a \x01(\x04BL\x9a\xf4\x18HBFHow many bytes of the output were dropped because there were too many.R\fdroppedBytesB\x05\n" +
+	"\x03how\"v\n" +
+	"\fStartFailure\x12f\n" +
+	"\x06reason\x18\x01 \x01(\x0e2(.adam.command.v1beta2.StartFailureReasonB$\x9a\xf4\x18 B\x1eWhy the command did not start.R\x06reason\"\xf2\x03\n" +
+	"\x06Signal\x12a\n" +
+	"\x06origin\x18\x01 \x01(\x06BI\x9a\xf4\x18E\b\x01BANames the command, together with number: the origin of its start.R\x06origin\x12_\n" +
+	"\x06number\x18\x02 \x01(\x04BG\x9a\xf4\x18CBANames the command, together with origin: the number of its start.R\x06number\x12T\n" +
+	"\x06signal\x18\x03 \x01(\tB<\x9a\xf4\x188\b\x01\x10\x10B2The signal's name without SIG, such as INT or HUP.R\x06signal:\xcd\x01\x9a\xf4\x18\xc8\x01\b\x02\x12\x06signal*\"adam.command.v1beta2.SignalFailureH\x02`\x01z\x93\x01Sends a signal to a command that runs, such as INT or HUP. Use it when the program is to react and go on. To end a command, stop its start instead.\"v\n" +
+	"\rSignalFailure\x12e\n" +
+	"\x06reason\x18\x01 \x01(\x0e2).adam.command.v1beta2.SignalFailureReasonB\"\x9a\xf4\x18\x1eB\x1cWhy the signal was not sent.R\x06reason*}\n" +
 	"\x12StartFailureReason\x12$\n" +
 	" START_FAILURE_REASON_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bSTART_FAILURE_REASON_FOLDER\x10\x01\x12 \n" +
@@ -670,8 +669,8 @@ const file_adam_command_v1beta2_command_proto_rawDesc = "" +
 	"\x13SignalFailureReason\x12%\n" +
 	"!SIGNAL_FAILURE_REASON_UNSPECIFIED\x10\x00\x12%\n" +
 	"!SIGNAL_FAILURE_REASON_NOT_RUNNING\x10\x01\x12(\n" +
-	"$SIGNAL_FAILURE_REASON_UNKNOWN_SIGNAL\x10\x02B\xa7\x02\x9a\xf4\x18<\n" +
-	"\x1dadam.garam.sh/command/v1beta2\x1a\x1badam.command.v1beta2.Values\n" +
+	"$SIGNAL_FAILURE_REASON_UNKNOWN_SIGNAL\x10\x02B\xcd\x03\x9a\xf4\x18\xe1\x01\n" +
+	"\x1dadam.garam.sh/command/v1beta2\x1a\x1badam.command.v1beta2.Values\"\xa2\x01Programs on a computer, run by its shell. Use it to run a command line, build or test something, or start a server. A command goes on when the connection is lost.\n" +
 	"\x18com.adam.command.v1beta2B\fCommandProtoP\x01ZKgithub.com/garamsh/adam/sdk/go/contract/adam/command/v1beta2;commandv1beta2\xa2\x02\x03ACX\xaa\x02\x14Adam.Command.V1beta2\xca\x02\x14Adam\\Command\\V1beta2\xe2\x02 Adam\\Command\\V1beta2\\GPBMetadata\xea\x02\x16Adam::Command::V1beta2b\x06proto3"
 
 var (
