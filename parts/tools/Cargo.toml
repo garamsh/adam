@@ -15,8 +15,17 @@ reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] 
 rmcp = { version = "3.17.1", default-features = false, features = ["client", "transport-streamable-http-client-reqwest", "transport-streamable-http-client-unix-socket"] }
 serde_json = "1.0.157"
 thiserror = "2.0.24"
-tokio = { version = "1.55.0", features = ["rt", "macros", "sync", "time"] }
+tokio = { version = "1.55.0", features = ["rt", "macros", "signal", "sync", "time"] }
 
 
 [dev-dependencies]
+command-fds = "0.3.4"
+prost = "0.14.6"
+prost-types = "0.14.6"
 serde_json = "1"
+tempfile = "3.27.0"
+# The core that the part is tried against.
+adam-contract = { version = "0.0.0", path = "../../contract/rust" }
+adam-core-decide = { version = "0.0.0", path = "../../core/decide" }
+adam-core-linux = { version = "0.0.0", path = "../../core/linux" }
+adam-link = { version = "0.0.0", path = "../../contract/link" }

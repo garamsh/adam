@@ -13,6 +13,7 @@ adam-contract = { version = "0.0.0", path = "../../contract/rust" }
 adam-sdk = { version = "0.0.0", path = "../../sdk/rust" }
 bytes = "1.12.2"
 libc = "0.2.189"
+prost = "0.14.6"
 prost-types = "0.14.6"
 rustix = { version = "1.1.7", features = ["fs", "process"] }
 sha2 = "0.11.3"
@@ -21,3 +22,7 @@ tokio = { version = "1.55.0", features = ["rt", "macros", "net", "sync", "time"]
 
 [dev-dependencies]
 tempfile = "3.27.0"
+# The core that the part is tried against.
+adam-core-decide = { version = "0.0.0", path = "../../core/decide" }
+adam-core-linux = { version = "0.0.0", path = "../../core/linux" }
+adam-link = { version = "0.0.0", path = "../../contract/link" }
