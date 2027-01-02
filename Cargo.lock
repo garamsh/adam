@@ -284,6 +284,8 @@ name = "adam-sdk"
 version = "0.0.0"
 dependencies = [
  "adam-contract",
+ "adam-kinds",
+ "adam-link",
  "adam-sdk-old",
  "bytes",
  "command-fds",
@@ -291,6 +293,7 @@ dependencies = [
  "prost",
  "prost-types",
  "rustix",
+ "sha2",
  "thiserror",
  "tokio",
 ]
