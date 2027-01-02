@@ -126,6 +126,11 @@ jobs:
           # Both read one cache. The job that builds the most writes it.
           shared-key: test-rust
           save-if: ${{ github.event_name == 'push' && matrix.shard == 'rest' }}
+      # The tests of the command line compare it with the one of before, which go builds.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: ${{ matrix.shard == 'rest' }}
+        with:
+          go-version-file: go.mod
       # The stability tests make a small disk with bubblewrap.
       - uses: ./.github/actions/boxes
       - name: Test the crates

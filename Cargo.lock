@@ -54,6 +54,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-cli"
+version = "0.0.0"
+dependencies = [
+ "adam-contract",
+ "getrandom 0.4.4",
+ "hyper-util",
+ "jiff",
+ "prost",
+ "prost-reflect",
+ "prost-types",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "tower",
+ "unicode-general-category",
+]
+
+[[package]]
 name = "adam-conformance"
 version = "0.0.0"
 dependencies = [
@@ -1198,6 +1221,7 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
