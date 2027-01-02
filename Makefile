@@ -43,6 +43,9 @@ BUF = go tool -modfile=packaging/tools/go.mod buf
 # Each with its version.
 COMMON_KINDS := command/v1beta1 files/v1beta1 keyboard/v1alpha1 microphone/v1alpha1 monitor/v1alpha1 pointer/v1alpha1 \
 	speaker/v1alpha1 text/v1beta1 tools/v1alpha1
+# The same kinds in their forms of the Link contract, whose packages are in the crate adam-kinds.
+LINK_KINDS := command/v1beta2 files/v1beta2 keyboard/v1alpha2 microphone/v1alpha2 monitor/v1alpha2 pointer/v1alpha2 \
+	speaker/v1alpha2 text/v1beta2 tools/v1alpha2
 
 # The Python project of the comparison. The versions are in bench/pyproject.toml and bench/uv.lock.
 UV_RUN = uv run --directory bench --locked
@@ -130,7 +133,12 @@ generate:
 	  $(BUF) build contract --path "contract/proto/adam/$$kind" --as-file-descriptor-set --exclude-source-info \
 	    -o "$(OUT)/contract/proto/kindpkg/$${kind%/*}.$${kind#*/}.binpb" || exit 1; \
 	done
-	@echo "$@: Go types and $(words $(COMMON_KINDS)) kind package(s) written below $(OUT)"
+	@mkdir -p "$(OUT)/contract/kinds/packages"
+	@for kind in $(LINK_KINDS); do \
+	  $(BUF) build contract --path "contract/proto/adam/$$kind" --as-file-descriptor-set --exclude-source-info \
+	    --exclude-imports -o "$(OUT)/contract/kinds/packages/$${kind%/*}.$${kind#*/}.binpb" || exit 1; \
+	done
+	@echo "$@: Go types and $(words $(COMMON_KINDS) $(LINK_KINDS)) kind package(s) written below $(OUT)"
 
 # What `make generate` writes is what is committed.
 lint-generated:
@@ -139,6 +147,7 @@ lint-generated:
 	$(MAKE) --no-print-directory generate OUT="$$new"; \
 	diff -r "$$new/sdk/go/contract" sdk/go/contract; \
 	diff -r -x '*.go' "$$new/contract/proto/kindpkg" contract/proto/kindpkg; \
+	diff -r "$$new/contract/kinds/packages" contract/kinds/packages; \
 	echo "$@: $$(find "$$new" -type f | wc -l) generated file(s) are as committed"
 
 CRATES = cargo metadata --no-deps --format-version 1 --locked | grep -o '"manifest_path"' | wc -l
@@ -153,7 +162,7 @@ define count_rust
 endef
 
 # The crates that a chip without an operating system runs too, so they build without std.
-ON_A_CHIP = adam-link adam-core-decide
+ON_A_CHIP = adam-link adam-core-decide adam-kinds
 lint-rust:
 	$(count_rust)
 	@if grep -rIi mica core old/core sdk/rust; then echo "$@: the core knows no provider of computers" >&2; exit 1; fi
@@ -272,7 +281,7 @@ fetch-sluice:
 
 # Needs cargo-deny and the network, so it is not a part of ci; the pipeline runs it as a job.
 audit:
-	cargo deny --locked check advisories sources
+	cargo deny --locked check advisories bans sources
 
 # The tag that the packages are for.
 VERSION ?= v0.0.0-dev.0
@@ -405,7 +414,7 @@ image:
 # name gets them, and so do the launcher, the wrapper, the sandbox and the command line, which hold a body's
 # boxes and keys. Of sdk/go/ those are the packages that WALLS names, which the launcher and the wrapper are
 # built from. guide is what the guides are made of: it has the package built and followed.
-PLAIN = \.md$$|^docs/|^bench/|^tests/(bot|guide|reach|voice)/|^tests/arm/[^/]+\.go$$|^sdk/go/|^(core/[^/]+|old/core|contract/(link|rust)|sdk/rust|parts/[^/]+|tests/[^/]+)/(src|tests)/|^internal/(brain|kindrules|tools)/
+PLAIN = \.md$$|^docs/|^bench/|^tests/(bot|guide|reach|voice)/|^tests/arm/[^/]+\.go$$|^sdk/go/|^(core/[^/]+|old/core|contract/(kinds|link|rust)|sdk/rust|parts/[^/]+|tests/[^/]+)/(src|tests)/|^internal/(brain|kindrules|tools)/
 WALLS = ^sdk/go/(descriptor|frame|contract/adam/(core|kind|launcher|plugin|text))/
 GUIDE = ^docs/(guide|example)/|^tests/(guide|reach)/
 plan:
