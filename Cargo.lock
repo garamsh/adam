@@ -7,7 +7,7 @@ name = "adam-arm"
 version = "0.0.0"
 dependencies = [
  "adam-contract",
- "adam-sdk",
+ "adam-sdk-old",
  "hyper-util",
  "prost",
  "prost-build",
@@ -24,7 +24,7 @@ name = "adam-conformance"
 version = "0.0.0"
 dependencies = [
  "adam-contract",
- "adam-sdk",
+ "adam-sdk-old",
  "bytes",
  "command-fds",
  "hyper-util",
@@ -67,7 +67,7 @@ version = "0.0.0"
 dependencies = [
  "adam-contract",
  "adam-core",
- "adam-sdk",
+ "adam-sdk-old",
  "bytes",
  "command-fds",
  "getrandom 0.4.4",
@@ -93,7 +93,7 @@ name = "adam-fake-sound"
 version = "0.0.0"
 dependencies = [
  "adam-contract",
- "adam-sdk",
+ "adam-sdk-old",
  "hyper-util",
  "prost",
  "prost-types",
@@ -110,7 +110,7 @@ version = "0.0.0"
 dependencies = [
  "adam-contract",
  "adam-mica",
- "adam-sdk",
+ "adam-sdk-old",
  "base64 0.23.1",
  "bytes",
  "diffy",
@@ -135,12 +135,27 @@ name = "adam-sdk"
 version = "0.0.0"
 dependencies = [
  "adam-contract",
+ "adam-sdk-old",
+ "bytes",
+ "command-fds",
+ "getrandom 0.4.4",
+ "prost",
+ "prost-types",
+ "rustix",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "adam-sdk-old"
+version = "0.0.0"
+dependencies = [
+ "adam-contract",
  "bytes",
  "command-fds",
  "getrandom 0.4.4",
  "prost",
  "prost-reflect",
- "prost-types",
  "rustix",
  "serde",
  "serde_json",

@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "contract/rust",
     "core",
+    "old/*",
     "parts/*",
     "sdk/rust",
     "tests/arm",
