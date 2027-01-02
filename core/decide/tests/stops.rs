@@ -159,15 +159,23 @@ fn a_halt_stops_everything_and_its_end_waits_for_the_devices() {
     bench.writes = false;
     let waiting = ActionId { number: 2, ..id };
     bench.say(MIND, W::Act(act(waiting, GROW, &[])));
+    bench.heard(MIND);
     bench.out.clear();
     bench.core.halt();
+    bench.gather();
     assert!(matches!(
-        bench.core.take().first(),
+        bench.out.first(),
         Some(Out::Send {
             lane: Lane::Urgent,
             ..
         })
     ));
+    assert_eq!(why(&bench.reports(MIND, waiting)[0]), (None, Why::Halted));
+    bench.write();
+    bench.gather();
+    let heard = bench.heard(ARM);
+    assert!(!heard.iter().any(|(_, word)| matches!(word, W::Act(_))));
+
     let (mut bench, id) = begin();
     bench.core.halt();
     bench.gather();

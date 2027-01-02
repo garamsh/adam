@@ -371,7 +371,7 @@ fn a_kind_that_a_part_brings_makes_the_core_no_less_careful() {
     );
     bench.say(ARM, register(0, vec![device(&limits())]));
     bench.writes = false;
-    bench.say(MIND, W::Act(act(next(id), FEEL, &[])));
+    bench.say(MIND, W::Act(act(next(id), BEND, &[8, 5])));
     assert!(
         matches!(&bench.waiting[..], [(_, Record::Opened(opened))] if !opened.ends_with_device)
     );
