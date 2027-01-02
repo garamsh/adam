@@ -38,6 +38,7 @@ fn run(folder: &Path) -> Result<(), String> {
     let (remote, id) = (run.remote(), run.id());
     let launcher = Launcher::connect(&folder.join("launcher.sock"), remote.clone())
         .map_err(|error| format!("no launcher: {error}"))?;
+    let asker = launcher.asker().map_err(|error| error.to_string())?;
 
     // A thread of its own: starting a part can wait for the one before it to end.
     let runtime = Builder::new_current_thread().enable_time().build();
@@ -55,7 +56,8 @@ fn run(folder: &Path) -> Result<(), String> {
         remote.end();
     });
 
-    let ran = run.run(|_| {}).map_err(|error| error.to_string());
+    let ran = run.run(|seen| asker.seen(&seen));
+    let ran = ran.map_err(|error| error.to_string());
     // The parts are ended when the loop is gone.
     parts.join().map_err(|_| "the parts were not ended")?;
     ran

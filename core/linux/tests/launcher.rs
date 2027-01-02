@@ -3,17 +3,19 @@
 // Says to clippy that the helpers here are test code too.
 #![cfg(test)]
 
-use std::io::{IoSliceMut, Read as _, Write as _};
+use std::io::{IoSlice, IoSliceMut, Read as _, Write as _};
 use std::mem::MaybeUninit;
+use std::os::fd::AsFd as _;
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
 use adam_contract::body::v1beta1::{Plugin, Spec};
 use adam_contract::core::v1beta1::Program;
 use adam_contract::launcher::v1beta2::{
-    CoreToLauncher, LauncherToCore, Listing, PluginEnded, RunningPlugin, StartPlugin,
-    core_to_launcher::Request, launcher_to_core::Message as Told,
+    CoreToLauncher, LauncherToCore, Listing, PluginEnded, PluginStarted, Reach, RunningPlugin,
+    StartPlugin, UnitChecked, core_to_launcher::Request, launcher_to_core::Message as Told,
 };
 use adam_core_linux::body;
 use adam_core_linux::launcher::Launcher;
@@ -21,9 +23,12 @@ use adam_core_linux::parts;
 use adam_core_linux::store::Keep;
 use adam_core_linux::way::{Run, read_word, write_word};
 use adam_link::word::Word as W;
-use adam_link::{Addition, Hello, Word};
+use adam_link::{Addition, Alive, Hello, Register, Registered, Unit, Word};
 use prost::Message as _;
-use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, recvmsg};
+use rustix::net::{
+    RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
+    SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
+};
 
 /// The next request, and the descriptors that came with it.
 fn next(core: &mut UnixStream) -> (u64, Request, Vec<UnixStream>) {
@@ -137,8 +142,9 @@ fn parts_are_started_over_the_launcher_and_ended_with_it() {
 
     let run = Run::open(folder.path(), body::kinds).unwrap();
     let remote = run.remote();
-    let run = thread::spawn(move || run.run(|_| {}).unwrap());
     let connected = Launcher::connect(&socket, remote.clone()).unwrap();
+    let asker = connected.asker().unwrap();
+    let run = thread::spawn(move || run.run(|seen| asker.seen(&seen)).unwrap());
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
@@ -176,4 +182,251 @@ fn parts_are_started_over_the_launcher_and_ended_with_it() {
     drop(core);
     run.join().unwrap();
     keeping.join().unwrap();
+}
+
+fn say(to: &mut UnixStream, word: W) {
+    write_word(to, &Word { word: Some(word) }).unwrap();
+}
+
+/// Says hello as a device side, which begins a session anew.
+fn begins(part: &mut UnixStream) {
+    let hello = Hello {
+        versions: vec![1],
+        max_word: 65_536,
+        lost_after_ms: 10_000,
+        ..Hello::default()
+    };
+    say(part, W::Hello(hello));
+    loop {
+        if let Some(W::Hello(_)) = read_word(part, 1 << 20).unwrap().word {
+            return;
+        }
+    }
+}
+
+fn registers(part: &mut UnixStream, reach: adam_link::Reach) {
+    let unit = Unit {
+        reach: reach.into(),
+        number: 1,
+        ..Unit::default()
+    };
+    let register = Register {
+        unit: Some(unit),
+        ..Register::default()
+    };
+    say(part, W::Register(register));
+}
+
+/// What the part hears of its unit. It goes on saying that it is alive meanwhile.
+fn hears_of_its_unit(part: &mut UnixStream) -> Registered {
+    let mut alive = part.try_clone().unwrap();
+    loop {
+        if let Some(W::Registered(registered)) = read_word(part, 1 << 20).unwrap().word {
+            return registered;
+        }
+        say(&mut alive, W::Alive(Alive::default()));
+    }
+}
+
+fn asked(core: &mut UnixStream) -> (u64, Reach) {
+    let (id, Request::CheckUnit(check), _) = next(core) else {
+        panic!("not asked about the unit");
+    };
+    assert_eq!(check.unit, "arm");
+    (id, check.reach())
+}
+
+fn checked(allowed: bool, reason: &str) -> Told {
+    Told::UnitChecked(UnitChecked {
+        allowed,
+        reason: reason.to_owned(),
+    })
+}
+
+/// Answers with a lock, and gives the other end of it, which ends when the core lets the lock go.
+fn answer_with_lock(core: &mut UnixStream, id: u64) -> UnixStream {
+    let (lock, held) = UnixStream::pair().unwrap();
+    let message = LauncherToCore {
+        id,
+        message: Some(checked(true, "")),
+    };
+    let bytes = message.encode_to_vec();
+    let length = u32::try_from(bytes.len()).unwrap();
+    let mut frame = length.to_be_bytes().to_vec();
+    frame.extend_from_slice(&bytes);
+    let files = [held.as_fd()];
+    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+    let mut beside = SendAncillaryBuffer::new(&mut space);
+    assert!(beside.push(SendAncillaryMessage::ScmRights(&files)));
+    let all = [IoSlice::new(&frame)];
+    let sent = sendmsg(&*core, &all, &mut beside, SendFlags::NOSIGNAL).unwrap();
+    assert_eq!(sent, frame.len());
+    lock
+}
+
+/// Whether the core still holds the lock, after `wait`.
+fn is_held(lock: &mut UnixStream, wait: Duration) -> bool {
+    lock.set_read_timeout(Some(wait)).unwrap();
+    lock.read(&mut [0]).is_err()
+}
+
+const SOON: Duration = Duration::from_millis(300);
+const AT_LAST: Duration = Duration::from_secs(10);
+
+/// Runs a core with these parts before a launcher that `play` is.
+fn with_launcher(
+    folder: &Path,
+    plugins: Vec<Plugin>,
+    play: impl FnOnce(UnixStream) + Send + 'static,
+) {
+    let socket = folder.join("launcher.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let launcher = thread::spawn(move || {
+        let (mut core, _) = listener.accept().unwrap();
+        core.set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        let (id, Request::List(_), _) = next(&mut core) else {
+            panic!("not asked what runs");
+        };
+        answer(&mut core, id, Told::Listing(Listing::default()));
+        play(core);
+    });
+    let run = Run::open(folder, body::kinds).unwrap();
+    let remote = run.remote();
+    let connected = Launcher::connect(&socket, remote.clone()).unwrap();
+    let asker = connected.asker().unwrap();
+    let run = thread::spawn(move || run.run(|seen| asker.seen(&seen)).unwrap());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let configured = remote.configured();
+    let keeping = thread::spawn(move || runtime.block_on(parts::keep(configured, connected)));
+    let spec = Spec {
+        name: "demo".to_owned(),
+        plugins,
+        ..Spec::default()
+    };
+    let keep = Keep {
+        max_bytes: 0,
+        max_age_ms: 0,
+    };
+    remote.configure(spec.encode_to_vec(), 0, Vec::new(), keep);
+    // The launcher is done with when `play` returns, and with it the core.
+    let played = launcher.join();
+    run.join().unwrap();
+    keeping.join().unwrap();
+    played.unwrap();
+}
+
+fn plugin(name: &str, key: &str) -> Plugin {
+    Plugin {
+        name: name.to_owned(),
+        key: key.to_owned(),
+        program: Some(Program::default()),
+        ..Plugin::default()
+    }
+}
+
+/// The sockets of the next part that is started: the ordered one, and the urgent one to keep open.
+fn starts(core: &mut UnixStream) -> (UnixStream, UnixStream) {
+    let (asked, files) = started(core);
+    let running = PluginStarted {
+        plugin: asked.plugin,
+        instance: asked.instance,
+    };
+    answer(core, 0, Told::PluginStarted(running));
+    let [sure, urgent] = <[UnixStream; 2]>::try_from(files).unwrap();
+    sure.set_read_timeout(Some(Duration::from_secs(15)))
+        .unwrap();
+    (sure, urgent)
+}
+
+#[test]
+fn a_unit_is_registered_only_when_the_launcher_clearly_allows_it() {
+    use adam_link::Reach as Said;
+
+    let folder = tempfile::tempdir().unwrap();
+    with_launcher(folder.path(), vec![plugin("arm", "")], |mut core| {
+        let (mut arm, urgent) = starts(&mut core);
+
+        // Allowed, and the lock is held for as long as the session is.
+        begins(&mut arm);
+        registers(&mut arm, Said::Unspecified);
+        let (id, reach) = asked(&mut core);
+        assert_eq!(reach, Reach::ThisMachine);
+        let mut lock = answer_with_lock(&mut core, id);
+        assert!(hears_of_its_unit(&mut arm).taken);
+        assert!(is_held(&mut lock, SOON));
+
+        // It begins anew: the lock goes, and the launcher is asked again.
+        begins(&mut arm);
+        assert!(
+            !is_held(&mut lock, AT_LAST),
+            "the lock of a session that is over"
+        );
+        registers(&mut arm, Said::ThisMachine);
+        let (id, _) = asked(&mut core);
+        answer(&mut core, id, checked(false, "not beside this one"));
+        let refused = hears_of_its_unit(&mut arm);
+        assert_eq!(
+            (refused.taken, refused.text.as_str()),
+            (false, "not beside this one")
+        );
+
+        // A yes without the lock that goes with it, and an answer that is none.
+        for answered in [
+            checked(true, ""),
+            Told::PluginStarted(PluginStarted::default()),
+        ] {
+            begins(&mut arm);
+            registers(&mut arm, Said::ThisMachine);
+            let (id, _) = asked(&mut core);
+            answer(&mut core, id, answered);
+            assert!(!hears_of_its_unit(&mut arm).taken);
+        }
+
+        // Elsewhere there is no lock to hold.
+        begins(&mut arm);
+        registers(&mut arm, Said::Elsewhere);
+        let (id, reach) = asked(&mut core);
+        assert_eq!(reach, Reach::Elsewhere);
+        answer(&mut core, id, checked(true, ""));
+        assert!(hears_of_its_unit(&mut arm).taken);
+
+        // No answer.
+        begins(&mut arm);
+        registers(&mut arm, Said::InBox);
+        asked(&mut core);
+        assert!(!hears_of_its_unit(&mut arm).taken);
+
+        // The part is gone before the answer: a lock that still comes is let go.
+        begins(&mut arm);
+        registers(&mut arm, Said::ThisMachine);
+        let (id, _) = asked(&mut core);
+        drop((arm, urgent));
+        let mut lock = answer_with_lock(&mut core, id);
+        assert!(
+            !is_held(&mut lock, AT_LAST),
+            "the lock of a part that is gone"
+        );
+    });
+}
+
+#[test]
+fn a_unit_outside_a_box_beside_a_brain_with_a_key_is_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    let parts = vec![plugin("llm", "model"), plugin("arm", "")];
+    with_launcher(folder.path(), parts, |mut core| {
+        let brain = starts(&mut core);
+        let (mut arm, _urgent) = starts(&mut core);
+        begins(&mut arm);
+        registers(&mut arm, adam_link::Reach::Unspecified);
+        // The launcher knows of the key, and is told that the unit is in no box.
+        let (id, reach) = asked(&mut core);
+        assert_eq!(reach, Reach::ThisMachine);
+        answer(&mut core, id, checked(false, "a brain here holds a key"));
+        assert!(!hears_of_its_unit(&mut arm).taken);
+        drop(brain);
+    });
 }

@@ -3,30 +3,35 @@
 //!
 //! What a launcher still runs when a core connects to it belongs to a core that is gone: all of it is ended before
 //! anything is started. A core whose launcher is gone ends too, so that whoever starts both starts anew.
+//!
+//! Before a unit is registered the launcher is asked ([`Asker`]). What it does not clearly allow is refused.
 
 use std::collections::BTreeMap;
-use std::io::{self, IoSlice, Read as _, Write as _};
+use std::io::{self, IoSlice, IoSliceMut, Read as _, Write as _};
 use std::mem::MaybeUninit;
 use std::net::Shutdown;
-use std::os::fd::AsFd as _;
+use std::os::fd::{AsFd as _, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::Duration;
 
 use adam_contract::launcher::v1beta2::{
-    CoreToLauncher, EndPlugin, LauncherToCore, List, StartPlugin, core_to_launcher::Request,
-    launcher_to_core::Message as Told,
+    CheckUnit, CoreToLauncher, EndPlugin, LauncherToCore, List, Reach, StartPlugin,
+    core_to_launcher::Request, launcher_to_core::Message as Told,
 };
 use adam_contract::start::v1alpha1::{Secret, Start};
 use adam_core_decide::{Joined, LinkId};
 use prost::Message as _;
-use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
+use rustix::net::{
+    RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
+    SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
+};
 
 use crate::body::spec::{Part, Uses};
 use crate::parts::{Starter, log};
-use crate::way::{PartSockets, Remote};
+use crate::way::{PartSockets, Remote, Seen};
 
 /// Most bytes of a message to or from the launcher.
 const MOST: usize = 16 << 20;
@@ -34,6 +39,8 @@ const MOST: usize = 16 << 20;
 const HANGS_AFTER: Duration = Duration::from_secs(15);
 /// The time a part has between being told to end and being killed.
 const GRACE: Duration = Duration::from_secs(10);
+/// Most bytes of the sentence with which a unit is refused.
+const MOST_REASON: usize = 120;
 /// A part of which nothing was heard for this long is lost.
 const LOST_AFTER_MS: u32 = 10_000;
 
@@ -49,6 +56,9 @@ struct Shared {
     parts: Mutex<Parts>,
     /// Told when a part has ended.
     ended: Condvar,
+    /// The lock of each unit that may act on this machine, by the way of its part and its name. It is held while
+    /// the file is open.
+    locks: Mutex<BTreeMap<(LinkId, String), OwnedFd>>,
 }
 
 #[derive(Default)]
@@ -59,6 +69,55 @@ struct Parts {
     alive: BTreeMap<String, String>,
     /// The instances that were told to end and have not, with their names.
     ending: BTreeMap<String, String>,
+    /// The units that are asked about, by the number of the request.
+    asked: BTreeMap<u64, Asked>,
+}
+
+/// A question of the deciding part that the launcher has not answered.
+struct Asked {
+    question: u64,
+    link: LinkId,
+    unit: String,
+    reach: Reach,
+}
+
+/// Asks the launcher whether a unit may be registered. It does not make who calls it wait.
+pub struct Asker {
+    shared: Arc<Shared>,
+    to_ask: mpsc::Sender<Asked>,
+}
+
+impl Asker {
+    /// To be given all that the loop of the core sees.
+    pub fn seen(&self, seen: &Seen) {
+        match seen {
+            Seen::MayRegister {
+                question,
+                link,
+                unit,
+                reach,
+            } => {
+                let asked = Asked {
+                    question: *question,
+                    link: *link,
+                    unit: unit.clone(),
+                    reach: match reach {
+                        adam_link::Reach::InBox => Reach::InBox,
+                        adam_link::Reach::Elsewhere => Reach::Elsewhere,
+                        // What is not said is taken for the widest.
+                        _ => Reach::ThisMachine,
+                    },
+                };
+                // Without the thread nothing is asked, and the deciding part refuses in time.
+                let _ = self.to_ask.send(asked);
+            }
+            // The unit's numbers are dead.
+            Seen::Lost { link, .. } => {
+                self.shared.locks().retain(|(of, _), _| of != link);
+            }
+            Seen::Doing { .. } | Seen::Stopped { .. } => {}
+        }
+    }
 }
 
 /// A part that the launcher was told to start. Dropping it ends it.
@@ -85,6 +144,7 @@ impl Launcher {
             to: Mutex::new(to),
             parts: Mutex::default(),
             ended: Condvar::new(),
+            locks: Mutex::default(),
         });
         end_what_runs(&shared, &mut from)?;
         from.set_read_timeout(None)?;
@@ -94,7 +154,13 @@ impl Launcher {
             .spawn(move || {
                 let why = loop {
                     match read(&mut from) {
-                        Ok(told) => heard.hear(told),
+                        Ok((told, file)) => {
+                            let asked = heard.parts().asked.remove(&told.id);
+                            match asked {
+                                Some(asked) => answer(&heard, &gone, asked, told.message, file),
+                                None => heard.hear(told),
+                            }
+                        }
                         Err(why) => break why,
                     }
                 };
@@ -102,6 +168,27 @@ impl Launcher {
                 gone.end();
             })?;
         Ok(Self { remote, shared })
+    }
+
+    /// Who asks this launcher about units.
+    ///
+    /// # Errors
+    ///
+    /// When the thread that asks cannot be made.
+    pub fn asker(&self) -> io::Result<Asker> {
+        let (to_ask, asked) = mpsc::channel::<Asked>();
+        let shared = self.shared.clone();
+        thread::Builder::new()
+            .name("asking".to_owned())
+            .spawn(move || {
+                for one in asked {
+                    shared.ask(one);
+                }
+            })?;
+        Ok(Asker {
+            shared: self.shared.clone(),
+            to_ask,
+        })
     }
 }
 
@@ -167,13 +254,34 @@ impl Shared {
         self.parts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn locks(&self) -> MutexGuard<'_, BTreeMap<(LinkId, String), OwnedFd>> {
+        self.locks.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn next_id(&self) -> u64 {
+        let mut parts = self.parts();
+        parts.id += 1;
+        parts.id
+    }
+
+    fn ask(&self, asked: Asked) {
+        let check = CheckUnit {
+            unit: asked.unit.clone(),
+            reach: asked.reach.into(),
+        };
+        let id = self.next_id();
+        self.parts().asked.insert(id, asked);
+        if let Err(why) = self.send_as(id, Request::CheckUnit(check), None) {
+            log(&format!("the launcher is not asked: {why}"));
+        }
+    }
+
     /// Sends a request, with the ends of a part's sockets where it starts one.
     fn send(&self, request: Request, ends: Option<&PartSockets>) -> io::Result<()> {
-        let id = {
-            let mut parts = self.parts();
-            parts.id += 1;
-            parts.id
-        };
+        self.send_as(self.next_id(), request, ends)
+    }
+
+    fn send_as(&self, id: u64, request: Request, ends: Option<&PartSockets>) -> io::Result<()> {
         let message = CoreToLauncher {
             id,
             request: Some(request),
@@ -222,11 +330,54 @@ impl Shared {
     }
 }
 
+/// Gives the deciding part the launcher's answer about a unit. Only a clear yes registers it, and one for a unit
+/// that acts on this machine only with the lock.
+fn answer(
+    shared: &Arc<Shared>,
+    remote: &Remote,
+    asked: Asked,
+    told: Option<Told>,
+    file: Option<OwnedFd>,
+) {
+    let may = match told {
+        Some(Told::UnitChecked(checked)) if !checked.allowed => Err(refusal(checked.reason)),
+        Some(Told::UnitChecked(_)) if asked.reach == Reach::ThisMachine && file.is_none() => {
+            Err("the launcher allowed it without the lock for it".to_owned())
+        }
+        Some(Told::UnitChecked(_)) => Ok(()),
+        _ => Err(refusal(String::new())),
+    };
+    let shared = shared.clone();
+    remote.call(true, move |core| {
+        // Here, in the loop, no end of the session comes between the answer and the keeping of the lock.
+        if core.may_register(asked.question, may) {
+            let of = (asked.link, asked.unit);
+            match file {
+                Some(file) => shared.locks().insert(of, file),
+                None => shared.locks().remove(&of),
+            };
+        }
+    });
+}
+
+/// The launcher's sentence, as long as the part can be told one.
+fn refusal(mut reason: String) -> String {
+    if reason.is_empty() {
+        return "the launcher did not say that it may be".to_owned();
+    }
+    let mut end = reason.len().min(MOST_REASON);
+    while !reason.is_char_boundary(end) {
+        end -= 1;
+    }
+    reason.truncate(end);
+    reason
+}
+
 /// Asks what runs, ends it, and waits until it has ended.
 fn end_what_runs(shared: &Shared, from: &mut UnixStream) -> io::Result<()> {
     shared.send(Request::List(List {}), None)?;
     let listing = loop {
-        if let Some(Told::Listing(listing)) = read(from)?.message {
+        if let Some(Told::Listing(listing)) = read(from)?.0.message {
             break listing;
         }
     };
@@ -238,7 +389,7 @@ fn end_what_runs(shared: &Shared, from: &mut UnixStream) -> io::Result<()> {
         shared.send(end(&old.plugin, &old.instance), None)?;
     }
     while !shared.parts().ending.is_empty() {
-        shared.hear(read(from)?);
+        shared.hear(read(from)?.0);
     }
     Ok(())
 }
@@ -267,16 +418,33 @@ fn write(to: &mut UnixStream, frame: &[u8], ends: Option<&PartSockets>) -> io::R
     to.write_all(&frame[sent..])
 }
 
-fn read(from: &mut UnixStream) -> io::Result<LauncherToCore> {
+/// A message, and the file that came with its first byte.
+fn read(from: &mut UnixStream) -> io::Result<(LauncherToCore, Option<OwnedFd>)> {
     let mut length = [0; 4];
-    from.read_exact(&mut length)?;
+    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+    let mut beside = RecvAncillaryBuffer::new(&mut space);
+    let mut into = [IoSliceMut::new(&mut length)];
+    let got = recvmsg(&*from, &mut into, &mut beside, RecvFlags::CMSG_CLOEXEC)?.bytes;
+    // Those beyond the first are closed as they are dropped.
+    let file = beside
+        .drain()
+        .filter_map(|one| match one {
+            RecvAncillaryMessage::ScmRights(files) => files.reduce(|first, _| first),
+            _ => None,
+        })
+        .reduce(|first, _| first);
+    if got == 0 {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    from.read_exact(&mut length[got..])?;
     let length = u32::from_be_bytes(length) as usize;
     if length > MOST {
         return Err(io::Error::other("a message is larger than is taken"));
     }
     let mut bytes = vec![0; length];
     from.read_exact(&mut bytes)?;
-    LauncherToCore::decode(bytes.as_slice()).map_err(io::Error::other)
+    let told = LauncherToCore::decode(bytes.as_slice()).map_err(io::Error::other)?;
+    Ok((told, file))
 }
 
 /// A name that no start had before.
@@ -299,6 +467,7 @@ fn decided(part: &Part) -> adam_core_decide::Part {
         shares_memory: false,
         // A brain is what names a key.
         remembers: !part.key.is_empty(),
+        asks_to_register: true,
         may_halt: part.may_halt,
         unguarded: Vec::new(),
         trusted: part.trusted.clone(),
