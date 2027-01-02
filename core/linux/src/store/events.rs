@@ -5,15 +5,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use adam_contract::body::v1beta1::event::Data;
 use adam_contract::body::v1beta1::{
-    ActionEnded, ActionSent, Event, HaltState, InputTaken, Said, Spec, SpecChanged, UnitState,
+    ActionEnded, ActionSent, BodyHalted, Event, HaltState, HostCancel, HostSaid, Input as Taken,
+    InputTaken, LateAnswer, NotStarted, Said, Spec, SpecChanged, UnitState, input, late_answer,
 };
 use adam_contract::core::v1beta1::{
     ActionContent, Device, End, EndReason, KindVersion, Outcome, Trust,
 };
-use adam_contract::plugin::v1beta1::{
-    BodyHalted, HostCancel, HostSaid, Input as Taken, LateAnswer, NotStarted, input, late_answer,
-};
-use adam_contract::text::v1beta1::{Heard, Say};
+use adam_contract::text::v1beta2::{Heard, Say};
 use adam_core_decide::{ActionId, Event as Happened, Input, InputWhat, Record};
 use adam_link::{Message as _, Why, report};
 use rusqlite::{Connection, OptionalExtension, Transaction};
@@ -223,7 +221,6 @@ pub(super) fn happened(tx: &Transaction<'_>, all: &[Happened]) -> Result<(), Sto
                     } else {
                         act.arguments.clone().into()
                     },
-                    observation: 0,
                 };
                 let sent = ActionSent {
                     brain: by.clone(),

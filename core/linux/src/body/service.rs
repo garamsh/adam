@@ -7,12 +7,11 @@ use std::sync::Arc;
 
 use adam_contract::body::v1beta1::body_service_server::{BodyService, BodyServiceServer};
 use adam_contract::body::v1beta1::{
-    AttachHaltsRequest, AttachHaltsResponse, AttachRequest, AttachResponse, CancelRequest,
-    CancelResponse, ConfigureRequest, ConfigureResponse, Expired, ForgetRequest, ForgetResponse,
-    GetInfoRequest, GetInfoResponse, GetStatusRequest, GetStatusResponse, HaltRequest,
-    HaltResponse, HaltState, Plugin, PluginState, ReadEventsRequest, ReadEventsResponse,
-    ResumeRequest, ResumeResponse, SayRequest, SayResponse, Spec, Status as BodyStatus, UnitState,
-    read_events_response::Message,
+    CancelRequest, CancelResponse, ConfigureRequest, ConfigureResponse, Expired, ForgetRequest,
+    ForgetResponse, GetInfoRequest, GetInfoResponse, GetStatusRequest, GetStatusResponse,
+    HaltRequest, HaltResponse, HaltState, Plugin, PluginState, ReadEventsRequest,
+    ReadEventsResponse, ResumeRequest, ResumeResponse, SayRequest, SayResponse, Spec,
+    Status as BodyStatus, UnitState, read_events_response::Message,
 };
 use adam_contract::core::v1beta1::{Device, DeviceLimits, KindVersion, UnconfirmedStop};
 use adam_core_decide::{Core, Kind, NotResumed, NotTaken, Shown};
@@ -21,7 +20,7 @@ use tokio::sync::{Semaphore, SemaphorePermit, mpsc, oneshot};
 use tokio_stream::Stream;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::Server;
-use tonic::{Request, Response, Status, Streaming};
+use tonic::{Request, Response, Status};
 
 use super::listen::{self, Busy};
 use super::spec;
@@ -201,7 +200,6 @@ fn shown_device(unit: &str, shown: Shown<'_>) -> Device {
         must_rearm: shown.limits.must_rearm,
         max_open_actions: shown.limits.max_open,
         max_ahead: shown.limits.max_ahead.into(),
-        ..DeviceLimits::default()
     };
     Device {
         number: shown.number.into(),
@@ -224,7 +222,6 @@ fn shown_device(unit: &str, shown: Shown<'_>) -> Device {
             .collect(),
         epoch: shown.epoch.into(),
         reachable: shown.reachable,
-        ..Device::default()
     }
 }
 
@@ -276,7 +273,6 @@ async fn status(remote: &Remote, run_id: &str) -> Result<BodyStatus, Status> {
             disk_full: of_parts.disk_full(),
             open_actions: core.unended().map(repeat_key).collect(),
             launcher_answers: of_parts.launcher_answers(),
-            ..BodyStatus::default()
         };
         // Who asked may have gone.
         let _ = answer.send(status);
@@ -366,10 +362,6 @@ fn not_taken(why: NotTaken) -> Status {
 
 fn ended() -> Status {
     Status::unavailable("the core ends")
-}
-
-fn not_yet() -> Status {
-    Status::unimplemented("this core does not do this yet")
 }
 
 #[tonic::async_trait]
@@ -550,25 +542,5 @@ impl BodyService for Service {
             drop((place, busy));
         });
         Ok(Response::new(Box::pin(ReceiverStream::new(messages))))
-    }
-
-    type AttachStream =
-        Pin<Box<dyn Stream<Item = Result<AttachResponse, Status>> + Send + 'static>>;
-
-    async fn attach(
-        &self,
-        _: Request<Streaming<AttachRequest>>,
-    ) -> Result<Response<Self::AttachStream>, Status> {
-        Err(not_yet())
-    }
-
-    type AttachHaltsStream =
-        Pin<Box<dyn Stream<Item = Result<AttachHaltsResponse, Status>> + Send + 'static>>;
-
-    async fn attach_halts(
-        &self,
-        _: Request<Streaming<AttachHaltsRequest>>,
-    ) -> Result<Response<Self::AttachHaltsStream>, Status> {
-        Err(not_yet())
     }
 }

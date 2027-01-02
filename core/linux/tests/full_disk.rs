@@ -12,7 +12,7 @@ use std::process::Command;
 
 use adam_contract::body::v1beta1::event::Data;
 use adam_contract::body::v1beta1::{Host, Spec};
-use adam_contract::text::v1beta1::Say;
+use adam_contract::text::v1beta2::Say;
 use adam_core_decide::{ActionId, Event, Opened, Record};
 use adam_core_linux::store::{Found, Keep, Room, Store, StoreError};
 use adam_link::{Act, Ended, Message as _, Outcome};

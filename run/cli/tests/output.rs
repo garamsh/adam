@@ -10,21 +10,19 @@ use std::process::Command;
 
 use adam_contract::body::v1beta1::body_service_server::{BodyService, BodyServiceServer};
 use adam_contract::body::v1beta1::{
-    ActionEnded, ActionLearned, ActionPiece, ActionSent, AttachHaltsRequest, AttachHaltsResponse,
-    AttachRequest, AttachResponse, BrainState, CancelRequest, CancelResponse, ConfigureRequest,
-    ConfigureResponse, Erased, Event, Expired, ForgetRequest, ForgetResponse, Forgotten,
-    GetInfoRequest, GetInfoResponse, GetStatusRequest, GetStatusResponse, HaltRequest,
-    HaltResponse, HaltState, InputTaken, PluginState, ReadEventsRequest, ReadEventsResponse,
-    ResumeRequest, ResumeResponse, Said, SayRequest, SayResponse, SpecChanged, Status as Body,
-    UnitState, event::Data, read_events_response::Message,
+    ActionEnded, ActionSent, CancelRequest, CancelResponse, ConfigureRequest, ConfigureResponse,
+    Erased, Event, Expired, ForgetRequest, ForgetResponse, Forgotten, GetInfoRequest,
+    GetInfoResponse, GetStatusRequest, GetStatusResponse, HaltRequest, HaltResponse, HaltState,
+    HostSaid, Input, InputTaken, PluginState, ReadEventsRequest, ReadEventsResponse, ResumeRequest,
+    ResumeResponse, Said, SayRequest, SayResponse, SpecChanged, Status as Body, UnitState,
+    event::Data, input, read_events_response::Message,
 };
-use adam_contract::core::v1beta1::{ActionContent, BrainActivity, End, Outcome};
-use adam_contract::plugin::v1beta1::{HostSaid, Input, OutputPiece, input};
-use adam_contract::text::v1beta1::{Heard, Say};
+use adam_contract::core::v1beta1::{ActionContent, End, Outcome};
+use adam_contract::text::v1beta2::{Heard, Say};
 use rustix::fs::{FlockOperation, flock};
 use tokio_stream::Stream;
 use tokio_stream::wrappers::UnixListenerStream;
-use tonic::{Request, Response, Status, Streaming};
+use tonic::{Request, Response, Status};
 
 /// Text that would drive a terminal, were it shown as it is.
 const ODD: &str = "one\ntwo \u{1b}[31m\u{9b}\u{7f} \u{202e}\u{200d} \u{a0}end";
@@ -46,15 +44,6 @@ fn status() -> Body {
         last_event: 12,
         idle: true,
         disk_full: true,
-        brains: vec![
-            BrainState {
-                brain: "brain".to_owned(),
-                activity: BrainActivity::Working.into(),
-                message: ODD.to_owned(),
-                ..BrainState::default()
-            },
-            BrainState::default(),
-        ],
         plugins: vec![
             PluginState {
                 plugin: "sandbox".to_owned(),
@@ -108,17 +97,8 @@ fn events() -> Vec<Event> {
                 device: "pc.shell".to_owned(),
                 r#type: "start".to_owned(),
                 arguments: vec![1, 2, 3].into(),
-                ..ActionContent::default()
             }),
             ..ActionSent::default()
-        }),
-        Data::ActionOutput(ActionPiece {
-            repeat_key: "k".to_owned(),
-            piece: Some(OutputPiece {
-                stream: "output".to_owned(),
-                data: vec![0; 5].into(),
-                ..OutputPiece::default()
-            }),
         }),
         Data::ActionEnded(ActionEnded {
             repeat_key: "k".to_owned(),
@@ -128,17 +108,6 @@ fn events() -> Vec<Event> {
                 ..End::default()
             }),
             ..ActionEnded::default()
-        }),
-        Data::ActionLearned(ActionLearned::default()),
-        Data::Brain(BrainState {
-            brain: "brain".to_owned(),
-            activity: BrainActivity::Working.into(),
-            ..BrainState::default()
-        }),
-        Data::Plugin(PluginState {
-            plugin: "sandbox".to_owned(),
-            running: true,
-            ..PluginState::default()
         }),
         Data::Unit(UnitState {
             unit: "sandbox/pc".to_owned(),
@@ -261,25 +230,6 @@ impl BodyService for Core {
             said.chain([end]).collect::<Vec<_>>(),
         ))))
     }
-
-    type AttachStream = Pin<Box<dyn Stream<Item = Result<AttachResponse, Status>> + Send>>;
-
-    async fn attach(
-        &self,
-        _: Request<Streaming<AttachRequest>>,
-    ) -> Result<Response<Self::AttachStream>, Status> {
-        Err(Status::unimplemented("not asked"))
-    }
-
-    type AttachHaltsStream =
-        Pin<Box<dyn Stream<Item = Result<AttachHaltsResponse, Status>> + Send>>;
-
-    async fn attach_halts(
-        &self,
-        _: Request<Streaming<AttachHaltsRequest>>,
-    ) -> Result<Response<Self::AttachHaltsStream>, Status> {
-        Err(Status::unimplemented("not asked"))
-    }
 }
 
 #[derive(PartialEq, Eq, Debug)]
@@ -383,7 +333,6 @@ spec revision 4, last event 12
 idle
 the disk is full: nothing new is taken
 the launcher does not answer
-brain brain: working {SHOWN}
 plugin sandbox: running 
 plugin tools: not running it ended
 unit sandbox/pc: registered 
@@ -399,11 +348,7 @@ fn lines_after(after: usize) -> String {
         format!("input 2 to brain: {shown}"),
         format!("said: {shown}"),
         "action k: start on pc.shell".to_owned(),
-        "output of k: 5 bytes of output".to_owned(),
         "end of k: uncertain nobody knows".to_owned(),
-        "more is known of ".to_owned(),
-        "brain is working ".to_owned(),
-        "plugin sandbox runs ".to_owned(),
         "unit sandbox/pc is away gone".to_owned(),
         format!("halted by person, halt 3: {shown}"),
         "not halted".to_owned(),
@@ -585,37 +530,21 @@ fn events_as_json_are_one_event_on_each_line_with_the_names_of_the_proto() {
         ),
         event(
             4,
-            "action_output",
-            serde_json::json!({"repeat_key": "k", "piece": {"data": "AAAAAAA=", "stream": "output"}}),
-        ),
-        event(
-            5,
             "action_ended",
             serde_json::json!({"repeat_key": "k", "end": {
                 "message": "nobody knows", "outcome": "OUTCOME_UNCERTAIN",
             }}),
         ),
-        event(6, "action_learned", serde_json::json!({})),
         event(
-            7,
-            "brain",
-            serde_json::json!({"activity": "BRAIN_ACTIVITY_WORKING", "brain": "brain"}),
-        ),
-        event(
-            8,
-            "plugin",
-            serde_json::json!({"plugin": "sandbox", "running": true}),
-        ),
-        event(
-            9,
+            5,
             "unit",
             serde_json::json!({"reason": "gone", "unit": "sandbox/pc"}),
         ),
-        event(10, "halt", halt),
-        event(11, "halt", serde_json::json!({})),
-        event(12, "spec", serde_json::json!({"revision": "4"})),
-        event(13, "erased", serde_json::json!({})),
-        event(14, "forgotten", serde_json::json!({"brain": "brain"})),
+        event(6, "halt", halt),
+        event(7, "halt", serde_json::json!({})),
+        event(8, "spec", serde_json::json!({"revision": "4"})),
+        event(9, "erased", serde_json::json!({})),
+        event(10, "forgotten", serde_json::json!({"brain": "brain"})),
     ];
     assert_eq!(lines, expected);
     assert_eq!((ran.status, ran.err.as_str()), (Some(1), "adam: no more\n"));
@@ -632,7 +561,7 @@ fn events_go_on_from_the_kept_place_and_keep_the_new_one() {
     let first = ran(state.path(), &["events", "demo"]);
 
     assert_eq!(first.out, lines_after(3));
-    assert_eq!(fs::read_to_string(&cursor).unwrap(), "14\n");
+    assert_eq!(fs::read_to_string(&cursor).unwrap(), "10\n");
 
     fs::write(&cursor, "many").unwrap();
     assert_eq!(
