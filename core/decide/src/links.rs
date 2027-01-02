@@ -19,7 +19,7 @@ use crate::{Core, Kind, Lane, LinkId, Lost, Now, Out, Part, word};
 /// The version of the contract that the core speaks.
 const VERSION: u32 = 1;
 /// The additions that the core understands on every way and of every part.
-const CAN: [Addition; 2] = [Addition::Flow, Addition::Kinds];
+const CAN: [Addition; 3] = [Addition::Flow, Addition::Kinds, Addition::Erase];
 /// A part has to take words of this many bytes at least, and may say that it takes ones of as many at most.
 const SMALLEST_WORD: u32 = 256;
 const LARGEST_WORD: u32 = 1 << 20;
@@ -54,6 +54,8 @@ pub struct Session {
     pub max_word: usize,
     /// It sends pieces and takes them.
     pub has_flow: bool,
+    /// It deletes what it keeps of actions when it is told to.
+    pub can_erase: bool,
     /// It has events in shared memory, or reads some.
     pub has_pools: bool,
     /// How many bytes of pieces it holds that are not applied.
@@ -175,6 +177,10 @@ impl Core {
             Some(W::Reached(reached)) => self.reached(link, reached),
             Some(W::Pool(pool)) => self.pool(link, pool),
             Some(W::SlotFree(free)) => self.slot_free(link, free),
+            Some(W::Erased(erased)) => {
+                self.erased(link, &erased);
+                Ok(())
+            }
             Some(W::Keep(keep)) => self.keep(link, keep),
             Some(W::Doing(doing)) => self.doing(link, doing),
             Some(W::Registered(registered)) if !registered.taken => {
@@ -211,6 +217,7 @@ impl Core {
         let says =
             |addition: Addition| can.contains(&addition) && hello.can.contains(&(addition as i32));
         let (has_flow, has_pools) = (says(Addition::Flow), says(Addition::Pool));
+        let can_erase = says(Addition::Erase);
         let remembers = says(Addition::Memory);
         let problem = if !hello.versions.contains(&VERSION) {
             Some((ByeWhy::Version, "the core speaks version 1".to_string()))
@@ -281,6 +288,7 @@ impl Core {
             max_word: hello.max_word as usize,
             has_flow,
             has_pools,
+            can_erase,
             memory: remembers.then(Told::default),
             room: hello.room as usize,
             uses: hello.uses,
@@ -317,6 +325,7 @@ impl Core {
         self.assign_holders();
         self.mark_misled();
         if remembers {
+            self.adopt(link, origin);
             self.recall(link);
         }
         self.tell_all_units(link);
@@ -381,6 +390,7 @@ impl Core {
         }
         self.out.push(Out::Lost { link, why });
         self.part_gone(link);
+        self.asks_no_more(link);
         self.close_pools_of(Some(link), None);
         self.units_away(link);
         self.reader_gone(link);

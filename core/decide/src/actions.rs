@@ -7,14 +7,17 @@ use alloc::vec::Vec;
 
 use adam_link::kind::{ActionRule, Lasting};
 use adam_link::word::Word as W;
-use adam_link::{Act, Ask, DeviceState, NotStarted, Outcome, Report, Sent, Settle, Why, report};
+use adam_link::{
+    Act, Ask, DeviceState, NotStarted, Outcome, Report, Running, Sent, Settle, Why, report,
+};
 
 use crate::devices::Device;
 use crate::flows::{Flow, Towards};
 use crate::links::Breach;
 use crate::waits::{ANSWER_US, READ_US, SAID_US, WRITTEN_US};
 use crate::{
-    Action, ActionId, Core, Lane, LinkId, Lost, Opened, Record, Then, ended, links, report_of,
+    Action, ActionId, Core, Event, Lane, LinkId, Lost, Opened, Out, Record, Then, ended, ends,
+    links, report_of,
 };
 
 /// Most actions that are open in a body, over all its parts.
@@ -56,7 +59,15 @@ pub struct Open {
     /// It was read from the disk, so nothing is known of its pieces.
     pub is_restored: bool,
     /// It may not be done twice, so its record is on the disk while it is open.
-    intent: bool,
+    pub intent: bool,
+    /// The part that sent it.
+    by: String,
+    /// The thing keeps something of it for its sender.
+    pub keeps: bool,
+    /// The state of its sender holds all that it was told of it, so its end is not kept.
+    pub is_settled: bool,
+    /// Its sender has heard late that it runs.
+    runs_late: bool,
     ends_with_device: bool,
     stage: Stage,
     /// The device side has said that it runs.
@@ -95,6 +106,11 @@ impl Open {
         matches!(self.stage, Stage::Over) || self.end.is_some()
     }
 
+    /// It does not need its sender.
+    pub fn goes_on_alone(&self) -> bool {
+        self.keeps && !self.waits() && self.takes.is_none()
+    }
+
     pub fn is_kept(&self) -> bool {
         self.intent && !matches!(self.stage, Stage::Over)
     }
@@ -129,6 +145,11 @@ struct Rule<'a> {
 }
 
 impl Rule<'_> {
+    /// The thing keeps something of it for its sender. Of a kind that cannot be trusted it only keeps more.
+    fn keeps(&self) -> bool {
+        self.of.keeps
+    }
+
     fn has_intent(&self) -> bool {
         let harmless = self.of.safe_to_repeat && self.of.lasting() == Lasting::Never;
         !self.trusted || self.lasting_here || !harmless
@@ -169,6 +190,10 @@ impl Core {
             bad_piece: None,
             end: None,
             is_restored: true,
+            by: opened.by,
+            keeps: opened.keeps,
+            is_settled: false,
+            runs_late: false,
             intent: true,
             ends_with_device: opened.ends_with_device,
             stage: Stage::Sent,
@@ -181,6 +206,13 @@ impl Core {
         self.open.insert(opened.id, open);
     }
 
+    pub(crate) fn restore_unknown(&mut self, id: ActionId, is_settled: bool) {
+        if let Some(open) = self.open.get_mut(&id) {
+            open.stage = Stage::Unknown;
+            open.is_settled |= is_settled;
+        }
+    }
+
     pub(crate) fn opened_record(&self, id: ActionId, open: &Open) -> Option<Record> {
         let device = self
             .devices
@@ -188,12 +220,14 @@ impl Core {
             .map(|device| device.name.clone());
         Some(Record::Opened(Opened {
             id,
+            by: open.by.clone(),
             unit: open.unit.clone(),
             device: device.unwrap_or_default(),
             retry: open.retry,
             ends_with_device: open.ends_with_device,
             under: open.under,
             takes_pieces: open.takes.is_some(),
+            keeps: open.keeps,
         }))
     }
 
@@ -203,7 +237,7 @@ impl Core {
             return Err("an action has no key".into());
         };
         let id = ActionId::from(key);
-        let is_open = self.open.contains_key(&id);
+        let (is_open, is_kept) = (self.open.contains_key(&id), self.kept(id).is_some());
         let Some(session) = self.up(link) else {
             return Ok(());
         };
@@ -218,7 +252,7 @@ impl Core {
                 return Ok(());
             }
             // To say that it never started would be untrue.
-            None if is_open || id.number <= session.highest => {
+            None if is_open || is_kept || id.number <= session.highest => {
                 self.tell_state(link, id, act.retry);
                 return Ok(());
             }
@@ -230,7 +264,6 @@ impl Core {
         session.highest = session.highest.max(id.number);
         session.unstarted.remove(&id.number);
         let retry = retry.unwrap_or(0);
-        self.action_taken(id);
         let taken = match is_stopped {
             true => refuse(Why::StoppedBefore, "it was stopped before it came"),
             false => self.accept(link, id, retry, act),
@@ -301,6 +334,9 @@ impl Core {
         if of_device >= device.limits.max_open as usize || self.open.len() >= MOST_OPEN {
             return refuse(Why::Busy, "as many actions are open as can be");
         }
+        let (unit, device_name) = (device.unit.clone(), device.name.clone());
+        // What a unit keeps of a part has to be found when it is forgotten.
+        let is_first = self.remembers(id) && !self.has_been_at(id.origin, &unit);
         let ahead = u64::from(device.limits.max_ahead);
         let flow = |pieces: &Option<crate::Pieces>, ahead| {
             let pieces = pieces.clone()?;
@@ -308,7 +344,8 @@ impl Core {
         };
         act.retry = retry;
         self.last_place += 1;
-        let intent = rule.has_intent();
+        let intent = rule.has_intent() || rule.keeps() || is_first;
+        let by = self.links.get(&link).map(|to| to.part.name.clone());
         let open = Open {
             owner: Some(link),
             unit: device.unit.clone(),
@@ -321,11 +358,15 @@ impl Core {
             bad_piece: None,
             end: None,
             is_restored: false,
+            by: by.unwrap_or_default(),
+            keeps: rule.keeps(),
+            is_settled: false,
+            runs_late: false,
             intent,
             ends_with_device: rule.ends_with_device(),
             stage: match intent {
-                true => Stage::Writing(act),
-                false => Stage::Waiting(act),
+                true => Stage::Writing(act.clone()),
+                false => Stage::Waiting(act.clone()),
             },
             running: false,
             stop: false,
@@ -333,9 +374,18 @@ impl Core {
             place: self.last_place,
             quiet_since_us: self.now.us,
         };
-        let unit = open.unit.clone();
+        if !self.has_room_for_an_end(id.origin) {
+            return refuse(Why::Busy, "as many ends wait to be settled as can be");
+        }
+        self.out.push(Out::Event(Event::Sent {
+            by: open.by.clone(),
+            unit: unit.clone(),
+            device: device_name,
+            act,
+        }));
         match self.opened_record(id, &open).filter(|_| intent) {
             Some(record) => {
+                self.action_opened(id, &unit);
                 self.write(record, Then::Send(id));
                 self.open.insert(id, open);
             }
@@ -417,31 +467,7 @@ impl Core {
         };
         let Some(owner) = owner else { return };
         let max_word = self.up(owner).map_or(0, |session| session.max_word);
-        // The detail has no place in a small word. That it ended, and how, matters more.
-        match &mut what {
-            report::What::Running(running) => {
-                if running.detail.len() > max_word.saturating_sub(AROUND_A_DETAIL) {
-                    running.detail.clear();
-                }
-            }
-            report::What::Ended(ended) => {
-                let around = AROUND_A_DETAIL + ended.text.len();
-                let most = max_word.saturating_sub(AROUND_A_DETAIL).min(MOST_TEXT);
-                if ended.detail.len() > max_word.saturating_sub(around) {
-                    ended.detail.clear();
-                    ended.text = links::shorten(&ended.text, most - LEFT_OUT.len()) + LEFT_OUT;
-                } else if ended.detail.is_empty() {
-                    ended.text = links::shorten(&ended.text, most);
-                }
-            }
-            report::What::NotStarted(not) => {
-                not.text = links::shorten(
-                    &not.text,
-                    max_word.saturating_sub(AROUND_A_DETAIL).min(MOST_TEXT),
-                );
-            }
-            report::What::Sent(_) => {}
-        }
+        shrink(&mut what, max_word);
         self.send(owner, Lane::Sure, report_of(id, retry, what));
     }
 
@@ -545,7 +571,7 @@ impl Core {
     }
 
     /// The action is over for everybody.
-    fn over(&mut self, id: ActionId, what: report::What) {
+    pub(crate) fn over(&mut self, id: ActionId, what: report::What) {
         let Some(open) = self.open.get_mut(&id) else {
             return;
         };
@@ -558,8 +584,21 @@ impl Core {
             }
             (what, _) => what,
         });
+        let (by, end) = (open.by.clone(), open.end.clone());
+        let is_unknown = open.is_unknown();
+        self.happened(by, id, end.filter(|end| !is_unknown || ends::is_news(end)));
         self.stop_under(id);
         self.end_when_read(id);
+    }
+
+    /// Tells who runs the core what became of an action.
+    fn happened(&mut self, by: String, id: ActionId, what: Option<report::What>) {
+        let event = match what {
+            Some(report::What::Ended(ended)) => Event::Ended { by, id, ended },
+            Some(report::What::NotStarted(why)) => Event::NotStarted { by, id, why },
+            _ => return,
+        };
+        self.out.push(Out::Event(event));
     }
 
     /// Tells the end of an action when there is one and everything that the action gave has gone to who reads it.
@@ -579,7 +618,18 @@ impl Core {
             self.remember_unstarted(id, retry + sent);
         }
         if !told {
-            self.tell_owner(id, what);
+            self.tell_owner(id, what.clone());
+        } else if self.remembers(id) {
+            self.tell_late(id, retry, what.clone());
+        }
+        if self.remembers(id)
+            && let Some(open) = self.open.remove(&id)
+        {
+            if !open.is_settled {
+                self.keep_end(id, &open, what);
+                return;
+            }
+            self.open.insert(id, open);
         }
         match self.open.get_mut(&id).filter(|_| intent) {
             Some(open) => {
@@ -597,7 +647,12 @@ impl Core {
         let Some(open) = self.open.remove(&id) else {
             return;
         };
-        if let Some(link) = self.link_of(&open.unit) {
+        self.settle_at(&open.unit, id);
+    }
+
+    /// The unit may forget the action. One that is away says its end again when it is back, and hears it then.
+    pub(crate) fn settle_at(&mut self, unit: &str, id: ActionId) {
+        if let Some(link) = self.link_of(unit) {
             self.say_settled(link, id);
         }
     }
@@ -630,7 +685,7 @@ impl Core {
             if matches!(report.what, Some(report::What::Running(_))) {
                 // Nobody leads it, and its end is settled when it comes.
                 self.say_stop(link, id, report.retry);
-            } else {
+            } else if !self.is_kept_for_its_part(id) {
                 // It was forgotten here before the device side heard that it may forget it too.
                 self.say_settled(link, id);
             }
@@ -666,12 +721,15 @@ impl Core {
             Some(report::What::Running(running)) => {
                 open.running = true;
                 let (stop, is_sent) = (open.stop, matches!(open.stage, Stage::Sent));
+                let is_news = !is_sent && !core::mem::replace(&mut open.runs_late, true);
                 if asked.is_some() {
                     self.pieces_again(id);
                     self.send_pieces(link);
                 }
                 if is_sent {
                     self.tell_owner(id, report::What::Running(running));
+                } else if is_news && self.remembers(id) {
+                    self.tell_late(id, report.retry, report::What::Running(running));
                 }
                 if stop {
                     self.send_stop(id);
@@ -727,10 +785,21 @@ impl Core {
     /// The end of the action is not known, and its sender does not wait for it any longer. It may still run, so
     /// it is not forgotten here.
     fn nobody_can_tell(&mut self, id: ActionId, text: &str) {
-        self.tell_owner(id, ended(Outcome::Unspecified, Why::NoAnswer, text));
+        let what = ended(Outcome::Unspecified, Why::NoAnswer, text);
+        self.tell_owner(id, what.clone());
+        let is_remembered = self.remembers(id);
         if let Some(open) = self.open.get_mut(&id) {
+            let is_first = !open.is_unknown();
             open.stage = Stage::Unknown;
             open.asked = None;
+            let (by, intent) = (open.by.clone(), open.intent);
+            if is_first {
+                self.happened(by, id, Some(what));
+            }
+            if is_first && intent && is_remembered {
+                let is_settled = false;
+                self.write(Record::Unknown { id, is_settled }, Then::Nothing);
+            }
         }
         let unknown = self
             .open
@@ -781,6 +850,10 @@ impl Core {
             self.over(id, what);
         }
         self.halt_unit(unit);
+        if !remembers {
+            self.nothing_is_kept_at(unit);
+        }
+        self.erase_now(unit);
     }
 
     /// A device was taken out.
@@ -814,11 +887,25 @@ impl Core {
     fn tell_state(&mut self, link: LinkId, id: ActionId, retry: u32) {
         let session = self.links.get(&link).and_then(|to| to.up.as_ref());
         let unstarted = session.filter(|session| session.origin == id.origin);
-        if unstarted.is_some_and(|session| session.unstarted.contains_key(&id.number)) {
+        if unstarted.is_some()
+            && let Some(kept) = self.kept(id)
+        {
+            let mut what = kept.end.what.clone();
+            shrink(&mut what, session.map_or(0, |session| session.max_word));
+            return self.send(link, Lane::Sure, report_of(id, retry, what));
+        }
+        // What was sent and is on no disk never went to a device, unless it can be done again.
+        let is_new = unstarted
+            .is_some_and(|session| session.memory.is_some() && id.number > session.highest)
+            && !self.open.contains_key(&id);
+        if is_new || unstarted.is_some_and(|session| session.unstarted.contains_key(&id.number)) {
             return self.tell_not_started(link, id, retry, Why::Unspecified, "");
         }
         let of_sender = self.open.get(&id).filter(|open| open.owner == Some(link));
         let what = match of_sender.map(|open| &open.stage) {
+            Some(Stage::Sent) if of_sender.is_some_and(|open| open.running) => {
+                report::What::Running(Running::default())
+            }
             Some(Stage::Sent | Stage::Writing(_) | Stage::Waiting(_)) => {
                 report::What::Sent(Sent {})
             }
@@ -964,5 +1051,34 @@ impl Core {
                 return;
             }
         }
+    }
+}
+
+/// Cuts what does not fit in a word of this many bytes from what became of an action.
+pub fn shrink(what: &mut report::What, max_word: usize) {
+    // The detail has no place in a small word. That it ended, and how, matters more.
+    match what {
+        report::What::Running(running) => {
+            if running.detail.len() > max_word.saturating_sub(AROUND_A_DETAIL) {
+                running.detail.clear();
+            }
+        }
+        report::What::Ended(ended) => {
+            let around = AROUND_A_DETAIL + ended.text.len();
+            let most = max_word.saturating_sub(AROUND_A_DETAIL).min(MOST_TEXT);
+            if ended.detail.len() > max_word.saturating_sub(around) {
+                ended.detail.clear();
+                ended.text = links::shorten(&ended.text, most - LEFT_OUT.len()) + LEFT_OUT;
+            } else if ended.detail.is_empty() {
+                ended.text = links::shorten(&ended.text, most);
+            }
+        }
+        report::What::NotStarted(not) => {
+            not.text = links::shorten(
+                &not.text,
+                max_word.saturating_sub(AROUND_A_DETAIL).min(MOST_TEXT),
+            );
+        }
+        report::What::Sent(_) => {}
     }
 }

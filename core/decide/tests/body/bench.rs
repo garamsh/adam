@@ -14,6 +14,7 @@ pub const BEND: u32 = 1;
 pub const FEEL: u32 = 2;
 pub const GROW: u32 = 3;
 pub const CATCH: u32 = 4;
+pub const DIG: u32 = 5;
 
 pub struct Bench {
     pub core: Core,
@@ -34,6 +35,7 @@ pub fn part(name: &str) -> Part {
         lost_after_ms: 60_000,
         away_after_ms: 20_000,
         shares_memory: false,
+        asks_to_register: false,
         remembers: false,
         may_halt: false,
         unguarded: Vec::new(),

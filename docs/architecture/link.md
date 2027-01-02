@@ -72,6 +72,11 @@ The rest are additions. A side sends one only when the other named it.
 - Of an action whose kind says that only the newest piece counts, one that waits gives way to a newer one.
 - **In a pool each reader has one slot of a stream at a time.** Meanwhile only the newest event waits for it. `SlotFree` tells the writer that nobody has the slot any more and that it is not the newest. A writer that has two slots more than readers always finds one that is free.
 
+### Before a unit is registered
+
+- Where the spec says so of a part, the core asks who runs it before it registers a unit of that part. Until the answer the unit is there for nobody. Without one in 10 s it is refused.
+- It is asked in each session anew. A unit does not change where it acts (`Unit.reach`) within a session.
+
 ### A part that remembers
 
 - The core keeps the state of a part that the spec calls one that remembers, and what the host says to it. It never reads the state. What is kept for how long is in `core/decide/src/memory.rs`.
@@ -80,11 +85,20 @@ The rest are additions. A side sends one only when the other named it.
 - The writes of a state go to the disk one after the other. When one is refused, so are all behind it, and the part gives them again.
 - **A state has a limit**, in bytes and in records after its snapshot. A record for which there is no room is refused, and the part writes a snapshot before it gives that record again. All that answers a `Hello` fits at once on the way, so a part that remembers takes words of 8 KiB at least.
 - **No action is started twice.** The numbers that a part has used count beyond its session and beyond a start of the core. To a used one the core answers as to an `Ask`, unless the action never started.
+- **No end is lost.** The core keeps the end of each action until a `Keep` of its sender settles it, also over its own death, and says it to who asks. What ended while the part was away it asks for when it is back.
+- When the session of such a part ends, its actions stop, but for those of which the thing keeps something (`ActionRule.keeps`) and that take no pieces. Those go on, and the part hears of them again when it is back. What they gave meanwhile is not told again, since the thing keeps it.
+- What is found out late of an action of which nobody could tell is an `Input`: that it runs, and how it ended.
+
+### Forgetting
+
+- The core forgets all that it keeps for a part in one write: its state, what was said to it and the ends of its actions. The part begins anew with another `Key.origin`. The numbers of its inputs go on, and the key of each stays known.
+- What still runs of it is stopped. Every unit that an action of it went to is told `Erase`, when the forgetting is on the disk, and again every 30 s and after each `Registered` until it answers `Erased`. A unit that is away stays named until it is back.
+- A unit that does not know the addition keeps nothing of an action that is settled, so it is done when nothing of the part runs there. So is one that comes back without the memory of its actions.
 - **The body is idle** when no action is open, nothing waits for the disk, and every part that remembers is there, has taken in everything and has said in `Doing` that it has no task.
 
 ### Waiting
 
-- Everything the core waits for has an end, except what a device side says to be running, a write that must not be lost, and a slot that its reader keeps. The times are in one place, `core/decide/src/waits.rs`.
+- Everything the core waits for has an end, except what a device side says to be running, a write that must not be lost, a unit that has to erase something, and a slot that its reader keeps. The times are in one place, `core/decide/src/waits.rs`.
 
 ### Loss and return
 
