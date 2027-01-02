@@ -1,0 +1,40 @@
+
+Û
+
+#adam/pointer/v1alpha2/pointer.protoadam.pointer.v1alpha2adam/kind/v1beta2/kind.proto"M
+Values
+buttons (Rbuttons)
+checks_unchanged (RchecksUnchanged"&
+Position
+x (Rx
+y (Ry"l
+Rect
+x (Rx
+y (Ry"
+width (Bšô €€(Rwidth$
+height (Bšô €€(Rheight"v
+Move7
+to (2.adam.pointer.v1alpha2.PositionBšôRto:5šô1move"adam.pointer.v1alpha2.Applied@HX`h"S
+Press
+button (Rbutton:2šô.press"adam.pointer.v1alpha2.AppliedH`h"W
+Release
+button (Rbutton:4šô0release"adam.pointer.v1alpha2.AppliedH`h"é
+Click7
+at (2.adam.pointer.v1alpha2.PositionBšôRat
+button (Rbutton
+count (Bšô (Rcount9
+	unchanged (2.adam.pointer.v1alpha2.RectR	unchanged:4šô0click"adam.pointer.v1alpha2.AppliedHX`h"ï
+Scroll7
+at (2.adam.pointer.v1alpha2.PositionBšôRat
+
+horizontal (R
+horizontal
+vertical (Rvertical9
+	unchanged (2.adam.pointer.v1alpha2.RectR	unchanged:5šô1scroll"adam.pointer.v1alpha2.AppliedHX`h"F
+Applied;
+position (2.adam.pointer.v1alpha2.PositionRposition"
+State;
+position (2.adam.pointer.v1alpha2.PositionRposition
+held (Rheld
+person (Rperson:¢ôstateBBšô>
+adam.garam.sh/pointer/v1alpha2adam.pointer.v1alpha2.Valuesbproto3
