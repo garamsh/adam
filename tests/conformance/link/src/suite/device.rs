@@ -9,8 +9,9 @@ use adam_link::*;
 
 use crate::check::{Check, Failure, Outcome as Checked, ensure};
 use crate::kind::{self, Glow};
-use crate::play::{Core, LARGEST, LOST_AFTER, PATIENCE};
+use crate::play::{Core, LARGEST};
 use crate::subject::Subject;
+use crate::suite::{heard_of, hello_comes_first, hello_is_said_again};
 use crate::way::Lane;
 
 const ORIGIN: u64 = 7;
@@ -226,34 +227,6 @@ fn is_report(word: &W) -> bool {
     matches!(word, W::Report(_))
 }
 
-fn hello_comes_first(subject: &Subject, folder: &Path) -> Checked {
-    let mut core = Core::start(subject, folder)?;
-    let first = core
-        .next(Instant::now() + PATIENCE)?
-        .ok_or("nothing was said")?;
-    ensure(first.bytes <= 4096, "the first word is over 4 KiB")?;
-    let Some(W::Hello(hello)) = first.word else {
-        return Err(Failure(format!("the first word is {:?}", first.word)));
-    };
-    ensure(hello.versions.contains(&1), "version 1 is not named")?;
-    ensure(
-        (256..=1 << 20).contains(&hello.max_word) && (50..=60_000).contains(&hello.lost_after_ms),
-        format!("a limit of Hello is out of range: {hello:?}"),
-    )?;
-    core.part = hello;
-    core.nothing(
-        "before the core answered, more than Hello was said",
-        Duration::from_millis(1_500),
-        |word| !matches!(word, W::Hello(_)),
-    )
-}
-
-fn hello_is_said_again(subject: &Subject, folder: &Path) -> Checked {
-    let mut core = Core::start(subject, folder)?;
-    core.heard_hello()?;
-    core.heard_hello()
-}
-
 fn words_fit(subject: &Subject, folder: &Path) -> Checked {
     let mut bench = Bench::start(subject, folder)?;
     let act = bench.act(1, 0);
@@ -270,17 +243,7 @@ fn words_fit(subject: &Subject, folder: &Path) -> Checked {
 
 fn it_is_heard_of(subject: &Subject, folder: &Path) -> Checked {
     let mut bench = Bench::start(subject, folder)?;
-    let mut last = Instant::now();
-    let until = last + LOST_AFTER * 3;
-    while Instant::now() < until {
-        let heard = bench.core.next(Instant::now() + LOST_AFTER)?;
-        ensure(
-            heard.is_some() && last.elapsed() <= LOST_AFTER,
-            format!("nothing was heard for {LOST_AFTER:?}"),
-        )?;
-        last = Instant::now();
-    }
-    Ok(())
+    heard_of(&mut bench.core)
 }
 
 fn a_lost_core_is_seen(subject: &Subject, folder: &Path) -> Checked {

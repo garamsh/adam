@@ -3,7 +3,7 @@
 A suite of the [Link contract](../../../docs/architecture/link.md), played from outside, and stand-ins that show
 that each check notices. The suites of the contracts of today are one folder up, and stay as they are.
 
-Built is the side with devices. The suite plays the core, and looks only at what the program says.
+Built are the side with devices and the using side. The suite plays the core, and looks only at what the program says.
 
 ## How a program is started
 
@@ -12,18 +12,25 @@ urgent words, each word behind its length in four bytes. `--dir <folder>` follow
 may keep what has to outlive it. A check kills the program and starts it again in the same folder. This is how
 the suite starts a program, and not yet how a core does.
 
-## What the program has to have
+## What a side with devices has to have
 
 A device of the kind `never.seen/lamp/v1` ([lamp.proto](proto/never_seen/lamp.proto)), which nobody has seen. A
 `glow` of it takes the time that its arguments say. Who gives the lamp may keep the memory of its actions or not,
 as the contract allows both.
+
+## What a using side has to do
+
+It says in `Hello` that it holds a `never.seen/lamp/v1`, and does what an `asked` event of the lamp asks for: a
+`glow` with those arguments. It keeps no memory with the core.
 
 ## Calls
 
 | Call | What it is |
 |---|---|
 | `adam-conformance-link suite device -- <program>` | checks a side with devices. `--only <words>` runs the checks with these words in their name |
+| `adam-conformance-link suite user -- <program>` | the same for a using side |
 | `adam-conformance-link fake device --dir <folder>` | a side with devices that keeps the contract. `--broken <how>` makes it break one rule; a name that it does not know is an error, whose text lists the ones it does |
+| `adam-conformance-link fake user --dir <folder>` | the same for a using side |
 
 ## What is not looked at
 
