@@ -13,16 +13,31 @@ use adam_contract::body::v1beta1::{
     HaltResponse, HaltState, ReadEventsRequest, ReadEventsResponse, ResumeRequest, ResumeResponse,
     SayRequest, SayResponse, Status as BodyStatus,
 };
+use adam_core_decide::Kind;
 use tokio::sync::{Semaphore, SemaphorePermit, oneshot};
 use tokio_stream::Stream;
 use tonic::transport::Server;
 use tonic::{Request, Response, Status, Streaming};
 
 use super::listen::{self, Busy};
-use crate::way::Remote;
+use super::spec;
+use crate::way::{Refused, Remote};
 
 /// Most calls that wait for the core at once. A halt is none of them.
 const CALLS: usize = 64;
+/// The largest request: a spec of 8 MiB, and what is around it.
+const MOST_REQUEST: usize = (8 << 20) + 64;
+/// Most bytes of what is said to be wrong with a spec.
+const MOST_WRONG: usize = 4096;
+
+/// The kinds that the spec on the disk brings, which [`crate::way::Run::open`] begins with.
+///
+/// # Errors
+///
+/// When the spec does not hold any more.
+pub fn kinds(stored: Option<&[u8]>) -> Result<Vec<Kind>, String> {
+    stored.map_or_else(|| Ok(Vec::new()), |bytes| Ok(spec::read(bytes)?.kinds))
+}
 
 /// Serves the contract on `socket` to the core's own user, until the server fails. `run` is [`crate::way::Run::id`].
 ///
@@ -37,7 +52,7 @@ pub async fn serve(socket: &Path, remote: Remote, run: u64) -> io::Result<()> {
         calls: Arc::new(Semaphore::new(CALLS)),
     };
     Server::builder()
-        .add_service(BodyServiceServer::new(service))
+        .add_service(BodyServiceServer::new(service).max_decoding_message_size(MOST_REQUEST))
         .serve_with_incoming(incoming)
         .await
         .map_err(io::Error::other)
@@ -70,6 +85,23 @@ impl Service {
             let _ = answer.send((state, core.open().next().is_none()));
         });
         is_answered.await.map_err(|_| ended())
+    }
+}
+
+fn cut(mut wrong: String) -> String {
+    wrong.truncate(wrong.floor_char_boundary(MOST_WRONG));
+    wrong
+}
+
+fn refused(why: Refused) -> Status {
+    match why {
+        Refused::Stale(revision) => {
+            Status::failed_precondition(format!("revision {revision} is in force"))
+        }
+        Refused::Full => Status::resource_exhausted("the disk is full"),
+        Refused::Kinds => {
+            Status::unimplemented("this core does not take new kinds while it runs yet")
+        }
     }
 }
 
@@ -133,6 +165,12 @@ impl BodyService for Service {
         let (halt, idle) = self.state().await?;
         let status = BodyStatus {
             run_id: self.run_id.clone(),
+            revision: self
+                .remote
+                .configured()
+                .borrow()
+                .as_ref()
+                .map_or(0, |in_force| in_force.revision),
             halt: Some(halt),
             idle,
             ..BodyStatus::default()
@@ -144,9 +182,16 @@ impl BodyService for Service {
 
     async fn configure(
         &self,
-        _: Request<ConfigureRequest>,
+        request: Request<ConfigureRequest>,
     ) -> Result<Response<ConfigureResponse>, Status> {
-        Err(not_yet())
+        let _busy = Busy::of(&request);
+        let _place = self.place()?;
+        let ConfigureRequest { spec, replaces } = request.into_inner();
+        let body = spec::read(&spec).map_err(|wrong| Status::invalid_argument(cut(wrong)))?;
+        let kinds = body.kinds.iter().map(Kind::version).collect();
+        let done = self.remote.configure(spec.into(), replaces, kinds);
+        let revision = done.await.map_err(|_| ended())?.map_err(refused)?;
+        Ok(Response::new(ConfigureResponse { revision }))
     }
 
     async fn say(&self, _: Request<SayRequest>) -> Result<Response<SayResponse>, Status> {

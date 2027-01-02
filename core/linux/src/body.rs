@@ -5,4 +5,4 @@ mod listen;
 mod service;
 pub mod spec;
 
-pub use service::serve;
+pub use service::{kinds, serve};

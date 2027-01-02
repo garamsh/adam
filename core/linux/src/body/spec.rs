@@ -47,7 +47,7 @@ pub struct Body {
 }
 
 /// What a spec says of one part.
-#[derive(Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Part {
     /// `[a-z0-9-]`, once in a spec.
     pub name: String,

@@ -11,9 +11,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use adam_core_decide::{
     ActionId, Core, Kind, LinkId, Lost, Now, Out, Part, Record, Settings, Ticket,
 };
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
-use super::queue::{Inbox, Input, Local, Outbox};
+use super::queue::{Configure, Inbox, Input, Local, Outbox, Refused};
 use super::socket::{self, PartSockets};
 use crate::store::{Room, Store, StoreError};
 
@@ -49,11 +49,21 @@ pub enum Seen {
     },
 }
 
+/// The spec in force.
+#[derive(Clone, Debug)]
+pub struct Configured {
+    /// One more with each.
+    pub revision: u64,
+    /// As it was given.
+    pub spec: Arc<[u8]>,
+}
+
 /// From where the loop is spoken to, from any thread.
 #[derive(Clone)]
 pub struct Remote {
     inbox: Arc<Inbox>,
     links: Arc<AtomicU32>,
+    configured: watch::Receiver<Option<Configured>>,
 }
 
 impl Remote {
@@ -112,6 +122,31 @@ impl Remote {
         is_done
     }
 
+    /// The spec in force, and each that takes its place. None: the body was never configured.
+    #[must_use]
+    pub fn configured(&self) -> watch::Receiver<Option<Configured>> {
+        self.configured.clone()
+    }
+
+    /// Puts `spec`, which holds and brings `kinds`, in the place of revision `replaces`, 0 for any. The answer is
+    /// its revision, once it is on the disk. No answer: the loop ends.
+    pub fn configure(
+        &self,
+        spec: Vec<u8>,
+        replaces: u64,
+        kinds: Vec<adam_link::Kind>,
+    ) -> oneshot::Receiver<Result<u64, Refused>> {
+        let (answer, is_answered) = oneshot::channel();
+        let configure = Configure {
+            spec,
+            replaces,
+            kinds,
+            answer,
+        };
+        self.inbox.put(false, Input::Configure(configure));
+        is_answered
+    }
+
     /// Ends the loop.
     pub fn end(&self) {
         self.inbox.put(true, Input::End);
@@ -132,6 +167,11 @@ pub struct Run {
     /// Names this run.
     id: u64,
     ended: bool,
+    configured: watch::Sender<Option<Configured>>,
+    /// The kinds that the deciding part was opened with.
+    kinds: Vec<adam_link::Kind>,
+    /// The store broke outside a record's write.
+    broken: Option<StoreError>,
 }
 
 /// However the loop ends, no way stays open and nobody waits for it.
@@ -143,13 +183,26 @@ impl Drop for Run {
 }
 
 impl Run {
-    /// Opens the store of the body in `folder` and begins from it. `kinds` are the ones that the body brings.
+    /// Opens the store of the body in `folder` and begins from it. `kinds` gives the ones that the body brings,
+    /// from the spec in force.
     ///
     /// # Errors
     ///
-    /// When the store cannot be read.
-    pub fn open(folder: &Path, kinds: Vec<Kind>) -> Result<Self, StoreError> {
+    /// When the store cannot be read, or `kinds` cannot read the spec.
+    pub fn open(
+        folder: &Path,
+        kinds: impl FnOnce(Option<&[u8]>) -> Result<Vec<Kind>, String>,
+    ) -> Result<Self, StoreError> {
         let (store, records) = Store::open(folder, Room::default())?;
+        let stored = store.spec()?;
+        let kinds =
+            kinds(stored.as_ref().map(|(_, spec)| spec.as_slice())).map_err(StoreError::Broken)?;
+        let versions = kinds.iter().map(Kind::version).collect();
+        let stored = stored.map(|(revision, spec)| Configured {
+            revision,
+            spec: spec.into(),
+        });
+        let (configured, is_configured) = watch::channel(stored);
         let started = Instant::now();
         let id = random_bits();
         let settings = Settings {
@@ -162,6 +215,7 @@ impl Run {
         let remote = Remote {
             inbox: Arc::new(Inbox::default()),
             links: Arc::new(AtomicU32::new(1)),
+            configured: is_configured,
         };
         Ok(Self {
             core,
@@ -173,6 +227,9 @@ impl Run {
             waiting: BTreeMap::new(),
             id,
             ended: false,
+            configured,
+            kinds: versions,
+            broken: None,
         })
     }
 
@@ -196,6 +253,9 @@ impl Run {
     pub fn run(mut self, mut seen: impl FnMut(Seen)) -> Result<(), StoreError> {
         let mut tick_at = Instant::now();
         loop {
+            if let Some(broken) = self.broken.take() {
+                return Err(broken);
+            }
             if !self.ended && Instant::now() >= tick_at {
                 self.hear_what_waits();
                 self.core.tick(now(self.started));
@@ -258,6 +318,7 @@ impl Run {
                 }
             }
             Input::Closed { link } => self.close(link),
+            Input::Configure(configure) => self.configure(configure),
             Input::Call(what) => what(&mut self.core),
             Input::Write(what, done) => match what(&mut self.core) {
                 Some(ticket) => {
@@ -269,6 +330,37 @@ impl Run {
             Input::End => self.ended = true,
         }
         self.gather();
+    }
+
+    fn configure(&mut self, asked: Configure) {
+        let in_force = self.configured.borrow().clone();
+        let revision = in_force.as_ref().map_or(0, |in_force| in_force.revision);
+        // Asked again for what is in force: its answer was lost.
+        let done = if in_force.is_some_and(|in_force| *in_force.spec == *asked.spec) {
+            Ok(revision)
+        } else if asked.replaces != 0 && asked.replaces != revision {
+            Err(Refused::Stale(revision))
+        } else if !asked.kinds.iter().all(|kind| self.kinds.contains(kind)) {
+            Err(Refused::Kinds)
+        } else {
+            let next = revision + 1;
+            match self.store.set_spec(next, &asked.spec) {
+                Ok(()) => {
+                    self.configured.send_replace(Some(Configured {
+                        revision: next,
+                        spec: asked.spec.into(),
+                    }));
+                    Ok(next)
+                }
+                Err(StoreError::Full) => Err(Refused::Full),
+                Err(broken) => {
+                    self.broken = Some(broken);
+                    return;
+                }
+            }
+        };
+        // Who asked may have gone.
+        let _ = asked.answer.send(done);
     }
 
     fn close(&mut self, link: LinkId) {

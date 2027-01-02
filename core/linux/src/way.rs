@@ -10,7 +10,7 @@ mod run;
 mod socket;
 mod start;
 
-pub use queue::Local;
-pub use run::{Remote, Run, Seen};
+pub use queue::{Local, Refused};
+pub use run::{Configured, Remote, Run, Seen};
 pub use socket::{PartSockets, read_word, write_word};
 pub use start::start;

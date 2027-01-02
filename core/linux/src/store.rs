@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use adam_core_decide::{ActionId, Opened, Record};
 use adam_link::Message as _;
-use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior};
 
 use reserve::Reserve;
 
@@ -22,6 +22,8 @@ const FILE: &str = "core.db";
 const SCHEMA: &str = "
 CREATE TABLE body (halted INTEGER NOT NULL, resumed INTEGER NOT NULL);
 INSERT INTO body VALUES (0, 0);
+-- No row until the body is configured.
+CREATE TABLE spec (one INTEGER PRIMARY KEY CHECK (one = 0), revision INTEGER NOT NULL, bytes BLOB NOT NULL);
 CREATE TABLE unit (name TEXT PRIMARY KEY, mark INTEGER NOT NULL);
 CREATE TABLE device (
     unit TEXT NOT NULL,
@@ -182,23 +184,55 @@ impl Store {
             May::Ends => self.for_stops.take()?,
             May::All => {}
         }
-        let mut done = self.attempt(record);
+        let change = |tx: &Transaction<'_>| apply(tx, record);
+        let mut done = self.attempt(&change);
         if may != May::Nothing
             && matches!(done, Err(StoreError::Full))
             && self.for_ends.release()?
         {
-            done = self.attempt(record);
+            done = self.attempt(&change);
         }
         if may == May::All && matches!(done, Err(StoreError::Full)) && self.for_stops.release()? {
-            done = self.attempt(record);
+            done = self.attempt(&change);
         }
         done
     }
 
+    /// The spec in force, as it was given, and its revision.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    pub fn spec(&self) -> Result<Option<(u64, Vec<u8>)>, StoreError> {
+        let found = self
+            .db
+            .query_row("SELECT revision, bytes FROM spec", [], |row| {
+                Ok((row.get::<_, i64>(0)?.cast_unsigned(), row.get(1)?))
+            })
+            .optional()?;
+        Ok(found)
+    }
+
+    /// Puts a spec in the place of the one in force.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Full`] when there is no room for it. The one before stays then.
+    pub fn set_spec(&mut self, revision: u64, bytes: &[u8]) -> Result<(), StoreError> {
+        self.take_room()?;
+        self.attempt(&|tx| {
+            tx.execute(
+                "INSERT OR REPLACE INTO spec VALUES (0, ?1, ?2)",
+                (revision.cast_signed(), bytes),
+            )?;
+            Ok(())
+        })
+    }
+
     /// One try at writing. SQLite calls a full quota a failed read or write, so the disk is asked before it is
     /// settled what room may be given up.
-    fn attempt(&mut self, record: &Record) -> Result<(), StoreError> {
-        match self.commit(record) {
+    fn attempt(&mut self, change: &Change<'_>) -> Result<(), StoreError> {
+        match self.commit(change) {
             Err(StoreError::Broken(_)) if reserve::no_room(&self.folder) => Err(StoreError::Full),
             done => done,
         }
@@ -210,14 +244,17 @@ impl Store {
         Ok(self.for_ends.take()?)
     }
 
-    fn commit(&mut self, record: &Record) -> Result<(), StoreError> {
+    fn commit(&mut self, change: &Change<'_>) -> Result<(), StoreError> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        apply(&tx, record)?;
+        change(&tx)?;
         Ok(tx.commit()?)
     }
 }
+
+/// What one write does to the tables.
+type Change<'a> = dyn Fn(&Transaction<'_>) -> Result<(), StoreError> + 'a;
 
 /// Changes the state as the record says. A record that the core gives again after a full disk can be older than
 /// one that is written, so no number goes back.

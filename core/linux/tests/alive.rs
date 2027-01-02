@@ -52,7 +52,7 @@ fn alive_goes_on_while_writes_wait() {
     let kind = Kind::parse(&package::limb()).unwrap();
     // Not in the memory of the machine: the writes are to take their time.
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-    let run = Run::open(dir.path(), vec![kind.clone()]).unwrap();
+    let run = Run::open(dir.path(), |_| Ok(vec![kind.clone()])).unwrap();
     let remote = run.remote();
     let h = thread::spawn(move || run.run(|_| {}));
     let arm = remote.local(part("arm"));

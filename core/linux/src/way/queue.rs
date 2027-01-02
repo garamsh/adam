@@ -37,6 +37,26 @@ pub(super) fn is_stop(word: &Word) -> bool {
 }
 
 /// A word as it waits for the core.
+/// A spec that is to be in force.
+pub(super) struct Configure {
+    pub(super) spec: Vec<u8>,
+    pub(super) replaces: u64,
+    /// The kinds that it brings.
+    pub(super) kinds: Vec<adam_link::Kind>,
+    pub(super) answer: oneshot::Sender<Result<u64, Refused>>,
+}
+
+/// Why a spec is not in force.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// Another than the one to replace is in force.
+    Stale(u64),
+    /// No room for it on the disk.
+    Full,
+    /// It brings a kind that the core which runs was not opened with.
+    Kinds,
+}
+
 pub(super) enum Said {
     /// As it came over a socket. It takes far less room so than read.
     Bytes(Vec<u8>),
@@ -78,6 +98,7 @@ pub(super) enum Input {
     Closed {
         link: LinkId,
     },
+    Configure(Configure),
     Call(Box<dyn FnOnce(&mut Core) + Send>),
     Write(Writes, oneshot::Sender<bool>),
     End,

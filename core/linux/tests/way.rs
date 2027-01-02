@@ -31,7 +31,7 @@ struct Body {
 impl Body {
     fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let run = Run::open(folder.path(), Vec::new()).unwrap();
+        let run = Run::open(folder.path(), |_| Ok(Vec::new())).unwrap();
         let remote = run.remote();
         let (sees, seen) = mpsc::channel();
         let run = thread::spawn(move || run.run(|one| drop(sees.send(one))));
@@ -198,7 +198,7 @@ fn a_part_that_went_on_speaking_while_the_loop_stood_is_not_lost() {
 #[test]
 fn after_the_end_no_way_is_open_and_nobody_waits() {
     let folder = tempfile::tempdir().unwrap();
-    let run = Run::open(folder.path(), Vec::new()).unwrap();
+    let run = Run::open(folder.path(), |_| Ok(Vec::new())).unwrap();
     let remote = run.remote();
     let before = remote.local(part());
     let running = thread::spawn(move || run.run(|_| {}));
