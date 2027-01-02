@@ -1,6 +1,6 @@
 # ADR 0021: An output that flows is one action that takes pieces
 
-> Status: accepted
+> Status: accepted; pieces also flow out of an action, and the sender counts where the core refused ([ADR 0032](0032-one-contract-of-words-goes-over-every-way-and-replaces-the-plugin-contract.md))
 > Date: 2026-12-29
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
