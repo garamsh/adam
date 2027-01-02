@@ -83,27 +83,33 @@ async fn a_halt_holds_over_a_restart_until_it_is_resumed() {
     let after = status(&mut client).await;
     assert_ne!(after.run_id, before.run_id);
     assert_eq!(after.halt.unwrap().number, number);
-    let other = ResumeRequest { number: number + 1 };
-    let halt = client
-        .resume(other)
-        .await
-        .unwrap()
-        .into_inner()
-        .halt
-        .unwrap();
-    assert!(
-        halt.halted,
-        "a number that is not the last one ended the halt"
-    );
-    let last = ResumeRequest { number };
-    let halt = client
-        .resume(last)
-        .await
-        .unwrap()
-        .into_inner()
-        .halt
-        .unwrap();
-    assert!(!halt.halted);
+    for never in [0, number + 1] {
+        let refused = client.resume(ResumeRequest { number: never }).await;
+        assert_eq!(
+            refused.unwrap_err().code(),
+            Code::InvalidArgument,
+            "{never}"
+        );
+    }
+    let again = HaltRequest::default();
+    let newer = client.halt(again).await.unwrap().into_inner().number;
+    let refused = client.resume(ResumeRequest { number }).await;
+    assert_eq!(refused.unwrap_err().code(), Code::FailedPrecondition);
+    assert!(status(&mut client).await.halt.unwrap().halted);
+
+    let last = ResumeRequest { number: newer };
+    let resumed = client.resume(last).await.unwrap().into_inner();
+    assert!(!resumed.halt.unwrap().halted);
+    // A halt that is over stays so, and the same call again says how it is: a newer one is not ended by it.
+    let third = client.halt(HaltRequest::default()).await.unwrap();
+    for over in [number, newer] {
+        let again = client.resume(ResumeRequest { number: over }).await;
+        let halt = again.unwrap().into_inner().halt.unwrap();
+        assert!(
+            halt.halted && halt.number == third.get_ref().number,
+            "{over}"
+        );
+    }
     core.end().await;
 }
 
@@ -180,6 +186,13 @@ async fn a_spec_takes_parts_in_and_out_and_outlives_the_core() {
     assert_eq!(revision.into_inner().revision, 2);
     assert_eq!(said.recv().await.unwrap(), "end desk");
     assert_eq!(said.recv().await.unwrap(), "start arm");
+    // A host reads why a part of the spec has no unit. A part that remembers is no unit.
+    let units = status(&mut client).await.units;
+    let [arm] = &units[..] else {
+        panic!("{units:?}");
+    };
+    assert_eq!((arm.unit.as_str(), arm.registered), ("arm", false));
+    assert_eq!(arm.reason, "it is not attached yet");
     core.end().await;
     // With the core gone, the parts are ended.
     keeping.await.unwrap();
@@ -289,6 +302,8 @@ async fn what_is_said_is_taken_once_and_outlives_the_core() {
     assert_eq!(first, again);
     let refused = client.say(say("b", "nobody")).await.unwrap_err();
     assert_eq!(refused.code(), Code::NotFound);
+    let refused = client.say(say("", "")).await.unwrap_err();
+    assert_eq!(refused.code(), Code::InvalidArgument);
     assert!(!status(&mut client).await.idle);
     let mut inputs = read(&mut client, 0, &["input"]).await;
     let (_, data) = next(&mut inputs).await;

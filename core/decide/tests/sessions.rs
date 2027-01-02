@@ -9,7 +9,7 @@ mod bench;
 #[path = "body/package.rs"]
 mod package;
 
-use adam_core_decide::{Lane, Lost, Out, Record};
+use adam_core_decide::{Lane, Lost, Now, Out, Record};
 use adam_link::word::Word as W;
 use adam_link::*;
 use bench::{ARM, Bench, MIND, OTHER, device, hello, limb, limits, part, register};
@@ -126,6 +126,28 @@ fn a_part_that_is_silent_is_lost_and_every_word_is_a_sign_of_life() {
     assert_eq!(bye.why(), ByeWhy::NoSession);
     bench.say(ARM, W::Bye(Bye::default()));
     assert_eq!(bench.heard(ARM), []);
+}
+
+#[test]
+fn a_time_in_which_the_core_did_not_run_is_no_silence() {
+    let mut bench = Bench::empty(vec![limb()]);
+    bench.join(ARM, "arm");
+    bench.wait(40_000);
+    // The core is stopped, and is told the time only after that.
+    bench.now_us += 100_000_000;
+    let now = Now {
+        us: bench.now_us,
+        unix_ns: 0,
+    };
+    bench.core.did_not_run(100_000_000, now);
+    bench.wait(15_000);
+    assert_eq!(bench.core.session(ARM), 1);
+    // What it was silent before and after still counts.
+    bench.wait(10_000);
+    assert!(bench.out.contains(&Out::Lost {
+        link: ARM,
+        why: Lost::Silent
+    }));
 }
 
 #[test]

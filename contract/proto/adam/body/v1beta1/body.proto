@@ -126,7 +126,7 @@ message ConfigureResponse {
 
 // Says something.
 message SayRequest {
-  // The caller's name for it, for good. At most 128 bytes.
+  // The caller's name for it, for good. 1 to 128 bytes.
   string key = 1;
   // Name of the brain. May be empty when the body has one.
   string brain = 2;
@@ -211,8 +211,8 @@ message ReadEventsResponse {
   oneof message {
     // An event.
     Event event = 1;
-    // The events after the cursor are no longer kept, or the cursor is higher than any event. The
-    // caller takes `status` as it is, and the stream goes on after `after`.
+    // Events after the cursor are no longer kept or were lost, or the cursor is higher than any event.
+    // The caller takes `status` as it is, and the stream goes on after `after`.
     Expired expired = 2;
   }
 }

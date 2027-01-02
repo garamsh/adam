@@ -23,6 +23,15 @@ const MOST_UNCONFIRMED: usize = 64;
 /// Most devices that one word lets go.
 const MOST_RELEASED: usize = 64;
 
+/// Why a `resume` does not hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotResumed {
+    /// No halt has had this number.
+    NoSuchHalt,
+    /// A newer halt is in force: who asks looks at it and decides anew.
+    NewerHalt,
+}
+
 impl Core {
     /// Halts the body. It is done when the ticket is written, and the devices say on their own when they have
     /// stopped ([`Out::Stopped`]).
@@ -57,6 +66,17 @@ impl Core {
         let is_written = !self.tickets.values().any(|then| matches!(then, Then::Halt));
         let is_last = is_written && self.halted() == Some(number);
         is_last.then(|| self.write(Record::Resumed(number), Then::Resume(number)))
+    }
+
+    /// Whether `resume` may name this number: one that some halt has had, and that no newer halt in force hides.
+    pub fn may_resume(&self, number: u64) -> Result<(), NotResumed> {
+        if number == 0 || number > self.halts {
+            return Err(NotResumed::NoSuchHalt);
+        }
+        if number > self.resumed && number < self.halts {
+            return Err(NotResumed::NewerHalt);
+        }
+        Ok(())
     }
 
     /// The number of the newest halt, in force or not. 0: there was none.

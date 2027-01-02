@@ -151,6 +151,9 @@ fn a_unit_that_is_refused_hears_why_and_nobody_sees_it() {
         questions(&mut bench),
         [(2, "arm".to_string(), Reach::InBox)]
     );
+    // A host reads why.
+    let why: Vec<_> = bench.core.refused().collect();
+    assert_eq!(why, [("arm", "not beside this one")]);
 }
 
 #[test]

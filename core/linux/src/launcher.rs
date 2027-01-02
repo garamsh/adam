@@ -42,12 +42,14 @@ const HANGS_AFTER: Duration = Duration::from_secs(15);
 const LIST_EVERY: Duration = Duration::from_secs(5);
 /// The time a part has between being told to end and being killed.
 const GRACE: Duration = Duration::from_secs(10);
+/// That of a part that fell silent, which is taken to hang: it is to be gone within 10 s of its last word.
+const SILENT_GRACE: Duration = Duration::from_secs(1);
 /// Most bytes of the sentence with which a unit is refused.
 const MOST_REASON: usize = 120;
 /// A unit that has waited this long for its answer is refused by the deciding part.
 const ASKED_FOR: Duration = Duration::from_secs(10);
 /// A part of which nothing was heard for this long is lost.
-const LOST_AFTER_MS: u32 = 10_000;
+const LOST_AFTER_MS: u32 = 6_000;
 /// A part that has had no session for this long, since it was started or since its last one, does not run.
 const SESSION_WITHIN: Duration = Duration::from_secs(10);
 
@@ -93,6 +95,8 @@ struct Alive {
     link: LinkId,
     /// The core has given its way up, though its process may still be there.
     lost: bool,
+    /// It gave it up because nothing was heard of it.
+    silent: bool,
     /// It has a session.
     up: bool,
     /// Since when it has run without one. None while it has one, and until it is said to have started.
@@ -153,7 +157,11 @@ impl Asker {
                     Lost::Silent | Lost::NoAnswer | Lost::Broken(_) | Lost::Closed
                 ) {
                     let of_it = parts.alive.values_mut().filter(|one| one.link == *link);
-                    of_it.for_each(|one| one.lost = true);
+                    let silent = *why == Lost::Silent;
+                    of_it.for_each(|one| {
+                        one.lost = true;
+                        one.silent |= silent;
+                    });
                     self.shared.news.notify_one();
                 }
             }
@@ -328,6 +336,7 @@ impl Launcher {
         let alive = Alive {
             link,
             lost: false,
+            silent: false,
             up: false,
             without: None,
         };
@@ -349,13 +358,17 @@ impl Drop for Running {
     fn drop(&mut self) {
         self.remote.close(self.link);
         let mut parts = self.shared.parts();
-        parts.alive.remove(&self.instance);
+        let of_it = parts.alive.remove(&self.instance);
         parts.sent_away.remove(&self.link);
+        let grace = match of_it.is_some_and(|one| one.silent) {
+            true => SILENT_GRACE,
+            false => GRACE,
+        };
         parts
             .ending
             .insert(self.instance.clone(), self.plugin.clone());
         drop(parts);
-        let end = end(&self.plugin, &self.instance);
+        let end = end(&self.plugin, &self.instance, grace);
         // A launcher that takes nothing any more is seen to be gone by who reads from it.
         if let Err(why) = self.shared.send(end, None) {
             log(&format!("{} is not ended: {why}", self.plugin));
@@ -534,7 +547,7 @@ fn end_what_runs(shared: &Shared, from: &mut UnixStream) -> io::Result<()> {
             .parts()
             .ending
             .insert(old.instance.clone(), old.plugin.clone());
-        shared.send(end(&old.plugin, &old.instance), None)?;
+        shared.send(end(&old.plugin, &old.instance, GRACE), None)?;
     }
     while !shared.parts().ending.is_empty() {
         shared.hear(read(from)?.0);
@@ -542,11 +555,11 @@ fn end_what_runs(shared: &Shared, from: &mut UnixStream) -> io::Result<()> {
     Ok(())
 }
 
-fn end(plugin: &str, instance: &str) -> Request {
+fn end(plugin: &str, instance: &str, grace: Duration) -> Request {
     Request::EndPlugin(EndPlugin {
         plugin: plugin.to_owned(),
         instance: instance.to_owned(),
-        grace_ms: u32::try_from(GRACE.as_millis()).unwrap_or(u32::MAX),
+        grace_ms: u32::try_from(grace.as_millis()).unwrap_or(u32::MAX),
     })
 }
 

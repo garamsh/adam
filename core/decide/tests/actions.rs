@@ -618,6 +618,27 @@ fn nobody_can_tell_what_became_of_it_when_the_thing_stays_away_or_silent() {
 }
 
 #[test]
+fn an_action_ends_uncertain_when_the_thing_says_away_for_too_long() {
+    let (mut bench, id) = begin();
+    bench.say(MIND, W::Act(act(id, GROW, &[])));
+    // The part stays connected and says that it has lost its thing.
+    let mark = mark(&bench);
+    let away = Device {
+        state: DeviceState::Away.into(),
+        ..device(7, "left")
+    };
+    bench.say(ARM, register(mark, vec![away]));
+    bench.heard(MIND);
+    bench.wait(19_000);
+    assert_eq!(bench.reports(MIND, id), []);
+    bench.wait(2_000);
+    assert_eq!(
+        why(&bench.reports(MIND, id)[0]),
+        (Some(Outcome::Unspecified), Why::NoAnswer)
+    );
+}
+
+#[test]
 fn what_is_read_from_the_disk_is_asked_about_and_never_sent() {
     let (mut bench, id) = begin();
     bench.writes = false;

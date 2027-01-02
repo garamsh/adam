@@ -18,6 +18,8 @@ use crate::{Core, Joined, Kind, Lane, LinkId, Record, Then};
 
 /// Most units of a part, with those that are away and those that wait for an answer ([`crate::Out::MayRegister`]).
 pub const MOST_UNITS: usize = 64;
+/// Most units of which is kept why they were refused.
+const MOST_REFUSED: usize = 64;
 /// Most devices of a part, with those of units that are away.
 const MOST_DEVICES: usize = 256;
 /// Longest `Unit.own` of a unit, in bytes.
@@ -95,6 +97,8 @@ pub struct Device {
     pub limits: Limits,
     generation: u32,
     pub state: DeviceState,
+    /// Since when its unit, which is there, has said that it is away.
+    pub said_away_us: Option<u64>,
     pub epoch: u32,
     /// Who may act on it.
     pub holder: Option<LinkId>,
@@ -219,6 +223,7 @@ impl Core {
                     limits: Limits::default(),
                     generation: 0,
                     state: DeviceState::Away,
+                    said_away_us: None,
                     epoch: self.epoch,
                     holder: None,
                     freeing: None,
@@ -354,12 +359,40 @@ impl Core {
         devices: Vec<Says>,
     ) {
         let number = unit.number;
-        if let Err((why, text)) = self.take_batch(link, unit, devices) {
+        let part = self.links.get(&link).map(|to| &to.part.name);
+        let name = part.and_then(|part| self.unit_name(part, &unit.name));
+        let taken = self.take_batch(link, unit, devices);
+        if let Some(name) = name {
+            match &taken {
+                Ok(()) => drop(self.refused.remove(&name)),
+                Err((_, text)) => self.note_refused(link, name, text),
+            }
+        }
+        if let Err((why, text)) = taken {
             if let Some(session) = self.up(link) {
                 session.lacks_kind |= why == RegisterWhy::Kind;
             }
             self.refuse_batch(link, number, why, &text);
         }
+    }
+
+    /// Keeps why a unit was refused, for who asks how the body is.
+    pub(crate) fn note_refused(&mut self, link: LinkId, name: String, text: &str) {
+        if self.refused.len() < MOST_REFUSED || self.refused.contains_key(&name) {
+            let why = (link, crate::links::shorten(text, 120));
+            self.refused.insert(name, why);
+        }
+    }
+
+    /// The units that were refused by a session that still goes, and why.
+    pub fn refused(&self) -> impl Iterator<Item = (&str, &str)> {
+        let all = self.refused.iter();
+        all.map(|(name, (_, why))| (name.as_str(), why.as_str()))
+    }
+
+    /// Whether a registered unit is not reached now.
+    pub fn is_away(&self, unit: &str) -> bool {
+        self.units.get(unit).is_some_and(|unit| unit.at.is_none())
     }
 
     pub(crate) fn refuse_batch(&mut self, link: LinkId, unit: u32, why: RegisterWhy, text: &str) {
@@ -757,6 +790,15 @@ impl Core {
                 DeviceState::Unspecified | DeviceState::Halted => DeviceState::Away,
                 state => state,
             },
+            said_away_us: matches!(
+                say.state(),
+                DeviceState::Away | DeviceState::Unspecified | DeviceState::Halted
+            )
+            .then(|| {
+                before
+                    .and_then(|before| before.said_away_us)
+                    .unwrap_or(self.now.us)
+            }),
             epoch: before.map_or(self.epoch, |before| before.epoch),
             holder: old.and_then(|old| old.holder),
             freeing: before.and_then(|before| before.freeing),
@@ -799,6 +841,7 @@ impl Core {
             {
                 // It makes itself safe when it loses the core, and is READY only after that.
                 device.state = DeviceState::Away;
+                device.said_away_us = None;
                 device.number = 0;
                 device.freeing = None;
                 device.latest.clear();

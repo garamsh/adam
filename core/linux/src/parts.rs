@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::{Notify, watch};
-use tokio::time::{Instant, sleep_until};
+use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::body::spec::{self, Part};
 use crate::way::Configured;
@@ -46,6 +46,45 @@ const STEADY_AFTER: Duration = Duration::from_secs(60);
 /// The longest wait before a part that keeps ending is started again.
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 
+/// How often the keeper of the parts sees that it runs.
+const BEAT: Duration = Duration::from_secs(1);
+/// A core that did not run for this long may have been given up by a part: one waits 6 s for a word of it,
+/// which comes every quarter of that.
+const AWAY: Duration = Duration::from_secs(4);
+/// What ran when the core was away, and ends this soon after, may have ended because of that.
+const AFTER_AWAY: Duration = Duration::from_secs(10);
+
+/// Sees when the core did not run for a while: stopped, or left without a processor.
+struct Absence {
+    seen: Instant,
+    back: Option<Instant>,
+}
+
+impl Absence {
+    fn new() -> Self {
+        Self {
+            seen: Instant::now(),
+            back: None,
+        }
+    }
+
+    /// To be called at least every [`BEAT`].
+    fn look(&mut self) {
+        let now = Instant::now();
+        if now.duration_since(self.seen) >= AWAY {
+            self.back = Some(now);
+        }
+        self.seen = now;
+    }
+
+    /// Whether an end of what was started at `since` may be for the core's having been away. What is started
+    /// once the core is back has no such excuse, so each that ran then has it once.
+    fn excuses(&self, since: Instant) -> bool {
+        self.back
+            .is_some_and(|back| since < back && back.elapsed() < AFTER_AWAY)
+    }
+}
+
 /// A part of the spec in force.
 struct Slot<R> {
     part: Part,
@@ -82,11 +121,12 @@ impl<R> Slot<R> {
 
 /// Keeps the parts of the spec in force running, until the core is gone. A part that the next spec says the same of
 /// goes on; all that are to end are ended before one is started, and one that the spec changed is started at once.
-/// One that the core had end is started again at once. One that does not start, or that ends by itself, is started
-/// again at once the first time and after it ran a minute, otherwise after a wait that grows.
+/// One that the core had end, or that ran while the core did not and ends right after, is started again at once.
+/// One that does not start, or that ends by itself, is started again at once the first time and after it ran a minute, otherwise after a wait that grows.
 pub async fn keep<S: Starter>(mut configured: watch::Receiver<Option<Configured>>, mut starter: S) {
     let mut slots: BTreeMap<String, Slot<S::Running>> = BTreeMap::new();
     let news = starter.news();
+    let mut absence = Absence::new();
     loop {
         let in_force = configured.borrow_and_update().clone();
         // When the first of those that do not run is to be started, where the spec holds.
@@ -96,6 +136,7 @@ pub async fn keep<S: Starter>(mut configured: watch::Receiver<Option<Configured>
                 Ok(body) => {
                     // What it did before a new spec says nothing of what the spec says now.
                     slots.retain(|_, slot| body.parts.contains(&slot.part));
+                    absence.look();
                     for slot in slots.values_mut() {
                         if let State::Runs { running, since } = &slot.state
                             && !starter.runs(running)
@@ -104,7 +145,7 @@ pub async fn keep<S: Starter>(mut configured: watch::Receiver<Option<Configured>
                                 slot.failures = 0;
                             }
                             // This drops the one that ran, which ends it.
-                            if starter.was_sent_away(running) {
+                            if absence.excuses(*since) || starter.was_sent_away(running) {
                                 slot.state = State::Down {
                                     until: Instant::now(),
                                 };
@@ -124,7 +165,11 @@ pub async fn keep<S: Starter>(mut configured: watch::Receiver<Option<Configured>
                         if !matches!(slot.state, State::Down { until } if until <= Instant::now()) {
                             continue;
                         }
-                        match starter.start(&slot.part) {
+                        // A start can wait long for the one before it to end. That is no absence.
+                        absence.look();
+                        let started = starter.start(&slot.part);
+                        absence.seen = Instant::now();
+                        match started {
                             Ok(running) => {
                                 let since = Instant::now();
                                 slot.state = State::Runs { running, since };
@@ -147,14 +192,21 @@ pub async fn keep<S: Starter>(mut configured: watch::Receiver<Option<Configured>
         }
         let look = Instant::now() + LOOK_EVERY;
         let next = due.map_or(look, |due| due.min(look));
-        tokio::select! {
-            changed = configured.changed() => {
-                if changed.is_err() {
-                    return;
+        loop {
+            tokio::select! {
+                changed = configured.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                }
+                () = news.notified() => {}
+                () = sleep_until(next) => {}
+                () = sleep(BEAT) => {
+                    absence.look();
+                    continue;
                 }
             }
-            () = news.notified() => {}
-            () = sleep_until(next) => {}
+            break;
         }
     }
 }

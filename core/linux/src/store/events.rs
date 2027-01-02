@@ -464,15 +464,53 @@ pub(super) fn add(
     Ok(())
 }
 
+/// The number of the newest event that is there, or of the newest there was.
 pub(super) fn last(db: &Connection) -> Result<u64, StoreError> {
-    let last: Option<i64> = db
+    let newest: Option<i64> = db.query_row("SELECT max(id) FROM event", [], |row| row.get(0))?;
+    match newest {
+        Some(newest) => Ok(newest.cast_unsigned()),
+        None => Ok(given(db)?.cast_unsigned()),
+    }
+}
+
+/// The highest number that was given.
+fn given(db: &Connection) -> Result<i64, StoreError> {
+    let given: Option<i64> = db
         .query_row(
             "SELECT seq FROM sqlite_sequence WHERE name = 'event'",
             [],
             |row| row.get(0),
         )
         .optional()?;
-    Ok(last.unwrap_or(0).cast_unsigned())
+    Ok(given.unwrap_or(0))
+}
+
+/// Gives the next number to no event: a reader that comes to it is told that it does not have all. It returns the
+/// number, for [`give_back`].
+pub(super) fn leave_gap(tx: &Connection) -> Result<i64, StoreError> {
+    tx.execute(
+        "UPDATE sqlite_sequence SET seq = seq + 1 WHERE name = 'event'",
+        [],
+    )?;
+    given(tx)
+}
+
+/// Sees to it that the last number that was given is left to no event: `gap` where that is still the last one,
+/// else a new one. So an event that gets in while others wait does not hide that those may be lost after it.
+pub(super) fn leave_last(tx: &Connection, gap: Option<i64>) -> Result<i64, StoreError> {
+    match gap {
+        Some(gap) if gap == given(tx)? => Ok(gap),
+        _ => leave_gap(tx),
+    }
+}
+
+/// Takes a gap back, where no event came after it.
+pub(super) fn give_back(tx: &Connection, gap: i64) -> Result<(), StoreError> {
+    tx.execute(
+        "UPDATE sqlite_sequence SET seq = seq - 1 WHERE name = 'event' AND seq = ?1",
+        [gap],
+    )?;
+    Ok(())
 }
 
 pub(super) fn after(db: &Connection, after: u64, most: u32) -> Result<Found, StoreError> {
@@ -489,11 +527,22 @@ pub(super) fn after(db: &Connection, after: u64, most: u32) -> Result<Found, Sto
         db.prepare_cached("SELECT id, data FROM event WHERE id > ?1 ORDER BY id LIMIT ?2")?;
     let mut rows = events.query((after.cast_signed(), most))?;
     let mut found = Vec::new();
+    // 0: the reader has none, and begins at the oldest.
+    let mut before = after;
     while let Some(row) = rows.next()? {
+        let id = row.get::<_, i64>(0)?.cast_unsigned();
+        // A number that no event has: what the reader has before it is not followed by what comes next.
+        if before != 0 && id != before + 1 {
+            if found.is_empty() {
+                return Ok(Found::Expired { after: id - 1 });
+            }
+            break;
+        }
+        before = id;
         let data: Vec<u8> = row.get(1)?;
         let mut event = Event::decode(data.as_slice())
             .map_err(|error| StoreError::Broken(error.to_string()))?;
-        event.id = row.get::<_, i64>(0)?.cast_unsigned();
+        event.id = id;
         found.push(event);
     }
     Ok(Found::Kept(found))

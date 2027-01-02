@@ -19,8 +19,9 @@ use adam_contract::body::v1beta1::{
 };
 use adam_contract::core::v1beta1::{Box as Contents, Folder, Program};
 use adam_contract::launcher::v1beta2::{
-    LauncherToCore, Listing, PluginEnded, PluginNotStarted, PluginStarted, Reach, RunningPlugin,
-    StartPlugin, UnitChecked, core_to_launcher::Request, launcher_to_core::Message as Told,
+    EndPlugin, LauncherToCore, Listing, PluginEnded, PluginNotStarted, PluginStarted, Reach,
+    RunningPlugin, StartPlugin, UnitChecked, core_to_launcher::Request,
+    launcher_to_core::Message as Told,
 };
 use adam_core_linux::body::{self, serve};
 use adam_core_linux::launcher::Launcher;
@@ -62,18 +63,18 @@ fn try_answer(core: &mut UnixStream, id: u64, told: Told) -> std::io::Result<()>
 }
 
 /// Ends what it is told to end, and says so.
-fn end(core: &mut UnixStream) -> String {
+fn end(core: &mut UnixStream) -> EndPlugin {
     let (id, Request::EndPlugin(asked), _) = next(core) else {
         panic!("not told to end");
     };
     let ended = PluginEnded {
-        plugin: asked.plugin,
+        plugin: asked.plugin.clone(),
         instance: asked.instance.clone(),
         end: None,
     };
     // A core that stops does not wait for the answer, and may be gone.
     let _ = try_answer(core, id, Told::PluginEnded(ended));
-    asked.instance
+    asked
 }
 
 fn started(core: &mut UnixStream) -> (StartPlugin, Vec<UnixStream>) {
@@ -138,7 +139,7 @@ fn parts_are_started_over_the_launcher_and_ended_with_it() {
             plugins: vec![left],
         };
         answer(&mut core, id, Told::Listing(listing));
-        assert_eq!(end(&mut core), "before");
+        assert_eq!(end(&mut core).instance, "before");
 
         let (first, files) = started(&mut core);
         assert_eq!(
@@ -188,7 +189,7 @@ fn parts_are_started_over_the_launcher_and_ended_with_it() {
     // Another thing to tell it: the part that runs is ended before it is started again.
     spec.internet_limited = true;
     remote.configure(spec.encode_to_vec(), 0, Vec::new(), keep);
-    assert_eq!(end(&mut core), first);
+    assert_eq!(end(&mut core).instance, first);
     let (second, files) = started(&mut core);
     assert_ne!(second.instance, first);
     assert!(second.start.unwrap().internet_limited);
@@ -269,7 +270,7 @@ fn the_program_ends_its_parts(stop: impl FnOnce(&Child, PipeWriter, &str)) -> St
     speaks(&files);
 
     stop(&program, writing, &address);
-    assert_eq!(end(&mut core), first.instance);
+    assert_eq!(end(&mut core).instance, first.instance);
     // Soon: a part that says no more is ended after a while too, and the program goes on then.
     let since = Instant::now();
     let status = loop {
@@ -703,9 +704,109 @@ fn a_part_that_is_lost_is_ended_and_started_again() {
         begins(&mut arm);
         // Its ways close while its process goes on.
         drop((arm, urgent));
-        end(&mut core);
+        assert_eq!(end(&mut core).grace_ms, 10_000);
         starts(&mut core);
     });
+}
+
+#[test]
+fn a_part_that_falls_silent_is_ended_at_once_with_a_second_to_end() {
+    let folder = tempfile::tempdir().unwrap();
+    with_launcher(folder.path(), vec![plugin("arm", "")], |mut core| {
+        let (mut arm, _urgent) = starts(&mut core);
+        begins(&mut arm);
+        let silent = Instant::now();
+        assert_eq!(end(&mut core).grace_ms, 1_000);
+        // With the second of grace this is within the 10 s that a part that hangs has.
+        assert!(
+            silent.elapsed() < Duration::from_secs(8),
+            "{:?}",
+            silent.elapsed()
+        );
+        starts(&mut core);
+    });
+}
+
+/// Says that it is alive, until what this returns is dropped.
+fn goes_on(part: &UnixStream) -> std::sync::mpsc::Sender<()> {
+    let mut part = part.try_clone().unwrap();
+    let (stop, stopped) = std::sync::mpsc::channel::<()>();
+    thread::spawn(move || {
+        while stopped.recv_timeout(Duration::from_millis(500))
+            == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        {
+            say(&mut part, W::Alive(Alive::default()));
+        }
+    });
+    stop
+}
+
+#[test]
+fn a_core_that_was_stopped_for_a_while_ends_no_part_that_went_on() {
+    let folder = tempfile::tempdir().unwrap();
+    let socket = folder.path().join("launcher.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_adam-core-linux"));
+    command.arg(folder.path()).stderr(Stdio::null());
+    let mut program = command.spawn().unwrap();
+
+    let (mut core, _) = listener.accept().unwrap();
+    core.set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let (id, Request::List(_), _) = next(&mut core) else {
+        panic!("not asked what runs");
+    };
+    answer(&mut core, id, Told::Listing(Listing::default()));
+    let spec = Spec {
+        name: "demo".to_owned(),
+        plugins: vec![plugin("arm", ""), plugin("eye", "")],
+        ..Spec::default()
+    };
+    let address = format!("unix:{}", folder.path().join("body.sock").display());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let mut client = loop {
+            if let Ok(client) = BodyServiceClient::connect(address.clone()).await {
+                break client;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        let configure = ConfigureRequest {
+            spec: spec.encode_to_vec().into(),
+            replaces: 0,
+        };
+        client.configure(configure).await.unwrap();
+    });
+    let mut parts = [starts(&mut core), starts(&mut core)];
+    let [arm, eye] = &mut parts;
+    let alive = [arm, eye].map(|(sure, _)| {
+        begins(sure);
+        goes_on(sure)
+    });
+
+    let id = Pid::from_child(&program);
+    kill_process(id, Signal::STOP).unwrap();
+    // Longer than a part may be silent.
+    thread::sleep(Duration::from_secs(8));
+    kill_process(id, Signal::CONT).unwrap();
+    thread::sleep(Duration::from_secs(2));
+
+    // The first end that the core asks for is that of the part that falls silent now.
+    let [arm_goes_on, eye_goes_on] = alive;
+    drop(arm_goes_on);
+    let silent = Instant::now();
+    let ended = end(&mut core);
+    program.kill().unwrap();
+    program.wait().unwrap();
+    assert_eq!(ended.plugin, "arm");
+    assert!(
+        silent.elapsed() > Duration::from_secs(2),
+        "it was asked for before"
+    );
+    drop(eye_goes_on);
 }
 
 #[test]
@@ -802,7 +903,7 @@ fn what_the_launcher_ended_by_itself_is_started_again_at_once() {
         let since = Instant::now();
         says_ended(&mut core, &first);
         // The core drops the one that is gone, which tells the launcher to end it.
-        assert_eq!(end(&mut core), first.instance);
+        assert_eq!(end(&mut core).instance, first.instance);
         let (second, _files) = started(&mut core);
         assert!(since.elapsed() < Duration::from_secs(3));
         assert_ne!(second.instance, first.instance);
@@ -819,7 +920,7 @@ fn what_the_launcher_ended_by_itself_is_started_again_at_once() {
             reason: "no".to_owned(),
         };
         answer(&mut core, 0, Told::PluginNotStarted(not));
-        assert_eq!(end(&mut core), second.instance);
+        assert_eq!(end(&mut core).instance, second.instance);
         started(&mut core);
         assert!(since.elapsed() >= Duration::from_secs(1));
     });
@@ -960,7 +1061,7 @@ fn a_brain_that_is_forgotten_often_is_started_again_at_once_each_time() {
 
         says_ended(&mut core, &brain);
         let since = Instant::now();
-        assert_eq!(end(&mut core), brain.instance);
+        assert_eq!(end(&mut core).instance, brain.instance);
         (brain, files) = started(&mut core);
         // Counted as a fault, the third would wait 2 s.
         let waited = since.elapsed();

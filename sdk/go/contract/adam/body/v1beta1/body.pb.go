@@ -328,7 +328,7 @@ func (x *ConfigureResponse) GetRevision() uint64 {
 // Says something.
 type SayRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The caller's name for it, for good. At most 128 bytes.
+	// The caller's name for it, for good. 1 to 128 bytes.
 	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
 	// Name of the brain. May be empty when the body has one.
 	Brain string `protobuf:"bytes,2,opt,name=brain,proto3" json:"brain,omitempty"`
@@ -964,8 +964,8 @@ type ReadEventsResponse_Event struct {
 }
 
 type ReadEventsResponse_Expired struct {
-	// The events after the cursor are no longer kept, or the cursor is higher than any event. The
-	// caller takes `status` as it is, and the stream goes on after `after`.
+	// Events after the cursor are no longer kept or were lost, or the cursor is higher than any event.
+	// The caller takes `status` as it is, and the stream goes on after `after`.
 	Expired *Expired `protobuf:"bytes,2,opt,name=expired,proto3,oneof"`
 }
 

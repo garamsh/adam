@@ -783,6 +783,12 @@ impl Body {
         }
     }
 
+    /// Sends `signal` to the core.
+    pub fn signal_core(&self, signal: rustix::process::Signal) {
+        let pid = rustix::process::Pid::from_child(&self.core.0);
+        rustix::process::kill_process(pid, signal).unwrap();
+    }
+
     /// Cuts the connection between the core and the part that runs as `part`, and gives the words
     /// that were on their way to the part, which are lost with it.
     pub fn cut_link(&self, part: i32) -> Vec<adam_link::Word> {
@@ -928,6 +934,16 @@ impl Body {
 
     pub async fn say(&mut self, key: &str, said: &str) {
         self.try_say(key, said).await.unwrap();
+    }
+
+    /// How often the part of this name has begun with the core, and whether it is attached now.
+    pub async fn attached(&mut self, part: &str) -> (u32, bool) {
+        let status = self
+            .ask(|mut client| async move { client.get_status(GetStatusRequest::default()).await })
+            .await;
+        let plugins = status.unwrap().into_inner().status.unwrap().plugins;
+        let found = plugins.into_iter().find(|one| one.plugin == part);
+        found.map_or((0, false), |one| (one.starts, one.running))
     }
 
     /// Says it, and gives what the body answered when it did not take it.

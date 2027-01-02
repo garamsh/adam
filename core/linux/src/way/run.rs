@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::path::Path;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -25,6 +25,10 @@ use crate::store::{Asked, Forgetting, Found, Keep, Room, Store, StoreError};
 
 /// How often the deciding part is told the time.
 const TICK: Duration = Duration::from_millis(20);
+/// How often it is tried to take again the room that a full disk had the core give up.
+const RECLAIM_EVERY: Duration = Duration::from_secs(1);
+/// A tick that comes this late follows a time in which the core did not run.
+const STALL: Duration = Duration::from_secs(1);
 /// The largest word and event that the core takes.
 const MOST_WORD: u32 = 1 << 20;
 const MOST_EVENT: u32 = 8 << 20;
@@ -119,6 +123,8 @@ pub struct Remote {
     last_event: watch::Receiver<u64>,
     /// When the launcher was last heard. None: there is none, or it is gone.
     launcher: Arc<Mutex<Option<Instant>>>,
+    /// Room that is set aside is given up.
+    disk_full: Arc<AtomicBool>,
     /// How each part has run, by its name.
     parts: Arc<Mutex<BTreeMap<String, Ran>>>,
 }
@@ -144,6 +150,12 @@ impl Remote {
     pub fn launcher_heard(&self, is_there: bool) {
         let mut heard = self.launcher.lock().unwrap_or_else(PoisonError::into_inner);
         *heard = is_there.then(Instant::now);
+    }
+
+    /// Whether nothing new is taken for want of room.
+    #[must_use]
+    pub fn disk_full(&self) -> bool {
+        self.disk_full.load(Ordering::Relaxed)
     }
 
     /// Whether the launcher answers.
@@ -341,6 +353,8 @@ pub struct Run {
     happened: Vec<Event>,
     /// The session of each way as [`Run::run`] has last told it.
     sessions: BTreeMap<LinkId, u32>,
+    /// The session of each way that the log has said.
+    attached: BTreeMap<LinkId, u32>,
     /// The ways that were closed and are not told yet.
     closed: Vec<LinkId>,
     /// The names of the parts by their ways, for the log.
@@ -411,6 +425,7 @@ impl Run {
             configured: is_configured,
             last_event: is_last_event,
             launcher: Arc::default(),
+            disk_full: Arc::new(AtomicBool::new(store.is_full())),
             parts: Arc::default(),
         };
         Ok(Self {
@@ -427,6 +442,7 @@ impl Run {
             last_event,
             happened: Vec::new(),
             sessions: BTreeMap::new(),
+            attached: BTreeMap::new(),
             closed: Vec::new(),
             names: BTreeMap::new(),
             broken: None,
@@ -454,6 +470,8 @@ impl Run {
     /// When the store breaks. The body stops then.
     pub fn run(mut self, mut seen: impl FnMut(Seen)) -> Result<(), StoreError> {
         let mut tick_at = Instant::now();
+        let mut told_us = now(self.started).us;
+        let mut reclaim_at = Instant::now();
         loop {
             if let Some(broken) = self.broken.take() {
                 return Err(broken);
@@ -462,8 +480,21 @@ impl Run {
             self.answer_forgetting()?;
             if !self.ended && Instant::now() >= tick_at {
                 self.hear_what_waits();
-                self.core.tick(now(self.started));
+                // One time for both: a stop after it is read is seen at the next tick.
+                let time = now(self.started);
+                let since_told = Duration::from_micros(time.us.saturating_sub(told_us));
+                if since_told >= TICK + STALL {
+                    self.core.did_not_run(micros(since_told - TICK), time);
+                }
+                self.core.tick(time);
+                told_us = time.us;
                 self.gather();
+                if self.store.is_full() && Instant::now() >= reclaim_at {
+                    self.store.reclaim()?;
+                    reclaim_at = Instant::now() + RECLAIM_EVERY;
+                }
+                let is_full = self.store.is_full();
+                self.remote.disk_full.store(is_full, Ordering::Relaxed);
                 tick_at = Instant::now() + TICK;
             }
             // What a forgotten conversation left goes a part at a time, and what came meanwhile is heard between.
@@ -538,16 +569,7 @@ impl Run {
                 if self.out.contains_key(&link)
                     && let Some(word) = said.read()
                 {
-                    let before = self.core.session(link);
                     self.core.heard(link, word, now(self.started));
-                    // Said here: a spec that drops the part can be heard before the ways are told of.
-                    let session = self.core.session(link);
-                    if session != 0
-                        && session != before
-                        && let Some(name) = self.names.get(&link)
-                    {
-                        log(&format!("{name} is attached"));
-                    }
                 }
             }
             Input::Closed { link } => self.close(link),
@@ -839,6 +861,7 @@ impl Run {
     fn tell_ways(&mut self, seen: &mut impl FnMut(Seen)) {
         for link in std::mem::take(&mut self.closed) {
             self.sessions.remove(&link);
+            self.attached.remove(&link);
             seen(Seen::Closed { link });
         }
         for &link in self.out.keys() {
@@ -854,9 +877,25 @@ impl Run {
         }
     }
 
+    /// Says in the log which parts have a session that they did not have: one can begin with what a part says, and,
+    /// for a part that remembers, only when its memory is on the disk. Said as the deciding part is asked what it
+    /// says, since a spec that drops the part can be heard before the ways are told of.
+    fn say_attached(&mut self) {
+        for &link in self.out.keys() {
+            let session = self.core.session(link);
+            if session != 0
+                && self.attached.insert(link, session) != Some(session)
+                && let Some(name) = self.names.get(&link)
+            {
+                log(&format!("{name} is attached"));
+            }
+        }
+    }
+
     /// Takes what the deciding part says. Words go at once, in its order, so that no `Alive` and no stop waits
     /// for the disk: it says a word that needs a record only after [`Core::written`]. All else waits for its turn.
     fn gather(&mut self) {
+        self.say_attached();
         loop {
             let said = self.core.take();
             if said.is_empty() {
@@ -903,6 +942,7 @@ impl Run {
                     let mut bytes: usize = self.happened.iter().map(size).sum();
                     while self.happened.len() > MOST_HAPPENED || bytes > MOST_HAPPENED_BYTES {
                         bytes -= size(&self.happened.remove(0));
+                        self.store.lose();
                     }
                 }
                 Out::MayRegister {
@@ -1023,6 +1063,10 @@ fn now(started: Instant) -> Now {
             i64::try_from(since.as_nanos()).unwrap_or(i64::MAX)
         }),
     }
+}
+
+fn micros(time: Duration) -> u64 {
+    u64::try_from(time.as_micros()).unwrap_or(u64::MAX)
 }
 
 /// The kernel's random bytes. Without them no memory can be named, and the core does not go on.
