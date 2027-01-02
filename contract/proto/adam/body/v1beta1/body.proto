@@ -22,18 +22,6 @@ syntax = "proto3";
 // Limits. The core holds 256 connections and, of those, 64 event streams. One connection more closes
 // the oldest that no call is on. At most 64 calls wait for the core; Halt is none of them.
 //
-// Reasons. Where a caller has to tell two refusals apart, the status carries a google.rpc.ErrorInfo of the domain
-// `adam.garam.sh`, whose `reason` is one of these: CONVERSATIONS_FULL, the brain keeps as many conversations as the
-// spec allows, and one has to be forgotten first; INPUTS_FULL, too much waits to be taken in; DISK_FULL; TOO_BUSY, too
-// many calls wait for the core; NO_CONVERSATIONS, the brain keeps only the one without a name. Only the first three
-// stay until something changes. A caller that does not know a reason goes by the code.
-//
-// Conversations. A brain keeps several, each with a state, inputs and actions of its own, when GetInfo.features has
-// `conversations`. Nothing of one reaches another. A conversation has a name that the host chooses: 1 to 128 visible
-// ASCII characters without a space. The first Say to a name begins it, and only Forget ends it. The empty name is
-// that of the one conversation that every brain has. Where the feature is missing, a call that names a conversation
-// is refused with NO_CONVERSATIONS. Nothing of this is built yet, and every such call is refused.
-//
 // After a lost answer a caller sends the same call again: every call can be repeated without harm.
 package adam.body.v1beta1;
 
@@ -66,16 +54,15 @@ service BodyService {
   rpc Say(SayRequest) returns (SayResponse);
 
   // Asks a brain to stop its present task. Answered when it is on the disk, as an input of the brain.
-  // Commands that the brain left running on purpose go on, unless the call says otherwise. On a full disk a Cancel that finds one
+  // Commands that the brain left running on purpose go on. On a full disk a Cancel that finds one
   // before it still waiting for the brain is that one, and has its number.
   rpc Cancel(CancelRequest) returns (CancelResponse);
 
-  // Forgets a conversation of a brain: its state, its inputs and its actions, the events that hold
+  // Forgets the conversation of a brain: its state, its inputs and its actions, the events that hold
   // what was said and done, and what connections keep of its actions, such as the output of commands.
-  // What of it still runs is ended. The brain knows nothing of it any more, and may be started again for it, but
-  // not while it keeps others: those go on. Files that
+  // What of it still runs is ended. The brain starts again and knows nothing of before. Files that
   // commands or the brain made in a computer stay, as do the spec, the events of ModelUsed and the
-  // other conversations. Input numbers go on.
+  // conversations of other brains. Input numbers go on.
   //
   // Answered when nothing of it is on the core's disk any more, and every unit that is reached has
   // deleted what it kept, or after 10 s. The answer names the units that have not. They are told when
@@ -83,13 +70,10 @@ service BodyService {
   // does the rest when it starts again.
   //
   // The same key again is the same call, for good: it deletes nothing that came after it. With another
-  // brain or another conversation it is INVALID_ARGUMENT. One that is not there is a success. With RESOURCE_EXHAUSTED the conversation may be out of use already
+  // brain it is INVALID_ARGUMENT. With RESOURCE_EXHAUSTED the conversation may be out of use already
   // and still on the disk; the same call goes on with it. Taken while the body is halted too, and for a
   // brain that the spec has left out. Right: forget.
   rpc Forget(ForgetRequest) returns (ForgetResponse);
-
-  // Whether a brain keeps a conversation. Asking begins none. Right: read.
-  rpc GetConversation(GetConversationRequest) returns (GetConversationResponse);
 
   // Stops the body. The core stops first, then writes it to the disk, then answers. A caller without
   // an answer halts again. The body stays halted, over a restart too, until Resume. Each call is a
@@ -148,8 +132,7 @@ message GetInfoResponse {
   string version = 1;
   // The contracts it serves, such as `adam.body.v1beta1` and `adam.plugin.v1beta1`.
   repeated string contracts = 2;
-  // Names of additions to them. `conversations`: every brain of the body can keep several. It is there when each
-  // has said so to the core, so it can come after a start and go with a new spec.
+  // Names of additions to them. None in the first release.
   repeated string features = 3;
   // The kinds built in.
   repeated adam.core.v1beta1.KindVersion kinds = 4;
@@ -183,8 +166,6 @@ message SayRequest {
   string source = 3;
   // What is said.
   adam.text.v1beta1.Heard heard = 4;
-  // Name of the conversation. Empty: the one without a name. `key` is of it alone.
-  string conversation = 5;
 }
 
 // It is on the disk.
@@ -201,11 +182,6 @@ message CancelRequest {
   string brain = 2;
   // One plain sentence for the brain. May be empty. At most 4 KiB.
   string reason = 3;
-  // As in SayRequest. Others go on. Of one that is not there nothing is written, and the answer has the input 0.
-  string conversation = 4;
-  // Also end all that runs for the conversation, commands that were left running among it. The event Swept says when
-  // that is done and where nobody can make sure of it.
-  bool and_commands = 5;
 }
 
 // It is on the disk.
@@ -220,28 +196,12 @@ message ForgetRequest {
   string key = 1;
   // Name of the brain. May be empty when the spec has one.
   string brain = 2;
-  // As in SayRequest. Empty: only the one without a name.
-  string conversation = 3;
 }
 
 // The conversation is gone, but for what is named here.
 message ForgetResponse {
   // The units that keep something of its actions, or may, and have not deleted it yet.
   repeated string units_left = 1;
-}
-
-// Asks for one conversation.
-message GetConversationRequest {
-  // As in SayRequest.
-  string brain = 1;
-  // As in SayRequest.
-  string conversation = 2;
-}
-
-// Whether it is there.
-message GetConversationResponse {
-  // The body keeps it. Not set: it was forgotten, or never was, or the body lost its disk.
-  bool kept = 1;
 }
 
 // Halts the body.
@@ -339,34 +299,16 @@ message Event {
     Erased erased = 23;
     // A conversation was forgotten.
     Forgotten forgotten = 24;
-    // All that ran for a conversation was ended (CancelRequest.and_commands).
-    Swept swept = 25;
   }
 }
 
 // The place of an event whose content was deleted. Its number, source and time stay.
 message Erased {}
 
-// A conversation of a brain is gone from the core's disk. Said at least once for each.
+// The conversation of a brain is gone from the core's disk. Said at least once for each.
 message Forgotten {
   // The brain.
   string brain = 1;
-  // Its name. Empty: the one without a name.
-  string conversation = 2;
-}
-
-// What ran for a conversation was ended, for a Cancel that asked for it. Said at least once for each, when every
-// unit has answered or after 10 s.
-message Swept {
-  // The brain.
-  string brain = 1;
-  // As in SayRequest.
-  string conversation = 2;
-  // The number of the Cancel among the brain's inputs.
-  uint64 input = 3;
-  // The units on which something may run still: one that is not reached, one that says that something is left, and
-  // one that cannot tell.
-  repeated string units_left = 4;
 }
 
 // An input of a brain.
@@ -375,8 +317,6 @@ message InputTaken {
   string brain = 1;
   // As the brain gets it.
   adam.plugin.v1beta1.Input input = 2;
-  // As in SayRequest.
-  string conversation = 3;
 }
 
 // Something a brain said.
@@ -387,8 +327,6 @@ message Said {
   string repeat_key = 2;
   // The text.
   adam.text.v1beta1.Say say = 3;
-  // As in SayRequest. The core knows it from the key, and not from what the brain says.
-  string conversation = 4;
 }
 
 // An action.
@@ -403,8 +341,6 @@ message ActionSent {
   adam.core.v1beta1.ActionContent content = 4;
   // `content.arguments` was longer than 64 KiB and is left out.
   bool cut = 5;
-  // As in Said. The later events of the action have its key alone.
-  string conversation = 6;
 }
 
 // Output of an action.
@@ -431,7 +367,7 @@ message ActionLearned {
   adam.plugin.v1beta1.LateAnswer answer = 1;
 }
 
-// What a brain is doing in one conversation.
+// What a brain is doing.
 message BrainState {
   // The brain.
   string brain = 1;
@@ -441,8 +377,6 @@ message BrainState {
   string message = 3;
   // With WAITING_FOR_MODEL: why the model's API takes no requests.
   adam.text.v1beta1.Cause cause = 4;
-  // As in SayRequest.
-  string conversation = 5;
 }
 
 // The use of one model call. A body that speaks the Link contract to its parts does not give it yet.
@@ -451,8 +385,6 @@ message ModelUsed {
   string brain = 1;
   // The use. A caller counts each `call` once.
   adam.core.v1beta1.ModelUse use = 2;
-  // As in SayRequest.
-  string conversation = 3;
 }
 
 // Whether a plugin runs.
@@ -524,7 +456,7 @@ message Status {
   string run_id = 2;
   // Whether it is halted.
   HaltState halt = 3;
-  // No task and no input that a brain has not written down, in any conversation, and no open action. A brain that has not
+  // No task, no input that a brain has not written down, and no open action. A brain that has not
   // reported since it started counts as one with a task. The host may end the process and start it
   // again at the next input.
   bool idle = 4;
@@ -532,7 +464,7 @@ message Status {
   bool disk_full = 5;
   // The last event.
   uint64 last_event = 6;
-  // The brains: one for each conversation that is awake or stuck. One with a name that is not here is at rest.
+  // The brains.
   repeated BrainState brains = 7;
   // The plugins.
   repeated PluginState plugins = 8;

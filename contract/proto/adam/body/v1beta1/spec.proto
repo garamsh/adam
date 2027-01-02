@@ -103,23 +103,6 @@ message Plugin {
   // The new core: for a plugin that opens boxes for commands, what those boxes hold. Its launcher
   // then gives it the way to open them.
   adam.core.v1beta1.Box command_box = 16;
-  // For a plugin that remembers: how many conversations it may have. Refused until it is built.
-  ConversationLimits conversations = 17;
-  // It is told the name of the conversation that each action on its devices is of (adam.link.v1alpha1.Act), which
-  // can say something of a person. No other plugin is. Refused until it is built.
-  bool told_conversations = 18;
-}
-
-// How many conversations a brain may have, the one without a name among them.
-message ConversationLimits {
-  // That it keeps. A Say that would begin one more is refused with CONVERSATIONS_FULL. None is forgotten by itself.
-  // 0: 256.
-  uint32 kept = 1;
-  // That it holds in memory at once. What is said to one more waits. 0: 8.
-  uint32 awake = 2;
-  // That work at once. What is said to one more waits, and what is said to one that works goes to it at once, as does
-  // a Cancel. 0: 1. More than 1 is refused.
-  uint32 at_once = 3;
 }
 
 // What a spec says of a brain.

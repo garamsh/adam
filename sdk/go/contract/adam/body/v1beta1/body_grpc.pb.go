@@ -26,18 +26,6 @@
 // Limits. The core holds 256 connections and, of those, 64 event streams. One connection more closes
 // the oldest that no call is on. At most 64 calls wait for the core; Halt is none of them.
 //
-// Reasons. Where a caller has to tell two refusals apart, the status carries a google.rpc.ErrorInfo of the domain
-// `adam.garam.sh`, whose `reason` is one of these: CONVERSATIONS_FULL, the brain keeps as many conversations as the
-// spec allows, and one has to be forgotten first; INPUTS_FULL, too much waits to be taken in; DISK_FULL; TOO_BUSY, too
-// many calls wait for the core; NO_CONVERSATIONS, the brain keeps only the one without a name. Only the first three
-// stay until something changes. A caller that does not know a reason goes by the code.
-//
-// Conversations. A brain keeps several, each with a state, inputs and actions of its own, when GetInfo.features has
-// `conversations`. Nothing of one reaches another. A conversation has a name that the host chooses: 1 to 128 visible
-// ASCII characters without a space. The first Say to a name begins it, and only Forget ends it. The empty name is
-// that of the one conversation that every brain has. Where the feature is missing, a call that names a conversation
-// is refused with NO_CONVERSATIONS. Nothing of this is built yet, and every such call is refused.
-//
 // After a lost answer a caller sends the same call again: every call can be repeated without harm.
 
 package bodyv1beta1
@@ -55,18 +43,17 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	BodyService_GetInfo_FullMethodName         = "/adam.body.v1beta1.BodyService/GetInfo"
-	BodyService_Configure_FullMethodName       = "/adam.body.v1beta1.BodyService/Configure"
-	BodyService_Say_FullMethodName             = "/adam.body.v1beta1.BodyService/Say"
-	BodyService_Cancel_FullMethodName          = "/adam.body.v1beta1.BodyService/Cancel"
-	BodyService_Forget_FullMethodName          = "/adam.body.v1beta1.BodyService/Forget"
-	BodyService_GetConversation_FullMethodName = "/adam.body.v1beta1.BodyService/GetConversation"
-	BodyService_Halt_FullMethodName            = "/adam.body.v1beta1.BodyService/Halt"
-	BodyService_Resume_FullMethodName          = "/adam.body.v1beta1.BodyService/Resume"
-	BodyService_ReadEvents_FullMethodName      = "/adam.body.v1beta1.BodyService/ReadEvents"
-	BodyService_GetStatus_FullMethodName       = "/adam.body.v1beta1.BodyService/GetStatus"
-	BodyService_Attach_FullMethodName          = "/adam.body.v1beta1.BodyService/Attach"
-	BodyService_AttachHalts_FullMethodName     = "/adam.body.v1beta1.BodyService/AttachHalts"
+	BodyService_GetInfo_FullMethodName     = "/adam.body.v1beta1.BodyService/GetInfo"
+	BodyService_Configure_FullMethodName   = "/adam.body.v1beta1.BodyService/Configure"
+	BodyService_Say_FullMethodName         = "/adam.body.v1beta1.BodyService/Say"
+	BodyService_Cancel_FullMethodName      = "/adam.body.v1beta1.BodyService/Cancel"
+	BodyService_Forget_FullMethodName      = "/adam.body.v1beta1.BodyService/Forget"
+	BodyService_Halt_FullMethodName        = "/adam.body.v1beta1.BodyService/Halt"
+	BodyService_Resume_FullMethodName      = "/adam.body.v1beta1.BodyService/Resume"
+	BodyService_ReadEvents_FullMethodName  = "/adam.body.v1beta1.BodyService/ReadEvents"
+	BodyService_GetStatus_FullMethodName   = "/adam.body.v1beta1.BodyService/GetStatus"
+	BodyService_Attach_FullMethodName      = "/adam.body.v1beta1.BodyService/Attach"
+	BodyService_AttachHalts_FullMethodName = "/adam.body.v1beta1.BodyService/AttachHalts"
 )
 
 // BodyServiceClient is the client API for BodyService service.
@@ -91,15 +78,14 @@ type BodyServiceClient interface {
 	// body is halted too; the brain acts on it after Resume. Right: say.
 	Say(ctx context.Context, in *SayRequest, opts ...grpc.CallOption) (*SayResponse, error)
 	// Asks a brain to stop its present task. Answered when it is on the disk, as an input of the brain.
-	// Commands that the brain left running on purpose go on, unless the call says otherwise. On a full disk a Cancel that finds one
+	// Commands that the brain left running on purpose go on. On a full disk a Cancel that finds one
 	// before it still waiting for the brain is that one, and has its number.
 	Cancel(ctx context.Context, in *CancelRequest, opts ...grpc.CallOption) (*CancelResponse, error)
-	// Forgets a conversation of a brain: its state, its inputs and its actions, the events that hold
+	// Forgets the conversation of a brain: its state, its inputs and its actions, the events that hold
 	// what was said and done, and what connections keep of its actions, such as the output of commands.
-	// What of it still runs is ended. The brain knows nothing of it any more, and may be started again for it, but
-	// not while it keeps others: those go on. Files that
+	// What of it still runs is ended. The brain starts again and knows nothing of before. Files that
 	// commands or the brain made in a computer stay, as do the spec, the events of ModelUsed and the
-	// other conversations. Input numbers go on.
+	// conversations of other brains. Input numbers go on.
 	//
 	// Answered when nothing of it is on the core's disk any more, and every unit that is reached has
 	// deleted what it kept, or after 10 s. The answer names the units that have not. They are told when
@@ -107,12 +93,10 @@ type BodyServiceClient interface {
 	// does the rest when it starts again.
 	//
 	// The same key again is the same call, for good: it deletes nothing that came after it. With another
-	// brain or another conversation it is INVALID_ARGUMENT. One that is not there is a success. With RESOURCE_EXHAUSTED the conversation may be out of use already
+	// brain it is INVALID_ARGUMENT. With RESOURCE_EXHAUSTED the conversation may be out of use already
 	// and still on the disk; the same call goes on with it. Taken while the body is halted too, and for a
 	// brain that the spec has left out. Right: forget.
 	Forget(ctx context.Context, in *ForgetRequest, opts ...grpc.CallOption) (*ForgetResponse, error)
-	// Whether a brain keeps a conversation. Asking begins none. Right: read.
-	GetConversation(ctx context.Context, in *GetConversationRequest, opts ...grpc.CallOption) (*GetConversationResponse, error)
 	// Stops the body. The core stops first, then writes it to the disk, then answers. A caller without
 	// an answer halts again. The body stays halted, over a restart too, until Resume. Each call is a
 	// halt with a number of its own, also when the body is halted already. It does not wait for the
@@ -208,16 +192,6 @@ func (c *bodyServiceClient) Forget(ctx context.Context, in *ForgetRequest, opts 
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ForgetResponse)
 	err := c.cc.Invoke(ctx, BodyService_Forget_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *bodyServiceClient) GetConversation(ctx context.Context, in *GetConversationRequest, opts ...grpc.CallOption) (*GetConversationResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(GetConversationResponse)
-	err := c.cc.Invoke(ctx, BodyService_GetConversation_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -321,15 +295,14 @@ type BodyServiceServer interface {
 	// body is halted too; the brain acts on it after Resume. Right: say.
 	Say(context.Context, *SayRequest) (*SayResponse, error)
 	// Asks a brain to stop its present task. Answered when it is on the disk, as an input of the brain.
-	// Commands that the brain left running on purpose go on, unless the call says otherwise. On a full disk a Cancel that finds one
+	// Commands that the brain left running on purpose go on. On a full disk a Cancel that finds one
 	// before it still waiting for the brain is that one, and has its number.
 	Cancel(context.Context, *CancelRequest) (*CancelResponse, error)
-	// Forgets a conversation of a brain: its state, its inputs and its actions, the events that hold
+	// Forgets the conversation of a brain: its state, its inputs and its actions, the events that hold
 	// what was said and done, and what connections keep of its actions, such as the output of commands.
-	// What of it still runs is ended. The brain knows nothing of it any more, and may be started again for it, but
-	// not while it keeps others: those go on. Files that
+	// What of it still runs is ended. The brain starts again and knows nothing of before. Files that
 	// commands or the brain made in a computer stay, as do the spec, the events of ModelUsed and the
-	// other conversations. Input numbers go on.
+	// conversations of other brains. Input numbers go on.
 	//
 	// Answered when nothing of it is on the core's disk any more, and every unit that is reached has
 	// deleted what it kept, or after 10 s. The answer names the units that have not. They are told when
@@ -337,12 +310,10 @@ type BodyServiceServer interface {
 	// does the rest when it starts again.
 	//
 	// The same key again is the same call, for good: it deletes nothing that came after it. With another
-	// brain or another conversation it is INVALID_ARGUMENT. One that is not there is a success. With RESOURCE_EXHAUSTED the conversation may be out of use already
+	// brain it is INVALID_ARGUMENT. With RESOURCE_EXHAUSTED the conversation may be out of use already
 	// and still on the disk; the same call goes on with it. Taken while the body is halted too, and for a
 	// brain that the spec has left out. Right: forget.
 	Forget(context.Context, *ForgetRequest) (*ForgetResponse, error)
-	// Whether a brain keeps a conversation. Asking begins none. Right: read.
-	GetConversation(context.Context, *GetConversationRequest) (*GetConversationResponse, error)
 	// Stops the body. The core stops first, then writes it to the disk, then answers. A caller without
 	// an answer halts again. The body stays halted, over a restart too, until Resume. Each call is a
 	// halt with a number of its own, also when the body is halted already. It does not wait for the
@@ -408,9 +379,6 @@ func (UnimplementedBodyServiceServer) Cancel(context.Context, *CancelRequest) (*
 }
 func (UnimplementedBodyServiceServer) Forget(context.Context, *ForgetRequest) (*ForgetResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Forget not implemented")
-}
-func (UnimplementedBodyServiceServer) GetConversation(context.Context, *GetConversationRequest) (*GetConversationResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method GetConversation not implemented")
 }
 func (UnimplementedBodyServiceServer) Halt(context.Context, *HaltRequest) (*HaltResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Halt not implemented")
@@ -541,24 +509,6 @@ func _BodyService_Forget_Handler(srv interface{}, ctx context.Context, dec func(
 	return interceptor(ctx, in, info, handler)
 }
 
-func _BodyService_GetConversation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(GetConversationRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(BodyServiceServer).GetConversation(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: BodyService_GetConversation_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(BodyServiceServer).GetConversation(ctx, req.(*GetConversationRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _BodyService_Halt_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(HaltRequest)
 	if err := dec(in); err != nil {
@@ -664,10 +614,6 @@ var BodyService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Forget",
 			Handler:    _BodyService_Forget_Handler,
-		},
-		{
-			MethodName: "GetConversation",
-			Handler:    _BodyService_GetConversation_Handler,
 		},
 		{
 			MethodName: "Halt",

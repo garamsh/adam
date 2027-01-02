@@ -123,6 +123,25 @@ pub mod microphone {
     }
 }
 
+/// The kind `model`: a language model that answers a conversation.
+pub mod model {
+    pub use crate::generated::adam::model::v1alpha1::*;
+
+    /// The kind.
+    pub const KIND: crate::Common = crate::Common {
+        name: "adam.garam.sh/model/v1alpha1",
+        minor: 0,
+        digest: crate::digests::MODEL,
+        package: include_bytes!("../packages/model.v1alpha1.binpb"),
+    };
+
+    /// Numbers of the action types (`Act.type`).
+    pub mod action {
+        /// The action `answer`.
+        pub const ANSWER: u32 = 1;
+    }
+}
+
 /// The kind `monitor`: what a brain sees of a computer, a phone or a browser.
 pub mod monitor {
     pub use crate::generated::adam::monitor::v1alpha2::*;
@@ -239,11 +258,12 @@ pub mod tools {
 }
 
 /// Each common kind.
-pub const ALL: [Common; 9] = [
+pub const ALL: [Common; 10] = [
     command::KIND,
     files::KIND,
     keyboard::KIND,
     microphone::KIND,
+    model::KIND,
     monitor::KIND,
     pointer::KIND,
     speaker::KIND,
