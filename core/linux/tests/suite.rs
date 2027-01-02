@@ -51,16 +51,16 @@ fn main() -> ExitCode {
     code
 }
 
-/// The part as the suite means it: lost after two seconds, and away as long.
-fn part(name: &str, may_halt: bool) -> Part {
+/// The part as the suite means it: lost after two seconds, and away as long. The mind alone remembers and may halt.
+fn part(name: &str, mind: bool) -> Part {
     Part {
         name: name.into(),
         joined: Joined::All,
         lost_after_ms: 2_000,
         away_after_ms: 2_000,
         shares_memory: false,
-        remembers: false,
-        may_halt,
+        remembers: mind,
+        may_halt: mind,
         asks_to_register: false,
         reach: adam_link::Reach::Unspecified,
         unguarded: Vec::new(),
@@ -72,11 +72,13 @@ fn core(folder: &Path) -> io::Result<()> {
     let [room, room_urgent, mind, mind_urgent] = inherited::streams()?;
     let run = Run::open(folder, |_| Ok(Vec::new())).map_err(io::Error::other)?;
     let remote = run.remote();
-    for (name, may_halt, given) in [
+    // What a spec does: these are the parts of the body, also before one of them registers.
+    remote.call(false, |core| core.keep_parts(&["room", "mind"].into()));
+    for (name, is_mind, given) in [
         ("room", false, [room, room_urgent]),
         ("mind", true, [mind, mind_urgent]),
     ] {
-        let (_, made) = remote.sockets(part(name, may_halt))?;
+        let (_, made) = remote.sockets(part(name, is_mind))?;
         for (suite, core) in given.into_iter().zip([made.sure, made.urgent]) {
             copy(suite.try_clone()?, core.try_clone()?);
             copy(core, suite);
