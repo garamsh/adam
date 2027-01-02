@@ -1,5 +1,7 @@
 //! What the brain does with the skills of a source that the spec trusts.
 
+#![allow(clippy::unwrap_used, reason = "a test fails by a panic")]
+
 mod driver;
 
 use adam_brain_llm::mind::{Dev, Event, News, Skilled};
