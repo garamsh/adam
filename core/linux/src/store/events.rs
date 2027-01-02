@@ -112,8 +112,11 @@ pub(super) fn record(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreE
         Record::Input(input) => input_taken(tx, input),
         // Written alone where the disk had no room for the events beside it: what was said does not wait for them.
         Record::Ended(over) => {
-            let done = matches!(&over.what, report::What::Ended(ended) if ended.outcome() == adam_link::Outcome::Done);
-            spoken(tx, over.id, done)
+            let outcome = match &over.what {
+                report::What::Ended(ended) => Some(ended.outcome()),
+                _ => None,
+            };
+            spoken(tx, over.id, outcome)
         }
         // The events of actions need more than these records say: [`happened`] writes them.
         _ => Ok(()),
@@ -215,12 +218,12 @@ pub(super) fn happened(tx: &Transaction<'_>, all: &[Happened]) -> Result<(), Sto
             }
             Happened::Ended { by, id, ended } => {
                 // Before its end, as a host has always seen it.
-                spoken(tx, *id, ended.outcome() == adam_link::Outcome::Done)?;
+                spoken(tx, *id, Some(ended.outcome()))?;
                 let (end, cut) = end(ended, now_ns());
                 action_ended(tx, by, *id, end, cut)?;
             }
             Happened::NotStarted { by, id, why } => {
-                spoken(tx, *id, false)?;
+                spoken(tx, *id, None)?;
                 let reason = reason(why.why());
                 let end = End {
                     outcome: match why.why() {
@@ -244,8 +247,20 @@ pub(super) fn happened(tx: &Transaction<'_>, all: &[Happened]) -> Result<(), Sto
     Ok(())
 }
 
+/// Whether `event` sends what the action `id` says to the owner.
+pub(super) fn says(tx: &Connection, event: &Happened, id: ActionId) -> Result<bool, StoreError> {
+    let Happened::Sent {
+        unit, r#type, act, ..
+    } = event
+    else {
+        return Ok(false);
+    };
+    let is_it = act.key.is_some_and(|key| ActionId::from(key) == id);
+    Ok(is_it && r#type == "say" && unit.split('/').next() == speaker(tx)?.as_deref())
+}
+
 /// The part whose devices take what is said to the owner.
-fn speaker(tx: &Transaction<'_>) -> Result<Option<String>, StoreError> {
+fn speaker(tx: &Connection) -> Result<Option<String>, StoreError> {
     let spec: Option<Vec<u8>> = tx
         .query_row("SELECT bytes FROM spec", [], |row| row.get(0))
         .optional()?;
@@ -253,9 +268,17 @@ fn speaker(tx: &Transaction<'_>) -> Result<Option<String>, StoreError> {
     Ok(host.map(|host| host.from).filter(|from| !from.is_empty()))
 }
 
-/// An action that says something to the owner is over. What was said as a whole is there, once: the write that
-/// says so takes it out of what is still being said.
-fn spoken(tx: &Transaction<'_>, id: ActionId, done: bool) -> Result<(), StoreError> {
+/// An action that says something to the owner has an end, or `None` where it never started. What was said as a
+/// whole is there, once: the write that says so takes it out of what is still being said. Where nobody can tell what
+/// became of it, it is still being said: a later answer can say that it is done.
+fn spoken(
+    tx: &Transaction<'_>,
+    id: ActionId,
+    outcome: Option<adam_link::Outcome>,
+) -> Result<(), StoreError> {
+    if outcome == Some(adam_link::Outcome::Unspecified) {
+        return Ok(());
+    }
     let found: Option<(String, Vec<u8>)> = tx
         .query_row(
             "DELETE FROM speech WHERE origin = ?1 AND number = ?2 RETURNING brain, say",
@@ -270,7 +293,7 @@ fn spoken(tx: &Transaction<'_>, id: ActionId, done: bool) -> Result<(), StoreErr
     let Ok(say) = Say::decode(say.as_slice()) else {
         return Ok(());
     };
-    if !done {
+    if outcome != Some(adam_link::Outcome::Done) {
         return Ok(());
     }
     let said = Said {

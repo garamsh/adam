@@ -206,10 +206,19 @@ async fn said(client: &mut BodyServiceClient<Channel>) -> Said {
     }
 }
 
-#[tokio::test]
-async fn what_the_host_says_is_answered_to_it() {
-    let folder = tempfile::tempdir().unwrap();
-    let (core, mut client) = Core::start(folder.path()).await;
+/// A conversation up to where the part of the host has the brain's `say` and has not answered it.
+struct Saying {
+    core: Core,
+    client: BodyServiceClient<Channel>,
+    host: UnixStream,
+    brain: UnixStream,
+    act: Act,
+    // Held open, so that no way is closed.
+    _urgent: [UnixStream; 2],
+}
+
+async fn saying(folder: &Path) -> Saying {
+    let (core, mut client) = Core::start(folder).await;
     let plugin = |name: &str, remembers| Plugin {
         name: name.to_owned(),
         remembers,
@@ -230,9 +239,9 @@ async fn what_the_host_says_is_answered_to_it() {
     };
     client.configure(configure).await.unwrap();
 
-    let (mut host, _host_urgent) = core.part("desk", false);
+    let (mut host, host_urgent) = core.part("desk", false);
     host_registers(&mut host);
-    let (mut brain, _brain_urgent) = core.part("mind", true);
+    let (mut brain, brain_urgent) = core.part("mind", true);
     let (origin, device) = brain_is_ready(&mut brain);
 
     let heard = Heard {
@@ -265,6 +274,17 @@ async fn what_the_host_says_is_answered_to_it() {
         W::Act(act) => Some(act),
         _ => None,
     });
+    Saying {
+        core,
+        client,
+        host,
+        brain,
+        act,
+        _urgent: [host_urgent, brain_urgent],
+    }
+}
+
+fn is_done(to: &mut UnixStream, act: &Act) {
     let done = Ended {
         outcome: Outcome::Done.into(),
         ..Ended::default()
@@ -274,8 +294,21 @@ async fn what_the_host_says_is_answered_to_it() {
         retry: act.retry,
         what: Some(report::What::Ended(done)),
     };
-    say(&mut host, W::Report(report));
+    say(to, W::Report(report));
+}
 
+#[tokio::test]
+async fn what_the_host_says_is_answered_to_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let Saying {
+        core,
+        mut client,
+        mut host,
+        brain: _brain,
+        act,
+        _urgent,
+    } = saying(folder.path()).await;
+    is_done(&mut host, &act);
     let told = said(&mut client).await;
     assert_eq!(told.brain, "mind");
     assert_eq!(told.say.unwrap().text, "hello");
@@ -284,5 +317,41 @@ async fn what_the_host_says_is_answered_to_it() {
     // It is there after another start, under the same key.
     let (core, mut client) = Core::start(folder.path()).await;
     assert_eq!(said(&mut client).await.repeat_key, told.repeat_key);
+    core.end().await;
+}
+
+#[tokio::test]
+async fn a_say_that_nobody_can_tell_of_is_told_when_it_turns_out_done() {
+    let folder = tempfile::tempdir().unwrap();
+    let Saying {
+        core,
+        mut client,
+        mut host,
+        mut brain,
+        act,
+        _urgent,
+    } = saying(folder.path()).await;
+
+    // A part that answers twice that it knows nothing of it leaves nobody who can tell.
+    for _ in 0..2 {
+        let nothing = Report {
+            key: act.key,
+            retry: act.retry,
+            what: None,
+        };
+        say(&mut host, W::Report(nothing));
+        thread::sleep(Duration::from_millis(500));
+    }
+    hear(&mut brain, |word| match word {
+        W::Report(report) => matches!(
+            &report.what,
+            Some(report::What::Ended(ended)) if ended.outcome() == Outcome::Unspecified
+        )
+        .then_some(()),
+        _ => None,
+    });
+    is_done(&mut host, &act);
+
+    assert_eq!(said(&mut client).await.say.unwrap().text, "hello");
     core.end().await;
 }

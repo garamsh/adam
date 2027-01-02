@@ -10,9 +10,11 @@ use std::io::Write as _;
 use std::path::Path;
 use std::process::Command;
 
+use adam_contract::body::v1beta1::{Host, Spec};
+use adam_contract::text::v1beta1::Say;
 use adam_core_decide::{ActionId, Event, Opened, Record};
-use adam_core_linux::store::{Room, Store, StoreError};
-use adam_link::Act;
+use adam_core_linux::store::{Keep, Room, Store, StoreError};
+use adam_link::{Act, Message as _};
 
 const FOLDER: &str = "ADAM_CORE_LINUX_TEST_FULL_DISK";
 const MOST_ACTIONS: u64 = 4_000;
@@ -175,6 +177,65 @@ fn on_a_filesystem_of(size: &str, test: &str) {
         .status()
         .unwrap();
     assert!(status.success(), "{status}");
+}
+
+#[test]
+#[ignore = "run by a_text_that_is_said_is_not_left_out_of_the_disk"]
+fn no_room_for_what_is_said() {
+    let folder = std::env::var_os(FOLDER).expect("started by the test");
+    let folder = Path::new(&folder);
+    let body = folder.join("body");
+    let (mut store, _) = Store::open(&body, room()).unwrap();
+    let from_desk = Spec {
+        host: Some(Host {
+            from: "desk".into(),
+            ..Host::default()
+        }),
+        ..Spec::default()
+    };
+    store
+        .set_spec(1, &from_desk.encode_to_vec(), Keep::default())
+        .unwrap();
+    let Record::Opened(mut says) = opened(1) else {
+        panic!("not opened");
+    };
+    says.unit = "desk".into();
+    let says = Record::Opened(says);
+    let text = Say {
+        text: "x".repeat(900_000),
+        ..Say::default()
+    };
+    let sent = Event::Sent {
+        by: "mind".into(),
+        unit: "desk".into(),
+        device: "voice".into(),
+        r#type: "say".into(),
+        act: Act {
+            key: Some(id(1).into()),
+            arguments: text.encode_to_vec(),
+            ..Act::default()
+        },
+    };
+    // Room for a record of its own, and not for the text.
+    std::fs::write(folder.join("slack"), vec![1; 300_000]).unwrap();
+    fill(&folder.join("filler"));
+    std::fs::remove_file(folder.join("slack")).unwrap();
+
+    assert!(is_full(
+        store
+            .write_with(&says, std::slice::from_ref(&sent))
+            .map(|_| ())
+    ));
+    drop(store);
+    std::fs::remove_file(folder.join("filler")).unwrap();
+    let (mut store, read) = Store::open(&body, room()).unwrap();
+    assert!(!read.contains(&says), "the action went without its text");
+    assert!(store.write_with(&says, &[sent]).unwrap());
+}
+
+#[test]
+fn a_text_that_is_said_is_not_left_out_of_the_disk() {
+    on_a_filesystem_of("32m", "no_room_for_what_is_said");
 }
 
 #[test]

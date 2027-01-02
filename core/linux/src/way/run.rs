@@ -572,7 +572,12 @@ impl Run {
                     self.happened.push(event);
                     let mut bytes: usize = self.happened.iter().map(size).sum();
                     while self.happened.len() > MOST_HAPPENED || bytes > MOST_HAPPENED_BYTES {
-                        bytes -= size(&self.happened.remove(0));
+                        // A text that is said is not dropped: its action goes out only with it on the disk.
+                        let says = |event: &Event| matches!(event, Event::Sent { r#type, .. } if r#type == "say");
+                        let Some(at) = self.happened.iter().position(|event| !says(event)) else {
+                            break;
+                        };
+                        bytes -= size(&self.happened.remove(at));
                     }
                 }
                 Out::MayRegister {

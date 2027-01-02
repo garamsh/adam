@@ -267,6 +267,12 @@ impl Store {
                 )));
             }
         }
+        // What was said in an action that is not open any more will not be heard to its end.
+        tx.execute(
+            "DELETE FROM speech WHERE NOT EXISTS (SELECT 1 FROM action WHERE action.origin = speech.origin
+            AND action.number = speech.number)",
+            [],
+        )?;
         let records = read(&tx)?;
         tx.commit()?;
         let store = Self {
@@ -297,7 +303,9 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// [`StoreError::Full`] when there is no room for the record. Neither is there then.
+    /// [`StoreError::Full`] when there is no room for the record, or when it is the record of an action that says
+    /// something to the owner and there is no room for what it says: such an action does not go out without it.
+    /// Neither is there then.
     pub fn write_with(&mut self, record: &Record, happened: &[Event]) -> Result<bool, StoreError> {
         let may = may_use(record);
         match may {
@@ -309,13 +317,20 @@ impl Store {
         if !happened.is_empty() {
             let both = self.attempt(&|tx| {
                 events::happened(tx, happened)?;
-                apply(tx, record)
+                apply(tx, record, &[])
             });
             if !matches!(both, Err(StoreError::Full)) {
                 return both.map(|()| true);
             }
+            if let Record::Opened(opened) = record {
+                for event in happened {
+                    if events::says(&self.db, event, opened.id)? {
+                        return both.map(|()| true);
+                    }
+                }
+            }
         }
-        let change = |tx: &Transaction<'_>| apply(tx, record);
+        let change = |tx: &Transaction<'_>| apply(tx, record, happened);
         let mut done = self.attempt(&change);
         if may != May::Nothing
             && matches!(done, Err(StoreError::Full))
@@ -422,7 +437,8 @@ type Change<'a> = dyn Fn(&Transaction<'_>) -> Result<(), StoreError> + 'a;
 
 /// Changes the state as the record says. A record that the core gives again after a full disk can be older than
 /// one that is written, so no number goes back.
-fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
+/// `waiting`: the events that are not written yet.
+fn apply(tx: &Transaction<'_>, record: &Record, waiting: &[Event]) -> Result<(), StoreError> {
     // Before the tables change: an event says what is new.
     events::record(tx, record)?;
     match record {
@@ -476,6 +492,12 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
             )?;
         }
         Record::Settled(id) => {
+            // The core lets go of it, so what it was saying is not heard to its end. Where its end waits to be
+            // written, that write still finds it.
+            let ends = |event: &Event| matches!(event, Event::Ended { id: of, .. } if of == id);
+            if !waiting.iter().any(ends) {
+                forget_action(tx, "speech", *id)?;
+            }
             forget_action(tx, "action", *id)?;
             forget_action(tx, "ending", *id)?;
         }
