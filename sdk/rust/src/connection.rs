@@ -345,7 +345,9 @@ impl Reporter {
     }
 
     /// Bytes of an output that flows, as they are, from `offset` on and of any length: what an
-    /// action over [`Link::words`] gives.
+    /// action over [`Link::words`] gives. While there is no session they are left out. An action
+    /// whose output has to arrive whole, as a file that is read, is then not said done: its end
+    /// says that it was cut off.
     ///
     /// # Errors
     ///
