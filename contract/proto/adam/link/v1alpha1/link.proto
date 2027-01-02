@@ -415,11 +415,13 @@ message Event {
 
 // Names one action for good. To an Act with a key that was used, and did not end as not started, the core answers
 // as to an Ask: that it never started would be untrue. When the Act asks for something else, the answer is
-// NotStarted with WHY_KEY_USED.
+// NotStarted with WHY_KEY_USED. So an action that never started is sent again under its key only as it was, and with
+// anything else in it under a new number.
 message Key {
   // Random, made by the core with the empty state of the brain.
   fixed64 origin = 1;
-  // The brain's own. Never used twice.
+  // The brain's own. Never used twice, and less than 2^63: an Act with a higher one breaks the contract, and the
+  // session ends.
   uint64 number = 2;
 }
 

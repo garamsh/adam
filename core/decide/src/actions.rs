@@ -29,6 +29,8 @@ const MOST_UNKNOWN: usize = 64;
 const MOST_UNSTARTED: usize = 256;
 /// Longest text of a report, in bytes.
 const MOST_TEXT: usize = 200;
+/// The highest number of an action. A disk may keep numbers with a sign.
+const HIGHEST_NUMBER: u64 = i64::MAX as u64;
 /// Longest detail of an action that runs, in bytes.
 const MOST_RUNNING: usize = 1 << 10;
 /// Most bytes of a report beside its text and its detail.
@@ -260,6 +262,9 @@ impl Core {
         };
         if session.origin == 0 || id.origin != session.origin {
             return Err("a key is not of who sends it".into());
+        }
+        if id.number > HIGHEST_NUMBER {
+            return Err("the number of an action is 2^63 or more".into());
         }
         let unstarted = session.unstarted.get(&id.number).copied();
         let before = open.or(kept).or(unstarted.and_then(|one| one.digest));

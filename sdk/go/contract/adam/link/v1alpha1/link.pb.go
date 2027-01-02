@@ -2203,12 +2203,14 @@ func (x *Event) GetSlot() *Slot {
 
 // Names one action for good. To an Act with a key that was used, and did not end as not started, the core answers
 // as to an Ask: that it never started would be untrue. When the Act asks for something else, the answer is
-// NotStarted with WHY_KEY_USED.
+// NotStarted with WHY_KEY_USED. So an action that never started is sent again under its key only as it was, and with
+// anything else in it under a new number.
 type Key struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Random, made by the core with the empty state of the brain.
 	Origin uint64 `protobuf:"fixed64,1,opt,name=origin,proto3" json:"origin,omitempty"`
-	// The brain's own. Never used twice.
+	// The brain's own. Never used twice, and less than 2^63: an Act with a higher one breaks the contract, and the
+	// session ends.
 	Number        uint64 `protobuf:"varint,2,opt,name=number,proto3" json:"number,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

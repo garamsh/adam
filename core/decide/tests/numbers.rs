@@ -242,6 +242,24 @@ fn who_forgot_its_numbers_is_told_the_next_also_after_actions_without_a_record()
     assert_eq!(acts(&mut bench), []);
 }
 
+#[test]
+fn a_number_has_a_limit_and_who_goes_beyond_it_loses_its_session() {
+    let (mut bench, id) = begin(true);
+    let highest = ActionId {
+        number: (1 << 63) - 1,
+        ..id
+    };
+    bench.say(MIND, W::Act(act(highest, GROW, &[])));
+    assert_eq!(acts(&mut bench), [highest.into()]);
+    let beyond = ActionId {
+        number: 1 << 63,
+        ..id
+    };
+    bench.say(MIND, W::Act(act(beyond, GROW, &[])));
+    assert_eq!(acts(&mut bench), []);
+    assert_eq!(bench.core.session(MIND), 0);
+}
+
 /// A mind that remembers nothing itself, and a core that is killed again and again, often before the disk has all.
 #[test]
 fn no_number_goes_to_a_device_twice_wherever_the_core_is_killed() {
