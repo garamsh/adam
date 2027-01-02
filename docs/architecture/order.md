@@ -73,7 +73,7 @@ The next version. Steps 4 and 5 were v0.1.0's until [ADR 0024](adr/0024-the-comp
 
 ### What blocks a release
 
-- **Stability blocks.** v0.1.0 is not released while a [stability test](failure.md#what-has-to-pass) other than the real bot's fails, and no other cluster bot moves while any of them fails.
+- **Stability blocks.** v0.1.0 is not released while a [stability test](failure.md#what-has-to-pass) other than the long run and the real bot's fails, and no other cluster bot moves while any of them fails.
 - **The 7 days of the real bot do not block v0.1.0.** What they find is mended in v0.1.1.
 - **Speed does not block v0.1.0.** The [targets](speed.md#targets) stand and are measured, and the result is published with the release.
 - **The [comparison](comparison.md) does not block v0.1.0.** No bot but the one of [step 3](#the-steps) moves to Adam before it is passed.

@@ -40,7 +40,7 @@ The [suites of the Link contract](../../tests/conformance/link/README.md) kill t
 
 ### What has to pass
 
-These tests block the move of the cluster bots, and all but the last the release of v0.1.0 ([order](order.md#what-blocks-a-release)). All but the last use a fake model, so a failure is Adam's and not the model's.
+These tests block the move of the cluster bots. All but the last two, the long run and the real bot, also block the release of v0.1.0 ([order](order.md#what-blocks-a-release)); neither of those two blocks a release of any version. All but the last use a fake model, so a failure is Adam's and not the model's.
 
 - **When.** On one PC, with the PC sandbox, at the end of [step 2](order.md#the-steps). The rows with a cut link run the real MICA connection against the [fake node API](../../parts/mica/tests/fake_node) of the MICA connection's tests. The parts that need the tool server connection come at the start of step 3, before the first bot is tried. That bot is the last row.
 - **The real bot.** Before v0.1.0 one bot on Kubernetes (k3s) works on Adam by commands and files, and the setting takes it back ([step 3](order.md#the-steps)). Its 7 days go on after the release, and what they find is mended in v0.1.1. No other bot moves before the row passes.
@@ -67,10 +67,12 @@ These tests block the move of the cluster bots, and all but the last the release
 | A real bot | one cluster bot for 7 days with a real model | no person had to restart it, and no work was lost |
 
 - 300 kills of one target with no failure mean that its true rate is under 1% with 95% confidence (3 / 300). Random moments miss a short gap between two writes; the row "at each write" is there for those.
-- A test of a row is to run in a short form in CI for every pull request that touches code, and with the full numbers on the commit that is released.
+- A test of a row is to run in a short form in CI for every pull request that touches code, and with the full numbers on the commit that is released. The [long run](#the-long-run) is run after the release instead.
 
 ### The long run
 
+- **It blocks no release.** The short rows find faults. The long run finds slow growth, which the next version can mend.
+- **When it runs.** By itself, once, on the tag of each release that is no `-dev` and no `-rc`, after the release has published ([`release.yml`](../../.github/workflows/release.yml)). The release and the checks on `dev` do not wait for it. A run that does not pass opens one issue for its version. By hand it also runs for less time, such as 10 min ([`stability.yml`](../../.github/workflows/stability.yml)).
 - **Why hours are enough.** The body is started again every hour, so memory and open files show between two starts what they would show in any longer run. What adds up is what stays on the disk, and that stops growing once the oldest of it is older than the time for which things are kept.
 - **Why that time is set.** It is 7 days by default, which no run on a hosted runner reaches. The row makes it 30 min and runs for eight times as long, so that the deleting is part of what passes: without it what is kept grows to the end.
 - **What levels off means.** The mean of the last quarter of the samples is at most a fifth above that of the second. The disk is counted as the blocks and inodes it takes, since most of what is kept has no content.
@@ -78,6 +80,7 @@ These tests block the move of the cluster bots, and all but the last the release
 ## Rationale
 
 - [ADR 0028](adr/0028-v0-1-0-waits-for-neither-7-days-of-a-bot-nor-an-openpgp-signature.md): why the long run takes hours, and why the 7 days of the real bot come after the release.
+- [ADR 0036](adr/0036-neither-the-long-run-nor-the-days-of-a-bot-block-a-release.md): why the long run and the days of the bot block no release.
 - [ADR 0004](adr/0004-events-are-delivered-by-class-and-time-comes-from-the-body.md): a lost connection shows as a gap and never replays a click.
 - An outcome that cannot be known is `uncertain` and is not repeated ([core](core.md#open-actions-after-a-loss)).
 - [ADR 0003](adr/0003-one-brain-holds-a-device.md): the device's own limits cover a hung brain.
