@@ -3,6 +3,7 @@
 # an exec that comes very late.
 check_mark "$1" "$2"
 root=$1/commands
+own_folder "$root"
 shift 2
 keys=
 while [ $# -gt 0 ] && [ "$1" != / ]; do
@@ -22,7 +23,8 @@ done
 for key in $keys; do
     for d in "$root/$key".*; do
         # A link is a file of its own time, and making one opens nothing.
-        [ ! -d "$d" ] || ln -sT forgotten "$d/forgotten" 2>/dev/null
+        [ ! -d "$d" ] || [ -L "$d" ] || ! is_record "${d##*/}" ||
+            ln -sT forgotten "$d/forgotten" 2>/dev/null
     done
 done
 # `left <key>` for each whose processes are not gone: a halt still has to reach them.
@@ -36,6 +38,7 @@ now=$(date +%s)
 total=0
 ls -td -- "$root"/*/forgotten 2>/dev/null | while IFS= read -r mark; do
     d=${mark%/forgotten}
+    [ ! -L "$d" ] && is_record "${d##*/}" || continue
     if [ $((now - $(stat -c %Y -- "$mark"))) -gt 604800 ]; then
         rm -rf -- "$d"
     elif [ -f "$d/out" ]; then
@@ -45,6 +48,10 @@ ls -td -- "$root"/*/forgotten 2>/dev/null | while IFS= read -r mark; do
 done
 # The marks of forgotten conversations stay as long, and go with what came to the folder since.
 for mark in "$root"/erased.*; do
-    [ -L "$mark" ] && [ $((now - $(stat -c %Y -- "$mark"))) -gt 604800 ] || continue
-    rm -rf -- "$root/${mark##*/erased.}"* "$mark"
+    [ -L "$mark" ] && is_prefix "${mark##*/erased.}" &&
+        [ $((now - $(stat -c %Y -- "$mark"))) -gt 604800 ] || continue
+    for d in "$root/${mark##*/erased.}"*; do
+        ! is_record "${d##*/}" || rm -rf -- "$d"
+    done
+    rm -f -- "$mark"
 done

@@ -86,6 +86,8 @@ pub enum Started {
     Repeated,
     /// The computer has no room for the folder: nothing was started.
     NoRoom,
+    /// The memory of the core that sent it was dropped: nothing was started.
+    Forgotten,
 }
 
 /// What became of the commands of a halt, by name. One in neither list did not run any more.
@@ -290,9 +292,11 @@ impl Computer {
         let working = self.working_folder(&start.folder)?;
         let variables = variables(&start.environment)?;
         let max = MAX_OUTPUT_BYTES.to_string();
+        let core_mark = self.expected().clone();
         let mut arguments = vec![
             self.state.as_str(),
             self.mark(),
+            &core_mark,
             folder.as_str(),
             concat!(
                 include_str!("scripts/files.sh"),
@@ -334,6 +338,10 @@ impl Computer {
                 Ok(Started::Repeated)
             }
             "noroom" => Ok(Started::NoRoom),
+            "forgotten" => {
+                self.known().remove(&name);
+                Ok(Started::Forgotten)
+            }
             other => match other.strip_prefix("started") {
                 Some(group) => {
                     self.learn(&name, guest::group(group));
@@ -362,6 +370,46 @@ impl Computer {
             let learned = group.map_or(Known::Ran, Known::Group);
             known.insert(name.to_owned(), learned);
         }
+    }
+
+    /// Ends all that runs of the commands and removes all that is kept of them and of the
+    /// writes, which is the memory of one core. The core's mark goes first, so that a clean that
+    /// is cut short is done again. Gives what is left, where something may still run.
+    pub async fn forsake(&self) -> Result<Option<String>, Error> {
+        let said = self.erase_kept("").await?;
+        match said.trim() {
+            "changed" => Err(Error::Changed),
+            "erased" => {
+                self.known().clear();
+                Ok(None)
+            }
+            said => match said.strip_prefix("left") {
+                Some(left) => Ok(Some(guest::clip(left.trim()))),
+                None => Err(ApiError::Broken(format!("a clean said {said:?}")).into()),
+            },
+        }
+    }
+
+    /// Runs the script that ends and removes what is kept under `prefix`, with the groups that are
+    /// known of.
+    async fn erase_kept(&self, prefix: &str) -> Result<String, Error> {
+        let groups: Vec<String> = self
+            .known()
+            .iter()
+            .filter_map(|(name, known)| match known {
+                Known::Group(group) if name.starts_with(prefix) => Some(format!("{name} {group}")),
+                _ => None,
+            })
+            .collect();
+        let mut arguments = vec![self.state.as_str(), self.mark(), prefix];
+        arguments.extend(groups.iter().map(String::as_str));
+        let script = concat!(
+            include_str!("scripts/files.sh"),
+            include_str!("scripts/mark.sh"),
+            include_str!("scripts/alive.sh"),
+            include_str!("scripts/erase.sh")
+        );
+        Ok(stop::at(Write::Erase, self.script(script, &arguments)).await?)
     }
 
     /// Takes over what `before` knew of the commands: another mark says nothing of the processes.
@@ -702,26 +750,10 @@ impl Computer {
         if !is_key(prefix) {
             return Err(Error::Invalid("a key prefix is not one"));
         }
-        let groups: Vec<String> = self
-            .known()
-            .iter()
-            .filter_map(|(name, known)| match known {
-                Known::Group(group) if name.starts_with(prefix) => Some(format!("{name} {group}")),
-                _ => None,
-            })
-            .collect();
-        let mut arguments = vec![self.state.as_str(), self.mark(), prefix];
-        arguments.extend(groups.iter().map(String::as_str));
-        let script = concat!(
-            include_str!("scripts/files.sh"),
-            include_str!("scripts/mark.sh"),
-            include_str!("scripts/alive.sh"),
-            include_str!("scripts/erase.sh")
-        );
-        let said = stop::at(Write::Erase, self.script(script, &arguments)).await?;
+        let said = self.erase_kept(prefix).await?;
         match said.trim() {
             "changed" => Err(Error::Changed),
-            "left" => Ok(false),
+            said if said.starts_with("left") => Ok(false),
             "erased" => {
                 self.known().retain(|name, _| !name.starts_with(prefix));
                 Ok(true)
