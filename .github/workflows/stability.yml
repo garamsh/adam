@@ -10,8 +10,12 @@ on:
         description: "How long the long run lasts. The row is 240; 10 is a quick look."
         type: number
         default: 240
-      after_release:
-        description: "Run the long run alone, and open an issue where it does not pass."
+      only_long_run:
+        description: "Leave the other rows out."
+        type: boolean
+        default: false
+      open_issue:
+        description: "Open an issue where the long run does not pass, as the release asks."
         type: boolean
         default: false
 
@@ -50,7 +54,7 @@ jobs:
         run: make test-first FIRST_ARGS="a_long_run --nocapture"
 
   rows:
-    if: ${{ !inputs.after_release }}
+    if: ${{ !inputs.only_long_run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
@@ -68,7 +72,7 @@ jobs:
   # One issue for each version, however often its long run fails.
   report:
     needs: long-run
-    if: ${{ !cancelled() && inputs.after_release && needs.long-run.result != 'success' }}
+    if: ${{ !cancelled() && inputs.open_issue && needs.long-run.result != 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
