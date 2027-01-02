@@ -1186,7 +1186,7 @@ impl Connection {
                 unit: Some(wire::Unit {
                     number,
                     name: unit.name.clone(),
-                    own: unit.own.into(),
+                    own: unit.own,
                     mark,
                     reach: reach.into(),
                 }),

@@ -803,7 +803,10 @@ async fn a_computer_of_the_longest_name_is_registered_in_the_bytes_a_unit_has() 
         owns.push(unit.ok_or("no unit")?.own);
     }
 
-    assert_eq!(owns.iter().map(|own| own.len()).collect::<Vec<_>>(), [32, 32]);
+    assert_eq!(
+        owns.iter().map(|own| own.len()).collect::<Vec<_>>(),
+        [32, 32]
+    );
     assert_ne!(owns.first(), owns.last(), "another computer");
     Ok(())
 }

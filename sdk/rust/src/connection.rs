@@ -1033,8 +1033,9 @@ impl PresentConnection {
             Some(mark) => mark,
             None => Mark::new_random().ok_or(SessionError::Misuse("no random bytes"))?,
         };
-        let own = String::from_utf8(unit.own)
-            .map_err(|_| SessionError::Misuse("an identity that is not text, from a part in a box"))?;
+        let own = String::from_utf8(unit.own).map_err(|_| {
+            SessionError::Misuse("an identity that is not text, from a part in a box")
+        })?;
         let names = devices.iter().map(|device| device.name.clone()).collect();
         let offered = Offered {
             mark: mark.clone(),
