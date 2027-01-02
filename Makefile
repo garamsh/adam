@@ -197,9 +197,11 @@ format:
 
 test: test-rust test-go
 
+# The crates whose tests run. ci.yml splits them between two jobs.
+RUST_TESTS = --workspace
 test-rust:
 	$(count_rust)
-	cargo test --workspace --locked
+	cargo test $(RUST_TESTS) --locked
 
 # A write held halfway in the kernel takes root: the test is built as the caller and run with sudo.
 test-rust-root:
