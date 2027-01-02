@@ -121,6 +121,12 @@ impl From<&Spoken> for Family {
     }
 }
 
+/// The package of the common kind that today's forms name so.
+pub(crate) fn package(present: &str) -> Option<&'static [u8]> {
+    let mut rows = COMMON.iter();
+    rows.find_map(|row| (row.present == present).then_some(row.common.package))
+}
+
 /// What the Link contract says of a kind that a part named. `None` for one of today's form that is
 /// not common.
 pub(crate) fn family(kind: &Kind) -> Option<Family> {

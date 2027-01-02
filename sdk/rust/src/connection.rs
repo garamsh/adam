@@ -287,7 +287,8 @@ impl Book {
 /// an end goes behind the pieces of its action, and [`Reporter::output`] waits only when some
 /// mebibytes wait for room. So a part that prints that much does it beside the loop that calls
 /// `next`. [`Connection::close`] waits for what can go; what still waits for room is dropped, and
-/// the core asks for it in the next session.
+/// the core asks for it in the next session. What a device observed, which is not kept, and the
+/// words that say what a device is or became return once they are written.
 #[derive(Clone, Debug)]
 pub struct Reporter(Reports);
 

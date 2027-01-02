@@ -26,7 +26,15 @@ async fn open(max_word: u32) -> Result<(Brain, Core, String), Failed> {
         name: "brain".to_owned(),
         version: "0".to_owned(),
     };
-    let uses = vec![Use::new("shell", Kind::common(command::KIND)?)];
+    let shell = Kind::common(command::KIND)?;
+    assert!(shell.description().starts_with("Programs on a computer"));
+    let [start, signal] = shell.actions().try_into().map_err(|_| "not two actions")?;
+    assert_eq!(
+        (start.name.as_str(), signal.name.as_str()),
+        ("start", "signal")
+    );
+    assert!(start.description.starts_with("Runs a script"));
+    let uses = vec![Use::new("shell", shell)];
     let opening = tokio::spawn(Brain::open(link, program, uses));
     let W::Hello(hello) = core.sure.hear().await? else {
         return Err("no hello".into());
