@@ -15,7 +15,7 @@ use adam_core_linux::parts::{self, Starter};
 use adam_core_linux::way::Configured;
 use prost::Message as _;
 use tokio::sync::{Notify, watch};
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, advance, sleep};
 
 #[derive(Default)]
 struct Seen {
@@ -186,6 +186,33 @@ async fn a_part_that_the_core_has_end_is_started_again_at_once_and_counts_no_fau
     passes(1).await;
 
     assert_eq!(fake.names().len(), 10);
+}
+
+/// A part gives up a core that did not run, and ends: that is no fault of the part.
+#[tokio::test(start_paused = true)]
+async fn a_part_that_ends_after_the_core_was_away_is_started_again_at_once_each_time() {
+    let fake = Fake::default();
+    let (_core, configured) = watch::channel(spec(&[("brain", "")]));
+    let keeping = tokio::spawn(parts::keep(configured, fake.clone()));
+    passes(1).await;
+    for round in 1..=4 {
+        // The clock goes on, and nothing of the core runs meanwhile.
+        advance(Duration::from_secs(30)).await;
+        fake.end_the_last();
+        passes(1).await;
+        assert_eq!(fake.names().len(), 1 + round, "round {round}");
+    }
+
+    // Long after, an end is counted again: at once after the first, then after a wait.
+    passes(20).await;
+    fake.end_the_last();
+    passes(1).await;
+    fake.end_the_last();
+    sleep(Duration::from_millis(500)).await;
+    assert_eq!(fake.names().len(), 6);
+    passes(1).await;
+    assert_eq!(fake.names().len(), 7);
+    keeping.abort();
 }
 
 #[tokio::test(start_paused = true)]

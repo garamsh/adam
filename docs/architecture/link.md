@@ -146,7 +146,7 @@ Of this section, the message `Start` is defined, the core and the launcher hand 
 - `Start` carries the part's name, its settings, its endpoints, the names, hosts and placeholders of its secrets, and whether the internet is limited. It has no field for a role: what a brain is told is in its settings, which it reads in its own shape and of which it refuses a name it does not know. The kinds a part may use are the core's alone.
 - A part reads `Start` before any version is agreed. So `Start` only gains fields, no field of it changes what it means, and a part ignores a field that it does not know.
 - **A part says its `Hello` within 10 s** after it was started, and again within 10 s after a session has ended. Until then the core takes it for one that runs, and after that for one that does not. A session that ends because the part was silent has no such 10 s.
-- **A brain that loses the core ends.** Started again, it goes on from what the core keeps. Ending so is no failure: it is started again as soon as any other part that ended, however often it happens.
+- **A brain that loses the core ends.** Started again, it goes on from what the core keeps. Ending so is no failure, however often it happens: what ends within 10 s after the core did not run for 4 s or more is started again at once.
 
 ### Frames
 
