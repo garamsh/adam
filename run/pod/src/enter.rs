@@ -280,7 +280,13 @@ fn filter_calls() -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::all_users;
+    use super::{ABI, SCOPED, all_users};
+
+    /// Older kernels leave abstract sockets and signals open.
+    #[test]
+    fn no_landlock_before_that_of_linux_6_12_is_taken() {
+        assert_eq!(SCOPED, ABI::V6);
+    }
 
     #[test]
     fn all_users_are_those_of_the_first_namespace_alone() {
