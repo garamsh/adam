@@ -71,6 +71,19 @@ message Dig {
   };
 }
 
+// Can be done again, and keeps something all the same.
+message Peek {
+  option (adam.kind.v1beta2.action) = {
+    number: 6
+    name: "peek"
+    safe_to_repeat: true
+    lasting: LASTING_NEVER
+    needs_no_hold: true
+    needs_no_guard: true
+    keeps: true
+  };
+}
+
 message Angle {
   option (adam.kind.v1beta2.stream) = {number: 1 name: "angle" delivery: DELIVERY_CLASS_STATE};
   int32 at = 1;

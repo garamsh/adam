@@ -434,6 +434,25 @@ fn a_unit_outside_a_box_beside_a_brain_with_a_key_is_refused() {
 }
 
 #[test]
+fn a_part_cannot_narrow_the_reach_that_the_spec_says() {
+    let folder = tempfile::tempdir().unwrap();
+    let arm = Plugin {
+        reach: Reach::ThisMachine.into(),
+        ..plugin("arm", "")
+    };
+    with_launcher(folder.path(), vec![arm], |mut core| {
+        let (mut arm, _urgent) = starts(&mut core);
+        begins(&mut arm);
+        registers(&mut arm, adam_link::Reach::InBox);
+        let (id, reach) = asked(&mut core);
+        assert_eq!(reach, Reach::ThisMachine);
+        // A yes without the lock is none for what acts on this machine.
+        answer(&mut core, id, checked(true, ""));
+        assert!(!hears_of_its_unit(&mut arm).taken);
+    });
+}
+
+#[test]
 fn a_part_that_is_lost_is_ended_and_started_again() {
     let folder = tempfile::tempdir().unwrap();
     with_launcher(folder.path(), vec![plugin("arm", "")], |mut core| {

@@ -65,6 +65,8 @@ pub struct Part {
     pub key: String,
     /// The core keeps its state and what it has to take in.
     pub remembers: bool,
+    /// Where the spec says that what runs on its units can get to. Unspecified: it does not say.
+    pub reach: adam_link::Reach,
     /// It may halt the body.
     pub may_halt: bool,
     /// Whose devices it uses.
@@ -311,6 +313,8 @@ fn part(
         settings: plugin.settings,
         key: plugin.key,
         remembers: plugin.remembers,
+        // The two contracts number them alike.
+        reach: adam_link::Reach::try_from(plugin.reach).unwrap_or_default(),
         may_halt: plugin.may_halt,
         uses: if joined { Uses::Of(uses) } else { Uses::All },
         trusted: plugin.trusted,

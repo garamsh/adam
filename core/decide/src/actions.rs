@@ -652,7 +652,9 @@ impl Core {
 
     /// The unit may forget the action. One that is away says its end again when it is back, and hears it then.
     pub(crate) fn settle_at(&mut self, unit: &str, id: ActionId) {
-        if let Some(link) = self.link_of(unit) {
+        if let Some(erasing) = self.forgets(id.origin) {
+            erasing.settle_later(unit, id);
+        } else if let Some(link) = self.link_of(unit) {
             self.say_settled(link, id);
         }
     }
@@ -685,7 +687,7 @@ impl Core {
             if matches!(report.what, Some(report::What::Running(_))) {
                 // Nobody leads it, and its end is settled when it comes.
                 self.say_stop(link, id, report.retry);
-            } else if !self.is_kept_for_its_part(id) {
+            } else if !self.is_kept_for_its_part(id) && self.forgets(id.origin).is_none() {
                 // It was forgotten here before the device side heard that it may forget it too.
                 self.say_settled(link, id);
             }

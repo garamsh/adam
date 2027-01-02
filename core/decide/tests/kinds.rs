@@ -56,7 +56,7 @@ fn a_package_holds_the_kind_alone_and_says_what_the_kind_says() {
     assert_eq!(kind.version().digest.to_le_bytes(), kind.digest[..8]);
     assert_eq!(
         kind.actions.keys().copied().collect::<Vec<_>>(),
-        [1, 2, 3, 4, 5]
+        [1, 2, 3, 4, 5, 6]
     );
     assert!(kind.actions[&1].rule.ends_with_device);
     assert_eq!(kind.streams[&2].name, "bump");

@@ -221,6 +221,8 @@ pub struct Part {
     pub remembers: bool,
     /// Who runs the core is asked before a unit of it is registered ([`Out::MayRegister`]).
     pub asks_to_register: bool,
+    /// Where its units act, at least. A unit that says less acts here all the same. Unspecified: as the unit says.
+    pub reach: Reach,
     /// It may halt the body.
     pub may_halt: bool,
     /// Devices, as `<unit>.<device>`, that act without a guard for when their program dies.
@@ -470,6 +472,21 @@ impl Core {
         self.tick_erasing();
         if !self.again.is_empty() && now.us >= self.again_at_us {
             for (ticket, record) in core::mem::take(&mut self.again) {
+                let record = match record {
+                    Record::Forget { memory, erasure } => match self.newer_memory(&memory) {
+                        None => Record::Forget { memory, erasure },
+                        // The older memory must not come behind the newer one.
+                        Some(true) => Record::Erase(erasure),
+                        // Nothing is erased of a memory that the disk would still bring back.
+                        Some(false) => {
+                            self.again
+                                .push((ticket, Record::Forget { memory, erasure }));
+                            self.again_at_us = now.us + WRITE_AGAIN_US;
+                            continue;
+                        }
+                    },
+                    record => record,
+                };
                 // By now the action can be over and another sending of it on the disk, and the unit can be back.
                 let is_old = match &record {
                     Record::Stopped(id) => !self.open.get(id).is_some_and(|open| open.stop),

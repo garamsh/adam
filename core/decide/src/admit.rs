@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 
 use adam_link::{Device, Reach, RegisterWhy, Unit};
 
+use crate::devices::MOST_UNITS;
 use crate::links::Breach;
 use crate::waits::ADMITTED_US;
 use crate::{Core, LinkId, Out};
@@ -52,12 +53,22 @@ impl Core {
     pub(crate) fn ask_or_take(
         &mut self,
         link: LinkId,
-        unit: Unit,
+        mut unit: Unit,
         devices: Vec<Device>,
     ) -> Result<(), Breach> {
         let Some(part) = self.links.get(&link).map(|to| &to.part) else {
             return Ok(());
         };
+        let is_known = self.unit_name(&part.name, &unit.name).is_some_and(|name| {
+            let known = self.units.get(&name);
+            let mut waiting = self.asking.iter();
+            known.is_some_and(|known| known.at.is_some())
+                || waiting.any(|one| one.link == link && one.unit == name)
+        });
+        // One that is known and does not say it acts where it did.
+        if part.reach != Reach::Unspecified && !(is_known && unit.reach == 0) {
+            unit.reach = wider(unit.reach(), part.reach).into();
+        }
         // A name that is not allowed is refused at once.
         let name = self.unit_name(&part.name, &unit.name);
         let Some(name) = name.filter(|_| part.asks_to_register) else {
@@ -88,16 +99,21 @@ impl Core {
             asking.batches.push((unit, devices));
             return Ok(());
         }
+        let here = self.units.values();
+        let here = here.filter(|unit| unit.at.is_some_and(|at| at.link == link));
+        let waiting = self.asking.iter().filter(|one| one.link == link);
+        if here.count() + waiting.count() >= MOST_UNITS {
+            let text = "more units than the core holds, with those that wait for an answer";
+            self.refuse_batch(link, unit.number, RegisterWhy::TooMany, text);
+            return Ok(());
+        }
         self.last_question += 1;
         let question = self.last_question;
         self.out.push(Out::MayRegister {
             question,
             link,
             unit: name.clone(),
-            reach: match unit.reach() {
-                Reach::Unspecified => Reach::ThisMachine,
-                reach => reach,
-            },
+            reach: wider(unit.reach(), Reach::InBox),
         });
         self.asking.push(Asking {
             question,
@@ -135,5 +151,16 @@ impl Core {
             "" => Some(part.to_string()),
             own => crate::devices::is_name(own).then(|| alloc::format!("{part}/{own}")),
         }
+    }
+}
+
+/// What is not said counts as the widest.
+fn wider(one: Reach, other: Reach) -> Reach {
+    match (one, other) {
+        (Reach::Unspecified, _) | (_, Reach::Unspecified) => Reach::ThisMachine,
+        (Reach::InBox, other) => other,
+        (one, Reach::InBox) => one,
+        (Reach::Elsewhere, Reach::Elsewhere) => Reach::Elsewhere,
+        _ => Reach::ThisMachine,
     }
 }

@@ -244,6 +244,12 @@ impl Core {
                 "the spec says that the part remembers, and it does not know the addition"
                     .to_string(),
             ))
+        } else if !to.part.remembers && hello.can.contains(&(Addition::Memory as i32)) {
+            Some((
+                ByeWhy::DoesNotFit,
+                "the part remembers, and the spec does not say so: write `remembers` on it"
+                    .to_string(),
+            ))
         } else if remembers && hello.max_word < memory::SMALLEST_WORD {
             Some((
                 ByeWhy::DoesNotFit,

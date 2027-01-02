@@ -307,7 +307,10 @@ type Plugin struct {
 	// The new core: as Connection.away_limit_ms.
 	AwayLimitMs uint64 `protobuf:"varint,13,opt,name=away_limit_ms,json=awayLimitMs,proto3" json:"away_limit_ms,omitempty"`
 	// The new core: it remembers, as a brain does. The core keeps its state and what it has to take in.
-	Remembers     bool `protobuf:"varint,14,opt,name=remembers,proto3" json:"remembers,omitempty"`
+	Remembers bool `protobuf:"varint,14,opt,name=remembers,proto3" json:"remembers,omitempty"`
+	// The new core: where what runs on its units can get to. Unspecified: what the part says. The core
+	// takes the wider of the two, so neither can narrow the other.
+	Reach         v1beta11.Reach `protobuf:"varint,15,opt,name=reach,proto3,enum=adam.plugin.v1beta1.Reach" json:"reach,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -451,6 +454,13 @@ func (x *Plugin) GetRemembers() bool {
 		return x.Remembers
 	}
 	return false
+}
+
+func (x *Plugin) GetReach() v1beta11.Reach {
+	if x != nil {
+		return x.Reach
+	}
+	return v1beta11.Reach(0)
 }
 
 type isPlugin_Role interface {
@@ -926,7 +936,7 @@ const file_adam_body_v1beta1_spec_proto_rawDesc = "" +
 	"\x0ftrusted_sources\x18\x02 \x03(\tR\x0etrustedSources\"0\n" +
 	"\x04Seat\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
-	"\x05brain\x18\x02 \x01(\tR\x05brain\"\xf9\x04\n" +
+	"\x05brain\x18\x02 \x01(\tR\x05brain\"\xab\x05\n" +
 	"\x06Plugin\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x124\n" +
 	"\aprogram\x18\x02 \x01(\v2\x1a.adam.core.v1beta1.ProgramR\aprogram\x12\x14\n" +
@@ -944,7 +954,8 @@ const file_adam_body_v1beta1_spec_proto_rawDesc = "" +
 	"\x03key\x18\v \x01(\tR\x03key\x12\x18\n" +
 	"\atrusted\x18\f \x03(\tR\atrusted\x12\"\n" +
 	"\raway_limit_ms\x18\r \x01(\x04R\vawayLimitMs\x12\x1c\n" +
-	"\tremembers\x18\x0e \x01(\bR\tremembers\x1a7\n" +
+	"\tremembers\x18\x0e \x01(\bR\tremembers\x120\n" +
+	"\x05reach\x18\x0f \x01(\x0e2\x1a.adam.plugin.v1beta1.ReachR\x05reach\x1a7\n" +
 	"\tUsesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x06\n" +
@@ -1013,8 +1024,8 @@ var file_adam_body_v1beta1_spec_proto_goTypes = []any{
 	(*v1beta1.Program)(nil),        // 12: adam.core.v1beta1.Program
 	(*v1beta1.Box)(nil),            // 13: adam.core.v1beta1.Box
 	(*v1alpha1.Checker)(nil),       // 14: adam.checker.v1alpha1.Checker
-	(*v1beta11.BrainSettings)(nil), // 15: adam.plugin.v1beta1.BrainSettings
-	(v1beta11.Reach)(0),            // 16: adam.plugin.v1beta1.Reach
+	(v1beta11.Reach)(0),            // 15: adam.plugin.v1beta1.Reach
+	(*v1beta11.BrainSettings)(nil), // 16: adam.plugin.v1beta1.BrainSettings
 }
 var file_adam_body_v1beta1_spec_proto_depIdxs = []int32{
 	3,  // 0: adam.body.v1beta1.Spec.plugins:type_name -> adam.body.v1beta1.Plugin
@@ -1032,15 +1043,16 @@ var file_adam_body_v1beta1_spec_proto_depIdxs = []int32{
 	5,  // 12: adam.body.v1beta1.Plugin.connection:type_name -> adam.body.v1beta1.Connection
 	14, // 13: adam.body.v1beta1.Plugin.checker:type_name -> adam.checker.v1alpha1.Checker
 	10, // 14: adam.body.v1beta1.Plugin.uses:type_name -> adam.body.v1beta1.Plugin.UsesEntry
-	15, // 15: adam.body.v1beta1.Brain.settings:type_name -> adam.plugin.v1beta1.BrainSettings
-	16, // 16: adam.body.v1beta1.Connection.reach:type_name -> adam.plugin.v1beta1.Reach
-	13, // 17: adam.body.v1beta1.Connection.command_box:type_name -> adam.core.v1beta1.Box
-	16, // 18: adam.body.v1beta1.HostConnection.reach:type_name -> adam.plugin.v1beta1.Reach
-	19, // [19:19] is the sub-list for method output_type
-	19, // [19:19] is the sub-list for method input_type
-	19, // [19:19] is the sub-list for extension type_name
-	19, // [19:19] is the sub-list for extension extendee
-	0,  // [0:19] is the sub-list for field type_name
+	15, // 15: adam.body.v1beta1.Plugin.reach:type_name -> adam.plugin.v1beta1.Reach
+	16, // 16: adam.body.v1beta1.Brain.settings:type_name -> adam.plugin.v1beta1.BrainSettings
+	15, // 17: adam.body.v1beta1.Connection.reach:type_name -> adam.plugin.v1beta1.Reach
+	13, // 18: adam.body.v1beta1.Connection.command_box:type_name -> adam.core.v1beta1.Box
+	15, // 19: adam.body.v1beta1.HostConnection.reach:type_name -> adam.plugin.v1beta1.Reach
+	20, // [20:20] is the sub-list for method output_type
+	20, // [20:20] is the sub-list for method input_type
+	20, // [20:20] is the sub-list for extension type_name
+	20, // [20:20] is the sub-list for extension extendee
+	0,  // [0:20] is the sub-list for field type_name
 }
 
 func init() { file_adam_body_v1beta1_spec_proto_init() }

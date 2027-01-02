@@ -31,15 +31,25 @@ pub struct Erasing {
     is_written: bool,
     /// The units that are left, with when each is told again.
     units: BTreeMap<String, u64>,
+    /// Actions that a unit may forget once it is on the disk. Before, a core that dies knows them again.
+    settles: Vec<(String, ActionId)>,
 }
 
 impl Erasing {
+    pub fn settle_later(&mut self, unit: &str, id: ActionId) {
+        let settle = (unit.to_string(), id);
+        if !self.settles.contains(&settle) {
+            self.settles.push(settle);
+        }
+    }
+
     fn begin(erasure: Erasure, is_written: bool) -> Self {
         Self {
             part: erasure.part,
             origin: erasure.origin,
             is_written,
             units: erasure.units.into_iter().map(|unit| (unit, 0)).collect(),
+            settles: Vec::new(),
         }
     }
 }
@@ -102,13 +112,31 @@ impl Core {
 
     /// That it is forgotten is on the disk.
     pub(crate) fn forget_written(&mut self, part: &str, before: u64, origin: u64) {
-        for erasing in &mut self.erasing {
-            erasing.is_written |= erasing.origin == before;
+        let mut settles = Vec::new();
+        for erasing in self.erasing.iter_mut().filter(|one| one.origin == before) {
+            erasing.is_written = true;
+            settles.append(&mut erasing.settles);
+        }
+        for (unit, id) in settles {
+            self.settle_at(&unit, id);
         }
         self.tick_erasing();
         self.erasing
             .retain(|one| !one.is_written || !one.units.is_empty());
         self.memory_written(part, origin);
+    }
+
+    /// The actions of this origin are forgotten, and the disk does not hold that yet.
+    pub(crate) fn forgets(&mut self, origin: u64) -> Option<&mut Erasing> {
+        let mut all = self.erasing.iter_mut();
+        all.find(|one| one.origin == origin && !one.is_written)
+    }
+
+    /// The part was forgotten once more since this memory was to be written, and whether its newer memory is on the
+    /// disk. None: this is the newest.
+    pub(crate) fn newer_memory(&self, memory: &Memory) -> Option<bool> {
+        let known = self.memories.get(&memory.part)?;
+        (known.origin() != memory.origin).then(|| known.is_written())
     }
 
     /// The unit is reached anew, so it is told at once.
@@ -210,10 +238,6 @@ impl Core {
     }
 
     pub(crate) fn restore_forgotten(&mut self, memory: Memory, erasure: Erasure) {
-        let of_forgotten = self.open.iter_mut();
-        for (_, open) in of_forgotten.filter(|(id, _)| id.origin == erasure.origin) {
-            open.stop = true;
-        }
         let known = self.memories.entry(memory.part.clone()).or_default();
         *known = known.anew(memory.origin, memory.last_input);
         self.restore_memory(memory);
@@ -221,6 +245,10 @@ impl Core {
     }
 
     pub(crate) fn restore_erasure(&mut self, erasure: Erasure) {
+        let of_forgotten = self.open.iter_mut();
+        for (_, open) in of_forgotten.filter(|(id, _)| id.origin == erasure.origin) {
+            open.stop = true;
+        }
         if !erasure.units.is_empty() {
             self.erasing.push(Erasing::begin(erasure, true));
         }

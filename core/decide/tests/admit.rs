@@ -249,3 +249,102 @@ fn what_is_allowed_and_not_right_is_not_registered() {
     assert!(!answers(&mut bench, 1, Ok(())));
     assert_eq!(registered(&mut bench)[0].why(), RegisterWhy::Kind);
 }
+
+#[test]
+fn units_that_wait_for_an_answer_count_as_units_of_the_part() {
+    let mut bench = Bench::empty(vec![limb()]);
+    arm_comes(&mut bench);
+    bench.out.clear();
+    let one = |number: u32| {
+        W::Register(Register {
+            unit: Some(Unit {
+                name: format!("u{number}"),
+                number,
+                ..Unit::default()
+            }),
+            devices: vec![device(number, "left")],
+            more: false,
+        })
+    };
+    for number in 1..=40 {
+        bench.say(ARM, one(number));
+    }
+    for (question, ..) in questions(&mut bench) {
+        assert!(bench.core.may_register(question, Ok(())));
+    }
+    bench.gather();
+    registered(&mut bench);
+    for number in 41..=100 {
+        bench.say(ARM, one(number));
+    }
+    assert_eq!(questions(&mut bench).len(), 24);
+    let refused = registered(&mut bench);
+    assert_eq!(refused.len(), 36);
+    let too_many = |one: &Registered| !one.taken && one.why() == RegisterWhy::TooMany;
+    assert!(refused.iter().all(too_many), "{refused:?}");
+}
+
+/// Where the mind is told that the arm acts.
+fn acts_at(bench: &mut Bench) -> Vec<Reach> {
+    let heard = bench.heard(MIND).into_iter();
+    let units = heard.filter_map(|(_, word)| match word {
+        W::Register(register) => register.unit,
+        _ => None,
+    });
+    units.map(|unit| unit.reach()).collect()
+}
+
+#[test]
+fn a_unit_acts_as_wide_as_it_or_the_spec_says() {
+    use Reach::{Elsewhere, InBox, ThisMachine, Unspecified};
+    let cases = [
+        (Unspecified, Unspecified, Unspecified),
+        (Unspecified, InBox, InBox),
+        (Unspecified, Elsewhere, Elsewhere),
+        (InBox, Unspecified, ThisMachine),
+        (InBox, InBox, InBox),
+        (InBox, Elsewhere, Elsewhere),
+        (Elsewhere, Unspecified, ThisMachine),
+        (Elsewhere, InBox, Elsewhere),
+        (Elsewhere, Elsewhere, Elsewhere),
+        (Elsewhere, ThisMachine, ThisMachine),
+        (ThisMachine, InBox, ThisMachine),
+        (ThisMachine, Elsewhere, ThisMachine),
+    ];
+    for asks_to_register in [false, true] {
+        for (spec, says, acts) in cases {
+            let mut bench = Bench::empty(vec![limb()]);
+            bench.user(MIND, "mind");
+            let arm = Part {
+                asks_to_register,
+                reach: spec,
+                ..part("arm")
+            };
+            bench.core.opened(ARM, arm);
+            bench.say(ARM, W::Hello(hello()));
+            bench.heard(MIND);
+            registers(&mut bench, "", says, DeviceState::Ready);
+            // What it says while it waits, and later in the session, does not change it.
+            registers(&mut bench, "", Unspecified, DeviceState::Ready);
+            if asks_to_register {
+                let asked = if acts == Unspecified {
+                    ThisMachine
+                } else {
+                    acts
+                };
+                assert_eq!(questions(&mut bench), [(1, "arm".to_string(), asked)]);
+                assert!(answers(&mut bench, 1, Ok(())));
+            }
+            for again in [says, Unspecified] {
+                registers(&mut bench, "", again, DeviceState::Ready);
+            }
+            assert_ne!(bench.core.session(ARM), 0);
+            let told = acts_at(&mut bench);
+            assert_eq!(told.len(), 4);
+            assert!(
+                told.iter().all(|at| *at == acts),
+                "{spec:?} {says:?} {told:?}"
+            );
+        }
+    }
+}

@@ -496,6 +496,7 @@ fn decided(part: &Part) -> adam_core_decide::Part {
         away_after_ms: part.away_after_ms,
         shares_memory: false,
         remembers: part.remembers,
+        reach: part.reach,
         asks_to_register: true,
         may_halt: part.may_halt,
         unguarded: Vec::new(),

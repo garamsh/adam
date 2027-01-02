@@ -12,7 +12,9 @@ mod package;
 use adam_core_decide::{ActionId, Lost, NotTaken, Out, Part, Record};
 use adam_link::word::Word as W;
 use adam_link::*;
-use bench::{ARM, Bench, DIG, GROW, MIND, act, device, ended, hello, limb, part, register, said};
+use bench::{
+    ARM, Bench, DIG, FEEL, GROW, MIND, act, device, ended, hello, limb, part, register, said,
+};
 
 fn mind_comes(bench: &mut Bench) {
     let remembers = Part {
@@ -396,6 +398,168 @@ fn a_core_that_dies_while_it_forgets_goes_on_with_it() {
 }
 
 #[test]
+fn what_is_open_of_something_forgotten_has_to_stop_after_a_start_too() {
+    let (mut bench, origin) = begin(true);
+    bench.writes = false;
+    forget(&mut bench);
+    bench.disk.push(bench.waiting[0].1.clone());
+    bench.restart();
+    let runs = ActionId { origin, number: 2 };
+    assert!(bench.core.records().contains(&Record::Stopped(runs)));
+}
+
+#[test]
+fn a_unit_is_found_by_any_action_that_went_to_it() {
+    let mut bench = Bench::empty(vec![limb()]);
+    arm_comes(&mut bench, 0, true);
+    mind_comes(&mut bench);
+    let origin = origin(&bench);
+    for number in [1, 2] {
+        let id = ActionId { origin, number };
+        bench.say(MIND, W::Act(act(id, FEEL, &[])));
+        bench.say(ARM, said(id, ended(Outcome::Done, Why::Unspecified)));
+        let keep = Keep {
+            number,
+            settles: vec![id.into()],
+            ..Keep::default()
+        };
+        bench.say(MIND, W::Keep(keep));
+    }
+    let feels = bench
+        .disk
+        .iter()
+        .filter(|one| matches!(one, Record::Opened(_)));
+    assert_eq!(feels.count(), 1, "only the first has to be on the disk");
+    for shortest in [false, true] {
+        if shortest {
+            bench.disk = bench.core.records();
+        }
+        bench.restart();
+    }
+    mind_comes(&mut bench);
+    forget(&mut bench);
+    assert_eq!(left(&bench), ["arm"]);
+}
+
+#[test]
+fn no_unit_erases_before_that_is_on_the_disk() {
+    let (mut bench, first) = begin(true);
+    forget(&mut bench);
+    bench.say(
+        ARM,
+        W::Erased(Erased {
+            unit: 0,
+            origin: first,
+        }),
+    );
+    mind_says_hello(&mut bench);
+    lives(&mut bench, 1);
+    let second = origin(&bench);
+    bench.say(
+        MIND,
+        W::Act(act(
+            ActionId {
+                origin: second,
+                number: 1,
+            },
+            DIG,
+            &[],
+        )),
+    );
+    // The first is still asked for elsewhere, and the second is not written.
+    bench.out.clear();
+    bench.writes = false;
+    forget(&mut bench);
+    mind_says_hello(&mut bench);
+    assert!(bench.core.forget("mind").is_some());
+    bench.gather();
+    let at = bench
+        .waiting
+        .iter()
+        .rposition(|(_, one)| matches!(one, Record::Forget { .. }));
+    let (ticket, record) = bench.waiting.remove(at.unwrap());
+    bench.core.written(ticket);
+    bench.gather();
+    assert!(matches!(record, Record::Forget { .. }));
+    assert_eq!(erases(&mut bench), [0; 0]);
+    assert_eq!(left(&bench), ["arm"]);
+    bench.write();
+    bench.gather();
+    assert_eq!(erases(&mut bench), [second]);
+}
+
+#[test]
+fn a_unit_that_has_to_erase_is_not_forgotten_for_a_new_one() {
+    let (mut bench, origin) = begin(true);
+    // Nothing is open there.
+    let runs = ActionId { origin, number: 2 };
+    bench.say(ARM, said(runs, ended(Outcome::Done, Why::Unspecified)));
+    bench.core.closed(ARM);
+    forget(&mut bench);
+    bench.core.opened(ARM, part("arm"));
+    bench.say(ARM, W::Hello(hello()));
+    bench.out.clear();
+    for number in 1..=64 {
+        let unit = Unit {
+            number,
+            name: format!("u{number}"),
+            ..Unit::default()
+        };
+        let devices = vec![device(number, "left")];
+        bench.say(
+            ARM,
+            W::Register(Register {
+                unit: Some(unit),
+                devices,
+                more: false,
+            }),
+        );
+    }
+    let heard = bench.heard(ARM).into_iter();
+    let taken = heard.filter(|(_, word)| matches!(word, W::Registered(one) if one.taken));
+    assert_eq!(taken.count(), 63);
+    assert_eq!(left(&bench), ["arm"]);
+}
+
+#[test]
+fn what_the_disk_refused_of_something_forgotten_is_not_written() {
+    let mut bench = Bench::empty(vec![limb()]);
+    bench.writes = false;
+    mind_comes(&mut bench);
+    bench.core.halt();
+    bench.gather();
+    // The memory and the input that says so are refused, and the halt is taken.
+    for (ticket, record) in std::mem::take(&mut bench.waiting) {
+        match record {
+            Record::Halted(_) => bench.core.written(ticket),
+            record => bench.core.not_written(ticket, record),
+        }
+    }
+    forget(&mut bench);
+    bench.wait(2_000);
+    let given: Vec<Record> = bench.waiting.iter().map(|(_, one)| one.clone()).collect();
+    assert!(matches!(given[..], [Record::Forget { .. }]), "{given:?}");
+}
+
+/// The disk holds the memory before only when that was forgotten, so the part has to wait for the new one.
+#[test]
+fn a_part_waits_for_the_memory_that_it_begins_with() {
+    let mut bench = Bench::empty(vec![limb()]);
+    bench.writes = false;
+    mind_comes(&mut bench);
+    forget(&mut bench);
+    bench.out.clear();
+    let (ticket, record) = bench.waiting.remove(0);
+    assert!(matches!(record, Record::Memory(_)));
+    bench.core.written(ticket);
+    bench.gather();
+    assert_eq!(bench.heard(MIND).len(), 0);
+    bench.write();
+    bench.gather();
+    assert_ne!(bench.core.session(MIND), 0);
+}
+
+#[test]
 fn a_part_that_the_spec_drops_keeps_its_memory_and_nobody_waits_for_it() {
     let (mut bench, before) = begin(true);
     bench.core.closed(MIND);
@@ -431,4 +595,98 @@ fn a_part_that_the_spec_drops_keeps_its_memory_and_nobody_waits_for_it() {
         },
     );
     assert_eq!(bench::why(&report[0]).0, Some(Outcome::Done));
+}
+
+/// The actions that the arm was told to forget since this was asked last.
+fn settles(bench: &mut Bench) -> Vec<ActionId> {
+    let heard = bench.heard(ARM).into_iter();
+    let keys = heard.flat_map(|(_, word)| match word {
+        W::Settle(settle) => settle.keys,
+        _ => Vec::new(),
+    });
+    keys.map(ActionId::from).collect()
+}
+
+#[test]
+fn nothing_is_settled_before_the_disk_holds_the_forgetting() {
+    let (mut bench, origin) = begin(true);
+    let [over, runs] = [1, 2].map(|number| ActionId { origin, number });
+    bench.writes = false;
+    forget(&mut bench);
+    let end = || said(runs, ended(Outcome::Done, Why::Unspecified));
+    bench.say(ARM, end());
+    // The disk takes all but the forgetting.
+    for (ticket, record) in std::mem::take(&mut bench.waiting) {
+        match record {
+            Record::Forget { .. } => bench.core.not_written(ticket, record),
+            record => {
+                bench.disk.push(record);
+                bench.core.written(ticket);
+            }
+        }
+    }
+    bench.gather();
+    // The arm says again what was not settled.
+    for id in [over, runs] {
+        bench.say(ARM, said(id, ended(Outcome::Done, Why::Unspecified)));
+    }
+    assert_eq!(settles(&mut bench), []);
+    bench.writes = true;
+    lives(&mut bench, 2);
+    let mut settled = settles(&mut bench);
+    settled.sort();
+    settled.dedup();
+    assert_eq!(settled, [over, runs]);
+}
+
+#[test]
+fn an_older_forgetting_never_takes_the_place_of_a_newer_one() {
+    for second_is_refused_too in [false, true] {
+        let (mut bench, before) = begin(true);
+        bench.writes = false;
+        forget(&mut bench);
+        let refuse = |bench: &mut Bench| {
+            for (ticket, record) in std::mem::take(&mut bench.waiting) {
+                bench.core.not_written(ticket, record);
+            }
+        };
+        refuse(&mut bench);
+        forget(&mut bench);
+        if second_is_refused_too {
+            refuse(&mut bench);
+            lives(&mut bench, 2);
+            let given = bench.waiting.iter().map(|(_, record)| record);
+            let of: Vec<Option<u64>> = given
+                .filter_map(|record| match record {
+                    Record::Forget { erasure, .. } => Some(Some(erasure.origin)),
+                    Record::Erase(_) => Some(None),
+                    _ => None,
+                })
+                .collect();
+            assert!(
+                matches!(of[..], [Some(origin)] if origin != before),
+                "the newer memory goes first: {of:?}"
+            );
+            bench.write();
+        }
+        bench.writes = true;
+        bench.gather();
+        lives(&mut bench, 3);
+        mind_says_hello(&mut bench);
+        let keep = Keep {
+            number: 1,
+            data: b"new".to_vec(),
+            ..Keep::default()
+        };
+        bench.say(MIND, W::Keep(keep));
+        let now = origin(&bench);
+        lives(&mut bench, 3);
+        assert!(erases(&mut bench).contains(&before));
+        bench.restart();
+        assert_eq!(origin(&bench), now);
+        assert_eq!(left(&bench), ["arm"]);
+        let records = bench.core.records();
+        let is_state = |record: &Record| matches!(record, Record::State(_));
+        assert!(records.iter().any(is_state), "the state is gone");
+    }
 }
