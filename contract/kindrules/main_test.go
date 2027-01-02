@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -8,15 +9,14 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 
-	"github.com/garamsh/adam/contract/proto/kindpkg"
-	kindv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/kind/v1beta1"
+	kindv1beta2 "github.com/garamsh/adam/sdk/go/contract/adam/kind/v1beta2"
 )
 
-const file = "adam/command/v1beta1/command.proto"
+const file = "adam/command/v1beta2/command.proto"
 
 func command(t *testing.T) (*descriptorpb.FileDescriptorSet, *descriptorpb.FileDescriptorProto) {
 	t.Helper()
-	data, err := kindpkg.Files.ReadFile("command.v1beta1.binpb")
+	data, err := os.ReadFile("../kinds/packages/command.v1beta2.binpb")
 	require.NoError(t, err)
 	set := &descriptorpb.FileDescriptorSet{}
 	require.NoError(t, proto.Unmarshal(data, set))
@@ -40,6 +40,13 @@ func message(t *testing.T, f *descriptorpb.FileDescriptorProto, name string) *de
 	return nil
 }
 
+func startRule(t *testing.T, f *descriptorpb.FileDescriptorProto) *kindv1beta2.ActionRule {
+	t.Helper()
+	rule, ok := proto.GetExtension(message(t, f, "Start").GetOptions(), kindv1beta2.E_Action).(*kindv1beta2.ActionRule)
+	require.True(t, ok)
+	return rule
+}
+
 func TestChanges_FindsARuleThatChanged(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -47,19 +54,20 @@ func TestChanges_FindsARuleThatChanged(t *testing.T) {
 		want   string
 	}{
 		{"an action becomes safe to repeat", func(t *testing.T, f *descriptorpb.FileDescriptorProto) {
-			actionRule(message(t, f, "Start")).SafeToRepeat = true
-		}, "adam.command.v1beta1.Start"},
+			startRule(t, f).SafeToRepeat = true
+		}, "adam.command.v1beta2.Start"},
 		{"an action has no rule any more", func(t *testing.T, f *descriptorpb.FileDescriptorProto) {
-			proto.ClearExtension(message(t, f, "Start").GetOptions(), kindv1beta1.E_Action)
-		}, "adam.command.v1beta1.Start"},
-		{"a stream is delivered in another way", func(t *testing.T, f *descriptorpb.FileDescriptorProto) {
-			streamRule(message(t, f, "Output")).Delivery = kindv1beta1.DeliveryClass_DELIVERY_CLASS_LOG
-		}, "adam.command.v1beta1.Output"},
+			proto.ClearExtension(message(t, f, "Start").GetOptions(), kindv1beta2.E_Action)
+		}, "adam.command.v1beta2.Start"},
+		{"a message becomes a stream", func(t *testing.T, f *descriptorpb.FileDescriptorProto) {
+			proto.SetExtension(message(t, f, "Start").GetOptions(), kindv1beta2.E_Stream,
+				&kindv1beta2.StreamRule{Delivery: kindv1beta2.DeliveryClass_DELIVERY_CLASS_LOG})
+		}, "adam.command.v1beta2.Start"},
 		{"a field takes less", func(t *testing.T, f *descriptorpb.FileDescriptorProto) {
-			fieldRule(message(t, f, "Start").GetField()[0]).MaxBytes = 1
-		}, "adam.command.v1beta1.Start.script"},
+			proto.GetExtension(message(t, f, "Start").GetField()[0].GetOptions(), kindv1beta2.E_Field).(*kindv1beta2.FieldRule).MaxBytes = 1
+		}, "adam.command.v1beta2.Start.script"},
 		{"the kind has other values", func(_ *testing.T, f *descriptorpb.FileDescriptorProto) {
-			proto.GetExtension(f.GetOptions(), kindv1beta1.E_Kind).(*kindv1beta1.KindRule).Values = ""
+			proto.GetExtension(f.GetOptions(), kindv1beta2.E_Kind).(*kindv1beta2.KindRule).Values = ""
 		}, "the kind"},
 	}
 	for _, tt := range tests {
@@ -74,12 +82,20 @@ func TestChanges_FindsARuleThatChanged(t *testing.T) {
 	}
 }
 
+func TestChanges_LetsADescriptionChange(t *testing.T) {
+	before, _ := command(t)
+	after, f := command(t)
+	startRule(t, f).Description = "Other words."
+
+	assert.Empty(t, changes(before, after))
+}
+
 func TestChanges_LetsAnAdditionPass(t *testing.T) {
 	before, old := command(t)
 	after, f := command(t)
 	assert.Empty(t, changes(before, after))
 
-	proto.GetExtension(f.GetOptions(), kindv1beta1.E_Kind).(*kindv1beta1.KindRule).Minor++
+	proto.GetExtension(f.GetOptions(), kindv1beta2.E_Kind).(*kindv1beta2.KindRule).Minor++
 	old.MessageType = old.GetMessageType()[1:]
 	assert.Empty(t, changes(before, after))
 }

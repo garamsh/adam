@@ -1,13 +1,13 @@
 //! The kind `text`: where words to a person go.
 
-use adam_contract::text::v1beta1 as wire;
+use adam_kinds::text as wire;
 use bytes::Bytes;
 use prost::{DecodeError, Message};
 
 use crate::brain::Cause;
 
 /// The name of the kind.
-pub const KIND: &str = "adam.garam.sh/text/v1beta1";
+pub const KIND: &str = "adam.garam.sh/text/v1beta2";
 /// The action that says a text.
 pub const SAY: &str = "say";
 

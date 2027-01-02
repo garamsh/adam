@@ -10,7 +10,7 @@ mod part;
 use std::error::Error;
 use std::time::Duration;
 
-use adam_contract::command::v1beta1::Start;
+use adam_kinds::command::Start;
 use adam_link as wire;
 use adam_link::word::Word as W;
 use adam_sdk::connection::{Connection, Event, Program, Unsure};

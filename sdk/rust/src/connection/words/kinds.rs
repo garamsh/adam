@@ -39,16 +39,14 @@ pub(crate) struct Family {
 /// A common kind, with its actions and streams in the order of the numbers of its package.
 struct Row {
     common: Common,
-    module: &'static str,
     actions: &'static [(&'static str, Whole)],
     streams: &'static [&'static str],
 }
 
 macro_rules! row {
-    ($kind:ident, $module:literal, [$($action:literal: $message:ident),*], $streams:expr) => {
+    ($kind:ident, [$($action:literal: $message:ident),*], $streams:expr) => {
         Row {
             common: adam_kinds::$kind::KIND,
-            module: $module,
             actions: &[$(($action, whole::<adam_kinds::$kind::$message> as Whole)),*],
             streams: &$streams,
         }
@@ -56,24 +54,16 @@ macro_rules! row {
 }
 
 static COMMON: &[Row] = &[
-    row!(command, "adam.garam.sh/command/v1beta1", ["start": Start, "signal": Signal], []),
-    row!(files, "adam.garam.sh/files/v1beta1",
-        ["read": Read, "write": Write, "remove": Remove, "list": List, "search": Search], []),
-    row!(keyboard, "adam.garam.sh/keyboard/v1alpha1",
-        ["press": Press, "release": Release, "type": Type], ["state"]),
-    row!(
-        microphone,
-        "adam.garam.sh/microphone/v1alpha1",
-        [],
-        ["sound"]
-    ),
-    row!(monitor, "adam.garam.sh/monitor/v1alpha1", [], ["picture"]),
-    row!(pointer, "adam.garam.sh/pointer/v1alpha1",
-        ["move": Move, "press": Press, "release": Release, "click": Click, "scroll": Scroll],
+    row!(command, ["start": Start, "signal": Signal], []),
+    row!(files, ["read": Read, "write": Write, "remove": Remove, "list": List, "search": Search], []),
+    row!(keyboard, ["press": Press, "release": Release, "type": Type], ["state"]),
+    row!(microphone, [], ["sound"]),
+    row!(monitor, [], ["picture"]),
+    row!(pointer, ["move": Move, "press": Press, "release": Release, "click": Click, "scroll": Scroll],
         ["state"]),
-    row!(speaker, "adam.garam.sh/speaker/v1alpha1", ["play": Play], []),
-    row!(text, "adam.garam.sh/text/v1beta1", ["say": Say], []),
-    row!(tools, "adam.garam.sh/tools/v1alpha1", ["call": Call], ["tools"]),
+    row!(speaker, ["play": Play], []),
+    row!(text, ["say": Say], []),
+    row!(tools, ["call": Call], ["tools"]),
 ];
 
 fn numbers() -> impl Iterator<Item = u32> {
@@ -85,7 +75,7 @@ impl Row {
         let actions = numbers().zip(self.actions);
         Family {
             name: self.common.name.to_owned(),
-            module: Some(self.module),
+            module: Some(self.common.name),
             minor: self.common.minor,
             digest: self.common.digest,
             actions: actions
@@ -127,13 +117,13 @@ impl From<&Spoken> for Family {
 /// The name of a common kind as the SDK's modules say it.
 pub(crate) fn common(name: &str) -> Option<&'static str> {
     let mut rows = COMMON.iter();
-    rows.find_map(|row| (row.module == name).then_some(row.module))
+    rows.find_map(|row| (row.common.name == name).then_some(row.common.name))
 }
 
 /// The package of the common kind that the SDK's modules name so.
 pub(crate) fn package(name: &str) -> Option<&'static [u8]> {
     let mut rows = COMMON.iter();
-    rows.find_map(|row| (row.module == name).then_some(row.common.package))
+    rows.find_map(|row| (row.common.name == name).then_some(row.common.package))
 }
 
 /// What the Link contract says of a kind that a part named.
@@ -142,7 +132,7 @@ pub(crate) fn family(kind: &Kind) -> Option<Family> {
         Form::Package(spoken) => Some(Family::from(spoken.as_ref())),
         Form::Common(name) => {
             let mut rows = COMMON.iter();
-            rows.find(|row| row.module == *name).map(Row::family)
+            rows.find(|row| row.common.name == *name).map(Row::family)
         }
     }
 }

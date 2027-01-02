@@ -6,9 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, UNIX_EPOCH};
 
-use adam_contract::command::v1beta1 as command_module;
-use adam_contract::files::v1beta1 as files_v1beta1;
-use adam_contract::text::v1beta1 as text;
+use adam_kinds::text;
 use adam_link as wire;
 use adam_link::word::Word as W;
 use bytes::Bytes;
@@ -25,6 +23,8 @@ use crate::connection::words::{
 };
 use crate::device::{Device, Limits, Observation, Seen, State, Use};
 use crate::end::{End, Outcome, Why};
+use crate::forms::command as command_form;
+use crate::forms::files as files_form;
 use crate::key::Key;
 use crate::kinds::files;
 use crate::moment::Moment;
@@ -389,12 +389,12 @@ impl Brain {
                     return Ok(());
                 }
                 let heard = std::mem::take(&mut self.input);
-                let heard = text::Heard::decode(Bytes::from(heard))
+                let heard = text::Heard::decode(heard.as_slice())
                     .map_err(|_| SessionError::Broken("something said that is none"))?;
                 let attachments = heard.attachments.into_iter().map(|one| Attachment {
                     media_type: one.media_type,
                     name: one.name,
-                    data: one.data,
+                    data: one.data.into(),
                 });
                 Some(Inputted::Said {
                     source: input.source,
@@ -489,7 +489,7 @@ impl Brain {
         // kind.
         let data = Bytes::from(piece.data);
         let data = if command {
-            command_module::Output { data }.encode_to_vec().into()
+            command_form::Output { data }.encode_to_vec().into()
         } else {
             data
         };
@@ -712,15 +712,13 @@ impl Brain {
 /// The arguments of a `write` as the Link contract has them, and the content, which it takes in
 /// pieces.
 fn without_content(arguments: &[u8]) -> Result<(Vec<u8>, Bytes), SessionError> {
-    let write = files_v1beta1::Write::decode(arguments)
+    let write = files_form::Write::decode(arguments)
         .map_err(|_| SessionError::Misuse("arguments that are no write"))?;
     let from = write.from.map(|from| match from {
-        files_v1beta1::write::From::Digest(digest) => {
+        files_form::write::From::Digest(digest) => {
             adam_kinds::files::write::From::Digest(digest.into())
         }
-        files_v1beta1::write::From::Absent(absent) => {
-            adam_kinds::files::write::From::Absent(absent)
-        }
+        files_form::write::From::Absent(absent) => adam_kinds::files::write::From::Absent(absent),
     });
     let without = adam_kinds::files::Write {
         path: write.path,

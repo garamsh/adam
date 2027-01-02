@@ -8,7 +8,7 @@ use std::os::unix::net::UnixStream as StdUnixStream;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use adam_contract::command::v1beta1 as command_module;
+use crate::forms::command as command_form;
 use adam_link::word::Word as W;
 use adam_link::{self as wire, Word};
 use bytes::{Bytes, BytesMut};
@@ -701,7 +701,7 @@ impl Reporter {
         // What a command prints is a message in the module of the kind, and the bytes themselves here.
         let data = match (kind, stream) {
             (Some(kind), "output") if kind == adam_kinds::command::KIND.name => {
-                command_module::Output::decode(data)
+                command_form::Output::decode(data)
                     .map_err(|_| SessionError::Misuse("an output that is none"))?
                     .data
             }

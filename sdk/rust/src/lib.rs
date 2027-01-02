@@ -8,6 +8,7 @@ pub mod connection;
 mod descriptors;
 pub mod device;
 pub mod end;
+mod forms;
 pub mod frame;
 pub mod given;
 pub mod key;

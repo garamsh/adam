@@ -12,7 +12,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 
-	kindv1beta1 "github.com/garamsh/adam/sdk/go/contract/adam/kind/v1beta1"
+	kindv1beta2 "github.com/garamsh/adam/sdk/go/contract/adam/kind/v1beta2"
 )
 
 func main() {
@@ -59,7 +59,7 @@ func changes(before, after *descriptorpb.FileDescriptorSet) []string {
 			continue
 		}
 		differ := func(what string, before, after proto.Message) {
-			if !proto.Equal(before, after) {
+			if !proto.Equal(undescribed(before), undescribed(after)) {
 				found = append(found, fmt.Sprintf("%s: the rule of %s was {%v} and is {%v}", old.GetName(), what, before, after))
 			}
 		}
@@ -69,10 +69,11 @@ func changes(before, after *descriptorpb.FileDescriptorSet) []string {
 	return found
 }
 
-// kindRule leaves out the minor version, which is there to change.
+// kindRule leaves out the minor version, which is there to change, and the description, which is words for
+// people.
 func kindRule(file *descriptorpb.FileDescriptorProto) proto.Message {
-	rule, _ := proto.GetExtension(file.GetOptions(), kindv1beta1.E_Kind).(*kindv1beta1.KindRule)
-	return &kindv1beta1.KindRule{Name: rule.GetName(), Values: rule.GetValues()}
+	rule, _ := proto.GetExtension(file.GetOptions(), kindv1beta2.E_Kind).(*kindv1beta2.KindRule)
+	return &kindv1beta2.KindRule{Name: rule.GetName(), Values: rule.GetValues()}
 }
 
 func compareMessages(in string, before, after []*descriptorpb.DescriptorProto, differ func(string, proto.Message, proto.Message)) {
@@ -101,17 +102,27 @@ func compareMessages(in string, before, after []*descriptorpb.DescriptorProto, d
 	}
 }
 
-func actionRule(message *descriptorpb.DescriptorProto) *kindv1beta1.ActionRule {
-	rule, _ := proto.GetExtension(message.GetOptions(), kindv1beta1.E_Action).(*kindv1beta1.ActionRule)
+func actionRule(message *descriptorpb.DescriptorProto) *kindv1beta2.ActionRule {
+	rule, _ := proto.GetExtension(message.GetOptions(), kindv1beta2.E_Action).(*kindv1beta2.ActionRule)
 	return rule
 }
 
-func streamRule(message *descriptorpb.DescriptorProto) *kindv1beta1.StreamRule {
-	rule, _ := proto.GetExtension(message.GetOptions(), kindv1beta1.E_Stream).(*kindv1beta1.StreamRule)
+func streamRule(message *descriptorpb.DescriptorProto) *kindv1beta2.StreamRule {
+	rule, _ := proto.GetExtension(message.GetOptions(), kindv1beta2.E_Stream).(*kindv1beta2.StreamRule)
 	return rule
 }
 
-func fieldRule(field *descriptorpb.FieldDescriptorProto) *kindv1beta1.FieldRule {
-	rule, _ := proto.GetExtension(field.GetOptions(), kindv1beta1.E_Field).(*kindv1beta1.FieldRule)
+func fieldRule(field *descriptorpb.FieldDescriptorProto) *kindv1beta2.FieldRule {
+	rule, _ := proto.GetExtension(field.GetOptions(), kindv1beta2.E_Field).(*kindv1beta2.FieldRule)
 	return rule
+}
+
+// undescribed is a copy of the rule without its description.
+func undescribed(rule proto.Message) proto.Message {
+	copied := proto.Clone(rule)
+	message := copied.ProtoReflect()
+	if message.IsValid() {
+		message.Clear(message.Descriptor().Fields().ByName("description"))
+	}
+	return copied
 }

@@ -1,21 +1,8 @@
 syntax = "proto3";
 
-// The kind `command`: programs run by a shell on a computer. A command outlives the connection.
-//
-// Cancel: SIGTERM to the command's whole process group, and SIGKILL to what is left of it 10 s
-// later. The end is `cancelled`, with StartEnd, or `done` when the command had ended before.
-// Halt: the same for every command of the device, the first signal within 1 s. The device refuses
-// `start` with an older epoch.
-// Neutral, after the loss of a brain or the core: no new command starts. One that runs goes on.
-package adam.command.v1beta1;
-
-import "adam/kind/v1beta1/kind.proto";
-
-option (adam.kind.v1beta1.kind) = {
-  name: "adam.garam.sh/command/v1beta1"
-  minor: 0
-  values: "adam.command.v1beta1.Values"
-};
+// The forms in which `kinds::command` of the SDK has its messages, and in which the brain's side hands them
+// on before it writes them as the kind of the Link contract says them. They go over no way.
+package adam.sdk.command;
 
 // What a `command` device says of itself at registration.
 message Values {
@@ -34,25 +21,14 @@ message Values {
 // The action `start`. It is open until the command ends. Its validity says until when it may start,
 // not how long it may run: the brain stops one that takes too long. Its input is empty.
 message Start {
-  option (adam.kind.v1beta1.action) = {
-    type: "start"
-    end: "adam.command.v1beta1.StartEnd"
-    failure: "adam.command.v1beta1.StartFailure"
-    running: "adam.command.v1beta1.StartRunning"
-    end_can_be_looked_up: true
-    lasting: LASTING_UNLESS_CONTAINED
-  };
   // Given to the shell with `-c`. Linux takes no longer argument.
-  string script = 1 [(adam.kind.v1beta1.field) = {
-    required: true
-    max_bytes: 131071
-  }];
+  string script = 1;
   // Absolute, or relative to Values.folder. Empty: Values.folder.
-  string folder = 2 [(adam.kind.v1beta1.field) = {max_bytes: 4096}];
+  string folder = 2;
   // Added to the environment of the device, and stronger than it. Holds no secret. A name and its
   // value are together at most 131,070 bytes, and all of them at most 512 KiB; more is refused as
   // END_REASON_INVALID.
-  map<string, string> environment = 3 [(adam.kind.v1beta1.field) = {max_items: 256}];
+  map<string, string> environment = 3;
 }
 
 // In Running.detail: sent when the connection sees the start mark made by the supervisor.
@@ -103,10 +79,6 @@ enum StartFailureReason {
 // they were written. ActionOutput.offset is the offset of the first byte of `data` in the file at
 // `output_path`.
 message Output {
-  option (adam.kind.v1beta1.stream) = {
-    name: "output"
-    delivery: DELIVERY_CLASS_STREAM
-  };
   // At most 64 KiB. Not cut at characters.
   bytes data = 1;
 }
@@ -114,21 +86,10 @@ message Output {
 // The action `signal`: a signal to the process group of a running command. To stop a command, a
 // brain cancels its `start` instead.
 message Signal {
-  option (adam.kind.v1beta1.action) = {
-    type: "signal"
-    failure: "adam.command.v1beta1.SignalFailure"
-    lasting: LASTING_UNLESS_CONTAINED
-  };
   // Repeat key of the `start`.
-  string start_key = 1 [(adam.kind.v1beta1.field) = {
-    required: true
-    max_bytes: 64
-  }];
+  string start_key = 1;
   // The name without `SIG`, such as `INT` or `HUP`.
-  string signal = 2 [(adam.kind.v1beta1.field) = {
-    required: true
-    max_bytes: 16
-  }];
+  string signal = 2;
 }
 
 // In End.detail when a `signal` failed.

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use adam_contract::command::v1beta1 as wire;
+use crate::forms::command as wire;
 use bytes::Bytes;
 use prost::{DecodeError, Message};
 
@@ -10,7 +10,7 @@ use crate::connection::{PIECE, Reporter, Sending};
 use crate::session::SessionError;
 
 /// The kind's name.
-pub const KIND: &str = "adam.garam.sh/command/v1beta1";
+pub const KIND: &str = "adam.garam.sh/command/v1beta2";
 /// The action type that starts a script.
 pub const START: &str = "start";
 /// The stream of what a script prints.
