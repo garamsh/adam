@@ -34,6 +34,17 @@ message Spec {
   repeated HostConnection host_connections = 8;
   // The seats that routes lead to.
   repeated Seat seats = 9;
+  // The new core: who the host talks with. The old core does not know this and the fields of Plugin from
+  // `uses` on. The new core refuses `routes`, `seats`, `host_connections` and `Plugin.role`.
+  Host host = 10;
+}
+
+// The host, to the new core.
+message Host {
+  // The part that what the host says goes to. Empty: the only part that names a key.
+  string to = 1;
+  // The sources whose texts may be an instruction, such as `person`.
+  repeated string trusted_sources = 2;
 }
 
 // A part that a brain plays in the body, such as `fast` for live sound and `deep` for thought and
@@ -70,6 +81,17 @@ message Plugin {
     // Refused: a checker. An alpha.
     adam.checker.v1alpha1.Checker checker = 9;
   }
+  // The new core: the part behind the plugin's own word for a thing that it uses. Where no part of the
+  // spec says this, each part may use all that the others give. Where one does, a part gets only what is
+  // named here, and the host's part also what the host says. At most 32.
+  map<string, string> uses = 10;
+  // The new core: name of the key of a model's API, as Brain.key.
+  string key = 11;
+  // The new core: what of it may be an instruction: streams, as `<unit>.<device>.<stream>`, and whole
+  // devices, as `<unit>.<device>`, with what their actions give. All else is untrusted.
+  repeated string trusted = 12;
+  // The new core: as Connection.away_limit_ms.
+  uint64 away_limit_ms = 13;
 }
 
 // What a spec says of a brain.

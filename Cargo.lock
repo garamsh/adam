@@ -103,9 +103,12 @@ dependencies = [
 name = "adam-core-linux"
 version = "0.0.0"
 dependencies = [
+ "adam-contract",
  "adam-core-decide",
  "adam-link",
  "getrandom 0.4.4",
+ "prost",
+ "prost-reflect",
  "prost-types",
  "protox",
  "rusqlite",
