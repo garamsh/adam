@@ -6,7 +6,7 @@ use std::os::unix::net::UnixStream as StdUnixStream;
 use std::time::Duration;
 
 use adam_brain_llm::{given, serve};
-use adam_contract::text::v1beta1::{Heard, Say};
+use adam_contract::text::v1beta1::{Attachment, Heard, Say};
 use adam_link::word::Word as W;
 use adam_link::{self as wire, Word};
 use adam_sdk::connection::Program;
@@ -129,12 +129,22 @@ async fn talk(core: &mut Socket) -> Result<(), Failed> {
     start(core).await?;
     let heard = Heard {
         text: "hello".to_owned(),
+        attachments: vec![Attachment {
+            media_type: "text/plain".to_owned(),
+            name: "note".to_owned(),
+            data: "inside the note".into(),
+        }],
         ..Heard::default()
     };
     core.say(input(1, wire::input::What::Said(heard.encode_to_vec())))
         .await?;
-    core.keeps_until(|word| matches!(word, W::Keep(keep) if keep.inputs == [1]))
+    let kept = core
+        .keeps_until(|word| matches!(word, W::Keep(keep) if keep.inputs == [1]))
         .await?;
+    assert!(
+        matches!(&kept, W::Keep(keep) if String::from_utf8_lossy(&keep.data).contains("inside the note")),
+        "{kept:?}"
+    );
     core.say(input(2, wire::input::What::Cancel(wire::Cancel::default())))
         .await?;
 
