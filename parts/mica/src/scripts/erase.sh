@@ -1,11 +1,17 @@
 # erase <state folder> <mark> <key prefix> ["<name> <number> <start time> <boot id>"]...: ends and removes all there is
 # of the actions whose key begins so, also of a start that comes later. The items are the groups that the
-# connection knows of, which need no file. Prints `erased`, or `left` where something may still run.
+# connection knows of, which need no file. An empty prefix is all of one core's memory: its mark goes first,
+# and no start that carries it runs after that. Prints `erased`, or `left <what>...` where something may
+# still run.
 check_mark "$1" "$2"
-root=$1/commands writes=$1/writes prefix=$3
+state=$1 root=$1/commands writes=$1/writes prefix=$3
 shift 3
-# A start that makes its folder after this one looked finds the mark.
-mkdir -p "$root" && ln -sfT erased "$root/erased.$prefix" && sync "$root" || exit 1
+mkdir -p "$root" || exit 1
+if [ -n "$prefix" ]; then
+    ln -sfT erased "$root/erased.$prefix" && sync "$root" || exit 1
+else
+    rm -f -- "$state/core-mark" && sync "$state" || exit 1
+fi
 
 # end_group: sends a KILL to what runs of the command folder `d` and returns whether something may run.
 end_group() {
@@ -25,14 +31,25 @@ end_supervisor() {
 
 # `rest` is what may still run or be there: `left` is a name of group_runs.
 until=$(($(date +%s) + 5))
+own=$(sed 's/.*) //' "/proc/$$/stat" | cut -d' ' -f3)
+# end_named: sends a KILL to what carries the name of a command.
+end_named() {
+    for environ in $(grep -lzF -- "ADAM_COMMAND=$root/" /proc/[0-9]*/environ 2>/dev/null); do
+        group=$(sed 's/.*) //' "${environ%/environ}/stat" 2>/dev/null | cut -d' ' -f3)
+        case $group in "" | 0 | 1 | *[!0-9]* | "$own") continue ;; esac
+        kill -s KILL -- "-$group" 2>/dev/null
+        rest="$rest process-group-$group"
+    done
+}
 while :; do
     rest=
+    [ -n "$prefix" ] || end_named
     for item; do
         read -r name pgid began booted <<END
 $item
 END
         d=$root/$name
-        ! end_group || rest=1
+        ! end_group || rest="$rest $name"
     done
     for d in "$root/$prefix"*; do
         if [ -d "$d" ] && [ ! -L "$d" ]; then
@@ -44,12 +61,12 @@ END
             if end_group; then
                 # Which its group is stays written, so that the next one finds it.
                 rm -rf -- "$d/out"
-                rest=1
+                rest="$rest ${d##*/}"
                 continue
             fi
-            ! end_supervisor || { rest=1 && continue; }
+            ! end_supervisor || { rest="$rest ${d##*/}" && continue; }
         fi
-        [ ! -e "$d" ] && [ ! -L "$d" ] || rm -rf -- "$d" 2>/dev/null || rest=1
+        [ ! -e "$d" ] && [ ! -L "$d" ] || rm -rf -- "$d" 2>/dev/null || rest="$rest ${d##*/}"
     done
     [ -n "$rest" ] && [ "$(date +%s)" -lt "$until" ] || break
     sleep 0.02
@@ -62,4 +79,4 @@ for note in "$writes/$prefix"*; do
     rm -rf -- "$note"
 done
 sync "$root" "$writes" 2>/dev/null
-[ -z "$rest" ] && echo erased || echo left
+[ -z "$rest" ] && echo erased || echo "left$rest"

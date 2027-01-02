@@ -1404,3 +1404,18 @@ async fn a_connection_that_knows_no_group_answers_for_what_runs() -> Test {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn a_start_of_a_core_whose_memory_was_dropped_starts_nothing() -> Test {
+    let unit = unit().await?;
+    unit.computer.keep_core_mark(b"before").await?;
+    let other = started_again(&unit).await?;
+    assert_eq!(other.forsake().await?, None);
+    other.keep_core_mark(b"the next").await?;
+
+    let started = unit.computer.start(ONE, &script("echo ran >ran")).await?;
+
+    assert_eq!(started, Started::Forgotten);
+    assert!(!unit.folder.path().join("ran").exists());
+    Ok(())
+}
