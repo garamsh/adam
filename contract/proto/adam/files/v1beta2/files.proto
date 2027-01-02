@@ -22,14 +22,17 @@ option (adam.kind.v1beta2.kind) = {
   name: "adam.garam.sh/files/v1beta2"
   minor: 0
   values: "adam.files.v1beta2.Values"
+  description:
+    "The files of a computer. Use it to read, write, remove, list and find files without a shell. A file "
+    "is changed only when it is still as it was seen."
 };
 
 // What a `files` device says of itself at registration.
 message Values {
   // What a relative path starts from. Absolute. The same as `command`'s of the same unit.
-  string folder = 1;
+  string folder = 1 [(adam.kind.v1beta2.field) = {description: "The folder that a relative path starts from, as an absolute path."}];
   // Largest content of one read or write, at most 8 MiB.
-  uint64 max_content_bytes = 2;
+  uint64 max_content_bytes = 2 [(adam.kind.v1beta2.field) = {description: "Most bytes of one read or write."}];
 }
 
 // The action `read`: a file, or a part of it.
@@ -47,16 +50,20 @@ message Read {
     lasting: LASTING_NEVER
     needs_no_hold: true
     needs_no_guard: true
+    description:
+      "Reads a file, or a part of it. It gives the bytes, and at the end the digest that a later write or"
+      " remove of the file names."
   };
   // Which file.
   string path = 1 [(adam.kind.v1beta2.field) = {
     required: true
     max_bytes: 4096
+    description: "The file, absolute or relative to the device's folder. It may pass no symbolic link."
   }];
   // First byte wanted.
-  uint64 offset = 2;
+  uint64 offset = 2 [(adam.kind.v1beta2.field) = {description: "The first byte to read, counted from 0."}];
   // Most bytes wanted. 0: to the end of the file, at most Values.max_content_bytes.
-  uint64 max_bytes = 3;
+  uint64 max_bytes = 3 [(adam.kind.v1beta2.field) = {description: "Most bytes to read. 0: to the end of the file, as far as the device reads at once."}];
 }
 
 // In Ended.detail of a `read`. Its pieces are the bytes from `offset` on, fewer than asked for at the
@@ -67,9 +74,9 @@ message Read {
 // may be seen halfway.
 message ReadEnd {
   // Of the whole file, from the same read as the pieces.
-  bytes digest = 1;
+  bytes digest = 1 [(adam.kind.v1beta2.field) = {description: "The SHA-256 of the whole file. A write or remove names it to say which content was seen."}];
   // Bytes in the whole file.
-  uint64 size = 2;
+  uint64 size = 2 [(adam.kind.v1beta2.field) = {description: "How many bytes the whole file has."}];
 }
 
 // The action `write`: the whole content of a file, from one digest to another. Its pieces are that
@@ -89,11 +96,17 @@ message Write {
     safe_to_repeat: true
     lasting: LASTING_UNLESS_CONTAINED
     needs_no_guard: true
+    description:
+      "Writes the whole content of a file. It changes the file only when it still is as it was seen, or "
+      "when none is there, and never halfway. Use it to make or change a file."
   };
   // Which file.
   string path = 1 [(adam.kind.v1beta2.field) = {
     required: true
     max_bytes: 4096
+    description:
+      "The file, absolute or relative to the device's folder. It may pass no symbolic link. Folders that "
+      "are missing are made."
   }];
   // What has to be there now.
   oneof from {
@@ -102,9 +115,10 @@ message Write {
       required: true
       min_bytes: 32
       max_bytes: 32
+      description: "The SHA-256 of the content that has to be there now."
     }];
     // Nothing. Only `true` is valid.
-    bool absent = 3;
+    bool absent = 3 [(adam.kind.v1beta2.field) = {description: "True: no file may be there now."}];
   }
   // Digest of the whole content. When what the pieces hold has another one, the action fails and
   // changes nothing.
@@ -112,13 +126,14 @@ message Write {
     required: true
     min_bytes: 32
     max_bytes: 32
+    description: "The SHA-256 of the whole new content."
   }];
 }
 
 // In Ended.detail of a `write`.
 message WriteEnd {
   // The file was at `to` already.
-  bool was_there = 1;
+  bool was_there = 1 [(adam.kind.v1beta2.field) = {description: "The file had this content already."}];
 }
 
 // The action `remove`: a file, only while it has the digest that was seen. It is `done` when nothing
@@ -132,24 +147,27 @@ message Remove {
     safe_to_repeat: true
     lasting: LASTING_UNLESS_CONTAINED
     needs_no_guard: true
+    description: "Removes a file, only when it still is as it was seen."
   };
   // Which file.
   string path = 1 [(adam.kind.v1beta2.field) = {
     required: true
     max_bytes: 4096
+    description: "The file, absolute or relative to the device's folder. It may pass no symbolic link."
   }];
   // Its digest.
   bytes digest = 2 [(adam.kind.v1beta2.field) = {
     required: true
     min_bytes: 32
     max_bytes: 32
+    description: "The SHA-256 of the content that has to be there now."
   }];
 }
 
 // In Ended.detail of a `remove`.
 message RemoveEnd {
   // Nothing was there.
-  bool was_gone = 1;
+  bool was_gone = 1 [(adam.kind.v1beta2.field) = {description: "No file was there."}];
 }
 
 // The action `list`: the direct entries of a folder.
@@ -163,30 +181,32 @@ message List {
     lasting: LASTING_NEVER
     needs_no_hold: true
     needs_no_guard: true
+    description: "Lists what is directly in a folder."
   };
   // Which folder.
   string path = 1 [(adam.kind.v1beta2.field) = {
     required: true
     max_bytes: 4096
+    description: "The folder, absolute or relative to the device's folder. It may pass no symbolic link."
   }];
 }
 
 // In Ended.detail of a `list`.
 message ListEnd {
   // Sorted by path, at most 10,000, and no more than fit one word to the core, at most 960 KiB.
-  repeated Entry entries = 1;
+  repeated Entry entries = 1 [(adam.kind.v1beta2.field) = {description: "What is in the folder, sorted by path."}];
   // There are more.
-  bool cut = 2;
+  bool cut = 2 [(adam.kind.v1beta2.field) = {description: "There is more that is not in the list."}];
 }
 
 // One entry of a folder.
 message Entry {
   // Absolute.
-  string path = 1;
+  string path = 1 [(adam.kind.v1beta2.field) = {description: "The absolute path."}];
   // What it is.
-  EntryType type = 2;
+  EntryType type = 2 [(adam.kind.v1beta2.field) = {description: "Whether it is a file, a folder, a symbolic link or something else."}];
   // Bytes, for a file.
-  uint64 size = 3;
+  uint64 size = 3 [(adam.kind.v1beta2.field) = {description: "How many bytes a file has."}];
 }
 
 // What an entry of a folder is.
@@ -212,16 +232,23 @@ message Search {
     lasting: LASTING_NEVER
     needs_no_hold: true
     needs_no_guard: true
+    description: "Finds files below a folder by their path, not by what is in them."
   };
   // Where to start.
   string path = 1 [(adam.kind.v1beta2.field) = {
     required: true
     max_bytes: 4096
+    description:
+      "The folder to search below, absolute or relative to the device's folder. It may pass no symbolic "
+      "link."
   }];
   // A glob against the path below `path`: `*` and `?` stay in one part, `**` passes parts.
   string pattern = 2 [(adam.kind.v1beta2.field) = {
     required: true
     max_bytes: 4096
+    description:
+      "What the path below that folder has to match: `*` and `?` stay within one name, `**` passes "
+      "folders, as in `**/*.md`."
   }];
 }
 
@@ -229,19 +256,19 @@ message Search {
 message SearchEnd {
   // Relative to the folder searched, sorted, at most 10,000, and no more than fit one word to the core,
   // at most 960 KiB.
-  repeated string paths = 1;
+  repeated string paths = 1 [(adam.kind.v1beta2.field) = {description: "The paths that match, relative to the folder searched, sorted."}];
   // There are more.
-  bool cut = 2;
+  bool cut = 2 [(adam.kind.v1beta2.field) = {description: "There are more that are not in the list."}];
 }
 
 // In Ended.detail when an action of this kind failed. Nothing was changed.
 message Failure {
   // Why.
-  FailureReason reason = 1;
+  FailureReason reason = 1 [(adam.kind.v1beta2.field) = {description: "Why it failed. Nothing was changed."}];
   // For FAILURE_REASON_OTHER_CONTENT: the digest that is there. Empty: nothing is there.
-  bytes digest = 2;
+  bytes digest = 2 [(adam.kind.v1beta2.field) = {description: "The SHA-256 of what is there, when that is not what was named. Empty: nothing is there."}];
   // For FAILURE_REASON_LINK: where the link leads.
-  string leads_to = 3;
+  string leads_to = 3 [(adam.kind.v1beta2.field) = {description: "Where the symbolic link on the path leads."}];
 }
 
 // Why an action on a file failed.

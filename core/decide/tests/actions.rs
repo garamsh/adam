@@ -242,8 +242,9 @@ fn what_cannot_be_done_is_refused_with_the_reason() {
         let said = bench.reports(MIND, id).pop();
         assert_eq!(said.as_ref().map(why), Some((None, expected)), "{what}");
         assert_eq!(acts(&mut bench), [], "{what}");
-        // It never started, so the same key can be used again.
-        bench.say(MIND, W::Act(bench::act(id, BEND, &[8, 5])));
+        // It never started, so it holds up nothing.
+        let next = ActionId { number: 2, ..id };
+        bench.say(MIND, W::Act(bench::act(next, BEND, &[8, 5])));
         assert_eq!(acts(&mut bench).len(), 1, "{what}");
     }
 }

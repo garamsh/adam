@@ -1,5 +1,5 @@
 .PHONY: lint lint-docs lint-links lint-workflows lint-commits lint-proto lint-generated lint-rust lint-go lint-python \
-	breaking generate format test test-rust test-go test-go-root test-cluster test-bot test-guide test-stability bench-check bench-tasks build build-rust build-go \
+	breaking generate format test test-rust test-rust-root test-go test-go-root test-cluster test-bot test-guide test-stability bench-check bench-tasks build build-rust build-go \
 	build-conformance fetch-sluice audit package package-check package-apparmor image plan ci
 
 # The check tools run from images pinned by digest, with no network and the tree read-only, so a
@@ -162,11 +162,11 @@ define count_rust
 endef
 
 # The crates that a chip without an operating system runs too, so they build without std.
-ON_A_CHIP = adam-link adam-kinds adam-core-decide
+ON_A_CHIP = adam-link adam-core-decide adam-kinds
 lint-rust:
 	$(count_rust)
-	@if grep -rIi mica core old/core sdk/rust; then echo "$@: the core knows no provider of computers" >&2; exit 1; fi
-	@if grep -rIiE 'adam.arm|maker\.example' core old/core sdk/rust contract/proto; then echo "$@: the core knows no kind of a maker" >&2; exit 1; fi
+	@if grep -rIi mica core sdk/rust old/core old/sdk; then echo "$@: the core knows no provider of computers" >&2; exit 1; fi
+	@if grep -rIiE 'adam.arm|maker\.example' core sdk/rust old/core old/sdk contract/proto; then echo "$@: the core knows no kind of a maker" >&2; exit 1; fi
 	@if grep -rIiwE 'monitor|pointer|keyboard' core/*/src old/core/src; then echo "$@: the core looks at no kind of a screen" >&2; exit 1; fi
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -197,9 +197,17 @@ format:
 
 test: test-rust test-go
 
+# The crates whose tests run. ci.yml splits them between two jobs.
+RUST_TESTS = --workspace
 test-rust:
 	$(count_rust)
-	cargo test --workspace --locked
+	cargo test $(RUST_TESTS) --locked
+
+# A write held halfway in the kernel takes root: the test is built as the caller and run with sudo.
+test-rust-root:
+	cargo test --locked -p adam-sandbox --test half_write --no-run --message-format=json \
+	| sed -n 's/.*"executable":"\([^"]*half_write[^"]*\)".*/\1/p' > target/half_write.path
+	sudo "$$(cat target/half_write.path)" --ignored
 
 # Go tests run the suites of tests/conformance, and a real sluice.
 test-go: build-conformance fetch-sluice
@@ -414,7 +422,7 @@ image:
 # name gets them, and so do the launcher, the wrapper, the sandbox and the command line, which hold a body's
 # boxes and keys. Of sdk/go/ those are the packages that WALLS names, which the launcher and the wrapper are
 # built from. guide is what the guides are made of: it has the package built and followed.
-PLAIN = \.md$$|^docs/|^bench/|^tests/(bot|guide|reach|voice)/|^tests/arm/[^/]+\.go$$|^sdk/go/|^(core/[^/]+|old/core|contract/(kinds|link|rust)|sdk/rust|parts/[^/]+|tests/[^/]+)/(src|tests)/|^internal/(brain|kindrules|tools)/
+PLAIN = \.md$$|^docs/|^bench/|^tests/(bot|guide|reach|voice)/|^tests/arm/[^/]+\.go$$|^sdk/go/|^(core/[^/]+|old/core|old/sdk|contract/(kinds|link|rust)|sdk/rust|parts/[^/]+|tests/[^/]+)/(src|tests)/|^internal/(brain|kindrules|tools)/
 WALLS = ^sdk/go/(descriptor|frame|contract/adam/(core|kind|launcher|plugin|text))/
 GUIDE = ^docs/(guide|example)/|^tests/(guide|reach)/
 plan:

@@ -335,25 +335,24 @@ var File_adam_speaker_v1alpha2_speaker_proto protoreflect.FileDescriptor
 
 const file_adam_speaker_v1alpha2_speaker_proto_rawDesc = "" +
 	"\n" +
-	"#adam/speaker/v1alpha2/speaker.proto\x12\x15adam.speaker.v1alpha2\x1a\x1cadam/kind/v1beta2/kind.proto\"A\n" +
-	"\x06Values\x127\n" +
-	"\aformats\x18\x01 \x03(\v2\x1d.adam.speaker.v1alpha2.FormatR\aformats\"S\n" +
-	"\x06Format\x12!\n" +
-	"\x04rate\x18\x01 \x01(\rB\r\x9a\xf4\x18\t\x18\xe8\a \x80\xb8\x17(\x01R\x04rate\x12&\n" +
-	"\bchannels\x18\x02 \x01(\rB\n" +
-	"\x9a\xf4\x18\x06\x18\x01 \b(\x01R\bchannels\"\xa6\x01\n" +
-	"\x04Play\x12=\n" +
-	"\x06format\x18\x01 \x01(\v2\x1d.adam.speaker.v1alpha2.FormatB\x06\x9a\xf4\x18\x02\b\x01R\x06format:_\x9a\xf4\x18[\b\x01\x12\x04play*!adam.speaker.v1alpha2.PlayFailure2(\n" +
-	"\x1badam.speaker.v1alpha2.Sound\x12\asamples\x18\x01H\x01`\x01h\x01\")\n" +
-	"\x05Sound\x12 \n" +
-	"\asamples\x18\x01 \x01(\fB\x06\x9a\xf4\x18\x02\b\x01R\asamples\"O\n" +
-	"\vPlayFailure\x12@\n" +
-	"\x06reason\x18\x01 \x01(\x0e2(.adam.speaker.v1alpha2.PlayFailureReasonR\x06reason*x\n" +
+	"#adam/speaker/v1alpha2/speaker.proto\x12\x15adam.speaker.v1alpha2\x1a\x1cadam/kind/v1beta2/kind.proto\"|\n" +
+	"\x06Values\x12r\n" +
+	"\aformats\x18\x01 \x03(\v2\x1d.adam.speaker.v1alpha2.FormatB9\x9a\xf4\x185B3The formats that it plays, the preferred one first.R\aformats\"\xbb\x01\n" +
+	"\x06Format\x12U\n" +
+	"\x04rate\x18\x01 \x01(\rBA\x9a\xf4\x18=\x18\xe8\a \x80\xb8\x17(\x01B2Samples of one channel in a second, such as 24000.R\x04rate\x12Z\n" +
+	"\bchannels\x18\x02 \x01(\rB>\x9a\xf4\x18:\x18\x01 \b(\x01B2How many channels: 1 is mono, 2 is left and right.R\bchannels\"\xa3\x03\n" +
+	"\x04Play\x12|\n" +
+	"\x06format\x18\x01 \x01(\v2\x1d.adam.speaker.v1alpha2.FormatBE\x9a\xf4\x18A\b\x01B=How the sound is written. One of those that the device plays.R\x06format:\x9c\x02\x9a\xf4\x18\x97\x02\b\x01\x12\x04play*!adam.speaker.v1alpha2.PlayFailure2(\n" +
+	"\x1badam.speaker.v1alpha2.Sound\x12\asamples\x18\x01H\x01`\x01h\x01z\xb9\x01Plays sound that flows to it piece by piece. Use one for each answer. One that comes while another plays waits behind it. Stop it to be silent at once; its end tells how much was heard.\"\x7f\n" +
+	"\x05Sound\x12v\n" +
+	"\asamples\x18\x01 \x01(\fB\\\x9a\xf4\x18X\b\x01BTSigned 16-bit samples, little-endian, the channels of one moment next to each other.R\asamples\"\x80\x01\n" +
+	"\vPlayFailure\x12q\n" +
+	"\x06reason\x18\x01 \x01(\x0e2(.adam.speaker.v1alpha2.PlayFailureReasonB/\x9a\xf4\x18+B)Why it was not played, or not to its end.R\x06reason*x\n" +
 	"\x11PlayFailureReason\x12#\n" +
 	"\x1fPLAY_FAILURE_REASON_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aPLAY_FAILURE_REASON_FORMAT\x10\x01\x12\x1e\n" +
-	"\x1aPLAY_FAILURE_REASON_DEVICE\x10\x02B\xb0\x02\x9a\xf4\x18>\n" +
-	"\x1eadam.garam.sh/speaker/v1alpha2\x1a\x1cadam.speaker.v1alpha2.Values\n" +
+	"\x1aPLAY_FAILURE_REASON_DEVICE\x10\x02B\xc0\x03\x9a\xf4\x18\xcd\x01\n" +
+	"\x1eadam.garam.sh/speaker/v1alpha2\x1a\x1cadam.speaker.v1alpha2.Values\"\x8c\x01Where sound is made: a loudspeaker, the earpiece of a phone, or what programs take for their microphone. Use it to speak or to play a sound.\n" +
 	"\x19com.adam.speaker.v1alpha2B\fSpeakerProtoP\x01ZMgithub.com/garamsh/adam/sdk/go/contract/adam/speaker/v1alpha2;speakerv1alpha2\xa2\x02\x03ASX\xaa\x02\x15Adam.Speaker.V1alpha2\xca\x02\x15Adam\\Speaker\\V1alpha2\xe2\x02!Adam\\Speaker\\V1alpha2\\GPBMetadata\xea\x02\x17Adam::Speaker::V1alpha2b\x06proto3"
 
 var (

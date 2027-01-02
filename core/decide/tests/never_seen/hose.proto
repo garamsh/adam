@@ -39,6 +39,18 @@ message Look {
   };
 }
 
+// Takes pieces, gives some, and keeps something.
+message Rinse {
+  option (adam.kind.v1beta2.action) = {
+    number: 4
+    name: "rinse"
+    needs_no_guard: true
+    keeps: true
+    takes: {unit: "bytes" delivery: PIECE_DELIVERY_EVERY}
+    gives: {unit: "bytes" delivery: PIECE_DELIVERY_EVERY}
+  };
+}
+
 message Aim {
   int32 at = 1 [(adam.kind.v1beta2.field) = {has_range: true min: 0 max: 90}];
 }

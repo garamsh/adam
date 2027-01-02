@@ -9,7 +9,10 @@
 extern crate alloc;
 
 mod actions;
+mod admit;
 mod devices;
+mod ends;
+mod erase;
 mod flows;
 mod joins;
 mod kind;
@@ -28,15 +31,19 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use adam_link::word::Word as W;
-use adam_link::{Ended, Key, Outcome, Report, Why, Word, report};
+use adam_link::{Act, Ended, Key, NotStarted, Outcome, Reach, Report, Why, Word, report};
 
+pub use ends::End;
+pub use erase::Erasure;
 pub use joins::Joined;
 pub use kind::{Action, Kind, PackageError, Pieces};
 pub use memory::{Input, InputKey, InputWhat, Memory, NotTaken, State, Taken};
 pub use record::{ActionId, Opened, Record};
 
 use actions::Open;
+use admit::Asking;
 use devices::{Device, Unit};
+use erase::Erasing;
 use links::Link;
 use memory::Remembered;
 use pools::{Pool, Reading};
@@ -102,6 +109,18 @@ pub enum Out {
         /// The part that opened it, and its own number.
         of: Option<(LinkId, u32)>,
     },
+    /// May this unit be registered? The answer is [`Core::may_register`]. Until then it is there for nobody. Asked
+    /// anew in each session of the part. What was allowed holds until [`Out::Lost`] of this way.
+    MayRegister {
+        /// Names it in the answer.
+        question: u64,
+        /// Whose unit it is.
+        link: LinkId,
+        /// Name of the unit in the body.
+        unit: String,
+        /// Where its actions have their effect, by its own word.
+        reach: Reach,
+    },
     /// A part that remembers says what it does, for the host.
     Doing {
         /// Which part.
@@ -111,12 +130,51 @@ pub enum Out {
         /// What it shows of it, in the form of the body contract.
         activity: Vec<u8>,
     },
+    /// Something of an action that a host may want to read later. It comes before the [`Out::Write`] of the same
+    /// call that belongs to it, so both can go to the disk in one write. Nothing waits for it.
+    Event(Event),
     /// The session of a part is over. It can begin another one on the same way.
     Lost {
         /// Whose.
         link: LinkId,
         /// Why.
         why: Lost,
+    },
+}
+
+/// What happened to an action.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Event {
+    /// The core has taken it, and sends it as soon as it may.
+    Sent {
+        /// Name of the part that sent it.
+        by: String,
+        /// Name of its unit.
+        unit: String,
+        /// Name of its device in the unit.
+        device: String,
+        /// Name of its type, as the kind of the device says it, also of a kind that the part brought.
+        r#type: String,
+        /// What it is, with how often it was sent before.
+        act: Act,
+    },
+    /// It is over, or nobody can tell. Then it can come once more.
+    Ended {
+        /// Name of the part that sent it.
+        by: String,
+        /// Names it.
+        id: ActionId,
+        /// How.
+        ended: Ended,
+    },
+    /// It never started, and will not under this sending.
+    NotStarted {
+        /// Name of the part that sent it.
+        by: String,
+        /// Names it.
+        id: ActionId,
+        /// Why.
+        why: NotStarted,
     },
 }
 
@@ -133,6 +191,8 @@ pub enum Lost {
     Left,
     /// What it uses does not fit what it was joined to, or the core speaks nothing that it speaks.
     DoesNotFit(String),
+    /// What the part remembered is forgotten, and it has to begin anew.
+    Forgotten,
     /// Who runs the core closed the way.
     Closed,
 }
@@ -161,6 +221,10 @@ pub struct Part {
     pub shares_memory: bool,
     /// The core keeps its state and what it has to take in, when the part says that it can have that.
     pub remembers: bool,
+    /// Who runs the core is asked before a unit of it is registered ([`Out::MayRegister`]).
+    pub asks_to_register: bool,
+    /// Where its units act, at least. A unit that says less acts here all the same. Unspecified: as the unit says.
+    pub reach: Reach,
     /// It may halt the body.
     pub may_halt: bool,
     /// Devices, as `<unit>.<device>`, that act without a guard for when their program dies.
@@ -202,7 +266,11 @@ enum Then {
     /// It is used only once it can be found again.
     Unit(String),
     /// The part may hear its origin.
-    Memory(String),
+    Memory(String, u64),
+    /// The units may erase what they keep of the first origin, and the part may hear the second.
+    Forget(String, u64, u64),
+    /// The device may forget the action, unless it keeps something of it.
+    Ended(ActionId),
     /// The part may hear this input.
     Input(String, u64),
     /// The part has written its state.
@@ -219,6 +287,9 @@ pub struct Core {
     out: Vec<Out>,
     links: BTreeMap<LinkId, Link>,
     units: BTreeMap<String, Unit>,
+    /// Units that are not registered yet, since the answer is not there.
+    asking: Vec<Asking>,
+    last_question: u64,
     /// By the number that the core gave them.
     devices: BTreeMap<u32, Device>,
     last_device: u32,
@@ -237,6 +308,8 @@ pub struct Core {
     resumed: u64,
     /// What is kept of each part that remembers, by its name.
     memories: BTreeMap<String, Remembered>,
+    /// What is forgotten and not erased everywhere.
+    erasing: Vec<Erasing>,
     tickets: BTreeMap<Ticket, Then>,
     last_ticket: Ticket,
     /// What the disk did not take and has to.
@@ -262,6 +335,8 @@ impl Core {
             out: Vec::new(),
             links: BTreeMap::new(),
             units: BTreeMap::new(),
+            asking: Vec::new(),
+            last_question: 0,
             devices: BTreeMap::new(),
             last_device: 0,
             open: BTreeMap::new(),
@@ -274,6 +349,7 @@ impl Core {
             halts: 0,
             resumed: 0,
             memories: BTreeMap::new(),
+            erasing: Vec::new(),
             tickets: BTreeMap::new(),
             last_ticket: 0,
             again: Vec::new(),
@@ -282,6 +358,7 @@ impl Core {
         for record in records {
             core.restore(record);
         }
+        core.begin_numbers();
         core.stop_what_nobody_leads();
         core
     }
@@ -298,7 +375,7 @@ impl Core {
                 self.devices.retain(|_, device| device.unit != unit);
             }
             Record::Opened(opened) => {
-                self.action_taken(opened.id);
+                self.action_opened(opened.id, &opened.unit);
                 self.restore_action(opened);
             }
             Record::Stopped(id) => {
@@ -309,6 +386,11 @@ impl Core {
             Record::Settled(id) => {
                 self.open.remove(&id);
             }
+            Record::Unknown { id, is_settled } => self.restore_unknown(id, is_settled),
+            Record::Ended(end) => self.restore_end(end),
+            Record::Forget { memory, erasure } => self.restore_forgotten(memory, erasure),
+            Record::Erase(erasure) => self.restore_erasure(erasure),
+            Record::Erased { unit, origin } => self.restore_erased(&unit, origin),
             Record::Halted(number) => {
                 // One that the disk did not take at first can come behind a later one.
                 self.halts = self.halts.max(number);
@@ -340,10 +422,19 @@ impl Core {
             all.insert(1, Record::Resumed(self.resumed));
         }
         all.extend(
-            kept.filter(|(_, open)| open.stop)
+            kept.clone()
+                .filter(|(_, open)| open.stop)
                 .map(|(id, _)| Record::Stopped(*id)),
         );
+        all.extend(
+            kept.filter(|(id, open)| open.is_unknown() && self.remembers(**id))
+                .map(|(id, open)| Record::Unknown {
+                    id: *id,
+                    is_settled: open.is_settled,
+                }),
+        );
         all.extend(self.memory_records());
+        all.extend(self.erasure_records());
         all
     }
 
@@ -379,13 +470,34 @@ impl Core {
     pub fn tick(&mut self, now: Now) {
         self.now = now;
         self.tick_links();
+        self.tick_asking();
         self.tick_actions();
+        self.tick_erasing();
         if !self.again.is_empty() && now.us >= self.again_at_us {
             for (ticket, record) in core::mem::take(&mut self.again) {
+                let record = match record {
+                    Record::Forget { memory, erasure } => match self.newer_memory(&memory) {
+                        None => Record::Forget { memory, erasure },
+                        // The older memory must not come behind the newer one.
+                        Some(true) => Record::Erase(erasure),
+                        // Nothing is erased of a memory that the disk would still bring back.
+                        Some(false) => {
+                            self.again
+                                .push((ticket, Record::Forget { memory, erasure }));
+                            self.again_at_us = now.us + WRITE_AGAIN_US;
+                            continue;
+                        }
+                    },
+                    record => record,
+                };
                 // By now the action can be over and another sending of it on the disk, and the unit can be back.
                 let is_old = match &record {
                     Record::Stopped(id) => !self.open.get(id).is_some_and(|open| open.stop),
                     Record::Forgotten(unit) => self.units.contains_key(unit),
+                    Record::Unknown { id, .. } => !self.open.get(id).is_some_and(Open::is_unknown),
+                    Record::Ended(end) => self.kept(end.id).is_none_or(|kept| kept.end != *end),
+                    Record::Memory(memory) => !self.is_memory(&memory.part, memory.origin),
+                    Record::Input(input) => !self.is_waiting(&input.part, input.number),
                     _ => false,
                 };
                 if is_old {
@@ -403,7 +515,11 @@ impl Core {
             Some(Then::Send(id)) => self.action_written(id),
             Some(Then::Settle(id)) => self.settle(id),
             Some(Then::Resume(number)) => self.resume_now(number),
-            Some(Then::Memory(part)) => self.memory_written(&part),
+            Some(Then::Memory(part, origin)) => self.memory_written(&part, origin),
+            Some(Then::Forget(part, before, origin)) => {
+                self.forget_written(&part, before, origin);
+            }
+            Some(Then::Ended(id)) => self.end_written(id),
             Some(Then::Input(part, number)) => self.input_written(&part, number),
             Some(Then::State(part)) => self.state_written(&part),
             Some(Then::Unit(_) | Then::Halt | Then::Nothing) | None => {}
@@ -425,7 +541,9 @@ impl Core {
             Some(
                 then @ (Then::Settle(_)
                 | Then::Halt
-                | Then::Memory(_)
+                | Then::Memory(..)
+                | Then::Forget(..)
+                | Then::Ended(_)
                 | Then::Input(..)
                 | Then::Nothing),
             ) => {

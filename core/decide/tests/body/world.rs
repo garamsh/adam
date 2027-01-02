@@ -267,7 +267,8 @@ impl Thing {
             Some(Why::OldEpoch)
         } else if self.never.contains(&id) {
             Some(Why::StoppedBefore)
-        } else if act.r#type == GROW && act.arguments == [10, 1, b'x'] {
+        } else if act.retry == 0 && act.arguments == [10, 1, b'x'] {
+            // It is armed from then on.
             Some(Why::NotArmed)
         } else {
             None
@@ -418,6 +419,8 @@ pub fn part(name: &str) -> Part {
         lost_after_ms: 1_000,
         away_after_ms: 20_000,
         shares_memory: false,
+        asks_to_register: false,
+        reach: adam_link::Reach::Unspecified,
         remembers: false,
         may_halt: false,
         unguarded: Vec::new(),
@@ -662,8 +665,12 @@ impl World {
                         }
                     }
                 }
-                Out::Stopped { .. } | Out::Memory { .. } | Out::Doing { .. } | Out::Lost { .. } => {
-                }
+                Out::Stopped { .. }
+                | Out::Memory { .. }
+                | Out::Doing { .. }
+                | Out::Event(_)
+                | Out::MayRegister { .. }
+                | Out::Lost { .. } => {}
             }
         }
     }

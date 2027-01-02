@@ -64,8 +64,8 @@ fn begin(seed: u64, steps: u64) -> Life {
                         && !late.contains(*id)
                         && matches!(world.end(**id), Some(report::What::NotStarted(_)))
                 });
-                if let Some((id, (kind, _))) = again.map(|(id, what)| (*id, what.clone())) {
-                    world.act_again(id, kind, if kind == BEND { &[8, 5] } else { &[] });
+                if let Some((id, (kind, arguments))) = again.map(|(id, what)| (*id, what.clone())) {
+                    world.act_again(id, kind, &arguments);
                 }
             }
             110..130 => {

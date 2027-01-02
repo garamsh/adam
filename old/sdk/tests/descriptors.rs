@@ -7,7 +7,7 @@ use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixStream as StdUnixStream;
 
 use adam_contract::launcher::v1beta1::{CoreToLauncher, List, core_to_launcher};
-use adam_sdk::descriptors::{self, MAX_DESCRIPTORS, Reader};
+use adam_sdk_old::descriptors::{self, MAX_DESCRIPTORS, Reader};
 use rustix::io::{FdFlags, fcntl_getfd};
 use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
 use tokio::net::UnixStream;

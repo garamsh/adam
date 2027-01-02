@@ -15,12 +15,12 @@ use prost::Message;
 
 use crate::device::{Kind, Mark, Observation, Reach, Seen, State, Unit};
 use crate::end::{End, Outcome, Read, Why};
-use crate::frame::MAX_FRAME;
 use crate::key::{Key, Origin};
 use crate::link::Link;
 use crate::moment::Moment;
-use crate::receive;
 use crate::session::{self, CONTRACT, Outbox, Session, SessionError};
+use adam_sdk_old::frame::MAX_FRAME;
+use adam_sdk_old::receive;
 
 /// What a message holds beside its content.
 const BESIDE: usize = 4096;
@@ -65,6 +65,11 @@ impl Sending {
     /// The action's name.
     pub fn key(&self) -> &Key {
         &self.key
+    }
+
+    /// Which sending of the action it is, from 1.
+    pub fn number(&self) -> u32 {
+        self.number
     }
 }
 
@@ -896,6 +901,7 @@ fn translate(
             },
             _ => return Ok(()),
         },
+        _ => return Err(SessionError::Broken("an event that is not known")),
     };
     waiting.push_back(heard);
     Ok(())

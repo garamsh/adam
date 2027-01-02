@@ -9,10 +9,12 @@ use adam_link::KIND_RULES;
 use adam_link::kind::{ActionRule, DeliveryClass, KindRule, PieceDelivery, PieceRule, StreamRule};
 use sha2::{Digest, Sha256};
 
-use crate::shape::{Said, SaidRule, ShapeId, Shapes};
+use crate::shape::{MOST_ABOUT_A_FIELD, Said, SaidRule, ShapeId, Shapes, check_description};
 
 /// Longest name of a kind, in bytes.
 const MOST_NAME: usize = 64;
+/// Longest description of a kind or an action, in bytes.
+const MOST_ABOUT_A_KIND: usize = 1_024;
 
 /// Why bytes are not the package of a kind, as one sentence about it.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -102,6 +104,7 @@ impl Kind {
                         .read(".adam.kind.v1beta2.ActionRule", &bytes)
                         .map_err(of)?;
                     check_action(&shapes, &rule).map_err(of)?;
+                    check_description(&rule.description, MOST_ABOUT_A_KIND).map_err(of)?;
                     let takes = pieces(&shapes, &rule.takes).map_err(of)?;
                     let gives = pieces(&shapes, &rule.gives).map_err(of)?;
                     let action = Action {
@@ -132,6 +135,7 @@ impl Kind {
                             "has a stream without a number, a name or a delivery".to_string()
                         ));
                     }
+                    check_description(&rule.description, MOST_ABOUT_A_FIELD).map_err(of)?;
                     if streams.values().any(|s: &StreamRule| s.name == rule.name)
                         || streams.insert(rule.number, rule).is_some()
                     {
@@ -140,11 +144,13 @@ impl Kind {
                         ));
                     }
                 }
-                _ => kinds.push(
-                    rules
-                        .read::<KindRule>(".adam.kind.v1beta2.KindRule", &bytes)
-                        .map_err(of)?,
-                ),
+                _ => {
+                    let rule: KindRule = rules
+                        .read(".adam.kind.v1beta2.KindRule", &bytes)
+                        .map_err(of)?;
+                    check_description(&rule.description, MOST_ABOUT_A_KIND).map_err(of)?;
+                    kinds.push(rule);
+                }
             }
         }
         let [kind] = kinds.as_slice() else {

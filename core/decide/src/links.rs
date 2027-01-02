@@ -13,13 +13,14 @@ use adam_link::{
     Use, input, stop,
 };
 
+use crate::actions::Unstarted;
 use crate::memory::{self, Told};
 use crate::{Core, Kind, Lane, LinkId, Lost, Now, Out, Part, word};
 
 /// The version of the contract that the core speaks.
 const VERSION: u32 = 1;
 /// The additions that the core understands on every way and of every part.
-const CAN: [Addition; 2] = [Addition::Flow, Addition::Kinds];
+const CAN: [Addition; 3] = [Addition::Flow, Addition::Kinds, Addition::Erase];
 /// A part has to take words of this many bytes at least, and may say that it takes ones of as many at most.
 const SMALLEST_WORD: u32 = 256;
 const LARGEST_WORD: u32 = 1 << 20;
@@ -54,6 +55,8 @@ pub struct Session {
     pub max_word: usize,
     /// It sends pieces and takes them.
     pub has_flow: bool,
+    /// It deletes what it keeps of actions when it is told to.
+    pub can_erase: bool,
     /// It has events in shared memory, or reads some.
     pub has_pools: bool,
     /// How many bytes of pieces it holds that are not applied.
@@ -65,8 +68,8 @@ pub struct Session {
     pub origin: u64,
     /// The highest number of its actions.
     pub highest: u64,
-    /// Numbers of actions that never started and may be sent again, with how often each was sent.
-    pub unstarted: BTreeMap<u64, u32>,
+    /// Numbers of actions that never started and may be sent again, with what is known of each.
+    pub unstarted: BTreeMap<u64, Unstarted>,
     /// Numbers of actions that were stopped once. The second stop comes behind the action.
     pub early_stops: BTreeSet<u64>,
     /// No action up to this number is started that had not come before.
@@ -175,6 +178,10 @@ impl Core {
             Some(W::Reached(reached)) => self.reached(link, reached),
             Some(W::Pool(pool)) => self.pool(link, pool),
             Some(W::SlotFree(free)) => self.slot_free(link, free),
+            Some(W::Erased(erased)) => {
+                self.erased(link, &erased);
+                Ok(())
+            }
             Some(W::Keep(keep)) => self.keep(link, keep),
             Some(W::Doing(doing)) => self.doing(link, doing),
             Some(W::Registered(registered)) if !registered.taken => {
@@ -211,6 +218,7 @@ impl Core {
         let says =
             |addition: Addition| can.contains(&addition) && hello.can.contains(&(addition as i32));
         let (has_flow, has_pools) = (says(Addition::Flow), says(Addition::Pool));
+        let can_erase = says(Addition::Erase);
         let remembers = says(Addition::Memory);
         let problem = if !hello.versions.contains(&VERSION) {
             Some((ByeWhy::Version, "the core speaks version 1".to_string()))
@@ -235,6 +243,12 @@ impl Core {
             Some((
                 ByeWhy::DoesNotFit,
                 "the spec says that the part remembers, and it does not know the addition"
+                    .to_string(),
+            ))
+        } else if !to.part.remembers && hello.can.contains(&(Addition::Memory as i32)) {
+            Some((
+                ByeWhy::DoesNotFit,
+                "the part remembers, and the spec does not say so: write `remembers` on it"
                     .to_string(),
             ))
         } else if remembers && hello.max_word < memory::SMALLEST_WORD {
@@ -281,6 +295,7 @@ impl Core {
             max_word: hello.max_word as usize,
             has_flow,
             has_pools,
+            can_erase,
             memory: remembers.then(Told::default),
             room: hello.room as usize,
             uses: hello.uses,
@@ -317,6 +332,7 @@ impl Core {
         self.assign_holders();
         self.mark_misled();
         if remembers {
+            self.adopt(link, origin);
             self.recall(link);
         }
         self.tell_all_units(link);
@@ -378,9 +394,11 @@ impl Core {
             && let Some(known) = self.memory_of(session.origin)
         {
             known.unstarted = session.unstarted;
+            known.used = session.highest;
         }
         self.out.push(Out::Lost { link, why });
         self.part_gone(link);
+        self.asks_no_more(link);
         self.close_pools_of(Some(link), None);
         self.units_away(link);
         self.reader_gone(link);
