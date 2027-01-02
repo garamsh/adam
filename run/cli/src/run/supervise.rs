@@ -173,8 +173,20 @@ impl Supervision<'_> {
     ) -> Result<Option<UnixStream>, Failure> {
         let timing = self.app.timing;
         // A program that cannot be started at all is a broken installation, and is said at once.
+        // A socket that an earlier run left would be taken for the new launcher's.
+        let socket = self.folder.launcher_socket();
+        let _ = fs::remove_file(&socket);
         self.start_launcher()
             .map_err(|why| Failure::new(format!("start the launcher: {why}")))?;
+        // The core ends when no launcher listens, so the first one waits for it for a while.
+        let until = Instant::now() + timing.hang;
+        while !socket.exists() && Instant::now() < until {
+            tokio::select! {
+                () = ending.came() => return Ok(None),
+                _ = self.launcher.wait() => break,
+                () = sleep(Duration::from_millis(10)) => {}
+            }
+        }
         self.start_core()
             .map_err(|why| Failure::new(format!("start the core: {why}")))?;
 

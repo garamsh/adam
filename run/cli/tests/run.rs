@@ -123,6 +123,9 @@ fn launcher(arguments: &[String]) -> ExitCode {
     }
     let words = started(&folder, "launcher", &given);
     end_with_the_parent(arguments);
+    if words.contains("late") {
+        std::thread::sleep(Duration::from_millis(300));
+    }
     if words.contains("loud") {
         println!("{}", "a line of the launcher ".repeat(100));
     }
@@ -137,7 +140,11 @@ fn launcher(arguments: &[String]) -> ExitCode {
 
 fn core(arguments: &[String]) -> ExitCode {
     let folder = PathBuf::from(&arguments[0]);
-    let words = started(&folder, "core", &arguments.join(" "));
+    let mut given = arguments.join(" ");
+    if !folder.join("launcher.sock").exists() {
+        given.push_str("\tno launcher");
+    }
+    let words = started(&folder, "core", &given);
     if words.contains("broken") {
         eprintln!("the machine is looked at\nthe machine lacks something");
         return ExitCode::FAILURE;
@@ -400,6 +407,7 @@ async fn until(seen: &impl Fn() -> bool, said: &Output) {
 
 fn a_body_runs_until_it_is_stopped() {
     let machine = Machine::new(SPEC);
+    machine.tell("launcher", "late");
     let said = machine.said.clone();
     machine.run_until(|| {
         said.text()
@@ -409,6 +417,9 @@ fn a_body_runs_until_it_is_stopped() {
     let said = machine.said.text();
     assert!(said.contains("No approval stands"), "{said}");
     assert!(said.contains("demo is stopped"), "{said}");
+    // The core ends when no launcher listens, so it is started once the launcher does.
+    let core = &machine.starts("core")[0];
+    assert!(!core.ends_with("no launcher"), "{core}");
     let launcher = &machine.starts("launcher")[0];
     assert!(launcher.ends_with("\tmodel:the-value"), "{launcher}");
     assert_eq!(launcher.matches("the-value").count(), 1, "{launcher}");
