@@ -47,7 +47,7 @@ impl Driver {
     }
     fn with(snapshot: Option<&[u8]>) -> Self {
         let mut d = Driver {
-            m: Mind::new(config(), Keys),
+            m: Mind::new(config()),
             now: 1000,
             log: vec![],
             hold: false,
@@ -72,7 +72,7 @@ impl Driver {
     fn ev(&mut self, e: Event) {
         let mut q = vec![e];
         while let Some(e) = q.pop() {
-            for f in self.m.step(Duration::from_millis(self.now), e) {
+            for f in self.m.step(&Keys, Duration::from_millis(self.now), e) {
                 match &f {
                     Effect::Write { number, .. } => {
                         if self.hold {
@@ -345,7 +345,7 @@ fn a_text_that_did_not_start_is_sent_again() {
 #[test]
 fn a_later_task_starts_with_the_tools_and_instructions_of_its_time() {
     let mut d = Driver {
-        m: Mind::new(config(), Keys),
+        m: Mind::new(config()),
         now: 1000,
         log: vec![],
         hold: false,
@@ -374,7 +374,7 @@ fn a_later_task_starts_with_the_tools_and_instructions_of_its_time() {
     let mut c = config();
     c.instructions = "NEW RULE".into();
     let mut d = Driver {
-        m: Mind::new(c, Keys),
+        m: Mind::new(c),
         now: 5000,
         log: vec![],
         hold: false,

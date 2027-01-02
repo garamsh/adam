@@ -14,7 +14,7 @@ use adam_sdk::connection::Program;
 use adam_sdk::device::{Device, Kind, KindError, State, Use};
 use adam_sdk::end::Why;
 use adam_sdk::given::{Given, Value};
-use adam_sdk::key::{Key, Keys};
+use adam_sdk::key::Key;
 use adam_sdk::kinds::{command, files, text};
 use adam_sdk::link::Link;
 use adam_sdk::session::SessionError;
@@ -128,42 +128,32 @@ pub async fn serve(
         used.can_lack = true;
         uses.push(used);
     }
-    let mut brain = Brain::open(link, program, uses).await?;
-    // A halt comes before all else, also before the start.
-    let (keys, next_record) = loop {
-        match brain.next().await? {
-            Told::Start { keys, next_record } => break (keys, next_record),
-            Told::Halt => {}
-            _ => return Err(SessionError::Broken("no start of the brain").into()),
-        }
-    };
     let mut work = Work {
-        mind: Mind::new(config, Named(keys)),
-        brain,
+        mind: Mind::new(config),
+        brain: Brain::open(link, program, uses).await?,
         devices: Vec::new(),
         wake: None,
         ask: None,
         give_up: false,
     };
-    work.tell(Event::Started { next_record }).await?;
     work.run(&provider).await
 }
 
-struct Named(Keys);
+/// Names actions by the numbers of the core, which the SDK counts.
+struct Named<'a>(&'a Brain);
 
-impl Names for Named {
-    fn call(&self, record: u64, call: usize, step: u32) -> Option<String> {
-        let call = u32::try_from(call).ok()?;
-        Some(self.0.call(record, call, step).ok()?.to_string())
+impl Names for Named<'_> {
+    fn call(&self, _record: u64, _call: usize, _step: u32) -> Option<String> {
+        Some(self.0.key().ok()?.to_string())
     }
 
-    fn text(&self, record: u64) -> Option<String> {
-        Some(self.0.text(record).ok()?.to_string())
+    fn text(&self, _record: u64) -> Option<String> {
+        Some(self.0.key().ok()?.to_string())
     }
 }
 
 struct Work {
-    mind: Mind<Named>,
+    mind: Mind,
     brain: Brain,
     devices: Vec<Device>,
     wake: Option<Instant>,
@@ -225,6 +215,7 @@ impl Work {
         let event = match told {
             Told::Snapshot { data, .. } => Event::Snapshot { data },
             Told::Record { number, data } => Event::Record { number, data },
+            Told::Ready { next_record } => Event::Started { next_record },
             Told::CaughtUp => Event::CaughtUp,
             Told::Devices(devices) => {
                 self.devices = devices;
@@ -333,7 +324,7 @@ impl Work {
     async fn tell(&mut self, event: Event) -> Result<(), ServeError> {
         let mut events = vec![event];
         while let Some(event) = events.pop() {
-            for effect in self.mind.step(clock(), event) {
+            for effect in self.mind.step(&Named(&self.brain), clock(), event) {
                 if let Some(next) = self.act(effect).await? {
                     events.push(next);
                 }

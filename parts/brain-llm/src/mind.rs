@@ -55,7 +55,9 @@ impl Config {
     }
 }
 
-/// The names of the brain's actions.
+/// The names of the brain's actions. Each that is returned names a new action, which the brain
+/// writes down before it sends it. The arguments say what it is for, for a source that names by
+/// that.
 pub trait Names {
     /// The key of a call of the answer in a record.
     fn call(&self, record: u64, call: usize, step: u32) -> Option<String>;
@@ -285,9 +287,8 @@ const OUTPUT_KEPT: usize = 6_000;
 const UNSENT_WAIT: Duration = Duration::from_secs(1);
 
 /// The brain's deciding.
-pub struct Mind<N> {
+pub struct Mind {
     config: Config,
-    names: N,
     state: State,
     next_record: u64,
     caught_up: bool,
@@ -333,12 +334,11 @@ pub struct Mind<N> {
     output: BTreeMap<String, String>,
 }
 
-impl<N: Names> Mind<N> {
+impl Mind {
     /// A mind that has heard nothing yet.
-    pub fn new(config: Config, names: N) -> Self {
+    pub fn new(config: Config) -> Self {
         Self {
             config,
-            names,
             state: State::default(),
             next_record: 1,
             caught_up: false,
@@ -380,7 +380,7 @@ impl<N: Names> Mind<N> {
     }
 
     /// Takes what happened at `now`, a time since any fixed point, and says what to do.
-    pub fn step(&mut self, now: Duration, event: Event) -> Vec<Effect> {
+    pub fn step(&mut self, names: &impl Names, now: Duration, event: Event) -> Vec<Effect> {
         let mut out = Vec::new();
         self.now = now;
         if self.unreadable {
@@ -440,7 +440,7 @@ impl<N: Names> Mind<N> {
                 used,
                 jitter,
             } => self.answered(now, answer, used, jitter, &mut out),
-            Event::Acted { key, news } => self.acted(&key, news, &mut out),
+            Event::Acted { key, news } => self.acted(names, &key, news, &mut out),
             Event::Abandoned(used) => {
                 self.spend(used, true, &mut out);
             }
@@ -459,7 +459,7 @@ impl<N: Names> Mind<N> {
                 }
             }
         }
-        self.pump(&mut out);
+        self.pump(names, &mut out);
         self.time(&mut out);
         out
     }
@@ -785,7 +785,7 @@ impl<N: Names> Mind<N> {
         });
     }
 
-    fn acted(&mut self, key: &str, news: News, out: &mut Vec<Effect>) {
+    fn acted(&mut self, names: &impl Names, key: &str, news: News, out: &mut Vec<Effect>) {
         if let News::Output { data } = &news {
             let output = self.output.entry(key.to_owned()).or_default();
             output.push_str(&String::from_utf8_lossy(data));
@@ -870,7 +870,7 @@ impl<N: Names> Mind<N> {
             && !intent.stopped
             && !self.queue.iter().any(stop)
         {
-            let key = self.names.call(self.state.answer_record, call, 1);
+            let key = names.call(self.state.answer_record, call, 1);
             let next = key
                 .ok_or_else(|| "the answer has too many calls".to_owned())
                 .and_then(|key| tools::edited(&intent, edit, detail, key));
@@ -931,8 +931,7 @@ impl<N: Names> Mind<N> {
         let cost = self.cost_of(used);
         if used != Usage::default() {
             // The record that will hold it names the call.
-            let record = self.next_record + self.queue.len() as u64;
-            let call = self.names.text(record).unwrap_or_default();
+            let call = (self.next_record + self.queue.len() as u64).to_string();
             out.push(Effect::Used { usage: used, call });
             if unanswered {
                 self.write(Record::Spent { cost });
@@ -1016,7 +1015,7 @@ impl<N: Names> Mind<N> {
     }
 
     /// Does the next thing that can be done now.
-    fn pump(&mut self, out: &mut Vec<Effect>) {
+    fn pump(&mut self, names: &impl Names, out: &mut Vec<Effect>) {
         while self.caught_up && !self.writing && self.retry_at.is_none() {
             if let Some(pending) = self.queue.front() {
                 let Ok(data) = serde_json::to_vec(&pending.record) else {
@@ -1091,7 +1090,7 @@ impl<N: Names> Mind<N> {
                 return;
             };
             if let Some(at) = self.state.open_call() {
-                let record = match tools::intent(&self.state, at, devices, &self.names) {
+                let record = match tools::intent(&self.state, at, devices, names) {
                     Ok(mut intent) => {
                         intent.at = millis(self.now);
                         Record::Intent(intent)
@@ -1108,7 +1107,7 @@ impl<N: Names> Mind<N> {
                 self.write(record);
             } else if self.state.say.is_some() {
                 // Without a device to speak on, the text waits for one.
-                let Some(intent) = tools::say(&self.state, devices, &self.names) else {
+                let Some(intent) = tools::say(&self.state, devices, names) else {
                     return;
                 };
                 self.write(Record::Intent(intent));
