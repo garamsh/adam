@@ -108,6 +108,7 @@ pub async fn start(folder: &Path) -> std::io::Result<Endpoint> {
         token_file: None,
         ca_pem: None,
         gateway: None,
+        gateway_puts_token: false,
     })
 }
 
