@@ -642,3 +642,78 @@ fn what_an_action_gives_is_trusted_only_with_the_whole_device() {
         assert!(matches!(&heard[..], [(_, W::Event(event))] if event.trusted == is_trusted));
     }
 }
+
+#[test]
+fn what_lasts_counts_through_any_number_of_parts() {
+    for lasting in [vec![], vec![FETCH]] {
+        let mut bench = Bench::empty(kinds());
+        let chain = [
+            (BODY, "body", ""),
+            (SEE, "see", "body"),
+            (MOVE, "move", "see"),
+        ];
+        for (link, name, of) in chain {
+            let limits = match of {
+                "" => Limits {
+                    lasting: lasting.clone(),
+                    ..bench::limits()
+                },
+                _ => bench::limits(),
+            };
+            let hand = Device {
+                limits: Some(limits),
+                ..device(1, "hand", WISH)
+            };
+            let (to, uses) = match of {
+                "" => (vec![], vec![]),
+                of => (vec![("next", of)], vec![holds("next", WISH)]),
+            };
+            comes(&mut bench, link, joined(part(name), &to), uses, vec![hand]);
+        }
+        let to = joined(part("think"), &[("next", "move")]);
+        comes(&mut bench, THINK, to, vec![holds("next", WISH)], vec![]);
+        let wish = ActionId {
+            origin: bench.origin(THINK),
+            number: 1,
+        };
+        let device = number(&bench, "move", "hand");
+        bench.writes = false;
+        bench.say(
+            THINK,
+            W::Act(Act {
+                device,
+                ..act(wish, FETCH, &[])
+            }),
+        );
+        assert_eq!(bench.waiting.is_empty(), lasting.is_empty());
+    }
+}
+
+#[test]
+fn a_unit_behind_two_words_is_two_units_for_who_says_them() {
+    let mut bench = Bench::empty(kinds());
+    let gives = vec![device(1, "left", LIMB), device(2, "places", WHERE)];
+    comes(&mut bench, BODY, joined(part("body"), &[]), vec![], gives);
+    let to = joined(part("think"), &[("limb", "body"), ("cup", "body")]);
+    comes(
+        &mut bench,
+        THINK,
+        to,
+        vec![reads("limb", LIMB), reads("cup", WHERE)],
+        vec![],
+    );
+    let units = bench
+        .heard(THINK)
+        .into_iter()
+        .filter_map(|(_, word)| match word {
+            W::Register(register) => Some((register.unit?, register.devices[0].name.clone())),
+            _ => None,
+        });
+    let units: Vec<_> = units.collect();
+    let names: Vec<_> = units
+        .iter()
+        .map(|(unit, device)| (&unit.name[..], &device[..]))
+        .collect();
+    assert_eq!(names, [("limb", "left"), ("cup", "places")]);
+    assert_ne!(units[0].0.number, units[1].0.number);
+}

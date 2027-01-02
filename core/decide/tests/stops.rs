@@ -207,7 +207,9 @@ fn a_halt_that_waits_for_the_disk_cannot_be_ended() {
     bench.core.not_written(ticket, record);
     bench.wait(1_100);
     assert!(matches!(&bench.waiting[..], [(again, Record::Halted(1))] if *again == ticket));
+    assert!(!bench.core.is_idle());
     bench.write();
+    assert!(bench.core.is_idle());
     assert!(bench.core.resume(1).is_some());
 }
 

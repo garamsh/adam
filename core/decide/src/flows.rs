@@ -424,7 +424,7 @@ impl Core {
             flow.held.truncate(flow.sent);
             flow.whole = true;
         }
-        if open.has_end().is_none() && self.mark_to_stop(id) {
+        if self.mark_to_stop(id) {
             self.send_stop(id);
         }
         self.end_when_read(id);
