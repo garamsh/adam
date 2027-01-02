@@ -1,6 +1,6 @@
 //! Sessions: who is there, what it can take, and when it is lost.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
@@ -8,7 +8,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use adam_link::word::Word as W;
-use adam_link::{Addition, Alive, Bye, ByeWhy, Event, Hello, Message as _, Package, Register, Use};
+use adam_link::{
+    Addition, Alive, Bye, ByeWhy, Event, Hello, Message as _, Package, Register, Use, stop,
+};
 
 use crate::{Core, Kind, Lane, LinkId, Lost, Now, Out, Part, word};
 
@@ -61,6 +63,12 @@ pub struct Session {
     pub highest: u64,
     /// Numbers of actions that never started and may be sent again, with how often each was sent.
     pub unstarted: BTreeMap<u64, u32>,
+    /// Numbers of actions that were stopped once. The second stop comes behind the action.
+    pub early_stops: BTreeSet<u64>,
+    /// No action up to this number is started that had not come before.
+    pub stopped_to: u64,
+    /// What was sent under a lower epoch is not started.
+    pub epoch: u32,
     /// What has come of words that go on in the next.
     pub batch: Option<Register>,
     pub event: Option<Event>,
@@ -129,6 +137,14 @@ impl Core {
             return self.hello(link, hello);
         }
         let Some(session) = self.up(link) else {
+            // A halt needs no session, and one of a form that is not known is one too.
+            let may_halt = self.links.get(&link).is_some_and(|to| to.part.may_halt);
+            if let Some(W::Stop(stop)) = &said
+                && may_halt
+                && !matches!(stop.what, Some(stop::What::One(_) | stop::What::Release(_)))
+            {
+                self.halt();
+            }
             // A part that has lost its session asks for one with a Hello. To answer a Bye would go on for ever.
             if !matches!(said, Some(W::Bye(_))) && self.links.contains_key(&link) {
                 self.bye(link, ByeWhy::NoSession, "", 0);
@@ -228,6 +244,9 @@ impl Core {
             origin,
             highest: 0,
             unstarted: BTreeMap::new(),
+            early_stops: BTreeSet::new(),
+            stopped_to: 0,
+            epoch: 0,
             batch: None,
             event: None,
             package: None,

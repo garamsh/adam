@@ -42,6 +42,8 @@ pub enum Record {
         /// Its devices, by name.
         devices: Vec<(String, adam_link::Kind)>,
     },
+    /// This unit is forgotten, with its devices. It was away, and no action on it is open.
+    Forgotten(String),
     /// An action is about to be sent that must not be done twice.
     Opened(Opened),
     /// The action has to stop.

@@ -650,3 +650,118 @@ fn what_is_read_from_the_disk_is_asked_about_and_never_sent() {
     let opened = |record: &Record| matches!(record, Record::Opened(Opened { .. }));
     assert!(!bench.core.records().iter().any(opened));
 }
+
+#[test]
+fn a_device_that_changed_while_an_action_waited_is_looked_at_again() {
+    let changed = [
+        (
+            Limits {
+                dead_within_ms: 0,
+                ..limits()
+            },
+            DeviceState::Ready,
+            Some(Why::NotGuarded),
+        ),
+        (
+            Limits {
+                max_arguments: 1,
+                ..limits()
+            },
+            DeviceState::Ready,
+            Some(Why::TooLarge),
+        ),
+        (limits(), DeviceState::Taken, Some(Why::Taken)),
+        (limits(), DeviceState::Away, Some(Why::Away)),
+        (limits(), DeviceState::Ready, None),
+    ];
+    for (limits, state, expected) in changed {
+        let (mut bench, id) = begin();
+        bench.writes = false;
+        bench.say(MIND, W::Act(act(id, BEND, &[8, 5])));
+        let device = Device {
+            number: 7,
+            limits: Some(limits),
+            state: state.into(),
+            ..Device::default()
+        };
+        bench.say(ARM, register(0, vec![device]));
+        bench.write();
+        bench.gather();
+        assert_eq!(acts(&mut bench).len(), usize::from(expected.is_none()));
+        let last = bench.reports(MIND, id).pop().unwrap();
+        match expected {
+            Some(expected) => assert_eq!(why(&last), (None, expected)),
+            None => assert!(matches!(last, report::What::Sent(_))),
+        }
+    }
+}
+
+#[test]
+fn a_device_side_that_never_got_the_last_sending_is_understood() {
+    let (mut bench, id) = begin();
+    let not = report::What::NotStarted(NotStarted {
+        why: Why::NotArmed.into(),
+        ..NotStarted::default()
+    });
+    bench.say(MIND, W::Act(act(id, GROW, &[])));
+    bench.say(ARM, said(id, not.clone()));
+    bench.say(MIND, W::Act(act(id, GROW, &[])));
+    bench.heard(MIND);
+    // A late word of the first sending says nothing of the second.
+    bench.say(ARM, said(id, not.clone()));
+    assert_eq!(bench.reports(MIND, id), []);
+    // The second sending is lost with the link.
+    bench.core.closed(ARM);
+    let mark = mark(&bench);
+    back(&mut bench, mark, DeviceState::Ready);
+    bench.say(ARM, said(id, not));
+    assert_eq!(why(&bench.reports(MIND, id)[0]), (None, Why::Unspecified));
+    assert_eq!(bench.core.open().count(), 0);
+}
+
+#[test]
+fn an_end_that_is_too_large_for_its_reader_comes_without_its_detail() {
+    for (size, is_there) in [(3_000, true), (5_000, false)] {
+        let (mut bench, id) = begin();
+        bench.say(MIND, W::Act(act(id, GROW, &[])));
+        let end = Ended {
+            outcome: Outcome::Done.into(),
+            detail: vec![1; size],
+            text: "a".repeat(200),
+            ..Ended::default()
+        };
+        bench.say(ARM, said(id, report::What::Ended(end)));
+        let last = bench.reports(MIND, id).pop();
+        let Some(report::What::Ended(end)) = last else {
+            panic!("no end")
+        };
+        assert_eq!((end.outcome(), end.text.len()), (Outcome::Done, 200));
+        assert_eq!(!end.detail.is_empty(), is_there);
+    }
+}
+
+#[test]
+fn a_device_side_that_says_more_than_a_report_may_is_cut_off_and_nobody_else() {
+    let text = || "a".repeat(201);
+    let too_long = [
+        report::What::Ended(Ended {
+            text: text(),
+            ..Ended::default()
+        }),
+        report::What::NotStarted(NotStarted {
+            text: text(),
+            ..NotStarted::default()
+        }),
+        report::What::Running(Running {
+            detail: vec![1; 1_025],
+            ..Running::default()
+        }),
+    ];
+    for what in too_long {
+        let (mut bench, id) = begin();
+        bench.say(MIND, W::Act(act(id, GROW, &[])));
+        bench.say(ARM, said(id, what));
+        assert_eq!(bench.core.session(ARM), 0);
+        assert_ne!(bench.core.session(MIND), 0);
+    }
+}

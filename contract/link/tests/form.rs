@@ -178,6 +178,7 @@ fn what_the_core_says_to_every_part_fits_the_smallest_word() {
         taken: true,
         why: 99,
         text: "t".repeat(120),
+        readers: 255,
     };
     let act = Act {
         device: WIDE,

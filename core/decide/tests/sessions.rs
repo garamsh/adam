@@ -495,3 +495,204 @@ fn an_event_of_no_stream_or_too_large_a_one_breaks_the_contract() {
     );
     assert_eq!(bench.core.session(ARM), 1);
 }
+
+#[test]
+fn a_device_that_was_taken_out_does_not_come_back_with_the_disk() {
+    let mut bench = Bench::new();
+    let gone = Device {
+        number: 7,
+        state: DeviceState::Gone.into(),
+        ..Device::default()
+    };
+    bench.say(ARM, register(0, vec![device(8, "right"), gone]));
+    assert_eq!(bench.core.devices().count(), 1);
+    bench.restart();
+    let names: Vec<_> = bench.core.devices().map(|(_, _, name)| name).collect();
+    assert_eq!(names, ["right"]);
+}
+
+/// The arm comes with these units, each with so many devices.
+fn units(bench: &mut Bench, names: std::ops::Range<u32>, devices: u32) -> Vec<Registered> {
+    bench.join(ARM, "arm");
+    bench.heard(ARM);
+    for name in names {
+        let all = (0..devices).map(|at| device(1 + name * devices + at, &format!("d{at}")));
+        let unit = Unit {
+            number: name,
+            name: format!("u{name}"),
+            ..Unit::default()
+        };
+        let register = Register {
+            unit: Some(unit),
+            devices: all.collect(),
+            more: false,
+        };
+        bench.say(ARM, W::Register(register));
+    }
+    let answers = bench
+        .heard(ARM)
+        .into_iter()
+        .filter_map(|(_, word)| match word {
+            W::Registered(registered) => Some(registered),
+            _ => None,
+        });
+    answers.collect()
+}
+
+#[test]
+fn a_part_has_64_units_and_256_devices_with_those_that_are_away() {
+    for (many, devices) in [(64, 1), (32, 8)] {
+        let mut bench = Bench::empty(vec![limb()]);
+        assert!(
+            units(&mut bench, 0..many, devices)
+                .iter()
+                .all(|answer| answer.taken)
+        );
+        let [.., last] = &units(&mut bench, 0..many + 1, devices)[..] else {
+            panic!("no answer")
+        };
+        assert_eq!(last.why(), RegisterWhy::TooMany);
+
+        // Those that are away make room, the one first that is away the longest.
+        bench.wait(100);
+        assert!(
+            units(&mut bench, 1..many, devices)
+                .iter()
+                .all(|answer| answer.taken)
+        );
+        bench.wait(100);
+        assert!(
+            units(&mut bench, many..many + 2, devices)
+                .iter()
+                .all(|answer| answer.taken)
+        );
+        let names = |bench: &Bench| {
+            let units = bench.core.devices().map(|(_, unit, _)| unit.to_owned());
+            units.collect::<std::collections::BTreeSet<_>>()
+        };
+        let here = names(&bench);
+        assert_eq!(here.len(), many as usize);
+        assert!(!here.contains("arm/u0") && here.contains(&format!("arm/u{}", many + 1)));
+        bench.restart();
+        assert_eq!(names(&bench), here);
+    }
+}
+
+#[test]
+fn a_unit_with_an_open_action_is_not_forgotten() {
+    let mut bench = Bench::empty(vec![limb()]);
+    units(&mut bench, 0..1, 1);
+    bench.user(MIND, "mind");
+    let id = adam_core_decide::ActionId {
+        origin: bench.origin(MIND),
+        number: 1,
+    };
+    bench.say(MIND, W::Act(bench::act(id, bench::GROW, &[])));
+    bench.wait(100);
+    let answers = units(&mut bench, 1..65, 1);
+    assert_eq!(answers.iter().filter(|answer| answer.taken).count(), 63);
+    assert!(bench.core.devices().any(|(_, unit, _)| unit == "arm/u0"));
+}
+
+#[test]
+fn what_a_unit_says_of_itself_has_32_bytes() {
+    for (length, taken) in [(32, true), (33, false)] {
+        let mut bench = Bench::empty(vec![limb()]);
+        bench.join(ARM, "arm");
+        let unit = Unit {
+            own: vec![1; length],
+            ..Unit::default()
+        };
+        let register = Register {
+            unit: Some(unit),
+            devices: vec![device(7, "left")],
+            more: false,
+        };
+        bench.say(ARM, W::Register(register));
+        assert_eq!(registered(&mut bench).taken, taken);
+    }
+}
+
+#[test]
+fn the_last_states_that_a_part_keeps_have_a_limit_together() {
+    let mut bench = Bench::empty(vec![limb()]);
+    bench.join(ARM, "arm");
+    let devices = (1..=5).map(|at| device(at, &format!("d{at}"))).collect();
+    bench.say(ARM, register(0, devices));
+    for at in 1..=5 {
+        let event = Event {
+            device: at,
+            stream: 1,
+            data: vec![0; 4_000],
+            ..Event::default()
+        };
+        bench.say(ARM, W::Event(event));
+    }
+    bench.reader(MIND, "mind");
+    let heard = bench.heard(MIND);
+    assert_eq!(
+        heard
+            .iter()
+            .filter(|(_, word)| matches!(word, W::Event(_)))
+            .count(),
+        4
+    );
+}
+
+#[test]
+fn a_reader_with_small_words_keeps_its_session_and_finds_away_what_it_cannot_be_told() {
+    let mut bench = Bench::empty(vec![limb()]);
+    bench.join(ARM, "arm");
+    let whole = |number, name: &str, lasting| Device {
+        limits: Some(Limits {
+            lasting,
+            ..limits()
+        }),
+        values: Some(vec![8, 50]),
+        ..device(number, name)
+    };
+    let devices = vec![
+        whole(1, "small", vec![]),
+        // It fits without its values and not with them.
+        whole(2, &"l".repeat(20), vec![1 << 30; 32]),
+        whole(3, &"larger".repeat(5), vec![1 << 30; 32]),
+    ];
+    bench.say(ARM, register(0, devices));
+    bench.core.opened(MIND, part("mind"));
+    let uses = vec![Use {
+        kind: limb().name,
+        ..Use::default()
+    }];
+    bench.say(
+        MIND,
+        W::Hello(Hello {
+            uses,
+            max_word: 256,
+            ..hello()
+        }),
+    );
+    assert_ne!(bench.core.session(MIND), 0);
+    let told = bench
+        .heard(MIND)
+        .into_iter()
+        .filter_map(|(_, word)| match word {
+            W::Register(register) => Some(register.devices),
+            _ => None,
+        });
+    let told: Vec<Device> = told.flatten().collect();
+    let told: Vec<_> = told
+        .iter()
+        .map(|device| {
+            (
+                device.name.as_str(),
+                device.state(),
+                device.values.is_some(),
+            )
+        })
+        .collect();
+    let expected = [
+        ("small", DeviceState::Ready, true),
+        (&"l".repeat(20), DeviceState::Away, false),
+    ];
+    assert_eq!(told, expected);
+}

@@ -271,6 +271,10 @@ impl Core {
                 mark,
                 devices,
             } => self.restore_unit(unit, mark, devices),
+            Record::Forgotten(unit) => {
+                self.units.remove(&unit);
+                self.devices.retain(|_, device| device.unit != unit);
+            }
             Record::Opened(opened) => self.restore_action(opened),
             Record::Stopped(id) => {
                 if let Some(open) = self.open.get_mut(&id) {
@@ -281,10 +285,11 @@ impl Core {
                 self.open.remove(&id);
             }
             Record::Halted(number) => {
-                self.halts = number;
+                // One that the disk did not take at first can come behind a later one.
+                self.halts = self.halts.max(number);
                 self.open.values_mut().for_each(|open| open.stop = true);
             }
-            Record::Resumed(number) => self.resumed = number,
+            Record::Resumed(number) => self.resumed = self.resumed.max(number),
         }
     }
 
@@ -314,8 +319,13 @@ impl Core {
     }
 
     /// What there is to do, in this order. Empty when everything was given out.
+    ///
+    /// What is to be written comes last, so that no stop waits for a disk. What may go out only after a write comes
+    /// when that is [`Core::written`].
     pub fn take(&mut self) -> Vec<Out> {
-        core::mem::take(&mut self.out)
+        let mut out = core::mem::take(&mut self.out);
+        out.sort_by_key(|one| matches!(one, Out::Write { .. }));
+        out
     }
 
     /// Whether the body is halted, and the number of the last halt.

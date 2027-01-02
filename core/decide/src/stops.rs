@@ -1,7 +1,7 @@
 //! Stop: one action, the devices of who is gone, or the whole body. A stop is sent before it is written, and is
 //! said again until it is carried out.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use adam_link::word::Word as W;
@@ -12,6 +12,8 @@ use crate::{ActionId, Core, Lane, LinkId, Out, Record, Then, Ticket};
 
 /// Within this time a device side says that it has stopped.
 const STOPPED_WITHIN_US: u64 = 3_000_000;
+/// Most stops of a part that the core remembers before the action has come.
+const MOST_EARLY: usize = 64;
 /// Most devices that one word lets go.
 const MOST_RELEASED: usize = 64;
 
@@ -19,7 +21,7 @@ impl Core {
     /// Halts the body. It is done when the ticket is written, and the devices say on their own when they have
     /// stopped ([`Out::Stopped`]).
     pub fn halt(&mut self) -> Ticket {
-        self.halts += 1;
+        self.halts = self.halts.max(self.resumed) + 1;
         self.epoch += 1;
         let epoch = self.epoch;
         for open in self.open.values_mut() {
@@ -93,17 +95,25 @@ impl Core {
                     return Err("a stop has no key".into());
                 };
                 let id = ActionId::from(key);
-                if own(self, &id) && self.mark_to_stop(id) {
-                    self.send_stop(id);
+                if own(self, &id) {
+                    self.remember_stop(link, id.number);
+                    if self.mark_to_stop(id) {
+                        self.send_stop(id);
+                    }
                 }
             }
             Some(stop::What::Release(release)) => {
+                if release.devices.len() > MOST_RELEASED {
+                    return Err("one stop lets go of more devices than it may".into());
+                }
                 let holds = |number: &&u32| {
                     self.devices
                         .get(number)
                         .is_some_and(|device| device.holder == Some(link))
                 };
-                let devices: Vec<u32> = release.devices.iter().filter(holds).copied().collect();
+                let devices: BTreeSet<u32> =
+                    release.devices.iter().filter(holds).copied().collect();
+                let devices: Vec<u32> = devices.into_iter().collect();
                 self.release(&devices);
             }
             _ if self.links.get(&link).is_some_and(|to| to.part.may_halt) => {
@@ -122,9 +132,43 @@ impl Core {
                         self.send_stop(id);
                     }
                 }
+                // What it sent before this and comes later names a lower epoch.
+                self.epoch += 1;
+                let epoch = self.epoch;
+                if let Some(session) = self.up(link) {
+                    session.epoch = epoch;
+                }
+                for unit in self.units.keys().cloned().collect::<Vec<_>>() {
+                    self.tell_one(&unit, link);
+                }
             }
         }
         Ok(())
+    }
+
+    /// A part says a stop twice: before everything that waits, and behind the action itself. In between the
+    /// action is not started when it comes.
+    fn remember_stop(&mut self, link: LinkId, number: u64) {
+        let is_open = |origin| self.open.contains_key(&ActionId { origin, number });
+        let Some(session) = self.links.get(&link).and_then(|to| to.up.as_ref()) else {
+            return;
+        };
+        let can_come = number > session.highest
+            || session.unstarted.contains_key(&number)
+            || is_open(session.origin);
+        let Some(session) = self.up(link).filter(|session| session.origin != 0) else {
+            return;
+        };
+        if session.early_stops.remove(&number) || !can_come {
+            return;
+        }
+        session.early_stops.insert(number);
+        if session.early_stops.len() > MOST_EARLY
+            && let Some(first) = session.early_stops.pop_first()
+        {
+            // No stop is forgotten: then nothing up to this one is started that has not come yet.
+            session.stopped_to = session.stopped_to.max(first);
+        }
     }
 
     /// Tells the device side to stop one action: before all that waits, and once more behind the action itself,
@@ -172,7 +216,10 @@ impl Core {
             let Some(device) = self.devices.get(number) else {
                 continue;
             };
-            if let Some(link) = self.link_of(&device.unit) {
+            // One that has not answered the last stop is stopping already, and nothing went to it since.
+            if let Some(link) = self.link_of(&device.unit)
+                && device.freeing.is_none()
+            {
                 at.entry(link).or_default().push(*number);
             }
         }

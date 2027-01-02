@@ -51,6 +51,13 @@ pub struct Thing {
     mark: u64,
     table: BTreeMap<ActionId, (u32, Kept)>,
     epoch: u32,
+    /// Its device's number. One that was taken out comes back with another.
+    number: u32,
+    state: DeviceState,
+    dead_within_ms: u32,
+    pub is_registered: bool,
+    /// The next stop leaves it unsure.
+    pub is_unsure: bool,
     never: BTreeSet<ActionId>,
     /// What really began, and how often: the truth that the rest is held against.
     pub began: BTreeMap<ActionId, Vec<u32>>,
@@ -75,10 +82,37 @@ impl Thing {
             mark: 0,
             table: BTreeMap::new(),
             epoch: 0,
+            number: 7,
+            state: DeviceState::Ready,
+            dead_within_ms: 50,
+            is_registered: false,
+            is_unsure: false,
             never: BTreeSet::new(),
             began: BTreeMap::new(),
             done: BTreeSet::new(),
             out: Vec::new(),
+        }
+    }
+
+    fn limits(&self) -> Limits {
+        Limits {
+            safe_within_ms: 10,
+            max_open: 4,
+            max_arguments: 64,
+            dead_within_ms: self.dead_within_ms,
+            guard: Guard::DeviceTimeout.into(),
+            ..Limits::default()
+        }
+    }
+
+    fn device(&self) -> Device {
+        Device {
+            number: self.number,
+            name: "left".into(),
+            kind: Some(Kind::parse(&crate::package::limb()).unwrap().version()),
+            limits: Some(self.limits()),
+            state: self.state.into(),
+            ..Device::default()
         }
     }
 
@@ -106,6 +140,7 @@ impl Thing {
 
     fn lose_session(&mut self) {
         self.session = 0;
+        self.is_registered = false;
         self.stop(false, Why::SenderGone);
         self.out.clear();
         self.never.clear();
@@ -159,22 +194,9 @@ impl Thing {
                 self.session = hello.session;
                 self.epoch = 0;
                 self.out.clear();
-                let limits = Limits {
-                    safe_within_ms: 10,
-                    max_open: 4,
-                    max_arguments: 64,
-                    dead_within_ms: 50,
-                    guard: Guard::DeviceTimeout.into(),
-                    ..Limits::default()
-                };
-                let device = Device {
-                    number: 7,
-                    name: "left".into(),
-                    kind: Some(Kind::parse(&crate::package::limb()).unwrap().version()),
-                    limits: Some(limits),
-                    state: DeviceState::Ready.into(),
-                    ..Device::default()
-                };
+                self.is_registered = false;
+                (self.state, self.dead_within_ms) = (DeviceState::Ready, 50);
+                let device = self.device();
                 let unit = Unit {
                     mark: self.mark,
                     ..Unit::default()
@@ -191,6 +213,7 @@ impl Thing {
             W::Registered(registered) => {
                 assert!(registered.taken, "{}", registered.text);
                 self.epoch = self.epoch.max(registered.epoch);
+                self.is_registered = true;
                 if registered.mark != self.mark {
                     self.stop(true, Why::SenderGone);
                     self.out.clear();
@@ -233,8 +256,12 @@ impl Thing {
             *retry < act.retry && matches!(kept, Kept::Over(report::What::NotStarted(_)))
         };
         assert!(self.table.get(&id).is_none_or(again), "{id:?} came twice");
-        assert_eq!(act.device, 7);
-        let why = if act.epoch < self.epoch {
+        let guarded = self.dead_within_ms > 0 || act.r#type != BEND;
+        let knows = guarded && self.state == DeviceState::Ready && act.device == self.number;
+        let why = if !knows {
+            // The core had not heard of it yet when it sent this.
+            Some(Why::Away)
+        } else if act.epoch < self.epoch {
             Some(Why::OldEpoch)
         } else if self.never.contains(&id) {
             Some(Why::StoppedBefore)
@@ -297,8 +324,10 @@ impl Thing {
     }
 
     fn say_stopped(&mut self, epoch: u32) {
+        let unsure = core::mem::take(&mut self.is_unsure);
         let stopped = Stopped {
             epoch,
+            unsure_devices: Vec::from_iter(unsure.then_some(self.number)),
             ..Stopped::default()
         };
         self.out.push((false, W::Stopped(stopped)));
@@ -472,6 +501,44 @@ impl World {
         self.act_again(id, kind, arguments).then_some(id)
     }
 
+    /// The user wants something and stops it at once, and the stop gets there first. Which action it is.
+    pub fn act_too_late(&mut self, kind: u32, arguments: &[u8]) -> Option<ActionId> {
+        let id = ActionId {
+            origin: self.user.origin,
+            number: self.user.last + 1,
+        };
+        let one = StopOne {
+            key: Some(id.into()),
+            retry: 0,
+        };
+        let what = Some(stop::What::One(one));
+        let twice = Stop { what, epoch: 0 };
+        self.user_says(W::Stop(twice.clone()));
+        let sent = self.act(kind, arguments);
+        self.user_says(W::Stop(twice));
+        sent
+    }
+
+    /// The thing says how its device is now.
+    pub fn thing_says(&mut self, state: DeviceState, dead_within_ms: u32) {
+        if self.thing.session != 0 && self.thing.is_registered {
+            self.thing.dead_within_ms = dead_within_ms;
+            self.thing.state = state;
+            let device = Device {
+                number: self.thing.number,
+                limits: Some(self.thing.limits()),
+                state: state.into(),
+                ..Device::default()
+            };
+            let register = Register {
+                unit: Some(Unit::default()),
+                devices: vec![device],
+                more: false,
+            };
+            self.thing.out.push((false, W::Register(register)));
+        }
+    }
+
     /// False: the user does not know of the device.
     pub fn act_again(&mut self, id: ActionId, kind: u32, arguments: &[u8]) -> bool {
         let Some(device) = self.user.device.clone() else {
@@ -504,6 +571,8 @@ impl World {
                         let most = if link == THING { 256 } else { 65_536 };
                         assert!(bytes.len() <= most, "{} bytes: {word:?}", bytes.len());
                         let word = Word::decode(bytes.as_slice()).unwrap().word.unwrap();
+                        let is_act = matches!(word, W::Act(_));
+                        assert!(!is_act || !self.is_halted(), "an action while halted");
                         match link {
                             THING => self.reach_thing(session, lane, word),
                             _ => self.user_hears(word),
@@ -617,6 +686,12 @@ impl World {
         self.runs += 1;
         let records = self.disk.clone();
         self.core = core(self.runs, self.now_us, self.dice.next(), records);
+        assert_eq!(
+            self.core.halted().is_some(),
+            self.is_halted(),
+            "{:?}",
+            self.disk
+        );
         self.down.clear();
         self.up.clear();
         self.thing.lose_session();
@@ -632,6 +707,19 @@ impl World {
 
     pub fn is_written(&self) -> bool {
         self.writing.is_empty()
+    }
+
+    /// By what is on the disk for good.
+    fn is_halted(&self) -> bool {
+        let number = |halts: bool| {
+            let numbers = self.disk.iter().filter_map(move |record| match record {
+                Record::Halted(number) if halts => Some(*number),
+                Record::Resumed(number) if !halts => Some(*number),
+                _ => None,
+            });
+            numbers.max().unwrap_or(0)
+        };
+        number(true) > number(false)
     }
 
     /// Runs until this holds, and fails when it does not within so long.
