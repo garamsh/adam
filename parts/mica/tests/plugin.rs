@@ -1892,7 +1892,10 @@ async fn a_halt_that_cannot_signal_a_command_is_still_answered() -> Test {
         if removed {
             let mut first = computer.core().await?;
             first.registered(Vec::new()).await?;
-            first.start("a-1", "echo $$ >a; sleep 60").await?;
+            // With no environment, nothing tells the processes to be the command's.
+            first
+                .start("a-1", "echo $$ >a; exec env -i sleep 60")
+                .await?;
             first.runs("a-1").await?;
             computer.made("a").await?;
             drop(first);

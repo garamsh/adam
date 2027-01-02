@@ -1380,3 +1380,26 @@ async fn a_stop_before_the_answer_of_a_start_reaches_the_command() -> Test {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn a_connection_that_knows_no_group_answers_for_what_runs() -> Test {
+    for why in [Stop::Cancel, Stop::Halt] {
+        let unit = unit().await?;
+        let path = unit.folder.path().display().to_string();
+        let removes = script(&format!(
+            "rm -rf {path}/.adam/commands; echo $$ >{path}/group.tmp; mv {path}/group.tmp {path}/group; sleep 30"
+        ));
+        unit.computer.start(ONE, &removes).await?;
+        let group = written(&unit.folder.path().join("group")).await?;
+        let again = started_again(&unit).await?;
+
+        assert_eq!(again.ask(ONE).await?, Open::Running);
+        match why {
+            Stop::Cancel => assert_eq!(again.cancel(ONE, why).await?, Cancelled::Signalled),
+            Stop::Halt => assert_eq!(again.halt(&[ONE], &[]).await?.told, ["k-1.1"]),
+        }
+
+        gone(group.trim()).await?;
+    }
+    Ok(())
+}

@@ -62,6 +62,11 @@ END
         return
         ;;
     esac
+    # A command whose group is not written down may run all the same.
+    if [ ! -e "$d/pgid" ] && [ ! -e "$d/status" ] && named "$d"; then
+        signal
+        return
+    fi
     # Processes that nothing tells to be of this command get no signal.
     running "$d"
     if [ $? = 2 ]; then
