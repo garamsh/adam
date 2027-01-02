@@ -11,7 +11,8 @@ pub mod end;
 pub mod given;
 pub mod key;
 pub mod kinds;
+pub mod link;
 pub mod moment;
 pub mod start;
 
-pub use adam_sdk_old::{link, pool, session};
+pub use adam_sdk_old::{pool, session};
