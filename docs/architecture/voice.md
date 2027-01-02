@@ -2,7 +2,7 @@
 
 Governs how the brain plugin for APIs of models that hear and speak works: what it hears, how it speaks, when it falls silent, what it keeps and what it does when something fails.
 
-This is the accepted design of Adam. It is built in `internal/voice/` and `cmd/adam-brain-voice`, for one API: OpenAI's Realtime API over a WebSocket. It has run against a fake of that API and, by hand, against the real one, for the [trial](order.md#the-trial-before-the-contracts-settle). It has not been tried with a person's own microphone and speaker.
+This is the accepted design of Adam. Nothing of it is built: the voice brain of v0.1.0 went with that version, and v0.2.0 has none.
 
 What every brain is held to is under [plugins](plugins.md#brains), and what the contracts give a brain that speaks under [an output that flows](core.md#an-output-that-flows).
 
@@ -43,19 +43,6 @@ What every brain is held to is under [plugins](plugins.md#brains), and what the 
 - What the API says in words about an error is not passed on, since it may name the key. Its codes are.
 - A limit of the spec on steps, cost or time is refused at the start: a conversation has no task that could reach it.
 - The key, the box's door and `base_url` are as for the [LLM brain](brain.md#the-loop-and-the-log).
-
-### How it is tried
-
-`tests/voice` runs the built brain, the core and the fake sound devices of the [trial](order.md#the-trial-before-the-contracts-settle) against a fake of the API, with a fake launcher in place of the boxes. The fake API is in `internal/voice/openai/openaitest`. Its messages come from the API's public documents, and `session.json` there names the page of each.
-
-The same suite holds a run against the real API, which is made only when it is given a file with a key. The key, the brain, the core and the fake sound devices are as above. A relay between the brain and the API takes down each message, ends a run at its limits of time, length and number of answers, and counts what each run cost into a ledger. A run does not begin when it could take the ledger above 1.5 US dollars. What a person says is made by espeak-ng. CI runs the same run against the fake API.
-
-What the runs of 2027-01-01 showed, one with `gpt-realtime-2.1-mini` and four with `gpt-realtime-2.1`:
-
-- The speaker's file held the beginning of the first answer, then the second one whole. The position that the brain told the API was the length of the first part.
-- No event of the API was an error, and the brain needed no change. The API sends fields that the fake did not have, which the brain does not read.
-- The speaker was silent about 0.3 s after a person began to speak into an answer. Until the API said that speech began, about the same time had passed: what the brain, the core and the speaker add was 6 ms at most, where the fake speaker writes every 5 ms.
-- The first sound of an answer came 1.3 to 2.3 s after a person stopped speaking, 0.5 s of which the API waits for silence.
 
 ## Rationale
 

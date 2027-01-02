@@ -194,7 +194,7 @@ fn a_part_that_is_forgotten_begins_anew_and_knows_nothing() {
         assert!(matches!(&heard[0], W::Hello(hello) if hello.origin != before));
         assert!(matches!(
             heard.last(),
-            Some(W::Ready(Ready { next_record: 1, next_action })) if *next_action == next
+            Some(W::Ready(Ready { next_record: 1, next_action, .. })) if *next_action == next
         ));
         let something = |word: &W| matches!(word, W::Recall(_) | W::Input(_));
         assert!(!heard.iter().any(something), "{heard:?}");

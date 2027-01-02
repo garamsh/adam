@@ -72,6 +72,7 @@ impl World {
                 max_command: Duration::ZERO,
                 results_folder: String::new(),
                 price: [1_000_000; 4],
+                parts_wait: Duration::from_secs(10),
             },
             model,
             log: Vec::new(),
@@ -105,6 +106,7 @@ impl World {
         let mut mind = Mind::new(self.config.clone());
         let mut events = VecDeque::from([Event::Started {
             next_record: self.log.len() as u64 + 1,
+            unregistered: Vec::new(),
         }]);
         let after = self.snapshot.as_ref().map_or(0, |(up_to, _)| *up_to);
         if let Some((_, data)) = &self.snapshot {

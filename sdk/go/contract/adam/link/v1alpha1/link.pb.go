@@ -3757,7 +3757,10 @@ type Ready struct {
 	// The number for the next action (Key.number). No action that went to a device had this one or a higher one,
 	// also none that left no record. Who does not remember its last number goes on from here. After a start of the
 	// core it leaves a gap.
-	NextAction    uint64 `protobuf:"varint,2,opt,name=next_action,json=nextAction,proto3" json:"next_action,omitempty"`
+	NextAction uint64 `protobuf:"varint,2,opt,name=next_action,json=nextAction,proto3" json:"next_action,omitempty"`
+	// What this part uses and no part has registered as yet, as the spec names it: the part's own word where the
+	// spec joins one, else the name of the part. None: there is nothing to wait for.
+	Unregistered  []string `protobuf:"bytes,3,rep,name=unregistered,proto3" json:"unregistered,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3804,6 +3807,13 @@ func (x *Ready) GetNextAction() uint64 {
 		return x.NextAction
 	}
 	return 0
+}
+
+func (x *Ready) GetUnregistered() []string {
+	if x != nil {
+		return x.Unregistered
+	}
+	return nil
 }
 
 // Brain: write this to my state, with what it makes superfluous, in one write.
@@ -4637,12 +4647,13 @@ const file_adam_link_v1alpha1_link_proto_rawDesc = "" +
 	"\x04late\x18\b \x01(\v2\x1a.adam.link.v1alpha1.ReportH\x00R\x04late\x12\x12\n" +
 	"\x04more\x18\t \x01(\bR\x04moreB\x06\n" +
 	"\x04what\"\b\n" +
-	"\x06Cancel\"I\n" +
+	"\x06Cancel\"m\n" +
 	"\x05Ready\x12\x1f\n" +
 	"\vnext_record\x18\x01 \x01(\x04R\n" +
 	"nextRecord\x12\x1f\n" +
 	"\vnext_action\x18\x02 \x01(\x04R\n" +
-	"nextAction\"\xad\x01\n" +
+	"nextAction\x12\"\n" +
+	"\funregistered\x18\x03 \x03(\tR\funregistered\"\xad\x01\n" +
 	"\x04Keep\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\x04R\x06number\x12\x1a\n" +
 	"\bsnapshot\x18\x02 \x01(\bR\bsnapshot\x12\x12\n" +

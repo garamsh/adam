@@ -163,9 +163,13 @@ impl Parts {
                 uses,
                 can: match who {
                     Who::Room => vec![Addition::Kinds.into()],
-                    Who::Mind => Vec::new(),
+                    // It remembers, since a core tells only such a part that all was sent.
+                    Who::Mind => vec![Addition::Memory.into()],
                 },
-                max_word: 4_096,
+                max_word: match who {
+                    Who::Room => 4_096,
+                    Who::Mind => 65_536,
+                },
                 lost_after_ms: LOST_AFTER_MS,
                 program: "never.seen suite".into(),
                 ..Hello::default()

@@ -1,6 +1,7 @@
 //! A caller of one body's core. Every call of the contract can be repeated without harm, so one that
 //! was not answered is sent again: a core that is starting, or being started again, answers soon.
 
+use std::error::Error as _;
 use std::io;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -13,7 +14,7 @@ use adam_contract::body::v1beta1::{
 use adam_contract::text::v1beta1::Heard;
 use hyper_util::rt::TokioIo;
 use tokio::io::AsyncReadExt as _;
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tonic::transport::{Channel, Endpoint, Uri};
 use tonic::{Code, Response, Status};
 use tower::service_fn;
@@ -60,7 +61,9 @@ pub fn not_running(folder: &Folder) -> Failure {
 
 /// Whether nothing answered, so that it may answer later.
 pub fn unanswered(status: &Status) -> bool {
-    matches!(status.code(), Code::Unavailable | Code::DeadlineExceeded)
+    // A connection that breaks, as when the core dies, comes with other codes too. It has a source,
+    // which what the core answers has not.
+    matches!(status.code(), Code::Unavailable | Code::DeadlineExceeded) || status.source().is_some()
 }
 
 /// Sends a call until it is answered, or until `wait` is over. One attempt has `attempt`.
@@ -74,18 +77,22 @@ macro_rules! again {
                 Err(_) => Err(Status::deadline_exceeded("context deadline exceeded")),
             };
             match answer {
-                Err(status) if unanswered(&status) && Instant::now() < until => {
-                    sleep(Duration::from_millis(100)).await;
-                }
                 Err(status) if unanswered(&status) => {
-                    break Err(Status::new(
-                        status.code(),
-                        format!(
-                            "gave up on the core after {}s: {}",
-                            $wait.as_secs(),
-                            status.message()
-                        ),
-                    ));
+                    // No attempt is made once the time is over: it would have none of it, and
+                    // would put its own words where the core's last ones are.
+                    if timeout_at(until, sleep(Duration::from_millis(100)))
+                        .await
+                        .is_err()
+                    {
+                        break Err(Status::new(
+                            status.code(),
+                            format!(
+                                "gave up on the core after {}s: {}",
+                                $wait.as_secs(),
+                                status.message()
+                            ),
+                        ));
+                    }
                 }
                 answer => break answer,
             }

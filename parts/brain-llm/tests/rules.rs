@@ -4,6 +4,8 @@
 
 mod driver;
 
+use std::time::Duration;
+
 use driver::*;
 
 use adam_brain_llm::mind::{Config, Dev, Effect, Event, Mind, News, Offered, Refused, Said};
@@ -174,7 +176,10 @@ fn a_later_task_starts_with_the_tools_and_instructions_of_its_time() {
         hold: false,
         pending: vec![],
     };
-    d.ev(Event::Started { next_record: 1 });
+    d.ev(Event::Started {
+        next_record: 1,
+        unregistered: Vec::new(),
+    });
     d.ev(Event::CaughtUp);
     d.ev(Event::Devices(vec![Dev {
         name: "t".into(),
@@ -203,7 +208,10 @@ fn a_later_task_starts_with_the_tools_and_instructions_of_its_time() {
         hold: false,
         pending: vec![],
     };
-    d.ev(Event::Started { next_record: 50 });
+    d.ev(Event::Started {
+        next_record: 50,
+        unregistered: Vec::new(),
+    });
     d.ev(Event::Snapshot { data: state });
     d.ev(Event::CaughtUp);
     d.ev(Event::Devices(
@@ -787,7 +795,10 @@ fn an_action_too_large_to_send_that_is_in_the_log_is_not_asked_about_either() {
         hold: false,
         pending: vec![],
     };
-    d.ev(Event::Started { next_record: 10 });
+    d.ev(Event::Started {
+        next_record: 10,
+        unregistered: Vec::new(),
+    });
     for (number, data) in records {
         d.ev(Event::Record { number, data });
     }
@@ -901,4 +912,95 @@ fn a_call_goes_to_the_tool_that_the_name_was_offered_for() {
     d.answers("", &[("s__t0", r#"{"q":"x"}"#)]);
     assert!(d.sent().is_empty(), "{:?}", d.sent());
     assert_eq!(last_result(&d), ("the tool s__t0 is away".to_owned(), true));
+}
+
+fn computer(name: &str) -> Vec<Dev> {
+    let mut devices = chat();
+    devices.push(Dev {
+        name: format!("{name}.shell"),
+        kind: command::KIND.into(),
+    });
+    devices
+}
+
+#[test]
+fn the_first_request_waits_for_a_part_and_goes_as_soon_as_it_is_there() {
+    let mut d = Driver::awaiting(&["desk"]);
+    d.words(1, "go");
+    assert!(d.asks().is_empty());
+    d.pass(Duration::from_secs(2));
+    assert!(d.asks().is_empty());
+    d.ev(Event::Devices(computer("desk")));
+    assert_eq!(d.asks().len(), 1);
+    assert!(d.offered().contains(&"run".to_owned()));
+    assert!(!d.asks()[0].system.contains("Not attached"));
+}
+
+#[test]
+fn a_part_whose_name_only_begins_like_the_awaited_one_does_not_end_the_wait() {
+    let mut d = Driver::awaiting(&["desk"]);
+    d.words(1, "go");
+    d.ev(Event::Devices(computer("desktop")));
+    assert!(d.asks().is_empty());
+}
+
+#[test]
+fn a_part_that_never_comes_is_named_to_the_model_after_the_wait() {
+    let mut d = Driver::awaiting(&["desk"]);
+    d.words(1, "go");
+    d.pass(Duration::from_millis(9_999));
+    assert!(d.asks().is_empty());
+    d.pass(Duration::from_millis(1));
+    assert_eq!(d.asks().len(), 1);
+    assert!(
+        d.asks()[0].system.contains("none of their tools: desk"),
+        "{}",
+        d.asks()[0].system
+    );
+    // It is waited for once, and shown from the next request after it comes.
+    d.answers("done", &[]);
+    let key = d.sent().last().unwrap().0.clone();
+    d.end(&key, Outcome::Done);
+    d.words(2, "again");
+    assert_eq!(d.asks().len(), 2, "the second task waited too");
+    d.ev(Event::Devices(computer("desk")));
+    d.answers("", &[("nothing", "{}")]);
+    assert_eq!(d.asks().len(), 3);
+    assert!(d.offered().contains(&"run".to_owned()));
+    assert!(!d.asks()[2].system.contains("Not attached"));
+}
+
+#[test]
+fn a_core_that_names_no_part_is_not_waited_for() {
+    let mut d = Driver::awaiting(&[]);
+    d.words(1, "go");
+    assert_eq!(d.asks().len(), 1);
+    assert!(!d.asks()[0].system.contains("Not attached"));
+}
+
+#[test]
+fn a_computer_that_comes_during_a_task_is_in_the_next_request() {
+    let mut d = Driver::awaiting(&[]);
+    d.words(1, "go");
+    assert!(!d.offered().contains(&"run".to_owned()));
+    d.ev(Event::Devices(computer("desk")));
+    d.answers("", &[("nothing", "{}")]);
+    assert!(d.offered().contains(&"run".to_owned()));
+}
+
+#[test]
+fn a_tool_server_that_comes_during_a_task_is_in_the_next_request() {
+    let mut d = Driver::awaiting(&[]);
+    d.words(1, "go");
+    d.ev(Event::Devices(vec![Dev {
+        name: "s.tools".into(),
+        kind: tools::KIND.into(),
+    }]));
+    d.ev(Event::Tools(Offered::of("s.tools", "", listed(&["t"]))));
+    d.answers("", &[("nothing", "{}")]);
+    assert!(
+        d.offered().iter().any(|name| name.ends_with("__t")),
+        "{:?}",
+        d.offered()
+    );
 }

@@ -772,6 +772,9 @@ message Ready {
   // also none that left no record. Who does not remember its last number goes on from here. After a start of the
   // core it leaves a gap.
   uint64 next_action = 2;
+  // What this part uses and no part has registered as yet, as the spec names it: the part's own word where the
+  // spec joins one, else the name of the part. None: there is nothing to wait for.
+  repeated string unregistered = 3;
 }
 
 // Brain: write this to my state, with what it makes superfluous, in one write.
