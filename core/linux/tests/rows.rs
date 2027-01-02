@@ -396,6 +396,16 @@ fn times<T>(short: T, full: T) -> T {
     }
 }
 
+/// How soon a hung plugin has to be ended.
+const HANG_LIMIT: Duration = Duration::from_secs(10);
+
+/// Whether the process is there and has not ended.
+fn lives(id: i32) -> bool {
+    let stat = fs::read_to_string(format!("/proc/{id}/stat")).unwrap_or_default();
+    stat.rsplit_once(") ")
+        .is_some_and(|(_, rest)| !rest.starts_with(['Z', 'X']))
+}
+
 /// Waits until `done`, which has to be within `limit`, and gives how long it took.
 async fn within(limit: Duration, what: &str, mut done: impl FnMut() -> bool) -> Duration {
     let since = tokio::time::Instant::now();
@@ -407,6 +417,120 @@ async fn within(limit: Duration, what: &str, mut done: impl FnMut() -> bool) -> 
 }
 
 /// What is done with the body between a halt and its `resume`.
+/// `SIGSTOP` to the plugin that runs `program`, again and again. It is ended, it is started again
+/// and the work goes on.
+async fn hangs(program: &str) {
+    let mut body = Body::start().await;
+    for round in 1..=times(2, 20) {
+        within(Duration::from_secs(30), "a start of the plugin", || {
+            body.part(program).is_some()
+        })
+        .await;
+        // It has the time to attach and to register.
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let held = body.part(program).unwrap();
+        let id = rustix::process::Pid::from_raw(held).unwrap();
+        rustix::process::kill_process(id, rustix::process::Signal::STOP).unwrap();
+        let took = within(HANG_LIMIT, "the end of the hung plugin", || !lives(held)).await;
+        println!("round {round}: ended after {took:?}");
+        within(Duration::from_secs(30), "a new start of the plugin", || {
+            body.part(program).is_some()
+        })
+        .await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let file = format!("round{round}.txt");
+        let say = format!(r#"call write {{"path":"/work/{file}","content":"on"}}"#);
+        body.say(&format!("key{round}"), &say).await;
+        let number = round as u64;
+        body.read_until(|data| {
+            matches!(data, Data::Said(said)
+                if said.say.iter().any(|say| say.answers.contains(&number)))
+        })
+        .await;
+        let written = fs::read_to_string(body.work().join(&file)).unwrap_or_default();
+        assert_eq!(written, "on", "round {round}");
+    }
+    body.end().await;
+}
+
+#[tokio::test]
+#[ignore = "takes what the_first_conversation takes"]
+async fn a_hung_sandbox_is_ended_and_started_again() {
+    hangs("adam-sandbox").await;
+}
+
+#[tokio::test]
+#[ignore = "takes what the_first_conversation takes"]
+async fn a_hung_brain_is_ended_and_started_again() {
+    hangs("adam-brain-llm").await;
+}
+
+#[tokio::test]
+#[ignore = "takes what the_first_conversation takes"]
+async fn a_hung_host_is_ended_and_started_again() {
+    hangs("adam-host").await;
+}
+
+/// `SIGSTOP` to the core for longer than a part may be silent, and then `SIGCONT`, with a command that
+/// runs all the while. The parts of the devices go on as the processes that they are, and the command
+/// is neither cut nor run again. The brain, which lost the core, may be a new process: it takes what
+/// is attached within [`HANG_LIMIT`] and loses nothing of what was heard and done.
+#[tokio::test]
+#[ignore = "takes what the_first_conversation takes"]
+async fn the_parts_of_a_core_that_hung_stay_and_the_work_goes_on() {
+    const PARTS: [&str; 3] = ["adam-sandbox", "adam-host", "adam-tools"];
+    const LONG: &str =
+        "run printf s >> /work/started; sleep 60; printf 'once\\n' >> /work/command.txt";
+    let mut body = Body::start_with_tools().await;
+    // Twice and more: what ended so is not counted as a failure, and is started again as fast.
+    for round in 1..=times(2, 5) {
+        for file in ["started", "command.txt", "second.txt"] {
+            // The first round finds none.
+            let _ = fs::remove_file(body.work().join(file));
+        }
+        body.say(&format!("long{round}"), LONG).await;
+        started(&body).await;
+        let held = PARTS.map(|program| body.part(program).unwrap());
+        let (began, _) = body.attached("mind").await;
+        body.signal_core(rustix::process::Signal::STOP);
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        body.signal_core(rustix::process::Signal::CONT);
+        body.say(&format!("second{round}"), SECOND).await;
+        let woke = tokio::time::Instant::now();
+        loop {
+            let (begun, up) = body.attached("mind").await;
+            if up && begun > began {
+                break;
+            }
+            assert!(
+                woke.elapsed() < HANG_LIMIT,
+                "round {round}: no new brain within {HANG_LIMIT:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        // A part that was found silent would be ended within this.
+        tokio::time::sleep(HANG_LIMIT).await;
+        let now = PARTS.map(|program| body.part(program).unwrap_or_default());
+        assert_eq!(now, held, "round {round}: a part was ended");
+
+        let inputs = [2 * round as u64 - 1, 2 * round as u64];
+        let mut answered = BTreeSet::new();
+        body.read_until(|data| {
+            if let Data::Said(said) = data {
+                answered.extend(said.say.iter().flat_map(|say| say.answers.clone()));
+            }
+            inputs.iter().all(|number| answered.contains(number))
+        })
+        .await;
+        // A command that still runs has the time to end.
+        tokio::time::sleep(Duration::from_secs(25)).await;
+        let read = |file: &str| fs::read_to_string(body.work().join(file)).unwrap_or_default();
+        assert_eq!(read("started"), "s", "round {round}");
+        assert_eq!(read("command.txt"), "once\n", "round {round}");
+    }
+    body.end().await;
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Between {
     Nothing,
@@ -842,6 +966,36 @@ async fn forgetting_goes_on_after_the_death_of_the_connection() {
 #[ignore = "takes what the_first_conversation takes"]
 async fn forgetting_goes_on_after_the_death_of_the_whole_body() {
     forgets(Struck::WholeBody).await;
+}
+
+#[tokio::test]
+#[ignore = "takes what the_first_conversation takes"]
+async fn a_hung_tool_server_connection_is_ended_and_started_again() {
+    let mut body = Body::start_with_tools().await;
+    within(Duration::from_secs(30), "a start of the connection", || {
+        body.part("adam-tools").is_some()
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let held = body.part("adam-tools").unwrap();
+    let id = rustix::process::Pid::from_raw(held).unwrap();
+    rustix::process::kill_process(id, rustix::process::Signal::STOP).unwrap();
+    let took = within(HANG_LIMIT, "the end of the hung connection", || {
+        !lives(held)
+    })
+    .await;
+    println!("ended after {took:?}");
+    within(
+        Duration::from_secs(60),
+        "a new start of the connection",
+        || body.part("adam-tools").is_some_and(|new| new != held),
+    )
+    .await;
+    // Until the new connection has listed the tools of the server.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let next = calls_a_tool(&mut body, 1, r#"echo {"a":1}"#, |_| {}).await;
+    assert_eq!(next, Outcome::Done);
+    body.end().await;
 }
 
 /// Whether the mean of the last quarter of the samples is at most a fifth above that of the second.
