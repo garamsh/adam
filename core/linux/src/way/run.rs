@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use adam_core_decide::{
-    ActionId, Core, Kind, LinkId, Lost, Now, Out, Part, Record, Settings, Ticket,
+    ActionId, Core, InputWhat, Kind, LinkId, Lost, NotTaken, Now, Out, Part, Record, Settings,
+    Taken, Ticket,
 };
 use tokio::sync::{oneshot, watch};
 
@@ -24,6 +25,10 @@ const MOST_WORD: u32 = 1 << 20;
 const MOST_EVENT: u32 = 8 << 20;
 /// Most urgent things that are heard between two writes.
 const HEARD_BETWEEN_WRITES: usize = 16;
+/// How many bytes of pieces are held of each part that are not applied yet.
+const ROOM_FOR_PIECES: u32 = 1 << 20;
+/// Most parts of a spec, which is how many can read one device.
+const MOST_PARTS: u32 = 64;
 /// Most events that are read for one who asks.
 const EVENTS_AT_ONCE: u32 = 16;
 /// With this much left to do, no more words are heard until the disk has caught up: they wait where they are,
@@ -33,6 +38,15 @@ const MOST_TODO: usize = 1024;
 /// What the loop sees that is not for a way.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Seen {
+    /// A part that remembers says what it does.
+    Doing {
+        /// Which.
+        link: LinkId,
+        /// It works on a task.
+        busy: bool,
+        /// What it shows of it, in the form of the body contract.
+        activity: Vec<u8>,
+    },
     /// A device side has answered a halt or a release, and could not make sure of these.
     Stopped {
         /// Who answered.
@@ -50,6 +64,9 @@ pub enum Seen {
         why: Lost,
     },
 }
+
+/// Is told whether a write was done.
+type Done = Box<dyn FnOnce(bool) + Send>;
 
 /// The spec in force.
 #[derive(Clone, Debug)]
@@ -137,7 +154,7 @@ impl Remote {
         &self,
         spec: Vec<u8>,
         replaces: u64,
-        kinds: Vec<adam_link::Kind>,
+        kinds: Vec<Kind>,
         keep: Keep,
     ) -> oneshot::Receiver<Result<u64, Refused>> {
         let (answer, is_answered) = oneshot::channel();
@@ -165,6 +182,18 @@ impl Remote {
         is_answered
     }
 
+    /// Hands the deciding part something for a part to take in. The answer is its number among the inputs of the
+    /// part, once it is on the disk; `Full` also when the disk is. No answer: the loop ends.
+    pub fn take(
+        &self,
+        urgent: bool,
+        what: impl FnOnce(&mut Core) -> Result<Taken, NotTaken> + Send + 'static,
+    ) -> oneshot::Receiver<Result<u64, NotTaken>> {
+        let (answer, is_answered) = oneshot::channel();
+        self.inbox.put(urgent, Input::Take(Box::new(what), answer));
+        is_answered
+    }
+
     /// Ends the loop.
     pub fn end(&self) {
         self.inbox.put(true, Input::End);
@@ -181,14 +210,12 @@ pub struct Run {
     /// What is left to do of what the deciding part has said, in its order.
     todo: VecDeque<Out>,
     /// Who waits for a write.
-    waiting: BTreeMap<Ticket, oneshot::Sender<bool>>,
+    waiting: BTreeMap<Ticket, Vec<Done>>,
     /// Names this run.
     id: u64,
     ended: bool,
     configured: watch::Sender<Option<Configured>>,
     last_event: watch::Sender<u64>,
-    /// The kinds that the deciding part was opened with.
-    kinds: Vec<adam_link::Kind>,
     /// The store broke outside a record's write.
     broken: Option<StoreError>,
 }
@@ -216,7 +243,6 @@ impl Run {
         let stored = store.spec()?;
         let kinds =
             kinds(stored.as_ref().map(|(_, spec)| spec.as_slice())).map_err(StoreError::Broken)?;
-        let versions = kinds.iter().map(Kind::version).collect();
         let stored = stored.map(|(revision, spec)| Configured {
             revision,
             spec: spec.into(),
@@ -229,6 +255,8 @@ impl Run {
             run: id,
             max_word: MOST_WORD,
             max_event: MOST_EVENT,
+            room: ROOM_FOR_PIECES,
+            readers: MOST_PARTS,
         };
         let now = now(started);
         let core = Core::new(settings, kinds, Box::new(random_bits), now, records);
@@ -250,7 +278,6 @@ impl Run {
             ended: false,
             configured,
             last_event,
-            kinds: versions,
             broken: None,
         })
     }
@@ -346,11 +373,29 @@ impl Run {
                 Ok(found) => drop(answer.send(found)),
                 Err(broken) => self.broken = Some(broken),
             },
+            Input::Take(what, answer) => {
+                // Who asked may have gone, here and below.
+                match what(&mut self.core) {
+                    Ok(Taken {
+                        number,
+                        ticket: Some(ticket),
+                    }) => self.wait_for(ticket, move |written| {
+                        let _ = answer.send(if written {
+                            Ok(number)
+                        } else {
+                            Err(NotTaken::Full)
+                        });
+                    }),
+                    done => {
+                        let _ = answer.send(done.map(|taken| taken.number));
+                    }
+                }
+            }
             Input::Call(what) => what(&mut self.core),
             Input::Write(what, done) => match what(&mut self.core) {
-                Some(ticket) => {
-                    self.waiting.insert(ticket, done);
-                }
+                Some(ticket) => self.wait_for(ticket, |written| {
+                    let _ = done.send(written);
+                }),
                 // Who asked may have gone.
                 None => drop(done.send(false)),
             },
@@ -367,12 +412,11 @@ impl Run {
             Ok(revision)
         } else if asked.replaces != 0 && asked.replaces != revision {
             Err(Refused::Stale(revision))
-        } else if !asked.kinds.iter().all(|kind| self.kinds.contains(kind)) {
-            Err(Refused::Kinds)
         } else {
             let next = revision + 1;
             match self.store.set_spec(next, &asked.spec, asked.keep) {
                 Ok(()) => {
+                    self.core.set_kinds(asked.kinds);
                     if let Err(broken) = self.tell_events() {
                         self.broken = Some(broken);
                     }
@@ -399,6 +443,17 @@ impl Run {
         self.last_event
             .send_if_modified(|told| std::mem::replace(told, last) != last);
         Ok(())
+    }
+
+    /// Has `done` called when the write is done. The same thing said again waits for the same write.
+    fn wait_for(&mut self, ticket: Ticket, done: impl FnOnce(bool) + Send + 'static) {
+        self.waiting.entry(ticket).or_default().push(Box::new(done));
+    }
+
+    fn tell(&mut self, ticket: Ticket, written: bool) {
+        for done in self.waiting.remove(&ticket).into_iter().flatten() {
+            done(written);
+        }
     }
 
     fn close(&mut self, link: LinkId) {
@@ -428,6 +483,8 @@ impl Run {
                             unread.push(link);
                         }
                     }
+                    // No way hands over open files, so no part has a pool.
+                    Out::Memory { .. } => {}
                     other => self.todo.push_back(other),
                 }
             }
@@ -440,23 +497,32 @@ impl Run {
         while let Some(out) = self.todo.pop_front() {
             match out {
                 // Not kept: `gather` sends them.
-                Out::Send { .. } => {}
+                Out::Send { .. } | Out::Memory { .. } => {}
+                Out::Doing {
+                    link,
+                    busy,
+                    activity,
+                } => seen(Seen::Doing {
+                    link,
+                    busy,
+                    activity,
+                }),
                 Out::Write { ticket, record } => {
                     match self.store.write(&record) {
                         Ok(()) => {
                             self.tell_events()?;
                             self.core.written(ticket);
-                            if let Some(done) = self.waiting.remove(&ticket) {
-                                // Who asked may have gone.
-                                let _ = done.send(true);
-                            }
+                            self.tell(ticket, true);
                         }
                         Err(StoreError::Full) => {
-                            // The deciding part gives a resume up; all else that is waited for it writes again.
-                            if matches!(record, Record::Resumed(_))
-                                && let Some(done) = self.waiting.remove(&ticket)
-                            {
-                                let _ = done.send(false);
+                            // The deciding part gives up a resume and what the host says; all else that is waited
+                            // for it writes again.
+                            if match &record {
+                                Record::Resumed(_) => true,
+                                Record::Input(input) => matches!(input.what, InputWhat::Said(_)),
+                                _ => false,
+                            } {
+                                self.tell(ticket, false);
                             }
                             self.core.not_written(ticket, record);
                         }

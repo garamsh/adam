@@ -452,7 +452,7 @@ fn who_comes_later_gets_the_last_state_and_no_other_event() {
         };
         bench.say(ARM, W::Event(event));
     }
-    bench.user(OTHER, "other");
+    bench.reader(OTHER, "other");
     let events: Vec<_> = bench
         .heard(OTHER)
         .into_iter()
@@ -695,4 +695,100 @@ fn a_reader_with_small_words_keeps_its_session_and_finds_away_what_it_cannot_be_
         (&"l".repeat(20), DeviceState::Away, false),
     ];
     assert_eq!(told, expected);
+}
+
+#[test]
+fn old_devices_of_a_unit_make_room_for_its_new_ones() {
+    let mut bench = Bench::empty(vec![limb()]);
+    for start in 0..30 {
+        bench.join(ARM, "arm");
+        let devices = (0..10).map(|at| device(at + 1, &format!("w{start}-{at}")));
+        bench.say(ARM, register(0, devices.collect()));
+        assert!(registered(&mut bench).taken, "start {start}");
+        bench.core.closed(ARM);
+        bench.gather();
+    }
+    let names = |bench: &Bench| {
+        let names = bench.core.devices().map(|(_, _, name)| name.to_owned());
+        names.collect::<std::collections::BTreeSet<_>>()
+    };
+    let here = names(&bench);
+    assert_eq!(here.len(), 256);
+    assert!(here.contains("w29-9") && !here.contains("w0-0"));
+    bench.restart();
+    assert_eq!(names(&bench), here);
+}
+
+#[test]
+fn a_batch_that_is_refused_makes_nobody_forgotten() {
+    let mut bench = Bench::empty(vec![limb()]);
+    units(&mut bench, 0..32, 8);
+    bench.wait(100);
+    // This unit stays, and with it there is never room for so many.
+    units(&mut bench, 0..1, 8);
+    let devices = (0..250).map(|at| device(100 + at, &format!("d{}", 100 + at)));
+    let unit = Unit {
+        number: 1,
+        name: "u1".into(),
+        ..Unit::default()
+    };
+    let register = Register {
+        unit: Some(unit),
+        devices: devices.collect(),
+        more: false,
+    };
+    bench.say(ARM, W::Register(register));
+    assert_eq!(registered(&mut bench).why(), RegisterWhy::TooMany);
+    assert_eq!(bench.core.devices().count(), 256);
+}
+
+#[test]
+fn a_unit_that_is_back_is_not_forgotten_by_a_late_write() {
+    let mut bench = Bench::empty(vec![limb()]);
+    units(&mut bench, 0..64, 1);
+    bench.join(ARM, "arm");
+    bench.writes = false;
+    units(&mut bench, 64..65, 1);
+    let is_forgotten = |(_, record): &(_, Record)| matches!(record, Record::Forgotten(_));
+    let at = bench.waiting.iter().position(is_forgotten).unwrap();
+    let (ticket, record) = bench.waiting.remove(at);
+    bench.core.not_written(ticket, record.clone());
+    bench.write();
+    units(&mut bench, 0..1, 1);
+    bench.write();
+    bench.wait(1_500);
+    bench.write();
+    bench.restart();
+    let Record::Forgotten(name) = record else {
+        unreachable!()
+    };
+    assert_eq!(name, "arm/u0");
+    assert!(bench.core.devices().any(|(_, unit, _)| unit == name));
+}
+
+#[test]
+fn other_kinds_reach_only_who_gives_or_lacks_one() {
+    let mut bench = Bench::empty(Vec::new());
+    bench.join(ARM, "arm");
+    bench.reader(MIND, "mind");
+    bench.say(ARM, register(0, vec![device(7, "left")]));
+    assert_eq!(registered(&mut bench).why(), RegisterWhy::Kind);
+    // Who was refused begins anew, and nobody else.
+    bench.core.set_kinds(vec![limb()]);
+    bench.gather();
+    assert_eq!(bench.core.session(ARM), 0);
+    assert_ne!(bench.core.session(MIND), 0);
+    bench.join(ARM, "arm");
+    bench.say(ARM, register(0, vec![device(7, "left")]));
+    assert!(registered(&mut bench).taken);
+    // The same kinds once more change nothing.
+    bench.core.set_kinds(vec![limb()]);
+    bench.gather();
+    assert_ne!(bench.core.session(ARM), 0);
+    bench.core.set_kinds(Vec::new());
+    bench.gather();
+    assert_eq!(bench.core.session(ARM), 0);
+    bench.join(ARM, "arm");
+    bench.say(ARM, register(0, vec![device(7, "left")]));
+    assert_eq!(registered(&mut bench).why(), RegisterWhy::Kind);
 }

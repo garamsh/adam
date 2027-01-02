@@ -1,0 +1,169 @@
+//! What is kept of the parts that remember: their memory, what they have not taken in, and their state.
+
+use adam_core_decide::{Input, InputWhat, Memory, Record, State};
+use rusqlite::{OptionalExtension as _, Transaction};
+
+use super::StoreError;
+
+/// Of so many of the last inputs of a part the key is kept.
+const MOST_KEYS: i64 = 1024;
+
+const SAID: i64 = 0;
+const CANCEL: i64 = 1;
+const HALTED: i64 = 2;
+
+pub(super) fn memory(tx: &Transaction<'_>, kept: &Memory) -> Result<(), StoreError> {
+    // Numbers do not go back: a record that is given again can be older than what is written.
+    tx.execute(
+        "INSERT INTO memory VALUES (?1, ?2, ?3, ?4) ON CONFLICT (part) DO UPDATE SET origin = ?2,
+        last_input = max(last_input, ?3), last_record = max(last_record, ?4)",
+        (
+            &kept.part,
+            kept.origin.cast_signed(),
+            kept.last_input.cast_signed(),
+            kept.last_record.cast_signed(),
+        ),
+    )?;
+    for (key, number) in &kept.keys {
+        add_key(tx, &kept.part, *number, key)?;
+    }
+    Ok(())
+}
+
+pub(super) fn input(tx: &Transaction<'_>, input: &Input) -> Result<(), StoreError> {
+    let (what, data): (i64, &[u8]) = match &input.what {
+        InputWhat::Said(said) => (SAID, said),
+        InputWhat::Cancel => (CANCEL, &[]),
+        InputWhat::Halted => (HALTED, &[]),
+    };
+    tx.execute(
+        "INSERT OR REPLACE INTO input VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        (
+            &input.part,
+            input.number.cast_signed(),
+            &input.key,
+            input.at_unix_ns,
+            &input.source,
+            input.trusted,
+            what,
+            data,
+        ),
+    )?;
+    tx.execute(
+        "UPDATE memory SET last_input = max(last_input, ?2) WHERE part = ?1",
+        (&input.part, input.number.cast_signed()),
+    )?;
+    if !input.key.is_empty() {
+        add_key(tx, &input.part, input.number, &input.key)?;
+    }
+    Ok(())
+}
+
+fn add_key(tx: &Transaction<'_>, part: &str, number: u64, key: &str) -> Result<(), StoreError> {
+    tx.execute(
+        "INSERT OR REPLACE INTO key VALUES (?1, ?2, ?3)",
+        (part, number.cast_signed(), key),
+    )?;
+    tx.execute(
+        "DELETE FROM key WHERE part = ?1 AND number <= ?2",
+        (part, number.cast_signed() - MOST_KEYS),
+    )?;
+    Ok(())
+}
+
+/// A record or a snapshot, and with it the inputs that it holds.
+pub(super) fn state(tx: &Transaction<'_>, state: &State) -> Result<(), StoreError> {
+    let number = state.number.cast_signed();
+    // One that is older than the snapshot is in it.
+    let snapshot: Option<i64> = tx
+        .query_row(
+            "SELECT number FROM state WHERE part = ?1 AND snapshot",
+            [&state.part],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if snapshot.is_none_or(|snapshot| number > snapshot || (state.snapshot && number == snapshot)) {
+        tx.execute(
+            "INSERT OR REPLACE INTO state VALUES (?1, ?2, ?3, ?4)",
+            (&state.part, number, state.snapshot, &state.data[..]),
+        )?;
+        if state.snapshot {
+            tx.execute(
+                "DELETE FROM state WHERE part = ?1 AND number < ?2",
+                (&state.part, number),
+            )?;
+        }
+    }
+    tx.execute(
+        "UPDATE memory SET last_record = max(last_record, ?2) WHERE part = ?1",
+        (&state.part, number),
+    )?;
+    for input in &state.inputs {
+        tx.execute(
+            "DELETE FROM input WHERE part = ?1 AND number = ?2",
+            (&state.part, input.cast_signed()),
+        )?;
+    }
+    Ok(())
+}
+
+/// Adds what makes the memories again: of each part the memory, then the snapshot and the records after it, then
+/// the inputs.
+pub(super) fn read(tx: &Transaction<'_>, records: &mut Vec<Record>) -> Result<(), StoreError> {
+    let mut parts =
+        tx.prepare("SELECT part, origin, last_input, last_record FROM memory ORDER BY part")?;
+    let mut keys = tx.prepare("SELECT key, number FROM key WHERE part = ?1 ORDER BY number")?;
+    let mut states =
+        tx.prepare("SELECT number, snapshot, data FROM state WHERE part = ?1 ORDER BY number")?;
+    let mut inputs = tx.prepare(
+        "SELECT number, key, ns, source, trusted, what, data FROM input WHERE part = ?1 ORDER BY number",
+    )?;
+    let mut rows = parts.query([])?;
+    while let Some(row) = rows.next()? {
+        let part: String = row.get(0)?;
+        let keys = keys
+            .query_map([&part], |row| {
+                Ok((row.get(0)?, row.get::<_, i64>(1)?.cast_unsigned()))
+            })?
+            .collect::<Result<_, _>>()?;
+        records.push(Record::Memory(Memory {
+            part: part.clone(),
+            origin: row.get::<_, i64>(1)?.cast_unsigned(),
+            last_input: row.get::<_, i64>(2)?.cast_unsigned(),
+            last_record: row.get::<_, i64>(3)?.cast_unsigned(),
+            keys,
+        }));
+        let mut of_part = states.query([&part])?;
+        while let Some(row) = of_part.next()? {
+            records.push(Record::State(State {
+                part: part.clone(),
+                number: row.get::<_, i64>(0)?.cast_unsigned(),
+                snapshot: row.get(1)?,
+                data: row.get::<_, Vec<u8>>(2)?.into(),
+                inputs: Vec::new(),
+                settles: Vec::new(),
+            }));
+        }
+        let mut of_part = inputs.query([&part])?;
+        while let Some(row) = of_part.next()? {
+            let what = match row.get(5)? {
+                SAID => InputWhat::Said(row.get::<_, Vec<u8>>(6)?.into()),
+                CANCEL => InputWhat::Cancel,
+                HALTED => InputWhat::Halted,
+                other => {
+                    return Err(StoreError::Broken(format!("an input of the sort {other}")));
+                }
+            };
+            records.push(Record::Input(Input {
+                part: part.clone(),
+                number: row.get::<_, i64>(0)?.cast_unsigned(),
+                key: row.get(1)?,
+                at_unix_ns: row.get(2)?,
+                source: row.get(3)?,
+                trusted: row.get(4)?,
+                what,
+            }));
+        }
+    }
+    Ok(())
+}

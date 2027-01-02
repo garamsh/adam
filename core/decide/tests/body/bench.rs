@@ -1,7 +1,7 @@
 //! A core on its own, whose words are said and heard one by one.
 
 use adam_core_decide::{
-    ActionId, Core, Kind, Lane, LinkId, Now, Out, Part, Record, Settings, Ticket,
+    ActionId, Core, Joined, Kind, Lane, LinkId, Now, Out, Part, Record, Settings, Ticket,
 };
 use adam_link::word::Word as W;
 use adam_link::*;
@@ -30,10 +30,14 @@ pub struct Bench {
 pub fn part(name: &str) -> Part {
     Part {
         name: name.into(),
+        joined: Joined::All,
         lost_after_ms: 60_000,
         away_after_ms: 20_000,
+        shares_memory: false,
+        remembers: false,
         may_halt: false,
         unguarded: Vec::new(),
+        trusted: Vec::new(),
     }
 }
 
@@ -88,6 +92,8 @@ fn start(run: u64, kinds: Vec<Kind>, records: Vec<Record>) -> Core {
         run,
         max_word: 65_536,
         max_event: 4_096,
+        room: 4_096,
+        readers: 2,
     };
     let mut last = run << 32;
     let random = Box::new(move || {
@@ -146,7 +152,11 @@ impl Bench {
 
     /// The core is killed and another begins with the same disk.
     pub fn restart(&mut self) {
-        self.core = start(2, vec![limb()], self.disk.clone());
+        self.restart_with(vec![limb()]);
+    }
+
+    pub fn restart_with(&mut self, kinds: Vec<Kind>) {
+        self.core = start(2, kinds, self.disk.clone());
         self.out.clear();
         self.waiting.clear();
     }
@@ -276,5 +286,12 @@ pub fn said(id: ActionId, what: report::What) -> W {
         key: Some(id.into()),
         retry: 0,
         what: Some(what),
+    })
+}
+
+pub fn stopped(epoch: u32) -> W {
+    W::Stopped(Stopped {
+        epoch,
+        ..Stopped::default()
     })
 }

@@ -452,7 +452,7 @@ fn a_part_cannot_act_under_the_key_of_another_nor_speak_of_what_is_not_its_own()
     bench.say(OTHER, said(id, ended(Outcome::Done, Why::Unspecified)));
     assert_eq!(bench.core.session(OTHER), 0);
     assert_eq!(bench.core.open().count(), 1);
-    bench.user(OTHER, "other");
+    bench.reader(OTHER, "other");
     bench.say(OTHER, W::Act(act(next(id), FEEL, &[])));
     assert_eq!(bench.core.session(OTHER), 0);
 }
@@ -460,7 +460,7 @@ fn a_part_cannot_act_under_the_key_of_another_nor_speak_of_what_is_not_its_own()
 #[test]
 fn who_does_not_hold_a_device_reads_it_and_does_what_needs_no_hold() {
     let (mut bench, _) = begin();
-    bench.user(OTHER, "other");
+    bench.reader(OTHER, "other");
     let id = ActionId {
         origin: bench.origin(OTHER),
         number: 1,
@@ -738,6 +738,7 @@ fn an_end_that_is_too_large_for_its_reader_comes_without_its_detail() {
         };
         assert_eq!((end.outcome(), end.text.len()), (Outcome::Done, 200));
         assert_eq!(!end.detail.is_empty(), is_there);
+        assert_eq!(end.text.ends_with("(the detail does not fit)"), !is_there);
     }
 }
 
@@ -765,4 +766,136 @@ fn a_device_side_that_says_more_than_a_report_may_is_cut_off_and_nobody_else() {
         assert_eq!(bench.core.session(ARM), 0);
         assert_ne!(bench.core.session(MIND), 0);
     }
+}
+
+#[test]
+fn actions_of_which_nobody_can_tell_leave_room_for_others() {
+    let mut bench = Bench::empty(vec![limb()]);
+    bench.join(ARM, "arm");
+    let many = Device {
+        limits: Some(Limits {
+            max_open: 1_000,
+            ..limits()
+        }),
+        ..device(7, "left")
+    };
+    bench.say(ARM, register(0, vec![many]));
+    bench.user(MIND, "mind");
+    let origin = bench.origin(MIND);
+    for number in 1..=256 {
+        bench.say(MIND, W::Act(act(ActionId { origin, number }, GROW, &[])));
+    }
+    // All of them have to stop, and the device never comes back.
+    bench.core.closed(ARM);
+    bench.core.closed(MIND);
+    bench.gather();
+    bench.wait(120_000);
+    let last: Vec<u64> = bench.core.open().map(|id| id.number).collect();
+    assert_eq!(last, (193..=256).collect::<Vec<_>>());
+    bench.restart();
+    bench.wait(120_000);
+    bench.join(OTHER, "leg");
+    bench.say(OTHER, register(0, vec![device(7, "right")]));
+    bench.user(MIND, "mind");
+    let leg = bench.core.devices().find(|(_, unit, _)| *unit == "leg");
+    let device = leg.unwrap().0;
+    let id = ActionId {
+        origin: bench.origin(MIND),
+        number: 1,
+    };
+    bench.say(
+        MIND,
+        W::Act(Act {
+            device,
+            ..act(id, GROW, &[])
+        }),
+    );
+    assert!(matches!(
+        bench.reports(MIND, id).pop(),
+        Some(report::What::Sent(_))
+    ));
+}
+
+#[test]
+fn what_runs_and_is_known_to_nobody_has_to_stop() {
+    let (mut bench, id) = begin();
+    bench.say(ARM, said(id, report::What::Running(Running::default())));
+    let heard = bench.heard(ARM);
+    let is_stop = |(_, word): &(Lane, W)| {
+        matches!(word, W::Stop(Stop { what: Some(stop::What::One(one)), .. })
+            if one.key == Some(id.into()))
+    };
+    assert_eq!(heard.iter().filter(|one| is_stop(one)).count(), 2);
+}
+
+#[test]
+fn who_says_nothing_of_an_action_is_asked_and_then_lost() {
+    let (mut bench, id) = begin();
+    bench.say(MIND, W::Act(act(id, GROW, &[])));
+    let keep_alive = |bench: &mut Bench, ms| {
+        for _ in 0..ms / 10_000 {
+            bench.say(ARM, W::Alive(Alive::default()));
+            bench.say(MIND, W::Alive(Alive::default()));
+            bench.wait(10_000);
+        }
+    };
+    let asked = |bench: &mut Bench| {
+        let heard = bench.heard(ARM);
+        heard
+            .iter()
+            .filter(|(_, word)| matches!(word, W::Ask(_)))
+            .count()
+    };
+    keep_alive(&mut bench, 30_000);
+    assert_eq!(asked(&mut bench), 0);
+    keep_alive(&mut bench, 10_000);
+    assert_eq!(asked(&mut bench), 1);
+    // What runs is not asked about again, unless it has to stop.
+    bench.say(ARM, said(id, report::What::Running(Running::default())));
+    keep_alive(&mut bench, 200_000);
+    assert_eq!(asked(&mut bench), 0);
+    let one = StopOne {
+        key: Some(id.into()),
+        retry: 0,
+    };
+    bench.say(
+        MIND,
+        W::Stop(Stop {
+            what: Some(stop::What::One(one)),
+            epoch: 0,
+        }),
+    );
+    keep_alive(&mut bench, 40_000);
+    assert_eq!(asked(&mut bench), 1);
+    bench.reports(MIND, id);
+    keep_alive(&mut bench, 40_000);
+    assert_eq!(
+        why(&bench.reports(MIND, id)[0]),
+        (Some(Outcome::Unspecified), Why::NoAnswer)
+    );
+    assert_eq!(bench.core.session(ARM), 0);
+    assert!(bench.core.is_idle());
+}
+
+#[test]
+fn an_action_does_not_wait_for_ever_for_the_disk() {
+    let (mut bench, id) = begin();
+    bench.writes = false;
+    bench.say(MIND, W::Act(act(id, GROW, &[])));
+    bench.wait(9_000);
+    assert_eq!(bench.reports(MIND, id), []);
+    bench.wait(2_000);
+    assert_eq!(why(&bench.reports(MIND, id)[0]), (None, Why::NoRoom));
+    assert!(!bench.core.is_idle());
+    // What the disk takes late starts nothing.
+    bench.write();
+    bench.gather();
+    bench.write();
+    assert!(bench.core.is_idle());
+    assert!(
+        !bench
+            .heard(ARM)
+            .iter()
+            .any(|(_, word)| matches!(word, W::Act(_)))
+    );
 }

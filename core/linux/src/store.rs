@@ -5,11 +5,12 @@
 //! an action may use, and one that only a halt and a stop may use. Until both are back, nothing new is taken.
 
 mod events;
+mod memory;
 mod reserve;
 
 use std::path::{Path, PathBuf};
 
-use adam_core_decide::{ActionId, Opened, Record};
+use adam_core_decide::{ActionId, InputWhat, Opened, Record};
 use adam_link::Message as _;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior};
 
@@ -55,7 +56,40 @@ CREATE TABLE action (
     retry INTEGER NOT NULL,
     ends_with_device INTEGER NOT NULL,
     stop INTEGER NOT NULL,
+    -- The action that it serves. NULL: none.
+    under_origin INTEGER,
+    under_number INTEGER,
+    takes_pieces INTEGER NOT NULL,
     PRIMARY KEY (origin, number)
+);
+-- What is kept of a part that remembers.
+CREATE TABLE memory (
+    part TEXT PRIMARY KEY,
+    origin INTEGER NOT NULL,
+    last_input INTEGER NOT NULL,
+    last_record INTEGER NOT NULL
+);
+-- The keys of the last inputs of a part.
+CREATE TABLE key (part TEXT NOT NULL, number INTEGER NOT NULL, key TEXT NOT NULL, PRIMARY KEY (part, number));
+-- What a part has not taken in. `what`: 0 said, with its bytes in `data`, 1 cancel, 2 halted.
+CREATE TABLE input (
+    part TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    key TEXT NOT NULL,
+    ns INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    trusted INTEGER NOT NULL,
+    what INTEGER NOT NULL,
+    data BLOB NOT NULL,
+    PRIMARY KEY (part, number)
+);
+-- The snapshot of a part and the records after it.
+CREATE TABLE state (
+    part TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    snapshot INTEGER NOT NULL,
+    data BLOB NOT NULL,
+    PRIMARY KEY (part, number)
 );
 ";
 
@@ -118,7 +152,16 @@ enum May {
 
 fn may_use(record: &Record) -> May {
     match record {
-        Record::Unit { .. } | Record::Opened(_) | Record::Resumed(_) => May::Nothing,
+        Record::Unit { .. }
+        | Record::Opened(_)
+        | Record::Resumed(_)
+        | Record::Memory(_)
+        | Record::State(_) => May::Nothing,
+        // What stops a part gets in as a stop does; what the host says is new.
+        Record::Input(input) => match input.what {
+            InputWhat::Said(_) => May::Nothing,
+            InputWhat::Cancel | InputWhat::Halted => May::All,
+        },
         // A forgotten unit makes room, as an end does.
         Record::Settled(_) | Record::Forgotten(_) => May::Ends,
         Record::Stopped(_) | Record::Halted(_) => May::All,
@@ -322,7 +365,7 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
         }
         Record::Opened(opened) => {
             tx.execute(
-                "INSERT OR REPLACE INTO action VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)",
+                "INSERT OR REPLACE INTO action VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8, ?9)",
                 (
                     opened.id.origin.cast_signed(),
                     opened.id.number.cast_signed(),
@@ -330,6 +373,9 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
                     &opened.device,
                     opened.retry,
                     opened.ends_with_device,
+                    opened.under.map(|under| under.origin.cast_signed()),
+                    opened.under.map(|under| under.number.cast_signed()),
+                    opened.takes_pieces,
                 ),
             )?;
         }
@@ -345,6 +391,9 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
                 (id.origin.cast_signed(), id.number.cast_signed()),
             )?;
         }
+        Record::Memory(kept) => memory::memory(tx, kept)?,
+        Record::Input(input) => memory::input(tx, input)?,
+        Record::State(state) => memory::state(tx, state)?,
         Record::Halted(number) => {
             tx.execute(
                 "UPDATE body SET halted = max(halted, ?1)",
@@ -397,7 +446,8 @@ fn read(tx: &Transaction<'_>) -> Result<Vec<Record>, StoreError> {
     }
 
     let mut actions = tx.prepare(
-        "SELECT origin, number, unit, device, retry, ends_with_device, stop FROM action ORDER BY rowid",
+        "SELECT origin, number, unit, device, retry, ends_with_device, stop, under_origin, under_number, takes_pieces
+        FROM action ORDER BY rowid",
     )?;
     let mut rows = actions.query([])?;
     let mut stopped = Vec::new();
@@ -412,11 +462,20 @@ fn read(tx: &Transaction<'_>) -> Result<Vec<Record>, StoreError> {
             device: row.get(3)?,
             retry: row.get(4)?,
             ends_with_device: row.get(5)?,
+            under: row
+                .get::<_, Option<i64>>(7)?
+                .zip(row.get::<_, Option<i64>>(8)?)
+                .map(|(origin, number)| ActionId {
+                    origin: origin.cast_unsigned(),
+                    number: number.cast_unsigned(),
+                }),
+            takes_pieces: row.get(9)?,
         }));
         if row.get(6)? {
             stopped.push(Record::Stopped(id));
         }
     }
     records.extend(stopped);
+    memory::read(tx, &mut records)?;
     Ok(records)
 }

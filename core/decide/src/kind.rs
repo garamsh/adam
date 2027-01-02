@@ -37,7 +37,30 @@ impl From<String> for PackageError {
 pub struct Action {
     /// What the kind says of it.
     pub rule: ActionRule,
+    /// The pieces that go to the device.
+    pub takes: Option<Pieces>,
+    /// The pieces that come from it.
+    pub gives: Option<Pieces>,
     arguments: ShapeId,
+}
+
+/// Pieces of an action type.
+#[derive(Clone, Debug)]
+pub struct Pieces {
+    /// What the kind says of them.
+    pub rule: PieceRule,
+    /// None: they are bytes of any kind.
+    shape: Option<ShapeId>,
+}
+
+impl Pieces {
+    /// Looks at one, and says what is wrong with it.
+    pub fn check(&self, kind: &Kind, data: &[u8]) -> Result<(), String> {
+        match self.shape {
+            Some(shape) => kind.shapes.check(shape, data),
+            None => Ok(()),
+        }
+    }
 }
 
 /// One version of a kind.
@@ -79,9 +102,18 @@ impl Kind {
                         .read(".adam.kind.v1beta2.ActionRule", &bytes)
                         .map_err(of)?;
                     check_action(&shapes, &rule).map_err(of)?;
+                    let takes = pieces(&shapes, &rule.takes).map_err(of)?;
+                    let gives = pieces(&shapes, &rule.gives).map_err(of)?;
+                    let action = Action {
+                        rule,
+                        takes,
+                        gives,
+                        arguments,
+                    };
+                    let rule = &action.rule;
                     let number = rule.number;
                     if actions.values().any(|a: &Action| a.rule.name == rule.name)
-                        || actions.insert(number, Action { rule, arguments }).is_some()
+                        || actions.insert(number, action).is_some()
                     {
                         return Err(of(
                             "has the name or the number of another action".to_string()
@@ -184,16 +216,16 @@ fn check_action(shapes: &Shapes, rule: &ActionRule) -> Result<(), String> {
     for name in [&rule.running, &rule.end, &rule.failure] {
         find(shapes, name)?;
     }
-    for piece in [&rule.takes, &rule.gives].into_iter().flatten() {
-        check_piece(shapes, piece)?;
-    }
     Ok(())
 }
 
-fn check_piece(shapes: &Shapes, rule: &PieceRule) -> Result<(), String> {
+fn pieces(shapes: &Shapes, rule: &Option<PieceRule>) -> Result<Option<Pieces>, String> {
+    let Some(rule) = rule else { return Ok(None) };
     if rule.unit.is_empty() || rule.delivery() == PieceDelivery::Unspecified {
         return Err("has pieces without a unit or a delivery".to_string());
     }
-    find(shapes, &rule.message)?;
-    Ok(())
+    Ok(Some(Pieces {
+        shape: find(shapes, &rule.message)?,
+        rule: rule.clone(),
+    }))
 }

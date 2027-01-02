@@ -9,9 +9,11 @@ use std::time::Duration;
 
 use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
 use adam_contract::body::v1beta1::{
-    ConfigureRequest, GetStatusRequest, HaltRequest, Plugin, ReadEventsRequest, ResumeRequest,
-    SayRequest, Spec, Status, event::Data, read_events_response::Message as Read,
+    CancelRequest, ConfigureRequest, ForgetRequest, GetStatusRequest, HaltRequest, Plugin,
+    ReadEventsRequest, ResumeRequest, SayRequest, Spec, Status, event::Data,
+    read_events_response::Message as Read,
 };
+use adam_contract::text::v1beta1::Heard;
 use adam_core_linux::body::spec::Part;
 use adam_core_linux::body::{self, serve};
 use adam_core_linux::parts::{self, Starter};
@@ -110,7 +112,7 @@ async fn a_halt_holds_over_a_restart_until_it_is_resumed() {
 async fn what_is_not_done_yet_says_so() {
     let folder = tempfile::tempdir().unwrap();
     let (core, mut client) = Core::start(folder.path()).await;
-    let refused = client.say(SayRequest::default()).await.unwrap_err();
+    let refused = client.forget(ForgetRequest::default()).await.unwrap_err();
     assert_eq!(refused.code(), Code::Unimplemented);
     core.end().await;
 }
@@ -263,5 +265,57 @@ async fn events_are_read_from_a_cursor_that_goes_on_after_a_restart() {
         Read::Event(event) => panic!("event {}", event.id),
     }
     drop((halts, ahead));
+    core.end().await;
+}
+
+fn say(key: &str, brain: &str) -> SayRequest {
+    SayRequest {
+        key: key.to_owned(),
+        brain: brain.to_owned(),
+        source: "person".to_owned(),
+        heard: Some(Heard::default()),
+    }
+}
+
+#[tokio::test]
+async fn what_is_said_is_taken_once_and_outlives_the_core() {
+    let folder = tempfile::tempdir().unwrap();
+    let (core, mut client) = Core::start(folder.path()).await;
+    let refused = client.say(say("a", "")).await.unwrap_err();
+    assert_eq!(refused.code(), Code::FailedPrecondition);
+    client
+        .configure(spec(&[("llm", "model")], 0))
+        .await
+        .unwrap();
+
+    let first = client.say(say("a", "")).await.unwrap().into_inner().input;
+    let again = client
+        .say(say("a", "llm"))
+        .await
+        .unwrap()
+        .into_inner()
+        .input;
+    assert_eq!(first, again);
+    let refused = client.say(say("b", "nobody")).await.unwrap_err();
+    assert_eq!(refused.code(), Code::NotFound);
+    assert!(!status(&mut client).await.idle);
+    let mut inputs = read(&mut client, 0, &["input"]).await;
+    let (_, data) = next(&mut inputs).await;
+    let Data::Input(taken) = data else {
+        panic!("{data:?}");
+    };
+    assert_eq!(
+        (taken.brain.as_str(), taken.input.unwrap().number),
+        ("llm", first)
+    );
+    drop(inputs);
+    core.end().await;
+
+    let (core, mut client) = Core::start(folder.path()).await;
+    let again = client.say(say("a", "")).await.unwrap().into_inner().input;
+    assert_eq!(first, again);
+    let cancel = CancelRequest::default();
+    let cancelled = client.cancel(cancel).await.unwrap().into_inner().input;
+    assert!(cancelled > first);
     core.end().await;
 }

@@ -13,7 +13,8 @@ use adam_contract::body::v1beta1::{
     HaltResponse, HaltState, ReadEventsRequest, ReadEventsResponse, ResumeRequest, ResumeResponse,
     SayRequest, SayResponse, Status as BodyStatus, read_events_response::Message,
 };
-use adam_core_decide::Kind;
+use adam_core_decide::{Kind, NotTaken};
+use prost::Message as _;
 use tokio::sync::{Semaphore, SemaphorePermit, mpsc, oneshot};
 use tokio_stream::Stream;
 use tokio_stream::wrappers::ReceiverStream;
@@ -79,6 +80,27 @@ impl Service {
             .map_err(|_| Status::unavailable("too many calls wait for the core"))
     }
 
+    /// The part that is meant by `brain`, which may be empty, and whether what `source` says is trusted.
+    fn brain(&self, brain: String, source: &str) -> Result<(String, bool), Status> {
+        let in_force = self.remote.configured().borrow().clone();
+        let none = || Status::failed_precondition("the body has no brain that is spoken to");
+        let in_force = in_force.ok_or_else(none)?;
+        let body = spec::read(&in_force.spec).map_err(|wrong| Status::internal(cut(wrong)))?;
+        let brain = if brain.is_empty() {
+            body.talks.ok_or_else(none)?
+        } else if body
+            .parts
+            .iter()
+            .any(|part| part.name == brain && !part.key.is_empty())
+        {
+            brain
+        } else {
+            return Err(Status::not_found("the body has no such brain"));
+        };
+        let trusted = body.trusted_sources.iter().any(|one| one == source);
+        Ok((brain, trusted))
+    }
+
     async fn status(&self) -> Result<BodyStatus, Status> {
         status(&self.remote, &self.run_id).await
     }
@@ -95,7 +117,7 @@ async fn state(remote: &Remote) -> Result<(HaltState, bool), Status> {
             ..HaltState::default()
         };
         // Who asked may have gone.
-        let _ = answer.send((state, core.open().next().is_none()));
+        let _ = answer.send((state, core.is_idle()));
     });
     is_answered.await.map_err(|_| ended())
 }
@@ -183,9 +205,15 @@ fn refused(why: Refused) -> Status {
             Status::failed_precondition(format!("revision {revision} is in force"))
         }
         Refused::Full => Status::resource_exhausted("the disk is full"),
-        Refused::Kinds => {
-            Status::unimplemented("this core does not take new kinds while it runs yet")
+    }
+}
+
+fn not_taken(why: NotTaken) -> Status {
+    match why {
+        NotTaken::TooLarge => {
+            Status::invalid_argument("what is said, its key or its source is too long")
         }
+        NotTaken::Full => Status::resource_exhausted("there is no room for it now"),
     }
 }
 
@@ -260,7 +288,7 @@ impl BodyService for Service {
         let _place = self.place()?;
         let ConfigureRequest { spec, replaces } = request.into_inner();
         let body = spec::read(&spec).map_err(|wrong| Status::invalid_argument(cut(wrong)))?;
-        let kinds = body.kinds.iter().map(Kind::version).collect();
+        let kinds = body.kinds;
         let keep = Keep {
             max_bytes: body.events.max_bytes,
             max_age_ms: body.events.max_age_ms,
@@ -270,12 +298,38 @@ impl BodyService for Service {
         Ok(Response::new(ConfigureResponse { revision }))
     }
 
-    async fn say(&self, _: Request<SayRequest>) -> Result<Response<SayResponse>, Status> {
-        Err(not_yet())
+    async fn say(&self, request: Request<SayRequest>) -> Result<Response<SayResponse>, Status> {
+        let _busy = Busy::of(&request);
+        let _place = self.place()?;
+        let SayRequest {
+            key,
+            brain,
+            source,
+            heard,
+        } = request.into_inner();
+        let heard = heard.ok_or_else(|| Status::invalid_argument("nothing is said"))?;
+        let (brain, trusted) = self.brain(brain, &source)?;
+        let said = heard.encode_to_vec();
+        let taken = self.remote.take(false, move |core| {
+            core.said(&brain, &key, &source, trusted, said)
+        });
+        let input = taken.await.map_err(|_| ended())?.map_err(not_taken)?;
+        Ok(Response::new(SayResponse { input }))
     }
 
-    async fn cancel(&self, _: Request<CancelRequest>) -> Result<Response<CancelResponse>, Status> {
-        Err(not_yet())
+    async fn cancel(
+        &self,
+        request: Request<CancelRequest>,
+    ) -> Result<Response<CancelResponse>, Status> {
+        let _busy = Busy::of(&request);
+        // No limit of calls: it stops a task, and so it gets in.
+        let CancelRequest { brain, .. } = request.into_inner();
+        let (brain, _) = self.brain(brain, "")?;
+        let taken = self
+            .remote
+            .take(true, move |core| core.cancel(&brain, "host"));
+        let input = taken.await.map_err(|_| ended())?.map_err(not_taken)?;
+        Ok(Response::new(CancelResponse { input }))
     }
 
     async fn forget(&self, _: Request<ForgetRequest>) -> Result<Response<ForgetResponse>, Status> {

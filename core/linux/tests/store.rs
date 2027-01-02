@@ -6,7 +6,9 @@
 use std::io::{BufRead as _, BufReader};
 use std::process::{Command, Stdio};
 
-use adam_core_decide::{ActionId, Core, Now, Opened, Record, Settings};
+use adam_core_decide::{
+    ActionId, Core, Input, InputWhat, Memory, Now, Opened, Record, Settings, State,
+};
 use adam_core_linux::store::{Found, Keep, Room, Store, StoreError};
 
 const FOLDER: &str = "ADAM_CORE_LINUX_TEST_STORE";
@@ -38,6 +40,8 @@ fn opened(number: u64, retry: u32) -> Record {
         device: "left".into(),
         retry,
         ends_with_device: number.is_multiple_of(2),
+        under: None,
+        takes_pieces: false,
     })
 }
 
@@ -54,6 +58,8 @@ fn state(records: Vec<Record>) -> Vec<Record> {
         run: 1,
         max_word: 65_536,
         max_event: 1 << 20,
+        room: 4096,
+        readers: 2,
     };
     let now = Now { us: 1, unix_ns: 0 };
     Core::new(settings, Vec::new(), Box::new(|| 1), now, records).records()
@@ -240,4 +246,71 @@ fn only_the_oldest_events_are_let_go_of() {
     let ids: Vec<u64> = kept.iter().map(|event| event.id).collect();
     assert!(ids.len() < 16);
     assert_eq!(ids, (after + 1..=41).collect::<Vec<_>>());
+}
+
+#[test]
+fn what_is_kept_of_a_part_is_read_as_it_was_written() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(folder.path(), room()).unwrap();
+    let part = "llm".to_owned();
+    let memory = |keys: &[(&str, u64)], last_input, last_record| {
+        Record::Memory(Memory {
+            part: "llm".to_owned(),
+            origin: 7,
+            last_input,
+            last_record,
+            keys: keys
+                .iter()
+                .map(|(key, at)| ((*key).to_owned(), *at))
+                .collect(),
+        })
+    };
+    let input = |number, key: &str, what| {
+        Record::Input(Input {
+            part: part.clone(),
+            number,
+            key: key.to_owned(),
+            at_unix_ns: 5,
+            source: "person".to_owned(),
+            trusted: true,
+            what,
+        })
+    };
+    let state = |number, snapshot, inputs: &[u64]| {
+        Record::State(State {
+            part: part.clone(),
+            number,
+            snapshot,
+            data: vec![u8::try_from(number).unwrap()].into(),
+            inputs: inputs.to_vec(),
+            settles: Vec::new(),
+        })
+    };
+    let said = InputWhat::Said(b"words".to_vec().into());
+    for record in [
+        memory(&[], 0, 0),
+        input(1, "a", said.clone()),
+        input(2, "", InputWhat::Cancel),
+        state(1, false, &[1]),
+        state(2, false, &[]),
+        state(2, true, &[]),
+        state(3, false, &[]),
+        // Given again after a full disk: it is in the snapshot.
+        state(1, false, &[]),
+        input(3, "c", said.clone()),
+    ] {
+        store.write(&record).unwrap();
+    }
+    drop(store);
+    let (_, read) = Store::open(folder.path(), room()).unwrap();
+    assert_eq!(
+        read,
+        [
+            memory(&[("a", 1), ("c", 3)], 3, 3),
+            state(2, true, &[]),
+            state(3, false, &[]),
+            input(2, "", InputWhat::Cancel),
+            input(3, "c", said),
+        ]
+    );
 }

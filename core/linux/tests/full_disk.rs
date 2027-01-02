@@ -46,6 +46,8 @@ fn opened(number: u64) -> Record {
         device: "left".into(),
         retry: 0,
         ends_with_device: false,
+        under: None,
+        takes_pieces: false,
     })
 }
 

@@ -13,19 +13,24 @@ use adam_link::{
 };
 
 use crate::links::Breach;
-use crate::{Core, Kind, Lane, LinkId, Record, Then};
+use crate::{Core, Joined, Kind, Lane, LinkId, Record, Then};
 
 /// Most units of a part, with those that are away.
 const MOST_UNITS: usize = 64;
 /// Most devices of a part, with those of units that are away.
 const MOST_DEVICES: usize = 256;
-/// Longest `Unit.own`, in bytes.
+/// Longest `Unit.own` of a unit, in bytes.
 const MOST_OWN: usize = 32;
 /// The last states of all streams of a part take at most so many times the largest event.
 const MOST_LATEST: usize = 4;
+/// Longest name of a unit or a device, in bytes, without the part's.
 const MOST_NAME: usize = 32;
+/// Most bytes of the values of a device.
 const MOST_VALUES: usize = 4 << 10;
+/// Most action types of a device that it says cannot be taken back.
 const MOST_LASTING: usize = 32;
+/// Most words of a part for what it uses.
+const MOST_WORDS: u32 = 32;
 /// How long a unit that is read from the disk may be away, until its part says it anew.
 const AWAY_AFTER_A_START_MS: u32 = 60_000;
 
@@ -46,6 +51,12 @@ pub struct Unit {
     /// How long it may be away until nobody can tell what became of its actions. The link that says so is gone by
     /// then.
     pub away_after_ms: u32,
+}
+
+impl Unit {
+    pub fn part(&self) -> &str {
+        &self.part
+    }
 }
 
 /// Where a unit is reached.
@@ -77,7 +88,7 @@ pub struct Device {
     /// It has to say that it stopped under this epoch before anybody uses it.
     pub freeing: Option<u32>,
     /// The last event of each stream of which only the latest counts.
-    latest: BTreeMap<u32, Event>,
+    pub latest: BTreeMap<u32, Event>,
 }
 
 impl Device {
@@ -212,6 +223,39 @@ impl Core {
         Some((session.kinds.iter().find(is)?.clone(), false))
     }
 
+    /// The body brings these kinds from now on. Who gives a device of a kind that is known or trusted in another
+    /// way than before begins anew, and so does who was refused for want of a kind. Nobody else notices.
+    pub fn set_kinds(&mut self, kinds: Vec<Kind>) {
+        self.kinds = kinds.into_iter().map(Arc::new).collect();
+        let mut changed = Vec::new();
+        for (number, device) in &self.devices {
+            let link = self.link_of(&device.unit);
+            let known = self.known(&device.kind, link);
+            if known.as_ref().is_some_and(|(_, trusted)| *trusted) != device.trusted {
+                changed.push((*number, link, known));
+            }
+        }
+        let wants = |link: &crate::links::Link| link.up.as_ref().is_some_and(|up| up.lacks_kind);
+        let lacks = self.links.iter().filter(|(_, link)| wants(link));
+        let mut anew: BTreeSet<LinkId> = lacks.map(|(link, _)| *link).collect();
+        for (number, link, known) in changed {
+            anew.extend(link);
+            if let Some(device) = self.devices.get_mut(&number) {
+                device.trusted = known.as_ref().is_some_and(|(_, trusted)| *trusted);
+                device.rules = known.map(|(rules, _)| rules);
+            }
+        }
+        for link in anew {
+            self.bye(
+                link,
+                adam_link::ByeWhy::NoSession,
+                "the kinds of the body are others now",
+                0,
+            );
+            self.lost(link, crate::Lost::Left);
+        }
+    }
+
     pub(crate) fn register(&mut self, link: LinkId, next: Register) -> Result<(), Breach> {
         let Some(session) = self.up(link) else {
             return Ok(());
@@ -237,6 +281,9 @@ impl Core {
         };
         let number = unit.number;
         if let Err((why, text)) = self.take_batch(link, unit, batch.devices) {
+            if let Some(session) = self.up(link) {
+                session.lacks_kind |= why == RegisterWhy::Kind;
+            }
             let refused = Registered {
                 unit: number,
                 why: why.into(),
@@ -281,7 +328,7 @@ impl Core {
             );
         }
         let checked = self.check_devices(link, &name, known.is_none(), devices)?;
-        self.make_room(&part, &name, &checked)?;
+        let mut gone = self.make_room(&part, &name, &checked)?;
 
         let first = known.is_none();
         let before = self.units.get(&name).map_or(0, |unit| unit.mark);
@@ -310,7 +357,11 @@ impl Core {
         };
         let old = self.unit_record(&name);
         self.units.insert(name.clone(), unit);
-        let mut gone = Vec::new();
+        for number in &gone {
+            if let Some(device) = self.devices.get_mut(number) {
+                device.state = DeviceState::Gone;
+            }
+        }
         for device in checked {
             if device.state == DeviceState::Gone {
                 gone.extend(self.number_of(&name, &device.name));
@@ -329,6 +380,10 @@ impl Core {
             unit: says.number,
             mark,
             epoch: self.epoch,
+            readers: match self.up(link).is_some_and(|session| session.has_pools) {
+                true => self.settings.readers,
+                false => 0,
+            },
             taken: true,
             ..Registered::default()
         };
@@ -337,8 +392,17 @@ impl Core {
             self.unit_is_back(&name, remembers);
         }
         self.assign_holders();
+        self.mark_misled();
+        // Who cannot read this, cannot have it, or closes a circle with it hears so before anything moves.
+        let others = self.links.keys().copied().filter(|other| *other != link);
+        for user in core::iter::once(link).chain(others).collect::<Vec<_>>() {
+            if let Some(text) = self.misfit(user) {
+                self.does_not_fit(user, &text);
+            }
+        }
         self.tell(&name);
         for number in gone {
+            self.close_pools_of(None, Some(number));
             self.devices.remove(&number);
             self.device_gone(&name, number);
         }
@@ -346,44 +410,66 @@ impl Core {
         Ok(())
     }
 
-    /// Forgets units of the part that are away until this batch has room, the one first that is away the longest.
-    /// One with an open action is not forgotten.
-    fn make_room(&mut self, part: &str, unit: &str, batch: &[Device]) -> Result<(), Refusal> {
-        loop {
-            let units = self
-                .units
-                .iter()
-                .filter(|(name, of)| of.part == part && *name != unit);
-            let devices = self.devices.values().filter(|device| {
-                let is_named = batch.iter().any(|new| new.name == device.name);
-                let of = self.units.get(&device.unit);
-                of.is_some_and(|of| of.part == part) && !(device.unit == unit && is_named)
-            });
-            if units.clone().count() < MOST_UNITS && devices.count() + batch.len() <= MOST_DEVICES {
-                return Ok(());
+    /// Forgets what is away until this batch has room: first devices of the unit that this session has not named,
+    /// then units of the part, the one first that is away the longest. Nothing with an open action is forgotten.
+    /// The numbers of these devices are given back, and when there is no room nothing is forgotten at all.
+    fn make_room(&mut self, part: &str, unit: &str, batch: &[Device]) -> Result<Vec<u32>, Refusal> {
+        let of_part = |device: &&Device| {
+            let of = self.units.get(&device.unit);
+            of.is_some_and(|of| of.part == part)
+        };
+        let is_named = |device: &Device| {
+            device.unit == unit && batch.iter().any(|new| new.name == device.name)
+        };
+        let devices = self.devices.values().filter(of_part);
+        let devices = devices.filter(|device| !is_named(device)).count() + batch.len();
+        let mut too_many = devices.saturating_sub(MOST_DEVICES);
+        let unnamed = self.devices.iter().filter(|(number, device)| {
+            device.unit == unit
+                && device.number == 0
+                && !is_named(device)
+                && !self.open.values().any(|open| open.device == **number)
+        });
+        let unnamed: Vec<u32> = unnamed.take(too_many).map(|(number, _)| *number).collect();
+        too_many -= unnamed.len();
+
+        let others = self
+            .units
+            .iter()
+            .filter(|(name, of)| of.part == part && *name != unit);
+        let mut units = others.clone().count() + 1;
+        let is_open = |name: &str| self.open.values().any(|open| open.unit == name);
+        let mut away: Vec<_> = others
+            .filter(|(name, of)| of.at.is_none() && !is_open(name))
+            .collect();
+        away.sort_by_key(|(_, of)| of.away_since_us);
+        let mut oldest = Vec::new();
+        for (name, _) in away {
+            if units <= MOST_UNITS && too_many == 0 {
+                break;
             }
-            let is_open = |name: &str| self.open.values().any(|open| open.unit == name);
-            let oldest = units
-                .filter(|(name, of)| of.at.is_none() && !is_open(name))
-                .min_by_key(|(_, of)| of.away_since_us);
-            let Some(oldest) = oldest.map(|(name, _)| name.clone()) else {
-                return refuse(
-                    RegisterWhy::TooMany,
-                    "more units or devices than the core holds",
-                );
-            };
-            for device in self
-                .devices
-                .values_mut()
-                .filter(|device| device.unit == oldest)
-            {
+            let own = self.devices.values().filter(|device| device.unit == *name);
+            too_many = too_many.saturating_sub(own.count());
+            units -= 1;
+            oldest.push(name.clone());
+        }
+        if units > MOST_UNITS || too_many > 0 {
+            return refuse(
+                RegisterWhy::TooMany,
+                "more units or devices than the core holds",
+            );
+        }
+        for name in oldest {
+            let own = self.devices.values_mut();
+            for device in own.filter(|device| device.unit == name) {
                 device.state = DeviceState::Gone;
             }
-            self.tell(&oldest);
-            self.units.remove(&oldest);
-            self.devices.retain(|_, device| device.unit != oldest);
-            self.write(Record::Forgotten(oldest), Then::Nothing);
+            self.tell(&name);
+            self.units.remove(&name);
+            self.devices.retain(|_, device| device.unit != name);
+            self.write(Record::Forgotten(name), Then::Nothing);
         }
+        Ok(unnamed)
     }
 
     /// The devices as they are with this batch. Nothing is changed yet, since of a batch that is refused
@@ -502,6 +588,11 @@ impl Core {
             .actions
             .values()
             .any(|action| !(trusted && action.rule.needs_no_guard));
+        let takes_pieces = rules.actions.values().any(|action| action.takes.is_some());
+        if takes_pieces && limits.max_ahead == 0 {
+            let text = format!("{name} takes pieces and does not say how many");
+            return refuse(RegisterWhy::Values, text);
+        }
         if moves && limits.safe_within_ms == 0 {
             let text = format!("{name} can move and does not say within which time it is safe");
             return refuse(RegisterWhy::Values, text);
@@ -572,45 +663,8 @@ impl Core {
                 device.latest.clear();
             }
             self.end_waiting(|open, _| open.unit == name, adam_link::Why::Away);
+            self.cut_off_pieces(&name);
             self.tell(&name);
-        }
-    }
-
-    /// The part has a use for this device. Whether it also wants to hold it.
-    pub(crate) fn uses(&self, link: LinkId, device: &Device) -> Option<bool> {
-        let link = self.links.get(&link)?;
-        let gives = self
-            .units
-            .get(&device.unit)
-            .is_some_and(|unit| unit.part == link.part.name);
-        let uses = link
-            .up
-            .as_ref()?
-            .uses
-            .iter()
-            .filter(|u| !gives && u.kind == device.kind.name);
-        uses.map(|u| u.holds).reduce(|one, other| one || other)
-    }
-
-    /// Gives each device that nobody holds to the first part that wants it.
-    pub(crate) fn assign_holders(&mut self) {
-        let free = self
-            .devices
-            .iter()
-            .filter(|(_, device)| device.holder.is_none());
-        let holder = |device: &Device| {
-            self.links
-                .keys()
-                .copied()
-                .find(|link| self.uses(*link, device) == Some(true))
-        };
-        let holders: Vec<_> = free
-            .filter_map(|(number, d)| Some((*number, holder(d)?)))
-            .collect();
-        for (number, holder) in holders {
-            if let Some(device) = self.devices.get_mut(&number) {
-                device.holder = Some(holder);
-            }
         }
     }
 
@@ -640,7 +694,7 @@ impl Core {
             .flat_map(|device| device.latest.values().cloned())
             .collect();
         for event in latest {
-            self.send(link, Lane::Newest, W::Event(event));
+            self.give(link, Lane::Newest, &event);
         }
     }
 
@@ -651,10 +705,7 @@ impl Core {
         let halted = self.halted().is_some();
         let session = self.links.get(&link).and_then(|to| to.up.as_ref());
         let stopped = session.map_or(0, |session| session.epoch);
-        let used = self
-            .devices
-            .iter()
-            .filter(|(_, device)| device.unit == unit && self.uses(link, device).is_some());
+        let max_word = session.map_or(0, |session| session.max_word);
         let says = |(number, device): (&u32, &Device)| Says {
             number: *number,
             name: device.name.clone(),
@@ -671,40 +722,78 @@ impl Core {
             .into(),
             epoch: device.epoch.max(stopped),
         };
-        let unit = adam_link::Unit {
-            number: of.number,
-            name: unit.to_string(),
-            own: of.own.clone(),
-            mark: 0,
-            reach: of.reach,
-        };
-        let max_word = session.map_or(0, |session| session.max_word);
-        let fits = |device: &Says| {
-            let alone = Register {
-                unit: Some(unit.clone()),
-                devices: Vec::from([device.clone()]),
-                more: true,
-            };
-            crate::word(W::Register(alone)).encoded_len() <= max_word
-        };
-        let devices = used.map(says).filter_map(|mut device| {
-            if !fits(&device) {
-                // It cannot use what it cannot be told.
-                device.values = None;
-                device.state = DeviceState::Away.into();
+        // A part knows a unit by each of its own words behind which the spec puts it.
+        let mut by_word = BTreeMap::<Option<usize>, Vec<Says>>::new();
+        let of_unit = self.devices.iter().filter(|(_, d)| d.unit == unit);
+        for (number, device) in of_unit {
+            if let Some(used) = self.uses(link, device) {
+                by_word
+                    .entry(used.word)
+                    .or_default()
+                    .push(says((number, device)));
             }
-            fits(&device).then_some(device)
-        });
-        let devices: Vec<Says> = devices.collect();
-        if devices.is_empty() {
-            return;
         }
-        let register = Register {
-            unit: Some(unit),
-            devices,
-            more: false,
-        };
-        self.send(link, Lane::Sure, W::Register(register));
+        let joined = self.links.get(&link).map(|to| &to.part.joined);
+        let mut batches = Vec::new();
+        for (at, devices) in by_word {
+            let word = match (joined, at) {
+                (Some(Joined::To(joined)), Some(at)) => joined.get(at),
+                _ => None,
+            };
+            let own = unit.strip_prefix(of.part.as_str()).unwrap_or_default();
+            let unit = adam_link::Unit {
+                number: of.number * MOST_WORDS + at.unwrap_or(0) as u32,
+                name: word.map_or_else(|| unit.to_string(), |(word, _)| format!("{word}{own}")),
+                own: of.own.clone(),
+                mark: 0,
+                reach: of.reach,
+            };
+            let fits = |device: &Says| {
+                let alone = Register {
+                    unit: Some(unit.clone()),
+                    devices: Vec::from([device.clone()]),
+                    more: true,
+                };
+                crate::word(W::Register(alone)).encoded_len() <= max_word
+            };
+            let devices = devices.into_iter().filter_map(|mut device| {
+                if !fits(&device) {
+                    // It cannot use what it cannot be told.
+                    device.values = None;
+                    device.state = DeviceState::Away.into();
+                }
+                fits(&device).then_some(device)
+            });
+            let devices: Vec<Says> = devices.collect();
+            if !devices.is_empty() {
+                batches.push(Register {
+                    unit: Some(unit),
+                    devices,
+                    more: false,
+                });
+            }
+        }
+        for register in batches {
+            self.send(link, Lane::Sure, W::Register(register));
+        }
+    }
+
+    /// What has no room among the last states of a part is not there for who comes later.
+    fn keep_few_states(&mut self, link: LinkId, event: &Event) {
+        let of_part = self
+            .devices
+            .values()
+            .filter(|device| self.link_of(&device.unit) == Some(link));
+        let latest = of_part.flat_map(|device| device.latest.values());
+        let all: usize = latest.map(|event| event.data.len()).sum();
+        if all > MOST_LATEST * self.settings.max_event as usize
+            && let Some(device) = self.devices.get_mut(&event.device)
+        {
+            device.latest.remove(&event.stream);
+            if let Some(slot) = event.slot {
+                self.free_slot(slot.pool, slot.slot);
+            }
+        }
     }
 
     pub(crate) fn event(&mut self, link: LinkId, next: Event) -> Result<(), Breach> {
@@ -735,7 +824,7 @@ impl Core {
         let Some(number) = self.given_by(link, event.device) else {
             return Ok(());
         };
-        let Some(device) = self.devices.get_mut(&number) else {
+        let Some(device) = self.devices.get(&number) else {
             return Ok(());
         };
         let stream = device
@@ -745,28 +834,30 @@ impl Core {
         let Some(stream) = stream else {
             return Err("an event is of a stream that the kind does not have".into());
         };
+        let name = stream.name.clone();
         let lane = match stream.delivery() {
             DeliveryClass::State => Lane::Newest,
             DeliveryClass::Every => Lane::Sure,
             DeliveryClass::Log => Lane::Log,
             DeliveryClass::Stream | DeliveryClass::Unspecified => Lane::Bounded,
         };
+        let trusted = self
+            .devices
+            .get(&number)
+            .is_some_and(|device| self.trusts(device, Some(&name)));
+        if event.slot.is_some() && lane != Lane::Newest {
+            return Err("an event of a stream that is no state is in a pool".into());
+        }
+        event.slot = self.slot_of(link, number, &event)?;
         event.device = number;
         event.more = false;
-        event.trusted = false;
-        if lane == Lane::Newest {
-            device.latest.insert(event.stream, event.clone());
-            let of_part = self
-                .devices
-                .values()
-                .filter(|device| self.link_of(&device.unit) == Some(link));
-            let latest = of_part.flat_map(|device| device.latest.values());
-            let all: usize = latest.map(|event| event.data.len()).sum();
-            // What has no room is not there for who comes later.
-            if all > MOST_LATEST * most
-                && let Some(device) = self.devices.get_mut(&number)
-            {
-                device.latest.remove(&event.stream);
+        event.trusted = trusted;
+        if lane == Lane::Newest
+            && let Some(device) = self.devices.get_mut(&number)
+        {
+            let before = device.latest.insert(event.stream, event.clone());
+            if let Some(slot) = before.and_then(|before| before.slot) {
+                self.free_slot(slot.pool, slot.slot);
             }
         }
         let users = self.links.keys().copied();
@@ -776,7 +867,10 @@ impl Core {
                 .is_some_and(|device| self.uses(*link, device).is_some())
         };
         for user in users.filter(uses).collect::<Vec<_>>() {
-            self.send(user, lane, W::Event(event.clone()));
+            self.give(user, lane, &event);
+        }
+        if lane == Lane::Newest {
+            self.keep_few_states(link, &event);
         }
         Ok(())
     }

@@ -3,6 +3,8 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::memory::{Input, Memory, State};
+
 /// Names one action for good, as [`adam_link::Key`] does.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
 pub struct ActionId {
@@ -50,6 +52,12 @@ pub enum Record {
     Stopped(ActionId),
     /// The action is over and nobody asks for it again. Nothing else of it has to be kept.
     Settled(ActionId),
+    /// A part has this memory. What came before of its state and its inputs stays.
+    Memory(Memory),
+    /// A part has to take this in.
+    Input(Input),
+    /// A part has written something of its state. One with the same number takes the place of the one before.
+    State(State),
     /// The body was halted, and with it every action that is open. Numbered from 1 on.
     Halted(u64),
     /// This halt is over, and all before it.
@@ -69,4 +77,8 @@ pub struct Opened {
     pub retry: u32,
     /// It does not go on without the device that did it.
     pub ends_with_device: bool,
+    /// The action that it serves. It does not go on without that one.
+    pub under: Option<ActionId>,
+    /// It takes pieces. They are kept in memory only, so it does not go on after a start of the core.
+    pub takes_pieces: bool,
 }

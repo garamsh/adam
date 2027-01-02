@@ -10,7 +10,7 @@ mod package;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use adam_core_decide::{Kind, Part};
+use adam_core_decide::{Joined, Kind, Part};
 use adam_core_linux::way::{Local, Run};
 use adam_link::{word::Word as W, *};
 fn part(name: &str) -> Part {
@@ -18,8 +18,12 @@ fn part(name: &str) -> Part {
         name: name.into(),
         lost_after_ms: 60_000,
         away_after_ms: 20_000,
+        joined: Joined::All,
+        shares_memory: false,
+        remembers: false,
         may_halt: false,
         unguarded: vec![],
+        trusted: vec![],
     }
 }
 fn w(w: W) -> Word {

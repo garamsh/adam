@@ -2,7 +2,7 @@
 
 Governs what two sides say to each other when one has devices and the other uses them, over any way and at any size.
 
-Built are the messages, in `contract/proto/adam/link/` and `contract/proto/adam/kind/v1beta2/`, and their types, in `contract/link` for Rust without `std` and in `sdk/go/contract` for Go. The words for pools and checks are not among them yet. `core/decide` has the side of the core ([sizes.md](sizes.md#the-core)), and no program speaks the contract yet. What runs today is the contract of [plugins.md](plugins.md), [devices.md](devices.md) and [core.md](core.md). The pull request that builds a part of this moves the sentences about that part.
+Built are the messages, in `contract/proto/adam/link/` and `contract/proto/adam/kind/v1beta2/`, and their types, in `contract/link` for Rust without `std` and in `sdk/go/contract` for Go. The words for checks are not among them yet. `core/decide` has the side of the core ([sizes.md](sizes.md#the-core)), and no program speaks the contract yet. What runs today is the contract of [plugins.md](plugins.md), [devices.md](devices.md) and [core.md](core.md). The pull request that builds a part of this moves the sentences about that part.
 
 ## Current decisions
 
@@ -56,6 +56,7 @@ The rest are additions. A side sends one only when the other named it.
 - The name of an action is a random number that the core made with the empty state of its sender, and a number that the sender counts up.
 - An action that is not safe to repeat is on the core's disk before it is sent, as [today](core.md#what-stays-in-the-core-on-every-route).
 - **`under` names the action that this one serves.** When that one ends or is stopped, the core stops this one. An approval of that one counts for this one. It gives no right.
+- **What stands behind a part counts for the part.** An action on a part that holds something lasting, or something of which the core does not know that, is on the disk before it is sent. An event of a part that reads anything that may not hold an instruction may not hold one either, for as long as the core runs.
 - **`seen_us` says when that was so from which the action was decided.** An event made from others carries the time of the oldest. A device refuses an action decided before its last change, and leaves out a piece that is older than its kind allows.
 
 ### Who holds a device
@@ -63,6 +64,25 @@ The rest are additions. A side sends one only when the other named it.
 - Every user sees the events. One holds the device and acts on it. Two that want to hold one are refused at the start.
 - A holder has no lease of its own. It loses the device when its link is silent for the time it gave, when it lets go, or when the spec names another.
 - Then the epoch of the device goes up and it is told to let go. It is away for everyone until it answers, and a device side that does not answer within 3 s is cut off. What the holder before sent comes too late and is dropped.
+
+### Pieces and pools
+
+- Each sender keeps a piece until `Reached` says that it was applied. After a loss it goes on from there: the core with what it holds, and a device side from `Ask.from`.
+- `Hello.room` says how many bytes of pieces a side holds, over all its actions, and each piece counts for its data and 16 bytes. So a slow reader slows its own action and no other.
+- Of an action whose kind says that only the newest piece counts, one that waits gives way to a newer one.
+- **In a pool each reader has one slot of a stream at a time.** Meanwhile only the newest event waits for it. `SlotFree` tells the writer that nobody has the slot any more and that it is not the newest. A writer that has two slots more than readers always finds one that is free.
+
+### A part that remembers
+
+- The core keeps the state of a part that the spec calls one that remembers, and what the host says to it. It never reads the state. What is kept for how long is in `core/decide/src/memory.rs`.
+- The core tells it, in this order: `Hello`, its state (`Recall`), the devices, what it has not taken in (`Input`), and `Ready`.
+- **Nothing said is lost or comes twice.** An input counts once it is on the disk, also while the part is not there. It is told until a `Keep` names it, and the record and that the input is done are one write. What comes again under the same key is one input.
+- The writes of a state go to the disk one after the other. When one is refused, so are all behind it, and the part gives them again.
+- **The body is idle** when no action is open, nothing waits for the disk, and every part that remembers is there, has taken in everything and has said in `Doing` that it has no task.
+
+### Waiting
+
+- Everything the core waits for has an end, except what a device side says to be running, a write that must not be lost, and a slot that its reader keeps. The times are in one place, `core/decide/src/waits.rs`.
 
 ### Loss and return
 

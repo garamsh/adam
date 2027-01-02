@@ -12,7 +12,7 @@ mod package;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 
-use adam_core_decide::{ActionId, Core, Kind, LinkId, Now, Out, Part, Record, Settings};
+use adam_core_decide::{ActionId, Core, Joined, Kind, LinkId, Now, Out, Part, Record, Settings};
 use adam_core_linux::store::{Room, Store};
 use adam_link::word::Word as W;
 use adam_link::*;
@@ -236,6 +236,8 @@ fn start(folder: &Path, run: u64, now_us: u64) -> (Core, Store) {
         run,
         max_word: 4096,
         max_event: 1 << 20,
+        room: 4096,
+        readers: 2,
     };
     let mut random = run << 32;
     let random = Box::new(move || {
@@ -279,8 +281,12 @@ impl<'a> Body<'a> {
             name: name.into(),
             lost_after_ms: 1_000,
             away_after_ms: 20_000,
+            joined: Joined::All,
+            shares_memory: false,
+            remembers: false,
             may_halt: false,
             unguarded: Vec::new(),
+            trusted: Vec::new(),
         };
         self.core.opened(THING, part("arm"));
         self.core.opened(USER, part("mind"));
@@ -359,7 +365,10 @@ impl<'a> Body<'a> {
                             }
                         }
                     }
-                    Out::Stopped { .. } | Out::Lost { .. } => {}
+                    Out::Stopped { .. }
+                    | Out::Lost { .. }
+                    | Out::Memory { .. }
+                    | Out::Doing { .. } => {}
                 }
             }
         }
@@ -375,7 +384,12 @@ impl<'a> Body<'a> {
             }
             Record::Halted(_) => self.halted_on_disk = true,
             Record::Resumed(_) => self.halted_on_disk = false,
-            Record::Unit { .. } | Record::Forgotten(_) | Record::Stopped(_) => {}
+            Record::Unit { .. }
+            | Record::Forgotten(_)
+            | Record::Stopped(_)
+            | Record::Memory(_)
+            | Record::Input(_)
+            | Record::State(_) => {}
         }
     }
 

@@ -10,7 +10,7 @@ use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use adam_core_decide::Part;
+use adam_core_decide::{Joined, Part};
 use adam_core_linux::store::StoreError;
 use adam_core_linux::way::{Remote, Run, Seen, read_word, start, write_word};
 use adam_link::word::Word as W;
@@ -56,8 +56,12 @@ fn part() -> Part {
         name: "arm".into(),
         lost_after_ms: 60_000,
         away_after_ms: 20_000,
+        joined: Joined::All,
+        shares_memory: false,
+        remembers: false,
         may_halt: false,
         unguarded: Vec::new(),
+        trusted: Vec::new(),
     }
 }
 

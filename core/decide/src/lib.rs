@@ -10,14 +10,19 @@ extern crate alloc;
 
 mod actions;
 mod devices;
+mod flows;
+mod joins;
 mod kind;
 mod links;
+mod memory;
+mod pools;
 mod record;
 mod shape;
 mod stops;
+mod waits;
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -25,12 +30,17 @@ use alloc::vec::Vec;
 use adam_link::word::Word as W;
 use adam_link::{Ended, Key, Outcome, Report, Why, Word, report};
 
-pub use kind::{Action, Kind, PackageError};
+pub use joins::Joined;
+pub use kind::{Action, Kind, PackageError, Pieces};
+pub use memory::{Input, InputWhat, Memory, NotTaken, State, Taken};
 pub use record::{ActionId, Opened, Record};
 
 use actions::Open;
 use devices::{Device, Unit};
 use links::Link;
+use memory::Remembered;
+use pools::{Pool, Reading};
+use waits::WRITE_AGAIN_US;
 
 /// Names a way to a part, as who runs the core numbers them.
 pub type LinkId = u32;
@@ -45,7 +55,7 @@ pub enum Lane {
     Urgent,
     /// In order, never dropped.
     Sure,
-    /// A newer one of the same stream takes its place.
+    /// A newer one of the same stream or of the same action takes its place.
     Newest,
     /// In order and bounded. What does not fit is dropped.
     Bounded,
@@ -83,6 +93,23 @@ pub enum Out {
         unsure: Vec<ActionId>,
         /// Numbers of devices that it could not make sure of.
         unsure_devices: Vec<u32>,
+    },
+    /// Whose memory the words that open this pool carry: of the word with the part's own number, which
+    /// [`Core::heard`] was given only when its memory is what the contract asks. None: no later word names it.
+    Memory {
+        /// The core's number for the pool.
+        pool: u32,
+        /// The part that opened it, and its own number.
+        of: Option<(LinkId, u32)>,
+    },
+    /// A part that remembers says what it does, for the host.
+    Doing {
+        /// Which part.
+        link: LinkId,
+        /// It works on a task.
+        busy: bool,
+        /// What it shows of it, in the form of the body contract.
+        activity: Vec<u8>,
     },
     /// The session of a part is over. It can begin another one on the same way.
     Lost {
@@ -124,14 +151,24 @@ pub struct Now {
 pub struct Part {
     /// `[a-z0-9-]`. Its units have it in front of theirs.
     pub name: String,
+    /// Whose devices it uses.
+    pub joined: Joined,
     /// The part is lost when nothing was heard of it for this long.
     pub lost_after_ms: u32,
     /// Nobody can tell what became of an action when its unit has been away for this long.
     pub away_after_ms: u32,
+    /// Its way hands over open files, so large data can lie in shared memory.
+    pub shares_memory: bool,
+    /// The core keeps its state and what it has to take in, when the part says that it can have that.
+    pub remembers: bool,
     /// It may halt the body.
     pub may_halt: bool,
     /// Devices, as `<unit>.<device>`, that act without a guard for when their program dies.
     pub unguarded: Vec<String>,
+    /// What of it may hold an instruction: streams, as `<unit>.<device>.<stream>`, and whole devices, as
+    /// `<unit>.<device>`, with what their actions give. It does not hold while the part reads anything that may
+    /// not.
+    pub trusted: Vec<String>,
 }
 
 /// What holds for a run of the core.
@@ -143,6 +180,10 @@ pub struct Settings {
     pub max_word: u32,
     /// The largest event that the core puts together from several words, in bytes.
     pub max_event: u32,
+    /// How many bytes of pieces the core holds of each part that are not applied yet.
+    pub room: u32,
+    /// How many parts can read a device at once, by the spec.
+    pub readers: u32,
 }
 
 /// Gives 64 random bits, other ones each time and in each core: they name memories.
@@ -160,6 +201,12 @@ enum Then {
     Resume(u64),
     /// It is used only once it can be found again.
     Unit(String),
+    /// The part may hear its origin.
+    Memory(String),
+    /// The part may hear this input.
+    Input(String, u64),
+    /// The part has written its state.
+    State(String),
     Nothing,
 }
 
@@ -177,19 +224,25 @@ pub struct Core {
     last_device: u32,
     open: BTreeMap<ActionId, Open>,
     last_place: u64,
+    /// By the core's own number.
+    pools: BTreeMap<u32, Pool>,
+    last_pool: u32,
+    /// By who reads, the device and the stream.
+    readings: BTreeMap<(LinkId, u32, u32), Reading>,
     epoch: u32,
+    /// Parts that have had something to read that may not hold an instruction. What they say may not either.
+    misled: BTreeSet<String>,
     halts: u64,
     /// Number of the last halt that is over.
     resumed: u64,
+    /// What is kept of each part that remembers, by its name.
+    memories: BTreeMap<String, Remembered>,
     tickets: BTreeMap<Ticket, Then>,
     last_ticket: Ticket,
     /// What the disk did not take and has to.
     again: Vec<(Ticket, Record)>,
     again_at_us: u64,
 }
-
-/// How long the core waits before it gives the disk again what it did not take.
-const WRITE_AGAIN_US: u64 = 1_000_000;
 
 impl Core {
     /// Begins from what the disk holds, in the order in which it was written. `kinds` are the ones that the
@@ -213,9 +266,14 @@ impl Core {
             last_device: 0,
             open: BTreeMap::new(),
             last_place: 0,
+            pools: BTreeMap::new(),
+            last_pool: 0,
+            readings: BTreeMap::new(),
             epoch: 1,
+            misled: BTreeSet::new(),
             halts: 0,
             resumed: 0,
+            memories: BTreeMap::new(),
             tickets: BTreeMap::new(),
             last_ticket: 0,
             again: Vec::new(),
@@ -224,6 +282,7 @@ impl Core {
         for record in records {
             core.restore(record);
         }
+        core.stop_what_nobody_leads();
         core
     }
 
@@ -252,6 +311,9 @@ impl Core {
                 self.halts = self.halts.max(number);
                 self.open.values_mut().for_each(|open| open.stop = true);
             }
+            Record::Memory(memory) => self.restore_memory(memory),
+            Record::Input(input) => self.restore_input(input),
+            Record::State(state) => self.restore_state(state),
             Record::Resumed(number) => self.resumed = self.resumed.max(number),
         }
     }
@@ -278,6 +340,7 @@ impl Core {
             kept.filter(|(_, open)| open.stop)
                 .map(|(id, _)| Record::Stopped(*id)),
         );
+        all.extend(self.memory_records());
         all
     }
 
@@ -296,6 +359,14 @@ impl Core {
         (self.halts > self.resumed).then_some(self.halts)
     }
 
+    /// Whether the body is idle. It is not as long as an action is open, something has to get to the disk, or a part
+    /// that remembers is not there, has something to take in or works on a task. An action of which nobody can
+    /// tell does not count, since that may never end.
+    pub fn is_idle(&self) -> bool {
+        let nothing_runs = self.open.values().all(Open::is_unknown);
+        self.tickets.is_empty() && nothing_runs && self.nobody_thinks()
+    }
+
     /// Actions that may still do something.
     pub fn open(&self) -> impl Iterator<Item = ActionId> {
         self.open.keys().copied()
@@ -308,10 +379,13 @@ impl Core {
         self.tick_actions();
         if !self.again.is_empty() && now.us >= self.again_at_us {
             for (ticket, record) in core::mem::take(&mut self.again) {
-                // The action can be over by now, and another sending of it on the disk.
-                if let Record::Stopped(id) = &record
-                    && !self.open.get(id).is_some_and(|open| open.stop)
-                {
+                // By now the action can be over and another sending of it on the disk, and the unit can be back.
+                let is_old = match &record {
+                    Record::Stopped(id) => !self.open.get(id).is_some_and(|open| open.stop),
+                    Record::Forgotten(unit) => self.units.contains_key(unit),
+                    _ => false,
+                };
+                if is_old {
                     self.tickets.remove(&ticket);
                     continue;
                 }
@@ -326,6 +400,9 @@ impl Core {
             Some(Then::Send(id)) => self.action_written(id),
             Some(Then::Settle(id)) => self.settle(id),
             Some(Then::Resume(number)) => self.resume_now(number),
+            Some(Then::Memory(part)) => self.memory_written(&part),
+            Some(Then::Input(part, number)) => self.input_written(&part, number),
+            Some(Then::State(part)) => self.state_written(&part),
             Some(Then::Unit(_) | Then::Halt | Then::Nothing) | None => {}
         }
     }
@@ -340,7 +417,15 @@ impl Core {
             Some(Then::Resume(_)) | None => {}
             // Without its record the core would not know its actions again.
             Some(Then::Unit(unit)) => self.unit_not_written(&unit),
-            Some(then @ (Then::Settle(_) | Then::Halt | Then::Nothing)) => {
+            Some(Then::State(part)) => self.state_not_written(&part),
+            Some(Then::Input(part, number)) if !self.input_not_written(&part, number) => {}
+            Some(
+                then @ (Then::Settle(_)
+                | Then::Halt
+                | Then::Memory(_)
+                | Then::Input(..)
+                | Then::Nothing),
+            ) => {
                 self.tickets.insert(ticket, then);
                 self.again.push((ticket, record));
                 self.again_at_us = self.now.us + WRITE_AGAIN_US;

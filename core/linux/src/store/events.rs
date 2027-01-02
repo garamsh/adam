@@ -4,9 +4,11 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use adam_contract::body::v1beta1::event::Data;
-use adam_contract::body::v1beta1::{Event, HaltState, SpecChanged, UnitState};
-use adam_contract::core::v1beta1::{Device, KindVersion};
-use adam_core_decide::Record;
+use adam_contract::body::v1beta1::{Event, HaltState, InputTaken, SpecChanged, UnitState};
+use adam_contract::core::v1beta1::{Device, KindVersion, Trust};
+use adam_contract::plugin::v1beta1::{BodyHalted, HostCancel, HostSaid, Input as Taken, input};
+use adam_contract::text::v1beta1::Heard;
+use adam_core_decide::{Input, InputWhat, Record};
 use adam_link::Message as _;
 use rusqlite::{Connection, OptionalExtension, Transaction};
 
@@ -98,9 +100,38 @@ pub(super) fn record(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreE
             };
             add(tx, unit, "unit", Data::Unit(state))
         }
+        Record::Input(input) => input_taken(tx, input),
         // The events of actions need more than these records say.
         _ => Ok(()),
     }
+}
+
+/// What a part has to take in, as it gets it.
+fn input_taken(tx: &Transaction<'_>, input: &Input) -> Result<(), StoreError> {
+    let what = match &input.what {
+        InputWhat::Said(said) => input::What::Said(HostSaid {
+            source: input.source.clone(),
+            trust: if input.trusted {
+                Trust::Trusted
+            } else {
+                Trust::Untrusted
+            }
+            .into(),
+            // The body contract made the bytes; others leave it empty and do not stop the core.
+            heard: Heard::decode(&said[..]).ok(),
+        }),
+        InputWhat::Cancel => input::What::Cancel(HostCancel::default()),
+        InputWhat::Halted => input::What::Halted(BodyHalted::default()),
+    };
+    let taken = InputTaken {
+        brain: input.part.clone(),
+        input: Some(Taken {
+            number: input.number,
+            at_ns: input.at_unix_ns,
+            what: Some(what),
+        }),
+    };
+    add(tx, "core", "input", Data::Input(taken))
 }
 
 pub(super) fn spec(tx: &Transaction<'_>, revision: u64) -> Result<(), StoreError> {
