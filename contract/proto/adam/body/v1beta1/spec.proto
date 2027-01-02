@@ -97,6 +97,9 @@ message Plugin {
   // The new core: where what runs on its units can get to. Unspecified: what the part says. The core
   // takes the wider of the two, so neither can narrow the other.
   adam.plugin.v1beta1.Reach reach = 15;
+  // The new core: for a plugin that opens boxes for commands, what those boxes hold. Its launcher
+  // then gives it the way to open them.
+  adam.core.v1beta1.Box command_box = 16;
 }
 
 // What a spec says of a brain.
