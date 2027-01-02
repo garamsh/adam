@@ -89,6 +89,8 @@ struct Part {
     clearing: bool,
     /// How many marks of the core are not kept yet. The devices are not ready until none is.
     marking: usize,
+    /// The launcher cannot be reached.
+    away: bool,
     writing: HashMap<Name, Writing>,
     told: mpsc::UnboundedSender<Told>,
     /// Ends when the last command was given to the launcher.
@@ -128,6 +130,7 @@ pub(crate) async fn serve(mut connection: Connection, settings: Settings) -> Res
         took_over: false,
         clearing: false,
         marking: 0,
+        away: false,
         writing: HashMap::new(),
         told,
         opened: oneshot::channel().1,
@@ -148,7 +151,10 @@ pub(crate) async fn serve(mut connection: Connection, settings: Settings) -> Res
             }
             Some(told) = heard.recv() => match told {
                 Told::Up => part.up(),
-                Told::Down => part.reach(State::Away),
+                Told::Down => {
+                    part.away = true;
+                    part.reach(State::Away);
+                }
                 Told::Unit(unit) => part.keep(*unit)?,
                 Told::Cleared => part.register(&mut connection).await?,
                 Told::Marked => part.marked(),
@@ -249,7 +255,10 @@ async fn drop_memory(boxes: &Boxes, outputs: PathBuf, before: u64) {
             Some(left) if left.is_empty() => return,
             Some(left) => {
                 for key_prefix in left {
-                    let erase = wire::EraseBoxes { key_prefix };
+                    let erase = wire::EraseBoxes {
+                        key_prefix,
+                        names_stay_free: true,
+                    };
                     let request = wire::sandbox_to_launcher::Request::EraseBoxes(erase);
                     let answer = boxes.ask(request).await;
                     if !matches!(
@@ -455,6 +464,7 @@ impl Part {
 
     /// Asks the launcher which unit this is.
     fn up(&mut self) {
+        self.away = false;
         let (boxes, told) = (self.boxes.clone(), self.told.clone());
         self.tasks.spawn(async move {
             let request = wire::sandbox_to_launcher::Request::GetUnit(wire::GetUnit {});
@@ -825,7 +835,7 @@ impl Part {
 
     fn marked(&mut self) {
         self.marking -= 1;
-        if self.marking == 0 {
+        if self.marking == 0 && !self.away {
             self.reach(State::Ready);
         }
     }
@@ -1187,6 +1197,7 @@ impl Part {
         self.tasks.spawn(async move {
             let request = wire::sandbox_to_launcher::Request::EraseBoxes(wire::EraseBoxes {
                 key_prefix: origin.as_prefix().to_owned(),
+                ..wire::EraseBoxes::default()
             });
             let answer = boxes.ask(request).await;
             // The core asks again when the unit is back.

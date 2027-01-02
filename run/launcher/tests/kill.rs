@@ -313,6 +313,7 @@ impl Body {
         sandbox(&mut boxes, launcher, Ask::ForgetBox(forget))?;
         let erase = wire::EraseBoxes {
             key_prefix: "abcdefghijkl-".to_owned(),
+            ..wire::EraseBoxes::default()
         };
         let erased = sandbox(&mut boxes, launcher, Ask::EraseBoxes(erase))?;
         assert!(matches!(erased, Told::BoxesErased(_)), "{erased:?}");

@@ -336,6 +336,19 @@ async fn under_a_core_that_does_not_know_the_mark_all_that_was_kept_goes() -> Re
 }
 
 #[tokio::test]
+async fn a_conversation_that_was_erased_for_a_new_mark_runs_commands_again() -> Result<(), Failed> {
+    let dir = tempfile::tempdir()?;
+    let launcher = holding(dir.path(), 5)?;
+    // Of the conversation that the next command is of, under an earlier action.
+    std::fs::write(dir.path().join("outputs/a-9.1.log"), "what was printed")?;
+    let mut core = Core::meet(&launcher.socket).await?;
+    until(&launcher, |boxes| boxes.mark == 42).await?;
+    assert!(locked(&launcher.boxes).had.contains(&"erase a-".to_owned()));
+    core.start().await?;
+    until(&launcher, |boxes| boxes.opened == ["true"]).await
+}
+
+#[tokio::test]
 async fn what_is_left_without_a_mark_is_removed_before_one_is_kept() -> Result<(), Failed> {
     let dir = tempfile::tempdir()?;
     let launcher = holding(dir.path(), 0)?;

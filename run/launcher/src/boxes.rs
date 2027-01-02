@@ -152,6 +152,10 @@ impl Service {
         if self.commands.is_forgotten(name.key()) || self.commands.is_erased(name.key()) {
             return Err(CommandError::Exists.into());
         }
+        let erasing = self.being_erased();
+        if erasing.iter().any(|prefix| name.key().starts_with(*prefix)) {
+            return refused("its conversation is being erased");
+        }
         // Before the limits, since those say that the name was not used.
         if self.commands.record(&name).path().exists() {
             return Err(CommandError::Exists.into());
@@ -401,9 +405,13 @@ impl Service {
     }
 
     /// Ends every box whose key begins with this and deletes all that is kept of each. That it is done
-    /// is said by a [`Tell::Erased`].
-    pub fn erase_boxes(&mut self, prefix: &str) -> Result<(), ServiceError> {
-        let boxes = self.commands.mark_erased(prefix)?;
+    /// is said by a [`Tell::Erased`]. No box of the conversation opens meanwhile, and none later
+    /// unless `names_stay_free`.
+    pub fn erase_boxes(&mut self, prefix: &str, names_stay_free: bool) -> Result<(), ServiceError> {
+        let boxes = match names_stay_free {
+            true => self.commands.under(prefix)?,
+            false => self.commands.mark_erased(prefix)?,
+        };
         for name in &boxes {
             let record = self.commands.record(name);
             // One whose making a crash cut short never had a process.

@@ -448,6 +448,19 @@ impl Commands {
     /// The first step of deleting all boxes of a conversation: from here on none starts under this
     /// prefix. Returns the boxes that may have processes, for the caller to end.
     pub fn mark_erased(&self, prefix: &str) -> Result<Vec<BoxName>, CommandError> {
+        let boxes = self.under(prefix)?;
+        let mark = self.at.boxes().join(format!("{ERASED}{prefix}"));
+        if !mark.exists() {
+            stop::at("erase-mark.before");
+            write_whole(&mark, b"")?;
+            stop::at("erase-mark.after");
+        }
+        Ok(boxes)
+    }
+
+    /// The boxes of a conversation that may have processes. Fails where `prefix` is not what the
+    /// keys of one conversation begin with.
+    pub fn under(&self, prefix: &str) -> Result<Vec<BoxName>, CommandError> {
         let conversation = prefix.strip_suffix('-').is_some_and(|id| {
             (1..=MOST_ID).contains(&id.len())
                 && id
@@ -457,12 +470,6 @@ impl Commands {
         if !conversation {
             return Err(CommandError::Name(prefix.to_owned(), 0));
         }
-        let mark = self.at.boxes().join(format!("{ERASED}{prefix}"));
-        if !mark.exists() {
-            stop::at("erase-mark.before");
-            write_whole(&mark, b"")?;
-            stop::at("erase-mark.after");
-        }
         let mut boxes = Vec::new();
         for key in names_with(&self.at.boxes(), prefix)? {
             boxes.extend(self.sendings(&key)?);
@@ -470,7 +477,7 @@ impl Commands {
         Ok(boxes)
     }
 
-    /// The last step, once the boxes of `mark_erased` have ended: deletes all that is kept under the
+    /// The last step, once the boxes of `mark_erased` or `under` have ended: deletes all that is kept under the
     /// prefix.
     pub fn erase(&self, prefix: &str) -> Result<(), CommandError> {
         let mut keys: BTreeSet<String> =

@@ -47,6 +47,8 @@ pub struct Boxes {
     pub mark: u64,
     /// Every mark that the part had kept, and every prefix that it had erased, in order.
     pub had: Vec<String>,
+    /// The prefixes that take no box any more.
+    erased: Vec<String>,
     /// So many of the next erasings fail.
     pub refuses: usize,
     pub signals: Vec<i32>,
@@ -231,7 +233,12 @@ fn answer(
             boxes: boxes.states.clone(),
         }),
         Request::OpenBox(open) => {
-            if boxes.states.iter().any(|state| state.name == open.name) {
+            let key = open.name.as_ref().map(|name| name.repeat_key.as_str());
+            let erased = key.is_some_and(|key| {
+                let mut erased = boxes.erased.iter();
+                erased.any(|prefix| key.starts_with(prefix.as_str()))
+            });
+            if erased || boxes.states.iter().any(|state| state.name == open.name) {
                 return Ok(Said::Answer(Answer::BoxExists(Default::default())));
             }
             fs::write(output, "hi")?;
@@ -265,6 +272,9 @@ fn answer(
         }
         Request::EraseBoxes(erase) => {
             boxes.had.push(format!("erase {}", erase.key_prefix));
+            if !erase.names_stay_free {
+                boxes.erased.push(erase.key_prefix.clone());
+            }
             // As the launcher does, which deletes the outputs with the boxes.
             if let Some(folder) = output.parent() {
                 for entry in fs::read_dir(folder)? {
