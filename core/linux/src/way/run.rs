@@ -343,6 +343,8 @@ pub struct Run {
     happened: Vec<Event>,
     /// The session of each way as [`Run::run`] has last told it.
     sessions: BTreeMap<LinkId, u32>,
+    /// The session of each way that the log has said.
+    attached: BTreeMap<LinkId, u32>,
     /// The ways that were closed and are not told yet.
     closed: Vec<LinkId>,
     /// The names of the parts by their ways, for the log.
@@ -429,6 +431,7 @@ impl Run {
             last_event,
             happened: Vec::new(),
             sessions: BTreeMap::new(),
+            attached: BTreeMap::new(),
             closed: Vec::new(),
             names: BTreeMap::new(),
             broken: None,
@@ -546,16 +549,7 @@ impl Run {
                 if self.out.contains_key(&link)
                     && let Some(word) = said.read()
                 {
-                    let before = self.core.session(link);
                     self.core.heard(link, word, now(self.started));
-                    // Said here: a spec that drops the part can be heard before the ways are told of.
-                    let session = self.core.session(link);
-                    if session != 0
-                        && session != before
-                        && let Some(name) = self.names.get(&link)
-                    {
-                        log(&format!("{name} is attached"));
-                    }
                 }
             }
             Input::Closed { link } => self.close(link),
@@ -847,6 +841,7 @@ impl Run {
     fn tell_ways(&mut self, seen: &mut impl FnMut(Seen)) {
         for link in std::mem::take(&mut self.closed) {
             self.sessions.remove(&link);
+            self.attached.remove(&link);
             seen(Seen::Closed { link });
         }
         for &link in self.out.keys() {
@@ -862,9 +857,25 @@ impl Run {
         }
     }
 
+    /// Says in the log which parts have a session that they did not have: one can begin with what a part says, and,
+    /// for a part that remembers, only when its memory is on the disk. Said as the deciding part is asked what it
+    /// says, since a spec that drops the part can be heard before the ways are told of.
+    fn say_attached(&mut self) {
+        for &link in self.out.keys() {
+            let session = self.core.session(link);
+            if session != 0
+                && self.attached.insert(link, session) != Some(session)
+                && let Some(name) = self.names.get(&link)
+            {
+                log(&format!("{name} is attached"));
+            }
+        }
+    }
+
     /// Takes what the deciding part says. Words go at once, in its order, so that no `Alive` and no stop waits
     /// for the disk: it says a word that needs a record only after [`Core::written`]. All else waits for its turn.
     fn gather(&mut self) {
+        self.say_attached();
         loop {
             let said = self.core.take();
             if said.is_empty() {
