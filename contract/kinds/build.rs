@@ -9,13 +9,14 @@ use std::{env, fs};
 use prost::Message;
 use sha2::{Digest, Sha256};
 
-const KINDS: [(&str, &str); 9] = [
+const KINDS: [(&str, &str); 10] = [
     ("command", "v1beta2"),
     ("files", "v1beta2"),
     ("keyboard", "v1alpha2"),
     ("microphone", "v1alpha2"),
     ("monitor", "v1alpha2"),
     ("pointer", "v1alpha2"),
+    ("skills", "v1alpha1"),
     ("speaker", "v1alpha2"),
     ("text", "v1beta2"),
     ("tools", "v1alpha2"),

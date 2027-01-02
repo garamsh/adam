@@ -42,7 +42,7 @@ The kind says all of this in options on its messages (`contract/proto/adam/kind/
 - A brain sends only what the version a device registered knows.
 - An unknown field is ignored in an observation and refused in an action, by checkers and receivers alike.
 
-- The **common kinds** are Adam's: `text`, `monitor`, `pointer`, `keyboard`, `touch`, `speaker`, `microphone`, `elements`, `command`, `files`, `memory`, `tools`. A `tools` device is one [tool server](brain.md#tool-servers): its list of tools is a state stream, and `call` is its one action.
+- The **common kinds** are Adam's: `text`, `monitor`, `pointer`, `keyboard`, `touch`, `speaker`, `microphone`, `elements`, `command`, `files`, `memory`, `tools`, `skills`. A `tools` device is one [tool server](brain.md#tool-servers): its list of tools is a state stream, and `call` is its one action. A `skills` device is one source of skills, texts that say how a piece of work is done: its list is a state stream, and `read`, which changes nothing and needs no hold, is its one action. Nothing of a kind makes a text an instruction: [what the spec trusts](link.md) does.
 - Anyone else defines a kind under their own domain (`acme.example/arm`) and ships its messages and suite with it. Nothing is asked of Adam. When two unrelated makers use one, it is looked at for the common set.
 - A kind stays an alpha until its suite has passed on two devices that differ in nature. Only then can it be a beta, and `v1` from 1.0.0 ([how the contracts change](compatibility.md#how-the-contracts-change)). [Compatibility](compatibility.md#two-devices-for-each-kind) names them.
 

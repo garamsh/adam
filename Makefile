@@ -45,7 +45,7 @@ COMMON_KINDS := command/v1beta1 files/v1beta1 keyboard/v1alpha1 microphone/v1alp
 	speaker/v1alpha1 text/v1beta1 tools/v1alpha1
 # The same kinds in their forms of the Link contract, whose packages are in the crate adam-kinds.
 LINK_KINDS := command/v1beta2 files/v1beta2 keyboard/v1alpha2 microphone/v1alpha2 monitor/v1alpha2 pointer/v1alpha2 \
-	speaker/v1alpha2 text/v1beta2 tools/v1alpha2
+	speaker/v1alpha2 text/v1beta2 tools/v1alpha2 skills/v1alpha1
 
 # The Python project of the comparison. The versions are in bench/pyproject.toml and bench/uv.lock.
 UV_RUN = uv run --directory bench --locked

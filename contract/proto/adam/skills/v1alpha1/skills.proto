@@ -1,0 +1,106 @@
+syntax = "proto3";
+
+// The kind `skills`: texts that say how a piece of work is done, from one source such as a folder. A brain
+// lists them and reads one when it wants it. A device writes nothing.
+//
+// What a skill says is an instruction only where the body's spec says that the device is trusted. What the
+// device says of itself does not make it one.
+//
+// Stop and halt: a read changes nothing, so it ends stopped. Release: no new read is answered.
+package adam.skills.v1alpha1;
+
+import "adam/kind/v1beta2/kind.proto";
+
+option (adam.kind.v1beta2.kind) = {
+  name: "adam.garam.sh/skills/v1alpha1"
+  minor: 0
+  values: "adam.skills.v1alpha1.Values"
+  description:
+    "Skills: texts that say how a piece of work is done. The list says when to use each, and reading one "
+    "gives its whole text."
+};
+
+// What a `skills` device says of itself at registration.
+message Values {
+  // What the skills come from, to show.
+  string source = 1 [(adam.kind.v1beta2.field) = {description: "What the skills come from, to show."}];
+}
+
+// The state stream `skills`: the whole list. Sent after the registration and with each change. A source that
+// cannot be reached is told by the state of the device, and the last list stays.
+message SkillList {
+  option (adam.kind.v1beta2.stream) = {
+    number: 1
+    name: "skills"
+    delivery: DELIVERY_CLASS_STATE
+    description: "All skills that there are now. It comes anew when the list changes."
+  };
+  // In the order of the source: where two disagree, the earlier one is followed. Each id is there once. Together
+  // at most 256 KiB.
+  repeated Skill skills = 1 [(adam.kind.v1beta2.field) = {description: "The skills. Where two disagree, the earlier one is followed."}];
+  // Skills at the end of the source's list that are left out because there is no room.
+  uint32 left_out = 2 [(adam.kind.v1beta2.field) = {description: "How many skills are not in the list because there was no room."}];
+  // Why some or all could not be read, which does not mean that they are gone. Empty: all were read. Cut at
+  // 4 KiB.
+  string unread = 3 [(adam.kind.v1beta2.field) = {description: "Why some skills could not be read. Empty when all were."}];
+}
+
+// One skill of the list.
+message Skill {
+  // What `read` takes. At most 256 bytes.
+  string id = 1 [(adam.kind.v1beta2.field) = {description: "The name to read it by."}];
+  // Its name, which two skills may share. Cut at 256 bytes.
+  string name = 2 [(adam.kind.v1beta2.field) = {description: "What it is called. Two skills may share a name."}];
+  // When to use it. Cut at 4 KiB. May be empty.
+  string summary = 3 [(adam.kind.v1beta2.field) = {description: "When to use it."}];
+  // Who gave it, to show: nothing is decided from it. Cut at 256 bytes. May be empty.
+  string from = 4 [(adam.kind.v1beta2.field) = {description: "Who gave it, to show."}];
+}
+
+// The action `read`.
+message Read {
+  option (adam.kind.v1beta2.action) = {
+    number: 1
+    name: "read"
+    end: "adam.skills.v1alpha1.ReadEnd"
+    failure: "adam.skills.v1alpha1.ReadFailure"
+    safe_to_repeat: true
+    lasting: LASTING_NEVER
+    needs_no_hold: true
+    needs_no_guard: true
+    ends_with_device: true
+    description: "Reads the whole text of one skill of the list. It changes nothing."
+  };
+  // Which skill.
+  string id = 1 [(adam.kind.v1beta2.field) = {
+    required: true
+    max_bytes: 256
+    description: "The id of the skill, as in the list."
+  }];
+}
+
+// In Ended.detail: the text was read.
+message ReadEnd {
+  // The skill's name.
+  string name = 1 [(adam.kind.v1beta2.field) = {description: "The skill's name."}];
+  // Its text. At most 256 KiB.
+  string text = 2 [(adam.kind.v1beta2.field) = {description: "The whole text of the skill."}];
+  // Bytes left out at the end because the text was too large.
+  uint64 dropped_bytes = 3 [(adam.kind.v1beta2.field) = {description: "How many bytes were left out at the end because the text was too large."}];
+}
+
+// In Ended.detail when a read failed.
+message ReadFailure {
+  // Why.
+  ReadFailureReason reason = 1 [(adam.kind.v1beta2.field) = {description: "Why there is no text."}];
+}
+
+// Why a read failed.
+enum ReadFailureReason {
+  // None of the below; End.message says it.
+  READ_FAILURE_REASON_UNSPECIFIED = 0;
+  // There is no skill of that id.
+  READ_FAILURE_REASON_NO_SKILL = 1;
+  // It could not be read, which does not mean that there is none.
+  READ_FAILURE_REASON_UNREAD = 2;
+}
