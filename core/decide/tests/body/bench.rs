@@ -129,6 +129,12 @@ impl Bench {
         self.user_says_hello(link, true);
     }
 
+    /// A part that uses the device and does not hold it.
+    pub fn reader(&mut self, link: LinkId, name: &str) {
+        self.core.opened(link, part(name));
+        self.user_says_hello(link, false);
+    }
+
     pub fn user_says_hello(&mut self, link: LinkId, holds: bool) {
         let uses = vec![Use {
             kind: limb().name,

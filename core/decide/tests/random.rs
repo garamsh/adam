@@ -7,14 +7,13 @@
 #[path = "body/package.rs"]
 mod package;
 #[path = "body/world.rs"]
-#[expect(dead_code, reason = "each test uses a part of the world")]
 mod world;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use adam_core_decide::{ActionId, Record};
 use adam_link::word::Word as W;
-use adam_link::{Outcome, Stop, StopOne, Why, report, stop};
+use adam_link::{DeviceState, Outcome, Stop, StopOne, Why, report, stop};
 use world::{BEND, FEEL, GROW, World};
 
 const LIVES: u64 = 400;
@@ -29,12 +28,14 @@ struct Seen {
     not_started: usize,
     unknown: usize,
     again: usize,
+    late: usize,
     halts: u64,
 }
 
 fn live(seed: u64, seen: &mut Seen) {
     let mut world = World::new(seed);
     let mut sent = BTreeMap::<ActionId, (u32, Vec<u8>)>::new();
+    let mut late = BTreeSet::new();
     world.loses = true;
     for step in 0..1_500 {
         world.tick(1_000 + step % 7 * 1_000);
@@ -54,6 +55,7 @@ fn live(seed: u64, seen: &mut Seen) {
                 // What never started may be sent again under its key.
                 let again = sent.iter().find(|(id, _)| {
                     id.origin == world.user.origin
+                        && !late.contains(*id)
                         && matches!(world.end(**id), Some(report::What::NotStarted(_)))
                 });
                 if let Some((id, (kind, _))) = again.map(|(id, what)| (*id, what.clone())) {
@@ -87,9 +89,36 @@ fn live(seed: u64, seen: &mut Seen) {
             170 => world.full = true,
             171..180 => world.full = false,
             180..182 => world.shorten_disk(),
+            182..186 => {
+                let many = world.dice.next() % 3;
+                if let Some(id) = world.act_too_late(GROW, &[]) {
+                    sent.insert(id, (GROW, Vec::new()));
+                    late.insert(id);
+                }
+                // Two halts, of which the disk takes the second first.
+                if many == 0 {
+                    world.full = true;
+                    world.core.halt();
+                    world.wait(20);
+                    world.full = false;
+                    world.core.halt();
+                }
+            }
+            186..189 => world.thing_says(DeviceState::Ready, 0),
+            189..192 => world.thing_says(DeviceState::Away, 50),
+            192..200 => world.thing_says(DeviceState::Ready, 50),
+            200 => world.thing.is_unsure = true,
             _ => {}
         }
     }
+    for id in &late {
+        assert!(
+            !world.thing.began.contains_key(id),
+            "seed {seed}: {id:?} began"
+        );
+    }
+    seen.late += late.len();
+    world.thing.is_unsure = false;
     world.loses = false;
     world.cut = false;
     world.full = false;
@@ -103,11 +132,16 @@ fn live(seed: u64, seen: &mut Seen) {
         });
         // It can be ended once it is on the disk.
         let by_us = world.now_us + 20_000_000;
-        while world.core.resume(number).is_none() {
+        // One that was ended before can be over only now.
+        while world.core.halted().is_some() && world.core.resume(number).is_none() {
             assert!(world.now_us < by_us, "seed {seed}: the halt is not written");
             world.tick(5_000);
         }
     }
+    world.until("the thing is registered", 20_000, |world| {
+        world.thing.is_registered
+    });
+    world.thing_says(DeviceState::Ready, 50);
     world.until("everything is over", 60_000, |world| {
         world.core.open().count() == 0 && world.thing.holds() == 0 && world.is_ready()
     });
@@ -213,6 +247,7 @@ fn nothing_is_done_twice_and_nothing_untrue_is_told() {
             seen.not_started,
             seen.unknown,
             seen.again,
+            seen.late,
         ] {
             assert!(count > 10, "{seen:?}");
         }
