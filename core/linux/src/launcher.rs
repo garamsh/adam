@@ -15,14 +15,14 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use adam_contract::launcher::v1beta2::{
     CheckUnit, CoreToLauncher, EndPlugin, LauncherToCore, List, Reach, StartPlugin,
     core_to_launcher::Request, launcher_to_core::Message as Told,
 };
 use adam_contract::start::v1alpha1::{Secret, Start};
-use adam_core_decide::{Joined, LinkId};
+use adam_core_decide::{Joined, LinkId, Lost};
 use prost::Message as _;
 use rustix::net::{
     RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
@@ -41,6 +41,8 @@ const HANGS_AFTER: Duration = Duration::from_secs(15);
 const GRACE: Duration = Duration::from_secs(10);
 /// Most bytes of the sentence with which a unit is refused.
 const MOST_REASON: usize = 120;
+/// A unit that has waited this long for its answer is refused by the deciding part.
+const ASKED_FOR: Duration = Duration::from_secs(10);
 /// A part of which nothing was heard for this long is lost.
 const LOST_AFTER_MS: u32 = 10_000;
 
@@ -65,12 +67,20 @@ struct Shared {
 struct Parts {
     /// The number of the last request.
     id: u64,
-    /// Of each part that was started and is not known to have ended, by instance: its name.
-    alive: BTreeMap<String, String>,
+    /// Each part that was started and is not known to have ended, by instance.
+    alive: BTreeMap<String, Alive>,
     /// The instances that were told to end and have not, with their names.
     ending: BTreeMap<String, String>,
     /// The units that are asked about, by the number of the request.
     asked: BTreeMap<u64, Asked>,
+    /// Nothing more comes of the launcher, so no end is waited for.
+    gone: bool,
+}
+
+struct Alive {
+    link: LinkId,
+    /// The core has given its way up, though its process may still be there.
+    lost: bool,
 }
 
 /// A question of the deciding part that the launcher has not answered.
@@ -79,6 +89,7 @@ struct Asked {
     link: LinkId,
     unit: String,
     reach: Reach,
+    at: Instant,
 }
 
 /// Asks the launcher whether a unit may be registered. It does not make who calls it wait.
@@ -107,13 +118,24 @@ impl Asker {
                         // What is not said is taken for the widest.
                         _ => Reach::ThisMachine,
                     },
+                    at: Instant::now(),
                 };
                 // Without the thread nothing is asked, and the deciding part refuses in time.
                 let _ = self.to_ask.send(asked);
             }
-            // The unit's numbers are dead.
-            Seen::Lost { link, .. } => {
+            Seen::Lost { link, why } => {
+                // The unit's numbers are dead.
                 self.shared.locks().retain(|(of, _), _| of != link);
+                let mut parts = self.shared.parts();
+                parts.asked.retain(|_, asked| asked.link != *link);
+                // Any other one is there to begin anew on the same way.
+                if matches!(
+                    why,
+                    Lost::Silent | Lost::NoAnswer | Lost::Broken(_) | Lost::Closed
+                ) {
+                    let of_it = parts.alive.values_mut().filter(|one| one.link == *link);
+                    of_it.for_each(|one| one.lost = true);
+                }
             }
             Seen::Doing { .. } | Seen::Stopped { .. } => {}
         }
@@ -165,6 +187,8 @@ impl Launcher {
                     }
                 };
                 log(&format!("the launcher is gone: {why}"));
+                heard.parts().gone = true;
+                heard.ended.notify_all();
                 gone.end();
             })?;
         Ok(Self { remote, shared })
@@ -214,7 +238,7 @@ impl Starter for Launcher {
         self.shared
             .parts()
             .alive
-            .insert(instance.clone(), part.name.clone());
+            .insert(instance.clone(), Alive { link, lost: false });
         // Dropped where the message does not go: that ends what may have started, and closes the way.
         let running = Running {
             shared: self.shared.clone(),
@@ -228,7 +252,9 @@ impl Starter for Launcher {
     }
 
     fn runs(&self, running: &Running) -> bool {
-        self.shared.parts().alive.contains_key(&running.instance)
+        let parts = self.shared.parts();
+        let of_it = parts.alive.get(&running.instance);
+        of_it.is_some_and(|one| !one.lost)
     }
 }
 
@@ -270,7 +296,10 @@ impl Shared {
             reach: asked.reach.into(),
         };
         let id = self.next_id();
-        self.parts().asked.insert(id, asked);
+        let mut parts = self.parts();
+        parts.asked.retain(|_, one| one.at.elapsed() < ASKED_FOR);
+        parts.asked.insert(id, asked);
+        drop(parts);
         if let Err(why) = self.send_as(id, Request::CheckUnit(check), None) {
             log(&format!("the launcher is not asked: {why}"));
         }
@@ -318,12 +347,13 @@ impl Shared {
     }
 
     fn wait_for_the_end_of(&self, plugin: &str) -> io::Result<()> {
-        let still = |parts: &mut Parts| parts.ending.values().any(|name| name == plugin);
-        let (_parts, waited) = self
+        let still =
+            |parts: &mut Parts| !parts.gone && parts.ending.values().any(|name| name == plugin);
+        let (parts, waited) = self
             .ended
             .wait_timeout_while(self.parts(), GRACE + HANGS_AFTER, still)
             .unwrap_or_else(PoisonError::into_inner);
-        if waited.timed_out() {
+        if parts.gone || waited.timed_out() {
             return Err(io::Error::other("the one before it has not ended"));
         }
         Ok(())
