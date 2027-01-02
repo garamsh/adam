@@ -247,6 +247,36 @@ async fn a_cancel_ends_a_command_that_ignores_the_first_signal() -> Test {
 }
 
 #[tokio::test]
+async fn a_stop_signals_what_runs_before_it_reads_the_start_mark() -> Test {
+    for why in [Stop::Cancel, Stop::Halt] {
+        let unit = unit().await?;
+        let start =
+            script("ln -sfT connection .adam/commands/k-1.1/start; echo $$ >group; sleep 60");
+        unit.computer.start(ONE, &start).await?;
+        // A follow reads the start mark, so the file is looked at.
+        let until = Instant::now() + Duration::from_secs(5);
+        let group = loop {
+            let read = std::fs::read_to_string(unit.folder.path().join("group"));
+            match read {
+                Ok(group) if group.ends_with('\n') => break group,
+                _ if Instant::now() > until => return Err("it did not start".into()),
+                _ => tokio::time::sleep(Duration::from_millis(20)).await,
+            }
+        };
+
+        // One that has not learned the command's group.
+        let again = started_again(&unit).await?;
+        match why {
+            Stop::Cancel => drop(again.cancel(ONE, why).await?),
+            Stop::Halt => drop(again.halt(&[ONE], &[]).await?),
+        }
+
+        gone(group.trim()).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_halt_ends_every_command() -> Test {
     let unit = unit().await?;
     let two = Sending {
