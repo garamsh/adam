@@ -344,12 +344,15 @@ impl Store {
             May::Ends => self.for_stops.take()?,
             May::All => {}
         }
+        let expected = self.expected.clone();
+        let change = |tx: &Transaction<'_>| {
+            apply(tx, record)?;
+            forget::taken_out(tx, &expected, record)
+        };
         if !happened.is_empty() {
-            let expected = self.expected.clone();
             let both = self.attempt(&|tx| {
                 events::happened(tx, happened)?;
-                apply(tx, record)?;
-                forget::taken_out(tx, &expected, record)
+                change(tx)
             });
             if !matches!(both, Err(StoreError::Full)) {
                 return both.map(|()| true);
@@ -371,11 +374,6 @@ impl Store {
                 return both.map(|()| true);
             }
         }
-        let expected = self.expected.clone();
-        let change = |tx: &Transaction<'_>| {
-            apply(tx, record)?;
-            forget::taken_out(tx, &expected, record)
-        };
         let mut done = self.attempt(&change);
         if may != May::Nothing
             && matches!(done, Err(StoreError::Full))

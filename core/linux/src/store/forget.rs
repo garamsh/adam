@@ -118,6 +118,9 @@ impl Store {
             Ok(())
         })?;
         self.rewrite()?;
+        for one in &left {
+            self.expected.remove(&one.origin.cast_unsigned());
+        }
         self.attempt(&|tx| {
             for one in &left {
                 tx.execute("UPDATE forgotten SET wiped = 1 WHERE key = ?1", [&one.key])?;
