@@ -258,6 +258,12 @@ impl Work {
                         again: why == Why::OldEpoch,
                         text,
                     },
+                    Told_::Output { data, .. } => match command::read_output(&data) {
+                        Ok(data) => News::Output {
+                            data: data.to_vec(),
+                        },
+                        Err(_) => return Ok(()),
+                    },
                     Told_::Ended(end) => News::Ended {
                         outcome: end.outcome,
                         text: end.text,

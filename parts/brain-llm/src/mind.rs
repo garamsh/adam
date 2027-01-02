@@ -8,12 +8,14 @@ mod state;
 mod summary;
 mod tools;
 
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::VecDeque;
 use std::time::Duration;
 
 use adam_sdk::brain::Cause;
 use adam_sdk::end::Outcome;
+use adam_sdk::kinds::command;
 
 pub use self::state::{Intent, Record, State};
 use crate::provider::retry::Retries;
@@ -94,6 +96,11 @@ pub enum News {
         text: String,
         /// It was sent in an epoch that is over, so it is sent again.
         again: bool,
+    },
+    /// It printed.
+    Output {
+        /// What it printed.
+        data: Vec<u8>,
     },
     /// It ended.
     Ended {
@@ -243,6 +250,9 @@ struct Pending {
     settled: Vec<String>,
 }
 
+/// The bytes of a command's output that are remembered for the model.
+const OUTPUT_KEPT: usize = 6_000;
+
 /// The brain's deciding.
 pub struct Mind<N> {
     config: Config,
@@ -274,6 +284,12 @@ pub struct Mind<N> {
     snapshot_due: bool,
     /// The record that the snapshot under way stands for all up to.
     snapshot_up_to: Option<u64>,
+    /// The time of the event that is taken.
+    now: Duration,
+    /// When the call under way stops waiting for its command.
+    deadline: Option<Duration>,
+    /// The last output of each command, as far as this run heard it.
+    output: BTreeMap<String, String>,
 }
 
 impl<N: Names> Mind<N> {
@@ -301,6 +317,9 @@ impl<N: Names> Mind<N> {
             summarizing: None,
             snapshot_due: false,
             snapshot_up_to: None,
+            now: Duration::ZERO,
+            deadline: None,
+            output: BTreeMap::new(),
         }
     }
 
@@ -317,6 +336,7 @@ impl<N: Names> Mind<N> {
     /// Takes what happened at `now`, a time since any fixed point, and says what to do.
     pub fn step(&mut self, now: Duration, event: Event) -> Vec<Effect> {
         let mut out = Vec::new();
+        self.now = now;
         match event {
             Event::Started { next_record } => self.next_record = next_record,
             Event::Snapshot { data } => {
@@ -337,6 +357,8 @@ impl<N: Names> Mind<N> {
                 {
                     out.push(Effect::Cancel(intent.key.clone()));
                 }
+                // What ran on is asked about, since its end may have come meanwhile.
+                out.extend(self.state.running.keys().cloned().map(Effect::Look));
                 if self.busy() {
                     self.report(Activity::Working, "", None, &mut out);
                 }
@@ -372,7 +394,14 @@ impl<N: Names> Mind<N> {
             Event::Abandoned(used) => {
                 self.spend(used, true, &mut out);
             }
-            Event::Timer => self.waiting = false,
+            Event::Timer => {
+                self.waiting = false;
+                match self.deadline {
+                    Some(deadline) if deadline <= now => self.leave(),
+                    Some(deadline) => out.push(Effect::Wait(deadline - now)),
+                    None => {}
+                }
+            }
             Event::Halt => {
                 if std::mem::take(&mut self.asking) {
                     out.push(Effect::GiveUp);
@@ -395,6 +424,10 @@ impl<N: Names> Mind<N> {
         // The core can give an input again before it saw the record that holds it.
         if !self.taken.insert(number) {
             return;
+        }
+        // A new input ends the waiting for a command, so that a person is not held up.
+        if matches!(said, Said::Words { .. }) {
+            self.leave();
         }
         // Busy is said before the input is written down.
         if matches!(said, Said::Words { .. }) && self.caught_up {
@@ -568,13 +601,83 @@ impl<N: Names> Mind<N> {
         });
     }
 
+    /// Lets the command go on that the call under way waits for.
+    fn leave(&mut self) {
+        if self.deadline.take().is_none() {
+            return;
+        }
+        let Some((key, call)) = self
+            .state
+            .intent
+            .as_ref()
+            .and_then(|i| Some((i.key.clone(), i.call?)))
+        else {
+            return;
+        };
+        let output = self.output.get(&key).map_or("", String::as_str);
+        let text = tools::still_running(&key, output);
+        let waited = self
+            .state
+            .intent
+            .as_ref()
+            .is_some_and(|i| i.wait_seconds > 0);
+        self.write(Record::Result {
+            call,
+            text,
+            // A call that did not get what it waited for holds up the ones after it.
+            failed: waited,
+            seen: None,
+            unsure: None,
+            left: true,
+        });
+    }
+
+    /// Takes the end of a command that no call waits for.
+    fn ended(&mut self, key: &str, news: News) {
+        let written = |p: &Pending| matches!(&p.record, Record::Ended { key: k, .. } if k == key);
+        let Some(command) = self.state.running.get(key) else {
+            return;
+        };
+        if self.queue.iter().any(written) {
+            return;
+        }
+        let intent = Intent {
+            key: key.to_owned(),
+            call: None,
+            device: command.device.clone(),
+            action: command::START.to_owned(),
+            args: Vec::new(),
+            writes: None,
+            wait_seconds: 0,
+            stopped: command.stopped,
+        };
+        let (text, _, _) = tools::result(&intent, news);
+        self.output.remove(key);
+        self.queue.push_back(Pending {
+            record: Record::Ended {
+                key: intent.key.clone(),
+                text,
+            },
+            held: Vec::new(),
+            settled: vec![intent.key],
+        });
+    }
+
     fn acted(&mut self, key: &str, news: News, out: &mut Vec<Effect>) {
-        let Some(intent) = self.state.intent.clone() else {
+        if let News::Output { data } = &news {
+            let output = self.output.entry(key.to_owned()).or_default();
+            output.push_str(&String::from_utf8_lossy(data));
+            let from = output.ceil_char_boundary(output.len().saturating_sub(OUTPUT_KEPT));
+            output.drain(..from);
+            return;
+        }
+        let Some(intent) = self.state.intent.clone().filter(|i| i.key == key) else {
+            self.ended(key, news);
             return;
         };
         // A result that is already waiting to be written takes no second one.
         let written = |p: &Pending| matches!(p.record, Record::Result { .. } | Record::Said);
-        if intent.key != key || self.queue.iter().any(written) {
+        if self.queue.iter().any(written) {
             return;
         }
         // The core never got it, or the epoch it was sent in is over: it goes out under the same
@@ -583,14 +686,19 @@ impl<N: Names> Mind<N> {
             News::NotStarted {
                 unexplained, again, ..
             } => *again || (self.resumed && *unexplained),
-            News::Ended { .. } => false,
+            News::Ended { .. } | News::Output { .. } => false,
         };
         let stop = |p: &Pending| matches!(p.record, Record::Stop { .. });
-        if resend && !intent.stopped && !self.queue.iter().any(stop) {
+        if resend
+            && !matches!(intent.action.as_str(), tools::WAIT | tools::STOP)
+            && !intent.stopped
+            && !self.queue.iter().any(stop)
+        {
             self.resumed = false;
             out.push(Effect::Send(intent));
             return;
         }
+        self.deadline = None;
         let record = match intent.call {
             None => Record::Said,
             Some(call) => {
@@ -609,6 +717,7 @@ impl<N: Names> Mind<N> {
                     failed,
                     seen,
                     unsure,
+                    left: false,
                 }
             }
         };
@@ -720,11 +829,21 @@ impl<N: Names> Mind<N> {
             if let Some(intent) = &self.state.intent {
                 if !self.sent {
                     self.sent = true;
-                    out.push(if self.resumed {
-                        Effect::Look(intent.key.clone())
-                    } else {
-                        Effect::Send(intent.clone())
+                    out.push(match intent.action.as_str() {
+                        tools::WAIT => Effect::Look(intent.key.clone()),
+                        tools::STOP => Effect::Cancel(intent.key.clone()),
+                        _ if self.resumed => Effect::Look(intent.key.clone()),
+                        _ => Effect::Send(intent.clone()),
                     });
+                    let waits = matches!(
+                        intent.action.as_str(),
+                        command::START | tools::WAIT | tools::STOP
+                    );
+                    if waits && intent.call.is_some() {
+                        let wait = Duration::from_secs(intent.wait_seconds);
+                        self.deadline = Some(self.now + wait);
+                        out.push(Effect::Wait(wait));
+                    }
                 }
                 return;
             }
@@ -750,6 +869,7 @@ impl<N: Names> Mind<N> {
                         failed: true,
                         seen: None,
                         unsure: None,
+                        left: false,
                     },
                 };
                 self.write(record);

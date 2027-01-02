@@ -14,6 +14,14 @@ const WHOLE: usize = 10_000;
 const HEAD: usize = 4_000;
 const TAIL: usize = 6_000;
 const READ_BYTES: u64 = 30_000;
+const WAIT_SECONDS: u64 = 120;
+const LONGEST_WAIT: u64 = 600;
+/// A stopped command has this long to end before the model goes on.
+const STOP_SECONDS: u64 = 30;
+/// The action of the call `wait`: nothing is sent, and the command's end is waited for.
+pub(super) const WAIT: &str = "wait";
+/// The action of the call `stop`: the command is cancelled and its end is waited for.
+pub(super) const STOP: &str = "stop";
 
 const BASE: &str = "You work on a computer for the people who write to you. You act only through the tools you are given.
 Do the task, check that what you did works, and then answer. An answer without a tool call ends the task and is sent to the person, so put into it what you did and what is left.
@@ -35,7 +43,17 @@ struct Run {
     #[serde(default)]
     folder: String,
     #[serde(default)]
+    wait_seconds: Option<u64>,
+    #[serde(default)]
     device: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Handle {
+    handle: String,
+    #[serde(default)]
+    seconds: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -76,9 +94,21 @@ pub(super) fn prefix(instructions: &str, devices: &[Dev]) -> Prefix {
     if has(command::KIND) {
         tools.push(tool(
             "run",
-            "Run a shell command. Use it for everything that has no tool of its own, searching and listing files included. It waits for the command to end.",
+            "Run a shell command. Use it for everything that has no tool of its own, searching and listing files included. It waits for the command to end for a time; a command that takes longer goes on, and you get a handle for it.",
             r#""command""#,
-            r#""command":{"type":"string"},"folder":{"type":"string","description":"Where to run it."}"#,
+            r#""command":{"type":"string"},"folder":{"type":"string","description":"Where to run it."},"wait_seconds":{"type":"integer","minimum":0,"maximum":600,"description":"120 unless you say otherwise. 0 for a server or a long build: you go on at once."}"#,
+        ));
+        tools.push(tool(
+            "wait",
+            "Wait for a command that still runs.",
+            r#""handle""#,
+            r#""handle":{"type":"string"},"seconds":{"type":"integer","minimum":0,"maximum":600}"#,
+        ));
+        tools.push(tool(
+            "stop",
+            "Stop a command that still runs.",
+            r#""handle""#,
+            r#""handle":{"type":"string"}"#,
         ));
     }
     if has(files::KIND) {
@@ -130,9 +160,31 @@ pub(super) fn intent<N: Names>(
     names: &N,
 ) -> Result<Intent, String> {
     let call = &state.calls.get(at).ok_or("there is no such call")?.call;
+    if let "wait" | "stop" = call.name.as_str() {
+        let on: Handle = arguments(&call.input)?;
+        let running = state.running.get(&on.handle);
+        let running =
+            running.ok_or_else(|| format!("no command runs with the handle {}", on.handle))?;
+        let (action, seconds) = match call.name.as_str() {
+            "wait" => (WAIT, on.seconds.unwrap_or(WAIT_SECONDS).min(LONGEST_WAIT)),
+            _ => (STOP, STOP_SECONDS),
+        };
+        return Ok(Intent {
+            key: on.handle,
+            call: Some(at),
+            device: running.device.clone(),
+            action: action.to_owned(),
+            args: Vec::new(),
+            writes: None,
+            wait_seconds: seconds,
+            stopped: false,
+        });
+    }
+    let mut wait_seconds = 0;
     let (kind, wanted, action, args, writes) = match call.name.as_str() {
         "run" => {
             let run: Run = arguments(&call.input)?;
+            wait_seconds = run.wait_seconds.unwrap_or(WAIT_SECONDS).min(LONGEST_WAIT);
             let start = command::Start {
                 script: run.command,
                 folder: run.folder,
@@ -184,6 +236,7 @@ pub(super) fn intent<N: Names>(
         action: action.to_owned(),
         args: args.to_vec(),
         writes,
+        wait_seconds,
         stopped: false,
     })
 }
@@ -209,6 +262,7 @@ pub(super) fn say<N: Names>(state: &State, devices: &[Dev], names: &N) -> Option
         action: text::SAY.to_owned(),
         args: say.encode().to_vec(),
         writes: None,
+        wait_seconds: 0,
         stopped: false,
     })
 }
@@ -218,6 +272,7 @@ type Seen = Option<(String, [u8; 32])>;
 /// What the model is told of the end of an action, whether it failed, and the file it showed.
 pub(super) fn result(intent: &Intent, news: News) -> (String, bool, Seen) {
     let (outcome, message, detail) = match news {
+        News::Output { .. } => return (String::new(), false, None),
         News::NotStarted { text, .. } => {
             return (format!("the action was not started: {text}"), true, None);
         }
@@ -244,7 +299,7 @@ pub(super) fn result(intent: &Intent, news: News) -> (String, bool, Seen) {
 fn done(intent: &Intent, detail: &[u8]) -> (String, bool, Seen) {
     let unreadable = || ("the result cannot be read".to_owned(), true, None);
     match intent.action.as_str() {
-        command::START => {
+        command::START | WAIT | STOP => {
             let Ok(ran) = command::Ran::decode(detail) else {
                 return unreadable();
             };
@@ -286,6 +341,16 @@ fn done(intent: &Intent, detail: &[u8]) -> (String, bool, Seen) {
         }
         _ => ("written".to_owned(), false, intent.writes.clone()),
     }
+}
+
+/// What the model is told of a command that goes on, with its last output.
+pub(super) fn still_running(handle: &str, output: &str) -> String {
+    let mut text = format!("still running, with the handle {handle}");
+    if !output.is_empty() {
+        text.push_str("\nThe output so far:\n");
+        text.push_str(&shorten(output));
+    }
+    text
 }
 
 /// A long result keeps its start and its end.

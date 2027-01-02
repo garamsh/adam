@@ -41,6 +41,8 @@ struct World {
     said: Vec<String>,
     /// The newest snapshot, and the record it stands for all up to.
     snapshot: Option<(u64, Vec<u8>)>,
+    /// The keys of the commands that run.
+    sleeping: Vec<String>,
     /// What happened, in order.
     order: Vec<&'static str>,
 }
@@ -69,6 +71,7 @@ impl World {
             reports: Vec::new(),
             said: Vec::new(),
             order: Vec::new(),
+            sleeping: Vec::new(),
             snapshot: None,
         }
     }
@@ -161,6 +164,13 @@ impl World {
                     }
                     Effect::Send(intent) => {
                         assert!(!self.done.contains_key(&intent.key), "sent twice");
+                        // A command that sleeps does not end by itself.
+                        if intent.action == command::START
+                            && command::Start::decode(&intent.args).unwrap().script == "sleep"
+                        {
+                            self.sleeping.push(intent.key);
+                            continue;
+                        }
                         let detail = match intent.action.as_str() {
                             command::START => command::Ran {
                                 how: command::How::Exit(0),
@@ -186,6 +196,17 @@ impl World {
                             key: intent.key,
                             news,
                         });
+                    }
+                    Effect::Look(key) if self.sleeping.contains(&key) => {}
+                    Effect::Cancel(key) if self.sleeping.contains(&key) => {
+                        self.sleeping.retain(|sleeping| *sleeping != key);
+                        let news = News::Ended {
+                            outcome: Outcome::Stopped,
+                            text: "cancelled".to_owned(),
+                            detail: Vec::new(),
+                        };
+                        self.done.insert(key.clone(), news.clone());
+                        events.push_back(Event::Acted { key, news });
                     }
                     Effect::Look(key) => {
                         let news = self.done.get(&key).cloned().unwrap_or(News::NotStarted {
@@ -447,6 +468,44 @@ fn a_kill_at_any_write_of_a_long_conversation_changes_no_request() {
             for request in &world.asked {
                 assert!(whole.asked.contains(request), "write {at} {stored}");
             }
+        }
+    }
+}
+
+/// Starts a command that does not end, and stops it when it is told that it still runs.
+fn sleeps(request: &Request) -> Result<Reply, Failure> {
+    let Some(Turn::Brain(blocks)) = request.turns.last() else {
+        panic!("no turn of the brain");
+    };
+    match blocks.last() {
+        Some(Block::Result { text, .. }) if text.starts_with("still running") => {
+            let handle = text.rsplit(' ').next().unwrap();
+            answer("", &[("stop", &format!(r#"{{"handle":"{handle}"}}"#))], 2)
+        }
+        Some(Block::Result { text, .. }) => answer(text, &[], 3),
+        _ => answer("", &[("run", r#"{"command":"sleep","wait_seconds":5}"#)], 1),
+    }
+}
+
+#[test]
+fn a_command_that_takes_long_is_left_running_and_can_be_stopped() {
+    let mut whole = World::new(sleeps).hears(1, "go");
+    let state = whole.run(None).unwrap();
+    assert_eq!(whole.said, ["the action ended stopped: cancelled"]);
+    assert!(state.running.is_empty() && whole.sleeping.is_empty());
+    for at in 0.. {
+        for stored in [false, true] {
+            let mut world = World::new(sleeps).hears(1, "go");
+            if world.run(Some((at, stored))).is_some() {
+                return;
+            }
+            world.run(None).unwrap();
+            assert_eq!(
+                world.said,
+                ["the action ended stopped: cancelled"],
+                "write {at} {stored}"
+            );
+            assert!(world.sleeping.is_empty(), "write {at} {stored}");
         }
     }
 }

@@ -42,7 +42,8 @@ impl Retries {
         if self.tries >= PATIENT_TRIES {
             return Some(PATIENT);
         }
-        Some(named.unwrap_or_else(|| {
+        // A named wait is not followed past the patient one.
+        Some(named.map(|wait| wait.min(PATIENT)).unwrap_or_else(|| {
             let full = LONGEST.min(FIRST * (1 << (self.tries - 1)));
             full - (full / 2).mul_f64(jitter.clamp(0.0, 1.0))
         }))
@@ -68,6 +69,13 @@ mod tests {
                 500, 1000, 2000, 4000, 8000, 16000, 32000, 60000, 60000, 300_000
             ]
         );
+    }
+
+    #[test]
+    fn a_named_wait_is_cut_to_five_minutes() {
+        let day = Duration::from_secs(86_400);
+        let wait = Retries::default().failed(FailureKind::Retry { after: Some(day) }, 0.0);
+        assert_eq!(wait, Some(PATIENT));
     }
 
     #[test]

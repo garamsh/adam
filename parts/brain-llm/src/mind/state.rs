@@ -32,7 +32,18 @@ pub struct Intent {
     pub args: Vec<u8>,
     /// The file it writes and the digest it has then.
     pub writes: Option<(String, [u8; 32])>,
+    /// How long a call waits for a command.
+    pub wait_seconds: u64,
     /// A stop came after it.
+    pub stopped: bool,
+}
+
+/// A command that goes on while no call waits for it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Running {
+    /// The device's name.
+    pub device: String,
+    /// A stop came after it was left running.
     pub stopped: bool,
 }
 
@@ -49,6 +60,13 @@ pub enum Record {
         text: String,
         /// What it cost.
         cost: u64,
+    },
+    /// The end of a command that no call waited for.
+    Ended {
+        /// Its key.
+        key: String,
+        /// What the model is told.
+        text: String,
     },
     /// An input that asks nothing of the model.
     Noted,
@@ -94,6 +112,8 @@ pub enum Record {
         seen: Option<(String, [u8; 32])>,
         /// The key of the action, when its end was uncertain.
         unsure: Option<String>,
+        /// The command goes on: the call stopped waiting for it.
+        left: bool,
     },
     /// The text that was due is said, or will never be.
     Said,
@@ -206,6 +226,8 @@ pub struct State {
     pub intent: Option<Intent>,
     /// The text that is due.
     pub say: Option<Due>,
+    /// The commands that no call waits for, by their keys.
+    pub running: BTreeMap<String, Running>,
     /// The summary that stands before the turns.
     pub summary: Option<String>,
     /// The summaries since the last answer.
@@ -278,7 +300,19 @@ impl State {
                 failed,
                 seen,
                 unsure,
+                left,
             } => {
+                if let Some(intent) = self.intent.as_ref().filter(|i| i.call == Some(call)) {
+                    if left {
+                        let running = Running {
+                            device: intent.device.clone(),
+                            stopped: intent.stopped,
+                        };
+                        self.running.insert(intent.key.clone(), running);
+                    } else {
+                        self.running.remove(&intent.key);
+                    }
+                }
                 self.files.extend(seen);
                 let wrote = self.intent.as_ref().and_then(|i| i.writes.as_ref());
                 if !failed && let Some((path, _)) = wrote {
@@ -301,6 +335,10 @@ impl State {
                 self.count(number, made);
             }
             Record::Noted => {}
+            Record::Ended { key, text } => {
+                self.running.remove(&key);
+                self.note(&format!("The command with the handle {key} ended: {text}"));
+            }
             Record::TooLong => self.too_long = true,
             Record::Summary { keep, text, cost } => {
                 self.cost = self.cost.saturating_add(cost);
@@ -342,6 +380,9 @@ impl State {
                 if let Some(intent) = &mut self.intent {
                     intent.stopped = true;
                 }
+                self.running
+                    .values_mut()
+                    .for_each(|command| command.stopped = true);
                 self.unsure.values_mut().for_each(|stopped| *stopped = true);
                 self.stuck_cause = cause.filter(|_| stuck.is_some());
                 self.stuck = stuck;
