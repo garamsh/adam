@@ -203,10 +203,16 @@ func TestOneBot_AToolServersConnectionThatWasKilledComesBack(t *testing.T) {
 	assert.Equal(t, "done", b.said(1))
 
 	b.kill("adam-tools")
-	b.registered("web/web")
-	b.adam("say", name, countCall)
 
-	assert.Equal(t, "done", b.said(2))
+	// A call that comes while the connection is away is refused, and the status keeps the unit over such a
+	// time. So it is asked until the server was called.
+	answers := 1
+	b.wait("the tool is called again", func() bool {
+		b.adam("say", name, countCall)
+		answers++
+		assert.Equal(t, "done", b.said(answers))
+		return b.calls.Load() > 1
+	})
 	assert.EqualValues(t, 2, b.calls.Load())
 }
 
