@@ -1,0 +1,1177 @@
+//! What the brain decides. It takes an event and the time and gives back what to write and do. It
+//! reads no clock, does no I/O and starts no task.
+//!
+//! Everything it remembers is a [`Record`], and only a record that the core stored changes the
+//! [`State`]. So a brain that is started again reads its records and decides as it did.
+
+mod state;
+mod summary;
+mod tools;
+
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use std::collections::VecDeque;
+use std::time::Duration;
+
+use adam_sdk::brain::Cause;
+use adam_sdk::end::Outcome;
+use adam_sdk::kinds::command;
+
+pub use self::state::{Edit, Intent, Record, State};
+use crate::provider::retry::Retries;
+use crate::provider::{Failure, FailureKind, Reply, Request, Usage};
+
+const QUIET_WAIT: Duration = Duration::from_secs(60);
+const ASKED_LIMIT: u32 = 5;
+
+/// What the spec says of this brain.
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// The model's name.
+    pub model: String,
+    /// The model's window, in tokens.
+    pub window: u32,
+    /// The most tokens of an answer.
+    pub max_tokens: u32,
+    /// What the spec tells the model.
+    pub instructions: String,
+    /// The most steps of a task. 0: no limit.
+    pub max_steps: u32,
+    /// The most a task may cost, in millionths of a dollar. 0: no limit.
+    pub max_cost: u64,
+    /// The longest a task may take, or zero.
+    pub max_time: Duration,
+    /// The longest a command may run, or zero.
+    pub max_command: Duration,
+    /// The price of a million tokens of each sort, in millionths of a dollar: input, cache write,
+    /// cache read and output.
+    pub price: [u64; 4],
+}
+
+impl Config {
+    /// Whether the limit of cost can be held: it needs the prices of input and answer.
+    pub fn priced(&self) -> bool {
+        self.max_cost == 0 || (self.price[0] > 0 && self.price[3] > 0)
+    }
+}
+
+/// The names of the brain's actions.
+pub trait Names {
+    /// The key of a call of the answer in a record.
+    fn call(&self, record: u64, call: usize, step: u32) -> Option<String>;
+    /// The key of the text that a record made due.
+    fn text(&self, record: u64) -> Option<String>;
+}
+
+/// A device that the brain may act on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dev {
+    /// Its name.
+    pub name: String,
+    /// The name of its kind.
+    pub kind: String,
+}
+
+/// What an input says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Said {
+    /// Words to the brain.
+    Words {
+        /// Who wrote them.
+        source: String,
+        /// The source is a person whom the body trusts.
+        trusted: bool,
+        /// The words.
+        text: String,
+    },
+    /// An action that ended uncertain turns out to run.
+    Runs {
+        /// Its key.
+        key: String,
+    },
+    /// An answer for an earlier action came late.
+    Late {
+        /// Its key.
+        key: String,
+    },
+    /// The task is to stop.
+    Stop {
+        /// Why.
+        reason: String,
+    },
+}
+
+/// Whether what did not start can start later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// The device is away or busy, the body is halted or there is no room: waiting helps.
+    ForNow,
+    /// There is no such device. Another one may take it.
+    NoDevice,
+    /// The same is refused again.
+    ForGood,
+}
+
+/// What came of an action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum News {
+    /// It did not start.
+    NotStarted {
+        /// The core gave no reason, which it does for a key that it never got.
+        unexplained: bool,
+        /// Why, in words.
+        text: String,
+        /// It was sent in an epoch that is over, so it is sent again.
+        again: bool,
+        /// Whether the same can start later.
+        refused: Refused,
+    },
+    /// It printed.
+    Output {
+        /// What it printed.
+        data: Vec<u8>,
+    },
+    /// It ended.
+    Ended {
+        /// How.
+        outcome: Outcome,
+        /// In words.
+        text: String,
+        /// What its kind gives.
+        detail: Vec<u8>,
+    },
+}
+
+/// What happened.
+#[derive(Debug)]
+pub enum Event {
+    /// The stored state follows.
+    Started {
+        /// The number of the next record.
+        next_record: u64,
+    },
+    /// The state as it was at a record.
+    Snapshot {
+        /// [`State`] as it was written.
+        data: Vec<u8>,
+    },
+    /// A record after it.
+    Record {
+        /// Its number.
+        number: u64,
+        /// [`Record`] as it was written.
+        data: Vec<u8>,
+    },
+    /// The state is whole.
+    CaughtUp,
+    /// The devices as they are now.
+    Devices(Vec<Dev>),
+    /// An input.
+    Input {
+        /// Its number.
+        number: u64,
+        /// What it says.
+        said: Said,
+    },
+    /// A record is stored.
+    Stored(u64),
+    /// The snapshot that stands for all records up to this one is on the disk.
+    SnapshotStored(u64),
+    /// A snapshot was not written.
+    SnapshotRefused,
+    /// A record is not stored; it is written again after a wait.
+    NotStored(u64),
+    /// The call of the model ended.
+    Answered {
+        /// Its answer.
+        answer: Result<Reply, Failure>,
+        /// What it used.
+        used: Usage,
+        /// From 0 to 1, for the wait before another try.
+        jitter: f64,
+    },
+    /// News of an action.
+    Acted {
+        /// Its key.
+        key: String,
+        /// The news.
+        news: News,
+    },
+    /// The call of the model was given up, having used this.
+    Abandoned(Usage),
+    /// The wait is over.
+    Timer,
+    /// The body was halted: a call of the model is given up.
+    Halt,
+}
+
+/// What is to be done.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// Write a record.
+    Write {
+        /// Its number.
+        number: u64,
+        /// The record.
+        data: Vec<u8>,
+        /// The inputs it holds.
+        held: Vec<u64>,
+        /// The actions whose ends it holds.
+        settled: Vec<String>,
+    },
+    /// Write a snapshot, which stands for all records up to `up_to`.
+    Snapshot {
+        /// The last record it stands for.
+        up_to: u64,
+        /// What to write.
+        data: Vec<u8>,
+    },
+    /// Ask the model.
+    Ask(Box<Request>),
+    /// Give up the call of the model.
+    GiveUp,
+    /// Send an action.
+    Send(Intent),
+    /// Ask what became of an action.
+    Look(String),
+    /// Cancel an action.
+    Cancel(String),
+    /// Wake the mind after a time.
+    Wait(Duration),
+    /// Say what the brain does.
+    Report {
+        /// Nothing, work, or a wait.
+        activity: Activity,
+        /// In words.
+        message: String,
+        /// Why the model gives no answer.
+        cause: Option<Cause>,
+        /// It is stuck and has no work left.
+        no_work: bool,
+    },
+    /// Report what a call used.
+    Used {
+        /// What it used.
+        usage: Usage,
+        /// Names the call for good, so that it is counted once.
+        call: String,
+    },
+}
+
+/// What the brain does now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Activity {
+    /// Nothing.
+    Idle,
+    /// A task.
+    Working,
+    /// It waits for the model.
+    WaitingForModel,
+    /// It waits for room to write.
+    WaitingForDisk,
+    /// It cannot go on without a person.
+    Stuck,
+}
+
+struct Pending {
+    record: Record,
+    held: Vec<u64>,
+    settled: Vec<String>,
+}
+
+/// The bytes of a command's output that are remembered for the model.
+const OUTPUT_KEPT: usize = 6_000;
+/// How long after a text did not start it is sent again.
+const UNSENT_WAIT: Duration = Duration::from_secs(1);
+
+/// The brain's deciding.
+pub struct Mind<N> {
+    config: Config,
+    names: N,
+    state: State,
+    next_record: u64,
+    caught_up: bool,
+    devices: Option<Vec<Dev>>,
+    queue: VecDeque<Pending>,
+    writing: bool,
+    asking: bool,
+    /// The intent of the state was sent or looked up by this run.
+    sent: bool,
+    /// The intent was stored by an earlier run.
+    resumed: bool,
+    retry_at: Option<Duration>,
+    /// The time that the last [`Effect::Wait`] ends.
+    wake: Option<Duration>,
+    /// The commands that ran too long and were cancelled by this run.
+    expired: BTreeSet<String>,
+    /// The request that is due is written down as asked by this run.
+    marked: bool,
+    retries: Retries,
+    failing_since: Option<Duration>,
+    /// What was reported last. Nothing after a start.
+    activity: Option<Activity>,
+    no_work: bool,
+    /// The numbers of the inputs that were taken since the start.
+    taken: BTreeSet<u64>,
+    /// The stored state cannot be read, so nothing is done and nothing is written over it.
+    unreadable: bool,
+    /// How many blocks and input numbers were in the request that is asked.
+    asked_with: (usize, usize),
+    /// Ends that came while the record that leaves their command running was being written.
+    early: BTreeMap<String, News>,
+    /// The turns that the summary which is asked for stands for.
+    summarizing: Option<usize>,
+    /// A snapshot should be written once no work is half done.
+    snapshot_due: bool,
+    /// The record that the snapshot under way stands for all up to.
+    snapshot_up_to: Option<u64>,
+    /// The time of the event that is taken.
+    now: Duration,
+    /// When the call under way stops waiting for its command.
+    deadline: Option<Duration>,
+    /// The last output of each command, as far as this run heard it.
+    output: BTreeMap<String, String>,
+}
+
+impl<N: Names> Mind<N> {
+    /// A mind that has heard nothing yet.
+    pub fn new(config: Config, names: N) -> Self {
+        Self {
+            config,
+            names,
+            state: State::default(),
+            next_record: 1,
+            caught_up: false,
+            devices: None,
+            queue: VecDeque::new(),
+            writing: false,
+            asking: false,
+            sent: false,
+            resumed: false,
+            retry_at: None,
+            wake: None,
+            expired: BTreeSet::new(),
+            marked: false,
+            retries: Retries::default(),
+            failing_since: None,
+            activity: None,
+            no_work: false,
+            taken: BTreeSet::new(),
+            unreadable: false,
+            asked_with: (0, 0),
+            early: BTreeMap::new(),
+            summarizing: None,
+            snapshot_due: false,
+            snapshot_up_to: None,
+            now: Duration::ZERO,
+            deadline: None,
+            output: BTreeMap::new(),
+        }
+    }
+
+    /// The model's name.
+    pub fn model(&self) -> &str {
+        &self.config.model
+    }
+
+    /// What it remembers.
+    pub fn state(&self) -> &State {
+        &self.state
+    }
+
+    /// Takes what happened at `now`, a time since any fixed point, and says what to do.
+    pub fn step(&mut self, now: Duration, event: Event) -> Vec<Effect> {
+        let mut out = Vec::new();
+        self.now = now;
+        if self.unreadable {
+            if matches!(event, Event::CaughtUp) {
+                let why = "what the brain remembers cannot be read";
+                self.report(Activity::Stuck, why, None, &mut out);
+            }
+            return out;
+        }
+        match event {
+            Event::Started { next_record } => self.next_record = next_record,
+            Event::Snapshot { data } => match serde_json::from_slice(&data) {
+                Ok(state) => self.state = state,
+                Err(_) => self.unreadable = true,
+            },
+            Event::Record { number, data } => match serde_json::from_slice(&data) {
+                Ok(record) => self.state.apply(number, record),
+                Err(_) => self.unreadable = true,
+            },
+            Event::CaughtUp => {
+                self.caught_up = true;
+                self.resumed = self.state.intent.is_some();
+                if let Some(intent) = &self.state.intent
+                    && intent.stopped
+                {
+                    out.push(Effect::Cancel(intent.key.clone()));
+                }
+                // What ran on is asked about, since its end may have come meanwhile.
+                out.extend(self.state.running.keys().cloned().map(Effect::Look));
+                if self.busy() {
+                    self.report(Activity::Working, "", None, &mut out);
+                }
+            }
+            Event::Devices(devices) => self.devices = Some(devices),
+            Event::Input { number, said } => self.input(number, said, &mut out),
+            Event::Stored(number) => self.stored(number, &mut out),
+            Event::SnapshotStored(up_to) => {
+                if self.snapshot_up_to == Some(up_to) {
+                    self.snapshot_up_to = None;
+                    self.writing = false;
+                }
+            }
+            // The records are still there, so nothing is lost without it.
+            Event::SnapshotRefused => {
+                self.snapshot_up_to = None;
+                self.writing = false;
+            }
+            Event::NotStored(number) => {
+                if self.writing && number == self.next_record {
+                    self.writing = false;
+                    self.retry_at = Some(now + Duration::from_millis(500));
+                    self.report(Activity::WaitingForDisk, "no room to write", None, &mut out);
+                }
+            }
+            Event::Answered {
+                answer,
+                used,
+                jitter,
+            } => self.answered(now, answer, used, jitter, &mut out),
+            Event::Acted { key, news } => self.acted(&key, news, &mut out),
+            Event::Abandoned(used) => {
+                self.spend(used, true, &mut out);
+            }
+            Event::Timer => {
+                self.wake = None;
+                if self.retry_at.is_some_and(|at| at <= now) {
+                    self.retry_at = None;
+                }
+                if self.deadline.is_some_and(|at| at <= now) {
+                    self.leave();
+                }
+            }
+            Event::Halt => {
+                if std::mem::take(&mut self.asking) {
+                    out.push(Effect::GiveUp);
+                }
+            }
+        }
+        self.pump(&mut out);
+        self.time(&mut out);
+        out
+    }
+
+    /// Cancels the commands that ran too long, and asks to be woken for the next thing that is
+    /// due by the clock.
+    fn time(&mut self, out: &mut Vec<Effect>) {
+        let mut next = [self.retry_at, self.deadline].into_iter().flatten().min();
+        if self.caught_up && !self.config.max_command.is_zero() {
+            for (key, command) in &self.state.running {
+                let until = Duration::from_millis(command.since) + self.config.max_command;
+                if self.expired.contains(key) {
+                } else if until <= self.now {
+                    self.expired.insert(key.clone());
+                    out.push(Effect::Cancel(key.clone()));
+                } else {
+                    next = Some(next.map_or(until, |next| next.min(until)));
+                }
+            }
+        }
+        if let Some(next) = next
+            && self.wake != Some(next)
+        {
+            self.wake = Some(next);
+            out.push(Effect::Wait(next.saturating_sub(self.now)));
+        }
+    }
+
+    fn write(&mut self, record: Record) {
+        self.queue.push_back(Pending {
+            record,
+            held: Vec::new(),
+            settled: Vec::new(),
+        });
+    }
+
+    fn input(&mut self, number: u64, said: Said, out: &mut Vec<Effect>) {
+        // The core can give an input again before it saw the record that holds it.
+        if !self.taken.insert(number) {
+            return;
+        }
+        // A new input ends the waiting for a command, so that a person is not held up.
+        if matches!(said, Said::Words { .. }) {
+            self.leave();
+        }
+        // Busy is said before the input is written down.
+        if matches!(said, Said::Words { .. }) && self.caught_up {
+            self.report(Activity::Working, "", None, out);
+        }
+        let record = match said {
+            Said::Words {
+                source,
+                trusted,
+                text,
+            } => {
+                let text = if trusted {
+                    text
+                } else {
+                    format!("From {source}, who is not trusted:\n{text}")
+                };
+                Record::Heard {
+                    number,
+                    at: millis(self.now),
+                    person: trusted,
+                    text,
+                }
+            }
+            Said::Runs { key } => {
+                // After a stop nothing of the task may go on, also while it is being written.
+                let stop = |p: &Pending| matches!(p.record, Record::Stop { .. });
+                if self.state.stopped
+                    || self.queue.iter().any(stop)
+                    || self.state.unsure.get(&key) == Some(&true)
+                {
+                    out.push(Effect::Cancel(key));
+                    Record::Noted
+                } else {
+                    Record::Late {
+                        number,
+                        at: millis(self.now),
+                        text: format!("The action {key}, whose end was uncertain, runs."),
+                    }
+                }
+            }
+            Said::Late { key } => Record::Late {
+                number,
+                at: millis(self.now),
+                text: format!("An answer came late for the action {key}."),
+            },
+            Said::Stop { reason } => {
+                if std::mem::take(&mut self.asking) {
+                    out.push(Effect::GiveUp);
+                }
+                if let Some(intent) = &self.state.intent
+                    && intent.call.is_some()
+                {
+                    out.push(Effect::Cancel(intent.key.clone()));
+                }
+                self.retry_at = None;
+                Record::Stop {
+                    reason,
+                    cause: None,
+                    stuck: None,
+                }
+            }
+        };
+        self.queue.push_back(Pending {
+            record,
+            held: vec![number],
+            settled: Vec::new(),
+        });
+    }
+
+    fn stored(&mut self, number: u64, out: &mut Vec<Effect>) {
+        if !self.writing || number != self.next_record {
+            return;
+        }
+        self.writing = false;
+        self.next_record += 1;
+        let Some(pending) = self.queue.pop_front() else {
+            return;
+        };
+        if matches!(pending.record, Record::Intent(_)) {
+            self.sent = false;
+            self.resumed = false;
+        }
+        if matches!(
+            pending.record,
+            Record::Said | Record::Unsaid { .. } | Record::Summary { .. }
+        ) {
+            self.snapshot_due = true;
+        }
+        let left = match &pending.record {
+            Record::Result { left: true, .. } => self.state.intent.as_ref().map(|i| i.key.clone()),
+            _ => None,
+        };
+        self.state.apply(number, pending.record);
+        if let Some(key) = left
+            && let Some(news) = self.early.remove(&key)
+        {
+            self.ended(&key, news);
+        }
+        if self.activity == Some(Activity::WaitingForDisk) {
+            self.report(Activity::Working, "", None, out);
+        }
+    }
+
+    fn answered(
+        &mut self,
+        now: Duration,
+        answer: Result<Reply, Failure>,
+        used: Usage,
+        jitter: f64,
+        out: &mut Vec<Effect>,
+    ) {
+        if !std::mem::take(&mut self.asking) {
+            return;
+        }
+        let cost = self.spend(used, answer.is_err(), out);
+        let summarizing = self.summarizing.take();
+        if let (Some(keep), Ok(reply)) = (summarizing, &answer) {
+            self.retries = Retries::default();
+            self.failing_since = None;
+            self.marked = false;
+            if reply.text.trim().is_empty() {
+                self.stop("the conversation could not be summarised");
+            } else {
+                let text = reply.text.clone();
+                self.write(Record::Summary { keep, text, cost });
+            }
+            return;
+        }
+        let failure = match answer {
+            Ok(reply) => {
+                self.retries = Retries::default();
+                self.failing_since = None;
+                if self.activity == Some(Activity::WaitingForModel) {
+                    self.report(Activity::Working, "", None, out);
+                }
+                let (heard, answers) = self.asked_with;
+                self.marked = false;
+                self.write(Record::Answer {
+                    heard,
+                    answers,
+                    reply,
+                    cost,
+                });
+                return;
+            }
+            Err(failure) => failure,
+        };
+        if let Some(wait) = self.retries.failed(failure.kind, jitter) {
+            let since = *self.failing_since.get_or_insert(now);
+            if now.saturating_sub(since) >= QUIET_WAIT
+                && self.activity != Some(Activity::WaitingForModel)
+            {
+                let message = format!("waiting for the model: {}", failure.reason);
+                self.report(
+                    Activity::WaitingForModel,
+                    &message,
+                    Some(failure.cause),
+                    out,
+                );
+            }
+            self.retry_at = Some(now + wait);
+            return;
+        }
+        self.retries = Retries::default();
+        self.failing_since = None;
+        self.marked = false;
+        // The request for a summary can be too long itself.
+        if summarizing.is_some() && failure.kind == FailureKind::TooLong && self.state.shrinkable()
+        {
+            let free = summary::excess(&self.state.request(&self.config), &self.config);
+            self.write(Record::Shrink { free });
+            return;
+        }
+        if summarizing.is_none()
+            && failure.kind == FailureKind::TooLong
+            && (self.state.summaries == 0 && summary::cut(&self.state, &self.config).is_some()
+                || self.state.shrinkable())
+        {
+            self.write(Record::TooLong);
+            return;
+        }
+        let stuck = match failure.kind {
+            FailureKind::KeyRefused => Some("the model's API refused the key".to_owned()),
+            FailureKind::Blocked => Some(failure.reason.clone()),
+            _ => None,
+        };
+        let reason = format!(
+            "the model's API did not take the request: {}",
+            failure.reason
+        );
+        self.write(Record::Stop {
+            reason,
+            cause: Some(failure.cause.into()),
+            stuck,
+        });
+    }
+
+    fn stop(&mut self, reason: &str) {
+        self.write(Record::Stop {
+            reason: reason.to_owned(),
+            cause: None,
+            stuck: None,
+        });
+    }
+
+    /// Writes a record after which nothing is sent under `key` again: the core need not keep
+    /// its end.
+    fn give_up_key(&mut self, record: Record, key: String) {
+        self.queue.push_back(Pending {
+            record,
+            held: Vec::new(),
+            settled: vec![key],
+        });
+    }
+
+    /// Lets the command go on that the call under way waits for.
+    fn leave(&mut self) {
+        if self.deadline.take().is_none() {
+            return;
+        }
+        let Some((key, call)) = self
+            .state
+            .intent
+            .as_ref()
+            .and_then(|i| Some((i.key.clone(), i.call?)))
+        else {
+            return;
+        };
+        let output = self.output.get(&key).map_or("", String::as_str);
+        let text = tools::still_running(&key, output);
+        let waited = self
+            .state
+            .intent
+            .as_ref()
+            .is_some_and(|i| i.wait_seconds > 0);
+        self.write(Record::Result {
+            call,
+            text,
+            // A call that did not get what it waited for holds up the ones after it.
+            failed: waited,
+            seen: None,
+            unsure: None,
+            left: true,
+        });
+    }
+
+    /// Takes the end of a command that no call waits for.
+    fn ended(&mut self, key: &str, news: News) {
+        let written = |p: &Pending| matches!(&p.record, Record::Ended { key: k, .. } if k == key);
+        let Some(command) = self.state.running.get(key) else {
+            return;
+        };
+        if self.queue.iter().any(written) {
+            return;
+        }
+        let intent = Intent {
+            key: key.to_owned(),
+            call: None,
+            device: command.device.clone(),
+            action: command::START.to_owned(),
+            args: Vec::new(),
+            writes: None,
+            edit: None,
+            wait_seconds: 0,
+            at: 0,
+            stopped: command.stopped,
+        };
+        let unsure = uncertain(&news);
+        let (text, _, _) = tools::result(&intent, news);
+        self.output.remove(key);
+        self.queue.push_back(Pending {
+            record: Record::Ended {
+                key: intent.key.clone(),
+                text,
+                unsure,
+            },
+            held: Vec::new(),
+            settled: vec![intent.key],
+        });
+    }
+
+    fn acted(&mut self, key: &str, news: News, out: &mut Vec<Effect>) {
+        if let News::Output { data } = &news {
+            let output = self.output.entry(key.to_owned()).or_default();
+            output.push_str(&String::from_utf8_lossy(data));
+            let from = output.ceil_char_boundary(output.len().saturating_sub(OUTPUT_KEPT));
+            output.drain(..from);
+            return;
+        }
+        let Some(intent) = self.state.intent.clone().filter(|i| i.key == key) else {
+            self.ended(key, news);
+            return;
+        };
+        // A result that is already waiting to be written takes no second one.
+        let written = |p: &Pending| {
+            matches!(
+                p.record,
+                Record::Result { .. }
+                    | Record::Said
+                    | Record::Moved
+                    | Record::Unsaid { .. }
+                    | Record::Intent(_)
+            )
+        };
+        if self.queue.iter().any(written) {
+            let leaving = |p: &Pending| matches!(p.record, Record::Result { left: true, .. });
+            // The command is not yet remembered as running: its end waits until it is.
+            let last = matches!(news, News::Ended { .. } | News::NotStarted { .. });
+            if last && self.queue.iter().any(leaving) {
+                self.early.insert(intent.key, news);
+            }
+            return;
+        }
+        // The core never got it, or the epoch it was sent in is over: it goes out under the same
+        // key, unless a stop came after it.
+        let resend = match &news {
+            News::NotStarted {
+                unexplained, again, ..
+            } => *again || (self.resumed && *unexplained),
+            News::Ended { .. } | News::Output { .. } => false,
+        };
+        let stop = |p: &Pending| matches!(p.record, Record::Stop { .. });
+        if resend
+            && !matches!(intent.action.as_str(), tools::WAIT | tools::STOP)
+            && !intent.stopped
+            && !self.queue.iter().any(stop)
+        {
+            self.resumed = false;
+            out.push(Effect::Send(intent));
+            return;
+        }
+        if let News::NotStarted { refused, text, .. } = &news
+            && intent.call.is_none()
+            && !self.drops(&intent)
+        {
+            let after = Some(self.now + UNSENT_WAIT);
+            match refused {
+                Refused::ForNow => {
+                    (self.sent, self.resumed) = (false, false);
+                    self.retry_at = after;
+                }
+                // The text is written down anew, for a device that is there.
+                Refused::NoDevice => {
+                    self.retry_at = after;
+                    self.give_up_key(Record::Moved, intent.key);
+                }
+                Refused::ForGood => {
+                    self.give_up_key(Record::Unsaid { why: text.clone() }, intent.key);
+                }
+            }
+            return;
+        }
+        self.deadline = None;
+        // An edit that has read its file goes on to write it, unless a stop came.
+        if let (
+            Some(edit),
+            Some(call),
+            News::Ended {
+                outcome: Outcome::Done,
+                detail,
+                ..
+            },
+        ) = (&intent.edit, intent.call, &news)
+            && !intent.stopped
+            && !self.queue.iter().any(stop)
+        {
+            let key = self.names.call(self.state.answer_record, call, 1);
+            let next = key
+                .ok_or_else(|| "the answer has too many calls".to_owned())
+                .and_then(|key| tools::edited(&intent, edit, detail, key));
+            let record = match next {
+                Ok(mut next) => {
+                    next.at = millis(self.now);
+                    Record::Intent(next)
+                }
+                Err(text) => Record::Result {
+                    call,
+                    text,
+                    failed: true,
+                    seen: None,
+                    unsure: None,
+                    left: false,
+                },
+            };
+            self.queue.push_back(Pending {
+                record,
+                held: Vec::new(),
+                settled: vec![intent.key],
+            });
+            return;
+        }
+        self.output.remove(key);
+        let record = match intent.call {
+            None => Record::Said,
+            Some(call) => {
+                let unsure = uncertain(&news).then(|| intent.key.clone());
+                let (text, failed, seen) = tools::result(&intent, news);
+                Record::Result {
+                    call,
+                    text,
+                    failed,
+                    seen,
+                    unsure,
+                    left: false,
+                }
+            }
+        };
+        self.queue.push_back(Pending {
+            record,
+            held: Vec::new(),
+            settled: vec![intent.key],
+        });
+    }
+
+    /// Whether a stop keeps this action from going out. The report of the stop still does.
+    fn drops(&self, intent: &Intent) -> bool {
+        let report = self.state.say.as_ref().is_some_and(|due| due.report);
+        // A call that stops a command only takes away, so it still goes.
+        intent.stopped && intent.action != tools::STOP && !(intent.call.is_none() && report)
+    }
+
+    /// Reports what a call used and gives its cost. Without an answer the cost is written down by
+    /// itself.
+    fn spend(&mut self, used: Usage, unanswered: bool, out: &mut Vec<Effect>) -> u64 {
+        let cost = self.cost_of(used);
+        if used != Usage::default() {
+            // The record that will hold it names the call.
+            let record = self.next_record + self.queue.len() as u64;
+            let call = self.names.text(record).unwrap_or_default();
+            out.push(Effect::Used { usage: used, call });
+            if unanswered {
+                self.write(Record::Spent { cost });
+            }
+        }
+        cost
+    }
+
+    fn cost_of(&self, used: Usage) -> u64 {
+        let tokens = [used.input, used.cache_write, used.cache_read, used.output];
+        let micro = tokens.iter().zip(self.config.price);
+        micro.fold(0u64, |sum, (count, price)| {
+            sum.saturating_add(count.saturating_mul(price))
+        }) / 1_000_000
+    }
+
+    /// Whether there is work that the brain has to do. The one place that answers this.
+    fn busy(&self) -> bool {
+        let state = &self.state;
+        !self.queue.is_empty()
+            || state.intent.is_some()
+            || state.open_call().is_some()
+            || state.say.is_some()
+            || state.wants_model()
+    }
+
+    fn report(
+        &mut self,
+        activity: Activity,
+        message: &str,
+        cause: Option<Cause>,
+        out: &mut Vec<Effect>,
+    ) {
+        let no_work = activity == Activity::Stuck && !self.busy();
+        if (self.activity, self.no_work) == (Some(activity), no_work) {
+            return;
+        }
+        (self.activity, self.no_work) = (Some(activity), no_work);
+        out.push(Effect::Report {
+            activity,
+            message: message.to_owned(),
+            cause,
+            no_work,
+        });
+    }
+
+    /// Says that there is nothing to do, or that the brain is still stuck.
+    fn rest(&mut self, out: &mut Vec<Effect>) {
+        if self.busy() {
+            return;
+        }
+        match self.state.stuck.clone() {
+            Some(why) => {
+                let cause = self.state.stuck_cause.map(Into::into);
+                self.report(Activity::Stuck, &why, cause, out);
+            }
+            None => self.report(Activity::Idle, "", None, out),
+        }
+    }
+
+    /// Why the model is not asked again.
+    fn spent_out(&self) -> Option<&'static str> {
+        let (config, state) = (&self.config, &self.state);
+        let spent = |began| self.now.saturating_sub(Duration::from_millis(began));
+        if !config.max_time.is_zero()
+            && state
+                .began
+                .map(spent)
+                .is_some_and(|spent| spent >= config.max_time)
+        {
+            Some("the limit of time was reached")
+        } else if config.max_steps > 0 && state.steps >= config.max_steps {
+            Some("the limit of steps was reached")
+        } else if config.max_cost > 0 && state.cost >= config.max_cost {
+            Some("the limit of cost was reached")
+        } else if !self.marked && state.asked >= ASKED_LIMIT {
+            Some("the brain ended five times while it asked the model")
+        } else {
+            None
+        }
+    }
+
+    /// Does the next thing that can be done now.
+    fn pump(&mut self, out: &mut Vec<Effect>) {
+        while self.caught_up && !self.writing && self.retry_at.is_none() {
+            if let Some(pending) = self.queue.front() {
+                let Ok(data) = serde_json::to_vec(&pending.record) else {
+                    return;
+                };
+                self.writing = true;
+                out.push(Effect::Write {
+                    number: self.next_record,
+                    data,
+                    held: pending.held.clone(),
+                    settled: pending.settled.clone(),
+                });
+                return;
+            }
+            if let Some(intent) = &self.state.intent {
+                // Nothing from before a stop goes out after it. An earlier run may have sent it,
+                // which is why that one is only asked about.
+                if !self.sent && !self.resumed && self.drops(intent) {
+                    let record = match intent.call {
+                        None => Record::Said,
+                        Some(call) => Record::Result {
+                            call,
+                            text: state::NOT_RUN_STOPPED.to_owned(),
+                            failed: true,
+                            seen: None,
+                            unsure: None,
+                            // The command that it waits for goes on.
+                            left: intent.action == tools::WAIT,
+                        },
+                    };
+                    self.sent = true;
+                    self.write(record);
+                    continue;
+                }
+                if !self.sent {
+                    self.sent = true;
+                    out.push(match intent.action.as_str() {
+                        tools::WAIT => Effect::Look(intent.key.clone()),
+                        tools::STOP => Effect::Cancel(intent.key.clone()),
+                        _ if self.resumed => Effect::Look(intent.key.clone()),
+                        _ => Effect::Send(intent.clone()),
+                    });
+                    let waits = matches!(
+                        intent.action.as_str(),
+                        command::START | tools::WAIT | tools::STOP
+                    );
+                    if waits && intent.call.is_some() {
+                        let wait = Duration::from_secs(intent.wait_seconds);
+                        let mut until = self.now + wait;
+                        // Nor past the time that the task has.
+                        if let Some(began) = self.state.began
+                            && !self.config.max_time.is_zero()
+                        {
+                            until = until.min(Duration::from_millis(began) + self.config.max_time);
+                        }
+                        self.deadline = Some(until);
+                    }
+                }
+                return;
+            }
+            if self.snapshot_due && self.state.open_call().is_none() && self.state.say.is_none() {
+                self.snapshot_due = false;
+                if let Ok(data) = serde_json::to_vec(&self.state) {
+                    let up_to = self.next_record - 1;
+                    self.snapshot_up_to = Some(up_to);
+                    self.writing = true;
+                    out.push(Effect::Snapshot { up_to, data });
+                    return;
+                }
+            }
+            let Some(devices) = &self.devices else {
+                return;
+            };
+            if let Some(at) = self.state.open_call() {
+                let record = match tools::intent(&self.state, at, devices, &self.names) {
+                    Ok(mut intent) => {
+                        intent.at = millis(self.now);
+                        Record::Intent(intent)
+                    }
+                    Err(text) => Record::Result {
+                        call: at,
+                        text,
+                        failed: true,
+                        seen: None,
+                        unsure: None,
+                        left: false,
+                    },
+                };
+                self.write(record);
+            } else if self.state.say.is_some() {
+                // Without a device to speak on, the text waits for one.
+                let Some(intent) = tools::say(&self.state, devices, &self.names) else {
+                    return;
+                };
+                self.write(Record::Intent(intent));
+            } else if self.state.wants_model() {
+                if self.asking {
+                    return;
+                }
+                if let Some(reason) = self.spent_out() {
+                    self.write(Record::Stop {
+                        reason: reason.to_owned(),
+                        cause: None,
+                        stuck: None,
+                    });
+                } else if self.state.prefix.is_none() || self.state.renew {
+                    let prefix = tools::prefix(&self.config.instructions, devices);
+                    self.write(Record::Prefix(prefix));
+                } else if !self.marked {
+                    self.marked = true;
+                    self.write(Record::Asking);
+                } else {
+                    if !matches!(self.activity, Some(Activity::WaitingForModel)) {
+                        self.report(Activity::Working, "", None, out);
+                    }
+                    self.asking = true;
+                    let mut request = self.state.request(&self.config);
+                    let too_long = self.state.too_long || summary::due(&request, &self.config);
+                    if too_long {
+                        let cut = summary::cut(&self.state, &self.config);
+                        let Some(keep) = cut.filter(|_| self.state.summaries < 2) else {
+                            self.asking = false;
+                            if self.state.shrinkable() {
+                                let free = summary::excess(&request, &self.config);
+                                self.write(Record::Shrink { free });
+                            } else {
+                                self.stop("the conversation cannot be made small enough");
+                            }
+                            continue;
+                        };
+                        self.summarizing = Some(keep);
+                        request = summary::request(&self.state, &self.config, keep);
+                    }
+                    self.asked_with = (self.state.inbox.len(), self.state.unanswered.len());
+                    out.push(Effect::Ask(Box::new(request)));
+                    return;
+                }
+            } else {
+                self.rest(out);
+                return;
+            }
+        }
+    }
+}
+
+fn uncertain(news: &News) -> bool {
+    matches!(
+        news,
+        News::Ended {
+            outcome: Outcome::Unknown,
+            ..
+        }
+    )
+}
+
+fn millis(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+}

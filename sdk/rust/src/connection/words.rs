@@ -650,10 +650,12 @@ impl Reporter {
         }
         {
             let mut book = self.book();
-            if book.away {
+            // With no session, or before it has taken the unit again, the piece is lost.
+            if !book.said_of(id) {
                 book.cut(id);
+                return Ok(());
             }
-            if book.flow.room == 0 || !book.said_of(id) {
+            if book.flow.room == 0 {
                 return Ok(());
             }
             // Half of the room at most, so that the core says what it applied before this side
@@ -1120,8 +1122,9 @@ impl Connection {
                 devices.push(wire::Device {
                     number: offer.number,
                     name: offer.name.clone(),
-                    kind: Some(kind.version()),
+                    // Empty: nothing is said of this one device.
                     description: String::new(),
+                    kind: Some(kind.version()),
                     values: Some(offer.values.to_vec()),
                     limits: Some(wire::Limits {
                         watchdog_ms: u32::try_from(offer.limits.watchdog_ms).unwrap_or(u32::MAX),

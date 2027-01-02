@@ -1,0 +1,272 @@
+{
+  "testKey": "TI+3uLh4tFeJoNzh/qBwCFM+4RL5vsdsFBHHJ8H3pjg=",
+  "cases": [
+    {
+      "label": "sluice secret value v1",
+      "fields": {
+        "caller": "0123456789abcdef",
+        "name": "secret-0",
+        "hosts": [
+          "example.com:443"
+        ]
+      },
+      "value": "a value",
+      "info": "c2x1aWNlIHNlY3JldCB2YWx1ZSB2MQB7ImJvZHkiOmZhbHNlLCJjYWxsZXIiOiIwMTIzNDU2Nzg5YWJjZGVmIiwiaG9zdHMiOlsiZXhhbXBsZS5jb206NDQzIl0sIm5hbWUiOiJzZWNyZXQtMCIsInByb3ZpZGVyIjoiZml4ZWQiLCJxdWVyeSI6ZmFsc2V9",
+      "sealed": "JL5JPBVC9BqFgdN/dUcOzoud9qjEqvCYsXJetjgxizUbrmlvp3XJkYSs2QHQB/QIg6I3X+liAg=="
+    },
+    {
+      "label": "sluice secret value v1",
+      "fields": {
+        "caller": "0123456789abcdef",
+        "name": "secret-0",
+        "hosts": [
+          "example.com:443"
+        ],
+        "provider": "fixed"
+      },
+      "value": "a value",
+      "info": "c2x1aWNlIHNlY3JldCB2YWx1ZSB2MQB7ImJvZHkiOmZhbHNlLCJjYWxsZXIiOiIwMTIzNDU2Nzg5YWJjZGVmIiwiaG9zdHMiOlsiZXhhbXBsZS5jb206NDQzIl0sIm5hbWUiOiJzZWNyZXQtMCIsInByb3ZpZGVyIjoiZml4ZWQiLCJxdWVyeSI6ZmFsc2V9",
+      "sealed": "zKDKdST9x7eod1h6woVH1iNotNzgPkFGRLztB30D3nlMUfvI5P/tYz0kmYj9qO2a3YXIF9+kqw=="
+    },
+    {
+      "label": "sluice secret value v1",
+      "fields": {
+        "caller": "0123456789abcdef",
+        "name": "secret-0",
+        "hosts": [
+          "z.test:80",
+          "*.a.test:443",
+          "a.test:80",
+          "B.test:80"
+        ]
+      },
+      "value": "a value",
+      "info": "c2x1aWNlIHNlY3JldCB2YWx1ZSB2MQB7ImJvZHkiOmZhbHNlLCJjYWxsZXIiOiIwMTIzNDU2Nzg5YWJjZGVmIiwiaG9zdHMiOlsiKi5hLnRlc3Q6NDQzIiwiQi50ZXN0OjgwIiwiYS50ZXN0OjgwIiwiei50ZXN0OjgwIl0sIm5hbWUiOiJzZWNyZXQtMCIsInByb3ZpZGVyIjoiZml4ZWQiLCJxdWVyeSI6ZmFsc2V9",
+      "sealed": "ZV1gebbFGS5pgoSX/hL9HzOfpyLtBoM2diHYX/BnkluzDD4W4fYDGbGznMfkzfV2QbK2ecZydA=="
+    },
+    {
+      "label": "sluice secret value v1",
+      "fields": {
+        "caller": "0123456789abcdef",
+        "name": "secret-0",
+        "hosts": [
+          "example.com:443"
+        ],
+        "pathPrefix": "/v1/x"
+      },
+      "value": "a value",
+      "info": "c2x1aWNlIHNlY3JldCB2YWx1ZSB2MQB7ImJvZHkiOmZhbHNlLCJjYWxsZXIiOiIwMTIzNDU2Nzg5YWJjZGVmIiwiaG9zdHMiOlsiZXhhbXBsZS5jb206NDQzIl0sIm5hbWUiOiJzZWNyZXQtMCIsInBhdGhQcmVmaXgiOiIvdjEveCIsInByb3ZpZGVyIjoiZml4ZWQiLCJxdWVyeSI6ZmFsc2V9",
+      "sealed": "HNIW19U3/MtTUIQq/j2swgAUxqtKPDjyKP2HsrAn7xbOuwZhJgvrLLWZdKBn8O/2gbwYP6h8mQ=="
+    },
+    {
+      "label": "sluice secret value v1",
+      "fields": {
+        "caller": "0123456789abcdef",
+        "name": "secret-0",
+        "hosts": [
+          "example.com:443"
+        ],
+        "body": true,
+        "query": true
+      },
+      "value": "a value",
+      "info": "c2x1aWNlIHNlY3JldCB2YWx1ZSB2MQB7ImJvZHkiOnRydWUsImNhbGxlciI6IjAxMjM0NTY3ODlhYmNkZWYiLCJob3N0cyI6WyJleGFtcGxlLmNvbTo0NDMiXSwibmFtZSI6InNlY3JldC0wIiwicHJvdmlkZXIiOiJmaXhlZCIsInF1ZXJ5Ijp0cnVlfQ==",
+      "sealed": "SCWO87A0Dtze3L/Q/QbzhojnkW4uBoCNxb4q5zwRETHssBxYbmFFwxYmcFekTMlhRXKCE1hQmQ=="
+    },
+    {
+      "label": "sluice secret value v1",
+      "fields": {
+        "caller": "\"\\\b\f\n\r\t\u0000\u001f",
+        "name": "\u003c\u003e\u0026\u2028\u2029é한😀/",
+        "hosts": [
+          "example.com:443"
+        ]
+      },
+      "value": "a value",
+      "info": "c2x1aWNlIHNlY3JldCB2YWx1ZSB2MQB7ImJvZHkiOmZhbHNlLCJjYWxsZXIiOiJcIlxcXGJcZlxuXHJcdFx1MDAwMFx1MDAxZn8iLCJob3N0cyI6WyJleGFtcGxlLmNvbTo0NDMiXSwibmFtZSI6Ijw+JuKAqOKAqcOp7ZWc8J+YgC8iLCJwcm92aWRlciI6ImZpeGVkIiwicXVlcnkiOmZhbHNlfQ==",
+      "sealed": "YYv12jWPBL97YXnwu3qdbOtChFJSYM/WSr6OyacNEWG0A3WDUM2a1TPLXasoCZ+rhATFH5VvuA=="
+    },
+    {
+      "label": "sluice secret value v1",
+      "fields": {
+        "caller": "0123456789abcdef",
+        "name": "secret-0",
+        "hosts": [
+          "example.com:443"
+        ],
+        "provider": "githubApp",
+        "githubApp": {
+          "appId": 1,
+          "installationId": 9007199254740991
+        }
+      },
+      "value": "a value",
+      "info": "c2x1aWNlIHNlY3JldCB2YWx1ZSB2MQB7ImJvZHkiOmZhbHNlLCJjYWxsZXIiOiIwMTIzNDU2Nzg5YWJjZGVmIiwiZ2l0aHViQXBwIjp7ImFwcElkIjoxLCJpbnN0YWxsYXRpb25JZCI6OTAwNzE5OTI1NDc0MDk5MX0sImhvc3RzIjpbImV4YW1wbGUuY29tOjQ0MyJdLCJuYW1lIjoic2VjcmV0LTAiLCJwcm92aWRlciI6ImdpdGh1YkFwcCIsInF1ZXJ5IjpmYWxzZX0=",
+      "sealed": "u74+DwPwacozQ5ge5Eq2hfjDFs5yRAaQ+21U/1i5MBq9yMI0sKZTl3cMPJD5nweBTDJGO+3+PA=="
+    },
+    {
+      "label": "sluice secret value v1",
+      "fields": {
+        "caller": "0123456789abcdef",
+        "name": "secret-0",
+        "hosts": [
+          "example.com:443"
+        ],
+        "provider": "githubApp",
+        "githubApp": {
+          "appId": 2,
+          "installationId": 3,
+          "api": "https://github.example/api"
+        }
+      },
+      "value": "a value",
+      "info": "c2x1aWNlIHNlY3JldCB2YWx1ZSB2MQB7ImJvZHkiOmZhbHNlLCJjYWxsZXIiOiIwMTIzNDU2Nzg5YWJjZGVmIiwiZ2l0aHViQXBwIjp7ImFwaSI6Imh0dHBzOi8vZ2l0aHViLmV4YW1wbGUvYXBpIiwiYXBwSWQiOjIsImluc3RhbGxhdGlvbklkIjozfSwiaG9zdHMiOlsiZXhhbXBsZS5jb206NDQzIl0sIm5hbWUiOiJzZWNyZXQtMCIsInByb3ZpZGVyIjoiZ2l0aHViQXBwIiwicXVlcnkiOmZhbHNlfQ==",
+      "sealed": "pe73uQJQHfhC3JiZTsgW6u6g7MeSJNf08bcBfSD+b0uPZ4ZxjatCy0SdGpyJg86hN1OtbJjFxw=="
+    },
+    {
+      "label": "sluice secret value v1",
+      "fields": {
+        "caller": "0123456789abcdef",
+        "name": "secret-0",
+        "hosts": [
+          "example.com:443"
+        ],
+        "provider": "githubApp"
+      },
+      "value": "a value",
+      "info": "c2x1aWNlIHNlY3JldCB2YWx1ZSB2MQB7ImJvZHkiOmZhbHNlLCJjYWxsZXIiOiIwMTIzNDU2Nzg5YWJjZGVmIiwiaG9zdHMiOlsiZXhhbXBsZS5jb206NDQzIl0sIm5hbWUiOiJzZWNyZXQtMCIsInByb3ZpZGVyIjoiZ2l0aHViQXBwIiwicXVlcnkiOmZhbHNlfQ==",
+      "sealed": "CofIHwVDyGkYUAek/PYbLrWONDG4djW/2H5QkL1Ngg9Vu4qX3CLkY0eYdiQDplguqDVQ9YbJqw=="
+    },
+    {
+      "label": "sluice secret value v1",
+      "fields": {
+        "caller": "0123456789abcdef",
+        "name": "secret-0",
+        "hosts": [
+          "example.com:443"
+        ],
+        "provider": "oauthRefresh",
+        "oauthRefresh": {
+          "tokenUrl": "https://example.com/token",
+          "clientId": "client",
+          "clientAuth": "none"
+        }
+      },
+      "value": "a value",
+      "info": "c2x1aWNlIHNlY3JldCB2YWx1ZSB2MQB7ImJvZHkiOmZhbHNlLCJjYWxsZXIiOiIwMTIzNDU2Nzg5YWJjZGVmIiwiaG9zdHMiOlsiZXhhbXBsZS5jb206NDQzIl0sIm5hbWUiOiJzZWNyZXQtMCIsIm9hdXRoUmVmcmVzaCI6eyJjbGllbnRBdXRoIjoibm9uZSIsImNsaWVudElkIjoiY2xpZW50IiwidG9rZW5VcmwiOiJodHRwczovL2V4YW1wbGUuY29tL3Rva2VuIn0sInByb3ZpZGVyIjoib2F1dGhSZWZyZXNoIiwicXVlcnkiOmZhbHNlfQ==",
+      "sealed": "OIw+0Nd4WKrR6vaRapc/qUoPDZ/Zl0mJjYqjQbWsLEPO0ofkyYZy2h6H34bDLxORLTXJpVx2LQ=="
+    },
+    {
+      "label": "sluice secret value v1",
+      "fields": {
+        "caller": "0123456789abcdef",
+        "name": "secret-0",
+        "hosts": [
+          "example.com:443"
+        ],
+        "provider": "oauthRefresh",
+        "oauthRefresh": {
+          "tokenUrl": "https://example.com/token",
+          "clientId": "client",
+          "clientAuth": "none",
+          "scope": "read write"
+        }
+      },
+      "value": "a value",
+      "info": "c2x1aWNlIHNlY3JldCB2YWx1ZSB2MQB7ImJvZHkiOmZhbHNlLCJjYWxsZXIiOiIwMTIzNDU2Nzg5YWJjZGVmIiwiaG9zdHMiOlsiZXhhbXBsZS5jb206NDQzIl0sIm5hbWUiOiJzZWNyZXQtMCIsIm9hdXRoUmVmcmVzaCI6eyJjbGllbnRBdXRoIjoibm9uZSIsImNsaWVudElkIjoiY2xpZW50Iiwic2NvcGUiOiJyZWFkIHdyaXRlIiwidG9rZW5VcmwiOiJodHRwczovL2V4YW1wbGUuY29tL3Rva2VuIn0sInByb3ZpZGVyIjoib2F1dGhSZWZyZXNoIiwicXVlcnkiOmZhbHNlfQ==",
+      "sealed": "4NIWM/ngccIXP1T6EjMQO+eAyA4437m9BbMeeCPO/kg5ohnJ3l1SW9tDiPjCfzBjl8Azp2g4SA=="
+    },
+    {
+      "label": "sluice secret value v1",
+      "fields": {
+        "caller": "0123456789abcdef",
+        "name": "secret-0",
+        "hosts": [
+          "example.com:443"
+        ],
+        "provider": "llm",
+        "llm": {
+          "provider": "anthropic",
+          "allowedModels": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "value": "a value",
+      "info": "c2x1aWNlIHNlY3JldCB2YWx1ZSB2MQB7ImJvZHkiOmZhbHNlLCJjYWxsZXIiOiIwMTIzNDU2Nzg5YWJjZGVmIiwiaG9zdHMiOlsiZXhhbXBsZS5jb206NDQzIl0sImxsbSI6eyJhbGxvd2VkTW9kZWxzIjpbImEiLCJiIl0sImxpbWl0cyI6eyJyZXF1ZXN0c1Blck1pbnV0ZSI6MCwidG9rZW5zUGVyRGF5IjowfSwicHJvdmlkZXIiOiJhbnRocm9waWMifSwibmFtZSI6InNlY3JldC0wIiwicHJvdmlkZXIiOiJsbG0iLCJxdWVyeSI6ZmFsc2V9",
+      "sealed": "/PxOzPt+NuRBQ4rJh7Mq0xd7cxDg0xCIqRignefaRTHOnvw+p0QJjVbWK0rtVLIXeJ3jNWWGEA=="
+    },
+    {
+      "label": "sluice secret value v1",
+      "fields": {
+        "caller": "0123456789abcdef",
+        "name": "secret-0",
+        "hosts": [
+          "example.com:443"
+        ],
+        "provider": "llm",
+        "llm": {
+          "provider": "openai",
+          "basePath": "/v1",
+          "keyHeader": "authorization",
+          "remoteTools": "deny",
+          "allowedModels": [
+            "m"
+          ]
+        }
+      },
+      "value": "a value",
+      "info": "c2x1aWNlIHNlY3JldCB2YWx1ZSB2MQB7ImJvZHkiOmZhbHNlLCJjYWxsZXIiOiIwMTIzNDU2Nzg5YWJjZGVmIiwiaG9zdHMiOlsiZXhhbXBsZS5jb206NDQzIl0sImxsbSI6eyJhbGxvd2VkTW9kZWxzIjpbIm0iXSwiYmFzZVBhdGgiOiIvdjEiLCJrZXlIZWFkZXIiOiJhdXRob3JpemF0aW9uIiwibGltaXRzIjp7InJlcXVlc3RzUGVyTWludXRlIjowLCJ0b2tlbnNQZXJEYXkiOjB9LCJwcm92aWRlciI6Im9wZW5haSIsInJlbW90ZVRvb2xzIjoiZGVueSJ9LCJuYW1lIjoic2VjcmV0LTAiLCJwcm92aWRlciI6ImxsbSIsInF1ZXJ5IjpmYWxzZX0=",
+      "sealed": "lihYBSSTakw/NQell7Szd/WHtjVIJzPH9m59CPMdSTLg6mCrEWGkyZiv9io3XRMhYpLu0TBKKQ=="
+    },
+    {
+      "label": "sluice secret value v1",
+      "fields": {
+        "caller": "0123456789abcdef",
+        "name": "secret-0",
+        "hosts": [
+          "example.com:443"
+        ],
+        "githubApp": {
+          "appId": 1,
+          "installationId": 9007199254740991
+        },
+        "oauthRefresh": {
+          "tokenUrl": "https://example.com/token",
+          "clientId": "client",
+          "clientAuth": "none"
+        },
+        "llm": {
+          "provider": "anthropic",
+          "allowedModels": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "value": "a value",
+      "info": "c2x1aWNlIHNlY3JldCB2YWx1ZSB2MQB7ImJvZHkiOmZhbHNlLCJjYWxsZXIiOiIwMTIzNDU2Nzg5YWJjZGVmIiwiaG9zdHMiOlsiZXhhbXBsZS5jb206NDQzIl0sIm5hbWUiOiJzZWNyZXQtMCIsInByb3ZpZGVyIjoiZml4ZWQiLCJxdWVyeSI6ZmFsc2V9",
+      "sealed": "2nr+U2zWvzyNS2rRUs9oIOYG75ntOsiv2qVg9s+gjAHyv/IITboMH1MNSk3WnftSUumRbNE6rw=="
+    },
+    {
+      "label": "sluice oauth client secret v1",
+      "fields": {
+        "caller": "0123456789abcdef",
+        "name": "secret-0",
+        "hosts": [
+          "example.com:443"
+        ],
+        "provider": "oauthRefresh",
+        "oauthRefresh": {
+          "tokenUrl": "https://example.com/token",
+          "clientId": "client",
+          "clientAuth": "none"
+        }
+      },
+      "value": "a value",
+      "info": "c2x1aWNlIG9hdXRoIGNsaWVudCBzZWNyZXQgdjEAeyJib2R5IjpmYWxzZSwiY2FsbGVyIjoiMDEyMzQ1Njc4OWFiY2RlZiIsImhvc3RzIjpbImV4YW1wbGUuY29tOjQ0MyJdLCJuYW1lIjoic2VjcmV0LTAiLCJvYXV0aFJlZnJlc2giOnsiY2xpZW50QXV0aCI6Im5vbmUiLCJjbGllbnRJZCI6ImNsaWVudCIsInRva2VuVXJsIjoiaHR0cHM6Ly9leGFtcGxlLmNvbS90b2tlbiJ9LCJwcm92aWRlciI6Im9hdXRoUmVmcmVzaCIsInF1ZXJ5IjpmYWxzZX0=",
+      "sealed": "qTqv3BRnOb9I7PSh+WCzdnym9eBphvY64Q3MHM/kbC8ZdrTHfLwq0VK+u53gr/zQ3JEACQmCpg=="
+    }
+  ]
+}
