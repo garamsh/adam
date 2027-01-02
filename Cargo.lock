@@ -189,6 +189,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-host"
+version = "0.0.0"
+dependencies = [
+ "adam-kinds",
+ "adam-link",
+ "adam-sdk",
+ "bytes",
+ "prost",
+ "tokio",
+]
+
+[[package]]
 name = "adam-kinds"
 version = "0.0.0"
 dependencies = [
