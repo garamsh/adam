@@ -35,7 +35,7 @@ fn main() -> ExitCode {
 }
 
 fn tests(arguments: &[String]) -> ExitCode {
-    let all: [(&str, fn()); 13] = [
+    let all: [(&str, fn()); 15] = [
         (
             "a_body_runs_until_it_is_stopped",
             a_body_runs_until_it_is_stopped,
@@ -84,6 +84,14 @@ fn tests(arguments: &[String]) -> ExitCode {
         (
             "neither_program_can_leave_a_core_dump",
             neither_program_can_leave_a_core_dump,
+        ),
+        (
+            "how_long_to_keep_is_said_to_the_launcher_alone",
+            how_long_to_keep_is_said_to_the_launcher_alone,
+        ),
+        (
+            "a_bubblewrap_that_is_not_that_of_the_system_is_warned_of",
+            a_bubblewrap_that_is_not_that_of_the_system_is_warned_of,
         ),
     ];
     let wanted = arguments.iter().find(|argument| !argument.starts_with('-'));
@@ -164,7 +172,14 @@ fn launcher(arguments: &[String]) -> ExitCode {
 }
 
 fn core(arguments: &[String]) -> ExitCode {
-    let folder = PathBuf::from(&arguments[0]);
+    // As the core, which ends at an argument that it does not know.
+    for pair in arguments.chunks(2) {
+        assert!(
+            ["--dir", "--parent-fd"].contains(&pair[0].as_str()),
+            "{pair:?}"
+        );
+    }
+    let folder = PathBuf::from(after(arguments, "--dir").expect("--dir"));
     let mut given = arguments.join(" ");
     if !folder.join("launcher.sock").exists() {
         given.push_str("\tno launcher");
@@ -587,10 +602,39 @@ fn the_launcher_is_told_of_the_bubblewrap_that_came_or_is_named() {
             }
             None => assert!(!launcher.contains("--bwrap"), "{launcher}"),
         }
-        // The one that came is not that of the system, which this machine has none of.
-        let warned = machine.said.text().contains("may lack a security update");
-        assert!(!warned, "{}", machine.said.text());
     }
+}
+
+fn a_bubblewrap_that_is_not_that_of_the_system_is_warned_of() {
+    for (system, warned) in [("program", false), ("newer", true)] {
+        let machine = Machine::new(SPEC);
+        fs::write(machine.path("libexec/adam/bwrap"), "program").unwrap();
+        fs::write(machine.path("no-bwrap"), system).unwrap();
+
+        machine.run_until(|| !machine.starts("launcher").is_empty());
+
+        let said = machine.said.text();
+        assert_eq!(
+            said.contains("may lack a security update"),
+            warned,
+            "{said}"
+        );
+    }
+}
+
+fn how_long_to_keep_is_said_to_the_launcher_alone() {
+    let machine = Machine::new(SPEC);
+    let mut arguments = machine.arguments();
+    arguments.extend(["--keep-for", "60"].map(str::to_owned));
+
+    // The core that is played ends at an argument that the core does not know.
+    machine.run_with(&arguments, || {
+        machine.said.text().contains("runs with revision")
+    });
+
+    let launcher = &machine.starts("launcher")[0];
+    assert!(launcher.contains("--keep-for 60"), "{launcher}");
+    assert!(!machine.starts("core")[0].contains("--keep-for"));
 }
 
 fn a_bubblewrap_that_is_named_and_not_there_is_said_at_once() {
@@ -612,7 +656,7 @@ fn a_bubblewrap_that_is_named_and_not_there_is_said_at_once() {
 fn a_program_named_without_a_folder_is_the_one_here() {
     let machine = Machine::new(SPEC);
     let mut arguments = machine.arguments();
-    let named = ["--core", "adam-core-linux", "--launcher", "adam-launcher"];
+    let named = ["--core", "adam-core", "--launcher", "adam-launcher"];
     arguments.extend(named.map(str::to_owned));
     let before = std::env::current_dir().unwrap();
     // The tests of this program run one after another.
