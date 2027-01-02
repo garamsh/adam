@@ -78,6 +78,8 @@ The rest are additions. A side sends one only when the other named it.
 - The core tells it, in this order: `Hello`, its state (`Recall`), the devices, what it has not taken in (`Input`), and `Ready`.
 - **Nothing said is lost or comes twice.** An input counts once it is on the disk, also while the part is not there. It is told until a `Keep` names it, and the record and that the input is done are one write. What comes again under the same key is one input.
 - The writes of a state go to the disk one after the other. When one is refused, so are all behind it, and the part gives them again.
+- **A state has a limit**, in bytes and in records after its snapshot. A record for which there is no room is refused, and the part writes a snapshot before it gives that record again. All that answers a `Hello` fits at once on the way, so a part that remembers takes words of 8 KiB at least.
+- **No action is started twice.** The numbers that a part has used count beyond its session and beyond a start of the core. To a used one the core answers as to an `Ask`, unless the action never started.
 - **The body is idle** when no action is open, nothing waits for the disk, and every part that remembers is there, has taken in everything and has said in `Doing` that it has no task.
 
 ### Waiting

@@ -16,7 +16,7 @@ use crate::{ActionId, Core, Lane, LinkId, Out, Record, Then, Ticket};
 /// Most bytes of one thing that is said to a part.
 const MOST_SAID: usize = 1 << 20;
 /// Longest name of who said something, in bytes.
-const MOST_SOURCE: usize = 32;
+const MOST_SOURCE: usize = 256;
 /// Longest key of something that is said, in bytes.
 const MOST_KEY: usize = 128;
 /// Most things that a part has not taken in yet. A halt goes beyond it.

@@ -718,7 +718,7 @@ message Input {
   uint64 number = 1;
   // When it came. It is kept, so it is not on the body's clock. 0 when the machine does not know the time.
   int64 at_unix_ns = 2;
-  // Who it came from. At most 32 bytes.
+  // Who it came from. At most 256 bytes.
   string source = 3;
   // Whether it may be followed as an instruction. The spec says it.
   bool trusted = 4;

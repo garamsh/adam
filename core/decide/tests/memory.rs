@@ -153,6 +153,27 @@ fn what_is_said_is_heard_once_it_is_on_the_disk_and_a_repeat_is_the_same() {
 }
 
 #[test]
+fn a_name_as_long_as_the_body_contract_allows_goes_on_whole() {
+    let mut bench = begin();
+    let name = "가".repeat(85) + "a";
+    assert_eq!(name.len(), 256);
+    bench
+        .core
+        .said("mind", "", &name, true, b"x".to_vec())
+        .unwrap();
+    bench.gather();
+    let heard = bench.heard(MIND);
+    let [(_, W::Input(input))] = &heard[..] else {
+        panic!("{heard:?}")
+    };
+    assert_eq!(input.source, name);
+    let longer = bench
+        .core
+        .said("mind", "", &(name + "a"), true, b"x".to_vec());
+    assert_eq!(longer, Err(NotTaken::TooLarge));
+}
+
+#[test]
 fn what_the_disk_refuses_was_not_said() {
     let mut bench = begin();
     bench.writes = false;
