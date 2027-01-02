@@ -13,6 +13,7 @@ use adam_link::{
 };
 
 use crate::links::Breach;
+use crate::shape::check_description;
 use crate::{Core, Joined, Kind, Lane, LinkId, Record, Then};
 
 /// Most units of a part, with those that are away and those that wait for an answer ([`crate::Out::MayRegister`]).
@@ -26,7 +27,13 @@ const MOST_LATEST: usize = 4;
 /// Longest name of a unit or a device, in bytes, without the part's.
 const MOST_NAME: usize = 32;
 /// Most bytes of the values of a device.
-const MOST_VALUES: usize = 4 << 10;
+const MOST_VALUES: usize = 16 << 10;
+/// Most bytes of the values of all devices of a part.
+const MOST_VALUES_OF_A_PART: usize = 1 << 20;
+/// Most bytes of the devices of one batch, and of all batches of a part that wait for an answer.
+pub const MOST_SAID: usize = 2 << 20;
+/// Longest description of a device, in bytes.
+const MOST_DESCRIPTION: usize = 120;
 /// Most action types of a device that it says cannot be taken back.
 const MOST_LASTING: usize = 32;
 /// Most words of a part for what it uses.
@@ -83,6 +90,8 @@ pub struct Device {
     /// The body brought the kind, and not the part.
     pub trusted: bool,
     values: Vec<u8>,
+    /// In the words of who made the part. It counts for nothing here.
+    description: String,
     pub limits: Limits,
     generation: u32,
     pub state: DeviceState,
@@ -105,6 +114,11 @@ impl Device {
     pub fn is_guarded(&self) -> bool {
         self.limits.dead_within_ms > 0 && self.limits.guard() != Guard::Unspecified
     }
+}
+
+/// How many bytes the words about these devices have.
+pub fn said(devices: &[Says]) -> usize {
+    devices.iter().map(adam_link::Message::encoded_len).sum()
 }
 
 type Refusal = (RegisterWhy, String);
@@ -158,6 +172,7 @@ impl Core {
                     rules,
                     trusted,
                     values: Vec::new(),
+                    description: String::new(),
                     limits: Limits::default(),
                     generation: 0,
                     state: DeviceState::Away,
@@ -276,6 +291,9 @@ impl Core {
         if batch.devices.len() > MOST_DEVICES {
             return Err("a batch has more devices than the core holds".into());
         }
+        if said(&batch.devices) > MOST_SAID {
+            return Err("a batch says more of its devices than the core holds".into());
+        }
         if next.more {
             session.batch = Some(batch);
             return Ok(());
@@ -342,6 +360,21 @@ impl Core {
             );
         }
         let checked = self.check_devices(link, &name, known.is_none(), devices)?;
+        let is_new = |device: &Device| {
+            let named = |new: &Device| new.name == device.name;
+            device.unit == name && checked.iter().any(named)
+        };
+        let others = self.devices.values().filter(|device| {
+            let of = self.units.get(&device.unit);
+            of.is_some_and(|of| of.part == part) && !is_new(device)
+        });
+        let values = others.chain(&checked).map(|device| device.values.len());
+        if values.sum::<usize>() > MOST_VALUES_OF_A_PART {
+            return refuse(
+                RegisterWhy::Values,
+                "the values of all devices of the part are too large",
+            );
+        }
         let mut gone = self.make_room(&part, &name, &checked)?;
 
         let first = known.is_none();
@@ -593,6 +626,13 @@ impl Core {
                 format!("the values of {name}: {problem}"),
             );
         }
+        let description = match (say.description.as_str(), before) {
+            ("", Some(before)) => before.description.clone(),
+            (description, _) => description.to_string(),
+        };
+        if let Err(problem) = check_description(&description, MOST_DESCRIPTION) {
+            return refuse(RegisterWhy::Values, format!("{name} {problem}"));
+        }
         let limits = match (&say.limits, before) {
             (Some(limits), _) => limits.clone(),
             (None, Some(before)) => before.limits.clone(),
@@ -629,6 +669,7 @@ impl Core {
             rules: Some(rules),
             trusted,
             values,
+            description,
             limits,
             generation: say
                 .generation
@@ -742,6 +783,7 @@ impl Core {
             }
             .into(),
             epoch: device.epoch.max(stopped),
+            description: device.description.clone(),
         };
         // A part knows a unit by each of its own words behind which the spec puts it.
         let mut by_word = BTreeMap::<Option<usize>, Vec<Says>>::new();
@@ -778,6 +820,9 @@ impl Core {
                 crate::word(W::Register(alone)).encoded_len() <= max_word
             };
             let devices = devices.into_iter().filter_map(|mut device| {
+                if !fits(&device) {
+                    device.description = String::new();
+                }
                 if !fits(&device) {
                     // It cannot use what it cannot be told.
                     device.values = None;

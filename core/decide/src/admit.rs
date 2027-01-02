@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use adam_link::{Device, Reach, RegisterWhy, Unit};
 
-use crate::devices::MOST_UNITS;
+use crate::devices::{MOST_SAID, MOST_UNITS, said};
 use crate::links::Breach;
 use crate::waits::ADMITTED_US;
 use crate::{Core, LinkId, Out};
@@ -82,6 +82,10 @@ impl Core {
             self.take_or_refuse(link, unit, devices);
             return Ok(());
         }
+        let waiting = self.asking.iter().filter(|one| one.link == link);
+        let waiting = waiting.flat_map(|one| &one.batches);
+        let all: usize = waiting.map(|(_, devices)| said(devices)).sum();
+        let is_too_much = all + said(&devices) > MOST_SAID;
         let mut waiting = self.asking.iter_mut();
         if let Some(asking) = waiting.find(|one| one.link == link && one.unit == name) {
             let count: usize = asking
@@ -89,7 +93,10 @@ impl Core {
                 .iter()
                 .map(|(_, devices)| devices.len())
                 .sum();
-            if asking.batches.len() == MOST_BATCHES || count + devices.len() > MOST_DEVICES {
+            if asking.batches.len() == MOST_BATCHES
+                || count + devices.len() > MOST_DEVICES
+                || is_too_much
+            {
                 return Err("a unit says more than waits for its registration".into());
             }
             let first = asking.batches.first().map(|(first, _)| first.reach());
@@ -102,7 +109,7 @@ impl Core {
         let here = self.units.values();
         let here = here.filter(|unit| unit.at.is_some_and(|at| at.link == link));
         let waiting = self.asking.iter().filter(|one| one.link == link);
-        if here.count() + waiting.count() >= MOST_UNITS {
+        if here.count() + waiting.count() >= MOST_UNITS || is_too_much {
             let text = "more units than the core holds, with those that wait for an answer";
             self.refuse_batch(link, unit.number, RegisterWhy::TooMany, text);
             return Ok(());

@@ -1663,7 +1663,8 @@ type Device struct {
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// What kind of device it is.
 	Kind *Kind `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
-	// The kind's values message, serialized. At most 4 KiB. Set and empty: every value is its zero.
+	// The kind's values message, serialized. At most 16 KiB, and those of all devices of a part together at most
+	// 1 MiB. Set and empty: every value is its zero.
 	Values []byte `protobuf:"bytes,4,opt,name=values,proto3,oneof" json:"values,omitempty"`
 	// What it can be asked.
 	Limits *Limits `protobuf:"bytes,5,opt,name=limits,proto3" json:"limits,omitempty"`
@@ -1676,7 +1677,13 @@ type Device struct {
 	// fit either.
 	State DeviceState `protobuf:"varint,7,opt,name=state,proto3,enum=adam.link.v1alpha1.DeviceState" json:"state,omitempty"`
 	// Core: an Act for it with a lower one is not started.
-	Epoch         uint32 `protobuf:"varint,8,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	Epoch uint32 `protobuf:"varint,8,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	// What this one device is, in plain words of who made or set up the part, such as `camera on the left hand`.
+	// At most 120 bytes without a control character, or the registration is refused (REGISTER_WHY_VALUES). Empty:
+	// nothing is said, or it is as it was. Nobody draws a right, a guard or an approval from it, and a brain gets it
+	// as a text that is not to be trusted. The core hands it on, and leaves it out for a part whose
+	// Hello.max_word has no room for it.
+	Description   string `protobuf:"bytes,9,opt,name=description,proto3" json:"description,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1765,6 +1772,13 @@ func (x *Device) GetEpoch() uint32 {
 		return x.Epoch
 	}
 	return 0
+}
+
+func (x *Device) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
 }
 
 // The exact version of a kind.
@@ -4439,7 +4453,7 @@ const file_adam_link_v1alpha1_link_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x10\n" +
 	"\x03own\x18\x03 \x01(\fR\x03own\x12\x12\n" +
 	"\x04mark\x18\x04 \x01(\x06R\x04mark\x12/\n" +
-	"\x05reach\x18\x05 \x01(\x0e2\x19.adam.link.v1alpha1.ReachR\x05reach\"\xab\x02\n" +
+	"\x05reach\x18\x05 \x01(\x0e2\x19.adam.link.v1alpha1.ReachR\x05reach\"\xcd\x02\n" +
 	"\x06Device\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\rR\x06number\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12,\n" +
@@ -4450,7 +4464,8 @@ const file_adam_link_v1alpha1_link_proto_rawDesc = "" +
 	"generation\x18\x06 \x01(\rR\n" +
 	"generation\x125\n" +
 	"\x05state\x18\a \x01(\x0e2\x1f.adam.link.v1alpha1.DeviceStateR\x05state\x12\x14\n" +
-	"\x05epoch\x18\b \x01(\rR\x05epochB\t\n" +
+	"\x05epoch\x18\b \x01(\rR\x05epoch\x12 \n" +
+	"\vdescription\x18\t \x01(\tR\vdescriptionB\t\n" +
 	"\a_values\"H\n" +
 	"\x04Kind\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +

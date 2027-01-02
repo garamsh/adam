@@ -148,11 +148,30 @@ The contract asks a way for bytes in order, for knowing who is at the other end,
 - What is not known is ignored, and an enum value that is not known counts as zero, the careful one. Two things are never ignored: a field in the arguments or pieces of an action, which is then not started or ended, and the form of a `Stop`, which is then a halt.
 - **A field that delays or forbids the start of an action is added as an addition**, and the core sends such an action only to who named it, since an older receiver would pass over the field and start.
 
+### Shapes
+
+Whatever a device is, what goes back and forth has one of these shapes. Who makes a new kind picks from them, and the core looks at the shape and never at the kind.
+
+| Shape | For | In the contract |
+|---|---|---|
+| do once and get the result | a command, a click, a question to a tool | `Act`, then `Report`; the key makes sure that it is not done twice |
+| the last state | where a pointer is, whether a door is open | an event of a stream that is a state: who comes later gets the last one |
+| something that must not be missed | a button was pressed, a limit was touched | an event of a stream of which every one counts |
+| a flow, every piece | speech, a file, a planned path | pieces of an action; a slow reader slows the sender |
+| a flow, only the newest | where a joint has to be now | pieces of an action; one that waits gives way to a newer one |
+| a flow with gaps | the output of a command, the sound of a microphone | pieces or events that say by their position or number that something is missing |
+| a large picture | a screen, a camera | an event of which the data is in a pool on one machine, and in several words elsewhere |
+
+**The common kinds are examples written in these shapes**, such as `command`, `files` and `monitor` in `contract/kinds`. They have no place of their own in the contract: a kind that a maker writes has the same rights, and the core knows neither.
+
 ### Kinds
 
 - A kind gives its actions and streams numbers, says how pieces are delivered, and whether an action ends with its device, needs no guard, or leaves something that its sender may come for. An action of which the kind does not say that it needs no guard needs one.
 - A part registers a kind by name and a short digest. Only when the core does not know it does the part send the package.
 - **A package that came over a link gives no right.** Until the spec names the SHA-256 of the whole package, each of its actions counts as lasting and as not safe to repeat, and is not believed to need no guard, to need no hold or to end with its device. The short digest finds a mistake and not an attack.
+- **A kind, an action, a stream, a field and a device each have a description**, for people and for an AI: at most 1,024 bytes for a kind and an action, 256 for a stream and a field, 120 for a device, and no control character. What is longer is refused.
+- **A description gives no right.** It is what the maker says. No right, guard or approval follows from it, and a brain gets it as a text that is not to be trusted. The core hands it on and reads no meaning in it. A chip leaves that of its device out.
+- The values of a device have at most 16 KiB, and those of all devices of a part together 1 MiB. A part whose `max_word` a device does not fit gets it without its description, and if that is not enough as away and without its values.
 
 ## Rationale
 

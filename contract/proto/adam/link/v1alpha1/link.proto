@@ -253,7 +253,8 @@ message Device {
   string name = 2;
   // What kind of device it is.
   Kind kind = 3;
-  // The kind's values message, serialized. At most 4 KiB. Set and empty: every value is its zero.
+  // The kind's values message, serialized. At most 16 KiB, and those of all devices of a part together at most
+  // 1 MiB. Set and empty: every value is its zero.
   optional bytes values = 4;
   // What it can be asked.
   Limits limits = 5;
@@ -267,6 +268,12 @@ message Device {
   DeviceState state = 7;
   // Core: an Act for it with a lower one is not started.
   uint32 epoch = 8;
+  // What this one device is, in plain words of who made or set up the part, such as `camera on the left hand`.
+  // At most 120 bytes without a control character, or the registration is refused (REGISTER_WHY_VALUES). Empty:
+  // nothing is said, or it is as it was. Nobody draws a right, a guard or an approval from it, and a brain gets it
+  // as a text that is not to be trusted. The core hands it on, and leaves it out for a part whose
+  // Hello.max_word has no room for it.
+  string description = 9;
 }
 
 // Whether a device can be used. An open action stays open in every state but GONE.

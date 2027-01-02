@@ -111,6 +111,8 @@ mod descriptor {
 const MOST_FIELDS: u32 = 65_536;
 /// Most messages inside each other.
 const MOST_DEPTH: u32 = 64;
+/// Longest description of a field or a stream, in bytes.
+pub const MOST_ABOUT_A_FIELD: usize = 256;
 const REPEATED: u32 = 3;
 /// Largest whole number up to which a float holds each one.
 const EXACT_IN_A_FLOAT: u64 = 1 << 53;
@@ -330,7 +332,11 @@ impl Shapes {
         let rule = match (options.field.as_slice(), rules) {
             ([], _) => None,
             ([bytes], Some(rules)) => {
-                Some(rules.read::<FieldRule>(".adam.kind.v1beta2.FieldRule", bytes)?)
+                let mut rule: FieldRule = rules.read(".adam.kind.v1beta2.FieldRule", bytes)?;
+                check_description(&rule.description, MOST_ABOUT_A_FIELD)?;
+                // Words are no limit, so a message is looked at as if they were not there.
+                rule.description = String::new();
+                Some(rule).filter(|rule| *rule != FieldRule::default())
             }
             _ => return Err("has more than one rule".to_string()),
         };
@@ -518,6 +524,17 @@ fn check_rule(field: &Field, map: bool, rule: &FieldRule) -> Result<(), &'static
     }
     if rule.max_items != 0 && !field.repeated && !map {
         return Err("has a number of entries and is not repeated");
+    }
+    Ok(())
+}
+
+/// Looks at the words in which the maker of a part says what something is.
+pub fn check_description(text: &str, most: usize) -> Result<(), String> {
+    if text.len() > most {
+        return Err(format!("has a description of more than {most} bytes"));
+    }
+    if text.chars().any(char::is_control) {
+        return Err("has a description with a control character".to_string());
     }
     Ok(())
 }
