@@ -19,42 +19,47 @@ option (adam.kind.v1beta2.kind) = {
   name: "adam.garam.sh/pointer/v1alpha2"
   minor: 0
   values: "adam.pointer.v1alpha2.Values"
+  description:
+    "The mouse of a computer, or a finger used as one. Places are pixels of a picture of the monitor, so "
+    "each action with a place is decided from a picture that was seen."
 };
 
 // What a `pointer` device says of itself at registration.
 message Values {
   // The buttons it has, as evdev codes, such as 272 (BTN_LEFT). Another one in an action is refused.
-  repeated uint32 buttons = 1;
+  repeated uint32 buttons = 1 [(adam.kind.v1beta2.field) = {description: "The buttons that it has, as evdev codes: 272 is left, 273 right, 274 middle."}];
   // It looks at `unchanged`. Without it an action that sets the field is refused.
-  bool checks_unchanged = 2;
+  bool checks_unchanged = 2 [(adam.kind.v1beta2.field) = {description: "It can hold a click or a scroll back when a part of the picture has changed."}];
 }
 
 // A pixel of the picture that the action was decided from, from the top left corner. One outside it is
 // refused. In Applied and State, a pixel of the newest picture.
 message Position {
   // From the left.
-  uint32 x = 1;
+  uint32 x = 1 [(adam.kind.v1beta2.field) = {description: "Pixels from the left of the picture."}];
   // From the top.
-  uint32 y = 2;
+  uint32 y = 2 [(adam.kind.v1beta2.field) = {description: "Pixels from the top of the picture."}];
 }
 
 // A part of the picture that the action was decided from, in its pixels from the top left corner.
 message Rect {
   // Where it begins.
-  uint32 x = 1;
+  uint32 x = 1 [(adam.kind.v1beta2.field) = {description: "Pixels from the left of the picture."}];
   // The same, from the top.
-  uint32 y = 2;
+  uint32 y = 2 [(adam.kind.v1beta2.field) = {description: "Pixels from the top of the picture."}];
   // A part that reaches beyond the picture is refused.
   uint32 width = 3 [(adam.kind.v1beta2.field) = {
     has_range: true
     min: 1
     max: 16384
+    description: "Its width in pixels."
   }];
   // The same.
   uint32 height = 4 [(adam.kind.v1beta2.field) = {
     has_range: true
     min: 1
     max: 16384
+    description: "Its height in pixels."
   }];
 }
 
@@ -69,9 +74,15 @@ message Move {
     safe_to_repeat: true
     lasting: LASTING_NEVER
     needs_observation: true
+    description:
+      "Moves the pointer to a place without pressing anything. Use it to hover, or to drag between a "
+      "press and a release."
   };
   // Where.
-  Position to = 1 [(adam.kind.v1beta2.field) = {required: true}];
+  Position to = 1 [(adam.kind.v1beta2.field) = {
+    required: true
+    description: "The place to move to."
+  }];
 }
 
 // The action `press`: holds a button down where the pointer is.
@@ -83,9 +94,10 @@ message Press {
     needs_no_guard: true
     ends_with_device: true
     lasting: LASTING_UNLESS_CONTAINED
+    description: "Holds a button down where the pointer is. Use it with move and release to drag."
   };
   // Which, as an evdev code.
-  uint32 button = 1;
+  uint32 button = 1 [(adam.kind.v1beta2.field) = {description: "The button, as an evdev code: 272 is left, 273 right, 274 middle."}];
 }
 
 // The action `release`: lets a button go where the pointer is. What was dragged is dropped there.
@@ -97,9 +109,10 @@ message Release {
     needs_no_guard: true
     ends_with_device: true
     lasting: LASTING_UNLESS_CONTAINED
+    description: "Lets a button go where the pointer is. What was dragged is dropped there."
   };
   // Which, as an evdev code.
-  uint32 button = 1;
+  uint32 button = 1 [(adam.kind.v1beta2.field) = {description: "The button, as an evdev code: 272 is left, 273 right, 274 middle."}];
 }
 
 // The action `click`: moves the pointer, then presses a button and lets it go.
@@ -112,20 +125,27 @@ message Click {
     ends_with_device: true
     lasting: LASTING_UNLESS_CONTAINED
     needs_observation: true
+    description:
+      "Moves the pointer to a place and clicks there, once or several times. Use it for buttons, links "
+      "and fields."
   };
   // Where.
-  Position at = 1 [(adam.kind.v1beta2.field) = {required: true}];
+  Position at = 1 [(adam.kind.v1beta2.field) = {
+    required: true
+    description: "The place to click."
+  }];
   // Which, as an evdev code.
-  uint32 button = 2;
+  uint32 button = 2 [(adam.kind.v1beta2.field) = {description: "The button, as an evdev code: 272 is left, 273 right, 274 middle."}];
   // How many times. 0 is once.
   uint32 count = 3 [(adam.kind.v1beta2.field) = {
     has_range: true
     min: 0
     max: 3
+    description: "How many times to click: 2 is a double click. 0 is once."
   }];
   // A part of the picture that has to be as it was. When it has changed since, or the device cannot
   // tell any more, the click does not start (WHY_STALE).
-  Rect unchanged = 4;
+  Rect unchanged = 4 [(adam.kind.v1beta2.field) = {description: "A part of the picture that has to look as it did. When it has changed, the click is not done."}];
 }
 
 // The action `scroll`: moves the pointer, then turns its wheels.
@@ -138,21 +158,27 @@ message Scroll {
     ends_with_device: true
     lasting: LASTING_UNLESS_CONTAINED
     needs_observation: true
+    description:
+      "Moves the pointer to a place and turns the wheel there. Use it to see what is further up, down or "
+      "to the side."
   };
   // Where.
-  Position at = 1 [(adam.kind.v1beta2.field) = {required: true}];
+  Position at = 1 [(adam.kind.v1beta2.field) = {
+    required: true
+    description: "The place to scroll at."
+  }];
   // In 120ths of a notch, as in evdev: positive is to the right.
-  sint32 horizontal = 2;
+  sint32 horizontal = 2 [(adam.kind.v1beta2.field) = {description: "How far to the right, in 120ths of a notch of the wheel. Negative is to the left."}];
   // The same: positive is up.
-  sint32 vertical = 3;
+  sint32 vertical = 3 [(adam.kind.v1beta2.field) = {description: "How far up, in 120ths of a notch of the wheel. Negative is down."}];
   // As in Click.
-  Rect unchanged = 4;
+  Rect unchanged = 4 [(adam.kind.v1beta2.field) = {description: "A part of the picture that has to look as it did. When it has changed, the scroll is not done."}];
 }
 
 // In Ended.detail when the outcome is done or stopped.
 message Applied {
   // Where the pointer is now.
-  Position position = 1;
+  Position position = 1 [(adam.kind.v1beta2.field) = {description: "Where the pointer is now."}];
 }
 
 // The stream `state`: once it is registered and after each change.
@@ -161,11 +187,14 @@ message State {
     number: 1
     name: "state"
     delivery: DELIVERY_CLASS_STATE
+    description:
+      "Where the pointer is, which buttons are down, and whether a person has the mouse. It comes after "
+      "each change."
   };
   // Where the pointer is.
-  Position position = 1;
+  Position position = 1 [(adam.kind.v1beta2.field) = {description: "Where the pointer is."}];
   // The buttons that are down, as evdev codes.
-  repeated uint32 held = 2;
+  repeated uint32 held = 2 [(adam.kind.v1beta2.field) = {description: "The buttons that are down, as evdev codes."}];
   // A person has it.
-  bool person = 3;
+  bool person = 3 [(adam.kind.v1beta2.field) = {description: "A person uses the mouse now, so no action starts."}];
 }

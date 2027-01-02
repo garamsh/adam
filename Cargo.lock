@@ -125,6 +125,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-core-decide"
+version = "0.0.0"
+dependencies = [
+ "adam-link",
+ "prost",
+ "prost-types",
+ "protox",
+ "sha2",
+]
+
+[[package]]
+name = "adam-core-linux"
+version = "0.0.0"
+dependencies = [
+ "adam-contract",
+ "adam-core-decide",
+ "adam-link",
+ "command-fds",
+ "getrandom 0.4.4",
+ "prost",
+ "prost-reflect",
+ "prost-types",
+ "protox",
+ "rusqlite",
+ "rustix",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+]
+
+[[package]]
 name = "adam-fake-sound"
 version = "0.0.0"
 dependencies = [
@@ -224,6 +257,22 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "adam-sandbox"
+version = "0.0.0"
+dependencies = [
+ "adam-contract",
+ "adam-sdk",
+ "bytes",
+ "libc",
+ "prost-types",
+ "rustix",
  "sha2",
  "tempfile",
  "thiserror",

@@ -17,6 +17,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let set = protox::compile(FILES, [&root])?;
     let set = prost_types::FileDescriptorSet::decode(set.encode_to_vec().as_slice())?;
+    let rules = set.file.iter().filter(|file| file.name() == FILES[1]);
+    let rules = prost_types::FileDescriptorSet {
+        file: rules.cloned().collect(),
+    };
+    std::fs::write(
+        Path::new(&std::env::var("OUT_DIR")?).join("kind_rules.binpb"),
+        rules.encode_to_vec(),
+    )?;
     prost_build::Config::new()
         .include_file("link.rs")
         .compile_fds(set)?;
