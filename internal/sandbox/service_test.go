@@ -811,7 +811,7 @@ func TestService_AForgottenConversationIsErasedOnceItsFilesAreDone(t *testing.T)
 	for _, name := range []string{"/read", "/written"} {
 		big, err := os.Create(b.work + name)
 		require.NoError(t, err)
-		require.NoError(t, errors.Join(big.Truncate(6<<30), big.Close()))
+		require.NoError(t, errors.Join(big.Truncate(2<<30), big.Close()))
 	}
 	b.act("files", "read", "old-read", &filesv1beta1.Read{Path: "read", MaxBytes: 1})
 	require.Eventually(t, func() bool { return opened(b.work + "/read") }, patience, time.Millisecond, "that the read begins")
