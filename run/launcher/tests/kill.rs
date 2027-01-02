@@ -524,7 +524,11 @@ fn supervisor_dies_at(point: &str) -> Option<(wire::box_state::State, usize)> {
         }
         // Only read: to ask the launcher would settle a box that is still to start.
         let state = record.state().expect("the state");
-        if matches!(state.status, adam_box::Status::Ended { .. }) {
+        // An end is written before the point after it says that it waits there, so it tells that the
+        // point was passed by only once the supervisor is gone.
+        if matches!(state.status, adam_box::Status::Ended { .. })
+            && record.supervisor().expect("looked").is_none()
+        {
             passed = true;
             break;
         }

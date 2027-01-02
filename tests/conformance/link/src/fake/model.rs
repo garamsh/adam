@@ -42,6 +42,8 @@ pub enum Trouble {
     Rejected,
     /// The answer is longer than the request allows: it stops at `max_tokens`, with a call in it.
     CutOff,
+    /// No answer at all: the connection stays and says nothing.
+    Silence,
 }
 
 #[derive(Debug, Default)]
@@ -140,6 +142,12 @@ async fn serve(mut socket: TcpStream, key: &str, state: &Mutex<State>) -> io::Re
                 state.requests += 1;
                 state.troubles.pop_front()
             };
+            if trouble == Some(Trouble::Silence) {
+                // Until the asker gives up: this connection's task has nothing else to do.
+                let mut rest = [0; 1];
+                while socket.read(&mut rest).await? > 0 {}
+                return Ok(());
+            }
             let request = serde_json::from_slice(body).unwrap_or_default();
             answer(&request, trouble)
         }

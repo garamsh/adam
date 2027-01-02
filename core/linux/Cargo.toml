@@ -8,7 +8,13 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Lets a test of the whole body stop the core at the places at which it writes to the disk.
+# `stop-points` lists the names. A build without it has no code for that.
+stop-points = ["dep:adam-box", "adam-box/stop-points"]
+
 [dependencies]
+adam-box = { version = "0.0.0", path = "../../run/box", optional = true }
 adam-contract = { version = "0.0.0", path = "../../contract/rust" }
 adam-core-decide = { version = "0.0.0", path = "../decide" }
 adam-link = { version = "0.0.0", path = "../../contract/link" }
@@ -32,7 +38,8 @@ protox = "0.10.0"
 sha2 = "0.11.3"
 tempfile = "3.27.0"
 tonic-prost = "0.14.11"
-adam-conformance-link = { version = "0.0.0", path = "../../tests/conformance/link" }
+# The tool server that the connection of `parts/tools` reaches, and the fake model.
+adam-conformance-link = { path = "../../tests/conformance/link" }
 rcgen = { version = "0.14.12", default-features = false, features = ["x509-parser", "aws_lc_rs", "pem"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 tokio = { version = "1.55.0", default-features = false, features = ["rt", "macros", "net", "io-util", "time"] }

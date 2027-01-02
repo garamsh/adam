@@ -205,10 +205,10 @@ test-rust: fetch-sluice
 	ADAM_SLUICE="$(CURDIR)/target/sluice/sluice" cargo test $(RUST_TESTS) --locked
 
 # A conversation through the core, the launcher and real parts, with a fake model, and the rows of
-# docs/architecture/failure.md that kill one of them or fill the disk. It needs ADAM_BOT_CA, docker and bubblewrap.
+# docs/architecture/failure.md that kill one of them or fill the disk. It needs ADAM_BOT_CA, docker, bubblewrap and unshare.
 test-first: fetch-sluice
-	cargo build --locked -p adam-launcher -p adam-brain-llm -p adam-sandbox -p adam-host
-	ADAM_SLUICE="$(CURDIR)/target/sluice/sluice" cargo test --locked -p adam-core-linux --test first --test rows -- --ignored
+	cargo build --locked -p adam-launcher -p adam-brain-llm -p adam-sandbox -p adam-host -p adam-tools --features adam-launcher/stop-points,adam-sandbox/stop-points
+	ADAM_SLUICE="$(CURDIR)/target/sluice/sluice" cargo test --locked -p adam-core-linux --features stop-points --test first --test rows -- --ignored $(FIRST_ARGS)
 
 # The launcher stopped at each of its writes, which only a build with the stop points can be.
 test-rust-stops:
@@ -362,9 +362,9 @@ DOCS = rm -f /etc/dpkg/dpkg.cfg.d/*; if [ -e /etc/pacman.conf ]; then sed -i /^N
 
 # Installs what package made on clean systems, starts each program there and takes it off again. On the
 # first, the program of the archive adam-conformance checks the installed adam-tools once.
-CHECKS_TOOLS = mkdir /tmp/checks && tar -xzf /out/adam-conformance-*.tar.gz -C /tmp/checks --strip-components 1 && /tmp/checks/adam-conformance suite tools -- /usr/libexec/adam/adam-tools
+CHECKS_TOOLS = mkdir /tmp/checks; tar -xzf /out/adam-conformance-*.tar.gz -C /tmp/checks --strip-components 1; /tmp/checks/adam-conformance suite tools -- /usr/libexec/adam/adam-tools
 package-check:
-	$(call install,$(UBUNTU),$(DOCS); apt-get -qq update && apt-get -qq install -y /out/*.deb >/dev/null && $(CHECKS_TOOLS),apt-get -qq purge -y adam >/dev/null)
+	$(call install,$(UBUNTU),$(DOCS); apt-get -qq update && apt-get -qq install -y /out/*.deb >/dev/null; $(CHECKS_TOOLS),apt-get -qq purge -y adam >/dev/null)
 	$(call install,$(DEBIAN),$(DOCS); apt-get -qq update && apt-get -qq install -y /out/*.deb >/dev/null,apt-get -qq purge -y adam >/dev/null)
 	$(call install,$(FEDORA),dnf -q -y install /out/*.rpm >/tmp/log 2>&1 || { cat /tmp/log; exit 1; },dnf -q -y remove adam >/dev/null 2>&1)
 	if [ "$$(go env GOARCH)" = amd64 ]; then \
