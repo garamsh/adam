@@ -10,10 +10,11 @@ mod reserve;
 
 use std::path::{Path, PathBuf};
 
-use adam_core_decide::{ActionId, InputWhat, Opened, Record};
+use adam_core_decide::{ActionId, End, Erasure, Event, InputWhat, Kind, Opened, Record};
 use adam_link::Message as _;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior};
 
+use events::Types;
 pub use events::{Found, Keep};
 use reserve::Reserve;
 
@@ -60,7 +61,33 @@ CREATE TABLE action (
     under_origin INTEGER,
     under_number INTEGER,
     takes_pieces INTEGER NOT NULL,
+    sender TEXT NOT NULL,
+    -- The thing keeps something of it for its sender.
+    keeps INTEGER NOT NULL,
+    -- Its sender was told that nobody can tell, and whether the state of the sender holds that.
+    unknown INTEGER NOT NULL,
+    settled INTEGER NOT NULL,
     PRIMARY KEY (origin, number)
+);
+-- How an action of a part that remembers ended, until the state of the part holds it. `what`: the
+-- adam.link Report that says it.
+CREATE TABLE ending (
+    origin INTEGER NOT NULL,
+    number INTEGER NOT NULL,
+    retry INTEGER NOT NULL,
+    unit TEXT NOT NULL,
+    keeps INTEGER NOT NULL,
+    what BLOB NOT NULL,
+    PRIMARY KEY (origin, number)
+);
+-- The units that may keep something of actions of a part.
+CREATE TABLE memory_unit (part TEXT NOT NULL, unit TEXT NOT NULL, PRIMARY KEY (part, unit));
+-- What is still to be erased of memories that are forgotten.
+CREATE TABLE erasure (
+    origin INTEGER NOT NULL,
+    unit TEXT NOT NULL,
+    part TEXT NOT NULL,
+    PRIMARY KEY (origin, unit)
 );
 -- What is kept of a part that remembers.
 CREATE TABLE memory (
@@ -79,7 +106,8 @@ CREATE TABLE key (
     digest BLOB NOT NULL,
     PRIMARY KEY (part, number)
 );
--- What a part has not taken in. `what`: 0 said, with its bytes in `data`, 1 cancel, 2 halted.
+-- What a part has not taken in. `what`: 0 said, with its bytes in `data`, 1 cancel, 2 halted, 3 a late
+-- end, with its adam.link Report in `data`.
 CREATE TABLE input (
     part TEXT NOT NULL,
     number INTEGER NOT NULL,
@@ -165,13 +193,20 @@ fn may_use(record: &Record) -> May {
         | Record::Resumed(_)
         | Record::Memory(_)
         | Record::State(_) => May::Nothing,
-        // What stops a part gets in as a stop does; what the host says is new.
+        // What stops a part gets in as a stop does; what the host says is new; a late end is an end.
         Record::Input(input) => match input.what {
             InputWhat::Said(_) => May::Nothing,
             InputWhat::Cancel | InputWhat::Halted => May::All,
+            InputWhat::Late(_) => May::Ends,
         },
-        // A forgotten unit makes room, as an end does.
-        Record::Settled(_) | Record::Forgotten(_) => May::Ends,
+        // What is forgotten and erased makes room, as an end does.
+        Record::Settled(_)
+        | Record::Forgotten(_)
+        | Record::Unknown { .. }
+        | Record::Ended(_)
+        | Record::Forget { .. }
+        | Record::Erase(_)
+        | Record::Erased { .. } => May::Ends,
         Record::Stopped(_) | Record::Halted(_) => May::All,
     }
 }
@@ -182,6 +217,7 @@ pub struct Store {
     folder: PathBuf,
     for_ends: Reserve,
     for_stops: Reserve,
+    types: Types,
 }
 
 impl Store {
@@ -228,6 +264,7 @@ impl Store {
             folder: folder.to_owned(),
             for_ends: Reserve::new(folder.join("reserve"), room.ends),
             for_stops: Reserve::new(folder.join("reserve-stops"), room.stops),
+            types: Types::new(),
         };
         // A full disk does not keep the core from starting: it still has to halt and take ends.
         match store.take_room() {
@@ -242,6 +279,15 @@ impl Store {
     ///
     /// [`StoreError::Full`] when there is no room for it. Nothing of it is there then.
     pub fn write(&mut self, record: &Record) -> Result<(), StoreError> {
+        self.write_with(record, &[])
+    }
+
+    /// As [`Store::write`], with the events of what happened to actions in the same write.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Full`] when there is no room for it. Neither is there then.
+    pub fn write_with(&mut self, record: &Record, happened: &[Event]) -> Result<(), StoreError> {
         let may = may_use(record);
         match may {
             May::Nothing => self.take_room()?,
@@ -249,7 +295,11 @@ impl Store {
             May::Ends => self.for_stops.take()?,
             May::All => {}
         }
-        let change = |tx: &Transaction<'_>| apply(tx, record);
+        let types = std::mem::take(&mut self.types);
+        let change = |tx: &Transaction<'_>| {
+            events::happened(tx, &types, happened)?;
+            apply(tx, record)
+        };
         let mut done = self.attempt(&change);
         if may != May::Nothing
             && matches!(done, Err(StoreError::Full))
@@ -260,7 +310,31 @@ impl Store {
         if may == May::All && matches!(done, Err(StoreError::Full)) && self.for_stops.release()? {
             done = self.attempt(&change);
         }
+        self.types = types;
         done
+    }
+
+    /// Writes the events of what happened to actions that no record goes with.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Full`] when there is no room for them.
+    pub fn happened(&mut self, happened: &[Event]) -> Result<(), StoreError> {
+        self.take_room()?;
+        let types = std::mem::take(&mut self.types);
+        let done = self.attempt(&|tx| events::happened(tx, &types, happened));
+        self.types = types;
+        done
+    }
+
+    /// Says which kinds there are, so that an event names the type of its action.
+    pub fn know_kinds(&mut self, kinds: &[Kind]) {
+        for kind in kinds {
+            for (number, action) in &kind.actions {
+                let of = (kind.name.clone(), *number);
+                self.types.insert(of, action.rule.name.clone());
+            }
+        }
     }
 
     /// The spec in force, as it was given, and its revision.
@@ -372,9 +446,11 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
             tx.execute("DELETE FROM unit WHERE name = ?1", [unit])?;
         }
         Record::Opened(opened) => {
-            memory::acted(tx, opened.id)?;
+            memory::acted(tx, opened.id, &opened.unit)?;
+            // It is sent again after an end that said that it never started.
+            forget_action(tx, "ending", opened.id)?;
             tx.execute(
-                "INSERT OR REPLACE INTO action VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8, ?9)",
+                "INSERT OR REPLACE INTO action VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8, ?9, ?10, ?11, 0, 0)",
                 (
                     opened.id.origin.cast_signed(),
                     opened.id.number.cast_signed(),
@@ -385,6 +461,8 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
                     opened.under.map(|under| under.origin.cast_signed()),
                     opened.under.map(|under| under.number.cast_signed()),
                     opened.takes_pieces,
+                    &opened.by,
+                    opened.keeps,
                 ),
             )?;
         }
@@ -395,9 +473,31 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
             )?;
         }
         Record::Settled(id) => {
+            forget_action(tx, "action", *id)?;
+            forget_action(tx, "ending", *id)?;
+        }
+        Record::Unknown { id, is_settled } => {
             tx.execute(
-                "DELETE FROM action WHERE origin = ?1 AND number = ?2",
-                (id.origin.cast_signed(), id.number.cast_signed()),
+                "UPDATE action SET unknown = 1, settled = max(settled, ?3)
+                WHERE origin = ?1 AND number = ?2",
+                (id.origin.cast_signed(), id.number.cast_signed(), is_settled),
+            )?;
+        }
+        Record::Ended(end) => ended(tx, end)?,
+        Record::Forget { memory, erasure } => {
+            memory::forget(tx, memory, erasure.origin)?;
+            // A crash before the stops are written does not leave them running.
+            tx.execute(
+                "UPDATE action SET stop = 1 WHERE origin = ?1",
+                [erasure.origin.cast_signed()],
+            )?;
+            erase(tx, erasure)?;
+        }
+        Record::Erase(erasure) => erase(tx, erasure)?,
+        Record::Erased { unit, origin } => {
+            tx.execute(
+                "DELETE FROM erasure WHERE origin = ?1 AND unit = ?2",
+                (origin.cast_signed(), unit),
             )?;
         }
         Record::Memory(kept) => memory::memory(tx, kept)?,
@@ -416,6 +516,45 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
                 [number.cast_signed()],
             )?;
         }
+    }
+    Ok(())
+}
+
+fn forget_action(tx: &Transaction<'_>, table: &str, id: ActionId) -> Result<(), StoreError> {
+    tx.execute(
+        &format!("DELETE FROM {table} WHERE origin = ?1 AND number = ?2"),
+        (id.origin.cast_signed(), id.number.cast_signed()),
+    )?;
+    Ok(())
+}
+
+/// The end takes the place of the action.
+fn ended(tx: &Transaction<'_>, end: &End) -> Result<(), StoreError> {
+    forget_action(tx, "action", end.id)?;
+    let report = adam_link::Report {
+        what: Some(end.what.clone()),
+        ..adam_link::Report::default()
+    };
+    tx.execute(
+        "INSERT OR REPLACE INTO ending VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        (
+            end.id.origin.cast_signed(),
+            end.id.number.cast_signed(),
+            end.retry,
+            &end.unit,
+            end.keeps,
+            report.encode_to_vec(),
+        ),
+    )?;
+    Ok(())
+}
+
+fn erase(tx: &Transaction<'_>, erasure: &Erasure) -> Result<(), StoreError> {
+    for unit in &erasure.units {
+        tx.execute(
+            "INSERT OR IGNORE INTO erasure VALUES (?1, ?2, ?3)",
+            (erasure.origin.cast_signed(), unit, &erasure.part),
+        )?;
     }
     Ok(())
 }
@@ -455,11 +594,13 @@ fn read(tx: &Transaction<'_>) -> Result<Vec<Record>, StoreError> {
     }
 
     let mut actions = tx.prepare(
-        "SELECT origin, number, unit, device, retry, ends_with_device, stop, under_origin, under_number, takes_pieces
+        "SELECT origin, number, unit, device, retry, ends_with_device, stop, under_origin, under_number, takes_pieces,
+        sender, keeps, unknown, settled
         FROM action ORDER BY rowid",
     )?;
     let mut rows = actions.query([])?;
     let mut stopped = Vec::new();
+    let mut unknown = Vec::new();
     while let Some(row) = rows.next()? {
         let id = ActionId {
             origin: row.get::<_, i64>(0)?.cast_unsigned(),
@@ -479,12 +620,67 @@ fn read(tx: &Transaction<'_>) -> Result<Vec<Record>, StoreError> {
                     number: number.cast_unsigned(),
                 }),
             takes_pieces: row.get(9)?,
+            by: row.get(10)?,
+            keeps: row.get(11)?,
         }));
+        if row.get(12)? {
+            let is_settled = row.get(13)?;
+            unknown.push(Record::Unknown { id, is_settled });
+        }
         if row.get(6)? {
             stopped.push(Record::Stopped(id));
         }
     }
     records.extend(stopped);
+    records.extend(unknown);
     memory::read(tx, &mut records)?;
+    // After the memories that they are of.
+    endings(tx, &mut records)?;
+    erasures(tx, &mut records)?;
     Ok(records)
+}
+
+fn endings(tx: &Transaction<'_>, records: &mut Vec<Record>) -> Result<(), StoreError> {
+    let mut all = tx.prepare(
+        "SELECT origin, number, retry, unit, keeps, what FROM ending ORDER BY origin, number",
+    )?;
+    let mut rows = all.query([])?;
+    while let Some(row) = rows.next()? {
+        let what: Vec<u8> = row.get(5)?;
+        let what = adam_link::Report::decode(what.as_slice())
+            .map_err(|error| StoreError::Broken(error.to_string()))?
+            .what
+            .ok_or_else(|| StoreError::Broken("an end that says nothing".to_owned()))?;
+        records.push(Record::Ended(End {
+            id: ActionId {
+                origin: row.get::<_, i64>(0)?.cast_unsigned(),
+                number: row.get::<_, i64>(1)?.cast_unsigned(),
+            },
+            retry: row.get(2)?,
+            unit: row.get(3)?,
+            keeps: row.get(4)?,
+            what,
+        }));
+    }
+    Ok(())
+}
+
+fn erasures(tx: &Transaction<'_>, records: &mut Vec<Record>) -> Result<(), StoreError> {
+    let mut all = tx.prepare("SELECT origin, unit, part FROM erasure ORDER BY origin, unit")?;
+    let mut rows = all.query([])?;
+    let mut found: Vec<Erasure> = Vec::new();
+    while let Some(row) = rows.next()? {
+        let origin = row.get::<_, i64>(0)?.cast_unsigned();
+        let unit: String = row.get(1)?;
+        match found.last_mut().filter(|last| last.origin == origin) {
+            Some(last) => last.units.push(unit),
+            None => found.push(Erasure {
+                part: row.get(2)?,
+                origin,
+                units: vec![unit],
+            }),
+        }
+    }
+    records.extend(found.into_iter().map(Record::Erase));
+    Ok(())
 }

@@ -9,9 +9,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use adam_core_decide::{
-    ActionId, Core, InputWhat, Kind, LinkId, Lost, NotTaken, Now, Out, Part, Record, Settings,
-    Taken, Ticket,
+    ActionId, Core, Event, InputWhat, Kind, LinkId, Lost, NotTaken, Now, Out, Part, Record,
+    Settings, Taken, Ticket,
 };
+use adam_link::Reach;
 use tokio::sync::{oneshot, watch};
 
 use super::queue::{Configure, Inbox, Input, Local, Outbox, Refused};
@@ -34,6 +35,8 @@ const EVENTS_AT_ONCE: u32 = 16;
 /// With this much left to do, no more words are heard until the disk has caught up: they wait where they are,
 /// which holds back who sends them. What who runs the core wants is still done.
 const MOST_TODO: usize = 1024;
+/// Most events of actions that wait for a full disk. Of more, the oldest are lost.
+const MOST_HAPPENED: usize = 1024;
 
 /// What the loop sees that is not for a way.
 #[derive(Debug, PartialEq, Eq)]
@@ -46,6 +49,18 @@ pub enum Seen {
         busy: bool,
         /// What it shows of it, in the form of the body contract.
         activity: Vec<u8>,
+    },
+    /// A part asks for a unit that is registered only when who runs the core allows it. The answer goes in by
+    /// [`Core::may_register`]; without one the deciding part refuses.
+    MayRegister {
+        /// Names the question.
+        question: u64,
+        /// Who asks.
+        link: LinkId,
+        /// Name of the unit in the body.
+        unit: String,
+        /// Where the part says that the unit can act.
+        reach: Reach,
     },
     /// A device side has answered a halt or a release, and could not make sure of these.
     Stopped {
@@ -216,6 +231,8 @@ pub struct Run {
     ended: bool,
     configured: watch::Sender<Option<Configured>>,
     last_event: watch::Sender<u64>,
+    /// What happened to actions and is not on the disk yet.
+    happened: Vec<Event>,
     /// The store broke outside a record's write.
     broken: Option<StoreError>,
 }
@@ -239,10 +256,11 @@ impl Run {
         folder: &Path,
         kinds: impl FnOnce(Option<&[u8]>) -> Result<Vec<Kind>, String>,
     ) -> Result<Self, StoreError> {
-        let (store, records) = Store::open(folder, Room::default())?;
+        let (mut store, records) = Store::open(folder, Room::default())?;
         let stored = store.spec()?;
         let kinds =
             kinds(stored.as_ref().map(|(_, spec)| spec.as_slice())).map_err(StoreError::Broken)?;
+        store.know_kinds(&kinds);
         let stored = stored.map(|(revision, spec)| Configured {
             revision,
             spec: spec.into(),
@@ -278,6 +296,7 @@ impl Run {
             ended: false,
             configured,
             last_event,
+            happened: Vec::new(),
             broken: None,
         })
     }
@@ -416,6 +435,7 @@ impl Run {
             let next = revision + 1;
             match self.store.set_spec(next, &asked.spec, asked.keep) {
                 Ok(()) => {
+                    self.store.know_kinds(&asked.kinds);
                     self.core.set_kinds(asked.kinds);
                     if let Err(broken) = self.tell_events() {
                         self.broken = Some(broken);
@@ -507,9 +527,27 @@ impl Run {
                     busy,
                     activity,
                 }),
+                Out::Event(event) => {
+                    self.happened.push(event);
+                    if self.happened.len() > MOST_HAPPENED {
+                        self.happened.remove(0);
+                    }
+                }
+                Out::MayRegister {
+                    question,
+                    link,
+                    unit,
+                    reach,
+                } => seen(Seen::MayRegister {
+                    question,
+                    link,
+                    unit,
+                    reach,
+                }),
                 Out::Write { ticket, record } => {
-                    match self.store.write(&record) {
+                    match self.store.write_with(&record, &self.happened) {
                         Ok(()) => {
+                            self.happened.clear();
                             self.tell_events()?;
                             self.core.written(ticket);
                             self.tell(ticket, true);
@@ -543,7 +581,22 @@ impl Run {
                 Out::Lost { link, why } => seen(Seen::Lost { link, why }),
             }
         }
-        Ok(())
+        self.tell_happened()
+    }
+
+    /// Writes the events that no record took with it. A full disk keeps them for the next try.
+    fn tell_happened(&mut self) -> Result<(), StoreError> {
+        if self.happened.is_empty() {
+            return Ok(());
+        }
+        match self.store.happened(&self.happened) {
+            Ok(()) => {
+                self.happened.clear();
+                self.tell_events()
+            }
+            Err(StoreError::Full) => Ok(()),
+            Err(broken) => Err(broken),
+        }
     }
 }
 

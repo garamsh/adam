@@ -285,6 +285,7 @@ impl<'a> Body<'a> {
             shares_memory: false,
             remembers: false,
             may_halt: false,
+            asks_to_register: false,
             unguarded: Vec::new(),
             trusted: Vec::new(),
         };
@@ -368,7 +369,9 @@ impl<'a> Body<'a> {
                     Out::Stopped { .. }
                     | Out::Lost { .. }
                     | Out::Memory { .. }
-                    | Out::Doing { .. } => {}
+                    | Out::Doing { .. }
+                    | Out::Event(_)
+                    | Out::MayRegister { .. } => {}
                 }
             }
         }
@@ -389,7 +392,12 @@ impl<'a> Body<'a> {
             | Record::Stopped(_)
             | Record::Memory(_)
             | Record::Input(_)
-            | Record::State(_) => {}
+            | Record::State(_)
+            | Record::Unknown { .. }
+            | Record::Ended(_)
+            | Record::Forget { .. }
+            | Record::Erase(_)
+            | Record::Erased { .. } => {}
         }
     }
 

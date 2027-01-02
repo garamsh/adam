@@ -22,6 +22,7 @@ fn part(name: &str) -> Part {
         shares_memory: false,
         remembers: false,
         may_halt: false,
+        asks_to_register: false,
         unguarded: vec![],
         trusted: vec![],
     }
