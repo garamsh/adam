@@ -148,7 +148,11 @@ impl Bench {
 
     /// The core is killed and another begins with the same disk.
     pub fn restart(&mut self) {
-        self.core = start(2, vec![limb()], self.disk.clone());
+        self.restart_with(vec![limb()]);
+    }
+
+    pub fn restart_with(&mut self, kinds: Vec<Kind>) {
+        self.core = start(2, kinds, self.disk.clone());
         self.out.clear();
         self.waiting.clear();
     }

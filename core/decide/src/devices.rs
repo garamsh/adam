@@ -336,8 +336,8 @@ impl Core {
         }
         self.assign_holders();
         // Who cannot read this, cannot have it, or closes a circle with it hears so before anything moves.
-        let users = self.links.keys().copied().collect::<Vec<_>>();
-        for user in users {
+        let others = self.links.keys().copied().filter(|other| *other != link);
+        for user in core::iter::once(link).chain(others).collect::<Vec<_>>() {
             if let Some(text) = self.misfit(user) {
                 self.does_not_fit(user, &text);
             }
