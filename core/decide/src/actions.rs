@@ -9,6 +9,7 @@ use adam_link::kind::{ActionRule, Lasting};
 use adam_link::word::Word as W;
 use adam_link::{Act, Ask, DeviceState, NotStarted, Outcome, Report, Sent, Settle, Why, report};
 
+use crate::flows::{Flow, Towards};
 use crate::links::Breach;
 use crate::{ActionId, Core, Lane, LinkId, Lost, Opened, Record, Then, ended, links, report_of};
 
@@ -24,11 +25,23 @@ const ANSWER_US: u64 = 30_000_000;
 /// An action that is not forgotten.
 pub struct Open {
     /// Who sent it. None: that session is over.
-    owner: Option<LinkId>,
+    pub owner: Option<LinkId>,
     pub unit: String,
     pub device: u32,
+    /// The epoch of the device when it was sent. Under a later one the device is not its sender's any more.
+    pub epoch: u32,
     /// How often it was sent before.
-    retry: u32,
+    pub retry: u32,
+    /// The action that it serves.
+    under: Option<ActionId>,
+    /// The pieces that go to the device.
+    pub takes: Option<Flow>,
+    /// The pieces that come from it.
+    pub gives: Option<Flow>,
+    /// It has to stop because of a piece. The sentence says what was wrong.
+    pub bad_piece: Option<String>,
+    /// Its end is there. It is told when everything that came before it was.
+    end: Option<report::What>,
     /// It may not be done twice, so its record is on the disk while it is open.
     intent: bool,
     ends_with_device: bool,
@@ -40,7 +53,7 @@ pub struct Open {
     /// Until when the answer to a question about it has to come, and whether it was asked twice.
     asked: Option<(u64, bool)>,
     /// Its place among all that were sent.
-    place: u64,
+    pub place: u64,
 }
 
 enum Stage {
@@ -62,10 +75,22 @@ impl Open {
     }
 
     fn may_run(&self) -> bool {
-        matches!(self.stage, Stage::Sent | Stage::Unknown)
+        matches!(self.stage, Stage::Sent | Stage::Unknown) && self.end.is_none()
     }
 
-    fn waits(&self) -> bool {
+    /// The device has the action and goes on with it.
+    pub fn takes_pieces(&self) -> bool {
+        self.may_run() && self.asked.is_none() && !self.stop
+    }
+
+    pub fn flow(&mut self, towards: Towards) -> Option<&mut Flow> {
+        match towards {
+            Towards::Device => self.takes.as_mut(),
+            Towards::Owner => self.gives.as_mut(),
+        }
+    }
+
+    pub fn waits(&self) -> bool {
         matches!(self.stage, Stage::Writing(_) | Stage::Waiting(_))
     }
 }
@@ -74,6 +99,7 @@ impl Open {
 struct Rule<'a> {
     of: &'a ActionRule,
     trusted: bool,
+    /// It cannot be taken back here, or something behind the part of the device cannot.
     lasting_here: bool,
 }
 
@@ -110,12 +136,18 @@ impl Core {
             owner: None,
             unit: opened.unit,
             device,
+            epoch: 0,
             retry: opened.retry,
+            under: opened.under,
+            takes: None,
+            gives: None,
+            bad_piece: None,
+            end: None,
             intent: true,
             ends_with_device: opened.ends_with_device,
             stage: Stage::Sent,
             running: false,
-            stop: false,
+            stop: opened.takes_pieces,
             asked: None,
             place: self.last_place,
         };
@@ -133,6 +165,8 @@ impl Core {
             device: device.unwrap_or_default(),
             retry: open.retry,
             ends_with_device: open.ends_with_device,
+            under: open.under,
+            takes_pieces: open.takes.is_some(),
         }))
     }
 
@@ -183,6 +217,7 @@ impl Core {
         if self.halted().is_some() {
             return refuse(Why::Halted, "the body is halted");
         }
+        let under = act.under.take().map(ActionId::from);
         let used = |device: &&crate::devices::Device| self.uses(link, device).is_some();
         let Some(device) = self.devices.get(&act.device).filter(used) else {
             return refuse(Why::NoDevice, "there is no such device");
@@ -195,7 +230,11 @@ impl Core {
         let rule = Rule {
             of: &action.rule,
             trusted: device.trusted,
-            lasting_here: device.limits.lasting.contains(&act.r#type),
+            lasting_here: device.limits.lasting.contains(&act.r#type)
+                || self
+                    .units
+                    .get(&device.unit)
+                    .is_some_and(|unit| self.holds_what_lasts(unit.part())),
         };
         if rule.needs_hold() && device.holder != Some(link) {
             return refuse(Why::NotHeld, "another part holds the device");
@@ -229,8 +268,21 @@ impl Core {
         if rule.of.needs_observation && act.seen_us == 0 || act.seen_us > self.now.us {
             return refuse(Why::Invalid, "it does not say what it was decided from");
         }
-        if act.under.is_some() {
-            return refuse(Why::Invalid, "the core takes no action under another");
+        if let Some(under) = under {
+            // Who serves an action has it on a device of its own.
+            let served = self.open.get(&under).filter(|open| open.may_run());
+            let Some(served) = served.filter(|open| self.link_of(&open.unit) == Some(link)) else {
+                return refuse(Why::Invalid, "the action that it serves is not open here");
+            };
+            if served.stop {
+                return refuse(Why::StoppedBefore, "the action that it serves has to stop");
+            }
+        }
+        let to = self.link_of(&device.unit);
+        if (action.takes.is_some() || action.gives.is_some())
+            && !(self.has_flow(link) && to.is_some_and(|to| self.has_flow(to)))
+        {
+            return refuse(Why::NoType, "one of the two sides knows no pieces");
         }
         let of_device = self
             .open
@@ -240,6 +292,11 @@ impl Core {
         if of_device >= device.limits.max_open as usize || self.open.len() >= MOST_OPEN {
             return refuse(Why::Busy, "as many actions are open as can be");
         }
+        let ahead = u64::from(device.limits.max_ahead);
+        let flow = |pieces: &Option<crate::Pieces>, ahead| {
+            let pieces = pieces.clone()?;
+            Some(Flow::new(rules.clone(), pieces, ahead))
+        };
         act.retry = retry;
         self.last_place += 1;
         let intent = rule.has_intent();
@@ -247,7 +304,13 @@ impl Core {
             owner: Some(link),
             unit: device.unit.clone(),
             device: act.device,
+            epoch: device.epoch,
             retry,
+            under,
+            takes: flow(&action.takes, Some(ahead)),
+            gives: flow(&action.gives, None),
+            bad_piece: None,
+            end: None,
             intent,
             ends_with_device: rule.ends_with_device(),
             stage: match intent {
@@ -363,6 +426,7 @@ impl Core {
         }
         self.send(link, Lane::Sure, said);
         self.tell_owner(id, report::What::Sent(Sent {}));
+        self.send_pieces(link);
     }
 
     /// The core does not send the action.
@@ -387,16 +451,36 @@ impl Core {
 
     /// The action is over for everybody.
     fn over(&mut self, id: ActionId, what: report::What) {
-        let Some(open) = self.open.get(&id) else {
+        let Some(open) = self.open.get_mut(&id) else {
             return;
         };
-        if matches!(open.stage, Stage::Over) {
+        if matches!(open.stage, Stage::Over) || open.end.is_some() {
             return;
         }
+        open.end = Some(match (what, open.bad_piece.take()) {
+            (report::What::Ended(end), Some(how)) if end.outcome() == Outcome::Stopped => {
+                ended(Outcome::Stopped, Why::BadPiece, &how)
+            }
+            (what, _) => what,
+        });
+        self.stop_under(id);
+        self.end_when_read(id);
+    }
+
+    /// Tells the end of an action when there is one and everything that the action gave has gone to who reads it.
+    pub(crate) fn end_when_read(&mut self, id: ActionId) {
+        let Some(open) = self.open.get_mut(&id) else {
+            return;
+        };
+        if open.owner.is_some() && open.gives.as_ref().is_some_and(|flow| !flow.is_sent()) {
+            return;
+        }
+        let Some(what) = open.end.take() else { return };
+        let was_sent = matches!(open.stage, Stage::Sent | Stage::Unknown);
         let (owner, retry, intent) = (open.owner, open.retry, open.intent);
         let told = matches!(open.stage, Stage::Unknown);
         if let (report::What::NotStarted(_), Some(owner)) = (&what, owner) {
-            let sent = u32::from(open.may_run());
+            let sent = u32::from(was_sent);
             self.remember_unstarted(owner, id, retry + sent);
         }
         if !told {
@@ -440,7 +524,8 @@ impl Core {
             return Ok(());
         };
         let unit = open.unit.clone();
-        if report.retry < open.retry || matches!(open.stage, Stage::Over) {
+        let is_over = matches!(open.stage, Stage::Over) || open.end.is_some();
+        if report.retry < open.retry || is_over {
             return Ok(());
         }
         if report.retry > open.retry || open.waits() {
@@ -456,8 +541,12 @@ impl Core {
         match report.what {
             Some(report::What::Running(running)) => {
                 open.running = true;
-                let stop = open.stop;
-                if matches!(open.stage, Stage::Sent) {
+                let (stop, is_sent) = (open.stop, matches!(open.stage, Stage::Sent));
+                if asked.is_some() {
+                    self.pieces_again(id);
+                    self.send_pieces(link);
+                }
+                if is_sent {
                     self.tell_owner(id, report::What::Running(running));
                 }
                 if stop {
@@ -498,13 +587,14 @@ impl Core {
         };
         open.asked = Some((until_us, again));
         let (retry, device, unit) = (open.retry, open.device, open.unit.clone());
+        let from = open.gives.as_ref().map_or(0, |flow| flow.next());
         let device = self.devices.get(&device).map_or(0, |device| device.number);
         if let Some(link) = self.link_of(&unit) {
             let ask = Ask {
                 key: Some(id.into()),
                 retry,
                 device,
-                from: 0,
+                from,
             };
             self.send(link, Lane::Sure, W::Ask(ask));
         }
@@ -635,10 +725,9 @@ impl Core {
             };
             unit.at.is_none() && now_us > unit.away_since_us + u64::from(unit.away_after_ms) * 1000
         };
-        let sent = self
-            .open
-            .iter()
-            .filter(|(_, open)| matches!(open.stage, Stage::Sent) && away(open));
+        let sent = self.open.iter().filter(|(_, open)| {
+            matches!(open.stage, Stage::Sent) && open.end.is_none() && away(open)
+        });
         for id in sent.map(|(id, _)| *id).collect::<Vec<_>>() {
             self.nobody_can_tell(id, "the device did not come back in time");
         }
@@ -650,11 +739,16 @@ impl Core {
             .open
             .iter_mut()
             .filter(|(_, open)| open.owner == Some(owner));
-        own.map(|(id, open)| {
-            open.owner = None;
-            *id
-        })
-        .collect()
+        let own: Vec<ActionId> = own
+            .map(|(id, open)| {
+                open.owner = None;
+                *id
+            })
+            .collect();
+        for id in &own {
+            self.read_by_nobody(*id);
+        }
+        own
     }
 
     /// How often the action was sent before, and where its device is. None: it does not run.
@@ -674,10 +768,37 @@ impl Core {
             return false;
         }
         let first = !core::mem::replace(&mut open.stop, true);
+        if let Some(flow) = &mut open.takes {
+            flow.stop();
+        }
         if first && open.is_kept() {
             self.write(Record::Stopped(id), Then::Nothing);
         }
+        if first {
+            self.stop_under(id);
+        }
         true
+    }
+
+    /// What was done for this action ends with it, whatever the part between them does.
+    pub(crate) fn stop_under(&mut self, id: ActionId) {
+        let under = self
+            .open
+            .iter()
+            .filter(|(_, open)| open.under == Some(id) && !open.stop);
+        for id in under.map(|(id, _)| *id).collect::<Vec<_>>() {
+            if self.mark_to_stop(id) {
+                self.send_stop(id);
+            }
+        }
+    }
+
+    /// After a start: the action that one served is gone.
+    pub(crate) fn stop_what_nobody_leads(&mut self) {
+        let is_open: BTreeSet<ActionId> = self.open.keys().copied().collect();
+        for open in self.open.values_mut() {
+            open.stop |= open.under.is_some_and(|under| !is_open.contains(&under));
+        }
     }
 }
 

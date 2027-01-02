@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use adam_core_decide::{
-    ActionId, Core, Kind, Lane, LinkId, Now, Out, Part, Record, Settings, Ticket,
+    ActionId, Core, Joined, Kind, Lane, LinkId, Now, Out, Part, Record, Settings, Ticket,
 };
 use adam_link::word::Word as W;
 use adam_link::*;
@@ -379,6 +379,7 @@ pub struct World {
 pub fn part(name: &str) -> Part {
     Part {
         name: name.into(),
+        joined: Joined::All,
         lost_after_ms: 1_000,
         away_after_ms: 20_000,
         may_halt: false,
@@ -391,6 +392,7 @@ pub fn core(run: u64, now_us: u64, seed: u64, records: Vec<Record>) -> Core {
         run,
         max_word: 65_536,
         max_event: 1 << 20,
+        room: 4_096,
     };
     let mut dice = Dice(seed ^ run.wrapping_mul(0x1234_5678_9ABC_DEF1));
     let now = Now {

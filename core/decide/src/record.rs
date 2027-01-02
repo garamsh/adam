@@ -67,4 +67,8 @@ pub struct Opened {
     pub retry: u32,
     /// It does not go on without the device that did it.
     pub ends_with_device: bool,
+    /// The action that it serves. It does not go on without that one.
+    pub under: Option<ActionId>,
+    /// It takes pieces. They are kept in memory only, so it does not go on after a start of the core.
+    pub takes_pieces: bool,
 }

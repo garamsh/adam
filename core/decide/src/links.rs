@@ -15,7 +15,7 @@ use crate::{Core, Kind, Lane, LinkId, Lost, Now, Out, Part, word};
 /// The version of the contract that the core speaks.
 const VERSION: u32 = 1;
 /// The additions that the core understands.
-const CAN: [Addition; 1] = [Addition::Kinds];
+const CAN: [Addition; 2] = [Addition::Flow, Addition::Kinds];
 const SMALLEST_WORD: u32 = 256;
 const LARGEST_WORD: u32 = 1 << 20;
 const MOST_USES: usize = 32;
@@ -45,7 +45,11 @@ pub struct Session {
     said_us: u64,
     /// The part is lost to the core's side when it hears nothing for this long.
     lost_after_us: u64,
-    max_word: usize,
+    pub max_word: usize,
+    /// It sends pieces and takes them.
+    pub has_flow: bool,
+    /// How many bytes of pieces it holds that are not applied.
+    pub room: usize,
     pub uses: Vec<Use>,
     /// `Key.origin` of its actions. 0: it uses nothing.
     pub origin: u64,
@@ -137,6 +141,8 @@ impl Core {
             Some(W::Act(act)) => self.act(link, act),
             Some(W::Ask(ask)) => self.ask(link, ask),
             Some(W::Stop(stop)) => self.stop(link, stop),
+            Some(W::Piece(piece)) => self.piece(link, piece),
+            Some(W::Reached(reached)) => self.reached(link, reached),
             Some(W::Registered(registered)) if !registered.taken => {
                 self.does_not_fit(link, &registered.text);
                 Ok(())
@@ -207,6 +213,8 @@ impl Core {
             said_us: now.us,
             lost_after_us: u64::from(hello.lost_after_ms) * 1000,
             max_word: hello.max_word as usize,
+            has_flow: hello.can.contains(&(Addition::Flow as i32)),
+            room: hello.room as usize,
             uses: hello.uses,
             origin,
             highest: 0,
@@ -222,6 +230,7 @@ impl Core {
             session,
             max_word: self.settings.max_word,
             lost_after_ms,
+            room: self.settings.room,
             can: CAN.iter().map(|can| *can as i32).collect(),
             now_us: now.us,
             unix_ns: now.unix_ns,
@@ -230,6 +239,9 @@ impl Core {
             ..Hello::default()
         };
         self.send(link, Lane::Sure, W::Hello(hello));
+        if let Some(text) = self.misfit(link) {
+            return self.does_not_fit(link, &text);
+        }
         self.assign_holders();
         self.tell_all_units(link);
     }

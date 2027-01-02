@@ -10,6 +10,8 @@ extern crate alloc;
 
 mod actions;
 mod devices;
+mod flows;
+mod joins;
 mod kind;
 mod links;
 mod record;
@@ -25,7 +27,8 @@ use alloc::vec::Vec;
 use adam_link::word::Word as W;
 use adam_link::{Ended, Key, Outcome, Report, Why, Word, report};
 
-pub use kind::{Action, Kind, PackageError};
+pub use joins::Joined;
+pub use kind::{Action, Kind, PackageError, Pieces};
 pub use record::{ActionId, Opened, Record};
 
 use actions::Open;
@@ -45,7 +48,7 @@ pub enum Lane {
     Urgent,
     /// In order, never dropped.
     Sure,
-    /// A newer one of the same stream takes its place.
+    /// A newer one of the same stream or of the same action takes its place.
     Newest,
     /// In order and bounded. What does not fit is dropped.
     Bounded,
@@ -124,6 +127,8 @@ pub struct Now {
 pub struct Part {
     /// `[a-z0-9-]`. Its units have it in front of theirs.
     pub name: String,
+    /// Whose devices it uses.
+    pub joined: Joined,
     /// The part is lost when nothing was heard of it for this long.
     pub lost_after_ms: u32,
     /// Nobody can tell what became of an action when its unit has been away for this long.
@@ -143,6 +148,8 @@ pub struct Settings {
     pub max_word: u32,
     /// The largest event that the core puts together from several words, in bytes.
     pub max_event: u32,
+    /// How many bytes of pieces the core holds of each part that are not applied yet.
+    pub room: u32,
 }
 
 /// Gives 64 random bits, other ones each time and in each core: they name memories.
@@ -224,6 +231,7 @@ impl Core {
         for record in records {
             core.restore(record);
         }
+        core.stop_what_nobody_leads();
         core
     }
 

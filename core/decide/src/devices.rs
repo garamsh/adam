@@ -13,13 +13,15 @@ use adam_link::{
 };
 
 use crate::links::Breach;
-use crate::{Core, Kind, Lane, LinkId, Record, Then};
+use crate::{Core, Joined, Kind, Lane, LinkId, Record, Then};
 
 const MOST_UNITS: usize = 64;
 const MOST_DEVICES: usize = 256;
 const MOST_NAME: usize = 32;
 const MOST_VALUES: usize = 4 << 10;
 const MOST_LASTING: usize = 32;
+/// Most words of a part for what it uses.
+const MOST_WORDS: u32 = 32;
 /// How long a unit that is read from the disk may be away, until its part says it anew.
 const AWAY_AFTER_A_START_MS: u32 = 60_000;
 
@@ -40,6 +42,12 @@ pub struct Unit {
     /// How long it may be away until nobody can tell what became of its actions. The link that says so is gone by
     /// then.
     pub away_after_ms: u32,
+}
+
+impl Unit {
+    pub fn part(&self) -> &str {
+        &self.part
+    }
 }
 
 /// Where a unit is reached.
@@ -327,6 +335,13 @@ impl Core {
             self.unit_is_back(&name, remembers);
         }
         self.assign_holders();
+        // Who cannot read this, cannot have it, or closes a circle with it hears so before anything moves.
+        let users = self.links.keys().copied().collect::<Vec<_>>();
+        for user in users {
+            if let Some(text) = self.misfit(user) {
+                self.does_not_fit(user, &text);
+            }
+        }
         self.tell(&name);
         for number in gone {
             self.devices.remove(&number);
@@ -465,6 +480,11 @@ impl Core {
             .actions
             .values()
             .any(|action| !action.rule.needs_no_guard);
+        let takes_pieces = rules.actions.values().any(|action| action.takes.is_some());
+        if takes_pieces && limits.max_ahead == 0 {
+            let text = format!("{name} takes pieces and does not say how many");
+            return refuse(RegisterWhy::Values, text);
+        }
         if moves && limits.safe_within_ms == 0 {
             let text = format!("{name} can move and does not say within which time it is safe");
             return refuse(RegisterWhy::Values, text);
@@ -536,45 +556,8 @@ impl Core {
                 device.latest.clear();
             }
             self.end_waiting(|open, _| open.unit == name, adam_link::Why::Away);
+            self.cut_off_pieces(&name);
             self.tell(&name);
-        }
-    }
-
-    /// The part has a use for this device. Whether it also wants to hold it.
-    pub(crate) fn uses(&self, link: LinkId, device: &Device) -> Option<bool> {
-        let link = self.links.get(&link)?;
-        let gives = self
-            .units
-            .get(&device.unit)
-            .is_some_and(|unit| unit.part == link.part.name);
-        let uses = link
-            .up
-            .as_ref()?
-            .uses
-            .iter()
-            .filter(|u| !gives && u.kind == device.kind.name);
-        uses.map(|u| u.holds).reduce(|one, other| one || other)
-    }
-
-    /// Gives each device that nobody holds to the first part that wants it.
-    pub(crate) fn assign_holders(&mut self) {
-        let free = self
-            .devices
-            .iter()
-            .filter(|(_, device)| device.holder.is_none());
-        let holder = |device: &Device| {
-            self.links
-                .keys()
-                .copied()
-                .find(|link| self.uses(*link, device) == Some(true))
-        };
-        let holders: Vec<_> = free
-            .filter_map(|(number, d)| Some((*number, holder(d)?)))
-            .collect();
-        for (number, holder) in holders {
-            if let Some(device) = self.devices.get_mut(&number) {
-                device.holder = Some(holder);
-            }
         }
     }
 
@@ -613,10 +596,6 @@ impl Core {
             return;
         };
         let halted = self.halted().is_some();
-        let used = self
-            .devices
-            .iter()
-            .filter(|(_, device)| device.unit == unit && self.uses(link, device).is_some());
         let says = |(number, device): (&u32, &Device)| Says {
             number: *number,
             name: device.name.clone(),
@@ -633,23 +612,41 @@ impl Core {
             .into(),
             epoch: device.epoch,
         };
-        let devices: Vec<Says> = used.map(says).collect();
-        if devices.is_empty() {
-            return;
+        // A part knows a unit by each of its own words behind which the spec puts it.
+        let mut by_word = BTreeMap::<Option<usize>, Vec<Says>>::new();
+        let of_unit = self.devices.iter().filter(|(_, d)| d.unit == unit);
+        for (number, device) in of_unit {
+            if let Some(used) = self.uses(link, device) {
+                by_word
+                    .entry(used.word)
+                    .or_default()
+                    .push(says((number, device)));
+            }
         }
-        let unit = adam_link::Unit {
-            number: of.number,
-            name: unit.to_string(),
-            own: of.own.clone(),
-            mark: 0,
-            reach: of.reach,
-        };
-        let register = Register {
-            unit: Some(unit),
-            devices,
-            more: false,
-        };
-        self.send(link, Lane::Sure, W::Register(register));
+        let joined = self.links.get(&link).map(|to| &to.part.joined);
+        let mut batches = Vec::new();
+        for (at, devices) in by_word {
+            let word = match (joined, at) {
+                (Some(Joined::To(joined)), Some(at)) => joined.get(at),
+                _ => None,
+            };
+            let own = unit.strip_prefix(of.part.as_str()).unwrap_or_default();
+            let unit = adam_link::Unit {
+                number: of.number * MOST_WORDS + at.unwrap_or(0) as u32,
+                name: word.map_or_else(|| unit.to_string(), |(word, _)| format!("{word}{own}")),
+                own: of.own.clone(),
+                mark: 0,
+                reach: of.reach,
+            };
+            batches.push(Register {
+                unit: Some(unit),
+                devices,
+                more: false,
+            });
+        }
+        for register in batches {
+            self.send(link, Lane::Sure, W::Register(register));
+        }
     }
 
     pub(crate) fn event(&mut self, link: LinkId, next: Event) -> Result<(), Breach> {

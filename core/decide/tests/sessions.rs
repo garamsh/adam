@@ -452,7 +452,7 @@ fn who_comes_later_gets_the_last_state_and_no_other_event() {
         };
         bench.say(ARM, W::Event(event));
     }
-    bench.user(OTHER, "other");
+    bench.reader(OTHER, "other");
     let events: Vec<_> = bench
         .heard(OTHER)
         .into_iter()

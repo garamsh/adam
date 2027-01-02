@@ -280,13 +280,13 @@ fn what_a_device_side_is_not_sure_of_is_not_hidden() {
 #[test]
 fn the_next_holder_gets_a_device_when_it_has_let_go_of_the_one_before() {
     let (mut bench, id) = begin();
-    bench.user(OTHER, "other");
-    let origin = bench.origin(OTHER);
     bench.say(MIND, W::Act(act(id, BEND, &[8, 5])));
     bench.heard(ARM);
     bench.core.closed(MIND);
     bench.gather();
     let released = stops(&mut bench);
+    bench.user(OTHER, "other");
+    let origin = bench.origin(OTHER);
     let Some((Lane::Urgent, stop)) = released.first() else {
         panic!("no stop")
     };

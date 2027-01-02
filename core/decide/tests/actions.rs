@@ -451,7 +451,7 @@ fn a_part_cannot_act_under_the_key_of_another_nor_speak_of_what_is_not_its_own()
     bench.say(OTHER, said(id, ended(Outcome::Done, Why::Unspecified)));
     assert_eq!(bench.core.session(OTHER), 0);
     assert_eq!(bench.core.open().count(), 1);
-    bench.user(OTHER, "other");
+    bench.reader(OTHER, "other");
     bench.say(OTHER, W::Act(act(next(id), FEEL, &[])));
     assert_eq!(bench.core.session(OTHER), 0);
 }
@@ -459,7 +459,7 @@ fn a_part_cannot_act_under_the_key_of_another_nor_speak_of_what_is_not_its_own()
 #[test]
 fn who_does_not_hold_a_device_reads_it_and_does_what_needs_no_hold() {
     let (mut bench, _) = begin();
-    bench.user(OTHER, "other");
+    bench.reader(OTHER, "other");
     let id = ActionId {
         origin: bench.origin(OTHER),
         number: 1,

@@ -1,7 +1,7 @@
 //! A core on its own, whose words are said and heard one by one.
 
 use adam_core_decide::{
-    ActionId, Core, Kind, Lane, LinkId, Now, Out, Part, Record, Settings, Ticket,
+    ActionId, Core, Joined, Kind, Lane, LinkId, Now, Out, Part, Record, Settings, Ticket,
 };
 use adam_link::word::Word as W;
 use adam_link::*;
@@ -30,6 +30,7 @@ pub struct Bench {
 pub fn part(name: &str) -> Part {
     Part {
         name: name.into(),
+        joined: Joined::All,
         lost_after_ms: 60_000,
         away_after_ms: 20_000,
         may_halt: false,
@@ -88,6 +89,7 @@ fn start(run: u64, kinds: Vec<Kind>, records: Vec<Record>) -> Core {
         run,
         max_word: 65_536,
         max_event: 4_096,
+        room: 4_096,
     };
     let mut last = run << 32;
     let random = Box::new(move || {
@@ -127,6 +129,12 @@ impl Bench {
     pub fn user(&mut self, link: LinkId, name: &str) {
         self.core.opened(link, part(name));
         self.user_says_hello(link, true);
+    }
+
+    /// A part that uses the device and does not hold it.
+    pub fn reader(&mut self, link: LinkId, name: &str) {
+        self.core.opened(link, part(name));
+        self.user_says_hello(link, false);
     }
 
     pub fn user_says_hello(&mut self, link: LinkId, holds: bool) {
