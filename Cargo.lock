@@ -46,6 +46,7 @@ name = "adam-conformance"
 version = "0.0.0"
 dependencies = [
  "adam-contract",
+ "adam-sdk",
  "adam-sdk-old",
  "bytes",
  "command-fds",
@@ -143,6 +144,7 @@ name = "adam-launcher"
 version = "0.0.0"
 dependencies = [
  "adam-box",
+ "adam-conformance",
  "adam-contract",
  "adam-sluice",
  "nix",
