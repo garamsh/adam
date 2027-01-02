@@ -24,11 +24,11 @@ struct Act {
 
 /// One kind that a part gives.
 #[derive(Debug)]
-pub(super) struct Family {
+pub(crate) struct Family {
     /// The name in the Link contract.
     pub name: String,
     /// The name as the SDK's types say it.
-    present: Option<&'static str>,
+    pub(crate) present: Option<&'static str>,
     minor: u32,
     digest: u64,
     actions: Vec<Act>,
@@ -123,7 +123,7 @@ impl From<&Spoken> for Family {
 
 /// What the Link contract says of a kind that a part named. `None` for one of today's form that is
 /// not common.
-pub(super) fn family(kind: &Kind) -> Option<Family> {
+pub(crate) fn family(kind: &Kind) -> Option<Family> {
     match &kind.0 {
         Form::Link(spoken) => Some(Family::from(spoken.as_ref())),
         Form::Present(_) => {
@@ -146,7 +146,7 @@ impl Family {
         }
     }
 
-    pub(super) fn action(&self, name: &str) -> Option<u32> {
+    pub(crate) fn action(&self, name: &str) -> Option<u32> {
         let mut actions = self.actions.iter();
         actions.find_map(|action| (action.name == name).then_some(action.number))
     }
@@ -155,13 +155,18 @@ impl Family {
         self.actions.iter().find(|action| action.number == number)
     }
 
-    pub(super) fn action_name(&self, number: u32) -> Option<&str> {
+    pub(crate) fn action_name(&self, number: u32) -> Option<&str> {
         self.at(number).map(|action| action.name.as_str())
     }
 
     pub(super) fn whole(&self, number: u32, arguments: &[u8]) -> bool {
         self.at(number)
             .is_some_and(|action| action.whole.is_none_or(|whole| whole(arguments)))
+    }
+
+    pub(crate) fn stream_name(&self, number: u32) -> Option<&str> {
+        let mut streams = self.streams.iter();
+        streams.find_map(|(other, name)| (*other == number).then_some(name.as_str()))
     }
 
     pub(super) fn stream(&self, name: &str) -> Option<u32> {

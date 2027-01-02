@@ -145,6 +145,23 @@ pub enum Guard {
 }
 
 impl Limits {
+    pub(crate) fn from_link(limits: &adam_link::Limits) -> Self {
+        Self {
+            watchdog_ms: limits.watchdog_ms.into(),
+            must_rearm: limits.must_rearm,
+            max_open_actions: limits.max_open,
+            max_ahead: limits.max_ahead.into(),
+            safe_within_ms: limits.safe_within_ms.into(),
+            dead_within_ms: limits.dead_within_ms.into(),
+            guard: match limits.guard() {
+                adam_link::Guard::Unspecified => None,
+                adam_link::Guard::DeviceTimeout => Some(Guard::DeviceTimeout),
+                adam_link::Guard::EnableCircuit => Some(Guard::EnableCircuit),
+                adam_link::Guard::ChipWatchdog => Some(Guard::ChipWatchdog),
+            },
+        }
+    }
+
     pub(crate) fn into_wire(self) -> wire::DeviceLimits {
         wire::DeviceLimits {
             watchdog_ms: self.watchdog_ms,
@@ -293,6 +310,10 @@ pub struct Device {
     pub seen_on: String,
     /// Whether it can be used now.
     pub state: State,
+    /// What this one device is, in the words of who made or set up the part that gives it, or
+    /// empty. It is not to be trusted: no right, guard or approval is drawn from it. Said over the
+    /// Link contract alone.
+    pub description: String,
     pub(crate) epoch: u64,
 }
 
@@ -312,6 +333,7 @@ impl Device {
             } else {
                 State::Away
             },
+            description: String::new(),
             epoch: device.epoch,
         })
     }
@@ -351,6 +373,9 @@ pub struct Observation {
     pub data: Bytes,
     /// What is too large to be copied, such as the pixels of a picture. Given back when dropped.
     pub lent: Option<Lent>,
+    /// What an action that is decided from it names it by: its sequence, and over the Link
+    /// contract its time.
+    pub(crate) mark: u64,
 }
 
 impl Observation {
@@ -371,12 +396,13 @@ impl Observation {
             trusted: false,
             data: data.into(),
             lent: None,
+            mark: sequence,
         }
     }
 
     /// What is decided from this one.
     pub fn seen(&self) -> Option<Seen> {
-        Seen::of(self.sequence)
+        Seen::of(self.mark)
     }
 
     pub(crate) fn from_wire(event: wire::StreamEvent, lent: Option<Lent>) -> Option<Self> {
@@ -390,6 +416,7 @@ impl Observation {
             trusted,
             data: event.data,
             lent,
+            mark: event.sequence,
         })
     }
 

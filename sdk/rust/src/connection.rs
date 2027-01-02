@@ -22,7 +22,7 @@ use crate::session::{self, CONTRACT, Outbox, Session, SessionError};
 use adam_sdk_old::frame::MAX_FRAME;
 use adam_sdk_old::receive;
 
-mod words;
+pub(crate) mod words;
 
 /// What a message holds beside its content.
 const BESIDE: usize = 4096;
