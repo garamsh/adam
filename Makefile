@@ -448,7 +448,7 @@ image:
 # name gets them, and so do the launcher, the wrapper, the sandbox and the command line, which hold a body's
 # boxes and keys. Of sdk/go/ those are the packages that WALLS names, which the launcher and the wrapper are
 # built from. guide is what the guides are made of: it has the package built and followed.
-PLAIN = \.md$$|^docs/|^bench/|^tests/(bot|guide|reach|voice)/|^tests/arm/[^/]+\.go$$|^sdk/go/|^(core/[^/]+|old/core|old/sdk|contract/(kinds|link|rust)|sdk/rust|parts/[^/]+|tests/[^/]+)/(src|tests)/|^internal/(brain|kindrules|tools)/
+PLAIN = \.md$$|^docs/|^bench/|^tests/(bot|guide|reach|voice)/|^tests/arm/[^/]+\.go$$|^sdk/go/|^(core/[^/]+|old/core|old/mica|old/sdk|contract/(kinds|link|rust)|sdk/rust|parts/[^/]+|tests/[^/]+)/(src|tests)/|^internal/(brain|kindrules|tools)/
 WALLS = ^sdk/go/(descriptor|frame|contract/adam/(core|kind|launcher|plugin|text))/
 GUIDE = ^docs/(guide|example)/|^tests/(guide|reach)/
 plan:

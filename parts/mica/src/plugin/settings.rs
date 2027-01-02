@@ -12,7 +12,7 @@
 use std::io;
 use std::path::PathBuf;
 
-use adam_contract::plugin::v1beta1::StartInfo;
+use adam_sdk::given::{Part, Value};
 
 use crate::api::Endpoint;
 use crate::computer::Settings;
@@ -73,16 +73,15 @@ fn private(url: &str) -> bool {
 }
 
 /// The computer the spec names.
-pub(super) fn read(info: &StartInfo) -> Result<Settings, SettingsError> {
-    let fields = info.settings.iter().flat_map(|settings| &settings.fields);
+pub(super) fn read(part: &Part) -> Result<Settings, SettingsError> {
     let mut texts = std::collections::HashMap::new();
-    for (name, value) in fields {
+    for (name, value) in &part.settings {
         let name = NAMES
             .iter()
             .find(|known| *known == name)
             .ok_or_else(|| SettingsError::Unknown(name.clone()))?;
-        match &value.kind {
-            Some(prost_types::value::Kind::StringValue(text)) => texts.insert(*name, text.clone()),
+        match value {
+            Value::Text(text) => texts.insert(*name, text.clone()),
             _ => return Err(SettingsError::NotText((*name).to_owned())),
         };
     }
@@ -90,17 +89,13 @@ pub(super) fn read(info: &StartInfo) -> Result<Settings, SettingsError> {
     let url = take("url").ok_or(SettingsError::Missing("url"))?;
     let namespace = take("namespace").ok_or(SettingsError::Missing("namespace"))?;
     let name = take("sandbox").ok_or(SettingsError::Missing("sandbox"))?;
-    let gateway = info
-        .endpoints
-        .iter()
-        .find(|endpoint| endpoint.name == "gateway")
-        .map(|endpoint| PathBuf::from(&endpoint.path));
+    let gateway = part.endpoints.get("gateway").map(PathBuf::from);
     let file = take("token_file");
     let token = match (take("secret"), file.as_ref()) {
         // The placeholder is not secret: sluice puts the token in its place.
         // Without a gateway nothing puts it in.
         (Some(_), None) if gateway.is_none() => return Err(SettingsError::Gateway),
-        (Some(secret), None) => info
+        (Some(secret), None) => part
             .secrets
             .iter()
             .find(|known| known.name == secret)
@@ -136,32 +131,27 @@ pub(super) fn read(info: &StartInfo) -> Result<Settings, SettingsError> {
 
 #[cfg(test)]
 mod tests {
-    use adam_contract::core::v1beta1::Secret;
-    use prost_types::{Struct, Value, value::Kind};
+    use adam_sdk::given::Secret;
 
     use super::*;
 
-    fn info(settings: &[(&str, &str)]) -> StartInfo {
-        let fields = settings.iter().map(|(name, text)| {
-            let kind = Some(Kind::StringValue((*text).to_owned()));
-            ((*name).to_owned(), Value { kind })
-        });
-        StartInfo {
-            plugin: "mica".to_owned(),
-            endpoints: vec![adam_contract::plugin::v1beta1::Endpoint {
-                name: "gateway".to_owned(),
-                path: "/run/gateway.sock".to_owned(),
-            }],
-            settings: Some(Struct {
-                fields: fields.collect(),
-            }),
-            secrets: vec![Secret {
-                name: "node".to_owned(),
-                placeholder: "placeholder-of-the-node".to_owned(),
-                ..Secret::default()
-            }],
-            ..StartInfo::default()
-        }
+    fn part(settings: &[(&str, &str)]) -> Part {
+        let settings = settings
+            .iter()
+            .map(|(name, text)| ((*name).to_owned(), Value::Text((*text).to_owned())));
+        let mut part = Part {
+            name: "mica".to_owned(),
+            settings: settings.collect(),
+            ..Part::default()
+        };
+        part.endpoints
+            .insert("gateway".to_owned(), "/run/gateway.sock".to_owned());
+        part.secrets = vec![Secret {
+            name: "node".to_owned(),
+            hosts: Vec::new(),
+            placeholder: "placeholder-of-the-node".to_owned(),
+        }];
+        part
     }
 
     const COMPUTER: [(&str, &str); 3] = [
@@ -171,21 +161,21 @@ mod tests {
     ];
 
     fn with(more: &[(&'static str, &'static str)]) -> Result<Settings, SettingsError> {
-        read(&info(&[&COMPUTER[..], more].concat()))
+        read(&part(&[&COMPUTER[..], more].concat()))
     }
 
     #[test]
     fn a_token_file_is_not_sent_over_an_address_anyone_can_read() {
         let file = format!("{}/Cargo.toml", env!("CARGO_MANIFEST_DIR"));
-        let mut info = info(&[
+        let mut part = part(&[
             ("url", "http://node:7443"),
             ("namespace", "n"),
             ("sandbox", "s"),
             ("token_file", &file),
         ]);
-        info.endpoints.clear();
+        part.endpoints.clear();
 
-        assert!(matches!(read(&info), Err(SettingsError::Open)));
+        assert!(matches!(read(&part), Err(SettingsError::Open)));
     }
 
     #[test]
@@ -214,9 +204,9 @@ mod tests {
 
     #[test]
     fn a_secret_without_a_gateway_is_refused() {
-        let mut info = info(&[&COMPUTER[..], &[("secret", "node")]].concat());
-        info.endpoints.clear();
-        assert!(matches!(read(&info), Err(SettingsError::Gateway)));
+        let mut part = part(&[&COMPUTER[..], &[("secret", "node")]].concat());
+        part.endpoints.clear();
+        assert!(matches!(read(&part), Err(SettingsError::Gateway)));
     }
 
     #[test]

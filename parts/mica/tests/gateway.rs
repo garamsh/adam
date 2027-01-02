@@ -12,12 +12,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use adam_contract::command::v1beta1 as command;
-use adam_contract::files::v1beta1 as kind;
-use adam_contract::files::v1beta1::write::From as Before;
-use adam_mica::api::{ApiError, Endpoint};
-use adam_mica::command::{Error, Event, Sending};
-use adam_mica::{Computer, ConnectError, Settings};
+use adam_mica_link::api::{ApiError, Endpoint};
+use adam_mica_link::command::{Error, Event, Sending};
+use adam_mica_link::{Computer, ConnectError, Settings};
+use adam_sdk::kinds::messages::command;
+use adam_sdk::kinds::messages::files as kind;
+use adam_sdk::kinds::messages::files::write::From as Before;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use sha2::{Digest as _, Sha256};
@@ -89,15 +89,14 @@ async fn every_call_goes_to_the_gateway_with_the_whole_address()
     let write = kind::Write {
         path: path.clone(),
         from: Some(Before::Absent(true)),
-        to: Sha256::digest(&content).to_vec().into(),
-        content: content.clone().into(),
+        to: Sha256::digest(&content).to_vec(),
     };
-    computer.write("a", &write).await?;
+    computer.write("a", &write, content.clone().into()).await?;
     let read = kind::Read {
         path,
         ..kind::Read::default()
     };
-    assert_eq!(computer.read(&read).await?.content, content);
+    assert_eq!(computer.read(&read).await?.1, content);
     let list = kind::List {
         path: folder.path().to_string_lossy().into_owned(),
     };

@@ -231,7 +231,7 @@ MICA's languages are in [its document](https://github.com/garamsh/mica/blob/dev/
 - **What is not a part's to read is closed**: the name of an action, what a decision was made from, and a time within one session.
 - **The messages of the kind `command`.** Those of `files`, `tools` and `text` are not yet types of the SDK, and neither are a checker's.
 
-An [example part](../../sdk/rust/tests/example/part.rs) is written with that alone. `adam-mica` and `adam-arm` are still written with the session of [`old/sdk`](../../old/sdk), in the contract that it speaks.
+An [example part](../../sdk/rust/tests/example/part.rs) is written with that alone, and so is the connection to a MICA computer in [`parts/mica`](../../parts/mica), which will take the place of `adam-mica`. `adam-mica`, in [`old/mica`](../../old/mica), and `adam-arm` are still written with the session of [`old/sdk`](../../old/sdk), in the contract that it speaks.
 
 ## Rationale
 

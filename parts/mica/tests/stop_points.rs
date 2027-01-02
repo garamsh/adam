@@ -20,7 +20,14 @@ async fn only_a_build_with_the_feature_has_stop_points() -> Result<(), Box<dyn E
     let temporary = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let target = temporary.with_file_name("without-stop-points");
     let built = Command::new(env!("CARGO"))
-        .args(["build", "--locked", "-p", "adam-mica", "--bin", "adam-mica"])
+        .args([
+            "build",
+            "--locked",
+            "-p",
+            "adam-mica-link",
+            "--bin",
+            "adam-mica-link",
+        ])
         .arg("--target-dir")
         .arg(&target)
         .current_dir(env!("CARGO_MANIFEST_DIR"))
@@ -28,7 +35,7 @@ async fn only_a_build_with_the_feature_has_stop_points() -> Result<(), Box<dyn E
         .await?;
     assert!(built.success(), "the ordinary build: {built}");
 
-    assert!(holds(Path::new(env!("CARGO_BIN_EXE_adam-mica")))?);
-    assert!(!holds(&target.join("debug/adam-mica"))?);
+    assert!(holds(Path::new(env!("CARGO_BIN_EXE_adam-mica-link")))?);
+    assert!(!holds(&target.join("debug/adam-mica-link"))?);
     Ok(())
 }
