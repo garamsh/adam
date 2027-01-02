@@ -300,7 +300,7 @@ package: fetch-sluice
 	$(RELEASE_TOOL) go-licenses save $(PACKED) --ignore github.com/garamsh --save_path $(STAGE)/share/doc/adam/go 2>$(PACKAGES)/go-licenses.log \
 		|| { cat $(PACKAGES)/go-licenses.log >&2; exit 1; }
 	cp "$$(ls "$$(go env GOROOT)/LICENSE" /usr/share/licenses/go/LICENSE 2>/dev/null | head -n 1)" $(STAGE)/share/doc/adam/go/LICENSE
-	$(call notices,core,$(STAGE)/share/doc/adam,crates-adam-core.txt)
+	$(call notices,old/core,$(STAGE)/share/doc/adam,crates-adam-core.txt)
 	$(call notices,parts/mica,$(STAGE)/share/doc/adam,crates-adam-mica.txt)
 	$(call notices,tests/conformance,$(CONFORMANCE),crates.txt)
 	mkdir $(STAGE)/share/doc/adam/sluice
