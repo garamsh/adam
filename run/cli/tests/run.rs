@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use adam_cli::{App, Failure, Timing};
 use adam_contract::body::v1beta1::body_service_server::{BodyService, BodyServiceServer};
 use adam_contract::body::v1beta1::*;
-use rustix::process::{Pid, Signal, kill_process};
+use rustix::process::{Pid, Resource, Signal, getrlimit, kill_process, setrlimit};
 use tokio_stream::Stream;
 use tokio_stream::wrappers::UnixListenerStream;
 use tonic::{Request, Response, Status, Streaming};
@@ -36,6 +36,11 @@ fn main() -> ExitCode {
 
 fn tests(arguments: &[String]) -> ExitCode {
     let all: [(&str, fn()); 15] = [
+        // First: a run of this program forbids dumps to all that come after it.
+        (
+            "neither_program_can_leave_a_core_dump",
+            neither_program_can_leave_a_core_dump,
+        ),
         (
             "a_body_runs_until_it_is_stopped",
             a_body_runs_until_it_is_stopped,
@@ -80,10 +85,6 @@ fn tests(arguments: &[String]) -> ExitCode {
         (
             "a_program_named_without_a_folder_is_the_one_here",
             a_program_named_without_a_folder_is_the_one_here,
-        ),
-        (
-            "neither_program_can_leave_a_core_dump",
-            neither_program_can_leave_a_core_dump,
         ),
         (
             "how_long_to_keep_is_said_to_the_launcher_alone",
@@ -673,6 +674,15 @@ fn neither_program_can_leave_a_core_dump() {
         let kept = machine.path(&format!("state/adam/demo/{program}.dumps"));
         fs::read_to_string(kept).unwrap_or_default()
     };
+
+    // A machine that allows no dump as it is would show nothing.
+    let mut allowed = getrlimit(Resource::Core);
+    allowed.current = allowed.maximum;
+    if allowed.current == Some(0) {
+        println!("  not shown here: this machine allows no dump to anyone");
+        return;
+    }
+    setrlimit(Resource::Core, allowed).unwrap();
 
     machine.run_until(|| !dumps("core").is_empty() && !dumps("launcher").is_empty());
 
