@@ -4,6 +4,8 @@ yanked = "deny"
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+# This repository at a tag of a release, whose client a test calls the core with.
+allow-git = ["https://github.com/garamsh/adam"]
 
 [bans]
 multiple-versions = "allow"
