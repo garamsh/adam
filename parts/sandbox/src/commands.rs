@@ -554,4 +554,36 @@ mod tests {
         assert!(rank(Some(&ended(None))) > rank(Some(&running)));
         assert!(rank(Some(&not_started(wire::NotStartedCause::Folder))) > rank(Some(&running)));
     }
+
+    #[test]
+    fn an_environment_that_cannot_be_is_refused() {
+        let name = Name {
+            key: "a-1".to_owned(),
+            number: 1,
+        };
+        let long = "x".repeat(MAX_VARIABLE);
+        let many: Vec<(String, String)> = (0..5)
+            .map(|n| (n.to_string(), "x".repeat(MAX_VARIABLE - 1)))
+            .collect();
+        let refused = [
+            vec![(String::new(), "v".to_owned())],
+            vec![("A=B".to_owned(), "v".to_owned())],
+            vec![("A".to_owned(), "v\0".to_owned())],
+            vec![("A".to_owned(), long)],
+            many,
+        ];
+        for environment in refused {
+            let start = Start {
+                script: "true".to_owned(),
+                environment: environment.into_iter().collect(),
+                ..Start::default()
+            };
+            assert!(opening(&name, start, "/work").is_err());
+        }
+        let start = Start {
+            script: "tr\0ue".to_owned(),
+            ..Start::default()
+        };
+        assert!(opening(&name, start, "/work").is_err());
+    }
 }

@@ -10,6 +10,7 @@ use adam_sdk::device::{Limits, Observation, Offer, Reach, State, Unit};
 use adam_sdk::end::{End, Outcome, Why};
 use adam_sdk::key::{Key, Origin};
 use adam_sdk::kinds::tools::{self, Call, CallEnd, CallFailure, Reason, ToolList, Values};
+use adam_sdk::moment::Moment;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
@@ -205,6 +206,44 @@ async fn call(
     }
 }
 
+/// What the core is to be told of the device. Only the newest is said, so that nothing piles up for a
+/// core that takes no more.
+#[derive(Clone, Default)]
+struct Telling {
+    /// How often the core took the unit. It starts from a device that is ready.
+    taken: u64,
+    away: bool,
+    /// The number of the newest list to say, from 1 on.
+    sequence: u64,
+    /// The list and when it was to be said.
+    list: Option<(Arc<ToolList>, Moment)>,
+}
+
+/// Says the state of the device and the list, beside the loop: saying waits until the core takes
+/// it, and a halt does not wait for that.
+async fn tell(mut telling: watch::Receiver<Telling>, reporter: Reporter) -> Result<(), Error> {
+    let (mut taken, mut away, mut sequence) = (0, false, 0);
+    while telling.changed().await.is_ok() {
+        let told = telling.borrow_and_update().clone();
+        if told.taken != taken {
+            (taken, away) = (told.taken, false);
+        }
+        if told.away != away {
+            away = told.away;
+            let state = if away { State::Away } else { State::Ready };
+            reporter.state(&[DEVICE], state).await?;
+        }
+        if told.sequence != sequence
+            && let Some((list, at)) = &told.list
+        {
+            sequence = told.sequence;
+            let piece = Observation::new(DEVICE, tools::LIST, sequence, *at, list.encode());
+            reporter.observe(piece).await?;
+        }
+    }
+    Ok(())
+}
+
 struct Part {
     unit: String,
     settings: Settings,
@@ -214,7 +253,7 @@ struct Part {
     /// The registration was sent, and answered.
     registered: bool,
     numbered: bool,
-    sequence: u64,
+    telling: watch::Sender<Telling>,
     tasks: JoinSet<()>,
 }
 
@@ -227,6 +266,9 @@ pub(crate) async fn serve(
     let (told, mut reached) = watch::channel(Reached::default());
     let mut following = JoinSet::new();
     following.spawn(follow(server, settings.only_reads.clone(), POLL, told));
+    let (telling, told_core) = watch::channel(Telling::default());
+    let mut teller = JoinSet::new();
+    teller.spawn(tell(told_core, connection.reporter()));
     let mut part = Part {
         unit,
         settings,
@@ -235,7 +277,7 @@ pub(crate) async fn serve(
         calls: Arc::default(),
         registered: false,
         numbered: false,
-        sequence: 0,
+        telling,
         tasks: JoinSet::new(),
     };
     loop {
@@ -244,6 +286,12 @@ pub(crate) async fn serve(
             Ok(()) = reached.changed() => {
                 let now = reached.borrow_and_update().clone();
                 part.update(now, &mut connection).await?;
+            }
+            // The way to the core is gone. The loop hears of that itself, unless this is first.
+            Some(ended) = teller.join_next() => {
+                if let Ok(ended) = ended {
+                    ended?;
+                }
             }
         }
         while part.tasks.try_join_next().is_some() {}
@@ -293,48 +341,38 @@ impl Part {
             }
         } else if self.numbered {
             if was != is {
-                self.state().await?;
+                self.state();
             }
             if is {
-                self.publish(connection).await?;
+                self.publish(connection);
             }
         }
         Ok(())
     }
 
-    async fn state(&mut self) -> Result<(), Error> {
-        let state = match self.reached.caller {
-            Some(_) => State::Ready,
-            None => State::Away,
-        };
-        self.reporter.state(&[DEVICE], state).await?;
-        Ok(())
+    fn state(&self) {
+        let away = self.reached.caller.is_none();
+        self.telling.send_modify(|telling| telling.away = away);
     }
 
-    async fn publish(&mut self, connection: &Connection) -> Result<(), Error> {
+    fn publish(&self, connection: &Connection) {
         let Some(list) = &self.reached.list else {
-            return Ok(());
+            return;
         };
-        self.sequence += 1;
-        let piece = Observation::new(
-            DEVICE,
-            tools::LIST,
-            self.sequence,
-            connection.now(),
-            list.encode(),
-        );
-        self.reporter.observe(piece).await?;
-        Ok(())
+        let told = (list.clone(), connection.now());
+        self.telling.send_modify(|telling| {
+            telling.sequence += 1;
+            telling.list = Some(told);
+        });
     }
 
     async fn take(&mut self, event: Event, connection: &mut Connection) -> Result<(), Error> {
         match event {
             Event::Registered { .. } => {
                 self.numbered = true;
-                if self.reached.caller.is_none() {
-                    self.state().await?;
-                }
-                self.publish(connection).await?;
+                self.telling.send_modify(|telling| telling.taken += 1);
+                self.state();
+                self.publish(connection);
             }
             Event::Refused { reason, .. } => eprintln!("the core refused the unit: {reason}"),
             Event::Act(action) => {
@@ -490,7 +528,10 @@ impl Part {
 }
 
 #[cfg(test)]
-mod tests {
+mod core_tests;
+
+#[cfg(test)]
+pub(super) mod tests {
     use std::io::{self, BufRead, BufReader, Read, Write};
     use std::net::{SocketAddr, TcpListener, TcpStream};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -503,17 +544,21 @@ mod tests {
 
     /// A server for one test, and what it has been asked.
     #[derive(Default)]
-    struct Fake {
+    pub(super) struct Fake {
         /// It answers no list while a call runs.
-        busy: bool,
+        pub(super) busy: bool,
         /// It says with each list that the list changed.
-        restless: bool,
+        pub(super) restless: bool,
         /// It drops every connection.
-        gone: AtomicBool,
-        running: AtomicUsize,
-        lists: AtomicUsize,
+        pub(super) gone: AtomicBool,
+        pub(super) running: AtomicUsize,
+        /// How often it was told to cancel a call.
+        pub(super) cancelled: AtomicUsize,
+        /// Its tools have long descriptions.
+        pub(super) wordy: bool,
+        pub(super) lists: AtomicUsize,
         /// It has one tool more, which a call with `change` brings.
-        grown: AtomicBool,
+        pub(super) grown: AtomicBool,
     }
 
     /// Answers one request. A call takes 3 seconds, unless its arguments say what else it does:
@@ -532,6 +577,9 @@ mod tests {
         reader.read_exact(&mut body)?;
         let request: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
         let mut says_changed = false;
+        if request["method"] == "notifications/cancelled" {
+            fake.cancelled.fetch_add(1, Ordering::SeqCst);
+        }
         let result = match request["method"].as_str().unwrap_or_default() {
             "initialize" => Some(json!({
                 "protocolVersion": "2025-11-25",
@@ -547,6 +595,16 @@ mod tests {
                 let mut tools = vec![json!({"name": "echo", "inputSchema": {"type": "object"}})];
                 if fake.grown.load(Ordering::SeqCst) {
                     tools.push(json!({"name": "more", "inputSchema": {"type": "object"}}));
+                }
+                if fake.wordy {
+                    let long = "d".repeat(64 << 10);
+                    for number in 0..14 {
+                        tools.push(json!({
+                            "name": format!("long{number}"),
+                            "description": long,
+                            "inputSchema": {"type": "object"},
+                        }));
+                    }
                 }
                 Some(json!({"tools": tools}))
             }
@@ -599,7 +657,7 @@ mod tests {
         )
     }
 
-    fn served(fake: Arc<Fake>) -> io::Result<SocketAddr> {
+    pub(super) fn served(fake: Arc<Fake>) -> io::Result<SocketAddr> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let address = listener.local_addr()?;
         thread::spawn(move || {
@@ -669,6 +727,25 @@ mod tests {
     #[tokio::test]
     async fn calls_do_not_keep_the_list_from_being_asked_for() {
         assert_eq!(done(false, 20).await, Some(20));
+    }
+
+    #[tokio::test]
+    async fn a_call_that_was_stopped_before_it_left_is_not_sent() {
+        let fake = Arc::new(Fake::default());
+        let Some((reached, _work)) = followed(fake.clone(), POLL).await else {
+            panic!("the server is not reached");
+        };
+        let now = reached.borrow().clone();
+        for why in [Why::Stopped, Why::Halt] {
+            let (_stop, stopping) = watch::channel(Some(why));
+            let request = Call {
+                tool: "echo".to_owned(),
+                arguments: "{}".to_owned(),
+            };
+            let end = super::call(now.clone(), request, Duration::from_secs(20), stopping).await;
+            assert_eq!((end.outcome, end.why), (Outcome::Stopped, why));
+        }
+        assert_eq!(fake.running.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]
