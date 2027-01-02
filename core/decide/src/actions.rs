@@ -300,6 +300,9 @@ impl Core {
             false => self.accept(link, id, retry, digest.unwrap_or_default(), act),
         };
         if let Err((why, text)) = taken {
+            // A key refused for want of its device is free for one that is there, also where the device is there
+            // and the part does not use it.
+            let digest = digest.filter(|_| why != Why::NoDevice);
             self.remember_unstarted(id, retry, digest.or(before));
             self.tell_not_started(link, id, retry, why, &text);
         }

@@ -279,11 +279,10 @@ impl Run {
         folder: &Path,
         kinds: impl FnOnce(Option<&[u8]>) -> Result<Vec<Kind>, String>,
     ) -> Result<Self, StoreError> {
-        let (mut store, records) = Store::open(folder, Room::default())?;
+        let (store, records) = Store::open(folder, Room::default())?;
         let stored = store.spec()?;
         let kinds =
             kinds(stored.as_ref().map(|(_, spec)| spec.as_slice())).map_err(StoreError::Broken)?;
-        store.know_kinds(&kinds);
         let stored = stored.map(|(revision, spec)| Configured {
             revision,
             spec: spec.into(),
@@ -461,7 +460,6 @@ impl Run {
             let next = revision + 1;
             match self.store.set_spec(next, &asked.spec, asked.keep) {
                 Ok(()) => {
-                    self.store.know_kinds(&asked.kinds);
                     self.core.set_kinds(asked.kinds);
                     if let Err(broken) = self.tell_events() {
                         self.broken = Some(broken);
