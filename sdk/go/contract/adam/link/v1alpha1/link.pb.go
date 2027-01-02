@@ -1463,7 +1463,8 @@ func (x *Bye) GetAgainAfterMs() uint32 {
 // on a device holds, and a device that is not named stays as it was. What belongs together comes in one batch,
 // in as many words as it needs, and holds from the word without `more` on. So a brain never sees a pointer
 // without its screen. A part has at most 64 units and 256 devices, with those that are away: the unit that is away
-// the longest is forgotten when a new one needs its place and no action of it is open.
+// the longest is forgotten when a new one needs its place and no action of it is open. Devices
+// that a unit had before this session and has not named in it go first.
 type Register struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// In the first word of a batch.
@@ -2548,7 +2549,8 @@ type Ended struct {
 	Why Why `protobuf:"varint,2,opt,name=why,proto3,enum=adam.link.v1alpha1.Why" json:"why,omitempty"`
 	// One plain sentence. No key, no secret. At most 200 bytes.
 	Text string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
-	// The kind's message, serialized. Empty towards a part whose Hello.max_word it does not fit.
+	// The kind's message, serialized. Towards a part whose Hello.max_word it does not fit it is empty, and the text
+	// says so.
 	Detail []byte `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
 	// 0: not known. So it is in every end that the core read from its disk.
 	AtUs uint64 `protobuf:"varint,5,opt,name=at_us,json=atUs,proto3" json:"at_us,omitempty"`

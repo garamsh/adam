@@ -153,6 +153,8 @@ struct Field {
 #[derive(Clone, Debug, Default)]
 struct Shape {
     fields: BTreeMap<u32, Field>,
+    /// Numbers of the fields that have to be looked at also where they were not sent.
+    looked_at: Vec<u32>,
     map_entry: bool,
 }
 
@@ -251,6 +253,11 @@ impl Shapes {
                     return Err(format!("{name}.{} has the number of another", field.name));
                 }
             }
+            let looked_at = shape
+                .fields
+                .iter()
+                .filter(|(_, field)| shape.map_entry || field.rule.is_some());
+            shape.looked_at = looked_at.map(|(number, _)| *number).collect();
             shapes.shapes.push(shape);
             let by_rule = [
                 (SaidRule::Action, options.action),
@@ -425,14 +432,18 @@ impl Shapes {
                 }
             }
         }
-        for (number, field) in &shape.fields {
+        let looked_at = u32::try_from(shape.looked_at.len()).unwrap_or(u32::MAX);
+        *left = left.checked_sub(looked_at).ok_or(TOO_MANY)?;
+        for number in &shape.looked_at {
+            let Some(field) = shape.fields.get(number) else {
+                continue;
+            };
             let count = there.get(number).copied().unwrap_or(0);
             let named = |problem: &str| format!("has a field {} that {problem}", field.name);
             if count == 0
                 && shape.map_entry
                 && let Of::Message(of) = field.of
             {
-                *left = left.checked_sub(1).ok_or(TOO_MANY)?;
                 self.look(of, &[], depth + 1, left)?;
             }
             let Some(rule) = &field.rule else { continue };
