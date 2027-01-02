@@ -10,6 +10,7 @@ use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use adam_conformance::suite::model::FakeModel;
@@ -107,7 +108,10 @@ impl Forwarder {
             .status()
             .unwrap();
         assert!(built.success());
-        let image = format!("adam-test-first:{}", std::process::id());
+        // Tests of one program run side by side, and two imports to one name can fail.
+        static IMAGES: AtomicU32 = AtomicU32::new(0);
+        let number = IMAGES.fetch_add(1, Ordering::Relaxed);
+        let image = format!("adam-test-first:{}-{number}", std::process::id());
         let archive = folder.join("image.tar");
         let (archive, from) = (archive.to_str().unwrap(), folder.to_str().unwrap());
         run("tar", &["-C", from, "-cf", archive, "forward"]);
