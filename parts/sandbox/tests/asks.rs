@@ -37,6 +37,8 @@ struct Boxes {
     /// A box that is opened waits, and does not run.
     waits: bool,
     state: Option<wire::BoxState>,
+    /// The mark that the part had kept.
+    mark: u64,
     signals: Vec<i32>,
 }
 
@@ -68,6 +70,7 @@ impl Launcher {
             }),
             folder: folder.clone(),
             outputs: outputs.display().to_string(),
+            memory_mark: 0,
             folders: vec![wire::UnitFolder {
                 target: folder,
                 writable: true,
@@ -135,7 +138,14 @@ async fn serve(
                 };
                 let mut boxes = locked(&boxes);
                 let message = match request {
-                    Some(Request::GetUnit(_)) => Answer::Unit(unit.clone()),
+                    Some(Request::GetUnit(_)) => Answer::Unit(wire::Unit {
+                        memory_mark: boxes.mark,
+                        ..unit.clone()
+                    }),
+                    Some(Request::KeepMark(keep)) => {
+                        boxes.mark = keep.mark;
+                        Answer::MarkKept(wire::MarkKept::default())
+                    }
                     Some(Request::ListBoxes(_)) => Answer::BoxListing(wire::BoxListing {
                         boxes: boxes.state.iter().cloned().collect(),
                     }),
@@ -187,6 +197,8 @@ struct Core {
     // Kept open for as long as the part runs.
     _urgent: StdUnixStream,
     _part: JoinSet<()>,
+    /// The mark that the part offered its unit with.
+    offered: u64,
 }
 
 impl Core {
@@ -209,6 +221,7 @@ impl Core {
             words: UnixStream::from_std(core)?,
             _urgent: urgent,
             _part: part,
+            offered: 0,
         };
         let W::Hello(_) = timeout(SOON, core.hear()).await?? else {
             return Err("no hello".into());
@@ -225,7 +238,9 @@ impl Core {
         .await?;
         loop {
             if let W::Register(register) = timeout(SOON, core.hear()).await?? {
-                let unit = register.unit.ok_or("no unit")?.number;
+                let offered = register.unit.ok_or("no unit")?;
+                core.offered = offered.mark;
+                let unit = offered.number;
                 core.say(W::Registered(link::Registered {
                     unit,
                     mark: 42,
@@ -436,5 +451,66 @@ async fn a_stop_that_came_while_the_launcher_was_away_reaches_it() -> Result<(),
     })
     .await?;
     assert_eq!(locked(&launcher.boxes).signals, [libc::SIGTERM]);
+    Ok(())
+}
+
+/// Lets the part die with its link and its connection to the launcher, and waits for another.
+async fn again(launcher: &mut Launcher, core: Core) -> Result<Core, Failed> {
+    timeout(SOON, async {
+        while locked(&launcher.boxes).mark == 0 {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await?;
+    drop(core);
+    launcher.go().await?;
+    launcher.come()?;
+    Core::meet(&launcher.socket).await
+}
+
+#[tokio::test]
+async fn a_command_goes_on_when_only_the_part_starts_again() -> Result<(), Failed> {
+    let dir = tempfile::tempdir()?;
+    let mut launcher = Launcher::new(dir.path(), false)?;
+    let mut core = Core::meet(&launcher.socket).await?;
+    assert_eq!(core.offered, 0);
+    core.start().await?;
+    core.piece().await?;
+    let mut core = again(&mut launcher, core).await?;
+    assert_eq!(core.offered, 42);
+    core.ask(COMMAND).await?;
+    assert_eq!(core.piece().await?.data, b"hi");
+    assert!(locked(&launcher.boxes).signals.is_empty());
+
+    let ended = core_wire::ProcessEnd {
+        how: Some(core_wire::process_end::How::ExitStatus(0)),
+    };
+    launcher
+        .change(wire::box_state::State::Ended(ended))
+        .await?;
+    loop {
+        match core.report().await? {
+            report::What::Running(_) => {}
+            report::What::Ended(ended) => {
+                assert_eq!(ended.outcome(), link::Outcome::Done, "{ended:?}");
+                return Ok(());
+            }
+            other => return Err(format!("{other:?}").into()),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_write_asked_about_after_the_part_started_again_cannot_be_told() -> Result<(), Failed> {
+    let dir = tempfile::tempdir()?;
+    let mut launcher = Launcher::new(dir.path(), false)?;
+    let core = Core::meet(&launcher.socket).await?;
+    let mut core = again(&mut launcher, core).await?;
+    core.ask(FILES).await?;
+    let said = core.report().await?;
+    let report::What::Ended(ended) = &said else {
+        return Err(format!("{said:?}").into());
+    };
+    assert_eq!(ended.outcome(), link::Outcome::Unspecified);
     Ok(())
 }

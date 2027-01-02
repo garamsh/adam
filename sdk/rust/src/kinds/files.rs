@@ -378,6 +378,14 @@ impl Content {
     /// When it is none of a `read`.
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         let end = wire::ReadEnd::decode(bytes)?;
+        // An end in another form of the kind can read as one of this, with more than the file.
+        if end.content.len() as u64 > end.size {
+            #[expect(
+                deprecated,
+                reason = "prost has no other way to make an error of one's own"
+            )]
+            return Err(DecodeError::new("more content than the file has"));
+        }
         Ok(Self {
             content: end.content,
             digest: end.digest,
@@ -467,6 +475,16 @@ mod tests {
                 "{read:?}"
             );
         }
+    }
+
+    #[test]
+    fn an_end_with_more_content_than_the_file_has_is_none() {
+        let content = Content {
+            content: Bytes::from_static(&[1; 32]),
+            digest: Bytes::new(),
+            size: 0,
+        };
+        assert!(Content::decode(&content.encode()).is_err());
     }
 
     #[test]
