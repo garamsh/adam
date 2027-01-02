@@ -255,6 +255,8 @@ version = "0.0.0"
 dependencies = [
  "adam-conformance-link",
  "adam-contract",
+ "adam-core-decide",
+ "adam-core-linux",
  "adam-kinds",
  "adam-link",
  "adam-sdk-old",
@@ -265,6 +267,7 @@ dependencies = [
  "prost-types",
  "rustix",
  "sha2",
+ "tempfile",
  "thiserror",
  "tokio",
 ]
