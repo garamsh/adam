@@ -4,6 +4,7 @@
 // Says to clippy that the helpers here are test code too.
 #![cfg(test)]
 
+#[path = "shared/desk.rs"]
 mod desk;
 
 use std::fs::File;

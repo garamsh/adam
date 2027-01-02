@@ -348,8 +348,8 @@ async fn a_halt_is_answered_while_the_core_takes_nothing() -> Result<(), Failed>
     });
     let mut core = Core::start(fake).await?;
     core.take().await?;
-    // The list is longer than a socket holds, and is not read.
-    sleep(Duration::from_secs(2)).await;
+    // The list has begun to be written. It is longer than a socket holds, and is not read.
+    timeout(SOON, core.words.readable()).await??;
     core.halt(2).await?;
     assert_eq!(core.stopped(2).await?, Vec::<u64>::new());
     Ok(())
