@@ -313,7 +313,8 @@ jobs:
     needs: [check, image]
     if: needs.check.outputs.publish == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # The files go to the store and come back from it to be checked, which has taken 9 min each way.
+    timeout-minutes: 60
     # Holds the secrets of the store and the registry. Only a tag v* enters it.
     environment: releases
     permissions:
