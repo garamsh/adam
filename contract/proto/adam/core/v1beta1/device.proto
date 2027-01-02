@@ -2,13 +2,11 @@ syntax = "proto3";
 
 package adam.core.v1beta1;
 
-import "adam/pool/v1alpha1/pool.proto";
-
 // The exact version of a kind.
 message KindVersion {
-  // As in KindRule.name.
+  // The name of the kind.
   string name = 1;
-  // As in KindRule.minor.
+  // Its minor version.
   uint32 minor = 2;
   // SHA-256 of the kind's package, 32 bytes.
   bytes digest = 3;
@@ -31,8 +29,8 @@ message DeviceLimits {
   // flows it counts from the moment nothing is left to apply, and not after the last piece. When it
   // is over, the output ends failed with END_REASON_WATCHDOG.
   uint64 watchdog_ms = 1;
-  // What the device does then, in the kind's words.
-  string neutral = 2;
+  reserved 2;
+  reserved "neutral";
   // It has to be armed again afterwards.
   bool must_rearm = 3;
   // Most open actions on it; one that was not started is not open. 0: 64. The core refuses one more as REFUSAL_TOO_MANY_OPEN.
@@ -59,41 +57,13 @@ message Device {
   DeviceLimits limits = 6;
   // Action types lasting on this device beyond what the kind says.
   repeated string more_lasting = 7;
-  // Name of the device it is seen on, as a pointer on a monitor.
-  string seen_on = 8;
+  reserved 8;
+  reserved "seen_on";
   // The present epoch. An action with an older one is refused.
   uint64 epoch = 9;
   // The connection reaches the unit, the core has its answers about open actions, and every checker of
   // the device is there. While false, a new action is refused as REFUSAL_AWAY.
   bool reachable = 10;
-}
-
-// One event of a stream of a device.
-message StreamEvent {
-  // Number of the device.
-  uint64 device_number = 1;
-  // The kind's name for the stream.
-  string stream = 2;
-  // One more with each event of this stream. A reader sees a gap from it.
-  uint64 sequence = 3;
-  // When it happened.
-  int64 happened_ns = 4;
-  // When the core got it. Set by the core.
-  int64 arrived_ns = 5;
-  // Name of the clock `happened_ns` is on. Empty: the body's.
-  string clock = 6;
-  // Raised when what was seen before no longer holds: a resize, a wake.
-  uint64 generation = 7;
-  // The actions and inputs that led to it, where known: a repeat key, or `input:<number>`.
-  repeated string causes = 8;
-  // From the spec. Set by the core; a connection's word on it is dropped.
-  Trust trust = 9;
-  // The kind's message for the stream, serialized. At most 9 MiB.
-  bytes data = 10;
-  // Where the rest of it is, when that is too large to be copied, such as the pixels of a picture. Only
-  // in a stream of the class state, and never to a host. The reader has it until it gives it back
-  // (adam.pool.v1alpha1.ReturnSlot).
-  adam.pool.v1alpha1.Slot slot = 11;
 }
 
 // Whether what a stream brings may be an instruction. The spec says it, never a connection.

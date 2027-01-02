@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 use adam_contract::body::v1beta1::event::Data;
 use adam_contract::body::v1beta1::{Host, Spec};
 use adam_contract::core::v1beta1::{EndReason, Outcome as ContractOutcome};
-use adam_contract::text::v1beta1::Say;
+use adam_contract::text::v1beta2::Say;
 use adam_core_decide::{
     ActionId, Core, End, Erasure, Event, Input, InputKey, InputWhat, Kind, Memory, Now, Opened,
     Record, Settings, State,

@@ -9,14 +9,15 @@ mod generated {
         clippy::allow_attributes,
         clippy::allow_attributes_without_reason,
         clippy::large_enum_variant,
+        dead_code,
         reason = "the generator writes these"
     )]
     include!(concat!(env!("OUT_DIR"), "/contract.rs"));
 }
 
 pub use generated::adam::{
-    body, checker, command, core, files, keyboard, launcher, microphone, monitor, plugin, pointer,
-    pool, speaker, start, text, tools,
+    body, command, core, files, keyboard, launcher, microphone, monitor, pointer, speaker, start,
+    text, tools,
 };
 
 /// The serialized descriptors of every contract and common kind, with their options.

@@ -2,7 +2,7 @@
 
 Governs the outer contract of Adam, between a host (garam or any other) and one body, and the adapters at that edge.
 
-**Not all of this is in the core that ships.** `core/linux` does not yet answer `Attach` or `AttachHalts`, and a spec of it has no `routes`, roles or `host_connections` ([the spec as a file](#the-spec-as-a-file)). The text below on those says what v0.1.0 does. This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. Of what speaks them, the command line, a caller of this contract, and `core/linux`, which serves it on a PC's socket (not over a network), are built.
+**Not all of this is in the core that ships.** The contract has no call that [attaches a device](#attaching-a-device) of the host, and a spec of the core has no `routes` or roles ([the spec as a file](#the-spec-as-a-file)). This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. Of what speaks them, the command line, a caller of this contract, and `core/linux`, which serves it on a PC's socket (not over a network), are built.
 
 ## Current decisions
 
@@ -33,14 +33,12 @@ Governs the outer contract of Adam, between a host (garam or any other) and one 
 
 ### Attaching a device
 
-**A host's devices are a connection like a plugin's, without a program.** The spec names it under `host_connections`, with the same fields for trust, being away and reach. It has to say the reach. A route joins it to a brain. The core refuses an attachment that the spec does not name.
+**A host's devices are a connection like a plugin's, without a program.** v0.1.0 attached them with the calls `Attach` and `AttachHalts`, which carried the plugin contract. They left the contract with it ([ADR 0032](adr/0032-one-contract-of-words-goes-over-every-way-and-replaces-the-plugin-contract.md)). What a new way has to keep:
 
-- Two calls carry what a plugin's two sockets carry, message for message: `Attach` the actions, pieces, reports and streams, `AttachHalts` the halts, releases and cut-offs. The same random name in both joins them.
-- The host opens `AttachHalts` on a gRPC connection of its own, so that a cut-off does not wait behind queued sound.
-- **The host runs the [receiver's check](devices.md#kinds)**, with Adam's SDK, right before the device. A session of the SDK works on an attachment as it does in a plugin.
-- The devices are there while both calls are open. When one ends, the connection is [lost](failure.md) as when a plugin dies: an output that flows to it is cut off, and the host attaches again as a new attachment, in which it is asked for what was left open.
-- A change of the spec's own kinds ends every attachment, as it ends every connection plugin: what the core knows of their devices is by the kinds of before.
-- A newer attachment of the same connection takes the place of the older. The call that ends says why, and a host that was replaced does not attach again by itself.
+- **The host runs the [receiver's check](devices.md#kinds)**, with Adam's SDK, right before the device.
+- A halt or a cut-off does not wait behind queued sound.
+- When the way ends, the connection is [lost](failure.md) as when a program dies: an output that flows to it is cut off, and the host is asked for what was left open when it attaches again.
+- A newer attachment of the same connection takes the place of the older, and the older one does not attach again by itself.
 
 ### The spec as a file
 
@@ -103,4 +101,4 @@ host: {to: llm, from: user, trusted_sources: [person]}
 
 ## Open questions
 
-None.
+- How a host attaches its devices over the [Link contract](link.md).

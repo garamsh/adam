@@ -813,11 +813,11 @@ enum KeepWhy {
   KEEP_WHY_OPEN_KEY = 3;
 }
 
-// Brain: what it is doing, for the host, in the form of the body contract. The core looks only at `busy`.
+// Brain: what it is doing. The core looks only at `busy`.
 message Doing {
   // It works on a task. Until the first Doing of a session the core takes it that it does.
   bool busy = 1;
-  // What is shown of it.
+  // What is shown of it. Empty: the body contract has no form for it in this release.
   bytes activity = 2;
 }
 
