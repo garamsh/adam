@@ -36,6 +36,14 @@ pub struct Check<S = Subject> {
     pub run: fn(&S, &Path) -> Outcome,
 }
 
+impl<S> Clone for Check<S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<S> Copy for Check<S> {}
+
 impl<S> Check<S> {
     /// Runs it in a folder of its own.
     pub fn pass(&self, subject: &S) -> Outcome {

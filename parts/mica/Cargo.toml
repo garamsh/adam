@@ -34,6 +34,7 @@ tokio = { version = "1.55.0", features = ["rt", "time", "macros", "sync", "net"]
 
 [dev-dependencies]
 adam-mica-link = { path = ".", features = ["stop-points"] }
+adam-conformance-link = { version = "0.0.0", path = "../../tests/conformance/link" }
 adam-link = { version = "0.0.0", path = "../../contract/link" }
 diffy = { version = "0.5.2", features = ["std"] }
 http-body-util = "0.1.5"

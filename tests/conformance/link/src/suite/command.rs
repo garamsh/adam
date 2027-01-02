@@ -215,16 +215,6 @@ fn signal(brain: &mut Brain, device: u32, number: u64, of: u64, name: &str) -> O
     brain.act(number, 0, (device, action::SIGNAL), signal.encode_to_vec())
 }
 
-/// Whether a process of this number runs and is not only waiting to be collected.
-fn alive(process: &str) -> bool {
-    let stat = fs::read_to_string(format!("/proc/{process}/stat"));
-    let state = stat.ok().and_then(|stat| {
-        let after = stat.rsplit_once(") ")?.1;
-        after.chars().next()
-    });
-    state.is_some_and(|state| state != 'Z' && state != 'X')
-}
-
 /// The number that a script printed on its first line.
 fn printed(brain: &mut Brain, number: u64) -> Result<String, Failure> {
     brain.gives(number, "\n")?;
@@ -236,7 +226,10 @@ fn signal_reaches_all(part: &Part, folder: &Path) -> Outcome {
     let (mut brain, device) = meet(part, folder)?;
     run(&mut brain, device, 1, 0, "sleep 60 & echo $!; wait")?;
     let below = printed(&mut brain, 1)?;
-    ensure(alive(&below), format!("{below} does not run"))?;
+    ensure(
+        brain.machine.alive(&below)?,
+        format!("{below} does not run"),
+    )?;
     signal(&mut brain, device, 2, 1, "TERM")?;
     let sent = brain.end(2)?;
     ensure(sent.outcome() == Ends::Done, format!("the signal {sent:?}"))?;
@@ -245,7 +238,7 @@ fn signal_reaches_all(part: &Part, folder: &Path) -> Outcome {
     let how = detail(&ended)?.how;
     ensure(how == Some(How::Signal(15)), format!("how {how:?}"))?;
     brain.listen(Duration::from_millis(200))?;
-    ensure(!alive(&below), format!("{below} still runs"))
+    ensure(!brain.machine.alive(&below)?, format!("{below} still runs"))
 }
 
 fn signal_fails(part: &Part, folder: &Path) -> Outcome {
@@ -268,9 +261,15 @@ fn signal_fails(part: &Part, folder: &Path) -> Outcome {
 }
 
 /// The lines that commands added to this file of their folder.
-fn marks(brain: &Brain) -> usize {
-    let marks = fs::read_to_string(brain.launcher.folder().join("marks"));
-    marks.map_or(0, |marks| marks.lines().count())
+fn marks(brain: &Brain) -> Result<usize, Failure> {
+    let marks = brain.machine.read(&brain.launcher.folder().join("marks"))?;
+    Ok(marks.map_or(0, |marks| String::from_utf8_lossy(&marks).lines().count()))
+}
+
+/// Whether the marks that commands leave can be seen: a part that has its commands where the suite does
+/// not reach is looked at by its answers alone.
+fn sees_marks(brain: &Brain) -> bool {
+    brain.launcher.used() || brain.machine.is_elsewhere()
 }
 
 const MARKS: &str = "echo ran >> marks; sleep 1";
@@ -281,12 +280,9 @@ fn twice(part: &Part, folder: &Path) -> Outcome {
     run(&mut brain, device, 1, 0, MARKS)?;
     brain.end(1)?;
     brain.listen(Duration::from_millis(500))?;
-    // A part that has its commands elsewhere is looked at by its answers alone.
-    if brain.launcher.used() {
-        ensure(
-            marks(&brain) == 1,
-            format!("it ran {} times", marks(&brain)),
-        )?;
+    if sees_marks(&brain) {
+        let ran = marks(&brain)?;
+        ensure(ran == 1, format!("it ran {ran} times"))?;
     }
     let ends = brain.reports.iter();
     let ends = ends.filter(|(_, what)| matches!(what, What::Ended(_)));
@@ -328,7 +324,7 @@ fn never_starts(part: &Part, folder: &Path) -> Outcome {
     brain.listen(Duration::from_secs(1))?;
     let runs = |(_, what): &(u64, What)| matches!(what, What::Running(_));
     ensure(!brain.reports.iter().any(runs), "it runs")?;
-    ensure(marks(&brain) == 0, "it ran")
+    ensure(marks(&brain)? == 0, "it ran")
 }
 
 fn next_sending(part: &Part, folder: &Path) -> Outcome {
@@ -467,7 +463,10 @@ fn erased(part: &Part, folder: &Path) -> Outcome {
         brain.erased.contains(&ORIGIN).then_some(())
     })?;
     brain.listen(Duration::from_millis(200))?;
-    ensure(!alive(&process), format!("{process} still runs"))?;
+    ensure(
+        !brain.machine.alive(&process)?,
+        format!("{process} still runs"),
+    )?;
     if brain.launcher.used() {
         let left = fs::read_dir(brain.launcher.outputs())?.count();
         ensure(
@@ -507,10 +506,11 @@ fn twice_after_end(part: &Part, folder: &Path) -> Outcome {
     brain.end(1)?;
     run(&mut brain, device, 1, 0, "echo ran >> marks")?;
     brain.listen(Duration::from_secs(1))?;
-    ensure(
-        !brain.launcher.used() || marks(&brain) == 1,
-        format!("it ran {} times", marks(&brain)),
-    )
+    if sees_marks(&brain) {
+        let ran = marks(&brain)?;
+        ensure(ran == 1, format!("it ran {ran} times"))?;
+    }
+    Ok(())
 }
 
 fn stop_while_away(part: &Part, folder: &Path) -> Outcome {
@@ -529,7 +529,8 @@ fn refused(part: &Part, folder: &Path) -> Outcome {
         ..Start::default()
     };
     brain.refuses((device, action::START), start.encode_to_vec())?;
-    ensure(marks(&brain) == 0, format!("{} of them ran", marks(&brain)))
+    let ran = marks(&brain)?;
+    ensure(ran == 0, format!("{ran} of them ran"))
 }
 
 fn erase_unknown(part: &Part, folder: &Path) -> Outcome {
