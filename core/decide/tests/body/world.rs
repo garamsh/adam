@@ -267,7 +267,8 @@ impl Thing {
             Some(Why::OldEpoch)
         } else if self.never.contains(&id) {
             Some(Why::StoppedBefore)
-        } else if act.r#type == GROW && act.arguments == [10, 1, b'x'] {
+        } else if act.retry == 0 && act.arguments == [10, 1, b'x'] {
+            // It is armed from then on.
             Some(Why::NotArmed)
         } else {
             None

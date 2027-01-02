@@ -46,6 +46,7 @@ fn opened(number: u64) -> Record {
         unit: "arm".repeat(1_000),
         device: "left".into(),
         retry: 0,
+        digest: [9; 32],
         ends_with_device: false,
         under: None,
         takes_pieces: false,
@@ -148,6 +149,7 @@ fn events_that_wait_keep_no_record_out() {
             by: "mind".into(),
             unit: "arm".into(),
             device: "left".into(),
+            r#type: "bend".into(),
             act: Act {
                 key: Some(id(number).into()),
                 arguments: vec![7; 60_000],

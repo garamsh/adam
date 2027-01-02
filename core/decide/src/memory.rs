@@ -14,7 +14,7 @@ use adam_link::{
 };
 use sha2::{Digest, Sha256};
 
-use crate::actions::Open;
+use crate::actions::{Open, Unstarted};
 use crate::ends::Kept;
 use crate::links::Breach;
 use crate::{ActionId, Core, Lane, LinkId, Out, Record, Then, Ticket};
@@ -40,6 +40,9 @@ const MOST_RECORDS: usize = 1_024;
 pub const SMALLEST_WORD: u32 = 8 << 10;
 /// Most writes of its state that a part has under way.
 const MOST_KEEPS: usize = 64;
+/// How far the number of an action may be beyond the last that is on the disk. One further on goes to the disk
+/// too, so after a start the core knows a number beyond all that went to a device.
+const MOST_UNWRITTEN: u64 = 1_024;
 /// Most inputs, and most actions, that one write of the state names.
 const MOST_NAMED: usize = 256;
 
@@ -177,6 +180,12 @@ pub struct Remembered {
     records: BTreeMap<u64, Arc<[u8]>>,
     last_record: u64,
     last_action: u64,
+    /// The highest number of an action of which the record is on the disk.
+    written_action: u64,
+    /// The highest number that the part has used in a session of this run, when that is over.
+    pub used: u64,
+    /// The highest number that the part can have used before this run.
+    used_before: u64,
     /// The ends of its actions that its state does not hold yet, by their numbers.
     pub ends: BTreeMap<u64, Kept>,
     /// Units to which an action of it has gone.
@@ -184,7 +193,7 @@ pub struct Remembered {
     /// The spec does not name the part any more.
     pub is_retired: bool,
     /// What the part may send again, as long as it has no session: see `Session::unstarted`.
-    pub unstarted: BTreeMap<u64, u32>,
+    pub unstarted: BTreeMap<u64, Unstarted>,
     /// Writes of the state, in order. The first of them is at the disk.
     keeps: VecDeque<State>,
     /// The part has said Hello, and is answered when what is at the disk is done.
@@ -497,7 +506,7 @@ impl Core {
         self.remember(&part);
         let known = self.memories.get_mut(&part)?;
         if known.is_written && known.keeps.is_empty() {
-            return Some((known.origin, known.last_action));
+            return Some((known.origin, known.last_action.max(known.used)));
         }
         known.hello = Some((link, hello.clone()));
         None
@@ -535,6 +544,26 @@ impl Core {
             if !known.units.contains(unit) {
                 known.units.insert(unit.to_string());
             }
+        }
+    }
+
+    pub(crate) fn number_written(&mut self, id: ActionId) {
+        if let Some(known) = self.memory_of(id.origin) {
+            known.written_action = known.written_action.max(id.number);
+        }
+    }
+
+    /// The sender remembers, and the number is so far beyond what is on the disk that the record has to go there.
+    pub(crate) fn is_far(&self, id: ActionId) -> bool {
+        let known = self.memories.values().find(|known| known.is_of(id.origin));
+        known.is_some_and(|known| id.number > known.written_action.saturating_add(MOST_UNWRITTEN))
+    }
+
+    /// The core begins with what was on the disk.
+    pub(crate) fn begin_numbers(&mut self) {
+        for known in self.memories.values_mut() {
+            known.written_action = known.last_action;
+            known.used_before = known.last_action.saturating_add(MOST_UNWRITTEN);
         }
     }
 
@@ -577,13 +606,19 @@ impl Core {
         let Some(known) = self.remembered_by(link) else {
             return;
         };
+        let session = self.links.get(&link).and_then(|to| to.up.as_ref());
+        let highest = session.map_or(0, |session| session.highest);
         let written = known.inputs.values().filter(|one| one.ticket.is_none());
         let inputs: Vec<W> = written.map(|one| word_of(&one.input)).collect();
-        let next_record = known.last_record + 1;
+        let highest = highest.max(known.used_before);
+        let ready = Ready {
+            next_record: known.last_record + 1,
+            next_action: highest.saturating_add(1),
+        };
         for input in inputs {
             self.send(link, Lane::Sure, input);
         }
-        self.send(link, Lane::Sure, W::Ready(Ready { next_record }));
+        self.send(link, Lane::Sure, W::Ready(ready));
         if let Some(told) = self.up(link).and_then(|session| session.memory.as_mut()) {
             told.is_ready = true;
         }

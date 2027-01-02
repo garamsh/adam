@@ -46,6 +46,7 @@ fn opened(number: u64, retry: u32) -> Record {
         unit: "arm".into(),
         device: "left".into(),
         retry,
+        digest: [9; 32],
         ends_with_device: number.is_multiple_of(2),
         under: None,
         takes_pieces: false,
@@ -331,6 +332,7 @@ fn what_is_kept_of_a_part_is_read_as_it_was_written() {
             unit: "arm".to_owned(),
             device: "left".to_owned(),
             retry: 0,
+            digest: [9; 32],
             ends_with_device: false,
             under: None,
             takes_pieces: false,
@@ -429,6 +431,7 @@ fn sent(number: u64) -> Record {
         unit: "arm".to_owned(),
         device: "left".to_owned(),
         retry: 0,
+        digest: [9; 32],
         ends_with_device: false,
         under: None,
         takes_pieces: false,
@@ -440,6 +443,7 @@ fn done(number: u64) -> End {
     End {
         id: of_llm(number),
         retry: 0,
+        digest: [7; 32],
         unit: "arm".to_owned(),
         keeps: true,
         what: report::What::Ended(Ended {
@@ -637,6 +641,7 @@ fn an_action_has_its_events() {
         by: "llm".to_owned(),
         unit: "arm".to_owned(),
         device: "left".to_owned(),
+        r#type: "bend".into(),
         act: Act {
             r#type: 1,
             key: Some(of_llm(1).into()),

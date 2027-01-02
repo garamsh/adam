@@ -12,9 +12,7 @@ mod package;
 use adam_core_decide::{ActionId, Lost, NotTaken, Out, Part, Record};
 use adam_link::word::Word as W;
 use adam_link::*;
-use bench::{
-    ARM, Bench, DIG, FEEL, GROW, MIND, act, device, ended, hello, limb, part, register, said,
-};
+use bench::{ARM, Bench, DIG, FEEL, MIND, act, device, ended, hello, limb, part, register, said};
 
 fn mind_comes(bench: &mut Bench) {
     let remembers = Part {
@@ -179,7 +177,8 @@ fn a_part_that_is_forgotten_begins_anew_and_knows_nothing() {
         }),
     );
     assert!(left(&bench).is_empty());
-    for starts_anew in [false, true] {
+    // A new core does not know how many went without a record.
+    for (starts_anew, next) in [(false, 1), (true, 1_025)] {
         bench.out.clear();
         if starts_anew {
             bench.restart();
@@ -195,7 +194,7 @@ fn a_part_that_is_forgotten_begins_anew_and_knows_nothing() {
         assert!(matches!(&heard[0], W::Hello(hello) if hello.origin != before));
         assert!(matches!(
             heard.last(),
-            Some(W::Ready(Ready { next_record: 1 }))
+            Some(W::Ready(Ready { next_record: 1, next_action })) if *next_action == next
         ));
         let something = |word: &W| matches!(word, W::Recall(_) | W::Input(_));
         assert!(!heard.iter().any(something), "{heard:?}");
@@ -583,7 +582,7 @@ fn a_part_that_the_spec_drops_keeps_its_memory_and_nobody_waits_for_it() {
                 origin: before,
                 number: 1,
             },
-            GROW,
+            DIG,
             &[],
         )),
     );

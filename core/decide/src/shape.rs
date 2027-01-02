@@ -533,7 +533,9 @@ pub fn check_description(text: &str, most: usize) -> Result<(), String> {
     if text.len() > most {
         return Err(format!("has a description of more than {most} bytes"));
     }
-    if text.chars().any(char::is_control) {
+    // The separators of lines and paragraphs, and what Unicode calls Bidi_Control.
+    let hides = |one| matches!(one, '\u{2028}' | '\u{2029}' | '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    if text.chars().any(|one| one.is_control() || hides(one)) {
         return Err("has a description with a control character".to_string());
     }
     Ok(())

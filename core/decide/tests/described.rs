@@ -85,6 +85,8 @@ fn what_is_too_long_or_holds_a_control_character_is_refused() {
         "손".repeat(41),
         "a\nb".into(),
         "\u{9b}".into(),
+        "a\u{2028}b".into(),
+        "a\u{202e}b".into(),
     ] {
         let mut bench = begin(4_096);
         bench.say(ARM, register(0, vec![described(&wrong)]));

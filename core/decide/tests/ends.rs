@@ -427,6 +427,7 @@ fn what_happens_to_an_action_is_an_event_in_front_of_its_record() {
                 by,
                 unit,
                 device,
+                r#type,
                 act,
             },
             Some(Record::Opened(opened)),
@@ -437,6 +438,7 @@ fn what_happens_to_an_action_is_an_event_in_front_of_its_record() {
     };
     assert_eq!((&by[..], &unit[..], &device[..]), ("mind", "arm", "left"));
     assert_eq!((act.key, act.r#type), (Some(id.into()), GROW));
+    assert_eq!(r#type, "grow");
     assert_eq!((opened.id, &opened.by[..]), (id, "mind"));
     bench.say(ARM, said(id, done()));
     let over = events(&mut bench);

@@ -5,7 +5,7 @@ use alloc::string::String;
 
 use adam_link::{Outcome, Report, report};
 
-use crate::actions::{Open, shrink};
+use crate::actions::{Open, Unstarted, shrink};
 use crate::memory::{InputWhat, SMALLEST_WORD};
 use crate::{ActionId, Core, LinkId, Record, Then};
 
@@ -23,6 +23,8 @@ pub struct End {
     pub id: ActionId,
     /// How often it was sent before.
     pub retry: u32,
+    /// As in [`Opened`](crate::Opened).
+    pub digest: [u8; 32],
     /// Name of its unit.
     pub unit: String,
     /// The thing keeps something of it for the part, and may forget it only when the part has settled it.
@@ -67,6 +69,7 @@ impl Core {
         let end = End {
             id,
             retry: open.retry,
+            digest: open.digest,
             unit: open.unit.clone(),
             keeps: open.keeps,
             what,
@@ -177,7 +180,8 @@ impl Core {
         };
         let number = end.id.number;
         if let report::What::NotStarted(_) = end.what {
-            known.unstarted.insert(number, end.retry + 1);
+            let (retry, digest) = (end.retry + 1, Some(end.digest));
+            known.unstarted.insert(number, Unstarted { retry, digest });
         }
         let kept = Kept {
             end,

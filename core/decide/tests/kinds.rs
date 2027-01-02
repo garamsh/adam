@@ -387,7 +387,11 @@ fn a_description_that_is_too_long_or_holds_a_control_character_is_refused() {
         assert!(wrong(&"a".repeat(most + 1)).contains("more than"), "{most}");
         // Bytes count, not characters.
         assert!(wrong(&"손".repeat(most / 3 + 1)).contains("more than"));
-        for control in ["\\n", "\\t", "\\033", "\\177", "\\302\\205"] {
+        let escaped = ["\\n", "\\t", "\\033", "\\177", "\\302\\205"].map(str::to_string);
+        let separators = ['\u{2028}', '\u{2029}', '\u{61c}', '\u{200e}', '\u{200f}'];
+        let directions = ('\u{202a}'..='\u{202e}').chain('\u{2066}'..='\u{2069}');
+        let plain = separators.into_iter().chain(directions);
+        for control in escaped.into_iter().chain(plain.map(String::from)) {
             let text = format!("a{control}b");
             assert!(wrong(&text).contains("control"), "{control}");
         }

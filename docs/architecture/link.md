@@ -56,6 +56,8 @@ The rest are additions. A side sends one only when the other named it.
 - The name of an action is a random number that the core made with the empty state of its sender, and a number that the sender counts up.
 - An action that is not safe to repeat is on the core's disk before it is sent, as [today](core.md#what-stays-in-the-core-on-every-route).
 - **`under` names the action that this one serves.** When that one ends or is stopped, the core stops this one. An approval of that one counts for this one. It gives no right.
+- **A key stands for one content.** An `Act` with a key that was used for another device, type or arguments is answered `NotStarted` with `KEY_USED`, and nothing is said of the action that has the key. The core compares a SHA-256 of the three. It has one as long as the action is open, its end is kept, or it may be sent again. Later, and for a part that does not remember as soon as the action is over, it answers as to an `Ask` and starts nothing.
+- **What a device does by itself while it is attached is an action too.** Then a stop ends it, and it does not begin again before it is asked.
 - **What stands behind a part counts for the part.** An action on a part that holds something lasting, or something of which the core does not know that, is on the disk before it is sent. An event of a part that reads anything that may not hold an instruction may not hold one either, for as long as the core runs.
 - **`seen_us` says when that was so from which the action was decided.** An event made from others carries the time of the oldest. A device refuses an action decided before its last change, and leaves out a piece that is older than its kind allows.
 
@@ -63,7 +65,8 @@ The rest are additions. A side sends one only when the other named it.
 
 - Every user sees the events. One holds the device and acts on it. Two that want to hold one are refused at the start.
 - A holder has no lease of its own. It loses the device when its link is silent for the time it gave, when it lets go, or when the spec names another.
-- Then the epoch of the device goes up and it is told to let go. It is away for everyone until it answers, and a device side that does not answer within 3 s is cut off. What the holder before sent comes too late and is dropped.
+- **One part has no wall inside.** A model that reads what strangers wrote and holds an arm near people is made as two parts, or the arm keeps to limits of its own.
+- When a holder loses the device, its epoch goes up and it is told to let go. It is away for everyone until it answers, and a device side that does not answer within 3 s is cut off. What the holder before sent comes too late and is dropped.
 
 ### Pieces and pools
 
@@ -85,7 +88,7 @@ The rest are additions. A side sends one only when the other named it.
 - **Nothing said is lost or comes twice.** An input counts once it is on the disk, also while the part is not there. It is told until a `Keep` names it, and the record and that the input is done are one write. What comes again under the same key is one input.
 - The writes of a state go to the disk one after the other. When one is refused, so are all behind it, and the part gives them again.
 - **A state has a limit**, in bytes and in records after its snapshot. A record for which there is no room is refused, and the part writes a snapshot before it gives that record again. All that answers a `Hello` fits at once on the way, so a part that remembers takes words of 8 KiB at least.
-- **No action is started twice.** The numbers that a part has used count beyond its session and beyond a start of the core. To a used one the core answers as to an `Ask`, unless the action never started.
+- **No action is started twice.** The numbers that a part has used count beyond its session and beyond a start of the core. To a used one the core answers as to an `Ask`, unless the action never started. `Ready.next_action` says where a part goes on that does not remember its last number. It counts the actions that left no record too: one whose number is more than 1,024 beyond the last on the disk goes to the disk as well, and after a start of the core the number is beyond that distance.
 - **No end is lost.** The core keeps the end of each action until a `Keep` of its sender settles it, also over its own death, and says it to who asks. What ended while the part was away it asks for when it is back.
 - When the session of such a part ends, its actions stop, but for those of which the thing keeps something (`ActionRule.keeps`) and that take no pieces. Those go on, and the part hears of them again when it is back. What they gave meanwhile is not told again, since the thing keeps it.
 - What is found out late of an action of which nobody could tell is an `Input`: that it runs, and how it ended.
@@ -103,8 +106,9 @@ The rest are additions. A side sends one only when the other named it.
 
 ### Loss and return
 
-- Either side is lost when nothing was heard of it for the time it named. Every word counts. `Alive` comes from the loop that does the work, and never from a timer beside it.
+- Either side is lost when nothing was heard of it for the time it named. Every word counts. `Alive` comes from the loop that does the work, and never from a timer beside it. In a part that holds a device it is the loop that sends values to that device.
 - On a loss the device side makes its devices safe by itself.
+- A device that can move by itself sets `must_rearm`, and keeps to it also when its line was pulled and it is alone.
 - A thing names its memory of past actions by a **mark** that the core made, and keeps the mark exactly as long as the memory.
 
 | The thing says | The core | The thing |
@@ -136,6 +140,7 @@ Of this section, the message `Start` is defined and the Rust SDK reads it; no pr
 
 - A part that runs as a process of its own inherits four descriptors: **3** the socket of ordinary words, **4** the socket of urgent words (`Stop`, `Stopped`), **5** a file with one `Start` (`adam/start/v1alpha1/start.proto`), **6** a file with the key of a model's API, empty for a part without one. No environment variable says any of it. A part that misses one does not start, and passes none of them on.
 - `Start` carries the part's name, its settings, its endpoints, the names, hosts and placeholders of its secrets, and whether the internet is limited. It has no field for a role: what a brain is told is in its settings, which it reads in its own shape and of which it refuses a name it does not know. The kinds a part may use are the core's alone.
+- **A part says its `Hello` within 10 s** after it was started, and again within 10 s after a session has ended. Until then the core takes it for one that runs, and after that for one that does not.
 
 ### Frames
 
@@ -176,7 +181,7 @@ Whatever a device is, what goes back and forth has one of these shapes. Who make
 - A kind gives its actions and streams numbers, says how pieces are delivered, and whether an action ends with its device, needs no guard, or leaves something that its sender may come for. An action of which the kind does not say that it needs no guard needs one.
 - A part registers a kind by name and a short digest. Only when the core does not know it does the part send the package.
 - **A package that came over a link gives no right.** Until the spec's `kinds` holds the whole package, each of its actions counts as lasting and as not safe to repeat, and is not believed to need no guard, to need no hold or to end with its device. The short digest finds a mistake and not an attack.
-- **A kind, an action, a stream, a field and a device each have a description**, for people and for an AI: at most 1,024 bytes for a kind and an action, 256 for a stream and a field, 120 for a device, and no control character. What is longer is refused.
+- **A kind, an action, a stream, a field and a device each have a description**, for people and for an AI: at most 1,024 bytes for a kind and an action, 256 for a stream and a field, 120 for a device. What is longer is refused, and so is one with a control character, a line break or a character that changes the direction of the text.
 - **A description gives no right.** It is what the maker says. No right, guard or approval follows from it, and a brain gets it as a text that is not to be trusted. The core hands it on and reads no meaning in it. A chip leaves that of its device out.
 - The values of a device have at most 16 KiB, and those of all devices of a part together 1 MiB. A part whose `max_word` a device does not fit gets it without its description, and if that is not enough as away and without its values.
 

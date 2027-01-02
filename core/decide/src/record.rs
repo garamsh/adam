@@ -106,6 +106,8 @@ pub struct Opened {
     pub device: String,
     /// How often it was sent before.
     pub retry: u32,
+    /// SHA-256 of what it asks for: the device, the type and the arguments. Under the same key nothing else is taken.
+    pub digest: [u8; 32],
     /// It does not go on without the device that did it.
     pub ends_with_device: bool,
     /// The action that it serves. It does not go on without that one.

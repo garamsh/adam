@@ -153,6 +153,8 @@ pub enum Event {
         unit: String,
         /// Name of its device in the unit.
         device: String,
+        /// Name of its type, as the kind of the device says it, also of a kind that the part brought.
+        r#type: String,
         /// What it is, with how often it was sent before.
         act: Act,
     },
@@ -356,6 +358,7 @@ impl Core {
         for record in records {
             core.restore(record);
         }
+        core.begin_numbers();
         core.stop_what_nobody_leads();
         core
     }

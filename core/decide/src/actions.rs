@@ -10,6 +10,7 @@ use adam_link::word::Word as W;
 use adam_link::{
     Act, Ask, DeviceState, NotStarted, Outcome, Report, Running, Sent, Settle, Why, report,
 };
+use sha2::{Digest, Sha256};
 
 use crate::devices::Device;
 use crate::flows::{Flow, Towards};
@@ -46,6 +47,8 @@ pub struct Open {
     pub epoch: u32,
     /// How often it was sent before.
     pub retry: u32,
+    /// Of what it asks for.
+    pub digest: [u8; 32],
     /// The action that it serves.
     under: Option<ActionId>,
     /// The pieces that go to the device.
@@ -80,6 +83,15 @@ pub struct Open {
     pub place: u64,
     /// When something last came of what it waits for.
     pub quiet_since_us: u64,
+}
+
+/// An action that never started, so it may be sent again.
+#[derive(Clone, Copy)]
+pub struct Unstarted {
+    /// How often it was sent.
+    pub retry: u32,
+    /// Of what it asked for. None: its device was not known.
+    pub digest: Option<[u8; 32]>,
 }
 
 enum Stage {
@@ -184,6 +196,7 @@ impl Core {
             device,
             epoch: 0,
             retry: opened.retry,
+            digest: opened.digest,
             under: opened.under,
             takes: None,
             gives: None,
@@ -224,6 +237,7 @@ impl Core {
             unit: open.unit.clone(),
             device: device.unwrap_or_default(),
             retry: open.retry,
+            digest: open.digest,
             ends_with_device: open.ends_with_device,
             under: open.under,
             takes_pieces: open.takes.is_some(),
@@ -237,14 +251,26 @@ impl Core {
             return Err("an action has no key".into());
         };
         let id = ActionId::from(key);
-        let (is_open, is_kept) = (self.open.contains_key(&id), self.kept(id).is_some());
+        let digest = self.digest_of(&act);
+        let open = self.open.get(&id).map(|open| open.digest);
+        let kept = self.kept(id).map(|kept| kept.end.digest);
+        let (is_open, is_kept) = (open.is_some(), kept.is_some());
         let Some(session) = self.up(link) else {
             return Ok(());
         };
         if session.origin == 0 || id.origin != session.origin {
             return Err("a key is not of who sends it".into());
         }
-        let retry = session.unstarted.get(&id.number).copied();
+        let unstarted = session.unstarted.get(&id.number).copied();
+        let before = open.or(kept).or(unstarted.and_then(|one| one.digest));
+        if let (Some(before), Some(digest)) = (before, digest)
+            && before != digest
+        {
+            let text = "the key was used for something else";
+            self.tell_not_started(link, id, act.retry, Why::KeyUsed, text);
+            return Ok(());
+        }
+        let retry = unstarted.map(|one| one.retry);
         match retry {
             Some(retry) if is_open => {
                 let text = "that it never started is not on the disk yet";
@@ -266,10 +292,10 @@ impl Core {
         let retry = retry.unwrap_or(0);
         let taken = match is_stopped {
             true => refuse(Why::StoppedBefore, "it was stopped before it came"),
-            false => self.accept(link, id, retry, act),
+            false => self.accept(link, id, retry, digest.unwrap_or_default(), act),
         };
         if let Err((why, text)) = taken {
-            self.remember_unstarted(id, retry);
+            self.remember_unstarted(id, retry, digest.or(before));
             self.tell_not_started(link, id, retry, why, &text);
         }
         Ok(())
@@ -280,6 +306,7 @@ impl Core {
         link: LinkId,
         id: ActionId,
         retry: u32,
+        digest: [u8; 32],
         mut act: Act,
     ) -> Result<(), Refusal> {
         if self.halted().is_some() {
@@ -335,6 +362,7 @@ impl Core {
             return refuse(Why::Busy, "as many actions are open as can be");
         }
         let (unit, device_name) = (device.unit.clone(), device.name.clone());
+        let type_name = action.rule.name.clone();
         // What a unit keeps of a part has to be found when it is forgotten.
         let is_first = self.remembers(id) && !self.has_been_at(id.origin, &unit);
         let ahead = u64::from(device.limits.max_ahead);
@@ -344,7 +372,7 @@ impl Core {
         };
         act.retry = retry;
         self.last_place += 1;
-        let intent = rule.has_intent() || rule.keeps() || is_first;
+        let intent = rule.has_intent() || rule.keeps() || is_first || self.is_far(id);
         let by = self.links.get(&link).map(|to| to.part.name.clone());
         let open = Open {
             owner: Some(link),
@@ -352,6 +380,7 @@ impl Core {
             device: act.device,
             epoch: device.epoch,
             retry,
+            digest,
             under,
             takes: flow(&action.takes, Some(ahead)),
             gives: flow(&action.gives, None),
@@ -381,6 +410,7 @@ impl Core {
             by: open.by.clone(),
             unit: unit.clone(),
             device: device_name,
+            r#type: type_name,
             act,
         }));
         match self.opened_record(id, &open).filter(|_| intent) {
@@ -438,7 +468,21 @@ impl Core {
         Ok(())
     }
 
-    fn remember_unstarted(&mut self, id: ActionId, retry: u32) {
+    /// SHA-256 of what an action asks for: the device by its names, which outlive the core, the type and the
+    /// arguments. None: there is no such device.
+    fn digest_of(&self, act: &Act) -> Option<[u8; 32]> {
+        let device = self.devices.get(&act.device)?;
+        let mut digest = Sha256::new();
+        for name in [&device.unit, &device.name] {
+            digest.update((name.len() as u64).to_le_bytes());
+            digest.update(name);
+        }
+        digest.update(act.r#type.to_le_bytes());
+        digest.update(&act.arguments);
+        Some(digest.finalize().into())
+    }
+
+    fn remember_unstarted(&mut self, id: ActionId, retry: u32, digest: Option<[u8; 32]>) {
         let mut sessions = self.links.values_mut().filter_map(|to| to.up.as_mut());
         let unstarted = match sessions.find(|session| session.origin == id.origin) {
             Some(session) => &mut session.unstarted,
@@ -447,7 +491,7 @@ impl Core {
                 None => return,
             },
         };
-        unstarted.insert(id.number, retry);
+        unstarted.insert(id.number, Unstarted { retry, digest });
         if unstarted.len() > MOST_UNSTARTED {
             unstarted.pop_first();
         }
@@ -473,6 +517,7 @@ impl Core {
 
     /// The action is on the disk.
     pub(crate) fn action_written(&mut self, id: ActionId) {
+        self.number_written(id);
         let Some(open) = self.open.get_mut(&id) else {
             return;
         };
@@ -611,11 +656,11 @@ impl Core {
         }
         let Some(what) = open.end.take() else { return };
         let was_sent = matches!(open.stage, Stage::Sent | Stage::Unknown);
-        let (retry, intent) = (open.retry, open.intent);
+        let (retry, digest, intent) = (open.retry, open.digest, open.intent);
         let told = matches!(open.stage, Stage::Unknown);
         if let report::What::NotStarted(_) = &what {
             let sent = u32::from(was_sent);
-            self.remember_unstarted(id, retry + sent);
+            self.remember_unstarted(id, retry + sent, Some(digest));
         }
         if !told {
             self.tell_owner(id, what.clone());

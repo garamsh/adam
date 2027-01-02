@@ -67,6 +67,8 @@ CREATE TABLE action (
     -- Its sender was told that nobody can tell, and whether the state of the sender holds that.
     unknown INTEGER NOT NULL,
     settled INTEGER NOT NULL,
+    -- SHA-256 of what it asks for.
+    digest BLOB NOT NULL,
     PRIMARY KEY (origin, number)
 );
 -- How an action of a part that remembers ended, until the state of the part holds it. `what`: the
@@ -78,6 +80,8 @@ CREATE TABLE ending (
     unit TEXT NOT NULL,
     keeps INTEGER NOT NULL,
     what BLOB NOT NULL,
+    -- SHA-256 of what the action asked for.
+    digest BLOB NOT NULL,
     PRIMARY KEY (origin, number)
 );
 -- The units that may keep something of actions of a part.
@@ -459,7 +463,7 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
             // It is sent again after an end that said that it never started.
             forget_action(tx, "ending", opened.id)?;
             tx.execute(
-                "INSERT OR REPLACE INTO action VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8, ?9, ?10, ?11, 0, 0)",
+                "INSERT OR REPLACE INTO action VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8, ?9, ?10, ?11, 0, 0, ?12)",
                 (
                     opened.id.origin.cast_signed(),
                     opened.id.number.cast_signed(),
@@ -472,6 +476,7 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
                     opened.takes_pieces,
                     &opened.by,
                     opened.keeps,
+                    opened.digest,
                 ),
             )?;
         }
@@ -552,7 +557,7 @@ fn ended(tx: &Transaction<'_>, end: &End) -> Result<(), StoreError> {
         ..adam_link::Report::default()
     };
     tx.execute(
-        "INSERT OR REPLACE INTO ending VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT OR REPLACE INTO ending VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         (
             end.id.origin.cast_signed(),
             end.id.number.cast_signed(),
@@ -560,6 +565,7 @@ fn ended(tx: &Transaction<'_>, end: &End) -> Result<(), StoreError> {
             &end.unit,
             end.keeps,
             report.encode_to_vec(),
+            end.digest,
         ),
     )?;
     Ok(())
@@ -611,7 +617,7 @@ fn read(tx: &Transaction<'_>) -> Result<Vec<Record>, StoreError> {
 
     let mut actions = tx.prepare(
         "SELECT origin, number, unit, device, retry, ends_with_device, stop, under_origin, under_number, takes_pieces,
-        sender, keeps, unknown, settled
+        sender, keeps, unknown, settled, digest
         FROM action ORDER BY rowid",
     )?;
     let mut rows = actions.query([])?;
@@ -638,6 +644,7 @@ fn read(tx: &Transaction<'_>) -> Result<Vec<Record>, StoreError> {
             takes_pieces: row.get(9)?,
             by: row.get(10)?,
             keeps: row.get(11)?,
+            digest: row.get(14)?,
         }));
         if row.get(12)? {
             let is_settled = row.get(13)?;
@@ -658,7 +665,7 @@ fn read(tx: &Transaction<'_>) -> Result<Vec<Record>, StoreError> {
 
 fn endings(tx: &Transaction<'_>, records: &mut Vec<Record>) -> Result<(), StoreError> {
     let mut all = tx.prepare(
-        "SELECT origin, number, retry, unit, keeps, what FROM ending ORDER BY origin, number",
+        "SELECT origin, number, retry, unit, keeps, what, digest FROM ending ORDER BY origin, number",
     )?;
     let mut rows = all.query([])?;
     while let Some(row) = rows.next()? {
@@ -675,6 +682,7 @@ fn endings(tx: &Transaction<'_>, records: &mut Vec<Record>) -> Result<(), StoreE
             retry: row.get(2)?,
             unit: row.get(3)?,
             keeps: row.get(4)?,
+            digest: row.get(6)?,
             what,
         }));
     }

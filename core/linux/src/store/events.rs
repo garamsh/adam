@@ -175,6 +175,7 @@ pub(super) fn happened(
                 unit,
                 device,
                 act,
+                ..
             } => {
                 let kind: Option<Vec<u8>> = tx
                     .query_row(

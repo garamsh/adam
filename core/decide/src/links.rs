@@ -13,6 +13,7 @@ use adam_link::{
     Use, input, stop,
 };
 
+use crate::actions::Unstarted;
 use crate::memory::{self, Told};
 use crate::{Core, Kind, Lane, LinkId, Lost, Now, Out, Part, word};
 
@@ -67,8 +68,8 @@ pub struct Session {
     pub origin: u64,
     /// The highest number of its actions.
     pub highest: u64,
-    /// Numbers of actions that never started and may be sent again, with how often each was sent.
-    pub unstarted: BTreeMap<u64, u32>,
+    /// Numbers of actions that never started and may be sent again, with what is known of each.
+    pub unstarted: BTreeMap<u64, Unstarted>,
     /// Numbers of actions that were stopped once. The second stop comes behind the action.
     pub early_stops: BTreeSet<u64>,
     /// No action up to this number is started that had not come before.
@@ -393,6 +394,7 @@ impl Core {
             && let Some(known) = self.memory_of(session.origin)
         {
             known.unstarted = session.unstarted;
+            known.used = session.highest;
         }
         self.out.push(Out::Lost { link, why });
         self.part_gone(link);
