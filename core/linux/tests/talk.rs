@@ -340,6 +340,31 @@ async fn what_the_host_says_is_answered_to_it() {
 }
 
 #[tokio::test]
+async fn the_status_names_an_action_while_it_is_open() {
+    let folder = tempfile::tempdir().unwrap();
+    let Saying {
+        core,
+        mut client,
+        mut host,
+        brain: _brain,
+        act,
+        mark: _,
+        _urgent,
+    } = saying(folder.path()).await;
+    let open = async |client: &mut BodyServiceClient<Channel>| {
+        let response = client.get_status(GetStatusRequest {}).await.unwrap();
+        response.into_inner().status.unwrap().open_actions
+    };
+    let before = open(&mut client).await;
+    is_done(&mut host, &act);
+    // The same key that the event of the action names.
+    let key = said(&mut client).await.repeat_key;
+    assert_eq!(before, [key]);
+    assert_eq!(open(&mut client).await, Vec::<String>::new());
+    core.end().await;
+}
+
+#[tokio::test]
 async fn a_halt_says_who_why_and_what_is_not_confirmed_to_have_stopped() {
     let folder = tempfile::tempdir().unwrap();
     let Saying {

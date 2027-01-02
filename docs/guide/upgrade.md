@@ -35,6 +35,7 @@ v0.2.0 is not released. The guides [to run a body](run.md) and [to make a part](
 | `ActionContent.observation`, `Device.seen_on`, `DeviceLimits.neutral` | nothing |
 | `BodyHalted.by` and `reason`, `LateAnswer.running` and `Running` | nothing |
 | `Grants`, `Grant`, `Right` | nothing |
+| `GetInfoResponse.kinds` | nothing: the core brings no kind; `Status.units` names the devices and their kinds |
 | `CancelRequest.reason`, and the events `action_learned`, `model_used` and `plugin` | nothing in v0.2.0; `Status.plugins` says how the plugins are |
 
 - `Said` comes for what a brain says to the part that `host.from` names, a part that runs `adam-host` and that the brain uses. Without `host.from` there is no `Said`.

@@ -9,12 +9,16 @@ use std::fs::File;
 use std::io::Write as _;
 use std::path::Path;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
+use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
 use adam_contract::body::v1beta1::event::Data;
-use adam_contract::body::v1beta1::{Host, Spec};
+use adam_contract::body::v1beta1::{GetStatusRequest, HaltRequest, Host, Spec};
 use adam_contract::text::v1beta2::Say;
 use adam_core_decide::{ActionId, Event, Opened, Record};
+use adam_core_linux::body::{self, serve};
 use adam_core_linux::store::{Found, Keep, Room, Store, StoreError};
+use adam_core_linux::way::Run;
 use adam_link::{Act, Ended, Message as _, Outcome};
 
 const FOLDER: &str = "ADAM_CORE_LINUX_TEST_FULL_DISK";
@@ -326,4 +330,59 @@ fn what_must_not_be_lost_gets_into_a_full_disk() {
     on_a_filesystem_of("32m", "on_a_small_filesystem");
     on_a_filesystem_of("32m", "ends_do_not_take_the_room_of_stops");
     on_a_filesystem_of("32m", "events_that_wait_keep_no_record_out");
+}
+
+#[tokio::test]
+#[ignore = "run by a_host_reads_that_the_disk_is_full_and_that_it_has_room_again"]
+async fn full_as_a_host_reads_it() {
+    let folder = std::env::var_os(FOLDER).expect("started by the test");
+    let folder = Path::new(&folder);
+    let body = folder.join("body");
+    std::fs::create_dir(&body).unwrap();
+    let run = Run::open(&body, body::kinds).unwrap();
+    let (remote, id) = (run.remote(), run.id());
+    let run = std::thread::spawn(move || run.run(|_| {}).unwrap());
+    let socket = body.join("body.sock");
+    let (at, to) = (socket.clone(), remote.clone());
+    let server = tokio::spawn(async move { serve(&at, to, id).await.unwrap() });
+    let address = format!("unix:{}", socket.display());
+    let mut client = loop {
+        if let Ok(client) = BodyServiceClient::connect(address.clone()).await {
+            break client;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    let mut is_full = async |halt: bool| {
+        if halt {
+            client.halt(HaltRequest::default()).await.unwrap();
+        }
+        let response = client.get_status(GetStatusRequest {}).await.unwrap();
+        response.into_inner().status.unwrap().disk_full
+    };
+    assert!(!is_full(false).await);
+
+    // A halt is taken on a full disk, and one of them comes to need the room that is set aside.
+    fill(&folder.join("filler"));
+    let mut halts = 0;
+    while !is_full(true).await {
+        halts += 1;
+        assert!(halts < 2_000, "the disk never counted as full");
+    }
+
+    std::fs::remove_file(folder.join("filler")).unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    while is_full(false).await {
+        assert!(Instant::now() < until, "still full with room");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    server.abort();
+    let _ = server.await;
+    remote.end();
+    run.join().unwrap();
+}
+
+#[test]
+fn a_host_reads_that_the_disk_is_full_and_that_it_has_room_again() {
+    on_a_filesystem_of("32m", "full_as_a_host_reads_it");
 }

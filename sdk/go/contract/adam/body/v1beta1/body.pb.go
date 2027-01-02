@@ -89,9 +89,7 @@ type GetInfoResponse struct {
 	// The contracts it serves, such as `adam.body.v1beta1`.
 	Contracts []string `protobuf:"bytes,2,rep,name=contracts,proto3" json:"contracts,omitempty"`
 	// Names of additions to them. None in the first release.
-	Features []string `protobuf:"bytes,3,rep,name=features,proto3" json:"features,omitempty"`
-	// The kinds built in.
-	Kinds         []*v1beta1.KindVersion `protobuf:"bytes,4,rep,name=kinds,proto3" json:"kinds,omitempty"`
+	Features      []string `protobuf:"bytes,3,rep,name=features,proto3" json:"features,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -143,13 +141,6 @@ func (x *GetInfoResponse) GetContracts() []string {
 func (x *GetInfoResponse) GetFeatures() []string {
 	if x != nil {
 		return x.Features
-	}
-	return nil
-}
-
-func (x *GetInfoResponse) GetKinds() []*v1beta1.KindVersion {
-	if x != nil {
-		return x.Kinds
 	}
 	return nil
 }
@@ -2063,7 +2054,8 @@ type UnitState struct {
 	Registered bool `protobuf:"varint,2,opt,name=registered,proto3" json:"registered,omitempty"`
 	// Its devices, when it is.
 	Devices []*v1beta1.Device `protobuf:"bytes,3,rep,name=devices,proto3" json:"devices,omitempty"`
-	// Why it is not, in one plain sentence.
+	// Why it is not, in one plain sentence. A part of the spec that gives no device, such as one that
+	// only uses them, is listed as attached with nothing registered. That is as it should be.
 	Reason        string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2486,12 +2478,11 @@ var File_adam_body_v1beta1_body_proto protoreflect.FileDescriptor
 const file_adam_body_v1beta1_body_proto_rawDesc = "" +
 	"\n" +
 	"\x1cadam/body/v1beta1/body.proto\x12\x11adam.body.v1beta1\x1a\x1eadam/core/v1beta1/action.proto\x1a\x1badam/core/v1beta1/box.proto\x1a\x1eadam/core/v1beta1/device.proto\x1a\x1cadam/text/v1beta2/text.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x10\n" +
-	"\x0eGetInfoRequest\"\x9b\x01\n" +
+	"\x0eGetInfoRequest\"r\n" +
 	"\x0fGetInfoResponse\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12\x1c\n" +
 	"\tcontracts\x18\x02 \x03(\tR\tcontracts\x12\x1a\n" +
-	"\bfeatures\x18\x03 \x03(\tR\bfeatures\x124\n" +
-	"\x05kinds\x18\x04 \x03(\v2\x1e.adam.core.v1beta1.KindVersionR\x05kinds\"B\n" +
+	"\bfeatures\x18\x03 \x03(\tR\bfeaturesJ\x04\b\x04\x10\x05R\x05kinds\"B\n" +
 	"\x10ConfigureRequest\x12\x12\n" +
 	"\x04spec\x18\x01 \x01(\fR\x04spec\x12\x1a\n" +
 	"\breplaces\x18\x02 \x01(\x04R\breplaces\"/\n" +
@@ -2705,76 +2696,74 @@ var file_adam_body_v1beta1_body_proto_goTypes = []any{
 	(*GetStatusRequest)(nil),        // 34: adam.body.v1beta1.GetStatusRequest
 	(*GetStatusResponse)(nil),       // 35: adam.body.v1beta1.GetStatusResponse
 	(*Status)(nil),                  // 36: adam.body.v1beta1.Status
-	(*v1beta1.KindVersion)(nil),     // 37: adam.core.v1beta1.KindVersion
-	(*v1beta2.Heard)(nil),           // 38: adam.text.v1beta2.Heard
-	(*timestamppb.Timestamp)(nil),   // 39: google.protobuf.Timestamp
-	(v1beta1.Trust)(0),              // 40: adam.core.v1beta1.Trust
-	(*v1beta1.End)(nil),             // 41: adam.core.v1beta1.End
-	(*v1beta2.Say)(nil),             // 42: adam.text.v1beta2.Say
-	(*v1beta1.ActionContent)(nil),   // 43: adam.core.v1beta1.ActionContent
-	(*v1beta1.ProcessEnd)(nil),      // 44: adam.core.v1beta1.ProcessEnd
-	(*v1beta1.Device)(nil),          // 45: adam.core.v1beta1.Device
-	(*v1beta1.UnconfirmedStop)(nil), // 46: adam.core.v1beta1.UnconfirmedStop
+	(*v1beta2.Heard)(nil),           // 37: adam.text.v1beta2.Heard
+	(*timestamppb.Timestamp)(nil),   // 38: google.protobuf.Timestamp
+	(v1beta1.Trust)(0),              // 39: adam.core.v1beta1.Trust
+	(*v1beta1.End)(nil),             // 40: adam.core.v1beta1.End
+	(*v1beta2.Say)(nil),             // 41: adam.text.v1beta2.Say
+	(*v1beta1.ActionContent)(nil),   // 42: adam.core.v1beta1.ActionContent
+	(*v1beta1.ProcessEnd)(nil),      // 43: adam.core.v1beta1.ProcessEnd
+	(*v1beta1.Device)(nil),          // 44: adam.core.v1beta1.Device
+	(*v1beta1.UnconfirmedStop)(nil), // 45: adam.core.v1beta1.UnconfirmedStop
 }
 var file_adam_body_v1beta1_body_proto_depIdxs = []int32{
-	37, // 0: adam.body.v1beta1.GetInfoResponse.kinds:type_name -> adam.core.v1beta1.KindVersion
-	38, // 1: adam.body.v1beta1.SayRequest.heard:type_name -> adam.text.v1beta2.Heard
-	32, // 2: adam.body.v1beta1.ResumeResponse.halt:type_name -> adam.body.v1beta1.HaltState
-	17, // 3: adam.body.v1beta1.ReadEventsResponse.event:type_name -> adam.body.v1beta1.Event
-	16, // 4: adam.body.v1beta1.ReadEventsResponse.expired:type_name -> adam.body.v1beta1.Expired
-	36, // 5: adam.body.v1beta1.Expired.status:type_name -> adam.body.v1beta1.Status
-	39, // 6: adam.body.v1beta1.Event.time:type_name -> google.protobuf.Timestamp
-	20, // 7: adam.body.v1beta1.Event.input:type_name -> adam.body.v1beta1.InputTaken
-	27, // 8: adam.body.v1beta1.Event.said:type_name -> adam.body.v1beta1.Said
-	28, // 9: adam.body.v1beta1.Event.action_sent:type_name -> adam.body.v1beta1.ActionSent
-	29, // 10: adam.body.v1beta1.Event.action_ended:type_name -> adam.body.v1beta1.ActionEnded
-	31, // 11: adam.body.v1beta1.Event.unit:type_name -> adam.body.v1beta1.UnitState
-	32, // 12: adam.body.v1beta1.Event.halt:type_name -> adam.body.v1beta1.HaltState
-	33, // 13: adam.body.v1beta1.Event.spec:type_name -> adam.body.v1beta1.SpecChanged
-	18, // 14: adam.body.v1beta1.Event.erased:type_name -> adam.body.v1beta1.Erased
-	19, // 15: adam.body.v1beta1.Event.forgotten:type_name -> adam.body.v1beta1.Forgotten
-	21, // 16: adam.body.v1beta1.InputTaken.input:type_name -> adam.body.v1beta1.Input
-	22, // 17: adam.body.v1beta1.Input.said:type_name -> adam.body.v1beta1.HostSaid
-	23, // 18: adam.body.v1beta1.Input.cancel:type_name -> adam.body.v1beta1.HostCancel
-	24, // 19: adam.body.v1beta1.Input.halted:type_name -> adam.body.v1beta1.BodyHalted
-	25, // 20: adam.body.v1beta1.Input.late_answer:type_name -> adam.body.v1beta1.LateAnswer
-	40, // 21: adam.body.v1beta1.HostSaid.trust:type_name -> adam.core.v1beta1.Trust
-	38, // 22: adam.body.v1beta1.HostSaid.heard:type_name -> adam.text.v1beta2.Heard
-	41, // 23: adam.body.v1beta1.LateAnswer.ended:type_name -> adam.core.v1beta1.End
-	26, // 24: adam.body.v1beta1.LateAnswer.not_started:type_name -> adam.body.v1beta1.NotStarted
-	42, // 25: adam.body.v1beta1.Said.say:type_name -> adam.text.v1beta2.Say
-	43, // 26: adam.body.v1beta1.ActionSent.content:type_name -> adam.core.v1beta1.ActionContent
-	41, // 27: adam.body.v1beta1.ActionEnded.end:type_name -> adam.core.v1beta1.End
-	44, // 28: adam.body.v1beta1.PluginState.end:type_name -> adam.core.v1beta1.ProcessEnd
-	45, // 29: adam.body.v1beta1.UnitState.devices:type_name -> adam.core.v1beta1.Device
-	46, // 30: adam.body.v1beta1.HaltState.unconfirmed:type_name -> adam.core.v1beta1.UnconfirmedStop
-	36, // 31: adam.body.v1beta1.GetStatusResponse.status:type_name -> adam.body.v1beta1.Status
-	32, // 32: adam.body.v1beta1.Status.halt:type_name -> adam.body.v1beta1.HaltState
-	30, // 33: adam.body.v1beta1.Status.plugins:type_name -> adam.body.v1beta1.PluginState
-	31, // 34: adam.body.v1beta1.Status.units:type_name -> adam.body.v1beta1.UnitState
-	0,  // 35: adam.body.v1beta1.BodyService.GetInfo:input_type -> adam.body.v1beta1.GetInfoRequest
-	2,  // 36: adam.body.v1beta1.BodyService.Configure:input_type -> adam.body.v1beta1.ConfigureRequest
-	4,  // 37: adam.body.v1beta1.BodyService.Say:input_type -> adam.body.v1beta1.SayRequest
-	6,  // 38: adam.body.v1beta1.BodyService.Cancel:input_type -> adam.body.v1beta1.CancelRequest
-	8,  // 39: adam.body.v1beta1.BodyService.Forget:input_type -> adam.body.v1beta1.ForgetRequest
-	10, // 40: adam.body.v1beta1.BodyService.Halt:input_type -> adam.body.v1beta1.HaltRequest
-	12, // 41: adam.body.v1beta1.BodyService.Resume:input_type -> adam.body.v1beta1.ResumeRequest
-	14, // 42: adam.body.v1beta1.BodyService.ReadEvents:input_type -> adam.body.v1beta1.ReadEventsRequest
-	34, // 43: adam.body.v1beta1.BodyService.GetStatus:input_type -> adam.body.v1beta1.GetStatusRequest
-	1,  // 44: adam.body.v1beta1.BodyService.GetInfo:output_type -> adam.body.v1beta1.GetInfoResponse
-	3,  // 45: adam.body.v1beta1.BodyService.Configure:output_type -> adam.body.v1beta1.ConfigureResponse
-	5,  // 46: adam.body.v1beta1.BodyService.Say:output_type -> adam.body.v1beta1.SayResponse
-	7,  // 47: adam.body.v1beta1.BodyService.Cancel:output_type -> adam.body.v1beta1.CancelResponse
-	9,  // 48: adam.body.v1beta1.BodyService.Forget:output_type -> adam.body.v1beta1.ForgetResponse
-	11, // 49: adam.body.v1beta1.BodyService.Halt:output_type -> adam.body.v1beta1.HaltResponse
-	13, // 50: adam.body.v1beta1.BodyService.Resume:output_type -> adam.body.v1beta1.ResumeResponse
-	15, // 51: adam.body.v1beta1.BodyService.ReadEvents:output_type -> adam.body.v1beta1.ReadEventsResponse
-	35, // 52: adam.body.v1beta1.BodyService.GetStatus:output_type -> adam.body.v1beta1.GetStatusResponse
-	44, // [44:53] is the sub-list for method output_type
-	35, // [35:44] is the sub-list for method input_type
-	35, // [35:35] is the sub-list for extension type_name
-	35, // [35:35] is the sub-list for extension extendee
-	0,  // [0:35] is the sub-list for field type_name
+	37, // 0: adam.body.v1beta1.SayRequest.heard:type_name -> adam.text.v1beta2.Heard
+	32, // 1: adam.body.v1beta1.ResumeResponse.halt:type_name -> adam.body.v1beta1.HaltState
+	17, // 2: adam.body.v1beta1.ReadEventsResponse.event:type_name -> adam.body.v1beta1.Event
+	16, // 3: adam.body.v1beta1.ReadEventsResponse.expired:type_name -> adam.body.v1beta1.Expired
+	36, // 4: adam.body.v1beta1.Expired.status:type_name -> adam.body.v1beta1.Status
+	38, // 5: adam.body.v1beta1.Event.time:type_name -> google.protobuf.Timestamp
+	20, // 6: adam.body.v1beta1.Event.input:type_name -> adam.body.v1beta1.InputTaken
+	27, // 7: adam.body.v1beta1.Event.said:type_name -> adam.body.v1beta1.Said
+	28, // 8: adam.body.v1beta1.Event.action_sent:type_name -> adam.body.v1beta1.ActionSent
+	29, // 9: adam.body.v1beta1.Event.action_ended:type_name -> adam.body.v1beta1.ActionEnded
+	31, // 10: adam.body.v1beta1.Event.unit:type_name -> adam.body.v1beta1.UnitState
+	32, // 11: adam.body.v1beta1.Event.halt:type_name -> adam.body.v1beta1.HaltState
+	33, // 12: adam.body.v1beta1.Event.spec:type_name -> adam.body.v1beta1.SpecChanged
+	18, // 13: adam.body.v1beta1.Event.erased:type_name -> adam.body.v1beta1.Erased
+	19, // 14: adam.body.v1beta1.Event.forgotten:type_name -> adam.body.v1beta1.Forgotten
+	21, // 15: adam.body.v1beta1.InputTaken.input:type_name -> adam.body.v1beta1.Input
+	22, // 16: adam.body.v1beta1.Input.said:type_name -> adam.body.v1beta1.HostSaid
+	23, // 17: adam.body.v1beta1.Input.cancel:type_name -> adam.body.v1beta1.HostCancel
+	24, // 18: adam.body.v1beta1.Input.halted:type_name -> adam.body.v1beta1.BodyHalted
+	25, // 19: adam.body.v1beta1.Input.late_answer:type_name -> adam.body.v1beta1.LateAnswer
+	39, // 20: adam.body.v1beta1.HostSaid.trust:type_name -> adam.core.v1beta1.Trust
+	37, // 21: adam.body.v1beta1.HostSaid.heard:type_name -> adam.text.v1beta2.Heard
+	40, // 22: adam.body.v1beta1.LateAnswer.ended:type_name -> adam.core.v1beta1.End
+	26, // 23: adam.body.v1beta1.LateAnswer.not_started:type_name -> adam.body.v1beta1.NotStarted
+	41, // 24: adam.body.v1beta1.Said.say:type_name -> adam.text.v1beta2.Say
+	42, // 25: adam.body.v1beta1.ActionSent.content:type_name -> adam.core.v1beta1.ActionContent
+	40, // 26: adam.body.v1beta1.ActionEnded.end:type_name -> adam.core.v1beta1.End
+	43, // 27: adam.body.v1beta1.PluginState.end:type_name -> adam.core.v1beta1.ProcessEnd
+	44, // 28: adam.body.v1beta1.UnitState.devices:type_name -> adam.core.v1beta1.Device
+	45, // 29: adam.body.v1beta1.HaltState.unconfirmed:type_name -> adam.core.v1beta1.UnconfirmedStop
+	36, // 30: adam.body.v1beta1.GetStatusResponse.status:type_name -> adam.body.v1beta1.Status
+	32, // 31: adam.body.v1beta1.Status.halt:type_name -> adam.body.v1beta1.HaltState
+	30, // 32: adam.body.v1beta1.Status.plugins:type_name -> adam.body.v1beta1.PluginState
+	31, // 33: adam.body.v1beta1.Status.units:type_name -> adam.body.v1beta1.UnitState
+	0,  // 34: adam.body.v1beta1.BodyService.GetInfo:input_type -> adam.body.v1beta1.GetInfoRequest
+	2,  // 35: adam.body.v1beta1.BodyService.Configure:input_type -> adam.body.v1beta1.ConfigureRequest
+	4,  // 36: adam.body.v1beta1.BodyService.Say:input_type -> adam.body.v1beta1.SayRequest
+	6,  // 37: adam.body.v1beta1.BodyService.Cancel:input_type -> adam.body.v1beta1.CancelRequest
+	8,  // 38: adam.body.v1beta1.BodyService.Forget:input_type -> adam.body.v1beta1.ForgetRequest
+	10, // 39: adam.body.v1beta1.BodyService.Halt:input_type -> adam.body.v1beta1.HaltRequest
+	12, // 40: adam.body.v1beta1.BodyService.Resume:input_type -> adam.body.v1beta1.ResumeRequest
+	14, // 41: adam.body.v1beta1.BodyService.ReadEvents:input_type -> adam.body.v1beta1.ReadEventsRequest
+	34, // 42: adam.body.v1beta1.BodyService.GetStatus:input_type -> adam.body.v1beta1.GetStatusRequest
+	1,  // 43: adam.body.v1beta1.BodyService.GetInfo:output_type -> adam.body.v1beta1.GetInfoResponse
+	3,  // 44: adam.body.v1beta1.BodyService.Configure:output_type -> adam.body.v1beta1.ConfigureResponse
+	5,  // 45: adam.body.v1beta1.BodyService.Say:output_type -> adam.body.v1beta1.SayResponse
+	7,  // 46: adam.body.v1beta1.BodyService.Cancel:output_type -> adam.body.v1beta1.CancelResponse
+	9,  // 47: adam.body.v1beta1.BodyService.Forget:output_type -> adam.body.v1beta1.ForgetResponse
+	11, // 48: adam.body.v1beta1.BodyService.Halt:output_type -> adam.body.v1beta1.HaltResponse
+	13, // 49: adam.body.v1beta1.BodyService.Resume:output_type -> adam.body.v1beta1.ResumeResponse
+	15, // 50: adam.body.v1beta1.BodyService.ReadEvents:output_type -> adam.body.v1beta1.ReadEventsResponse
+	35, // 51: adam.body.v1beta1.BodyService.GetStatus:output_type -> adam.body.v1beta1.GetStatusResponse
+	43, // [43:52] is the sub-list for method output_type
+	34, // [34:43] is the sub-list for method input_type
+	34, // [34:34] is the sub-list for extension type_name
+	34, // [34:34] is the sub-list for extension extendee
+	0,  // [0:34] is the sub-list for field type_name
 }
 
 func init() { file_adam_body_v1beta1_body_proto_init() }
