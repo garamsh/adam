@@ -32,6 +32,14 @@ impl FromStr for Key {
     }
 }
 
+impl Key {
+    /// The key of the action that the Link contract names with these two numbers, as its messages
+    /// name another action: a signal its `start`.
+    pub fn numbered(origin: u64, number: u64) -> Self {
+        Self(format!("{origin:x}-{number:x}"))
+    }
+}
+
 impl fmt::Display for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)

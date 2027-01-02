@@ -5,7 +5,7 @@ use adam_kinds::Common;
 use adam_link::Message;
 
 use crate::device::{Form, Kind};
-use crate::spoken::Spoken;
+use crate::spoken::{self, Spoken};
 
 /// Whether bytes are a message with no field that is not known.
 type Whole = fn(&[u8]) -> bool;
@@ -24,15 +24,16 @@ struct Act {
 
 /// One kind that a part gives.
 #[derive(Debug)]
-pub(super) struct Family {
+pub(crate) struct Family {
     /// The name in the Link contract.
     pub name: String,
     /// The name as the SDK's types say it.
-    present: Option<&'static str>,
+    pub(crate) present: Option<&'static str>,
     minor: u32,
     digest: u64,
     actions: Vec<Act>,
     streams: Vec<(u32, String)>,
+    every: Vec<u32>,
 }
 
 /// A common kind, with its actions and streams in the order of the numbers of its package.
@@ -97,6 +98,7 @@ impl Row {
             streams: numbers()
                 .zip(self.streams.iter().map(|name| (*name).to_owned()))
                 .collect(),
+            every: spoken::read(self.common.package).map_or_else(Vec::new, |spoken| spoken.every),
         }
     }
 }
@@ -117,13 +119,20 @@ impl From<&Spoken> for Family {
                 })
                 .collect(),
             streams: spoken.streams.clone(),
+            every: spoken.every.clone(),
         }
     }
 }
 
+/// The package of the common kind that today's forms name so.
+pub(crate) fn package(present: &str) -> Option<&'static [u8]> {
+    let mut rows = COMMON.iter();
+    rows.find_map(|row| (row.present == present).then_some(row.common.package))
+}
+
 /// What the Link contract says of a kind that a part named. `None` for one of today's form that is
 /// not common.
-pub(super) fn family(kind: &Kind) -> Option<Family> {
+pub(crate) fn family(kind: &Kind) -> Option<Family> {
     match &kind.0 {
         Form::Link(spoken) => Some(Family::from(spoken.as_ref())),
         Form::Present(_) => {
@@ -146,7 +155,7 @@ impl Family {
         }
     }
 
-    pub(super) fn action(&self, name: &str) -> Option<u32> {
+    pub(crate) fn action(&self, name: &str) -> Option<u32> {
         let mut actions = self.actions.iter();
         actions.find_map(|action| (action.name == name).then_some(action.number))
     }
@@ -155,13 +164,24 @@ impl Family {
         self.actions.iter().find(|action| action.number == number)
     }
 
-    pub(super) fn action_name(&self, number: u32) -> Option<&str> {
+    pub(crate) fn action_name(&self, number: u32) -> Option<&str> {
         self.at(number).map(|action| action.name.as_str())
+    }
+
+    /// Whether the output of the action has to arrive whole.
+    pub(super) fn every(&self, action: &str) -> bool {
+        self.action(action)
+            .is_some_and(|number| self.every.contains(&number))
     }
 
     pub(super) fn whole(&self, number: u32, arguments: &[u8]) -> bool {
         self.at(number)
             .is_some_and(|action| action.whole.is_none_or(|whole| whole(arguments)))
+    }
+
+    pub(crate) fn stream_name(&self, number: u32) -> Option<&str> {
+        let mut streams = self.streams.iter();
+        streams.find_map(|(other, name)| (*other == number).then_some(name.as_str()))
     }
 
     pub(super) fn stream(&self, name: &str) -> Option<u32> {

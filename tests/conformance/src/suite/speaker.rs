@@ -409,6 +409,15 @@ async fn early_cut(subject: Subject) -> Outcome {
     let room = Room::new(subject).await?;
     let short = room.time(50);
     room.cuts("a");
+    // Cuts and actions come on two sockets, in no order between them. The cut is on the one that the next word
+    // is on, so the answer to that word, a release of no device, says that the cut was heard.
+    room.played
+        .tell_halt(halt_to_plugin::Message::Release(Release {
+            device_numbers: Vec::new(),
+            epoch: 1,
+            handed_over: false,
+        }));
+    room.played.halt_done(1).await?;
     room.open("a");
     let end = room.end("a").await?;
     ends(&end, Ended::Cancelled, EndReason::Cancel, 0)?;

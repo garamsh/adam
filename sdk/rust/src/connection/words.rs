@@ -27,14 +27,14 @@ use crate::key::{Key, Origin};
 use crate::moment::Moment;
 use crate::session::SessionError;
 
-mod kinds;
+pub(crate) mod kinds;
 
-const VERSION: u32 = 1;
+pub(crate) const VERSION: u32 = 1;
 /// The largest word taken, in bytes.
-const MAX_WORD: u32 = 1 << 20;
+pub(crate) const MAX_WORD: u32 = 1 << 20;
 /// The core is lost when it was not heard of for this long.
-const LOST_AFTER: Duration = Duration::from_secs(6);
-const HELLO_EVERY: Duration = Duration::from_secs(1);
+pub(crate) const LOST_AFTER: Duration = Duration::from_secs(6);
+pub(crate) const HELLO_EVERY: Duration = Duration::from_secs(1);
 const WELCOME_WITHIN: Duration = Duration::from_secs(30);
 /// Most keys that one `Stopped` names.
 const MOST_UNSURE: usize = 8;
@@ -42,24 +42,24 @@ const MOST_UNSURE_DEVICES: usize = 64;
 /// The room of a device that says none: actions that the core has not settled.
 const OPEN_WHERE_NOT_SAID: u32 = 64;
 /// The smallest largest word that a core may name.
-const LEAST_WORD: u32 = 256;
-/// What a word holds beside the data of a piece.
-const BESIDE_DATA: usize = 64;
+pub(crate) const LEAST_WORD: u32 = 256;
+/// What a word holds beside the data of a piece or of an event.
+pub(crate) const BESIDE_DATA: usize = 64;
 /// What a piece takes of the core's room beside its data.
 const BESIDE_ROOM: usize = 16;
 /// Bytes of pieces that may wait for room before [`Reporter::output`] waits too.
 const MOST_WAITING: usize = 4 << 20;
 
 /// An action's name as the contract has it.
-type Id = (u64, u64);
+pub(crate) type Id = (u64, u64);
 
-fn key(id: Id) -> Result<Key, SessionError> {
+pub(crate) fn key(id: Id) -> Result<Key, SessionError> {
     format!("{:x}-{:x}", id.0, id.1)
         .parse()
         .map_err(|_| SessionError::Broken("a key that is none"))
 }
 
-fn id(key: &Key) -> Result<Id, SessionError> {
+pub(crate) fn id(key: &Key) -> Result<Id, SessionError> {
     let text = key.to_string();
     let halves = text.split_once('-').and_then(|(origin, number)| {
         let origin = u64::from_str_radix(origin, 16).ok()?;
@@ -70,15 +70,25 @@ fn id(key: &Key) -> Result<Id, SessionError> {
     ))
 }
 
-fn wire_key(id: Id) -> wire::Key {
+pub(crate) fn wire_key(id: Id) -> wire::Key {
     wire::Key {
         origin: id.0,
         number: id.1,
     }
 }
 
+fn fits(word: &W, max_word: usize) -> Result<(), SessionError> {
+    let word = Word {
+        word: Some(word.clone()),
+    };
+    if word.encoded_len() > max_word {
+        return Err(SessionError::Misuse("a word larger than the core takes"));
+    }
+    Ok(())
+}
+
 /// At most `most` bytes of a text.
-fn cut(mut text: String, most: usize) -> String {
+pub(crate) fn cut(mut text: String, most: usize) -> String {
     let mut end = text.len().min(most);
     while !text.is_char_boundary(end) {
         end -= 1;
@@ -90,10 +100,10 @@ fn cut(mut text: String, most: usize) -> String {
 /// What writes one of the sockets, in a task of its own: whoever reads and counts the time does
 /// not wait for a core that takes no more.
 #[derive(Clone, Debug)]
-struct Out(mpsc::UnboundedSender<(Bytes, oneshot::Sender<()>)>);
+pub(crate) struct Out(mpsc::UnboundedSender<(Bytes, oneshot::Sender<()>)>);
 
 /// Ends when the word that it stands for is written.
-type Written = oneshot::Receiver<()>;
+pub(crate) type Written = oneshot::Receiver<()>;
 
 impl Out {
     fn start(mut socket: OwnedWriteHalf) -> Self {
@@ -111,7 +121,7 @@ impl Out {
     }
 
     /// Puts a word behind those that are still to be written.
-    fn queue(&self, word: W) -> Result<Written, SessionError> {
+    pub(crate) fn queue(&self, word: W) -> Result<Written, SessionError> {
         let mut bytes = BytesMut::new();
         frame::encode(&Word { word: Some(word) }, &mut bytes)
             .map_err(|_| SessionError::Misuse("a word too large to send"))?;
@@ -127,19 +137,19 @@ impl Out {
     }
 }
 
-async fn written(wait: Written) -> Result<(), SessionError> {
+pub(crate) async fn written(wait: Written) -> Result<(), SessionError> {
     wait.await.map_err(|_| SessionError::CoreLost)
 }
 
 #[derive(Debug)]
-struct Reader {
+pub(crate) struct Reader {
     socket: OwnedReadHalf,
     decoder: Decoder,
 }
 
 impl Reader {
     /// The next word. A call that is dropped before it ends loses nothing.
-    async fn next(&mut self) -> Result<Option<W>, SessionError> {
+    pub(crate) async fn next(&mut self) -> Result<Option<W>, SessionError> {
         loop {
             let word = self.decoder.next_message::<Word>();
             match word.map_err(|_| SessionError::Broken("a frame that holds no word"))? {
@@ -199,8 +209,22 @@ struct Held {
     begun: Begun,
     /// It is of a memory that the core does not know: it only has to end.
     dropped: bool,
+    /// Some of an output that has to arrive whole was left out for a lost session, so it is not
+    /// done.
+    cut: bool,
     /// Its end, or that it never started, as it was said.
     over: Option<wire::report::What>,
+}
+
+/// An end that says done of an output that did not arrive whole says that it was cut off instead.
+fn unmade(what: &mut wire::report::What) {
+    if let wire::report::What::Ended(ended) = what
+        && ended.outcome() == wire::Outcome::Done
+    {
+        ended.outcome = wire::Outcome::Stopped.into();
+        ended.why = wire::Why::SenderGone.into();
+        "some of its output was lost with the session".clone_into(&mut ended.text);
+    }
 }
 
 impl Held {
@@ -227,11 +251,11 @@ struct Unapplied {
 
 /// The pieces of outputs, which go no faster than the core has room for.
 #[derive(Debug)]
-struct Flow {
+pub(crate) struct Flow {
     /// The core's room, 0 where it takes no pieces.
-    room: usize,
+    pub(crate) room: usize,
     waiting: VecDeque<(Id, Queued)>,
-    waiting_bytes: usize,
+    pub(crate) waiting_bytes: usize,
     unapplied: Vec<Unapplied>,
     /// Told when fewer bytes wait.
     less: watch::Sender<()>,
@@ -240,6 +264,98 @@ struct Flow {
 impl Flow {
     fn holds(&self, id: Id) -> bool {
         self.waiting.iter().any(|(other, _)| *other == id)
+    }
+
+    pub(crate) fn new(room: usize) -> Self {
+        Self {
+            room,
+            waiting: VecDeque::new(),
+            waiting_bytes: 0,
+            unapplied: Vec::new(),
+            less: watch::channel(()).0,
+        }
+    }
+
+    /// Takes a piece, cut to what the core takes, behind those that wait. `bytes`: its units are
+    /// its bytes, so that it can be cut.
+    pub(crate) fn add(
+        &mut self,
+        id: Id,
+        mut piece: wire::Piece,
+        max_word: usize,
+    ) -> Result<(), SessionError> {
+        // Half of the room at most, so that the core says what it applied before this side waits
+        // for room for the next one.
+        let most =
+            (max_word.saturating_sub(BESIDE_DATA)).min((self.room / 2).saturating_sub(BESIDE_ROOM));
+        let bytes = piece.count as usize == piece.data.len();
+        if most == 0 || (!bytes && piece.data.len() > most) {
+            return Err(SessionError::Misuse("a piece too large"));
+        }
+        let mut rest = Bytes::from(std::mem::take(&mut piece.data));
+        let (mut position, count, last) = (piece.position, piece.count, piece.last);
+        loop {
+            let part = rest.split_to(rest.len().min(most));
+            let count = match u32::try_from(part.len()) {
+                Ok(length) if bytes => length,
+                _ => count,
+            };
+            self.waiting_bytes += part.len();
+            let part = wire::Piece {
+                position,
+                count,
+                data: part.into(),
+                last: last && rest.is_empty(),
+                ..piece.clone()
+            };
+            self.waiting.push_back((id, Queued::Piece(part)));
+            position = position.saturating_add(u64::from(count));
+            if rest.is_empty() {
+                return Ok(());
+            }
+        }
+    }
+
+    pub(crate) fn applied(&mut self, id: Id, retry: u32, position: u64) {
+        self.unapplied
+            .retain(|piece| piece.id != id || piece.retry != retry || piece.end > position);
+    }
+
+    /// Sends what waits, as far as the core's room goes.
+    pub(crate) fn pump(&mut self, out: &Out) -> Result<(), SessionError> {
+        let mut sent = false;
+        while let Some((id, queued)) = self.waiting.front() {
+            let id = *id;
+            if let Queued::Piece(piece) = queued {
+                let taken: usize = self.unapplied.iter().map(|piece| piece.bytes).sum();
+                if taken + piece.data.len() + BESIDE_ROOM > self.room {
+                    break;
+                }
+            }
+            let Some((_, queued)) = self.waiting.pop_front() else {
+                break;
+            };
+            let word = match queued {
+                Queued::Piece(piece) => {
+                    let bytes = piece.data.len();
+                    self.waiting_bytes -= bytes;
+                    self.unapplied.push(Unapplied {
+                        id,
+                        retry: piece.retry,
+                        end: piece.position.saturating_add(u64::from(piece.count)),
+                        bytes: bytes + BESIDE_ROOM,
+                    });
+                    sent = true;
+                    W::Piece(piece)
+                }
+                Queued::Report(report) => W::Report(report),
+            };
+            out.queue(word)?;
+        }
+        if sent {
+            self.less.send_replace(());
+        }
+        Ok(())
     }
 
     fn forget(&mut self, gone: impl Fn(Id) -> bool) {
@@ -276,6 +392,20 @@ struct Book {
 }
 
 impl Book {
+    /// Leaves out output of an action.
+    fn cut(&mut self, id: Id) {
+        let Some(held) = self.actions.get_mut(&id) else {
+            return;
+        };
+        let device = self.devices.get(&held.device);
+        if device.is_some_and(|device| device.kind.every(&held.action)) {
+            held.cut = true;
+            if let Some(over) = &mut held.over {
+                unmade(over);
+            }
+        }
+    }
+
     fn now_us(&self) -> u64 {
         let since = u64::try_from(self.clock.1.elapsed().as_micros()).unwrap_or(u64::MAX);
         self.clock.0.saturating_add(since)
@@ -328,39 +458,7 @@ impl Book {
 
     /// Sends what waits, as far as the core's room goes.
     fn pump(&mut self) -> Result<(), SessionError> {
-        let mut sent = false;
-        while let Some((id, queued)) = self.flow.waiting.front() {
-            let id = *id;
-            if let Queued::Piece(piece) = queued {
-                let taken: usize = self.flow.unapplied.iter().map(|piece| piece.bytes).sum();
-                if taken + piece.data.len() + BESIDE_ROOM > self.flow.room {
-                    break;
-                }
-            }
-            let Some((_, queued)) = self.flow.waiting.pop_front() else {
-                break;
-            };
-            let word = match queued {
-                Queued::Piece(piece) => {
-                    let bytes = piece.data.len();
-                    self.flow.waiting_bytes -= bytes;
-                    self.flow.unapplied.push(Unapplied {
-                        id,
-                        retry: piece.retry,
-                        end: piece.position.saturating_add(u64::from(piece.count)),
-                        bytes: bytes + BESIDE_ROOM,
-                    });
-                    sent = true;
-                    W::Piece(piece)
-                }
-                Queued::Report(report) => W::Report(report),
-            };
-            self.sure.queue(word)?;
-        }
-        if sent {
-            self.flow.less.send_replace(());
-        }
-        Ok(())
+        self.flow.pump(&self.sure)
     }
 
     /// A word that says a state of devices of one unit, beside what was offered.
@@ -470,6 +568,7 @@ fn decide(book: &mut Book, id: Id, act: &wire::Act) -> Decided {
             Begun::No
         },
         dropped: false,
+        cut: false,
         over: over.clone(),
     };
     book.actions.insert(id, held);
@@ -505,14 +604,18 @@ impl Reporter {
 
     /// Keeps what ends a sending, so that it can be said again, and says it. The first end of a
     /// sending is the one that holds.
-    async fn over(&self, sending: &Sending, what: wire::report::What) -> Result<(), SessionError> {
+    async fn over(
+        &self,
+        sending: &Sending,
+        mut what: wire::report::What,
+    ) -> Result<(), SessionError> {
         let id = id(&sending.key)?;
         {
             let mut book = self.book();
             let Some(held) = book.actions.get_mut(&id) else {
                 return Ok(());
             };
-            let same = held.retry == sending.number;
+            let same = held.retry == sending.retry;
             let never = matches!(what, wire::report::What::NotStarted(_));
             if never && same && held.begun == Begun::Running {
                 return Err(SessionError::Misuse("it was said to run, so it did start"));
@@ -521,6 +624,9 @@ impl Reporter {
                 return Ok(());
             }
             if same {
+                if held.cut {
+                    unmade(&mut what);
+                }
                 held.over = Some(what.clone());
             }
             if held.dropped {
@@ -531,7 +637,7 @@ impl Reporter {
             }
             let report = wire::Report {
                 key: Some(wire_key(id)),
-                retry: sending.number,
+                retry: sending.retry,
                 what: Some(what),
             };
             // Behind what it printed.
@@ -554,7 +660,7 @@ impl Reporter {
             let mut book = self.book();
             let now = book.now_us();
             if let Some(held) = book.actions.get_mut(&id)
-                && held.retry == sending.number
+                && held.retry == sending.retry
                 && held.over.is_none()
             {
                 held.begun = Begun::Running;
@@ -566,11 +672,13 @@ impl Reporter {
                 detail: detail.into(),
                 at_us: now,
             };
-            book.sure.queue(W::Report(wire::Report {
+            let word = W::Report(wire::Report {
                 key: Some(wire_key(id)),
-                retry: sending.number,
+                retry: sending.retry,
                 what: Some(wire::report::What::Running(running)),
-            }))?;
+            });
+            fits(&word, book.max_word)?;
+            book.sure.queue(word)?;
         }
         Ok(())
     }
@@ -614,40 +722,24 @@ impl Reporter {
         }
         {
             let mut book = self.book();
-            if book.flow.room == 0 || !book.said_of(id) {
+            // With no session, or before it has taken the unit again, the piece is lost.
+            if !book.said_of(id) {
+                book.cut(id);
                 return Ok(());
             }
-            // Half of the room at most, so that the core says what it applied before this side
-            // waits for room for the next one.
-            let most = (book.max_word.saturating_sub(BESIDE_DATA))
-                .min((book.flow.room / 2).saturating_sub(BESIDE_ROOM));
-            let bytes = count as usize == data.len();
-            if most == 0 || (!bytes && data.len() > most) {
-                return Err(SessionError::Misuse("a piece too large"));
+            if book.flow.room == 0 {
+                return Ok(());
             }
-            let mut position = offset;
-            let mut rest = data;
-            loop {
-                let part = rest.split_to(rest.len().min(most));
-                let count = match u32::try_from(part.len()) {
-                    Ok(length) if bytes => length,
-                    _ => count,
-                };
-                book.flow.waiting_bytes += part.len();
-                let piece = wire::Piece {
-                    key: Some(wire_key(id)),
-                    retry: sending.number,
-                    position,
-                    count,
-                    data: part.into(),
-                    ..wire::Piece::default()
-                };
-                book.flow.waiting.push_back((id, Queued::Piece(piece)));
-                position = position.saturating_add(u64::from(count));
-                if rest.is_empty() {
-                    break;
-                }
-            }
+            let piece = wire::Piece {
+                key: Some(wire_key(id)),
+                retry: sending.retry,
+                position: offset,
+                count,
+                data: data.into(),
+                ..wire::Piece::default()
+            };
+            let max_word = book.max_word;
+            book.flow.add(id, piece, max_word)?;
             book.pump()
         }
     }
@@ -717,7 +809,7 @@ impl Reporter {
         }
         let reached = wire::Reached {
             key: Some(wire_key(id)),
-            retry: sending.number,
+            retry: sending.retry,
             position,
         };
         book.sure.queue(W::Reached(reached)).map(drop)
@@ -741,7 +833,7 @@ impl Reporter {
             State::Gone => wire::DeviceState::Gone,
             State::Halted => return Err(SessionError::Misuse("only the core halts")),
         };
-        let batches = {
+        let waits = {
             let mut book = self.book();
             let mut of_unit: BTreeMap<u32, Vec<wire::Device>> = BTreeMap::new();
             for number in devices {
@@ -793,10 +885,16 @@ impl Reporter {
                     more: false,
                 });
             }
-            batches
+            let mut waits = Vec::with_capacity(batches.len());
+            for batch in batches {
+                if !book.away {
+                    waits.push(book.sure.queue(W::Register(batch))?);
+                }
+            }
+            waits
         };
-        for batch in batches {
-            self.say(W::Register(batch)).await?;
+        for wait in waits {
+            written(wait).await?;
         }
         Ok(())
     }
@@ -828,7 +926,30 @@ impl Reporter {
         if !self.book().takes_of(observation.device) {
             return Ok(());
         }
-        self.say(W::Event(event)).await
+        self.say_event(event).await
+    }
+
+    /// Says an event, in as many words as it takes. No other event may come between them, so they
+    /// are queued while the book is held.
+    async fn say_event(&self, mut event: wire::Event) -> Result<(), SessionError> {
+        let wait = {
+            let book = self.book();
+            if book.away {
+                return Ok(());
+            }
+            let most = book.max_word.saturating_sub(BESIDE_DATA);
+            let mut rest = Bytes::from(std::mem::take(&mut event.data));
+            loop {
+                let mut part = event.clone();
+                part.data = rest.split_to(rest.len().min(most)).into();
+                part.more = !rest.is_empty();
+                let wait = book.sure.queue(W::Event(part))?;
+                if rest.is_empty() {
+                    break wait;
+                }
+            }
+        };
+        written(wait).await
     }
 
     /// Nothing answers a `Settle`: the core sends it again until the part is done with it.
@@ -883,6 +1004,8 @@ pub(super) struct Connection {
     /// What begins a session.
     hello: wire::Hello,
     greeted: Instant,
+    /// How many `Hello`s the core has not answered: each one that was said again is answered too.
+    unanswered: u32,
     /// The last sign of life or `Hello`, to see whether it went.
     own: Option<Written>,
     /// What hearing a word made this side owe the core.
@@ -900,7 +1023,7 @@ enum Lane {
     Urgent,
 }
 
-fn split(stream: StdUnixStream) -> Result<(Reader, Out), SessionError> {
+pub(crate) fn split(stream: StdUnixStream) -> Result<(Reader, Out), SessionError> {
     let (read, write) = UnixStream::from_std(stream)?.into_split();
     Ok((
         Reader {
@@ -933,20 +1056,7 @@ impl Connection {
             program: cut(format!("{} {}", program.name, program.version), 48),
             ..wire::Hello::default()
         };
-        let answer = timeout(WELCOME_WITHIN, async {
-            loop {
-                writer.send(W::Hello(hello.clone())).await?;
-                if let Ok(word) = timeout(HELLO_EVERY, sure.next()).await {
-                    return word;
-                }
-            }
-        });
-        let core = match answer.await.map_err(|_| SessionError::CoreLost)?? {
-            Some(W::Hello(core)) => core,
-            Some(W::Bye(bye)) => return Err(SessionError::Refused(bye.text)),
-            Some(_) => return Err(SessionError::Broken("a word before the core's Hello")),
-            None => return Err(SessionError::CoreLost),
-        };
+        let (core, unanswered) = greet(&mut sure, &writer, &hello).await?;
         let now = Instant::now();
         let mut book = Book {
             units: BTreeMap::new(),
@@ -958,13 +1068,7 @@ impl Connection {
             max_word: 0,
             away: false,
             sure: writer,
-            flow: Flow {
-                room: 0,
-                waiting: VecDeque::new(),
-                waiting_bytes: 0,
-                unapplied: Vec::new(),
-                less: watch::channel(()).0,
-            },
+            flow: Flow::new(0),
         };
         book.core(&core)?;
         let alive_every = Duration::from_millis(u64::from(core.lost_after_ms.max(50)) / 4);
@@ -979,6 +1083,7 @@ impl Connection {
             waiting: VecDeque::new(),
             hello,
             greeted: now,
+            unanswered,
             own: None,
             owed: VecDeque::new(),
             heard: now,
@@ -1053,6 +1158,8 @@ impl Connection {
                 devices.push(wire::Device {
                     number: offer.number,
                     name: offer.name.clone(),
+                    // Empty: nothing is said of this one device.
+                    description: String::new(),
                     kind: Some(kind.version()),
                     values: Some(offer.values.to_vec()),
                     limits: Some(wire::Limits {
@@ -1071,8 +1178,6 @@ impl Connection {
                     generation,
                     state: wire::DeviceState::Ready.into(),
                     epoch: 0,
-                    // Empty: nothing is said of this one device.
-                    description: String::new(),
                 });
             }
             book.devices.retain(|_, device| device.unit != number);
@@ -1117,7 +1222,9 @@ impl Connection {
             // Before the words that wait, so that many of them do not keep the sign of life back.
             if away && self.greeted.elapsed() >= HELLO_EVERY {
                 self.greeted = Instant::now();
-                self.say_own(W::Hello(self.hello.clone()))?;
+                if self.say_own(W::Hello(self.hello.clone()))? {
+                    self.unanswered = self.unanswered.saturating_add(1);
+                }
             } else if !away && self.said.elapsed() >= self.alive_every {
                 self.said = Instant::now();
                 self.say_own(W::Alive(wire::Alive::default()))?;
@@ -1140,10 +1247,22 @@ impl Connection {
             self.heard = Instant::now();
             let word = word.ok_or(SessionError::CoreLost)?;
             match word {
-                W::Hello(core) if away => self.rejoin(&core)?,
+                W::Hello(core) => {
+                    let same = core.run == self.reporter.book().run;
+                    let echo = same && self.unanswered > 0;
+                    self.unanswered = if same {
+                        self.unanswered.saturating_sub(1)
+                    } else {
+                        0
+                    };
+                    if away {
+                        self.rejoin(&core)?;
+                    } else if !echo {
+                        // The core began anew.
+                        self.let_go()?;
+                    }
+                }
                 W::Bye(bye) => return Err(SessionError::Refused(bye.text)),
-                // The core began anew.
-                W::Hello(_) => self.let_go()?,
                 // Of the session that is gone.
                 _ if away => {}
                 word => self.hear(word, lane)?,
@@ -1151,8 +1270,9 @@ impl Connection {
         }
     }
 
-    /// Says a sign of life or a `Hello`, unless the one before still waits to be written.
-    fn say_own(&mut self, word: W) -> Result<(), SessionError> {
+    /// Says a sign of life or a `Hello`, unless the one before still waits to be written. Whether
+    /// it was said.
+    fn say_own(&mut self, word: W) -> Result<bool, SessionError> {
         let waits = self
             .own
             .as_mut()
@@ -1160,7 +1280,7 @@ impl Connection {
         if !waits {
             self.own = Some(self.reporter.book().sure.queue(word)?);
         }
-        Ok(())
+        Ok(!waits)
     }
 
     /// The session is over. Whoever asked for what runs is gone, so it stops, and every device is
@@ -1169,6 +1289,19 @@ impl Connection {
         let mut book = self.reporter.book();
         book.away = true;
         book.early.clear();
+        let waiting = book
+            .flow
+            .waiting
+            .iter()
+            .filter_map(|(id, queued)| match queued {
+                Queued::Piece(_) => Some(*id),
+                Queued::Report(_) => None,
+            });
+        let unapplied = book.flow.unapplied.iter().map(|piece| piece.id);
+        let left: Vec<Id> = waiting.chain(unapplied).collect();
+        for id in left {
+            book.cut(id);
+        }
         book.flow.forget(|_| true);
         for (id, held) in &mut book.actions {
             if held.runs() && !held.stopping {
@@ -1176,7 +1309,7 @@ impl Connection {
                 self.waiting.push_back(Event::Stop {
                     sending: Sending {
                         key: key(*id)?,
-                        number: held.retry,
+                        retry: held.retry,
                     },
                     why: Why::SenderGone,
                 });
@@ -1201,6 +1334,10 @@ impl Connection {
         book.away = false;
         for device in book.devices.values_mut() {
             device.epoch = 0;
+        }
+        // What was told to stop for the loss may go on, and a stop of the core has to reach it.
+        for held in book.actions.values_mut() {
+            held.stopping = false;
         }
         let dropped: Vec<u32> = (book.actions.values())
             .filter(|held| held.dropped)
@@ -1269,7 +1406,7 @@ impl Connection {
                     self.waiting.push_back(Event::Piece(Piece {
                         sending: Sending {
                             key: key(id)?,
-                            number: piece.retry,
+                            retry: piece.retry,
                         },
                         position: piece.position,
                         next_position: piece.position.saturating_add(count),
@@ -1362,9 +1499,7 @@ impl Connection {
         };
         let id = (name.origin, name.number);
         let mut book = self.reporter.book();
-        book.flow.unapplied.retain(|piece| {
-            piece.id != id || piece.retry != reached.retry || piece.end > reached.position
-        });
+        book.flow.applied(id, reached.retry, reached.position);
         book.pump()
     }
 
@@ -1388,14 +1523,16 @@ impl Connection {
                 self.waiting.push_back(Event::Act(Action {
                     sending: Sending {
                         key: key(id)?,
-                        number: act.retry,
+                        retry: act.retry,
                     },
                     device: act.device,
                     action,
                     arguments: act.arguments.into(),
-                    start_before: Moment::of(
-                        i64::try_from(act.start_before_us.saturating_mul(1000)).unwrap_or(i64::MAX),
-                    ),
+                    // 0 is no time to start by, not a time that is over.
+                    start_before: Moment::of(match act.start_before_us {
+                        0 => i64::MAX,
+                        us => i64::try_from(us.saturating_mul(1000)).unwrap_or(i64::MAX),
+                    }),
                     seen: Seen::of(act.seen_us),
                 }));
                 Ok(())
@@ -1417,6 +1554,7 @@ impl Connection {
                 stopping: false,
                 begun: Begun::No,
                 dropped: false,
+                cut: false,
                 over: None,
             });
             (
@@ -1433,7 +1571,7 @@ impl Connection {
         self.waiting.push_back(Event::Ask {
             sending: Sending {
                 key: key(id)?,
-                number: ask.retry,
+                retry: ask.retry,
             },
             device: ask.device,
             action,
@@ -1491,7 +1629,7 @@ impl Connection {
                         self.waiting.push_back(Event::Stop {
                             sending: Sending {
                                 key: key(id)?,
-                                number: held.retry,
+                                retry: held.retry,
                             },
                             why: Why::Stopped,
                         });
@@ -1583,6 +1721,31 @@ impl Connection {
         };
         // An error says that the core is gone, and so that nobody waits for the word.
         let _ = timeout(Duration::from_secs(1), self.reporter.say(W::Bye(bye))).await;
+    }
+}
+
+/// Says `Hello` until the core answers with its own, which comes with how many more answers are to
+/// come: the core answers each one that was said.
+pub(crate) async fn greet(
+    sure: &mut Reader,
+    out: &Out,
+    hello: &wire::Hello,
+) -> Result<(wire::Hello, u32), SessionError> {
+    let mut said = 0_u32;
+    let answer = timeout(WELCOME_WITHIN, async {
+        loop {
+            out.send(W::Hello(hello.clone())).await?;
+            said = said.saturating_add(1);
+            if let Ok(word) = timeout(HELLO_EVERY, sure.next()).await {
+                return word;
+            }
+        }
+    });
+    match answer.await.map_err(|_| SessionError::CoreLost)?? {
+        Some(W::Hello(core)) => Ok((core, said.saturating_sub(1))),
+        Some(W::Bye(bye)) => Err(SessionError::Refused(bye.text)),
+        Some(_) => Err(SessionError::Broken("a word before the core's Hello")),
+        None => Err(SessionError::CoreLost),
     }
 }
 

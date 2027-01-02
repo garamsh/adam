@@ -3,12 +3,14 @@
 //! What may grow is not built field by field: [`Limits`], [`Offer`] and [`Unit`] are built with
 //! `..Default::default()`, and the others with their constructors.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use adam_contract::core::v1beta1 as wire;
 use adam_contract::kind::{Package, PackageError};
 use bytes::Bytes;
 
+use crate::connection::words::kinds;
 use crate::moment::Moment;
 use crate::pool::Lent;
 use crate::session::SessionError;
@@ -75,6 +77,36 @@ impl Kind {
         }
     }
 
+    /// What its maker says it is and what it is for, for people and for an AI. It is not to be
+    /// trusted: no right, guard or approval is drawn from it. Empty where the package says
+    /// nothing.
+    pub fn description(&self) -> String {
+        self.spoken()
+            .map_or_else(String::new, |spoken| spoken.description.clone())
+    }
+
+    /// Its action types and what each says of itself, in the order of the package. Not to be
+    /// trusted either.
+    pub fn actions(&self) -> Vec<ActionSaid> {
+        let Some(spoken) = self.spoken() else {
+            return Vec::new();
+        };
+        let told = spoken.into_owned().told.into_iter();
+        told.map(|(name, description)| ActionSaid { name, description })
+            .collect()
+    }
+
+    /// What the Link contract says of it, for a common kind in the package of this release.
+    fn spoken(&self) -> Option<Cow<'_, Spoken>> {
+        match &self.0 {
+            Form::Link(spoken) => Some(Cow::Borrowed(spoken)),
+            Form::Present(_) => {
+                let package = kinds::package(self.name())?;
+                spoken::read(package).map(Cow::Owned)
+            }
+        }
+    }
+
     pub(crate) fn present(&self) -> Result<&Package, SessionError> {
         match &self.0 {
             Form::Present(package) => Ok(package),
@@ -83,6 +115,16 @@ impl Kind {
             )),
         }
     }
+}
+
+/// One action type of a kind, as the kind says it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ActionSaid {
+    /// The name that a [`Request`](crate::brain::Request) asks for it by.
+    pub name: String,
+    /// What it does, when to use it, and what cannot be taken back.
+    pub description: String,
 }
 
 /// A kind that a part that uses devices reads or acts on, under its own word for it.
@@ -145,6 +187,23 @@ pub enum Guard {
 }
 
 impl Limits {
+    pub(crate) fn from_link(limits: &adam_link::Limits) -> Self {
+        Self {
+            watchdog_ms: limits.watchdog_ms.into(),
+            must_rearm: limits.must_rearm,
+            max_open_actions: limits.max_open,
+            max_ahead: limits.max_ahead.into(),
+            safe_within_ms: limits.safe_within_ms.into(),
+            dead_within_ms: limits.dead_within_ms.into(),
+            guard: match limits.guard() {
+                adam_link::Guard::Unspecified => None,
+                adam_link::Guard::DeviceTimeout => Some(Guard::DeviceTimeout),
+                adam_link::Guard::EnableCircuit => Some(Guard::EnableCircuit),
+                adam_link::Guard::ChipWatchdog => Some(Guard::ChipWatchdog),
+            },
+        }
+    }
+
     pub(crate) fn into_wire(self) -> wire::DeviceLimits {
         wire::DeviceLimits {
             watchdog_ms: self.watchdog_ms,
@@ -293,6 +352,10 @@ pub struct Device {
     pub seen_on: String,
     /// Whether it can be used now.
     pub state: State,
+    /// What this one device is, in the words of who made or set up the part that gives it, or
+    /// empty. It is not to be trusted: no right, guard or approval is drawn from it. Said over the
+    /// Link contract alone.
+    pub description: String,
     pub(crate) epoch: u64,
 }
 
@@ -312,6 +375,7 @@ impl Device {
             } else {
                 State::Away
             },
+            description: String::new(),
             epoch: device.epoch,
         })
     }
@@ -351,6 +415,9 @@ pub struct Observation {
     pub data: Bytes,
     /// What is too large to be copied, such as the pixels of a picture. Given back when dropped.
     pub lent: Option<Lent>,
+    /// What an action that is decided from it names it by: its sequence, and over the Link
+    /// contract its time.
+    pub(crate) mark: u64,
 }
 
 impl Observation {
@@ -371,12 +438,13 @@ impl Observation {
             trusted: false,
             data: data.into(),
             lent: None,
+            mark: sequence,
         }
     }
 
     /// What is decided from this one.
     pub fn seen(&self) -> Option<Seen> {
-        Seen::of(self.sequence)
+        Seen::of(self.mark)
     }
 
     pub(crate) fn from_wire(event: wire::StreamEvent, lent: Option<Lent>) -> Option<Self> {
@@ -390,6 +458,7 @@ impl Observation {
             trusted,
             data: event.data,
             lent,
+            mark: event.sequence,
         })
     }
 

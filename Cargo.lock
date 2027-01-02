@@ -37,12 +37,16 @@ dependencies = [
 name = "adam-brain-llm"
 version = "0.0.0"
 dependencies = [
+ "adam-contract",
+ "adam-kinds",
+ "adam-link",
  "adam-sdk",
  "bytes",
  "http-body-util",
  "httpdate",
  "hyper",
  "hyper-util",
+ "prost",
  "rustix",
  "rustls",
  "rustls-platform-verifier",
@@ -309,9 +313,13 @@ name = "adam-sandbox"
 version = "0.0.0"
 dependencies = [
  "adam-contract",
+ "adam-core-decide",
+ "adam-core-linux",
+ "adam-link",
  "adam-sdk",
  "bytes",
  "libc",
+ "prost",
  "prost-types",
  "rustix",
  "sha2",
@@ -324,7 +332,10 @@ dependencies = [
 name = "adam-sdk"
 version = "0.0.0"
 dependencies = [
+ "adam-conformance-link",
  "adam-contract",
+ "adam-core-decide",
+ "adam-core-linux",
  "adam-kinds",
  "adam-link",
  "adam-sdk-old",
@@ -335,6 +346,7 @@ dependencies = [
  "prost-types",
  "rustix",
  "sha2",
+ "tempfile",
  "thiserror",
  "tokio",
 ]
@@ -404,11 +416,19 @@ dependencies = [
 name = "adam-tools"
 version = "0.0.0"
 dependencies = [
+ "adam-contract",
+ "adam-core-decide",
+ "adam-core-linux",
+ "adam-link",
  "adam-sdk",
  "base64 0.22.1",
+ "command-fds",
+ "prost",
+ "prost-types",
  "reqwest",
  "rmcp",
  "serde_json",
+ "tempfile",
  "thiserror",
  "tokio",
 ]

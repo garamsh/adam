@@ -72,7 +72,8 @@ pub fn check_start(
         return refused(format!("a plugin gets two sockets, and {sockets} came"));
     }
     let brain = !start.key.is_empty();
-    if brain && start.r#box.as_ref().is_some_and(|b| !b.secrets.is_empty()) {
+    let mut boxes = start.r#box.iter().chain(&start.command_box);
+    if brain && boxes.any(|b| !b.secrets.is_empty()) {
         return refused("a brain's box has no secret but the key of its model's API".to_owned());
     }
     if brain {
