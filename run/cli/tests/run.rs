@@ -1,13 +1,8 @@
 //! `adam run` with a core and a launcher that the test plays. Both are this program, called by their
 //! names.
 
-// Says to clippy that the helpers here are test code too.
+// Marks the helpers here as test code for clippy.
 #![cfg(test)]
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    reason = "the test program is all test code"
-)]
 
 use std::cell::RefCell;
 use std::fs;
