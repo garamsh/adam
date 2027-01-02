@@ -14,6 +14,12 @@
 // has a value that it does not know, at any depth: a rule that nobody holds would be trusted. The refusal
 // names the rule and the number of the field. So a later release says something new of a kind in a field of
 // a rule that is here, and never in an option of its own, which a reader of this release would not see.
+//
+// Each rule has a description: plain words of who made the kind, for people and for an AI, that say what it is
+// and when to use it. Nobody draws a right, a guard or an approval from them, and a brain gets them as a text
+// that is not to be trusted. A package is refused when one is longer than its rule says or holds a control
+// character: a line break, also U+2028 and U+2029, or one that changes the direction of the text, which Unicode
+// calls Bidi_Control.
 
 package kindv1beta2
 
@@ -222,7 +228,9 @@ type KindRule struct {
 	// Raised with each compatible addition.
 	Minor uint32 `protobuf:"varint,2,opt,name=minor,proto3" json:"minor,omitempty"`
 	// Full name of the message with the values a device gives at registration. Empty: none.
-	Values        string `protobuf:"bytes,3,opt,name=values,proto3" json:"values,omitempty"`
+	Values string `protobuf:"bytes,3,opt,name=values,proto3" json:"values,omitempty"`
+	// What a device of this kind is and what it is for. At most 1,024 bytes.
+	Description   string `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -278,6 +286,13 @@ func (x *KindRule) GetValues() string {
 	return ""
 }
 
+func (x *KindRule) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
 // What a kind says of one action type. Left out, `safe_to_repeat`, `lasting`, `needs_no_hold`,
 // `needs_no_guard` and `ends_with_device` are the careful choice.
 type ActionRule struct {
@@ -313,7 +328,9 @@ type ActionRule struct {
 	EndsWithDevice bool `protobuf:"varint,13,opt,name=ends_with_device,json=endsWithDevice,proto3" json:"ends_with_device,omitempty"`
 	// The thing keeps something of it that its sender may come for after the end, such as the file with the
 	// output of a command. The core then settles it only when the sender does.
-	Keeps         bool `protobuf:"varint,14,opt,name=keeps,proto3" json:"keeps,omitempty"`
+	Keeps bool `protobuf:"varint,14,opt,name=keeps,proto3" json:"keeps,omitempty"`
+	// What it does, when to use it, and what cannot be taken back. At most 1,024 bytes.
+	Description   string `protobuf:"bytes,15,opt,name=description,proto3" json:"description,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -446,6 +463,13 @@ func (x *ActionRule) GetKeeps() bool {
 	return false
 }
 
+func (x *ActionRule) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
 // Pieces of an action.
 type PieceRule struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -528,7 +552,9 @@ type StreamRule struct {
 	// Its name, for people and for the spec.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// How it is delivered when its reader is slow.
-	Delivery      DeliveryClass `protobuf:"varint,3,opt,name=delivery,proto3,enum=adam.kind.v1beta2.DeliveryClass" json:"delivery,omitempty"`
+	Delivery DeliveryClass `protobuf:"varint,3,opt,name=delivery,proto3,enum=adam.kind.v1beta2.DeliveryClass" json:"delivery,omitempty"`
+	// What it tells. At most 256 bytes.
+	Description   string `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -584,6 +610,13 @@ func (x *StreamRule) GetDelivery() DeliveryClass {
 	return DeliveryClass_DELIVERY_CLASS_UNSPECIFIED
 }
 
+func (x *StreamRule) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
 // A limit on one field of an action, a piece or a device's values. A field without a rule is only checked to
 // be known. A package with a limit that its field cannot have is refused: a limit that nobody holds would be
 // trusted. Arguments have at most 65,536 fields and entries in all, and at most 64 messages inside each other.
@@ -604,7 +637,9 @@ type FieldRule struct {
 	// Most entries of a repeated field or a map. 0: no limit but the word's.
 	MaxItems uint32 `protobuf:"varint,6,opt,name=max_items,json=maxItems,proto3" json:"max_items,omitempty"`
 	// Shortest string or bytes, in bytes, when the field is set. Holds for each entry of a repeated field.
-	MinBytes      uint64 `protobuf:"varint,7,opt,name=min_bytes,json=minBytes,proto3" json:"min_bytes,omitempty"`
+	MinBytes uint64 `protobuf:"varint,7,opt,name=min_bytes,json=minBytes,proto3" json:"min_bytes,omitempty"`
+	// What it means, with its unit. No limit, and not looked at with the arguments. At most 256 bytes.
+	Description   string `protobuf:"bytes,8,opt,name=description,proto3" json:"description,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -688,6 +723,13 @@ func (x *FieldRule) GetMinBytes() uint64 {
 	return 0
 }
 
+func (x *FieldRule) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
 var file_adam_kind_v1beta2_kind_proto_extTypes = []protoimpl.ExtensionInfo{
 	{
 		ExtendedType:  (*descriptorpb.FileOptions)(nil),
@@ -755,11 +797,12 @@ var File_adam_kind_v1beta2_kind_proto protoreflect.FileDescriptor
 
 const file_adam_kind_v1beta2_kind_proto_rawDesc = "" +
 	"\n" +
-	"\x1cadam/kind/v1beta2/kind.proto\x12\x11adam.kind.v1beta2\x1a google/protobuf/descriptor.proto\"L\n" +
+	"\x1cadam/kind/v1beta2/kind.proto\x12\x11adam.kind.v1beta2\x1a google/protobuf/descriptor.proto\"n\n" +
 	"\bKindRule\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05minor\x18\x02 \x01(\rR\x05minor\x12\x16\n" +
-	"\x06values\x18\x03 \x01(\tR\x06values\"\xf9\x03\n" +
+	"\x06values\x18\x03 \x01(\tR\x06values\x12 \n" +
+	"\vdescription\x18\x04 \x01(\tR\vdescription\"\x9b\x04\n" +
 	"\n" +
 	"ActionRule\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\rR\x06number\x12\x12\n" +
@@ -776,18 +819,20 @@ const file_adam_kind_v1beta2_kind_proto_rawDesc = "" +
 	"\x11needs_observation\x18\v \x01(\bR\x10needsObservation\x12$\n" +
 	"\x0eneeds_no_guard\x18\f \x01(\bR\fneedsNoGuard\x12(\n" +
 	"\x10ends_with_device\x18\r \x01(\bR\x0eendsWithDevice\x12\x14\n" +
-	"\x05keeps\x18\x0e \x01(\bR\x05keeps\"\x95\x01\n" +
+	"\x05keeps\x18\x0e \x01(\bR\x05keeps\x12 \n" +
+	"\vdescription\x18\x0f \x01(\tR\vdescription\"\x95\x01\n" +
 	"\tPieceRule\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
 	"\x04unit\x18\x02 \x01(\tR\x04unit\x12<\n" +
 	"\bdelivery\x18\x03 \x01(\x0e2 .adam.kind.v1beta2.PieceDeliveryR\bdelivery\x12\x1c\n" +
 	"\n" +
-	"max_age_ms\x18\x04 \x01(\rR\bmaxAgeMs\"v\n" +
+	"max_age_ms\x18\x04 \x01(\rR\bmaxAgeMs\"\x98\x01\n" +
 	"\n" +
 	"StreamRule\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\rR\x06number\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12<\n" +
-	"\bdelivery\x18\x03 \x01(\x0e2 .adam.kind.v1beta2.DeliveryClassR\bdelivery\"\xbf\x01\n" +
+	"\bdelivery\x18\x03 \x01(\x0e2 .adam.kind.v1beta2.DeliveryClassR\bdelivery\x12 \n" +
+	"\vdescription\x18\x04 \x01(\tR\vdescription\"\xe1\x01\n" +
 	"\tFieldRule\x12\x1a\n" +
 	"\brequired\x18\x01 \x01(\bR\brequired\x12\x1b\n" +
 	"\tmax_bytes\x18\x02 \x01(\x04R\bmaxBytes\x12\x10\n" +
@@ -795,7 +840,8 @@ const file_adam_kind_v1beta2_kind_proto_rawDesc = "" +
 	"\x03max\x18\x04 \x01(\x03R\x03max\x12\x1b\n" +
 	"\thas_range\x18\x05 \x01(\bR\bhasRange\x12\x1b\n" +
 	"\tmax_items\x18\x06 \x01(\rR\bmaxItems\x12\x1b\n" +
-	"\tmin_bytes\x18\a \x01(\x04R\bminBytes*}\n" +
+	"\tmin_bytes\x18\a \x01(\x04R\bminBytes\x12 \n" +
+	"\vdescription\x18\b \x01(\tR\vdescription*}\n" +
 	"\rPieceDelivery\x12\x1e\n" +
 	"\x1aPIECE_DELIVERY_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14PIECE_DELIVERY_EVERY\x10\x01\x12\x19\n" +

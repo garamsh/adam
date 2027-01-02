@@ -14,20 +14,23 @@ option (adam.kind.v1beta2.kind) = {
   name: "adam.garam.sh/command/v1beta2"
   minor: 0
   values: "adam.command.v1beta2.Values"
+  description:
+    "Programs on a computer, run by its shell. Use it to run a command line, build or test something, or "
+    "start a server. A command goes on when the connection is lost."
 };
 
 // What a `command` device says of itself at registration.
 message Values {
   // `linux` or `darwin`.
-  string os = 1;
+  string os = 1 [(adam.kind.v1beta2.field) = {description: "The operating system: linux or darwin."}];
   // Absolute path of the shell that runs scripts. It takes `-c`.
-  string shell = 2;
+  string shell = 2 [(adam.kind.v1beta2.field) = {description: "The shell that runs the scripts, as an absolute path."}];
   // Where a command starts when it names no folder. Absolute.
-  string folder = 3;
+  string folder = 3 [(adam.kind.v1beta2.field) = {description: "The folder where a command starts when it names none, as an absolute path."}];
   // The user commands run as: its name, or its number in decimal digits when it has no name.
-  string user = 4;
+  string user = 4 [(adam.kind.v1beta2.field) = {description: "The user that commands run as."}];
   // Most bytes kept of one command's output. What comes after is dropped, and the end says so.
-  uint64 max_output_bytes = 5;
+  uint64 max_output_bytes = 5 [(adam.kind.v1beta2.field) = {description: "Most bytes that are kept of one command's output."}];
 }
 
 // The action `start`. It is open until the command ends. Act.start_before_us says until when it may
@@ -48,24 +51,34 @@ message Start {
     lasting: LASTING_UNLESS_CONTAINED
     needs_no_guard: true
     keeps: true
+    description:
+      "Runs a script in the shell. Use it for any command. It stays open until the command ends, gives "
+      "the output while it runs, and tells at the end how it ended. Stop it to end the command."
   };
   // Given to the shell with `-c`. Linux takes no longer argument.
   string script = 1 [(adam.kind.v1beta2.field) = {
     required: true
     max_bytes: 131071
+    description: "What the shell runs, as after `sh -c`."
   }];
   // Absolute, or relative to Values.folder. Empty: Values.folder.
-  string folder = 2 [(adam.kind.v1beta2.field) = {max_bytes: 4096}];
+  string folder = 2 [(adam.kind.v1beta2.field) = {
+    max_bytes: 4096
+    description: "The folder to start in, absolute or relative to the device's folder. Empty: the device's folder."
+  }];
   // Added to the environment of the device, and stronger than it. Holds no secret. A name and its
   // value are together at most 131,070 bytes, and all of them at most 512 KiB; more does not start
   // (WHY_INVALID).
-  map<string, string> environment = 3 [(adam.kind.v1beta2.field) = {max_items: 256}];
+  map<string, string> environment = 3 [(adam.kind.v1beta2.field) = {
+    max_items: 256
+    description: "Environment variables that are added or replaced for this command. Never a secret."
+  }];
 }
 
 // In Running.detail: sent when the part sees the start mark made by the supervisor.
 message StartRunning {
   // The file that gets the whole output, as commands and `files` of the same unit see it.
-  string output_path = 1;
+  string output_path = 1 [(adam.kind.v1beta2.field) = {description: "The file that the whole output goes to. It can be read while the command runs."}];
 }
 
 // In Ended.detail: the command ended, by itself or by a stop. Read from the computer, so it is the
@@ -74,26 +87,26 @@ message StartEnd {
   // How it ended.
   oneof how {
     // It exited.
-    int32 exit_status = 1;
+    int32 exit_status = 1 [(adam.kind.v1beta2.field) = {description: "The exit status. 0 mostly means that it went well."}];
     // A signal ended it.
-    int32 signal = 2;
+    int32 signal = 2 [(adam.kind.v1beta2.field) = {description: "The number of the signal that ended it."}];
   }
   // As in StartRunning.
-  string output_path = 3;
+  string output_path = 3 [(adam.kind.v1beta2.field) = {description: "The file that holds the whole output."}];
   // Bytes in that file.
-  uint64 output_bytes = 4;
+  uint64 output_bytes = 4 [(adam.kind.v1beta2.field) = {description: "How many bytes that file holds."}];
   // The first bytes of the output, at most 16 KiB.
-  bytes head = 5;
+  bytes head = 5 [(adam.kind.v1beta2.field) = {description: "The beginning of the output."}];
   // The last bytes of the output, at most 24 KiB. Head and tail overlap when the output is short.
-  bytes tail = 6;
+  bytes tail = 6 [(adam.kind.v1beta2.field) = {description: "The end of the output. It overlaps the beginning when the output is short."}];
   // Bytes dropped because of Values.max_output_bytes.
-  uint64 dropped_bytes = 7;
+  uint64 dropped_bytes = 7 [(adam.kind.v1beta2.field) = {description: "How many bytes of the output were dropped because there were too many."}];
 }
 
 // In Ended.detail when the outcome is failed: the command did not start.
 message StartFailure {
   // Why.
-  StartFailureReason reason = 1;
+  StartFailureReason reason = 1 [(adam.kind.v1beta2.field) = {description: "Why the command did not start."}];
 }
 
 // Why a command did not start.
@@ -115,22 +128,29 @@ message Signal {
     failure: "adam.command.v1beta2.SignalFailure"
     lasting: LASTING_UNLESS_CONTAINED
     needs_no_guard: true
+    description:
+      "Sends a signal to a command that runs, such as INT or HUP. Use it when the program is to react and"
+      " go on. To end a command, stop its start instead."
   };
   // Key.origin of the `start`.
-  fixed64 origin = 1 [(adam.kind.v1beta2.field) = {required: true}];
+  fixed64 origin = 1 [(adam.kind.v1beta2.field) = {
+    required: true
+    description: "Names the command, together with number: the origin of its start."
+  }];
   // Key.number of the `start`.
-  uint64 number = 2;
+  uint64 number = 2 [(adam.kind.v1beta2.field) = {description: "Names the command, together with origin: the number of its start."}];
   // The name without `SIG`, such as `INT` or `HUP`.
   string signal = 3 [(adam.kind.v1beta2.field) = {
     required: true
     max_bytes: 16
+    description: "The signal's name without SIG, such as INT or HUP."
   }];
 }
 
 // In Ended.detail when a `signal` failed.
 message SignalFailure {
   // Why.
-  SignalFailureReason reason = 1;
+  SignalFailureReason reason = 1 [(adam.kind.v1beta2.field) = {description: "Why the signal was not sent."}];
 }
 
 // Why a signal was not sent.

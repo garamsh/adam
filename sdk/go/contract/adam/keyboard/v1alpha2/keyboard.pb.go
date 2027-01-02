@@ -376,25 +376,25 @@ var File_adam_keyboard_v1alpha2_keyboard_proto protoreflect.FileDescriptor
 
 const file_adam_keyboard_v1alpha2_keyboard_proto_rawDesc = "" +
 	"\n" +
-	"%adam/keyboard/v1alpha2/keyboard.proto\x12\x16adam.keyboard.v1alpha2\x1a\x1cadam/kind/v1beta2/kind.proto\".\n" +
-	"\x06Values\x12$\n" +
-	"\x0emax_text_bytes\x18\x01 \x01(\rR\fmaxTextBytes\"B\n" +
-	"\x03Key\x12\x1f\n" +
-	"\x04code\x18\x01 \x01(\rB\v\x9a\xf4\x18\a\x18\x01 \xff\x05(\x01R\x04code\x12\x1a\n" +
-	"\x04text\x18\x02 \x01(\tB\x06\x9a\xf4\x18\x02\x10 R\x04text\"S\n" +
-	"\x05Press\x125\n" +
-	"\x03key\x18\x01 \x01(\v2\x1b.adam.keyboard.v1alpha2.KeyB\x06\x9a\xf4\x18\x02\b\x01R\x03key:\x13\x9a\xf4\x18\x0f\b\x01\x12\x05pressH\x02`\x01h\x01\"A\n" +
-	"\aRelease\x12\x1f\n" +
-	"\x04code\x18\x01 \x01(\rB\v\x9a\xf4\x18\a\x18\x01 \xff\x05(\x01R\x04code:\x15\x9a\xf4\x18\x11\b\x02\x12\areleaseH\x02`\x01h\x01\"V\n" +
-	"\x04Type\x12\x1a\n" +
-	"\x04text\x18\x01 \x01(\tB\x06\x9a\xf4\x18\x02\b\x01R\x04text:2\x9a\xf4\x18.\b\x03\x12\x04type\"\x1eadam.keyboard.v1alpha2.EnteredH\x02`\x01h\x01\"(\n" +
-	"\aEntered\x12\x1d\n" +
+	"%adam/keyboard/v1alpha2/keyboard.proto\x12\x16adam.keyboard.v1alpha2\x1a\x1cadam/kind/v1beta2/kind.proto\"`\n" +
+	"\x06Values\x12V\n" +
+	"\x0emax_text_bytes\x18\x01 \x01(\rB0\x9a\xf4\x18,B*Most bytes of text that one `type` enters.R\fmaxTextBytes\"\xf9\x01\n" +
+	"\x03Key\x12u\n" +
+	"\x04code\x18\x01 \x01(\rBa\x9a\xf4\x18]\x18\x01 \xff\x05(\x01BTThe place on the keyboard, as a Linux evdev code, such as 30 for A and 28 for Enter.R\x04code\x12{\n" +
+	"\x04text\x18\x02 \x01(\tBg\x9a\xf4\x18c\x10 B_What the key is meant to write. Empty for a key that writes nothing, such as Enter or an arrow.R\x04text\"\xf0\x01\n" +
+	"\x05Press\x12L\n" +
+	"\x03key\x18\x01 \x01(\v2\x1b.adam.keyboard.v1alpha2.KeyB\x1d\x9a\xf4\x18\x19\b\x01B\x15The key to hold down.R\x03key:\x98\x01\x9a\xf4\x18\x93\x01\b\x01\x12\x05pressH\x02`\x01h\x01z\x81\x01Holds a key down until it is released. Use it for shortcuts: press the modifier, press and release the key, release the modifier.\"w\n" +
+	"\aRelease\x12E\n" +
+	"\x04code\x18\x01 \x01(\rB1\x9a\xf4\x18-\x18\x01 \xff\x05(\x01B$The evdev code of the key to let go.R\x04code:%\x9a\xf4\x18!\b\x02\x12\areleaseH\x02`\x01h\x01z\x0eLets a key go.\"\xd5\x01\n" +
+	"\x04Type\x12.\n" +
+	"\x04text\x18\x01 \x01(\tB\x1a\x9a\xf4\x18\x16\b\x01B\x12The text to enter.R\x04text:\x9c\x01\x9a\xf4\x18\x97\x01\b\x03\x12\x04type\"\x1eadam.keyboard.v1alpha2.EnteredH\x02`\x01h\x01zgEnters a text as if it were typed, whatever the layout of the keyboard. Use it for words and sentences.\"l\n" +
+	"\aEntered\x12a\n" +
 	"\n" +
-	"text_bytes\x18\x01 \x01(\rR\ttextBytes\"D\n" +
-	"\x05State\x12\x12\n" +
-	"\x04held\x18\x01 \x03(\rR\x04held\x12\x16\n" +
-	"\x06person\x18\x02 \x01(\bR\x06person:\x0f\xa2\xf4\x18\v\b\x01\x12\x05state\x18\x01B\xba\x02\x9a\xf4\x18@\n" +
-	"\x1fadam.garam.sh/keyboard/v1alpha2\x1a\x1dadam.keyboard.v1alpha2.Values\n" +
+	"text_bytes\x18\x01 \x01(\rBB\x9a\xf4\x18>B<How many bytes of the text were entered, from its beginning.R\ttextBytes\"\x88\x02\n" +
+	"\x05State\x12A\n" +
+	"\x04held\x18\x01 \x03(\rB-\x9a\xf4\x18)B'The keys that are down, as evdev codes.R\x04held\x12R\n" +
+	"\x06person\x18\x02 \x01(\bB:\x9a\xf4\x186B4A person uses the keyboard now, so no action starts.R\x06person:h\xa2\xf4\x18d\b\x01\x12\x05state\x18\x01\"WWhich keys are down, and whether a person has the keyboard. It comes after each change.B\xfe\x03\x9a\xf4\x18\x83\x02\n" +
+	"\x1fadam.garam.sh/keyboard/v1alpha2\x1a\x1dadam.keyboard.v1alpha2.Values\"\xc0\x01The keyboard of a computer, a phone or a browser. Keys go to whatever has the focus, so look at the monitor first. Use `type` for text, and `press` and `release` for single keys and shortcuts.\n" +
 	"\x1acom.adam.keyboard.v1alpha2B\rKeyboardProtoP\x01ZOgithub.com/garamsh/adam/sdk/go/contract/adam/keyboard/v1alpha2;keyboardv1alpha2\xa2\x02\x03AKX\xaa\x02\x16Adam.Keyboard.V1alpha2\xca\x02\x16Adam\\Keyboard\\V1alpha2\xe2\x02\"Adam\\Keyboard\\V1alpha2\\GPBMetadata\xea\x02\x18Adam::Keyboard::V1alpha2b\x06proto3"
 
 var (

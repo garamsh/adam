@@ -11,3 +11,6 @@ mod generated {
 pub use generated::adam::kind::v1beta2 as kind;
 pub use generated::adam::link::v1alpha1::*;
 pub use prost::{DecodeError, Message};
+
+/// The serialized descriptors of `adam.kind.v1beta2`, by which a reader of a kind finds what it does not know.
+pub const KIND_RULES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/kind_rules.binpb"));
