@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 
 use adam_link::word::Word as W;
 use adam_link::{Cancel, Doing, Hello, Input as Said, Keep, KeepWhy, Kept, Ready, Recall, input};
+use sha2::{Digest, Sha256};
 
 use crate::links::Breach;
 use crate::{ActionId, Core, Lane, LinkId, Out, Record, Then, Ticket};
@@ -50,8 +51,19 @@ pub struct Memory {
     pub last_record: u64,
     /// The highest number of an action that was taken. None is started twice.
     pub last_action: u64,
-    /// The keys of the last inputs, with their numbers, the oldest first.
-    pub keys: Vec<(String, u64)>,
+    /// The keys of the last inputs, the oldest first.
+    pub keys: Vec<InputKey>,
+}
+
+/// The key of an input, which is known for longer than the input is kept.
+#[derive(Clone, PartialEq, Debug)]
+pub struct InputKey {
+    /// Who said the input names it so.
+    pub key: String,
+    /// Of the input.
+    pub number: u64,
+    /// SHA-256 of what the input was.
+    pub digest: [u8; 32],
 }
 
 /// Something that a part has to take in.
@@ -82,6 +94,19 @@ pub enum InputWhat {
     Cancel,
     /// The body was halted.
     Halted,
+}
+
+impl InputWhat {
+    /// SHA-256 of the form and the bytes, as it stands in [`InputKey`].
+    pub fn digest(&self) -> [u8; 32] {
+        let (form, bytes): (u8, &[u8]) = match self {
+            Self::Said(bytes) => (1, bytes),
+            Self::Cancel => (2, &[]),
+            Self::Halted => (3, &[]),
+        };
+        let digest = Sha256::new().chain_update([form]).chain_update(bytes);
+        digest.finalize().into()
+    }
 }
 
 /// A record or a snapshot of the state of a part. It is written whole or not at all: with it go the inputs that it
@@ -116,6 +141,8 @@ pub struct Taken {
 pub enum NotTaken {
     /// It is larger than one input may be, or its key or its source is longer.
     TooLarge,
+    /// Something else was said under the same key.
+    OtherUnderKey,
     /// The part has not taken in so much that there is no room. Later there can be.
     Full,
 }
@@ -135,7 +162,7 @@ pub struct Remembered {
     last_input: u64,
     /// What the state of the part does not hold yet.
     inputs: BTreeMap<u64, Waiting>,
-    keys: VecDeque<(String, u64)>,
+    keys: VecDeque<InputKey>,
     snapshot: Option<(u64, Arc<[u8]>)>,
     records: BTreeMap<u64, Arc<[u8]>>,
     last_record: u64,
@@ -231,6 +258,34 @@ impl Remembered {
         sizes.sum()
     }
 
+    /// What was said under this key, when that is known.
+    fn under(&self, key: &str, what: &InputWhat) -> Option<Result<Taken, NotTaken>> {
+        let mut keys = self.keys.iter().rev();
+        let known = keys.find(|known| !key.is_empty() && known.key == key)?;
+        if known.digest != what.digest() {
+            return Some(Err(NotTaken::OtherUnderKey));
+        }
+        let waiting = self.inputs.get(&known.number);
+        Some(Ok(Taken {
+            number: known.number,
+            ticket: waiting.and_then(|waiting| waiting.ticket),
+        }))
+    }
+
+    fn remember_key(&mut self, input: &Input) {
+        if input.key.is_empty() || self.keys.iter().any(|known| known.number == input.number) {
+            return;
+        }
+        self.keys.push_back(InputKey {
+            key: input.key.clone(),
+            number: input.number,
+            digest: input.what.digest(),
+        });
+        if self.keys.len() > MOST_KEYS {
+            self.keys.pop_front();
+        }
+    }
+
     /// The last input is this one and the part has not taken it in, so another one of it says nothing new.
     fn is_last(&self, what: &InputWhat) -> Option<Taken> {
         let (number, waiting) = self.inputs.last_key_value()?;
@@ -256,32 +311,32 @@ impl Core {
             return Err(NotTaken::TooLarge);
         }
         self.remember(part);
+        let size = bytes.len();
+        let what = InputWhat::Said(bytes.into());
         if let Some(known) = self.memories.get(part) {
-            let mut keys = known.keys.iter().rev();
-            if let Some((_, number)) = keys.find(|(own, _)| !key.is_empty() && own == key) {
-                let waiting = known.inputs.get(number);
-                return Ok(Taken {
-                    number: *number,
-                    ticket: waiting.and_then(|waiting| waiting.ticket),
-                });
+            if let Some(known) = known.under(key, &what) {
+                return known;
             }
-            if known.inputs.len() >= MOST_INPUTS
-                || known.input_bytes() + bytes.len() > MOST_INPUT_BYTES
-            {
+            if known.inputs.len() >= MOST_INPUTS || known.input_bytes() + size > MOST_INPUT_BYTES {
                 return Err(NotTaken::Full);
             }
         }
-        Ok(self.take_input(part, key, source, trusted, InputWhat::Said(bytes.into())))
+        Ok(self.take_input(part, key, source, trusted, what))
     }
 
-    /// The host wants the present task of a part to end. Several that come behind each other are one.
-    pub fn cancel(&mut self, part: &str, source: &str) -> Result<Taken, NotTaken> {
-        if source.len() > MOST_SOURCE {
+    /// The host wants the present task of a part to end. What comes again under the same key is one cancel, and so
+    /// are those without a key that come behind each other.
+    pub fn cancel(&mut self, part: &str, key: &str, source: &str) -> Result<Taken, NotTaken> {
+        if key.len() > MOST_KEY || source.len() > MOST_SOURCE {
             return Err(NotTaken::TooLarge);
         }
         self.remember(part);
         if let Some(known) = self.memories.get(part) {
-            if let Some(taken) = known.is_last(&InputWhat::Cancel) {
+            if let Some(known) = known.under(key, &InputWhat::Cancel) {
+                return known;
+            }
+            let last = known.is_last(&InputWhat::Cancel);
+            if let Some(taken) = last.filter(|_| key.is_empty()) {
                 return Ok(taken);
             }
             // What was said leaves it room.
@@ -289,7 +344,7 @@ impl Core {
                 return Err(NotTaken::Full);
             }
         }
-        Ok(self.take_input(part, "", source, true, InputWhat::Cancel))
+        Ok(self.take_input(part, key, source, true, InputWhat::Cancel))
     }
 
     /// The body is halted, which every part that remembers has to hear, also when it dies now.
@@ -316,12 +371,6 @@ impl Core {
         let known = self.memories.entry(part.to_string()).or_default();
         known.last_input += 1;
         let number = known.last_input;
-        if !key.is_empty() {
-            known.keys.push_back((key.to_string(), number));
-            if known.keys.len() > MOST_KEYS {
-                known.keys.pop_front();
-            }
-        }
         let input = Input {
             part: part.to_string(),
             number,
@@ -334,6 +383,7 @@ impl Core {
         let then = Then::Input(part.to_string(), number);
         let ticket = Some(self.write(Record::Input(input.clone()), then));
         if let Some(known) = self.memories.get_mut(part) {
+            known.remember_key(&input);
             known.inputs.insert(number, Waiting { input, ticket });
         }
         Taken { number, ticket }
@@ -362,21 +412,24 @@ impl Core {
             return true;
         }
         known.inputs.remove(&number);
-        known.keys.retain(|(_, of)| *of != number);
+        known.keys.retain(|known| known.number != number);
         false
     }
 
     /// The part has a memory from now on.
     pub(crate) fn remember(&mut self, part: &str) {
-        if self.memories.contains_key(part) {
+        // The disk can hold something that was said to the part and not its memory, which it had no room for.
+        if self
+            .memories
+            .get(part)
+            .is_some_and(|known| known.origin != 0)
+        {
             return;
         }
-        let known = Remembered {
-            origin: self.random(),
-            ..Remembered::default()
-        };
+        let origin = self.random();
+        let known = self.memories.entry(part.to_string()).or_default();
+        known.origin = origin;
         let record = Record::Memory(known.as_memory(part));
-        self.memories.insert(part.to_string(), known);
         self.write(record, Then::Memory(part.to_string()));
     }
 
@@ -403,7 +456,7 @@ impl Core {
     /// The memory of which the actions have this origin.
     pub(crate) fn memory_of(&mut self, origin: u64) -> Option<&mut Remembered> {
         let mut all = self.memories.values_mut();
-        all.find(|known| known.origin == origin)
+        all.find(|known| origin != 0 && known.origin == origin)
     }
 
     /// The part has used the number of this action.
@@ -659,13 +712,7 @@ impl Core {
     pub(crate) fn restore_input(&mut self, input: Input) {
         let known = self.memories.entry(input.part.clone()).or_default();
         known.last_input = known.last_input.max(input.number);
-        let is_known = known.keys.iter().any(|(_, number)| *number == input.number);
-        if !input.key.is_empty() && !is_known {
-            known.keys.push_back((input.key.clone(), input.number));
-            if known.keys.len() > MOST_KEYS {
-                known.keys.pop_front();
-            }
-        }
+        known.remember_key(&input);
         let waiting = Waiting {
             input,
             ticket: None,
