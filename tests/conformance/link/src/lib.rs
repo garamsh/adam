@@ -1,0 +1,11 @@
+//! A suite of the Link contract, played from outside (`docs/architecture/link.md`), and stand-ins for the
+//! sides that it checks. See `README.md`.
+
+pub mod check;
+pub mod fake;
+pub mod inherited;
+pub mod kind;
+pub mod play;
+pub mod subject;
+pub mod suite;
+pub mod way;

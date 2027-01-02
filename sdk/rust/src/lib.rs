@@ -16,4 +16,4 @@ pub mod moment;
 mod spoken;
 pub mod start;
 
-pub use adam_sdk_old::{pool, session};
+pub use adam_sdk_old::{channel, pool, session};
