@@ -181,9 +181,12 @@ impl Book {
     }
 
     fn open_of(&self, device: u32) -> usize {
-        // An action takes its room until the core settles it, over or not.
+        // An action takes its room until the core settles it, over or not. One that never started
+        // takes none.
         let held = self.actions.values();
-        held.filter(|held| held.device == device).count()
+        let never = |held: &Held| matches!(held.over, Some(wire::report::What::NotStarted(_)));
+        held.filter(|held| held.device == device && !never(held))
+            .count()
     }
 }
 
