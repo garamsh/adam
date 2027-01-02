@@ -1,5 +1,5 @@
 .PHONY: lint lint-docs lint-links lint-workflows lint-commits lint-proto lint-generated lint-rust lint-go lint-python \
-	breaking generate format test test-rust test-go test-go-root test-cluster test-bot test-guide test-stability bench-check bench-tasks build build-rust build-go \
+	breaking generate format test test-rust test-rust-root test-go test-go-root test-cluster test-bot test-guide test-stability bench-check bench-tasks build build-rust build-go \
 	build-conformance fetch-sluice audit package package-check package-apparmor image plan ci
 
 # The check tools run from images pinned by digest, with no network and the tree read-only, so a
@@ -188,6 +188,12 @@ test: test-rust test-go
 test-rust:
 	$(count_rust)
 	cargo test --workspace --locked
+
+# A write held halfway in the kernel takes root: the test is built as the caller and run with sudo.
+test-rust-root:
+	cargo test --locked -p adam-sandbox --test half_write --no-run --message-format=json \
+	| sed -n 's/.*"executable":"\([^"]*half_write[^"]*\)".*/\1/p' > target/half_write.path
+	sudo "$$(cat target/half_write.path)" --ignored
 
 # Go tests run the suites of tests/conformance, and a real sluice.
 test-go: build-conformance fetch-sluice

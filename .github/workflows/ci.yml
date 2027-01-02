@@ -115,7 +115,7 @@ jobs:
       # The stability tests make a small disk with bubblewrap.
       - uses: ./.github/actions/boxes
       - name: Test the crates
-        run: make test-rust build-rust
+        run: make test-rust test-rust-root build-rust
 
   # The code of the comparison, with no model. The tests of its gate use the runner's docker.
   test-bench:

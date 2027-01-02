@@ -131,6 +131,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-sandbox"
+version = "0.0.0"
+dependencies = [
+ "adam-sdk",
+ "bytes",
+ "libc",
+ "rustix",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "adam-sdk"
 version = "0.0.0"
 dependencies = [
