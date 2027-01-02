@@ -415,11 +415,27 @@ async fn the_status_says_whether_the_launcher_answers() {
     tokio::time::sleep(Duration::from_secs(37)).await;
     assert!(!answers().await);
 
+    // One that does not answer is not asked again: what it does not read would end the connection in time.
+    let mut core = launcher.join().unwrap();
+    core.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+    let (unanswered, Request::List(_), _) = request(&mut core) else {
+        panic!("not asked what runs");
+    };
+    assert!(
+        core.read(&mut [0]).is_err(),
+        "asked again before it answered"
+    );
+    // And is asked on when it answers.
+    answer(&mut core, unanswered, Told::Listing(Listing::default()));
+    core.set_read_timeout(Some(AT_LAST)).unwrap();
+    let (_, Request::List(_), _) = request(&mut core) else {
+        panic!("not asked what runs again");
+    };
+
     server.abort();
     remote.end();
     run.join().unwrap();
     drop(connected);
-    drop(launcher.join().unwrap());
 }
 
 fn say(to: &mut UnixStream, word: W) {

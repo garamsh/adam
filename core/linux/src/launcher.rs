@@ -77,6 +77,9 @@ struct Parts {
     ending: BTreeMap<String, String>,
     /// The units that are asked about, by the number of the request.
     asked: BTreeMap<u64, Asked>,
+    /// It was asked what runs and has not said. It is not asked again before: what one that does not read is sent
+    /// would fill the socket, and a write that cannot go ends the connection, and the core with it.
+    listing: bool,
     /// Nothing more comes of the launcher, so no end is waited for.
     gone: bool,
 }
@@ -200,6 +203,9 @@ impl Launcher {
                     let Some(shared) = asked_again.upgrade() else {
                         return;
                     };
+                    if std::mem::replace(&mut shared.parts().listing, true) {
+                        continue;
+                    }
                     // One that takes nothing any more is seen to be gone by who reads from it.
                     if shared.send(Request::List(List {}), None).is_err() {
                         return;
@@ -214,6 +220,9 @@ impl Launcher {
                     match read(&mut from) {
                         Ok((told, file)) => {
                             gone.launcher_heard(true);
+                            if matches!(told.message, Some(Told::Listing(_))) {
+                                heard.parts().listing = false;
+                            }
                             let asked = heard.parts().asked.remove(&told.id);
                             match asked {
                                 Some(asked) => answer(&heard, &gone, asked, told.message, file),
