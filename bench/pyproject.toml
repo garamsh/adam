@@ -4,7 +4,7 @@ version = "0"
 # The oldest Python the code runs on; .python-version names the one the checks run.
 requires-python = ">=3.12"
 dependencies = [
-    "harbor==0.31.0",
+    "harbor==0.32.0",
 ]
 
 [dependency-groups]
