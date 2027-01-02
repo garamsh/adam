@@ -6,13 +6,12 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use adam_contract::command::v1beta1::{Output, StartRunning};
-use adam_contract::plugin::v1beta1::{OutputPiece, action_report::Report};
+use adam_sdk::kinds::messages::command::StartRunning;
 use prost::Message;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
-use super::report;
-use super::unit::{AWAY_LOOK, Key, Shared, pause, sending, started, transient};
+use super::report::{self, Report};
+use super::unit::{AWAY_LOOK, Key, Shared, pause, sending, transient};
 use crate::command::{self, Event, Open};
 
 /// How often a follow may give an answer that cannot be read before its commands are given up.
@@ -202,8 +201,8 @@ impl Follower {
             Watch::Reported(key) => {
                 self.reported.insert(key);
             }
-            Watch::Forget(repeat_keys) => self.keep(|key| !repeat_keys.contains(&key.0)),
-            Watch::Erase(prefix) => self.keep(|key| !key.0.starts_with(&prefix)),
+            Watch::Forget(repeat_keys) => self.keep(|key| !repeat_keys.contains(&key.name)),
+            Watch::Erase(prefix) => self.keep(|key| !key.name.starts_with(&prefix)),
             Watch::Stop => return false,
         }
         true
@@ -299,13 +298,7 @@ impl Follower {
                 let next_offset = offset + data.len() as u64;
                 watched.offset = next_offset;
                 watched.broken = 0;
-                let piece = OutputPiece {
-                    stream: "output".to_owned(),
-                    offset,
-                    data: Output { data }.encode_to_vec().into(),
-                    next_offset,
-                };
-                self.shared.report(key, Report::Output(piece)).await;
+                self.shared.output(key, offset, data).await;
             }
             Event::Ended(outcome) => {
                 let end = report::of_command(outcome);
@@ -323,13 +316,14 @@ impl Follower {
 
     async fn running(&self, key: &Key, running: StartRunning) {
         self.shared.runs(key);
-        let running = Report::Running(started(running));
-        self.shared.report(key, running).await;
+        self.shared
+            .running(key, running.encode_to_vec().into())
+            .await;
     }
 
     async fn end(&mut self, key: &Key, report: Report) {
         self.watched.remove(key);
-        self.shared.over(key, report::is_uncertain(&report));
+        self.shared.over(key, report.is_uncertain());
         if self.reported.insert(key.clone()) {
             self.shared.report(key, report).await;
         }
@@ -341,6 +335,7 @@ impl Follower {
     }
 
     async fn uncertain(&mut self, key: &Key, message: &str) {
-        self.end(key, report::uncertain(message)).await;
+        self.end(key, Report::Ended(report::uncertain(message)))
+            .await;
     }
 }

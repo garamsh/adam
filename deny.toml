@@ -9,7 +9,7 @@ allow-git = ["https://github.com/garamsh/adam"]
 
 [bans]
 multiple-versions = "allow"
-# The core knows no kind: only the parts named here may depend on the crate of the common kinds.
+# The core knows no kind: only the crates named here, parts and hosts, may depend on the crate of the common kinds.
 deny = [
-  { crate = "adam-kinds", wrappers = ["adam-brain-llm", "adam-host", "adam-sdk", "adam-mica", "adam-sandbox", "adam-tools"], reason = "the core knows no kind" },
+  { crate = "adam-kinds", wrappers = ["adam-brain-llm", "adam-cli", "adam-host", "adam-sdk", "adam-mica", "adam-sandbox", "adam-tools"], reason = "the core knows no kind" },
 ]

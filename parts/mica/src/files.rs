@@ -1,8 +1,8 @@
 //! The actions of the `files` kind.
 
-use adam_contract::files::v1beta1 as kind;
-use adam_contract::files::v1beta1::write::From as Before;
-use adam_contract::files::v1beta1::{EntryType, FailureReason};
+use adam_sdk::kinds::messages::files as kind;
+use adam_sdk::kinds::messages::files::write::From as Before;
+use adam_sdk::kinds::messages::files::{EntryType, FailureReason};
 use bytes::Bytes;
 use sha2::{Digest as _, Sha256};
 
@@ -54,7 +54,7 @@ fn failed(reason: FailureReason) -> Error {
 fn other_content(digest: Vec<u8>) -> Error {
     Error::Failed(kind::Failure {
         reason: FailureReason::OtherContent.into(),
-        digest: digest.into(),
+        digest,
         ..kind::Failure::default()
     })
 }
@@ -196,37 +196,38 @@ impl Computer {
         Err(Error::Changing)
     }
 
-    /// The action `read`.
-    pub async fn read(&self, read: &kind::Read) -> Result<kind::ReadEnd, Error> {
+    /// The action `read`: what its end says, and the content that it gives.
+    pub async fn read(&self, read: &kind::Read) -> Result<(kind::ReadEnd, Bytes), Error> {
         let path = self.resolve(&read.path)?;
         let most = match read.max_bytes {
             0 => MAX_CONTENT_BYTES,
             most => most.min(MAX_CONTENT_BYTES),
         };
         let found = self.steady(&path, read.offset, most).await?;
-        Ok(kind::ReadEnd {
-            content: found.part.into(),
-            digest: found.digest.into(),
+        let end = kind::ReadEnd {
+            digest: found.digest,
             size: found.size,
-        })
+        };
+        Ok((end, found.part.into()))
     }
 
-    /// The action `write`, sent under `repeat_key`.
+    /// The action `write` of `content`, sent under `repeat_key`.
     pub async fn write(
         &self,
         repeat_key: &str,
         write: &kind::Write,
+        content: Bytes,
     ) -> Result<kind::WriteEnd, Error> {
         let path = self.resolve(&write.path)?;
-        if write.content.len() as u64 > MAX_CONTENT_BYTES {
+        if content.len() as u64 > MAX_CONTENT_BYTES {
             return Err(failed(FailureReason::TooLarge));
         }
-        if Sha256::digest(&write.content)[..] != write.to[..] {
+        if Sha256::digest(&content)[..] != write.to[..] {
             return Err(Error::Invalid("`to` is not the digest of the content"));
         }
         match &write.from {
-            Some(Before::Absent(true)) => self.write_new(repeat_key, &path, write).await,
-            Some(Before::Digest(from)) => self.change(&path, from, write).await,
+            Some(Before::Absent(true)) => self.write_new(repeat_key, &path, write, content).await,
+            Some(Before::Digest(from)) => self.change(&path, from, write, content).await,
             Some(Before::Absent(false)) | None => Err(Error::Invalid("`from` is missing")),
         }
     }
@@ -237,6 +238,7 @@ impl Computer {
         repeat_key: &str,
         path: &str,
         write: &kind::Write,
+        content: Bytes,
     ) -> Result<kind::WriteEnd, Error> {
         if !is_key(repeat_key) {
             return Err(Error::Invalid("the repeat key is not one"));
@@ -252,7 +254,6 @@ impl Computer {
         let noted = [note.as_str(), temporary.as_str()];
         let script = self.script(include_str!("scripts/note.sh"), &noted);
         stop::at(Write::Note, script).await?;
-        let content = write.content.clone();
         let written = self.api.write(&temporary, content, &self.owner);
         if let Err(error) = stop::at(Write::Content, written).await {
             return Err(self.refusal(&temporary, error).await);
@@ -289,6 +290,7 @@ impl Computer {
         path: &str,
         from: &[u8],
         write: &kind::Write,
+        content: Bytes,
     ) -> Result<kind::WriteEnd, Error> {
         let found = match self.contents(path, 0, MAX_CONTENT_BYTES).await {
             Err(Error::Failed(f)) if f.reason() == FailureReason::NotFound => {
@@ -305,7 +307,7 @@ impl Computer {
         if found.size > MAX_CONTENT_BYTES {
             return Err(failed(FailureReason::TooLarge));
         }
-        let patch = replacement(&found.part, &write.content);
+        let patch = replacement(&found.part, &content);
         if patch.len() > MAX_PATCH_BYTES {
             return Err(failed(FailureReason::TooLarge));
         }
