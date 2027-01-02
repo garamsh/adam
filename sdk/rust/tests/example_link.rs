@@ -655,6 +655,85 @@ async fn a_read_that_a_lost_session_cut_short_is_not_said_done() -> Result<(), F
 }
 
 #[tokio::test]
+async fn a_read_that_ends_before_its_unit_is_taken_again_is_not_said_done() -> Result<(), Failed> {
+    let (end, mut core) = link()?;
+    let (began, mut acted) = mpsc::unbounded_channel();
+    let _part = tokio::spawn(async move {
+        let program = Program {
+            name: "reader".to_owned(),
+            version: "0".to_owned(),
+        };
+        let gives = vec![Kind::common(files::KIND).map_err(|error| error.to_string())?];
+        let mut connection = Connection::open(end, program, gives).await?;
+        let disk = Offer {
+            number: 1,
+            name: "disk".to_owned(),
+            kind: files::KIND.to_owned(),
+            ..Offer::default()
+        };
+        connection
+            .register(Unit {
+                name: "desk".to_owned(),
+                devices: vec![disk],
+                ..Unit::default()
+            })
+            .await?;
+        loop {
+            if let Event::Act(action) = connection.next().await? {
+                began.send((connection.reporter(), action.sending))?;
+            }
+        }
+        #[expect(unreachable_code, reason = "it names the error of the loop")]
+        Ok::<(), Box<dyn Error + Send + Sync>>(())
+    });
+    welcome(&mut core, hello(0, 1 << 20, 1 << 20)).await?;
+    core.sure.say(registered(42)).await?;
+    core.sure
+        .say(W::Act(wire::Act {
+            device: 1,
+            r#type: 1,
+            key: key(1),
+            retry: 1,
+            epoch: 1,
+            ..wire::Act::default()
+        }))
+        .await?;
+    let (reporter, sending) = timeout(Duration::from_secs(5), acted.recv())
+        .await?
+        .ok_or("no action")?;
+
+    core.sure.say(W::Hello(wire::Hello::default())).await?;
+    let W::Hello(_) = core.sure.hear().await? else {
+        return Err("no hello".into());
+    };
+    core.sure.say(hello(0, 1 << 20, 1 << 20)).await?;
+    let W::Register(_) = core.sure.hear().await? else {
+        return Err("no unit".into());
+    };
+    // The session is there, and has not taken the unit yet.
+    let content = vec![b'a'; 4096].into();
+    reporter.bytes(&sending, 0, content).await?;
+    reporter.ended(&sending, End::done(Vec::new())).await?;
+    core.sure.say(registered(42)).await?;
+    core.sure
+        .say(W::Ask(wire::Ask {
+            key: key(1),
+            retry: 1,
+            device: 1,
+            ..wire::Ask::default()
+        }))
+        .await?;
+    let wire::report::What::Ended(end) = core.sure.report().await? else {
+        return Err("not an end".into());
+    };
+    assert_eq!(
+        (end.outcome(), end.why()),
+        (wire::Outcome::Stopped, wire::Why::SenderGone)
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_answer_to_a_hello_said_again_is_not_a_new_core() -> Result<(), Failed> {
     let (end, mut core) = link()?;
     let (heard, _lost) = mpsc::unbounded_channel();
