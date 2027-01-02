@@ -85,6 +85,8 @@ The process of a brain plugin that calls an LLM API or a realtime API holds that
 - The plugin checks the model before it calls: one that the body's spec does not list is refused without a request.
 - That no other plugin reaches the key is claimed for a PC and for [plugin containers in a cluster](#plugin-containers-in-a-cluster).
 
+It is decided and not built that this process [only calls the model](brain.md#two-parts). Then a part with a key uses no device and has no saved state, or its spec is refused, and its box alone has the door to the model's provider: that of the context part has no door and no host.
+
 This rests on nothing the model can ask for reading the brain's process or its files. It cannot be used where that fails:
 
 - when a brain plugin has a tool of its own that runs commands or reads files. Claude Code and Codex are such engines, and [no API key is in their computer](plugins.md#engines-that-act-by-themselves);

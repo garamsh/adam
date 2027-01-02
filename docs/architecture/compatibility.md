@@ -107,6 +107,7 @@ The rule of two production implementations before a stable v1 ([interfaces.md](.
 | `speaker`, `microphone` | MICA computer | a person's own, attached by the host |
 | `text` | command line | garam |
 | `tools` | a tool server over HTTP | one of another protocol; until there is one it stays an alpha |
+| `model` | the brain of one provider's API | one of another provider; until there is one it stays an alpha |
 | `memory` | the built-in store | a second store; until there is one it stays an alpha |
 | an arm (a maker's kind, not common) | simulated arm | not needed for v0.1.0; it stays an alpha and proves that a foreign kind registers |
 

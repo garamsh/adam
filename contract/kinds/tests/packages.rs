@@ -2,7 +2,7 @@
 
 use std::error::Error;
 
-use adam_kinds::{ALL, Common, command, files, keyboard, pointer, speaker, text, tools};
+use adam_kinds::{ALL, Common, command, files, keyboard, model, pointer, speaker, text, tools};
 use prost_reflect::{DescriptorPool, DynamicMessage, Value};
 use sha2::{Digest, Sha256};
 
@@ -200,6 +200,12 @@ fn the_actions_keep_their_numbers_and_rules() -> Result<(), Box<dyn Error>> {
         ]
     );
     assert_eq!(
+        actions(&model::KIND)?,
+        [
+            "1 answer takes=bytes/1 gives=parts/1 safe_to_repeat needs_no_hold needs_no_guard ends_with_device lasting=3"
+        ]
+    );
+    assert_eq!(
         actions(&pointer::KIND)?,
         [
             "1 move safe_to_repeat needs_observation needs_no_guard ends_with_device lasting=3",
@@ -258,6 +264,10 @@ fn the_numbers_of_the_code_are_the_numbers_of_the_packages() -> Result<(), Box<d
             (k::TYPE, "type")
         ])
     );
+    assert_eq!(
+        named(actions(&model::KIND)?),
+        said(&[(model::action::ANSWER, "answer")])
+    );
     use pointer::action as p;
     assert_eq!(
         named(actions(&pointer::KIND)?),
@@ -303,7 +313,13 @@ fn the_numbers_of_the_code_are_the_numbers_of_the_packages() -> Result<(), Box<d
         streams(&tools::KIND)?,
         stream(tools::stream::TOOLS, "tools")
     );
-    for kind in [command::KIND, files::KIND, speaker::KIND, text::KIND] {
+    for kind in [
+        command::KIND,
+        files::KIND,
+        model::KIND,
+        speaker::KIND,
+        text::KIND,
+    ] {
         assert_eq!(streams(&kind)?, [], "{}", kind.name);
     }
     Ok(())

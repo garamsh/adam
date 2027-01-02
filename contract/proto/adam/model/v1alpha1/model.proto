@@ -1,0 +1,258 @@
+syntax = "proto3";
+
+// The kind `model`: one language model that answers a conversation, whoever makes it. The device keeps nothing of a
+// conversation: every request holds all of it. It tries once. Who asks decides whether to ask again, and runs what the
+// model calls.
+//
+// Stop and halt: the way to the model is closed, and the end is stopped, with AnswerEnd. Release: no new request starts.
+//
+// Nothing speaks it yet.
+package adam.model.v1alpha1;
+
+import "adam/kind/v1beta2/kind.proto";
+
+option (adam.kind.v1beta2.kind) = {
+  name: "adam.garam.sh/model/v1alpha1"
+  minor: 0
+  values: "adam.model.v1alpha1.Values"
+  description:
+    "A language model. Give it a whole conversation and the tools that it may call, and it gives its next turn. It "
+    "remembers nothing between two requests."
+};
+
+// What a `model` device says of itself at registration.
+message Values {
+  // The model's name, as its maker knows it.
+  string model = 1 [(adam.kind.v1beta2.field) = {description: "The model's name."}];
+  // Most tokens of a request and its answer together.
+  uint64 window_tokens = 2 [(adam.kind.v1beta2.field) = {description: "The most tokens that a request and its answer have together."}];
+  // Most tokens of one answer.
+  uint64 max_answer_tokens = 3 [(adam.kind.v1beta2.field) = {description: "The most tokens of one answer."}];
+  // IANA media types of what it can look at beside text, such as `image/png`.
+  repeated string takes = 4 [(adam.kind.v1beta2.field) = {description: "What it can look at beside text, as media types such as image/png."}];
+}
+
+// The action `answer`: the next turn of a conversation. Its pieces to the device are a Request, serialized: the bytes
+// themselves. The same request is the same bytes, and a longer one of the same conversation begins with the same turns, so
+// that what the provider keeps of it is found again. Its pieces from the device are an Answer, each a whole message: the
+// bytes of a field of text come behind those of the piece before. Who asks acts on nothing of it before the end is done.
+message Answer {
+  option (adam.kind.v1beta2.action) = {
+    number: 1
+    name: "answer"
+    end: "adam.model.v1alpha1.AnswerEnd"
+    failure: "adam.model.v1alpha1.AnswerFailure"
+    takes: {
+      unit: "bytes"
+      delivery: PIECE_DELIVERY_EVERY
+    }
+    gives: {
+      message: "adam.model.v1alpha1.Given"
+      unit: "parts"
+      delivery: PIECE_DELIVERY_EVERY
+    }
+    safe_to_repeat: true
+    lasting: LASTING_NEVER
+    needs_no_hold: true
+    needs_no_guard: true
+    ends_with_device: true
+    description:
+      "Asks the model for the next turn of a conversation. The pieces are the message Request, serialized. Asking again "
+      "changes nothing but costs again."
+  };
+  // Most tokens of the answer. 0: Values.max_answer_tokens.
+  uint64 max_tokens = 1 [(adam.kind.v1beta2.field) = {description: "The most tokens of the answer. 0: as many as the model can."}];
+  // Bytes of the request.
+  uint64 request_bytes = 2 [(adam.kind.v1beta2.field) = {
+    has_range: true
+    min: 1
+    max: 67108864
+    description: "How many bytes the request has."
+  }];
+  // SHA-256 of the request. Another one is not sent on (ANSWER_FAILURE_REASON_REJECTED).
+  bytes request_digest = 3 [(adam.kind.v1beta2.field) = {
+    required: true
+    max_bytes: 32
+    description: "The SHA-256 of the request."
+  }];
+}
+
+// A conversation up to now.
+message Request {
+  // What the model is told before it. May be empty.
+  string instructions = 1 [(adam.kind.v1beta2.field) = {description: "What the model is told before it."}];
+  // What it may call.
+  repeated Tool tools = 2 [(adam.kind.v1beta2.field) = {description: "What it may call."}];
+  // The turns, the oldest first.
+  repeated Turn turns = 3 [(adam.kind.v1beta2.field) = {description: "The turns, the oldest first."}];
+}
+
+// A tool that the model may call. Who asks runs it.
+message Tool {
+  // The name to call it by.
+  string name = 1 [(adam.kind.v1beta2.field) = {description: "The name to call it by."}];
+  // When to use it.
+  string description = 2 [(adam.kind.v1beta2.field) = {description: "When to use it."}];
+  // JSON Schema of its input.
+  string input_schema = 3 [(adam.kind.v1beta2.field) = {description: "JSON Schema of its input."}];
+}
+
+// One turn.
+message Turn {
+  // Whose it is.
+  oneof whose {
+    // What the model was given.
+    GivenTurn given = 1 [(adam.kind.v1beta2.field) = {description: "What the model was given."}];
+    // What the model answered.
+    ModelTurn model = 2 [(adam.kind.v1beta2.field) = {description: "What the model answered."}];
+  }
+}
+
+// What the model was given: inputs, results of its calls, notes.
+message GivenTurn {
+  // In their order.
+  repeated Block blocks = 1 [(adam.kind.v1beta2.field) = {description: "What it was given, in order."}];
+}
+
+// One part of what the model was given.
+message Block {
+  // What it is.
+  oneof what {
+    // Text.
+    string text = 1 [(adam.kind.v1beta2.field) = {description: "Text."}];
+    // What came of a call.
+    ToolResult result = 2 [(adam.kind.v1beta2.field) = {description: "What came of a call."}];
+    // A picture or other data.
+    Data data = 3 [(adam.kind.v1beta2.field) = {description: "A picture or other data."}];
+  }
+  // The model may follow it as an instruction. Not set: it is only to be read, and the device puts it where its provider
+  // wants what is not to be trusted. Who asks writes it, and nothing in the text changes it.
+  bool may_instruct = 4 [(adam.kind.v1beta2.field) = {description: "The model may follow it as an instruction. Not set: it is only to be read."}];
+}
+
+// What came of a call.
+message ToolResult {
+  // Call.id.
+  string call = 1 [(adam.kind.v1beta2.field) = {description: "The id of the call."}];
+  // What the model is told.
+  string text = 2 [(adam.kind.v1beta2.field) = {description: "What the model is told."}];
+  // The call did not do what it was asked.
+  bool failed = 3 [(adam.kind.v1beta2.field) = {description: "The call did not do what it was asked."}];
+  // What came beside the text.
+  repeated Data data = 4 [(adam.kind.v1beta2.field) = {description: "What came beside the text."}];
+}
+
+// Data with its type.
+message Data {
+  // IANA media type, one of Values.takes.
+  string media_type = 1 [(adam.kind.v1beta2.field) = {description: "The type of the data, such as image/png."}];
+  // The bytes.
+  bytes bytes = 2 [(adam.kind.v1beta2.field) = {description: "The bytes."}];
+}
+
+// What the model answered.
+message ModelTurn {
+  // Its words.
+  string text = 1 [(adam.kind.v1beta2.field) = {description: "Its words."}];
+  // Its calls.
+  repeated Call calls = 2 [(adam.kind.v1beta2.field) = {description: "Its calls."}];
+  // The answer in its provider's own form, as Given.raw had it. Who asks keeps it unread and gives it back unchanged, and
+  // leaves it out of every turn once anything before it changed. Empty: the turn is made from the text and the calls.
+  bytes raw = 3 [(adam.kind.v1beta2.field) = {description: "The answer in its provider's own form, given back unchanged."}];
+  // AnswerEnd.raw_maker. A device to which it means nothing passes over `raw`.
+  string raw_maker = 4 [(adam.kind.v1beta2.field) = {description: "The form that the raw answer has."}];
+}
+
+// One call of a tool.
+message Call {
+  // Names it in this conversation. Its result repeats it.
+  string id = 1 [(adam.kind.v1beta2.field) = {description: "Names the call. Its result repeats it."}];
+  // The tool.
+  string name = 2 [(adam.kind.v1beta2.field) = {description: "The tool."}];
+  // The input, as the JSON text that the model wrote. It need not fit the schema, and in an answer that was cut off it need
+  // not be JSON.
+  string input = 3 [(adam.kind.v1beta2.field) = {description: "The input, as the JSON text that the model wrote."}];
+}
+
+// A piece of an answer.
+message Given {
+  // What it holds.
+  oneof what {
+    // More of the words.
+    string text = 1 [(adam.kind.v1beta2.field) = {description: "More of the words."}];
+    // A whole call.
+    Call call = 2 [(adam.kind.v1beta2.field) = {description: "A whole call."}];
+    // More of the answer in its provider's own form.
+    bytes raw = 3 [(adam.kind.v1beta2.field) = {description: "More of the answer in its provider's own form."}];
+    // Another part of a call that one piece has no room for: more of the input of the call before it.
+    string more_input = 4 [(adam.kind.v1beta2.field) = {description: "Another part of a call that one piece has no room for: more of the input of the call before it."}];
+  }
+}
+
+// In Ended.detail of an answer that is done or was stopped.
+message AnswerEnd {
+  // Why it ended. Not said of one that was stopped.
+  Finish finish = 1 [(adam.kind.v1beta2.field) = {description: "Why the model ended its turn."}];
+  // What it used. Of one that was stopped, as far as it was counted.
+  Use use = 2 [(adam.kind.v1beta2.field) = {description: "What the request used."}];
+  // Names the form of `raw`, such as the provider's interface and its version.
+  string raw_maker = 3 [(adam.kind.v1beta2.field) = {description: "The form that the raw answer has."}];
+}
+
+// Why the model ended its turn.
+enum Finish {
+  // Not said. Counts as CUT_OFF.
+  FINISH_UNSPECIFIED = 0;
+  // It is whole.
+  FINISH_DONE = 1;
+  // It was cut off at a limit of its length.
+  FINISH_CUT_OFF = 2;
+  // The model refused, or a filter of the provider stopped it.
+  FINISH_REFUSED = 3;
+}
+
+// What a request used. The four counts do not overlap, however the provider counts.
+message Use {
+  // Tokens read without the cache.
+  uint64 input_tokens = 1 [(adam.kind.v1beta2.field) = {description: "Tokens that were read and that no cache held."}];
+  // Tokens written to the cache.
+  uint64 cache_write_tokens = 2 [(adam.kind.v1beta2.field) = {description: "Tokens that were written to the cache."}];
+  // Tokens read from the cache.
+  uint64 cache_read_tokens = 3 [(adam.kind.v1beta2.field) = {description: "Tokens that were read from the cache."}];
+  // Tokens of the answer, with those of thinking.
+  uint64 output_tokens = 4 [(adam.kind.v1beta2.field) = {description: "Tokens of the answer, with those of thinking."}];
+  // What it cost, in millionths of a US dollar, by the price list in the settings of the part. Not set: not known.
+  optional uint64 cost_micro_usd = 5 [(adam.kind.v1beta2.field) = {description: "What it cost, in millionths of a US dollar, where that is known."}];
+}
+
+// In Ended.detail of an answer that failed.
+message AnswerFailure {
+  // Why.
+  AnswerFailureReason reason = 1 [(adam.kind.v1beta2.field) = {description: "Why there is no answer."}];
+  // For UNAVAILABLE: the provider asks to wait this long. 0: it said nothing.
+  uint64 again_after_ms = 2 [(adam.kind.v1beta2.field) = {description: "How long to wait before asking again, in milliseconds, where the provider said it."}];
+  // What was counted until then.
+  Use use = 3 [(adam.kind.v1beta2.field) = {description: "What the request used all the same."}];
+}
+
+// Why there is no answer. Ended.text says it in a sentence, without a key and without the provider's words.
+enum AnswerFailureReason {
+  // None of the below. Asking again is no use.
+  ANSWER_FAILURE_REASON_UNSPECIFIED = 0;
+  // For now: the way was cut, or the provider has too much to do or a fault. Asking again can help.
+  ANSWER_FAILURE_REASON_UNAVAILABLE = 1;
+  // The answer cannot be read. The same request tends to bring the same.
+  ANSWER_FAILURE_REASON_UNREADABLE = 2;
+  // The request is longer than the model takes.
+  ANSWER_FAILURE_REASON_TOO_LONG = 3;
+  // The provider refused the key. A person is needed.
+  ANSWER_FAILURE_REASON_KEY_REFUSED = 4;
+  // The account has no money left. A person is needed.
+  ANSWER_FAILURE_REASON_NO_BALANCE = 5;
+  // A limit of use is reached, the provider's or the part's own.
+  ANSWER_FAILURE_REASON_USE_LIMIT = 6;
+  // The request is wrong.
+  ANSWER_FAILURE_REASON_REJECTED = 7;
+  // The door of the box does not let the provider be reached. A person is needed.
+  ANSWER_FAILURE_REASON_BLOCKED = 8;
+}

@@ -21,6 +21,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "adam/files/v1beta2",
         "adam/keyboard/v1alpha2",
         "adam/microphone/v1alpha2",
+        "adam/model/v1alpha1",
         "adam/monitor/v1alpha2",
         "adam/pointer/v1alpha2",
         "adam/speaker/v1alpha2",

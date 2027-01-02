@@ -9,6 +9,7 @@ What every brain is held to is under [plugins](plugins.md#brains). What other ag
 ## Contents
 
 - The loop and the log
+- Two parts
 - Over the Link contract
 - Resuming work
 - Long conversations
@@ -102,6 +103,23 @@ One step of the brain:
 - a `run` with a time of 0, and a kill of the core before the command has left it;
 - an answer with calls that is cut off, then a kill; the same for one without a call, and for a refusal;
 - a kill after the end of a `say` is in the log, and one after the snapshot that follows.
+
+## Two parts
+
+This is decided and not built. The program that is there does both in one process.
+
+| | Brain | Context part |
+|---|---|---|
+| Does | calls one provider's API, once for each question | keeps the conversation and decides what a request holds, sums up, asks again, runs what the model calls |
+| Gives | a device of the kind `model` for each model | |
+| Uses | | `model`, and the devices of the body |
+| Holds | the key of the API, and the door to it | the log, which the core stores |
+| Counts | what each call used | the sum, and stops at the limit of the spec |
+
+- The kind is `contract/proto/adam/model/v1alpha1/`. Its one action, `answer`, takes the whole request in pieces and gives the answer in pieces. Nothing is done of an answer before its end is there.
+- The context part knows a model by the values of its device and by no provider's name. What a provider wants back unchanged it keeps unread.
+- Each text of a request says whether the model may follow it as an instruction.
+- A body has one conversation, and a host with several [opens a body for each](body-contract.md#current-decisions).
 
 ## Over the Link contract
 
@@ -271,6 +289,7 @@ A wait for the model that a 429 causes has the cause of a limit of use, and one 
 
 - [ADR 0017](adr/0017-the-first-version-runs-the-cluster-bots-on-commands-and-files.md): this brain is what v0.1.0 stands on.
 - [ADR 0015](adr/0015-a-brain-that-calls-a-model-api-holds-its-key.md): the key, and why the brain has no tool of its own that runs commands or reads files.
+- [ADR 0035](adr/0035-a-body-has-one-conversation-and-the-part-that-calls-the-model-does-nothing-else.md): the two parts.
 - [ADR 0009](adr/0009-long-term-memory-is-a-device-of-the-body.md): the log is working state. What is to be remembered beyond a task is not kept there.
 - The numbers here (80%, 20,000 tokens, 10,000 and 30,000 characters, 120 s, 20 tools, the counts of tries) are first values, near what other agents use. They are changed on the practice tasks of the [comparison](comparison.md#the-tasks), never on its scored ones.
 
