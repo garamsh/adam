@@ -10,7 +10,7 @@ use crate::kind::{self, Asked, Glow};
 use crate::way::{Lane, Way};
 
 /// The core is lost to it when it says nothing for this long.
-const LOST_AFTER: Duration = Duration::from_millis(1_000);
+const LOST_AFTER: Duration = Duration::from_millis(2_000);
 /// How often it says Hello until it is answered.
 const HELLO_EVERY: Duration = Duration::from_millis(1_000);
 

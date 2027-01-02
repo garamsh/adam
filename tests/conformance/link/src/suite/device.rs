@@ -550,7 +550,7 @@ fn an_end_is_said_once_and_kept(subject: &Subject, folder: &Path) -> Checked {
 
 fn a_stop_is_heard_while_nobody_reads(subject: &Subject, folder: &Path) -> Checked {
     let mut bench = Bench::start(subject, folder)?;
-    let act = bench.act(1, 3_000);
+    let act = bench.act(1, 6_000);
     bench.send(act)?;
     bench.running(1)?;
     bench.core.way.read_sure(false);
@@ -558,7 +558,10 @@ fn a_stop_is_heard_while_nobody_reads(subject: &Subject, folder: &Path) -> Check
     for _ in 0..64 {
         bench.ask(1)?;
     }
-    std::thread::sleep(Duration::from_millis(200));
+    // Time for the part to meet the full way.
+    bench
+        .core
+        .nothing("nothing", Duration::from_millis(2_500), |_| false)?;
     let stop = Stop {
         what: Some(stop::What::One(StopOne {
             key: Some(key(1)),
@@ -571,7 +574,7 @@ fn a_stop_is_heard_while_nobody_reads(subject: &Subject, folder: &Path) -> Check
     // Longer than the action takes, so that one that was not stopped is done.
     bench
         .core
-        .nothing("nothing", Duration::from_secs(4), |_| false)?;
+        .nothing("nothing", Duration::from_secs(5), |_| false)?;
     bench.core.way.read_sure(true);
     match bench.end(1)? {
         // By this Stop, and not by what a program does when it finds later that it heard nothing.

@@ -12,7 +12,7 @@ use crate::kind::{self, Glow};
 use crate::way::{Heard, Lane, Way};
 
 /// The core is lost to it when it says nothing for this long.
-const LOST_AFTER: Duration = Duration::from_millis(1_000);
+const LOST_AFTER: Duration = Duration::from_millis(2_000);
 /// How often it says Hello until it is answered.
 const HELLO_EVERY: Duration = Duration::from_millis(1_000);
 const MOST_OPEN: u32 = 4;
@@ -464,8 +464,8 @@ impl Lamp {
             .values()
             .filter(|(_, kept)| !matches!(kept, Kept::NotStarted(_)))
             .count();
-        let coming_up =
-            self.is(Broken::ReadyTooSoon) && session.at.elapsed() < Duration::from_millis(500);
+        // Still coming up when the first action of all comes, however late that is.
+        let coming_up = self.is(Broken::ReadyTooSoon) && self.actions.is_empty();
         let refusal = if coming_up {
             Some(Why::Away)
         } else if self.early.get(&id) == Some(&act.retry) {

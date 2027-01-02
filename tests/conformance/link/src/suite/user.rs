@@ -191,6 +191,11 @@ fn it_is_heard_of(subject: &Subject, folder: &Path) -> Checked {
 
 fn a_lost_core_is_seen(subject: &Subject, folder: &Path) -> Checked {
     let mut bench = Bench::start(subject, folder)?;
+    // Past every Hello that was on its way before the answer.
+    bench.core.until("Registered", |word| match word {
+        W::Registered(_) => Some(()),
+        _ => None,
+    })?;
     bench.core.speaks = false;
     bench.core.heard_hello()
 }
