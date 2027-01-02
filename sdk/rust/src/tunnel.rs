@@ -4,6 +4,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, copy_bidirectional};
 use tokio::net::{UnixListener, UnixStream};
@@ -11,6 +12,8 @@ use tokio::task::JoinSet;
 
 /// The most bytes of the gateway's answer to a CONNECT.
 const MAX_ANSWER: usize = 8 << 10;
+/// The pause before a connection that could not be taken is asked for again.
+const AGAIN_AFTER: Duration = Duration::from_millis(100);
 
 /// The socket, which is there while this value is.
 pub struct Tunnel {
@@ -59,9 +62,21 @@ impl Drop for Tunnel {
 
 async fn accept(listener: UnixListener, gateway: PathBuf, authority: String) {
     let mut connections = JoinSet::new();
-    while let Ok((near, _)) = listener.accept().await {
+    loop {
+        let (near, _) = taken(|| listener.accept()).await;
         while connections.try_join_next().is_some() {}
         connections.spawn(carry(near, gateway.clone(), authority.clone()));
+    }
+}
+
+/// What `next` gives, asked again after a pause while it fails: one that cannot be taken now, as
+/// where no more files can be open, ends no way.
+async fn taken<T, F: Future<Output = io::Result<T>>>(mut next: impl FnMut() -> F) -> T {
+    loop {
+        if let Ok(taken) = next().await {
+            return taken;
+        }
+        tokio::time::sleep(AGAIN_AFTER).await;
     }
 }
 
@@ -93,6 +108,20 @@ async fn connect(gateway: &Path, authority: &str) -> io::Result<UnixStream> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_connection_that_cannot_be_taken_once_is_asked_for_again() {
+        let mut asked = 0;
+        let got = taken(|| {
+            asked += 1;
+            std::future::ready(match asked {
+                1 => Err(io::Error::other("no more files")),
+                _ => Ok(asked),
+            })
+        })
+        .await;
+        assert_eq!(got, 2);
+    }
 
     #[tokio::test]
     async fn a_connection_that_the_gateway_refuses_ends_with_nothing() -> io::Result<()> {

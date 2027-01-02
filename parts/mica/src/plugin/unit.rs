@@ -17,6 +17,7 @@ use adam_sdk::kinds::{command as command_name, files as files_name};
 use adam_sdk::session::SessionError;
 use bytes::Bytes;
 use prost::Message;
+use sha2::{Digest as _, Sha256};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
@@ -120,7 +121,10 @@ pub(super) async fn serve(
     settings: Settings,
 ) -> Result<(), PluginError> {
     let (internal, mut told) = mpsc::unbounded_channel();
-    let own = format!("{}/{}", settings.endpoint.namespace, settings.endpoint.name);
+    let named = format!("{}/{}", settings.endpoint.namespace, settings.endpoint.name);
+    // A unit says which thing it is in 32 bytes, which a computer's names may be longer than.
+    let own = Sha256::digest(named.as_bytes()).to_vec();
+    crate::log::line(format_args!("serving the computer {named}"));
     let settings = Arc::new(settings);
     connect(Arc::clone(&settings), internal.clone());
     let mut served: Option<Served> = None;
@@ -854,7 +858,7 @@ struct Writing {
 struct Served {
     shared: Arc<Shared>,
     /// The thing's own identity.
-    own: String,
+    own: Vec<u8>,
     /// The core's mark, as far as it is written down or about to be.
     core_mark: Option<Mark>,
     /// The actions that came while the core's mark was being written: none starts before.
@@ -866,7 +870,7 @@ struct Served {
 }
 
 impl Served {
-    fn new(shared: Arc<Shared>, own: String, core_mark: Option<Mark>) -> Self {
+    fn new(shared: Arc<Shared>, own: Vec<u8>, core_mark: Option<Mark>) -> Self {
         Self {
             shared,
             own,
