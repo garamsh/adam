@@ -90,14 +90,17 @@ func build(folder string) error {
 	if err := os.MkdirAll(libexec, 0o700); err != nil {
 		return err
 	}
-	if err := run("go", "build", "-o", filepath.Join(folder, "bin", "adam"), "./cmd/adam"); err != nil {
+	build := []string{"build", "--locked", "--bins"}
+	for _, crate := range []string{"adam-cli", "adam-core-linux", "adam-launcher", "adam-pod", "adam-brain-llm", "adam-sandbox", "adam-tools", "adam-host", "adam-conformance"} {
+		build = append(build, "-p", crate)
+	}
+	if err := run("cargo", build...); err != nil {
 		return err
 	}
-	if err := run("go", "build", "-o", libexec+"/", "./cmd/adam-launcher", "./cmd/adam-brain-llm", "./cmd/adam-sandbox", "./cmd/adam-tools"); err != nil {
-		return err
-	}
-	if err := run("cargo", "build", "--locked", "-p", "adam-core", "-p", "adam-conformance"); err != nil {
-		return err
+	for _, made := range []string{filepath.Join(folder, "bin"), libexec} {
+		if err := os.MkdirAll(made, 0o700); err != nil {
+			return err
+		}
 	}
 	target := os.Getenv("CARGO_TARGET_DIR")
 	if target == "" {
@@ -110,10 +113,18 @@ func build(folder string) error {
 	if sluice == "" {
 		return errors.New("ADAM_SLUICE is the path of a sluice; `make fetch-sluice` brings one to target/sluice/sluice")
 	}
+	built := func(program string) string { return filepath.Join(target, "debug", program) }
 	for from, to := range map[string]string{
-		filepath.Join(target, "debug", "adam-core"):        filepath.Join(libexec, "adam-core"),
-		filepath.Join(target, "debug", "adam-conformance"): filepath.Join(folder, "adam-conformance"),
-		sluice: filepath.Join(libexec, "sluice"),
+		built("adam"):             filepath.Join(folder, "bin", "adam"),
+		built("adam-core-linux"):  filepath.Join(libexec, "adam-core"),
+		built("adam-launcher"):    filepath.Join(libexec, "adam-launcher"),
+		built("adam-wrapper"):     filepath.Join(libexec, "adam-wrapper"),
+		built("adam-brain-llm"):   filepath.Join(libexec, "adam-brain-llm"),
+		built("adam-sandbox"):     filepath.Join(libexec, "adam-sandbox"),
+		built("adam-tools"):       filepath.Join(libexec, "adam-tools"),
+		built("adam-host"):        filepath.Join(libexec, "adam-host"),
+		built("adam-conformance"): filepath.Join(folder, "adam-conformance"),
+		sluice:                    filepath.Join(libexec, "sluice"),
 	} {
 		content, err := os.ReadFile(from)
 		if err != nil {
