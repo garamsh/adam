@@ -25,6 +25,8 @@ use crate::store::{Asked, Forgetting, Found, Keep, Room, Store, StoreError};
 
 /// How often the deciding part is told the time.
 const TICK: Duration = Duration::from_millis(20);
+/// A tick that comes this late follows a time in which the core did not run.
+const STALL: Duration = Duration::from_secs(1);
 /// The largest word and event that the core takes.
 const MOST_WORD: u32 = 1 << 20;
 const MOST_EVENT: u32 = 8 << 20;
@@ -454,6 +456,7 @@ impl Run {
     /// When the store breaks. The body stops then.
     pub fn run(mut self, mut seen: impl FnMut(Seen)) -> Result<(), StoreError> {
         let mut tick_at = Instant::now();
+        let mut was_put_off = false;
         loop {
             if let Some(broken) = self.broken.take() {
                 return Err(broken);
@@ -461,9 +464,14 @@ impl Run {
             self.tell_ways(&mut seen);
             self.answer_forgetting()?;
             if !self.ended && Instant::now() >= tick_at {
+                // After a stall, what has arrived may not have been read off the sockets yet: the time is told one
+                // tick later, so that a part that went on speaking is not taken for a silent one.
+                was_put_off = !was_put_off && tick_at.elapsed() >= STALL;
                 self.hear_what_waits();
-                self.core.tick(now(self.started));
-                self.gather();
+                if !was_put_off {
+                    self.core.tick(now(self.started));
+                    self.gather();
+                }
                 tick_at = Instant::now() + TICK;
             }
             // What a forgotten conversation left goes a part at a time, and what came meanwhile is heard between.

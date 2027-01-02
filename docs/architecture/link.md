@@ -22,7 +22,7 @@ Built are the messages, in `contract/proto/adam/link/` and `contract/proto/adam/
 - A part that does both has one link. Who sends a word says for which side it is meant. When the link ends, what it gave is away and what it held is released.
 - **The spec joins uses to parts.** Where one part alone uses something, it gets all there is and the spec says nothing. Where several do, each names under `uses` the part behind its own word for a thing, and the core calls the unit by that word towards it. Nothing in the spec changes, joins or filters a value: that is a part's work.
 - What does not fit ends with a `Bye` at the start that names both kinds. So does a circle of parts that act on each other. A circle in which they only read each other is allowed.
-- **A part that the Linux core starts says `Hello` within 10 s**, of being started and of the end of a session, or it is ended and started again. One that takes long to get ready says `Hello` first and registers its devices after.
+- **A part that the Linux core starts says `Hello` within 10 s**, of being started and of the end of a session, or it is ended and started again. One whose session ends because nothing was heard of it for the time it gave is not waited for: it is ended at once, with 1 s after `SIGTERM`. One that takes long to get ready says `Hello` first and registers its devices after.
 
 ### Words
 
@@ -145,7 +145,7 @@ Of this section, the message `Start` is defined, the core and the launcher hand 
 - A part that runs as a process of its own inherits four descriptors: **3** the socket of ordinary words, **4** the socket of urgent words (`Stop`, `Stopped`), **5** a file with one `Start` (`adam/start/v1alpha1/start.proto`), **6** a file with the key of a model's API, empty for a part without one. No environment variable says any of it. A part that misses one does not start, and passes none of them on.
 - `Start` carries the part's name, its settings, its endpoints, the names, hosts and placeholders of its secrets, and whether the internet is limited. It has no field for a role: what a brain is told is in its settings, which it reads in its own shape and of which it refuses a name it does not know. The kinds a part may use are the core's alone.
 - A part reads `Start` before any version is agreed. So `Start` only gains fields, no field of it changes what it means, and a part ignores a field that it does not know.
-- **A part says its `Hello` within 10 s** after it was started, and again within 10 s after a session has ended. Until then the core takes it for one that runs, and after that for one that does not.
+- **A part says its `Hello` within 10 s** after it was started, and again within 10 s after a session has ended. Until then the core takes it for one that runs, and after that for one that does not. A session that ends because the part was silent has no such 10 s.
 
 ### Frames
 
