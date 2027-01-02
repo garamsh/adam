@@ -176,7 +176,7 @@ impl Work {
     async fn hear(&mut self, told: Told) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         match told {
             Told::Record { data, .. } => self.memory = Memory::decode(data.as_slice())?,
-            Told::Ready { next_record } => self.next = Some(next_record),
+            Told::Ready { next_record, .. } => self.next = Some(next_record),
             Told::CaughtUp => {
                 self.caught_up = true;
                 if let Some(key) = self.at_work() {

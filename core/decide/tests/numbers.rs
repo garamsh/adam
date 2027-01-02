@@ -45,7 +45,7 @@ fn mind_comes(bench: &mut Bench, remembers: bool) -> Option<Ready> {
         adam_core_decide::Out::Send {
             link: MIND, words, ..
         } => words.iter().find_map(|word| match &word.word {
-            Some(W::Ready(ready)) => Some(*ready),
+            Some(W::Ready(ready)) => Some(ready.clone()),
             _ => None,
         }),
         _ => None,
