@@ -40,7 +40,8 @@ func scenario(t *testing.T, change func(spec map[string]any)) *bot {
 // countCall asks for the tool server's one tool. The brain puts in front what the server calls itself, here `fake 1`.
 const countCall = "call fake_1__count {}"
 
-// registered waits until a connection of the spec has registered its devices.
+// registered waits until a connection of the spec has registered its devices. The status names a unit with the
+// connection in front, `web/web`.
 func (b *bot) registered(unit string) {
 	b.t.Helper()
 	var status string
@@ -197,12 +198,12 @@ func TestOneBot_CommandsAndFilesThatWereKilledComeBackAndDoNothingTwice(t *testi
 
 func TestOneBot_AToolServersConnectionThatWasKilledComesBack(t *testing.T) {
 	b := scenario(t, nil)
-	b.registered("web")
+	b.registered("web/web")
 	b.adam("say", name, countCall)
 	assert.Equal(t, "done", b.said(1))
 
 	b.kill("adam-tools")
-	b.registered("web")
+	b.registered("web/web")
 	b.adam("say", name, countCall)
 
 	assert.Equal(t, "done", b.said(2))
@@ -319,7 +320,7 @@ func TestOneBot_AForgottenConversationIsInNoFileAndTheNextKnowsNothingOfIt(t *te
 
 func TestOneBot_AToolOfAToolServerIsCalled(t *testing.T) {
 	b := scenario(t, nil)
-	b.registered("web")
+	b.registered("web/web")
 
 	b.adam("say", name, countCall)
 
