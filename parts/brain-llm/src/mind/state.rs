@@ -299,8 +299,10 @@ pub struct State {
     /// Answers in a row with nothing in them.
     pub empty: u32,
     /// Calls in a row that could not be read.
+    #[serde(default)]
     pub unreadable: u32,
     /// Failures in a row to change a file, by its path.
+    #[serde(default)]
     pub unchanged: BTreeMap<String, u32>,
     /// What the task has cost, in millionths of a dollar: every call counts.
     pub cost: u64,
