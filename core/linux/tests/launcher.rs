@@ -13,7 +13,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
-use adam_contract::body::v1beta1::{ConfigureRequest, GetStatusRequest, Plugin, Spec};
+use adam_contract::body::v1beta1::{
+    ConfigureRequest, ForgetRequest, GetStatusRequest, Plugin, Spec,
+};
 use adam_contract::core::v1beta1::{Box as Contents, Folder, Program};
 use adam_contract::launcher::v1beta2::{
     CoreToLauncher, LauncherToCore, Listing, PluginEnded, PluginNotStarted, PluginStarted, Reach,
@@ -921,4 +923,75 @@ fn a_mistyped_folder_becomes_no_body() {
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(said.contains("mistyped"), "{said}");
     assert!(!mistyped.exists());
+}
+
+/// The core ends the session of a brain whose conversation is forgotten, and the brain ends then, as one made with the
+/// SDK does. However often that comes, it is started again at once.
+#[test]
+fn a_brain_that_is_forgotten_often_is_started_again_at_once_each_time() {
+    let folder = tempfile::tempdir().unwrap();
+    let socket = folder.path().join("launcher.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_adam-core-linux"));
+    let mut program = command.arg(folder.path()).spawn().unwrap();
+    let (mut core, _) = listener.accept().unwrap();
+    core.set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let (id, Request::List(_), _) = next(&mut core) else {
+        panic!("not asked what runs");
+    };
+    answer(&mut core, id, Told::Listing(Listing::default()));
+
+    let address = format!("unix:{}", folder.path().join("body.sock").display());
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime.block_on(async {
+        loop {
+            if let Ok(client) = BodyServiceClient::connect(address.clone()).await {
+                return client;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    let spec = Spec {
+        name: "demo".to_owned(),
+        plugins: vec![plugin("llm", "model")],
+        ..Spec::default()
+    };
+    let configure = ConfigureRequest {
+        spec: spec.encode_to_vec().into(),
+        replaces: 0,
+    };
+    runtime.block_on(client.configure(configure)).unwrap();
+
+    let (mut brain, mut files) = started(&mut core);
+    for round in 0..4 {
+        speaks(&files);
+        let mut client = client.clone();
+        let forgets = runtime.spawn(async move {
+            let request = ForgetRequest {
+                key: format!("k{round}"),
+                brain: "llm".to_owned(),
+            };
+            client.forget(request).await.unwrap();
+        });
+        let mut sure = files[0].try_clone().unwrap();
+        sure.set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        while !matches!(read_word(&mut sure, 1 << 20).unwrap().word, Some(W::Bye(_))) {}
+
+        says_ended(&mut core, &brain);
+        let since = Instant::now();
+        assert_eq!(end(&mut core), brain.instance);
+        (brain, files) = started(&mut core);
+        // Counted as a fault, the third would wait 2 s.
+        let waited = since.elapsed();
+        assert!(waited < Duration::from_millis(900), "{round}: {waited:?}");
+        runtime.block_on(forgets).unwrap();
+    }
+    program.kill().unwrap();
+    program.wait().unwrap();
 }

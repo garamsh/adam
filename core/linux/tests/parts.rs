@@ -23,6 +23,8 @@ struct Seen {
     starts: Vec<(String, Instant)>,
     /// The starts that have ended.
     ended: BTreeSet<usize>,
+    /// Those of them that the core had end.
+    sent_away: BTreeSet<usize>,
     /// What the next starts do.
     next: Next,
 }
@@ -52,6 +54,14 @@ impl Fake {
         let last = seen.starts.len() - 1;
         seen.ended.insert(last);
         self.news.notify_one();
+    }
+
+    fn send_the_last_away(&self) {
+        let mut seen = self.seen.lock().unwrap();
+        let last = seen.starts.len() - 1;
+        seen.sent_away.insert(last);
+        drop(seen);
+        self.end_the_last();
     }
 
     fn names(&self) -> Vec<String> {
@@ -87,6 +97,10 @@ impl Starter for Fake {
 
     fn runs(&self, running: &usize) -> bool {
         !self.seen.lock().unwrap().ended.contains(running)
+    }
+
+    fn was_sent_away(&self, running: &usize) -> bool {
+        self.seen.lock().unwrap().sent_away.contains(running)
     }
 
     fn news(&self) -> Arc<Notify> {
@@ -154,6 +168,24 @@ async fn a_part_that_ran_a_minute_is_started_again_at_once() {
     fake.end_the_last();
     passes(2).await;
     assert_eq!(fake.names().len(), before + 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_part_that_the_core_has_end_is_started_again_at_once_and_counts_no_fault() {
+    let fake = Fake::default();
+    let (_core, configured) = watch::channel(spec(&[("llm", "one")]));
+    tokio::spawn(parts::keep(configured, fake.clone()));
+    passes(1).await;
+
+    for _ in 0..8 {
+        fake.send_the_last_away();
+        passes(1).await;
+    }
+    // The first end by its own fault after them is the first still.
+    fake.end_the_last();
+    passes(1).await;
+
+    assert_eq!(fake.names().len(), 10);
 }
 
 #[tokio::test(start_paused = true)]

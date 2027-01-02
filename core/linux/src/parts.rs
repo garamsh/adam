@@ -28,6 +28,11 @@ pub trait Starter: Send {
         true
     }
 
+    /// Whether the core itself had a part that does not run any more end. That is no fault of the part.
+    fn was_sent_away(&self, _running: &Self::Running) -> bool {
+        false
+    }
+
     /// Told when a part may have stopped running, so that it is looked at at once.
     fn news(&self) -> Arc<Notify> {
         Arc::default()
@@ -77,8 +82,8 @@ impl<R> Slot<R> {
 
 /// Keeps the parts of the spec in force running, until the core is gone. A part that the next spec says the same of
 /// goes on; all that are to end are ended before one is started, and one that the spec changed is started at once.
-/// One that does not start, or that ends by itself, is started again: at once the first time and after it ran a
-/// minute, otherwise after a wait that grows.
+/// One that the core had end is started again at once. One that does not start, or that ends by itself, is started
+/// again at once the first time and after it ran a minute, otherwise after a wait that grows.
 pub async fn keep<S: Starter>(mut configured: watch::Receiver<Option<Configured>>, mut starter: S) {
     let mut slots: BTreeMap<String, Slot<S::Running>> = BTreeMap::new();
     let news = starter.news();
@@ -99,7 +104,13 @@ pub async fn keep<S: Starter>(mut configured: watch::Receiver<Option<Configured>
                                 slot.failures = 0;
                             }
                             // This drops the one that ran, which ends it.
-                            slot.ended();
+                            if starter.was_sent_away(running) {
+                                slot.state = State::Down {
+                                    until: Instant::now(),
+                                };
+                            } else {
+                                slot.ended();
+                            }
                         }
                     }
                     for part in body.parts {

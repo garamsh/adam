@@ -6,7 +6,7 @@
 //!
 //! Before a unit is registered the launcher is asked ([`Asker`]). What it does not clearly allow is refused.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, IoSlice, IoSliceMut, Read as _, Write as _};
 use std::mem::MaybeUninit;
 use std::net::Shutdown;
@@ -76,6 +76,8 @@ struct Parts {
     id: u64,
     /// Each part that was started and is not known to have ended, by instance.
     alive: BTreeMap<String, Alive>,
+    /// The ways of the parts whose session the core ended itself, until they have a new one or are dropped.
+    sent_away: BTreeSet<LinkId>,
     /// The instances that were told to end and have not, with their names.
     ending: BTreeMap<String, String>,
     /// The units that are asked about, by the number of the request.
@@ -142,6 +144,9 @@ impl Asker {
                 self.shared.locks().retain(|(of, _), _| of != link);
                 let mut parts = self.shared.parts();
                 parts.asked.retain(|_, asked| asked.link != *link);
+                if matches!(why, Lost::Forgotten | Lost::NewKinds) {
+                    parts.sent_away.insert(*link);
+                }
                 // Any other one is there to begin anew on the same way.
                 if matches!(
                     why,
@@ -154,6 +159,9 @@ impl Asker {
             }
             Seen::Session { link, up } => {
                 let mut parts = self.shared.parts();
+                if *up {
+                    parts.sent_away.remove(link);
+                }
                 for one in parts.alive.values_mut().filter(|one| one.link == *link) {
                     one.up = *up;
                     one.without = (!up).then(Instant::now);
@@ -291,6 +299,10 @@ impl Starter for Launcher {
         of_it.is_some_and(|one| !one.lost && !one.without.is_some_and(late))
     }
 
+    fn was_sent_away(&self, running: &Running) -> bool {
+        self.shared.parts().sent_away.contains(&running.link)
+    }
+
     fn news(&self) -> Arc<Notify> {
         self.shared.news.clone()
     }
@@ -338,6 +350,7 @@ impl Drop for Running {
         self.remote.close(self.link);
         let mut parts = self.shared.parts();
         parts.alive.remove(&self.instance);
+        parts.sent_away.remove(&self.link);
         parts
             .ending
             .insert(self.instance.clone(), self.plugin.clone());

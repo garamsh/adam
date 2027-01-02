@@ -314,7 +314,7 @@ impl Core {
                 "the kinds of the body are others now",
                 0,
             );
-            self.lost(link, crate::Lost::Left);
+            self.lost(link, crate::Lost::NewKinds);
         }
     }
 
