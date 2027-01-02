@@ -20,7 +20,7 @@ const UNIT: u32 = 2;
 const EPOCH: u32 = 6;
 
 /// All checks, in the order of the rules they look at.
-pub const CHECKS: [Check; 12] = [
+pub const CHECKS: [Check; 13] = [
     Check {
         name: "hello_comes_first",
         run: hello_comes_first,
@@ -68,6 +68,10 @@ pub const CHECKS: [Check; 12] = [
     Check {
         name: "an_unknown_word_is_passed_over",
         run: an_unknown_word_is_passed_over,
+    },
+    Check {
+        name: "an_end_is_settled_each_time",
+        run: an_end_is_settled_each_time,
     },
 ];
 
@@ -289,4 +293,19 @@ fn an_unknown_word_is_passed_over(subject: &Subject, folder: &Path) -> Checked {
     )?;
     bench.ask_for(3)?;
     bench.act().map(|_| ())
+}
+
+fn an_end_is_settled_each_time(subject: &Subject, folder: &Path) -> Checked {
+    let mut bench = Bench::start(subject, folder)?;
+    bench.ask_for(3)?;
+    let act = bench.act()?;
+    // A second time, as after a Settle that was lost.
+    for _ in 0..2 {
+        bench.end(&act, Outcome::Done)?;
+        bench.core.until("Settle of the end", |word| match word {
+            W::Settle(settle) => act.key.filter(|key| settle.keys.contains(key)),
+            _ => None,
+        })?;
+    }
+    Ok(())
 }

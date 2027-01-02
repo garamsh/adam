@@ -23,6 +23,12 @@ as the contract allows both.
 It says in `Hello` that it holds a `never.seen/lamp/v1`, and does what an `asked` event of the lamp asks for: a
 `glow` with those arguments. It keeps no memory with the core.
 
+## Faults that came back
+
+A fault of one kind that was fixed in more than one part is a check here, so that a new part meets it without
+anybody writing it again. The suite gives the program as little room for unread words as the system allows,
+which is how it looks at a program whose words nobody reads.
+
 ## Calls
 
 | Call | What it is |

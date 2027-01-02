@@ -20,7 +20,7 @@ const MARK: u64 = 11;
 const LONG: u32 = 60_000;
 
 /// All checks, in the order of the rules they look at.
-pub const CHECKS: [Check; 16] = [
+pub const CHECKS: [Check; 21] = [
     Check {
         name: "hello_comes_first",
         run: hello_comes_first,
@@ -85,6 +85,26 @@ pub const CHECKS: [Check; 16] = [
         name: "a_report_names_its_sending",
         run: a_report_names_its_sending,
     },
+    Check {
+        name: "what_is_ready_starts_at_once",
+        run: what_is_ready_starts_at_once,
+    },
+    Check {
+        name: "an_action_runs_once",
+        run: an_action_runs_once,
+    },
+    Check {
+        name: "an_end_is_said_once_and_kept",
+        run: an_end_is_said_once_and_kept,
+    },
+    Check {
+        name: "a_stop_is_heard_while_nobody_reads",
+        run: a_stop_is_heard_while_nobody_reads,
+    },
+    Check {
+        name: "a_full_device_loses_no_end",
+        run: a_full_device_loses_no_end,
+    },
 ];
 
 /// A session in which the lamp is registered and taken.
@@ -109,22 +129,24 @@ impl Bench {
     fn greet(mut core: Core, new: u64) -> Result<Self, Failure> {
         core.heard_hello()?;
         core.answer_hello(0)?;
-        let batch = core.heard_register()?;
-        let mark = batch.unit.as_ref().map_or(0, |unit| unit.mark);
-        let lamp = batch
-            .devices
-            .iter()
-            .find(|device| device.kind.as_ref().is_some_and(|k| k.name == kind::NAME))
-            .ok_or_else(|| Failure(format!("no lamp is registered: {batch:?}")))?;
-        ensure(
-            lamp.state() == DeviceState::Ready,
-            "the lamp is not registered as ready",
-        )?;
-        let room = lamp.limits.as_ref().map_or(0, |limits| limits.max_open);
+        let mut first = None;
+        // A part that is still coming up says so, and says again when it is ready.
+        let (lamp, room, mark) = loop {
+            let batch = core.heard_register()?;
+            let lamp = batch
+                .devices
+                .iter()
+                .find(|device| device.kind.as_ref().is_some_and(|k| k.name == kind::NAME))
+                .ok_or_else(|| Failure(format!("no lamp is registered: {batch:?}")))?;
+            let mark = *first.get_or_insert(batch.unit.as_ref().map_or(0, |unit| unit.mark));
+            let told = if mark == 0 { new } else { mark };
+            core.take(&batch, told, EPOCH)?;
+            if lamp.state() == DeviceState::Ready {
+                let room = lamp.limits.as_ref().map_or(0, |limits| limits.max_open);
+                break (lamp.number, room, mark);
+            }
+        };
         ensure(room >= 1, "the lamp holds no action")?;
-        let lamp = lamp.number;
-        let told = if mark == 0 { new } else { mark };
-        core.take(&batch, told, EPOCH)?;
         Ok(Self {
             core,
             lamp,
@@ -469,4 +491,110 @@ fn a_report_names_its_sending(subject: &Subject, folder: &Path) -> Checked {
         report.retry == 2,
         format!("of the sending 2 it says {}", report.retry),
     )
+}
+
+fn what_is_ready_starts_at_once(subject: &Subject, folder: &Path) -> Checked {
+    let mut bench = Bench::start(subject, folder)?;
+    let act = bench.act(1, 0);
+    bench.send(act)?;
+    bench.done(1)
+}
+
+fn an_action_runs_once(subject: &Subject, folder: &Path) -> Checked {
+    let mut bench = Bench::start(subject, folder)?;
+    let act = bench.act(1, 200);
+    bench.send(act.clone())?;
+    bench.done(1)?;
+    bench.send(act)?;
+    match bench.report(1)?.what {
+        Some(report::What::Ended(end)) if end.outcome() == Outcome::Done => {}
+        what => {
+            return Err(Failure(format!(
+                "sent again, it was not just told: {what:?}"
+            )));
+        }
+    }
+    // Over a kill.
+    let act = bench.act(2, LONG);
+    bench.send(act.clone())?;
+    bench.running(2)?;
+    drop(bench);
+    let mut bench = Bench::start(subject, folder)?;
+    if bench.mark == 0 {
+        return Ok(());
+    }
+    bench.send(act)?;
+    match bench.report(2)?.what {
+        Some(report::What::Ended(end)) if end.outcome() != Outcome::Done => Ok(()),
+        what => Err(Failure(format!(
+            "of an action that a kill cut off it says: {what:?}"
+        ))),
+    }
+}
+
+fn an_end_is_said_once_and_kept(subject: &Subject, folder: &Path) -> Checked {
+    let mut bench = Bench::start(subject, folder)?;
+    let act = bench.act(1, 100);
+    bench.send(act)?;
+    bench.done(1)?;
+    bench
+        .core
+        .nothing("said of itself again", Duration::from_secs(1), is_report)?;
+    // Until the Settle, each question has the same answer.
+    for _ in 0..2 {
+        bench.ask(1)?;
+        bench.done(1)?;
+    }
+    Ok(())
+}
+
+fn a_stop_is_heard_while_nobody_reads(subject: &Subject, folder: &Path) -> Checked {
+    let mut bench = Bench::start(subject, folder)?;
+    let act = bench.act(1, 3_000);
+    bench.send(act)?;
+    bench.running(1)?;
+    bench.core.way.read_sure(false);
+    // Far more answers than the way holds.
+    for _ in 0..64 {
+        bench.ask(1)?;
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    let stop = Stop {
+        what: Some(stop::What::One(StopOne {
+            key: Some(key(1)),
+            retry: 0,
+        })),
+        ..Stop::default()
+    };
+    bench.core.say_on(Lane::Urgent, W::Stop(stop.clone()))?;
+    bench.core.say(W::Stop(stop))?;
+    // Longer than the action takes, so that one that was not stopped is done.
+    bench
+        .core
+        .nothing("nothing", Duration::from_secs(4), |_| false)?;
+    bench.core.way.read_sure(true);
+    match bench.end(1)? {
+        // By this Stop, and not by what a program does when it finds later that it heard nothing.
+        report::What::Ended(end) if end.why() == Why::Stopped => Ok(()),
+        what => Err(Failure(format!("the Stop was not heard: {what:?}"))),
+    }
+}
+
+fn a_full_device_loses_no_end(subject: &Subject, folder: &Path) -> Checked {
+    let mut bench = Bench::start(subject, folder)?;
+    let full = u64::from(bench.room);
+    ensure(full <= 64, "more open actions than this check fills")?;
+    for number in 1..=full {
+        let act = bench.act(number, 0);
+        bench.send(act)?;
+        bench.done(number)?;
+    }
+    let act = bench.act(full + 1, 0);
+    bench.send(act)?;
+    bench.not_started(full + 1, Why::Busy)?;
+    for number in 1..=full {
+        bench.ask(number)?;
+        bench.done(number)?;
+    }
+    Ok(())
 }

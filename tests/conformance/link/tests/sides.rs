@@ -79,6 +79,11 @@ fn device_rule(broken: device::Broken) -> &'static str {
         Broken::EndsOnUnknownWord => "an_unknown_word_is_passed_over",
         Broken::IgnoresSettle => "settled_makes_room",
         Broken::WrongRetry => "a_report_names_its_sending",
+        Broken::ReadyTooSoon => "what_is_ready_starts_at_once",
+        Broken::RunsAgain | Broken::ClaimsDone => "an_action_runs_once",
+        Broken::SaysEndTwice => "an_end_is_said_once_and_kept",
+        Broken::WaitsForReader => "a_stop_is_heard_while_nobody_reads",
+        Broken::DropsEndsWhenFull => "a_full_device_loses_no_end",
     }
 }
 
@@ -98,6 +103,7 @@ fn user_rule(broken: user::Broken) -> &'static str {
         Broken::SendsAgain => "what_nobody_can_tell_is_not_sent_again",
         Broken::SettlesEarly => "an_open_action_is_not_settled",
         Broken::EndsOnUnknownWord => "an_unknown_word_is_passed_over",
+        Broken::NeverSettles | Broken::SettlesOnce => "an_end_is_settled_each_time",
     }
 }
 

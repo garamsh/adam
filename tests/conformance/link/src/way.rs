@@ -3,6 +3,8 @@
 
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::Duration;
@@ -42,19 +44,39 @@ pub struct Way {
     sure: UnixStream,
     urgent: UnixStream,
     heard: Receiver<Heard>,
+    /// Takes nothing from the stream of the sure words while it is set.
+    deaf: Arc<AtomicBool>,
+    /// Where the words of each lane wait to be written, when sending does not wait for the other side.
+    queued: Option<[Sender<Vec<u8>>; 2]>,
 }
 
 impl Way {
     /// Takes the two streams and begins to read them.
     pub fn new(sure: UnixStream, urgent: UnixStream) -> io::Result<Self> {
         let (to, heard) = channel();
-        read(sure.try_clone()?, Lane::Sure, to.clone());
-        read(urgent.try_clone()?, Lane::Urgent, to);
+        let deaf = Arc::new(AtomicBool::new(false));
+        read(sure.try_clone()?, Lane::Sure, to.clone(), deaf.clone());
+        read(urgent.try_clone()?, Lane::Urgent, to, Arc::default());
         Ok(Self {
             sure,
             urgent,
             heard,
+            deaf,
+            queued: None,
         })
+    }
+
+    /// From here on, sending does not wait for the other side to read.
+    pub fn never_wait(&mut self) -> io::Result<()> {
+        let sure = write(self.sure.try_clone()?);
+        let urgent = write(self.urgent.try_clone()?);
+        self.queued = Some([sure, urgent]);
+        Ok(())
+    }
+
+    /// Stops or goes on reading the sure words. One that was on its way when it stopped still comes.
+    pub fn read_sure(&self, read: bool) {
+        self.deaf.store(!read, Ordering::Relaxed);
     }
 
     /// Sends a word.
@@ -64,14 +86,22 @@ impl Way {
 
     /// Sends bytes as one word, whatever they are.
     pub fn send_bytes(&mut self, lane: Lane, bytes: &[u8]) -> io::Result<()> {
-        let stream = match lane {
-            Lane::Urgent => &mut self.urgent,
-            Lane::Sure => &mut self.sure,
-        };
         let length = u32::try_from(bytes.len()).map_err(io::Error::other)?;
         let mut frame = length.to_be_bytes().to_vec();
         frame.extend_from_slice(bytes);
-        stream.write_all(&frame)
+        if let Some([sure, urgent]) = &self.queued {
+            let queue = match lane {
+                Lane::Urgent => urgent,
+                Lane::Sure => sure,
+            };
+            return queue
+                .send(frame)
+                .map_err(|_| io::ErrorKind::BrokenPipe.into());
+        }
+        match lane {
+            Lane::Urgent => self.urgent.write_all(&frame),
+            Lane::Sure => self.sure.write_all(&frame),
+        }
     }
 
     /// The next word, or none within this time.
@@ -93,8 +123,21 @@ impl Drop for Way {
     }
 }
 
+/// Writes what is queued, until the stream ends.
+fn write(mut stream: UnixStream) -> Sender<Vec<u8>> {
+    let (to, queued) = channel::<Vec<u8>>();
+    thread::spawn(move || {
+        for frame in queued {
+            if stream.write_all(&frame).is_err() {
+                return;
+            }
+        }
+    });
+    to
+}
+
 /// Ends when the stream does, or on what is no word.
-fn read(mut stream: UnixStream, lane: Lane, to: Sender<Heard>) {
+fn read(mut stream: UnixStream, lane: Lane, to: Sender<Heard>, deaf: Arc<AtomicBool>) {
     thread::spawn(move || {
         let mut one = || -> io::Result<Heard> {
             let mut length = [0; 4];
@@ -112,7 +155,11 @@ fn read(mut stream: UnixStream, lane: Lane, to: Sender<Heard>) {
                 bytes: length,
             })
         };
-        while let Ok(heard) = one() {
+        loop {
+            while deaf.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(5));
+            }
+            let Ok(heard) = one() else { return };
             if to.send(heard).is_err() {
                 return;
             }

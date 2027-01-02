@@ -53,11 +53,23 @@ pub enum Broken {
     IgnoresSettle,
     /// It answers without the number of the sending.
     WrongRetry,
+    /// It says ready before it can start anything.
+    ReadyTooSoon,
+    /// It starts an ended action again when it is sent again.
+    RunsAgain,
+    /// It says done of what a kill cut off.
+    ClaimsDone,
+    /// It says each end twice.
+    SaysEndTwice,
+    /// It writes its words and takes none while they wait.
+    WaitsForReader,
+    /// It drops the ends it keeps when it has no room.
+    DropsEndsWhenFull,
 }
 
 impl Broken {
     /// All of them with their names.
-    pub const ALL: [(&'static str, Self); 16] = [
+    pub const ALL: [(&'static str, Self); 22] = [
         ("speaks-before-answer", Self::SpeaksBeforeAnswer),
         ("hello-once", Self::HelloOnce),
         ("long-word", Self::LongWord),
@@ -74,6 +86,12 @@ impl Broken {
         ("ends-on-unknown-word", Self::EndsOnUnknownWord),
         ("ignores-settle", Self::IgnoresSettle),
         ("wrong-retry", Self::WrongRetry),
+        ("ready-too-soon", Self::ReadyTooSoon),
+        ("runs-again", Self::RunsAgain),
+        ("claims-done", Self::ClaimsDone),
+        ("says-end-twice", Self::SaysEndTwice),
+        ("waits-for-reader", Self::WaitsForReader),
+        ("drops-ends-when-full", Self::DropsEndsWhenFull),
     ];
 }
 
@@ -113,7 +131,10 @@ fn name_of(key: &Key) -> (u64, u64) {
 }
 
 /// Runs on this way until the other side closes it. `folder` keeps its memory over a kill.
-pub fn run(way: Way, folder: &Path, broken: Option<Broken>) -> std::io::Result<()> {
+pub fn run(mut way: Way, folder: &Path, broken: Option<Broken>) -> std::io::Result<()> {
+    if broken != Some(Broken::WaitsForReader) {
+        way.never_wait()?;
+    }
     let mut lamp = Lamp {
         way,
         broken,
@@ -166,7 +187,10 @@ impl Lamp {
                     let kept = match how {
                         0 => Kept::NotStarted(why),
                         1 => Kept::Ended {
-                            outcome: Outcome::Unspecified,
+                            outcome: match self.is(Broken::ClaimsDone) {
+                                true => Outcome::Done,
+                                false => Outcome::Unspecified,
+                            },
                             why: Why::Restarted,
                         },
                         how => Kept::Ended {
@@ -346,6 +370,9 @@ impl Lamp {
             }
             self.keep()?;
             self.report(id)?;
+            if self.is(Broken::SaysEndTwice) {
+                self.report(id)?;
+            }
         }
         Ok(())
     }
@@ -420,11 +447,10 @@ impl Lamp {
         let id = name_of(key);
         let now_us = session.now_us + session.at.elapsed().as_micros() as u64;
         // A sending that was promised or begun is not begun again.
-        if self
-            .actions
-            .get(&id)
-            .is_some_and(|(retry, _)| *retry >= act.retry)
-        {
+        if self.actions.get(&id).is_some_and(|(retry, kept)| {
+            let again = self.is(Broken::RunsAgain) && matches!(kept, Kept::Ended { .. });
+            *retry >= act.retry && !again
+        }) {
             return self.report(id);
         }
         let glow = Glow::decode(act.arguments.as_slice()).ok().filter(|glow| {
@@ -438,7 +464,11 @@ impl Lamp {
             .values()
             .filter(|(_, kept)| !matches!(kept, Kept::NotStarted(_)))
             .count();
-        let refusal = if self.early.get(&id) == Some(&act.retry) {
+        let coming_up =
+            self.is(Broken::ReadyTooSoon) && session.at.elapsed() < Duration::from_millis(500);
+        let refusal = if coming_up {
+            Some(Why::Away)
+        } else if self.early.get(&id) == Some(&act.retry) {
             Some(Why::StoppedBefore)
         } else if act.device != LAMP {
             Some(Why::NoDevice)
@@ -461,6 +491,10 @@ impl Lamp {
             },
             (why, _) => Kept::NotStarted(why.unwrap_or(Why::Invalid)),
         };
+        if refusal == Some(Why::Busy) && self.is(Broken::DropsEndsWhenFull) {
+            self.actions
+                .retain(|_, (_, kept)| !matches!(kept, Kept::Ended { .. }));
+        }
         self.actions.insert(id, (act.retry, kept));
         self.keep()?;
         // The end of a glow that takes no time is said by the next tick.

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
 use command_fds::{CommandFdExt, FdMapping};
+use rustix::net::sockopt::set_socket_send_buffer_size;
 
 use crate::way::Way;
 
@@ -29,6 +30,8 @@ impl Subject {
     pub fn start(&self, folder: &Path) -> io::Result<(Running, Way)> {
         let (sure, its_sure) = UnixStream::pair()?;
         let (urgent, its_urgent) = UnixStream::pair()?;
+        // As little as the system allows, so that a program whose words are not read soon has to wait.
+        set_socket_send_buffer_size(&its_sure, 1).map_err(io::Error::from)?;
         let child = Command::new(&self.program)
             .args(&self.arguments)
             .arg("--dir")

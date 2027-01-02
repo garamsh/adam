@@ -41,11 +41,15 @@ pub enum Broken {
     SettlesEarly,
     /// It ends the session on a word that it does not know.
     EndsOnUnknownWord,
+    /// It does not settle.
+    NeverSettles,
+    /// It settles an end the first time only.
+    SettlesOnce,
 }
 
 impl Broken {
     /// All of them with their names.
-    pub const ALL: [(&'static str, Self); 12] = [
+    pub const ALL: [(&'static str, Self); 14] = [
         ("speaks-before-answer", Self::SpeaksBeforeAnswer),
         ("hello-once", Self::HelloOnce),
         ("long-word", Self::LongWord),
@@ -58,6 +62,8 @@ impl Broken {
         ("sends-again", Self::SendsAgain),
         ("settles-early", Self::SettlesEarly),
         ("ends-on-unknown-word", Self::EndsOnUnknownWord),
+        ("never-settles", Self::NeverSettles),
+        ("settles-once", Self::SettlesOnce),
     ];
 }
 
@@ -82,7 +88,8 @@ struct User {
 }
 
 /// Runs on this way until the other side closes it.
-pub fn run(way: Way, broken: Option<Broken>) -> std::io::Result<()> {
+pub fn run(mut way: Way, broken: Option<Broken>) -> std::io::Result<()> {
+    way.never_wait()?;
     let mut user = User {
         way,
         broken,
@@ -246,6 +253,12 @@ impl User {
                     }
                     Some(report::What::Ended(end)) => {
                         let act = self.open.remove(&key.number);
+                        let first = act.is_some();
+                        if !(self.is(Broken::NeverSettles)
+                            || self.is(Broken::SettlesOnce) && !first)
+                        {
+                            self.say(W::Settle(Settle { keys: vec![key] }))?;
+                        }
                         if let Some(act) = act
                             && end.outcome() == Outcome::Unspecified
                             && self.is(Broken::SendsAgain)
