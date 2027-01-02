@@ -152,6 +152,8 @@ define count_rust
 	@echo "$@: $$($(CRATES)) crate(s) selected by --workspace"
 endef
 
+# The crates that a chip without an operating system runs too, so they build without std.
+ON_A_CHIP = adam-link
 lint-rust:
 	$(count_rust)
 	@if grep -rIi mica core sdk/rust; then echo "$@: the core knows no provider of computers" >&2; exit 1; fi
@@ -159,6 +161,7 @@ lint-rust:
 	@if grep -rIiwE 'monitor|pointer|keyboard' core/src; then echo "$@: the core looks at no kind of a screen" >&2; exit 1; fi
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
+	cargo clippy $(addprefix -p ,$(ON_A_CHIP)) --target thumbv7m-none-eabi --locked -- -D warnings
 
 lint-go:
 	$(count_go)
@@ -402,7 +405,7 @@ image:
 # name gets them, and so do the launcher, the wrapper, the sandbox and the command line, which hold a body's
 # boxes and keys. Of sdk/go/ those are the packages that WALLS names, which the launcher and the wrapper are
 # built from. guide is what the guides are made of: it has the package built and followed.
-PLAIN = \.md$$|^docs/|^bench/|^tests/(bot|guide|reach|voice)/|^tests/arm/[^/]+\.go$$|^sdk/go/|^(core|contract/rust|sdk/rust|parts/[^/]+|tests/[^/]+)/(src|tests)/|^internal/(brain|kindrules|tools)/
+PLAIN = \.md$$|^docs/|^bench/|^tests/(bot|guide|reach|voice)/|^tests/arm/[^/]+\.go$$|^sdk/go/|^(core|contract/(link|rust)|sdk/rust|parts/[^/]+|tests/[^/]+)/(src|tests)/|^internal/(brain|kindrules|tools)/
 WALLS = ^sdk/go/(descriptor|frame|contract/adam/(core|kind|launcher|plugin|text))/
 GUIDE = ^docs/(guide|example)/|^tests/(guide|reach)/
 plan:

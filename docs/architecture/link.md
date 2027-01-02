@@ -2,7 +2,7 @@
 
 Governs what two sides say to each other when one has devices and the other uses them, over any way and at any size.
 
-Nothing described here is built. What runs today is the contract of [plugins.md](plugins.md), [devices.md](devices.md) and [core.md](core.md). The pull request that builds a part of this moves the sentences about that part.
+Built are the messages, in `contract/proto/adam/link/` and `contract/proto/adam/kind/v1beta2/`, and their types, in `contract/link` for Rust without `std` and in `sdk/go/contract` for Go. The words for pools and checks are not among them yet. Nothing speaks the contract yet. What runs today is the contract of [plugins.md](plugins.md), [devices.md](devices.md) and [core.md](core.md). The pull request that builds a part of this moves the sentences about that part.
 
 ## Current decisions
 
@@ -91,6 +91,7 @@ The contract asks a way for bytes in order, for knowing who is at the other end,
 
 - The contract makes no encryption of its own. A chip that cannot hold a certificate stands behind a machine that can.
 - A stop waits at most for the word that is being sent. So a slow way takes small words: 256 bytes are about 23 ms at 115,200 bits a second.
+- A side names the largest word that it takes in its `Hello`, and before that a word to the core is at most 4 KiB and one to a part 256 bytes. What the core says to every part fits in 256 bytes, and a list that does not fit goes in several words.
 
 ### Frames
 
@@ -112,9 +113,9 @@ The contract asks a way for bytes in order, for knowing who is at the other end,
 
 ### Kinds
 
-- A kind gives its actions and streams numbers, says how pieces are delivered, and whether an action ends with its device, needs a guard, or leaves something that its sender may come for.
+- A kind gives its actions and streams numbers, says how pieces are delivered, and whether an action ends with its device, needs no guard, or leaves something that its sender may come for. An action of which the kind does not say that it needs no guard needs one.
 - A part registers a kind by name and a short digest. Only when the core does not know it does the part send the package.
-- **A package that came over a link gives no right.** Each of its actions counts as lasting and as not safe to repeat until the spec names the SHA-256 of the whole package. The short digest finds a mistake and not an attack.
+- **A package that came over a link gives no right.** Until the spec names the SHA-256 of the whole package, each of its actions counts as lasting and as not safe to repeat, and is not believed to need no guard, to need no hold or to end with its device. The short digest finds a mistake and not an attack.
 
 ## Rationale
 
