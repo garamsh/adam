@@ -1,13 +1,12 @@
 //! The checks of the kind `files`, as a core that has a part's `files` device.
 
 use std::fs;
-use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use adam_kinds::files::{
     EntryType, Failure as Failed, FailureReason, KIND, List, ListEnd, Read, ReadEnd, Remove,
-    RemoveEnd, Search, SearchEnd, Write, WriteEnd, action, write::From,
+    RemoveEnd, Search, SearchEnd, Values, Write, WriteEnd, action, write::From,
 };
 use adam_link::{Ended, Outcome as Ends, Why};
 use prost::Message;
@@ -92,6 +91,9 @@ pub const CHECKS: [Check; 17] = [
     },
 ];
 
+/// The checks that are rules of a launcher's box, which a part on another machine has none of.
+pub const OF_A_BOX: [&str; 1] = ["a folder that is given to read is not written"];
+
 /// The largest content of one read or write that the kind allows.
 const LARGEST: usize = 8 << 20;
 const PIECE: usize = 32 << 10;
@@ -120,6 +122,8 @@ fn read(path: &str) -> Read {
 
 /// A brain with the `files` device of a part, and the folder of its unit.
 struct Desk {
+    /// The largest content of one read or write that the device takes.
+    most: usize,
     brain: Brain,
     device: u32,
     number: u64,
@@ -129,8 +133,13 @@ struct Desk {
 impl Desk {
     fn new(part: &Part, folder: &Path) -> Result<Self, Failure> {
         let brain = Brain::meet(part, folder)?;
+        let device = brain.device(KIND.name)?;
+        let offered = brain.registered.devices.iter().find(|d| d.number == device);
+        let values = offered.and_then(|offered| offered.values.as_deref());
+        let most = Values::decode(values.unwrap_or_default())?.max_content_bytes;
         Ok(Self {
-            device: brain.device(KIND.name)?,
+            most: usize::try_from(most).unwrap_or(usize::MAX),
+            device,
             folder: brain.launcher.folder().to_owned(),
             brain,
             number: 0,
@@ -138,12 +147,20 @@ impl Desk {
     }
 
     fn put(&self, name: &str, content: &[u8]) -> Outcome {
-        Ok(fs::write(self.folder.join(name), content)?)
+        Ok(self.brain.machine.write(&self.folder.join(name), content)?)
     }
 
     /// What the file holds, if it is there.
-    fn holds(&self, name: &str) -> Option<Vec<u8>> {
-        fs::read(self.folder.join(name)).ok()
+    fn holds(&self, name: &str) -> Result<Option<Vec<u8>>, Failure> {
+        Ok(self.brain.machine.read(&self.folder.join(name))?)
+    }
+
+    fn make_folder(&self, name: &str) -> Outcome {
+        Ok(self.brain.machine.make_folder(&self.folder.join(name))?)
+    }
+
+    fn link_to(&self, target: &str, name: &str) -> Outcome {
+        Ok(self.brain.machine.link(target, &self.folder.join(name))?)
     }
 
     /// Sends an action and returns its number.
@@ -253,10 +270,15 @@ fn reads(part: &Part, folder: &Path) -> Outcome {
     )?;
     let missing = desk.act(action::READ, &read("b"))?;
     failed(&missing, FailureReason::NotFound)?;
-    fs::create_dir(desk.folder.join("folder"))?;
+    desk.make_folder("folder")?;
     let of_folder = desk.act(action::READ, &read("folder"))?;
     failed(&of_folder, FailureReason::WrongType)?;
     Ok(())
+}
+
+/// A content of several pieces, as large as the device takes up to 3 MiB.
+fn large(desk: &Desk) -> Vec<u8> {
+    counted(desk.most.min(3 << 20))
 }
 
 /// Bytes that show where each of them belongs.
@@ -269,7 +291,7 @@ fn counted(length: usize) -> Vec<u8> {
 
 fn reads_large(part: &Part, folder: &Path) -> Outcome {
     let mut desk = Desk::new(part, folder)?;
-    let content = counted(3 << 20);
+    let content = large(&desk);
     desk.put("a", &content)?;
     let (end, given) = desk.read(&read("a"))?;
     ensure(
@@ -280,7 +302,7 @@ fn reads_large(part: &Part, folder: &Path) -> Outcome {
 
 fn read_cut(part: &Part, folder: &Path) -> Outcome {
     let mut desk = Desk::new(part, folder)?;
-    let content = counted(3 << 20);
+    let content = large(&desk);
     desk.put("a", &content)?;
     // Nothing is said to be taken, so the part cannot have sent it all.
     desk.brain.takes = false;
@@ -306,12 +328,12 @@ fn changes(part: &Part, folder: &Path) -> Outcome {
         FailureReason::OtherContent,
     )?;
     ensure(
-        failure.digest == digest(b"old") && desk.holds("a").as_deref() == Some(b"old"),
+        failure.digest == digest(b"old") && desk.holds("a")?.as_deref() == Some(b"old"),
         "the file changed, or the digest is not that of what is there",
     )?;
     let end: WriteEnd = done(&desk.write(&write("a", Some(b"old"), b"new"), b"new")?)?;
     ensure(
-        !end.was_there && desk.holds("a").as_deref() == Some(b"new"),
+        !end.was_there && desk.holds("a")?.as_deref() == Some(b"new"),
         "the file did not change",
     )
 }
@@ -320,13 +342,13 @@ fn makes(part: &Part, folder: &Path) -> Outcome {
     let mut desk = Desk::new(part, folder)?;
     done::<WriteEnd>(&desk.write(&write("x/y/a", None, b"new"), b"new")?)?;
     ensure(
-        desk.holds("x/y/a").as_deref() == Some(b"new"),
+        desk.holds("x/y/a")?.as_deref() == Some(b"new"),
         "the file is not there",
     )?;
     let newer = write("x/y/a", None, b"newer");
     failed(&desk.write(&newer, b"newer")?, FailureReason::OtherContent)?;
     ensure(
-        desk.holds("x/y/a").as_deref() == Some(b"new"),
+        desk.holds("x/y/a")?.as_deref() == Some(b"new"),
         "a file that was there was replaced",
     )
 }
@@ -352,15 +374,15 @@ fn wrong(part: &Part, folder: &Path) -> Outcome {
     let number = desk.begin(action::WRITE, &write("a", None, b"new"))?;
     desk.content(number, b"other")?;
     desk.not_done(number)?;
-    ensure(desk.holds("a").is_none(), "the file was made")
+    ensure(desk.holds("a")?.is_none(), "the file was made")
 }
 
 fn in_pieces(part: &Part, folder: &Path) -> Outcome {
     let mut desk = Desk::new(part, folder)?;
-    let content = counted(3 << 20);
+    let content = large(&desk);
     done::<WriteEnd>(&desk.write(&write("a", None, &content), &content)?)?;
     ensure(
-        desk.holds("a") == Some(content),
+        desk.holds("a")? == Some(content),
         "what was written is not the content",
     )
 }
@@ -389,7 +411,7 @@ fn not_whole(part: &Part, folder: &Path) -> Outcome {
     desk.brain.lose()?;
     desk.brain.listen(Duration::from_millis(500))?;
     ensure(
-        desk.holds("a").as_deref() == Some(b"old"),
+        desk.holds("a")?.as_deref() == Some(b"old"),
         "the file changed",
     )
 }
@@ -399,7 +421,7 @@ fn too_large(part: &Part, folder: &Path) -> Outcome {
     let content = counted(LARGEST + 1);
     let ended = desk.write(&write("a", None, &content), &content)?;
     failed(&ended, FailureReason::TooLarge)?;
-    ensure(desk.holds("a").is_none(), "the file is there")
+    ensure(desk.holds("a")?.is_none(), "the file is there")
 }
 
 fn removes(part: &Part, folder: &Path) -> Outcome {
@@ -411,11 +433,11 @@ fn removes(part: &Part, folder: &Path) -> Outcome {
     };
     let other = desk.act(action::REMOVE, &remove(b"other"))?;
     failed(&other, FailureReason::OtherContent)?;
-    ensure(desk.holds("a").is_some(), "the file is gone")?;
+    ensure(desk.holds("a")?.is_some(), "the file is gone")?;
     for gone in [false, true] {
         let end: RemoveEnd = done(&desk.act(action::REMOVE, &remove(b"old"))?)?;
         ensure(
-            end.was_gone == gone && desk.holds("a").is_none(),
+            end.was_gone == gone && desk.holds("a")?.is_none(),
             "the file is there, or it says that it was gone",
         )?;
     }
@@ -425,7 +447,7 @@ fn removes(part: &Part, folder: &Path) -> Outcome {
 fn link(part: &Part, folder: &Path) -> Outcome {
     let mut desk = Desk::new(part, folder)?;
     desk.put("real", b"text")?;
-    symlink("real", desk.folder.join("link"))?;
+    desk.link_to("real", "link")?;
     let reading = desk.act(action::READ, &read("link"))?;
     let writing = desk.write(&write("link", Some(b"text"), b"new"), b"new")?;
     for ended in [reading, writing] {
@@ -436,7 +458,7 @@ fn link(part: &Part, folder: &Path) -> Outcome {
         )?;
     }
     ensure(
-        desk.holds("real").as_deref() == Some(b"text"),
+        desk.holds("real")?.as_deref() == Some(b"text"),
         "the file behind the link changed",
     )
 }
@@ -448,10 +470,13 @@ fn outside(part: &Part, folder: &Path) -> Outcome {
     for path in ["../stray", named.as_str(), "x/../../stray"] {
         let ended = desk.write(&write(path, None, b"x"), b"x")?;
         failed(&ended, FailureReason::NoRight)?;
-        ensure(!above.exists(), format!("a write to {path} made it"))?;
+        ensure(
+            !desk.brain.machine.exists(&above)?,
+            format!("a write to {path} made it"),
+        )?;
     }
     // It is there, and still not for the unit.
-    fs::write(&above, "secret")?;
+    desk.brain.machine.write(&above, "secret")?;
     for path in ["../stray", named.as_str()] {
         let ended = desk.act(action::READ, &read(path))?;
         failed(&ended, FailureReason::NoRight)?;
@@ -489,7 +514,7 @@ fn any_bytes(part: &Part, folder: &Path) -> Outcome {
     ensure(given == bytes, "what was read is not the file")?;
     done::<WriteEnd>(&desk.write(&write("b", None, &bytes), &bytes)?)?;
     ensure(
-        desk.holds("b") == Some(bytes),
+        desk.holds("b")? == Some(bytes),
         "what was written is not the content",
     )
 }
@@ -497,8 +522,8 @@ fn any_bytes(part: &Part, folder: &Path) -> Outcome {
 fn lists(part: &Part, folder: &Path) -> Outcome {
     let mut desk = Desk::new(part, folder)?;
     desk.put("a", b"four")?;
-    fs::create_dir(desk.folder.join("folder"))?;
-    symlink("a", desk.folder.join("link"))?;
+    desk.make_folder("folder")?;
+    desk.link_to("a", "link")?;
     let list = List {
         path: desk.folder.display().to_string(),
     };
@@ -524,7 +549,7 @@ fn lists(part: &Part, folder: &Path) -> Outcome {
 
 fn finds(part: &Part, folder: &Path) -> Outcome {
     let mut desk = Desk::new(part, folder)?;
-    fs::create_dir_all(desk.folder.join("x/y"))?;
+    desk.make_folder("x/y")?;
     for name in ["a.txt", "x/b.txt", "x/y/c.txt", "x/y/c.md"] {
         desk.put(name, b"")?;
     }

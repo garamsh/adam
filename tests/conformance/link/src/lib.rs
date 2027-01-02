@@ -6,6 +6,7 @@ pub mod fake;
 pub mod inherited;
 pub mod kind;
 pub mod launcher;
+pub mod machine;
 pub mod part;
 pub mod parts;
 pub mod play;

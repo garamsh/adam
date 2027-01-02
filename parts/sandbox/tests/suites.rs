@@ -11,6 +11,7 @@ fn sandbox() -> Part {
         program: Path::new(env!("CARGO_BIN_EXE_adam-sandbox")).to_owned(),
         arguments: Vec::new(),
         settings: BTreeMap::new(),
+        folder_shell: None,
     }
 }
 

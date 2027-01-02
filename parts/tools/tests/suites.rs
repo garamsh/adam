@@ -12,6 +12,7 @@ fn the_tools_suite_passes() {
         program: Path::new(env!("CARGO_BIN_EXE_adam-tools")).to_owned(),
         arguments: Vec::new(),
         settings: BTreeMap::new(),
+        folder_shell: None,
     };
     let failed: Vec<String> = tools::CHECKS
         .iter()

@@ -16,7 +16,8 @@ use adam_conformance_link::{inherited, kind, suite};
 
 const USAGE: &str = "usage:
   adam-conformance-link suite device|user|core [--only <words>] -- <program> [argument..]
-  adam-conformance-link suite command|files|tools [--only <words>] [--setting <name>=<value>].. -- <program> [argument..]
+  adam-conformance-link suite command|files|tools [--only <words>] [--setting <name>=<value>]..
+      [--folder-shell <program>] -- <program> [argument..]
   adam-conformance-link fake device|user|core [--broken <how>] --dir <folder>
   adam-conformance-link fake brain
   adam-conformance-link kind";
@@ -122,10 +123,15 @@ fn check(checks: &[Check], only: &str, program: &str, arguments: &[&str]) -> Exi
 /// A suite of a common kind, whose program is started as a part.
 fn kind(checks: &[Check<Part>], mut rest: &[&str]) -> ExitCode {
     let mut only = "";
+    let mut folder_shell = None;
     let mut settings = BTreeMap::new();
     loop {
         match rest {
             ["--only", words, after @ ..] => (only, rest) = (words, after),
+            ["--folder-shell", shell, after @ ..] => {
+                folder_shell = Some(PathBuf::from(shell));
+                rest = after;
+            }
             ["--setting", setting, after @ ..] => {
                 let Some((name, value)) = setting.split_once('=') else {
                     return usage();
@@ -138,12 +144,28 @@ fn kind(checks: &[Check<Part>], mut rest: &[&str]) -> ExitCode {
                     program: PathBuf::from(program),
                     arguments: arguments.iter().map(ToString::to_string).collect(),
                     settings,
+                    folder_shell,
                 };
-                return report(checks, only, &part);
+                return report_part(checks, only, &part);
             }
             _ => return usage(),
         }
     }
+}
+
+/// A part whose folder is elsewhere has no launcher's box, and the checks of one are not run.
+fn report_part(checks: &[Check<Part>], only: &str, part: &Part) -> ExitCode {
+    if part.folder_shell.is_none() {
+        return report(checks, only, part);
+    }
+    let (of_a_box, others): (Vec<_>, Vec<_>) = checks
+        .iter()
+        .copied()
+        .partition(|check| suite::files::OF_A_BOX.contains(&check.name));
+    for check in of_a_box.iter().filter(|c| c.name.contains(only)) {
+        println!("skipped {}: it is a rule of a box", check.name);
+    }
+    report(&others, only, part)
 }
 
 fn report<S>(checks: &[Check<S>], only: &str, subject: &S) -> ExitCode {
