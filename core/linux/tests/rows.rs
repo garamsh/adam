@@ -10,10 +10,11 @@ use adam_link::word::Word;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use adam_contract::body::v1beta1::ForgetRequest;
 use adam_contract::body::v1beta1::event::Data;
 use adam_contract::core::v1beta1::Outcome;
 
@@ -225,13 +226,7 @@ const LAUNCHER_POINTS: &str = include_str!("../../../run/launcher/stop-points");
 /// The places that this conversation never brings the launcher to. It forgets nothing, so nothing
 /// is dropped or erased, and no part prints so much that its log is cut. The launcher's own test
 /// stops it at the places of this list, but for the two of the log.
-const NOT_REACHED: [&str; 13] = [
-    "drop.after",
-    "drop.before",
-    "erase-mark.after",
-    "erase-mark.before",
-    "erase.after",
-    "erase.before",
+const NOT_REACHED: [&str; 7] = [
     "folder-identity.after",
     "folder-identity.before",
     "folder.after",
@@ -281,7 +276,22 @@ async fn dies_at(program: &str, point: &str) -> bool {
         ["", "said-in-between"].contains(&read(written).as_str()),
         "{point}: {ends:?}"
     );
+    if program != "sandbox" {
+        forgets_under_the_stop(&mut body, point).await;
+    }
     body.end().await > 0
+}
+
+/// Forgets the conversation, and then once more, which finds nothing to forget.
+async fn forgets_under_the_stop(body: &mut Body, point: &str) {
+    for key in ["forget", "again"] {
+        within_of_a_forgetting(body, key).await;
+        assert_eq!(
+            body.holding("said-in-between"),
+            Vec::<PathBuf>::new(),
+            "{point}"
+        );
+    }
 }
 
 /// Dies at each of `points` in turn. Those of `not_reached`, and no others, are never come to.
@@ -334,9 +344,12 @@ const CORE_POINTS: &str = include_str!("../stop-points");
 
 /// The places of a full disk, which this conversation has none of, and of events that no record
 /// goes with.
-const CORE_NOT_REACHED: [&str; 6] = [
+const CORE_NOT_REACHED: [&str; 8] = [
     "events.after",
     "events.before",
+    // A brain that has run a command has something to forget, and has it again once it began anew.
+    "forget-nothing.after",
+    "forget-nothing.before",
     "probe.after",
     "probe.before",
     "reserve-release.after",
@@ -697,6 +710,138 @@ async fn a_tool_server_connection_dies_and_the_server_hangs() {
     let last = calls_a_tool(&mut body, 5, r#"echo {"a":3}"#, |_| {}).await;
     assert_eq!(last, Outcome::Done);
     body.end().await;
+}
+
+/// What is killed at a random moment of a forgetting.
+#[derive(Clone, Copy)]
+enum Struck {
+    Brain,
+    Core,
+    Launcher,
+    Connection,
+    WholeBody,
+}
+
+async fn strike(body: &mut Body, struck: Struck) {
+    let part = match struck {
+        Struck::Brain => "adam-brain-llm",
+        Struck::Connection => "adam-tools",
+        Struck::Core => return body.kill_core().await,
+        Struck::Launcher => return body.kill_launcher().await,
+        Struck::WholeBody => return body.kill_all().await,
+    };
+    // A forgetting starts the brain anew, so there may be none at this moment.
+    if let Some(id) = body.part(part).and_then(rustix::process::Pid::from_raw) {
+        let _ = rustix::process::kill_process(id, rustix::process::Signal::KILL);
+    }
+}
+
+/// What is to be forgotten: it is said, in a command, and to the tool server.
+fn words(round: u32) -> String {
+    format!("word-to-forget-{round}-of-them")
+}
+
+/// A conversation of a command and a call of a tool, up to its answer.
+async fn converse(body: &mut Body, round: u32) {
+    let words = words(round);
+    let said = format!(
+        "{words}\nrun printf %s {round} > /work/round{round}; echo {words}\ncall notes__echo {{\"a\":\"{words}\"}}"
+    );
+    body.say(&format!("round{round}"), &said).await;
+    // What was before is forgotten, so this answer is the one of this round.
+    body.read_until(|data| matches!(data, Data::Said(_))).await;
+}
+
+/// The moments are spread evenly over the time that a forgetting takes with nothing killed, and a
+/// little past it.
+async fn forgets(struck: Struck) {
+    let rounds = times(2, 50);
+    let mut body = Body::start_with_tools().await;
+    // Until the connection has listed the tools of the server.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+
+    converse(&mut body, 0).await;
+    assert!(
+        !body.holding(&words(0)).is_empty(),
+        "nothing kept the words"
+    );
+    let from = Instant::now();
+    assert_eq!(body.forget("round0").await, Vec::<String>::new());
+    let takes = from.elapsed();
+
+    for round in 1..=rounds {
+        let before = body.fake.requests();
+        converse(&mut body, round).await;
+        let last = words(round - 1);
+        assert!(!body.fake.told(&last, before), "the model was told {last}");
+
+        let key = format!("round{round}");
+        let forget = ForgetRequest {
+            key: key.clone(),
+            brain: String::new(),
+        };
+        let mut client = body.client.clone();
+        let call = tokio::spawn(async move { client.forget(forget).await });
+        tokio::time::sleep(takes * (round - 1) * 6 / (rounds * 5)).await;
+        strike(&mut body, struck).await;
+        // Its answer may be lost with the core; the same call again says what is left.
+        let _ = call.await;
+        within_of_a_forgetting(&mut body, &key).await;
+
+        let words = words(round);
+        assert_eq!(body.holding(&words), Vec::<PathBuf>::new(), "round {round}");
+        let file = body.work().join(format!("round{round}"));
+        assert_eq!(fs::read_to_string(file).unwrap(), round.to_string());
+    }
+    let before = body.fake.requests();
+    converse(&mut body, rounds + 1).await;
+    assert!(!body.fake.told(&words(rounds), before));
+    body.end().await;
+}
+
+async fn within_of_a_forgetting(body: &mut Body, key: &str) {
+    let from = Instant::now();
+    loop {
+        let left = body.forget(key).await;
+        if left.is_empty() {
+            return;
+        }
+        assert!(
+            from.elapsed() < Duration::from_secs(60),
+            "left with {left:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "takes what the_first_conversation takes"]
+async fn forgetting_goes_on_after_the_death_of_the_brain() {
+    forgets(Struck::Brain).await;
+}
+
+#[tokio::test]
+#[ignore = "takes what the_first_conversation takes"]
+async fn forgetting_goes_on_after_the_death_of_the_core() {
+    forgets(Struck::Core).await;
+}
+
+#[tokio::test]
+#[ignore = "takes what the_first_conversation takes"]
+async fn forgetting_goes_on_after_the_death_of_the_launcher() {
+    forgets(Struck::Launcher).await;
+}
+
+#[tokio::test]
+#[ignore = "takes what the_first_conversation takes"]
+async fn forgetting_goes_on_after_the_death_of_the_connection() {
+    forgets(Struck::Connection).await;
+}
+
+#[tokio::test]
+#[ignore = "takes what the_first_conversation takes"]
+async fn forgetting_goes_on_after_the_death_of_the_whole_body() {
+    forgets(Struck::WholeBody).await;
 }
 
 /// Whether the mean of the last quarter of the samples is at most a fifth above that of the second.

@@ -10,6 +10,7 @@ use adam_core_decide::{FORGOTTEN, Record};
 use adam_link::Message as _;
 use rusqlite::{OptionalExtension, Transaction};
 
+use super::stop;
 use super::{Store, StoreError, events};
 
 /// The bytes of events that are read before the log is emptied and other work has its turn.
@@ -101,7 +102,7 @@ impl Store {
     /// [`StoreError::Full`] when there is no room for it.
     pub fn nothing_to_forget(&mut self, call: &Forgetting) -> Result<(), StoreError> {
         self.take_room()?;
-        self.attempt(&|tx| note(tx, call, true))
+        self.attempt(stop::FORGET_NOTHING, &|tx| note(tx, call, true))
     }
 
     /// Units that have yet to delete what they kept of the actions of this origin.
@@ -143,21 +144,23 @@ impl Store {
         self.take_room()?;
         let from = self.emptied.get(&one.key).copied().unwrap_or(0);
         let stopped_at = Cell::new(None);
-        self.attempt(&|tx| {
+        self.attempt(stop::FORGET_EMPTY, &|tx| {
             stopped_at.set(empty_events(tx, one, from)?);
             match stopped_at.get() {
                 Some(_) => Ok(()),
                 None => empty_rows(tx, one),
             }
         })?;
+        stop::at("forget-rewrite.before");
         self.empty_log()?;
+        stop::at("forget-rewrite.after");
         if let Some(id) = stopped_at.get() {
             self.emptied.insert(one.key.clone(), id);
             return Ok(false);
         }
         self.emptied.remove(&one.key);
         self.expected.remove(&one.origin.cast_unsigned());
-        self.attempt(&|tx| {
+        self.attempt(stop::FORGET_DONE, &|tx| {
             tx.execute("UPDATE forgotten SET wiped = 1 WHERE key = ?1", [&one.key])?;
             let brain = one.brain.clone();
             events::add(

@@ -18,8 +18,9 @@ use std::time::Duration;
 use adam_conformance::suite::model::FakeModel;
 use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
 use adam_contract::body::v1beta1::{
-    ConfigureRequest, EventLimits, HaltRequest, Host, KindPackage, Plugin, ReadEventsRequest,
-    ResumeRequest, SayRequest, Spec, event::Data, read_events_response::Message as Read,
+    ConfigureRequest, EventLimits, ForgetRequest, HaltRequest, Host, KindPackage, Plugin,
+    ReadEventsRequest, ResumeRequest, SayRequest, Spec, event::Data,
+    read_events_response::Message as Read,
 };
 use adam_contract::core::v1beta1::{Box as Contents, Folder, Program, Secret};
 use adam_contract::text::v1beta1::Heard;
@@ -564,6 +565,38 @@ impl Body {
         };
         let answered = tokio::time::timeout(Duration::from_secs(60), answering).await;
         answered.expect("the body does not answer")
+    }
+
+    /// Forgets the conversation under `key`, and gives the units that have yet to delete theirs.
+    pub async fn forget(&mut self, key: &str) -> Vec<String> {
+        let forget = ForgetRequest {
+            key: key.to_owned(),
+            brain: String::new(),
+        };
+        let since = tokio::time::Instant::now();
+        loop {
+            let (mut client, forget) = (self.client.clone(), forget.clone());
+            let call = tokio::spawn(async move { client.forget(forget).await });
+            // One at a stop point answers nothing until it is killed.
+            while !call.is_finished() {
+                self.revive().await;
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            match call.await.unwrap() {
+                Ok(answer) => return answer.into_inner().units_left,
+                Err(status) => {
+                    let lost = matches!(
+                        status.code(),
+                        tonic::Code::Cancelled | tonic::Code::Unavailable | tonic::Code::Unknown
+                    );
+                    assert!(
+                        lost && since.elapsed() < Duration::from_secs(60),
+                        "{status:?}"
+                    );
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
     }
 
     async fn configure(&mut self, spec: Vec<u8>, replaces: u64) {

@@ -30,17 +30,28 @@ write_at!(RECORD, "record");
 write_at!(RECORD_AND_EVENTS, "record-and-events");
 write_at!(EVENTS, "events");
 write_at!(SPEC, "spec");
+write_at!(FORGET_NOTHING, "forget-nothing");
+write_at!(FORGET_EMPTY, "forget-empty");
+write_at!(FORGET_DONE, "forget-done");
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn the_list_holds_each_stop_point_of_the_store_once() {
-        let source = [include_str!("../store.rs"), include_str!("reserve.rs")].concat();
+        let source = [
+            include_str!("../store.rs"),
+            include_str!("forget.rs"),
+            include_str!("reserve.rs"),
+        ]
+        .concat();
         let mut found = [
             super::RECORD,
             super::RECORD_AND_EVENTS,
             super::EVENTS,
             super::SPEC,
+            super::FORGET_NOTHING,
+            super::FORGET_EMPTY,
+            super::FORGET_DONE,
         ]
         .iter()
         .flat_map(|write| [write.before, write.after])
