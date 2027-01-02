@@ -177,6 +177,10 @@ impl Core {
         let Some((retry, Some(link))) = self.running_at(id) else {
             return;
         };
+        self.say_stop(link, id, retry);
+    }
+
+    pub(crate) fn say_stop(&mut self, link: LinkId, id: ActionId, retry: u32) {
         let one = StopOne {
             key: Some(id.into()),
             retry,
