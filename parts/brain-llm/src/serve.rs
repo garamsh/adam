@@ -7,7 +7,8 @@ use std::pin::pin;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use adam_sdk::brain::{
-    Activity as Says, Brain, Inputted, News as Told_, NotStored, Request as Action, Told, Write,
+    Activity as Says, Attachment, Brain, Inputted, News as Told_, NotStored, Request as Action,
+    Told, Write,
 };
 use adam_sdk::connection::Program;
 use adam_sdk::device::{Device, Kind, KindError, State, Use};
@@ -27,6 +28,32 @@ use crate::provider::{Provider, Request, Usage};
 
 /// How long a command may run, unless the spec says otherwise.
 const MAX_COMMAND: Duration = Duration::from_secs(2 * 60 * 60);
+
+/// The most characters of all attachments of one input that the model is given.
+const ATTACHED: usize = 30_000;
+
+/// Puts the attachments that are text behind what was said, and names the others.
+fn attach(text: &mut String, attachments: &[Attachment]) {
+    let mut room = ATTACHED;
+    for attachment in attachments {
+        let (name, media_type) = (&attachment.name, &attachment.media_type);
+        let content = str::from_utf8(&attachment.data).ok();
+        let Some(content) = content.filter(|_| media_type.starts_with("text/")) else {
+            text.push_str(&format!(
+                "\n[an attachment that cannot be read here: {name} ({media_type})]"
+            ));
+            continue;
+        };
+        let given: String = content.chars().take(room).collect();
+        room -= given.chars().count();
+        text.push_str(&format!(
+            "\n[attachment {name} ({media_type})]\n{given}\n[end of attachment {name}]"
+        ));
+        if given.len() < content.len() {
+            text.push_str(&format!("\n[the rest of {name} is left out]"));
+        }
+    }
+}
 
 /// The time by the system's clock: what is written down has to hold over a restart.
 fn clock() -> Duration {
@@ -234,13 +261,7 @@ impl Work {
                         mut text,
                         attachments,
                     } => {
-                        // The brain does not read them yet, and the model is told so.
-                        for attachment in attachments {
-                            text.push_str(&format!(
-                                "\n[an attachment that cannot be read here: {} ({})]",
-                                attachment.name, attachment.media_type
-                            ));
-                        }
+                        attach(&mut text, &attachments);
                         Said::Words {
                             source,
                             trusted,
@@ -404,5 +425,38 @@ impl Work {
             ),
         }
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn attachment(media_type: &str, data: &str) -> Attachment {
+        Attachment {
+            media_type: media_type.to_owned(),
+            name: "a".to_owned(),
+            data: data.to_owned().into(),
+        }
+    }
+
+    #[test]
+    fn a_text_attachment_is_read_up_to_the_room_and_another_is_only_named() {
+        let mut text = "see".to_owned();
+        attach(
+            &mut text,
+            &[
+                attachment("text/plain", "inside"),
+                attachment("image/png", "pixels"),
+            ],
+        );
+        assert!(text.contains("\ninside\n"), "{text}");
+        assert!(!text.contains("pixels"), "{text}");
+
+        let mut long = String::new();
+        let data = "x".repeat(ATTACHED + 1);
+        attach(&mut long, &[attachment("text/csv", &data)]);
+        assert!(long.ends_with("[the rest of a is left out]"));
+        assert!(long.len() < ATTACHED + 200);
     }
 }
