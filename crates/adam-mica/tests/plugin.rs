@@ -1856,3 +1856,42 @@ async fn what_an_ended_command_left_is_stopped_by_a_halt_and_left_by_a_cancel() 
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn a_supervisor_that_ended_and_was_not_collected_leaves_an_uncertain_command() -> Test {
+    let computer = Computer::new().await?;
+    let mut core = computer.core().await?;
+    core.registered(Vec::new()).await?;
+    core.start("a-1", "echo $$ >shell; sleep 60").await?;
+    core.runs("a-1").await?;
+    computer.made("shell").await?;
+    let file = computer.folder().join(".adam/commands/a-1.1/supervisor");
+    let supervisor = std::fs::read_to_string(&file)?;
+    // A process that has ended and that this test does not wait for, as a computer has it whose
+    // first process collects nothing. The file names it instead of the supervisor.
+    let mut ended = std::process::Command::new("true").spawn()?;
+    let stat = format!("/proc/{}/stat", ended.id());
+    let fields = loop {
+        let stat = std::fs::read_to_string(&stat)?;
+        let after = stat.rsplit(") ").next().unwrap_or_default().to_owned();
+        if after.starts_with('Z') {
+            break after;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    };
+    let started = fields.split(' ').nth(19).unwrap_or_default();
+    let boot = supervisor.split_whitespace().nth(2).unwrap_or_default();
+    let next = file.with_extension("new");
+    std::fs::write(&next, format!("{} {started} {boot}\n", ended.id()))?;
+    std::fs::rename(&next, &file)?;
+    std::process::Command::new("kill")
+        .args(["-9", supervisor.split(' ').next().unwrap_or_default()])
+        .status()?;
+
+    let end = tokio::time::timeout(Duration::from_secs(30), core.ended("a-1")).await??;
+
+    assert_eq!(end.1.outcome(), Outcome::Uncertain);
+    core.halt().await?;
+    ended.wait()?;
+    Ok(())
+}
