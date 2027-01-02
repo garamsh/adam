@@ -7,6 +7,7 @@
 
 use std::fmt::Write as _;
 use std::fs;
+use std::io::{BufRead as _, BufReader};
 use std::net::Shutdown;
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _};
 use std::os::unix::net::UnixStream;
@@ -15,11 +16,12 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use adam_box::{Record, Status};
 use adam_conformance_link::fake::model::FakeModel;
 use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
 use adam_contract::body::v1beta1::{
-    ConfigureRequest, EventLimits, ForgetRequest, GetStatusRequest, HaltRequest, Host, KindPackage,
-    Plugin, ReadEventsRequest, ResumeRequest, SayRequest, Spec, event::Data,
+    CancelRequest, ConfigureRequest, EventLimits, ForgetRequest, GetStatusRequest, HaltRequest,
+    Host, KindPackage, Plugin, ReadEventsRequest, ResumeRequest, SayRequest, Spec, event::Data,
     read_events_response::Message as Read,
 };
 use adam_contract::core::v1beta1::{Box as Contents, Folder, Program, Secret};
@@ -40,6 +42,7 @@ const TEXT: &[u8] = include_bytes!("../../../../contract/kinds/packages/text.v1b
 const COMMAND: &[u8] = include_bytes!("../../../../contract/kinds/packages/command.v1beta2.binpb");
 const FILES: &[u8] = include_bytes!("../../../../contract/kinds/packages/files.v1beta2.binpb");
 const TOOL_HOST: &str = "tools.test";
+const FAR_HOST: &str = "far.test";
 const TOOLS: &[u8] = include_bytes!("../../../../contract/kinds/packages/tools.v1alpha2.binpb");
 
 /// Ends what it started, by its number alone.
@@ -63,9 +66,45 @@ fn takes(path: &Path) -> u64 {
     256 + found.blocks() * 512 + if found.is_dir() { below } else { 0 }
 }
 
+/// Writes the rows and the bytes of each table of the core's database, as a copy of its files
+/// holds them.
+fn tables(body: &Path, report: &mut String) -> Result<(), Box<dyn std::error::Error>> {
+    let copy = tempfile::tempdir()?;
+    for file in ["core.db", "core.db-wal"] {
+        if body.join(file).exists() {
+            fs::copy(body.join(file), copy.path().join(file))?;
+        }
+    }
+    let database = rusqlite::Connection::open(copy.path().join("core.db"))?;
+    for pragma in ["page_count", "freelist_count"] {
+        let pages: i64 = database.query_row(&format!("PRAGMA {pragma}"), [], |row| row.get(0))?;
+        writeln!(report, "database {pragma}: {pages}")?;
+    }
+    let names = |sql: &str| -> Result<Vec<String>, rusqlite::Error> {
+        let mut select = database.prepare(sql)?;
+        select.query_map([], |row| row.get(0))?.collect()
+    };
+    for table in names("SELECT name FROM sqlite_schema WHERE type = 'table'")? {
+        let columns = names(&format!("SELECT name FROM pragma_table_info('{table}')"))?;
+        let bytes = columns
+            .iter()
+            .map(|column| format!("ifnull(length(\"{column}\"), 0)"))
+            .collect::<Vec<_>>()
+            .join(" + ");
+        let sql = format!("SELECT count(*), CAST(total({bytes}) AS INTEGER) FROM \"{table}\"");
+        let (rows, bytes): (i64, i64) =
+            database.query_row(&sql, [], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        writeln!(report, "table {table}: {rows} rows, {bytes} bytes")?;
+    }
+    Ok(())
+}
+
+/// The folder of the built programs, which a test of any package is built somewhere below.
 fn programs() -> PathBuf {
-    let core = Path::new(env!("CARGO_BIN_EXE_adam-core-linux"));
-    core.parent().unwrap().to_owned()
+    let test = std::env::current_exe().unwrap();
+    let mut above = test.ancestors();
+    let built = above.find(|folder| folder.join("adam-launcher").is_file());
+    built.expect("the launcher is built").to_owned()
 }
 
 fn program(name: &str) -> Program {
@@ -111,7 +150,7 @@ struct Forwarder {
 }
 
 impl Forwarder {
-    /// Carries port 8443 to the socket `socket` in `folder`, and 8444 to `tools` there.
+    /// Carries port 8443 to the socket `socket` in `folder`, 8444 to `tools` there, and 8445 to `far`.
     fn start(folder: &Path) -> Self {
         let program = folder.join("forward");
         let built = Command::new("go")
@@ -148,6 +187,7 @@ impl Forwarder {
                 "/forward",
                 ":8443=/reach/socket",
                 ":8444=/reach/tools",
+                ":8445=/reach/far",
             ],
         );
         Self { id, image }
@@ -228,7 +268,36 @@ fn settings(model: &str) -> Struct {
     ])
 }
 
-fn spec(work: &Path, model: &str, tools: Option<&str>) -> Spec {
+/// A box that reaches `server` with the secret `name`: the gateway speaks TLS only to a host that a
+/// secret of the box is for.
+fn with_secret(name: &str, server: &str) -> Contents {
+    Contents {
+        hosts: vec![server.to_owned()],
+        private_hosts: vec![server.to_owned()],
+        secrets: vec![Secret {
+            name: name.to_owned(),
+            hosts: vec![server.to_owned()],
+            placeholder: "the-place-of-the-key".to_owned(),
+        }],
+        ..Contents::default()
+    }
+}
+
+/// A computer that is no box of this machine: a part reaches a server, which runs the commands in the work folder.
+#[derive(Clone, Copy)]
+pub struct Far {
+    /// The program of the part.
+    pub part: &'static str,
+    /// The program of the server, below the folder of the built programs. It takes the work folder and prints its URL.
+    pub server: &'static str,
+    /// The token that the server takes.
+    pub token: &'static str,
+    /// What the part is set to beside the `url`, the `secret` and the `folder`.
+    pub settings: &'static [(&'static str, &'static str)],
+}
+
+/// The computer of the body: a box of this machine, or the one `far` of the server at an address.
+fn spec(work: &Path, model: &str, tools: Option<&str>, far: Option<(Far, &str)>) -> Spec {
     let plugin = |name: &str, binary: &str| Plugin {
         name: name.to_owned(),
         program: Some(program(binary)),
@@ -245,6 +314,24 @@ fn spec(work: &Path, model: &str, tools: Option<&str>) -> Spec {
             ..Contents::default()
         }),
         ..plugin("shell", "adam-sandbox")
+    };
+    let shell = match far {
+        None => shell,
+        Some((far, address)) => {
+            let mut settings = object([
+                ("url", text(&format!("https://{address}"))),
+                ("secret", text("far")),
+                ("folder", text(work.to_str().unwrap())),
+            ]);
+            for (name, value) in far.settings {
+                settings.fields.insert((*name).to_owned(), text(value));
+            }
+            Plugin {
+                settings: Some(settings),
+                r#box: Some(with_secret("far", address)),
+                ..plugin("shell", far.part)
+            }
+        }
     };
     let mind = Plugin {
         remembers: true,
@@ -269,17 +356,7 @@ fn spec(work: &Path, model: &str, tools: Option<&str>) -> Spec {
                 ("call_timeout_ms", number(20_000.0)),
                 ("key", key),
             ])),
-            // The gateway speaks TLS only to a host that a secret of the box is for.
-            r#box: Some(Contents {
-                hosts: vec![server.to_owned()],
-                private_hosts: vec![server.to_owned()],
-                secrets: vec![Secret {
-                    name: "notes".to_owned(),
-                    hosts: vec![server.to_owned()],
-                    placeholder: "the-place-of-the-key".to_owned(),
-                }],
-                ..Contents::default()
-            }),
+            r#box: Some(with_secret("notes", server)),
             ..plugin("notes", "adam-tools")
         });
     }
@@ -299,6 +376,27 @@ fn spec(work: &Path, model: &str, tools: Option<&str>) -> Spec {
         }),
         ..Spec::default()
     }
+}
+
+/// Waits until `done`, within a minute.
+pub async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let waiting = async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let waited = tokio::time::timeout(Duration::from_secs(60), waiting).await;
+    waited.unwrap_or_else(|_| panic!("{what} was not within a minute"));
+}
+
+/// Lets the supervisor that is held go, and waits for its end.
+pub async fn let_go(record: &Record) {
+    assert!(record.supervisor().unwrap().is_some(), "nobody is held");
+    fs::remove_file(record.path().join("stop-at")).unwrap();
+    until("the end of the supervisor", || {
+        record.supervisor().unwrap().is_none()
+    })
+    .await;
 }
 
 /// The number and the name of each program that runs below the process `of`.
@@ -329,8 +427,24 @@ fn below(of: u32) -> Vec<(i32, String)> {
     names
 }
 
+/// The server of `far` with its computer in `folder`, and the address that it serves.
+fn start_far(far: Far, folder: &Path) -> (Process, String) {
+    let mut server = Command::new(programs().join(far.server))
+        .arg(folder)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|_| panic!("{} is built", far.server));
+    let mut url = String::new();
+    BufReader::new(server.stdout.take().unwrap())
+        .read_line(&mut url)
+        .unwrap();
+    let address = url.trim().strip_prefix("http://").expect("its URL");
+    (Process(server), address.to_owned())
+}
+
 fn start_core(body: &Path) -> Process {
-    let core = Command::new(env!("CARGO_BIN_EXE_adam-core-linux"))
+    let core = Command::new(programs().join("adam-core-linux"))
         .arg(body)
         .stdin(Stdio::null())
         .spawn()
@@ -382,6 +496,14 @@ fn logs(folder: &Path) {
 
 /// A body that runs, configured with its three parts. The fields are ended in the order they are written in: the core
 /// before the launcher.
+/// What the body reaches beside its model.
+#[derive(Clone, Copy)]
+enum Reached {
+    Nothing,
+    ToolServer,
+    Far(Far),
+}
+
 pub struct Body {
     pub client: BodyServiceClient<Channel>,
     pub fake: FakeModel,
@@ -392,6 +514,8 @@ pub struct Body {
     // A folder for commands is no part of the folder that the body is in.
     work: TempDir,
     _reach: TempDir,
+    /// The part and the server of a computer that is no box of this machine.
+    far: Option<(&'static str, Process)>,
     /// How often the program that has the stop point came to it.
     deaths: u32,
 }
@@ -403,31 +527,52 @@ impl Body {
 
     /// A body whose own folder is below `parent`.
     pub async fn start_in(parent: &Path) -> Self {
-        Self::build(parent, None, false, None).await
+        Self::build(parent, None, Reached::Nothing, None).await
     }
 
     /// A body that also has the connection `notes` to the suite's own tool server.
     pub async fn start_with_tools() -> Self {
-        Self::build(&std::env::temp_dir(), None, true, None).await
+        Self::build(&std::env::temp_dir(), None, Reached::ToolServer, None).await
     }
 
     /// A body whose launcher, core or sandbox stops the first time it comes to `point`, and is then killed and
     /// started again. It takes that program built with the feature `stop-points`.
     pub async fn start_stopping_at(program: &str, point: &str) -> Self {
-        Self::build(&std::env::temp_dir(), Some((program, point)), false, None).await
+        let stop = Some((program, point));
+        Self::build(&std::env::temp_dir(), stop, Reached::Nothing, None).await
+    }
+
+    /// A body whose computer is `far`.
+    pub async fn start_on(far: Far) -> Self {
+        let mut body = Self::build(&std::env::temp_dir(), None, Reached::Far(far), None).await;
+        // A brain that is asked before the computer is there answers without it.
+        body.read_until(|data| matches!(data, Data::Unit(unit) if unit.unit == "shell/shell"))
+            .await;
+        body
     }
 
     async fn build(
         parent: &Path,
         stop_at: Option<(&str, &str)>,
-        tools: bool,
+        reached: Reached,
         keep: Option<Duration>,
     ) -> Self {
         let folder = tempfile::tempdir_in(parent).unwrap();
-        let work = tempfile::tempdir().unwrap();
+        // A part of a far computer may keep nothing in a folder that is in memory, as /tmp may be.
+        let work = match reached {
+            Reached::Far(_) => tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")),
+            Reached::Nothing | Reached::ToolServer => tempfile::tempdir(),
+        };
+        let work = work.unwrap();
         let body = folder.path().join("body");
         fs::DirBuilder::new().mode(0o700).create(&body).unwrap();
         fs::write(folder.path().join("key"), "not-a-key\n").unwrap();
+        // The token that the server of a far computer takes.
+        let token = match reached {
+            Reached::Far(far) => far.token,
+            Reached::Nothing | Reached::ToolServer => "none",
+        };
+        fs::write(folder.path().join("far-key"), format!("{token}\n")).unwrap();
 
         let reach = tempfile::tempdir().unwrap();
         // Readable by the container's user.
@@ -438,25 +583,36 @@ impl Body {
         let socket = reach.path().join("socket");
         secured(&socket, &ip, fake.address().to_owned());
         let model = format!("{ip}:8443");
-        let server = tools.then(|| {
+        let server = matches!(reached, Reached::ToolServer).then(|| {
             let server = adam_conformance_link::server::serve().unwrap();
             secured(&reach.path().join("tools"), TOOL_HOST, server.to_string());
-            // A secret is for a name and for no address.
-            let mut hosts = fs::read_to_string("/etc/hosts").unwrap();
-            writeln!(hosts, "\n{ip} {TOOL_HOST}").unwrap();
-            (format!("{TOOL_HOST}:8444"), hosts)
+            format!("{TOOL_HOST}:8444")
         });
+        let far = match reached {
+            Reached::Far(far) => {
+                let (server, address) = start_far(far, work.path());
+                secured(&reach.path().join("far"), FAR_HOST, address);
+                Some((far, server, format!("{FAR_HOST}:8445")))
+            }
+            Reached::Nothing | Reached::ToolServer => None,
+        };
+
+        let (server_of_far, far_at) = far
+            .map(|(far, server, address)| ((far.part, server), (far, address)))
+            .unzip();
 
         // The launcher finds its sluice beside itself.
         let sluice = std::env::var("ADAM_SLUICE").expect("ADAM_SLUICE is the path of a sluice");
         let bin = folder.path().join("bin");
         fs::create_dir(&bin).unwrap();
         fs::copy(programs().join("adam-launcher"), bin.join("adam-launcher")).unwrap();
-        match &server {
-            None => {
-                fs::copy(sluice, bin.join("sluice")).unwrap();
-            }
-            Some((_, hosts)) => name_for_sluice(&bin, &sluice, hosts),
+        if matches!(reached, Reached::Nothing) {
+            fs::copy(sluice, bin.join("sluice")).unwrap();
+        } else {
+            // A secret is for a name and for no address.
+            let mut hosts = fs::read_to_string("/etc/hosts").unwrap();
+            writeln!(hosts, "\n{ip} {TOOL_HOST} {FAR_HOST}").unwrap();
+            name_for_sluice(&bin, &sluice, &hosts);
         }
 
         if let Some((program, point)) = stop_at {
@@ -484,10 +640,17 @@ impl Body {
             folder,
             work,
             _reach: reach,
+            far: server_of_far,
             deaths: 0,
         };
-        let server = server.as_ref().map(|(server, _)| server.as_str());
-        let mut spec = spec(this.work.path(), &model, server);
+        let mut spec = spec(
+            this.work.path(),
+            &model,
+            server.as_deref(),
+            far_at
+                .as_ref()
+                .map(|(far, address)| (*far, address.as_str())),
+        );
         spec.events = keep.map(|keep| EventLimits {
             max_bytes: 0,
             max_age_ms: u64::try_from(keep.as_millis()).unwrap(),
@@ -664,7 +827,7 @@ impl Body {
 
     /// A body that keeps its events and its finished commands only for `keep`.
     pub async fn start_keeping(keep: Duration) -> Self {
-        Self::build(&std::env::temp_dir(), None, false, Some(keep)).await
+        Self::build(&std::env::temp_dir(), None, Reached::Nothing, Some(keep)).await
     }
 
     /// Stops the launcher and the core in order, and starts them again.
@@ -687,25 +850,55 @@ impl Body {
         self.client = client_of(&body);
     }
 
-    /// The resident memory in KiB and the open files of all processes of the body.
-    pub fn memory_and_files(&self) -> (u64, u64) {
+    /// Every process of the body: its name, its resident memory in KiB and its open files.
+    fn processes(&self) -> Vec<(String, u64, u64)> {
         let mut all = vec![self.core.0.id(), self.launcher.0.id()];
         for of in [self.launcher.0.id(), self.core.0.id()] {
             all.extend(below(of).into_iter().map(|(id, _)| id.cast_unsigned()));
         }
         all.sort_unstable();
         all.dedup();
-        let (mut memory, mut files) = (0, 0);
-        for id in all {
+        let one = |id: u32| {
             let folder = Path::new("/proc").join(id.to_string());
+            let name = fs::read_to_string(folder.join("comm")).unwrap_or_default();
             let status = fs::read_to_string(folder.join("status")).unwrap_or_default();
             let resident = status.lines().find_map(|line| line.strip_prefix("VmRSS:"));
-            memory += resident
+            let memory = resident
                 .and_then(|rest| rest.split_whitespace().next()?.parse::<u64>().ok())
                 .unwrap_or(0);
-            files += fs::read_dir(folder.join("fd")).map_or(0, |all| all.count() as u64);
+            let files = fs::read_dir(folder.join("fd")).map_or(0, |all| all.count() as u64);
+            (name.trim().to_owned(), memory, files)
+        };
+        all.into_iter().map(one).collect()
+    }
+
+    /// The resident memory in KiB and the open files of all processes of the body.
+    pub fn memory_and_files(&self) -> (u64, u64) {
+        let all = self.processes().into_iter();
+        all.fold((0, 0), |sum, one| (sum.0 + one.1, sum.1 + one.2))
+    }
+
+    /// What the body takes now, part by part, for who looks for what grows.
+    pub fn report(&self) -> String {
+        let mut report = String::new();
+        let mut processes = self.processes();
+        processes.sort();
+        for (name, memory, files) in processes {
+            let _ = writeln!(report, "process {name}: {memory} KiB, {files} files");
         }
-        (memory, files)
+        let body = self.folder.path().join("body");
+        for place in [body.clone(), body.join("launcher")] {
+            for entry in fs::read_dir(place).into_iter().flatten().flatten() {
+                let path = entry.path();
+                let name = path.strip_prefix(&body).unwrap().display();
+                let length = entry.metadata().map_or(0, |found| found.len());
+                let _ = writeln!(report, "disk {name}: {} taken, {length} long", takes(&path));
+            }
+        }
+        if let Err(error) = tables(&body, &mut report) {
+            let _ = writeln!(report, "the database cannot be read now: {error}");
+        }
+        report
     }
 
     /// The blocks and the inodes, in bytes, that `place` of the body's folder takes.
@@ -774,13 +967,22 @@ impl Body {
     }
 
     /// The events from the first one on, up to the one that `is_last` says.
-    pub async fn read_until(&mut self, mut is_last: impl FnMut(&Data) -> bool) -> Vec<Data> {
+    pub async fn read_until(&mut self, is_last: impl FnMut(&Data) -> bool) -> Vec<Data> {
+        self.read_on(&mut 0, is_last).await
+    }
+
+    /// The events past `after`, up to the one that `is_last` says. `after` is then at that one, so
+    /// that who reads many times reads each once.
+    pub async fn read_on(
+        &mut self,
+        after: &mut u64,
+        mut is_last: impl FnMut(&Data) -> bool,
+    ) -> Vec<Data> {
         let mut seen = Vec::new();
-        let mut after = 0;
         let reading = async {
             loop {
                 let request = ReadEventsRequest {
-                    after,
+                    after: *after,
                     types: Vec::new(),
                 };
                 let opened = self.ask(|mut client| {
@@ -803,13 +1005,13 @@ impl Body {
                     let event = match next.message {
                         Some(Read::Event(event)) => event,
                         Some(Read::Expired(expired)) => {
-                            after = expired.after;
+                            *after = expired.after;
                             continue;
                         }
                         None => panic!("{next:?}"),
                     };
                     println!("event: {:?}", event.data);
-                    after = event.id;
+                    *after = event.id;
                     let data = event.data.unwrap();
                     let last = is_last(&data);
                     seen.push(data);
@@ -899,6 +1101,74 @@ impl Body {
         parts.next().map(|(id, _)| id)
     }
 
+    /// Says `said` to a body that `start_stopping_at("launcher", "box-name.after")` gave, and holds
+    /// the supervisor of its command before the start mark. Gives the record of that box.
+    pub async fn hold_before_start(&mut self, said: &str) -> Record {
+        self.say("first", said).await;
+        // Not by `revive`, which would kill the launcher.
+        until("the launcher at its point", || is_stopped(&self.launcher)).await;
+        let body = self.folder.path().join("body");
+        // The parts have boxes too, each with a supervisor. The command's has none yet.
+        let boxes = fs::read_dir(body.join("launcher/boxes")).unwrap();
+        let mut waiting = boxes
+            .flatten()
+            .map(|of| of.path().join("1"))
+            .filter(|folder| folder.is_dir())
+            .filter(|folder| {
+                let record = Record::at(folder.clone());
+                record.supervisor().unwrap().is_none()
+                    && record.state().unwrap().status == Status::Waiting
+            });
+        let folder = waiting.next().expect("the box of the command");
+        assert!(waiting.next().is_none(), "two boxes wait for a supervisor");
+        fs::write(folder.join("stop-at"), "supervisor-start-mark.before 1\n").unwrap();
+        fs::remove_file(body.join("stop/launcher/stop-at")).unwrap();
+        let launcher = rustix::process::Pid::from_child(&self.launcher.0);
+        rustix::process::kill_process(launcher, rustix::process::Signal::CONT).unwrap();
+        until("the supervisor at its point", || {
+            folder.join("stopped-at").exists()
+        })
+        .await;
+        Record::at(folder)
+    }
+
+    /// Waits until no brain has a task and no action is open.
+    pub async fn idle(&mut self) {
+        let mut last = None;
+        let waiting = async {
+            loop {
+                let answer = self.ask(|mut client| async move {
+                    client.get_status(GetStatusRequest::default()).await
+                });
+                let status = answer.await.unwrap().into_inner().status.unwrap();
+                if status.idle {
+                    return;
+                }
+                last = Some(status);
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        let waited = tokio::time::timeout(Duration::from_secs(60), waiting).await;
+        assert!(
+            waited.is_ok(),
+            "the body is not idle within a minute: {last:?}"
+        );
+    }
+
+    pub async fn cancel(&mut self, key: &str) {
+        let cancel = CancelRequest {
+            key: key.to_owned(),
+            brain: String::new(),
+        };
+        let answer = self
+            .ask(|mut client| {
+                let cancel = cancel.clone();
+                async move { client.cancel(cancel).await }
+            })
+            .await;
+        answer.unwrap();
+    }
+
     /// Halts the body and gives the number of the halt.
     pub async fn halt(&mut self) -> u64 {
         let halt = HaltRequest {
@@ -933,7 +1203,8 @@ impl Body {
                 .collect::<Vec<_>>()
         };
         // A launcher that came anew takes a moment to start them.
-        let parts = ["adam-host", "adam-sandbox", "adam-brain-llm"];
+        let computer = self.far.as_ref().map_or("adam-sandbox", |(part, _)| part);
+        let parts = ["adam-host", computer, "adam-brain-llm"];
         let all = async {
             while !parts
                 .iter()
@@ -998,13 +1269,15 @@ exec unshare --user --map-root-user --mount sh -c \
 async fn start_launcher(folder: &Path) -> Process {
     let keep = fs::read_to_string(folder.join("keep-for")).ok();
     let keep = keep.map_or_else(String::new, |seconds| format!("--keep-for {seconds} "));
-    let launch =
-        format!("exec \"$0\" --dir \"$1\" {keep}--key model=3 --key notes=4 3<\"$2\" 4<\"$2\"");
+    let launch = format!(
+        "exec \"$0\" --dir \"$1\" {keep}--key model=3 --key notes=4 --key far=5 3<\"$2\" 4<\"$2\" 5<\"$3\""
+    );
     let launcher = Command::new("sh")
         .args(["-c", &launch])
         .arg(folder.join("bin/adam-launcher"))
         .arg(folder.join("body"))
         .arg(folder.join("key"))
+        .arg(folder.join("far-key"))
         .stdin(Stdio::null())
         .spawn()
         .unwrap();
