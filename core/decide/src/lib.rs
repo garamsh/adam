@@ -308,10 +308,13 @@ impl Core {
         self.tick_actions();
         if !self.again.is_empty() && now.us >= self.again_at_us {
             for (ticket, record) in core::mem::take(&mut self.again) {
-                // The action can be over by now, and another sending of it on the disk.
-                if let Record::Stopped(id) = &record
-                    && !self.open.get(id).is_some_and(|open| open.stop)
-                {
+                // By now the action can be over and another sending of it on the disk, and the unit can be back.
+                let is_old = match &record {
+                    Record::Stopped(id) => !self.open.get(id).is_some_and(|open| open.stop),
+                    Record::Forgotten(unit) => self.units.contains_key(unit),
+                    _ => false,
+                };
+                if is_old {
                     self.tickets.remove(&ticket);
                     continue;
                 }

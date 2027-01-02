@@ -27,6 +27,9 @@ const MOST_TEXT: usize = 200;
 const MOST_RUNNING: usize = 1 << 10;
 /// Most bytes of a report beside its text and its detail.
 const AROUND_A_DETAIL: usize = 96;
+/// What the text of an end says when its detail does not fit its reader. An empty detail alone would say that
+/// everything in it is zero.
+const LEFT_OUT: &str = " (the detail does not fit)";
 /// Longest wait for the answer to a question.
 const ANSWER_US: u64 = 30_000_000;
 
@@ -338,12 +341,12 @@ impl Core {
             }
             report::What::Ended(ended) => {
                 let around = AROUND_A_DETAIL + ended.text.len();
+                let most = max_word.saturating_sub(AROUND_A_DETAIL).min(MOST_TEXT);
                 if ended.detail.len() > max_word.saturating_sub(around) {
                     ended.detail.clear();
-                }
-                if ended.detail.is_empty() {
-                    ended.text =
-                        links::shorten(&ended.text, max_word.saturating_sub(AROUND_A_DETAIL));
+                    ended.text = links::shorten(&ended.text, most - LEFT_OUT.len()) + LEFT_OUT;
+                } else if ended.detail.is_empty() {
+                    ended.text = links::shorten(&ended.text, most);
                 }
             }
             report::What::NotStarted(not) => {
@@ -516,8 +519,13 @@ impl Core {
         }
         let id = ActionId::from(key);
         let Some(open) = self.open.get_mut(&id) else {
-            // It was forgotten here before the device side heard that it may forget it too.
-            self.say_settled(link, id);
+            if matches!(report.what, Some(report::What::Running(_))) {
+                // Nobody leads it, and its end is settled when it comes.
+                self.say_stop(link, id, report.retry);
+            } else {
+                // It was forgotten here before the device side heard that it may forget it too.
+                self.say_settled(link, id);
+            }
             return Ok(());
         };
         let unit = open.unit.clone();
@@ -612,10 +620,13 @@ impl Core {
         let unknown = self
             .open
             .iter()
-            .filter(|(_, open)| matches!(open.stage, Stage::Unknown) && !open.stop);
-        let mut unknown: Vec<_> = unknown.map(|(id, open)| (open.place, *id)).collect();
+            .filter(|(_, open)| matches!(open.stage, Stage::Unknown));
+        // One that has to stop is forgotten last, and then the oldest first.
+        let mut unknown: Vec<_> = unknown
+            .map(|(id, open)| (open.stop, open.place, *id))
+            .collect();
         unknown.sort_unstable();
-        for (_, id) in unknown.iter().rev().skip(MOST_UNKNOWN) {
+        for (_, _, id) in unknown.iter().rev().skip(MOST_UNKNOWN) {
             self.over(*id, ended(Outcome::Unspecified, Why::NoAnswer, text));
         }
     }
