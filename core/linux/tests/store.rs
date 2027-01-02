@@ -259,6 +259,7 @@ fn what_is_kept_of_a_part_is_read_as_it_was_written() {
             origin: 7,
             last_input,
             last_record,
+            last_action: 0,
             keys: keys
                 .iter()
                 .map(|(key, at)| ((*key).to_owned(), *at))
@@ -301,12 +302,36 @@ fn what_is_kept_of_a_part_is_read_as_it_was_written() {
     ] {
         store.write(&record).unwrap();
     }
+    // The action is over and its row is gone, and its number stays used.
+    let id = ActionId {
+        origin: 7,
+        number: 9,
+    };
+    store
+        .write(&Record::Opened(Opened {
+            id,
+            unit: "arm".to_owned(),
+            device: "left".to_owned(),
+            retry: 0,
+            ends_with_device: false,
+            under: None,
+            takes_pieces: false,
+        }))
+        .unwrap();
+    store.write(&Record::Settled(id)).unwrap();
     drop(store);
     let (_, read) = Store::open(folder.path(), room()).unwrap();
     assert_eq!(
         read,
         [
-            memory(&[("a", 1), ("c", 3)], 3, 3),
+            Record::Memory(Memory {
+                part: part.clone(),
+                origin: 7,
+                last_input: 3,
+                last_record: 3,
+                last_action: 9,
+                keys: vec![("a".to_owned(), 1), ("c".to_owned(), 3)],
+            }),
             state(2, true, &[]),
             state(3, false, &[]),
             input(2, "", InputWhat::Cancel),

@@ -16,16 +16,14 @@ use crate::store::{Found, Keep};
 /// Most words of one way that wait for the core. Who has more waits until the core has taken one.
 const MOST_WAITING_IN: usize = 64;
 /// Most words that wait for a part and may not be dropped. A part that lets more gather does not read.
-const MOST_WAITING_OUT: usize = 1 << 16;
+const MOST_WAITING_OUT: usize = 4096;
 /// Most words that wait for a part and may be dropped, of each sort.
 const MOST_DROPPABLE: usize = 256;
 /// Most bytes of the words of one way that wait for the core, of each lane. One word alone is taken whatever
 /// its size.
 const MOST_BYTES_IN: usize = 1 << 20;
 /// Most bytes of the words that wait for a part and may not be dropped, and of each sort that may.
-// The deciding part gives a part that comes back all it keeps of it at once: up to 16 MiB of a snapshot, as much
-// of the records after it, and as much of what it has to take in.
-const MOST_BYTES_OUT: usize = 64 << 20;
+const MOST_BYTES_OUT: usize = 16 << 20;
 const MOST_BYTES_DROPPABLE: usize = 1 << 20;
 /// After this many urgent words one of the others is taken.
 const URGENT_IN_A_ROW: u32 = 4;

@@ -67,7 +67,9 @@ CREATE TABLE memory (
     part TEXT PRIMARY KEY,
     origin INTEGER NOT NULL,
     last_input INTEGER NOT NULL,
-    last_record INTEGER NOT NULL
+    last_record INTEGER NOT NULL,
+    -- The highest number of an action that it has sent: none is started again under it or a lower one.
+    last_action INTEGER NOT NULL
 );
 -- The keys of the last inputs of a part.
 CREATE TABLE key (part TEXT NOT NULL, number INTEGER NOT NULL, key TEXT NOT NULL, PRIMARY KEY (part, number));
@@ -364,6 +366,7 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
             tx.execute("DELETE FROM unit WHERE name = ?1", [unit])?;
         }
         Record::Opened(opened) => {
+            memory::acted(tx, opened.id)?;
             tx.execute(
                 "INSERT OR REPLACE INTO action VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8, ?9)",
                 (

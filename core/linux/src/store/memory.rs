@@ -1,6 +1,6 @@
 //! What is kept of the parts that remember: their memory, what they have not taken in, and their state.
 
-use adam_core_decide::{Input, InputWhat, Memory, Record, State};
+use adam_core_decide::{ActionId, Input, InputWhat, Memory, Record, State};
 use rusqlite::{OptionalExtension as _, Transaction};
 
 use super::StoreError;
@@ -15,18 +15,28 @@ const HALTED: i64 = 2;
 pub(super) fn memory(tx: &Transaction<'_>, kept: &Memory) -> Result<(), StoreError> {
     // Numbers do not go back: a record that is given again can be older than what is written.
     tx.execute(
-        "INSERT INTO memory VALUES (?1, ?2, ?3, ?4) ON CONFLICT (part) DO UPDATE SET origin = ?2,
-        last_input = max(last_input, ?3), last_record = max(last_record, ?4)",
+        "INSERT INTO memory VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (part) DO UPDATE SET origin = ?2,
+        last_input = max(last_input, ?3), last_record = max(last_record, ?4), last_action = max(last_action, ?5)",
         (
             &kept.part,
             kept.origin.cast_signed(),
             kept.last_input.cast_signed(),
             kept.last_record.cast_signed(),
+            kept.last_action.cast_signed(),
         ),
     )?;
     for (key, number) in &kept.keys {
         add_key(tx, &kept.part, *number, key)?;
     }
+    Ok(())
+}
+
+/// Keeps that a part has used the number, since the action itself is forgotten when it is over.
+pub(super) fn acted(tx: &Transaction<'_>, id: ActionId) -> Result<(), StoreError> {
+    tx.execute(
+        "UPDATE memory SET last_action = max(last_action, ?2) WHERE origin = ?1",
+        (id.origin.cast_signed(), id.number.cast_signed()),
+    )?;
     Ok(())
 }
 
@@ -110,8 +120,9 @@ pub(super) fn state(tx: &Transaction<'_>, state: &State) -> Result<(), StoreErro
 /// Adds what makes the memories again: of each part the memory, then the snapshot and the records after it, then
 /// the inputs.
 pub(super) fn read(tx: &Transaction<'_>, records: &mut Vec<Record>) -> Result<(), StoreError> {
-    let mut parts =
-        tx.prepare("SELECT part, origin, last_input, last_record FROM memory ORDER BY part")?;
+    let mut parts = tx.prepare(
+        "SELECT part, origin, last_input, last_record, last_action FROM memory ORDER BY part",
+    )?;
     let mut keys = tx.prepare("SELECT key, number FROM key WHERE part = ?1 ORDER BY number")?;
     let mut states =
         tx.prepare("SELECT number, snapshot, data FROM state WHERE part = ?1 ORDER BY number")?;
@@ -131,6 +142,7 @@ pub(super) fn read(tx: &Transaction<'_>, records: &mut Vec<Record>) -> Result<()
             origin: row.get::<_, i64>(1)?.cast_unsigned(),
             last_input: row.get::<_, i64>(2)?.cast_unsigned(),
             last_record: row.get::<_, i64>(3)?.cast_unsigned(),
+            last_action: row.get::<_, i64>(4)?.cast_unsigned(),
             keys,
         }));
         let mut of_part = states.query([&part])?;
