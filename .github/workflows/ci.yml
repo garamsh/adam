@@ -135,6 +135,12 @@ jobs:
       - uses: ./.github/actions/boxes
       - name: Test the crates
         run: make ${{ matrix.targets }} RUST_TESTS="${{ matrix.tests }}"
+      # The fake model of the conversation answers over TLS, as a model does.
+      - if: ${{ matrix.shard == 'rest' }}
+        uses: ./.github/actions/authority
+      - name: Hold a conversation with the real programs
+        if: ${{ matrix.shard == 'rest' }}
+        run: make test-first
 
   # The code of the comparison, with no model. The tests of its gate use the runner's docker.
   test-bench:

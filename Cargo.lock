@@ -37,7 +37,7 @@ dependencies = [
 name = "adam-brain-llm"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-contract 0.0.0",
  "adam-kinds",
  "adam-link",
  "adam-sdk",
@@ -175,6 +175,7 @@ dependencies = [
 name = "adam-core-linux"
 version = "0.0.0"
 dependencies = [
+ "adam-conformance",
  "adam-contract 0.0.0",
  "adam-contract 0.0.0 (git+https://github.com/garamsh/adam?rev=8dfde242eef863de3fb7e4ad0be010f40b368a50)",
  "adam-core-decide",
@@ -185,11 +186,14 @@ dependencies = [
  "prost-reflect",
  "prost-types",
  "protox",
+ "rcgen",
  "rusqlite",
  "rustix",
+ "sha2",
  "tempfile",
  "thiserror",
  "tokio",
+ "tokio-rustls",
  "tokio-stream",
  "tonic",
  "tonic-prost",
