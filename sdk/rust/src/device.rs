@@ -11,6 +11,8 @@ use bytes::Bytes;
 
 use crate::moment::Moment;
 use crate::pool::Lent;
+use crate::session::SessionError;
+use crate::spoken::{self, Spoken};
 
 /// Why a kind cannot be used.
 #[derive(Debug, thiserror::Error)]
@@ -25,7 +27,14 @@ pub enum KindError {
 
 /// One version of a kind that a part speaks.
 #[derive(Clone, Debug)]
-pub struct Kind(pub(crate) Arc<Package>);
+pub struct Kind(pub(crate) Form);
+
+/// Which contract the package of a kind was written for.
+#[derive(Clone, Debug)]
+pub(crate) enum Form {
+    Present(Arc<Package>),
+    Link(Arc<Spoken>),
+}
 
 impl Kind {
     /// A common kind, by its name.
@@ -37,21 +46,38 @@ impl Kind {
         let mut all = Package::common()?.into_iter();
         let found = all.find(|package| package.version.name == name);
         let found = found.ok_or_else(|| KindError::NotCommon(name.to_owned()))?;
-        Ok(Self(Arc::new(found)))
+        Ok(Self(Form::Present(Arc::new(found))))
     }
 
-    /// A kind of one's own, from the bytes of its package.
+    /// A kind from its package, the serialized `FileDescriptorSet` of its files, with the options
+    /// of `adam.kind.v1beta2` or of the contract of today. One of the first can be given over the
+    /// Link contract alone, and one of the second, unless it is common, over today's alone.
     ///
     /// # Errors
     ///
-    /// When they are no package.
+    /// When the bytes are no package.
     pub fn parse(bytes: &[u8]) -> Result<Self, KindError> {
-        Ok(Self(Arc::new(Package::parse(bytes)?)))
+        if let Some(spoken) = spoken::read(bytes) {
+            return Ok(Self(Form::Link(Arc::new(spoken))));
+        }
+        Ok(Self(Form::Present(Arc::new(Package::parse(bytes)?))))
     }
 
     /// Its name.
     pub fn name(&self) -> &str {
-        &self.0.version.name
+        match &self.0 {
+            Form::Present(package) => &package.version.name,
+            Form::Link(spoken) => &spoken.name,
+        }
+    }
+
+    pub(crate) fn present(&self) -> Result<&Package, SessionError> {
+        match &self.0 {
+            Form::Present(package) => Ok(package),
+            Form::Link(_) => Err(SessionError::Misuse(
+                "a kind that the contract of today cannot say",
+            )),
+        }
     }
 }
 

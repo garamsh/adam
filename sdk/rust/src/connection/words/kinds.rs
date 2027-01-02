@@ -1,20 +1,11 @@
-//! The common kinds in their forms of the Link contract, which name actions and streams by number.
-//! A part names them as the SDK's modules of the kinds do, by the names of today's forms.
+//! The kinds as the Link contract has them, which names actions and streams by number. A part names
+//! a common kind as the SDK's modules of the kinds do, by the names of today's forms.
 
 use adam_kinds::Common;
 use adam_link::Message;
 
-/// One common kind.
-#[derive(Debug)]
-pub(super) struct Family {
-    /// The name in the Link contract.
-    pub name: &'static str,
-    /// The name as the SDK's types say it.
-    present: &'static str,
-    common: Common,
-    actions: &'static [(&'static str, Whole)],
-    streams: &'static [&'static str],
-}
+use crate::device::{Form, Kind};
+use crate::spoken::Spoken;
 
 /// Whether bytes are a message with no field that is not known.
 type Whole = fn(&[u8]) -> bool;
@@ -23,82 +14,158 @@ fn whole<M: Message + Default>(bytes: &[u8]) -> bool {
     M::decode(bytes).is_ok_and(|message| message.encoded_len() == bytes.len())
 }
 
-macro_rules! family {
+#[derive(Debug)]
+struct Act {
+    number: u32,
+    name: String,
+    /// `None` of a kind that the SDK has no types of: the core and the part look.
+    whole: Option<Whole>,
+}
+
+/// One kind that a part gives.
+#[derive(Debug)]
+pub(super) struct Family {
+    /// The name in the Link contract.
+    pub name: String,
+    /// The name as the SDK's types say it.
+    present: Option<&'static str>,
+    minor: u32,
+    digest: u64,
+    actions: Vec<Act>,
+    streams: Vec<(u32, String)>,
+}
+
+/// A common kind, with its actions and streams in the order of the numbers of its package.
+struct Row {
+    common: Common,
+    present: &'static str,
+    actions: &'static [(&'static str, Whole)],
+    streams: &'static [&'static str],
+}
+
+macro_rules! row {
     ($kind:ident, $present:literal, [$($action:literal: $message:ident),*], $streams:expr) => {
-        Family {
-            name: adam_kinds::$kind::KIND.name,
-            present: $present,
+        Row {
             common: adam_kinds::$kind::KIND,
+            present: $present,
             actions: &[$(($action, whole::<adam_kinds::$kind::$message> as Whole)),*],
             streams: &$streams,
         }
     };
 }
 
-/// In the order of the numbers of the kind's package: the first action and stream are number 1.
-static ALL: &[Family] = &[
-    family!(command, "adam.garam.sh/command/v1beta1", ["start": Start, "signal": Signal], []),
-    family!(files, "adam.garam.sh/files/v1beta1",
+static COMMON: &[Row] = &[
+    row!(command, "adam.garam.sh/command/v1beta1", ["start": Start, "signal": Signal], []),
+    row!(files, "adam.garam.sh/files/v1beta1",
         ["read": Read, "write": Write, "remove": Remove, "list": List, "search": Search], []),
-    family!(keyboard, "adam.garam.sh/keyboard/v1alpha1",
+    row!(keyboard, "adam.garam.sh/keyboard/v1alpha1",
         ["press": Press, "release": Release, "type": Type], ["state"]),
-    family!(
+    row!(
         microphone,
         "adam.garam.sh/microphone/v1alpha1",
         [],
         ["sound"]
     ),
-    family!(monitor, "adam.garam.sh/monitor/v1alpha1", [], ["picture"]),
-    family!(pointer, "adam.garam.sh/pointer/v1alpha1",
+    row!(monitor, "adam.garam.sh/monitor/v1alpha1", [], ["picture"]),
+    row!(pointer, "adam.garam.sh/pointer/v1alpha1",
         ["move": Move, "press": Press, "release": Release, "click": Click, "scroll": Scroll],
         ["state"]),
-    family!(speaker, "adam.garam.sh/speaker/v1alpha1", ["play": Play], []),
-    family!(text, "adam.garam.sh/text/v1beta1", ["say": Say], []),
-    family!(tools, "adam.garam.sh/tools/v1alpha1", ["call": Call], ["tools"]),
+    row!(speaker, "adam.garam.sh/speaker/v1alpha1", ["play": Play], []),
+    row!(text, "adam.garam.sh/text/v1beta1", ["say": Say], []),
+    row!(tools, "adam.garam.sh/tools/v1alpha1", ["call": Call], ["tools"]),
 ];
 
-/// The kind of that name.
-pub(super) fn family(name: &str) -> Option<&'static Family> {
-    ALL.iter().find(|family| family.is(name))
+fn numbers() -> impl Iterator<Item = u32> {
+    1..
 }
 
-/// The number of a name in a list that begins with 1.
-fn numbered<'a>(mut names: impl Iterator<Item = &'a str>, name: &str) -> Option<u32> {
-    let at = names.position(|other| other == name)?;
-    u32::try_from(at + 1).ok()
+impl Row {
+    fn family(&self) -> Family {
+        let actions = numbers().zip(self.actions);
+        Family {
+            name: self.common.name.to_owned(),
+            present: Some(self.present),
+            minor: self.common.minor,
+            digest: self.common.digest,
+            actions: actions
+                .map(|(number, (name, whole))| Act {
+                    number,
+                    name: (*name).to_owned(),
+                    whole: Some(*whole),
+                })
+                .collect(),
+            streams: numbers()
+                .zip(self.streams.iter().map(|name| (*name).to_owned()))
+                .collect(),
+        }
+    }
+}
+
+impl From<&Spoken> for Family {
+    fn from(spoken: &Spoken) -> Self {
+        let actions = spoken.actions.iter();
+        Self {
+            name: spoken.name.clone(),
+            present: None,
+            minor: spoken.minor,
+            digest: spoken.digest,
+            actions: actions
+                .map(|(number, name)| Act {
+                    number: *number,
+                    name: name.clone(),
+                    whole: None,
+                })
+                .collect(),
+            streams: spoken.streams.clone(),
+        }
+    }
+}
+
+/// What the Link contract says of a kind that a part named. `None` for one of today's form that is
+/// not common.
+pub(super) fn family(kind: &Kind) -> Option<Family> {
+    match &kind.0 {
+        Form::Link(spoken) => Some(Family::from(spoken.as_ref())),
+        Form::Present(_) => {
+            let mut rows = COMMON.iter();
+            rows.find(|row| row.present == kind.name()).map(Row::family)
+        }
+    }
 }
 
 impl Family {
     pub(super) fn is(&self, name: &str) -> bool {
-        name == self.present || name == self.name
+        self.present == Some(name) || name == self.name
     }
 
     pub(super) fn version(&self) -> adam_link::Kind {
         adam_link::Kind {
-            name: self.name.to_owned(),
-            minor: self.common.minor,
-            digest: self.common.digest,
+            name: self.name.clone(),
+            minor: self.minor,
+            digest: self.digest,
         }
     }
 
     pub(super) fn action(&self, name: &str) -> Option<u32> {
-        numbered(self.actions.iter().map(|(action, _)| *action), name)
+        let mut actions = self.actions.iter();
+        actions.find_map(|action| (action.name == name).then_some(action.number))
     }
 
-    fn at(&self, number: u32) -> Option<&(&'static str, Whole)> {
-        self.actions
-            .get(usize::try_from(number).ok()?.checked_sub(1)?)
+    fn at(&self, number: u32) -> Option<&Act> {
+        self.actions.iter().find(|action| action.number == number)
     }
 
-    pub(super) fn action_name(&self, number: u32) -> Option<&'static str> {
-        self.at(number).map(|(name, _)| *name)
+    pub(super) fn action_name(&self, number: u32) -> Option<&str> {
+        self.at(number).map(|action| action.name.as_str())
     }
 
     pub(super) fn whole(&self, number: u32, arguments: &[u8]) -> bool {
-        self.at(number).is_some_and(|(_, whole)| whole(arguments))
+        self.at(number)
+            .is_some_and(|action| action.whole.is_none_or(|whole| whole(arguments)))
     }
 
     pub(super) fn stream(&self, name: &str) -> Option<u32> {
-        numbered(self.streams.iter().copied(), name)
+        let mut streams = self.streams.iter();
+        streams.find_map(|(number, stream)| (stream == name).then_some(*number))
     }
 }

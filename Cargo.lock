@@ -175,6 +175,7 @@ dependencies = [
  "prost",
  "prost-types",
  "rustix",
+ "sha2",
  "thiserror",
  "tokio",
 ]

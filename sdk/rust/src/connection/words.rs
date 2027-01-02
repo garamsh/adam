@@ -37,6 +37,8 @@ const HELLO_EVERY: Duration = Duration::from_secs(1);
 const WELCOME_WITHIN: Duration = Duration::from_secs(30);
 /// Most keys that one `Stopped` names.
 const MOST_UNSURE: usize = 8;
+/// The room of a device that says none: actions that the core has not settled.
+const OPEN_WHERE_NOT_SAID: u32 = 64;
 
 /// An action's name as the contract has it.
 type Id = (u64, u64);
@@ -129,7 +131,7 @@ impl Reader {
 #[derive(Debug)]
 struct Device {
     unit: u32,
-    kind: &'static kinds::Family,
+    kind: Arc<kinds::Family>,
     generation: u32,
     epoch: u32,
     max_open: u32,
@@ -143,6 +145,8 @@ struct Offered {
     mark: u64,
     /// Batches that wait for their `Registered`. `false`: one that only changes a state.
     waiting: VecDeque<bool>,
+    /// The unit as it is offered now, to offer it again in a new session.
+    offer: wire::Register,
 }
 
 /// An action that the core has not settled.
@@ -150,7 +154,7 @@ struct Offered {
 struct Held {
     retry: u32,
     device: u32,
-    action: &'static str,
+    action: String,
     stopping: bool,
     /// Its end, or that it never started, as it was said.
     over: Option<wire::report::What>,
@@ -166,6 +170,8 @@ struct Book {
     /// The core's clock when it was last told, and when that was.
     clock: (u64, Instant),
     max_word: usize,
+    /// No session: what was to be said of one is left unsaid, and the core asks.
+    away: bool,
 }
 
 impl Book {
@@ -175,9 +181,9 @@ impl Book {
     }
 
     fn open_of(&self, device: u32) -> usize {
-        let open = self.actions.values();
-        open.filter(|held| held.device == device && held.over.is_none())
-            .count()
+        // An action takes its room until the core settles it, over or not.
+        let held = self.actions.values();
+        held.filter(|held| held.device == device).count()
     }
 }
 
@@ -186,7 +192,7 @@ enum Decided {
     Nothing,
     /// A report of that sending.
     Say(u32, wire::report::What),
-    Start(&'static str),
+    Start(String),
 }
 
 fn decide(book: &mut Book, id: Id, act: &wire::Act) -> Decided {
@@ -200,7 +206,8 @@ fn decide(book: &mut Book, id: Id, act: &wire::Act) -> Decided {
     let early = book.early.remove(&id) == Some(act.retry);
     let device = book.devices.get(&act.device);
     let action = device.and_then(|device| device.kind.action_name(act.r#type));
-    let refused = match (device, action) {
+    let action = action.map(str::to_owned);
+    let refused = match (device, &action) {
         _ if early => Some(wire::Why::StoppedBefore),
         (None, _) => Some(wire::Why::NoDevice),
         (_, None) => Some(wire::Why::NoType),
@@ -229,7 +236,7 @@ fn decide(book: &mut Book, id: Id, act: &wire::Act) -> Decided {
     let held = Held {
         retry: act.retry,
         device: act.device,
-        action,
+        action: action.clone(),
         stopping: false,
         over: over.clone(),
     };
@@ -251,7 +258,11 @@ impl Reporter {
     }
 
     async fn say(&self, word: W) -> Result<(), SessionError> {
-        self.sure.lock().await.send(word).await
+        let mut writer = self.sure.lock().await;
+        if self.book().away {
+            return Ok(());
+        }
+        writer.send(word).await
     }
 
     async fn say_urgent(&self, word: W) -> Result<(), SessionError> {
@@ -307,7 +318,7 @@ impl Reporter {
             let book = self.book();
             let held = book.actions.get(&id);
             let device = held.and_then(|held| book.devices.get(&held.device));
-            device.map(|device| device.kind.name)
+            device.map(|device| device.kind.name.clone())
         };
         // What a command prints is a message in the contract of today, and the bytes themselves here.
         let data = match (kind, stream) {
@@ -428,6 +439,23 @@ impl Reporter {
                     ..wire::Device::default()
                 });
             }
+            for (number, changed) in &of_unit {
+                let Some(unit) = book.units.get_mut(number) else {
+                    continue;
+                };
+                let offered = &mut unit.offer.devices;
+                for change in changed {
+                    if state == wire::DeviceState::Gone {
+                        offered.retain(|device| device.number != change.number);
+                    } else if let Some(device) = offered
+                        .iter_mut()
+                        .find(|device| device.number == change.number)
+                    {
+                        device.state = change.state;
+                        device.generation = change.generation;
+                    }
+                }
+            }
             if state == wire::DeviceState::Gone {
                 for number in devices {
                     book.devices.remove(number);
@@ -513,11 +541,14 @@ impl Reporter {
 
 #[derive(Debug)]
 pub(super) struct Connection {
-    gives: Vec<&'static kinds::Family>,
+    gives: Vec<Arc<kinds::Family>>,
     reporter: Reporter,
     sure: Reader,
     urgent: Reader,
     waiting: VecDeque<Event>,
+    /// What begins a session.
+    hello: wire::Hello,
+    greeted: Instant,
     /// What hearing a word made this side owe the core.
     owed: VecDeque<W>,
     heard: Instant,
@@ -554,7 +585,7 @@ impl Connection {
         program: Program,
         gives: &[Kind],
     ) -> Result<Self, SessionError> {
-        let gives = gives.iter().map(|kind| kinds::family(kind.name()));
+        let gives = gives.iter().map(|kind| kinds::family(kind).map(Arc::new));
         let gives = gives.collect::<Option<_>>().ok_or(SessionError::Misuse(
             "a kind that has no form in the Link contract",
         ))?;
@@ -594,6 +625,7 @@ impl Connection {
             early: HashMap::new(),
             clock: (core.now_us, now),
             max_word: core.max_word as usize,
+            away: false,
         };
         let alive_every = Duration::from_millis(u64::from(core.lost_after_ms.max(50)) / 4);
         Ok(Self {
@@ -606,6 +638,8 @@ impl Connection {
             sure,
             urgent,
             waiting: VecDeque::new(),
+            hello,
+            greeted: now,
             owed: VecDeque::new(),
             heard: now,
             said: now,
@@ -654,7 +688,10 @@ impl Connection {
                     return Err(SessionError::Misuse("a device number that is not free"));
                 }
                 let generation = u32::try_from(offer.generation).unwrap_or(u32::MAX);
-                let max_open = offer.limits.max_open_actions.max(1);
+                let max_open = match offer.limits.max_open_actions {
+                    0 => OPEN_WHERE_NOT_SAID,
+                    said => said,
+                };
                 let mut lasting = Vec::with_capacity(offer.more_lasting.len());
                 for name in &offer.more_lasting {
                     let action = kind.action(name);
@@ -666,7 +703,7 @@ impl Connection {
                     offer.number,
                     Device {
                         unit: number,
-                        kind,
+                        kind: Arc::clone(kind),
                         generation,
                         epoch: used.map_or(0, |device| device.epoch),
                         max_open,
@@ -694,24 +731,31 @@ impl Connection {
             }
             book.devices.retain(|_, device| device.unit != number);
             book.devices.extend(known);
-            let offered = book.units.entry(number).or_insert_with(|| Offered {
-                name: unit.name.clone(),
-                mark,
-                waiting: VecDeque::new(),
-            });
-            offered.mark = mark;
-            offered.waiting.push_back(true);
-            wire::Register {
+            let register = wire::Register {
                 unit: Some(wire::Unit {
                     number,
-                    name: unit.name,
+                    name: unit.name.clone(),
                     own: unit.own.into_bytes(),
                     mark,
                     reach: reach.into(),
                 }),
                 devices,
                 more: false,
-            }
+            };
+            let offered = book.units.entry(number).or_insert_with(|| Offered {
+                name: String::new(),
+                mark,
+                waiting: VecDeque::new(),
+                offer: wire::Register::default(),
+            });
+            offered.name = register
+                .unit
+                .as_ref()
+                .map_or_else(String::new, |unit| unit.name.clone());
+            offered.mark = mark;
+            offered.offer = register.clone();
+            offered.waiting.push_back(true);
+            register
         };
         self.reporter.say(W::Register(register)).await
     }
@@ -722,21 +766,91 @@ impl Connection {
             if let Some(event) = self.waiting.pop_front() {
                 return Ok(event);
             }
+            let away = self.reporter.book().away;
             // Before the words that wait, so that many of them do not keep the sign of life back.
-            if self.said.elapsed() >= self.alive_every {
+            if away && self.greeted.elapsed() >= HELLO_EVERY {
+                self.greeted = Instant::now();
+                let mut writer = self.reporter.sure.lock().await;
+                writer.send(W::Hello(self.hello.clone())).await?;
+            } else if !away && self.said.elapsed() >= self.alive_every {
                 self.said = Instant::now();
                 self.reporter.say(W::Alive(wire::Alive::default())).await?;
             }
+            let again = if away {
+                self.greeted + HELLO_EVERY
+            } else {
+                self.said + self.alive_every
+            };
             let (word, lane) = tokio::select! {
                 biased;
                 word = self.urgent.next() => (word?, Lane::Urgent),
                 word = self.sure.next() => (word?, Lane::Sure),
-                () = sleep_until(self.said + self.alive_every) => continue,
-                () = sleep_until(self.heard + LOST_AFTER) => return Err(SessionError::CoreLost),
+                () = sleep_until(again) => continue,
+                () = sleep_until(self.heard + LOST_AFTER), if !away => {
+                    self.let_go()?;
+                    continue;
+                }
             };
             self.heard = Instant::now();
-            self.hear(word.ok_or(SessionError::CoreLost)?, lane)?;
+            let word = word.ok_or(SessionError::CoreLost)?;
+            match word {
+                W::Hello(core) if away => self.rejoin(&core)?,
+                W::Bye(bye) => return Err(SessionError::Refused(bye.text)),
+                // The core began anew.
+                W::Hello(_) => self.let_go()?,
+                // Of the session that is gone.
+                _ if away => {}
+                word => self.hear(word, lane)?,
+            }
         }
+    }
+
+    /// The session is over. Whoever asked for what runs is gone, so it stops; then a new session is
+    /// asked for.
+    fn let_go(&mut self) -> Result<(), SessionError> {
+        let mut book = self.reporter.book();
+        book.away = true;
+        book.early.clear();
+        for (id, held) in &mut book.actions {
+            if held.over.is_none() && !held.stopping && !held.action.is_empty() {
+                held.stopping = true;
+                self.waiting.push_back(Event::Stop {
+                    sending: Sending {
+                        key: key(*id)?,
+                        number: held.retry,
+                    },
+                    why: Why::SenderGone,
+                });
+            }
+        }
+        self.owed.clear();
+        // The first one goes when the part has heard of the stops.
+        self.greeted = Instant::now() - HELLO_EVERY;
+        Ok(())
+    }
+
+    /// Takes up the session that the core has answered, and offers all units again.
+    fn rejoin(&mut self, core: &wire::Hello) -> Result<(), SessionError> {
+        if core.versions.first() != Some(&VERSION) {
+            return Err(SessionError::Broken("a version that was not offered"));
+        }
+        self.alive_every = Duration::from_millis(u64::from(core.lost_after_ms.max(50)) / 4);
+        let mut book = self.reporter.book();
+        book.away = false;
+        book.clock = (core.now_us, Instant::now());
+        book.max_word = core.max_word as usize;
+        for device in book.devices.values_mut() {
+            device.epoch = 0;
+        }
+        for unit in book.units.values_mut() {
+            let mut offer = unit.offer.clone();
+            if let Some(said) = &mut offer.unit {
+                said.mark = unit.mark;
+            }
+            unit.waiting = VecDeque::from([true]);
+            self.owed.push_back(W::Register(offer));
+        }
+        Ok(())
     }
 
     /// Says what is owed. Nothing of it is lost when the call is dropped.
@@ -761,8 +875,6 @@ impl Connection {
 
     fn hear(&mut self, word: W, lane: Lane) -> Result<(), SessionError> {
         match word {
-            // A new session: what this part gave is away, so it ends and starts anew.
-            W::Hello(_) | W::Bye(_) => return Err(SessionError::CoreLost),
             W::Alive(alive) => self.reporter.book().clock = (alive.now_us, Instant::now()),
             W::Registered(registered) => self.registered(registered)?,
             W::Act(act) => self.act(act)?,
@@ -872,7 +984,7 @@ impl Connection {
                         number: act.retry,
                     },
                     device: act.device,
-                    action: action.to_owned(),
+                    action,
                     arguments: act.arguments.into(),
                     start_before: Moment::of(
                         i64::try_from(act.start_before_us.saturating_mul(1000)).unwrap_or(i64::MAX),
@@ -894,13 +1006,13 @@ impl Connection {
             let held = book.actions.entry(id).or_insert(Held {
                 retry: ask.retry,
                 device: ask.device,
-                action: "",
+                action: String::new(),
                 stopping: false,
                 over: None,
             });
             (
                 held.over.clone().map(|what| (held.retry, what)),
-                held.action,
+                held.action.clone(),
             )
         };
         if let Some((retry, what)) = again {
@@ -913,7 +1025,7 @@ impl Connection {
                 number: ask.retry,
             },
             device: ask.device,
-            action: action.to_owned(),
+            action,
             output_from: ask.from,
         });
         Ok(())

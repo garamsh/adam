@@ -44,15 +44,19 @@ pub(crate) async fn join(
     role: wire::Role,
     kinds: &[Kind],
 ) -> Result<Session, SessionError> {
+    let packages = kinds.iter().map(|kind| kind.present().cloned());
+    let packages: Vec<_> = packages.collect::<Result<_, _>>()?;
     let hello = wire::Hello {
         contract: CONTRACT.to_owned(),
         program: program.name,
         version: program.version,
         role: role.into(),
-        kinds: kinds.iter().map(|k| k.0.version.clone()).collect(),
+        kinds: packages
+            .iter()
+            .map(|package| package.version.clone())
+            .collect(),
         features: Vec::new(),
     };
-    let packages = kinds.iter().map(|kind| (*kind.0).clone());
     Session::join(link, hello, packages).await
 }
 
@@ -942,7 +946,7 @@ impl PresentConnection {
             numbers.push(offer.number);
             devices.push(wire::DeviceOffer {
                 name: full(&offer.name),
-                kind: Some(kind.0.version.clone()),
+                kind: Some(kind.present()?.version.clone()),
                 values: offer.values.clone(),
                 limits: Some(offer.limits.clone().into_wire()),
                 more_lasting: offer.more_lasting.clone(),
