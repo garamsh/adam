@@ -127,7 +127,7 @@ const (
 	ByeWhy_BYE_WHY_NEEDS ByeWhy = 2
 	// The spec has no such part, or joins nothing of this kind to it.
 	ByeWhy_BYE_WHY_NOT_EXPECTED ByeWhy = 3
-	// The session is not known. The part says Hello.
+	// The session is not known, or there is none. The part says Hello.
 	ByeWhy_BYE_WHY_NO_SESSION ByeWhy = 4
 	// Another one has taken its place. It does not come back by itself.
 	ByeWhy_BYE_WHY_REPLACED ByeWhy = 5
@@ -1923,7 +1923,7 @@ type Registered struct {
 	// that is not reported of it, and only then takes the mark. A thing with room for more than one memory may
 	// put the old one aside instead, and shows it only under its own mark. No Report goes out before this word.
 	Mark uint64 `protobuf:"fixed64,2,opt,name=mark,proto3" json:"mark,omitempty"`
-	// Core: the epoch of its devices.
+	// Core: the epoch of the devices that are new with this batch. One that was there before keeps its own.
 	Epoch uint32 `protobuf:"varint,3,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	// The batch holds. Not set: it was refused.
 	Taken bool `protobuf:"varint,4,opt,name=taken,proto3" json:"taken,omitempty"`
@@ -2119,7 +2119,8 @@ func (x *Event) GetTrusted() bool {
 	return false
 }
 
-// Names one action for good.
+// Names one action for good. To an Act with a key that was used, and did not end as not started, the core answers
+// as to an Ask: that it never started would be untrue.
 type Key struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Random, made by the core with the empty state of the brain.
@@ -2188,7 +2189,8 @@ type Act struct {
 	Type uint32 `protobuf:"varint,2,opt,name=type,proto3" json:"type,omitempty"`
 	// The action.
 	Key *Key `protobuf:"bytes,3,opt,name=key,proto3" json:"key,omitempty"`
-	// Core: how often it was sent before under this key. Every time before ended as not started.
+	// Core: how often it was sent before under this key. Every time before ended as not started, so a device side
+	// that still keeps such an end takes this Act in its place.
 	Retry uint32 `protobuf:"varint,4,opt,name=retry,proto3" json:"retry,omitempty"`
 	// The kind's message, serialized. What a checker looks at and a person approves, together with device and
 	// type; nobody changes it on the way.
@@ -2301,7 +2303,7 @@ func (x *Act) GetUnder() *Key {
 }
 
 // Device side: what became of an action. Of one sending at most one Running, and one of Ended and NotStarted,
-// which the device side keeps until the Settle.
+// which the device side keeps until the Settle. It says those that are not settled again after each Registered.
 type Report struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The action.
@@ -2430,7 +2432,7 @@ type Report_Ended struct {
 
 type Report_NotStarted struct {
 	// It has not begun, and it never will under this `retry`. A promise and not a look: who cannot make sure
-	// says OUTCOME_UNKNOWN.
+	// says OUTCOME_UNSPECIFIED.
 	NotStarted *NotStarted `protobuf:"bytes,6,opt,name=not_started,json=notStarted,proto3,oneof"`
 }
 
