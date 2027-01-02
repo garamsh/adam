@@ -9,7 +9,7 @@ use adam_contract::text::v1beta1::Heard;
 use adam_kinds::files as files_wire;
 use adam_link::word::Word as W;
 use adam_link::{self as wire};
-use adam_sdk::brain::{Activity, Brain, Inputted, News, Request, Told, Write};
+use adam_sdk::brain::{Activity, Brain, Inputted, ModelUse, News, Request, Told, Write};
 use adam_sdk::connection::Program;
 use adam_sdk::device::{Kind, Use};
 use adam_sdk::kinds::{command, files};
@@ -23,6 +23,11 @@ const ORIGIN: u64 = 0xa;
 /// Opens a brain that uses one command device, and answers its `Hello`. Returns the name of the
 /// kind that it said.
 async fn open(max_word: u32) -> Result<(Brain, Core, String), Failed> {
+    open_to(max_word, &[wire::Addition::Flow, wire::Addition::Use]).await
+}
+
+/// As [`open`], to a core that knows the additions `can`.
+async fn open_to(max_word: u32, can: &[wire::Addition]) -> Result<(Brain, Core, String), Failed> {
     let (link, mut core) = link()?;
     let program = Program {
         name: "brain".to_owned(),
@@ -54,7 +59,7 @@ async fn open(max_word: u32) -> Result<(Brain, Core, String), Failed> {
             now_us: 1000,
             origin: ORIGIN,
             room: 1 << 20,
-            can: vec![wire::Addition::Flow.into()],
+            can: can.iter().map(|&one| one.into()).collect(),
             ..wire::Hello::default()
         }))
         .await?;
@@ -403,5 +408,42 @@ async fn the_core_hears_that_an_idle_brain_is_not_busy() -> Result<(), Failed> {
         };
         assert_eq!(doing.busy, busy, "{activity:?}, no work: {no_work}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn each_call_of_a_model_is_told_under_a_name_of_its_own() -> Result<(), Failed> {
+    let used = ModelUse {
+        model: "m".to_owned(),
+        input: 1,
+        cache_write: 2,
+        cache_read: 3,
+        output: 4,
+    };
+    let (brain, mut core, _) = open(1 << 20).await?;
+    let mut calls = Vec::new();
+    for _ in 0..2 {
+        brain.used(used.clone()).await?;
+        let W::Used(told) = core.sure.hear().await? else {
+            return Err("not what a call used".into());
+        };
+        let told = adam_contract::core::v1beta1::ModelUse::decode(told.what.as_slice())?;
+        let counts = [
+            told.input_tokens,
+            told.cache_write_tokens,
+            told.cache_read_tokens,
+            told.output_tokens,
+        ];
+        assert_eq!((told.model.as_str(), counts), ("m", [1, 2, 3, 4]));
+        assert!(!told.call.is_empty());
+        calls.push(told.call);
+    }
+    assert_ne!(calls[0], calls[1]);
+
+    // A core that does not know the word is not told it.
+    let (brain, mut core, _) = open_to(1 << 20, &[wire::Addition::Flow]).await?;
+    brain.used(used).await?;
+    brain.report(Activity::Idle, "", false, None).await?;
+    assert!(matches!(core.sure.hear().await?, W::Doing(_)));
     Ok(())
 }

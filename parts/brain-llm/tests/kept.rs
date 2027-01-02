@@ -330,3 +330,29 @@ fn a_part_of_a_file_or_of_an_output_says_where_the_rest_is() {
         assert!(said.contains(expected), "{said}");
     }
 }
+
+#[test]
+fn what_a_call_used_is_told_before_the_answer_is_written_down() {
+    let mut d = Driver::new();
+    d.words(1, "go");
+    let before = d.log.len();
+    d.ev(Event::Answered {
+        answer: Ok(Reply {
+            raw: "raw".into(),
+            text: "the answer".into(),
+            calls: Vec::new(),
+            stop: Stop::Done,
+        }),
+        used: Usage {
+            output: 5,
+            ..Usage::default()
+        },
+        jitter: 0.0,
+    });
+    let at = |wanted: &dyn Fn(&Effect) -> bool| d.log[before..].iter().position(wanted);
+    let told = at(&|e| matches!(e, Effect::Used { .. }));
+    let written = at(
+        &|e| matches!(e, Effect::Write { data, .. } if String::from_utf8_lossy(data).contains("the answer")),
+    );
+    assert!(told.is_some() && told < written, "{told:?}, {written:?}");
+}

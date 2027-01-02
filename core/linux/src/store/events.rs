@@ -5,10 +5,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use adam_contract::body::v1beta1::event::Data;
 use adam_contract::body::v1beta1::{
-    ActionEnded, ActionSent, Event, HaltState, InputTaken, Said, Spec, SpecChanged, UnitState,
+    ActionEnded, ActionSent, Event, HaltState, InputTaken, ModelUsed, Said, Spec, SpecChanged,
+    UnitState,
 };
 use adam_contract::core::v1beta1::{
-    ActionContent, Device, End, EndReason, KindVersion, Outcome, Trust,
+    ActionContent, Device, End, EndReason, KindVersion, ModelUse, Outcome, Trust,
 };
 use adam_contract::plugin::v1beta1::{
     BodyHalted, HostCancel, HostSaid, Input as Taken, LateAnswer, NotStarted, input, late_answer,
@@ -173,6 +174,8 @@ pub(super) fn happened(tx: &Transaction<'_>, all: &[Happened]) -> Result<(), Sto
         let id = match one {
             Happened::Sent { act, .. } => act.key.map(ActionId::from),
             Happened::Ended { id, .. } | Happened::NotStarted { id, .. } => Some(*id),
+            // The host counts by it, also when the conversation is gone.
+            Happened::Used { .. } => None,
         };
         if let Some(id) = id
             && forget::is_forgotten(tx, id.origin)?
@@ -231,6 +234,20 @@ pub(super) fn happened(tx: &Transaction<'_>, all: &[Happened]) -> Result<(), Sto
                 spoken(tx, *id, Some(ended.outcome()))?;
                 let (end, cut) = end(ended, now_ns());
                 action_ended(tx, by, *id, end, cut)?;
+            }
+            Happened::Used { by, what } => {
+                // One without a name cannot be counted once.
+                let Ok(model) = ModelUse::decode(what.as_slice()) else {
+                    continue;
+                };
+                if model.call.is_empty() {
+                    continue;
+                }
+                let used = ModelUsed {
+                    brain: by.clone(),
+                    r#use: Some(model),
+                };
+                add(tx, by, "model_used", Data::ModelUsed(used))?;
             }
             Happened::NotStarted { by, id, why } => {
                 spoken(tx, *id, None)?;

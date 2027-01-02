@@ -70,6 +70,8 @@ const (
 	Addition_ADDITION_POOL Addition = 4
 	// The device side has the packages of its kinds with it, for a core that does not know them.
 	Addition_ADDITION_KINDS Addition = 6
+	// What a part used of something that is paid for, for the host.
+	Addition_ADDITION_USE Addition = 7
 )
 
 // Enum value maps for Addition.
@@ -81,6 +83,7 @@ var (
 		3: "ADDITION_ERASE",
 		4: "ADDITION_POOL",
 		6: "ADDITION_KINDS",
+		7: "ADDITION_USE",
 	}
 	Addition_value = map[string]int32{
 		"ADDITION_UNSPECIFIED": 0,
@@ -89,6 +92,7 @@ var (
 		"ADDITION_ERASE":       3,
 		"ADDITION_POOL":        4,
 		"ADDITION_KINDS":       6,
+		"ADDITION_USE":         7,
 	}
 )
 
@@ -751,6 +755,7 @@ type Word struct {
 	//	*Word_Keep
 	//	*Word_Kept
 	//	*Word_Doing
+	//	*Word_Used
 	//	*Word_Erase
 	//	*Word_Erased
 	//	*Word_Package
@@ -978,6 +983,15 @@ func (x *Word) GetDoing() *Doing {
 	return nil
 }
 
+func (x *Word) GetUsed() *Used {
+	if x != nil {
+		if x, ok := x.Word.(*Word_Used); ok {
+			return x.Used
+		}
+	}
+	return nil
+}
+
 func (x *Word) GetErase() *Erase {
 	if x != nil {
 		if x, ok := x.Word.(*Word_Erase); ok {
@@ -1127,6 +1141,11 @@ type Word_Doing struct {
 	Doing *Doing `protobuf:"bytes,25,opt,name=doing,proto3,oneof"`
 }
 
+type Word_Used struct {
+	// ADDITION_USE. What a call of a model used.
+	Used *Used `protobuf:"bytes,26,opt,name=used,proto3,oneof"`
+}
+
 type Word_Erase struct {
 	// ADDITION_ERASE. Delete what is kept of actions.
 	Erase *Erase `protobuf:"bytes,28,opt,name=erase,proto3,oneof"`
@@ -1191,6 +1210,8 @@ func (*Word_Keep) isWord_Word() {}
 func (*Word_Kept) isWord_Word() {}
 
 func (*Word_Doing) isWord_Word() {}
+
+func (*Word_Used) isWord_Word() {}
 
 func (*Word_Erase) isWord_Word() {}
 
@@ -4014,6 +4035,55 @@ func (x *Doing) GetActivity() []byte {
 	return nil
 }
 
+// Part: what one call of a model used, in the form of the body contract (adam.core.v1beta1.ModelUse), at most 1 KiB. The
+// core does not read it and gives it to the host as an event. Said once for each call that used something, also for one
+// that failed or was given up, and before the Keep of an answer that the call brought: the core writes them in that
+// order, so an answer that is kept was counted.
+type Used struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The use.
+	What          []byte `protobuf:"bytes,1,opt,name=what,proto3" json:"what,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Used) Reset() {
+	*x = Used{}
+	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Used) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Used) ProtoMessage() {}
+
+func (x *Used) ProtoReflect() protoreflect.Message {
+	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Used.ProtoReflect.Descriptor instead.
+func (*Used) Descriptor() ([]byte, []int) {
+	return file_adam_link_v1alpha1_link_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *Used) GetWhat() []byte {
+	if x != nil {
+		return x.What
+	}
+	return nil
+}
+
 // Core: end what runs under keys of this origin and delete all that is kept of them. Sent again until answered.
 type Erase struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -4027,7 +4097,7 @@ type Erase struct {
 
 func (x *Erase) Reset() {
 	*x = Erase{}
-	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[35]
+	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4039,7 +4109,7 @@ func (x *Erase) String() string {
 func (*Erase) ProtoMessage() {}
 
 func (x *Erase) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[35]
+	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4052,7 +4122,7 @@ func (x *Erase) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Erase.ProtoReflect.Descriptor instead.
 func (*Erase) Descriptor() ([]byte, []int) {
-	return file_adam_link_v1alpha1_link_proto_rawDescGZIP(), []int{35}
+	return file_adam_link_v1alpha1_link_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *Erase) GetUnit() uint32 {
@@ -4082,7 +4152,7 @@ type Erased struct {
 
 func (x *Erased) Reset() {
 	*x = Erased{}
-	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[36]
+	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4094,7 +4164,7 @@ func (x *Erased) String() string {
 func (*Erased) ProtoMessage() {}
 
 func (x *Erased) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[36]
+	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4107,7 +4177,7 @@ func (x *Erased) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Erased.ProtoReflect.Descriptor instead.
 func (*Erased) Descriptor() ([]byte, []int) {
-	return file_adam_link_v1alpha1_link_proto_rawDescGZIP(), []int{36}
+	return file_adam_link_v1alpha1_link_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *Erased) GetUnit() uint32 {
@@ -4142,7 +4212,7 @@ type Package struct {
 
 func (x *Package) Reset() {
 	*x = Package{}
-	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[37]
+	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4154,7 +4224,7 @@ func (x *Package) String() string {
 func (*Package) ProtoMessage() {}
 
 func (x *Package) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[37]
+	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4167,7 +4237,7 @@ func (x *Package) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Package.ProtoReflect.Descriptor instead.
 func (*Package) Descriptor() ([]byte, []int) {
-	return file_adam_link_v1alpha1_link_proto_rawDescGZIP(), []int{37}
+	return file_adam_link_v1alpha1_link_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *Package) GetKind() *Kind {
@@ -4217,7 +4287,7 @@ type Pool struct {
 
 func (x *Pool) Reset() {
 	*x = Pool{}
-	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[38]
+	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4229,7 +4299,7 @@ func (x *Pool) String() string {
 func (*Pool) ProtoMessage() {}
 
 func (x *Pool) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[38]
+	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4242,7 +4312,7 @@ func (x *Pool) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Pool.ProtoReflect.Descriptor instead.
 func (*Pool) Descriptor() ([]byte, []int) {
-	return file_adam_link_v1alpha1_link_proto_rawDescGZIP(), []int{38}
+	return file_adam_link_v1alpha1_link_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *Pool) GetPool() uint32 {
@@ -4302,7 +4372,7 @@ type Slot struct {
 
 func (x *Slot) Reset() {
 	*x = Slot{}
-	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[39]
+	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4314,7 +4384,7 @@ func (x *Slot) String() string {
 func (*Slot) ProtoMessage() {}
 
 func (x *Slot) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[39]
+	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4327,7 +4397,7 @@ func (x *Slot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Slot.ProtoReflect.Descriptor instead.
 func (*Slot) Descriptor() ([]byte, []int) {
-	return file_adam_link_v1alpha1_link_proto_rawDescGZIP(), []int{39}
+	return file_adam_link_v1alpha1_link_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *Slot) GetPool() uint32 {
@@ -4366,7 +4436,7 @@ type SlotFree struct {
 
 func (x *SlotFree) Reset() {
 	*x = SlotFree{}
-	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[40]
+	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4378,7 +4448,7 @@ func (x *SlotFree) String() string {
 func (*SlotFree) ProtoMessage() {}
 
 func (x *SlotFree) ProtoReflect() protoreflect.Message {
-	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[40]
+	mi := &file_adam_link_v1alpha1_link_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4391,7 +4461,7 @@ func (x *SlotFree) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SlotFree.ProtoReflect.Descriptor instead.
 func (*SlotFree) Descriptor() ([]byte, []int) {
-	return file_adam_link_v1alpha1_link_proto_rawDescGZIP(), []int{40}
+	return file_adam_link_v1alpha1_link_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *SlotFree) GetPool() uint32 {
@@ -4412,7 +4482,7 @@ var File_adam_link_v1alpha1_link_proto protoreflect.FileDescriptor
 
 const file_adam_link_v1alpha1_link_proto_rawDesc = "" +
 	"\n" +
-	"\x1dadam/link/v1alpha1/link.proto\x12\x12adam.link.v1alpha1\"\xb1\n" +
+	"\x1dadam/link/v1alpha1/link.proto\x12\x12adam.link.v1alpha1\"\xe1\n" +
 	"\n" +
 	"\x04Word\x121\n" +
 	"\x05hello\x18\x01 \x01(\v2\x19.adam.link.v1alpha1.HelloH\x00R\x05hello\x12+\n" +
@@ -4437,7 +4507,8 @@ const file_adam_link_v1alpha1_link_proto_rawDesc = "" +
 	"\x05ready\x18\x16 \x01(\v2\x19.adam.link.v1alpha1.ReadyH\x00R\x05ready\x12.\n" +
 	"\x04keep\x18\x17 \x01(\v2\x18.adam.link.v1alpha1.KeepH\x00R\x04keep\x12.\n" +
 	"\x04kept\x18\x18 \x01(\v2\x18.adam.link.v1alpha1.KeptH\x00R\x04kept\x121\n" +
-	"\x05doing\x18\x19 \x01(\v2\x19.adam.link.v1alpha1.DoingH\x00R\x05doing\x121\n" +
+	"\x05doing\x18\x19 \x01(\v2\x19.adam.link.v1alpha1.DoingH\x00R\x05doing\x12.\n" +
+	"\x04used\x18\x1a \x01(\v2\x18.adam.link.v1alpha1.UsedH\x00R\x04used\x121\n" +
 	"\x05erase\x18\x1c \x01(\v2\x19.adam.link.v1alpha1.EraseH\x00R\x05erase\x124\n" +
 	"\x06erased\x18\x1d \x01(\v2\x1a.adam.link.v1alpha1.ErasedH\x00R\x06erased\x127\n" +
 	"\apackage\x18  \x01(\v2\x1b.adam.link.v1alpha1.PackageH\x00R\apackage\x12.\n" +
@@ -4645,7 +4716,9 @@ const file_adam_link_v1alpha1_link_proto_rawDesc = "" +
 	"\x03why\x18\x04 \x01(\x0e2\x1b.adam.link.v1alpha1.KeepWhyR\x03why\"7\n" +
 	"\x05Doing\x12\x12\n" +
 	"\x04busy\x18\x01 \x01(\bR\x04busy\x12\x1a\n" +
-	"\bactivity\x18\x02 \x01(\fR\bactivity\"3\n" +
+	"\bactivity\x18\x02 \x01(\fR\bactivity\"\x1a\n" +
+	"\x04Used\x12\x12\n" +
+	"\x04what\x18\x01 \x01(\fR\x04what\"3\n" +
 	"\x05Erase\x12\x12\n" +
 	"\x04unit\x18\x01 \x01(\rR\x04unit\x12\x16\n" +
 	"\x06origin\x18\x02 \x01(\x06R\x06origin\"4\n" +
@@ -4670,14 +4743,15 @@ const file_adam_link_v1alpha1_link_proto_rawDesc = "" +
 	"\x06length\x18\x03 \x01(\x04R\x06length\"2\n" +
 	"\bSlotFree\x12\x12\n" +
 	"\x04pool\x18\x01 \x01(\rR\x04pool\x12\x12\n" +
-	"\x04slot\x18\x02 \x01(\rR\x04slot*\x8d\x01\n" +
+	"\x04slot\x18\x02 \x01(\rR\x04slot*\x9f\x01\n" +
 	"\bAddition\x12\x18\n" +
 	"\x14ADDITION_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rADDITION_FLOW\x10\x01\x12\x13\n" +
 	"\x0fADDITION_MEMORY\x10\x02\x12\x12\n" +
 	"\x0eADDITION_ERASE\x10\x03\x12\x11\n" +
 	"\rADDITION_POOL\x10\x04\x12\x12\n" +
-	"\x0eADDITION_KINDS\x10\x06\"\x04\b\x05\x10\x05*\xd3\x01\n" +
+	"\x0eADDITION_KINDS\x10\x06\x12\x10\n" +
+	"\fADDITION_USE\x10\a\"\x04\b\x05\x10\x05*\xd3\x01\n" +
 	"\x06ByeWhy\x12\x17\n" +
 	"\x13BYE_WHY_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fBYE_WHY_VERSION\x10\x01\x12\x11\n" +
@@ -4771,7 +4845,7 @@ func file_adam_link_v1alpha1_link_proto_rawDescGZIP() []byte {
 }
 
 var file_adam_link_v1alpha1_link_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
-var file_adam_link_v1alpha1_link_proto_msgTypes = make([]protoimpl.MessageInfo, 41)
+var file_adam_link_v1alpha1_link_proto_msgTypes = make([]protoimpl.MessageInfo, 42)
 var file_adam_link_v1alpha1_link_proto_goTypes = []any{
 	(Addition)(0),       // 0: adam.link.v1alpha1.Addition
 	(ByeWhy)(0),         // 1: adam.link.v1alpha1.ByeWhy
@@ -4817,12 +4891,13 @@ var file_adam_link_v1alpha1_link_proto_goTypes = []any{
 	(*Keep)(nil),        // 41: adam.link.v1alpha1.Keep
 	(*Kept)(nil),        // 42: adam.link.v1alpha1.Kept
 	(*Doing)(nil),       // 43: adam.link.v1alpha1.Doing
-	(*Erase)(nil),       // 44: adam.link.v1alpha1.Erase
-	(*Erased)(nil),      // 45: adam.link.v1alpha1.Erased
-	(*Package)(nil),     // 46: adam.link.v1alpha1.Package
-	(*Pool)(nil),        // 47: adam.link.v1alpha1.Pool
-	(*Slot)(nil),        // 48: adam.link.v1alpha1.Slot
-	(*SlotFree)(nil),    // 49: adam.link.v1alpha1.SlotFree
+	(*Used)(nil),        // 44: adam.link.v1alpha1.Used
+	(*Erase)(nil),       // 45: adam.link.v1alpha1.Erase
+	(*Erased)(nil),      // 46: adam.link.v1alpha1.Erased
+	(*Package)(nil),     // 47: adam.link.v1alpha1.Package
+	(*Pool)(nil),        // 48: adam.link.v1alpha1.Pool
+	(*Slot)(nil),        // 49: adam.link.v1alpha1.Slot
+	(*SlotFree)(nil),    // 50: adam.link.v1alpha1.SlotFree
 }
 var file_adam_link_v1alpha1_link_proto_depIdxs = []int32{
 	10, // 0: adam.link.v1alpha1.Word.hello:type_name -> adam.link.v1alpha1.Hello
@@ -4845,53 +4920,54 @@ var file_adam_link_v1alpha1_link_proto_depIdxs = []int32{
 	41, // 17: adam.link.v1alpha1.Word.keep:type_name -> adam.link.v1alpha1.Keep
 	42, // 18: adam.link.v1alpha1.Word.kept:type_name -> adam.link.v1alpha1.Kept
 	43, // 19: adam.link.v1alpha1.Word.doing:type_name -> adam.link.v1alpha1.Doing
-	44, // 20: adam.link.v1alpha1.Word.erase:type_name -> adam.link.v1alpha1.Erase
-	45, // 21: adam.link.v1alpha1.Word.erased:type_name -> adam.link.v1alpha1.Erased
-	46, // 22: adam.link.v1alpha1.Word.package:type_name -> adam.link.v1alpha1.Package
-	47, // 23: adam.link.v1alpha1.Word.pool:type_name -> adam.link.v1alpha1.Pool
-	49, // 24: adam.link.v1alpha1.Word.slot_free:type_name -> adam.link.v1alpha1.SlotFree
-	11, // 25: adam.link.v1alpha1.Hello.uses:type_name -> adam.link.v1alpha1.Use
-	0,  // 26: adam.link.v1alpha1.Hello.can:type_name -> adam.link.v1alpha1.Addition
-	0,  // 27: adam.link.v1alpha1.Hello.needs:type_name -> adam.link.v1alpha1.Addition
-	1,  // 28: adam.link.v1alpha1.Bye.why:type_name -> adam.link.v1alpha1.ByeWhy
-	14, // 29: adam.link.v1alpha1.Register.unit:type_name -> adam.link.v1alpha1.Unit
-	15, // 30: adam.link.v1alpha1.Register.devices:type_name -> adam.link.v1alpha1.Device
-	2,  // 31: adam.link.v1alpha1.Unit.reach:type_name -> adam.link.v1alpha1.Reach
-	16, // 32: adam.link.v1alpha1.Device.kind:type_name -> adam.link.v1alpha1.Kind
-	17, // 33: adam.link.v1alpha1.Device.limits:type_name -> adam.link.v1alpha1.Limits
-	3,  // 34: adam.link.v1alpha1.Device.state:type_name -> adam.link.v1alpha1.DeviceState
-	4,  // 35: adam.link.v1alpha1.Limits.guard:type_name -> adam.link.v1alpha1.Guard
-	5,  // 36: adam.link.v1alpha1.Registered.why:type_name -> adam.link.v1alpha1.RegisterWhy
-	48, // 37: adam.link.v1alpha1.Event.slot:type_name -> adam.link.v1alpha1.Slot
-	20, // 38: adam.link.v1alpha1.Act.key:type_name -> adam.link.v1alpha1.Key
-	20, // 39: adam.link.v1alpha1.Act.under:type_name -> adam.link.v1alpha1.Key
-	20, // 40: adam.link.v1alpha1.Report.key:type_name -> adam.link.v1alpha1.Key
-	23, // 41: adam.link.v1alpha1.Report.sent:type_name -> adam.link.v1alpha1.Sent
-	24, // 42: adam.link.v1alpha1.Report.running:type_name -> adam.link.v1alpha1.Running
-	25, // 43: adam.link.v1alpha1.Report.ended:type_name -> adam.link.v1alpha1.Ended
-	26, // 44: adam.link.v1alpha1.Report.not_started:type_name -> adam.link.v1alpha1.NotStarted
-	6,  // 45: adam.link.v1alpha1.Ended.outcome:type_name -> adam.link.v1alpha1.Outcome
-	7,  // 46: adam.link.v1alpha1.Ended.why:type_name -> adam.link.v1alpha1.Why
-	7,  // 47: adam.link.v1alpha1.NotStarted.why:type_name -> adam.link.v1alpha1.Why
-	20, // 48: adam.link.v1alpha1.Settle.keys:type_name -> adam.link.v1alpha1.Key
-	20, // 49: adam.link.v1alpha1.Ask.key:type_name -> adam.link.v1alpha1.Key
-	30, // 50: adam.link.v1alpha1.Stop.one:type_name -> adam.link.v1alpha1.StopOne
-	31, // 51: adam.link.v1alpha1.Stop.halt:type_name -> adam.link.v1alpha1.StopAll
-	32, // 52: adam.link.v1alpha1.Stop.release:type_name -> adam.link.v1alpha1.StopRelease
-	20, // 53: adam.link.v1alpha1.StopOne.key:type_name -> adam.link.v1alpha1.Key
-	20, // 54: adam.link.v1alpha1.Stopped.unsure:type_name -> adam.link.v1alpha1.Key
-	20, // 55: adam.link.v1alpha1.Piece.key:type_name -> adam.link.v1alpha1.Key
-	20, // 56: adam.link.v1alpha1.Reached.key:type_name -> adam.link.v1alpha1.Key
-	39, // 57: adam.link.v1alpha1.Input.cancel:type_name -> adam.link.v1alpha1.Cancel
-	22, // 58: adam.link.v1alpha1.Input.late:type_name -> adam.link.v1alpha1.Report
-	20, // 59: adam.link.v1alpha1.Keep.settles:type_name -> adam.link.v1alpha1.Key
-	8,  // 60: adam.link.v1alpha1.Kept.why:type_name -> adam.link.v1alpha1.KeepWhy
-	16, // 61: adam.link.v1alpha1.Package.kind:type_name -> adam.link.v1alpha1.Kind
-	62, // [62:62] is the sub-list for method output_type
-	62, // [62:62] is the sub-list for method input_type
-	62, // [62:62] is the sub-list for extension type_name
-	62, // [62:62] is the sub-list for extension extendee
-	0,  // [0:62] is the sub-list for field type_name
+	44, // 20: adam.link.v1alpha1.Word.used:type_name -> adam.link.v1alpha1.Used
+	45, // 21: adam.link.v1alpha1.Word.erase:type_name -> adam.link.v1alpha1.Erase
+	46, // 22: adam.link.v1alpha1.Word.erased:type_name -> adam.link.v1alpha1.Erased
+	47, // 23: adam.link.v1alpha1.Word.package:type_name -> adam.link.v1alpha1.Package
+	48, // 24: adam.link.v1alpha1.Word.pool:type_name -> adam.link.v1alpha1.Pool
+	50, // 25: adam.link.v1alpha1.Word.slot_free:type_name -> adam.link.v1alpha1.SlotFree
+	11, // 26: adam.link.v1alpha1.Hello.uses:type_name -> adam.link.v1alpha1.Use
+	0,  // 27: adam.link.v1alpha1.Hello.can:type_name -> adam.link.v1alpha1.Addition
+	0,  // 28: adam.link.v1alpha1.Hello.needs:type_name -> adam.link.v1alpha1.Addition
+	1,  // 29: adam.link.v1alpha1.Bye.why:type_name -> adam.link.v1alpha1.ByeWhy
+	14, // 30: adam.link.v1alpha1.Register.unit:type_name -> adam.link.v1alpha1.Unit
+	15, // 31: adam.link.v1alpha1.Register.devices:type_name -> adam.link.v1alpha1.Device
+	2,  // 32: adam.link.v1alpha1.Unit.reach:type_name -> adam.link.v1alpha1.Reach
+	16, // 33: adam.link.v1alpha1.Device.kind:type_name -> adam.link.v1alpha1.Kind
+	17, // 34: adam.link.v1alpha1.Device.limits:type_name -> adam.link.v1alpha1.Limits
+	3,  // 35: adam.link.v1alpha1.Device.state:type_name -> adam.link.v1alpha1.DeviceState
+	4,  // 36: adam.link.v1alpha1.Limits.guard:type_name -> adam.link.v1alpha1.Guard
+	5,  // 37: adam.link.v1alpha1.Registered.why:type_name -> adam.link.v1alpha1.RegisterWhy
+	49, // 38: adam.link.v1alpha1.Event.slot:type_name -> adam.link.v1alpha1.Slot
+	20, // 39: adam.link.v1alpha1.Act.key:type_name -> adam.link.v1alpha1.Key
+	20, // 40: adam.link.v1alpha1.Act.under:type_name -> adam.link.v1alpha1.Key
+	20, // 41: adam.link.v1alpha1.Report.key:type_name -> adam.link.v1alpha1.Key
+	23, // 42: adam.link.v1alpha1.Report.sent:type_name -> adam.link.v1alpha1.Sent
+	24, // 43: adam.link.v1alpha1.Report.running:type_name -> adam.link.v1alpha1.Running
+	25, // 44: adam.link.v1alpha1.Report.ended:type_name -> adam.link.v1alpha1.Ended
+	26, // 45: adam.link.v1alpha1.Report.not_started:type_name -> adam.link.v1alpha1.NotStarted
+	6,  // 46: adam.link.v1alpha1.Ended.outcome:type_name -> adam.link.v1alpha1.Outcome
+	7,  // 47: adam.link.v1alpha1.Ended.why:type_name -> adam.link.v1alpha1.Why
+	7,  // 48: adam.link.v1alpha1.NotStarted.why:type_name -> adam.link.v1alpha1.Why
+	20, // 49: adam.link.v1alpha1.Settle.keys:type_name -> adam.link.v1alpha1.Key
+	20, // 50: adam.link.v1alpha1.Ask.key:type_name -> adam.link.v1alpha1.Key
+	30, // 51: adam.link.v1alpha1.Stop.one:type_name -> adam.link.v1alpha1.StopOne
+	31, // 52: adam.link.v1alpha1.Stop.halt:type_name -> adam.link.v1alpha1.StopAll
+	32, // 53: adam.link.v1alpha1.Stop.release:type_name -> adam.link.v1alpha1.StopRelease
+	20, // 54: adam.link.v1alpha1.StopOne.key:type_name -> adam.link.v1alpha1.Key
+	20, // 55: adam.link.v1alpha1.Stopped.unsure:type_name -> adam.link.v1alpha1.Key
+	20, // 56: adam.link.v1alpha1.Piece.key:type_name -> adam.link.v1alpha1.Key
+	20, // 57: adam.link.v1alpha1.Reached.key:type_name -> adam.link.v1alpha1.Key
+	39, // 58: adam.link.v1alpha1.Input.cancel:type_name -> adam.link.v1alpha1.Cancel
+	22, // 59: adam.link.v1alpha1.Input.late:type_name -> adam.link.v1alpha1.Report
+	20, // 60: adam.link.v1alpha1.Keep.settles:type_name -> adam.link.v1alpha1.Key
+	8,  // 61: adam.link.v1alpha1.Kept.why:type_name -> adam.link.v1alpha1.KeepWhy
+	16, // 62: adam.link.v1alpha1.Package.kind:type_name -> adam.link.v1alpha1.Kind
+	63, // [63:63] is the sub-list for method output_type
+	63, // [63:63] is the sub-list for method input_type
+	63, // [63:63] is the sub-list for extension type_name
+	63, // [63:63] is the sub-list for extension extendee
+	0,  // [0:63] is the sub-list for field type_name
 }
 
 func init() { file_adam_link_v1alpha1_link_proto_init() }
@@ -4920,6 +4996,7 @@ func file_adam_link_v1alpha1_link_proto_init() {
 		(*Word_Keep)(nil),
 		(*Word_Kept)(nil),
 		(*Word_Doing)(nil),
+		(*Word_Used)(nil),
 		(*Word_Erase)(nil),
 		(*Word_Erased)(nil),
 		(*Word_Package)(nil),
@@ -4951,7 +5028,7 @@ func file_adam_link_v1alpha1_link_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_adam_link_v1alpha1_link_proto_rawDesc), len(file_adam_link_v1alpha1_link_proto_rawDesc)),
 			NumEnums:      9,
-			NumMessages:   41,
+			NumMessages:   42,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

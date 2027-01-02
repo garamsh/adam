@@ -80,6 +80,9 @@ message Word {
     // What the brain does.
     Doing doing = 25;
 
+    // ADDITION_USE. What a call of a model used.
+    Used used = 26;
+
     // ADDITION_ERASE. Delete what is kept of actions.
     Erase erase = 28;
     // Nothing of it is left.
@@ -112,6 +115,8 @@ enum Addition {
   ADDITION_POOL = 4;
   // The device side has the packages of its kinds with it, for a core that does not know them.
   ADDITION_KINDS = 6;
+  // What a part used of something that is paid for, for the host.
+  ADDITION_USE = 7;
   // For a part that judges actions. Its words come with it.
   reserved 5;
 }
@@ -816,6 +821,15 @@ message Doing {
   bool busy = 1;
   // What is shown of it.
   bytes activity = 2;
+}
+
+// Part: what one call of a model used, in the form of the body contract (adam.core.v1beta1.ModelUse), at most 1 KiB. The
+// core does not read it and gives it to the host as an event. Said once for each call that used something, also for one
+// that failed or was given up, and before the Keep of an answer that the call brought: the core writes them in that
+// order, so an answer that is kept was counted.
+message Used {
+  // The use.
+  bytes what = 1;
 }
 
 // Core: end what runs under keys of this origin and delete all that is kept of them. Sent again until answered.

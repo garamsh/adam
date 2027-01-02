@@ -8,6 +8,7 @@
 #[expect(dead_code, reason = "the kind of this test is its own")]
 mod package;
 
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Read as _, Write as _};
 use std::os::unix::net::UnixStream;
@@ -18,9 +19,10 @@ use std::time::Duration;
 
 use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
 use adam_contract::body::v1beta1::{
-    ConfigureRequest, ForgetRequest, GetStatusRequest, Host, Plugin, ReadEventsRequest, Said,
-    SayRequest, Spec, event::Data, read_events_response::Message as Read,
+    ConfigureRequest, Event, ForgetRequest, GetInfoRequest, GetStatusRequest, Host, Plugin,
+    ReadEventsRequest, Said, SayRequest, Spec, event::Data, read_events_response::Message as Read,
 };
+use adam_contract::core::v1beta1::ModelUse;
 use adam_contract::text::v1beta1::{Heard, Say};
 use adam_core_decide::{ActionId, Erasure, InputWhat, Joined, Memory, Part, Record};
 use adam_core_linux::body::{self, serve};
@@ -29,7 +31,7 @@ use adam_core_linux::way::{Remote, Run, read_word, write_word};
 use adam_link::word::Word as W;
 use adam_link::{
     Act, Addition, Device, DeviceState, Ended, Erased, Guard, Hello, Limits, Message as _, Outcome,
-    Package, Register, Report, Unit, Use, Why, Word, report,
+    Package, Register, Report, Unit, Use, Used, Why, Word, report,
 };
 use tonic::Code;
 use tonic::transport::Channel;
@@ -422,7 +424,10 @@ async fn says_again_and_again_on_a_full_disk() {
         epoch: act.epoch,
         ..Act::default()
     };
-    for _ in 0..400 {
+    for sent in 0..400 {
+        if sent == 100 {
+            say(&mut brain, used("while-full", 7));
+        }
         say(&mut brain, W::Act(again.clone()));
         let why = hear(&mut brain, |word| match word {
             W::Report(Report {
@@ -453,15 +458,26 @@ async fn says_again_and_again_on_a_full_disk() {
     };
     let mut events = client.read_events(request).await.unwrap().into_inner();
     let mut long_ones = 0;
+    let mut uses = 0;
     while let Ok(next) = tokio::time::timeout(Duration::from_secs(3), events.message()).await {
-        let message = next.unwrap().unwrap().message.unwrap();
-        if let Read::Event(event) = message
-            && let Some(Data::ActionSent(sent)) = event.data
-            && sent.content.is_some_and(|c| c.arguments.len() > 50_000)
-        {
-            long_ones += 1;
+        let Read::Event(event) = next.unwrap().unwrap().message.unwrap() else {
+            continue;
+        };
+        match event.data {
+            Some(Data::ActionSent(sent))
+                if sent
+                    .content
+                    .as_ref()
+                    .is_some_and(|c| c.arguments.len() > 50_000) =>
+            {
+                long_ones += 1;
+            }
+            Some(Data::ModelUsed(_)) => uses += 1,
+            _ => {}
         }
     }
+    // It waited with them, and is not among those that were left out for room.
+    assert_eq!(uses, 1);
     // All 400 would be told without a limit. What waits holds 4 MiB, 71 of them, and the store has room left
     // for some on the full disk.
     assert!((1..200).contains(&long_ones), "{long_ones}");
@@ -709,6 +725,80 @@ fn forget(key: &str, brain: &str) -> ForgetRequest {
         key: key.to_owned(),
         brain: brain.to_owned(),
     }
+}
+
+/// What a call of a model used, as a brain says it.
+fn used(call: &str, output_tokens: u64) -> W {
+    let used = ModelUse {
+        model: "m".to_owned(),
+        output_tokens,
+        call: call.to_owned(),
+        ..ModelUse::default()
+    };
+    let what = used.encode_to_vec();
+    W::Used(Used { what })
+}
+
+/// Reads the next `count` uses from the first event on, and adds them to those that a host has.
+async fn count(
+    client: &mut BodyServiceClient<Channel>,
+    count: usize,
+    counted: &mut BTreeMap<String, u64>,
+) {
+    let request = ReadEventsRequest {
+        after: 0,
+        types: vec!["model_used".to_owned()],
+    };
+    let mut events = client.read_events(request).await.unwrap().into_inner();
+    for _ in 0..count {
+        let next = tokio::time::timeout(Duration::from_secs(20), events.message());
+        let next = next.await.unwrap().unwrap().unwrap().message.unwrap();
+        let Read::Event(Event {
+            data: Some(Data::ModelUsed(told)),
+            ..
+        }) = next
+        else {
+            panic!("{next:?}");
+        };
+        assert_eq!(told.brain, "mind");
+        let used = told.r#use.unwrap();
+        assert_eq!(used.model, "m");
+        counted.insert(used.call, used.output_tokens);
+    }
+}
+
+#[tokio::test]
+async fn what_a_call_used_is_counted_once_however_often_it_is_told() {
+    let folder = tempfile::tempdir().unwrap();
+    let Saying {
+        core,
+        mut client,
+        host: _host,
+        mut brain,
+        act: _,
+        mark: _,
+        _urgent,
+    } = saying(folder.path()).await;
+    let info = client.get_info(GetInfoRequest {}).await.unwrap();
+    assert_eq!(info.into_inner().features, ["model_use"]);
+    // The second comes twice, and the one without a name cannot be counted.
+    for (call, output) in [("one", 3), ("two", 4), ("two", 4), ("", 100), ("three", 5)] {
+        say(&mut brain, used(call, output));
+    }
+    let mut counted = BTreeMap::new();
+    count(&mut client, 4, &mut counted).await;
+    let expected =
+        [("one", 3), ("three", 5), ("two", 4)].map(|(call, used)| (call.to_owned(), used));
+    assert_eq!(counted, BTreeMap::from(expected.clone()));
+
+    // A host that lost its cursor reads them all again, also after the body began anew and forgot what was said.
+    let left = client.forget(forget("once", "")).await.unwrap();
+    println!("{left:?}");
+    core.end().await;
+    let (core, mut client) = Core::start(folder.path()).await;
+    count(&mut client, 4, &mut counted).await;
+    assert_eq!(counted, BTreeMap::from(expected));
+    core.end().await;
 }
 
 /// The types of all events that are kept, in their order.

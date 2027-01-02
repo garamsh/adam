@@ -168,6 +168,13 @@ pub enum Event {
         /// How.
         ended: Ended,
     },
+    /// A part says what a call of a model used.
+    Used {
+        /// Name of the part.
+        by: String,
+        /// The use, in the form of the body contract.
+        what: Vec<u8>,
+    },
     /// It never started, and will not under this sending.
     NotStarted {
         /// Name of the part that sent it.

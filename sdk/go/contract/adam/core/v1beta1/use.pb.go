@@ -101,8 +101,8 @@ type ModelUse struct {
 	CacheReadTokens uint64 `protobuf:"varint,4,opt,name=cache_read_tokens,json=cacheReadTokens,proto3" json:"cache_read_tokens,omitempty"`
 	// Tokens of the answer.
 	OutputTokens uint64 `protobuf:"varint,5,opt,name=output_tokens,json=outputTokens,proto3" json:"output_tokens,omitempty"`
-	// Names the call for good, so that a report that comes twice is counted once. A brain that writes
-	// its answers down uses the brain's key prefix and the number of the answer's record.
+	// Names the call for good, so that a report that comes twice is counted once. At most 128 bytes. Random, or the
+	// key of what made the call, and never the same for two calls.
 	Call          string `protobuf:"bytes,6,opt,name=call,proto3" json:"call,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

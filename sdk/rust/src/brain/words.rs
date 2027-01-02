@@ -59,6 +59,8 @@ pub(super) struct Brain {
     run: u64,
     /// The answers to `Hello` that are still to come.
     unanswered: u32,
+    /// The core takes what a call of a model used.
+    counts: bool,
     max_word: usize,
     clock: (u64, Instant),
     /// `Alive` is said by the loop that does the work and never beside it, so a brain that hangs
@@ -133,6 +135,7 @@ impl Brain {
             return Err(SessionError::Broken("a largest word that is too small"));
         }
         let takes = core.can.contains(&wire::Addition::Flow.into());
+        let counts = core.can.contains(&wire::Addition::Use.into());
         let now = Instant::now();
         Ok(Self {
             uses: families,
@@ -143,6 +146,7 @@ impl Brain {
             origin: core.origin,
             run: core.run,
             unanswered,
+            counts,
             max_word: core.max_word as usize,
             clock: (core.now_us, now),
             alive_every: Duration::from_millis(u64::from(core.lost_after_ms.max(50)) / 4),
@@ -724,6 +728,14 @@ impl Brain {
             busy,
             activity: shown.encode_to_vec(),
         }))
+    }
+
+    pub(super) fn used(&self, used: &core_wire::ModelUse) -> Result<(), SessionError> {
+        if !self.counts {
+            return Ok(());
+        }
+        let what = used.encode_to_vec();
+        self.say(W::Used(wire::Used { what }))
     }
 
     pub(super) async fn close(self) {

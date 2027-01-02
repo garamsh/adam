@@ -132,7 +132,7 @@ message GetInfoResponse {
   string version = 1;
   // The contracts it serves, such as `adam.body.v1beta1` and `adam.plugin.v1beta1`.
   repeated string contracts = 2;
-  // Names of additions to them. None in the first release.
+  // Names of additions to them. `model_use`: the events say what each call of a model used (ModelUsed).
   repeated string features = 3;
   // The kinds built in.
   repeated adam.core.v1beta1.KindVersion kinds = 4;
@@ -379,7 +379,8 @@ message BrainState {
   adam.text.v1beta1.Cause cause = 4;
 }
 
-// The use of one model call. A body that speaks the Link contract to its parts does not give it yet.
+// The use of one model call. It is there also for a call that failed and had used something, and stays when its
+// conversation is forgotten. A body gives it when GetInfo.features has `model_use`.
 message ModelUsed {
   // The brain.
   string brain = 1;

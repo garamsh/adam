@@ -328,7 +328,7 @@ impl BodyService for Service {
         Ok(Response::new(GetInfoResponse {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             contracts: vec!["adam.body.v1beta1".to_owned()],
-            features: Vec::new(),
+            features: vec!["model_use".to_owned()],
             kinds: Vec::new(),
         }))
     }

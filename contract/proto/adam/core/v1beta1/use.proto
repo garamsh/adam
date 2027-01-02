@@ -14,8 +14,8 @@ message ModelUse {
   uint64 cache_read_tokens = 4;
   // Tokens of the answer.
   uint64 output_tokens = 5;
-  // Names the call for good, so that a report that comes twice is counted once. A brain that writes
-  // its answers down uses the brain's key prefix and the number of the answer's record.
+  // Names the call for good, so that a report that comes twice is counted once. At most 128 bytes. Random, or the
+  // key of what made the call, and never the same for two calls.
   string call = 6;
 }
 

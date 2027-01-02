@@ -20,7 +20,14 @@ use crate::{Core, Kind, Lane, LinkId, Lost, Now, Out, Part, word};
 /// The version of the contract that the core speaks.
 const VERSION: u32 = 1;
 /// The additions that the core understands on every way and of every part.
-const CAN: [Addition; 3] = [Addition::Flow, Addition::Kinds, Addition::Erase];
+const CAN: [Addition; 4] = [
+    Addition::Flow,
+    Addition::Kinds,
+    Addition::Erase,
+    Addition::Use,
+];
+/// Largest of what a part says that a call used.
+const MOST_USED: usize = 1 << 10;
 /// A part has to take words of this many bytes at least, and may say that it takes ones of as many at most.
 const SMALLEST_WORD: u32 = 256;
 const LARGEST_WORD: u32 = 1 << 20;
@@ -190,6 +197,7 @@ impl Core {
             }
             Some(W::Keep(keep)) => self.keep(link, keep),
             Some(W::Doing(doing)) => self.doing(link, doing),
+            Some(W::Used(used)) => self.used(link, used.what),
             Some(W::Registered(registered)) if !registered.taken => {
                 self.does_not_fit(link, &registered.text);
                 Ok(())
@@ -207,6 +215,18 @@ impl Core {
 
     pub(crate) fn up(&mut self, link: LinkId) -> Option<&mut Session> {
         self.links.get_mut(&link)?.up.as_mut()
+    }
+
+    fn used(&mut self, link: LinkId, what: Vec<u8>) -> Result<(), Breach> {
+        if what.len() > MOST_USED {
+            return Err("a use is larger than it may be".into());
+        }
+        let Some(to) = self.links.get(&link) else {
+            return Ok(());
+        };
+        let by = to.part.name.clone();
+        self.out.push(Out::Event(crate::Event::Used { by, what }));
+        Ok(())
     }
 
     pub(crate) fn hello(&mut self, link: LinkId, hello: Hello) {

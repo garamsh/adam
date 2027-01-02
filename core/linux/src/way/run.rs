@@ -902,7 +902,10 @@ impl Run {
                     self.happened.push(event);
                     let mut bytes: usize = self.happened.iter().map(size).sum();
                     while self.happened.len() > MOST_HAPPENED || bytes > MOST_HAPPENED_BYTES {
-                        bytes -= size(&self.happened.remove(0));
+                        // What was paid for goes last: the host counts by it.
+                        let is_use = |event: &Event| matches!(event, Event::Used { .. });
+                        let oldest = self.happened.iter().position(|one| !is_use(one));
+                        bytes -= size(&self.happened.remove(oldest.unwrap_or(0)));
                     }
                 }
                 Out::MayRegister {
@@ -1038,6 +1041,7 @@ fn size(event: &Event) -> usize {
     match event {
         Event::Sent { act, .. } => act.arguments.len(),
         Event::Ended { ended, .. } => ended.detail.len(),
+        Event::Used { what, .. } => what.len(),
         _ => 0,
     }
 }
