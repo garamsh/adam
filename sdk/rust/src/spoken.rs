@@ -2,7 +2,7 @@
 //! as a part that gives a device of it needs it: its name, its version, and the numbers of its
 //! actions and streams. Whether the package keeps the rules of a kind is for the core to say.
 
-use adam_link::kind::{ActionRule, KindRule, StreamRule};
+use adam_link::kind::{ActionRule, KindRule, PieceDelivery, StreamRule};
 use prost::Message;
 use sha2::{Digest, Sha256};
 
@@ -13,6 +13,8 @@ pub(crate) struct Spoken {
     pub digest: u64,
     pub actions: Vec<(u32, String)>,
     pub streams: Vec<(u32, String)>,
+    /// The actions whose output has to arrive whole: nothing keeps it, and none may be left out.
+    pub every: Vec<u32>,
 }
 
 // The parts of descriptor.proto that hold the options of a kind.
@@ -60,10 +62,16 @@ pub(crate) fn read(bytes: &[u8]) -> Option<Spoken> {
     let kind = KindRule::decode(kind).ok()?;
     let mut actions = Vec::new();
     let mut streams = Vec::new();
+    let mut every = Vec::new();
     let messages = set.file.iter().flat_map(|file| &file.messages);
     for options in messages.filter_map(|message| message.options.as_ref()) {
         if let Some(action) = &options.action {
             let action = ActionRule::decode(action.as_slice()).ok()?;
+            let whole = (action.gives.as_ref())
+                .is_some_and(|gives| gives.delivery() == PieceDelivery::Every);
+            if whole && !action.keeps {
+                every.push(action.number);
+            }
             actions.push((action.number, action.name));
         }
         if let Some(stream) = &options.stream {
@@ -79,6 +87,7 @@ pub(crate) fn read(bytes: &[u8]) -> Option<Spoken> {
         digest: u64::from_le_bytes(digest),
         actions,
         streams,
+        every,
     })
 }
 
