@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -131,6 +132,7 @@ func (m *machine) run(args ...string) *running {
 	require.Eventually(m.t, func() bool {
 		return strings.Contains(r.stderr.String(), "runs with revision")
 	}, 30*time.Second, 10*time.Millisecond, "the body did not start: %s", &r.stderr)
+	m.awaitBothStarts()
 	return r
 }
 
@@ -155,13 +157,18 @@ func (m *machine) begin(args ...string) *running {
 	return r
 }
 
-// starts reads the starts of one of the two programs.
+// starts reads the starts of one of the two programs that are written in full.
 func (m *machine) starts(program string) []started {
 	m.t.Helper()
 	text, err := os.ReadFile(filepath.Join(m.body, program, "starts"))
-	require.NoError(m.t, err)
+	if !errors.Is(err, os.ErrNotExist) {
+		require.NoError(m.t, err)
+	}
 	var all []started
 	for line := range strings.Lines(string(text)) {
+		if !strings.HasSuffix(line, "\n") {
+			break
+		}
 		var one started
 		require.NoError(m.t, json.Unmarshal([]byte(line), &one))
 		all = append(all, one)
@@ -173,7 +180,15 @@ func (m *machine) starts(program string) []started {
 func (m *machine) awaitStart(program string, count int, within time.Duration) {
 	m.t.Helper()
 	require.Eventually(m.t, func() bool { return len(m.starts(program)) >= count }, within, 20*time.Millisecond,
-		"the %s was not started again", program)
+		"the %s was not started %d times", program, count)
+}
+
+// awaitBothStarts waits until each program has written its first start. A program answers before
+// it has written it, so the body can run while the file is not there yet.
+func (m *machine) awaitBothStarts() {
+	m.t.Helper()
+	m.awaitStart("core", 1, 10*time.Second)
+	m.awaitStart("launcher", 1, 10*time.Second)
 }
 
 // follower is an `adam events` in the background.
