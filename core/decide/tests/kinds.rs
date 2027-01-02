@@ -337,8 +337,15 @@ fn what_an_entry_leaves_out_counts_like_what_it_says() {
     assert!(said(&fields, &[10, 2, 8, 1]).is_err());
     assert!(said(&fields, &[18, 2, 8, 1]).is_ok());
 
-    // In all at most 65,536 fields, whether they are said or not.
+    // In all at most 65,536 fields, with those that are looked at where they are not said.
     let fields = "map<int32, Again> a = 1;";
-    assert!(said(fields, &[10, 0].repeat(32_768)).is_ok());
-    assert!(said(fields, &[10, 0].repeat(32_769)).is_err());
+    assert!(said(fields, &[10, 0].repeat(21_845)).is_ok());
+    assert!(said(fields, &[10, 0].repeat(21_846)).is_err());
+    let rule = "[(adam.kind.v1beta2.field) = {has_range: true max: 1}]";
+    let many: String = (1..=7)
+        .map(|at| format!("int32 f{at} = {at} {rule}; "))
+        .collect();
+    let fields = format!("message Ruled {{ {many} }} repeated Ruled a = 1;");
+    assert!(said(&fields, &[10, 0].repeat(8_192)).is_ok());
+    assert!(said(&fields, &[10, 0].repeat(8_193)).is_err());
 }
