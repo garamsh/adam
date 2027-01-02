@@ -111,6 +111,8 @@ One step of the brain:
 - **The key of an action** is the part's `Key.origin` and the next number, counted from `Ready.next_action`. The brain writes it to the log before it sends the action under it, so after a restart it asks and sends under the key it wrote down. An action whose arguments or device change takes a new key.
 - **What a call of a model used** goes to the brain's own log, as the model and the counts of tokens with none of the text. The contract has no word for it.
 - **What a command, a file or a tool server says is data.** The contract does not mark the end of an action as untrusted, so the brain tells the model that for each of them.
+- **A snapshot is also written before the log is full**, after 512 records or 4 MiB of them, and one goes before a record that the core refused for room, then at any point of a step.
+- **Nothing too large is sent.** An action whose arguments are over 1,000,000 bytes, such as the write of an `edit` that made a file too large, is not sent and the model is told. A text that is longer than the text kind takes is cut, and says so.
 
 ## Long conversations
 

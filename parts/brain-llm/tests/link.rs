@@ -5,12 +5,15 @@ use std::error::Error;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::time::Duration;
 
+use adam_brain_llm::mind::{Config, Dev, Effect, Event, Mind, Names, Said};
+use adam_brain_llm::provider::{Call, Reply, Stop, Usage};
 use adam_brain_llm::{given, serve};
 use adam_contract::text::v1beta1::{Heard, Say};
 use adam_link::word::Word as W;
 use adam_link::{self as wire, Word};
 use adam_sdk::connection::Program;
 use adam_sdk::given::{Part, Value};
+use adam_sdk::kinds::command;
 use adam_sdk::link::Link;
 use prost::Message;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -163,8 +166,8 @@ async fn talk(core: &mut Socket) -> Result<(), Failed> {
     Ok(())
 }
 
-#[tokio::test]
-async fn takes_what_is_said_acts_under_the_next_number_and_settles_the_end() -> Result<(), Failed> {
+/// Runs the brain against the core that `play` plays.
+async fn against(play: impl AsyncFn(&mut Socket) -> Result<(), Failed>) -> Result<(), Failed> {
     let (main, mut sure) = socket()?;
     // Kept open: a closed socket is a core that is lost.
     let (halt, _urgent) = socket()?;
@@ -192,6 +195,168 @@ async fn takes_what_is_said_acts_under_the_next_number_and_settles_the_end() -> 
     let brain = serve(Link::words(main, halt)?, program, &given, "key");
     tokio::select! {
         ended = brain => Err(format!("the brain ended: {ended:?}").into()),
-        talked = talk(&mut sure) => talked,
+        played = play(&mut sure) => played,
     }
+}
+
+#[tokio::test]
+async fn takes_what_is_said_acts_under_the_next_number_and_settles_the_end() -> Result<(), Failed> {
+    against(talk).await
+}
+
+/// The records of a brain that has an answer with two commands and has sent neither.
+fn two_calls() -> Vec<(u64, Vec<u8>)> {
+    let mut mind = Mind::new(Config {
+        model: "m".to_owned(),
+        window: 100_000,
+        max_tokens: 1_000,
+        instructions: String::new(),
+        max_steps: 0,
+        max_cost: 0,
+        max_time: Duration::ZERO,
+        max_command: Duration::ZERO,
+        price: [0; 4],
+    });
+    let mut records = Vec::new();
+    let call = |id: &str| Call {
+        id: id.to_owned(),
+        name: "run".to_owned(),
+        input: r#"{"command":"true"}"#.to_owned(),
+    };
+    let mut events = vec![
+        Event::Answered {
+            answer: Ok(Reply {
+                raw: "raw".to_owned(),
+                text: String::new(),
+                calls: vec![call("a"), call("b")],
+                stop: Stop::Done,
+            }),
+            used: Usage::default(),
+            jitter: 0.0,
+        },
+        Event::Input {
+            number: 1,
+            said: Said::Words {
+                source: "person".to_owned(),
+                trusted: true,
+                text: "go".to_owned(),
+            },
+        },
+        Event::Devices(vec![Dev {
+            name: "pc".to_owned(),
+            kind: command::KIND.to_owned(),
+        }]),
+        Event::CaughtUp,
+        Event::Started { next_record: 1 },
+    ];
+    let mut answer = events.remove(0);
+    while let Some(event) = events.pop() {
+        let mut next = vec![event];
+        while let Some(event) = next.pop() {
+            for effect in mind.step(&Unnamed, Duration::from_secs(1), event) {
+                match effect {
+                    Effect::Write { number, data, .. } => {
+                        if data.starts_with(br#"{"Intent""#) {
+                            return records;
+                        }
+                        records.push((number, data));
+                        next.push(Event::Stored(number));
+                    }
+                    Effect::Ask(_) => {
+                        events.insert(0, std::mem::replace(&mut answer, Event::Timer));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    records
+}
+
+struct Unnamed;
+
+impl Names for Unnamed {
+    fn call(&self, record: u64, call: usize, _step: u32) -> Option<String> {
+        Some(format!("{record}-{call}"))
+    }
+
+    fn text(&self, record: u64) -> Option<String> {
+        Some(record.to_string())
+    }
+}
+
+async fn run_two(core: &mut Socket) -> Result<(), Failed> {
+    let records = two_calls();
+    let next_record = records.last().ok_or("no records")?.0 + 1;
+    let W::Hello(hello) = core.hear().await? else {
+        return Err("no hello".into());
+    };
+    let used = hello.uses.iter().find(|used| used.kind.contains("command"));
+    let kind = used.ok_or("no use of the command kind")?.kind.clone();
+    core.say(W::Hello(wire::Hello {
+        versions: vec![1],
+        max_word: 1 << 20,
+        lost_after_ms: 60_000,
+        now_us: 1000,
+        origin: ORIGIN,
+        room: 1 << 20,
+        ..wire::Hello::default()
+    }))
+    .await?;
+    for (number, data) in records {
+        core.say(W::Recall(wire::Recall {
+            number,
+            data,
+            ..wire::Recall::default()
+        }))
+        .await?;
+    }
+    core.say(W::Register(wire::Register {
+        unit: Some(wire::Unit {
+            number: 1,
+            name: "desk".to_owned(),
+            ..wire::Unit::default()
+        }),
+        devices: vec![wire::Device {
+            number: 9,
+            name: "pc".to_owned(),
+            kind: Some(wire::Kind {
+                name: kind,
+                ..wire::Kind::default()
+            }),
+            state: wire::DeviceState::Ready.into(),
+            epoch: 1,
+            ..wire::Device::default()
+        }],
+        more: false,
+    }))
+    .await?;
+    core.say(W::Ready(wire::Ready {
+        next_record,
+        next_action: 5,
+    }))
+    .await?;
+    for number in [5, 6] {
+        let W::Act(act) = core.keeps_until(|word| matches!(word, W::Act(_))).await? else {
+            return Err("no act".into());
+        };
+        let key = act.key.ok_or("no key")?;
+        assert_eq!(key.number, number);
+        core.say(W::Report(wire::Report {
+            key: Some(key),
+            what: Some(wire::report::What::Ended(wire::Ended {
+                outcome: wire::Outcome::Done.into(),
+                detail: command::Ran::default().encode().to_vec(),
+                ..wire::Ended::default()
+            })),
+            ..wire::Report::default()
+        }))
+        .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn each_call_goes_out_under_its_own_number() -> Result<(), Failed> {
+    against(run_two).await
 }
