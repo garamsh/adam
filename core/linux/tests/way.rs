@@ -3,15 +3,16 @@
 // Says to clippy that the helpers here are test code too.
 #![cfg(test)]
 
-use std::io;
+use std::io::{self, Read as _};
 use std::os::unix::net::UnixStream;
+use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use adam_core_decide::Part;
 use adam_core_linux::store::StoreError;
-use adam_core_linux::way::{Remote, Run, Seen, read_word, write_word};
+use adam_core_linux::way::{Remote, Run, Seen, read_word, start, write_word};
 use adam_link::word::Word as W;
 use adam_link::{Alive, Hello, Stop, Word};
 
@@ -229,4 +230,35 @@ fn a_part_that_does_not_read_keeps_no_other_from_being_heard() {
     for _ in 0..4 {
         assert!(local.hear(SOON).is_some());
     }
+}
+
+/// The program says the word that its start information is, hears an answer, and shows its key. Then it ends,
+/// which the core sees.
+#[test]
+fn a_program_that_is_started_has_its_way_its_start_and_its_key() {
+    let body = Body::new();
+    let mut info = Vec::new();
+    write_word(&mut info, &hello()).unwrap();
+    let mut program = Command::new("/bin/sh");
+    program
+        .args([
+            "-c",
+            "cat <&5 >&3; head -c 4 <&3 | wc -c; cat <&6; test -S /proc/$$/fd/4 && echo ' urgent'",
+        ])
+        .stdout(Stdio::piped());
+    let (link, mut child) = start(&body.remote, part(), program, &info, b"secret").unwrap();
+    let mut said = String::new();
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut said)
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    assert_eq!(
+        said.split_whitespace().collect::<Vec<_>>(),
+        ["4", "secret", "urgent"]
+    );
+    let seen = body.seen.recv_timeout(SOON).unwrap();
+    assert!(matches!(seen, Seen::Lost { link: of, .. } if of == link));
 }

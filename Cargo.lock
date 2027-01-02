@@ -106,6 +106,7 @@ dependencies = [
  "adam-contract",
  "adam-core-decide",
  "adam-link",
+ "command-fds",
  "getrandom 0.4.4",
  "prost",
  "prost-reflect",

@@ -12,6 +12,7 @@ workspace = true
 adam-contract = { version = "0.0.0", path = "../../contract/rust" }
 adam-core-decide = { version = "0.0.0", path = "../decide" }
 adam-link = { version = "0.0.0", path = "../../contract/link" }
+command-fds = "0.3.4"
 getrandom = "0.4.4"
 prost = "0.14.6"
 prost-reflect = "0.16.5"
