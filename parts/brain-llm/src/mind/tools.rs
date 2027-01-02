@@ -406,12 +406,13 @@ fn done(intent: &Intent, detail: &[u8]) -> (String, bool, Seen) {
                 command::How::Signal(signal) => format!("ended by signal {signal}"),
                 command::How::Unknown => "ended".to_owned(),
             };
-            let mut output = String::from_utf8_lossy(&ran.head).into_owned();
-            if ran.dropped_bytes > 0 {
-                output.push_str(&format!("\n[{} bytes left out]\n", ran.dropped_bytes));
+            let mut text = shorten(&printed(&ran));
+            // Whoever ran it kept all of it in a file, which the model can read.
+            let cut = ran.dropped_bytes > 0 || text.len() < ran.output_bytes as usize;
+            if cut && !ran.output_path.is_empty() {
+                text.push_str(&format!("\nAll of it is in {}", ran.output_path));
             }
-            output.push_str(&String::from_utf8_lossy(&ran.tail));
-            (format!("{how}\n{}", shorten(&output)), false, None)
+            (format!("{how}\n{text}"), false, None)
         }
         files::READ => {
             let (Ok(content), Ok(read)) = (
@@ -451,6 +452,23 @@ pub(super) fn still_running(handle: &str, output: &str) -> String {
     text
 }
 
+/// The first and the last bytes of an output, put together. They overlap when the output is short.
+fn printed(ran: &command::Ran) -> String {
+    let (head, tail) = (&ran.head[..], &ran.tail[..]);
+    let (total, have) = (ran.output_bytes, (head.len() + tail.len()) as u64);
+    let mut bytes = head.to_vec();
+    if total > 0 && total < have {
+        let both = usize::try_from(have - total).unwrap_or(usize::MAX);
+        bytes.extend_from_slice(&tail[both.min(tail.len())..]);
+    } else {
+        if total > have || ran.dropped_bytes > 0 {
+            bytes.extend_from_slice(b"\n[...]\n");
+        }
+        bytes.extend_from_slice(tail);
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
 /// A long result keeps its start and its end.
 fn shorten(text: &str) -> String {
     let length = text.chars().count();
@@ -463,4 +481,25 @@ fn shorten(text: &str) -> String {
         "{head}\n[{} characters left out]\n{tail}",
         length - HEAD - TAIL
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ran(head: &str, tail: &str, total: u64) -> command::Ran {
+        command::Ran {
+            head: Bytes::copy_from_slice(head.as_bytes()),
+            tail: Bytes::copy_from_slice(tail.as_bytes()),
+            output_bytes: total,
+            ..command::Ran::default()
+        }
+    }
+
+    #[test]
+    fn a_head_and_a_tail_that_overlap_are_printed_once() {
+        assert_eq!(printed(&ran("abc", "abc", 3)), "abc");
+        assert_eq!(printed(&ran("abcd", "cdef", 6)), "abcdef");
+        assert_eq!(printed(&ran("ab", "yz", 26)), "ab\n[...]\nyz");
+    }
 }
