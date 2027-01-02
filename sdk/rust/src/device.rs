@@ -11,6 +11,8 @@ use bytes::Bytes;
 
 use crate::moment::Moment;
 use crate::pool::Lent;
+use crate::session::SessionError;
+use crate::spoken::{self, Spoken};
 
 /// Why a kind cannot be used.
 #[derive(Debug, thiserror::Error)]
@@ -25,7 +27,14 @@ pub enum KindError {
 
 /// One version of a kind that a part speaks.
 #[derive(Clone, Debug)]
-pub struct Kind(pub(crate) Arc<Package>);
+pub struct Kind(pub(crate) Form);
+
+/// Which contract the package of a kind was written for.
+#[derive(Clone, Debug)]
+pub(crate) enum Form {
+    Present(Arc<Package>),
+    Link(Arc<Spoken>),
+}
 
 impl Kind {
     /// A common kind, by its name.
@@ -37,21 +46,42 @@ impl Kind {
         let mut all = Package::common()?.into_iter();
         let found = all.find(|package| package.version.name == name);
         let found = found.ok_or_else(|| KindError::NotCommon(name.to_owned()))?;
-        Ok(Self(Arc::new(found)))
+        Ok(Self(Form::Present(Arc::new(found))))
     }
 
-    /// A kind of one's own, from the bytes of its package.
+    /// A kind from its package, the serialized `FileDescriptorSet` of its files, with the options
+    /// of `adam.kind.v1beta2` or of the contract of today. One of the first can be given over the
+    /// Link contract alone, and one of the second, unless it is common, over today's alone.
+    ///
+    /// The SDK refuses unknown fields in the arguments of the common kinds only. Arguments of
+    /// another kind reach the part as they came, and a decoder that skips what it does not know
+    /// does not show it: a part that has to refuse them checks for it itself.
     ///
     /// # Errors
     ///
-    /// When they are no package.
+    /// When the bytes are no package.
     pub fn parse(bytes: &[u8]) -> Result<Self, KindError> {
-        Ok(Self(Arc::new(Package::parse(bytes)?)))
+        if let Some(spoken) = spoken::read(bytes) {
+            return Ok(Self(Form::Link(Arc::new(spoken))));
+        }
+        Ok(Self(Form::Present(Arc::new(Package::parse(bytes)?))))
     }
 
     /// Its name.
     pub fn name(&self) -> &str {
-        &self.0.version.name
+        match &self.0 {
+            Form::Present(package) => &package.version.name,
+            Form::Link(spoken) => &spoken.name,
+        }
+    }
+
+    pub(crate) fn present(&self) -> Result<&Package, SessionError> {
+        match &self.0 {
+            Form::Present(package) => Ok(package),
+            Form::Link(_) => Err(SessionError::Misuse(
+                "a kind that the contract of today cannot say",
+            )),
+        }
     }
 }
 
@@ -91,9 +121,47 @@ pub struct Limits {
     pub must_rearm: bool,
     pub max_open_actions: u32,
     pub max_ahead: u64,
+    /// From a stop or a lost session it is in its safe state within this time. 0: it has nothing
+    /// that moves. Said over the Link contract alone, as the two below are.
+    pub safe_within_ms: u64,
+    /// When the program that gives it dies or hangs, it is in its safe state within this time, by
+    /// something that needs neither. 0: nothing does that, or nobody knows; an action that needs a
+    /// guard is then not started.
+    pub dead_within_ms: u64,
+    /// What does that.
+    pub guard: Option<Guard>,
+}
+
+/// What makes a device safe when the program that gives it is gone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Guard {
+    /// The device itself, when it hears nothing for a time. Said only when the time was read back
+    /// from the device in this session.
+    DeviceTimeout,
+    /// A circuit that takes the enable line away when the pulses of the program end.
+    EnableCircuit,
+    /// The watchdog of the chip that the program runs on, whose reset leaves the outputs safe.
+    ChipWatchdog,
 }
 
 impl Limits {
+    pub(crate) fn from_link(limits: &adam_link::Limits) -> Self {
+        Self {
+            watchdog_ms: limits.watchdog_ms.into(),
+            must_rearm: limits.must_rearm,
+            max_open_actions: limits.max_open,
+            max_ahead: limits.max_ahead.into(),
+            safe_within_ms: limits.safe_within_ms.into(),
+            dead_within_ms: limits.dead_within_ms.into(),
+            guard: match limits.guard() {
+                adam_link::Guard::Unspecified => None,
+                adam_link::Guard::DeviceTimeout => Some(Guard::DeviceTimeout),
+                adam_link::Guard::EnableCircuit => Some(Guard::EnableCircuit),
+                adam_link::Guard::ChipWatchdog => Some(Guard::ChipWatchdog),
+            },
+        }
+    }
+
     pub(crate) fn into_wire(self) -> wire::DeviceLimits {
         wire::DeviceLimits {
             watchdog_ms: self.watchdog_ms,
@@ -110,6 +178,7 @@ impl Limits {
             must_rearm: limits.must_rearm,
             max_open_actions: limits.max_open_actions,
             max_ahead: limits.max_ahead,
+            ..Self::default()
         }
     }
 }
@@ -241,6 +310,10 @@ pub struct Device {
     pub seen_on: String,
     /// Whether it can be used now.
     pub state: State,
+    /// What this one device is, in the words of who made or set up the part that gives it, or
+    /// empty. It is not to be trusted: no right, guard or approval is drawn from it. Said over the
+    /// Link contract alone.
+    pub description: String,
     pub(crate) epoch: u64,
 }
 
@@ -260,6 +333,7 @@ impl Device {
             } else {
                 State::Away
             },
+            description: String::new(),
             epoch: device.epoch,
         })
     }
@@ -299,6 +373,9 @@ pub struct Observation {
     pub data: Bytes,
     /// What is too large to be copied, such as the pixels of a picture. Given back when dropped.
     pub lent: Option<Lent>,
+    /// What an action that is decided from it names it by: its sequence, and over the Link
+    /// contract its time.
+    pub(crate) mark: u64,
 }
 
 impl Observation {
@@ -319,12 +396,13 @@ impl Observation {
             trusted: false,
             data: data.into(),
             lent: None,
+            mark: sequence,
         }
     }
 
     /// What is decided from this one.
     pub fn seen(&self) -> Option<Seen> {
-        Seen::of(self.sequence)
+        Seen::of(self.mark)
     }
 
     pub(crate) fn from_wire(event: wire::StreamEvent, lent: Option<Lent>) -> Option<Self> {
@@ -338,6 +416,7 @@ impl Observation {
             trusted,
             data: event.data,
             lent,
+            mark: event.sequence,
         })
     }
 
