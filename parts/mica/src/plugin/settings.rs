@@ -3,8 +3,8 @@
 //! - `url`, `namespace`, `sandbox`: the node API and the computer on it, needed.
 //! - `secret`: the name of the box's secret that holds the token. Or `token_file`: a file with a
 //!   token, for where no gateway puts one in. Exactly one of the two.
-//! - `ca_file`: the authority of the node API's certificate, in place of the machine's. Behind a
-//!   gateway it is the gateway that needs it.
+//! - `ca_file`: the authority of the node API's certificate, in place of the machine's. Where the
+//!   gateway puts the token in, it is the gateway that needs it.
 //! - `folder`: where commands start, in place of where an `exec` starts, and the folder that `files`
 //!   stays in.
 //! - `state`: where the memory of past actions is, `.adam` in the folder unless it is said.
@@ -72,6 +72,13 @@ fn private(url: &str) -> bool {
             .is_ok_and(|a| a.is_loopback())
 }
 
+/// The host and port of `url`, as the hosts of a secret name them.
+fn host_of(url: &str) -> Option<String> {
+    let url = reqwest::Url::parse(url).ok()?;
+    let port = url.port_or_known_default()?;
+    Some(format!("{}:{port}", url.host_str()?))
+}
+
 /// The computer the spec names.
 pub(super) fn read(part: &Part) -> Result<Settings, SettingsError> {
     let mut texts = std::collections::HashMap::new();
@@ -91,16 +98,17 @@ pub(super) fn read(part: &Part) -> Result<Settings, SettingsError> {
     let name = take("sandbox").ok_or(SettingsError::Missing("sandbox"))?;
     let gateway = part.endpoints.get("gateway").map(PathBuf::from);
     let file = take("token_file");
+    let mut gateway_puts_token = false;
     let token = match (take("secret"), file.as_ref()) {
         // The placeholder is not secret: sluice puts the token in its place.
         // Without a gateway nothing puts it in.
         (Some(_), None) if gateway.is_none() => return Err(SettingsError::Gateway),
-        (Some(secret), None) => part
-            .secrets
-            .iter()
-            .find(|known| known.name == secret)
-            .map(|known| known.placeholder.clone())
-            .ok_or(SettingsError::Secret(secret))?,
+        (Some(secret), None) => {
+            let found = part.secrets.iter().find(|known| known.name == secret);
+            let found = found.ok_or(SettingsError::Secret(secret))?;
+            gateway_puts_token = host_of(&url).is_some_and(|host| found.hosts.contains(&host));
+            found.placeholder.clone()
+        }
         (None, Some(file)) => std::fs::read_to_string(file)
             .map_err(|error| SettingsError::File("token_file", error))?
             .trim()
@@ -123,6 +131,7 @@ pub(super) fn read(part: &Part) -> Result<Settings, SettingsError> {
             ca_pem,
             token_file: file.map(PathBuf::from),
             gateway,
+            gateway_puts_token,
         },
         folder: take("folder"),
         state: take("state"),
@@ -183,6 +192,23 @@ mod tests {
         let settings = with(&[("secret", "node")]).expect("settings");
         assert_eq!(settings.endpoint.token, "placeholder-of-the-node");
         assert!(settings.folder.is_none() && settings.state.is_none());
+    }
+
+    #[test]
+    fn the_gateway_puts_the_token_in_only_for_a_secret_of_the_nodes_host() {
+        let keyed = |hosts: &[&str]| {
+            let mut part = part(&[&COMPUTER[..], &[("secret", "node")]].concat());
+            part.secrets[0].hosts = hosts.iter().map(|host| (*host).to_owned()).collect();
+            read(&part).expect("settings").endpoint.gateway_puts_token
+        };
+        assert!(keyed(&["other:443", "node:7443"]));
+        assert!(!keyed(&[]));
+        assert!(!keyed(&["node:443", "other:7443"]));
+
+        let file = format!("{}/Cargo.toml", env!("CARGO_MANIFEST_DIR"));
+        let mut part = part(&[&COMPUTER[..], &[("token_file", &file)]].concat());
+        part.secrets[0].hosts = vec!["node:7443".to_owned()];
+        assert!(!read(&part).expect("settings").endpoint.gateway_puts_token);
     }
 
     #[test]

@@ -1,4 +1,5 @@
-//! The connection behind a gateway: a Unix socket that is told the node's address in the request.
+//! The connection behind a gateway: a Unix socket that is told the node's address in the request, or
+//! that is asked to carry the connection to the node.
 
 #[expect(
     dead_code,
@@ -66,6 +67,7 @@ fn settings(url: &str, socket: &Path, state: &Path) -> Settings {
             token_file: None,
             ca_pem: None,
             gateway: Some(socket.to_owned()),
+            gateway_puts_token: true,
         },
         folder: None,
         state: Some(state.to_string_lossy().into_owned()),
@@ -121,6 +123,62 @@ async fn a_url_that_is_not_https_is_refused_behind_a_gateway()
     let connected = Computer::connect(&settings("http://node.invalid", &socket, &state)).await;
     assert!(connected.is_err());
     assert!(asked.lock().map_err(|_| "poisoned")?.is_empty());
+    Ok(())
+}
+
+/// The gateway only carries the bytes where it does not put the token in, so what leaves the
+/// connection has to be TLS: with no secret, and with a token from a file.
+#[tokio::test]
+async fn an_https_url_without_a_secret_for_it_is_reached_over_tls()
+-> Result<(), Box<dyn std::error::Error>> {
+    for from_file in [false, true] {
+        // On a disk: the state folder may not be in memory.
+        let folder = scratch::Scratch::new()?;
+        let short = tempfile::tempdir()?;
+        let socket = short.path().join("gateway");
+        let listener = tokio::net::UnixListener::bind(&socket)?;
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let saw = Arc::clone(&seen);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    let Ok(byte) = stream.read_u8().await else {
+                        break;
+                    };
+                    head.push(byte);
+                }
+                let agreed = b"HTTP/1.1 200 Connection established\r\n\r\n";
+                if stream.write_all(agreed).await.is_ok()
+                    && let Ok(first) = stream.read_u8().await
+                    && let Ok(mut saw) = saw.lock()
+                {
+                    saw.push((String::from_utf8_lossy(&head).into_owned(), first));
+                }
+            }
+        });
+
+        let state = folder.path().join("state");
+        let mut settings = settings("https://node.invalid:7443", &socket, &state);
+        settings.endpoint.gateway_puts_token = false;
+        if from_file {
+            let token = folder.path().join("token");
+            std::fs::write(&token, "a token")?;
+            settings.endpoint.token_file = Some(token);
+        }
+        assert!(Computer::connect(&settings).await.is_err());
+
+        let seen = seen.lock().map_err(|_| "poisoned")?.clone();
+        assert!(!seen.is_empty(), "{from_file}");
+        for (head, first) in seen {
+            assert!(
+                head.starts_with("CONNECT node.invalid:7443 HTTP/1.1\r\n"),
+                "{head}"
+            );
+            // A record of the TLS handshake.
+            assert_eq!(first, 0x16);
+        }
+    }
     Ok(())
 }
 
