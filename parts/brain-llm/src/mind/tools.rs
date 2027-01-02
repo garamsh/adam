@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 
+use super::skills::{self, Skilled};
 use super::{Dev, Intent, Names, News, State, edit};
 use crate::provider::Tool;
 
@@ -55,6 +56,9 @@ pub struct Prefix {
     /// The attached tool servers whose list had not come when this was made.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unlisted: Vec<String>,
+    /// Where each skill that is named here is read, by the name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub skills: BTreeMap<String, skills::At>,
 }
 
 /// A tool of a tool server, as the server has it now.
@@ -219,7 +223,12 @@ fn tool(name: &str, description: &str, required: &str, properties: &str) -> Tool
     }
 }
 
-pub(super) fn prefix(instructions: &str, devices: &[Dev], offered: &[Offered]) -> Prefix {
+pub(super) fn prefix(
+    instructions: &str,
+    devices: &[Dev],
+    offered: &[Offered],
+    listed: &[Skilled],
+) -> Prefix {
     let has = |kind| devices.iter().any(|device| device.kind == kind);
     let mut tools = Vec::new();
     if has(command::KIND) {
@@ -287,6 +296,12 @@ pub(super) fn prefix(instructions: &str, devices: &[Dev], offered: &[Offered]) -
             system.push_str(&offered.name);
         }
     }
+    let mut named = BTreeMap::new();
+    if let Some((said, tool, at)) = skills::offer(listed) {
+        system.push_str(&said);
+        tools.push(tool);
+        named = at;
+    }
     if !instructions.is_empty() {
         system.push_str("\n\n");
         system.push_str(instructions);
@@ -298,6 +313,7 @@ pub(super) fn prefix(instructions: &str, devices: &[Dev], offered: &[Offered]) -
         tools,
         servers: servers.collect(),
         unlisted: Vec::new(),
+        skills: named,
     }
 }
 
@@ -330,6 +346,7 @@ pub(super) fn readable(prefix: Option<&Prefix>, name: &str, input: &str) -> bool
         "write" => arguments::<edit::WriteFile>(input).is_ok(),
         FIND => arguments::<Find>(input).is_ok(),
         CALL_TOOL => arguments::<Called>(input).is_ok(),
+        skills::READ => arguments::<skills::Wanted>(input).is_ok(),
         // A tool of a tool server: one named at the start, or one that came later.
         _ => {
             (named(prefix, name).is_some() || name.contains("__"))
@@ -419,6 +436,43 @@ fn server_call<N: Names>(
         at: 0,
         stopped: false,
         again: None,
+        skill: None,
+    })
+}
+
+/// The action that reads the skill which the call names.
+fn skill_read<N: Names>(
+    state: &State,
+    at: usize,
+    devices: &[Dev],
+    names: &N,
+) -> Result<Intent, String> {
+    let call = &state.calls.get(at).ok_or("there is no such call")?.call;
+    let skills::Wanted { name } = arguments(&call.input)?;
+    let mut named = state.prefix.iter().flat_map(|prefix| &prefix.skills);
+    let (_, of) = named
+        .find(|(other, _)| **other == name)
+        .ok_or_else(|| format!("there is no skill {name}"))?;
+    let mut present = devices.iter();
+    if !present.any(|device| device.name == of.device) {
+        return Err(format!("the source of {name} is away"));
+    }
+    Ok(Intent {
+        key: names
+            .call(state.answer_record, at, 0)
+            .ok_or("the answer has too many calls")?,
+        call: Some(at),
+        device: of.device.clone(),
+        action: "read".to_owned(),
+        args: skills::read(&of.id),
+        writes: None,
+        edit: None,
+        diff: None,
+        wait_seconds: 0,
+        at: 0,
+        stopped: false,
+        again: None,
+        skill: Some(name.into()),
     })
 }
 
@@ -437,6 +491,7 @@ pub(super) fn intent<N: Names>(
             let Find { query } = arguments(&call.input)?;
             return Ok(Next::Told(find(offered, &query)));
         }
+        skills::READ => return skill_read(state, at, devices, names).map(act),
         CALL_TOOL => {
             let called: Called = arguments(&call.input)?;
             let of = (called.name.as_str(), called.arguments.get());
@@ -469,6 +524,7 @@ pub(super) fn intent<N: Names>(
             at: 0,
             stopped: false,
             again: None,
+            skill: None,
         }));
     }
     if let "edit" | "write" = call.name.as_str() {
@@ -488,6 +544,7 @@ pub(super) fn intent<N: Names>(
             at: 0,
             stopped: false,
             again: None,
+            skill: None,
         }));
     }
     let mut wait_seconds = 0;
@@ -528,6 +585,7 @@ pub(super) fn intent<N: Names>(
         at: 0,
         stopped: false,
         again: None,
+        skill: None,
     }))
 }
 
@@ -563,6 +621,7 @@ pub(super) fn say<N: Names>(state: &State, devices: &[Dev], names: &N) -> Option
         at: 0,
         stopped: false,
         again: None,
+        skill: None,
     })
 }
 
@@ -570,7 +629,7 @@ type Seen = Option<(String, [u8; 32])>;
 
 /// What the model is told of the end of an action, whether it failed, and the file it showed.
 pub(super) fn result(intent: &Intent, news: News) -> (String, bool, Seen) {
-    let (outcome, message, detail) = match news {
+    let (outcome, message, detail, trusted) = match news {
         News::Output { .. } => return (String::new(), false, None),
         News::NotStarted { text, .. } => {
             return (format!("the action was not started: {text}"), true, None);
@@ -579,9 +638,20 @@ pub(super) fn result(intent: &Intent, news: News) -> (String, bool, Seen) {
             outcome,
             text,
             detail,
-        } => (outcome, text, detail),
+            trusted,
+        } => (outcome, text, detail, trusted),
     };
     match outcome {
+        // A skill's read is told apart first: other kinds have an action of the same name.
+        Outcome::Done if intent.skill.is_some() => {
+            let (text, failed) = skills::done(&detail, trusted);
+            (text, failed, None)
+        }
+        Outcome::Failed if intent.skill.is_some() => {
+            let text = skills::failed(&detail)
+                .unwrap_or_else(|| format!("the action ended failed: {message}"));
+            (text, true, None)
+        }
         Outcome::Done => done(intent, &detail),
         Outcome::Unknown => (
             format!(

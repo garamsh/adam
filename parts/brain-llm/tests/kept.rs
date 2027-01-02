@@ -324,6 +324,7 @@ fn a_part_of_a_file_or_of_an_output_says_where_the_rest_is() {
                 outcome: Outcome::Done,
                 text: String::new(),
                 detail: detail.to_vec(),
+                trusted: false,
             },
         });
         let (said, _) = last_result(&d);

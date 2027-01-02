@@ -6,6 +6,7 @@
 
 mod again;
 mod edit;
+mod skills;
 mod state;
 mod summary;
 mod tools;
@@ -20,6 +21,7 @@ use adam_sdk::end::Outcome;
 use adam_sdk::kinds::{command, files};
 
 pub use self::again::Again;
+pub use self::skills::{At, Skilled};
 pub use self::state::{Edit, Intent, Record, State};
 use self::tools::Next;
 pub use self::tools::Offered;
@@ -148,6 +150,8 @@ pub enum News {
         text: String,
         /// What its kind gives.
         detail: Vec<u8>,
+        /// What it gives may be followed as an instruction.
+        trusted: bool,
     },
 }
 
@@ -177,7 +181,10 @@ pub enum Event {
     Devices(Vec<Dev>),
     /// The tools of the tool servers as they are now.
     Tools(Vec<Offered>),
-    /// The attached tool servers whose list has not come, by their devices' names.
+    /// The skills of the sources that the spec trusts, as they are now.
+    Skills(Vec<Skilled>),
+    /// The attached tool servers and sources of skills whose list has not come, by their devices'
+    /// names.
     Unlisted(Vec<String>),
     /// An input.
     Input {
@@ -317,6 +324,7 @@ pub struct Mind {
     caught_up: bool,
     devices: Option<Vec<Dev>>,
     offered: Vec<Offered>,
+    skills: Vec<Skilled>,
     unlisted: Vec<String>,
     /// The tool servers that were waited for in vain, which are not waited for again.
     waited: BTreeSet<String>,
@@ -389,6 +397,7 @@ impl Mind {
             caught_up: false,
             devices: None,
             offered: Vec::new(),
+            skills: Vec::new(),
             unlisted: Vec::new(),
             waited: BTreeSet::new(),
             list_until: None,
@@ -476,6 +485,7 @@ impl Mind {
             }
             Event::Devices(devices) => self.devices = Some(devices),
             Event::Tools(offered) => self.offered = offered,
+            Event::Skills(skills) => self.skills = skills,
             Event::Unlisted(unlisted) => self.unlisted = unlisted,
             Event::Input { number, said } => self.input(number, said, &mut out),
             Event::Stored(number) => self.stored(number, &mut out),
@@ -909,6 +919,7 @@ impl Mind {
             at: 0,
             stopped: command.stopped,
             again: None,
+            skill: None,
         };
         let unsure = uncertain(&news);
         let (text, _, _) = tools::result(&intent, news);
@@ -1380,8 +1391,12 @@ impl Mind {
                         self.waited.extend(self.unlisted.iter().cloned());
                     }
                     self.list_until = None;
-                    let mut prefix =
-                        tools::prefix(&self.config.instructions, devices, &self.offered);
+                    let mut prefix = tools::prefix(
+                        &self.config.instructions,
+                        devices,
+                        &self.offered,
+                        &self.skills,
+                    );
                     prefix.unlisted = self.unlisted.clone();
                     self.write(Record::Prefix(prefix));
                 } else if !self.marked {

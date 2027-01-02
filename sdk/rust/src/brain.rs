@@ -15,7 +15,7 @@ use bytes::Bytes;
 use prost::Message;
 
 use crate::connection::{self, Program, key};
-use crate::device::{Device, Kind, Observation, Seen, State, Use};
+use crate::device::{Device, Form, Kind, Observation, Seen, State, Use};
 use crate::end::{End, Read, Why};
 use crate::key::{Key, Keys};
 use crate::link::{Link, Way};
@@ -541,6 +541,10 @@ impl Present {
     pub async fn open(link: Link, program: Program, uses: Vec<Use>) -> Result<Self, SessionError> {
         let mut kinds: Vec<Kind> = Vec::with_capacity(uses.len());
         for used in uses {
+            // A kind that only the Link contract has: a core of today's has no device of it.
+            if used.can_lack && matches!(used.kind.0, Form::Link(_)) {
+                continue;
+            }
             if kinds.iter().all(|kind| kind.name() != used.kind.name()) {
                 kinds.push(used.kind);
             }

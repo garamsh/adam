@@ -165,6 +165,7 @@ impl Driver {
                 outcome,
                 text: String::new(),
                 detail,
+                trusted: false,
             },
         })
     }

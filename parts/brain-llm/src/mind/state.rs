@@ -49,6 +49,9 @@ pub struct Intent {
     /// It is done again, after an end that was uncertain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub again: Option<Box<super::Again>>,
+    /// The name of the skill that this reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<Box<str>>,
 }
 
 /// A piece of a file to replace.
@@ -341,6 +344,9 @@ pub struct State {
     pub stuck_cause: Option<Why>,
     /// The keys of the actions that ended uncertain, and whether a stop came after.
     pub unsure: BTreeMap<String, bool>,
+    /// The skills that were read in this task.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub read_skills: BTreeSet<String>,
 }
 
 impl State {
@@ -424,6 +430,11 @@ impl State {
                     }
                 }
                 self.files.extend(seen);
+                if !failed {
+                    let read = self.intent.as_ref().filter(|i| i.call == Some(call));
+                    let read = read.and_then(|i| i.skill.as_deref());
+                    self.read_skills.extend(read.map(str::to_owned));
+                }
                 let changing = self.intent.as_ref().and_then(|i| {
                     let written = i.writes.as_ref().map(|(path, _)| path);
                     written.or(i.edit.as_ref().map(|e| &e.path)).cloned()
@@ -495,6 +506,7 @@ impl State {
                 self.seen = 0;
                 if !self.wants_model() {
                     self.words.clear();
+                    self.read_skills.clear();
                     self.began = None;
                     self.steps = 0;
                     self.cost = 0;
@@ -745,6 +757,10 @@ impl State {
             &mut later.into_iter().rev(),
         );
         add("The files changed so far:", &mut self.changed.iter());
+        add(
+            "The skills read so far in this task. Read one again before you go on with its work:",
+            &mut self.read_skills.iter(),
+        );
         add(
             "The actions whose end nobody can tell:",
             &mut self.unsure.keys(),

@@ -105,6 +105,9 @@ pub struct End {
     pub at: Option<Moment>,
     /// Of an action that takes pieces: how much of them was applied.
     pub reached: Option<u64>,
+    /// Whether what it gives may be followed as an instruction. The core says it; what a part
+    /// writes is dropped, and today's contract says it of nothing.
+    pub trusted: bool,
 }
 
 /// What an end of the present contract says: an end, or that the action never started.
@@ -124,6 +127,7 @@ impl End {
             detail: Bytes::new(),
             at: None,
             reached: None,
+            trusted: false,
         }
     }
 
@@ -165,6 +169,7 @@ impl End {
             detail: end.detail,
             at: (end.ended_ns != 0).then(|| Moment::of(end.ended_ns)),
             reached: end.position,
+            trusted: false,
         })
     }
 
