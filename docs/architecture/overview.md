@@ -2,7 +2,7 @@
 
 Governs what Adam is, what it is not, and how it stands to the other projects and contracts.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Nothing described here is built.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. What is built is said at the top of each document.
 
 ## Current decisions
 

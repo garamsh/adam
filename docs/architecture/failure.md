@@ -2,7 +2,7 @@
 
 Governs what the system does on sleep, wake and failure.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. All rows of [what has to pass](#what-has-to-pass) but the real bot are in `crates/adam-stability/`. On each pull request that touches code they run in their short form; the full numbers have not run yet.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. All rows of [what has to pass](#what-has-to-pass) but the real bot are in `crates/adam-stability/`. On each pull request that touches code they run in their short form; the full numbers are started by hand on the commit that is released.
 
 ## Current decisions
 
