@@ -2,13 +2,14 @@
 
 Governs how the brain plugin for LLM APIs works: its loop, its log, long conversations, edits, failures, tools, resuming and tool servers.
 
-This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Of what is described here, the loop, the log, long conversations, files, tools, the Anthropic adapter and the plugin program are built in `internal/brain/` and `cmd/adam-brain-llm`, and the connection to a tool server in `internal/tools/` and `cmd/adam-tools`.
+This is the accepted design of Adam. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. Of what is described here, the loop, the log, long conversations, files, tools, the Anthropic adapter and the plugin program are built in `internal/brain/` and `cmd/adam-brain-llm`, and the connection to a tool server in `internal/tools/` and `cmd/adam-tools`. The brain of the [Link contract](link.md) is `parts/brain-llm/`: where it differs is said under [Over the Link contract](#over-the-link-contract).
 
 What every brain is held to is under [plugins](plugins.md#brains). What other agents do today, with sources and dates, is in the [report on their methods](evidence/brain-methods.md).
 
 ## Contents
 
 - The loop and the log
+- Over the Link contract
 - Resuming work
 - Long conversations
 - Changing files
@@ -101,6 +102,15 @@ One step of the brain:
 - a `run` with a time of 0, and a kill of the core before the command has left it;
 - an answer with calls that is cut off, then a kill; the same for one without a call, and for a refusal;
 - a kill after the end of a `say` is in the log, and one after the snapshot that follows.
+
+## Over the Link contract
+
+`parts/brain-llm/` is the same brain as a part of the [Link contract](link.md). What this document says of it holds, with these differences:
+
+- **Its settings** come with its `Start`: `instructions`, `models` (each with `provider`, `name`, `window_tokens`, `max_answer_tokens` and, where the spec gives it, `price`), `limits` (`max_steps`, `max_cost_microusd`, `max_time_ms`, `max_command_ms`), `results_folder` and `base_url`. It refuses any other name, also inside these.
+- **The key of an action** is the part's `Key.origin` and the next number, counted from `Ready.next_action`. The brain writes it to the log before it sends the action under it, so after a restart it asks and sends under the key it wrote down. An action whose arguments or device change takes a new key.
+- **What a call of a model used** goes to the brain's own log, as the model and the counts of tokens with none of the text. The contract has no word for it.
+- **What a command, a file or a tool server says is data.** The contract does not mark the end of an action as untrusted, so the brain tells the model that for each of them.
 
 ## Long conversations
 
