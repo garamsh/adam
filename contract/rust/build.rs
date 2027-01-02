@@ -23,6 +23,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "adam/microphone/v1alpha2",
         "adam/monitor/v1alpha2",
         "adam/pointer/v1alpha2",
+        "adam/skills/v1alpha1",
         "adam/speaker/v1alpha2",
         "adam/text/v1beta2",
         "adam/tools/v1alpha2",

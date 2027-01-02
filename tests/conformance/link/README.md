@@ -39,7 +39,7 @@ whose brain asks a model. It prints its `127.0.0.1:<port>` and serves until it i
 
 ## What a part that brings a kind has to do
 
-`suite command` checks a part that brings the kind `command`, `suite files` one that brings `files`, and `suite tools` one that brings `tools`. The suite starts the part as a core does, with
+`suite command` checks a part that brings the kind `command`, `suite files` one that brings `files`, `suite tools` one that brings `tools`, and `suite skills` one that brings `skills`. The suite starts the part as a core does, with
 [its four descriptors](../../../docs/architecture/link.md), and is its core and its launcher: commands run on the
 machine that the suite runs on, as its user, in a folder of the check's own, with a second folder that is given to read. `--setting <name>=<value>` gives a
 setting of the part, in which `{folder}` is that folder.
@@ -53,11 +53,15 @@ is named as skipped.
 `suite tools` brings its own tool server, and tells the part its address in the setting `url`, or in every setting
 whose value holds `{server}`.
 
+`suite skills` writes the folder of skills itself, each skill as `<id>/SKILL.md` with `name` and `description` in its
+front matter, and tells the part its path in the setting `folder`, or in every setting whose value holds `{skills}`.
+
 ## What a core under test has to have
 
 It is started with two ways, the streams of the first on the descriptors 3 and 4 and of the second on 5 and 6. It
 names the part of the first `room` and of the second `mind`, joins the mind to all that the room gives, keeps a
 memory for the mind, and lets the mind halt the body. It knows nothing of `never.seen/lamp/v1`: the room brings the package.
+Its spec trusts `room.lamp` and, of `room.sconce`, only the stream `asked`; it trusts nothing else.
 
 `suite core` checks it, and `fake core` is `adam-core-decide` over these ways with a disk that is only memory.
 Nothing kills a core yet, since the fake keeps nothing over a kill.
@@ -79,6 +83,7 @@ The archive `adam-conformance` of a release ships this program under the name `a
 | `adam-conformance-link suite command -- <program>` | checks a part that brings the kind `command` |
 | `adam-conformance-link suite files -- <program>` | the same for a part that brings the kind `files` |
 | `adam-conformance-link suite tools -- <program>` | the same for a part that brings the kind `tools` |
+| `adam-conformance-link suite skills -- <program>` | the same for a part that brings the kind `skills` |
 | `adam-conformance-link fake device --dir <folder>` | a side with devices that keeps the contract. `--broken <how>` makes it break one rule; a name that it does not know is an error, whose text lists the ones it does |
 | `adam-conformance-link fake user --dir <folder>` | the same for a using side |
 | `adam-conformance-link fake brain` | the brain above |
