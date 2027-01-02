@@ -10,9 +10,18 @@ v0.2.0 is not released. Until it is, the [guides](run.md) are those of v0.1.
 - No release has both. A part of v0.1 does not attach to a body of v0.2.
 - The names of the contracts of v0.1.0 hold within v0.1 alone, so [pin the exact release](../architecture/compatibility.md#how-the-contracts-change).
 
+## Not in v0.2.0
+
+- `Attach` and `AttachHalts`, by which a part outside the body attaches over the network. Both answer `UNIMPLEMENTED`, and `GetInfo` names no feature for them.
+- The voice brain.
+- Making a part in Go.
+- Tool servers that speak over stdio.
+- Giving a picture that is attached to a text to the model.
+- `ModelUsed`, the events of the use of a model. A host that counts cost from them has no count. The text brain writes the tokens of each call to its own log.
+
 ## For a host
 
-- [The Body contract](../architecture/body-contract.md) stays. `Forget` means what it means in v0.1.0, and `GetStatus` names the units and the plugins. `Attach` answers `UNIMPLEMENTED`: attaching devices of a host belongs to a later version.
+- [The Body contract](../architecture/body-contract.md) stays. `Forget` means what it means in v0.1.0, and `GetStatus` names the units and the plugins.
 - `Said` comes for what a brain says to the part that `host.from` names, which is `adam-host`, and that the brain uses. Without `host.from` there is no `Said`.
 - The messages of the common kinds, which its events carry, have a new version:
 
@@ -21,7 +30,6 @@ v0.2.0 is not released. Until it is, the [guides](run.md) are those of v0.1.
 | `command`, `files`, `text` | `v1beta1` | `v1beta2` |
 | `keyboard`, `microphone`, `monitor`, `pointer`, `speaker`, `tools` | `v1alpha1` | `v1alpha2` |
 
-- The events of the use of a model, `ModelUsed`, do not come from a body whose parts speak the Link contract. A host that counts cost from them has no count there. The text brain writes the tokens of each call to its own log.
 
 ## For who makes a part
 
