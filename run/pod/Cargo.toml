@@ -36,3 +36,9 @@ path = "src/main.rs"
 name = "wrapper"
 # The test program is also the wrapper of its containers and the plugin in them.
 harness = false
+
+[[test]]
+name = "cluster"
+# It needs a cluster and programs that need no library: `make test-cluster` runs it.
+test = false
+harness = false

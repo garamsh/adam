@@ -12,6 +12,8 @@
 
 #[path = "wrapper/cluster.rs"]
 mod cluster;
+#[path = "wrapper/core.rs"]
+mod core;
 #[path = "wrapper/pod.rs"]
 mod pod;
 #[path = "wrapper/probe.rs"]

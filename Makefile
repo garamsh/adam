@@ -170,6 +170,7 @@ lint-rust:
 	@if grep -rIiwE 'monitor|pointer|keyboard' core/src; then echo "$@: the core looks at no kind of a screen" >&2; exit 1; fi
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
+	cargo clippy -p adam-pod --test cluster --locked -- -D warnings
 	cargo clippy $(addprefix -p ,$(ON_A_CHIP)) --target thumbv7m-none-eabi --locked -- -D warnings
 
 lint-go:
@@ -214,8 +215,16 @@ test-go: build-conformance fetch-sluice
 # name. It makes two Pods there and deletes them. One has the folder of a gateway as a hostPath, and the other
 # makes that folder on the node, as root. A namespace with the Pod Security level baseline or restricted
 # refuses both, so it takes one with the level privileged. /run/adam-wrapper-test stays on the node, empty.
+# The Pod's containers run an image without the libraries of this machine. With --target, what a build
+# runs on this machine is not linked that way.
+HOST = $(shell rustc --print host-tuple)
+HOST_TARGET = --target $(HOST)
+STATIC = RUSTFLAGS="-C target-feature=+crt-static"
+
 test-cluster:
 	go test -tags cluster -count=1 -v -run '^TestCluster_' ./internal/wrapper
+	$(STATIC) cargo build --locked $(HOST_TARGET) -p adam-launcher -p adam-pod --bins
+	ADAM_TEST_PROGRAMS="$(CURDIR)/target/$(HOST)/debug" $(STATIC) cargo test --locked $(HOST_TARGET) -p adam-pod --test cluster
 
 # Holding a write halfway takes userfaultfd, which only root has: the tests skip in test-go. Only the
 # built test runs as root.

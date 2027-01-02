@@ -298,7 +298,7 @@ jobs:
     needs: plan
     if: ${{ needs.plan.outputs.slow == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -309,6 +309,9 @@ jobs:
           test -n "$ImageVersion" || { echo "ImageVersion is empty"; exit 1; }
           echo "runner image: $ImageOS $ImageVersion"
           echo "kernel: $(uname -r), security modules: $(cat /sys/kernel/security/lsm)"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod

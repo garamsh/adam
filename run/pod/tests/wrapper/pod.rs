@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, BufRead as _, BufReader, IoSlice, Read as _, Write as _};
+use std::io::{self, BufReader, IoSlice, Read as _, Write as _};
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd as _, BorrowedFd};
 use std::os::unix::fs::PermissionsExt as _;
@@ -15,19 +15,18 @@ use std::time::{Duration, Instant};
 use adam_contract::core::v1beta1 as core;
 use adam_contract::launcher::v1beta2 as wire;
 use adam_contract::start::v1alpha1::{Endpoint, Start};
+
+use crate::probe::{READ, WORK};
 use prost::Message as _;
 use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
 
-/// How long anything here may take.
-const PATIENCE: Duration = Duration::from_secs(20);
+use crate::core::{PATIENCE, Said};
 
 const PROGRAM: &str = "/program";
-const LAUNCHER_AT: &str = "/run/launcher";
-const KEY: &str = "/run/keys/model";
-const CA: &str = "/run/ca/ca.pem";
-const GATEWAY: &str = "/run/gateway/gateway.sock";
-const READ: &str = "/run/read";
-pub const WORK: &str = "/run/work";
+const LAUNCHER_AT: &str = "/run/adam/launcher";
+const KEY: &str = "/run/adam/keys/model";
+const CA: &str = "/run/adam/ca/ca.pem";
+const GATEWAY: &str = "/run/adam/gateway/gateway.sock";
 
 /// The folders of this machine that stand for an image.
 fn image() -> Vec<&'static str> {
@@ -85,29 +84,6 @@ pub fn wrap(args: &[String]) -> ExitCode {
             eprintln!("the wrapper: {error}");
             ExitCode::FAILURE
         }
-    }
-}
-
-/// What the plugin has its sockets on.
-pub struct Plugin {
-    said: BufReader<UnixStream>,
-}
-
-impl Plugin {
-    /// The next line that the plugin says.
-    pub fn line(&mut self) -> String {
-        let mut line = String::new();
-        self.said
-            .read_line(&mut line)
-            .expect("a line of the plugin");
-        line.trim_end().to_owned()
-    }
-
-    /// All that it says until nobody of it holds its socket.
-    pub fn rest(&mut self) -> Vec<String> {
-        let mut all = String::new();
-        self.said.read_to_string(&mut all).expect("the plugin ends");
-        all.lines().map(str::to_owned).collect()
     }
 }
 
@@ -331,41 +307,11 @@ impl Pod {
     /// A start of the plugin that runs a probe, with all that a box may have.
     pub fn order(&mut self, probe: &[&str]) -> wire::StartPlugin {
         self.starts += 1;
-        let mut arguments = vec!["probe".to_owned()];
-        arguments.extend(probe.iter().map(|word| (*word).to_owned()));
-        let folder = |target: &str, writable| core::Folder {
-            source: String::new(),
-            target: target.to_owned(),
-            writable,
-        };
-        wire::StartPlugin {
-            plugin: "hands".to_owned(),
-            instance: format!("start-{}", self.starts),
-            program: Some(core::Program {
-                path: PROGRAM.to_owned(),
-                digest: Default::default(),
-                arguments,
-            }),
-            start: Some(Start {
-                name: "hands".to_owned(),
-                ..Start::default()
-            }),
-            r#box: Some(core::Box {
-                folders: vec![folder(READ, false), folder(WORK, true)],
-                sockets: vec![core::LocalSocket {
-                    name: "node".to_owned(),
-                    ..core::LocalSocket::default()
-                }],
-                hosts: vec!["example.com".to_owned()],
-                ..core::Box::default()
-            }),
-            key: String::new(),
-            command_box: None,
-        }
+        crate::core::order(PROGRAM, &format!("start-{}", self.starts), probe)
     }
 
     /// Has the wrapper start it. The error is what it says when it does not.
-    pub fn run(&mut self, order: wire::StartPlugin) -> Result<Plugin, String> {
+    pub fn run(&mut self, order: wire::StartPlugin) -> Result<Said, String> {
         use wire::wrapper_to_launcher::Message;
         let (ours, main) = UnixStream::pair().expect("sockets");
         let (_urgent_ours, urgent) = UnixStream::pair().expect("sockets");
@@ -379,9 +325,7 @@ impl Pod {
         assert_eq!(answer.0, u64::from(self.starts));
         ours.set_read_timeout(Some(PATIENCE)).expect("a socket");
         match answer.1 {
-            Message::PluginStarted(_) => Ok(Plugin {
-                said: BufReader::new(ours),
-            }),
+            Message::PluginStarted(_) => Ok(Said(BufReader::new(ours))),
             Message::PluginNotStarted(refused) => Err(refused.reason),
             other => panic!("not an answer to a start: {other:?}"),
         }
@@ -440,6 +384,7 @@ const OWN_ONLY: &[&str] = &[
     "IPv4 datagram: no",
     "IPv6: no",
     "netlink: no",
+    "a pair of IPv4: no",
     "clone into a namespace: no",
     "clone3: no",
     "unshare: no",
@@ -737,7 +682,7 @@ pub fn refuses_starts() {
         "another digest",
     );
     refused(&folder("/run/none", false), "a folder for the box");
-    refused(&folder("/run/../run/work", true), "clean");
+    refused(&folder("/run/../run/adam/work", true), "clean");
     refused(&folder("/etc", false), "nothing can be put at");
     refused(&folder("/run", false), "holds what the plugin may not have");
     refused(&folder(WORK, false), "mounted for writing");

@@ -16,7 +16,9 @@ use std::time::Duration;
 
 use rustix::net::{AddressFamily, SocketType, socket};
 
-use crate::pod::WORK;
+/// Where a plugin has what its spec names, and what its container holds.
+pub const WORK: &str = "/run/adam/work";
+pub const READ: &str = "/run/adam/read";
 
 /// Takes over a descriptor that the probe was started with.
 fn inherited(number: RawFd) -> File {
@@ -115,10 +117,7 @@ pub fn run(args: &[String]) {
             // It and its child let SIGTERM go by, so that only the grace ends them.
             // SAFETY: to ignore a signal sets no code of this program as its handler.
             unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
-            let mut child = Command::new("/usr/bin/sleep")
-                .arg("60")
-                .spawn()
-                .expect("sleep");
+            let mut child = Command::new("/bin/sleep").arg("60").spawn().expect("sleep");
             say("up");
             let _ = child.wait();
         }
@@ -128,12 +127,19 @@ pub fn run(args: &[String]) {
                 clippy::zombie_processes,
                 reason = "the probe leaves it behind on purpose"
             )]
-            Command::new("/usr/bin/sh")
+            Command::new("/bin/sh")
                 .args(["-c", "exec sleep 60"])
                 .stdout(std::process::Stdio::null())
                 .spawn()
                 .expect("sleep");
             say("left");
+        }
+        "share" => {
+            let name = args.get(1).expect("a name");
+            let address = SocketAddr::from_abstract_name(name).expect("a name");
+            let _listener = UnixListener::bind_addr(&address).expect("an abstract socket");
+            say("up");
+            std::thread::sleep(Duration::from_secs(600));
         }
         "stay" => {
             say("up");
@@ -145,6 +151,14 @@ pub fn run(args: &[String]) {
 
 fn makes(family: AddressFamily, kind: SocketType) -> bool {
     socket(family, kind, None).is_ok()
+}
+
+/// The kernel has no pair of these, which is another error than the filter's.
+fn pair() -> bool {
+    let mut ends = [0; 2];
+    // SAFETY: a pair would go into the two numbers that the pointer has room for.
+    let made = unsafe { libc::socketpair(libc::AF_INET, libc::SOCK_STREAM, 0, ends.as_mut_ptr()) };
+    made == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EOPNOTSUPP)
 }
 
 fn writes(path: &str) -> bool {
@@ -213,6 +227,7 @@ fn reach(other: &str) -> Vec<(&'static str, bool)> {
         ),
         ("IPv6", makes(AddressFamily::INET6, SocketType::STREAM)),
         ("netlink", makes(AddressFamily::NETLINK, SocketType::RAW)),
+        ("a pair of IPv4", pair()),
         ("clone into a namespace", cloned > 0),
         ("clone3", clone3),
         ("unshare", unshared),
@@ -232,31 +247,37 @@ fn reach(other: &str) -> Vec<(&'static str, bool)> {
         ),
         (
             "the gateway",
-            UnixStream::connect("/run/gateway/gateway.sock").is_ok(),
+            UnixStream::connect("/run/adam/gateway/gateway.sock").is_ok(),
         ),
         ("a signal to the wrapper", signal),
         (
             "the shared folder /dev/shm",
             fs::read_dir("/dev/shm").is_ok(),
         ),
-        ("the key's file", reads("/run/keys/model")),
-        ("the launcher's token", reads("/run/launcher/token")),
+        ("the key's file", reads("/run/adam/keys/model")),
+        ("the launcher's token", reads("/run/adam/launcher/token")),
         (
             "a folder that its spec does not name",
-            fs::read_dir("/run/gateway").is_ok(),
+            fs::read_dir("/run/adam/gateway").is_ok(),
         ),
-        ("writing in a folder to read", writes("/run/read/new")),
-        ("reading in a folder to read", reads("/run/read/file")),
+        (
+            "writing in a folder to read",
+            writes(&format!("{READ}/new")),
+        ),
+        (
+            "reading in a folder to read",
+            reads(&format!("{READ}/file")),
+        ),
         (
             "writing in a folder to write",
             writes(&format!("{WORK}/new")),
         ),
-        ("the CA", reads("/run/ca/ca.pem")),
+        ("the CA", reads("/run/adam/ca/ca.pem")),
         ("writing in /tmp", writes("/tmp/new")),
         ("writing to /dev/null", writes("/dev/null")),
         (
             "a program of the system",
-            Command::new("/usr/bin/true")
+            Command::new("/bin/true")
                 .status()
                 .is_ok_and(|status| status.success()),
         ),
