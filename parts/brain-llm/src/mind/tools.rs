@@ -228,6 +228,7 @@ pub(super) fn prefix(
     devices: &[Dev],
     offered: &[Offered],
     listed: &[Skilled],
+    visible: &[String],
 ) -> Prefix {
     let has = |kind| devices.iter().any(|device| device.kind == kind);
     let mut tools = Vec::new();
@@ -272,13 +273,16 @@ pub(super) fn prefix(
         ));
     }
     let mut system = BASE.to_owned();
+    let whole = |offered: &Offered| Tool {
+        name: offered.name.clone(),
+        description: offered.description.clone(),
+        schema: offered.schema().to_owned(),
+    };
     if tools.len() + offered.len() <= ALL_TOOLS {
-        tools.extend(offered.iter().map(|offered| Tool {
-            name: offered.name.clone(),
-            description: offered.description.clone(),
-            schema: offered.schema().to_owned(),
-        }));
+        tools.extend(offered.iter().map(whole));
     } else {
+        let shown = |offered: &&Offered| visible.contains(&offered.name);
+        tools.extend(offered.iter().filter(shown).map(whole));
         tools.push(Tool {
             name: FIND.to_owned(),
             description: "Get the description and the arguments of up to five tool server tools found by words.".to_owned(),
@@ -291,7 +295,7 @@ pub(super) fn prefix(
         });
         system
             .push_str("\nTools of tool servers. Find one with find_tools, call it with call_tool:");
-        for offered in offered {
+        for offered in offered.iter().filter(|offered| !shown(offered)) {
             system.push('\n');
             system.push_str(&offered.name);
         }

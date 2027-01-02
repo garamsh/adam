@@ -30,6 +30,8 @@ pub fn config() -> Config {
         max_time: Duration::ZERO,
         max_command: Duration::ZERO,
         results_folder: String::new(),
+        programs: Vec::new(),
+        visible_tools: Vec::new(),
         price: [0; 4],
     }
 }

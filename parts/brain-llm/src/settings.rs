@@ -134,13 +134,15 @@ pub fn given(part: Part) -> Result<Given, SettingsError> {
         };
         map.end()?;
     }
-    // The address of the model's API is read where the API is set up.
-    let address = settings.left.remove("base_url");
+    // The address of the model's API is read where the API is set up, and the names where the mind is.
+    let rest: BTreeMap<String, Value> = ["base_url", "programs", "visible_tools"]
+        .into_iter()
+        .filter_map(|name| Some((name.to_owned(), settings.left.remove(name)?.clone())))
+        .collect();
     settings.end()?;
-    let rest = address.map(|address| ("base_url".to_owned(), address.clone()));
     Ok(Given {
         plugin: part.name,
-        settings: rest.into_iter().collect(),
+        settings: rest,
         endpoints: part.endpoints,
         secrets: part.secrets,
         brain: Some(Brain {

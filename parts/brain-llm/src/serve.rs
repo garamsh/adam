@@ -78,6 +78,19 @@ fn attach(text: &mut String, attachments: &[Attachment]) {
     }
 }
 
+/// The value of the setting `name`, which is a list of names.
+fn names(name: &str, value: &Value) -> Result<Vec<String>, ServeError> {
+    let refused = || ServeError::Value(name.to_owned());
+    let Value::List(values) = value else {
+        return Err(refused());
+    };
+    let each = values.iter().map(|value| match value {
+        Value::Text(text) => Ok(text.clone()),
+        _ => Err(refused()),
+    });
+    each.collect()
+}
+
 /// The time by the system's clock: what is written down has to hold over a restart.
 fn clock() -> Duration {
     SystemTime::now()
@@ -94,6 +107,9 @@ pub enum ServeError {
     /// A setting is not one of the brain.
     #[error("the setting {0} is not one of the brain")]
     Setting(String),
+    /// A setting's value is not of the sort that the setting takes.
+    #[error("the setting {0} has no value of its sort")]
+    Value(String),
     /// A limit of cost cannot be held without the prices.
     #[error("the spec limits the cost but gives the model no price")]
     NoPrice,
@@ -137,10 +153,13 @@ pub async fn serve(
         .find(|model| model.provider == "anthropic");
     let model = model.ok_or(ServeError::NoModel)?;
     let mut address = Address::anthropic();
+    let (mut programs, mut visible_tools) = (Vec::new(), Vec::new());
     for (name, value) in &given.settings {
-        match value {
-            Value::Text(text) if name == "base_url" => address = Address::parse(text)?,
-            _ if name == "base_url" => return Err(AddressError::NotAnAddress.into()),
+        match (name.as_str(), value) {
+            ("base_url", Value::Text(text)) => address = Address::parse(text)?,
+            ("base_url", _) => return Err(AddressError::NotAnAddress.into()),
+            ("programs", value) => programs = names(name, value)?,
+            ("visible_tools", value) => visible_tools = names(name, value)?,
             _ => return Err(ServeError::Setting(name.clone())),
         }
     }
@@ -167,6 +186,8 @@ pub async fn serve(
         },
         price,
         results_folder: spec.results_folder.clone(),
+        programs,
+        visible_tools,
     };
     if !config.priced() {
         return Err(ServeError::NoPrice);

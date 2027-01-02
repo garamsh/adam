@@ -266,6 +266,8 @@ fn two_calls() -> Vec<(u64, Vec<u8>)> {
         max_time: Duration::ZERO,
         max_command: Duration::ZERO,
         results_folder: String::new(),
+        programs: Vec::new(),
+        visible_tools: Vec::new(),
         price: [0; 4],
     });
     let mut records = Vec::new();
@@ -470,6 +472,8 @@ async fn halted_then_resumed(core: &mut Socket) -> Result<(), Failed> {
         max_time: Duration::ZERO,
         max_command: Duration::ZERO,
         results_folder: String::new(),
+        programs: Vec::new(),
+        visible_tools: Vec::new(),
         price: [0; 4],
     });
     let words = Said::Words {
