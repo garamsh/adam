@@ -1143,7 +1143,6 @@ impl Body {
         let cancel = CancelRequest {
             key: key.to_owned(),
             brain: String::new(),
-            reason: "a test".to_owned(),
         };
         let answer = self
             .ask(|mut client| {
