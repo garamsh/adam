@@ -1,0 +1,168 @@
+syntax = "proto3";
+
+// How a kind of device describes itself, for the Link contract (adam.link). A kind is one or more .proto
+// files that carry these options. Its package is the serialized google.protobuf.FileDescriptorSet of the
+// kind's own files: without this file, without google's descriptor.proto and with no source information. So
+// it does not change when this file does. Its digest is the SHA-256 of those bytes. Who reads the options
+// never reads the arguments of an action, so a new kind needs no change to the core.
+//
+// A package is refused when one of these rules has a field that the reader does not know, or an enum in one
+// has a value that it does not know, at any depth: a rule that nobody holds would be trusted. The refusal
+// names the rule and the number of the field. So a later release says something new of a kind in a field of
+// a rule that is here, and never in an option of its own, which a reader of this release would not see.
+package adam.kind.v1beta2;
+
+import "google/protobuf/descriptor.proto";
+
+// The numbers differ from those of adam.kind.v1beta1, since a program that knows both has both in one pool.
+extend google.protobuf.FileOptions {
+  // Set in exactly one file of a kind.
+  KindRule kind = 51011;
+}
+
+extend google.protobuf.MessageOptions {
+  // Set on the message that holds the arguments of an action type.
+  ActionRule action = 51011;
+  // Set on the message that one event of a stream holds.
+  StreamRule stream = 51012;
+}
+
+extend google.protobuf.FieldOptions {
+  // Checked by the receiver before the device's own code runs.
+  FieldRule field = 51011;
+}
+
+// What a kind says of itself.
+message KindRule {
+  // `<owner's domain>/<kind>/<version with its stage>`, such as `adam.garam.sh/command/v1beta2`. At most
+  // 64 bytes.
+  string name = 1;
+  // Raised with each compatible addition.
+  uint32 minor = 2;
+  // Full name of the message with the values a device gives at registration. Empty: none.
+  string values = 3;
+}
+
+// What a kind says of one action type. The zero value of each field is the careful one.
+message ActionRule {
+  // The number that Act.type carries, from 1 on. Never used for another.
+  uint32 number = 1;
+  // Its name, for people and for the spec, such as `start`.
+  string name = 2;
+  // Full name of the message in Running.detail. Empty: no detail.
+  string running = 3;
+  // Full name of the message in Ended.detail when the outcome is done or stopped. Empty: no detail.
+  string end = 4;
+  // Full name of the message in Ended.detail when it failed by the kind's own reason. Empty: no detail.
+  string failure = 5;
+  // Its pieces go to the device. Not set: it takes none.
+  PieceRule takes = 6;
+  // Its pieces come from the device. Not set: it gives none.
+  PieceRule gives = 7;
+  // A second run leaves the same state as one and does nothing else outside.
+  bool safe_to_repeat = 8;
+  // Whether the action can be taken back.
+  Lasting lasting = 9;
+  // A part that does not hold the device may send it.
+  bool needs_no_hold = 10;
+  // It has to say what it was decided from (Act.seen_us).
+  bool needs_observation = 11;
+  // It moves something or puts force on it. Not started on a device that nothing would stop if its program
+  // died (Limits.dead_within_ms).
+  bool needs_guard = 12;
+  // Nothing of it goes on once the device is registered as READY without the memory of it. The core then writes
+  // that it was stopped (WHY_RESTARTED) where it would write that nobody can tell. Of a device that is registered
+  // as AWAY nobody can tell.
+  bool ends_with_device = 13;
+  // The thing keeps something of it that its sender may come for after the end, such as the file with the
+  // output of a command. The core then settles it only when the sender does.
+  bool keeps = 14;
+}
+
+// Pieces of an action.
+message PieceRule {
+  // Full name of the message in Piece.data. Empty: the bytes themselves.
+  string message = 1;
+  // What a position counts, in the plural, such as `samples`, `targets` or `bytes`.
+  string unit = 2;
+  // What happens to them when their reader is slow.
+  PieceDelivery delivery = 3;
+  // A piece that was decided from something older than this (Piece.seen_us), or that does not say so, is left
+  // out. 0: any. So a hand does not go to where the cup was.
+  uint32 max_age_ms = 4;
+}
+
+// What happens to pieces when their reader is slow or the way loses one.
+enum PieceDelivery {
+  // Not said. The package is refused.
+  PIECE_DELIVERY_UNSPECIFIED = 0;
+  // Every one, in order. The sender waits. Speech, a planned path, the content of a file.
+  PIECE_DELIVERY_EVERY = 1;
+  // Only the newest. One that is late is left out. A speed or a position that is set again and again. Where a
+  // piece holds more than one unit, as the next 50 steps of a model, it takes the place of all from its
+  // position on.
+  PIECE_DELIVERY_NEWEST = 2;
+  // In order, with gaps, which their positions show. The output of a command that runs.
+  PIECE_DELIVERY_GAPS = 3;
+}
+
+// Whether an action can be taken back. The core writes down an action that is not safe to repeat or that is
+// lasting before it sends it.
+enum Lasting {
+  // Not said. Counts as LASTING_ALWAYS.
+  LASTING_UNSPECIFIED = 0;
+  // Paying, moving an arm.
+  LASTING_ALWAYS = 1;
+  // A command, a file written: it can be taken back where the whole machine can. Until the core can do that it
+  // counts as LASTING_ALWAYS.
+  LASTING_UNLESS_CONTAINED = 2;
+  // Looking.
+  LASTING_NEVER = 3;
+}
+
+// What a kind says of one stream.
+message StreamRule {
+  // The number that Event.stream carries, from 1 on. Never used for another.
+  uint32 number = 1;
+  // Its name, for people and for the spec.
+  string name = 2;
+  // How it is delivered when its reader is slow.
+  DeliveryClass delivery = 3;
+}
+
+// What happens to a stream when its reader is slow.
+enum DeliveryClass {
+  // Not said. The package is refused.
+  DELIVERY_CLASS_UNSPECIFIED = 0;
+  // Only the latest value is kept.
+  DELIVERY_CLASS_STATE = 1;
+  // In order and bounded; a gap is marked.
+  DELIVERY_CLASS_STREAM = 2;
+  // Dropped first, and counted.
+  DELIVERY_CLASS_LOG = 3;
+  // Every one, in order. The sender waits. For what happens seldom and must not be missed: a button, a
+  // collision, a fault.
+  DELIVERY_CLASS_EVERY = 4;
+}
+
+// A limit on one field of an action, a piece or a device's values. A field without a rule is only checked to
+// be known. A package with a limit that its field cannot have is refused: a limit that nobody holds would be
+// trusted. Arguments have at most 65,536 fields and entries in all, and at most 64 messages inside each other.
+message FieldRule {
+  // The field, or one member of the oneof it is in, has to be set and not empty.
+  bool required = 1;
+  // Longest string or bytes, in bytes. 0: no limit but the word's. Holds for each entry of a repeated field.
+  uint64 max_bytes = 2;
+  // Smallest number, when `has_range` is set.
+  int64 min = 3;
+  // Largest number, when `has_range` is set.
+  int64 max = 4;
+  // `min` and `max` hold, for a field of whole numbers or floats, and for each entry of a repeated one.
+  // NaN is in no range, and a bound of a float is at most 2^53 from 0. A number that was not sent and
+  // that cannot say so is 0, which has to be in the range too.
+  bool has_range = 5;
+  // Most entries of a repeated field or a map. 0: no limit but the word's.
+  uint32 max_items = 6;
+  // Shortest string or bytes, in bytes, when the field is set. Holds for each entry of a repeated field.
+  uint64 min_bytes = 7;
+}
