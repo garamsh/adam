@@ -5,7 +5,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use adam_core_decide::{Core, Joined, Lane as Queue, LinkId, Now, Out, Part, Settings};
 use adam_link::word::Word as W;
-use adam_link::{Bye, ByeWhy, Word};
+use adam_link::{Bye, ByeWhy, Reach, Word};
 
 use crate::way::{Lane, Way};
 
@@ -62,6 +62,8 @@ fn part(name: &str, may_halt: bool) -> Part {
         shares_memory: false,
         remembers: false,
         may_halt,
+        asks_to_register: false,
+        reach: Reach::Unspecified,
         unguarded: Vec::new(),
         trusted: Vec::new(),
     }
