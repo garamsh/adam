@@ -4,13 +4,13 @@
 
 use std::time::Duration;
 
-use adam_brain_llm::mind::{Config, Dev, Effect, Event, Mind, Names, News, Refused, Said};
+use adam_brain_llm::mind::{Config, Dev, Effect, Event, Mind, Names, News, Offered, Refused, Said};
 use adam_brain_llm::provider::{
     Block, Call, Failure, FailureKind, Reply, Request, Stop, Turn, Usage,
 };
 use adam_sdk::brain::Cause;
 use adam_sdk::end::Outcome;
-use adam_sdk::kinds::{command, files, text};
+use adam_sdk::kinds::{command, files, text, tools};
 struct Keys;
 impl Names for Keys {
     fn call(&self, r: u64, c: usize, s: u32) -> Option<String> {
@@ -702,4 +702,133 @@ fn an_answer_given_up_settles_its_key() {
         .iter()
         .any(|e| matches!(e, Effect::Write { settled, .. } if settled.contains(&key)));
     assert!(settled, "the core keeps the end for ever");
+}
+
+/// A brain that has also a tool server with `count` tools, each of which requires `q`.
+fn with_server(count: usize) -> Driver {
+    let mut d = Driver::new();
+    let tools = (0..count).map(|n| tools::Tool {
+        name: format!("t{n}"),
+        description: format!("Looks up number{n}."),
+        arguments_schema: r#"{"type":"object","required":["q"]}"#.into(),
+        only_reads: false,
+    });
+    let list = tools::ToolList {
+        tools: tools.collect(),
+        left_out: 0,
+    };
+    d.ev(Event::Tools(Offered::of("s", "web search", list)));
+    d.ev(Event::Devices(vec![Dev {
+        name: "s".into(),
+        kind: tools::KIND.into(),
+    }]));
+    d.words(1, "go");
+    d
+}
+
+fn last_result(d: &Driver) -> (String, bool) {
+    let request = *d.asks().last().unwrap();
+    let Some(Turn::Brain(blocks)) = request.turns.last() else {
+        panic!("{:?}", request.turns.last());
+    };
+    let Some(Block::Result { text, failed, .. }) = blocks.last() else {
+        panic!("{blocks:?}");
+    };
+    (text.clone(), *failed)
+}
+
+fn intent_of(d: &Driver) -> (String, String, tools::Call) {
+    let sent = d.log.iter().rev().find_map(|effect| match effect {
+        Effect::Send(intent) if intent.action == tools::CALL => Some(intent),
+        _ => None,
+    });
+    let sent = sent.unwrap();
+    let call = tools::Call::decode(&sent.args).unwrap();
+    (sent.key.clone(), sent.device.clone(), call)
+}
+
+#[test]
+fn a_tool_of_a_server_is_called_on_its_device_and_its_answer_is_a_result() {
+    let mut d = with_server(1);
+    let request = *d.asks().last().unwrap();
+    assert_eq!(request.tools.last().unwrap().name, "web_search__t0");
+
+    d.answers("", &[("web_search__t0", r#"{"q":"x"}"#)]);
+    let (key, device, call) = intent_of(&d);
+    assert_eq!((device.as_str(), call.tool.as_str()), ("s", "t0"));
+    assert_eq!(call.arguments, r#"{"q":"x"}"#);
+
+    let end = tools::CallEnd {
+        parts: vec![tools::Part::Text("not found".into())],
+        is_error: true,
+        ..tools::CallEnd::default()
+    };
+    d.ev(Event::Acted {
+        key,
+        news: News::Ended {
+            outcome: Outcome::Done,
+            text: String::new(),
+            detail: end.encode().to_vec(),
+        },
+    });
+    assert_eq!(last_result(&d), ("not found".to_owned(), true));
+}
+
+#[test]
+fn a_call_that_lacks_a_required_argument_is_not_sent_and_gets_the_description() {
+    let mut d = with_server(1);
+    d.answers("", &[("web_search__t0", "{}")]);
+    assert!(d.sent().is_empty());
+    let (text, failed) = last_result(&d);
+    assert!(
+        failed && text.contains("Looks up number0."),
+        "{failed} {text}"
+    );
+}
+
+#[test]
+fn above_twenty_tools_the_model_finds_them_and_calls_them_by_name() {
+    let mut d = with_server(21);
+    let request = *d.asks().last().unwrap();
+    let names: Vec<&str> = request
+        .tools
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect();
+    assert_eq!(names, ["find_tools", "call_tool"]);
+    assert!(request.system.lines().any(|line| line == "web_search__t20"));
+
+    d.answers("", &[("find_tools", r#"{"query":"number7"}"#)]);
+    let (text, failed) = last_result(&d);
+    assert!(
+        !failed && text.starts_with("web_search__t7\n"),
+        "{failed} {text}"
+    );
+
+    d.answers(
+        "",
+        &[(
+            "call_tool",
+            r#"{"name":"web_search__t7","arguments":{"q":1}}"#,
+        )],
+    );
+    let (_, _, call) = intent_of(&d);
+    assert_eq!(
+        (call.tool.as_str(), call.arguments.as_str()),
+        ("t7", r#"{"q":1}"#)
+    );
+}
+
+#[test]
+fn a_tool_that_went_away_stays_in_the_request_and_a_call_of_it_says_so() {
+    let mut d = with_server(1);
+    d.ev(Event::Tools(Vec::new()));
+    d.answers("", &[("web_search__t0", r#"{"q":"x"}"#)]);
+    assert!(d.sent().is_empty());
+    assert_eq!(
+        last_result(&d),
+        ("the tool web_search__t0 is away".to_owned(), true)
+    );
+    let request = *d.asks().last().unwrap();
+    assert_eq!(request.tools.last().unwrap().name, "web_search__t0");
 }

@@ -1,5 +1,6 @@
 //! The brain at work: it carries what the core tells to the [`Mind`], and does what that says.
 
+use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
 use std::path::PathBuf;
@@ -14,12 +15,14 @@ use adam_sdk::device::{Device, Kind, KindError, State, Use};
 use adam_sdk::end::Why;
 use adam_sdk::given::{Given, Value};
 use adam_sdk::key::Key;
-use adam_sdk::kinds::{command, files, text};
+use adam_sdk::kinds::{command, files, text, tools};
 use adam_sdk::link::Link;
 use adam_sdk::session::SessionError;
 use tokio::time::{Instant, sleep_until};
 
-use crate::mind::{Activity, Config, Dev, Effect, Event, Mind, Names, News, Refused, Said};
+use crate::mind::{
+    Activity, Config, Dev, Effect, Event, Mind, Names, News, Offered, Refused, Said,
+};
 use crate::provider::address::{Address, AddressError};
 use crate::provider::anthropic::{Anthropic, BadKey};
 use crate::provider::door::Gateway;
@@ -121,7 +124,7 @@ pub async fn serve(
         return Err(ServeError::NoPrice);
     }
     let mut uses = Vec::new();
-    for kind in [command::KIND, files::KIND, text::KIND] {
+    for kind in [command::KIND, files::KIND, text::KIND, tools::KIND] {
         let mut used = Use::new("", Kind::common(kind)?);
         used.holds = true;
         used.can_lack = true;
@@ -131,6 +134,7 @@ pub async fn serve(
         mind: Mind::new(config),
         brain: Brain::open(link, program, uses).await?,
         devices: Vec::new(),
+        lists: HashMap::new(),
         wake: None,
         ask: None,
         give_up: false,
@@ -155,6 +159,8 @@ struct Work {
     mind: Mind,
     brain: Brain,
     devices: Vec<Device>,
+    /// The last list of each tool server, by the number of its device.
+    lists: HashMap<u32, tools::ToolList>,
     wake: Option<Instant>,
     ask: Option<Box<Request>>,
     give_up: bool,
@@ -220,11 +226,19 @@ impl Work {
                 self.devices = devices;
                 self.devices
                     .retain(|device| !matches!(device.state, State::Away | State::Gone));
+                self.tell(Event::Tools(self.offered())).await?;
                 let seen = self.devices.iter().map(|device| Dev {
                     name: device.name.clone(),
                     kind: device.kind.clone(),
                 });
                 Event::Devices(seen.collect())
+            }
+            Told::Observed(seen) if seen.stream == tools::LIST => {
+                let Ok(list) = tools::ToolList::decode(&seen.data) else {
+                    return Ok(());
+                };
+                self.lists.insert(seen.device, list);
+                Event::Tools(self.offered())
             }
             Told::Input(input) => {
                 let said = match input.what {
@@ -318,6 +332,22 @@ impl Work {
             _ => return Ok(()),
         };
         self.tell(event).await
+    }
+
+    /// The tools of the tool servers that can be used, in an order that does not change.
+    fn offered(&self) -> Vec<Offered> {
+        let servers = self.devices.iter().filter(|d| d.kind == tools::KIND);
+        let mut offered: Vec<Offered> = servers
+            .filter_map(|device| {
+                let list = self.lists.get(&device.number)?.clone();
+                let server = tools::Values::decode(&device.values).ok()?.server;
+                Some(Offered::of(&device.name, &server, list))
+            })
+            .flatten()
+            .collect();
+        offered.sort_by(|a, b| a.name.cmp(&b.name));
+        offered.dedup_by(|a, b| a.name == b.name);
+        offered
     }
 
     async fn tell(&mut self, event: Event) -> Result<(), ServeError> {

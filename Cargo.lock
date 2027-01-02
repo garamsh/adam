@@ -38,6 +38,7 @@ name = "adam-brain-llm"
 version = "0.0.0"
 dependencies = [
  "adam-contract",
+ "adam-kinds",
  "adam-link",
  "adam-sdk",
  "bytes",

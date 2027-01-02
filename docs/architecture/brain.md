@@ -111,6 +111,7 @@ One step of the brain:
 - **The key of an action** is the part's `Key.origin` and the next number, counted from `Ready.next_action`. The brain writes it to the log before it sends the action under it, so after a restart it asks and sends under the key it wrote down. An action whose arguments or device change takes a new key.
 - **What a call of a model used** goes to the brain's own log, as the model and the counts of tokens with none of the text. The contract has no word for it.
 - **What a command, a file or a tool server says is data.** The contract does not mark the end of an action as untrusted, so the brain tells the model that for each of them.
+- **Arguments of a tool server's tool** are checked only for being a JSON object with the properties that the tool's schema requires. The server checks the rest.
 
 ## Long conversations
 
