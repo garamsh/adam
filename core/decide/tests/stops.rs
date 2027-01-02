@@ -606,8 +606,15 @@ fn what_may_run_on_a_unit_that_is_not_there_is_named_while_halted() {
     bench.core.halt("host", "");
     bench.gather();
     assert_eq!(unconfirmed(&mut bench), [id]);
-    // And by a core that starts again halted, and it stays there when the halt is over.
+    // And by a core that starts again halted, also when the unit is back before anybody asks, and it stays there
+    // when the halt is over.
+    let mark = bench.disk.iter().find_map(|record| match record {
+        Record::Unit { mark, .. } => Some(*mark),
+        _ => None,
+    });
     bench.restart();
+    bench.join(ARM, "arm");
+    bench.say(ARM, register(mark.unwrap(), vec![device(7, "left")]));
     assert!(bench.core.resume(1).is_some());
     bench.gather();
     bench.write();
