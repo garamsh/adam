@@ -43,8 +43,15 @@ const countCall = "call fake_1__count {}"
 // registered waits until a connection of the spec has registered its devices.
 func (b *bot) registered(unit string) {
 	b.t.Helper()
+	var status string
+	defer func() {
+		if b.t.Failed() {
+			b.t.Logf("status:\n%s", status)
+		}
+	}()
 	b.wait(unit+" registers", func() bool {
-		return strings.Contains(b.adam("status", name), "unit "+unit+": registered")
+		status = b.adam("status", name)
+		return strings.Contains(status, "unit "+unit+": registered")
 	})
 }
 

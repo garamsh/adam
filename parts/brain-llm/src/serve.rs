@@ -336,8 +336,9 @@ impl Work {
                             text,
                         }
                     }
-                    Inputted::Cancel { reason } => Said::Stop {
-                        reason: format!("the task was cancelled: {reason}"),
+                    // Only the host asks for this, and the Link contract gives it no reason.
+                    Inputted::Cancel { .. } => Said::Stop {
+                        reason: "the task was cancelled by the host".to_owned(),
                     },
                     Inputted::Halted { by, reason } => Said::Stop {
                         reason: format!("the body was halted by {by}: {reason}"),

@@ -267,7 +267,7 @@ func (b *bot) start() {
 			b.t.Error("adam run did not end on SIGTERM")
 		}
 		if b.t.Failed() {
-			b.t.Logf("adam run:\n%s\ncore:\n%s\nlauncher:\n%s", said, b.log("core"), b.log("launcher"))
+			b.t.Logf("adam run:\n%s%s", said, b.logs())
 		}
 	})
 	b.wait("the launcher listens", func() bool {
@@ -293,6 +293,20 @@ func (b *bot) log(part string) string {
 		return err.Error()
 	}
 	return string(text)
+}
+
+// logs returns every log of the body, each under its name.
+func (b *bot) logs() string {
+	entries, err := os.ReadDir(filepath.Join(b.folder(), "logs"))
+	if err != nil {
+		return "\n" + err.Error()
+	}
+	var all strings.Builder
+	for _, entry := range entries {
+		part := strings.TrimSuffix(entry.Name(), ".log")
+		fmt.Fprintf(&all, "\n%s:\n%s", part, b.log(part))
+	}
+	return all.String()
 }
 
 func (b *bot) wait(what string, done func() bool) {
