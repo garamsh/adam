@@ -1,0 +1,101 @@
+syntax = "proto3";
+
+// The kind `keyboard`: keys go to whatever has the focus.
+//
+// No action needs a picture. One that says when what it was decided from was so (Act.seen_us) does not
+// start (WHY_STALE) when the picture of that time is of an earlier generation, so a brain that decided by
+// what had the focus says it.
+// Stop of a `type`: it stops where it is, and its end says how much was entered.
+// Halt, release, and the loss of the brain or the core: the same, and all keys go up, within 1 s.
+// A person: as for the kind `pointer`.
+package adam.keyboard.v1alpha2;
+
+import "adam/kind/v1beta2/kind.proto";
+
+option (adam.kind.v1beta2.kind) = {
+  name: "adam.garam.sh/keyboard/v1alpha2"
+  minor: 0
+  values: "adam.keyboard.v1alpha2.Values"
+};
+
+// What a `keyboard` device says of itself at registration.
+message Values {
+  // The most bytes of text that one `type` may carry. A longer one is refused.
+  uint32 max_text_bytes = 1;
+}
+
+// A key and what it writes.
+message Key {
+  // The Linux evdev code, such as 30 (KEY_A). It names a place on the keyboard.
+  uint32 code = 1 [(adam.kind.v1beta2.field) = {
+    has_range: true
+    min: 1
+    max: 767
+  }];
+  // What the brain means by the key. Empty for a key that writes nothing. Where the layout of the
+  // computer writes something else at that place, the device enters this.
+  string text = 2 [(adam.kind.v1beta2.field) = {max_bytes: 32}];
+}
+
+// The action `press`: holds a key down, until a `release`.
+message Press {
+  option (adam.kind.v1beta2.action) = {
+    number: 1
+    name: "press"
+    needs_no_guard: true
+    ends_with_device: true
+    lasting: LASTING_UNLESS_CONTAINED
+  };
+  // Which.
+  Key key = 1 [(adam.kind.v1beta2.field) = {required: true}];
+}
+
+// The action `release`: lets a key go.
+message Release {
+  option (adam.kind.v1beta2.action) = {
+    number: 2
+    name: "release"
+    needs_no_guard: true
+    ends_with_device: true
+    lasting: LASTING_UNLESS_CONTAINED
+  };
+  // The evdev code of the key.
+  uint32 code = 1 [(adam.kind.v1beta2.field) = {
+    has_range: true
+    min: 1
+    max: 767
+  }];
+}
+
+// The action `type`: enters text, whatever the layout, and leaves no key down.
+message Type {
+  option (adam.kind.v1beta2.action) = {
+    number: 3
+    name: "type"
+    needs_no_guard: true
+    ends_with_device: true
+    end: "adam.keyboard.v1alpha2.Entered"
+    lasting: LASTING_UNLESS_CONTAINED
+  };
+  // The text. Values.max_text_bytes at most.
+  string text = 1 [(adam.kind.v1beta2.field) = {required: true}];
+}
+
+// In Ended.detail of a `type` when the outcome is done or stopped.
+message Entered {
+  // How much of the text was entered, from its start.
+  uint32 text_bytes = 1;
+}
+
+// The stream `state`: once it is registered and after each change.
+message State {
+  option (adam.kind.v1beta2.stream) = {
+    number: 1
+    name: "state"
+    delivery: DELIVERY_CLASS_STATE
+  };
+  // The keys that are down, as evdev codes.
+  repeated uint32 held = 1;
+  // A person has it.
+  bool person = 2;
+}

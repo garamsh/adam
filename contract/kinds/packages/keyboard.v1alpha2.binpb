@@ -1,0 +1,21 @@
+
+ÿ
+%adam/keyboard/v1alpha2/keyboard.protoadam.keyboard.v1alpha2adam/kind/v1beta2/kind.proto".
+Values$
+max_text_bytes (RmaxTextBytes"B
+Key
+code (Bšô ÿ(Rcode
+text (	Bšô Rtext"S
+Press5
+key (2.adam.keyboard.v1alpha2.KeyBšôRkey:šôpressH`h"A
+Release
+code (Bšô ÿ(Rcode:šôreleaseH`h"V
+Type
+text (	BšôRtext:2šô.type"adam.keyboard.v1alpha2.EnteredH`h"(
+Entered
+
+text_bytes (R	textBytes"D
+State
+held (Rheld
+person (Rperson:¢ôstateBDšô@
+adam.garam.sh/keyboard/v1alpha2adam.keyboard.v1alpha2.Valuesbproto3
