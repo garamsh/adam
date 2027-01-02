@@ -112,6 +112,8 @@ One step of the brain:
 - **What a call of a model used** goes to the brain's own log, as the model and the counts of tokens with none of the text. The contract has no word for it.
 - **What a command, a file or a tool server says is data.** The contract does not mark the end of an action as untrusted, so the brain tells the model that for each of them.
 - **An attachment of a message** whose media type is `text/` is put behind the message, at most 30,000 characters of all of them together. Any other is only named.
+- **A snapshot is also written before the log is full**, after 512 records or 4 MiB of them, and one goes before a record that the core refused for room, then at any point of a step.
+- **Nothing too large is sent.** An action whose arguments are over 1,000,000 bytes, such as the write of an `edit` that made a file too large, is not sent and the model is told. A text that is longer than the text kind takes is cut, and says so.
 
 ## Long conversations
 

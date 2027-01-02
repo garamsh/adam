@@ -703,3 +703,119 @@ fn an_answer_given_up_settles_its_key() {
         .any(|e| matches!(e, Effect::Write { settled, .. } if settled.contains(&key)));
     assert!(settled, "the core keeps the end for ever");
 }
+
+/// The most records and bytes that are written after one snapshot, as the log of `d` has it.
+fn most_behind(d: &Driver) -> (usize, usize) {
+    let (mut records, mut bytes, mut most) = (0, 0, (0, 0));
+    for effect in &d.log {
+        match effect {
+            Effect::Write { data, .. } => {
+                records += 1;
+                bytes += data.len();
+                most = (most.0.max(records), most.1.max(bytes));
+            }
+            Effect::Snapshot { .. } => (records, bytes) = (0, 0),
+            _ => {}
+        }
+    }
+    most
+}
+
+#[test]
+fn a_long_task_is_snapshotted_before_the_log_reaches_what_the_core_keeps() {
+    let mut d = Driver::new();
+    d.words(1, "go");
+    for step in 0..300 {
+        d.answers("", &[("run", &format!(r#"{{"command":"echo {step}"}}"#))]);
+        let key = d.sent().last().unwrap().0.clone();
+        d.end(&key, Outcome::Done);
+    }
+    let (records, _) = most_behind(&d);
+    assert!(records < 1000, "{records}");
+
+    let mut d = Driver::new();
+    d.words(1, "go");
+    let content = "x".repeat(600_000);
+    for step in 0..6 {
+        let write = format!(r#"{{"path":"f{step}","content":"{content}"}}"#);
+        d.answers("", &[("write", &write)]);
+        let key = d.sent().last().unwrap().0.clone();
+        d.end(&key, Outcome::Done);
+    }
+    let (_, bytes) = most_behind(&d);
+    assert!(bytes < 8 << 20, "{bytes}");
+}
+
+#[test]
+fn a_record_refused_for_room_follows_a_snapshot_and_a_stop_is_still_taken() {
+    let mut d = Driver::new();
+    d.words(1, "go");
+    d.answers("", &[("run", r#"{"command":"a"}"#)]);
+    let key = d.sent().last().unwrap().0.clone();
+    d.hold = true;
+    d.end(&key, Outcome::Done);
+    let refused = d.pending.pop().unwrap();
+    let from = d.log.len();
+    d.ev(Event::NotStored(refused));
+    d.stop(2);
+    d.now += 1000;
+    d.ev(Event::Timer);
+    assert!(
+        matches!(d.log[from..].iter().find(|e| matches!(e, Effect::Write { .. } | Effect::Snapshot { .. })), Some(Effect::Snapshot { up_to, .. }) if *up_to == refused - 1),
+        "{:?}",
+        &d.log[from..]
+    );
+    d.free();
+    assert!(d.says().last().unwrap().starts_with("I stopped"));
+}
+
+fn result_of(d: &Driver) -> (String, bool) {
+    let request = *d.asks().last().unwrap();
+    let Some(Turn::Brain(blocks)) = request.turns.last() else {
+        panic!("{:?}", request.turns.last());
+    };
+    let Some(Block::Result { text, failed, .. }) = blocks.last() else {
+        panic!("{blocks:?}");
+    };
+    (text.clone(), *failed)
+}
+
+#[test]
+fn an_edit_whose_file_is_too_large_to_send_is_not_sent_and_the_model_is_told() {
+    let mut d = Driver::new();
+    d.words(1, "go");
+    d.answers(
+        "",
+        &[(
+            "edit",
+            r#"{"path":"f","old":"x","new":"yyyyyyyyyyyyyyyyyyyy","all":true}"#,
+        )],
+    );
+    let key = d.sent().last().unwrap().0.clone();
+    let content = files::Content {
+        content: "x".repeat(60_000).into(),
+        size: 60_000,
+        digest: vec![0; 32].into(),
+    };
+    d.ev(Event::Acted {
+        key,
+        news: News::Ended {
+            outcome: Outcome::Done,
+            text: String::new(),
+            detail: content.encode().to_vec(),
+        },
+    });
+    assert_eq!(d.sent().len(), 1, "only the read went out");
+    let (text, failed) = result_of(&d);
+    assert!(failed && text.contains("too large"), "{failed} {text}");
+}
+
+#[test]
+fn a_text_too_long_to_send_is_cut_and_says_so() {
+    let mut d = Driver::new();
+    d.words(1, "go");
+    d.answers(&"x".repeat(1_100_000), &[]);
+    let said = d.says().pop().unwrap();
+    assert!(said.len() <= 983_040, "{}", said.len());
+    assert!(said.ends_with("[cut: the rest is too long to send]"));
+}
