@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, UNIX_EPOCH};
 
 use adam_contract::body::v1beta1 as body;
-use adam_contract::command::v1beta1 as command_present;
+use adam_contract::command::v1beta1 as command_module;
 use adam_contract::core::v1beta1 as core_wire;
 use adam_contract::files::v1beta1 as files_v1beta1;
 use adam_contract::text::v1beta1 as text;
@@ -334,7 +334,7 @@ impl Brain {
             name,
             unit: known.unit.clone(),
             kind: family
-                .and_then(|family| family.present)
+                .and_then(|family| family.module)
                 .unwrap_or(kind)
                 .to_owned(),
             values: said.values.clone().unwrap_or_default().into(),
@@ -342,7 +342,6 @@ impl Brain {
             more_lasting: (limits.lasting.iter())
                 .filter_map(|number| family?.action_name(*number).map(str::to_owned))
                 .collect(),
-            seen_on: String::new(),
             state: match said.state() {
                 wire::DeviceState::Ready => State::Ready,
                 wire::DeviceState::Taken => State::Taken,
@@ -378,7 +377,6 @@ impl Brain {
             generation: event.generation.into(),
             trusted: event.trusted,
             data: data.into(),
-            lent: None,
             mark: event.at_us,
         }));
     }
@@ -492,7 +490,7 @@ impl Brain {
         // kind.
         let data = Bytes::from(piece.data);
         let data = if command {
-            command_present::Output { data }.encode_to_vec().into()
+            command_module::Output { data }.encode_to_vec().into()
         } else {
             data
         };

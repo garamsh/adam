@@ -1,6 +1,6 @@
 .PHONY: lint lint-docs lint-links lint-workflows lint-commits lint-proto lint-generated lint-rust lint-go lint-python \
-	breaking generate format test test-rust test-rust-stops test-rust-root test-go test-go-root test-cluster test-bot test-guide test-stability bench-check bench-tasks build build-rust build-go \
-	build-conformance fetch-sluice audit package package-check package-apparmor image plan ci
+	breaking generate format test test-rust test-rust-stops test-rust-root test-go test-cluster test-bot test-guide bench-check bench-tasks build build-rust build-go \
+	fetch-sluice audit package package-check package-apparmor image plan ci
 
 # The check tools run from images pinned by digest, with no network and the tree read-only, so a
 # machine and CI run the same bytes and need only Docker. Moved by: the PM, by hand.
@@ -9,8 +9,9 @@ LYCHEE := lycheeverse/lychee@sha256:eaff3e0a13603c9a701accfcc84f44158bb77bf36ecf
 ACTIONLINT := rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # 1.7.12
 COMMITLINT := commitlint/commitlint@sha256:62fd292ea9765218ae76b2db37d61d58b97ed11f1e15bc75d5419376e051ac5a # 21.3.0
 
-# The release of sluice that the tests of the launcher run has the version of its modules in go.mod. These
-# are the digests of its files, from the release's SHA256SUMS. Moved with that version: the PM, by hand.
+# The release of sluice that the tests run and that the packages ship, and the digests of its files, from the
+# release's SHA256SUMS. Moved by: the PM, by hand.
+SLUICE_VERSION := v0.1.0-dev.12
 SLUICE_SHA256_linux_amd64 := 7f1899c2090f7ba39bec1df3c8ce58e5b22979217495c6d9496c6c15f73962a9
 SLUICE_SHA256_linux_arm64 := b488ec5c52a1b703838414d6592b4c673dfe185e999eb78bce7c41a31f144c7b
 
@@ -117,7 +118,7 @@ breaking:
 	if [ "$$rc" -ne 0 ] && [ ! -s "$$old/found" ]; then exit "$$rc"; fi; \
 	$(BUF) build "$$old" --as-file-descriptor-set -o "$$old/old.binpb"; \
 	$(BUF) build contract --as-file-descriptor-set -o "$$old/new.binpb"; \
-	go run ./internal/kindrules "$$old/old.binpb" "$$old/new.binpb" >"$$old/rules"; \
+	go run ./contract/kindrules "$$old/old.binpb" "$$old/new.binpb" >"$$old/rules"; \
 	cat "$$old/rules"; cat "$$old/rules" >>"$$old/found"; \
 	if grep -vE '^[^:]*/v[0-9]+alpha[0-9]+/|^<input>:.* file "[^"]*/v[0-9]+alpha[0-9]+/| changed (type|name) from "[^"]*\.v[0-9]+alpha[0-9]+\.[^"]*" to ' "$$old/found"; then \
 	  echo "$@: the lines above, printed twice, break a name that is not an alpha" >&2; exit 1; fi; \
@@ -165,9 +166,9 @@ endef
 ON_A_CHIP = adam-link adam-core-decide adam-kinds
 lint-rust:
 	$(count_rust)
-	@if grep -rIi mica core sdk/rust old/core old/sdk; then echo "$@: the core knows no provider of computers" >&2; exit 1; fi
-	@if grep -rIiE 'adam.arm|maker\.example' core sdk/rust old/core old/sdk contract/proto; then echo "$@: the core knows no kind of a maker" >&2; exit 1; fi
-	@if grep -rIiwE 'monitor|pointer|keyboard' core/*/src old/core/src; then echo "$@: the core looks at no kind of a screen" >&2; exit 1; fi
+	@if grep -rIi mica core sdk/rust; then echo "$@: the core knows no provider of computers" >&2; exit 1; fi
+	@if grep -rIiE 'adam.arm|maker\.example' core sdk/rust contract/proto; then echo "$@: the core knows no kind of a maker" >&2; exit 1; fi
+	@if grep -rIiwE 'monitor|pointer|keyboard' core/*/src; then echo "$@: the core looks at no kind of a screen" >&2; exit 1; fi
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
 	cargo clippy -p adam-pod --test cluster --locked -- -D warnings
@@ -177,8 +178,6 @@ lint-go:
 	$(count_go)
 	@files=$$($(GO_FILES) | xargs -0 gofmt -l); if [ -n "$$files" ]; then echo "not formatted: $$files" >&2; exit 1; fi
 	go vet ./...
-	go vet -tags stoppoints ./...
-	go vet -tags cluster ./internal/wrapper/...
 	go vet -tags guide ./tests/guide
 	go mod tidy -diff
 
@@ -198,7 +197,7 @@ format:
 
 test: test-rust test-rust-stops test-go
 
-# The crates whose tests run. ci.yml splits them between two jobs.
+# The crates whose tests run.
 RUST_TESTS = --workspace
 # run/sluice is tested with a real sluice.
 test-rust: fetch-sluice
@@ -221,11 +220,9 @@ test-rust-root:
 	| sed -n 's/.*"executable":"\([^"]*half_write[^"]*\)".*/\1/p' > target/half_write.path
 	sudo "$$(cat target/half_write.path)" --ignored
 
-# Go tests run the suites of tests/conformance, and a real sluice.
-test-go: build-conformance fetch-sluice
+test-go: fetch-sluice
 	$(count_go)
 	ADAM_SLUICE="$(CURDIR)/target/sluice/sluice" go test ./...
-	go test -tags stoppoints ./internal/brain/...
 
 # Plugin containers in the cluster and the namespace that KUBECONFIG, ADAM_TEST_CONTEXT and ADAM_TEST_NAMESPACE
 # name. It makes two Pods there and deletes them. One has the folder of a gateway as a hostPath, and the other
@@ -241,28 +238,17 @@ test-cluster:
 	$(STATIC) cargo build --locked $(HOST_TARGET) -p adam-launcher -p adam-pod --bins
 	ADAM_TEST_PROGRAMS="$(CURDIR)/target/$(HOST)/debug" $(STATIC) cargo test --locked $(HOST_TARGET) -p adam-pod --test cluster
 
-# Holding a write halfway takes userfaultfd, which only root has: the tests skip in test-go. Only the
-# built test runs as root.
-test-go-root:
-	go test -c -o target/files.test ./internal/sandbox/files
-	cd internal/sandbox/files && sudo "$(CURDIR)/target/files.test" -test.run HalfOfAWrite -test.v -test.timeout 5m
-
 # The whole bot, said test by test: how many scenarios ran has to be readable. ADAM_BOT_CA names an
 # authority that the machine trusts; without it the scenarios with the brain are skipped.
-test-bot: build-conformance fetch-sluice
+test-bot: fetch-sluice
 	ADAM_SLUICE="$(CURDIR)/target/sluice/sluice" go test -count=1 -v ./tests/bot
 
 # Follows docs/guide word by word with what package made: installs it, runs its bodies and takes it off again.
 # It needs ADAM_BOT_CA. It changes the machine as package-apparmor does, so it is for a runner that is thrown away.
 test-guide:
 	# The guide asks a provider's model. The test stands a fake in its place, which no release ships.
-	cargo build --locked -p adam-conformance
-	ADAM_GUIDE_VERSION="$(VERSION)" ADAM_GUIDE_FAKE_MODEL="$(CURDIR)/target/debug/adam-conformance" go test -tags guide -count=1 -v -timeout 20m ./tests/guide
-
-# Real bodies with a fake model and the faults of failure.md: each row in its short form, or with FULL=1 its
-# full numbers. ADAM_BOT_CA is as for test-bot.
-test-stability: fetch-sluice
-	ADAM_SLUICE="$(CURDIR)/target/sluice/sluice" tests/stability/run.sh
+	cargo build --locked -p adam-conformance-link
+	ADAM_GUIDE_VERSION="$(VERSION)" ADAM_GUIDE_FAKE_MODEL="$(CURDIR)/target/debug/adam-conformance-link" go test -tags guide -count=1 -v -timeout 20m ./tests/guide
 
 # The script comes with the comparison. Without it there is nothing to run.
 bench-check:
@@ -277,7 +263,6 @@ build-rust:
 build-go:
 	$(count_go)
 	go build ./...
-	go build -tags stoppoints ./...
 
 # The task folders that differ from BASE, or the shard SHARD of them: solutions pass and doing nothing fails.
 # The comparison's own change brings the script. Without it there is nothing to run.
@@ -285,15 +270,10 @@ bench-tasks:
 	@if [ -f bench/tasks-check.sh ]; then BASE="$(BASE)" SHARD="$(SHARD)" bench/tasks-check.sh; \
 	else echo "$@: no bench/tasks-check.sh, nothing run"; fi
 
-# With the other programs that Go tests start. Tests that build them themselves name the same ones, or cargo
-# would build adam-conformance anew under the tests that run it.
-build-conformance:
-	cargo build --locked -p adam-conformance -p adam-core -p adam-fake-sound -p adam-arm
-
-# Without sluice in go.mod no test needs it. A download that stands still for 30 s is started again.
+# A download that stands still for 30 s is started again.
 fetch-sluice:
 	@set -e; \
-	version=$$(go list -m -f '{{.Version}}' github.com/garamsh/sluice/egressapi 2>/dev/null) || { echo "$@: no sluice in go.mod, nothing fetched"; exit 0; }; \
+	version=$(SLUICE_VERSION); \
 	platform="$$(go env GOOS)-$$(go env GOARCH)"; \
 	case "$$platform" in \
 	linux-amd64) digest=$(SLUICE_SHA256_linux_amd64) ;; \
@@ -344,7 +324,7 @@ package: fetch-sluice
 	cp target/release/adam-conformance-link $(CONFORMANCE)/adam-conformance
 	$(call notices,tests/conformance/link,$(CONFORMANCE),crates.txt)
 	mkdir $(STAGE)/share/doc/adam/sluice
-	tar --extract --gzip --file "target/sluice/sluice-$$(go list -m -f '{{.Version}}' github.com/garamsh/sluice/egressapi)-linux-$$(go env GOARCH).tar.gz" --strip-components 1 \
+	tar --extract --gzip --file "target/sluice/sluice-$(SLUICE_VERSION)-linux-$$(go env GOARCH).tar.gz" --strip-components 1 \
 		--directory $(STAGE)/share/doc/adam/sluice --wildcards --exclude '*/sluice' '*/*'
 	chmod -R u=rwX,go=rX $(STAGE) $(CONFORMANCE)
 	find $(STAGE) $(CONFORMANCE) -exec touch --no-dereference --date "@$$SOURCE_DATE_EPOCH" {} +
@@ -453,10 +433,8 @@ image:
 # What the pipeline runs for the paths that differ from BASE, one name=true or name=false a line. code is all
 # but the prose. slow is the package, the tests on arm64 and those in a cluster: a path that PLAIN does not
 # name gets them, and so do the launcher, the wrapper, the sandbox and the command line, which hold a body's
-# boxes and keys. Of sdk/go/ those are the packages that WALLS names, which the launcher and the wrapper are
-# built from. guide is what the guides are made of: it has the package built and followed.
-PLAIN = \.md$$|^docs/|^bench/|^tests/(bot|guide|reach|voice)/|^tests/arm/[^/]+\.go$$|^sdk/go/|^(core/[^/]+|old/core|old/mica|old/sdk|contract/(kinds|link|rust)|sdk/rust|parts/[^/]+|tests/[^/]+)/(src|tests)/|^internal/(brain|kindrules|tools)/
-WALLS = ^sdk/go/(descriptor|frame|contract/adam/(core|kind|launcher|plugin|text))/
+# boxes and keys. guide is what the guides are made of: it has the package built and followed.
+PLAIN = \.md$$|^docs/|^bench/|^tests/(bot|guide|reach)/|^sdk/go/|^(core/[^/]+|contract/(kinds|link|rust)|sdk/rust|parts/[^/]+|tests/conformance/link)/(src|tests)/|^contract/kindrules/
 GUIDE = ^docs/(guide|example)/|^tests/(guide|reach)/
 plan:
 	@set -e; files=$$(git diff --name-only --no-renames "$(BASE)...HEAD"); \
@@ -465,7 +443,7 @@ plan:
 	echo "base=$(BASE)"; \
 	other() { if echo "$$files" | grep -qvE "$$1"; then echo true; else echo false; fi; }; \
 	echo "code=$$(other '\.md$$')"; \
-	if echo "$$files" | grep -qE '$(WALLS)'; then echo slow=true; else echo "slow=$$(other '$(PLAIN)')"; fi; \
+	echo "slow=$$(other '$(PLAIN)')"; \
 	if echo "$$files" | grep -qE '$(GUIDE)'; then echo guide=true; else echo guide=false; fi; \
 	if echo "$$files" | grep -qE '^(bench/|Makefile$$|\.github/)'; then echo tasks=true; else echo tasks=false; fi
 

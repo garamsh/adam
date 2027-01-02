@@ -109,19 +109,7 @@ Wherever a person signed in, in a MICA computer as on a PC, a captured engine al
 
 ### macOS
 
-**No body runs on macOS.** It was tried once, on 2026-12-31, at `b487af02040f77f7d73b4af732a2d633fa9e151d` on a runner of GitHub with macOS 26.7.3 on Apple silicon. No check in CI repeats it.
-
-| Part | On macOS |
-|---|---|
-| `adam-launcher`, `adam-wrapper` | do not build: the boxes are written for Linux |
-| `old/sdk`, and so `sdk/rust`, `adam-core`, `adam-mica`, `adam-arm`, `adam-conformance` and `adam-fake-sound` | do not build: the SDK sets two options of a socket that macOS does not have. What else is missing behind that was not seen |
-| `tests/stability` | does not build: the number of a device has another type there |
-| `contract/rust` | builds, and its tests pass |
-| `adam`, `adam-brain-llm`, `adam-brain-voice`, `adam-sandbox`, `adam-tools` | build. The tests of the command line, the LLM brain, the PC sandbox's connection, the tool servers and the voice brain that need no launcher and no program in Rust pass |
-| the Go SDK, `sdk/go` | builds, and the tests of `frame`, `kind`, `plugin` and `receive` pass. One test of `descriptor` fails, `TestReader_OpenFilesThatDoNotFitEndTheConnection`, and those of `conformance` do not build |
-| `adam run` | ends at once and says which program is missing |
-
-So on macOS a person can work on a plugin in Go, and needs Linux to run it. Making a body run there is [adam#71](https://github.com/garamsh/adam/issues/71).
+**No body runs on macOS.** It was tried once, on 2026-12-31, at `b487af02040f77f7d73b4af732a2d633fa9e151d` on a runner of GitHub with macOS 26.7.3 on Apple silicon. No check in CI repeats it. `adam-launcher` and `adam-wrapper` did not build, since the boxes are written for Linux, and `contract/rust` built and passed its tests. The other programs of that trial are gone since, and today's were not tried. Making a body run there is [adam#71](https://github.com/garamsh/adam/issues/71).
 
 ### Identity
 

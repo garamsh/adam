@@ -1,5 +1,5 @@
 //! The kinds as the Link contract has them, which names actions and streams by number. A part names
-//! a common kind as the SDK's modules of the kinds do, by the names of today's forms.
+//! a common kind by the name that the SDK's module of it says.
 
 use adam_kinds::Common;
 use adam_link::Message;
@@ -28,7 +28,7 @@ pub(crate) struct Family {
     /// The name in the Link contract.
     pub name: String,
     /// The name as the SDK's types say it.
-    pub(crate) present: Option<&'static str>,
+    pub(crate) module: Option<&'static str>,
     minor: u32,
     digest: u64,
     actions: Vec<Act>,
@@ -39,16 +39,16 @@ pub(crate) struct Family {
 /// A common kind, with its actions and streams in the order of the numbers of its package.
 struct Row {
     common: Common,
-    present: &'static str,
+    module: &'static str,
     actions: &'static [(&'static str, Whole)],
     streams: &'static [&'static str],
 }
 
 macro_rules! row {
-    ($kind:ident, $present:literal, [$($action:literal: $message:ident),*], $streams:expr) => {
+    ($kind:ident, $module:literal, [$($action:literal: $message:ident),*], $streams:expr) => {
         Row {
             common: adam_kinds::$kind::KIND,
-            present: $present,
+            module: $module,
             actions: &[$(($action, whole::<adam_kinds::$kind::$message> as Whole)),*],
             streams: &$streams,
         }
@@ -85,7 +85,7 @@ impl Row {
         let actions = numbers().zip(self.actions);
         Family {
             name: self.common.name.to_owned(),
-            present: Some(self.present),
+            module: Some(self.module),
             minor: self.common.minor,
             digest: self.common.digest,
             actions: actions
@@ -108,7 +108,7 @@ impl From<&Spoken> for Family {
         let actions = spoken.actions.iter();
         Self {
             name: spoken.name.clone(),
-            present: None,
+            module: None,
             minor: spoken.minor,
             digest: spoken.digest,
             actions: actions
@@ -124,27 +124,32 @@ impl From<&Spoken> for Family {
     }
 }
 
-/// The package of the common kind that today's forms name so.
-pub(crate) fn package(present: &str) -> Option<&'static [u8]> {
+/// The name of a common kind as the SDK's modules say it.
+pub(crate) fn common(name: &str) -> Option<&'static str> {
     let mut rows = COMMON.iter();
-    rows.find_map(|row| (row.present == present).then_some(row.common.package))
+    rows.find_map(|row| (row.module == name).then_some(row.module))
 }
 
-/// What the Link contract says of a kind that a part named. `None` for one of today's form that is
-/// not common.
+/// The package of the common kind that the SDK's modules name so.
+pub(crate) fn package(name: &str) -> Option<&'static [u8]> {
+    let mut rows = COMMON.iter();
+    rows.find_map(|row| (row.module == name).then_some(row.common.package))
+}
+
+/// What the Link contract says of a kind that a part named.
 pub(crate) fn family(kind: &Kind) -> Option<Family> {
     match &kind.0 {
-        Form::Link(spoken) => Some(Family::from(spoken.as_ref())),
-        Form::Present(_) => {
+        Form::Package(spoken) => Some(Family::from(spoken.as_ref())),
+        Form::Common(name) => {
             let mut rows = COMMON.iter();
-            rows.find(|row| row.present == kind.name()).map(Row::family)
+            rows.find(|row| row.module == *name).map(Row::family)
         }
     }
 }
 
 impl Family {
     pub(super) fn is(&self, name: &str) -> bool {
-        self.present == Some(name) || name == self.name
+        self.module == Some(name) || name == self.name
     }
 
     pub(super) fn version(&self) -> adam_link::Kind {

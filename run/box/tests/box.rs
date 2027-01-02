@@ -23,11 +23,6 @@ use std::process::Command;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use compare::{
-    a_program_finds_what_it_finds_in_a_box_of_the_go_one,
-    bubblewrap_is_told_and_handed_what_the_go_one_is,
-};
-
 use adam_box::{
     BoxError, Cause, Content, End, Maker, Mount, Output, Record, RecordError, Spec, State, Status,
     Tools, VERB,
@@ -37,8 +32,6 @@ use rustix::fs::{FlockOperation, OFlags, flock};
 use rustix::process::{Resource, getrlimit, setrlimit};
 use tempfile::TempDir;
 
-#[path = "box/compare.rs"]
-mod compare;
 #[path = "box/probe.rs"]
 mod probe;
 
@@ -100,8 +93,6 @@ tests! {
     starts_nothing_that_path_leads_to,
     has_its_weight_and_a_limit_on_processes,
     a_box_outlives_a_launcher_that_is_killed_and_the_next_one_learns_its_end,
-    bubblewrap_is_told_and_handed_what_the_go_one_is,
-    a_program_finds_what_it_finds_in_a_box_of_the_go_one,
 }
 
 /// Runs the tests whose name has one of the words, several at a time.
