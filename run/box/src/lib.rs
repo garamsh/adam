@@ -20,7 +20,7 @@ use std::os::fd::BorrowedFd;
 use std::time::Duration;
 
 pub use filter::{FAMILIES, filter};
-pub use maker::{BoxError, Maker, Tools, memory};
+pub use maker::{BoxError, Maker, Tools, memory, own_session};
 pub use place::{leads, link_in, open_behind_no_link};
 pub use record::{Cause, End, Record, RecordError, State, Status};
 
@@ -40,7 +40,7 @@ pub const MAX_TASKS: u32 = 4096;
 /// Where a box has its supervisor. Nothing else is put at, over or below it.
 const SUPERVISOR_PATH: &str = "/run/adam/supervisor";
 
-pub use supervise::supervise;
+pub use supervise::{alone, end_all, supervise};
 pub use wall::{HOME_TARGET, Program, RUN_FOLDER, Wall, WallError, machine_files};
 
 /// One thing a box holds.

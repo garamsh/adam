@@ -215,9 +215,15 @@ pub fn file_id(device: u64, number: u64) -> String {
     format!("{device}:{number}")
 }
 
+/// Where a box has the socket of its gateway.
+pub(crate) fn gateway_target(opening: &Opening) -> String {
+    run(&format!("gateway/{}", opening.socket))
+}
+
 /// What a plugin is told on descriptor 5: what the core sent, with the endpoints of its box, which
-/// the launcher alone says.
-pub fn start_information(start: &StartPlugin, opening: Option<&Opening>) -> io::Result<OwnedFd> {
+/// the launcher alone says. `gateway` is where
+/// the plugin finds the socket of its gateway, if it has one.
+pub fn start_information(start: &StartPlugin, gateway: Option<&str>) -> io::Result<OwnedFd> {
     let mut told: Start = start.start.clone().unwrap_or_default();
     let sockets = start.r#box.iter().flat_map(|b| &b.sockets);
     let endpoint = |name: &str, path: String| Endpoint {
@@ -227,11 +233,8 @@ pub fn start_information(start: &StartPlugin, opening: Option<&Opening>) -> io::
     told.endpoints = sockets
         .map(|s| endpoint(&s.name, run(&format!("sockets/{}", s.name))))
         .collect();
-    if let Some(opening) = opening {
-        told.endpoints.push(endpoint(
-            "gateway",
-            run(&format!("gateway/{}", opening.socket)),
-        ));
+    if let Some(gateway) = gateway {
+        told.endpoints.push(endpoint("gateway", gateway.to_owned()));
     }
     if start.command_box.is_some() {
         told.endpoints

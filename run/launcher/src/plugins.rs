@@ -13,10 +13,11 @@ use nix::sys::signal::Signal;
 use prost::Message as _;
 
 use crate::disk::{failed, write_whole};
+use crate::parts::gateway_target;
 use crate::service::{COMMANDS_DOOR, io_for, refused, waits};
 use crate::{
-    CA_TARGET, Given, Happened, Reach, Secret, Service, ServiceError, Sockets, Source, Tell,
-    check_start, is_instance_name, is_name, key_pipe, plugin, start_information,
+    CA_TARGET, Given, Happened, Service, ServiceError, Sockets, Source, Tell, box_environment,
+    check_start, is_instance_name, is_name, key_pipe, start_information,
 };
 
 /// End the names of what the next launcher has to know of a plugin.
@@ -83,24 +84,6 @@ fn ended(plugin: &str, instance: &str, state: Option<&State>) -> Tell {
         instance: instance.to_owned(),
         end: Some(end),
     })
-}
-
-/// The environment that a plugin's box gives its program.
-fn environment(b: &core::Box) -> Vec<String> {
-    let secrets: Vec<Secret<'_>> = b
-        .secrets
-        .iter()
-        .map(|s| Secret {
-            name: &s.name,
-            placeholder: &s.placeholder,
-            sent: !s.hosts.is_empty(),
-        })
-        .collect();
-    let reach = Reach {
-        hosts: !b.hosts.is_empty(),
-        secrets: &secrets,
-    };
-    plugin(reach, CA_TARGET)
 }
 
 /// What a start names on the machine, as it leads now.
@@ -173,8 +156,9 @@ impl Service {
 
         let null = fs::File::open("/dev/null").map_err(io_for("open /dev/null"))?;
         let log = self.open_log(&name)?;
-        let information = start_information(&start, opening.as_ref())
-            .map_err(io_for("make the start information"))?;
+        let information =
+            start_information(&start, opening.as_ref().map(gateway_target).as_deref())
+                .map_err(io_for("make the start information"))?;
         let key = self.config.secrets.get(&start.key).map(|k| k.as_slice());
         let key = key_pipe(key.unwrap_or_default()).map_err(io_for("hand the key over"))?;
         // What was opened above is what the box gets, so nothing changes between this look and the
@@ -220,7 +204,7 @@ impl Service {
         let spec = Spec {
             mounts: mounts.list(),
             command,
-            environment: environment(&own),
+            environment: box_environment(&own, CA_TARGET),
             directory: "/tmp".to_owned(),
             start_within: Some(waits::START_WITHIN),
             inherit,

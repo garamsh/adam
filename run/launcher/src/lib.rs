@@ -6,6 +6,7 @@ mod checks;
 mod commands;
 mod disk;
 mod environment;
+pub mod frames;
 mod given;
 mod identity;
 mod layout;
@@ -24,7 +25,9 @@ pub use checks::{
 };
 pub use commands::{BoxName, CommandError, Commands};
 pub use disk::DiskError;
-pub use environment::{CA_TARGET, EnvironmentError, Reach, Secret, command, plugin};
+pub use environment::{
+    CA_TARGET, EnvironmentError, Reach, Secret, box_environment, box_needs_ca, command, plugin,
+};
 pub use given::{BodyPrograms, Given, GivenError, Source};
 pub use identity::{agent_folder, own_mark};
 pub use layout::Layout;

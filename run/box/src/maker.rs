@@ -623,7 +623,7 @@ impl Maker {
 }
 
 /// A new session, and the default for every signal with none blocked.
-pub(crate) fn own_session() -> nix::Result<PosixSpawnAttr> {
+pub fn own_session() -> nix::Result<PosixSpawnAttr> {
     let mut attributes = PosixSpawnAttr::init()?;
     // nix does not name the flag of a new session.
     let new_session = PosixSpawnFlags::from_bits_retain(libc::POSIX_SPAWN_SETSID as _);

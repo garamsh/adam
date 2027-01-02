@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use adam_box::{HOME_TARGET, PROXY_ADDRESS};
+use adam_contract::core::v1beta1 as core;
 
 /// Where a box of commands has the CA of its gateway.
 pub const CA_TARGET: &str = "/run/adam/ca.pem";
@@ -50,6 +51,31 @@ pub fn plugin(reach: Reach<'_>, ca: &str) -> Vec<String> {
     let mut e = base("/tmp");
     trust(&mut e, reach, ca);
     entries(e)
+}
+
+/// The environment of the plugin of a box, whose gateway's CA is at `ca`.
+#[must_use]
+pub fn box_environment(b: &core::Box, ca: &str) -> Vec<String> {
+    let secrets: Vec<Secret<'_>> = b
+        .secrets
+        .iter()
+        .map(|s| Secret {
+            name: &s.name,
+            placeholder: &s.placeholder,
+            sent: !s.hosts.is_empty(),
+        })
+        .collect();
+    let reach = Reach {
+        hosts: !b.hosts.is_empty(),
+        secrets: &secrets,
+    };
+    plugin(reach, ca)
+}
+
+/// Whether a box gets the CA of its gateway.
+#[must_use]
+pub fn box_needs_ca(b: &core::Box) -> bool {
+    b.secrets.iter().any(|secret| !secret.hosts.is_empty())
 }
 
 /// The environment of a command, with the variables `own` that it was asked with.

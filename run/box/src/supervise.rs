@@ -88,10 +88,10 @@ fn supervised() -> io::Result<()> {
         .block_on(serve(order, files, score, open_files))
 }
 
-/// Keeps the memory and descriptors of a box's first process from the programs of the box, which run
-/// as the same user, and its own limits and signals in order. It fails in any other process. Returns
+/// Keeps the memory and descriptors of a namespace's first process, such as a box's supervisor, from
+/// the programs that it starts, which run as the same user, and its own limits and signals in order. It fails in any other process. Returns
 /// the limit on open files as it was, which the program gets.
-fn alone() -> io::Result<Rlimit> {
+pub fn alone() -> io::Result<Rlimit> {
     rustix::process::set_dumpable_behavior(DumpableBehavior::NotDumpable)?;
     if std::process::id() != 1 {
         return Err(io::Error::other("it is not the first process of a box"));
@@ -393,8 +393,8 @@ fn start_first_to_end(score: &File, start: impl FnOnce() -> io::Result<Pid>) -> 
     started
 }
 
-/// Ends every process of the box but the first, which calls it.
-fn end_all() -> io::Result<()> {
+/// Ends every process of the namespace but the first, which calls it.
+pub fn end_all() -> io::Result<()> {
     loop {
         match sys::signal_all(Signal::SIGKILL as i32) {
             Err(error) if error.raw_os_error() == Some(Errno::SRCH.raw_os_error()) => {
