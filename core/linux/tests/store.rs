@@ -75,7 +75,7 @@ fn what_is_read_again_makes_the_state_that_the_written_records_make() {
         store.write(&written[0]).unwrap();
         let mut halts = 0;
         for step in 0..60 {
-            let record = match next(8) {
+            let record = match next(9) {
                 0 => unit("arm", next(u64::MAX)),
                 1 => unit("arm/eye", next(5)),
                 2 | 3 => opened(next(9), step),
@@ -85,7 +85,27 @@ fn what_is_read_again_makes_the_state_that_the_written_records_make() {
                     halts += 1;
                     Record::Halted(halts)
                 }
-                _ => Record::Resumed(halts),
+                7 => Record::Resumed(halts),
+                _ => Record::Forgotten(["arm", "arm/eye"][usize::from(next(2) == 1)].to_owned()),
+            };
+            // As the core writes: a unit with an open action is not forgotten, and nothing opens on one that is.
+            let on = |unit: &str, record: &Record| match record {
+                Record::Opened(opened) => opened.unit == unit,
+                Record::Unit { unit: of, .. } => of == unit,
+                _ => false,
+            };
+            let record = match record {
+                Record::Forgotten(name)
+                    if state(written.clone())
+                        .iter()
+                        .any(|kept| matches!(kept, Record::Opened(_)) && on(&name, kept)) =>
+                {
+                    Record::Resumed(halts)
+                }
+                Record::Opened(_) if !state(written.clone()).iter().any(|kept| on("arm", kept)) => {
+                    unit("arm", 1)
+                }
+                record => record,
             };
             store.write(&record).unwrap();
             written.push(record);

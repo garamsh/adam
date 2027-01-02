@@ -103,7 +103,8 @@ enum May {
 fn may_use(record: &Record) -> May {
     match record {
         Record::Unit { .. } | Record::Opened(_) | Record::Resumed(_) => May::Nothing,
-        Record::Settled(_) => May::Ends,
+        // A forgotten unit makes room, as an end does.
+        Record::Settled(_) | Record::Forgotten(_) => May::Ends,
         Record::Stopped(_) | Record::Halted(_) => May::All,
     }
 }
@@ -181,18 +182,23 @@ impl Store {
             May::Ends => self.for_stops.take()?,
             May::All => {}
         }
-        let mut done = self.commit(record);
+        let mut done = self.attempt(record);
         if may != May::Nothing
             && matches!(done, Err(StoreError::Full))
             && self.for_ends.release()?
         {
-            done = self.commit(record);
+            done = self.attempt(record);
         }
         if may == May::All && matches!(done, Err(StoreError::Full)) && self.for_stops.release()? {
-            done = self.commit(record);
+            done = self.attempt(record);
         }
-        // SQLite calls a full quota a failed read or write, so the disk is asked.
-        match done {
+        done
+    }
+
+    /// One try at writing. SQLite calls a full quota a failed read or write, so the disk is asked before it is
+    /// settled what room may be given up.
+    fn attempt(&mut self, record: &Record) -> Result<(), StoreError> {
+        match self.commit(record) {
             Err(StoreError::Broken(_)) if reserve::no_room(&self.folder) => Err(StoreError::Full),
             done => done,
         }
@@ -233,6 +239,10 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<(), StoreError> {
                     (unit, place, name, kind.encode_to_vec()),
                 )?;
             }
+        }
+        Record::Forgotten(unit) => {
+            tx.execute("DELETE FROM device WHERE unit = ?1", [unit])?;
+            tx.execute("DELETE FROM unit WHERE name = ?1", [unit])?;
         }
         Record::Opened(opened) => {
             tx.execute(

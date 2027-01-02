@@ -9,7 +9,7 @@ use std::thread;
 use adam_core_decide::LinkId;
 use adam_link::{Message as _, Word};
 
-use super::queue::{Inbox, Input, Of, Outbox, is_stop};
+use super::queue::{Inbox, Input, Of, Outbox, Said, is_stop};
 
 /// The part's ends of a socket way, to be handed to that part alone.
 pub struct PartSockets {
@@ -39,6 +39,11 @@ pub fn write_word(to: &mut impl Write, word: &Word) -> io::Result<()> {
 ///
 /// When the socket ends, or what comes is larger or is no word.
 pub fn read_word(from: &mut impl Read, most: usize) -> io::Result<Word> {
+    Ok(read_frame(from, most)?.1)
+}
+
+/// The next word with the bytes that it came as.
+fn read_frame(from: &mut impl Read, most: usize) -> io::Result<(Vec<u8>, Word)> {
     let mut length = [0; 4];
     from.read_exact(&mut length)?;
     let length = u32::from_be_bytes(length) as usize;
@@ -47,7 +52,8 @@ pub fn read_word(from: &mut impl Read, most: usize) -> io::Result<Word> {
     }
     let mut bytes = vec![0; length];
     from.read_exact(&mut bytes)?;
-    Word::decode(bytes.as_slice()).map_err(io::Error::other)
+    let word = Word::decode(bytes.as_slice()).map_err(io::Error::other)?;
+    Ok((bytes, word))
 }
 
 /// Makes a socket way to the part that has this number, and starts what reads and writes the core's ends.
@@ -65,10 +71,12 @@ pub(super) fn attach(
         let inbox_of_reader = inbox.clone();
         thread::Builder::new().spawn(move || {
             let end = loop {
-                match read_word(&mut reader, most) {
+                match read_frame(&mut reader, most) {
                     // Only a stop may pass what waits.
-                    Ok(word) if is_urgent && !is_stop(&word) => break None,
-                    Ok(word) => inbox_of_reader.put_word(is_urgent, link, word),
+                    Ok((_, word)) if is_urgent && !is_stop(&word) => break None,
+                    Ok((bytes, _)) => {
+                        inbox_of_reader.put_word(is_urgent, link, Said::Bytes(bytes));
+                    }
                     Err(error) => break Some(error.kind()),
                 }
             };

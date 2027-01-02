@@ -174,3 +174,59 @@ fn a_part_that_sends_another_word_the_urgent_way_is_cut_off() {
         assert_eq!(ended, cut, "{said:?}");
     }
 }
+
+#[test]
+fn a_part_that_went_on_speaking_while_the_loop_stood_is_not_lost() {
+    let body = Body::new();
+    let local = body.remote.local(Part {
+        lost_after_ms: 1_000,
+        ..part()
+    });
+    local.say(hello());
+    assert!(local.hear(SOON).is_some());
+    body.remote
+        .call(false, |_| thread::sleep(Duration::from_millis(1_500)));
+    for _ in 0..20 {
+        local.say(word(W::Alive(Alive::default())));
+        thread::sleep(Duration::from_millis(100));
+    }
+    assert!(body.seen.try_recv().is_err());
+}
+
+/// Every wait ends with the loop: to say, to hear and to read.
+#[test]
+fn after_the_end_no_way_is_open_and_nobody_waits() {
+    let folder = tempfile::tempdir().unwrap();
+    let run = Run::open(folder.path(), Vec::new()).unwrap();
+    let remote = run.remote();
+    let before = remote.local(part());
+    let running = thread::spawn(move || run.run(|_| {}));
+    remote.end();
+    running.join().unwrap().unwrap();
+    let (_, mut after) = remote.sockets(part()).unwrap();
+    assert!(hear(&mut after.sure).is_err());
+    let (done, is_done) = mpsc::channel();
+    thread::spawn(move || {
+        for _ in 0..100 {
+            before.say(word(W::Alive(Alive::default())));
+        }
+        assert_eq!(before.hear(SOON), None);
+        done.send(()).unwrap();
+    });
+    is_done.recv_timeout(SOON).unwrap();
+}
+
+#[test]
+fn a_part_that_does_not_read_keeps_no_other_from_being_heard() {
+    let body = Body::new();
+    let (_, mut silent) = body.remote.sockets(part()).unwrap();
+    write_word(&mut silent.sure, &hello()).unwrap();
+    let local = body.remote.local(Part {
+        name: "eye".into(),
+        ..part()
+    });
+    local.say(hello());
+    for _ in 0..4 {
+        assert!(local.hear(SOON).is_some());
+    }
+}

@@ -1462,7 +1462,8 @@ func (x *Bye) GetAgainAfterMs() uint32 {
 // Device side: this is so now, of a unit and of devices of it. It states and does not change: the last word
 // on a device holds, and a device that is not named stays as it was. What belongs together comes in one batch,
 // in as many words as it needs, and holds from the word without `more` on. So a brain never sees a pointer
-// without its screen.
+// without its screen. A part has at most 64 units and 256 devices, with those that are away: the unit that is away
+// the longest is forgotten when a new one needs its place and no action of it is open.
 type Register struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// In the first word of a batch.
@@ -1631,7 +1632,9 @@ type Device struct {
 	// decided from something older (Act.seen_us) is then not started (WHY_STALE).
 	Generation uint32 `protobuf:"varint,6,opt,name=generation,proto3" json:"generation,omitempty"`
 	// Of this device alone, and never that something which its part uses is not there: that is the end of an
-	// action or the lack of an event. So two parts that use each other do not wait for each other.
+	// action or the lack of an event. So two parts that use each other do not wait for each other. A device that
+	// does not fit the Hello.max_word of a part is away for it and has no values, or is not told when that does not
+	// fit either.
 	State DeviceState `protobuf:"varint,7,opt,name=state,proto3,enum=adam.link.v1alpha1.DeviceState" json:"state,omitempty"`
 	// Core: an Act for it with a lower one is not started.
 	Epoch         uint32 `protobuf:"varint,8,opt,name=epoch,proto3" json:"epoch,omitempty"`
@@ -2308,7 +2311,7 @@ type Report struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The action.
 	Key *Key `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	// Of the Act.
+	// Of the Act, and in an answer to an Ask that of the Ask. Who knows only an earlier sending answers NotStarted.
 	Retry uint32 `protobuf:"varint,2,opt,name=retry,proto3" json:"retry,omitempty"`
 	// One of these. A form that is not known is no end: the core asks
 	// once more, and without another answer nobody can tell.
@@ -2484,7 +2487,7 @@ func (*Sent) Descriptor() ([]byte, []int) {
 // An action has begun.
 type Running struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The kind's message, serialized. At most 1 KiB.
+	// The kind's message, serialized. At most 1 KiB. Empty towards a part whose Hello.max_word it does not fit.
 	Detail []byte `protobuf:"bytes,1,opt,name=detail,proto3" json:"detail,omitempty"`
 	// It began when.
 	AtUs          uint64 `protobuf:"varint,2,opt,name=at_us,json=atUs,proto3" json:"at_us,omitempty"`
@@ -2545,7 +2548,7 @@ type Ended struct {
 	Why Why `protobuf:"varint,2,opt,name=why,proto3,enum=adam.link.v1alpha1.Why" json:"why,omitempty"`
 	// One plain sentence. No key, no secret. At most 200 bytes.
 	Text string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
-	// The kind's message, serialized.
+	// The kind's message, serialized. Empty towards a part whose Hello.max_word it does not fit.
 	Detail []byte `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
 	// 0: not known. So it is in every end that the core read from its disk.
 	AtUs uint64 `protobuf:"varint,5,opt,name=at_us,json=atUs,proto3" json:"at_us,omitempty"`
@@ -2905,7 +2908,8 @@ type Stop_One struct {
 }
 
 type Stop_Halt struct {
-	// Everything. Every device goes to its safe state.
+	// Everything. Every device goes to its safe state. From a part that may not halt the body: everything that
+	// it has asked for.
 	Halt *StopAll `protobuf:"bytes,2,opt,name=halt,proto3,oneof"`
 }
 
@@ -3024,7 +3028,8 @@ func (x *StopAll) GetText() string {
 // Names the devices that are let go.
 type StopRelease struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// At most 64. Where it takes several words, each has an epoch of its own, since a Stopped names only that.
+	// At most 64 in one word, and more breaks the contract. Where it takes several words, each has an epoch of
+	// its own, since a Stopped names only that.
 	Devices []uint32 `protobuf:"varint,1,rep,packed,name=devices,proto3" json:"devices,omitempty"`
 	// Another one has them now: what flows to them stops, also what has come whole.
 	HandedOver    bool `protobuf:"varint,2,opt,name=handed_over,json=handedOver,proto3" json:"handed_over,omitempty"`

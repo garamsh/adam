@@ -1,14 +1,16 @@
 //! The loop: one thread that gives the deciding part the words, the news of the disk and the time, and carries out
 //! what it says, in its order. `Alive` comes from this loop, so a loop that hangs says none.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use adam_core_decide::{ActionId, Core, Kind, LinkId, Lost, Now, Out, Part, Settings};
+use adam_core_decide::{ActionId, Core, Kind, Lane, LinkId, Lost, Now, Out, Part, Settings};
+use adam_link::Word;
+use adam_link::word::Word as W;
 
 use super::queue::{Inbox, Input, Local, Outbox};
 use super::socket::{self, PartSockets};
@@ -19,6 +21,8 @@ const TICK: Duration = Duration::from_millis(20);
 /// The largest word and event that the core takes.
 const MOST_WORD: u32 = 1 << 20;
 const MOST_EVENT: u32 = 8 << 20;
+/// Most urgent things that are heard between two writes.
+const HEARD_BETWEEN_WRITES: usize = 16;
 
 /// What the loop sees that is not for a way.
 #[derive(Debug, PartialEq, Eq)]
@@ -104,6 +108,17 @@ pub struct Run {
     remote: Remote,
     out: BTreeMap<LinkId, Arc<Outbox>>,
     started: Instant,
+    /// What is left to do of what the deciding part has said, in its order.
+    todo: VecDeque<Out>,
+    ended: bool,
+}
+
+/// However the loop ends, no way stays open and nobody waits for it.
+impl Drop for Run {
+    fn drop(&mut self) {
+        self.remote.inbox.close();
+        self.out.values().for_each(|out| out.close());
+    }
 }
 
 impl Run {
@@ -132,6 +147,8 @@ impl Run {
             remote,
             out: BTreeMap::new(),
             started,
+            todo: VecDeque::new(),
+            ended: false,
         })
     }
 
@@ -141,40 +158,64 @@ impl Run {
         self.remote.clone()
     }
 
-    /// Runs until [`Remote::end`].
+    /// Runs until [`Remote::end`]. `seen` is called inside the loop: what waits in it stops the core.
     ///
     /// # Errors
     ///
     /// When the store breaks. The body stops then.
     pub fn run(mut self, mut seen: impl FnMut(Seen)) -> Result<(), StoreError> {
         let mut tick_at = Instant::now();
-        loop {
+        while !self.ended {
             if Instant::now() >= tick_at {
+                self.hear_what_waits(&mut seen)?;
                 self.core.tick(now(self.started));
                 tick_at = Instant::now() + TICK;
                 self.carry_out(&mut seen)?;
-            }
-            let Some(input) = self.remote.inbox.take(tick_at) else {
                 continue;
-            };
-            match input {
-                Input::Open { link, part, out } => {
-                    self.out.insert(link, out);
-                    self.core.opened(link, part);
-                }
-                Input::Heard { link, word } => {
-                    if self.out.contains_key(&link) {
-                        self.core.heard(link, word, now(self.started));
-                    }
-                }
-                Input::Closed { link } => self.close(link),
-                Input::Call(what) => what(&mut self.core),
-                Input::End => {
-                    self.out.values().for_each(|out| out.close());
-                    return Ok(());
+            }
+            if let Some(input) = self.remote.inbox.take(tick_at) {
+                self.handle(input);
+                self.carry_out(&mut seen)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Hears all that waits, before the time is told: after a stall, a part that went on speaking is not taken
+    /// for a silent one. Where hearing it took long too, what came meanwhile is heard as well, a few times.
+    fn hear_what_waits(&mut self, seen: &mut impl FnMut(Seen)) -> Result<(), StoreError> {
+        for _ in 0..3 {
+            let began = Instant::now();
+            for _ in 0..self.remote.inbox.len() {
+                let Some(input) = self.remote.inbox.take(began) else {
+                    break;
+                };
+                self.handle(input);
+                self.carry_out(seen)?;
+            }
+            if began.elapsed() < TICK {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn handle(&mut self, input: Input) {
+        match input {
+            Input::Open { link, part, out } => {
+                self.out.insert(link, out);
+                self.core.opened(link, part);
+            }
+            Input::Heard { link, said } => {
+                if self.out.contains_key(&link)
+                    && let Some(word) = said.read()
+                {
+                    self.core.heard(link, word, now(self.started));
                 }
             }
-            self.carry_out(&mut seen)?;
+            Input::Closed { link } => self.close(link),
+            Input::Call(what) => what(&mut self.core),
+            Input::End => self.ended = true,
         }
     }
 
@@ -185,41 +226,65 @@ impl Run {
         }
     }
 
+    /// Takes what the deciding part says. A stop goes at once, before any write that it stands behind; the rest
+    /// waits for its turn.
+    fn gather(&mut self) {
+        for out in self.core.take() {
+            match out {
+                Out::Send {
+                    link, lane, words, ..
+                } if words
+                    .iter()
+                    .all(|word| matches!(word.word, Some(W::Stop(_)))) =>
+                {
+                    self.send(link, lane, words);
+                }
+                other => self.todo.push_back(other),
+            }
+        }
+    }
+
+    fn send(&mut self, link: LinkId, lane: Lane, words: Vec<Word>) {
+        if self.out.get(&link).is_some_and(|to| !to.put(lane, words)) {
+            self.close(link);
+        }
+    }
+
     fn carry_out(&mut self, seen: &mut impl FnMut(Seen)) -> Result<(), StoreError> {
         loop {
-            let outs = self.core.take();
-            if outs.is_empty() {
+            self.gather();
+            let Some(out) = self.todo.pop_front() else {
                 return Ok(());
-            }
-            let mut full = Vec::new();
-            for out in outs {
-                match out {
-                    Out::Send {
-                        link, lane, words, ..
-                    } => {
-                        if self.out.get(&link).is_some_and(|to| !to.put(lane, words)) {
-                            full.push(link);
-                        }
-                    }
-                    Out::Write { ticket, record } => match self.store.write(&record) {
+            };
+            match out {
+                Out::Send {
+                    link, lane, words, ..
+                } => self.send(link, lane, words),
+                Out::Write { ticket, record } => {
+                    match self.store.write(&record) {
                         Ok(()) => self.core.written(ticket),
                         Err(StoreError::Full) => self.core.not_written(ticket, record),
                         Err(broken) => return Err(broken),
-                    },
-                    Out::Stopped {
-                        link,
-                        unsure,
-                        unsure_devices,
-                    } => seen(Seen::Stopped {
-                        link,
-                        unsure,
-                        unsure_devices,
-                    }),
-                    Out::Lost { link, why } => seen(Seen::Lost { link, why }),
+                    }
+                    // A halt that came while the disk was busy does not wait for the writes behind this one.
+                    for _ in 0..HEARD_BETWEEN_WRITES {
+                        let Some(input) = self.remote.inbox.take_urgent() else {
+                            break;
+                        };
+                        self.handle(input);
+                        self.gather();
+                    }
                 }
-            }
-            for link in full {
-                self.close(link);
+                Out::Stopped {
+                    link,
+                    unsure,
+                    unsure_devices,
+                } => seen(Seen::Stopped {
+                    link,
+                    unsure,
+                    unsure_devices,
+                }),
+                Out::Lost { link, why } => seen(Seen::Lost { link, why }),
             }
         }
     }
