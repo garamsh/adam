@@ -67,12 +67,12 @@ These tests block the move of the cluster bots. All but the last two, the long r
 | A real bot | one cluster bot for 7 days with a real model | no person had to restart it, and no work was lost |
 
 - 300 kills of one target with no failure mean that its true rate is under 1% with 95% confidence (3 / 300). Random moments miss a short gap between two writes; the row "at each write" is there for those.
-- A test of a row runs in a short form in CI for every pull request that touches code. The full numbers run only when [`stability.yml`](../../.github/workflows/stability.yml) is started by hand. A release starts it by itself for the [long run](#the-long-run) alone, and nothing waits for either.
+- A test of a row runs in a short form in CI for every pull request that touches code. The full numbers block no release: [`stability.yml`](../../.github/workflows/stability.yml) runs them after the release, on the tag of each `-rc` and each final version, and of no `-dev` one. The [long run](#the-long-run) goes first and the other rows after it, so that one runner at a time is taken. Nothing waits for them, and a run that does not pass opens one issue for its version.
 
 ### The long run
 
 - **It blocks no release.** The short rows find faults. The long run finds slow growth, which the next version can mend.
-- **When it runs.** By itself, once, on the tag of each release that is no `-dev` and no `-rc`, after the release has published ([`release.yml`](../../.github/workflows/release.yml)). The release and the checks on `dev` do not wait for it. A run that does not pass opens one issue for its version. By hand it also runs for less time, such as 10 min ([`stability.yml`](../../.github/workflows/stability.yml)).
+- **When it runs.** By itself, once, on the tag of each release that is no `-dev`, after the release has published ([`release.yml`](../../.github/workflows/release.yml)). The release and the checks on `dev` do not wait for it. By hand it also runs for less time, such as 10 min ([`stability.yml`](../../.github/workflows/stability.yml)).
 - **Why hours are enough.** The body is started again every hour, so memory and open files show between two starts what they would show in any longer run. What adds up is what stays on the disk, and that stops growing once the oldest of it is older than the time for which things are kept.
 - **Why that time is set.** It is 7 days by default, which no run on a hosted runner reaches. The row makes it 30 min and runs for eight times as long, so that the deleting is part of what passes: without it what is kept grows to the end.
 - **What levels off means.** The mean of the last quarter of the samples is at most a fifth above that of the second. The disk is counted as the blocks and inodes it takes, since most of what is kept has no content.
@@ -81,6 +81,7 @@ These tests block the move of the cluster bots. All but the last two, the long r
 
 - [ADR 0028](adr/0028-v0-1-0-waits-for-neither-7-days-of-a-bot-nor-an-openpgp-signature.md): why the long run takes hours, and why the 7 days of the real bot come after the release.
 - [ADR 0036](adr/0036-neither-the-long-run-nor-the-days-of-a-bot-block-a-release.md): why the long run and the days of the bot block no release.
+- [ADR 0039](adr/0039-the-stability-run-follows-each-release-candidate-and-release.md): why the full numbers run by themselves after a release candidate and a release.
 - [ADR 0004](adr/0004-events-are-delivered-by-class-and-time-comes-from-the-body.md): a lost connection shows as a gap and never replays a click.
 - An outcome that cannot be known is `uncertain` and is not repeated ([core](core.md#open-actions-after-a-loss)).
 - [ADR 0003](adr/0003-one-brain-holds-a-device.md): the device's own limits cover a hung brain.
