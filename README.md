@@ -11,7 +11,7 @@ The body for an AI. Adam connects what an AI senses, the brain that decides, and
 
 ## State
 
-The design of Adam is accepted, and v0.1.0 builds [a part of it](docs/architecture/order.md#what-v010-builds). Its first release, v0.1.0, runs one body on a PC with Linux or in a cluster. The contracts are defined in [`contract/proto/`](contract/proto), and the SDKs for plugins are in [`sdk/rust`](sdk/rust) and [`sdk/go`](sdk/go). A throwaway benchmark is on the branch `spike/fast-path`.
+The design of Adam is accepted, and v0.1.0 builds [a part of it](docs/architecture/order.md#what-v010-builds). Its first release, v0.1.0, runs one body on a PC with Linux or in a cluster. The contracts are defined in [`contract/proto/`](contract/proto), and the SDKs for plugins are in [`sdk/rust`](sdk/rust) and [`sdk/go`](sdk/go). The beta names of the contracts of v0.1.0 do not break within v0.1, and the next version designs the contracts anew and may drop them, so [pin the exact release](docs/architecture/compatibility.md#how-the-contracts-change). A throwaway benchmark is on the branch `spike/fast-path`.
 
 The repository is public and has no licence: all rights are reserved. The owner decided this.
 

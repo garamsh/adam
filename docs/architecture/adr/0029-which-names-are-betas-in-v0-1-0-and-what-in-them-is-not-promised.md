@@ -1,6 +1,6 @@
 # ADR 0029: Which names are betas in v0.1.0, and what in them is not promised
 
-> Status: accepted
+> Status: accepted; how long its betas hold is said by [ADR 0030](0030-the-betas-of-v0-1-0-hold-within-v0-1-alone-since-the-next-version-designs-the-contracts-anew.md)
 > Date: 2027-01-02
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
