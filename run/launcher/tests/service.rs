@@ -819,7 +819,10 @@ fn holds_the_boxes_of_commands_to_the_rules_of_a_plugin_s_box() {
             "every box has something else",
             folder(&free, "/run/adam/work", false),
         ),
-        ("every box has for itself", folder(&free, "/tmp", false)),
+        (
+            "every box has for itself",
+            folder(&free, "/home/agent", false),
+        ),
         (
             "where the box has its program",
             folder(&free, &program.path, false),
