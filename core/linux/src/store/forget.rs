@@ -75,6 +75,20 @@ impl Store {
         self.expected.insert(call.origin, call);
     }
 
+    /// The brain that the call with this key named and the origin of what it takes out of use, where that is
+    /// not on the disk yet.
+    #[must_use]
+    pub fn expected_of(&self, key: &str) -> Option<(&str, u64)> {
+        let call = self.expected.values().find(|call| call.key == key)?;
+        Some((&call.asked, call.origin))
+    }
+
+    /// Something of this brain that a call takes out of use may still be on the disk.
+    #[must_use]
+    pub fn is_expected(&self, brain: &str) -> bool {
+        self.expected.values().any(|call| call.brain == brain)
+    }
+
     /// Notes a call of which there was nothing to forget.
     ///
     /// # Errors
@@ -103,7 +117,7 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// [`StoreError::Full`] when there is no room to write the store anew. The conversations stay out of use, and
+    /// [`StoreError::Full`] when there is no room to empty the log. The conversations stay out of use, and
     /// the next call goes on with them.
     pub fn wipe(&mut self) -> Result<(), StoreError> {
         let left = self.unwiped()?;
@@ -117,7 +131,7 @@ impl Store {
             }
             Ok(())
         })?;
-        self.rewrite()?;
+        self.empty_log()?;
         for one in &left {
             self.expected.remove(&one.origin.cast_unsigned());
         }
@@ -152,28 +166,19 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Writes the database anew, so that neither a page that is free nor the log holds anything of before.
-    fn rewrite(&mut self) -> Result<(), StoreError> {
-        let done = self.try_rewrite();
+    /// Puts into the database what the log holds and empties the log. What was deleted is not in the file either:
+    /// SQLite writes zeros over it (`secure_delete`).
+    fn empty_log(&self) -> Result<(), StoreError> {
+        let sql = "PRAGMA wal_checkpoint(TRUNCATE)";
+        let done = match self.db.query_row(sql, [], |row| row.get(0)) {
+            Ok(false) => return Ok(()),
+            Ok(true) => StoreError::Broken("its log cannot be emptied".to_owned()),
+            Err(error) => error.into(),
+        };
         match done {
-            Err(StoreError::Broken(_)) if super::reserve::no_room(&self.folder) => {
-                Err(StoreError::Full)
-            }
-            done => done,
+            StoreError::Broken(_) if super::reserve::no_room(&self.folder) => Err(StoreError::Full),
+            done => Err(done),
         }
-    }
-
-    fn try_rewrite(&self) -> Result<(), StoreError> {
-        // The copy that is made on the way is in memory, not in the machine's folder for such files.
-        self.db.pragma_update(None, "temp_store", "MEMORY")?;
-        self.db.execute_batch("VACUUM")?;
-        let held_up: bool = self
-            .db
-            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
-        if held_up {
-            return Err(StoreError::Broken("its log cannot be emptied".to_owned()));
-        }
-        Ok(())
     }
 }
 

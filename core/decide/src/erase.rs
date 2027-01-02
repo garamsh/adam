@@ -82,7 +82,6 @@ impl Core {
         let mut units: BTreeSet<String> = open.clone().map(|(_, open)| open.unit.clone()).collect();
         let open: Vec<ActionId> = open.map(|(id, _)| *id).collect();
         units.extend(before.units.iter().cloned());
-        units.retain(|unit| self.units.contains_key(unit));
         let erasure = Erasure {
             part: part.to_string(),
             origin: before.origin(),

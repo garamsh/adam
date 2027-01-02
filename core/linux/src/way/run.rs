@@ -312,6 +312,8 @@ const FORGET_WAITS: Duration = Duration::from_secs(10);
 struct Waiting {
     key: String,
     asked: String,
+    /// The brain that is meant.
+    brain: String,
     /// Of what it takes out of use.
     origin: u64,
     /// None: the write that takes it out of use is not done.
@@ -662,10 +664,11 @@ impl Run {
             return;
         }
         match self.begin_forgetting(&key, &asked, named) {
-            Ok((origin, is_wiped)) => {
+            Ok((brain, origin, is_wiped)) => {
                 self.forgetting.push(Waiting {
                     key,
                     asked,
+                    brain,
                     origin,
                     until: is_wiped.then(|| Instant::now() + FORGET_WAITS),
                     answers: vec![answer],
@@ -676,13 +679,20 @@ impl Run {
         }
     }
 
-    /// The origin of what the call takes out of use, and whether nothing of it is on the disk already.
+    /// The brain that is meant, the origin of what the call takes out of use, and whether nothing of it is on the
+    /// disk already.
     fn begin_forgetting(
         &mut self,
         key: &str,
         asked: &str,
         named: Option<String>,
-    ) -> Result<(u64, bool), NotForgotten> {
+    ) -> Result<(String, u64, bool), NotForgotten> {
+        // One that the spec has left out can still have a conversation.
+        let brain = if self.core.kept_of(asked).is_some() {
+            Some(asked.to_owned())
+        } else {
+            named
+        };
         match self.store.forget_asked(key, asked) {
             Ok(Asked::New) => {}
             Ok(Asked::OtherBrain) => return Err(NotForgotten::OtherBrain),
@@ -691,19 +701,24 @@ impl Run {
                     let wiped = self.store.wipe().and_then(|()| self.tell_events());
                     self.held(wiped)?;
                 }
-                return Ok((origin, true));
+                let brain = brain.unwrap_or_else(|| asked.to_owned());
+                return Ok((brain, origin, true));
             }
             Err(broken) => {
                 self.broken = Some(broken);
                 return Err(NotForgotten::Full);
             }
         }
-        // One that the spec has left out can still have a conversation.
-        let brain = if self.core.kept_of(asked).is_some() {
-            asked.to_owned()
-        } else {
-            named.ok_or(NotForgotten::NoBrain)?
-        };
+        // The disk refused the write that takes it out of use, which the core tries again: to forget once more
+        // would leave what the first one took out under no call.
+        if let Some((named, origin)) = self.store.expected_of(key) {
+            if named != asked {
+                return Err(NotForgotten::OtherBrain);
+            }
+            let brain = brain.unwrap_or_else(|| asked.to_owned());
+            return Ok((brain, origin, false));
+        }
+        let brain = brain.ok_or(NotForgotten::NoBrain)?;
         let mut call = Forgetting {
             key: key.to_owned(),
             asked: asked.to_owned(),
@@ -714,7 +729,7 @@ impl Run {
         let Some((origin, last_input)) = self.core.kept_of(&call.brain) else {
             let noted = self.store.nothing_to_forget(&call);
             self.held(noted)?;
-            return Ok((0, true));
+            return Ok((call.brain, 0, true));
         };
         call.origin = origin;
         call.last_input = last_input;
@@ -722,7 +737,7 @@ impl Run {
         self.store.expect_forget(call);
         // It is there: its origin was just read.
         let _ = self.core.forget(&brain);
-        Ok((origin, false))
+        Ok((brain, origin, false))
     }
 
     /// A full disk is the caller's to hear; anything else ends the loop.
@@ -774,7 +789,11 @@ impl Run {
     fn answer_forgetting(&mut self) -> Result<(), StoreError> {
         let mut still = Vec::new();
         for waiting in std::mem::take(&mut self.forgetting) {
-            let Some(until) = waiting.until else {
+            // What an earlier call took out of the same brain is gone from the disk first.
+            let Some(until) = waiting
+                .until
+                .filter(|_| !self.store.is_expected(&waiting.brain))
+            else {
                 still.push(waiting);
                 continue;
             };

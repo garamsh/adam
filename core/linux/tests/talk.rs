@@ -950,3 +950,106 @@ async fn a_core_that_ended_before_the_disk_was_rid_of_it_does_the_rest_at_its_st
     assert_eq!(left.into_inner().units_left, Vec::<String>::new());
     core.end().await;
 }
+
+/// What the command of the tests below came to, which is looked for on the disk.
+const CAME_TO: &str = "what-the-action-came-to";
+
+/// Not a test of its own: the run inside the small filesystem.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "run by a_forgetting_that_a_full_disk_refused_is_not_begun_a_second_time"]
+async fn forgets_again_and_again_on_a_full_disk() {
+    let folder = std::env::var_os(SMALL).expect("started by the test");
+    let folder = Path::new(&folder);
+    let body = folder.join("body");
+    let Saying {
+        core,
+        mut client,
+        mut host,
+        brain: _brain,
+        act,
+        mark: _,
+        _urgent,
+    } = saying(&body).await;
+    let done = Ended {
+        outcome: Outcome::Done.into(),
+        text: CAME_TO.to_owned(),
+        ..Ended::default()
+    };
+    let report = Report {
+        key: act.key,
+        retry: act.retry,
+        what: Some(report::What::Ended(done)),
+    };
+    say(&mut host, W::Report(report));
+    said(&mut client).await;
+    assert_ne!(holding(&body, CAME_TO), Vec::<String>::new());
+    // Nothing is set aside any more, and the disk is full.
+    for name in ["reserve", "reserve-stops"] {
+        let _ = std::fs::remove_file(body.join(name));
+    }
+    fill(&folder.join("filler"));
+    for _ in 0..2 {
+        let refused = client.forget(forget("once", "mind")).await.unwrap_err();
+        assert_eq!(refused.code(), Code::ResourceExhausted);
+    }
+    std::fs::remove_file(folder.join("filler")).unwrap();
+
+    // Another call, while what the first one took out is not yet written: done only when that is gone too.
+    client.forget(forget("twice", "mind")).await.unwrap();
+    assert_eq!(holding(&body, CAME_TO), Vec::<String>::new());
+    let left = client.forget(forget("once", "mind")).await.unwrap();
+    assert_eq!(left.into_inner().units_left, Vec::<String>::new());
+    core.end().await;
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_forgetting_that_a_full_disk_refused_is_not_begun_a_second_time() {
+    let folder = tempfile::tempdir().unwrap();
+    let mount = "mount -t tmpfs -o size=32m tmpfs \"$1\" && exec \"$2\" --exact forgets_again_and_again_on_a_full_disk --ignored --nocapture";
+    let status = Command::new("unshare")
+        .args(["-Urm", "sh", "-c", mount, "sh"])
+        .arg(folder.path())
+        .arg(std::env::current_exe().unwrap())
+        .env(SMALL, folder.path())
+        .status()
+        .unwrap();
+    assert!(status.success(), "{status}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_unit_that_the_spec_dropped_is_still_named() {
+    let folder = tempfile::tempdir().unwrap();
+    let erasing = [Addition::Kinds, Addition::Erase];
+    let Saying {
+        core,
+        mut client,
+        mut host,
+        brain: _brain,
+        act,
+        mark: _,
+        _urgent,
+    } = saying_with(folder.path(), &erasing, "hi", "hello").await;
+    is_done(&mut host, &act);
+    said(&mut client).await;
+    let mind = Plugin {
+        name: "mind".to_owned(),
+        remembers: true,
+        ..Plugin::default()
+    };
+    let spec = Spec {
+        name: "demo".to_owned(),
+        plugins: vec![mind],
+        ..Spec::default()
+    };
+    let configure = ConfigureRequest {
+        spec: spec.encode_to_vec().into(),
+        replaces: 1,
+    };
+    client.configure(configure).await.unwrap();
+
+    let left = client.forget(forget("once", "mind")).await.unwrap();
+    assert_eq!(left.into_inner().units_left, ["desk"]);
+    core.end().await;
+}

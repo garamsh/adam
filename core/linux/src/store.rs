@@ -280,6 +280,8 @@ impl Store {
         // Held for as long as the store is open, so that a second core cannot write it.
         db.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
         db.pragma_update(None, "journal_mode", "WAL")?;
+        // What is deleted is written over, so that a conversation that is forgotten is not left in a free page.
+        db.pragma_update(None, "secure_delete", true)?;
         // Every commit waits until it is on the disk, past the drive's own cache on macOS.
         db.pragma_update(None, "synchronous", "FULL")?;
         db.pragma_update(None, "fullfsync", true)?;
