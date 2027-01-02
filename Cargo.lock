@@ -162,6 +162,7 @@ dependencies = [
  "getrandom 0.4.4",
  "prost",
  "prost-reflect",
+ "prost-types",
  "rustix",
  "serde",
  "serde_json",

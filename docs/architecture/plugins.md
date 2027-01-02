@@ -2,7 +2,7 @@
 
 Governs what a plugin is: manifest, roles, the launcher, brains, memory and the languages they are written in.
 
-This is how the parts of v0.1.0 work. [The Link contract](link.md) replaces the roles and the seats described here, and [sizes.md](sizes.md) says how parts run where they are no processes. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. Of what is described here are built the command line's part, the plugin's side of the two sockets with the receiver's check, in `sdk/rust` and `sdk/go`, the core's side of starting, watching and halting a plugin, in `core/linux`, the [launcher](#launcher) for a PC with Linux, with the body's sluice, and the [launcher and the wrapper of a cluster](#the-launcher-in-a-cluster).
+This is how the parts of v0.1.0 work. [The Link contract](link.md) replaces the roles and the seats described here, and [sizes.md](sizes.md) says how parts run where they are no processes. [Order](order.md#what-v010-builds) says which part of it v0.1.0 builds. The messages are defined in `contract/proto/`. Of what is described here are built the command line's part, the plugin's side of the two sockets with the receiver's check, in `sdk/rust` and `sdk/go`, the core's side of starting, watching and halting a plugin, in `old/core`, the [launcher](#launcher) for a PC with Linux, with the body's sluice, and the [launcher and the wrapper of a cluster](#the-launcher-in-a-cluster).
 
 ## Current decisions
 
@@ -222,6 +222,18 @@ The rule: what every event passes, and a connection that itself handles a stream
 | Plugin SDKs | Rust and Go; Python later | each has its own small transport and receiver's check, and one file of cases (`sdk/go/receive/testdata/cases.json`) holds the checks to the same decisions. A Go binding to the Rust code would make every Go plugin need a Rust build and a C linker, for a frame reader and a check. Python because control and speech models live there |
 
 MICA's languages are in [its document](https://github.com/garamsh/mica/blob/dev/docs/architecture/target.md).
+
+**A part in Rust is written with the SDK's own types, and names no message of the contracts**, so that a change of them is made in the SDK and not in each part. [`sdk/rust`](../../sdk/rust) gives it:
+
+- **One link to the core.** Two Unix sockets are one thing behind it and a channel inside one program another. A part's library takes the link and its settings as values; only its thin program reads what the process inherited.
+- **What a part gives and what it uses**, each with types of its own: units and devices with the part's own numbers, actions and their ends, observations, inputs, writes of state and halts. A part names what it does and does not name a role.
+- **One answer that an action did not start**, with why, apart from the end of one that had started. Only after that answer may the same be sent again without a risk of doing it twice: a stopped end and one that nobody can tell do not say it.
+- **What is not a part's to read is closed**: the name of an action, what a decision was made from, and a time within one session.
+- **The messages of the kind `command`.** Those of `files`, `tools` and `text` are not yet types of the SDK, and neither are a checker's.
+
+Where the present contract cannot carry what a part says, the SDK refuses it and sends nothing, and does not drop it. Of the words for a use of a kind the present contract carries the kind alone; which part holds a device is the spec's to say.
+
+An [example part](../../sdk/rust/tests/example/part.rs) is written with that alone. `adam-mica` and `adam-arm` are still written with the session below it, which hands the contract's messages through.
 
 ## Rationale
 
