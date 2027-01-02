@@ -6,9 +6,10 @@ use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use adam_core_decide::{Core, Lane, LinkId, Part};
+use adam_core_decide::{Core, Lane, LinkId, Part, Ticket};
 use adam_link::word::Word as W;
 use adam_link::{Message as _, Word};
+use tokio::sync::oneshot;
 
 /// Most words of one way that wait for the core. Who has more waits until the core has taken one.
 const MOST_WAITING_IN: usize = 64;
@@ -60,6 +61,9 @@ impl Said {
     }
 }
 
+/// Asks the deciding part for a write, and gives its ticket.
+pub(super) type Writes = Box<dyn FnOnce(&mut Core) -> Option<Ticket> + Send>;
+
 /// Something for the loop to do.
 pub(super) enum Input {
     Open {
@@ -75,6 +79,7 @@ pub(super) enum Input {
         link: LinkId,
     },
     Call(Box<dyn FnOnce(&mut Core) + Send>),
+    Write(Writes, oneshot::Sender<bool>),
     End,
 }
 

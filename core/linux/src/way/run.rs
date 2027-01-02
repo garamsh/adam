@@ -8,9 +8,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use adam_core_decide::{ActionId, Core, Kind, Lane, LinkId, Lost, Now, Out, Part, Settings};
+use adam_core_decide::{
+    ActionId, Core, Kind, Lane, LinkId, Lost, Now, Out, Part, Record, Settings, Ticket,
+};
 use adam_link::Word;
 use adam_link::word::Word as W;
+use tokio::sync::oneshot;
 
 use super::queue::{Inbox, Input, Local, Outbox};
 use super::socket::{self, PartSockets};
@@ -98,6 +101,19 @@ impl Remote {
         self.inbox.put(urgent, Input::Call(Box::new(what)));
     }
 
+    /// Has the loop write something, and says when it is on the disk. `what` gives the ticket of the write, or none
+    /// where there is nothing to write. The answer is false where it is not written and will not be; no answer
+    /// comes where the loop ends first.
+    pub fn write(
+        &self,
+        urgent: bool,
+        what: impl FnOnce(&mut Core) -> Option<Ticket> + Send + 'static,
+    ) -> oneshot::Receiver<bool> {
+        let (done, is_done) = oneshot::channel();
+        self.inbox.put(urgent, Input::Write(Box::new(what), done));
+        is_done
+    }
+
     /// Ends the loop.
     pub fn end(&self) {
         self.inbox.put(true, Input::End);
@@ -113,6 +129,10 @@ pub struct Run {
     started: Instant,
     /// What is left to do of what the deciding part has said, in its order.
     todo: VecDeque<Out>,
+    /// Who waits for a write.
+    waiting: BTreeMap<Ticket, oneshot::Sender<bool>>,
+    /// Names this run.
+    id: u64,
     ended: bool,
 }
 
@@ -133,8 +153,9 @@ impl Run {
     pub fn open(folder: &Path, kinds: Vec<Kind>) -> Result<Self, StoreError> {
         let (store, records) = Store::open(folder, Room::default())?;
         let started = Instant::now();
+        let id = random_bits();
         let settings = Settings {
-            run: random_bits(),
+            run: id,
             max_word: MOST_WORD,
             max_event: MOST_EVENT,
         };
@@ -151,8 +172,16 @@ impl Run {
             out: BTreeMap::new(),
             started,
             todo: VecDeque::new(),
+            waiting: BTreeMap::new(),
+            id,
             ended: false,
         })
+    }
+
+    /// Names this run: another one each time.
+    #[must_use]
+    pub fn id(&self) -> u64 {
+        self.id
     }
 
     /// From where the loop is spoken to.
@@ -232,6 +261,13 @@ impl Run {
             }
             Input::Closed { link } => self.close(link),
             Input::Call(what) => what(&mut self.core),
+            Input::Write(what, done) => match what(&mut self.core) {
+                Some(ticket) => {
+                    self.waiting.insert(ticket, done);
+                }
+                // Who asked may have gone.
+                None => drop(done.send(false)),
+            },
             Input::End => self.ended = true,
         }
         self.gather();
@@ -281,8 +317,22 @@ impl Run {
                 } => self.send(link, lane, words),
                 Out::Write { ticket, record } => {
                     match self.store.write(&record) {
-                        Ok(()) => self.core.written(ticket),
-                        Err(StoreError::Full) => self.core.not_written(ticket, record),
+                        Ok(()) => {
+                            self.core.written(ticket);
+                            if let Some(done) = self.waiting.remove(&ticket) {
+                                // Who asked may have gone.
+                                let _ = done.send(true);
+                            }
+                        }
+                        Err(StoreError::Full) => {
+                            // The deciding part gives a resume up; all else that is waited for it writes again.
+                            if matches!(record, Record::Resumed(_))
+                                && let Some(done) = self.waiting.remove(&ticket)
+                            {
+                                let _ = done.send(false);
+                            }
+                            self.core.not_written(ticket, record);
+                        }
                         Err(broken) => return Err(broken),
                     }
                     self.gather();
