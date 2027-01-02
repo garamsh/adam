@@ -1,0 +1,467 @@
+//! A conversation from end to end: a host says a text over `body.sock`, a brain hears it and says one back with the
+//! device that a part of the host gives, and the host reads it there. The brain and that part are played here.
+
+// Says to clippy that the helpers here are test code too.
+#![cfg(test)]
+
+#[path = "../../decide/tests/body/package.rs"]
+#[expect(dead_code, reason = "the kind of this test is its own")]
+mod package;
+
+use std::fs::File;
+use std::io::Write as _;
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::process::Command;
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
+use adam_contract::body::v1beta1::{
+    ConfigureRequest, Host, Plugin, ReadEventsRequest, Said, SayRequest, Spec, event::Data,
+    read_events_response::Message as Read,
+};
+use adam_contract::text::v1beta1::{Heard, Say};
+use adam_core_decide::{ActionId, Joined, Part};
+use adam_core_linux::body::{self, serve};
+use adam_core_linux::way::{Remote, Run, read_word, write_word};
+use adam_link::word::Word as W;
+use adam_link::{
+    Act, Addition, Device, DeviceState, Ended, Guard, Hello, Limits, Message as _, Outcome,
+    Package, Register, Report, Unit, Use, Why, Word, report,
+};
+use tonic::transport::Channel;
+
+/// A kind that the core has never heard of, with an action that says a text.
+const VOICE: &str = r#"
+syntax = "proto3";
+package never.seen.voice.v1;
+import "adam/kind/v1beta2/kind.proto";
+option (adam.kind.v1beta2.kind) = {name: "never.seen/voice/v1"};
+message Say {
+  option (adam.kind.v1beta2.action) = {number: 1 name: "say" lasting: LASTING_ALWAYS needs_no_guard: true};
+  string text = 1 [(adam.kind.v1beta2.field) = {max_bytes: 60000}];
+}
+"#;
+
+struct Core {
+    remote: Remote,
+    run: JoinHandle<()>,
+    server: tokio::task::JoinHandle<()>,
+}
+
+impl Core {
+    async fn start(folder: &Path) -> (Self, BodyServiceClient<Channel>) {
+        let run = Run::open(folder, body::kinds).unwrap();
+        let (remote, id) = (run.remote(), run.id());
+        let run = thread::spawn(move || run.run(|_| {}).unwrap());
+        let socket = folder.join("body.sock");
+        let (at, to) = (socket.clone(), remote.clone());
+        let server = tokio::spawn(async move { serve(&at, to, id).await.unwrap() });
+        let address = format!("unix:{}", socket.display());
+        let client = loop {
+            if let Ok(client) = BodyServiceClient::connect(address.clone()).await {
+                break client;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        let core = Self {
+            remote,
+            run,
+            server,
+        };
+        (core, client)
+    }
+
+    async fn end(self) {
+        self.server.abort();
+        let _ = self.server.await;
+        self.remote.end();
+        self.run.join().unwrap();
+    }
+
+    /// The ordered way of a part, and the urgent one to keep open.
+    fn part(&self, name: &str, remembers: bool) -> (UnixStream, UnixStream) {
+        let part = Part {
+            name: name.to_owned(),
+            joined: Joined::All,
+            lost_after_ms: 10_000,
+            away_after_ms: 20_000,
+            shares_memory: false,
+            remembers,
+            reach: adam_link::Reach::Unspecified,
+            may_halt: false,
+            asks_to_register: false,
+            unguarded: Vec::new(),
+            trusted: Vec::new(),
+        };
+        let (_, ways) = self.remote.sockets(part).unwrap();
+        ways.sure
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        (ways.sure, ways.urgent)
+    }
+}
+
+fn say(to: &mut UnixStream, word: W) {
+    write_word(to, &Word { word: Some(word) }).unwrap();
+}
+
+/// The next word for which `wanted` gives something.
+fn hear<T>(from: &mut UnixStream, mut wanted: impl FnMut(W) -> Option<T>) -> T {
+    loop {
+        let word = read_word(from, 1 << 20).unwrap().word.unwrap();
+        assert!(!matches!(word, W::Bye(_)), "{word:?}");
+        if let Some(found) = wanted(word) {
+            return found;
+        }
+    }
+}
+
+fn hello(can: Vec<i32>, uses: Vec<Use>) -> W {
+    W::Hello(Hello {
+        versions: vec![1],
+        max_word: 65_536,
+        lost_after_ms: 10_000,
+        can,
+        uses,
+        ..Hello::default()
+    })
+}
+
+/// The part of the host: one device that takes what is said to the owner.
+fn host_registers(host: &mut UnixStream) {
+    // The kind is the part's own: the spec brings none.
+    say(host, hello(vec![Addition::Kinds.into()], Vec::new()));
+    hear(host, |word| matches!(word, W::Hello(_)).then_some(()));
+    let data = package::package(VOICE).unwrap();
+    let voice = adam_core_decide::Kind::parse(&data).unwrap();
+    let brought = Package {
+        kind: Some(voice.version()),
+        data,
+        more: false,
+    };
+    say(host, W::Package(brought));
+    let device = Device {
+        number: 1,
+        name: "voice".into(),
+        kind: Some(voice.version()),
+        limits: Some(Limits {
+            safe_within_ms: 10,
+            max_open: 4,
+            max_arguments: 61000,
+            dead_within_ms: 50,
+            guard: Guard::DeviceTimeout.into(),
+            ..Limits::default()
+        }),
+        state: DeviceState::Ready.into(),
+        ..Device::default()
+    };
+    let register = Register {
+        unit: Some(Unit::default()),
+        devices: vec![device],
+        more: false,
+    };
+    say(host, W::Register(register));
+    hear(host, |word| match word {
+        W::Registered(registered) => {
+            assert!(registered.taken, "{}", registered.text);
+            Some(())
+        }
+        _ => None,
+    });
+}
+
+/// The brain, once it has what the core has for it: where its actions begin, and the device to say with.
+fn brain_is_ready(brain: &mut UnixStream) -> (u64, Device) {
+    let uses = Use {
+        kind: "never.seen/voice/v1".into(),
+        holds: true,
+        ..Use::default()
+    };
+    say(brain, hello(vec![Addition::Memory.into()], vec![uses]));
+    let (mut origin, mut device) = (0, None);
+    hear(brain, |word| {
+        match word {
+            W::Hello(hello) => origin = hello.origin,
+            W::Register(register) => device = register.devices.into_iter().next().or(device.take()),
+            W::Ready(_) => return Some(()),
+            _ => {}
+        }
+        None
+    });
+    (origin, device.expect("the device of the host"))
+}
+
+async fn said(client: &mut BodyServiceClient<Channel>) -> Said {
+    let request = ReadEventsRequest {
+        after: 0,
+        types: vec!["said".to_owned()],
+    };
+    let mut events = client.read_events(request).await.unwrap().into_inner();
+    let next = tokio::time::timeout(Duration::from_secs(20), events.message());
+    match next.await.unwrap().unwrap().unwrap().message.unwrap() {
+        Read::Event(event) => match event.data.unwrap() {
+            Data::Said(said) => said,
+            other => panic!("{other:?}"),
+        },
+        Read::Expired(expired) => panic!("expired, goes on after {}", expired.after),
+    }
+}
+
+/// A conversation up to where the part of the host has the brain's `say` and has not answered it.
+struct Saying {
+    core: Core,
+    client: BodyServiceClient<Channel>,
+    host: UnixStream,
+    brain: UnixStream,
+    act: Act,
+    // Held open, so that no way is closed.
+    _urgent: [UnixStream; 2],
+}
+
+async fn saying(folder: &Path) -> Saying {
+    let (core, mut client) = Core::start(folder).await;
+    let plugin = |name: &str, remembers| Plugin {
+        name: name.to_owned(),
+        remembers,
+        ..Plugin::default()
+    };
+    let spec = Spec {
+        name: "demo".to_owned(),
+        plugins: vec![plugin("desk", false), plugin("mind", true)],
+        host: Some(Host {
+            from: "desk".to_owned(),
+            ..Host::default()
+        }),
+        ..Spec::default()
+    };
+    let configure = ConfigureRequest {
+        spec: spec.encode_to_vec().into(),
+        replaces: 0,
+    };
+    client.configure(configure).await.unwrap();
+
+    let (mut host, host_urgent) = core.part("desk", false);
+    host_registers(&mut host);
+    let (mut brain, brain_urgent) = core.part("mind", true);
+    let (origin, device) = brain_is_ready(&mut brain);
+
+    let heard = Heard {
+        text: "hi".to_owned(),
+        ..Heard::default()
+    };
+    let request = SayRequest {
+        key: "one".to_owned(),
+        brain: String::new(),
+        source: "person".to_owned(),
+        heard: Some(heard),
+    };
+    client.say(request).await.unwrap();
+    hear(&mut brain, |word| matches!(word, W::Input(_)).then_some(()));
+
+    let answer = Say {
+        text: "hello".to_owned(),
+        ..Say::default()
+    };
+    let act = Act {
+        device: device.number,
+        r#type: 1,
+        key: Some(ActionId { origin, number: 1 }.into()),
+        arguments: answer.encode_to_vec(),
+        epoch: device.epoch,
+        ..Act::default()
+    };
+    say(&mut brain, W::Act(act));
+    let act = hear(&mut host, |word| match word {
+        W::Act(act) => Some(act),
+        _ => None,
+    });
+    Saying {
+        core,
+        client,
+        host,
+        brain,
+        act,
+        _urgent: [host_urgent, brain_urgent],
+    }
+}
+
+fn is_done(to: &mut UnixStream, act: &Act) {
+    let done = Ended {
+        outcome: Outcome::Done.into(),
+        ..Ended::default()
+    };
+    let report = Report {
+        key: act.key,
+        retry: act.retry,
+        what: Some(report::What::Ended(done)),
+    };
+    say(to, W::Report(report));
+}
+
+#[tokio::test]
+async fn what_the_host_says_is_answered_to_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let Saying {
+        core,
+        mut client,
+        mut host,
+        brain: _brain,
+        act,
+        _urgent,
+    } = saying(folder.path()).await;
+    is_done(&mut host, &act);
+    let told = said(&mut client).await;
+    assert_eq!(told.brain, "mind");
+    assert_eq!(told.say.unwrap().text, "hello");
+    core.end().await;
+
+    // It is there after another start, under the same key.
+    let (core, mut client) = Core::start(folder.path()).await;
+    assert_eq!(said(&mut client).await.repeat_key, told.repeat_key);
+    core.end().await;
+}
+
+#[tokio::test]
+async fn a_say_that_nobody_can_tell_of_is_told_when_it_turns_out_done() {
+    let folder = tempfile::tempdir().unwrap();
+    let Saying {
+        core,
+        mut client,
+        mut host,
+        mut brain,
+        act,
+        _urgent,
+    } = saying(folder.path()).await;
+
+    // A part that answers twice that it knows nothing of it leaves nobody who can tell.
+    for _ in 0..2 {
+        let nothing = Report {
+            key: act.key,
+            retry: act.retry,
+            what: None,
+        };
+        say(&mut host, W::Report(nothing));
+        thread::sleep(Duration::from_millis(500));
+    }
+    hear(&mut brain, |word| match word {
+        W::Report(report) => matches!(
+            &report.what,
+            Some(report::What::Ended(ended)) if ended.outcome() == Outcome::Unspecified
+        )
+        .then_some(()),
+        _ => None,
+    });
+    is_done(&mut host, &act);
+
+    assert_eq!(said(&mut client).await.say.unwrap().text, "hello");
+    core.end().await;
+}
+
+/// Set where the disk of the test below is the small one.
+const SMALL: &str = "ADAM_CORE_LINUX_TEST_SMALL_DISK";
+
+/// Takes all the room that is left.
+fn fill(path: &Path) {
+    let mut file = File::create(path).unwrap();
+    let mut size = 1 << 20;
+    while size > 0 {
+        if file.write_all(&vec![1; size]).is_err() {
+            size /= 2;
+        }
+    }
+}
+
+/// Not a test of its own: the run inside the small filesystem.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "run by what_waits_for_a_full_disk_stays_within_its_limit"]
+async fn says_again_and_again_on_a_full_disk() {
+    let folder = std::env::var_os(SMALL).expect("started by the test");
+    let folder = Path::new(&folder);
+    let Saying {
+        core,
+        mut client,
+        mut host,
+        mut brain,
+        act,
+        _urgent,
+    } = saying(&folder.join("body")).await;
+    is_done(&mut host, &act);
+    said(&mut client).await;
+    fill(&folder.join("filler"));
+
+    let origin = act.key.as_ref().unwrap().origin;
+    let long = Say {
+        text: "x".repeat(59_000),
+        ..Say::default()
+    };
+    let again = Act {
+        key: Some(ActionId { origin, number: 2 }.into()),
+        device: act.device,
+        r#type: 1,
+        arguments: long.encode_to_vec(),
+        epoch: act.epoch,
+        ..Act::default()
+    };
+    for _ in 0..400 {
+        say(&mut brain, W::Act(again.clone()));
+        let why = hear(&mut brain, |word| match word {
+            W::Report(Report {
+                what: Some(report::What::NotStarted(refused)),
+                ..
+            }) => Some(refused.why()),
+            _ => None,
+        });
+        // Each was refused for the disk alone, so each was sent and waits to be told.
+        assert_eq!(why, Why::NoRoom);
+    }
+    std::fs::remove_file(folder.join("filler")).unwrap();
+    // The next write takes what waits with it.
+    let next = SayRequest {
+        key: "two".to_owned(),
+        source: "person".to_owned(),
+        heard: Some(Heard {
+            text: "hi".to_owned(),
+            ..Heard::default()
+        }),
+        ..SayRequest::default()
+    };
+    client.say(next).await.unwrap();
+
+    let request = ReadEventsRequest {
+        after: 0,
+        types: Vec::new(),
+    };
+    let mut events = client.read_events(request).await.unwrap().into_inner();
+    let mut long_ones = 0;
+    while let Ok(next) = tokio::time::timeout(Duration::from_secs(3), events.message()).await {
+        let message = next.unwrap().unwrap().message.unwrap();
+        if let Read::Event(event) = message
+            && let Some(Data::ActionSent(sent)) = event.data
+            && sent.content.is_some_and(|c| c.arguments.len() > 50_000)
+        {
+            long_ones += 1;
+        }
+    }
+    // All 400 would be told without a limit. What waits holds 4 MiB, 71 of them, and the store has room left
+    // for some on the full disk.
+    assert!((1..200).contains(&long_ones), "{long_ones}");
+    core.end().await;
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_waits_for_a_full_disk_stays_within_its_limit() {
+    let folder = tempfile::tempdir().unwrap();
+    let mount = "mount -t tmpfs -o size=32m tmpfs \"$1\" && exec \"$2\" --exact says_again_and_again_on_a_full_disk --ignored --nocapture";
+    let status = Command::new("unshare")
+        .args(["-Urm", "sh", "-c", mount, "sh"])
+        .arg(folder.path())
+        .arg(std::env::current_exe().unwrap())
+        .env(SMALL, folder.path())
+        .status()
+        .unwrap();
+    assert!(status.success(), "{status}");
+}

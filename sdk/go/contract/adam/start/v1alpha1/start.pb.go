@@ -35,6 +35,9 @@ const (
 // it. All four are always there: a part that misses one does not start, since a program may find a
 // file of its own at a free number and take it for the key. The part reads 5 and 6 once, and passes
 // none of the four on to the programs it starts. No key is in Start.
+//
+// A part reads Start before any version is agreed. So Start only gains fields, no field of it changes
+// what it means, and a part ignores a field that it does not know.
 type Start struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The part's name in the spec.

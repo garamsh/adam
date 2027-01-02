@@ -16,11 +16,13 @@ use prost::Message;
 use crate::device::{Kind, Mark, Observation, Reach, Seen, State, Unit};
 use crate::end::{End, Outcome, Read, Why};
 use crate::key::{Key, Origin};
-use crate::link::Link;
+use crate::link::{Link, Way};
 use crate::moment::Moment;
 use crate::session::{self, CONTRACT, Outbox, Session, SessionError};
 use adam_sdk_old::frame::MAX_FRAME;
 use adam_sdk_old::receive;
+
+mod words;
 
 /// What a message holds beside its content.
 const BESIDE: usize = 4096;
@@ -37,20 +39,24 @@ pub struct Program {
 }
 
 pub(crate) async fn join(
-    link: Link,
+    link: adam_sdk_old::link::Link,
     program: Program,
     role: wire::Role,
     kinds: &[Kind],
 ) -> Result<Session, SessionError> {
+    let packages = kinds.iter().map(|kind| kind.present().cloned());
+    let packages: Vec<_> = packages.collect::<Result<_, _>>()?;
     let hello = wire::Hello {
         contract: CONTRACT.to_owned(),
         program: program.name,
         version: program.version,
         role: role.into(),
-        kinds: kinds.iter().map(|k| k.0.version.clone()).collect(),
+        kinds: packages
+            .iter()
+            .map(|package| package.version.clone())
+            .collect(),
         features: Vec::new(),
     };
-    let packages = kinds.iter().map(|kind| (*kind.0).clone());
     Session::join(link, hello, packages).await
 }
 
@@ -151,7 +157,16 @@ pub enum Event {
         /// The unit.
         unit: String,
     },
-    /// An action to do.
+    /// The core is not heard of any more: the part makes these devices safe by itself, also those
+    /// that do nothing. Nothing answers it. Where [`Connection::next`] fails, the same holds of all
+    /// devices.
+    Lost {
+        /// Their numbers.
+        devices: Vec<u32>,
+    },
+    /// An action to do. One whose key the part remembers having run is answered with what it
+    /// remembers, and does not run again: after a new start the core may send it once more, which
+    /// only the part's memory shows.
     Act(Action),
     /// A piece of an output that flows.
     Piece(Piece),
@@ -271,13 +286,185 @@ impl Book {
 }
 
 /// Says to the core what became of things, from anywhere in the part.
+///
+/// Over [`Link::words`] a report and a piece of output are on their way when the call returns, not
+/// yet written. A piece goes when the core has room for it, which it says to [`Connection::next`],
+/// an end goes behind the pieces of its action, and [`Reporter::output`] waits only when some
+/// mebibytes wait for room. So a part that prints that much does it beside the loop that calls
+/// `next`. [`Connection::close`] waits for what can go; what still waits for room is dropped, and
+/// the core asks for it in the next session.
 #[derive(Clone, Debug)]
-pub struct Reporter {
+pub struct Reporter(Reports);
+
+#[derive(Clone, Debug)]
+enum Reports {
+    Present(Present),
+    Words(words::Reporter),
+}
+
+impl Reporter {
+    /// The action started and goes on. `detail` is the kind's message for that, or empty.
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost.
+    pub async fn running(&self, sending: &Sending, detail: Bytes) -> Result<(), SessionError> {
+        match &self.0 {
+            Reports::Present(present) => present.running(sending, detail).await,
+            Reports::Words(words) => words.running(sending, detail).await,
+        }
+    }
+
+    /// One piece of what a running action puts out, at most 1 MiB. `offset` and `next_offset` count
+    /// in the kind's unit; `data` is the kind's message for the stream. Output of any length goes
+    /// through the module of the kind, which cuts it.
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost or the piece is too large.
+    pub async fn output(
+        &self,
+        sending: &Sending,
+        stream: &str,
+        offset: u64,
+        next_offset: u64,
+        data: Bytes,
+    ) -> Result<(), SessionError> {
+        match &self.0 {
+            Reports::Present(present) => {
+                present
+                    .output(sending, stream, offset, next_offset, data)
+                    .await
+            }
+            Reports::Words(words) => {
+                words
+                    .output(sending, stream, offset, next_offset, data)
+                    .await
+            }
+        }
+    }
+
+    /// The action had started, and this is how it ended. An end too large to ever arrive goes out
+    /// as one that nobody can tell, and says so.
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost, the reason is one of an action that did not start, or the present
+    /// contract cannot say this outcome with this reason. Nothing is sent then.
+    pub async fn ended(&self, sending: &Sending, end: End) -> Result<(), SessionError> {
+        match &self.0 {
+            Reports::Present(present) => present.ended(sending, end).await,
+            Reports::Words(words) => words.ended(sending, end).await,
+        }
+    }
+
+    /// The sending did not start and never will. A promise and not a look: who cannot make sure
+    /// ends it with [`Outcome::Unknown`].
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost, or the present contract cannot carry it: it has room for `why` and
+    /// `text` only with [`Why::Invalid`], [`Why::Stale`] and [`Why::Taken`], and then not in the
+    /// answer to an [`Event::Ask`]. Otherwise it is [`Why::Unspecified`] with no text. Nothing is
+    /// sent then.
+    pub async fn not_started(
+        &self,
+        sending: &Sending,
+        why: Why,
+        text: impl Into<String>,
+    ) -> Result<(), SessionError> {
+        match &self.0 {
+            Reports::Present(present) => present.not_started(sending, why, text).await,
+            Reports::Words(words) => words.not_started(sending, why, text.into()).await,
+        }
+    }
+
+    /// An output that flows has been applied up to this position.
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost.
+    pub async fn reached(&self, sending: &Sending, position: u64) -> Result<(), SessionError> {
+        match &self.0 {
+            Reports::Present(present) => present.reached(sending, position).await,
+            Reports::Words(words) => words.reached(sending, position).await,
+        }
+    }
+
+    /// From now on no action holds that was decided from what this device showed so far. Its next
+    /// event has a higher generation.
+    ///
+    /// # Errors
+    ///
+    /// When the device is not registered.
+    pub fn outdate(&self, device: u32) -> Result<(), SessionError> {
+        match &self.0 {
+            Reports::Present(present) => present.outdate(device),
+            Reports::Words(words) => words.outdate(device),
+        }
+    }
+
+    /// Says whether these devices can be used now. While a person has one every action on it is
+    /// refused. The present contract says of a whole unit alone that it is away or gone, so those
+    /// two are said of all devices of a unit at once.
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost, a device is not registered, the state is [`State::Halted`], or a
+    /// unit would be away or gone in part.
+    pub async fn state(&self, devices: &[u32], state: State) -> Result<(), SessionError> {
+        match &self.0 {
+            Reports::Present(present) => present.state(devices, state).await,
+            Reports::Words(words) => words.state(devices, state).await,
+        }
+    }
+
+    /// An event of a device.
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost, the device is not registered, the event is too large, or it says
+    /// what only the core says.
+    pub async fn observe(&self, observation: Observation) -> Result<(), SessionError> {
+        match &self.0 {
+            Reports::Present(present) => present.observe(observation).await,
+            Reports::Words(words) => words.observe(observation).await,
+        }
+    }
+
+    /// What the unit kept of these actions is deleted.
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost.
+    pub async fn forgotten(&self, unit: &str, keys: &[Key]) -> Result<(), SessionError> {
+        match &self.0 {
+            Reports::Present(present) => present.forgotten(unit, keys).await,
+            Reports::Words(words) => words.forgotten(unit, keys).await,
+        }
+    }
+
+    /// Nothing is left of the actions of this brain.
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost.
+    pub async fn erased(&self, unit: &str, origin: &Origin) -> Result<(), SessionError> {
+        match &self.0 {
+            Reports::Present(present) => present.erased(unit, origin).await,
+            Reports::Words(words) => words.erased(unit, origin).await,
+        }
+    }
+}
+
+/// [`Reporter`] in the contract of today.
+#[derive(Clone, Debug)]
+struct Present {
     outbox: Outbox,
     book: Arc<Mutex<Book>>,
 }
 
-impl Reporter {
+impl Present {
     fn book(&self) -> MutexGuard<'_, Book> {
         self.book.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -598,12 +785,12 @@ fn cut_why(cut: &core_wire::End) -> Why {
 
 /// The way of a part that gives devices to the core.
 #[derive(Debug)]
-pub struct Connection {
-    session: Session,
-    gives: Vec<Kind>,
-    reporter: Reporter,
-    /// Events that came in one message and wait for their turn.
-    waiting: VecDeque<Event>,
+pub struct Connection(Carried);
+
+#[derive(Debug)]
+enum Carried {
+    Present(Box<PresentConnection>),
+    Words(Box<words::Connection>),
 }
 
 impl Connection {
@@ -617,8 +804,136 @@ impl Connection {
         program: Program,
         gives: Vec<Kind>,
     ) -> Result<Self, SessionError> {
+        Ok(Self(match link.0 {
+            Way::Present(link) => {
+                let present = PresentConnection::open(*link, program, gives).await?;
+                Carried::Present(Box::new(present))
+            }
+            Way::Words(main, urgent) => {
+                let words = words::Connection::open(main, urgent, program, &gives).await?;
+                Carried::Words(Box::new(words))
+            }
+        }))
+    }
+
+    /// Reports from anywhere. No halt is seen while a report waits, so a part that says much does
+    /// it in another task than [`Connection::next`].
+    pub fn reporter(&self) -> Reporter {
+        match &self.0 {
+            Carried::Present(present) => present.reporter(),
+            Carried::Words(words) => Reporter(Reports::Words(words.reporter())),
+        }
+    }
+
+    /// The present moment on the body's clock.
+    pub fn now(&self) -> Moment {
+        match &self.0 {
+            Carried::Present(present) => present.now(),
+            Carried::Words(words) => words.now(),
+        }
+    }
+
+    /// Registers a unit. The answer is an [`Event::Registered`] or an [`Event::Refused`].
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost, a device is of a kind that the part did not say it gives, or its
+    /// number is 0 or another one's.
+    pub async fn register(&mut self, unit: Unit) -> Result<(), SessionError> {
+        match &mut self.0 {
+            Carried::Present(present) => present.register(unit).await,
+            Carried::Words(words) => words.register(unit).await,
+        }
+    }
+
+    /// The next thing the core says, a halt before all else. A call that is dropped before it ends
+    /// loses nothing.
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost or broke the contract.
+    pub async fn next(&mut self) -> Result<Event, SessionError> {
+        match &mut self.0 {
+            Carried::Present(present) => present.next().await,
+            Carried::Words(words) => words.next().await,
+        }
+    }
+
+    /// Every action of the devices has stopped, except the ones it is not sure of. The answer to an
+    /// [`Event::Halt`] and an [`Event::Release`].
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost.
+    pub async fn stopped(&mut self, epoch: u64, unsure: Unsure) -> Result<(), SessionError> {
+        self.stopped_unsure_of(epoch, unsure, &[]).await
+    }
+
+    /// As [`Connection::stopped`], and names the devices that did not confirm that they are still,
+    /// with an action or without one. Only the Link contract can say that.
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost, or a device is named to a core of today's contract.
+    pub async fn stopped_unsure_of(
+        &mut self,
+        epoch: u64,
+        unsure: Unsure,
+        devices: &[u32],
+    ) -> Result<(), SessionError> {
+        match &mut self.0 {
+            Carried::Present(present) if devices.is_empty() => present.stopped(epoch, unsure).await,
+            Carried::Present(_) => Err(SessionError::Misuse(
+                "the contract of today cannot name a device that did not confirm",
+            )),
+            Carried::Words(words) => words.stopped(epoch, unsure, devices).await,
+        }
+    }
+
+    /// Halts the body, where the spec lets this part.
+    ///
+    /// # Errors
+    ///
+    /// When the core is lost.
+    pub async fn request_halt(&mut self, reason: &str) -> Result<(), SessionError> {
+        match &mut self.0 {
+            Carried::Present(present) => present.request_halt(reason).await,
+            Carried::Words(words) => words.request_halt(reason).await,
+        }
+    }
+
+    /// Sends what waits, for at most a second, and closes the link.
+    pub async fn close(self) {
+        match self.0 {
+            Carried::Present(present) => present.close().await,
+            Carried::Words(words) => words.close().await,
+        }
+    }
+}
+
+/// [`Connection`] in the contract of today.
+#[derive(Debug)]
+struct PresentConnection {
+    session: Session,
+    gives: Vec<Kind>,
+    reporter: Present,
+    /// Events that came in one message and wait for their turn.
+    waiting: VecDeque<Event>,
+}
+
+impl PresentConnection {
+    /// Says hello and waits for the welcome. `gives` are the kinds of the devices the part has.
+    ///
+    /// # Errors
+    ///
+    /// When the core does not take the part.
+    pub async fn open(
+        link: adam_sdk_old::link::Link,
+        program: Program,
+        gives: Vec<Kind>,
+    ) -> Result<Self, SessionError> {
         let session = join(link, program, wire::Role::Connection, &gives).await?;
-        let reporter = Reporter {
+        let reporter = Present {
             outbox: session.outbox(),
             book: Arc::default(),
         };
@@ -638,7 +953,7 @@ impl Connection {
     /// Reports from anywhere. No halt is seen while a report waits, so a part that says much does
     /// it in another task than [`Connection::next`].
     pub fn reporter(&self) -> Reporter {
-        self.reporter.clone()
+        Reporter(Reports::Present(self.reporter.clone()))
     }
 
     /// Registers a unit. The answer is an [`Event::Registered`] or an [`Event::Refused`].
@@ -670,7 +985,7 @@ impl Connection {
             numbers.push(offer.number);
             devices.push(wire::DeviceOffer {
                 name: full(&offer.name),
-                kind: Some(kind.0.version.clone()),
+                kind: Some(kind.present()?.version.clone()),
                 values: offer.values.clone(),
                 limits: Some(offer.limits.clone().into_wire()),
                 more_lasting: offer.more_lasting.clone(),

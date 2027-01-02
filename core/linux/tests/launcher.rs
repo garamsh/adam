@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use adam_contract::body::v1beta1::body_service_client::BodyServiceClient;
 use adam_contract::body::v1beta1::{ConfigureRequest, Plugin, Spec};
-use adam_contract::core::v1beta1::Program;
+use adam_contract::core::v1beta1::{Box as Contents, Folder, Program};
 use adam_contract::launcher::v1beta2::{
     CoreToLauncher, LauncherToCore, Listing, PluginEnded, PluginStarted, Reach, RunningPlugin,
     StartPlugin, UnitChecked, core_to_launcher::Request, launcher_to_core::Message as Told,
@@ -110,6 +110,17 @@ fn speaks(files: &[UnixStream]) {
     assert!(matches!(back.word, Some(W::Hello(_))), "{back:?}");
 }
 
+fn for_commands() -> Contents {
+    Contents {
+        folders: vec![Folder {
+            source: "/srv/demo".to_owned(),
+            target: "/work".to_owned(),
+            writable: true,
+        }],
+        ..Contents::default()
+    }
+}
+
 #[test]
 fn parts_are_started_over_the_launcher_and_ended_with_it() {
     let folder = tempfile::tempdir().unwrap();
@@ -140,6 +151,7 @@ fn parts_are_started_over_the_launcher_and_ended_with_it() {
         let start = first.start.unwrap();
         assert_eq!(start.name, "llm");
         assert!(!start.internet_limited);
+        assert_eq!(first.command_box, Some(for_commands()));
         speaks(&files);
         (core, first.instance)
     });
@@ -163,6 +175,7 @@ fn parts_are_started_over_the_launcher_and_ended_with_it() {
             key: "model".to_owned(),
             remembers: true,
             program: Some(Program::default()),
+            command_box: Some(for_commands()),
             ..Plugin::default()
         }],
         ..Spec::default()
