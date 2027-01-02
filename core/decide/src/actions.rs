@@ -115,6 +115,11 @@ impl Open {
         matches!(self.stage, Stage::Unknown)
     }
 
+    /// It was sent, and neither its end nor that it did not start was heard.
+    pub fn is_unended(&self) -> bool {
+        matches!(self.stage, Stage::Sent) && self.end.is_none()
+    }
+
     /// Its end is known.
     pub fn is_over(&self) -> bool {
         matches!(self.stage, Stage::Over) || self.end.is_some()
@@ -992,7 +997,15 @@ impl Core {
             let Some(unit) = self.units.get(&open.unit) else {
                 return true;
             };
-            unit.at.is_none() && now_us > unit.away_since_us + u64::from(unit.away_after_ms) * 1000
+            // One that is there can say itself that a device is away.
+            let since = match unit.at {
+                None => Some(unit.away_since_us),
+                Some(_) => self
+                    .devices
+                    .get(&open.device)
+                    .and_then(|it| it.said_away_us),
+            };
+            since.is_some_and(|since| now_us > since + u64::from(unit.away_after_ms) * 1000)
         };
         let which = |which: &dyn Fn(&Open) -> bool| -> Vec<ActionId> {
             let some = self.open.iter().filter(|(_, open)| which(open));

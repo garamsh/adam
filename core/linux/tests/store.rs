@@ -331,6 +331,37 @@ fn only_the_oldest_events_are_let_go_of() {
     assert_eq!(ids, (after + 1..=41).collect::<Vec<_>>());
 }
 
+#[test]
+fn a_reader_is_told_where_events_were_lost() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(folder.path(), room()).unwrap();
+    let sent = [Event::Sent {
+        by: "mind".into(),
+        unit: "arm".into(),
+        device: "left".into(),
+        r#type: "bend".into(),
+        act: Act {
+            key: Some(id(1).into()),
+            ..Act::default()
+        },
+    }];
+    store.happened(&sent).unwrap();
+    store.lose();
+    store.happened(&sent).unwrap();
+    let Found::Expired { after } = store.events(1, 16).unwrap() else {
+        panic!("the gap is not told");
+    };
+    let Found::Kept(kept) = store.events(after, 16).unwrap() else {
+        panic!("cannot go on");
+    };
+    assert_eq!(kept.len(), 1);
+    // Who begins at the oldest stops before the gap, and hears of it next.
+    let Found::Kept(kept) = store.events(0, 16).unwrap() else {
+        panic!("cannot begin");
+    };
+    assert_eq!(kept.len(), 1);
+}
+
 fn kept_key(key: &str, number: u64, what: &InputWhat) -> InputKey {
     InputKey {
         key: key.to_owned(),

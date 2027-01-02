@@ -40,6 +40,7 @@ pub use joins::Joined;
 pub use kind::{Action, Kind, PackageError, Pieces};
 pub use memory::{FORGOTTEN, Input, InputKey, InputWhat, Memory, NotTaken, State, Taken};
 pub use record::{ActionId, Opened, Record};
+pub use stops::NotResumed;
 
 use actions::Open;
 use admit::Asking;
@@ -317,6 +318,8 @@ pub struct Core {
     unconfirmed: BTreeMap<ActionId, &'static str>,
     /// Number of the last halt that is over.
     resumed: u64,
+    /// The units that were refused, by name, with the way of who asked and why.
+    refused: BTreeMap<String, (LinkId, String)>,
     /// What is kept of each part that remembers, by its name.
     memories: BTreeMap<String, Remembered>,
     /// What is forgotten and not erased everywhere.
@@ -363,6 +366,7 @@ impl Core {
             halt_reason: String::new(),
             unconfirmed: BTreeMap::new(),
             resumed: 0,
+            refused: BTreeMap::new(),
             memories: BTreeMap::new(),
             erasing: Vec::new(),
             tickets: BTreeMap::new(),
@@ -487,6 +491,12 @@ impl Core {
     /// Actions that may still do something.
     pub fn open(&self) -> impl Iterator<Item = ActionId> {
         self.open.keys().copied()
+    }
+
+    /// The actions that were sent, of which neither an end nor that they did not start was heard.
+    pub fn unended(&self) -> impl Iterator<Item = ActionId> {
+        let some = self.open.iter().filter(|(_, open)| open.is_unended());
+        some.map(|(id, _)| *id)
     }
 
     /// A time has come for something that was waited for. To be called at least every 50 ms.

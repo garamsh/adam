@@ -10,12 +10,12 @@ use adam_contract::body::v1beta1::{
     AttachHaltsRequest, AttachHaltsResponse, AttachRequest, AttachResponse, CancelRequest,
     CancelResponse, ConfigureRequest, ConfigureResponse, Expired, ForgetRequest, ForgetResponse,
     GetInfoRequest, GetInfoResponse, GetStatusRequest, GetStatusResponse, HaltRequest,
-    HaltResponse, HaltState, PluginState, ReadEventsRequest, ReadEventsResponse, ResumeRequest,
-    ResumeResponse, SayRequest, SayResponse, Spec, Status as BodyStatus, UnitState,
+    HaltResponse, HaltState, Plugin, PluginState, ReadEventsRequest, ReadEventsResponse,
+    ResumeRequest, ResumeResponse, SayRequest, SayResponse, Spec, Status as BodyStatus, UnitState,
     read_events_response::Message,
 };
 use adam_contract::core::v1beta1::{Device, DeviceLimits, KindVersion, UnconfirmedStop};
-use adam_core_decide::{Core, Kind, NotTaken, Shown};
+use adam_core_decide::{Core, Kind, NotResumed, NotTaken, Shown};
 use prost::Message as _;
 use tokio::sync::{Semaphore, SemaphorePermit, mpsc, oneshot};
 use tokio_stream::Stream;
@@ -146,18 +146,53 @@ async fn state(remote: &Remote) -> Result<(HaltState, bool), Status> {
     is_answered.await.map_err(|_| ended())
 }
 
-/// The units that are registered, as the deciding part has them.
-fn units(core: &Core) -> Vec<UnitState> {
-    let units = core.units().map(|(unit, devices)| {
+/// The units: those that are registered, as the deciding part has them, and those that are not, with why.
+fn units(core: &Core, remote: &Remote, plugins: &[Plugin]) -> Vec<UnitState> {
+    let registered = core.units().map(|(unit, devices)| {
         let devices = devices.into_iter().map(|shown| shown_device(unit, shown));
+        let reason = if core.is_away(unit) {
+            "its connection is away"
+        } else {
+            ""
+        };
         UnitState {
             unit: unit.to_owned(),
             registered: true,
             devices: devices.collect(),
-            reason: String::new(),
+            reason: reason.to_owned(),
         }
     });
-    units.collect()
+    let mut units: Vec<UnitState> = registered.collect();
+    let not = |unit: &str, reason: &str| UnitState {
+        unit: unit.to_owned(),
+        registered: false,
+        devices: Vec::new(),
+        reason: reason.to_owned(),
+    };
+    for (unit, why) in core.refused() {
+        if !units.iter().any(|one| one.unit == unit) {
+            units.push(not(unit, why));
+        }
+    }
+    // A part that is to give devices and of which there is no unit. One that remembers is a brain.
+    for plugin in plugins.iter().filter(|plugin| !plugin.remembers) {
+        let name = &plugin.name;
+        let of_it = |unit: &str| {
+            let rest = unit.strip_prefix(name.as_str());
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        if units.iter().any(|one| of_it(&one.unit)) {
+            continue;
+        }
+        let ran = remote.ran(name);
+        let reason = match ran.reason.as_str() {
+            "" if ran.is_running => "it is attached and has registered nothing",
+            "" => "it is not attached yet",
+            reason => reason,
+        };
+        units.push(not(name, reason));
+    }
+    units
 }
 
 fn shown_device(unit: &str, shown: Shown<'_>) -> Device {
@@ -193,18 +228,22 @@ fn shown_device(unit: &str, shown: Shown<'_>) -> Device {
     }
 }
 
-/// Each plugin of the spec in force, and how it has run.
-fn plugins(remote: &Remote) -> Vec<PluginState> {
+/// The plugins of the spec in force.
+fn named(remote: &Remote) -> Vec<Plugin> {
     let configured = remote.configured();
     let in_force = configured.borrow();
     let spec = in_force
         .as_ref()
         .and_then(|it| Spec::decode(&*it.spec).ok());
-    let named = spec.map(|spec| spec.plugins).unwrap_or_default();
-    let states = named.into_iter().map(|plugin| {
+    spec.map(|spec| spec.plugins).unwrap_or_default()
+}
+
+/// Each of them, and how it has run.
+fn plugins(remote: &Remote, named: &[Plugin]) -> Vec<PluginState> {
+    let states = named.iter().map(|plugin| {
         let ran = remote.ran(&plugin.name);
         PluginState {
-            plugin: plugin.name,
+            plugin: plugin.name.clone(),
             running: ran.is_running,
             end: ran.end,
             starts: ran.starts,
@@ -221,6 +260,7 @@ async fn status(remote: &Remote, run_id: &str) -> Result<BodyStatus, Status> {
     // be reachable.
     remote.call(false, move |core| {
         let (halt, idle) = halt_of(core);
+        let named = named(&of_parts);
         let status = BodyStatus {
             run_id,
             revision: of_parts
@@ -231,8 +271,10 @@ async fn status(remote: &Remote, run_id: &str) -> Result<BodyStatus, Status> {
             halt: Some(halt),
             idle,
             last_event: *of_parts.last_event().borrow(),
-            plugins: plugins(&of_parts),
-            units: units(core),
+            plugins: plugins(&of_parts, &named),
+            units: units(core, &of_parts, &named),
+            disk_full: of_parts.disk_full(),
+            open_actions: core.unended().map(repeat_key).collect(),
             launcher_answers: of_parts.launcher_answers(),
             ..BodyStatus::default()
         };
@@ -367,8 +409,22 @@ impl BodyService for Service {
         let _busy = Busy::of(&request);
         let _place = self.place()?;
         let number = request.into_inner().number;
-        // A number that is not the last halt changes nothing, and the answer says how it is.
-        let written = self.remote.write(false, move |core| core.resume(number));
+        let (holds, said) = oneshot::channel();
+        let written = self.remote.write(false, move |core| {
+            // Who asked may have gone.
+            let _ = holds.send(core.may_resume(number));
+            // A number that is not the last halt changes nothing, and the answer says how it is.
+            core.resume(number)
+        });
+        match said.await.map_err(|_| ended())? {
+            Ok(()) => {}
+            Err(NotResumed::NoSuchHalt) => {
+                return Err(Status::invalid_argument("no halt has had this number"));
+            }
+            Err(NotResumed::NewerHalt) => {
+                return Err(Status::failed_precondition("a newer halt is in force"));
+            }
+        }
         written.await.map_err(|_| ended())?;
         let (halt, _) = state(&self.remote).await?;
         Ok(Response::new(ResumeResponse { halt: Some(halt) }))
@@ -413,6 +469,9 @@ impl BodyService for Service {
             source,
             heard,
         } = request.into_inner();
+        if key.is_empty() {
+            return Err(Status::invalid_argument("its key is empty"));
+        }
         let heard = heard.ok_or_else(|| Status::invalid_argument("nothing is said"))?;
         let (brain, trusted) = self.brain(brain, &source)?;
         let said = heard.encode_to_vec();

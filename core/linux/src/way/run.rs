@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::path::Path;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -25,6 +25,8 @@ use crate::store::{Asked, Forgetting, Found, Keep, Room, Store, StoreError};
 
 /// How often the deciding part is told the time.
 const TICK: Duration = Duration::from_millis(20);
+/// How often it is tried to take again the room that a full disk had the core give up.
+const RECLAIM_EVERY: Duration = Duration::from_secs(1);
 /// A tick that comes this late follows a time in which the core did not run.
 const STALL: Duration = Duration::from_secs(1);
 /// The largest word and event that the core takes.
@@ -121,6 +123,8 @@ pub struct Remote {
     last_event: watch::Receiver<u64>,
     /// When the launcher was last heard. None: there is none, or it is gone.
     launcher: Arc<Mutex<Option<Instant>>>,
+    /// Room that is set aside is given up.
+    disk_full: Arc<AtomicBool>,
     /// How each part has run, by its name.
     parts: Arc<Mutex<BTreeMap<String, Ran>>>,
 }
@@ -146,6 +150,12 @@ impl Remote {
     pub fn launcher_heard(&self, is_there: bool) {
         let mut heard = self.launcher.lock().unwrap_or_else(PoisonError::into_inner);
         *heard = is_there.then(Instant::now);
+    }
+
+    /// Whether nothing new is taken for want of room.
+    #[must_use]
+    pub fn disk_full(&self) -> bool {
+        self.disk_full.load(Ordering::Relaxed)
     }
 
     /// Whether the launcher answers.
@@ -415,6 +425,7 @@ impl Run {
             configured: is_configured,
             last_event: is_last_event,
             launcher: Arc::default(),
+            disk_full: Arc::new(AtomicBool::new(store.is_full())),
             parts: Arc::default(),
         };
         Ok(Self {
@@ -460,6 +471,7 @@ impl Run {
     pub fn run(mut self, mut seen: impl FnMut(Seen)) -> Result<(), StoreError> {
         let mut tick_at = Instant::now();
         let mut was_put_off = false;
+        let mut reclaim_at = Instant::now();
         loop {
             if let Some(broken) = self.broken.take() {
                 return Err(broken);
@@ -475,6 +487,12 @@ impl Run {
                     self.core.tick(now(self.started));
                     self.gather();
                 }
+                if self.store.is_full() && Instant::now() >= reclaim_at {
+                    self.store.reclaim()?;
+                    reclaim_at = Instant::now() + RECLAIM_EVERY;
+                }
+                let is_full = self.store.is_full();
+                self.remote.disk_full.store(is_full, Ordering::Relaxed);
                 tick_at = Instant::now() + TICK;
             }
             // What a forgotten conversation left goes a part at a time, and what came meanwhile is heard between.
@@ -922,6 +940,7 @@ impl Run {
                     let mut bytes: usize = self.happened.iter().map(size).sum();
                     while self.happened.len() > MOST_HAPPENED || bytes > MOST_HAPPENED_BYTES {
                         bytes -= size(&self.happened.remove(0));
+                        self.store.lose();
                     }
                 }
                 Out::MayRegister {

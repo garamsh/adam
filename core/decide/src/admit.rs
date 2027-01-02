@@ -111,6 +111,7 @@ impl Core {
         let waiting = self.asking.iter().filter(|one| one.link == link);
         if here.count() + waiting.count() >= MOST_UNITS || is_too_much {
             let text = "more units than the core holds, with those that wait for an answer";
+            self.note_refused(link, name, text);
             self.refuse_batch(link, unit.number, RegisterWhy::TooMany, text);
             return Ok(());
         }
@@ -133,6 +134,7 @@ impl Core {
     }
 
     fn refuse_unit(&mut self, asking: &Asking, text: &str) {
+        self.note_refused(asking.link, asking.unit.clone(), text);
         if let Some((unit, _)) = asking.batches.first() {
             self.refuse_batch(asking.link, unit.number, RegisterWhy::Reach, text);
         }
@@ -150,6 +152,7 @@ impl Core {
     /// The session is over, and with it what it asked for.
     pub(crate) fn asks_no_more(&mut self, link: LinkId) {
         self.asking.retain(|one| one.link != link);
+        self.refused.retain(|_, (of, _)| *of != link);
     }
 
     /// The name of a unit in the body. None: the part may not give it that name.
