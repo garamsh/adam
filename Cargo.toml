@@ -1,10 +1,13 @@
 [workspace]
 resolver = "3"
 members = [
+    "contract/kinds",
+    "contract/link",
     "contract/rust",
     "core",
     "old/*",
     "parts/*",
+    "run/*",
     "sdk/rust",
     "tests/arm",
     "tests/conformance",
