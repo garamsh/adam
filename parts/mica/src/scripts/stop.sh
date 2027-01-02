@@ -173,5 +173,3 @@ for item; do
 done
 wait
 [ -z "$other" ] || { echo changed; exit 0; }
-# After every signal, so that no command waits for the disk.
-sync -f "$root" 2>/dev/null || sync

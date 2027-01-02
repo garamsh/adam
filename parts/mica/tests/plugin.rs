@@ -1838,6 +1838,41 @@ async fn a_status_that_a_command_wrote_itself_does_not_end_it() -> Test {
 }
 
 #[tokio::test]
+async fn cancels_that_wait_for_the_disk_hold_up_no_later_cancel() -> Test {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let computer = Computer::new().await?;
+    let mut core = computer.core().await?;
+    core.registered(Vec::new()).await?;
+    let names = ["a-1", "a-2", "a-3", "a-4", "a-5"];
+    for name in names {
+        core.start(name, &format!("echo $$ >{name}; sleep 60"))
+            .await?;
+        core.runs(name).await?;
+        computer.made(name).await?;
+    }
+    // From here on the disk takes what was written only when the test lets it.
+    let programs = computer.folder().join(".programs");
+    std::fs::create_dir_all(&programs)?;
+    let sync = programs.join("sync");
+    std::fs::write(
+        &sync,
+        "#!/bin/sh\nuntil [ -e written ]; do sleep 0.05; done\n",
+    )?;
+    std::fs::set_permissions(&sync, std::fs::Permissions::from_mode(0o755))?;
+
+    for name in names {
+        core.cancel(name).await?;
+    }
+
+    for name in names {
+        stopped(&computer, name).await?;
+    }
+    std::fs::write(computer.folder().join("written"), "")?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn cancels_that_meet_pipes_hold_up_no_later_cancel() -> Test {
     let computer = Computer::new().await?;
     let mut core = computer.core().await?;

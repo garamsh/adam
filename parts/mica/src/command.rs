@@ -634,16 +634,26 @@ impl Computer {
             }
         }
         if again.is_empty() {
+            self.keep_stops().await?;
             return Ok(said);
         }
         let items = again.iter().map(|name| self.item(name)).collect();
         let second = self.stop(why, items).await?;
+        self.keep_stops().await?;
         let of_again = |line: &&str| {
             let name = line.split_once(' ').map(|(_, name)| name);
             name.is_some_and(|name| again.iter().any(|other| other == name))
         };
         let lines = said.lines().filter(|line| !of_again(line));
         Ok(lines.chain(second.lines()).collect::<Vec<_>>().join("\n"))
+    }
+
+    /// Puts on the disk what a stop wrote, before it is answered. It takes no place of a stop, so
+    /// that a disk that is slow holds up no signal.
+    async fn keep_stops(&self) -> Result<(), Error> {
+        let script = "sync -f \"$1\" 2>/dev/null || sync";
+        self.script(script, &[&self.state]).await?;
+        Ok(())
     }
 
     /// How `stop` is told of a sending.
