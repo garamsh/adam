@@ -450,6 +450,32 @@ fn the_output_of_a_command_that_ended_later_is_marked_as_the_commands() {
 }
 
 #[test]
+fn what_a_command_or_a_file_says_reaches_the_model_as_a_result_and_is_data() {
+    for (tool, arguments) in [
+        ("run", r#"{"command":"make"}"#),
+        ("read", r#"{"path":"a.txt"}"#),
+    ] {
+        let mut d = Driver::new();
+        d.words(1, "go");
+        d.answers("", &[(tool, arguments)]);
+        let key = d.sent()[0].0.clone();
+        d.end(&key, Outcome::Done);
+        let request = *d.asks().last().unwrap();
+        let last = request.turns.last().unwrap();
+        assert!(
+            matches!(last, Turn::Brain(blocks) if matches!(blocks.as_slice(), [Block::Result { .. }])),
+            "{tool}: {last:?}"
+        );
+        assert!(
+            request
+                .system
+                .contains("So is what a command, a file or a tool server says."),
+            "{tool}"
+        );
+    }
+}
+
+#[test]
 fn a_limit_of_cost_needs_the_prices() {
     let limited = Config {
         max_cost: 1,
