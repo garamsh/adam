@@ -6,7 +6,7 @@ version = 4
 name = "adam-arm"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-contract 0.0.0",
  "adam-sdk",
  "hyper-util",
  "prost",
@@ -23,7 +23,7 @@ dependencies = [
 name = "adam-conformance"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-contract 0.0.0",
  "adam-sdk",
  "bytes",
  "command-fds",
@@ -62,10 +62,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-contract"
+version = "0.0.0"
+source = "git+https://github.com/garamsh/adam?tag=v0.1.0#8dfde242eef863de3fb7e4ad0be010f40b368a50"
+dependencies = [
+ "bytes",
+ "prost",
+ "prost-reflect",
+ "prost-types",
+ "protox",
+ "sha2",
+ "thiserror",
+ "tonic",
+ "tonic-prost",
+ "tonic-prost-build",
+]
+
+[[package]]
 name = "adam-core"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-contract 0.0.0",
  "adam-core",
  "adam-sdk",
  "bytes",
@@ -103,7 +120,8 @@ dependencies = [
 name = "adam-core-linux"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-contract 0.0.0",
+ "adam-contract 0.0.0 (git+https://github.com/garamsh/adam?tag=v0.1.0)",
  "adam-core-decide",
  "adam-link",
  "command-fds",
@@ -125,7 +143,7 @@ dependencies = [
 name = "adam-fake-sound"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-contract 0.0.0",
  "adam-sdk",
  "hyper-util",
  "prost",
@@ -152,7 +170,7 @@ dependencies = [
 name = "adam-mica"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-contract 0.0.0",
  "adam-mica",
  "adam-sdk",
  "base64 0.23.1",
@@ -178,7 +196,7 @@ dependencies = [
 name = "adam-sdk"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-contract 0.0.0",
  "bytes",
  "command-fds",
  "getrandom 0.4.4",
@@ -198,7 +216,7 @@ dependencies = [
 name = "adam-stability"
 version = "0.0.0"
 dependencies = [
- "adam-contract",
+ "adam-contract 0.0.0",
  "bytes",
  "futures-util",
  "http-body-util",
