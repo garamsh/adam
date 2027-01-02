@@ -7,6 +7,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 use command_fds::{CommandFdExt, FdMapping};
 use rustix::net::sockopt::set_socket_send_buffer_size;
@@ -23,7 +24,7 @@ pub struct Subject {
 }
 
 /// A started one. It is killed when this is dropped.
-pub struct Running(Child);
+pub struct Running(pub(crate) Child);
 
 impl Subject {
     /// Starts it, and gives the other end of its way.
@@ -68,6 +69,20 @@ impl Subject {
             .try_into()
             .map_err(|_| io::Error::other("not as many ways as asked for"))?;
         Ok((running, ways))
+    }
+}
+
+impl Running {
+    /// Waits this long for it to end by itself.
+    pub(crate) fn ends(&mut self, within: Duration) -> bool {
+        let until = Instant::now() + within;
+        while Instant::now() < until {
+            if !matches!(self.0.try_wait(), Ok(None)) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
     }
 }
 

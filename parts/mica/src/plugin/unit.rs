@@ -859,6 +859,8 @@ struct Served {
     core_mark: Option<Mark>,
     /// The actions that came while the core's mark was being written: none starts before.
     held: Option<Vec<(Action, Instant)>>,
+    /// The pieces of writes that are held with it, which are sent but once.
+    early: Vec<Piece>,
     writing: BTreeMap<Key, Writing>,
 }
 
@@ -869,6 +871,7 @@ impl Served {
             own,
             core_mark,
             held: None,
+            early: Vec::new(),
             writing: BTreeMap::new(),
         }
     }
@@ -929,6 +932,9 @@ impl Served {
                 for (action, before) in self.held.take().into_iter().flatten() {
                     self.take(action, before);
                 }
+                for piece in std::mem::take(&mut self.early) {
+                    self.piece(piece);
+                }
                 Ok(())
             }
             // Another computer, which is registered as what it is.
@@ -982,6 +988,10 @@ impl Served {
     fn piece(&mut self, piece: Piece) {
         let key = Key::of(&piece.sending);
         let Some(writing) = self.writing.get_mut(&key) else {
+            let mut held = self.held.iter().flatten();
+            if held.any(|(held, _)| Key::of(&held.sending) == key) {
+                self.early.push(piece);
+            }
             return;
         };
         let whole = writing.content.len() as u64;
@@ -1048,6 +1058,7 @@ impl Served {
                 stays
             });
         }
+        self.early.retain(|piece| !of(&Key::of(&piece.sending)));
         for key in gone {
             self.say(key, end());
         }
@@ -1268,6 +1279,7 @@ impl Served {
         self.shared = shared;
         self.core_mark = mark;
         self.held = None;
+        self.early.clear();
         self.writing.clear();
         connection.register(self.registration()).await
     }

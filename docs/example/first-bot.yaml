@@ -3,7 +3,7 @@
 name: first
 plugins:
   - name: brain
-    program: {path: conformance/adam-conformance-link, arguments: [fake, brain]}
+    program: {path: conformance/adam-conformance, arguments: [fake, brain]}
     remembers: true
   - name: desk
     program: {path: adam-sandbox}

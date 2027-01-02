@@ -15,7 +15,7 @@ Each for Linux on amd64 and arm64:
 | Package `adam`: `.deb`, `.rpm`, `.pkg.tar.zst` | a PC | `/usr/bin/adam`, the other programs and [sluice](boxes.md#which-sluice-serves-which-boxes) in `/usr/libexec/adam/`, the notices in `/usr/share/doc/adam/` |
 | Archive `adam` | a PC without one of these package managers | the same tree. `adam` finds the others at `../libexec/adam/`, so it works wherever it is unpacked |
 | Image | a body in a cluster | the same programs without `adam` and sluice, with `adam-wrapper` for the plugin containers, and the notices. It starts the core, as a user with no rights, and holds no shell |
-| Archive `adam-conformance` | who writes a plugin | the suites and the fakes, and the notices |
+| Archive `adam-conformance` | who writes a plugin | `adam-conformance`: the checks of the [Link contract](link.md), its stand-ins and the brain to try a body with, and the notices |
 
 - The packages need bubblewrap, systemd and glibc 2.39 or later. They are tried on Ubuntu 24.04, Debian 13, Fedora 44 and Arch.
 - sluice is packed with Adam, at the version in `go.mod`, since the launcher runs the one that lies beside it. The build checks its digest.

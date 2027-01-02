@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::sync::watch;
 
 use sha2::{Digest as _, Sha256};
 
@@ -49,6 +50,8 @@ pub struct Computer {
     mark: String,
     /// What this connection knows of each sending, beyond the files, which a command can remove.
     pub(crate) known: Arc<Mutex<HashMap<String, Known>>>,
+    /// The sendings whose `start` is not answered yet. It closes with the answer.
+    pub(crate) starting: Arc<Mutex<HashMap<String, watch::Receiver<()>>>>,
 }
 
 impl Computer {
@@ -81,6 +84,7 @@ impl Computer {
             shell: found.shell,
             mark: found.mark,
             known: Arc::default(),
+            starting: Arc::default(),
         })
     }
 

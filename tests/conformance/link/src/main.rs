@@ -1,18 +1,22 @@
 //! `adam-conformance-link suite <side> -- <program>` checks a program, and `fake <side> [--broken <how>]` is
 //! one to check. A side is `device`, `user` or `core`.
 
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::io::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use adam_conformance_link::check::Check;
 use adam_conformance_link::fake::{brain, core, device, user};
+use adam_conformance_link::part::Part;
 use adam_conformance_link::subject::Subject;
 use adam_conformance_link::way::Way;
 use adam_conformance_link::{inherited, kind, suite};
 
 const USAGE: &str = "usage:
   adam-conformance-link suite device|user|core [--only <words>] -- <program> [argument..]
+  adam-conformance-link suite command|files|tools [--only <words>] [--setting <name>=<value>].. -- <program> [argument..]
   adam-conformance-link fake device|user|core [--broken <how>] --dir <folder>
   adam-conformance-link fake brain
   adam-conformance-link kind";
@@ -21,6 +25,9 @@ fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
     match words.as_slice() {
+        ["suite", "command", rest @ ..] => kind(&suite::command::CHECKS, rest),
+        ["suite", "files", rest @ ..] => kind(&suite::files::CHECKS, rest),
+        ["suite", "tools", rest @ ..] => kind(&suite::tools::CHECKS, rest),
         ["suite", side, rest @ ..] => {
             let checks: &[Check] = match *side {
                 "device" => &suite::device::CHECKS,
@@ -83,7 +90,11 @@ fn core_side(broken: Option<core::Broken>) -> ExitCode {
 }
 
 fn usage() -> ExitCode {
-    eprintln!("{USAGE}");
+    // A release ships this program under another name, and the usage names the one that was started.
+    let started = std::env::args_os().next().map(PathBuf::from);
+    let name = started.as_deref().and_then(Path::file_name);
+    let name = name.map_or("adam-conformance-link".into(), OsStr::to_string_lossy);
+    eprintln!("{}", USAGE.replace("adam-conformance-link", &name));
     ExitCode::from(2)
 }
 
@@ -105,10 +116,41 @@ fn check(checks: &[Check], only: &str, program: &str, arguments: &[&str]) -> Exi
         program: PathBuf::from(program),
         arguments: arguments.iter().map(ToString::to_string).collect(),
     };
+    report(checks, only, &subject)
+}
+
+/// A suite of a common kind, whose program is started as a part.
+fn kind(checks: &[Check<Part>], mut rest: &[&str]) -> ExitCode {
+    let mut only = "";
+    let mut settings = BTreeMap::new();
+    loop {
+        match rest {
+            ["--only", words, after @ ..] => (only, rest) = (words, after),
+            ["--setting", setting, after @ ..] => {
+                let Some((name, value)) = setting.split_once('=') else {
+                    return usage();
+                };
+                settings.insert(name.to_owned(), value.to_owned());
+                rest = after;
+            }
+            ["--", program, arguments @ ..] => {
+                let part = Part {
+                    program: PathBuf::from(program),
+                    arguments: arguments.iter().map(ToString::to_string).collect(),
+                    settings,
+                };
+                return report(checks, only, &part);
+            }
+            _ => return usage(),
+        }
+    }
+}
+
+fn report<S>(checks: &[Check<S>], only: &str, subject: &S) -> ExitCode {
     let chosen: Vec<_> = checks.iter().filter(|c| c.name.contains(only)).collect();
     let mut failed = 0;
     for check in &chosen {
-        match check.pass(&subject) {
+        match check.pass(subject) {
             Ok(()) => println!("passed  {}", check.name),
             Err(why) => {
                 failed += 1;

@@ -6,15 +6,23 @@ mod fake_node;
 mod scratch;
 
 use std::error::Error;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use adam_mica_link::api::{ApiError, Exec, NodeApi};
+use adam_mica_link::api::{ApiError, Endpoint, Exec, NodeApi};
 use adam_mica_link::command::{Cancelled, Error as CommandError, Event, Open, Outcome, Sending};
 use adam_mica_link::command::{Started, Stop};
 use adam_mica_link::{Computer, Settings};
 use adam_sdk::kinds::messages::command::start_end::How;
 use adam_sdk::kinds::messages::command::{Signal, SignalFailureReason, Start, StartFailureReason};
+use http_body_util::{BodyExt, Full};
+use hyper::Request;
+use hyper::body::Incoming;
+use hyper::service::service_fn;
+use hyper_util::rt::TokioIo;
 use scratch::Scratch;
+use tokio::sync::Semaphore;
 
 type Test = Result<(), Box<dyn Error>>;
 
@@ -474,7 +482,10 @@ fn kill(signal: &str, target: &str) -> Result<bool, Box<dyn Error>> {
 async fn gone(group: &str) -> Test {
     let at = Instant::now();
     while kill("0", &format!("-{group}"))? {
-        assert!(at.elapsed() < Duration::from_secs(5), "the group lives");
+        assert!(
+            at.elapsed() < Duration::from_secs(5),
+            "the group {group} lives"
+        );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     Ok(())
@@ -1259,4 +1270,136 @@ async fn a_supervisor_of_a_forgotten_conversation_ends_with_what_reads_the_outpu
     left?;
     assert!(erased);
     none_of_old_runs(&unit).await
+}
+
+/// A node API that keeps the answer of a `start` until it is let go, and says of each stop that it
+/// is answered.
+async fn holding_starts(
+    folder: PathBuf,
+    go: Arc<Semaphore>,
+    told: Arc<Semaphore>,
+) -> std::io::Result<Endpoint> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let execs = fake_node::Execs::default();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let (folder, execs) = (folder.clone(), execs.clone());
+            let (go, told) = (Arc::clone(&go), Arc::clone(&told));
+            tokio::spawn(async move {
+                let service = service_fn(move |request: Request<Incoming>| {
+                    let (folder, execs) = (folder.clone(), execs.clone());
+                    let (go, told) = (Arc::clone(&go), Arc::clone(&told));
+                    async move {
+                        let (head, body) = request.into_parts();
+                        let body = body.collect().await?.to_bytes();
+                        let said = String::from_utf8_lossy(&body);
+                        let (start, stop) =
+                            (said.contains("echo noroom"), said.contains("signalled"));
+                        let request = Request::from_parts(head, Full::new(body));
+                        let Ok(answer) = fake_node::serve(folder, execs, request).await;
+                        if start {
+                            drop(go.acquire().await);
+                        }
+                        if stop {
+                            told.add_permits(1);
+                        }
+                        Ok::<_, hyper::Error>(answer)
+                    }
+                });
+                let http = hyper::server::conn::http1::Builder::new();
+                let _ = http.serve_connection(TokioIo::new(stream), service).await;
+            });
+        }
+    });
+    Ok(Endpoint {
+        url,
+        namespace: "test".into(),
+        name: "computer".into(),
+        token: "placeholder".into(),
+        token_file: None,
+        ca_pem: None,
+        gateway: None,
+    })
+}
+
+/// What the file holds, once it is there.
+async fn written(file: &Path) -> Result<String, Box<dyn Error>> {
+    let until = Instant::now() + Duration::from_secs(10);
+    while !file.is_symlink() && !file.exists() {
+        assert!(Instant::now() < until, "no {}", file.display());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    Ok(std::fs::read_to_string(file).unwrap_or_default())
+}
+
+#[tokio::test]
+async fn a_stop_before_the_answer_of_a_start_reaches_the_command() -> Test {
+    for (why, removed) in [
+        (Stop::Cancel, ".adam/commands"),
+        (Stop::Halt, ".adam/commands"),
+        (Stop::Halt, ".adam"),
+    ] {
+        let folder = Scratch::new()?;
+        let (go, told) = (Arc::new(Semaphore::new(0)), Arc::new(Semaphore::new(0)));
+        let path = folder.path().display().to_string();
+        let held = holding_starts(folder.path().to_owned(), Arc::clone(&go), Arc::clone(&told));
+        let computer = Computer::connect(&Settings {
+            endpoint: held.await?,
+            folder: None,
+            state: Some(format!("{path}/.adam")),
+        })
+        .await?;
+        let removes = script(&format!(
+            "rm -rf {path}/{removed}; echo $$ >{path}/group.tmp; mv {path}/group.tmp {path}/group; sleep 30"
+        ));
+        let starting = computer.clone();
+        let started = tokio::spawn(async move { starting.start(ONE, &removes).await });
+        let group = written(&folder.path().join("group")).await?;
+
+        let stopping = computer.clone();
+        let stopped = tokio::spawn(async move {
+            match why {
+                Stop::Cancel => stopping.cancel(ONE, why).await.map(drop),
+                Stop::Halt => stopping.halt(&[ONE], &[]).await.map(drop),
+            }
+        });
+        // The computer has answered a stop that did not name the group.
+        drop(told.acquire().await?);
+        go.add_permits(1);
+
+        match stopped.await? {
+            // The mark of the computer's memory was among what was removed.
+            Ok(()) | Err(CommandError::Changed) => {}
+            Err(error) => return Err(error.into()),
+        }
+        assert!(matches!(started.await??, Started::Started));
+        gone(group.trim())
+            .await
+            .map_err(|error| format!("{why:?} {removed}: {error}"))?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_connection_that_knows_no_group_answers_for_what_runs() -> Test {
+    for why in [Stop::Cancel, Stop::Halt] {
+        let unit = unit().await?;
+        let path = unit.folder.path().display().to_string();
+        let removes = script(&format!(
+            "rm -rf {path}/.adam/commands; echo $$ >{path}/group.tmp; mv {path}/group.tmp {path}/group; sleep 30"
+        ));
+        unit.computer.start(ONE, &removes).await?;
+        let group = written(&unit.folder.path().join("group")).await?;
+        let again = started_again(&unit).await?;
+
+        assert_eq!(again.ask(ONE).await?, Open::Running);
+        match why {
+            Stop::Cancel => assert_eq!(again.cancel(ONE, why).await?, Cancelled::Signalled),
+            Stop::Halt => assert_eq!(again.halt(&[ONE], &[]).await?.told, ["k-1.1"]),
+        }
+
+        gone(group.trim()).await?;
+    }
+    Ok(())
 }

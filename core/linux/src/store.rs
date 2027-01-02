@@ -21,6 +21,8 @@ use reserve::Reserve;
 const VERSION: i64 = 1;
 
 const FILE: &str = "core.db";
+/// Where v0.1 kept its body, in the same folder.
+const OLD_BODY: &str = "core/journal.db";
 
 const SCHEMA: &str = "
 CREATE TABLE body (halted INTEGER NOT NULL, resumed INTEGER NOT NULL);
@@ -150,6 +152,13 @@ pub enum StoreError {
     /// by guessing.
     #[error("the store is broken: {0}")]
     Broken(String),
+    /// The folder holds the body of a version before 0.2, which this core does not read. Nothing of it is touched.
+    #[error(
+        "{} holds the body of an earlier version of adam ({}), which this one does not read: give it another folder, or \
+         move what is in this one away",
+        .0.display(), OLD_BODY
+    )]
+    OldBody(PathBuf),
 }
 
 impl From<rusqlite::Error> for StoreError {
@@ -241,6 +250,10 @@ impl Store {
         std::fs::create_dir_all(folder)?;
         let path = folder.join(FILE);
         let length = |path: &Path| std::fs::metadata(path).map_or(0, |file| file.len());
+        // A new store beside an old body would look like that body with nothing in it.
+        if !path.exists() && folder.join(OLD_BODY).exists() {
+            return Err(StoreError::OldBody(folder.to_owned()));
+        }
         // SQLite would take it for a new store, and the body would not be halted any more.
         if length(&path) == 0 && length(&folder.join(format!("{FILE}-wal"))) > 0 {
             return Err(StoreError::Broken(format!(

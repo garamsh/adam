@@ -205,6 +205,12 @@ test-rust: fetch-sluice
 	$(count_rust)
 	ADAM_SLUICE="$(CURDIR)/target/sluice/sluice" cargo test $(RUST_TESTS) --locked
 
+# A conversation through the core, the launcher and real parts, with a fake model, and the rows of
+# docs/architecture/failure.md that kill one of them or fill the disk. It needs ADAM_BOT_CA, docker and bubblewrap.
+test-first: fetch-sluice
+	cargo build --locked -p adam-launcher -p adam-brain-llm -p adam-sandbox -p adam-host
+	ADAM_SLUICE="$(CURDIR)/target/sluice/sluice" cargo test --locked -p adam-core-linux --test first --test rows -- --ignored
+
 # The launcher stopped at each of its writes, which only a build with the stop points can be.
 test-rust-stops:
 	cargo test -p adam-launcher --features stop-points --test kill --locked
@@ -249,7 +255,9 @@ test-bot: build-conformance fetch-sluice
 # Follows docs/guide word by word with what package made: installs it, runs its bodies and takes it off again.
 # It needs ADAM_BOT_CA. It changes the machine as package-apparmor does, so it is for a runner that is thrown away.
 test-guide:
-	ADAM_GUIDE_VERSION="$(VERSION)" go test -tags guide -count=1 -v -timeout 20m ./tests/guide
+	# The guide asks a provider's model. The test stands a fake in its place, which no release ships.
+	cargo build --locked -p adam-conformance
+	ADAM_GUIDE_VERSION="$(VERSION)" ADAM_GUIDE_FAKE_MODEL="$(CURDIR)/target/debug/adam-conformance" go test -tags guide -count=1 -v -timeout 20m ./tests/guide
 
 # Real bodies with a fake model and the faults of failure.md: each row in its short form, or with FULL=1 its
 # full numbers. ADAM_BOT_CA is as for test-bot.
@@ -331,13 +339,10 @@ package: fetch-sluice
 	$(call program,parts/sandbox,adam-sandbox,adam-sandbox,adam-sandbox)
 	$(call program,parts/host,adam-host,adam-host,adam-host)
 	cp target/sluice/sluice $(STAGE)/libexec/adam/
-	cargo build --release --locked -p adam-conformance
-	cp target/release/adam-conformance $(CONFORMANCE)/
-	$(call notices,tests/conformance,$(CONFORMANCE),crates.txt)
 	# The checks of the Link contract, and the brain that the first body of docs/guide/run.md is tried with.
 	cargo build --release --locked -p adam-conformance-link
-	cp target/release/adam-conformance-link $(CONFORMANCE)/
-	$(call notices,tests/conformance/link,$(CONFORMANCE),crates-link.txt)
+	cp target/release/adam-conformance-link $(CONFORMANCE)/adam-conformance
+	$(call notices,tests/conformance/link,$(CONFORMANCE),crates.txt)
 	mkdir $(STAGE)/share/doc/adam/sluice
 	tar --extract --gzip --file "target/sluice/sluice-$$(go list -m -f '{{.Version}}' github.com/garamsh/sluice/egressapi)-linux-$$(go env GOARCH).tar.gz" --strip-components 1 \
 		--directory $(STAGE)/share/doc/adam/sluice --wildcards --exclude '*/sluice' '*/*'
@@ -375,9 +380,11 @@ endef
 # does not.
 DOCS = rm -f /etc/dpkg/dpkg.cfg.d/*; if [ -e /etc/pacman.conf ]; then sed -i /^NoExtract/d /etc/pacman.conf; fi
 
-# Installs what package made on clean systems, starts each program there and takes it off again.
+# Installs what package made on clean systems, starts each program there and takes it off again. On the
+# first, the program of the archive adam-conformance checks the installed adam-tools once.
+CHECKS_TOOLS = mkdir /tmp/checks && tar -xzf /out/adam-conformance-*.tar.gz -C /tmp/checks --strip-components 1 && /tmp/checks/adam-conformance suite tools -- /usr/libexec/adam/adam-tools
 package-check:
-	$(call install,$(UBUNTU),$(DOCS); apt-get -qq update && apt-get -qq install -y /out/*.deb >/dev/null,apt-get -qq purge -y adam >/dev/null)
+	$(call install,$(UBUNTU),$(DOCS); apt-get -qq update && apt-get -qq install -y /out/*.deb >/dev/null && $(CHECKS_TOOLS),apt-get -qq purge -y adam >/dev/null)
 	$(call install,$(DEBIAN),$(DOCS); apt-get -qq update && apt-get -qq install -y /out/*.deb >/dev/null,apt-get -qq purge -y adam >/dev/null)
 	$(call install,$(FEDORA),dnf -q -y install /out/*.rpm >/tmp/log 2>&1 || { cat /tmp/log; exit 1; },dnf -q -y remove adam >/dev/null 2>&1)
 	if [ "$$(go env GOARCH)" = amd64 ]; then \
