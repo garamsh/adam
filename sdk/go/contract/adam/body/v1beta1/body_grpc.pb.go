@@ -7,9 +7,8 @@
 // The Body contract: what a host (the command line, garam) and one body say to each other, over
 // gRPC. The core serves it.
 //
-// Where. The Unix socket `<body folder>/body.sock`, which is in no box. The core's own user has every
-// right there, and no other user gets in. Not made yet: TCP with TLS in a cluster, and the rights
-// that the calls name and that Grants gives.
+// Where. The Unix socket `<body folder>/body.sock`, which is in no box. The core's own user may call
+// everything there, and no other user gets in.
 //
 // Size. A request is at most 8 MiB, a spec's most, and a little more. A caller raises gRPC's own limit
 // of 4 MiB for what it receives.
@@ -63,12 +62,11 @@ type BodyServiceClient interface {
 	// core then starts, ends and starts again the plugins that changed, and the caller sees it in the
 	// status. A core that starts again uses the spec it has. The same spec again changes nothing. What
 	// the core can see to be wrong it refuses. What a box holds is judged when its part is started.
-	// Right: configure.
 	Configure(ctx context.Context, in *ConfigureRequest, opts ...grpc.CallOption) (*ConfigureResponse, error)
 	// Says something to a brain. Answered when it is on the disk. The same key again is the same
 	// input, for 7 days; with other content it is INVALID_ARGUMENT. Once the input was forgotten
 	// (Forget) its key still stands for it, with whatever content, and nothing is said. Taken while the
-	// body is halted too; the brain acts on it after Resume. Right: say.
+	// body is halted too; the brain acts on it after Resume.
 	Say(ctx context.Context, in *SayRequest, opts ...grpc.CallOption) (*SayResponse, error)
 	// Asks a brain to stop its present task. Answered when it is on the disk, as an input of the brain.
 	// Commands that the brain left running on purpose go on. On a full disk a Cancel that finds one
@@ -88,7 +86,7 @@ type BodyServiceClient interface {
 	// The same key again is the same call, for good: it deletes nothing that came after it. With another
 	// brain it is INVALID_ARGUMENT. With RESOURCE_EXHAUSTED the conversation may be out of use already
 	// and still on the disk; the same call goes on with it. Taken while the body is halted too, and for a
-	// brain that the spec has left out. Right: forget.
+	// brain that the spec has left out.
 	Forget(ctx context.Context, in *ForgetRequest, opts ...grpc.CallOption) (*ForgetResponse, error)
 	// Stops the body. The core stops first, then writes it to the disk, then answers. A caller without
 	// an answer halts again. The body stays halted, over a restart too, until Resume. Each call is a
@@ -99,15 +97,12 @@ type BodyServiceClient interface {
 	// force: the caller looks at it and decides anew. A halt that was ended before stays ended and is a
 	// success, so the same call again never ends a halt that came after it. Answered when that is on the
 	// disk. Nothing from before the halt is sent after it.
-	// Right: resume.
 	Resume(ctx context.Context, in *ResumeRequest, opts ...grpc.CallOption) (*ResumeResponse, error)
 	// Events after a cursor, first those kept, then each as it happens. The stream ends only with the
 	// connection. A slow caller holds nothing up: it reads from the disk.
-	// Right: read.
 	ReadEvents(ctx context.Context, in *ReadEventsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadEventsResponse], error)
 	// What the body is doing now. Answered from the core's own loop, so whoever started the body calls
 	// it every 5 s and takes a core that did not answer for 15 s as hung, ends it and starts it again.
-	// Right: read.
 	GetStatus(ctx context.Context, in *GetStatusRequest, opts ...grpc.CallOption) (*GetStatusResponse, error)
 }
 
@@ -230,12 +225,11 @@ type BodyServiceServer interface {
 	// core then starts, ends and starts again the plugins that changed, and the caller sees it in the
 	// status. A core that starts again uses the spec it has. The same spec again changes nothing. What
 	// the core can see to be wrong it refuses. What a box holds is judged when its part is started.
-	// Right: configure.
 	Configure(context.Context, *ConfigureRequest) (*ConfigureResponse, error)
 	// Says something to a brain. Answered when it is on the disk. The same key again is the same
 	// input, for 7 days; with other content it is INVALID_ARGUMENT. Once the input was forgotten
 	// (Forget) its key still stands for it, with whatever content, and nothing is said. Taken while the
-	// body is halted too; the brain acts on it after Resume. Right: say.
+	// body is halted too; the brain acts on it after Resume.
 	Say(context.Context, *SayRequest) (*SayResponse, error)
 	// Asks a brain to stop its present task. Answered when it is on the disk, as an input of the brain.
 	// Commands that the brain left running on purpose go on. On a full disk a Cancel that finds one
@@ -255,7 +249,7 @@ type BodyServiceServer interface {
 	// The same key again is the same call, for good: it deletes nothing that came after it. With another
 	// brain it is INVALID_ARGUMENT. With RESOURCE_EXHAUSTED the conversation may be out of use already
 	// and still on the disk; the same call goes on with it. Taken while the body is halted too, and for a
-	// brain that the spec has left out. Right: forget.
+	// brain that the spec has left out.
 	Forget(context.Context, *ForgetRequest) (*ForgetResponse, error)
 	// Stops the body. The core stops first, then writes it to the disk, then answers. A caller without
 	// an answer halts again. The body stays halted, over a restart too, until Resume. Each call is a
@@ -266,15 +260,12 @@ type BodyServiceServer interface {
 	// force: the caller looks at it and decides anew. A halt that was ended before stays ended and is a
 	// success, so the same call again never ends a halt that came after it. Answered when that is on the
 	// disk. Nothing from before the halt is sent after it.
-	// Right: resume.
 	Resume(context.Context, *ResumeRequest) (*ResumeResponse, error)
 	// Events after a cursor, first those kept, then each as it happens. The stream ends only with the
 	// connection. A slow caller holds nothing up: it reads from the disk.
-	// Right: read.
 	ReadEvents(*ReadEventsRequest, grpc.ServerStreamingServer[ReadEventsResponse]) error
 	// What the body is doing now. Answered from the core's own loop, so whoever started the body calls
 	// it every 5 s and takes a core that did not answer for 15 s as hung, ends it and starts it again.
-	// Right: read.
 	GetStatus(context.Context, *GetStatusRequest) (*GetStatusResponse, error)
 	mustEmbedUnimplementedBodyServiceServer()
 }

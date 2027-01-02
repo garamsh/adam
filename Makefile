@@ -41,10 +41,7 @@ unexport CARGO_ENCODED_RUSTFLAGS
 # buf and the Go generators, pinned in packaging/tools/go.mod. Moved by Dependabot.
 BUF = go tool -modfile=packaging/tools/go.mod buf
 
-# Each with its version.
-COMMON_KINDS := command/v1beta1 files/v1beta1 keyboard/v1alpha1 microphone/v1alpha1 monitor/v1alpha1 pointer/v1alpha1 \
-	speaker/v1alpha1 text/v1beta1 tools/v1alpha1
-# The same kinds in their forms of the Link contract, whose packages are in the crate adam-kinds.
+# The common kinds, each with its version. Their packages are in the crate adam-kinds.
 LINK_KINDS := command/v1beta2 files/v1beta2 keyboard/v1alpha2 microphone/v1alpha2 monitor/v1alpha2 pointer/v1alpha2 \
 	speaker/v1alpha2 text/v1beta2 tools/v1alpha2
 
@@ -106,8 +103,8 @@ lint-proto:
 # extension that was an alpha's. buf's own switch for this lets breaks in beta names pass too, so the path
 # and the name before decide. A changed rule of a kind
 # counts as a break; buf does not look at options.
-# Once, adam.plugin goes whole, with checker and pool, and what the Body contract held of them moves into it
-# under the same numbers and types (core/linux/tests/v010.rs). Nothing fails while the base still has it.
+# Once, before v0.2.0, the Body contract loses what it never filled and the kinds of the old contract go.
+# Nothing fails while the base still has those kinds.
 breaking:
 	@set -e; \
 	at=contract; if ! git cat-file -e "$(BASE):contract/proto" 2>/dev/null; then at=; fi; \
@@ -122,7 +119,7 @@ breaking:
 	$(BUF) build contract --as-file-descriptor-set -o "$$old/new.binpb"; \
 	go run ./contract/kindrules "$$old/old.binpb" "$$old/new.binpb" >"$$old/rules"; \
 	cat "$$old/rules"; cat "$$old/rules" >>"$$old/found"; \
-	if [ -e "$$old/proto/adam/plugin" ]; then echo "$@: $(BASE) has the old contract, so nothing fails"; exit 0; fi; \
+	if [ -e "$$old/proto/adam/command/v1beta1" ]; then echo "$@: $(BASE) has the old kinds, so nothing fails"; exit 0; fi; \
 	if grep -vE '^[^:]*/v[0-9]+alpha[0-9]+/|^<input>:.* file "[^"]*/v[0-9]+alpha[0-9]+/| changed (type|name) from "[^"]*\.v[0-9]+alpha[0-9]+\.[^"]*" to ' "$$old/found"; then \
 	  echo "$@: the lines above, printed twice, break a name that is not an alpha" >&2; exit 1; fi; \
 	echo "$@: compared with $(BASE), $$(wc -l <"$$old/found") break(s), all in alpha names"
@@ -132,17 +129,12 @@ breaking:
 OUT ?= .
 generate:
 	@$(BUF) generate contract --template contract/buf.gen.yaml -o "$(OUT)"
-	@mkdir -p "$(OUT)/contract/proto/kindpkg"
-	@for kind in $(COMMON_KINDS); do \
-	  $(BUF) build contract --path "contract/proto/adam/$$kind" --as-file-descriptor-set --exclude-source-info \
-	    -o "$(OUT)/contract/proto/kindpkg/$${kind%/*}.$${kind#*/}.binpb" || exit 1; \
-	done
 	@mkdir -p "$(OUT)/contract/kinds/packages"
 	@for kind in $(LINK_KINDS); do \
 	  $(BUF) build contract --path "contract/proto/adam/$$kind" --as-file-descriptor-set --exclude-source-info \
 	    --exclude-imports -o "$(OUT)/contract/kinds/packages/$${kind%/*}.$${kind#*/}.binpb" || exit 1; \
 	done
-	@echo "$@: Go types and $(words $(COMMON_KINDS) $(LINK_KINDS)) kind package(s) written below $(OUT)"
+	@echo "$@: Go types and $(words $(LINK_KINDS)) kind package(s) written below $(OUT)"
 
 # What `make generate` writes is what is committed.
 lint-generated:
@@ -150,7 +142,6 @@ lint-generated:
 	new=$$(mktemp -d); trap 'rm -rf "$$new"' EXIT; \
 	$(MAKE) --no-print-directory generate OUT="$$new"; \
 	diff -r "$$new/sdk/go/contract" sdk/go/contract; \
-	diff -r -x '*.go' "$$new/contract/proto/kindpkg" contract/proto/kindpkg; \
 	diff -r "$$new/contract/kinds/packages" contract/kinds/packages; \
 	echo "$@: $$(find "$$new" -type f | wc -l) generated file(s) are as committed"
 

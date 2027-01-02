@@ -8,7 +8,7 @@ use std::time::Duration;
 use adam_brain_llm::mind::{Config, Dev, Effect, Event, Mind, Names, Said};
 use adam_brain_llm::provider::{Call, Reply, Stop, Usage};
 use adam_brain_llm::{given, serve};
-use adam_contract::text::v1beta1::{Attachment, Heard, Say};
+use adam_kinds::text::{Attachment, Heard, Say};
 use adam_kinds::tools::{Tool, ToolList};
 use adam_link::word::Word as W;
 use adam_link::{self as wire, Word};

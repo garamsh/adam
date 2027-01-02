@@ -1,11 +1,11 @@
 //! The kind `files`: the files of a computer. A digest is the SHA-256 of a file's whole content.
 
-use adam_contract::files::v1beta1 as wire;
+use crate::forms::files as wire;
 use bytes::Bytes;
 use prost::{DecodeError, Message};
 
 /// The kind's name.
-pub const KIND: &str = "adam.garam.sh/files/v1beta1";
+pub const KIND: &str = "adam.garam.sh/files/v1beta2";
 /// The action type that reads a file or a part of it.
 pub const READ: &str = "read";
 /// The action type that brings a file from one content to another.

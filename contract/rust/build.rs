@@ -16,15 +16,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     // `text` is here: the Body contract carries its messages.
     let elsewhere = [
         "adam/link",
-        "adam/kind/v1beta2",
-        "adam/command/v1beta2",
-        "adam/files/v1beta2",
-        "adam/keyboard/v1alpha2",
-        "adam/microphone/v1alpha2",
-        "adam/monitor/v1alpha2",
-        "adam/pointer/v1alpha2",
-        "adam/speaker/v1alpha2",
-        "adam/tools/v1alpha2",
+        "adam/kind",
+        "adam/command",
+        "adam/files",
+        "adam/keyboard",
+        "adam/microphone",
+        "adam/monitor",
+        "adam/pointer",
+        "adam/speaker",
+        "adam/tools",
     ]
     .map(|folder| root.join(folder));
     files.retain(|file| !elsewhere.iter().any(|folder| file.starts_with(folder)));

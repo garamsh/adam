@@ -1,11 +1,11 @@
 //! The kind `tools`: the tools that a server offers, and one call of one of them.
 
-use adam_contract::tools::v1alpha1 as wire;
+use adam_kinds::tools as wire;
 use bytes::Bytes;
 use prost::{DecodeError, Message as _};
 
 /// The kind's name.
-pub const KIND: &str = "adam.garam.sh/tools/v1alpha1";
+pub const KIND: &str = "adam.garam.sh/tools/v1alpha2";
 /// The action type that calls a tool.
 pub const CALL: &str = "call";
 /// The stream of the list of tools, of which the latest piece holds.
@@ -171,7 +171,7 @@ impl Part {
             Self::Text(text) => What::Text(text.clone()),
             Self::Data { media_type, bytes } => What::Data(wire::Data {
                 media_type: media_type.clone(),
-                bytes: bytes.clone(),
+                bytes: bytes.to_vec(),
             }),
             Self::Link(link) => What::Link(link.clone()),
         };
@@ -215,7 +215,7 @@ impl CallEnd {
                 What::Text(text) => Part::Text(text),
                 What::Data(data) => Part::Data {
                     media_type: data.media_type,
-                    bytes: data.bytes,
+                    bytes: data.bytes.into(),
                 },
                 What::Link(link) => Part::Link(link),
             })

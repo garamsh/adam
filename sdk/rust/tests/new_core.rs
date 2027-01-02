@@ -9,9 +9,9 @@ use std::os::unix::net::UnixStream;
 use std::thread;
 use std::time::Duration;
 
-use adam_contract::command::v1beta1::Start;
 use adam_core_decide::{Joined, Kind, Part};
 use adam_core_linux::way::{Run, read_word, write_word};
+use adam_kinds::command::Start;
 use adam_link::word::Word as W;
 use adam_link::{self as wire, Word};
 use adam_sdk::link::Link;

@@ -6,9 +6,9 @@ mod link_core;
 
 use std::time::Duration;
 
-use adam_contract::command::v1beta1::Start;
-use adam_contract::text::v1beta1::Heard;
+use adam_kinds::command::Start;
 use adam_kinds::files as files_wire;
+use adam_kinds::text::Heard;
 use adam_link::word::Word as W;
 use adam_link::{self as wire};
 use adam_sdk::brain::{Activity, Brain, Inputted, News, Request, Told, Write};

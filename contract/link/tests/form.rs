@@ -1,6 +1,5 @@
 //! The form of the contract that a later change has to keep.
 
-use std::collections::BTreeSet;
 use std::error::Error;
 
 use adam_link::kind::{DeliveryClass, Lasting, PieceDelivery};
@@ -17,7 +16,6 @@ const WIDE: u32 = u32::MAX;
 fn pool() -> Result<DescriptorPool, Box<dyn Error>> {
     let files = [
         "adam/link/v1alpha1/link.proto",
-        "adam/kind/v1beta1/kind.proto",
         "adam/kind/v1beta2/kind.proto",
     ];
     let mut compiler = protox::Compiler::new([concat!(env!("CARGO_MANIFEST_DIR"), "/../proto")])?;
@@ -247,21 +245,4 @@ fn the_longest_hello_of_a_part_fits_what_the_core_takes_before_its_own() {
         "{}",
         hello.encoded_len()
     );
-}
-
-#[test]
-fn the_options_of_both_versions_of_the_kind_rules_go_into_one_program() -> Result<(), Box<dyn Error>>
-{
-    let mut seen = BTreeSet::new();
-    let pool = pool()?;
-    for option in pool.all_extensions() {
-        let message = option.containing_message().full_name().to_owned();
-        assert!(
-            seen.insert((message, option.number())),
-            "{} has the number of another",
-            option.full_name()
-        );
-    }
-    assert_eq!(seen.len(), 8);
-    Ok(())
 }

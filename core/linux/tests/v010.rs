@@ -148,16 +148,8 @@ fn the_client_of_v0_1_0_reads_the_moved_messages() {
         input.what.unwrap()
     };
 
-    let What::Halted(halted) = taken(input::What::Halted(BodyHalted {
-        by: "host".to_owned(),
-        reason: "stop".to_owned(),
-    })) else {
-        panic!("not a halt");
-    };
-    assert_eq!(
-        (halted.by.as_str(), halted.reason.as_str()),
-        ("host", "stop")
-    );
+    let halted = taken(input::What::Halted(BodyHalted {}));
+    assert!(matches!(halted, What::Halted(_)), "{halted:?}");
 
     let What::LateAnswer(late) = taken(input::What::LateAnswer(LateAnswer {
         repeat_key: "k".to_owned(),
