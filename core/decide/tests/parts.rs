@@ -349,6 +349,17 @@ fn after_a_start_what_served_an_action_that_is_gone_has_to_stop() {
 }
 
 #[test]
+fn after_a_start_what_serves_an_action_that_has_to_stop_has_to_stop_too() {
+    let mut bench = body();
+    let (wish, motion) = wish_and_motion(&mut bench);
+    let mut next = Bench::empty(kinds());
+    next.disk = bench.disk.clone();
+    next.disk.push(Record::Stopped(wish));
+    next.restart_with(kinds());
+    assert!(next.core.records().contains(&Record::Stopped(motion)));
+}
+
+#[test]
 fn what_stands_before_something_that_lasts_is_written_down_too() {
     // The wish alone is harmless, and the arm behind it is not.
     let mut bench = body();

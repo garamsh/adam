@@ -52,7 +52,9 @@ pub struct Open {
     /// It has to stop because of a piece. The sentence says what was wrong.
     pub bad_piece: Option<String>,
     /// Its end is there. It is told when everything that came before it was.
-    end: Option<report::What>,
+    pub end: Option<report::What>,
+    /// It was read from the disk, so nothing is known of its pieces.
+    pub is_restored: bool,
     /// It may not be done twice, so its record is on the disk while it is open.
     intent: bool,
     ends_with_device: bool,
@@ -86,10 +88,6 @@ impl Open {
     /// Its sender was told that nobody can tell.
     pub fn is_unknown(&self) -> bool {
         matches!(self.stage, Stage::Unknown)
-    }
-
-    pub fn has_end(&mut self) -> Option<&mut report::What> {
-        self.end.as_mut()
     }
 
     /// Its end is known.
@@ -170,6 +168,7 @@ impl Core {
             gives: None,
             bad_piece: None,
             end: None,
+            is_restored: true,
             intent: true,
             ends_with_device: opened.ends_with_device,
             stage: Stage::Sent,
@@ -320,6 +319,7 @@ impl Core {
             gives: flow(&action.gives, None),
             bad_piece: None,
             end: None,
+            is_restored: false,
             intent,
             ends_with_device: rule.ends_with_device(),
             stage: match intent {
@@ -943,11 +943,19 @@ impl Core {
         }
     }
 
-    /// After a start: the action that one served is gone.
+    /// After a start: who serves an action that is gone or has to stop has to stop too, and so has who serves that.
     pub(crate) fn stop_what_nobody_leads(&mut self) {
-        let is_open: BTreeSet<ActionId> = self.open.keys().copied().collect();
-        for open in self.open.values_mut() {
-            open.stop |= open.under.is_some_and(|under| !is_open.contains(&under));
+        loop {
+            let may_go_on = self.open.iter().filter(|(_, open)| !open.stop);
+            let leads: BTreeSet<ActionId> = may_go_on.map(|(id, _)| *id).collect();
+            let mut is_done = true;
+            for open in self.open.values_mut().filter(|open| !open.stop) {
+                open.stop = open.under.is_some_and(|under| !leads.contains(&under));
+                is_done &= !open.stop;
+            }
+            if is_done {
+                return;
+            }
         }
     }
 }
