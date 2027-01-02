@@ -1,18 +1,20 @@
 //! The loop: one thread that gives the deciding part the words, the news of the disk and the time, and carries out
 //! what it says, in its order. `Alive` comes from this loop, so a loop that hangs says none.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use adam_contract::body::v1beta1::Spec;
 use adam_core_decide::{
     ActionId, Core, Event, InputWhat, Kind, LinkId, Lost, NotTaken, Now, Out, Part, Record,
     Settings, Taken, Ticket,
 };
 use adam_link::Reach;
+use prost::Message as _;
 use tokio::sync::{oneshot, watch};
 
 use super::queue::{Configure, Inbox, Input, Local, Outbox, Refused};
@@ -287,6 +289,9 @@ impl Run {
             revision,
             spec: spec.into(),
         });
+        let spec = stored
+            .as_ref()
+            .and_then(|stored| Spec::decode(&*stored.spec).ok());
         let (configured, is_configured) = watch::channel(stored);
         let (last_event, is_last_event) = watch::channel(store.last_event()?);
         let started = Instant::now();
@@ -299,7 +304,11 @@ impl Run {
             readers: MOST_PARTS,
         };
         let now = now(started);
-        let core = Core::new(settings, kinds, Box::new(random_bits), now, records);
+        let mut core = Core::new(settings, kinds, Box::new(random_bits), now, records);
+        // The core may have ended between the spec and what follows from it.
+        if let Some(spec) = &spec {
+            core.keep_parts(&named(spec));
+        }
         let remote = Remote {
             inbox: Arc::new(Inbox::default()),
             links: Arc::new(AtomicU32::new(1)),
@@ -461,6 +470,7 @@ impl Run {
             match self.store.set_spec(next, &asked.spec, asked.keep) {
                 Ok(()) => {
                     self.core.set_kinds(asked.kinds);
+                    self.take_out(&asked.spec);
                     if let Err(broken) = self.tell_events() {
                         self.broken = Some(broken);
                     }
@@ -479,6 +489,25 @@ impl Run {
         };
         // Who asked may have gone.
         let _ = asked.answer.send(done);
+    }
+
+    /// Takes out what is of parts that `spec` does not name.
+    fn take_out(&mut self, spec: &[u8]) {
+        let Ok(spec) = Spec::decode(spec) else {
+            return;
+        };
+        let named = named(&spec);
+        let dropped: Vec<LinkId> = (self.out.keys().copied())
+            .filter(|link| {
+                let part = self.core.part(*link);
+                part.is_some_and(|part| !named.contains(part))
+            })
+            .collect();
+        // Nothing more is heard of a part that is taken out.
+        for link in dropped {
+            self.close(link);
+        }
+        self.core.keep_parts(&named);
     }
 
     /// Wakes who waits for an event, when there is one more.
@@ -669,4 +698,9 @@ fn size(event: &Event) -> usize {
         Event::Ended { ended, .. } => ended.detail.len(),
         _ => 0,
     }
+}
+
+/// The names of the parts of `spec`.
+fn named(spec: &Spec) -> BTreeSet<&str> {
+    spec.plugins.iter().map(|one| one.name.as_str()).collect()
 }

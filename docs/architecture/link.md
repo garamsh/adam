@@ -78,6 +78,7 @@ The rest are additions. A side sends one only when the other named it.
 
 ### Before a unit is registered
 
+- A unit lasts as long as the spec names its part. When it does not, the way of the part is closed, its units are taken out, and what of an action on them is not known ends as not known. What the part remembers stays.
 - Where the spec says so of a part, the core asks who runs it before it registers a unit of that part. Until the answer the unit is there for nobody. Without one in 10 s it is refused.
 - It is asked in each session anew. A unit does not change where it acts (`Unit.reach`) within a session.
 - **The wider of what the spec and the unit say counts** as where it acts, and a unit that says nothing counts as the widest. So neither makes it narrower than the other says.

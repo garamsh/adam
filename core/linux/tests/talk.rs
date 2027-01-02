@@ -24,6 +24,7 @@ use adam_contract::body::v1beta1::{
 use adam_contract::text::v1beta1::{Heard, Say};
 use adam_core_decide::{ActionId, Joined, Part};
 use adam_core_linux::body::{self, serve};
+use adam_core_linux::store::{Keep, Room, Store};
 use adam_core_linux::way::{Remote, Run, read_word, write_word};
 use adam_link::word::Word as W;
 use adam_link::{
@@ -464,4 +465,96 @@ fn what_waits_for_a_full_disk_stays_within_its_limit() {
         .status()
         .unwrap();
     assert!(status.success(), "{status}");
+}
+
+#[tokio::test]
+async fn a_part_that_the_spec_drops_is_told_as_gone() {
+    let folder = tempfile::tempdir().unwrap();
+    // The host has an action that is not over.
+    let Saying {
+        core,
+        mut client,
+        host: _host,
+        brain: _brain,
+        act: _,
+        _urgent,
+    } = saying(folder.path()).await;
+    let mind = Plugin {
+        name: "mind".to_owned(),
+        remembers: true,
+        ..Plugin::default()
+    };
+    let spec = Spec {
+        name: "demo".to_owned(),
+        plugins: vec![mind],
+        ..Spec::default()
+    };
+    let configure = ConfigureRequest {
+        spec: spec.encode_to_vec().into(),
+        replaces: 1,
+    };
+    client.configure(configure).await.unwrap();
+
+    let request = ReadEventsRequest {
+        after: 0,
+        types: Vec::new(),
+    };
+    let mut events = client.read_events(request).await.unwrap().into_inner();
+    let (mut is_gone, mut is_ended) = (false, false);
+    let told = async {
+        while !(is_gone && is_ended) {
+            let next = events.message().await.unwrap().unwrap().message.unwrap();
+            let Read::Event(event) = next else {
+                panic!("{next:?}");
+            };
+            match event.data {
+                Some(Data::Unit(unit)) if unit.unit == "desk" => is_gone |= !unit.registered,
+                Some(Data::ActionEnded(_)) => is_ended = true,
+                _ => {}
+            }
+        }
+    };
+    let waited = tokio::time::timeout(Duration::from_secs(5), told).await;
+    waited.unwrap_or_else(|_| panic!("gone: {is_gone}, ended: {is_ended}"));
+    core.end().await;
+}
+
+#[tokio::test]
+async fn a_core_that_ended_right_after_a_spec_takes_out_what_it_drops() {
+    let folder = tempfile::tempdir().unwrap();
+    let Saying { core, .. } = saying(folder.path()).await;
+    core.end().await;
+    // The spec is on the disk and nothing that follows from it is.
+    let (mut store, _) = Store::open(folder.path(), Room::default()).unwrap();
+    let spec = Spec {
+        name: "demo".to_owned(),
+        ..Spec::default()
+    };
+    store
+        .set_spec(2, &spec.encode_to_vec(), Keep::default())
+        .unwrap();
+    drop(store);
+
+    let (core, mut client) = Core::start(folder.path()).await;
+    let request = ReadEventsRequest {
+        after: 0,
+        types: Vec::new(),
+    };
+    let mut events = client.read_events(request).await.unwrap().into_inner();
+    let told = async {
+        loop {
+            let next = events.message().await.unwrap().unwrap().message.unwrap();
+            let Read::Event(event) = next else {
+                panic!("{next:?}");
+            };
+            if let Some(Data::Unit(unit)) = event.data
+                && !unit.registered
+            {
+                return unit.unit;
+            }
+        }
+    };
+    let waited = tokio::time::timeout(Duration::from_secs(5), told).await;
+    assert_eq!(waited.unwrap(), "desk");
+    core.end().await;
 }
