@@ -30,12 +30,15 @@ Structural rules that read the same whatever the unit is, so no candidate under 
 
 ## Index
 
-The design of Adam is accepted. The contracts are defined in `contract/proto/`. What is built is said at the top of each document. v0.1.0 builds [a part of it](order.md#what-v010-builds).
+The design of Adam is accepted. The contracts are defined in `contract/proto/`. The next version replaces the Plugin contract by [link.md](link.md). What is built is said at the top of each document. v0.1.0 builds [a part of it](order.md#what-v010-builds).
 
 Responsibility documents:
 
 - [overview.md](overview.md): the four projects and four contracts, what Adam does and does not do.
 - [core.md](core.md): events, delivery classes, time, actions, routes and checkers, approvals, the journal, stop.
+- [link.md](link.md): the contract that replaces the Plugin contract: words, holding, loss and return, ways, frames.
+- [sizes.md](sizes.md): a PC, a small Linux board and a chip, the two crates of the core, the limits that CI holds.
+- [moving.md](moving.md): motors and robots: who closes which loop, how fast values pass, what stops a thing when its program dies.
 - [devices.md](devices.md): connections, registration, numbers, kinds and device limits.
 - [plugins.md](plugins.md): roles, the launcher, brains, memory, languages.
 - [body-contract.md](body-contract.md): the contract between a host and a body, and the adapters at its edge.
@@ -82,10 +85,15 @@ ADRs:
 - [0028](adr/0028-v0-1-0-waits-for-neither-7-days-of-a-bot-nor-an-openpgp-signature.md): v0.1.0 waits for neither 7 days of a bot nor an OpenPGP signature, and its long run takes hours. It changes 0017 and 0024 in that.
 - [0029](adr/0029-which-names-are-betas-in-v0-1-0-and-what-in-them-is-not-promised.md): which names are betas in v0.1.0, and what in them is not promised.
 - [0030](adr/0030-the-betas-of-v0-1-0-hold-within-v0-1-alone-since-the-next-version-designs-the-contracts-anew.md): the betas of v0.1.0 hold within v0.1 alone, since the next version designs the contracts anew. It changes 0014 in that.
+- [0031](adr/0031-the-core-knows-no-kind-and-a-part-says-only-what-it-gives-and-what-it-uses.md): the core knows no kind, and a part says only what it gives and what it uses. It replaces the seats of 0023 and `propose` of 0003.
+- [0032](adr/0032-one-contract-of-words-goes-over-every-way-and-replaces-the-plugin-contract.md): one contract of words goes over every way, and replaces the Plugin contract. It changes 0002, 0006, 0008, 0018 and 0021 in that.
+- [0033](adr/0033-an-action-that-never-started-is-told-apart-and-what-moves-needs-a-guard.md): an action that never started is told apart, and what moves needs a guard.
+- [0034](adr/0034-the-core-is-split-into-deciding-and-running-and-on-a-small-board-all-parts-are-one-program.md): the core is split into deciding and running, and on a small board all parts are one program. It changes 0001 in that.
 
 Evidence, the reports the design rests on. They record what was known on their date and are not kept current:
 
 - [evidence/fast-path.md](evidence/fast-path.md): measurements of the inner path, with raw results.
+- [evidence/link-prototype.md](evidence/link-prototype.md): size, delay, and kills of a prototype of the Link contract.
 - [evidence/prior-art.md](evidence/prior-art.md): existing contracts and their sources.
 - [evidence/garam-code-map.md](evidence/garam-code-map.md): what in garam belongs to Adam or MICA.
 - [evidence/brain-needs.md](evidence/brain-needs.md): what a brain that is not an LLM asks of the contract.
