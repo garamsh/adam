@@ -590,6 +590,31 @@ fn what_is_forgotten_is_gone_and_what_is_to_be_erased_stays() {
     );
 }
 
+#[test]
+fn an_erasure_keeps_no_end_of_its_origin() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(folder.path(), room()).unwrap();
+    let erasure = Erasure {
+        part: "llm".to_owned(),
+        origin: 7,
+        units: vec!["arm".to_owned()],
+    };
+    written(
+        &mut store,
+        &[
+            sent(1),
+            Record::Ended(done(1)),
+            Record::Erase(erasure.clone()),
+        ],
+    );
+    let (_, read) = read_again(folder.path(), store);
+    assert!(
+        !read.iter().any(|record| matches!(record, Record::Ended(_))),
+        "{read:?}"
+    );
+    assert!(read.contains(&Record::Erase(erasure)), "{read:?}");
+}
+
 /// The events of an action are written with the record that goes with them.
 #[test]
 fn an_action_has_its_events() {
